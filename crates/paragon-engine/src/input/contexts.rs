@@ -3,8 +3,6 @@
 //!
 //! - **The interface's** ([`interface`]): the movies' fscommands on the groups ([`ContextCommand`]), sent from their
 //!   hosts as they run and applied at the next frame's start.
-//! - **The tutorial's** ([`training`]): `TrainingTutorialMode` pushed as a training session begins in explore or combat
-//!   and popped as it ends (`SetTrainingMode` 0x00692E90).
 //! - **The effects'** ([`effect_groups`]): a disabled controlled creature's two groups (0x0069F200), on the party's
 //!   ask.
 //! - **The cursor's** ([`cursor`]), each frame after the mode's update: what the pick found handed to core's
@@ -20,12 +18,11 @@ use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retarg
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::input::InputState;
 use paragon_core::input::contexts::{
-    ContextCommand, ExploreCursor, apply, explore_update_input_context, training_group, update_input_context,
+    ContextCommand, ExploreCursor, apply, explore_update_input_context, update_input_context,
 };
 use paragon_core::input::modes::Slot;
-use paragon_core::input::tables::Group;
 use paragon_core::world::World as RulesWorld;
-use paragon_core::world::state::{object::Object, object_table::Objects};
+use paragon_core::world::state::object_table::Objects;
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -61,12 +58,6 @@ pub(crate) fn add_mode_hooks(app: &mut App) {
             .in_set(bevy::state::state::StateTransitionSystems::EnterSchedules)
             .after(EnterSchedules::<GameMode>::default()),
     );
-}
-
-/// The training session the tutorial's group last followed.
-#[derive(Resource, Debug, Default)]
-pub struct ModeContext {
-    training: i32,
 }
 
 /// What a mode change does outside the gate (the gate's own share is the switch's, in core), for each switch as it is
@@ -106,36 +97,22 @@ pub fn mode_changed(
     }
 }
 
-/// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its
-/// end pops it (0x006930A2), as the world's training session changes ([`training_group`]).
-pub fn training(
-    interface: Res<Interface>,
-    controller: Res<GameModeController>,
-    mut input: ResMut<InputState>,
-    mut context: ResMut<ModeContext>,
-) {
-    let session = interface.training_mode;
-    if session == context.training {
-        return;
-    }
-    match training_group(false, controller.mode(), session, context.training) {
-        Some(true) => input.modes.push(Group::TrainingTutorialMode),
-        Some(false) => input.modes.pop(Group::TrainingTutorialMode),
-        None => {}
-    }
-    context.training = session;
-}
-
-/// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
-/// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
+/// Drain the party's requests in order. Only resolve the install's tables if a selection or effect changed.
 pub fn effect_groups(world: &mut World) {
     if !world.contains_resource::<Objects>() {
         return;
     }
+    let requests = paragon_core::game::party::selection::take_input_group_refreshes(RulesWorld::from_ecs_mut(world));
+    if requests.is_empty() {
+        return;
+    }
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
-    RulesWorld::from_ecs_mut(world)
-        .refresh_input_effect_groups(as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES));
+    let data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES);
+    let rules = RulesWorld::from_ecs_mut(world);
+    for id in requests {
+        paragon_core::game::creature_update::refresh_input_effect_groups(rules, data, id);
+    }
 }
 
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
@@ -144,11 +121,10 @@ pub fn cursor(
     mut commands: Commands,
     controller: Option<Res<GameModeController>>,
     object_table: Option<Res<Objects>>,
-    objects: Query<(), With<Object>>,
     scene: Option<CursorScene>,
     mut access: ParamSet<(&World, ResMut<InputState>)>,
 ) {
-    let (Some(controller), Some(table), Some(scene)) = (controller, object_table, scene) else {
+    let (Some(controller), Some(_), Some(scene)) = (controller, object_table, scene) else {
         return;
     };
     if !controller.mode().is_explore_or_combat() {
@@ -156,20 +132,14 @@ pub fn cursor(
         return;
     }
     let under = *scene.under;
-    let portrait = scene
-        .over
-        .targeted_player
-        .filter(|&id| table.entity(id).is_some_and(|entity| objects.contains(entity)));
     let (context, next, armed) = {
         let world = access.p0();
         let input = world.resource::<InputState>();
         let w = RulesWorld::from_ecs(world);
         let aim = input.aim.aim().map(|aim| {
             let record = paragon_core::gui::explore_targeting::aim_record_valid(
-                w,
                 aim.target_type,
                 crate::input::aim::pointed(&under),
-                portrait,
             );
             (record, aim.target_type)
         });
@@ -178,7 +148,7 @@ pub fn cursor(
             dragging: scene.drag.dragging(),
             over_gui: scene.over.over,
             object: under.object(),
-            walkable_ground: under.walkable_ground(),
+            walkable_ground: under.ground().is_some_and(|(_, can_move)| can_move),
             aim,
         };
         let next = explore_update_input_context(w, &context);
@@ -254,32 +224,6 @@ mod tests {
             "a forced re-entry leaves it and enters it again"
         );
         assert_eq!(switch(GameMode::Explore).1, [CameraTarget::Reset]);
-    }
-
-    /// Fixture: a training session's number.
-    const SESSION: i32 = 3;
-
-    /// `SetTrainingMode` (0x00692E90): a session begun in explore pushes `TrainingTutorialMode` (0x00692FBE) and its
-    /// end pops it (0x006930A2).
-    #[test]
-    fn a_training_session_pushes_the_tutorials_group_while_it_lasts() {
-        let mut app = App::new();
-        RulesWorld::install(app.world_mut());
-        app.init_resource::<ModeContext>().add_systems(Update, training);
-        let pushed = |app: &App| {
-            app.world()
-                .resource::<InputState>()
-                .modes
-                .is_pushed(Group::TrainingTutorialMode)
-        };
-        app.update();
-        assert!(!pushed(&app));
-        app.world_mut().resource_mut::<Interface>().training_mode = SESSION;
-        app.update();
-        assert!(pushed(&app));
-        app.world_mut().resource_mut::<Interface>().training_mode = 0;
-        app.update();
-        assert!(!pushed(&app));
     }
 
     /// Fixture: the group a movie's commands make and put on.

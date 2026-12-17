@@ -43,61 +43,41 @@ fn on_anim_event_vfx_instant_0x00696de0_reads_the_row_as_wcstol_and_skips_0() {
     assert_eq!(rows, [&[16][..], &[12][..]]);
 }
 
-/// `Lod::IsModelLevelAtMost2` (0x007C4990, JZ at 0x00696E4A): a model drawn above level 2 gets nothing; level 2
-/// passes.
+/// Lod::IsModelLevelAtMost2 (0x007C4990) uses a signed comparison, so a missing
+/// model (-1) passes the same gate as the last permitted level (2).
 #[test]
-fn on_anim_event_vfx_instant_0x00696de0_skips_a_model_above_level_2() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.insert_model_level(c, super::VFX_INSTANT_LAST_MODEL_LEVEL + 1);
-    vfx_instant(&mut w, c, "5");
-    assert!(w.visuals().played_once().is_empty());
-    w.insert_model_level(c, super::VFX_INSTANT_LAST_MODEL_LEVEL);
-    vfx_instant(&mut w, c, "5");
-    assert_eq!(w.visuals().played_once().len(), 1);
+fn instant_visual_uses_the_signed_model_level_cutoff() {
+    for (level, plays) in [(None, 1), (Some(0), 1), (Some(2), 1), (Some(3), 0)] {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        if let Some(level) = level {
+            w.insert_model_level(c, level);
+        } else {
+            w.remove_model_level(c);
+        }
+        vfx_instant(&mut w, c, "5");
+        assert_eq!(w.visuals().played_once().len(), plays, "level {level:?}");
+    }
 }
 
-/// `SETLE` at 0x007C49A2 is signed: an object with no model (`GetModelLodLevel`'s -1) passes and gets its effect.
+/// CCObject::OnAnimEventVFXInstant (0x00696DE0) creates an instant type-4 visual on the
+/// object's holder. It plays once and is gone at the holder's next age (0x007A0B10).
 #[test]
-fn on_anim_event_vfx_instant_0x00696de0_passes_an_object_with_no_model() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.remove_model_level(c);
-    assert_eq!(
-        w.get_model_lod_level(c),
-        crate::rendering::model_lod_level::NO_MODEL_LEVEL
-    );
-    vfx_instant(&mut w, c, "5");
-    assert_eq!(w.visuals().played_once().len(), 1);
-}
-
-/// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0
-/// the row.
-#[test]
-fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    vfx_instant(&mut w, c, "1514");
-    let (target, e) = &w.visuals().played_once()[0];
-    assert_eq!(*target, c);
-    assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
-    assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
-    assert_eq!(e.duration_ms, 0);
-    assert_eq!(e.script.ints(), [1514]);
-}
-
-/// 0x00696E9D: the creator is the object itself where it is no area of effect. `AddEffect` 0x007A1A20 on the
-/// object's own holder: the visual is played once on it and, instant, not kept after the holder's next age
-/// (0x007A0B10).
-#[test]
-fn on_anim_event_vfx_instant_0x00696de0_adds_to_the_objects_holder_and_keeps_nothing() {
+fn instant_visual_plays_the_row_once_on_its_creator() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let other = creature(&mut w, area, 0, Vec3::ZERO);
-    vfx_instant(&mut w, c, "3");
-    assert_eq!(w.visuals().played_once().len(), 1);
-    assert_eq!(w.visuals().played_once()[0].0, c);
-    assert_eq!(w.visuals().played_once()[0].1.creator, c);
+    w.insert_model_level(c, 0);
+    for row in ["1514", "3"] {
+        vfx_instant(&mut w, c, row);
+    }
+    let played = w.visuals().played_once();
+    assert_eq!(played.len(), 2);
+    for ((target, e), row) in played.into_iter().zip([1514, 3]) {
+        assert_eq!((target, e.creator), (c, c));
+        assert_eq!((e.kind, e.duration_type, e.duration_ms), (4, 1, 0));
+        assert_eq!(e.script.ints(), [row]);
+    }
     crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w).game);
     assert!(w.effects(c).unwrap().is_empty());
     assert!(w.effects(other).unwrap().is_empty());

@@ -95,7 +95,7 @@ fn a_turn_to_the_way_already_faced_is_over_at_the_next_step() {
         c,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(here),
+            vectors: here.command_vectors(),
             ..CommandData::default()
         },
     );
@@ -192,7 +192,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         if forbidden {
             forbid_turning(&mut w, c);
         }
-        assert_eq!(turn_answer(&mut w, c, &l, facing), answer, "{case}");
+        assert_eq!(turn_answer(&w, c, &l, facing), answer, "{case}");
     }
     assert_eq!(TURN_DISABLED, -8);
     // No way to turn to: done at once, whatever the facing.
@@ -201,14 +201,36 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
     for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
-        assert_eq!(turn_toward_run(&mut w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
+        assert_eq!(turn_toward_run(&w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
     }
     assert_eq!(Location::empty().turn(), None);
-    assert_eq!(Location::empty().unoriented().turn(), None);
+    // A move with vector 0 alone (QueueMoveToLocation 0x0069EF30) reads GetVector's zero default as its vector 1.
+    let unoriented = CommandData {
+        kind: MOVE_TO_LOCATION,
+        vectors: vec![Vec3::X],
+        ..CommandData::default()
+    };
+    assert_eq!(unoriented.location().and_then(|l| l.turn()), None);
     assert_eq!(
         oriented(Vec3::new(0.0, 0.0, -0.01)).turn(),
         Some(Vec3::new(0.0, 0.0, -0.01)),
         "any length up or down"
     );
     assert_eq!(faced.turn(), Some(Vec3::from_angle(30.0)));
+}
+
+#[test]
+fn audit_ai_turn_to_object_sets_controller_target() {
+    // TurnToObject 0x007A69E0 passes the object id to TurnToward 0x007A51F0.
+    // On a turning run SetMoveTarget 0x007A3400 records it after SetDesiredFacing.
+    let mut s = Stage::new();
+    let c = s.creature(Vec3::ZERO);
+    let partner = s.creature(Vec3::X * 3.0);
+    turn(&mut s, c, QUARTER);
+    s.frame(FRAME_MS);
+    s.w.orders_mut(c).unwrap().sub_actions.entries_mut()[0].action =
+        SubAction::Turn(Turning::new(Toward::Object(partner)));
+    s.frame(FRAME_MS);
+    assert_eq!(s.current(c), TURN);
+    assert_eq!(s.bodies[&c].controller.move_target, Some(partner));
 }

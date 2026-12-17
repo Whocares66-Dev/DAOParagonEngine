@@ -67,7 +67,7 @@ fn the_client_update_shows_a_creature_in_a_room_below_0_7_dark() {
         Row { case: "in view", darkness: Some(0.0), shown: true },
         Row { case: "fading in", darkness: Some(FADING_IN), shown: true },
         Row { case: "just below 0.7", darkness: Some(0.69), shown: true },
-        Row { case: "seen before", darkness: Some(DARK_SEEN_BEFORE), shown: false },
+        Row { case: "seen before", darkness: Some(0.7), shown: false },
         Row { case: "never seen", darkness: Some(DARK_HIDDEN), shown: false },
         Row { case: "a NaN darkness", darkness: Some(f32::NAN), shown: false },
         Row { case: "no room", darkness: None, shown: false },
@@ -222,6 +222,89 @@ fn an_object_is_drawn_as_its_room_showing_says() {
     }
 }
 
+/// SuspendForCutscene (0x0067C980) hides party members and disables their automatic showing. Other objects
+/// in the same area take the requested emit flag. Objects outside the area keep their own settings.
+#[test]
+fn a_cut_hides_the_party_and_sets_the_rest_of_its_area_to_emit() {
+    for emit in [true, false] {
+        let (mut w, area) = world();
+        let module = w.module();
+        let other_area = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        let p = placeable(&mut w, area, Vec3::ZERO);
+        let far = creature(&mut w, other_area, 1, Vec3::ZERO);
+        let hero = w.hero();
+        set_shown_in_room(&mut w, hero, true);
+        for o in [c, p, far] {
+            set_shown_in_room(&mut w, o, !emit);
+        }
+        suspend_for_cutscene(&mut w, area, emit);
+        assert!(!shown_in_room(&w, hero), "emit {emit}: the member's flag off");
+        assert!(
+            !w.model_state(hero).unwrap().shown_automatic,
+            "emit {emit}: automatic showing off"
+        );
+        assert!(w.model_state(c).unwrap().shown_automatic, "emit {emit}: another's kept");
+        assert_eq!(
+            [c, p].map(|o| w.model_state(o).unwrap().shown_in_room),
+            [emit, emit],
+            "emit {emit}"
+        );
+        assert_eq!(
+            w.model_state(far).unwrap().shown_in_room,
+            !emit,
+            "emit {emit}: another area untouched"
+        );
+    }
+}
+
+/// When a cut's resume runs over its area, the creature shall immediately turn on every object of the area, party or
+/// not, and give each its automatic showing back; another area's objects are untouched. [ResumeAfterCutscene
+/// 0x0067CAD0: 0x0067CB83, 0x0067CB85; CutscenePlayer teardown 0x007E1784]
+#[test]
+fn a_cuts_resume_shows_its_area_again() {
+    let (mut w, area) = world();
+    let module = w.module();
+    let other_area = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
+    let hero = w.hero();
+    let c = creature(&mut w, area, 1, Vec3::ZERO);
+    let p = placeable(&mut w, area, Vec3::ZERO);
+    let far = creature(&mut w, other_area, 1, Vec3::ZERO);
+    suspend_for_cutscene(&mut w, area, false);
+    resume_after_cutscene(&mut w, area);
+    for o in [hero, c, p] {
+        let x = w.model_state(o).unwrap();
+        assert!(x.shown_in_room && x.shown_automatic, "{o}");
+    }
+    assert!(shown_in_room(&w, hero));
+    assert!(!w.model_state(far).unwrap().shown_in_room, "another area untouched");
+    set_shown_in_room(&mut w, hero, false);
+    assert!(
+        refresh_shown_in_room(&mut w, hero, Some(0.0)),
+        "the automatic showing back"
+    );
+}
+
+/// When a cut's suspend or resume turns a creature's room flag on, the creature shall immediately store its throttle's
+/// wake-up value for the host's gate; one already on, turned off, or a placeable stores none. [SuspendForCutscene
+/// 0x0067C980, ResumeAfterCutscene 0x0067CAD0, through CCCreature::SetShownInRoom 0x006A0EA0: 0x006A0EC0]
+#[test]
+fn a_cut_files_the_creatures_it_turns_on() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let off = creature(&mut w, area, 1, Vec3::ZERO);
+    let on = creature(&mut w, area, 1, Vec3::ZERO);
+    let p = placeable(&mut w, area, Vec3::ZERO);
+    set_shown_in_room(&mut w, hero, true);
+    set_shown_in_room(&mut w, on, true);
+    throttles_woken(&mut w);
+    suspend_for_cutscene(&mut w, area, true);
+    assert_eq!(throttles_woken(&mut w), [off], "the suspend: the one turned on");
+    resume_after_cutscene(&mut w, area);
+    assert_eq!(throttles_woken(&mut w), [hero], "the resume: the member it turned on");
+    assert!(w.model_state(p).unwrap().shown_in_room);
+}
+
 /// Whenever an effect's visuals would give birth to particles, the creature shall let them emit as its holder's room
 /// showing says (a creature's GetShownInRoom, a placeable's flag), and always for no holder.
 /// [CCObject::ApplyShownInRoomFlag 0x0069A7A0: 0x0069A7CF, 0x0069A81C; VfxManager::CollectEffectsOfObject 0x0079E4C0;
@@ -263,103 +346,4 @@ fn an_effect_emits_as_its_holders_room_showing_says() {
         };
         assert_eq!(holder_emits(&w, holder), row.emits, "{}", row.case);
     }
-}
-
-/// When a cut suspends its area, the creature shall immediately turn each party member's room flag and automatic
-/// showing off, for the cut's emit 1 or 0, and leave the automatic showing of every other object. [SuspendForCutscene
-/// 0x0067C980: 0x0067CAA6, 0x0067CAA8, 0x0067CAB1]
-#[test]
-fn a_cut_turns_the_party_off() {
-    for emit in [true, false] {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let c = creature(&mut w, area, 1, Vec3::ZERO);
-        set_shown_in_room(&mut w, hero, true);
-        suspend_for_cutscene(&mut w, area, emit);
-        assert!(!shown_in_room(&w, hero), "emit {emit}: the member's flag off");
-        assert!(
-            !w.model_state(hero).unwrap().shown_automatic,
-            "emit {emit}: its automatic showing off"
-        );
-        assert!(w.model_state(c).unwrap().shown_automatic, "emit {emit}: another's kept");
-    }
-}
-
-/// When a cut suspends its area, the creature shall immediately give every object of the area outside the party,
-/// creature or placeable, the cut's emit value as its room flag, and touch no object of another area.
-/// [SuspendForCutscene 0x0067C980: 0x0067CAB1; CutscenePlayer::Update 0x007E3F76]
-#[test]
-fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
-    for emit in [true, false] {
-        let (mut w, area) = world();
-        let module = w.module();
-        let other_area = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
-        let c = creature(&mut w, area, 1, Vec3::ZERO);
-        let p = placeable(&mut w, area, Vec3::ZERO);
-        let far = creature(&mut w, other_area, 1, Vec3::ZERO);
-        for o in [c, p] {
-            set_shown_in_room(&mut w, o, !emit);
-        }
-        suspend_for_cutscene(&mut w, area, emit);
-        assert_eq!(
-            [c, p].map(|o| w.model_state(o).unwrap().shown_in_room),
-            [emit, emit],
-            "emit {emit}"
-        );
-        assert!(
-            holder_emits(&w, Some(p)) == emit,
-            "emit {emit}: the placeable's effects"
-        );
-        assert!(
-            !w.model_state(far).unwrap().shown_in_room,
-            "emit {emit}: another area untouched"
-        );
-    }
-}
-
-/// When a cut's resume runs over its area, the creature shall immediately turn on every object of the area, party or
-/// not, and give each its automatic showing back; another area's objects are untouched. [ResumeAfterCutscene
-/// 0x0067CAD0: 0x0067CB83, 0x0067CB85; CutscenePlayer teardown 0x007E1784]
-#[test]
-fn a_cuts_resume_shows_its_area_again() {
-    let (mut w, area) = world();
-    let module = w.module();
-    let other_area = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
-    let hero = w.hero();
-    let c = creature(&mut w, area, 1, Vec3::ZERO);
-    let p = placeable(&mut w, area, Vec3::ZERO);
-    let far = creature(&mut w, other_area, 1, Vec3::ZERO);
-    suspend_for_cutscene(&mut w, area, false);
-    resume_after_cutscene(&mut w, area);
-    for o in [hero, c, p] {
-        let x = w.model_state(o).unwrap();
-        assert!(x.shown_in_room && x.shown_automatic, "{o}");
-    }
-    assert!(shown_in_room(&w, hero) && holder_emits(&w, Some(p)));
-    assert!(!w.model_state(far).unwrap().shown_in_room, "another area untouched");
-    set_shown_in_room(&mut w, hero, false);
-    assert!(
-        refresh_shown_in_room(&mut w, hero, Some(0.0)),
-        "the automatic showing back"
-    );
-}
-
-/// When a cut's suspend or resume turns a creature's room flag on, the creature shall immediately store its throttle's
-/// wake-up value for the host's gate; one already on, turned off, or a placeable stores none. [SuspendForCutscene
-/// 0x0067C980, ResumeAfterCutscene 0x0067CAD0, through CCCreature::SetShownInRoom 0x006A0EA0: 0x006A0EC0]
-#[test]
-fn a_cut_files_the_creatures_it_turns_on() {
-    let (mut w, area) = world();
-    let hero = w.hero();
-    let off = creature(&mut w, area, 1, Vec3::ZERO);
-    let on = creature(&mut w, area, 1, Vec3::ZERO);
-    let p = placeable(&mut w, area, Vec3::ZERO);
-    set_shown_in_room(&mut w, hero, true);
-    set_shown_in_room(&mut w, on, true);
-    throttles_woken(&mut w);
-    suspend_for_cutscene(&mut w, area, true);
-    assert_eq!(throttles_woken(&mut w), [off], "the suspend: the one turned on");
-    resume_after_cutscene(&mut w, area);
-    assert_eq!(throttles_woken(&mut w), [hero], "the resume: the member it turned on");
-    assert!(w.model_state(p).unwrap().shown_in_room);
 }

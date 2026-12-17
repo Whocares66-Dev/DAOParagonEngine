@@ -45,7 +45,6 @@ pub(super) fn curve_weight(p: &[(f32, f32); 4], time: f32, dt: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::tween::WeightTween;
-    use super::*;
 
     /// Fixture: a quarter of a one-second fade's time.
     const QUARTER: f32 = 0.25;
@@ -63,28 +62,24 @@ mod tests {
     /// Fixture: the tolerance of a curve's weight.
     const CURVE_EPSILON: f32 = 1e-5;
 
-    /// 0x00815120, 0x00815126: mode 3 on the curve given; the weight follows its points and holds the last at the end.
+    /// SetCurve (0x00815110) records the fade direction. Update (0x008151F0)
+    /// complements incoming weights and holds the last point at and beyond the end.
     #[test]
-    fn set_curve_0x00815110_the_weight_follows_the_curve() {
-        let mut t = WeightTween::at(0.0);
-        t.set_curve(SLOPE, false);
-        assert_eq!(t.update(SMALL_STEP), 0.8, "the first point's weight");
-        let mid = t.update(0.4);
-        assert!(mid < 0.8 && mid > 0.2, "{mid}");
-        assert_eq!(t.update(2.0), 0.2, "the last point's weight");
-        assert_eq!(t.update(1.0), 0.2, "held");
-    }
-
-    /// 0x00815129: with the fade-in byte the weight is one minus the curve's, from its start to its end.
-    #[test]
-    fn set_curve_0x00815110_fade_in_is_one_minus_the_curve() {
-        let mut t = WeightTween::at(0.0);
-        t.set_curve(SLOPE, true);
-        assert_eq!(t.update(SMALL_STEP), 1.0 - 0.8);
-        let mid = t.update(0.4);
-        assert!(mid > 1.0 - 0.8 && mid < 1.0 - 0.2, "{mid}");
-        assert_eq!(t.update(2.0), 1.0 - 0.2);
-        assert_eq!(t.update(1.0), 1.0 - 0.2, "held");
+    fn outgoing_and_incoming_curves_hold_their_final_weights() {
+        for (incoming, start, end) in [(false, 0.8_f32, 0.2), (true, 1.0 - 0.8, 1.0 - 0.2)] {
+            let mut tween = WeightTween::at(0.0);
+            tween.set_curve(SLOPE, incoming);
+            assert_eq!(tween.update(SMALL_STEP), start);
+            let mid = tween.update(0.4);
+            assert!(mid > start.min(end) && mid < start.max(end), "{mid}");
+            assert_eq!(tween.update(2.0), end);
+            assert_eq!(tween.update(1.0), end);
+            assert!(!tween.is_out());
+        }
+        let mut tween = WeightTween::at(1.0);
+        tween.set_curve(SLOPE, false);
+        assert_eq!(tween.update(1.0), 0.2, "at the last point's time exactly");
+        assert_eq!(tween.update(5.0), 0.2);
     }
 
     /// 0x0081511A, 0x0081511D: the curve starts at time 0, and +4 is not written: the weight stays until time is
@@ -120,31 +115,6 @@ mod tests {
         assert_eq!(eased.update(2.0), 1.0 - 0.2, "not the eased fade's 0");
     }
 
-    /// 0x00815239: a curve with no time gone moves nothing.
-    #[test]
-    fn update_0x008151f0_a_curve_moves_only_after_time() {
-        let mut t = WeightTween::at(0.5);
-        t.set_curve(SLOPE, false);
-        assert_eq!(t.update(0.0), 0.5);
-        assert_eq!(t.update(0.0), 0.5);
-        assert_eq!(t.update(SMALL_STEP), 0.8, "time gone: the curve's weight");
-    }
-
-    /// 0x0081524C, 0x00815259, 0x00815279: from the last point's time on, the weight is that point's, one minus it for
-    /// the incoming clip, at rest and held.
-    #[test]
-    fn update_0x008151f0_a_curve_ended_is_its_last_weight_at_rest() {
-        let mut out = WeightTween::at(1.0);
-        out.set_curve(SLOPE, false);
-        assert_eq!(out.update(1.0), 0.2, "at the last point's time exactly");
-        assert_eq!(out, WeightTween::at(0.2));
-        assert_eq!(out.update(5.0), 0.2);
-        let mut inc = WeightTween::at(0.0);
-        inc.set_curve(SLOPE, true);
-        assert_eq!(inc.update(2.0), 1.0 - 0.2);
-        assert_eq!(inc, WeightTween::at(1.0 - 0.2));
-    }
-
     /// 0x0081528D on: before its end a curve's weight is y(s) for the s the false-position search finds for x(s) = the
     /// time, its bracket from s = 0 at `time - dt` to s = 1 at the last x, a miss above 0 moving the low end; one minus
     /// it incoming.
@@ -170,16 +140,19 @@ mod tests {
         assert!((w - 0.161_111).abs() < CURVE_EPSILON, "{w}");
     }
 
-    /// 0x008152C8 and 0x00C12420: the search runs only for a step above [`CURVE_SEARCH_THRESHOLD`]; one no longer gives
+    /// 0x008152C8 and 0x00C12420: the search runs only for a step above 1/30 s; one no longer gives
     /// the weight at s = 0, the first point's.
     #[test]
     fn update_0x008151f0_a_short_step_does_not_search_the_curve() {
         let mut short = WeightTween::at(0.0);
         short.set_curve(SLOPE, false);
-        assert_eq!(short.update(CURVE_SEARCH_THRESHOLD), 0.8, "the first point's weight");
+        assert_eq!(short.update(1.0 / 30.0), 0.8, "the first point's weight");
         let mut line = WeightTween::at(0.5);
         line.set_curve(LINE, false);
-        assert_eq!(line.update(CURVE_SEARCH_THRESHOLD), 0.0, "y at s = 0, not at x = 1/30");
+        assert_eq!(line.update(1.0 / 30.0), 0.0, "y at s = 0, not at x = 1/30");
+        let mut short = WeightTween::at(0.0);
+        short.set_curve(LINE, false);
+        assert_eq!(short.update(1.0 / 60.0), 0.0);
         let mut long = WeightTween::at(0.5);
         long.set_curve(LINE, false);
         assert!(
@@ -202,43 +175,6 @@ mod tests {
         c.set_curve(LINE, false);
         assert!((c.update(0.15) - 0.15).abs() < CURVE_EPSILON);
         assert_eq!(c.update(0.15), 0.3, "0.3 s in all: the curve's end");
-        assert_eq!(c, WeightTween::at(0.3));
-    }
-
-    /// `WeightTween::Update` 0x008151F0, mode 3: a frame of no more than 1/30 s (the float at 0x00C12420, tested at
-    /// 0x008152C8 on the frame's own step) does not search the curve and gives its weight at s = 0; a longer one
-    /// searches it by false position; past the last point the weight is that point's (one minus it for the incoming
-    /// clip) and the tween is done.
-    #[test]
-    fn weight_tween_update_0x008151f0_curve_search_runs_only_for_a_long_step() {
-        // A blend curve that is the straight line y = x over 0.3 s, four (time, weight) points.
-        /// Fixture: line.
-        const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
-        /// Fixture: short step.
-        const SHORT_STEP: f32 = 1.0 / 60.0;
-        /// Fixture: long step.
-        const LONG_STEP: f32 = 0.15;
-        /// Fixture: past the end.
-        const PAST_THE_END: f32 = 0.4;
-        /// Fixture: last weight.
-        const LAST_WEIGHT: f32 = 0.3;
-        /// Fixture: tolerance.
-        const TOLERANCE: f32 = 1e-5;
-        let mut short = WeightTween::at(0.0);
-        short.set_curve(LINE, false);
-        assert_eq!(short.update(SHORT_STEP), 0.0, "a short step: the Bezier's y at s = 0");
-        let mut long = WeightTween::at(0.0);
-        long.set_curve(LINE, false);
-        assert!(
-            (long.update(LONG_STEP) - LONG_STEP).abs() < TOLERANCE,
-            "a long step: x = 0.15 is s = 0.5, y = 0.15"
-        );
-        let mut incoming = WeightTween::at(0.0);
-        incoming.set_curve(LINE, true);
-        assert!(
-            (incoming.update(PAST_THE_END) - (1.0 - LAST_WEIGHT)).abs() < TOLERANCE,
-            "past the end: one minus the last weight"
-        );
-        assert!(!incoming.is_out());
+        assert_eq!(c.update(1.0), 0.3);
     }
 }

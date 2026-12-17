@@ -235,8 +235,8 @@ impl Glance {
             return;
         }
         if self.next >= 1 {
-            // The float dt times the double 1000 (0x006CAF47), truncated (`_ftol2_sse` 0x008E34F0).
-            self.next -= (f64::from(dt) * 1000.0) as i32;
+            // The float dt times the double 1000 (0x006CAF47), rounded to a float, truncated (`_ftol2_sse` 0x008E34F0).
+            self.next -= crate::ai::ai_slice::ms_of(dt) as i32;
             return;
         }
         let roll = rng.random_below(100) as i32;
@@ -254,9 +254,8 @@ impl Glance {
     /// to 0.6, the shared stream's unit), against whether the aim had one (+0x130, [`Aim::is_aimed`], which a far
     /// update's `SetTargetPosition` clears too), and set on the parts (`SetTurnSpeedMultiplier` 0x006C9F10); then the
     /// target is the aim's (`SetTargetPosition` 0x006CA100 at 0x006CB2FC). Returns the multiplier when one was drawn.
-    /// The two globals are floats and so is the unit (stored as one at 0x006CB221 and 0x0053DF1A), but their
-    /// difference, its product with the unit and the sum are carried in double (the `FSTP double` at 0x006CB1EE,
-    /// 0x006CB229, 0x006CB2AE and 0x006CB2BE) and rounded to a float once, at the end (0x006CB247, 0x006CB2DC).
+    /// Each step rounds to 24 bits, including the intermediates stored in double slots at 0x006CB1EE,
+    /// 0x006CB229, 0x006CB2AE and 0x006CB2BE.
     pub fn acquire(
         &self,
         aim: &mut Aim,
@@ -265,9 +264,7 @@ impl Glance {
         globals: &Globals,
         rng: &mut Randoms,
     ) -> Option<f32> {
-        let between = |(least, most): (f32, f32), unit: f32| {
-            (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
-        };
+        let between = |(least, most): (f32, f32), unit: f32| least + (most - least) * unit;
         let had = aim.is_aimed();
         let changed = if !had && target.is_some() {
             Some(between(globals.look_speed, rng.look_at_unit()))

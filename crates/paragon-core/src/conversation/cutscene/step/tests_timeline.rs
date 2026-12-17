@@ -5,12 +5,12 @@ use super::super::{
 };
 use super::{FLAT, Noisy, Still, Travel, action, actor, gad_clip, near, placed, same_turn};
 use crate::conversation::cutscene::actions::ActionKind;
-use crate::conversation::cutscene::actor::{camera_target_turn, get_stage_local_orientation, get_stage_local_position};
+use crate::conversation::cutscene::actor::get_stage_local_orientation;
 use crate::conversation::cutscene::actor_gads::Extended;
 use crate::conversation::cutscene::actor_realign::Realign;
+use crate::conversation::cutscene::euler;
 use crate::conversation::cutscene::follower_ani_hack::PoseTimer;
 use crate::conversation::cutscene::tests_support::{FakeHost, NOWHERE, cut};
-use crate::conversation::cutscene::{OFFSET_FADE, euler};
 use crate::math::{Quat, Vec3};
 
 /// 0x007D8610 at 0x007D863B and 0x007D624C: the first crossing of 20 takes the pose clip's length, and a clip of no
@@ -209,8 +209,7 @@ fn update_between_categories_0x007d8610_resets_to_neutral_from_a_previous_pose_a
     assert!(state.reset_to_neutral_due);
     assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
     assert!(!state.realign_due, "no head tracking: no realign");
-    let under = crate::conversation::cutscene::actor_realign::SEEK_NEAR as f32;
-    assert!(f64::from(under) < crate::conversation::cutscene::actor_realign::SEEK_NEAR);
+    let under = 1.0e-4;
     let mut state = posed(None, Some(3));
     update_between_categories(&scene, 0, (20, 21), under, &[None], &mut state, &mut player);
     assert!(state.reset_to_neutral_due, "the float 1e-4 is under the double");
@@ -245,17 +244,33 @@ fn a_head_tracking_actor_sets_its_start_flags_and_no_skip() {
 /// any time, the start flag not; without it a later time sets neither.
 #[test]
 fn update_between_categories_0x007d8610_a_live_realign_cont_sets_the_offset() {
-    for cont in [true, false] {
-        let mut tracking = action(ActionKind::Headtracking, 30, 1.0, 5.0);
+    let track = |start, stop, cont| {
+        let mut tracking = action(ActionKind::Headtracking, 30, start, stop);
         tracking.realign_continue = cont;
-        let actors = [actor(7, vec![tracking])];
+        tracking
+    };
+    let miss = || track(5.0, 6.0, true);
+    let off = || track(0.0, 10.0, false);
+    let hit = || track(1.0, 2.0, true);
+    let mut other = action(ActionKind::CameraFov, 30, 0.0, 5.0);
+    other.realign_continue = true;
+    for (actions, time, cont) in [
+        (vec![track(1.0, 5.0, true)], 2.0, true),
+        (vec![track(1.0, 5.0, false)], 2.0, false),
+        (vec![miss(), off(), hit()], 1.5, true),
+        (vec![hit(), miss()], 1.5, true),
+        (vec![miss(), off()], 1.5, false),
+        (vec![], 1.5, false),
+        (vec![other], 1.5, false),
+    ] {
+        let actors = [actor(7, actions)];
         let scene = Ctx {
             has_look_at: &[true],
             ..cut(&actors, &Still)
         };
         let mut state = ActorState::default();
         let mut player = PlayerState::default();
-        update_between_categories(&scene, 0, (20, 21), 2.0, &[None], &mut state, &mut player);
+        update_between_categories(&scene, 0, (20, 21), time, &[None], &mut state, &mut player);
         assert_eq!(state.realign.offset, cont);
         assert!(!state.realign.start);
     }
@@ -317,11 +332,12 @@ fn update_between_categories_0x007d8610_turns_an_actor_to_its_camera_target() {
         &mut state,
         &mut player,
     );
-    let local = |p: Vec3| get_stage_local_position(p, stage.0, stage.1);
-    let expected =
-        stage.1 * camera_target_turn(local(own), local(target), get_stage_local_orientation(rolled, stage.1));
     let turn = state.orientation.expect("turned");
-    assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
+    // The world-space displacement is (2, 3, 4), with length sqrt(29).
+    assert!(
+        near(turn.rotate(Vec3::Y), Vec3::new(0.371_390_67, 0.557_086, 0.742_781_34)),
+        "{turn:?}"
+    );
     let local_turn = get_stage_local_orientation(turn, stage.1);
     assert!((local_turn.roll() - 20.0).abs() < 1e-3, "{}", local_turn.roll());
 }
@@ -411,15 +427,15 @@ fn update_between_categories_0x007d8610_fades_the_conversation_offset_onto_the_c
     let own = stage.1 * Quat::from_rotation_z(0.3);
     let mut state = placed(Vec3::ZERO, own);
     let mut player = camera_player();
-    let half = OFFSET_FADE / 2.0;
+    let half = 3.0 / 2.0;
     update_between_categories(&scene, 0, (49, 50), half, &[None], &mut state, &mut player);
     assert!(near(player.offset, Vec3::new(15.0, 5.0, 0.0)), "{:?}", player.offset);
-    let expected = stage.1 * (Quat::from_rotation_z(0.3) * euler(15.0, 5.0, 0.0));
+    let expected = Quat::from_xyzw(0.323_705_4, -0.070_294_1, 0.268_16, 0.904_634_6);
     let turn = state.orientation.expect("turned");
     assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
     let mut state = placed(Vec3::ZERO, own);
     let mut player = camera_player();
-    update_between_categories(&scene, 0, (49, 50), OFFSET_FADE, &[None], &mut state, &mut player);
+    update_between_categories(&scene, 0, (49, 50), 3.0, &[None], &mut state, &mut player);
     assert_eq!(player.offset, Vec3::ZERO);
     assert!(same_turn(state.orientation.expect("kept"), own));
     // An actor no action has turned yet is turned from where it was bound.
@@ -445,7 +461,7 @@ fn update_between_categories_0x007d8610_past_the_fade_zeroes_the_offset_alone() 
         ..cut(&actors, &Still)
     };
     let q = Quat::from_rotation_z(0.3);
-    for t in [OFFSET_FADE + 0.01, f32::NAN] {
+    for t in [3.0 + 0.01, f32::NAN] {
         let mut state = placed(Vec3::ZERO, q);
         let mut player = camera_player();
         update_between_categories(&scene, 0, (49, 50), t, &[None], &mut state, &mut player);
@@ -508,13 +524,13 @@ fn update_between_categories_0x007d8610_turns_by_the_offset_after_the_re_aim() {
         &mut state,
         &mut player,
     );
-    let aimed = camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
-    let expected = aimed * euler(30.0, 0.0, 0.0);
+    // Facing -X adds a quarter turn to the incoming 30 degrees.
+    let expected = Quat::from_rotation_z(120f32.to_radians());
     let turn = state.orientation.expect("turned");
     assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
 }
 
-/// `Actor::Advance` (0x007DA1E0) of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
+/// Core's [`advance`] of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
 /// `play_all` the step's flag.
 fn advance_at(actors: &[Actor], host: &dyn Host, t: f32, play_all: bool, state: &mut ActorState) {
     advance(
@@ -608,40 +624,30 @@ fn actor_advance_0x007da1e0_crosses_between_the_actions_in_file_order() {
     );
 }
 
-/// 0x007DA382..0x007DA395: an action whose start is past the time plus 1e-4 is not updated; at its start it is.
+/// 0x007DA382..0x007DA3D5 compares both ends with a 1e-4 allowance. Any unordered comparison skips the action.
 #[test]
-fn actor_advance_0x007da1e0_updates_no_action_before_its_start() {
+fn actor_advance_updates_only_actions_within_the_live_window() {
     let host = curves_at(45.0);
-    for (start, updated) in [(1.0, true), (1.000_09, true), (1.0001, false), (2.0, false)] {
-        let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, start, 5.0)])];
-        let mut state = ActorState::default();
-        advance_at(&actors, &host, 1.0, true, &mut state);
-        assert_eq!(state.fov.is_some(), updated, "start {start}");
-    }
-}
-
-/// 0x007DA3C2..0x007DA3D5: an action is updated at its stop and within 1e-4 past it, not later.
-#[test]
-fn actor_advance_0x007da1e0_updates_an_action_up_to_its_stop() {
-    let host = curves_at(45.0);
-    let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, 0.0, 1.0)])];
-    for (t, updated) in [(1.0, true), (1.000_09, true), (1.0001, false), (1.5, false)] {
-        let mut state = ActorState::default();
-        advance_at(&actors, &host, t, true, &mut state);
-        assert_eq!(state.fov.is_some(), updated, "t {t}");
-    }
-}
-
-/// 0x007DA392 and 0x007DA3D5: a NaN start, stop or time is not live, so the action is not updated.
-#[test]
-fn actor_advance_0x007da1e0_updates_nothing_at_a_nan() {
-    let host = curves_at(45.0);
-    for (start, stop, t) in [(f32::NAN, 5.0, 1.0), (0.0, f32::NAN, 1.0), (0.0, 5.0, f32::NAN)] {
+    for (start, stop, t, updated) in [
+        (1.0, 5.0, 1.0, true),
+        (1.000_09, 5.0, 1.0, true),
+        (1.0001, 5.0, 1.0, true),
+        (2.0, 5.0, 1.0, false),
+        (0.0, 1.0, 1.0, true),
+        (0.0, 1.0, 1.000_09, true),
+        (0.0, 1.0, 1.0001, true),
+        (0.0, 1.0, 1.5, false),
+        (f32::NAN, 5.0, 1.0, false),
+        (0.0, f32::NAN, 1.0, false),
+        (0.0, 5.0, f32::NAN, false),
+    ] {
         let actors = [actor(7, vec![action(ActionKind::CameraFov, 10, start, stop)])];
         let mut state = ActorState::default();
         advance_at(&actors, &host, t, true, &mut state);
-        assert_eq!(state.fov, None);
-        assert!(state.updated.is_empty());
+        assert_eq!(state.fov.is_some(), updated, "{start}..{stop} at {t}");
+        if !updated {
+            assert!(state.updated.is_empty());
+        }
     }
 }
 
@@ -678,7 +684,7 @@ fn actor_advance_0x007da1e0_hands_each_update_its_time_since_its_start() {
     let mut state = ActorState::default();
     advance_at(&actors, &host, 1.5, true, &mut state);
     let x = state.position.expect("shaken").x;
-    assert!((49.0..=51.0).contains(&x), "{x}");
+    assert_eq!(x, 50.0);
 }
 
 /// 0x007DA4AA: the first-update byte is cleared only for an action updated: one not live yet keeps it, and is first
@@ -700,18 +706,15 @@ fn actor_advance_0x007da1e0_marks_only_the_updated_actions() {
     assert_eq!(state.updated, [0, 1].into_iter().collect());
 }
 
-/// Multi-substep host: every curve returns `time`, and `room_at` encodes the integer X+Y+Z coordinate.
-struct RampAndRooms;
-
-impl FakeHost for RampAndRooms {
+/// The target moves from +Y to +X so a stale position changes the camera's aim.
+struct MovingTarget;
+impl FakeHost for MovingTarget {
     fn value(&self, _actor: usize, _action: usize, curve: usize, time: f32) -> f32 {
-        // Curve 0/1/2 = X/Y/Z. Use `time` for each axis; for actor 2's flat-Z test, handled by custom host below.
-        let _ = curve;
-        time
-    }
-
-    fn room_at(&self, place: Vec3) -> Option<i32> {
-        Some((place.x.round() as i32) * 100 + (place.y.round() as i32) * 10 + (place.z.round() as i32))
+        match curve {
+            0 => time - 1.0,
+            1 => 2.0 - time,
+            _ => 0.0,
+        }
     }
 }
 
@@ -731,48 +734,24 @@ fn step_substeps_respects_actor_order_and_same_substep_position_visibility() {
     };
     let target = actor(20, vec![action(ActionKind::MoveSpline, 10, 0.0, 5.0), target_cut]);
     let actors = [camera, target];
-    let ctx = cut(&actors, &RampAndRooms);
-
-    // Order [1, 0]: target advances before camera in each substep, so camera wins MakeActiveCamera at t=2.0
-    // and aims at target's t=2.0 position (2, 2, 2) within the same substep.
-    let mut states_target_first = vec![ActorState::default(), ActorState::default()];
-    let mut player_target_first = PlayerState::default();
-    let mut positions = StepPositions::default();
-    step_substeps(
-        &ctx,
-        &[1, 0],
-        &[1.0, 2.0],
-        true,
-        &mut positions,
-        &mut states_target_first,
-        &mut player_target_first,
-    );
-    assert_eq!(player_target_first.camera_id, Some(10));
-    let expected_at_2 = camera_target_turn(Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0), Quat::IDENTITY);
-    assert!(
-        same_turn(states_target_first[0].orientation.expect("aimed"), expected_at_2),
-        "camera after target sees target's new position at t=2.0"
-    );
-
-    // Order [0, 1]: camera advances before target, so target wins MakeActiveCamera at t=2.0 and camera at t=2.0
-    // still sees target's position from the earlier substep t=1.0 (1, 1, 1).
-    let mut states_cam_first = vec![ActorState::default(), ActorState::default()];
-    let mut player_cam_first = PlayerState::default();
-    step_substeps(
-        &ctx,
-        &[0, 1],
-        &[1.0, 2.0],
-        true,
-        &mut positions,
-        &mut states_cam_first,
-        &mut player_cam_first,
-    );
-    assert_eq!(player_cam_first.camera_id, Some(20));
-    let expected_at_1 = camera_target_turn(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
-    assert!(
-        same_turn(states_cam_first[0].orientation.expect("aimed"), expected_at_1),
-        "camera before target sees target's previous-substep position at t=1.0"
-    );
+    let ctx = cut(&actors, &MovingTarget);
+    for (order, expected_camera, forward) in [([1, 0], 10, Vec3::X), ([0, 1], 20, Vec3::Y)] {
+        let mut states = [ActorState::default(), ActorState::default()];
+        let mut player = PlayerState::default();
+        step_substeps(
+            &ctx,
+            &order,
+            &[1.0, 2.0],
+            true,
+            &mut StepPositions::default(),
+            &mut states,
+            &mut player,
+        );
+        assert_eq!(player.camera_id, Some(expected_camera));
+        let turn = states[0].orientation.expect("aimed");
+        assert!(near(turn.rotate(Vec3::Y), forward), "{order:?} {turn:?}");
+        assert!(near(turn.rotate(Vec3::Z), Vec3::Z));
+    }
 }
 
 /// The room pass (0x007DD770) and pre-step realign reset in `step_substeps`:

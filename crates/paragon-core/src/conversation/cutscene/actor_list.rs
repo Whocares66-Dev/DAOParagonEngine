@@ -18,7 +18,7 @@ use crate::math::Vec3;
 /// times (an actor's follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor
 /// 0x007DFC60, and its clip's length, which `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a
 /// positive length: 0x007D8CED; `actor::follower_pose_end`), the whole sorted ascending, and `t` itself added when
-/// there is none or the last is more than 1e-4 ([`SEEK_NEAR`], a double, the sum not rounded to a float) below it.
+/// there is none or the last is more than 1e-4 ([`SEEK_NEAR`]) below it.
 /// `before` is the window's start (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, 0x007DA145..0x007DA154): the time
 /// less the step's seconds (`Step`'s `dt`, the clock's
 /// [`ClockStep::dt`](crate::conversation::cutscene::clock::ClockStep::dt)), rounded to a float, which each actor's
@@ -46,12 +46,9 @@ pub fn step_times(
     }
     extra.into_iter().for_each(&mut add);
     times.sort_unstable_by(f32::total_cmp);
-    // `FADD double [0x00B10B98]` at 0x007DA1B7, the sum compared unrounded with `t` (`FCOMPP`, `TEST AH, 0x41` at
+    // `FADD double [0x00B10B98]` at 0x007DA1B7, the rounded sum compared with `t` (`FCOMPP`, `TEST AH, 0x41` at
     // 0x007DA1C6).
-    if times
-        .last()
-        .is_none_or(|&last| f64::from(last) + SEEK_NEAR < f64::from(t))
-    {
+    if times.last().is_none_or(|&last| last + SEEK_NEAR < t) {
         times.push(t);
     }
     times
@@ -108,14 +105,6 @@ pub fn move_henchman_actors_to_end(tags: &[String]) -> Vec<usize> {
     order
 }
 
-/// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0): the actors with a crust parent (+0x508 not -1) go to the end of
-/// the list in their order.
-pub fn move_crust_actors_to_end(has_crust: &[bool]) -> Vec<usize> {
-    let (mut order, crust): (Vec<usize>, Vec<usize>) = (0..has_crust.len()).partition(|&i| !has_crust[i]);
-    order.extend(crust);
-    order
-}
-
 /// `CutscenePlayer::SortActors` (0x007E2D70): the actors in an order where each follows the actors it depends on
 /// (`Actor::CollectDependencies` 0x007D7180: a LinkToActor's target; `deps[a]` are the indices actor `a` waits for),
 /// each round taking the first actor with none left and removing it from the rest's lists; then the first actor with
@@ -163,7 +152,8 @@ pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[
 
 /// The order a cut's actors are bound in, as the player's list (+0x1CC) stands when its state 1 binds them
 /// (`CutscenePlayer:: Update` 0x007E3D30, state 0 at 0x007E3DD8 and 0x007E3DDF): [`move_henchman_actors_to_end`], then
-/// [`move_crust_actors_to_end`] over what that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it
+/// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0) over what that left: the actors with a crust parent (+0x508 not
+/// -1) go to the end, each group in its order (the stable sort). `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it
 /// has a crust parent; each answer is a list of the actors' indices.
 pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
     let mut moved = move_henchman_actors_to_end(tags);

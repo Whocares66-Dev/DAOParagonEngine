@@ -14,7 +14,7 @@ struct Entry {
 }
 
 /// When a save is written, the module shall immediately write as its entry the current list, the controlled creature's
-/// area and that creature, a post-campaign save taking table 0x120's cells. [`CCModule::WriteToSave` 0x005FEC20:
+/// area and that creature, a post-campaign save taking table 0x120's cells. [`CCModule::WriteToSave` 0x005FEC00:
 /// 0x005FECDC..0x005FED02, 0x005FED07..0x005FED34, 0x005FED7A..0x005FEDC7, 0x005FED7E, 0x005FEDAF, 0x005FEDF5,
 /// 0x005FEE0A]
 #[test]
@@ -43,7 +43,7 @@ fn a_saves_entry_is_the_current_list_and_the_controlled_creatures_area() {
 }
 
 /// If a save is written with no current list, no controlled creature or one in no area, then the module shall
-/// immediately write its own entry, whatever the post-campaign table holds. [`CCModule::WriteToSave` 0x005FEC20:
+/// immediately write its own entry, whatever the post-campaign table holds. [`CCModule::WriteToSave` 0x005FEC00:
 /// 0x005FEC91, 0x005FECA8, 0x005FECD6, each `JZ 0x005fee3f`]
 #[test]
 fn with_no_list_or_no_controlled_creature_in_an_area_the_entry_is_the_modules_own() {
@@ -73,7 +73,7 @@ struct Record {
     kind: i32,
     table: bool,
     missing: &'static [usize],
-    record: Option<([f32; 3], Vec3)>,
+    record: Option<([f32; 3], [f32; 4])>,
 }
 
 /// When a post-campaign save is written, the area transition shall immediately write the hero's record at table 0x120
@@ -81,11 +81,12 @@ struct Record {
 /// state 5: 0x006C66E2, 0x006C66E6, 0x006C677B, `FLDZ` 0x006C6781, 0x006C67DC, 0x006C6830]
 #[test]
 fn a_post_campaign_save_writes_the_heros_record_at_the_tables_place() {
-    let table_turn = Vec3::new(0.0, 1.0, 0.0);
+    // +Y has zero bearing (Vector3::ToAngle 0x004EE570), so the saved turn is the identity.
+    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
     #[rustfmt::skip]
     let rows = [
-        Record { name: "the table's place", kind: POST_CAMPAIGN, table: true, missing: &[], record: Some(([10.0, 20.0, 3.0], table_turn)) },
-        Record { name: "y and z missing", kind: POST_CAMPAIGN, table: true, missing: &[1, 2], record: Some(([10.0, 0.0, 0.0], table_turn)) },
+        Record { name: "the table's place", kind: POST_CAMPAIGN, table: true, missing: &[], record: Some(([10.0, 20.0, 3.0], IDENTITY)) },
+        Record { name: "y and z missing", kind: POST_CAMPAIGN, table: true, missing: &[1, 2], record: Some(([10.0, 0.0, 0.0], IDENTITY)) },
         Record { name: "no table", kind: POST_CAMPAIGN, table: false, missing: &[], record: None },
         Record { name: "a manual save", kind: crate::save::ask::SaveKind::Manual.number(), table: true, missing: &[], record: None },
         Record { name: "an auto save", kind: 1, table: true, missing: &[], record: None },
@@ -95,9 +96,13 @@ fn a_post_campaign_save_writes_the_heros_record_at_the_tables_place() {
         let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
         let cells = row
             .table
-            .then(|| post_campaign_place([10.0, 20.0, 3.0], table_turn.to_array(), row.missing));
-        let want = row.record.map(|(at, turn)| (at, saved_turn(turn)));
-        assert_eq!(hero_record(&mut w, row.kind, cells.as_ref()), want, "{}", row.name);
+            .then(|| post_campaign_place([10.0, 20.0, 3.0], [0.0, 1.0, 0.0], row.missing));
+        assert_eq!(
+            hero_record(&mut w, row.kind, cells.as_ref()),
+            row.record,
+            "{}",
+            row.name
+        );
         if row.record.is_none() {
             assert!(waiting_for(&w, trigger).is_empty(), "{}: the hero not moved", row.name);
         }
@@ -105,11 +110,7 @@ fn a_post_campaign_save_writes_the_heros_record_at_the_tables_place() {
     let (mut w, _) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
     let empty = crate::test_support::TableRows::default();
     let record = hero_record(&mut w, POST_CAMPAIGN, Some(&empty));
-    assert_eq!(
-        record,
-        Some(([0.0; 3], saved_turn(Vec3::ZERO))),
-        "an empty table: every cell 0"
-    );
+    assert_eq!(record, Some(([0.0; 3], IDENTITY)), "an empty table: every cell 0");
 }
 
 /// A row of the post-campaign move: where the hero stands, and the trigger's events the move and the move back queue.

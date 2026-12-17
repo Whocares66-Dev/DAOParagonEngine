@@ -36,8 +36,7 @@ try {
         if ($Lint) { throw 'lint failed' }
         Write-Host 'lint: flags above are warnings (-Lint makes them fail)' -ForegroundColor Yellow
     }
-    # One port per exe function (tools/check_ports.py): a second function claiming an exe function, or a baseline left
-    # above today's count, fails. No build needed.
+    # Reject duplicate owners and missing or duplicated delegated pieces before compiling.
     Write-Host '== one port per exe function' -ForegroundColor Cyan
     & python tools/check_ports.py
     if ($LASTEXITCODE -ne 0) { throw 'duplicated port' }

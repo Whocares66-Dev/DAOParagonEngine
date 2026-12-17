@@ -51,17 +51,16 @@ pub fn steps_take_new_instances(m: &Materials) -> bool {
 /// A foley's event (clip event 17, `CCCreature::BuildMovementSoundKey` 0x0069E7F0 into `LookupSoundEventPaths` case 2):
 /// the armour's row (+0x930) of sound_movement_foley (table 0x97) under the column the event's text names, the text cut
 /// of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C) before it is lowercased into the column's hash
-/// ([`Data`]'s columns ignore case). A text of nothing but spaces and tabs, the empty one among them, makes the exe's
-/// trim throw: none, and nothing plays.
+/// ([`Data`]'s columns ignore case). A text of nothing but spaces and tabs is the empty column, which no table has.
 pub fn foley(data: &dyn Data, m: &Materials, text: &str) -> Option<String> {
-    cell_text(data, "sound_movement_foley", m.armour, trim(text, &SPACE_AND_TAB)?)
+    cell_text(data, "sound_movement_foley", m.armour, trim(text, &SPACE_AND_TAB))
 }
 
 /// A body fall's two events (clip event 18): the ground's row under the creature's size, and under its armour's label.
 pub fn bodyfall(data: &dyn Data, m: &Materials, surface: i32) -> [Option<String>; 2] {
     [
         cell_text(data, "sound_bodyfall_creat_size", surface, &m.size),
-        material_column(data, m.armour).and_then(|l| cell_text(data, "sound_bodyfall_foley", surface, &l)),
+        cell_text(data, "sound_bodyfall_foley", surface, &material_column(data, m.armour)),
     ]
 }
 
@@ -73,16 +72,16 @@ pub fn weapon_action(data: &dyn Data, m: &Materials, left: bool, column: &str) -
 
 /// The vegetation's rustle (`CCCreature::UpdateVegetationSound` 0x006A5510): the vegetation's row under the creature's
 /// size.
-pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<String> {
-    cell_text(data, "sound_vegetation_type", vegetation, &m.size)
+pub fn vegetation(data: &dyn Data, size: &str, vegetation: i32) -> Option<String> {
+    cell_text(data, "sound_vegetation_type", vegetation, size)
 }
 
 /// A placeable's own sound (clip event 27, `CCPlaceable::OnAnimationEvent` 0x0074C360): its placeable_types row under
 /// the column the event's text names (`ClosedToOpened`). An empty text plays nothing (0x0074C3DD). The text is cut of
 /// spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x0074C43A) before it is lowercased into the
 /// column's hash (0x0074C459, 0x0074C47A; [`Data`]'s columns ignore case), and the row is the appearance's word
-/// (+0x4F0, 0x0074C47F); a row without the cell plays nothing (0x0074C491). A text of nothing but spaces and tabs makes
-/// the exe's trim throw: none, and nothing plays.
+/// (+0x4F0, 0x0074C47F); a row without the cell plays nothing (0x0074C491). A text of nothing but spaces and tabs is
+/// not empty: it passes the test and trims to the empty column.
 ///
 /// Left: event 13 on a door (+0x638 == 1) clears +0x6B0 (0x0074C6E6) before it goes on to `CCObject::OnAnimationEvent`
 /// (0x00694EE0), as every event but 27 does. No function stores a non-zero value there (the one other writer is the
@@ -90,5 +89,8 @@ pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<Str
 /// `CPhysicsTriggerReport::OnTrigger` (0x007E97A7), always finds 0 and the clear changes nothing: no state is kept for
 /// it.
 pub fn placeable_sound(data: &dyn Data, appearance: i32, text: &str) -> Option<String> {
-    cell_text(data, "placeable_types", appearance, trim(text, &SPACE_AND_TAB)?)
+    if text.is_empty() {
+        return None;
+    }
+    cell_text(data, "placeable_types", appearance, trim(text, &SPACE_AND_TAB))
 }

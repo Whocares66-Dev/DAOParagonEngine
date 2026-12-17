@@ -10,9 +10,10 @@
 //!
 //! As DAOLib read the loader's callers: `Core` at start; each enabled add-in's `<uid>_c` as the add-ins are enabled,
 //! then each offer's; as a campaign loads, each package its `.cif` lists, each add-in's and offer's `<uid>` that
-//! extends the campaign, and last the campaign's own name. Leaving the campaign unloads its tables by name
-//! ([`TalkTables::unload`]). The hero's gender is set ([`TalkTables::set_gender`]) as a game loads, as the party's
-//! leader changes and as a creature's appearance is set to a gender.
+//! extends the campaign, and last the campaign's own name. Vanilla unloads tables by name ([`TalkTables::unload`]).
+//! Paragon replaces the entire list on campaign changes through `paragon_data::talk_tables::Talks::reload`.
+//! The hero's gender is set ([`TalkTables::set_gender`]) as a game loads, as the party's leader changes and as a
+//! creature's appearance is set to a gender.
 //!
 //! # Where DAOLib differs
 //!
@@ -138,10 +139,9 @@ impl TalkTables {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tlk::tests::tlk_bytes;
 
     fn table(strings: &[(u32, Option<&str>)]) -> Arc<tlk::Table> {
-        Arc::new(tlk::Table::parse(tlk_bytes(strings.len() + 2, strings)).unwrap())
+        Arc::new(tlk::Table::parse(tlk::encode(strings)).unwrap())
     }
 
     /// Files by name, found in any case.
@@ -163,61 +163,46 @@ mod tests {
         list.load_tables(name, language, has, open)
     }
 
-    /// Which file each entry is: its table's text for id 1.
-    fn loaded(list: &TalkTables) -> Vec<(String, bool, String)> {
-        list.entries()
-            .iter()
-            .map(|e| (e.name.clone(), e.female, e.table.find_string(1).unwrap_or_default()))
-            .collect()
-    }
-
-    fn row(name: &str, female: bool, file: &str) -> (String, bool, String) {
-        (name.to_owned(), female, file.to_owned())
-    }
-
-    /// A name shall load its table of the game's language and then that language's female table, each under the
-    /// name, at the end of the list.
+    /// CTlkTable::LoadTables (0x004E5A80) chooses one language for both files. The female file
+    /// can only be added after the plain table loads, and only in that table's language.
     #[test]
-    fn a_name_loads_its_languages_table_then_its_female_table() {
-        let files = files(&["core_fr-fr.tlk", "core_fr-fr_f.tlk", "core_en-us.tlk"]);
-        let mut list = TalkTables::new();
-        assert!(load(&mut list, &files, "Core", "fr-fr"));
-        assert_eq!(
-            loaded(&list),
-            [
-                row("Core", false, "core_fr-fr.tlk"),
-                row("Core", true, "core_fr-fr_f.tlk")
-            ]
-        );
-    }
-
-    /// Where the language has no table of the name, the en-us table shall be loaded, and the female table looked for
-    /// in en-us alone.
-    #[test]
-    fn a_missing_language_falls_back_to_en_us_for_both_tables() {
-        let files = files(&["core_en-us.tlk", "core_de-de_f.tlk"]);
-        let mut list = TalkTables::new();
-        assert!(load(&mut list, &files, "core", "de-de"));
-        assert_eq!(loaded(&list), [row("core", false, "core_en-us.tlk")]);
-    }
-
-    /// Where the language has a plain table but no female table, en-us's female table shall not be loaded in its place.
-    #[test]
-    fn a_localized_plain_table_does_not_fall_back_to_en_us_female_table() {
-        let files = files(&["core_fr-fr.tlk", "core_en-us.tlk", "core_en-us_f.tlk"]);
-        let mut list = TalkTables::new();
-        assert!(load(&mut list, &files, "core", "fr-fr"));
-        assert_eq!(loaded(&list), [row("core", false, "core_fr-fr.tlk")]);
-        assert_eq!(list.entries()[0].file, "core_fr-fr.tlk");
-    }
-
-    /// Where no plain table of the name is loaded, nothing shall be, its female table neither, and the load says so.
-    #[test]
-    fn no_plain_table_loads_no_female_table() {
-        let files = files(&["mod_en-us_f.tlk"]);
-        let mut list = TalkTables::new();
-        assert!(!load(&mut list, &files, "mod", "en-us"));
-        assert!(list.entries().is_empty());
+    fn the_plain_table_selects_the_language_for_both_tables() {
+        for (name, language, available, expected) in [
+            (
+                "Core",
+                "fr-fr",
+                &["core_fr-fr.tlk", "core_fr-fr_f.tlk", "core_en-us.tlk"][..],
+                &[("Core_fr-fr.tlk", false), ("Core_fr-fr_f.tlk", true)][..],
+            ),
+            (
+                "core",
+                "de-de",
+                &["core_en-us.tlk", "core_de-de_f.tlk"],
+                &[("core_en-us.tlk", false)],
+            ),
+            (
+                "core",
+                "fr-fr",
+                &["core_fr-fr.tlk", "core_en-us.tlk", "core_en-us_f.tlk"],
+                &[("core_fr-fr.tlk", false)],
+            ),
+            ("mod", "en-us", &["mod_en-us_f.tlk"], &[]),
+        ] {
+            let mut list = TalkTables::new();
+            assert_eq!(
+                load(&mut list, &files(available), name, language),
+                !expected.is_empty(),
+                "{available:?}"
+            );
+            assert_eq!(list.entries().len(), expected.len(), "{available:?}");
+            for (entry, &(file, female)) in list.entries().iter().zip(expected) {
+                assert_eq!(
+                    (entry.name.as_str(), entry.file.as_str(), entry.female),
+                    (name, file, female)
+                );
+                assert_eq!(entry.table.find_string(1).unwrap(), file.to_ascii_lowercase());
+            }
+        }
     }
 
     fn gendered() -> TalkTables {
@@ -273,7 +258,8 @@ mod tests {
         assert_eq!(list.get_string(4), None);
     }
 
-    /// Unloading a name shall remove every table loaded under it, compared with case, and leave the others.
+    /// Unloading a name shall remove every table loaded under it, compared with case, and leave the others
+    /// (`CTlkTable::UnloadFile` 0x004E4BD0, which the exe's module and add-in unmounts call).
     #[test]
     fn unloading_a_name_removes_its_tables_compared_with_case() {
         let mut list = gendered();

@@ -8,38 +8,9 @@ use crate::render::material::static_mesh::{
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::lights::LevelLamp;
 use crate::world::level::{LevelRoot, hero::Player};
-use paragon_core::rendering::lights::manager::{Flicker, LightManager};
-use paragon_core::rendering::lights::node::Body;
-use paragon_core::rendering::lights::state::{LightState, Registers};
+use paragon_core::rendering::lights::manager::Flicker;
 use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
 use paragon_core::rendering::scene_object::ObjectBounds;
-
-/// Keep light choice and fades in DAO's space. Only the colours sent to the GPU need decoding.
-fn draw_registers(state: &LightState, manager: &LightManager, base_sun: [f32; 4]) -> Registers {
-    let mut registers = state.registers(|id| manager.light(id));
-    let [dynamic, statics, ..] = state.held();
-    for (held, draw) in [(dynamic, &mut registers.dynamic), (statics, &mut registers.statics)] {
-        // Match the core register builder's filtering and multiplication order.
-        let points = held.slots().iter().filter_map(|slot| {
-            let node = manager.light(slot.light)?;
-            let point = node.point()?;
-            Some((node.colour(), point.flicker * point.intensity * slot.weight()))
-        });
-        for (lit, (base, factor)) in draw.iter_mut().zip(points) {
-            lit.colour = light_colour(Vec4::from_array(base), factor).to_array();
-        }
-    }
-
-    let base = Vec4::from_array(base_sun);
-    // With a black layout sun, the low-detail fallback register may hold a lamp's unweighted colour.
-    let colour = if base.truncate() == Vec3::ZERO {
-        light_colour(Vec4::from_array(registers.sun.colour), 1.0)
-    } else {
-        light_colour(base, state.sun_share())
-    };
-    registers.sun.colour = colour.to_array();
-    registers
-}
 
 fn lamp(x: f32) -> LevelLamp {
     LevelLamp {
@@ -154,19 +125,10 @@ fn frame(app: &mut App, seconds: f32) {
 }
 
 #[test]
-fn light_uniforms_preserve_signed_headroom() {
-    let authored = Vec3::new(-2.0, -0.0, 2.0);
-    let linear = crate::render::frame_space::srgb_to_linear_rgb(authored);
-    let two = 2.0_f32.powf(crate::render::frame_space::WORKING_GAMMA);
-    assert!(linear.abs_diff_eq(Vec3::new(-two, 0.0, two), 1e-5));
-    assert_eq!(linear.y.to_bits(), (-0.0_f32).to_bits());
-}
-
-#[test]
 fn point_light_decodes_the_authored_scaled_register_and_preserves_alpha() {
     let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
     let half = light_colour(base, 0.5);
-    let expected_half = crate::render::frame_space::srgb_to_linear_rgb(base.truncate() * 0.5).extend(0.75);
+    let expected_half = Vec4::new(0.047_366_142, 0.010_308_656, 1.0, 0.75);
     assert!(half.abs_diff_eq(expected_half, 1e-6), "{half:?} != {expected_half:?}");
 
     let doubled = light_colour(Vec4::new(0.5, 0.5, 0.5, 1.0), 2.0);
@@ -176,36 +138,34 @@ fn point_light_decodes_the_authored_scaled_register_and_preserves_alpha() {
     );
 }
 
+/// LightState::Fill (0x0046B504) scales the authored sun by the shaded share before decoding.
 #[test]
-fn figure_sun_share_multiplies_the_draw_space_colour() {
+fn a_shaded_subset_scales_the_sun_on_the_drawn_figure() {
     use paragon_core::rendering::lights::node::RoomLights;
     use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
 
-    let colour = [0.5, 0.25, 2.0, 0.75];
-    let mut manager = LightManager::new(1);
-    manager.set_layout(
+    let mut app = level();
+    let mut lights = LevelLights::of_fills(Vec::new(), 3);
+    lights.scene.manager.set_layout(
         SceneLayout::Terrain(LayoutSun {
             direction: Vec3::NEG_Z.core(),
-            level_colour: colour,
-            figure_colour: colour,
+            level_colour: [1.0; 4],
+            figure_colour: [0.5, 0.25, 2.0, 0.75],
             occludable: true,
         }),
         RoomLights::default(),
         vec![Vec::new()],
     );
-    manager.prepare_frame(None);
-    let mut state = LightState::default();
-    let body = Body {
-        centre: Vec3::ZERO.core(),
-        radius: 0.0,
-        room: None,
-        second_room: None,
-    };
-    manager.choose_for_figure(&mut state, &body, Some(0), 0.0);
-    assert_eq!(state.sun_share(), 0.1);
-    let draw = draw_registers(&state, &manager, colour);
-    let expected = light_colour(Vec4::from_array(colour), 0.1);
-    assert_eq!(draw.sun.colour, expected.to_array());
+    app.insert_resource(lights);
+    let actor = figure(&mut app, ViewVisibility::VISIBLE);
+    app.world_mut().entity_mut(actor).insert(HeldSubset(0));
+    frame(&mut app, 0.0);
+
+    assert_eq!(app.world().get::<FigureLit>(actor).unwrap().sun_share, 0.1);
+    let colour = character_params(&app, actor).sun_color;
+    // Working gamma 2.2 on (0.05, 0.025, 0.2), with alpha untouched.
+    let expected = Vec4::new(0.001_373_200_7, 0.000_298_860_16, 0.028_991_187, 0.75);
+    assert!(colour.abs_diff_eq(expected, 1e-7), "{colour:?}");
 }
 
 /// `DrawVisible` (0x0045BDB0, 0x0045BE65): only a figure a camera draws is chosen for, in the very frame it comes

@@ -8,7 +8,6 @@ use crate::scripting::commands::names::{
 };
 use crate::world::plots::flags::plot_flag;
 use crate::world::plots::flags::set_plot_flag;
-use crate::world::plots::flags::{GET_PLOT, SET_PLOT};
 
 const PROBE_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
 /// The probe plot's entry type.
@@ -63,99 +62,49 @@ fn probed() -> (World, Table, u32) {
     (w, scripts, owner)
 }
 
-/// A read or a set the plot script hears.
-#[derive(Clone, Copy)]
-enum Asked {
-    Read {
-        key: &'static str,
-        flag: i32,
-        asked: bool,
-    },
-    Set {
-        key: &'static str,
-        flag: i32,
-        value: bool,
-        asked: bool,
-    },
-}
-
-/// What the probe printed for `asked`, run in `w` with `owner` as the owner.
-fn printed_for(w: &mut World, scripts: &mut Table, owner: u32, asked: Asked) -> Vec<String> {
-    let mut f = plot_game(w, Some(scripts));
-    match asked {
-        Asked::Read { key, flag, asked } => {
-            plot_flag(&mut f.game, key, flag, owner, asked);
+/// RunPlotScript (0x0075BEA0) runs on the controlled creature. The probe prints the event type,
+/// creator, OBJECT_SELF, GUID, resref, flag, new value, old value, defined bit, entry type and owner.
+/// [GetPlotFlag 0x0075EA60, SetPlotFlag 0x0075F7E0]
+#[test]
+fn the_controlled_creature_hears_the_plot_event_and_its_arguments() {
+    // Read when value is None. Only stored flags need an explicit request for a script.
+    for (key, flag, value, kind, new, old, defined) in [
+        ("probe", 300, None, "28", "0", "0", "1"),
+        (PROBE_GUID, 300, None, "28", "0", "0", "1"),
+        ("probe", 300, Some(true), "27", "1", "0", "1"),
+        ("probe", 3, Some(false), "27", "0", "1", "0"),
+        ("probe", 127, Some(true), "27", "1", "0", "0"),
+        ("probe", 3, None, "28", "0", "0", "0"),
+        ("probe", 127, None, "28", "0", "0", "0"),
+        ("probe", 128, None, "28", "0", "0", "1"),
+    ] {
+        let (mut w, mut scripts, owner) = probed();
+        let controlled = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
+        w.party_state_mut().selection.put(&[controlled]);
+        let mut f = plot_game(&mut w, Some(&mut scripts));
+        let ask = flag < 128;
+        if let Some(set) = value {
+            set_plot_flag(&mut f.game, key, flag, set, owner, ask);
+        } else {
+            plot_flag(&mut f.game, key, flag, owner, ask);
         }
-        Asked::Set {
-            key,
-            flag,
-            value,
-            asked,
-        } => set_plot_flag(&mut f.game, key, flag, value, owner, asked),
-    }
-    f.game.take_printed()
-}
-
-/// When a plot's script is run, the plot manager shall immediately run it on the controlled creature, the event's
-/// creator, string 0 the GUID, string 1 the resref, int 5 the entry type, object 0 the owner.
-/// [RunPlotScript 0x0075BEA0; GetPlotFlag 0x0075EA60, SetPlotFlag 0x0075F7E0]
-#[test]
-fn the_plot_script_runs_on_the_controlled_creature_with_the_plots_names() {
-    struct Case {
-        name: &'static str,
-        asked: Asked,
-        kind: i32,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "a read by resref", asked: Asked::Read { key: "probe", flag: 300, asked: false }, kind: GET_PLOT },
-        Case { name: "a read by GUID", asked: Asked::Read { key: PROBE_GUID, flag: 300, asked: false }, kind: GET_PLOT },
-        Case { name: "a set", asked: Asked::Set { key: "probe", flag: 300, value: true, asked: false }, kind: SET_PLOT },
-    ];
-    for case in cases {
-        let (mut w, mut scripts, owner) = probed();
-        let a = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
-        w.party_state_mut().selection.put(&[a]);
-        let log = printed_for(&mut w, &mut scripts, owner, case.asked);
-        let (kind, a, owner) = (case.kind.to_string(), a.to_string(), owner.to_string());
-        let want = [
+        let controlled = controlled.to_string();
+        let flag_text = flag.to_string();
+        let owner_text = owner.to_string();
+        let expected = [
             kind,
-            a.clone(),
-            a,
-            PROBE_GUID.into(),
-            "probe".into(),
-            PROBE_TYPE.to_string(),
-            owner,
+            &controlled,
+            &controlled,
+            PROBE_GUID,
+            "probe",
+            &flag_text,
+            new,
+            old,
+            defined,
+            "7",
+            &owner_text,
         ];
-        // type, creator, OBJECT_SELF, string 0, string 1, int 5, object 0.
-        let got = [0, 1, 2, 3, 4, 9, 10].map(|i| log[i].clone());
-        assert_eq!(got, want, "{}", case.name);
-    }
-}
-
-/// When a plot's script is run, the plot manager shall immediately give it int 1 the flag, int 2 the new value, int 3
-/// the old (0 for a read or a defined flag), int 4 = 1 for a flag of 128 and up.
-/// [RunPlotScript 0x0075BEA0; GetPlotFlag 0x0075ECD0; SetPlotFlag 0x0075FA43, 0x0075F995]
-#[test]
-fn the_plot_script_hears_the_flag_its_new_value_its_old_and_whether_it_is_defined() {
-    struct Case {
-        name: &'static str,
-        asked: Asked,
-        ints: [&'static str; 4],
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "a stored set FALSE, its file's TRUE", asked: Asked::Set { key: "probe", flag: 3, value: false, asked: true }, ints: ["3", "0", "1", "0"] },
-        Case { name: "a stored set TRUE, never set", asked: Asked::Set { key: "probe", flag: 127, value: true, asked: true }, ints: ["127", "1", "0", "0"] },
-        Case { name: "a stored read of a TRUE flag", asked: Asked::Read { key: "probe", flag: 3, asked: true }, ints: ["3", "0", "0", "0"] },
-        Case { name: "the last stored flag read", asked: Asked::Read { key: "probe", flag: 127, asked: true }, ints: ["127", "0", "0", "0"] },
-        Case { name: "the first defined flag read", asked: Asked::Read { key: "probe", flag: 128, asked: false }, ints: ["128", "0", "0", "1"] },
-        Case { name: "a defined set TRUE", asked: Asked::Set { key: "probe", flag: 300, value: true, asked: false }, ints: ["300", "1", "0", "1"] },
-    ];
-    for case in cases {
-        let (mut w, mut scripts, owner) = probed();
-        let log = printed_for(&mut w, &mut scripts, owner, case.asked);
-        assert_eq!([&*log[5], &*log[6], &*log[7], &*log[8]], case.ints, "{}", case.name);
+        assert_eq!(f.game.printed(), expected, "{key}, flag {flag}, value {value:?}");
     }
 }
 

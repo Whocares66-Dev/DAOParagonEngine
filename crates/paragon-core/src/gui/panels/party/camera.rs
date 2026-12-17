@@ -67,7 +67,7 @@ const STAGE_DISTANCE_NARROW: f32 = 7.75;
 /// The same from an aspect of [`STAGE_WIDE_ASPECT`] up: `s_distanceWide` (0x00C0D708, loaded at 0x00767450).
 const STAGE_DISTANCE_WIDE: f32 = 7.0;
 /// The aspect from which the wide distance is taken: the double 1.6 at 0x00B010F0 (the `FCOMP` at 0x00767443).
-const STAGE_WIDE_ASPECT: f64 = 1.600000023841858;
+const STAGE_WIDE_ASPECT: f32 = 1.6;
 /// The stage camera's step along the hero's right, (F.y, -F.x, 0): `s_sideOffset` (0x00C0D70C, loaded at 0x007674AD),
 /// so it stands half a metre to the hero's left.
 const STAGE_SIDE_OFFSET: f32 = -0.5;
@@ -98,7 +98,7 @@ pub fn set_stage_camera(rig: &mut CameraRig, hero: (Vec3, Vec3), aspect: Option<
     rig.set_fov(STAGE_FIELD_OF_VIEW, 0.0, 0);
     let (place, facing) = hero;
     let distance = match aspect {
-        Some(a) if f64::from(a) >= STAGE_WIDE_ASPECT => STAGE_DISTANCE_WIDE,
+        Some(a) if a >= STAGE_WIDE_ASPECT => STAGE_DISTANCE_WIDE,
         _ => STAGE_DISTANCE_NARROW,
     };
     let right = Vec3::new(facing.y, -facing.x, 0.0);

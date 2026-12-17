@@ -5,8 +5,13 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{ChainView, ItemView};
 
 impl Tree {
-    /// How many members a list has (`GetNumMembers`): 0 for a path that is no list.
+    /// How many members a list or an object has (`GetNumMembers` 0x0051BE40, the attribute's `GetMemberCount`): an
+    /// object's whose members the tree models ([`Tree::member_names`]), else a list's; 0 for a path that is neither.
     pub fn count(&self, path: &str) -> usize {
+        let path = &*crate::gui::tree::token_path(path);
+        if let Some(names) = self.member_names(path) {
+            return names.len();
+        }
         match path {
             "WorldMap.PrimaryMap.Locations" => return self.worldmap.pins.len(),
             "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),
@@ -14,6 +19,7 @@ impl Tree {
             "Journal.PlotGivers" => return self.mapview.givers.len(),
             "Journal.PlotDestinations" => return self.mapview.destinations.len(),
             "MapNoteList.MapNotes" => return self.mapview.notes.len(),
+            "Paperdoll.SeededCharacters" => return self.paperdoll.seeded.len(),
             "Client.ModuleInfoList" => return self.module_infos.len(),
             "GameModePregame.CreditEntryNames" => return self.credit_entries.len(),
             _ => {}
@@ -57,6 +63,10 @@ impl Tree {
                 }
                 _ => None,
             })
+            .or_else(|| {
+                let (index, list) = path.strip_prefix("Paperdoll.SeededCharacters.")?.split_once('.')?;
+                self.paperdoll.seeded.get(index.parse::<usize>().ok()?)?.count(list)
+            })
             .or_else(|| self.chains_count(path))
             .or_else(|| match path {
                 "SaveLoad.SaveFileList" => Some(self.saves.files.len()),
@@ -84,17 +94,47 @@ impl Tree {
     /// item (`GUI.SelectedChar.Equipment.<slot>`, `GUIInventory.PartyBackpackView.<n>.Item`, `GUIStore.StoreView.<n>.Item`,
     /// `Party.Members.<i>.Equipment.<slot>`, `...RuneSlots.<k>`, etc.).
     fn item_list_count(&self, path: &str) -> Option<usize> {
-        let (_, tail) = path.rsplit_once('.')?;
-        matches!(tail, "Properties" | "PropertyPowers" | "RuneSlots")
-            .then(|| self.get(path).and_then(|v| v.parse().ok()).unwrap_or(0))
+        Self::item_list(path).map(|_| self.text(path).and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    /// The level-up's list by its token name ([`crate::gui::tree::lists::chain_kind`]; any other name is `SkillChains`'), a member
-    /// of it.
+    /// An item's list (`CCItem::RegisterDataTree` 0x007546F0: `Properties`, `PropertyPowers`, `RuneSlots`) a path ends
+    /// in: the item's path and the list's name.
+    pub(crate) fn item_list(path: &str) -> Option<(&str, &str)> {
+        path.rsplit_once('.')
+            .filter(|(_, list)| matches!(*list, "Properties" | "PropertyPowers" | "RuneSlots"))
+    }
+
+    /// `SetFromText` of an item's list (`ArrayFromText`, 0x005E4B20 for `Properties` and `PropertyPowers`, 0x00634DB0
+    /// for `RuneSlots`): the list emptied whatever the text, on every view of the item (one `CCItem` in the exe) and
+    /// of a rune of it. False where the path names no item's list.
+    pub(crate) fn clear_item_list(&mut self, path: &str) -> bool {
+        let Some((id, list)) = Self::item_list(path)
+            .and_then(|(item, list)| Some((self.text(&format!("{item}.ID"))?.parse().ok()?, list)))
+        else {
+            return false;
+        };
+        let list = list.to_owned();
+        self.backpack_items
+            .iter_mut()
+            .chain(&mut self.plot_items)
+            .chain(self.container.iter_mut().flat_map(|c| c.items.iter_mut()))
+            .chain(self.store.iter_mut().flat_map(|s| s.items.iter_mut()))
+            .chain(self.members.iter_mut().flat_map(|m| m.equipment.values_mut()))
+            .chain(self.outsider.iter_mut().flat_map(|m| m.equipment.values_mut()))
+            .chain(
+                self.upgrade
+                    .iter_mut()
+                    .flat_map(|u| u.backpack.iter_mut().chain(u.inactive.iter_mut().map(|(item, _)| item))),
+            )
+            .for_each(|item| item.clear_list(id, &list));
+        true
+    }
+
+    /// The level-up's list by its token name ([`crate::gui::tree::lists::chain_kind`]), a member of it; none for any
+    /// other name, which `ResolvePath` 0x005C6C80 finds no member for (the creature's Stats file only the three,
+    /// `RegisterCreatureAbilitiesAttributes` 0x0071AB10), so `GetAbilityAttributes` 0x00714570 answers nothing.
     pub fn chain(&self, list: &str, n: usize) -> Option<&ChainView> {
-        const SKILL_CHAINS: i32 = 3;
-        let kind = crate::gui::tree::lists::chain_kind(list).unwrap_or(SKILL_CHAINS);
-        self.chains.get(&kind)?.get(n)
+        self.chains.get(&crate::gui::tree::lists::chain_kind(list)?)?.get(n)
     }
 
     /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, the store's,

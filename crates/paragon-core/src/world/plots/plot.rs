@@ -14,7 +14,7 @@ use crate::world::game::Data;
 
 /// The first defined flag: one below it is stored, one at or above it is the plot script's (`cmp ebx, 0x7f` / `jle` at
 /// 0x0075EB5A in the read, 0x0075F944 in the set).
-pub const FIRST_DEFINED: i32 = 128;
+pub use paragon_formats::plot::FIRST_DEFINED;
 
 /// The entry type of a quest: its flags file journal entries (`SetPlotFlag` 0x0075FE23).
 pub const QUEST_TYPE: i32 = 1;

@@ -202,12 +202,22 @@ mod tests {
             version: 0,
             score: 1.0,
         };
-        state
-            .ambient
-            .choose(&[candidate(LightId(0))], 1, Pace::AtOnce, |_| true, 0.0);
-        state
-            .statics
-            .choose(&[candidate(LightId(1))], 3, Pace::AtOnce, |_| true, 0.0);
+        state.ambient.choose_scored(
+            [candidate(LightId(0))].into_iter(),
+            1,
+            Pace::AtOnce,
+            false,
+            |_| true,
+            0.0,
+        );
+        state.statics.choose_scored(
+            [candidate(LightId(1))].into_iter(),
+            3,
+            Pace::AtOnce,
+            false,
+            |_| true,
+            0.0,
+        );
         let registers = state.registers(|id| (id == LightId(0)).then_some(&ambient));
         assert_eq!(registers.ambient, [0.1, 0.2, 0.3]);
         assert!(registers.statics.is_empty(), "light 1 is gone");

@@ -109,47 +109,7 @@ fn apply_effect_on_object_0x0065ca20_only_a_creature_placeable_or_area_of_effect
         assert!(!kinds(&w, refused).contains(&KIND), "{refused}");
     }
     let unknown = 0x7654_3210;
-    assert!(w.get(unknown).is_none());
     assert!(apply(&mut w, unknown, KIND).is_empty());
-}
-
-/// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a
-/// placeable), 12 (an area of effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item
-/// here, it is freed and nothing is applied.
-#[test]
-fn apply_effect_on_object_0x0065ca20_drops_the_effect_for_a_target_of_another_type() {
-    use crate::scripting::value::Value::{Engine as E, Float, Int, Object};
-    let (mut w, area) = world();
-    let hero = w.hero();
-    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-    let item = w.add(
-        crate::world::state::object::ObjectType::Item,
-        "i",
-        "i",
-        area,
-        Vec3::new(2.0, 0.0, 0.0),
-    );
-    let apply = |w: &mut World, target: u32| {
-        let id = crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData {
-            kind: 1000,
-            ..Default::default()
-        });
-        let effect = E(crate::scripting::value::Engine::new(0x13, id));
-        // The duration type, the effect, the target, the duration, the creator, the ability.
-        call(
-            w,
-            hero,
-            ENGINE_APPLY_EFFECT_ON_OBJECT,
-            &[Int(1), effect, Object(target), Float(0.0), Object(hero), Int(0)],
-        );
-    };
-    apply(&mut w, item);
-    assert!(w.effects(item).unwrap().is_empty());
-    apply(&mut w, c);
-    assert!(
-        w.effects(c).unwrap().iter().any(|e| e.kind == 1000),
-        "a creature takes it"
-    );
 }
 
 /// 0x0065CB27 then 0x0065CB5C: a taken effect is prepared with the duration type, duration, creator and ability

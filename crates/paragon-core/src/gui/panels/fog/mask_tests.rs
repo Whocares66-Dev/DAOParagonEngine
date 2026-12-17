@@ -29,16 +29,35 @@ fn the_mask_follows_the_fill() {
     );
 }
 
+/// GUIMap::StampBrush (0x0072F040) reseeds on every stamp with the bits of x * 10 + y.
+/// The seeds are 0, 0x40000000, 0x3F800000 (twice) and 0x406CCCCD.
 #[test]
-fn the_stamp_angle_is_the_crts() {
-    // srand(0): the generator's first draw is 38, the CRT's known value after srand(0) (seed 0x269EC3 >> 16 = 38).
-    assert_eq!(stamp_angle(0.0, 0.0, &mut Randoms::default()), 38);
+fn each_stamp_reseeds_the_crt_and_takes_whole_degrees() {
+    let mut random = Randoms::default();
+    for (x, y, angle) in [
+        (0.0, 0.0, 38),
+        (0.25, -0.5, 222),
+        (0.1, 0.0, 246),
+        (0.0, 1.0, 246),
+        (0.3, 0.7, 109),
+    ] {
+        assert_eq!(stamp_angle(x, y, &mut random), angle, "({x}, {y})");
+    }
     // Whole degrees, 0 to 359, wherever the place.
     for i in -20..=20 {
         for j in -20..=20 {
             assert!(stamp_angle(i as f32 / 20.0, j as f32 / 20.0, &mut Randoms::default()) < 360);
         }
     }
+}
+
+#[test]
+fn stamp_rounds_the_product_before_seeding_the_world_stream() {
+    // Cell (1, 8) seeds the CRT with 0xC11CCCCC. A widened product gives 0xC11CCCCD.
+    let (x, y) = Grid::new(0.0, 0.0, 180.0, 180.0).cell_to_clip((1, 8));
+    let mut random = Randoms::default();
+    assert_eq!(stamp_angle(x, y, &mut random), 122);
+    assert_eq!(random.crt_rand(), 24_621);
 }
 
 /// `MinimapRefreshOperation::Execute` (0x007C9C60) stamps the explored cells x outer and y inner (0x007C9C9E,
@@ -50,18 +69,15 @@ fn the_mask_leaves_the_crt_stream_at_its_last_stamps_draw() {
     let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
     g.mark_position(15.0, 120.0);
     g.mark_position(60.0, 18.0);
-    let (high_row, high_column) = (g.cell(15.0, 120.0), g.cell(60.0, 18.0));
-    assert!(
-        high_row.0 < high_column.0 && high_row.1 > high_column.1,
-        "the later column has the lower row"
-    );
     let mut random = Randoms::default();
     random.crt_rand();
     random.crt_rand();
     g.mask(&[255; 16], 4, 4, &mut random);
-    let (x, y) = g.cell_to_clip(high_column);
+    // Cell (10, 3) follows (2, 20). Its clip coordinates (-1/3, -4/5)
+    // give seed 0xC0844444 at StampBrush (0x0072F040).
     let mut want = Randoms::default();
-    stamp_angle(x, y, &mut want);
+    want.crt_srand(0xC084_4444);
+    want.crt_rand();
     assert_eq!(
         random, want,
         "the last stamp is the later column's, not the higher row's"
@@ -76,51 +92,15 @@ fn the_mask_leaves_the_crt_stream_at_its_last_stamps_draw() {
     assert_eq!(none, before, "no explored cell, no stamp");
 }
 
-/// 0x0072F077-0x0072F08B: srand is given the float's bits, not the float truncated to an integer.
-#[test]
-fn the_seed_is_the_bits_of_x_times_10_plus_y() {
-    // 0.25 * 10 - 0.5 = 2.0, bits 0x40000000: 0x40269EC3 >> 16 & 0x7FFF = 0x4026 = 16422, % 360 = 222; srand(2)
-    // would draw 45.
-    assert_eq!(stamp_angle(0.25, -0.5, &mut Randoms::default()), 222);
-    // 0.1 * 10 = 1.0, bits 0x3F800000: 0x41A69EC3 >> 16 = 16806, % 360 = 246; srand(1) would draw 41.
-    assert_eq!(stamp_angle(0.1, 0.0, &mut Randoms::default()), 246);
-}
-
-/// The seed is set on every call: a place's angle is always its own, and places whose x * 10 + y are the same float
-/// share it.
-#[test]
-fn a_place_always_gets_the_same_angle() {
-    assert_eq!(
-        stamp_angle(0.3, 0.7, &mut Randoms::default()),
-        stamp_angle(0.3, 0.7, &mut Randoms::default())
-    );
-    assert_eq!(
-        stamp_angle(0.1, 0.0, &mut Randoms::default()),
-        stamp_angle(0.0, 1.0, &mut Randoms::default())
-    );
-    let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
-    g.mark_position(90.0, 90.0);
-    g.mark_position(30.0, 120.0);
-    assert_eq!(
-        g.mask(&[255; 16], 4, 4, &mut Randoms::default()),
-        g.mask(&[255; 16], 4, 4, &mut Randoms::default())
-    );
-}
-
 /// 0x004EE200 called with (angle, 0, 0): a yaw about +z, degrees turned to radians by the exe's factor, no pitch or
 /// roll.
 #[test]
 fn the_turn_is_a_yaw_of_the_angle_in_the_exes_degrees() {
-    let a = stamp_angle(0.25, -0.5, &mut Randoms::default());
+    // 222 degrees with the game's conversion at 0x00AF14C0.
     let turn = stamp_turn(0.25, -0.5, &mut Randoms::default());
-    assert_eq!(turn, Quat::from_yaw_pitch_roll(a as f32, 0.0, 0.0));
-    assert_eq!(
-        turn,
-        Quat::from_rotation_z(crate::math::angle::degrees_to_radians(a as f32))
-    );
-    let r = f64::from(crate::math::angle::degrees_to_radians(a as f32));
+    assert_eq!(turn.to_array(), [0.0, 0.0, 0.933_580_94, -0.358_366_6]);
     let Vec3 { x, y, z } = turn.rotate(Vec3::new(1.0, 0.0, 0.0));
-    assert!((f64::from(x) - r.cos()).abs() < 1e-6 && (f64::from(y) - r.sin()).abs() < 1e-6 && z.abs() < 1e-6);
+    assert!(close(x, -0.743_146_75) && close(y, -0.669_128_47) && z == 0.0);
 }
 
 fn close(a: f32, b: f64) -> bool {
@@ -175,19 +155,14 @@ fn the_stamp_turns_counter_clockwise_on_the_map() {
     // clip (0, 0), pixel (128, 128), and its angle is 38.
     let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
     g.mark_position(90.0, 90.0);
-    assert_eq!(stamp_angle(0.0, 0.0, &mut Randoms::default()), 38);
     // Opaque only in the brush's two rightmost columns of 8.
     let brush: Vec<u8> = (0..64).map(|i| if i % 8 >= 6 { 255 } else { 0 }).collect();
     let mask = g.mask(&brush, 8, 8, &mut Randoms::default());
-    let a = f64::from(crate::math::angle::degrees_to_radians(38.0));
-    let at = |angle: f64| {
-        let (x, y) = (128.0 + 0.4 * 128.0 * angle.cos(), 128.0 - 0.4 * 128.0 * angle.sin());
-        mask[(y.round() as usize * MASK + x.round() as usize) * 4 + 3]
-    };
-    assert_eq!(at(a), 255);
-    // Turned the other way, or the far side: clear.
-    assert_eq!(at(-a), 0);
-    assert_eq!(at(a + std::f64::consts::PI), 0);
+    // Forty percent of the width along the turned +x axis, its reflection, and its opposite.
+    let at = |x: usize, y: usize| mask[(y * MASK + x) * 4 + 3];
+    assert_eq!(at(168, 96), 255);
+    assert_eq!(at(168, 160), 0);
+    assert_eq!(at(88, 160), 0);
 }
 
 /// 0x004D3E30 with the scale (s, s, 0) and the place as the translation: the quad is square on the mask whatever
@@ -234,10 +209,7 @@ fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
     let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
     g.mark_position(90.0, 90.0);
     let mask = g.mask(brush, w, h, &mut Randoms::default());
-    let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(
-        stamp_angle(0.0, 0.0, &mut Randoms::default()) as f32,
-    ))
-    .sin_cos();
+    let (sin, cos) = (0.615_661_1, 0.788_011_05);
     let (ox, oy) = (128.0 * (qx * cos - qy * sin), 128.0 * (qx * sin + qy * cos));
     let (x, y) = ((128.0 + ox).round() as usize, (128.0 - oy).round() as usize);
     mask[(y * MASK + x) * 4 + 3]
@@ -248,7 +220,6 @@ fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
 /// nothing explored has an all zero mask whatever the brush.
 #[test]
 fn the_mask_is_256_square_and_starts_clear() {
-    assert_eq!(MASK, 256);
     let g = Grid::new(0.0, 0.0, 180.0, 180.0);
     let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
     assert_eq!(mask.len(), 256 * 256 * 4);
@@ -358,11 +329,7 @@ fn the_stamp_is_sized_by_the_brush_scale_of_the_width() {
     for width in [180.0_f32, 360.0] {
         let mut g = Grid::new(0.0, 0.0, width, width);
         assert!(g.mark_position(width / 2.0, width / 2.0));
-        let side = f64::from(RADIUS) / f64::from(width)
-            * BRUSH_DOUBLE
-            * BRUSH_DOUBLE
-            * BRUSH_SPREAD
-            * (MASK as f64 / CLIP_SCALE);
+        let side = f64::from(RADIUS / width * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD * (MASK as f32 / CLIP_SCALE));
         let area = lit(&g.mask(&[255; 16], 4, 4, &mut Randoms::default())).len() as f64;
         assert!(
             (area - side * side).abs() < side * side * 0.03,

@@ -130,15 +130,17 @@ fn a_held_effect_starts_once_at_its_first_phase() {
     assert_eq!(life.phase(), Impact);
 }
 
-/// `AdvancePhase` (0x007EAC30): a tree with no clip at all keeps a clipless duration, which no clip's end moves on
-/// and which plays no sound; a stop then destroys it.
+/// With no clip, AdvancePhase (0x007EAC30) exhausts the phases without playing a sound
+/// or scheduling a clip end. The host (playing/channels.rs) despawns Done effects, so the
+/// equivalent live state here is a silent duration, which no clip's end moves on, until StopEffect (0x0079E3E0).
 #[test]
-fn a_tree_with_no_clip_keeps_a_silent_duration_until_stopped() {
+fn a_clipless_effect_stays_live_and_silent_until_stopped() {
     let mut life = EffectLife::placed(TreeClips::default(), ClipLengths::default(), false);
     assert_eq!(life.phase(), Duration);
     assert_eq!(life.sound(), None);
     assert_eq!(life.clip_ended(), ClipEnd::Loops);
     assert_eq!(life.stop(), Stop::Destroyed);
+    assert_eq!(life.phase(), Done);
 }
 
 /// A model kept while its owner lasts starts in its duration where it has one, and past its last phase keeps a

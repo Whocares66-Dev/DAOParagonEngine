@@ -22,25 +22,27 @@ fn walk(w: &mut World, at: &mut dyn FnMut(&World, HostPart)) -> Dispatched {
 }
 
 /// When a frame begins, the game shall in this order advance the world clock, switch the mode, run the switch's host
-/// part, then the client pass's host part, both under the mode entered and the frame's clock.
-/// [FrameUpdate 0x005D7560: WorldTimer::Advance 0x00A35A10 before GameModeController::Update 0x00641F90; SwitchMode
-/// at 0x00641F9A before ClientAIMaster::Update at 0x00641FC0]
+/// part, then the client pass's host part, both under the mode entered and the frame's clock; a mode entered that runs
+/// no world (the party picker's) runs no client pass at all. [FrameUpdate 0x005D7560: WorldTimer::Advance 0x00A35A10
+/// before GameModeController::Update 0x00641F90; SwitchMode at 0x00641F9A before ClientAIMaster::Update at 0x00641FC0,
+/// which runs only where the mode's RunsWorld (slot +0x48, 0x00641FA8) answers true]
 #[test]
 fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
-    let mut w = World::default();
-    w.set_game_mode(GameMode::PartyPicker, false);
-    let mut seen = Vec::new();
-    walk(&mut w, &mut |w, part| {
-        seen.push((part, w.game_mode_controller().mode(), w.clock().now));
-    });
-    assert_eq!(
-        seen[..2],
-        [
-            (HostPart::Switched, GameMode::PartyPicker, ELAPSED),
-            (HostPart::Client, GameMode::PartyPicker, ELAPSED)
-        ],
-        "{seen:?}"
-    );
+    for (mode, client) in [(GameMode::Gui, true), (GameMode::PartyPicker, false)] {
+        let mut w = World::default();
+        w.set_game_mode(mode, false);
+        let mut seen = Vec::new();
+        walk(&mut w, &mut |w, part| {
+            if matches!(part, HostPart::Switched | HostPart::Client) {
+                seen.push((part, w.game_mode_controller().mode(), w.clock().now));
+            }
+        });
+        let mut expected = vec![(HostPart::Switched, mode, ELAPSED)];
+        if client {
+            expected.push((HostPart::Client, mode, ELAPSED));
+        }
+        assert_eq!(seen, expected, "{mode:?}");
+    }
 }
 
 /// When the frame's switch leaves a finished conversation, the game shall run the switch's host part with the mode
@@ -83,6 +85,7 @@ fn queue_due(w: &mut World, to: u32) {
     w.add_event_now(event.target, event);
 }
 
+/// Input dispatch precedes FrameUpdate (EclipseGame::Update 0x00412EB0).
 /// When a frame runs the world, the game shall run the client pass's host part and then the projectiles before the
 /// drain, and the drain before the first object's update: an event due at the frame's head is still queued at both
 /// host parts of the client pass and delivered by the creature's update. [GameModeController::Update 0x00641F90:
@@ -137,12 +140,12 @@ fn the_modes_update_runs_after_the_objects_updates() {
     let mut at_step = None;
     walk(&mut w, &mut |w, part| {
         if matches!(part, HostPart::Step(turn) if turn.id == c) {
-            at_step = Some(w.plots().actions.cooldowns[&ACTION].remaining);
+            at_step = Some(w.plots().actions.cooldown_of(ACTION).remaining);
         }
     });
     assert_eq!(at_step, Some(ACTION_COOLDOWN), "not yet at the object's update");
     assert_eq!(
-        w.plots().actions.cooldowns[&ACTION].remaining,
+        w.plots().actions.cooldown_of(ACTION).remaining,
         ACTION_COOLDOWN - SECONDS,
         "counted down after it"
     );
@@ -228,19 +231,33 @@ fn the_pause_key_holds_the_frame_it_is_pressed_in() {
     assert!(!steps(&mut w, c));
 }
 
-/// When a click's message queues an event at the input's dispatch, the game shall deliver it in the drain of the frame
-/// it was queued in, before the frame's first object update. [EclipseGame::Update 0x00412EB0: the dispatch before
-/// FrameUpdate 0x005D7560; World_Update 0x0064B010's drain at 0x0064B047 before the levels' walk at 0x0064B064]
+/// CCObject::SetActive (0x00698CD0) stamps ObjectTimer::Update (0x006FA1D0) on activation.
+/// CCCreature::Update (0x006BE4B0) reads the same timer for its actions and effects at that instant.
 #[test]
-fn a_clicks_order_is_queued_before_this_frames_drain() {
+fn ecs_proof_reactivated_creature_has_one_timer_at_its_turn() {
     let mut w = World::default();
-    let c = creature(&mut w, 0);
-    queue_due(&mut w, c);
-    let mut at_step = None;
-    walk(&mut w, &mut |w, part| {
-        if matches!(part, HostPart::Step(turn) if turn.id == c) {
-            at_step = Some(w.queue_len());
-        }
-    });
-    assert_eq!(at_step, Some(0), "delivered before the creature's update");
+    let c = creature(&mut w, 4);
+    walk(&mut w, &mut |_, _| {});
+    w.set_active(c, false);
+    let mut observed = None;
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    walk_frame(
+        &mut f.game,
+        &mut NoHost,
+        ELAPSED + 0.05,
+        SECONDS,
+        &OpenHost,
+        &mut |game, part| match part {
+            HostPart::Projectiles => {
+                game.world.set_active(c, true);
+                crate::ai::ai_level::store_ai_level(game.world, c, 4);
+            }
+            HostPart::Step(turn) if turn.id == c => {
+                let effects = game.world.activity(c).unwrap().timer.step_ms();
+                observed = Some((effects, game.world.update_ms(c, 0.0)));
+            }
+            _ => {}
+        },
+    );
+    assert_eq!(observed, Some((0, 0.0)));
 }

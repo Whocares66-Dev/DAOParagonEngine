@@ -8,8 +8,7 @@ use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use paragon_assets::Index;
-use paragon_core::world::objects::placeables::on_model_ready;
-use paragon_core::world::objects::placeables::refresh_action_labels;
+use paragon_core::world::objects::placeables::{finish_load, on_model_ready};
 use paragon_core::world::state::object::ObjectType;
 
 /// Each placeable's model (`placeable_model`), none for one that has none.
@@ -35,14 +34,10 @@ pub(super) fn make_placeables(
     let install = env.install;
     let mut count = 0;
     for (index, (placed, model)) in placeables.iter().zip(models).enumerate() {
-        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same: one
-        // the save kept comes back with what it held and its link to its corpse (the area's struct lists every object
-        // of the area, 0x00683C80); an entity with no mesh stands for it, as `draw_made`'s does.
+        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same, the
+        // area's or one the save kept (the area's struct lists every object of the area, 0x00683C80); an entity with
+        // no mesh stands for it, as `draw_made`'s does.
         let bare = model.is_none();
-        if bare && placed.saved.is_none() {
-            warn!("placeable {}: no model", placed.template);
-            continue;
-        }
         // Drawn where the area is shown ([`draw_area`]); an area of the list not shown holds its objects alone, which
         // `draw_made` draws when it is.
         let entity = drawn.and_then(|d| d.placeables[index]);
@@ -99,7 +94,6 @@ pub(super) fn make_placeables(
             if let Some(s) = world.script_state_mut(object) {
                 s.script = t.script;
                 s.locals = t.locals;
-                placed.set_vars(&mut s.locals);
             }
         }
         // Its fields as the engine's load reads them (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0): the template's
@@ -131,13 +125,11 @@ pub(super) fn make_placeables(
         // template (slot +0x1C0 at 0x0074F193), then the saved state over it (`LoadFromStruct` 0x0074FE30, slot +0x88
         // at 0x0074F1A3), and only then `FinishLoad` (slot +0x1C4 at 0x0074F1D2): its action labels are those of the
         // state as saved (a chest opened, a lock picked), not the template's.
-        // `CCPlaceable::FinishLoad` (0x007528D0, slot +0x1C4 at 0x0074F1D2) ends with `RefreshActionLabels(true)`
-        // (0x0075298B).
         with_install_data(world, install, |f| {
             if let Some(saved) = &placed.saved {
                 saved_objects::apply_saved(f, object, saved, saved_file); // CALL 0x0074F1A3
             }
-            refresh_action_labels(&mut f.game, object, true); // CALL 0x0075298B in 0x007528D0
+            finish_load(&mut f.game, object); // CALL 0x0074F1D2
         });
         // One restored gets no SPAWN; the rest get theirs, once, when the area's waiting list is entered (lib-agent-2:
         // placed objects are added from the area's waiting list before the party is placed,

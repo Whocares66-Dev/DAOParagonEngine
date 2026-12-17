@@ -20,6 +20,7 @@
 
 use super::World;
 use crate::math::Vec3;
+use paragon_formats::gda::crc32_wide;
 
 /// A pool's slot not yet filled (`CCArea::CreatePool` writes -1).
 pub const EMPTY_SLOT: u32 = u32::MAX;
@@ -58,31 +59,10 @@ pub fn pool_key(name: &str) -> String {
     name.chars().take(RESREF_LEN).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// `Crc32Wide`'s start value and the reflected polynomial of its table (0x00AF07E0, whose entry 1 is 0x77073096): `OR
-/// EAX,-1` at 0x004CA9A4.
-pub(crate) const CRC_START: u32 = u32::MAX;
-pub(crate) const CRC_POLYNOMIAL: u32 = -306_674_912_i32 as u32; // entry 0x80 of the table at 0x00AF09E0 (0x00AF07E0 + 0x80 * 4), 0xEDB88320
 /// An insert grows the map when `maxidx <= size / 4` (0x004C6A5B: `maxidx <= (size) >> 2`).
 const MAP_LOAD_SHIFT: u32 = 2; // 0x004C6A50
 /// The mask doubles as `2 mask + 1` (0x004C6A8F).
 const MASK_GROWTH_FACTOR: u32 = 2; // 0x004C6A8F
-
-/// `Crc32Wide` (0x004CA9A0): the standard CRC-32 (the table at 0x00AF07E0 starts 0, 0x77073096) over the characters'
-/// two bytes each, low byte first, which `StringMap` hashes its keys with.
-pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
-    let mut crc = CRC_START;
-    for byte in key.iter().flat_map(|c| c.to_le_bytes()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ CRC_POLYNOMIAL
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
 
 /// The order a `StringMap` (`stdext::hash_map<wstring, void*>`, `CCArea` +0x1D0) lists its keys in, which
 /// `CreatePoolCreatures` (0x00687570) walks: the keys given in the order they were inserted (`CCArea::CreatePool`). The
@@ -95,7 +75,7 @@ pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
 /// 7, 28 keys; a map of more is ordered as if it could be.)
 pub fn string_map_order(keys: &[String]) -> Vec<usize> {
     let units: Vec<Vec<u16>> = keys.iter().map(|k| k.encode_utf16().collect()).collect();
-    let crcs: Vec<u32> = units.iter().map(|k| crc_32_wide(k)).collect();
+    let crcs: Vec<u32> = units.iter().map(|k| crc32_wide(k.iter().copied())).collect();
     let (mut mask, mut maxidx) = (1u32, 1u32);
     let bucket = |crc: u32, mask: u32, maxidx: u32| {
         let b = crc & mask;
@@ -219,25 +199,14 @@ impl World {
         }
     }
 
-    /// Removes `id` from any creature pool belonging to `area` (e.g. when a pooled creature leaves that area).
-    pub fn remove_pooled_object(&mut self, area: u32, id: u32) {
-        for pool in &mut self.creature_pools_mut().pools {
-            if pool.area == area {
-                pool.slots.retain(|&slot| slot != id);
-            }
-        }
-    }
-
-    /// The first creature of the area's pool of the template that exists, is still in `area`, and is available
-    /// (`CCArea::CreateObject` 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
+    /// The first creature of the area's pool of the template that exists and is available (`CCArea::CreateObject`
+    /// 0x00687830's loop over the slots, `GetCreatureById` non-null and `GetAvailable`), wherever it stands: a member
+    /// moved to another area keeps its slot (`CCArea::RemoveObject` 0x0068B050 leaves the pools).
     pub fn first_available_pooled(&self, area: u32, name: &str) -> Option<u32> {
-        self.pool(area, name)?.iter().copied().find(|&id| {
-            self.place(id).is_some_and(|p| p.area == area)
-                && self
-                    .creature(id)
-                    .and_then(|c| c.pool.as_ref())
-                    .is_some_and(|p| p.available)
-        })
+        self.pool(area, name)?
+            .iter()
+            .copied()
+            .find(|&id| self.get_pool_available(id))
     }
 
     /// The slots `CreatePoolCreatures` fills for an area, in the order it walks them: each pool of the area, in the
@@ -282,16 +251,13 @@ impl World {
 mod tests {
     use super::*;
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().collect()
-    }
-
     /// `CResRef::FromWString` (0x00A2A2B0) as the pools key a name.
     #[test]
     fn from_wstring_0x00a2a2b0_lowers_and_cuts_the_name() {
-        let long = format!("{}{}", "B".repeat(RESREF_LEN), "XYZ");
-        let exact = "c".repeat(RESREF_LEN);
-        let one_short = "d".repeat(RESREF_LEN - 1);
+        // SetFromWString (0x00A2A220) has a 32-character limit.
+        let long = format!("{}XYZ", "B".repeat(32));
+        let exact = "c".repeat(32);
+        let one_short = "d".repeat(31);
         // (case, the name, its key)
         let cases = [
             // It lowers each character it copies (`tolower` at 0x00A2A283), so names that differ only in case are one
@@ -301,7 +267,7 @@ mod tests {
             ("lowered, other characters kept", "a_B-9", "a_b-9".to_owned()),
             // It copies at most 0x20 characters (the loop's bound at 0x00A2A250..0x00A2A25E): a longer name is cut to
             // its first [`RESREF_LEN`], and one of exactly that length is kept whole.
-            ("cut to RESREF_LEN", long.as_str(), "b".repeat(RESREF_LEN)),
+            ("cut to RESREF_LEN", long.as_str(), "b".repeat(32)),
             ("RESREF_LEN kept whole", exact.as_str(), exact.clone()),
             ("one short kept whole", one_short.as_str(), one_short.clone()),
             // Of an empty string it is the empty resref: the name is zeroed (0x00A2A230..0x00A2A246) and no character
@@ -316,38 +282,37 @@ mod tests {
         assert_ne!(pool_key("wolf.utc"), pool_key("wolf"));
     }
 
-    /// `Crc32Wide` (0x004CA9A0) is the standard CRC-32 (table 0x00AF07E0) over two bytes per character: a length of 0
-    /// reads no byte (JZ 0x004CA9F9), so the start value 0xFFFFFFFF is inverted to 0; one U+0000 is the CRC-32 of two
-    /// zero bytes, 0x41D912FF; the lowered `Spider` is the literal 0x9378FA6A compared at 0x006B6445, which only the
-    /// low byte first (0x004CA9C0, then 0x004CA9CE) gives, and no case is folded: `Spider` is not it.
-    #[test]
-    fn crc_32_wide_is_the_crc_32_of_each_characters_two_bytes_low_first() {
-        assert_eq!(crc_32_wide(&[]), 0);
-        assert_eq!(crc_32_wide(&[0]), 0x41D9_12FF);
-        assert_eq!(crc_32_wide(&wide("spider")), 0x9378_FA6A);
-        let swapped: Vec<u16> = wide("spider").iter().map(|c| c.swap_bytes()).collect();
-        assert_ne!(crc_32_wide(&swapped), 0x9378_FA6A);
-        assert_ne!(crc_32_wide(&wide("Spider")), 0x9378_FA6A);
-        assert_ne!(crc_32_wide(&wide("Spider")), crc_32_wide(&wide("spider")));
+    /// A key's units through [`crc32_wide`].
+    fn crc_32_wide(key: &[u16]) -> u32 {
+        crc32_wide(key.iter().copied())
     }
 
-    /// `Crc32Wide` (0x004CA9A0): the high byte of each character is hashed (0x004CA9CE), so U+0041 and U+0141 differ;
-    /// it counts characters, not stopping at a NUL (0x004CA9C0..0x004CA9F5): an embedded or trailing U+0000 changes the
-    /// hash.
+    /// Crc32Wide (0x004CA9A0) hashes exactly two bytes per unit, low byte first, including NULs.
+    /// "spider" is compared at 0x006B6445. The other vectors use zlib CRC-32 over UTF-16LE.
     #[test]
-    fn crc_32_wide_hashes_every_byte_of_every_character_nuls_too() {
-        assert_ne!(crc_32_wide(&[0x0041]), crc_32_wide(&[0x0141]));
-        assert_ne!(crc_32_wide(&[0x0141]), crc_32_wide(&[0x4101]));
-        let a = crc_32_wide(&wide("ab"));
-        assert_ne!(crc_32_wide(&[0x61, 0, 0x62]), a);
-        assert_ne!(crc_32_wide(&[0x61, 0x62, 0]), a);
-        assert_ne!(crc_32_wide(&[0x61, 0]), crc_32_wide(&[0x61]));
+    fn crc_32_wide_hashes_both_bytes_without_folding_case_or_stopping_at_nul() {
+        for (input, expected) in [
+            ("", 0),
+            ("\0", 0x41D9_12FF),
+            ("spider", 0x9378_FA6A),
+            ("Spider", 0x8B49_2192),
+            ("A", 0xA8BB_6CBB),
+            ("\u{141}", 0xDFBC_5C2D),
+            ("\u{4101}", 0x5919_52B8),
+            ("ab", 0xF515_465F),
+            ("a\0b", 0x25A1_7479),
+            ("ab\0", 0xE345_42D4),
+            ("a", 0x3D3F_4819),
+            ("a\0", 0xA2DE_4F7A),
+        ] {
+            let wide: Vec<_> = input.encode_utf16().collect();
+            assert_eq!(crc_32_wide(&wide), expected, "{input:?}");
+        }
+        let swapped: Vec<_> = "spider".encode_utf16().map(u16::swap_bytes).collect();
+        assert_eq!(crc_32_wide(&swapped), 0x6E3D_F028);
     }
 
-    /// Moving a pooled creature out of area A into area B removes its slot from area A's pool, and
-    /// `first_available_pooled` never hands out a creature whose current area differs from the queried area.
-    #[test]
-    fn pooled_creature_transferred_to_another_area_is_not_reused_by_old_area() {
+    fn transfer() -> (World, u32, u32, u32) {
         use crate::game::Game;
         use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
         use crate::world::state::object::ObjectType;
@@ -358,22 +323,31 @@ mod tests {
         let wolf = world.add(ObjectType::Creature, "wolf", "wolf", area_a, Vec3::ZERO);
         world.ensure_pool_ref(wolf, "wolf.utc");
         world.add_pooled_object(area_a, wolf);
-        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), Some(wolf));
+        let mut game = Game::bare(&mut world);
+        class_set_location(&mut game, wolf, area_b, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
+        (world, area_a, area_b, wolf)
+    }
 
-        // Transferring the pooled creature to area B removes it from area A's pool and adds it to area B's.
-        {
-            let mut game = Game::bare(&mut world);
-            class_set_location(&mut game, wolf, area_b, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-        }
-        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), None);
-        assert!(
-            !world.pool(area_a, "wolf.utc").unwrap_or(&[]).contains(&wolf),
-            "old area's pool must drop departed creature"
-        );
+    /// CCCreature::SetLocation (0x006B6BC0) calls AddPooledObject (0x00687360) on the destination.
+    #[test]
+    fn moving_a_creature_adds_it_to_the_destination_pool() {
+        let (world, _, area_b, wolf) = transfer();
+        assert_eq!(world.area(wolf), Some(area_b));
         assert_eq!(world.first_available_pooled(area_b, "wolf.utc"), Some(wolf));
+    }
 
-        // Even if a stale slot remains in area A (e.g. from a save), area mismatch rejects it.
-        world.add_pooled_object(area_a, wolf);
-        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), None);
+    /// CCArea::RemoveObject (0x0068B050) removes ordinary object list entries (0x0067FC10).
+    /// The pool still holds the id until the area unloads.
+    #[test]
+    fn moving_a_creature_keeps_its_old_pool_slot() {
+        let (world, area_a, _, wolf) = transfer();
+        assert_eq!(world.pool(area_a, "wolf.utc"), Some([wolf].as_slice()));
+    }
+
+    /// CCArea::CreateObject (0x00687830) tests only GetCreatureById and GetAvailable for each slot.
+    #[test]
+    fn a_pool_can_lend_an_available_member_in_another_area() {
+        let (world, area_a, _, wolf) = transfer();
+        assert_eq!(world.first_available_pooled(area_a, "wolf.utc"), Some(wolf));
     }
 }

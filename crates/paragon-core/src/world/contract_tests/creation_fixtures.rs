@@ -107,14 +107,6 @@ impl<'a> Made<'a> {
     }
 }
 
-/// `o`'s kind, tag, event script and appearance.
-pub(super) fn made_as(w: &World, o: u32) -> (ObjectType, String, String, i32) {
-    let x = w.get(o).expect("the object");
-    let script = w.script_state(o).expect("the object").script.clone();
-    let appearance = w.model_state(o).expect("the object").appearance;
-    (x.kind, x.tag.clone(), script, appearance)
-}
-
 /// The number of objects the world holds.
 pub(super) fn object_count(w: &World) -> usize {
     w.ids().len()

@@ -61,11 +61,12 @@ pub struct ObjectGlow {
 }
 
 impl ObjectGlow {
-    /// `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow out as
-    /// it goes: `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled creature's
-    /// area), `SetHoverObject(-1)` and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C, cleared).
-    /// A Tab held through a conversation or a cutscene lights nothing, and is not still lit when the explore mode comes
-    /// back. The objects' glow is drawn from this state ([`draw`]), so clearing it is the clear of every object.
+    /// Part of `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow
+    /// out as it goes: `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled
+    /// creature's area), `SetHoverObject(-1)` and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C,
+    /// cleared). A Tab held through a conversation or a cutscene lights nothing, and is not still lit when the explore
+    /// mode comes back. The objects' glow is drawn from this state ([`draw`]), so clearing it is the clear of every
+    /// object.
     pub fn leave_explore(&mut self) {
         *self = Self::default();
     }
@@ -273,7 +274,7 @@ impl Plugin for GlowPlugin {
     }
 }
 
-/// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
+/// Part of `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
 /// `ObjectGlowEnabled`, runs the `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on
 /// entering.
 fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>) {
@@ -282,7 +283,7 @@ fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>
     }
 }
 
-/// `GameModeExplore::Leave` (0x00711480, combat's leave too): every glow put out ([`ObjectGlow::leave_explore`]).
+/// The glow's leave at each switch out of explore or combat: every glow put out ([`ObjectGlow::leave_explore`]).
 fn leave_explore(mut glow: ResMut<ObjectGlow>) {
     glow.leave_explore();
 }
@@ -354,54 +355,6 @@ pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &parago
     paragon_core::world::interact::creature_can_glow(w, &data, id)
 }
 
-/// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
-fn colour_of(
-    w: &paragon_core::world::World,
-    data: &crate::scripting::install_data::InstallData<'_>,
-    glow: &ObjectGlow,
-    drag: &[u32],
-    aimed: &[u32],
-    id: u32,
-) -> Vec3 {
-    use paragon_core::world::interact::{GlowMarks, can_glow, update_glow};
-    let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let marks = GlowMarks {
-        key: glow.key,
-        // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).
-        mouse_over: glow
-            .hover
-            .is_some_and(|h| paragon_core::world::interact::set_mouse_over(w, h, id)),
-        // The drag-select byte +0x430 (0x0070C900).
-        drag_select: paragon_core::world::interact::set_drag_select_highlight(w, drag, id),
-        aimed_area: aimed.contains(&id),
-    };
-    match o.kind {
-        paragon_core::world::state::object::ObjectType::Placeable => {
-            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in
-            // view (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both,
-            // `paragon_core::world::objects::placeables::placeable_ai_update`).
-            let placeable = w.placeable(id);
-            let in_view = paragon_core::world::rooms::placeable_room_in_view(placeable);
-            // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
-            Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
-                placeable,
-                can_glow(w, id, w.model_state(id).is_some_and(|m| m.shown_in_room)),
-                in_view,
-                marks,
-            )))
-        }
-        paragon_core::world::state::object::ObjectType::Creature => {
-            // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
-            let can = paragon_core::world::interact::creature_can_glow(w, data, id);
-            let level = update_glow(w.placeable(id), can, true, marks);
-            // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
-            paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
-                .map_or(Vec3::ZERO, Vec3::from_array)
-        }
-        _ => Vec3::ZERO,
-    }
-}
-
 /// Each drawn object's glow colour (`UpdateGlow` 0x006965E0) to its meshes' `mml_vTintColor` rgb (0x0055A970).
 #[allow(clippy::type_complexity)]
 fn draw(
@@ -428,7 +381,7 @@ fn draw(
 ) {
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     let drag = drag.inside();
-    let aimed = &aimed.inside;
+    let aimed = aimed.inside.as_slice();
     if !glow.key && glow.hover.is_none() && drag.is_empty() && aimed.is_empty() && glowing.is_empty() {
         return;
     }
@@ -437,7 +390,13 @@ fn draw(
     let world = access.p0();
     let w = rules::rules(world);
     colours.extend(objects.iter().filter_map(|(entity, object, glowing)| {
-        let colour = colour_of(w, &data, &glow, drag, aimed, object.id(world)?);
+        let marks = (glow.key, glow.hover, drag, aimed);
+        let colour = Vec3::from_array(paragon_core::world::interact::object_glow_colour(
+            w,
+            &data,
+            marks,
+            object.id(world)?,
+        ));
         let prev = glowing.map(|g| g.0);
         if !has_added_meshes && prev == Some(colour) {
             return None;
@@ -621,7 +580,7 @@ mod tests {
         (w, here, there)
     }
 
-    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`]
+    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`paragon_core::world::interact::object_glow_colour`]
     /// reads it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
     fn drawn(w: &paragon_core::world::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
         use paragon_core::world::interact::{GlowMarks, placeable_set_glow, update_glow};
@@ -636,30 +595,16 @@ mod tests {
         placeable_set_glow(update_glow(w.placeable(id), true, true, marks))
     }
 
-    /// `ClearAllGlow` (0x0070D410) gives every object of the area slot 0x1B8 with 0 (0x0070D47D), and the leave's
-    /// `DisableObjectGlowMessage` handler (0x00711608 → 0x0070D6C0) clears the key's byte before `RefreshObjectGlow`
-    /// draws them again: an object lit by the key alone is black after the leave.
+    /// ClearAllGlow (0x0070D410) extinguishes both key and hover highlights on leaving Explore.
     #[test]
-    fn clear_all_glow_0x0070d410_puts_out_what_the_key_lit() {
+    fn leaving_explore_clears_key_and_hover_highlights() {
         let (w, here, _) = placeables(false);
-        let mut glow = ObjectGlow { key: true, hover: None };
-        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
-        glow.leave_explore();
-        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
-    }
-
-    /// The hovered object is put out (0x0070D47D) and `SetHoverObject(-1)` (0x007115A8) clears its mouse-over byte, so
-    /// the refresh after it does not light it again.
-    #[test]
-    fn clear_all_glow_0x0070d410_puts_out_the_hovered_object() {
-        let (w, here, _) = placeables(false);
-        let mut glow = ObjectGlow {
-            key: false,
-            hover: Some(here),
-        };
-        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
-        glow.leave_explore();
-        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        for (key, hover) in [(true, None), (false, Some(here))] {
+            let mut glow = ObjectGlow { key, hover };
+            assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
+            glow.leave_explore();
+            assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        }
     }
 
     /// A detected trap is drawn red again after the leave: the black of 0x0070D47D is followed in the same `Leave` by

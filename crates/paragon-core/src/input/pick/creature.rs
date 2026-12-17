@@ -35,5 +35,39 @@ pub fn creature_verdict(
     }
 }
 
+/// What `GameModeExplore::PickUnderCursor` (0x0070EAA0) makes of an object it meets, by its kind: none by its id or
+/// no standing, the walk ends with nothing; a creature as [`creature_verdict`] judges it (`has_lootable_body_bag` the
+/// host's answer from the install's tables, the CALL 0x006AB100 at 0x0070ECA1); a placeable passed over unless shown in
+/// its rooms and its slot 0x190 (`CCPlaceable::IsPickable` 0x00750ED0) answers true, then taken as its slot 0x194
+/// (`IsUsableNow` 0x00750F90, called at 0x0070ED90) answers, a placeable in transition (+0x6CC) ending the walk with
+/// nothing; any other kind ends it.
+pub fn object_verdict(
+    w: &crate::world::World,
+    id: u32,
+    skips: u32,
+    aim_target_type: i32,
+    has_lootable_body_bag: impl FnOnce() -> bool,
+) -> Verdict {
+    use crate::world::state::object::ObjectType;
+    let (Some(o), Some(standing)) = (w.get(id), w.standing(id)) else {
+        return Verdict::Stop;
+    };
+    match o.kind {
+        ObjectType::Creature => creature_verdict(w, id, skips, aim_target_type, has_lootable_body_bag),
+        ObjectType::Placeable
+            if w.model_state(id).is_some_and(|m| m.shown_in_room)
+                && crate::world::objects::placeables::is_pickable(w.placeable(id), standing) =>
+        {
+            if crate::world::objects::placeable::is_usable_now(w.placeable(id), standing) {
+                Verdict::Take
+            } else {
+                Verdict::Stop
+            }
+        }
+        ObjectType::Placeable => Verdict::Skip,
+        _ => Verdict::Stop,
+    }
+}
+
 #[cfg(test)]
 mod tests;

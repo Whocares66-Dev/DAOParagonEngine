@@ -122,7 +122,7 @@ pub(super) fn holding(emitter: &Emitter, particles: Vec<Particle>) -> EmitterSim
 /// Fixture: one step of `h` of `emitter`, emitting nothing, over `particles`.
 pub(super) fn stepped(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
     let mut sim = holding(emitter, particles);
-    idle(h).run(&mut sim, emitter, &mut Lcg::default());
+    idle(h).run(&mut sim, emitter, &mut Lcg(1));
     sim
 }
 
@@ -206,8 +206,9 @@ pub(super) fn point_shape(x: f32, volume: f32) -> WorldShape {
 }
 
 /// Fixture: a continuous emitter of 40/s bound to point spheres at (5, 5, 5) with `volumes`.
-pub(super) fn on_shapes(volumes: &[f32]) -> (Emitter, EmitterSim) {
+pub(super) fn on_shapes(volumes: &[f32], model: &str) -> (Emitter, EmitterSim) {
     let emitter = Emitter {
+        mesh_particle_model: model.to_owned(),
         birth_rate: 40.0,
         life: 100.0,
         attachment: Some(Attachment {
@@ -219,7 +220,7 @@ pub(super) fn on_shapes(volumes: &[f32]) -> (Emitter, EmitterSim) {
     };
     let mut sim = EmitterSim::bare(&emitter);
     let centre = Vec3::new(5.0, 5.0, 5.0);
-    sim.shapes = volumes
+    let shapes = volumes
         .iter()
         .map(|&volume| WorldShape {
             a: centre,
@@ -227,6 +228,6 @@ pub(super) fn on_shapes(volumes: &[f32]) -> (Emitter, EmitterSim) {
             ..point_shape(0.0, volume)
         })
         .collect();
-    sim.shares = vec![0.0; volumes.len()];
+    sim.bind_shapes(shapes);
     (emitter, sim)
 }

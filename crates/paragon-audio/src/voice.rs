@@ -12,13 +12,6 @@ pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
-/// The mixer's design: the distance at which a spatial voice reaches full stereo pan width, metres; nearer, a
-/// smoothstep ramp narrows it toward the centre so voices near the listener's head do not snap across ears.
-const PAN_FULL_AT: f32 = 2.0;
-
-/// The mixer's design: how far of the quarter turn between the two sides a voice wholly to one side is panned.
-const PAN_WIDTH: f32 = 0.7;
-
 /// Open (near-unoccluded) dry low-pass cutoff in Hz (INFERRED: FMOD Ex's closed software occlusion LPF curve).
 pub const OCCLUSION_LPF_OPEN_HZ: f32 = 20_000.0;
 
@@ -41,17 +34,18 @@ pub const SOFT_LIMIT_KNEE: f32 = 0.85;
 const SOFT_LIMIT_CEIL: f32 = 0.999;
 
 /// Fallback orientation `CContent_FMOD::Set3DOrientation` (0x005BF660) uses when the given forward vector's length
-/// falls outside `[0.9999, 1.001]` (zero, non-unit, or non-finite).
+/// is above 1.001 or below 0.9999 (zero, non-unit, or infinite).
 pub const DEFAULT_CONE_DIRECTION: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 
-/// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: vectors whose length
-/// lies in `[0.9999, 1.001]` are normalized; any other vector (zero, non-unit, or NaN) falls back to `(0, -1, 0)`.
+/// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: a vector whose length
+/// is above 1.001 or below 0.9999 falls back to `(0, -1, 0)`; any other, a NaN included (both
+/// compares false), is made unit by `Vector3::Normalized` (0x00451A30), which leaves a NaN all NaNs.
 pub fn cone_direction(forward: Vec3) -> Vec3 {
     let len = forward.length();
-    if (0.9999..=1.001).contains(&len) {
-        forward * (1.0 / len)
-    } else {
+    if len > 1.001 || len < 0.9999 {
         DEFAULT_CONE_DIRECTION
+    } else {
+        forward.normalized()
     }
 }
 
@@ -99,8 +93,8 @@ impl Default for Cone {
 /// [`listener_offset`] returns).
 ///
 /// Follows FMOD Ex's 3D cone model:
-/// - Omnidirectional (`inside >= 360°`), non-attenuating (`outside_volume >= 1.0`), non-finite cone fields, or a
-///   listener co-located with the emitter (`|to| <= NEAREST`) answers `1.0`.
+/// - Omnidirectional (`inside >= 360°`), non-attenuating (`outside_volume >= 1.0`), non-finite cone fields or axis, or
+///   a listener co-located with the emitter (`|to| <= NEAREST`) answers `1.0`.
 /// - Otherwise computes the full angle `2 * acos(dot(normalize(-to), dir))` in degrees:
 ///   - `angle <= inside`: `1.0`
 ///   - `angle >= outside`: `outside_volume`
@@ -122,8 +116,9 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     let dir = cone_direction(cone.direction);
     // `to` is emitter - listener, so `-to / d` points from the emitter toward the listener.
     let cos_half = ((-to).dot(dir) / d).clamp(-1.0, 1.0);
-    let angle_deg = 2.0 * cos_half.acos().to_degrees();
-    if angle_deg <= inside {
+    let angle_deg = 2.0 * (f64::from(cos_half).acos() as f32).to_degrees();
+    // A NaN axis (`Set3DOrientation` keeps a NaN forward as NaNs) makes no angle: unattenuated, as a NaN cone field is.
+    if angle_deg.is_nan() || angle_deg <= inside {
         1.0
     } else if angle_deg >= outside {
         out_vol
@@ -133,9 +128,8 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     }
 }
 
-/// The distance a voice's rolloff runs out at: the max distance, widened by the scale for a custom rolloff
-/// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took,
-/// 0x005B6B13; without a content, 0x005B6AF7, it does nothing).
+/// The distance at which the curve ends or inverse attenuation levels off. `ApplyMaxDistanceScale` (0x005B6AF0)
+/// calls `SetCustomRolloffMaxDistance` (0x005C0790), which only scales events with FMOD_3D_CUSTOMROLLOFF.
 pub fn rolloff_reach(max: f32, scale: f32, custom_rolloff: bool) -> f32 {
     if custom_rolloff { max * scale } else { max }
 }
@@ -146,47 +140,152 @@ pub fn listener_offset(at: Vec3, listener: Vec3, relative: bool) -> Vec3 {
     if relative { at } else { at - listener }
 }
 
-/// The level a voice's distance gives it: its own curve over the distance (`curve`, asked at the distance over the
-/// reach), or FMOD's rolloff (1 within `min`, `min` over the distance beyond); nothing at the reach and past it. The
-/// mixer's design.
-pub fn rolloff(reach: f32, min: f32, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
-    if d >= reach {
+/// Custom events end at their reach, even if a layer has no envelope. Inverse rolloff holds its final level.
+pub fn rolloff(reach: f32, min: f32, custom: bool, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
+    if (custom || curve.is_some()) && d >= reach {
         return 0.0;
     }
-    match curve {
-        Some(curve) => curve(d / reach.max(f32::EPSILON)),
-        None if d <= min.max(NEAREST) => 1.0,
-        None => min.max(NEAREST) / d,
+    if let Some(curve) = curve {
+        return curve(d / reach.max(f32::EPSILON));
     }
+    let min = min.max(NEAREST);
+    min / d.min(reach).max(min)
 }
 
 /// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance,
-/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond its reach or fully occluded. The
+/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond a custom curve or fully occluded. The
 /// mixer's design: FMOD's own is closed.
 pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
 }
 
-/// The left and right gains of a voice `to` from the listener, whose right is `right`: equal-power cosine/sine
-/// panning preserving constant stereo power (`l^2 + r^2 == 2.0`, centred at `(1.0, 1.0)`), using full 3D direction
-/// and a smooth close-range spread ramp so voices near or overhead glide smoothly across the centre. The mixer's design
-/// (INFERRED).
-pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
-    let d = to.length();
-    let right_len = right.length();
-    let side = if d.is_finite() && d > NEAREST && right_len.is_finite() && right_len > NEAREST {
-        let t = (d / PAN_FULL_AT).clamp(0.0, 1.0);
-        let spread = t * t * (3.0 - 2.0 * t);
-        let lateral = (to.dot(right) / (d * right_len)).clamp(-1.0, 1.0);
-        (lateral * spread).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let angle = (side * PAN_WIDTH + 1.0) * std::f32::consts::FRAC_PI_4;
-    (
-        angle.cos() * std::f32::consts::SQRT_2,
-        angle.sin() * std::f32::consts::SQRT_2,
-    )
+/// The output's speaker layouts: FMOD's stereo, 5.1 and 7.1 speaker modes, as [`speaker_mode`] chooses them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpeakerMode {
+    #[default]
+    Stereo,
+    Surround51,
+    Surround71,
+}
+
+/// The most channels a layout has.
+pub const MAX_SPEAKERS: usize = 8;
+
+impl SpeakerMode {
+    /// Measured at FMOD Ex 4.24.24's master output by varying the eight FEV speaker levels
+    /// independently. Surround uses each available speaker. Stereo adds half the centre
+    /// power and a quarter of the corresponding rear's power to each front channel.
+    pub fn event_gains(self, mut levels: [f32; MAX_SPEAKERS]) -> [f32; MAX_SPEAKERS] {
+        match self {
+            Self::Stereo => {
+                let [l, r, c, _, back_l, back_r, _, _] = levels;
+                let centre = 0.5 * c * c;
+                let side = |front: f32, rear: f32| (front * front + centre + 0.25 * rear * rear).sqrt();
+                [side(l, back_l), side(r, back_r), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+            Self::Surround51 => {
+                levels[6..].fill(0.0);
+                levels
+            }
+            Self::Surround71 => levels,
+        }
+    }
+
+    /// The channels the layout's output has.
+    pub fn channels(self) -> usize {
+        match self {
+            Self::Stereo => 2,
+            Self::Surround51 => 6,
+            Self::Surround71 => 8,
+        }
+    }
+
+    /// What a channel of the layout plays of a stereo source's `pair`: a left speaker its left, a right one its right,
+    /// the centre and the LFE the mean.
+    pub fn source(self, channel: usize, pair: [f32; 2]) -> f32 {
+        match channel {
+            0 | 4 | 6 => pair[0],
+            1 | 5 | 7 => pair[1],
+            _ => (pair[0] + pair[1]) * 0.5,
+        }
+    }
+}
+
+/// `CContentRenderer_FMOD::Init` (0x005C54B0)'s speaker mode: the driver's (`getDriverCaps`, here the device's channel
+/// count), stereo where the options' `UseStereoSound` forces it (0x005C5618, `SoundManager::Initialize`'s
+/// `forceStereo`), and 7.1 set to 5.1 where `sound_settings` row 20 asks (0x005C5636; the install's is 1). The rest of
+/// Init is FMOD's own set-up (software format, buffers, codecs, the file system), which the host's output does not
+/// need; its reverb groups are [`crate::reverb_groups`]'s and its `LoadAudioCategories` the ducking's load.
+pub fn speaker_mode(device_channels: u16, force_stereo: bool, limit_to_51: bool) -> SpeakerMode {
+    match device_channels {
+        _ if force_stereo => SpeakerMode::Stereo,
+        8.. if !limit_to_51 => SpeakerMode::Surround71,
+        6.. => SpeakerMode::Surround51,
+        _ => SpeakerMode::Stereo,
+    }
+}
+
+/// Authored speaker levels and the fraction of a 3D event that follows its position.
+/// `CContent_FMOD::Set3DPanLevel` (0x005C0910) sets the latter on the event.
+#[derive(Clone, Copy, Debug)]
+pub struct Pan {
+    pub speakers: [f32; MAX_SPEAKERS],
+    pub level: f32,
+}
+
+impl Default for Pan {
+    fn default() -> Self {
+        Self {
+            speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            level: 1.0,
+        }
+    }
+}
+
+impl Pan {
+    /// Measured with the shipped FMOD Ex 4.24.24 mixer. At full pan the two adjacent
+    /// speakers share one unit of power. Partial pan blends amplitudes *before*
+    /// folding the centre and surrounds into a stereo output.
+    pub fn gains(self, mode: SpeakerMode, right: f32, forward: f32) -> [f32; MAX_SPEAKERS] {
+        let pan = self.level.clamp(0.0, 1.0);
+        let mut out = self.speakers.map(|v| v * (1.0 - pan));
+        let sum = right.abs() + forward.abs();
+        if sum == 0.0 || !sum.is_finite() {
+            // Coincident or directly overhead. The mixer distributes the level across
+            // the active full-range speakers, including the pre-fold stereo channels.
+            let count = if mode == SpeakerMode::Stereo {
+                2
+            } else {
+                mode.channels() - 1
+            };
+            for (i, gain) in out.iter_mut().enumerate() {
+                if i != 3 {
+                    *gain += pan * std::f32::consts::SQRT_2 / count as f32;
+                }
+            }
+        } else {
+            // FMOD's pan table advances by the ratio of the two projected axes within
+            // each quadrant. Interpolate continuously across its one-degree steps.
+            let side = usize::from(right > 0.0);
+            let fraction = right.abs() / sum;
+            let (first, second, share) = if mode == SpeakerMode::Stereo {
+                (1 - side, side, 0.5 + 0.5 * fraction)
+            } else {
+                // Centre, front (+/-45), optional side (+/-90), rear (+/-135).
+                let angle = if forward >= 0.0 { fraction } else { 2.0 - fraction };
+                match angle {
+                    a if a < 0.5 => (2, side, 2.0 * a),
+                    a if a >= 1.5 => (4 + side, 5 - side, a - 1.5),
+                    a if mode == SpeakerMode::Surround51 => (side, 4 + side, a - 0.5),
+                    a if a < 1.0 => (side, 6 + side, 2.0 * a - 1.0),
+                    a => (6 + side, 4 + side, 2.0 * a - 2.0),
+                }
+            };
+            out[first] += pan * (1.0 - share).sqrt();
+            out[second] += pan * share.sqrt();
+        }
+        mode.event_gains(out)
+    }
 }
 
 /// Maps direct occlusion in `[0, 1]` to a dry-only low-pass cutoff in Hz (`0.0` when bypassed at `<= 0.0`), sweeping
@@ -196,18 +295,21 @@ pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
         return 0.0;
     }
     let o = occlusion.clamp(0.0, 1.0);
-    OCCLUSION_LPF_OPEN_HZ * (OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(o)
+    OCCLUSION_LPF_OPEN_HZ * f64::from(OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(f64::from(o)) as f32
 }
 
 /// Maps 3D listener-to-source distance (metres) to a gentle air-absorption low-pass cutoff in Hz (`0.0` within
 /// [`AIR_ABSORPTION_START_M`]), sweeping exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to
-/// [`AIR_ABSORPTION_FAR_HZ`] at [`AIR_ABSORPTION_END_M`] and beyond. The mixer's design.
+/// [`AIR_ABSORPTION_FAR_HZ`] at [`AIR_ABSORPTION_END_M`] and beyond. Improvement over the exe: vanilla's init flags
+/// (0x88, `CContentRenderer_FMOD::Init` 0x005C54B0) leave FMOD's distance filtering (`FMOD_INIT_DISTANCE_FILTERING`,
+/// 0x200) off, so its far sounds keep their highs; Paragon muffles them (A77, kept by the user's decision). Pinned by
+/// `dry_lowpass_combines_occlusion_and_distance_air_absorption`.
 pub fn air_absorption_lowpass_hz(distance: f32) -> f32 {
     if !distance.is_finite() || distance <= AIR_ABSORPTION_START_M {
         return 0.0;
     }
     let t = ((distance - AIR_ABSORPTION_START_M) / (AIR_ABSORPTION_END_M - AIR_ABSORPTION_START_M)).clamp(0.0, 1.0);
-    OCCLUSION_LPF_OPEN_HZ * (AIR_ABSORPTION_FAR_HZ / OCCLUSION_LPF_OPEN_HZ).powf(t)
+    OCCLUSION_LPF_OPEN_HZ * f64::from(AIR_ABSORPTION_FAR_HZ / OCCLUSION_LPF_OPEN_HZ).powf(f64::from(t)) as f32
 }
 
 /// Combined dry-only low-pass cutoff in Hz from direct occlusion and 3D distance air absorption (`0.0` when neither is
@@ -258,15 +360,19 @@ pub fn ambient_vo_full(limit: Option<usize>, playing: usize) -> bool {
 /// `SoundManager::Update`'s recount (0x005BD880) of the ambient VO playing, the manager's +0x58: zeroed before the walk
 /// over the instances (0x005BD8EE), then one more for each instance that is playing whose category is one of
 /// [`AMBIENT_VO`] (`ADD [EBX + 0x58], EBP` at 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds:
-/// `playing` gives, for every voice playing, its category and the instance it is of, and an instance of several voices
-/// is counted once. The mixer holds its categories lower-cased, so they are compared in any case here; the game's
-/// projects spell these three as the exe does, so the count is the same.
+/// `playing` supplies active voices in instance ID order. The mixer reserves each event's layers together
+/// and walks the ordered voice map, so the previous ID suffices even when some layers are dormant.
 pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a str, I)>) -> usize {
-    playing
-        .filter(|(category, _)| AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)))
-        .map(|(_, instance)| instance)
-        .collect::<std::collections::BTreeSet<I>>()
-        .len()
+    let mut previous = None;
+    let mut count = 0;
+    for (category, instance) in playing {
+        debug_assert!(previous.as_ref().is_none_or(|id| id <= &instance));
+        if previous.as_ref() != Some(&instance) && AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)) {
+            count += 1;
+            previous = Some(instance);
+        }
+    }
+    count
 }
 
 /// Whether an event is refused at its start (`SoundEventInstance::Resolve` 0x005BA530, 0x005BA66C..0x005BA691,
@@ -306,15 +412,34 @@ pub fn fade_step(fade: f32, target: f32, rate: f32, dt: f32) -> f32 {
     }
 }
 
-/// How long a voice that is not looped sounds: its wave's time at its speed (`seconds`) less where it started in it
-/// (the wave's `start` over the speed), and the silence before it.
-pub fn voice_seconds(seconds: f32, start: f32, speed: f32, lead: f32) -> f32 {
-    seconds - (start / speed).min(seconds) + lead
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Output ratios from FMOD `System_GetWaveData`, speaker mode 2, against full left and right.
+    #[test]
+    fn stereo_output_folds_the_authored_speakers_by_power() {
+        for (speakers, expected) in [
+            ([1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0]),
+            ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0], [0.0, 0.0]),
+            ([1.0; 8], [1.322_876; 2]),
+            ([0.4, 0.8, 0.9, 1.0, 0.2, 0.6, 0.5, 0.9], [0.758_288, 1.065_364]),
+        ] {
+            for (got, want) in SpeakerMode::Stereo.event_gains(speakers).into_iter().zip(expected) {
+                assert!((got - want).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn surround_preserves_the_authored_speaker_levels_including_lfe() {
+        let levels = [0.75, 0.2, 0.0, 0.3, 0.8, 0.4, 0.6, 0.2];
+        assert_eq!(
+            SpeakerMode::Surround51.event_gains(levels),
+            [0.75, 0.2, 0.0, 0.3, 0.8, 0.4, 0.0, 0.0]
+        );
+        assert_eq!(SpeakerMode::Surround71.event_gains(levels), levels);
+    }
 
     /// `ApplyMaxDistanceScale` 0x005B6AF0 widens a custom rolloff alone; a head-relative position is the offset itself
     /// (0x005B7273).
@@ -331,28 +456,30 @@ mod tests {
     fn a_voice_is_louder_near_and_silent_beyond_its_distance_and_panned_to_its_side() {
         let gains = |x: f32| {
             let to = Vec3::new(x, 0.0, 0.0);
-            let level = rolloff(20.0, 1.0, None, to.length());
-            let (l, r) = pan_gains(to, Vec3::new(1.0, 0.0, 0.0));
+            let level = rolloff(20.0, 1.0, true, None, to.length());
+            let [l, r, ..] = Pan::default().gains(SpeakerMode::Stereo, to.x, to.y);
             (level * l, level * r)
         };
         let ((nl, nr), (fl, fr)) = (gains(2.0), gains(10.0));
         assert!(nr > fr && nr > nl);
-        assert!(fl < nl);
+        assert_eq!((fl, nl), (0.0, 0.0));
         assert_eq!(gains(25.0).0, 0.0);
     }
 
     #[test]
     fn a_curve_is_asked_at_the_distance_over_the_reach_and_ends_at_it() {
         let curve = |x: f32| 1.0 - x;
-        assert_eq!(rolloff(10.0, 1.0, Some(&curve), 5.0), 0.5);
-        assert_eq!(rolloff(10.0, 1.0, Some(&curve), 10.0), 0.0);
-        assert_eq!(rolloff(10.0, 4.0, None, 2.0), 1.0, "within the nearest distance");
-        assert_eq!(rolloff(10.0, 4.0, None, 8.0), 0.5);
+        assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 5.0), 0.5);
+        assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 10.0), 0.0);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 2.0), 1.0, "within the nearest distance");
+        assert_eq!(rolloff(10.0, 4.0, false, None, 8.0), 0.5);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 30.0), 0.4);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 10.0), 0.4);
     }
 
     #[test]
     fn a_voice_at_the_listener_is_centred_and_occlusion_takes_its_share() {
-        let (l, r) = pan_gains(Vec3::new(0.0, 0.0, 3.0), Vec3::new(1.0, 0.0, 0.0));
+        let [l, r, ..] = Pan::default().gains(SpeakerMode::Stereo, 0.0, 0.0);
         assert!((l - r).abs() < 1e-6);
         assert_eq!(audibility(0.5, 0.5, 0.0), 0.25);
         assert_eq!(audibility(0.5, 0.5, 1.0), 0.0);
@@ -368,7 +495,10 @@ mod tests {
         assert!(!ambient_vo_full(None, 9), "no row, no limit");
         assert!(!ambient_vo_full(Some(3), 2));
         assert!(ambient_vo_full(Some(3), 3));
-        assert!(refuses_ambient_vo("a/VO/1_m", Some("VOambient"), true));
+        // IsAmbientVO 0x005C32D0 compares the three names exactly.
+        for category in ["VOambient", "VOambient_ss", "CRambient_ss"] {
+            assert!(refuses_ambient_vo("a/VO/1_m", Some(category), true));
+        }
         assert!(!refuses_ambient_vo("a/VO/1_m", Some("VOambient"), false));
         assert!(
             !refuses_ambient_vo("a/sfx/1", Some("VOambient"), true),
@@ -392,41 +522,6 @@ mod tests {
         );
     }
 
-    /// `SoundManager::Update` 0x005BD8EE..0x005BDBC1: the count starts from 0 each call and takes one for each playing
-    /// instance of the three categories, however many sounds the instance plays; another category adds nothing.
-    #[test]
-    fn update_0x005bd880_counts_each_playing_ambient_vo_instance_once() {
-        assert_eq!(
-            update_ambient_vo_count(std::iter::empty::<(&str, u64)>()),
-            0,
-            "0x005BD8EE"
-        );
-        let playing = [
-            (AMBIENT_VO[0], 1u64),
-            (AMBIENT_VO[0], 1),
-            (AMBIENT_VO[1], 2),
-            (AMBIENT_VO[2], 3),
-            ("voconversation", 4),
-            ("vfx", 5),
-            ("voambient", 6),
-        ];
-        assert_eq!(
-            update_ambient_vo_count(playing.into_iter()),
-            4,
-            "the instance of two sounds is one; the mixer's lower-cased category is the project's"
-        );
-        assert_eq!(
-            update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
-            0,
-            "0x005BDB94..0x005BDBB8: the whole name is compared"
-        );
-        assert_eq!(
-            update_ambient_vo_count([(AMBIENT_VO[2], 7u64), (AMBIENT_VO[2], 8)].into_iter()),
-            2,
-            "two instances of one category are two"
-        );
-    }
-
     /// `SetPlaybackPositionMs` 0x005B6600: the silence first, then the wave.
     #[test]
     fn a_seek_uses_up_the_lead_before_it_goes_into_the_wave() {
@@ -438,7 +533,11 @@ mod tests {
     fn a_disabled_category_is_silent_whatever_its_slider() {
         assert_eq!(options_gain(true, false, 1.0), 0.0);
         assert_eq!(options_gain(false, true, 1.0), 0.0);
-        assert_eq!(options_gain(false, false, 1.0), crate::mixer::slider_gain(1.0));
+        assert_eq!(options_gain(true, false, 10.0), 0.0);
+        assert_eq!(options_gain(true, false, 5.0), 0.0);
+        assert_eq!(options_gain(false, false, 0.01), 0.0);
+        assert_eq!(options_gain(false, false, 1.0), 0.044_668_358);
+        assert_eq!(options_gain(false, false, 5.0), 0.177_827_94);
     }
 
     #[test]
@@ -450,23 +549,27 @@ mod tests {
         assert_eq!(fade_step(0.0, 1.0, 2.0, 0.25), 0.5);
         assert_eq!(fade_step(0.9, 1.0, 2.0, 0.25), 1.0);
         assert_eq!(fade_step(0.2, 0.0, 2.0, 0.25), 0.0);
-        assert_eq!(voice_seconds(4.0, 2.0, 2.0, 0.5), 3.5);
-        assert_eq!(voice_seconds(4.0, 20.0, 2.0, 0.0), 0.0);
     }
 
-    /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero,
-    /// non-unit, or NaN vectors fall back to `(0, -1, 0)`.
+    /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero or
+    /// non-unit vectors fall back to `(0, -1, 0)`.
     #[test]
     fn cone_direction_normalizes_unit_vectors_and_falls_back_otherwise() {
         let unit = cone_direction(Vec3::new(0.0, 1.0005, 0.0));
         assert!((unit - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-6);
-        assert_eq!(cone_direction(Vec3::ZERO), DEFAULT_CONE_DIRECTION);
-        assert_eq!(cone_direction(Vec3::new(0.0, 2.0, 0.0)), DEFAULT_CONE_DIRECTION);
-        assert_eq!(cone_direction(Vec3::new(f32::NAN, 0.0, 0.0)), DEFAULT_CONE_DIRECTION);
+        for input in [Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)] {
+            assert_eq!(cone_direction(input), Vec3::new(0.0, -1.0, 0.0));
+        }
     }
 
-    /// FMOD 3D cone attenuation: full gain inside `inside`, linear ramp across `inside..outside`, constant
-    /// `outside_volume` beyond `outside`, and `1.0` for omnidirectional / non-attenuating / co-located emitters.
+    // Set3DOrientation 0x005BF660 tests len > 1.001 || len < 0.9999. Both fail for NaN.
+    // Vector3::Normalized 0x00451A30 then multiplies all components by the NaN inverse length.
+    #[test]
+    fn unordered_cone_direction_propagates_nan() {
+        let axis = cone_direction(Vec3::new(f32::NAN, 0.0, 0.0));
+        assert!(axis.x.is_nan() && axis.y.is_nan() && axis.z.is_nan());
+    }
+
     #[test]
     fn cone_gain_attenuates_across_inside_transition_outside_and_omni() {
         let cone = Cone::new(60.0, 120.0, 0.2, Vec3::new(0.0, 1.0, 0.0));
@@ -514,51 +617,97 @@ mod tests {
     }
 
     #[test]
-    fn equal_power_panning_conserves_stereo_energy_and_narrows_near_the_head() {
-        let right = Vec3::new(1.0, 0.0, 0.0);
-        // Across all azimuths, distances, and elevations, stereo power l^2 + r^2 stays constant at 2.0.
-        for deg in (-180..=180).step_by(15) {
-            let rad = (deg as f32).to_radians();
-            for dist in [0.0, 0.25, 0.5, 1.0, 2.0, 10.0] {
-                for z in [0.0, 1.5, 5.0] {
-                    let to = Vec3::new(rad.sin() * dist, rad.cos() * dist, z);
-                    let (l, r) = pan_gains(to, right);
-                    assert!(l.is_finite() && r.is_finite());
-                    assert!(
-                        (l * l + r * r - 2.0).abs() < 1e-5,
-                        "power drifted at deg={deg} dist={dist} z={z}: l={l}, r={r}"
-                    );
+    fn pan_matches_fmod_42424_dirt_footstep_and_full_pan() {
+        use SpeakerMode::Stereo;
+        let dirt = Pan {
+            speakers: [0.708761, 0.708761, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            level: 0.7,
+        };
+        // glo_fly_fs/humanoid/large/dirt, one fixed sample. Amplitudes divided by
+        // the same sample at full pan on the right, at the same distance.
+        for (x, y, expected) in [
+            (0.0, 1.0, [0.73872, 0.73872]),
+            (1.0, 1.0, [0.60129, 0.84588]),
+            (3.0, 0.0, [0.30035, 0.93696]),
+            (0.01, 0.0, [0.30035, 0.93696]),
+        ] {
+            let [l, r, ..] = dirt.gains(Stereo, x, y);
+            assert!(
+                (l - expected[0]).abs() < 1e-5 && (r - expected[1]).abs() < 1e-5,
+                "{l} {r}"
+            );
+        }
+        let fixed = Pan { level: 0.0, ..dirt };
+        assert_eq!(fixed.gains(Stereo, 1.0, 0.0), Stereo.event_gains(dirt.speakers));
+        let full = Pan::default();
+        assert_eq!(full.gains(Stereo, 1.0, 0.0)[..2], [0.0, 1.0]);
+        for (x, y) in [(0.0, 0.0), (f32::NAN, 1.0)] {
+            let [l, r, ..] = full.gains(Stereo, x, y);
+            assert_eq!(l, r);
+            assert!((l - 0.935414).abs() < 1e-5);
+        }
+    }
+
+    /// A77: the distance low-pass is an improvement over the exe (which leaves FMOD's distance filtering off) and is
+    /// kept: a voice beyond [`AIR_ABSORPTION_START_M`] is muffled with no occlusion at all.
+    /// `CContentRenderer_FMOD::Init` 0x005C54B0: the device's layout unless stereo is forced, 7.1 kept only where row
+    /// 20 does not limit it to 5.1, anything short of 5.1 stereo.
+    #[test]
+    fn speaker_mode_follows_the_device_the_option_and_row_20() {
+        use SpeakerMode::*;
+        assert_eq!(speaker_mode(6, false, true), Surround51);
+        assert_eq!(speaker_mode(8, false, true), Surround51, "7.1 limited to 5.1");
+        assert_eq!(speaker_mode(8, false, false), Surround71);
+        assert_eq!(speaker_mode(8, true, false), Stereo, "the option forces stereo");
+        assert_eq!(speaker_mode(2, false, false), Stereo);
+        assert_eq!(speaker_mode(1, false, false), Stereo);
+        assert_eq!([Stereo, Surround51, Surround71].map(SpeakerMode::channels), [2, 6, 8]);
+    }
+
+    #[test]
+    fn full_pan_shares_one_unit_of_power_between_the_speakers_fmod_reports() {
+        use SpeakerMode::*;
+        for mode in [Stereo, Surround51, Surround71] {
+            let of = |x, y| Pan::default().gains(mode, x, y);
+            for deg in -180..=180 {
+                let (x, y) = (deg as f32).to_radians().sin_cos();
+                let g = of(x, y);
+                assert!(
+                    (g.iter().map(|g| g * g).sum::<f32>() - 1.0).abs() < 1e-5,
+                    "{mode:?} {deg}"
+                );
+                assert_eq!(g[3], 0.0);
+                assert!(g[mode.channels()..].iter().all(|&g| g == 0.0));
+            }
+            if mode != Stereo {
+                assert_eq!(of(0.0, 1.0)[2], 1.0);
+                assert_eq!(of(-1.0, 1.0)[0], 1.0);
+                assert_eq!(of(1.0, -1.0)[5], 1.0);
+                assert_eq!(of(0.0, -1.0)[4], of(0.0, -1.0)[5]);
+                let side = of(1.0, 0.0);
+                if mode == Surround51 {
+                    assert_eq!(side[1], side[5]);
+                } else {
+                    assert_eq!(side[7], 1.0);
                 }
+                let even = std::f32::consts::SQRT_2 / (mode.channels() - 1) as f32;
+                assert_eq!(of(0.0, 0.0)[0], even);
             }
         }
-        // Close-range spread: within 0.5 m of the listener's head, pan narrows gently toward centre.
-        let (l_near, r_near) = pan_gains(Vec3::new(0.4, 0.0, 0.0), right);
-        let (l_mid, r_mid) = pan_gains(Vec3::new(1.0, 0.0, 0.0), right);
-        let (l_far, r_far) = pan_gains(Vec3::new(2.5, 0.0, 0.0), right);
-        assert!(
-            (r_near - l_near) < 0.25,
-            "narrow pan within 0.5 m: ({l_near}, {r_near})"
-        );
-        assert!((r_near - l_near) < (r_mid - l_mid) && (r_mid - l_mid) < (r_far - l_far));
-
-        // High elevation narrows horizontal pan compared to ear-level.
-        let (l_high, r_high) = pan_gains(Vec3::new(0.5, 0.0, 5.0), right);
-        assert!((r_high - l_high) < (r_far - l_far) * 0.2);
-
-        // Non-finite or zero inputs fall back cleanly to centred unity.
-        for (to, axis) in [
-            (Vec3::ZERO, right),
-            (Vec3::new(f32::NAN, 0.0, 0.0), right),
-            (Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO),
-            (Vec3::new(5.0, 0.0, 0.0), Vec3::new(f32::NAN, 0.0, 0.0)),
-        ] {
-            let (l, r) = pan_gains(to, axis);
-            assert!((l - 1.0).abs() < 1e-6 && (r - 1.0).abs() < 1e-6);
-        }
+        // A 5.1 source of a stereo pair: left speakers the left, right ones the right, the centre the mean.
+        let pair = [1.0, 3.0];
+        let five = (0..6)
+            .map(|k| SpeakerMode::Surround51.source(k, pair))
+            .collect::<Vec<_>>();
+        assert_eq!(five, [1.0, 3.0, 2.0, 2.0, 1.0, 3.0]);
     }
 
     #[test]
     fn dry_lowpass_combines_occlusion_and_distance_air_absorption() {
+        assert!(
+            dry_lowpass_hz(0.0, AIR_ABSORPTION_END_M) > 0.0,
+            "A77: the far voice is muffled unoccluded"
+        );
         assert_eq!(occlusion_lowpass_hz(0.0), 0.0);
         assert_eq!(occlusion_lowpass_hz(-0.5), 0.0);
         assert_eq!(occlusion_lowpass_hz(f32::NAN), 0.0);
@@ -581,8 +730,8 @@ mod tests {
         assert_eq!(dry_lowpass_hz(0.0, 5.0), 0.0);
         assert_eq!(dry_lowpass_hz(0.0, 60.0), far_air);
         assert_eq!(dry_lowpass_hz(1.0, 5.0), full_occ);
-        assert_eq!(dry_lowpass_hz(1.0, 60.0), full_occ.min(far_air));
-        assert_eq!(dry_lowpass_hz(0.1, 60.0), occlusion_lowpass_hz(0.1).min(far_air));
+        assert_eq!(dry_lowpass_hz(1.0, 60.0), full_occ);
+        assert_eq!(dry_lowpass_hz(0.1, 60.0), far_air);
     }
 
     #[test]
@@ -601,5 +750,51 @@ mod tests {
         assert_eq!(soft_limit(f32::NAN), 0.0);
         assert_eq!(soft_limit(f32::INFINITY), 0.0);
         assert_eq!(soft_limit(f32::NEG_INFINITY), 0.0);
+    }
+
+    /// `SoundManager::Update` 0x005BD8EE..0x005BDBC1: the count starts from 0 each call and takes one for each playing
+    /// instance of the three categories, however many sounds the instance plays; another category adds nothing. The
+    /// resolver refuses a new ambient voice once the count reaches the limit (0x005BA66C, the recount 0x005BDA86).
+    #[test]
+    fn update_0x005bd880_counts_each_playing_ambient_vo_instance_once() {
+        assert_eq!(
+            update_ambient_vo_count(std::iter::empty::<(&str, u64)>()),
+            0,
+            "0x005BD8EE"
+        );
+        let playing = [
+            (AMBIENT_VO[0], 1u64),
+            (AMBIENT_VO[0], 1),
+            (AMBIENT_VO[1], 2),
+            (AMBIENT_VO[2], 3),
+            ("voconversation", 4),
+            ("vfx", 5),
+            ("voambient", 6),
+        ];
+        assert_eq!(
+            update_ambient_vo_count(playing.into_iter()),
+            4,
+            "the instance of two sounds is one; the mixer's lower-cased category is the project's"
+        );
+        assert_eq!(
+            update_ambient_vo_count([("voambient_ss_x", 1u64), ("ambient", 2)].into_iter()),
+            0,
+            "0x005BDB94..0x005BDBB8: the whole name is compared"
+        );
+        assert_eq!(
+            update_ambient_vo_count([(AMBIENT_VO[2], 7u64), (AMBIENT_VO[2], 8)].into_iter()),
+            2,
+            "two instances of one category are two"
+        );
+        let playing = [
+            ("voambient", 1u64),
+            ("voambient", 1),
+            ("crambient_ss", 2),
+            ("voconversation", 3),
+        ];
+        let count = update_ambient_vo_count(playing.into_iter());
+        assert_eq!(count, 2);
+        assert!(!ambient_vo_full(Some(3), count));
+        assert!(ambient_vo_full(Some(2), count));
     }
 }

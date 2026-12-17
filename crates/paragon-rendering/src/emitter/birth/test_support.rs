@@ -8,18 +8,9 @@ use super::super::test_frames::{from_scale_rotation_translation, state_before};
 use super::{birth, object_node_emitter_birth};
 use paragon_math::math::{Quat, Vec3};
 
-/// The x87's 1 the signed draws are centred by, and pi's float widened, as the tests compute their draws.
-pub(super) const SIGNED_SHIFT: f64 = 1.0;
-pub(super) const CYLINDER_PI: f64 = std::f32::consts::PI as f64;
-
 /// A tent: the triangle (0, 1, 2) faces +z, (0, 3, 1) faces +y, and a trailing index makes no triangle.
 pub(super) const TENT: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 pub(super) const TENT_INDICES: [u16; 7] = [0, 1, 2, 0, 3, 1, 2];
-
-/// The draw `rand` gives at a state whose step is `s`.
-pub(super) fn draw_of(s: u32) -> u32 {
-    (s >> 16) & 0x7FFF
-}
 
 /// A generator `steps` steps before the state `s`, so its `steps`-th draw is `s`'s.
 pub(super) fn rewound(s: u32, steps: usize) -> Lcg {
@@ -28,11 +19,6 @@ pub(super) fn rewound(s: u32, steps: usize) -> Lcg {
 
 pub(super) fn flag_sets() -> impl Iterator<Item = (bool, bool, bool)> {
     (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0))
-}
-
-/// The exe's s for a draw: rand * the double at 0x00AF7EB8 less 1, rounded to a float.
-pub(super) fn s_of(raw: u32) -> f64 {
-    f64::from((f64::from(raw) * paragon_math::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32)
 }
 
 /// An emitter of speed `speed` +- `range`, with no spread, and a volume if given.

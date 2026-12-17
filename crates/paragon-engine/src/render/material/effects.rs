@@ -311,12 +311,6 @@ mod tests {
     use super::*;
     use bevy::render::render_resource::BlendState;
 
-    /// Reference implementation of `dao_vfx.wesl::universal_soft_particle_fade` for unit testing.
-    fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
-        let t = (depth_delta / bias.max(1e-4)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
-
     #[test]
     fn parse_soft_particles_env_defaults_on_and_respects_disable_values() {
         assert!(parse_soft_particles_env(None));
@@ -373,19 +367,6 @@ mod tests {
             },
             true
         ));
-    }
-
-    #[test]
-    fn universal_soft_particle_fade_ramps_smoothly_from_seam_to_full_alpha() {
-        const BIAS: f32 = 0.35;
-        assert_eq!(universal_soft_particle_fade(-0.1, BIAS), 0.0);
-        assert_eq!(universal_soft_particle_fade(0.0, BIAS), 0.0);
-        let mid = universal_soft_particle_fade(BIAS * 0.5, BIAS);
-        assert!((mid - 0.5).abs() < 1e-6);
-        let quarter = universal_soft_particle_fade(BIAS * 0.25, BIAS);
-        assert!(quarter > 0.0 && quarter < 0.25);
-        assert_eq!(universal_soft_particle_fade(BIAS, BIAS), 1.0);
-        assert_eq!(universal_soft_particle_fade(BIAS * 4.0, BIAS), 1.0);
     }
 
     #[test]

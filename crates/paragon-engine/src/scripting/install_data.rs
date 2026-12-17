@@ -8,7 +8,6 @@
 //! placeable's items, a body bag); and the trait, first the install's answers handed on to paragon-data's reader, then
 //! the running game's own.
 
-use crate::vector::ToGlam;
 use bevy::log::info;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::World;
@@ -18,6 +17,8 @@ use paragon_core::world::game::Data;
 /// methods below, the level being played.
 pub(crate) struct InstallData<'a> {
     files: paragon_data::install_data::InstallData<'a>,
+    /// The install itself, for what is read of a creature's own clips ([`Data::row_root_clip`]).
+    install: &'a paragon_assets::Index,
 }
 
 /// Functions over the world with the install's data tables and no scripts: what the host's own work
@@ -51,6 +52,7 @@ impl<'a> InstallData<'a> {
     ) -> Self {
         Self {
             files: paragon_data::install_data::InstallData::new(install, talks.map(std::ops::Deref::deref)),
+            install,
         }
     }
 
@@ -65,6 +67,65 @@ impl<'a> InstallData<'a> {
 pub(crate) fn as_data<'d>(data: Option<&'d InstallData<'_>>) -> Option<&'d dyn Data> {
     data.map(|d| d as &dyn Data)
 }
+
+// The script host and ModTables must expose the same installed table reads,
+// including raw cell types, hashed columns, row enumeration and talk strings.
+macro_rules! forward_tables {
+    ($($reader:tt)+) => {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_int(table, column, row, file)
+        }
+
+        fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+            self.$($reader)+.m2da_bool(table, column, row)
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            self.$($reader)+.m2da_float(table, column, row, file)
+        }
+
+        fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
+            self.$($reader)+.m2da_cell_is_float(table, column, row, file)
+        }
+
+        fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
+            self.$($reader)+.m2da_cell_is_float_hashed(table, column_hash, row)
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            self.$($reader)+.m2da_string(table, column, row, file)
+        }
+
+        fn string(&self, id: i32) -> Option<String> {
+            self.$($reader)+.string(id)
+        }
+
+        fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_rows(table, file)
+        }
+
+        fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_row_id(table, index, file)
+        }
+
+        fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+            self.$($reader)+.m2da_int_hashed(table, column_hash, row)
+        }
+
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            self.$($reader)+.m2da_float_hashed(table, column_hash, row)
+        }
+
+        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+            self.$($reader)+.m2da_string_hashed(table, column_hash, row)
+        }
+
+        fn m2da_columns(&self, table: i32) -> Option<i32> {
+            self.$($reader)+.m2da_columns(table)
+        }
+    };
+}
+pub(crate) use forward_tables;
 
 impl paragon_core::world::game::Data for InstallData<'_> {
     // -- The install's files: paragon-data's answers, handed on. Every method its `InstallData` answers is handed on
@@ -131,41 +192,19 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.use_points(appearance)
     }
 
-    fn placeable_bounds(&self, appearance: i32) -> Option<[CoreVec3; 2]> {
-        self.files.placeable_bounds(appearance)
+    fn model_box(&self, model: &str) -> Option<[CoreVec3; 2]> {
+        self.files.model_box(model)
     }
 
-    fn addin_whole(&self, uid: &str) -> bool {
-        self.files.addin_whole(uid)
-    }
-
-    fn addin_count(&self) -> usize {
-        self.files.addin_count()
+    fn prc(&self) -> Option<std::sync::Arc<paragon_core::app::add_ins::Prc>> {
+        self.files.prc()
     }
 
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
         self.files.decay_behaviour(appearance)
     }
 
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        self.files.m2da_int(table, column, row, file)
-    }
-
-    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-        self.files.m2da_float(table, column, row, file)
-    }
-
-    fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
-        self.files.m2da_cell_is_float(table, column, row, file)
-    }
-
-    fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
-        self.files.m2da_cell_is_float_hashed(table, column_hash, row)
-    }
-
-    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
-        self.files.m2da_string(table, column, row, file)
-    }
+    forward_tables!(files);
 
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
         self.files.projectile_length(projectile)
@@ -177,34 +216,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
         self.files.projectile_model_loads(projectile)
-    }
-
-    fn string(&self, id: i32) -> Option<String> {
-        self.files.string(id)
-    }
-
-    fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
-        self.files.m2da_rows(table, file)
-    }
-
-    fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
-        self.files.m2da_row_id(table, index, file)
-    }
-
-    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        self.files.m2da_int_hashed(table, column_hash, row)
-    }
-
-    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        self.files.m2da_float_hashed(table, column_hash, row)
-    }
-
-    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
-        self.files.m2da_string_hashed(table, column_hash, row)
-    }
-
-    fn m2da_columns(&self, table: i32) -> Option<i32> {
-        self.files.m2da_columns(table)
     }
 
     fn conversation_opens(&self, name: &str) -> bool {
@@ -265,27 +276,76 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
     }
 
+    fn row_root_clip(
+        &self,
+        world: &paragon_core::world::World,
+        creature: u32,
+        row: i32,
+    ) -> Option<paragon_core::ai::movement::root_motion::Clip> {
+        // The creature's body as it is drawn: the clips its performer and its tree name.
+        let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
+        let performer = world.ecs().get::<crate::scripting::performer::Performer>(drawing)?;
+        let tree = world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
+        crate::scripting::performer::clips::row_root_clip(self.install, *tree, performer, row)
+    }
+
+    fn has_animation(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> Option<bool> {
+        if world.placeable(creature).is_some() {
+            let trees = world.playing_rows(creature)?.trees();
+            return Some(super::performer::clips::tree_clip(self.install, trees, row).is_some());
+        }
+        // A cached graph node may belong to a Replacement. Only the current trees can say whether
+        // the requested row exists. Core's play_target applies Replacement once, after this test.
+        let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
+        let performer = world.ecs().get::<crate::scripting::performer::Performer>(drawing)?;
+        world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
+        Some(
+            row == paragon_core::game::performing::PAUSE_ROW
+                || super::performer::stepping::node_file(self.install, performer, row).is_some(),
+        )
+    }
+
+    fn animation_step_length(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> i32 {
+        if world.placeable(creature).is_some()
+            && let Some(rows) = world.playing_rows(creature)
+        {
+            return super::performer::stepping::step_length_ms(
+                self.install,
+                self,
+                &|r| super::performer::clips::tree_clip(self.install, rows.trees(), r),
+                row,
+                &|r| paragon_core::animation::body_animation_loops(self, Some(rows.trees()), r),
+                None,
+            );
+        }
+        // The creature's body as it is drawn: its performer's own nodes; none, no model (0 at 0x006957A6).
+        let Some(drawing) = crate::scripting::objects::drawing_in(world.ecs(), creature) else {
+            return 0;
+        };
+        let Some(performer) = world.ecs().get::<crate::scripting::performer::Performer>(drawing) else {
+            return 0;
+        };
+        let looping = |r| paragon_core::game::effects::animation::object_animation_loops(world, self, creature, r);
+        crate::scripting::performer::stepping::step_length_ms(
+            self.install,
+            self,
+            &|r| crate::scripting::performer::stepping::node_file(self.install, performer, r),
+            row,
+            &looping,
+            paragon_core::game::effects::death::killer_rows(world, creature),
+        )
+    }
+
     fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {
-        crate::movement::ground::walk_scene().map(|g| g.views(world, a, b))
+        crate::movement::ground::current().map(|g| g.views(world, a, b))
     }
 
     fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> Option<paragon_core::world::rooms::RoomMask> {
-        crate::movement::ground::walk_scene().map(|g| g.rooms_seen(world, id))
+        crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
     }
 
     fn ground_height(&self, at: CoreVec3) -> Option<f32> {
-        crate::movement::ground::walk_scene().map(|g| g.height(at.to_array()))
-    }
-
-    fn free_formation_spot(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        spot: CoreVec3,
-        toward: CoreVec3,
-    ) -> Option<CoreVec3> {
-        // `SlotLocation`'s cleanup as the follow makes it: `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4) then
-        // `NearestFree`.
-        grid.and_then(|grid| crate::movement::follow::free_toward(grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
+        crate::movement::ground::current().map(|g| g.height(at.to_array()))
     }
 
     fn walk_straight(
@@ -299,74 +359,31 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         grid.map(|grid| grid.straight_walk(from, to, mover.size, mover.class, true, true))
     }
 
-    fn safe_search_beyond(
+    fn get_safe_location(
         &self,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
-        min_radius: f32,
-        max_radius: f32,
+        ask: paragon_core::ai::pathfinding::placement::SafeLocationAsk,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
-        // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; the radius the probe's.
-        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-            min_radius,
-            max_radius,
-            reachable: true,
-            snap: false,
-        };
-        grid.map(|grid| crate::movement::walk::safe_location::get_safe_location(grid, at.to_array(), ask, probe))
+        // Part of `CCArea::GetSafeLocation` (0x0073E370): the one search over the area's scene, as core's caller asks.
+        let ground = crate::movement::ground::current();
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        grid.map(|grid| grid.get_safe_location(Some(&scene), at, ask, probe))
     }
 
-    fn safe_location(
+    fn nearest_free(
         &self,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
-        max_radius: f32,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<Option<CoreVec3>> {
-        match self.safe_search(grid, at, max_radius, probe)? {
-            paragon_core::world::placement::SafeSearch::Found(spot) => Some(Some(spot)),
-            paragon_core::world::placement::SafeSearch::Stopped(_)
-            | paragon_core::world::placement::SafeSearch::Nothing => Some(None),
-        }
-    }
-
-    fn safe_search(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        at: CoreVec3,
-        max_radius: f32,
+        dir: CoreVec2,
+        reach: f32,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
-        // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
-        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-            min_radius: 0.0,
-            max_radius,
-            reachable: true,
-            snap: true,
-        };
-        grid.map(|grid| crate::movement::walk::safe_location::get_safe_location(grid, at.to_array(), ask, probe))
-    }
-
-    fn snap_location(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        at: CoreVec3,
-        max_radius: f32,
-        toward: Option<CoreVec2>,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<Option<CoreVec3>> {
-        grid.map(|grid| {
-            crate::movement::walk::safe_location::safe_spot(
-                grid,
-                at.to_array(),
-                max_radius,
-                false,
-                toward.glam(),
-                probe,
-            )
-            .map(CoreVec3::from_array)
-        })
+        // Part of `CCArea::NearestFree` (0x0073E7F0): the one search over the area's scene, as core's caller asks.
+        let ground = crate::movement::ground::current();
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        grid.map(|grid| grid.nearest_free(Some(&scene), at, dir, reach, probe))
     }
 
     fn location_safe(
@@ -379,12 +396,11 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::walk_scene().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
+        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
     fn controller_extents_overlap(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::walk_scene()
-            .map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
+        crate::movement::ground::current().map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
     }
 
     fn controllers_overlap(
@@ -490,18 +506,4 @@ mod death_loot_tests {
             .expect("prj_base row 1's model");
         assert!((arrow - 0.9126).abs() < 1e-3, "{arrow}");
     }
-}
-
-/// The Warden's Cache has zero table height. Exercise the same data adapter as the HUD.
-#[test]
-fn wardens_cache_height_comes_from_its_model() {
-    use paragon_core::world::state::object::place::Place;
-    let Some(install) = crate::test_support::install() else {
-        return;
-    };
-    let data = InstallData::new(&install, None);
-    let place = Place::new(1, CoreVec3::new(1114.86, 835.412, 12.4471));
-    let height = paragon_core::world::objects::placeable_height(&data, 226, &place);
-    // PLC_Brknchst_01_0.mmh, MMHBoundingBoxMax.z.
-    assert!((height - 0.960182).abs() < 1e-5, "{height}");
 }

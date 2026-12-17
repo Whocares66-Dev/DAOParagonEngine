@@ -37,39 +37,6 @@ fn disambiguation_rank(folder_name: &str, engine_kind: i32, slot: i32, modified:
     (ci_canonical, exact_canonical, modified, folder_name.to_owned())
 }
 
-/// Deduplicates entries that map to the same `(kind, slot)` pair so every row in the save/load UI resolves
-/// unambiguously to a single folder on disk.
-#[cfg(test)]
-fn deduplicate_entries(entries: Vec<(SaveEntry, String)>) -> Vec<SaveEntry> {
-    let mut best: HashMap<(i32, i32), (SaveEntry, String, (bool, bool, u64, String))> = HashMap::new();
-    for (entry, folder_name) in entries {
-        let engine_kind = if entry.own { entry.kind } else { entry.kind - 10 };
-        let rank = disambiguation_rank(&folder_name, engine_kind, entry.slot, entry.at);
-        let key = (entry.kind, entry.slot);
-        match best.get(&key) {
-            Some((_, prev_folder, prev_rank)) if *prev_rank >= rank => {
-                warn!(
-                    "save catalog: suppressing ambiguous folder {folder_name:?} (kind {}, slot {}); keeping {prev_folder:?}",
-                    entry.kind, entry.slot
-                );
-            }
-            Some((_, prev_folder, _)) => {
-                warn!(
-                    "save catalog: suppressing ambiguous folder {prev_folder:?} (kind {}, slot {}); preferring {folder_name:?}",
-                    entry.kind, entry.slot
-                );
-                best.insert(key, (entry, folder_name, rank));
-            }
-            None => {
-                best.insert(key, (entry, folder_name, rank));
-            }
-        }
-    }
-    let mut out: Vec<SaveEntry> = best.into_values().map(|(e, _, _)| e).collect();
-    newest_first(&mut out);
-    out
-}
-
 /// Lightweight slot record collected by directory + `stat` scanning before any `.das.met` file is read.
 struct ScannedSlot {
     kind: i32,
@@ -194,13 +161,14 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
                     .and_then(|f| f.to_str())
                     .unwrap_or(&slot.folder_name),
             );
+            let (time_played, last_played) = super::datetime::save_times(&dates, meta.seconds_played, slot.at);
             SaveEntry {
                 name: label,
                 slot: slot.slot,
                 kind: slot.kind,
                 area: meta.area,
-                time_played: dates.format_elapsed_time(i64::from(meta.seconds_played)),
-                last_played: super::datetime::date_and_time(&dates, slot.at),
+                time_played,
+                last_played,
                 // The `.das.met`'s fields as the proxy's readers take them (0x006CF550): its SaveName (0x006CC1D0) and
                 // AreaName (0x006CC130) in the name, the time played formatted (0x006CC040), the story (0x006CC270).
                 story: meta.story,
@@ -298,6 +266,7 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
                 return None;
             }
         }
+        let (time_played, last_played) = super::datetime::save_times(&dates, meta.seconds_played, newest.at);
         let hero = HeroEntry {
             race: row_name(5, meta.race, "Name"),
             // `ReadMetaGender` (0x006CC570): the genders' `Name` at the `.das.met`'s gender (16804), by the table's
@@ -318,8 +287,8 @@ pub fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option
             class: paragon_core::gui::views::read_meta_class(meta.class, strref_cell, string),
             class_id: meta.class,
             level: meta.level,
-            time_played: dates.format_elapsed_time(i64::from(meta.seconds_played)),
-            last_played: super::datetime::date_and_time(&dates, newest.at),
+            time_played,
+            last_played,
             location: meta.area,
             screenshot: slot_screenshot(&newest.folder_path),
             // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
@@ -344,38 +313,40 @@ fn saves_of(install: &paragon_assets::Index, hero_folder: &str, all: bool, talks
         .collect()
 }
 
-/// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): the rule is
-/// [`paragon_core::gui::views::SaveView::refresh_saves`], given here the listing from the install (`GatherSaves`
-/// 0x006D0A50, [`saves_of`]) and the "New Save" entry, its class and time played the hero's.
-pub fn list_saves(
-    saves: &mut paragon_core::gui::tree::SaveView,
-    class_id: i32,
-    play_time: f64,
-    install: &paragon_assets::Index,
-    talks: &Talks,
-) {
-    let mode = saves.mode;
-    saves.refresh_saves(
-        |hero, all| {
-            let mut files = saves_of(install, hero, all, talks);
-            // The story text is read in the load mode alone (0x006CF8FF).
-            if !paragon_core::gui::panels::saves::story_listed(mode) {
-                for e in &mut files {
-                    e.story.clear();
+/// Capture the party fields for the New Save row before the proxy borrows the view. The proxy chooses
+/// the hero and mode before it invokes this callback, so read both from the view at that point.
+pub fn save_listing<'a>(
+    tree: &paragon_core::gui::tree::Tree,
+    world: &paragon_core::world::World,
+    install: &'a paragon_assets::Index,
+    talks: &'a Talks,
+) -> impl FnOnce(&mut paragon_core::gui::tree::SaveView) + use<'a> {
+    let class_id = hero_class_id(tree);
+    let play_time = world.play_time();
+    move |saves| {
+        let mode = saves.mode;
+        saves.refresh_saves(
+            |hero, all| {
+                let mut files = saves_of(install, hero, all, talks);
+                // The story text is read in the load mode alone (0x006CF8FF).
+                if !paragon_core::gui::panels::saves::story_listed(mode) {
+                    for e in &mut files {
+                        e.story.clear();
+                    }
                 }
-            }
-            files
-        },
-        |hero| SaveEntry {
-            name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
-            slot: -1,
-            class_id,
-            time_played: super::datetime::dates(install, talks).format_elapsed_time(play_time as i64),
-            hero: hero.to_owned(),
-            own: true,
-            ..Default::default()
-        },
-    );
+                files
+            },
+            |hero| SaveEntry {
+                name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
+                slot: -1,
+                class_id,
+                time_played: super::datetime::dates(install, talks).format_elapsed_time(play_time as i64),
+                hero: hero.to_owned(),
+                own: true,
+                ..Default::default()
+            },
+        );
+    }
 }
 
 /// Parses a Dragon Age `LastPlayedGame` file path (using either `/` or `\` separators, independent of the host OS),
@@ -477,7 +448,7 @@ pub fn playing_hero(
 }
 
 /// The party hero's class, which the New Save entry takes (0 where the hero is not a member).
-pub fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
+fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
     t.members
         .iter()
         .find(|m| m.id == t.hero)
@@ -559,56 +530,52 @@ mod tests {
         };
         member.attributes.insert(CURRENT_CLASS, (2.0, 2.0));
         tree.members.push(member);
-        assert_eq!(hero_class_id(&tree), 2);
+        // SetMode supplies the hero and mode after the host has prepared the callback.
+        let install = paragon_assets::Index::build(&std::env::temp_dir().join("save-class"), None, None).unwrap();
+        let talks = Talks::default();
+        let world = paragon_core::world::World::default();
+        let list = save_listing(&tree, &world, &install, &talks);
+        tree.saves.set_mode(
+            paragon_core::gui::panels::saves::MODE_SAVE,
+            Some(paragon_core::gui::views::PartyHero {
+                name: "Lyna".into(),
+                folder: String::new(),
+            }),
+            list,
+        );
+        assert_eq!(tree.saves.files[0].class_id, 2);
         tree.hero = 6;
         assert_eq!(hero_class_id(&tree), 0);
     }
 
-    fn scratch(name: &str, there: bool) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("paragon-can-open-{name}-{}", std::process::id()));
+    /// CanOpenForRead (0x006CB910) uses OPEN_EXISTING and closes its handle before returning.
+    #[test]
+    fn opening_a_save_for_read_neither_creates_nor_locks_it() {
+        let dir = std::env::temp_dir().join(format!("paragon-can-open-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("savegame.das");
-        if there {
-            std::fs::write(&file, b"x").unwrap();
-        }
-        (dir, file)
-    }
+        std::fs::write(&file, b"x").unwrap();
 
-    /// `CanOpenForRead` 0x006CB910: a file that is there opens for reading (the handle is not -1, 0x006CB931).
-    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted
-    /// after.
-    #[test]
-    fn a_file_that_is_there_can_be_opened_for_read_and_is_left_free() {
-        let (dir, file) = scratch("there", true);
-        assert!(can_open_for_read(&file));
+        // FILE_SHARE_READ (0x004C926B) excludes an existing writer on Windows.
+        #[cfg(windows)]
+        {
+            let _writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            assert!(!can_open_for_read(&file));
+        }
+        for (path, readable) in [
+            (file.as_path(), true),
+            (Path::new(""), false),
+            (&dir.join("missing.das"), false),
+        ] {
+            assert_eq!(can_open_for_read(path), readable, "{path:?}");
+            assert_eq!(path.exists(), readable, "{path:?}");
+        }
         std::fs::write(&file, b"y").unwrap();
         std::fs::remove_file(&file).unwrap();
         assert!(!can_open_for_read(&file));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// OPEN_EXISTING (3): a path naming nothing fails, and nothing is made there. An empty path leaves the handle -1
-    /// (0x004C91DA): it fails.
-    #[test]
-    fn a_missing_file_or_an_empty_path_fails_and_nothing_is_created() {
-        let (dir, file) = scratch("missing", false);
-        assert!(!can_open_for_read(&file));
         assert!(!file.exists());
-        assert!(!can_open_for_read(std::path::Path::new("")));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The read shares reading only (FILE_SHARE_READ, 0x004C926B): a file held open for writing elsewhere fails.
-    #[cfg(windows)]
-    #[test]
-    fn a_file_held_for_writing_fails() {
-        let (dir, file) = scratch("held", true);
-        let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
-        assert!(!can_open_for_read(&file));
-        drop(writer);
-        assert!(can_open_for_read(&file));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -659,35 +626,10 @@ mod tests {
         assert_eq!(fresh.folder, "");
     }
 
+    /// The save list's (kind, slot) key can address only one folder. A copied save
+    /// must not displace its canonical slot, even if the copy is newer.
     #[test]
-    fn deduplicate_entries_prefers_canonical_folder_and_keeps_own_and_original_distinct() {
-        let mk = |folder: &str, kind: i32, slot: i32, own: bool, at: u64| {
-            let load = if own {
-                format!("own:Hero/{folder}")
-            } else {
-                format!("Hero/{folder}")
-            };
-            (
-                SaveEntry {
-                    name: folder.to_owned(),
-                    slot,
-                    kind,
-                    load,
-                    hero: "Hero".into(),
-                    own,
-                    at,
-                    ..Default::default()
-                },
-                folder.to_owned(),
-            )
-        };
-        let deduped = deduplicate_entries(vec![
-            mk("Slot_3 - Copy", 0, 3, true, 999),
-            mk("Slot_3", 0, 3, true, 100),
-            mk("Slot_3", 10, 3, false, 50),
-            mk("Slot_4 - Copy", 0, 4, true, 200),
-        ]);
-        let loads: Vec<&str> = deduped.iter().map(|e| e.load.as_str()).collect();
-        assert_eq!(loads, ["own:Hero/Slot_4 - Copy", "own:Hero/Slot_3", "Hero/Slot_3"]);
+    fn canonical_slot_outranks_a_newer_copy() {
+        assert!(disambiguation_rank("Slot_3", 0, 3, 100) > disambiguation_rank("Slot_3 - Copy", 0, 3, 999));
     }
 }

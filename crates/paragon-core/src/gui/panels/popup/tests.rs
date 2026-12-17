@@ -1,5 +1,4 @@
 use super::*;
-use crate::gui::tree::Tree;
 
 /// An interface with `popup` waiting, as `ShowPopup` (0x00606BD0) leaves it.
 fn waiting(popup: Popup) -> Interface {
@@ -15,17 +14,18 @@ fn waiting(popup: Popup) -> Interface {
 /// in the GUI, pregame, creation and dead modes there is no switch (0x0060BAD3/D8/DD/E2), the box still shown.
 #[test]
 fn show_pending_dialog_box_0x0060ba80_shows_the_waiting_box() {
+    let mut t = Tree::default();
     let mut ui = Interface::default();
-    assert_eq!(ui.show_pending_dialog_box(GameMode::Explore), None);
+    assert_eq!(ui.show_pending_dialog_box(&mut t, GameMode::Explore), None);
     assert!(!ui.popup_up);
     assert_eq!(ui.popup_pending, None);
 
     let mut ui = waiting(asked(9, 7));
-    let shown = ui.show_pending_dialog_box(GameMode::Gui).expect("shown");
-    assert_eq!(shown.shown.kind, 7);
+    let shown = ui.show_pending_dialog_box(&mut t, GameMode::Gui).expect("shown");
+    assert_eq!(shown.kind, 7);
     assert!(ui.popup_up);
     assert_eq!(ui.popup_pending, None);
-    assert_eq!(ui.show_pending_dialog_box(GameMode::Gui), None);
+    assert_eq!(ui.show_pending_dialog_box(&mut t, GameMode::Gui), None);
     assert!(ui.popup_up);
 
     for (mode, switches) in [
@@ -39,9 +39,13 @@ fn show_pending_dialog_box_0x0060ba80_shows_the_waiting_box() {
         (GameMode::Dead, false),
     ] {
         let mut ui = waiting(asked(9, 1));
-        let shown = ui.show_pending_dialog_box(mode).expect("shown");
-        assert_eq!(shown.switch_to_gui, switches, "{mode:?}");
-        assert_eq!(shown.shown.kind, 1);
+        let mut t = Tree::default();
+        t.full_screens.show_only(Screen::Journal);
+        let shown = ui.show_pending_dialog_box(&mut t, mode).expect("shown");
+        assert!(t.popup);
+        let expected = if switches { Screen::PopupLayer } else { Screen::Journal };
+        assert_eq!(t.full_screens.ids(), [expected], "{mode:?}");
+        assert_eq!(shown.kind, 1);
         assert!(ui.popup_up, "{mode:?}");
     }
 }
@@ -136,25 +140,6 @@ fn show_popup_0x00606bd0_tests_the_first_buttons_label_not_the_message() {
     assert_eq!(kind(&ui), Some(3));
 }
 
-/// 0x00606C05: the box taken waits (+0x1F9), and the pending show (0x0060BA80) puts it up; until it closes
-/// (0x0060FB50 clears +0x1FA), nothing more is taken, and after, the next asked waits.
-#[test]
-fn show_popup_0x00606bd0_takes_a_box_that_then_waits_to_be_shown() {
-    let mut ui = Interface::default();
-    assert!(ui.show_popup(asked(1, 1), 9, table));
-    let shown = ui.show_pending_dialog_box(GameMode::Gui).expect("shown");
-    assert_eq!(shown.shown.kind, 1);
-    assert!(!ui.show_popup(asked(1, 2), 9, table), "one is up");
-    assert_eq!(
-        ui.show_pending_dialog_box(GameMode::Gui),
-        None,
-        "the refused box does not wait"
-    );
-    ui.popup_up = false;
-    assert!(ui.show_popup(asked(1, 4), 9, table));
-    assert_eq!(kind(&ui), Some(4));
-}
-
 /// 0x00606BDE reads +0x1FA as the box is asked for, and the result's event (0x00709996) runs before the close
 /// clears it (0x0060FB96): a box asked for while one is up is refused then, and none is shown after the close.
 #[test]
@@ -162,11 +147,18 @@ fn show_popup_0x00606bd0_refuses_a_box_asked_before_the_close() {
     let mut t = Tree::default();
     let mut w = crate::world::World::default();
     assert!(w.interface_mut().show_popup(asked(1, 1), 9, table));
-    w.interface_mut().show_pending_dialog_box(GameMode::Gui).expect("shown");
+    let shown = w
+        .interface_mut()
+        .show_pending_dialog_box(&mut t, GameMode::Gui)
+        .expect("shown");
+    assert_eq!(shown.kind, 1);
     assert!(!w.interface_mut().show_popup(asked(1, 2), 9, table));
+    assert_eq!(w.interface_mut().show_pending_dialog_box(&mut t, GameMode::Gui), None);
     t.handle_message_dialog_box_closed_message(&mut w);
     assert!(!w.interface().popup_up, "the close clears +0x1FA");
-    assert_eq!(w.interface_mut().show_pending_dialog_box(GameMode::Gui), None);
+    assert_eq!(w.interface_mut().show_pending_dialog_box(&mut t, GameMode::Gui), None);
+    assert!(w.interface_mut().show_popup(asked(1, 4), 9, table));
+    assert_eq!(kind(w.interface()), Some(4));
 }
 
 /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets

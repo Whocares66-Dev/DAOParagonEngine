@@ -60,17 +60,16 @@ pub fn content_formats(install: &Index, talks: &Talks, locale: &str) -> (Dates, 
     (date_words(talks, locale), date, separators)
 }
 
-/// `FormatDateAndTime` (0x006208D0): the DateTimeFormat pattern over a moment.
-pub fn date_and_time(dates: &Dates, unix: u64) -> String {
+/// Both catalog rows use the same elapsed play time and local file timestamp.
+pub(super) fn save_times(dates: &Dates, seconds_played: i32, unix: u64) -> (String, String) {
     use chrono::{Datelike, Local, TimeZone, Timelike};
-    let Some(t) = Local.timestamp_opt(unix as i64, 0).single() else {
-        return String::new();
-    };
-    dates.date_and_time(Parts {
+    let elapsed = dates.format_elapsed_time(i64::from(seconds_played));
+    let local = Local.timestamp_opt(unix as i64, 0).single().map(|t| Parts {
         year: t.year(),
         month: t.month(),
         day: t.day(),
         hour: t.hour(),
         minute: t.minute(),
-    })
+    });
+    (elapsed, local.map_or_else(String::new, |p| dates.date_and_time(p)))
 }

@@ -147,7 +147,7 @@ fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is()
 
 #[test]
 fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_titles() {
-    use paragon_core::app::add_ins::AddInRecord;
+    use paragon_formats::addins::AddInRecord;
     use paragon_formats::{talk_tables, tlk};
 
     let dir = std::env::temp_dir().join(format!("paragon-hook-mainmod-{}", std::process::id()));
@@ -187,7 +187,6 @@ fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_ti
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advanced: 0,
         advances: Arc::default(),
         scaleform: None,
     };
@@ -221,7 +220,7 @@ use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::gui::full_screen::Screen;
 
 fn party_movie() -> (App, Hook, u32, u32) {
-    use crate::ui::gui::tree_refresh::{SelectionChanged, refresh_tree};
+    use crate::ui::gui::tree_refresh::{refresh_tree, selection_changed};
     use paragon_core::game::party::{membership, selection};
     use paragon_core::world::state::object::ObjectType;
     let mut w = paragon_core::world::World::default();
@@ -250,7 +249,6 @@ fn party_movie() -> (App, Hook, u32, u32) {
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advanced: 0,
         advances: Arc::default(),
         scaleform: None,
     };
@@ -268,10 +266,115 @@ fn party_movie() -> (App, Hook, u32, u32) {
         .init_resource::<crate::conversation::cutscene::Cutscenes>()
         .init_resource::<crate::ui::loadscreen::LoadScreen>()
         .init_resource::<Time>()
-        .add_message::<SelectionChanged>()
-        .add_systems(Update, refresh_tree.map(drop));
+        .add_systems(Update, (selection_changed, refresh_tree.map(drop)).chain());
     app.update();
     (app, hook, hero, follower)
+}
+
+#[test]
+fn only_the_loot_panels_close_message_marks_an_empty_bag_noninteractive() {
+    use crate::ui::scenes::{SceneChange, hooks};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::world::state::object::ObjectType;
+
+    for explicit_close in [false, true] {
+        let (mut app, mut hook, hero, _) = party_movie();
+        hook.movie = Screen::Inventory.movie().into();
+        app.add_message::<SceneChange>();
+        let world = app.world_mut();
+        let w = rules::rules_mut(world);
+        let area = w.place(hero).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "", area, default());
+        w.placeable_mut(bag).unwrap().container.cannot_add_items = true;
+        w.standing_mut(bag).unwrap().interaction.interactive = true;
+        w.interface_mut().open_container = Some(bag);
+        hook.tree.lock().full_screens.show_and_push(Screen::Inventory);
+        world.run_system_once(hooks).unwrap();
+        let lend = hook.lend.clone();
+        let mut spare = None;
+        {
+            let _loan = Lending::new(&lend, world, &mut spare);
+            if explicit_close {
+                hook.fscommand("SendMessage", "Container.InventoryClosedMessage");
+                assert!(hook.tree.lock().up(Screen::Inventory));
+            }
+            hook.fscommand("SendMessage", "GUI.HideFullScreenGUI");
+            assert!(!hook.tree.lock().up(Screen::Inventory));
+        }
+        world.run_system_once(hooks).unwrap();
+        let w = rules::rules(world);
+        assert_eq!(w.interface().open_container, None);
+        assert_eq!(w.standing(bag).unwrap().interaction.interactive, !explicit_close);
+    }
+}
+
+/// GUIChanters uses the generic scene close. Chanters.FinishScene sends the journal's
+/// ClearChanterBoardMessage (0x006F3BC0) through the movie's SendMessage fscommand.
+#[test]
+fn chanters_close_releases_only_the_view_until_finish_scene_sends_clear() {
+    use crate::ui::scenes::{SceneChange, hooks};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.movie = Screen::Chanters.movie().into();
+    app.add_message::<SceneChange>();
+    let world = app.world_mut();
+    *rules::rules_mut(world).chanter_board_mut() = Some(Default::default());
+    hook.tree.lock().full_screens.show_and_push(Screen::Chanters);
+    world.run_system_once(hooks).unwrap();
+    assert!(hook.tree.lock().chanters.is_some());
+
+    hook.tree.lock().full_screens.pop();
+    world.run_system_once(hooks).unwrap();
+    assert!(hook.tree.lock().chanters.is_none());
+    assert!(rules::rules(world).chanter_board().is_some());
+    assert_eq!(hook.tree.lock().full_screens.take_closed(), [Screen::Chanters]);
+
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    {
+        let _loan = Lending::new(&lend, world, &mut spare);
+        hook.fscommand("SendMessage", "Journal.ClearChanterBoard");
+        assert!(lend.with(|lent| lent.world.chanter_board().is_none()).unwrap());
+    }
+    assert!(hook.messages.lock().unwrap().is_empty());
+    assert!(rules::rules(world).chanter_board().is_none());
+}
+
+/// `CCParty::OnSelectionChanged` (0x00637220) ends with `SetSelectedChar(GetControlledCreatureId())` (0x0063743A)
+/// inside the message that changed the selection, so the screens' creature is the controlled one before the movie's
+/// next message: the portraits' select-all (0x00636E40) drops the follower the arrows had picked, and the next arrow
+/// (`SelectAdjacentCharacter` 0x0060EE60) steps on from the controlled hero to the first follower, who stays the
+/// screens' creature through the frames after. The reset ran a frame late: the arrow stepped from the dropped follower,
+/// and the late reset then threw its pick away.
+#[test]
+fn a_selection_change_resets_the_screens_creature_before_the_next_message() {
+    use paragon_core::game::party::membership;
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, hook, hero, _) = party_movie();
+    let [a, b] = {
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.place(hero).unwrap().area;
+        ["a", "b"].map(|tag| {
+            let o = w.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+            membership::set_follower_state(w, o, membership::ACTIVE);
+            o
+        })
+    };
+    app.update();
+    hook.tree.lock().set_selected_char(Some(b));
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.send_message("Party.ToggleFullPartySelectMessage");
+        hook.send_message("SelectNextCharacter");
+    }
+    assert_eq!(hook.tree.lock().selected_char, Some(a));
+    for _ in 0..2 {
+        app.update();
+        assert_eq!(hook.tree.lock().selected_char, Some(a));
+    }
 }
 
 #[test]
@@ -407,4 +510,266 @@ fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
     assert!(world.backpack(hero).contains(&item));
     assert_eq!(world.item(item).unwrap().stack, 3);
     assert_eq!(world.item(item).unwrap().runes, [rune]);
+}
+
+/// GetItemRequirements (0x00715440) calls MeetsItemPropertyCondition (0x006ACF60)
+/// each time, even twice in one movie advance with no screen or tree refresh.
+#[test]
+fn learn_poison_changes_the_next_item_requirements_answer() {
+    use paragon_core::game::abilities::giving::{Acquisition, add_ability};
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::gui::views::ItemView;
+    use paragon_core::tables::itemprps;
+    use paragon_core::world::game::Data;
+    use paragon_core::world::state::object::ObjectType;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, mut hook, hero, _) = party_movie();
+    hook.install = install.clone();
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    let property = (0..data.m2da_rows(itemprps::ID, "").unwrap())
+        .filter_map(|i| data.m2da_row_id(itemprps::ID, i, ""))
+        .find(|&id| itemprps::condition_script(&data, id).eq_ignore_ascii_case("ip_restrict_skpoison"))
+        .unwrap();
+    let world = rules::rules_mut(app.world_mut());
+    let item = world.add(ObjectType::Item, "poison", "", world.module(), Default::default());
+    let mut record = ItemData::of(&ItemTemplate::default());
+    record.props.properties.push(property);
+    world.insert_part(item, record);
+    hook.tree.lock().backpack_items.push(ItemView {
+        id: item,
+        properties: vec![property],
+        ..Default::default()
+    });
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let ask = |hook: &mut Hook| {
+        let reply = hook
+            .fscommand("GetItemRequirements", &format!("{item} {hero}"))
+            .unwrap();
+        let ExternalValue::String(text) = reply.0 else {
+            panic!("expected requirements text")
+        };
+        text
+    };
+    let before = ask(&mut hook);
+    assert!(before.starts_with("0;"), "{before:?}");
+    lend.with(|lent| {
+        crate::scripting::with_world_functions(&mut lent.world, &install, &lent.cache, None, |f| {
+            assert!(add_ability(&mut f.game, hero, 100071, None, Acquisition::Live));
+        });
+    })
+    .unwrap();
+    assert_eq!(ask(&mut hook), before.replacen("0;", "1;", 1));
+}
+
+/// GuiFSCommand::SetValueUnicode 0x0051F6E0 passes the decoded text to the string
+/// attribute that SaveLoadProxy::HandleMessage 0x006D1C60 uses for a manual save.
+#[test]
+fn proof_bridge_manual_save_name_is_text_even_when_it_spells_nan() {
+    let (_, mut hook, _, _) = party_movie();
+    hook.movie = "saveload".into();
+    hook.fscommand("SetValueUnicode", "SaveLoad.SaveName NaN");
+    assert_eq!(hook.tree.lock().get(Tree::SAVE_NAME).as_deref(), Some("NaN"));
+}
+
+/// GuiFSCommand::SetValue 0x0051BD40 ignores an unresolved path. ScaleformManager
+/// 0x00517790 registers only EnableDebugMovie and Platform on this object.
+#[test]
+fn proof_bridge_set_value_cannot_create_a_missing_platform_attribute() {
+    let (_, mut hook, _, _) = party_movie();
+    let args = [ExternalValue::String("Scaleform.IsMac".into())];
+    assert_eq!(hook.external("GetValue", &args), ExternalValue::Null);
+    hook.fscommand("SetValue", "Scaleform.IsMac 1");
+    assert_eq!(hook.external("GetValue", &args), ExternalValue::Null);
+}
+
+/// GuiFSCommand::GetValue 0x0051D3B0 sets fsc_retval to the resolved token's text.
+/// ScaleformManager 0x00517790 registers Platform with the value PC.
+#[test]
+fn proof_bridge_fscommand_get_value_reads_the_same_platform() {
+    let (_, mut hook, _, _) = party_movie();
+    let path = "Scaleform.Platform";
+    let pc = ExternalValue::String("PC".into());
+    assert_eq!(hook.external("GetValue", &[ExternalValue::String(path.into())]), pc);
+    assert_eq!(hook.fscommand("GetValue", path).map(|r| r.0), Some(pc));
+}
+
+/// GuiFSCommand::ListMemberNames 0x00520340 enumerates the members registered
+/// on Scaleform by ScaleformManager 0x00517790.
+#[test]
+fn proof_bridge_list_member_names_exposes_the_scaleform_object() {
+    let (_, mut hook, _, _) = party_movie();
+    let answer = hook.fscommand("ListMemberNames", "Scaleform").map(|r| r.0);
+    let mut names = Vec::new();
+    if let Some(ExternalValue::List(values)) = answer {
+        for value in values {
+            if let ExternalValue::String(name) = value {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    assert_eq!(names, ["EnableDebugMovie", "Platform"]);
+}
+
+/// GuiFSCommand::GetNumMembers 0x0051BE40 asks the resolved attribute for its
+/// member count. ScaleformManager 0x00517790 registers two members.
+#[test]
+fn proof_bridge_get_num_members_counts_named_members() {
+    let (_, mut hook, _, _) = party_movie();
+    let count = hook.fscommand("GetNumMembers", "Scaleform").map(|r| r.0);
+    assert_eq!(count, Some(ExternalValue::Number(2.0)));
+}
+
+/// GuiFSCommand::GetTlkString 0x0051EAE0 answers the talk table's text unchanged to every movie; the options screen's
+/// online options are marked as doing nothing, which pins A43 (the dead online services, their functionality off).
+#[test]
+fn proof_bridge_get_tlk_string_marks_only_the_options_screens_online_labels() {
+    use paragon_formats::{talk_tables, tlk};
+    let (_, mut hook, _, _) = party_movie();
+    let mut tables = talk_tables::TalkTables::new();
+    tables.push(talk_tables::Entry {
+        name: "core_en-us.tlk".into(),
+        file: "core_en-us.tlk".into(),
+        female: false,
+        table: Arc::new(tlk::Table::parse(tlk::encode(&[(376834, Some("Telemetry"))])).unwrap()),
+    });
+    hook.talks = Talks::from_tables(tables);
+    let label = |hook: &mut Hook| hook.fscommand("GetTlkString", "376834").map(|r| r.0);
+    assert_eq!(
+        label(&mut hook),
+        Some(ExternalValue::String("Telemetry".into())),
+        "another movie"
+    );
+    hook.movie = "optionsmenu".into();
+    assert_eq!(
+        label(&mut hook),
+        Some(ExternalValue::String("Telemetry *".into())),
+        "the options screen"
+    );
+}
+
+/// GuiExternal::GetGender 0x007140C0 calls CCCreature::GetGender 0x006A3650
+/// on the creature found by object id, including a creature outside the party.
+#[test]
+fn proof_bridge_get_gender_reads_the_lent_world_for_an_npc() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, hero, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let area = world.place(hero).unwrap().area;
+    let npc = world.add(ObjectType::Creature, "npc", "", area, default());
+    world.creature_mut(npc).unwrap().identity.gender = 2;
+    app.update();
+    assert!(hook.tree.lock().creature(npc).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let gender = hook.external("GetGender", &[ExternalValue::Number(f64::from(npc))]);
+    assert_eq!(gender, ExternalValue::Number(2.0));
+}
+
+/// GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers for any live creature.
+/// CCCreature::CanLevelUp 0x006ACBC0 returns false without any unspent points.
+#[test]
+fn proof_bridge_level_up_answers_for_an_npc_without_points() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, hero, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let area = world.place(hero).unwrap().area;
+    let npc = world.add(ObjectType::Creature, "npc", "", area, default());
+    app.update();
+    assert!(hook.tree.lock().creature(npc).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let answer = hook.external("CanLevelUpFromCharacterSheet", &[ExternalValue::Number(f64::from(npc))]);
+    assert_eq!(answer, ExternalValue::Bool(false));
+}
+
+/// GuiExternal::IgnoreItemRequirements 0x00713F00 finds an item by id even outside the inventory.
+/// CCItem::IgnoresRequirements 0x00755E50 returns false on an empty property list.
+#[test]
+fn proof_bridge_requirements_answer_for_an_item_in_a_closed_store() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, _, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let store = world.add(ObjectType::Store, "shop", "", world.module(), default());
+    let item = world.add(ObjectType::Item, "item", "", store, default());
+    let mut data = paragon_core::game::items::ItemData::of(&default());
+    data.owner = store;
+    assert!(data.props.properties.is_empty());
+    world.insert_part(item, data);
+    world.holdings_mut(store).unwrap().inventory.push(item);
+    app.update();
+    assert!(hook.tree.lock().item(item).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let answer = hook.external("IgnoreItemRequirements", &[ExternalValue::Number(f64::from(item))]);
+    assert_eq!(answer, ExternalValue::Bool(false));
+}
+
+/// GuiExternal::GetAbilityAttributes 0x00714570 only writes a resolved instance.
+/// CCCreatureStats::RegisterCreatureAbilitiesAttributes 0x0071AB10 registers no MissingChains.
+#[test]
+fn proof_bridge_unknown_ability_list_does_not_return_a_skill() {
+    let (_, mut hook, _, _) = party_movie();
+    let mut skill = paragon_core::gui::views::ChainView::default();
+    skill.entry.id = 42;
+    hook.tree.lock().chains.insert(3, vec![skill]);
+    let path = ExternalValue::String("GUI.SelectedChar.Stats.MissingChains.0".into());
+    assert_eq!(hook.external("GetAbilityAttributes", &[path]), ExternalValue::Undefined);
+}
+
+/// GuiFSCommand::SendMessage 0x0051B5E0 and GuiExternal::SendMessage 0x0051C800
+/// require a receiver from FromCallbackText 0x00524BE0 or BuildSendMessage 0x00524E30.
+#[test]
+fn proof_bridge_send_message_needs_a_receiver_for_set_cursor() {
+    let (mut app, mut hook, _, _) = party_movie();
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    hook.fscommand("SendMessage", "NoSuchReceiver.SetCursorMessage Hand");
+    hook.external(
+        "SendMessage",
+        &[
+            ExternalValue::String("NoSuchReceiver.SetCursorMessage".into()),
+            ExternalValue::String("ibeam".into()),
+        ],
+    );
+    assert_eq!(hook.tree.lock().cursor_asks, Vec::<String>::new());
+}
+
+/// GuiFSCommand::HideGuiScene 0x0051B840 calls GUISystem::CloseScreen 0x00523FF0
+/// for the named scene. The movie driver consumes these requests via take_closed.
+#[test]
+fn proof_bridge_hide_gui_scene_requests_the_named_movie_close() {
+    use paragon_core::gui::full_screen::Screen;
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.tree.lock().full_screens.show_and_push(Screen::Inventory);
+    hook.tree.lock().full_screens.take_closed();
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    hook.fscommand("HideGuiScene", "Inventory");
+    assert_eq!(hook.tree.lock().full_screens.take_closed(), [Screen::Inventory]);
+}
+
+/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0 steps the movie while its count is under 2, and `GuiMovie::Step`
+/// 0x0051ADA0 sets the count to 0 after each advance: a third ask waits for the next step, and is taken after it.
+#[test]
+fn advance_frame_allows_two_a_step() {
+    let (_, mut hook, _, _) = party_movie();
+    for _ in 0..3 {
+        hook.fscommand("AdvanceFrame", "");
+    }
+    assert_eq!(hook.advances.lock().unwrap().len(), 2);
+    // The movie's step takes the advances asked (drive_movies), which resets the count.
+    hook.advances.lock().unwrap().clear();
+    hook.fscommand("AdvanceFrame", "");
+    assert_eq!(hook.advances.lock().unwrap().len(), 1);
 }

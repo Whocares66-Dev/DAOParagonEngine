@@ -1,6 +1,6 @@
 use super::action_keys::MOD_ACTION_PREFIX;
 use super::event::{mapping_state, state_trigger};
-use super::{ActionKeys, Event, Remapping, merge_event};
+use super::{ActionKeys, Event, KeyMessage, Remapping, merge_event};
 use crate::modes::InputModes;
 use crate::tables::{REGISTRATIONS, Registration, Trigger};
 use crate::word::Modifiers;
@@ -77,33 +77,35 @@ impl Mapper {
 
     /// The message texts an event sends, in the order they were registered.
     pub fn texts(&self, event: Event) -> impl Iterator<Item = &'static str> + '_ {
+        self.lists(event).flatten().copied()
+    }
+
+    /// The event's two lists as `InputMapper::Dispatch` (0x0087D690) hands them on: the word's with its modifiers
+    /// (0x0087D7CF), then the word's without (0x0087D8A6).
+    fn lists(&self, event: Event) -> impl Iterator<Item = &Vec<&'static str>> {
         let bare = Event {
             word: event.word.with(Modifiers::NONE),
             ..event
         };
-        let exact = self.exact.get(&event).into_iter().flatten();
-        let any = self.any.get(&bare).into_iter().flatten();
-        exact.chain(any).copied()
+        [self.exact.get(&event), self.any.get(&bare)].into_iter().flatten()
     }
 
-    /// `InputMapper::CollectMessages` (0x0087C950): the event's message texts in order, each kept only if the groups on
-    /// let it through (`InputModes::AllowsText` 0x0088F430, the test at 0x0087CA39); a barred text is passed over and
-    /// the walk goes on to the next (0x0087CA9F). The exe is handed one key's list at a time by `InputMapper::Dispatch`
-    /// (0x0087D690), the word's with its modifiers (0x0087D7CF) then the word's without (0x0087D8A6): [`Mapper::texts`]
-    /// gives the two in that order.
-    ///
-    /// Not ported: a text let through whose name the binding registry has no class for (`Messages::FromBindingText`
-    /// 0x007957D0 null) ends its list's walk (0x0087CA4E). Of the mapper's names only `CursorScrollUpMessage`,
-    /// `CursorScrollDownMessage` and `StopDragSelectMessage` have no class there (`Messages::RegisterFactories`
-    /// 0x0078D1A0 files every other, `DragonAgeGUISystem` 0x00613B40 `InvokeCallbackMessage`), and no group's rule
-    /// allows those three: only `MapInputs` lets every text through, and the exe names that group only where it makes
-    /// it (0x006DE6A9), never to turn it on. So they stop at the gate and the null is not met.
+    /// `InputMapper::CollectMessages` (0x0087C950), over each of the event's [lists](Self::lists) in turn: its texts in
+    /// order, each kept only if the groups on let it through (`InputModes::AllowsText` 0x0088F430, the test at
+    /// 0x0087CA39); a barred text is passed over and the walk goes on to the next (0x0087CA9F). A text let through
+    /// whose name the binding registry has no class for ([`KeyMessage::from_text`] none, `Messages::FromBindingText`
+    /// 0x007957D0 null) ends its list's walk (0x0087CA4E); the next list is still walked.
     pub fn collect_messages<'a>(
         &'a self,
         event: Event,
         modes: &'a InputModes,
     ) -> impl Iterator<Item = &'static str> + 'a {
-        self.texts(event).filter(|text| modes.allows_text(text))
+        self.lists(event).flat_map(|list| {
+            list.iter()
+                .copied()
+                .filter(|text| modes.allows_text(text))
+                .take_while(|text| KeyMessage::from_text(text).is_some())
+        })
     }
 
     /// `InputMapper::Dispatch` (0x0087D690), the frame's events taken whole. While a key is waited for (the mapper's

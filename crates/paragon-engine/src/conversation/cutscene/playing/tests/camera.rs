@@ -14,6 +14,7 @@ fn place_stage_camera_0x007deaf0_puts_the_camera_at_the_stage_place_plus_its_tur
     let pose = place_stage_camera_pose(turned_stage(), stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY), &[], &[])
         .expect("the stage's camera");
     // A quarter about z takes +x to +y.
+    assert_eq!(pose.fov, Some(35.0));
     assert!(
         pose.position.glam().abs_diff_eq(Vec3::new(10.0, 3.0, 3.0), 1e-5),
         "{:?}",
@@ -38,14 +39,6 @@ fn place_stage_camera_0x007deaf0_turns_the_camera_by_the_stage_on_the_left() {
         !turn.abs_diff_eq(other, 1e-3) && !turn.abs_diff_eq(-other, 1e-3),
         "the order matters here"
     );
-}
-
-/// `GetCameraPose`'s fov out (+0x58): the camera's own field of view, untouched by the stage.
-#[test]
-fn place_stage_camera_0x007deaf0_keeps_the_cameras_own_field_of_view() {
-    let pose = place_stage_camera_pose(turned_stage(), stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY), &[], &[])
-        .expect("the stage's camera");
-    assert_eq!(pose.fov, Some(35.0));
 }
 
 /// 0x007DEC0C..0x007DEC25: LookingAtType 2 pitches the stage-placed pose (`ApplyLookAtPitch` 0x007DE220),

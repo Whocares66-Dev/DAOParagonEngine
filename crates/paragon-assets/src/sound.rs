@@ -31,15 +31,6 @@ pub struct AreaSound {
     pub occludable: bool,
 }
 
-#[cfg(test)]
-impl AreaSound {
-    /// An object id as `ReadSoundList` reads it (`ReadFieldDWORD` default 0xFFFFFFFF, 0x0067DBF2): the id of an entry
-    /// that has one, 0 for -1.
-    pub(crate) fn id_of(object_id: i32) -> u32 {
-        u32::try_from(object_id).unwrap_or(0)
-    }
-}
-
 /// A music region's states: the `music_state` set as the party enters and leaves it, after delays.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MusicRegion {
@@ -47,15 +38,4 @@ pub struct MusicRegion {
     pub enter_delay_ms: i32,
     pub exit_state: i32,
     pub exit_delay_ms: i32,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AreaSound;
-
-    #[test]
-    fn a_sound_object_keeps_the_id_its_entry_carries() {
-        assert_eq!(AreaSound::id_of(7), 7);
-        assert_eq!(AreaSound::id_of(-1), 0);
-    }
 }

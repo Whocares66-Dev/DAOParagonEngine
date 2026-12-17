@@ -5,7 +5,7 @@ use crate::math::{Quat, Vec3};
 use crate::world::state::activity::Activity;
 use crate::world::state::object::ObjectType;
 
-/// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once
+/// Part of `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once
 /// (`Update(0, 0)`) when the action starts at or before 0, so the actor stands there before the first step.
 pub fn jump_applies_at_bind(start: f32) -> bool {
     start <= 0.0

@@ -66,7 +66,7 @@ fn the_tracked_set_is_listed_in_ascending_id_order() {
     let (mut w, area, hero) = world();
     let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
     let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
-    assert!(low < high);
+    let (low, high) = (low.min(high), low.max(high));
     w.creature_data_mut(hero).perception.replace([low, high]);
     assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
     w.tracking_mut().tracked = vec![high, low];
@@ -91,7 +91,6 @@ fn a_member_with_no_creature_is_skipped() {
     let (mut w, area, hero) = world();
     let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     let ghost = 0x7777;
-    assert!(w.get(ghost).is_none());
     assert_eq!(map_creatures(&w, &[ghost, b], hero), [b, hero]);
 }
 

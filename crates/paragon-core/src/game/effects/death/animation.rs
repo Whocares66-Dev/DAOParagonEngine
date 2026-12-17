@@ -1,7 +1,7 @@
 //! Death animation rows, synchronized placement and execute-effect playback.
 
 use super::super::{DURATION_DEATH, EffectData, EffectList, TYPE_DEATH, animation};
-use super::{DEATH_HELD_MARK, DEATH_SYNC, DIE_ANIMATION};
+use super::{DEATH_SYNC, DIE_ANIMATION};
 use crate::game::data_arrays::Int;
 use crate::tables::{syncdeathanimations, unsyncdeathanimations};
 use crate::world::World;
@@ -16,7 +16,8 @@ use crate::world::game::Data;
 ///
 /// The row is read as it is given. `Commands::DeathblowStart` asks for any row but 0 (`TEST EBP, EBP` / `JZ` at
 /// 0x007462FE and 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there
-/// (`crate::game::combat::deathblow::deathblow_start`, [`deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`,
+/// (`crate::game::combat::deathblow::deathblow_start`, [`super::deathblow_death`]); -1, Paragon's own
+/// `DEATHBLOW_REFUSED`,
 /// reaches neither.
 pub(crate) fn get_death_animation(data: &dyn Data, row: i32, unsync: bool, cast: bool) -> i32 {
     if !data.has_install() {
@@ -88,7 +89,7 @@ pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
     ))
 }
 
-/// How sub-action 51's first tick plays its death's row (0x007AB18C..0x007AB30B).
+/// How sub-action 51's first tick plays an effect's row, a death's too (0x007AB18C..0x007AB30B).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeathPlay {
     /// A looping row (the creature already in the row's state: SkipToStateLoop gave its loop): played at blend -2.0,
@@ -113,25 +114,28 @@ pub enum DeathPlay {
 /// in the effect's place, an id of the exe's own.
 pub(crate) const DEAD: i32 = 3;
 
-/// The appearance whose death is played at blend -3.0 (`cmp ax, 0x4E29` at 0x007AB1FA).
-const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
-
-/// The row sub-action 51's first tick plays for a creature's death and how (`CSSubActionHandler::ExecuteEffect`
-/// 0x007AAC10, read whole from the disassembly): the death effect's animation (+0x34, 0x007AACD8) through
-/// `SkipToStateLoop` (0x00696060, at 0x007AACFD) from the creature's next animation `current` (0x00695700) where the
-/// effect's flag 0 is 0, so a creature already lying in the row's state goes to the state's loop and is finished at
-/// once. The loop test is `IsAnimationLooping` (0x00695390, at 0x007AB193), made before the flag's; a
-/// [`DeathPlay::Held`] step clears the flag. None for a creature with no valid death effect.
+/// Sub-action 51's first tick of a creature's death (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its death case:
+/// `Game/CSSubActionHandler.cpp:3983-4048`): the row and how it is played, as [`death_step_of`] answers, played. The
+/// death effect's animation (+0x34, 0x007AACD8) goes through `SkipToStateLoop` (0x00696060, at 0x007AACFD) from the
+/// creature's next animation `current` (0x00695700) where the effect's flag 0 is 0, so a creature already lying in the
+/// row's state goes to the state's loop. Then, through the creature's one play ([`crate::animation::play::played`]):
+/// a looping row (`IsAnimationLooping` 0x00695390, made before the flag's test) is played at the code -2.0 with its
+/// fourth argument and the step is 0; with the flag 0 set nothing is played, the flag is cleared and the step is the
+/// row's `AnimationStepLength` (0x006957A0, [`Data::animation_step_length`]); a sync death (its int 3 clear) is played
+/// placed (`PlayEffectOneShotPlaced` 0x007A7290: [`crate::game::sync::play_clip_timed`] with
+/// [`crate::game::sync::play_effect_one_shot_placed`]'s record); any other is timed by its step and played at 2.5, or
+/// at the code -3.0 for the appearance 0x4E29, its fourth argument 0. The step's time is when the death is due
+/// (`durationMs = elapsedMs + length`, [`super::play_death`]), unless the step was kept from a load
+/// ([`super::resumes_death_step`]) or its command is not under way (no due). None for a creature with no valid death
+/// effect.
 pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
-    let step = death_step_of(world, data, creature, current)?;
-    if step.1 == DeathPlay::Held
-        && let Some(e) = world
-            .effects_mut(creature)
-            .and_then(|o| o.valid_mut().find(|e| e.kind == TYPE_DEATH))
-    {
-        e.engine.set(DEATH_HELD_MARK, 0);
+    let resumed = super::resumes_death_step(world, creature);
+    let (row, play) = death_step_of(world, data, creature, current)?;
+    let step_ms = animation::play_first_tick(world, data, creature, TYPE_DEATH, row, play);
+    if !resumed && world.pending_death(creature).is_some_and(|d| d.due.is_some()) {
+        super::play_death(world, creature, crate::ai::movement::ms_seconds(step_ms));
     }
-    Some(step)
+    Some((row, play))
 }
 
 /// Each tick of a death (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its duration type 6 branch,
@@ -166,21 +170,9 @@ pub fn execute_effect_holds_dead(world: &World, data: &dyn Data, creature: u32, 
 fn death_step_of(world: &World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
     let e = death_effect(world.effects(creature)?)?;
     let (animation, sync) = death_shown(world, creature)?;
-    let held = e.engine.get(DEATH_HELD_MARK) != 0;
     let mut row = animation::first_tick_row(world, data, creature, e, animation, current);
     if animation::shows_dead(world, data, creature, e, current) {
         row = DEAD;
     }
-    let play = if animation::object_animation_loops(world, data, creature, row) {
-        DeathPlay::Loop
-    } else if held {
-        DeathPlay::Held
-    } else if sync {
-        DeathPlay::Sync
-    } else if world.model_state(creature)?.appearance == SHORT_BLEND_APPEARANCE {
-        DeathPlay::OnceShort
-    } else {
-        DeathPlay::Once
-    };
-    Some((row, play))
+    Some((row, animation::first_tick_play(world, data, creature, e, row, sync)))
 }

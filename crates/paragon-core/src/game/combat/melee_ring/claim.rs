@@ -147,8 +147,8 @@ pub fn with_own_stamp_lifted<T>(world: &mut World, attacker: u32, claim: impl Fn
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp
 /// lifted), each place fitted to its area's walk grid with the attacker's own personal space: the space the melee
 /// approach hands the query (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
-pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: u32) -> Option<Vec2> {
+pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: u32) -> Option<Vec3> {
     with_own_stamp_lifted(world, attacker, |world| {
-        melee_ring_place(world, tables, attacker, target, true, RingFit::WalkGrid).map(Vec3::xy)
+        melee_ring_place(world, tables, attacker, target, true, RingFit::WalkGrid)
     })
 }

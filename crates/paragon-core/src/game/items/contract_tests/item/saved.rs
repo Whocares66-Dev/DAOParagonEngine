@@ -279,8 +279,8 @@ fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
             })
             .collect();
         let list = SavedInventory {
-            backpack: &backpack,
-            plot_items: &plot,
+            backpack: Some(&backpack),
+            plot_items: Some(&plot),
             ..SavedInventory::default()
         };
         b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
@@ -389,6 +389,25 @@ fn the_partys_inventory_load_replaces_the_known_recipes_with_the_saved_list() {
     }
 }
 
+/// LoadFromStruct (0x00758340) reads the unsigned damage byte only if present.
+#[test]
+fn saved_damage_overrides_the_template_only_when_present() {
+    let mut b = bench();
+    let c = b.stranger();
+    b.data.items.get_mut("bare").unwrap().damaged = 2;
+    for (damaged, expected) in [(None, 2), (Some(0), 0), (Some(255), 255)] {
+        let id = restored(
+            &mut b,
+            c,
+            &SavedItem {
+                damaged,
+                ..saved("bare")
+            },
+        );
+        assert_eq!(b.data(id).damaged, expected);
+    }
+}
+
 /// The flags a restored item holds: droppable, stealable, damaged, irremovable, indestructible, infinite.
 type Flags = [bool; 6];
 
@@ -401,7 +420,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
     b.data.items.insert(
         "ring".into(),
         ItemTemplate {
-            damaged: true,
+            damaged: 1,
             ..b.data.items["bare"].clone()
         },
     );
@@ -410,7 +429,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
         let item = SavedItem {
             droppable: on,
             stealable: on,
-            damaged: on,
+            damaged: Some(u8::from(on)),
             irremovable: on,
             indestructible: on,
             props: ItemProps {
@@ -424,7 +443,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
         let flags: Flags = [
             d.droppable,
             d.stealable,
-            d.damaged,
+            d.damaged != 0,
             d.irremovable,
             d.indestructible,
             d.props.infinite,
@@ -787,4 +806,49 @@ fn a_loaded_item_is_the_object_of_its_saved_id_under_its_saved_tag() {
     let locals = &b.w.script_state(id).unwrap().locals;
     assert_eq!((&*o.tag, locals.ints.get("COUNTER").copied()), ("kept", Some(5)));
     assert!(b.w.item(id).unwrap().plot);
+}
+
+/// When an item's saved template of the exact name cannot be read, the load shall make no item: neither a shorter
+/// name's template nor a placeholder. [`ItemLocation::LoadItemList` 0x007626C0 deletes the item when
+/// `CCItem::LoadTemplate` 0x00755820 fails]
+#[test]
+fn a_saved_item_whose_template_cannot_be_read_is_not_made() {
+    let mut b = bench();
+    let owner = b.stranger();
+    let ids = ["bare_missing", "missing"].map(|name| {
+        b.with(|f| crate::game::items::saved::restore_item(&mut f.game, owner, &saved(name), Holding::Pack))
+    });
+    assert_eq!(ids, [None, None]);
+}
+
+#[test]
+fn audit_save_item_lookup_reuses_a_live_saved_id() {
+    // ItemLocation::LoadItemList 0x007626C0 uses GetItemById before creating an item.
+    let mut b = bench();
+    let first = b.stranger();
+    let second = b.stranger();
+    let id = restored(&mut b, first, &saved("plain"));
+    let entry = SavedItem { id, ..saved("plain") };
+    assert_eq!(restored(&mut b, second, &entry), id);
+}
+
+#[test]
+fn audit_save_inventory_replaces_existing_backpack() {
+    // Inventory::Load 0x00740790 -> ItemLocation::LoadItemList 0x007626C0
+    // destroys every old item before reading the new, present list.
+    let mut b = bench();
+    let party = b.w.party();
+    let old = restored(&mut b, party, &saved("plain"));
+    let backpack = [saved("bare")];
+    b.with(|f| {
+        crate::game::items::saved::inventory_load(
+            &mut f.game,
+            party,
+            &SavedInventory {
+                backpack: Some(&backpack),
+                ..Default::default()
+            },
+        );
+    });
+    assert_eq!((b.w.backpack(party).len(), b.w.get(old).is_some()), (1, false));
 }

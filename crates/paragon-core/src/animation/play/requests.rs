@@ -109,7 +109,7 @@ impl Requests {
     /// (0x00697E89).
     pub fn update(&mut self, base: bool, dt: f32) -> Vec<RequestStep> {
         let mut steps = Vec::new();
-        let ms = |sign: f64| (f64::from(dt) * sign) as i32;
+        let ms = |sign: f32| (dt * sign) as i32;
         let mut at = self.once.len();
         while at > 0 {
             at -= 1;

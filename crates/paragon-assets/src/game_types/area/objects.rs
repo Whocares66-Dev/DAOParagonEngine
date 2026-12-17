@@ -1,5 +1,5 @@
 use super::AreaVars;
-use paragon_formats::{area as file, gff3};
+use paragon_formats::area as file;
 
 /// Something an area places (core's area::Placed): its template (empty for a waypoint), tag,
 /// place and turn (x, y, z, w) in the level, whether it is active, and the ints of its own
@@ -37,6 +37,9 @@ pub struct AreaObject {
     /// What `CCObject::ReadFields` (0x0069AAD0) reads of the instance besides: its reaction override, last hostile
     /// actor and event listeners.
     pub reactions: ObjectReactions,
+    /// A store's own fields and stock, as `Store::ReadFields` (0x007EBDD0) reads its StoreList struct with flags 2
+    /// (`Store::LoadFromAreaStruct` 0x007EB7F0); none for any other object.
+    pub store: Option<paragon_formats::template::StoreRead>,
 }
 
 /// A creature's or placeable's own fields as the area places it, each of which the engine's field reader takes over the
@@ -103,19 +106,27 @@ impl ObjectReactions {
             last_hostile_actor: placed.last_hostile_actor,
             group_overridden: placed.group_overridden.map(i32::from),
             group_force_hostile: placed.group_force_hostile.map(i32::from),
-            listeners: placed
-                .event_listeners
-                .into_iter()
-                .map(|l| (l.event_type, l.object_ids.into_iter().map(|id| id as u32).collect()))
-                .collect(),
             event_script: placed.event_script,
             is_destroyable: placed.is_destroyable,
             plot: placed.plot,
             immortal: placed.immortal,
-            enabled_events: placed.enabled_events,
             group_id: placed.group_id,
             ai_level: placed.ai_level,
             conversation: placed.conversation,
+            ..Self::of_events(placed.event_listeners, placed.enabled_events)
+        }
+    }
+
+    /// An EventScripts block's listeners and switched-off events alone: an area's (`CCArea::ReadFromSave` 0x006882C0
+    /// reads nothing else of the block's object fields).
+    pub(super) fn of_events(listeners: Vec<file::EventListener>, enabled_events: Vec<i32>) -> Self {
+        Self {
+            listeners: listeners
+                .into_iter()
+                .map(|l| (l.event_type, l.object_ids.into_iter().map(|id| id as u32).collect()))
+                .collect(),
+            enabled_events,
+            ..Self::default()
         }
     }
 }
@@ -148,19 +159,11 @@ impl InstanceFields {
     }
 }
 
-/// A waypoint's map note, as its area places it (core's area::Waypoint).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct MapNote {
-    pub enabled: bool,
-    /// A row of waypointtypes (table 106): its Icon is the pin's picture.
-    pub kind: i32,
-    /// The note's text, a string reference (u32::MAX for none).
-    pub text: u32,
-}
+pub use paragon_formats::area::MapNote;
 
 /// An object of an area: its placed part, its VarTable (read off its struct) and its kind's own fields.
-pub(super) fn object(mut placed: file::Placed, vars: Option<gff3::Struct<'_>>) -> AreaObject {
-    let (AreaVars { ints, floats, texts }, _) = vars.as_ref().map_or_default(AreaVars::read);
+pub(super) fn object(mut placed: file::Placed) -> AreaObject {
+    let AreaVars { ints, floats, texts } = AreaVars::read(std::mem::take(&mut placed.variables));
     AreaObject {
         template: std::mem::take(&mut placed.template_res_ref),
         tag: std::mem::take(&mut placed.tag),
@@ -178,5 +181,6 @@ pub(super) fn object(mut placed: file::Placed, vars: Option<gff3::Struct<'_>>) -
         map_note: None,
         fields: InstanceFields::default(),
         reactions: ObjectReactions::of(placed),
+        store: None,
     }
 }

@@ -196,8 +196,13 @@ impl InstallIndex {
     }
 
     pub(super) fn readable(&self, copy: &CopyRecord) -> bool {
+        // A folder's `DirectorySource::Find` (0x004CF010) takes a file of any length; an archive's
+        // `ResourceSource::Find` (0x004E6880) finds no entry of zero bytes, though `ListNames` still lists it.
         if copy.archive == LOOSE {
             return true;
+        }
+        if copy.size == 0 {
+            return false;
         }
         let archive = &self.archives[copy.archive as usize];
         self.can_read_header(&archive.header)

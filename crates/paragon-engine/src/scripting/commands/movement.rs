@@ -1,9 +1,8 @@
 //! Apply movement requests and tick the client movement controllers.
 
-use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::scripting::ScriptTrace;
 use crate::scripting::objects::Draws;
-use crate::scripting::performer::{BLEND, Performer};
+use crate::scripting::performer::Performer;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::carry_out;
@@ -100,7 +99,6 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
         mode,
         mut creatures,
         objects,
-        mut rows,
         mut trace_lines,
     }) = frame
     else {
@@ -108,7 +106,7 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
     };
     let now = clock.now as f32;
     let held = !mode.runs_world() || clock.world_held() || clock.paused();
-    for (entity, draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
+    for (draws, mut performer, mut walker, gate) in &mut creatures {
         let Ok((obj, properties)) = objects.get(draws.0) else {
             continue;
         };
@@ -133,12 +131,6 @@ pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: O
                 .movement_tick(&mut walker.controller, paragon_core::ai::movement::controller_ms(dt))
         {
             trace_lines.push_with(|| format!("{now:.2} s: object {object} waits for a creature in its way"));
-            let pause = performer.pause;
-            if let Some(mut recorded) = rows.of_mut(entity) {
-                transitions
-                    .play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND)
-                    .repeat();
-            }
         }
     }
 }
@@ -153,17 +145,13 @@ pub(crate) struct ClientFrame<'w, 's> {
         'w,
         's,
         (
-            Entity,
             &'static Draws,
             &'static mut Performer,
-            &'static mut AnimationPlayer,
-            &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
             Option<&'static crate::creature::update_gate::UpdateGate>,
         ),
     >,
     objects: Query<'w, 's, (&'static Object, Option<&'static CreatureProperties>)>,
-    rows: crate::creature::clipset::RowsMut<'w, 's>,
     trace_lines: ResMut<'w, ScriptTrace>,
 }
 /// PARAGON_MOVE="tag,x,y": the creature of that tag is given CommandMoveToLocation to (x, y) in the

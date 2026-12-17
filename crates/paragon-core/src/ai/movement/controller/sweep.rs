@@ -28,13 +28,13 @@ pub const MOVE_MASK: u32 = 0x0201_1134;
 /// The slide on steep ground (0x006B6880): it grows by 5 a second up to 20, moves the creature once past 0.01, and on
 /// ground it may stand on it is kept at 1 - 3 dt of itself, that share held to 0.1..0.9. The growth a second: the
 /// double 5.0 at 0x00B02CD0 (`FMUL` at 0x006B6940).
-const SLIDE_GROWTH: f64 = 5.0;
+const SLIDE_GROWTH: f32 = 5.0;
 /// The most the slide grows to: the float 20.0 at 0x00AE72FC (0x006B695A).
 const SLIDE_MOST: f32 = 20.0;
 /// The slide past which it moves the creature: the float 0.01 at 0x00AF7498 (0x006B6975).
 const SLIDE_LEAST: f32 = 0.01;
 /// The share lost a second on ground stood on: the double 3.0 at 0x00AF0C38 (`FMUL` at 0x006B69EB).
-const SLIDE_DECAY: f64 = 3.0;
+const SLIDE_DECAY: f32 = 3.0;
 /// The least share kept: the double 0.1 at 0x00AE7D70 compared (0x006B6A14), the float 0.1 at 0x00B0F290 stored; no
 /// float lies between the two, so the float compares the same.
 const SLIDE_KEPT_LEAST: f32 = 0.1;
@@ -89,7 +89,7 @@ pub struct Stepped {
 /// elsewhere it dies away.
 ///
 /// The arithmetic is the exe's: the growth `dt * 5 + slide` and the share `1 - dt * 3` are each taken on the x87 stack
-/// and rounded to a float once (0x006B6940..0x006B694C, 0x006B69EB..0x006B69F5); the level part is made a unit by
+/// at 24-bit precision (0x006B6940..0x006B694C, 0x006B69EB..0x006B69F5); the level part is made a unit by
 /// `Vector3::Normalized` (CALL 0x00451A30 at 0x006B699C, [`Vec3::normalized`]), then scaled by dt and that by the
 /// slide, each a float (`Scale3` 0x008D8B00 at 0x006B69C3 and 0x006B69D1). The clamps are the exe's compares: a slide
 /// that is not above 20 is kept (0x006B6966), and a share is 0.9 only when above it (`TEST AH, 0x41` at 0x006B6A05,
@@ -104,7 +104,7 @@ pub struct Stepped {
 pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide, dt: f32) -> Vec3 {
     let mut way = Vec3::new(to.x - feet.x, to.y - feet.y, FALL);
     if ground_normal.z < SLOPE_LIMIT {
-        slide.0 = (f64::from(dt) * SLIDE_GROWTH + f64::from(slide.0)) as f32;
+        slide.0 += dt * SLIDE_GROWTH;
         if slide.0 > SLIDE_MOST {
             slide.0 = SLIDE_MOST;
         }
@@ -115,7 +115,7 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
             way.y += push.y;
         }
     } else {
-        let share = (1.0 - f64::from(dt) * SLIDE_DECAY) as f32;
+        let share = 1.0 - dt * SLIDE_DECAY;
         // `f32::clamp` keeps a share that is not a number, as the exe's two compares do.
         slide.0 *= share.clamp(SLIDE_KEPT_LEAST, SLIDE_KEPT_MOST);
     }

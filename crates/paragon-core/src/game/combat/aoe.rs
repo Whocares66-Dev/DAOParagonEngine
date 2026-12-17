@@ -11,7 +11,9 @@ pub(crate) use lifecycle::{
 };
 pub use lifecycle::{carry_attached, read_fields, update_area_of_effect};
 mod regions;
-pub(crate) use regions::{creatures_in, listed, move_linked_objects, owned_areas_of_effect, position_set};
+pub(crate) use regions::{
+    creatures_in, listed, move_linked_objects, owned_areas_of_effect, resume_enters, trigger_entered_or_exited,
+};
 pub use regions::{
     creatures_moved, creatures_moved_subset, enter_regions, refresh_trigger_membership, regions_at, regions_found_again,
 };
@@ -109,6 +111,10 @@ pub struct AoeData {
     /// for one at a location, else the object. A new-format load does not give it back: the owner's effect, applied
     /// again, attaches it where it is still -1 (0x007A0230 at 0x007A0360, `update_areas_of_effect`).
     pub owner: u32,
+    /// Its place in its owner's attached lists (+0xB98, +0x10C): the attach that put it there, counted over the
+    /// world's areas of effect (`AttachToObject` 0x007E64D0 appends it, `AddAttachedObject` 0x00698C70, after taking
+    /// it off the old owner's, `RemoveAttachedObject` 0x006983D0), 0 for one never attached so.
+    pub attached: u64,
     /// The id of the effect that made it (+0x49C), -1 for none.
     pub effect: i32,
     /// Its first heartbeat still to run (+0x4D8, 1 from the constructor).
@@ -133,6 +139,7 @@ impl Default for AoeData {
             linked: false,
             corners: [Vec2::ZERO; 4],
             owner: OBJECT_INVALID,
+            attached: 0,
             effect: -1,
             heartbeat_pending: true,
         }
@@ -216,13 +223,13 @@ impl AoeData {
     }
 }
 
-/// `CCAreaOfEffectObject::AttachToObject` (0x007E64D0): the area of effect attached to `owner`, as the effect's apply
-/// does on making it (0x007A0430) and on finding one a load left without an owner (0x007A0370). The old owner's lists
-/// and the new one's are derived from the one link (+0x118, written whatever the owner is: 0x007E65FD, 0x007E6610,
-/// 0x007E661F): the old one's `VectorRemoveValue` on +0xB98 (0x007E6533) and `RemoveAttachedObject` (0x006983D0) are
-/// its leaving the old owner, and the new one's push on +0xB98 where absent (0x007E65B8) and `AddAttachedObject`
-/// (0x00698C70) its being the new owner's: [`owned_areas_of_effect`], [`move_linked_objects`]. Both are reached through
-/// the object's creature cast (slot 0x10, 0x007E6512 and 0x007E657F), so only a creature holds it on those lists. In
+/// `CCAreaOfEffectObject::AttachToObject` (0x007E64D0, CCAreaOfEffectObject.cpp:785-813): the area of effect attached
+/// to `owner`, as the effect's apply does on making it (0x007A0430) and on finding one a load left without an owner
+/// (0x007A0370). It leaves the old owner's lists (`VectorRemoveValue` on +0xB98 at 0x007E6533, `RemoveAttachedObject`
+/// 0x006983D0) and is appended to the new one's where absent (+0xB98 at 0x007E65B8, `AddAttachedObject` 0x00698C70):
+/// its [`AoeData::attached`], in attach order ([`owned_areas_of_effect`], [`move_linked_objects`]); its link (+0x118)
+/// written whatever the owner is (0x007E65FD, 0x007E6610, 0x007E661F). Both lists are reached through the object's
+/// creature cast (slot 0x10, 0x007E6512 and 0x007E657F), so only a creature holds it on them. In
 /// the loading mode (`GetGameMode` 9, 0x007E65D7) the new owner, a creature, also has the area of effect's id on its
 /// regions (+0xBA8, `FindOrAppend` 0x0076B540 at 0x007E65F3) where absent: it counts as inside with no ENTER sent, the
 /// join's scan finding it listed already.
@@ -234,8 +241,12 @@ pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
     {
         c.regions.push(aoe);
     }
+    // Off the old owner's lists and at the end of the new one's: the latest attach.
+    let ecs = world.ecs_mut();
+    let latest = ecs.query::<&AoeData>().iter(ecs).map(|a| a.attached).max().unwrap_or(0);
     if let Some(a) = world.aoe_mut(aoe) {
         a.owner = owner; // 0x007E65FD, 0x007E6610, 0x007E661F
+        a.attached = latest + 1;
     }
 }
 

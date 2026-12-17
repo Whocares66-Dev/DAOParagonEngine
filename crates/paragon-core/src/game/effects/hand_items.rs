@@ -85,15 +85,36 @@ pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) 
     }
 }
 
-/// `SetGhost` (0x006BBFC0) on a change of the flag: the hand items' ghost effect applied or removed. (The pathfinder's
-/// ghost flag and obstacle, `LiftObstacle` and `PlaceObstacle`, are the walk grid's, which reads the state.)
-pub(crate) fn ghost_changed(game: &mut Game<'_>, creature: u32, ghost: bool) {
-    for item in hand_items(game.world, creature) {
-        if ghost {
-            apply_ghost_vfx_to_item(game, item);
-        } else {
-            remove_hand_item_effect(game, item, GHOST_ABILITY);
+/// `CCCreature::SetGhost` (0x006BBFC0): on a change of the stored int, the hand items' ghost effect applied (not 0) or
+/// removed (0); the int stored; then, by the creature's state after it, a creature now a ghost loses its physics
+/// controller (which [`crate::world::placement::has_controller`] answers from the int), and one no longer a ghost
+/// that had none has it made ([`crate::world::World::create_physics_controller`], 0x006B1ED0: with its forced snap, so
+/// a creature un-ghosted inside a wall or another creature is moved to the nearest safe place). Nothing for an id
+/// that names no creature.
+///
+/// Left: the pathfinder's obstacle (`LiftObstacle` on a change, `PlaceObstacle` at the end), the walk grid's, which
+/// reads the state.
+pub(crate) fn set_ghost(game: &mut Game<'_>, creature: u32, ghost: i32) {
+    let Some(was) = game.world.creature(creature).map(|c| c.controller.ghost) else {
+        return;
+    };
+    if was != ghost {
+        for item in hand_items(game.world, creature) {
+            if ghost != 0 {
+                apply_ghost_vfx_to_item(game, item);
+            } else {
+                remove_hand_item_effect(game, item, GHOST_ABILITY);
+            }
         }
+    }
+    let had = crate::world::placement::has_controller(game.world, game.tables, creature);
+    if let Some(c) = game.world.creature_mut(creature) {
+        c.controller.ghost = ghost;
+    }
+    if had && ghost != 0 {
+        game.world.destroy_physics_controller(creature);
+    } else if !had && ghost == 0 {
+        game.world.create_physics_controller(game.tables, creature);
     }
 }
 
@@ -129,12 +150,21 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
     super::suspend::set_equipped_items_effects_active(game, creature, true);
 }
 
-/// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte
-/// (+0x7F8); the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
-pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32) {
-    if let Some(o) = world.creature_mut(creature) {
-        o.timers.stealth_dirty = true;
+/// `CCCreature::SetStealthEnabled` (0x006A2400): nothing for the int it already holds, unless the game mode is loading
+/// (0x006A244C); otherwise the int stored (+0x7F0) and the creature's dirty byte set (+0x7F8), so the hand items follow
+/// at its next client update ([`refresh_hand_item_stealth`]). Its callers: the script's SetStealthEnabled. Not ported:
+/// the full update's timer reset (+0xB9C made -1 for a stealth on), the four swing sounds' volume (the stealth volume
+/// while on, 0 dB off) and the online telemetry.
+pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32, enabled: i32) {
+    let loading = world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
+    let Some(o) = world.creature_mut(creature) else {
+        return;
+    };
+    if o.concealment.stealth_mode == enabled && !loading {
+        return;
     }
+    o.concealment.stealth_mode = enabled;
+    o.timers.stealth_dirty = true;
 }
 
 /// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update each frame (the CALL at 0x006BD6E3):

@@ -10,7 +10,7 @@ use crate::world::state::object::place::Place;
 impl World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and
     /// the creature snapped to the ground inside the call (`SnapToGround(this, 0)`, 0x006B1790): put on the ground
-    /// under it where that is elsewhere ([`placement::snap_placement`], over `tables`' walk grid). Nothing where +0x420
+    /// under it where that is elsewhere ([`placement::put_with_snap`], over `tables`' walk grid). Nothing where +0x420
     /// is clear.
     pub fn end_manual_placement(&mut self, tables: &dyn Data, creature: u32) {
         let Some(o) = self.place_mut(creature) else { return };
@@ -18,13 +18,7 @@ impl World {
             return;
         }
         let at = o.position;
-        let snapped = placement::snap_placement(self, tables, creature, at);
-        if snapped != at {
-            if let Some(o) = self.place_mut(creature) {
-                o.position = snapped;
-            }
-            self.after_set_location(creature);
-        }
+        placement::put_with_snap(self, tables, creature, at);
     }
 }
 
@@ -60,7 +54,7 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
 /// +0x60, the personal space) and its `GetHeight(0)` as the lift (0x006B6B55 `push 0`, the collision out; 0x006B6B5A
 /// `push 0` and the `call eax` at 0x006B6B69, slot 0x1B0 `GetHeight`, its answer stored as the fourth argument; `call
 /// 0x685920` at 0x006B6B8E), WalkLine handing that height to each `WalkSegment` (0x00685790) as the segments' lift
-/// while the climb is the area grid's clearance ([`World::grid_clearance`]). Where it answers 1, the target is put on
+/// while the climb is the area grid's clearance (`AreaGrids::clearance`). Where it answers 1, the target is put on
 /// the ground (`SnapToGround(float*)` 0x006A5DE0: GroundHeight under it asked from the creature's own z) and the
 /// creature set there (`CCObject::SetPosition`, unforced: [`World::move_place`]): no capsule, so no wall slide and no
 /// other creature stops it. The answer is the creature's place after the branch, its own where the line is refused;
@@ -72,7 +66,7 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
 pub fn no_capsule_move(
     world: &mut World,
     tables: &dyn Data,
-    scene: &dyn crate::ai::pathfinding::placement::Scene,
+    scene: &dyn crate::ai::pathfinding::placement::Scene<placement::SafeProbe>,
     creature: u32,
     target: Vec3,
 ) -> Option<Vec3> {
@@ -87,8 +81,9 @@ pub fn no_capsule_move(
         return None;
     }
     let radius = crate::game::combat::attack::reach::per_space_of(tables, model.appearance);
-    let lift = crate::world::creature::appearance::height(world, tables, creature);
-    let Some(placed) = walk_without_capsule(scene, place, target, radius, lift, world.grid_clearance(area)) else {
+    let lift = crate::world::creature::appearance::height(world, creature);
+    let Some(placed) = walk_without_capsule(scene, place, target, radius, lift, world.area_grids().clearance(area))
+    else {
         return Some(place.position);
     };
     world.move_place(creature, Some(placed), None);
@@ -97,7 +92,7 @@ pub fn no_capsule_move(
 
 /// Find the destination of a walk without a capsule. A blocked line leaves the caller's placement untouched.
 pub fn walk_without_capsule(
-    scene: &dyn crate::ai::pathfinding::placement::Scene,
+    scene: &dyn crate::ai::pathfinding::placement::Scene<placement::SafeProbe>,
     place: &Place,
     target: Vec3,
     radius: f32,

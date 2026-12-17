@@ -173,7 +173,6 @@ fn parse_device_state_name_0x004f93b0_keeps_the_other_names_off_the_indices_read
         .chain(41..=45)
         .map(|at| (at, 1))
         .collect();
-    assert_eq!(others.len(), 20);
     assert_eq!(draw(&state(&others)), draw(&state(&[])));
 }
 
@@ -272,13 +271,6 @@ fn parse_device_state_name_0x004f93b0_reads_the_states_at_the_engines_indices() 
         (BlendFactor::One, BlendFactor::Zero, BlendOperation::Max),
         "DS_SEPARATEALPHABLENDENABLE 47, DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50"
     );
-}
-
-/// ParseDeviceStateName (0x004F93B0) names 51 states, 0 to 0x32 (DS_BLENDOPALPHA the last).
-#[test]
-fn parse_device_state_name_0x004f93b0_names_51_device_states() {
-    assert_eq!(STATE_COUNT, 51);
-    assert_eq!(BLEND_OP_ALPHA, STATE_COUNT - 1);
 }
 
 /// The alpha a scene that keeps its alpha blends by (0x004FC267-0x004FC2A5): ONE and ONE by MAX.

@@ -107,6 +107,19 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
             assert_eq!(w.orders(c).unwrap().commands.len(), 2, "{case}: the queue untouched");
         }
     }
+    // The deactivation is the creature's own `SetActive(0)` (`CCCreature::SetActive` 0x006B5D90, the virtual the ends
+    // call at 0x00746DA9 and 0x00746EEF), whose end gives a pooled creature back to its pool
+    // (`CreaturePoolRef::SetAvailable(1)`, 0x006B5E9A..0x006B5EAB): a pooled creature sent off with bDeactivateAtEnd
+    // can be taken by CreateObject again.
+    for kind in [MOVE_TO_LOCATION, PLAY_ANIMATION] {
+        let (mut w, _, c) = owner();
+        w.ensure_pool_ref(c, "hurlock.utc");
+        w.set_pool_available(c, false);
+        w.activity_mut(c).unwrap().deactivating = true;
+        w.command_ended(&NoTables, c, &of(kind), SUCCESSFUL, true);
+        assert!(!w.activity(c).unwrap().active, "command {kind}: inactive");
+        assert!(w.get_pool_available(c), "command {kind}: back in its pool");
+    }
     // Through the stage: a creature's move with bDeactivateAtEnd, cleared, leaves it inactive to a script.
     let (mut s, c) = alone();
     let here = crate::test_support::location_cell();

@@ -3,22 +3,18 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
-use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
+use crate::movement::transition::MovementAnimEvent;
 use crate::scripting::performer::Performer;
 use crate::scripting::{ObjectDrawings, ScriptTrace};
-use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::clip_events::{ClipEvent, ClipEventKind};
+use paragon_core::animation::clip_events::ClipEvent;
 
 use super::dispatch::Asked;
 use super::head::set_head_node;
 
-pub(super) fn write_body(In(asked): In<Vec<Asked>>, install: Option<Res<Install>>, mut of: Bodies) {
-    let mut writes = BodyWrites {
-        install: install.as_deref().map(|i| i.0.as_ref()),
-        of: &mut of,
-    };
+pub(super) fn write_body(In(asked): In<Vec<Asked>>, mut of: Bodies) {
+    let mut writes = BodyWrites { of: &mut of };
     for asked in asked {
         writes.make(asked);
     }
@@ -37,16 +33,13 @@ pub(super) struct Bodies<'w, 's> {
     performers: Query<'w, 's, &'static mut Performer>,
     sets: Query<'w, 's, &'static mut ClipSet>,
     rows: crate::creature::clipset::Rows<'w, 's>,
-    transitions: MessageWriter<'w, SetTransition>,
-    locks: MessageWriter<'w, MvmtLock>,
-    offsets: MessageWriter<'w, SetOffset>,
+    movement: MessageWriter<'w, MovementAnimEvent>,
     trace: Option<ResMut<'w, ScriptTrace>>,
 }
 
 /// The hand-out's asks made on the frame's entities, each object's found by its id ([`ObjectDrawings`]: an object the
 /// hand-out destroyed still has its drawing through the frame).
 pub(super) struct BodyWrites<'a, 'w, 's> {
-    install: Option<&'a paragon_assets::Index>,
     of: &'a mut Bodies<'w, 's>,
 }
 
@@ -135,39 +128,12 @@ impl BodyWrites<'_, '_, '_> {
         }
     }
 
-    /// The movement animation's kinds, each written as the message the walk's readers take
-    /// (movement/walk/start_stop.rs `set_locks`, `set_transitions`, `set_offsets`, which run after this): the cases of
-    /// `MovementAnimController::OnAnimEvent` 0x00A6BFA0.
+    /// An event the creature's movement animation hears, written as the message the walk's reader takes
+    /// (movement/walk/start_stop.rs `hear_anim_events`, which runs after this): `MovementAnimController::OnAnimEvent`
+    /// 0x00A6BFA0 picks its own kinds out of it.
     fn movement_animation_hears(&mut self, event: ClipEvent) {
-        let Some(entity) = self.of.drawings.entity(event.owner) else {
-            return;
-        };
-        match event.kind {
-            ClipEventKind::MovementLock | ClipEventKind::MovementUnlock => {
-                self.of.locks.write(MvmtLock {
-                    entity,
-                    locked: event.kind == ClipEventKind::MovementLock,
-                    clip: event.clip,
-                });
-            }
-            ClipEventKind::MovementSetTransition => {
-                // The row the text names (`GetAnimId` 0x005CB780), 0 for a name with no row.
-                let row = self.install.map_or(0, |install| {
-                    crate::movement::transition::row_named(install, event.text.trim())
-                });
-                self.of.transitions.write(SetTransition {
-                    entity,
-                    row,
-                    clip: event.clip,
-                });
-            }
-            ClipEventKind::MovementSetOffset => {
-                self.of.offsets.write(SetOffset {
-                    entity,
-                    text: event.text,
-                });
-            }
-            _ => {}
+        if let Some(entity) = self.of.drawings.entity(event.owner) {
+            self.of.movement.write(MovementAnimEvent { entity, event });
         }
     }
 

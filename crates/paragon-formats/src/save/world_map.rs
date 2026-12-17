@@ -6,11 +6,15 @@
 use super::fields;
 use super::labels as l;
 use crate::gff4::Struct;
+use crate::plot::LocalisedString;
 
 /// A map's own saved state: its tag, where the party is on it and the route being travelled.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedWorldMapMap {
+    /// ObjectID (23) of the map and each pin in its MAPL list, in list order.
+    pub id: Option<u32>,
+    pub pin_ids: Vec<Option<u32>>,
     /// SavegameWorldmapMapTag (16784).
     pub tag: String,
     /// SavegameWorldmapMapPlayerLoc (16785): the area string of the player's pin, which the loader (0x007C5D60)
@@ -36,8 +40,8 @@ pub(super) struct WorldMap {
     pub activated: Vec<(String, String)>,
     /// The pins whose flash (16789) is 1.
     pub flashing: Vec<(String, String)>,
-    /// The pins whose name (16798) has text of its own, with its string reference.
-    pub names: Vec<(String, String, u32)>,
+    /// Each saved name (16798), resolved against the talk table during module load.
+    pub names: Vec<(String, String, LocalisedString)>,
     /// The pins whose LastState (16793) is not 0, with the value.
     pub last_states: Vec<(String, String, i32)>,
 }
@@ -57,6 +61,11 @@ fn path(s: &Struct<'_>, label: u32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+// A missing ObjectID or -1 asks for a new id. Also ignore zero from a blank scalar.
+fn object_id(s: &Struct<'_>) -> Option<u32> {
+    fields::dword(s, l::OBJECT_ID).filter(|&id| id != 0 && id != super::NO_OBJECT)
+}
+
 pub(super) fn read(s: &Struct<'_>) -> WorldMap {
     let mut out = WorldMap {
         primary: fields::text(s, l::WM_PRIMARY).unwrap_or_default(),
@@ -67,7 +76,9 @@ pub(super) fn read(s: &Struct<'_>) -> WorldMap {
     };
     for m in s.structs(l::WM_MAPS) {
         let tag = fields::text(&m, l::WM_TAG).unwrap_or_default();
+        let mut pin_ids = Vec::new();
         for p in m.structs(l::WM_PINS) {
+            pin_ids.push(object_id(&p));
             let pin = fields::text(&p, l::WM_PIN_TAG).unwrap_or_default();
             let at = || (tag.clone(), pin.clone());
             let state = fields::sbyte(&p, l::WM_PIN_STATE).unwrap_or(0);
@@ -78,10 +89,11 @@ pub(super) fn read(s: &Struct<'_>) -> WorldMap {
             if fields::sbyte(&p, l::WM_PIN_RECENT).unwrap_or(0) == FLASH_ON {
                 out.flashing.push(at());
             }
-            if let Some(name) = p.tlk(l::WM_PIN_NAME)
-                && p.tlk_text(l::WM_PIN_NAME).is_some_and(|t| !t.is_empty())
+            // TlkString::ReadFromStruct (0x0062ED60) reads the id even without a text child.
+            if let Some(name) = LocalisedString::of(&p, l::WM_PIN_NAME)
+                && (name.strref != super::NO_STRREF || !name.text.is_empty())
             {
-                out.names.push((tag.clone(), pin.clone(), name.strref));
+                out.names.push((tag.clone(), pin.clone(), name));
             }
             let last = fields::sbyte(&p, l::WM_PIN_LAST).unwrap_or(0);
             if last != 0 {
@@ -89,6 +101,8 @@ pub(super) fn read(s: &Struct<'_>) -> WorldMap {
             }
         }
         out.maps.push(SavedWorldMapMap {
+            id: object_id(&m),
+            pin_ids,
             player: fields::text(&m, l::WM_PLAYER_LOC).unwrap_or_default(),
             before: path(&m, l::WM_PATH_BEFORE),
             after: path(&m, l::WM_PATH_AFTER),

@@ -35,6 +35,8 @@ pub enum Step {
     Objects,
     /// The area list's step ([`update_step`]), where the objects' update ran.
     AreaStep,
+    /// The area load's steps past its world update ([`crate::world::area::area_load_steps`]), in the loading mode.
+    AreaLoad,
     /// Core's part of the mode's update ([`mode_update`]).
     ModeUpdate,
 }
@@ -48,14 +50,14 @@ pub struct Declared {
 
 /// The frame's steps after its head (the clock and the switch, [`FrameRun::begin`]), in the exe's order: the module's
 /// head says each one's address and requirement.
-pub const FRAME: [Declared; 8] = [
+pub const FRAME: [Declared; 9] = [
     Declared {
         step: Step::Switched,
         gate: Gate::Always,
     },
     Declared {
         step: Step::Client,
-        gate: Gate::Own,
+        gate: Gate::Mode,
     },
     Declared {
         step: Step::ClientParts,
@@ -79,6 +81,11 @@ pub const FRAME: [Declared; 8] = [
         step: Step::AreaStep,
         gate: Gate::Mode,
     },
+    // The loading mode's own routine: it asks whether the area's load steps are under way.
+    Declared {
+        step: Step::AreaLoad,
+        gate: Gate::Own,
+    },
     Declared {
         step: Step::ModeUpdate,
         gate: Gate::Always,
@@ -86,13 +93,14 @@ pub const FRAME: [Declared; 8] = [
 ];
 
 /// Core's parts of the client pass (`ClientAIMaster::Update` 0x0064A2D0, called at 0x00641FC0), for every object whose
-/// client update runs this frame ([`World::client_secs`]): the cooldowns' tick (`TickCooldowns` 0x0071CA70), the shown
-/// corpses' decay (0x006BD58C), the melee rings' centres (0x006BD5F4), the quickbar's step and rebuild (0x006BD6B0,
-/// 0x006BD6BE). The drain after it so reads them as this frame's pass left them.
+/// client update runs this frame ([`World::client_secs`]), after its movement and in `CCCreature::AIUpdate`'s
+/// (0x006BD4D0) order: the shown corpses' decay (0x006BD58C), the melee rings' centres (0x006BD5F4, their one refresh
+/// in the client update), the cooldowns' tick (`TickCooldowns` 0x0071CA70), the quickbar's step and rebuild
+/// (0x006BD6B0, 0x006BD6BE). The drain after it so reads them as this frame's pass left them.
 pub fn client_parts(f: &mut Game<'_>, seconds: f32) {
-    crate::world::properties::tick_cooldowns(f.world, seconds); // TickCooldowns 0x0071CA70
     crate::game::combat::decay::decay_corpses_shown(f, seconds); // 0x006BD58C
     crate::game::combat::melee_ring::update_melee_ring_centres_shown(f.world, seconds); // 0x006BD5F4
+    crate::world::properties::tick_cooldowns(f.world, seconds); // TickCooldowns 0x0071CA70
     crate::gui::quickbar::update_quickbars_in_client_update(f, seconds); // 0x006BD6B0, 0x006BD6BE
 }
 
@@ -127,9 +135,15 @@ pub struct FrameRun {
     at: usize,
     runs_world: bool,
     seconds: f32,
+    /// The frame timer's step (`EclipseGame` +0xB4, `GetDeltaSeconds` at 0x005D7591), which `FrameUpdate` 0x005D7560
+    /// hands the mode's update (0x00641F90 -> slot +0x20), paused or not.
+    frame_seconds: f32,
     pass: Option<Pass>,
-    /// Whether the objects' update ran: World_Update did not return at its head (0x0064B027).
+    /// Whether the objects' update runs: World_Update did not return at its head (0x0064B027), asked before its drain.
     updated: bool,
+    /// Whether this frame's world update is step 5 of an area's load (`AIMaster::UpdateObjects` at 0x006C915E), which
+    /// the loading mode, a mode that does not run the world, runs once.
+    load_update: bool,
     /// The switch the frame's head made, if any ([`World::update_game_mode`]).
     switched: Option<crate::game_modes::game_mode_controller::Switch>,
 }
@@ -138,12 +152,13 @@ impl FrameRun {
     /// The frame's head: the world clock advanced to the host's reading `elapsed` (`EC::WorldTimer::Advance`
     /// 0x00A35A10), the controller's switch with the host's mode parts (`SwitchMode` at 0x00641F9A), then the gate
     /// asked of the mode the switch entered (slot +0x48 at 0x00641FA8; no mode, `JZ` 0x00641FA4, runs none). `seconds`
-    /// is the frame's.
+    /// is the world clock's step, `frame_seconds` the frame timer's, the mode's update's.
     pub fn begin(
         world: &mut World,
         modes: &mut dyn crate::game_modes::game_mode_controller::FrameHost,
         elapsed: f64,
         seconds: f32,
+        frame_seconds: f32,
     ) -> Self {
         world.advance_clock(elapsed);
         let switched = world.update_game_mode(modes);
@@ -152,8 +167,10 @@ impl FrameRun {
             at: 0,
             runs_world: mode != crate::gui::GameMode::Invalid && mode.runs_world(),
             seconds,
+            frame_seconds,
             pass: None,
             updated: false,
+            load_update: false,
             switched,
         }
     }
@@ -176,7 +193,8 @@ impl FrameRun {
             }
             let declared = FRAME.get(self.at)?;
             self.at += 1;
-            if declared.gate == Gate::Mode && !self.runs_world {
+            let world_update = matches!(declared.step, Step::Objects | Step::AreaStep) && self.load_update;
+            if declared.gate == Gate::Mode && !self.runs_world && !world_update {
                 continue;
             }
             match declared.step {
@@ -184,7 +202,13 @@ impl FrameRun {
                 Step::Client => return Some(HostPart::Client),
                 Step::Projectiles => return Some(HostPart::Projectiles),
                 Step::ClientParts => client_parts(f, self.seconds),
-                Step::Drain => drain(f, done),
+                Step::Drain => {
+                    // World_Update's head: the clocks asked once (0x0064B027), so a drained pause stops no walk.
+                    let loading = f.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
+                    self.updated = crate::ai::ai_slice::world_update_runs(f.world, loading);
+                    drain(f, done);
+                    self.load_update = crate::world::area::area_load_drained(f.world);
+                }
                 Step::Objects => {
                     let mode = f.world.game_mode_controller().mode();
                     let ms = self.seconds * crate::ai::ai_slice::MS_PER_SECOND;
@@ -192,15 +216,15 @@ impl FrameRun {
                     // does not perceive (slot +0x4C), the creature trees rebuilt all the same (0x0064B05F).
                     let loading = mode == crate::gui::GameMode::Loading;
                     let perceives = mode != crate::gui::GameMode::Dialog;
-                    self.pass = Pass::begin(f, host, ms, loading, perceives);
-                    self.updated = self.pass.is_some();
+                    self.pass = Pass::begin(f, host, ms, loading, perceives, self.updated);
                 }
                 Step::AreaStep => {
                     if self.updated {
-                        update_step(f); // CALL 0x005FE20D
+                        update_step(f, done); // CALL 0x005FE20D
                     }
                 }
-                Step::ModeUpdate => mode_update(f, self.seconds),
+                Step::AreaLoad => crate::world::area::area_load_finish(f, done),
+                Step::ModeUpdate => mode_update(f, self.frame_seconds),
             }
         }
     }
@@ -217,7 +241,7 @@ pub fn walk_frame(
     part: &mut dyn FnMut(&mut Game<'_>, HostPart),
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let mut run = FrameRun::begin(game.world, modes, elapsed, seconds);
+    let mut run = FrameRun::begin(game.world, modes, elapsed, seconds, seconds);
     while let Some(p) = run.next(game, host, &mut done) {
         part(game, p);
     }

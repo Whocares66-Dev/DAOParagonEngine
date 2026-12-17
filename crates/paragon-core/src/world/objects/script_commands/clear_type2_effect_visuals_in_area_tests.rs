@@ -1,5 +1,4 @@
-//! `CCObject::SetActive` (0x00698CD0), through [`super::set_active`] (the class's slot 0x140: `CCCreature::SetActive`
-//! 0x006B5D90, `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
+//! GameModes::ClearType2EffectVisualsInArea (0x007F2FF0) on entry to dialogue and cutscene modes.
 
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::{EffectData, TYPE_VISUAL_EFFECT};
@@ -45,7 +44,6 @@ fn corpse(w: &mut World, area: u32) -> u32 {
     let c = w.add(ObjectType::Creature, "corpse", "corpse", area, Vec3::ZERO);
     w.set_dead_for_test(c, true);
     w.set_money(c, 5);
-    assert!(crate::world::creature::effect_queries::creature_should_show_interactive_effect(w, c));
     c
 }
 
@@ -77,66 +75,59 @@ fn stopped(w: &World, o: u32) -> Vec<bool> {
     w.effects(o).unwrap().iter().map(|e| !e.visual.is_made()).collect()
 }
 
-/// 0x007F309D answering true, then `StopEffectVisualsMatching` (CALL at 0x007F30E3) with `RemoveVisualEffectKeep`
-/// (0x007A0210): the visual stopped, the host handed its stop, the effect still listed and valid.
+/// CCCreature::ShouldShowInteractiveEffect (0x006BA840) requires a dead, interactive creature
+/// with loot. RemoveVisualEffectKeep (0x007A0210) leaves the effect valid.
 #[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_corpses_type_2_visual() {
-    let (mut w, area) = world();
-    let c = corpse(&mut w, area);
-    *w.effects_mut(c).unwrap() = vec![shimmer(1)].into();
-    enter(&mut w, GameMode::Dialog);
-    let effects = w.effects(c).unwrap();
-    assert_eq!(effects.len(), 1);
-    assert!(!effects[0].visual.is_made() && !effects[0].invalid);
-    assert_eq!(w.visuals().stops(), [(c, 1, false)]);
-}
-
-/// `JZ` at 0x007F30A1: a creature whose slot 0x94 answers false (a live one, 0x006BA85B) keeps its visual.
-#[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_spares_a_live_creature() {
-    let (mut w, area) = world();
-    let live = creature(&mut w, area, 2, Vec3::ZERO);
-    w.set_dead_for_test(live, false);
-    w.set_money(live, 5);
-    *w.effects_mut(live).unwrap() = vec![shimmer(1)].into();
-    enter(&mut w, GameMode::Dialog);
-    assert_eq!(stopped(&w, live), [false]);
-    assert!(w.visuals().stops().is_empty());
-}
-
-/// A placeable's slot 0x94 (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) answering true, for a primary
-/// action of 3 and of 0xB with items held: its type 2 visual is stopped inside the enter, in the same walk as a
-/// corpse's (0x007F309D, 0x007F30E3).
-#[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_stops_a_lootable_placeables_type_2_visual() {
-    for action in [3, 0xB] {
+fn dialogue_stops_the_shimmer_only_on_a_lootable_corpse() {
+    for (dead, interactive, money, stop) in [
+        (true, true, 5, true),
+        (false, true, 5, false),
+        (true, false, 5, false),
+        (true, true, 0, false),
+    ] {
         let (mut w, area) = world();
-        let p = chest(&mut w, area, action, 1);
+        let c = creature(&mut w, area, 2, Vec3::ZERO);
+        w.set_dead_for_test(c, dead);
+        w.standing_mut(c).unwrap().interaction.interactive = interactive;
+        w.set_money(c, money);
+        *w.effects_mut(c).unwrap() = vec![shimmer(1)].into();
+        enter(&mut w, GameMode::Dialog);
+        let effects = w.effects(c).unwrap();
+        assert_eq!(effects.len(), 1);
+        assert!(!effects[0].invalid);
+        assert_eq!(
+            stopped(&w, c),
+            [stop],
+            "dead {dead}, interactive {interactive}, money {money}"
+        );
+        assert_eq!(w.visuals().stops(), if stop { vec![(c, 1, false)] } else { vec![] });
+    }
+}
+
+/// CCPlaceable::ShouldShowInteractiveEffect (0x0074E940) requires items, interactivity,
+/// and Unlock (3) or Open Inventory (11) as the primary action.
+#[test]
+fn dialogue_stops_the_shimmer_only_on_a_lootable_placeable() {
+    for (action, items, interactive, stop) in [
+        (3, 1, true, true),
+        (11, 1, true, true),
+        (3, 0, true, false),
+        (3, 1, false, false),
+        (1, 1, true, false),
+    ] {
+        let (mut w, area) = world();
+        let p = chest(&mut w, area, action, items);
+        w.standing_mut(p).unwrap().interaction.interactive = interactive;
         *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
         enter(&mut w, GameMode::Dialog);
-        let e = &w.effects(p).unwrap()[0];
-        assert!(!e.visual.is_made() && !e.invalid, "action {action}");
-        assert_eq!(w.visuals().stops(), [(p, 1, false)], "action {action}");
+        assert_eq!(
+            stopped(&w, p),
+            [stop],
+            "action {action}, items {items}, interactive {interactive}"
+        );
+        assert!(!w.effects(p).unwrap()[0].invalid);
+        assert_eq!(w.visuals().stops(), if stop { vec![(p, 1, false)] } else { vec![] });
     }
-}
-
-/// `JZ` at 0x007F30A1 for a placeable: holding nothing (0x0074E962), not interactive (0x0074E94C) or offering
-/// another primary action (0x0074E980), it keeps its type 2 visual.
-#[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_spares_a_placeable_that_shows_no_interactive_effect() {
-    let (mut w, area) = world();
-    let empty = chest(&mut w, area, 3, 0);
-    let inert = chest(&mut w, area, 3, 1);
-    w.standing_mut(inert).unwrap().interaction.interactive = false;
-    let door = chest(&mut w, area, 1, 1);
-    for p in [empty, inert, door] {
-        *w.effects_mut(p).unwrap() = vec![shimmer(1)].into();
-    }
-    enter(&mut w, GameMode::Dialog);
-    for p in [empty, inert, door] {
-        assert_eq!(stopped(&w, p), [false]);
-    }
-    assert!(w.visuals().stops().is_empty());
 }
 
 /// Any other class's slot 0x94 is `CCObject`'s `ReturnFalse` (0x005C5E80): an item keeps its type 2 visual and has
@@ -151,37 +142,26 @@ fn clear_type2_effect_visuals_in_area_0x007f2ff0_spares_an_object_of_another_cla
     assert!(w.visuals().stops().is_empty());
 }
 
-/// The matcher is `TypeIs` 2 (0x651810 with 2, pushed at 0x007F30CE): a visual effect, type 4, on a holder whose
-/// type 2 visual is stopped keeps its own, on a creature and on a placeable.
+/// ClearType2EffectVisualsInArea (0x007F2FF0) matches type 2. StopEffectVisualsMatching
+/// (0x007A07F0) adds a validity check. Neither filter may stop the second effect from matching.
 #[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_matches_type_2_alone() {
-    let (mut w, area) = world();
-    let c = corpse(&mut w, area);
-    let p = chest(&mut w, area, 3, 1);
-    for o in [c, p] {
-        *w.effects_mut(o).unwrap() = vec![effect(1, TYPE_VISUAL_EFFECT, true), shimmer(2)].into();
+fn dialogue_skips_other_types_and_invalid_effects_but_stops_the_next_shimmer() {
+    for (kind, invalid) in [(TYPE_VISUAL_EFFECT, false), (2, true)] {
+        let (mut w, area) = world();
+        let c = corpse(&mut w, area);
+        let p = chest(&mut w, area, 3, 1);
+        for o in [c, p] {
+            let mut first = effect(1, kind, true);
+            first.invalid = invalid;
+            *w.effects_mut(o).unwrap() = vec![first, shimmer(2)].into();
+        }
+        enter(&mut w, GameMode::Dialog);
+        for o in [c, p] {
+            assert_eq!(stopped(&w, o), [false, true], "kind {kind}, invalid {invalid}");
+            assert!(w.visuals().stops().contains(&(o, 2, false)));
+        }
+        assert_eq!(w.visuals().stops().len(), 2);
     }
-    enter(&mut w, GameMode::Dialog);
-    assert_eq!(stopped(&w, c), [false, true]);
-    assert_eq!(stopped(&w, p), [false, true]);
-}
-
-/// `StopEffectVisualsMatching` adds `InvalidWordIs` 0 (0x6953E0, pushed at 0x007A0820): an invalid type 2 effect
-/// keeps its visual, on a creature and on a placeable.
-#[test]
-fn clear_type2_effect_visuals_in_area_0x007f2ff0_leaves_an_invalid_effect_alone() {
-    let (mut w, area) = world();
-    let c = corpse(&mut w, area);
-    let p = chest(&mut w, area, 3, 1);
-    for o in [c, p] {
-        let mut stale = shimmer(1);
-        stale.invalid = true;
-        *w.effects_mut(o).unwrap() = vec![stale, shimmer(2)].into();
-    }
-    enter(&mut w, GameMode::Dialog);
-    assert_eq!(stopped(&w, c), [false, true]);
-    assert_eq!(stopped(&w, p), [false, true]);
-    assert_eq!(w.visuals().stops().len(), 2);
 }
 
 /// `RemoveVisualEffect` (0x007A0150) leaves an effect with no visual made alone (the handle's test at 0x007A0162):

@@ -12,15 +12,14 @@ pub(super) struct Channel {
 
 impl Channel {
     /// `ClothWindChannel::Advance` (0x00586270): the current value goes `(dt * response) * (target - current)` nearer
-    /// (one rounding to a float, 0x00586291-0x0058629E), dt cut to 0.05 s only when greater (a NaN dt stays,
+    /// (24-bit arithmetic, 0x00586291-0x0058629E), dt cut to 0.05 s only when greater (a NaN dt stays,
     /// 0x0058627C). With a limit (any but 0; a NaN limit counts, 0x005862B0), a step strictly larger than the last
     /// (0x005862DA), with dt and the last dt both positive (0x005862E9, 0x005862F9), is held to `limit` per second: the
     /// rate is raised to `-limit` and then cut to `limit`, each only on an ordered compare (0x00586322, 0x00586337), so
     /// a negative limit gives `limit` and a NaN limit leaves the rate. The step and dt are kept.
     pub(super) fn advance(&mut self, dt: f32, response: f32, limit: f32) {
         let dt = if dt > MOST_STEP { MOST_STEP } else { dt };
-        let mut step =
-            ((f64::from(dt) * f64::from(response)) * (f64::from(self.target) - f64::from(self.current))) as f32;
+        let mut step = (dt * response) * (self.target - self.current);
         if limit != 0.0 {
             if step.abs() > self.last_step.abs() && dt > 0.0 && self.last_dt > 0.0 {
                 let mut rate = step / dt;

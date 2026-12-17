@@ -1,5 +1,4 @@
 use super::{Screen, Tree};
-use crate::gui::panels::openers::ScreenAsk;
 use crate::gui::{GameMode, views::Invoke};
 use crate::world::World;
 
@@ -25,10 +24,10 @@ pub enum Toggled {
 impl Tree {
     /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260): a name that is no scene pops every screen (0x0060B27F);
     /// the world map is refused while its GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, the `JZ` at
-    /// 0x0060B299), with no screen changed; any other scene is shown alone (`ShowOnlyFullScreen`, the GUI mode's show
-    /// of its screen). Under a conversation or a cutscene (`mode`) the mode's request waits, and the scene is kept as
-    /// the mode's screen (`SetScreen` 0x0060B2C2 stores it however the request fares), shown when that mode is over
-    /// ([`super::FullScreenStack::take_waiting`]). Answers the scene shown.
+    /// 0x0060B299), with no screen changed; any other scene is asked of the GUI mode (`SetGameMode(3)` at 0x0060B2B1)
+    /// and kept as its screen (`GameModeGUI::SetScreen` 0x007183C0), which shows it alone (`ShowOnlyFullScreen`) at
+    /// once only in the GUI mode (`mode`); in any other the mode's enter shows it ([`Tree::follow_gui_mode`]), after a
+    /// conversation or a cutscene that holds the request. Answers the scene shown.
     pub fn handle_message_set_full_screen_gui_message(
         &mut self,
         name: &str,
@@ -46,12 +45,8 @@ impl Tree {
         if screen == Screen::WorldMap && world_map_status == 0 {
             return None;
         }
-        self.show_or_defer(screen, ScreenAsk::FullScreen(screen), mode)
-    }
-
-    pub(in crate::gui) fn show_or_defer(&mut self, screen: Screen, ask: ScreenAsk, mode: GameMode) -> Option<Screen> {
-        if mode.is_dialog_or_cutscene() {
-            self.full_screens.waiting = Some(ask);
+        if mode != GameMode::Gui {
+            self.full_screens.waiting = Some(screen);
             return None;
         }
         self.full_screens.show_only(screen);
@@ -158,8 +153,8 @@ impl Tree {
     /// tested at 0x0060BB73, `GUIScene::OnShow` 0x00A55820 through slot 0x14 at 0x0060BB83), then its movie told
     /// `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA). Nothing of the front end or the mode is read: the start menu's
     /// and character creation's boxes are shown as the game's are. The scene is not pushed, no mode is asked for and
-    /// the box byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The popup movie is the front, with the
-    /// pointer and the keys, until the box's close ([`Self::handle_message_dialog_box_closed_message`]). Always handled
+    /// the box byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The movie's box holds the keys by its own
+    /// input context ([`Self::show_popup_layer`]). Always handled
     /// (AL = 1 at 0x0060BBB0).
     pub fn handle_message_show_dialog_box_message(&mut self) -> bool {
         self.show_popup_layer(SHOW_DIALOG_BOX_FROM_GAME);
@@ -167,10 +162,11 @@ impl Tree {
     }
 
     /// What the box's show (0x0060BB60) and the item split's (0x0060B960) both do: the popup layer's scene shown where
-    /// it is not, then its movie told to run `PopupLayer.<method>` with no argument; the box is up.
+    /// it is not, then its movie told to run `PopupLayer.<method>` with no argument. The movie's box then holds the
+    /// keys by its own input context (`ShowDialogBox` pushes `GUIPopup`, `HideDialogBox` pops it) and the pointer by
+    /// its shape in front; nothing here holds them.
     pub fn show_popup_layer(&mut self, method: &str) {
         self.full_screens.show(Screen::PopupLayer);
-        self.popup = true;
         self.invokes
             .push(Invoke::new(Screen::PopupLayer.movie(), POPUP_LAYER_OBJECT, method));
     }
@@ -184,18 +180,12 @@ impl Tree {
     pub fn client_initialize_scenes(&mut self) {
         self.full_screens.show(Screen::PopupLayer);
     }
-
-    /// `ShowPendingDialogBox` (0x0060BA80) outside the modes that show a box as they are (GUI, pregame, creation,
-    /// dead): the GUI mode asked for with the popup layer as its screen, whose enter shows it alone
-    /// (`GameModeGUI::SetScreen` 0x007183C0, `ShowOnlyFullScreen(0x1E)`).
-    pub fn show_popup_layer_alone(&mut self) {
-        self.full_screens.show_only(Screen::PopupLayer);
-    }
 }
 
 /// `FinishFullScreenGUIForMode` (0x0060B200): in the GUI mode, its finish (`GameModeGUI::SetFinished`); in character
 /// creation, its finish once the character's folder is made (`SaveGame::CreateCharacterFolder`, `character_folder` its
-/// answer; `GameModeCharGen::SetFinished`); in any other mode nothing.
+/// answer; `GameModeCharGen::SetFinished`, [`World::finish_chargen`], which says what of that branch is not ported); in
+/// any other mode nothing.
 fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool) {
     if !world.finish_gui_mode() {
         world.finish_chargen(character_folder);

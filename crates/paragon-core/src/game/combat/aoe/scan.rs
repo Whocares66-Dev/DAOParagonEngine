@@ -17,29 +17,14 @@ fn nearest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     if a == b {
         return a;
     }
-    let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: bx, y: by, z: bz }, Vec3 { x: px, y: py, z: pz }) = (a, b, p);
-    // b - a by SUBPS (0x004EEDC0).
-    let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
-    let wide = |v: f32| f64::from(v);
-    // Each square stored as a float (0x004EEDE8, 0x004EEDF6, 0x004EEE06), summed y² + x² then + z² on the x87 stack and
-    // stored (0x004EEE12): the sums wider than a float, done in f64 here.
-    let square = |v: f32| wide(v * v);
-    let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
-    let t = if len2 == 0.0 {
-        len2
-    } else {
-        // p - a by SUBPS (0x004EEE31).
-        let (apx, apy, apz) = (px - ax, py - ay, pz - az);
-        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EEE4F), then divided
-        // (0x004EEE53).
-        let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
-        dot / len2
-    };
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    let t = if len2 == 0.0 { len2 } else { (p - a).dot(ab) / len2 };
     // Over 1 taken as 1 (0x004EEE5F), under 0 as 0 (0x004EEE78); a NaN fails both compares and is kept, as clamp keeps
     // it.
     let t = t.clamp(SHARE_MIN, SHARE_MAX);
     // Each t * (b - a) stored as a float (0x004EEE9E-0x004EEEAE), added to `a` by ADDPS (0x004EEEB7).
-    Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)
+    a + ab * t
 }
 
 /// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius: the double at
@@ -102,7 +87,8 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
 /// 0x007E5B56: the listing adds the two, where the nearest point to the creature would take its position alone), so it
 /// finds one only near the origin or on a line through it: the exe's own reading, kept. Inside (a sphere: the 3D
 /// distance to `from` within the radius, 0x007E5C17, or to the centre where there is no `from`, 0x007E5CBE; anything
-/// else: slot 0x180, [`AoeData::contains`]) and not listed: pushed onto the creature's +0xBA8 (0x0076B540) and sent
+/// else: slot 0x180, [`super::AoeData::contains`]) and not listed: pushed onto the creature's +0xBA8 (0x0076B540) and
+/// sent
 /// ENTER unless withheld ([`enter_withheld`]). Outside and listed: taken off (0x004E9640) and sent EXIT. All queued.
 fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<Vec3>, centre: Vec3) -> bool {
     let Some((a, place)) = world.aoe(aoe).zip(world.place(aoe)) else {
@@ -140,5 +126,7 @@ fn mark_membership(world: &mut World, aoe: u32, creature: u32, enter: bool, queu
     list_in(world, creature, aoe, enter);
     if queue {
         queue_region_event(world, aoe, enter, creature);
+    } else if enter {
+        super::regions::withhold(world, creature, aoe);
     }
 }

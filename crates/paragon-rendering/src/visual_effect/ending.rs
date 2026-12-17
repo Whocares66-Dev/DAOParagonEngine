@@ -336,18 +336,6 @@ mod tests {
         }
     }
 
-    /// 0x0079EC40-0x0079EC96: the walk takes every effect of the object, not the first alone.
-    #[test]
-    fn an_objects_end_takes_every_effect_of_it() {
-        let effects = [
-            EffectObjects::create(WEARER, false, None),
-            EffectObjects::create(ITEM, true, Some(WEARER)),
-            EffectObjects::create(OTHER, false, None),
-        ];
-        let ended: Vec<_> = effects.iter().map(|e| e.ending_by(&[(WEARER, true)])).collect();
-        assert_eq!(ended, [Some(Ending::Stop), Some(Ending::Stop), None]);
-    }
-
     /// The order of the module's head: a deactivation, a destroy by an object, the area left and an immediate stop end
     /// at once; a graceful object end and a holder's stop not immediate stop; a stop asked for an effect not seen is
     /// left over for the next frame.

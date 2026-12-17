@@ -462,15 +462,14 @@ mod tests {
     use crate::world::rooms::RoomMask;
     use crate::world::state::object::ObjectType;
 
-    /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710E09): the creatures of the second pass come only from the
-    /// area's room query about the aim's centre, a sphere of radius + 5 in three dimensions, inclusive: a creature
-    /// beyond it, or one in no room, is not met, and with no tree built nothing is.
+    /// SpatialQueryNode (0x00685B50) uses the full three-dimensional distance, inclusive.
+    /// RebuildCreatureTree (0x00686C10) leaves creatures without rooms out of the tree.
     #[test]
-    fn game_mode_explore_mark_aimed_area_0x00710b90_meets_only_the_creatures_the_room_query_returns() {
+    fn a_sphere_query_checks_height_and_excludes_roomless_creatures() {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let near = w.add(ObjectType::Creature, "near", "near", area, Vec3::new(3.0, 0.0, 0.0));
-        // The aiming creature is the controlled one: its area's tree is the one World_Update rebuilds (0x00686C31).
+        // World_Update (0x0064B010) rebuilds the controlled creature's area.
         w.party_state_mut().selection.put(&[near]);
         let high = w.add(ObjectType::Creature, "high", "high", area, Vec3::new(0.0, 0.0, 9.0));
         let homeless = w.add(
@@ -485,12 +484,15 @@ mod tests {
             "no tree built"
         );
         super::rebuild_creature_trees(&mut w, &|_, _, id| id != homeless, &|_, _| RoomMask::ALL);
-        let met = super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0);
-        assert!(met.contains(&near));
-        assert!(!met.contains(&high), "the distance is the sphere's, not the ground's");
-        assert!(!met.contains(&homeless), "a creature in no room is not in the tree");
+        assert_eq!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0), [near]);
+        assert_eq!(
+            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 9.0),
+            [high, near]
+        );
     }
 
+    /// RebuildCreatureTree (0x00686C10) clears the previous tree even on an empty frame.
+    /// On the split plane SpatialQueryNode (0x00685B50) visits the lower half first, x then y.
     #[test]
     fn creature_tree_rebuilds_cleanly_across_growth_shrink_and_empty_frames() {
         let mut w = World::default();
@@ -501,25 +503,14 @@ mod tests {
         let c4 = w.add(ObjectType::Creature, "c4", "c4", area, Vec3::new(4.0, 4.0, 0.0));
         w.party_state_mut().selection.put(&[c1]);
 
-        super::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
-        assert_eq!(
-            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0).len(),
-            4
-        );
-
-        // Shrink to a single creature so branch children are recycled into the box pool.
-        super::rebuild_creature_trees(&mut w, &|_, _, id| id == c1, &|_, _| RoomMask::ALL);
-        assert_eq!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0), [c1]);
-
-        // Empty frame.
-        super::rebuild_creature_trees(&mut w, &|_, _, _| false, &|_, _| RoomMask::ALL);
-        assert!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0).is_empty());
-
-        // Grow back to all four creatures using recycled nodes.
-        super::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
-        let met = super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0);
-        for id in [c1, c2, c3, c4] {
-            assert!(met.contains(&id));
+        let all: &[u32] = &[c1, c3, c2, c4];
+        for (count, expected) in [(4, all), (1, &[c1]), (0, &[]), (4, all)] {
+            let in_rooms = &[c1, c2, c3, c4][..count];
+            super::rebuild_creature_trees(&mut w, &|_, _, id| in_rooms.contains(&id), &|_, _| RoomMask::ALL);
+            assert_eq!(
+                super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0),
+                expected
+            );
         }
     }
 }

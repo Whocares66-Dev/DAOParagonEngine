@@ -242,13 +242,13 @@ mod tests {
         let a = id_of(&e, "a");
         e.begin_frame(1.0, false);
         e.set_enabled(a, false);
-        e.apply_changed_options(false, 2);
+        e.store_settings(false, 2);
         e.set_enabled(a, true);
         assert_eq!(e.effect(a).time(), 0.0);
-        e.apply_changed_options(true, 2);
+        e.store_settings(true, 2);
         e.begin_frame(1.0, false);
         e.set_enabled(a, false);
-        e.apply_changed_options(true, -1);
+        e.store_settings(true, -1);
         e.set_enabled(a, true);
         assert_eq!(e.effect(a).time(), 1.0, "its floor of 0 above the detail level of -1");
     }

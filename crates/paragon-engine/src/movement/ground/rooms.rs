@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::rooms::RoomMasks;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::Objects;
@@ -45,6 +46,7 @@ pub(crate) struct RoomLookup<'w, 's> {
             Option<&'static Place>,
             Option<&'static ModelState>,
             Option<&'static CreatureData>,
+            Option<&'static Placeable>,
         ),
     >,
 }
@@ -52,14 +54,14 @@ pub(crate) struct RoomLookup<'w, 's> {
 impl RoomLookup<'_, '_> {
     pub(crate) fn room_of(&self, ground: &Ground, id: u32) -> Option<i32> {
         let entity = self.table.entity(id)?;
-        let (object, place, model, creature) = self.objects.get(entity).ok()?;
+        let (object, place, model, creature, placeable) = self.objects.get(entity).ok()?;
         let place = place?;
         let area_valid = self
             .table
             .entity(place.area)
             .and_then(|area| self.objects.get(area).ok())
             .is_some_and(|(area, ..)| area.kind == ObjectType::Area);
-        ground.room_of_parts(id, object, place, area_valid, model, creature)
+        ground.room_of_parts(id, object, place, area_valid, model, creature, placeable)
     }
 }
 
@@ -91,26 +93,22 @@ impl Ground {
         area_valid: bool,
         model: Option<&ModelState>,
         creature: Option<&CreatureData>,
+        placeable: Option<&Placeable>,
     ) -> Option<i32> {
         if !area_valid {
             return None;
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = InstallData::new(install, None);
-            let height = paragon_core::world::objects::object_height(
+            paragon_core::world::objects::object_height(
                 &data,
                 object,
                 Some(place),
                 model,
                 creature,
+                placeable,
                 has_model(install, object),
-            );
-            // Keep the typed visibility probe above the floor even for floor-snapped body bags.
-            if object.kind == ObjectType::Placeable && model.is_some() {
-                height.max(0.25)
-            } else {
-                height
-            }
+            )
         });
         self.cached_room(id, place.position, height)
     }
@@ -128,28 +126,23 @@ impl Ground {
         Some(room)
     }
 
-    /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
-    /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id
-    /// the area's room list holds (`GetRoomById` 0x005CFAF0: the rooms, or a chunked area's chunks, its load made from
-    /// the layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk`
-    /// 0x005CA100), whose id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
+    /// Resolve the point against the layout's room list. Ask for the full ray report only if the nearest
+    /// room is unknown. The SDK's nearest hit is the first entry of that report.
     pub fn room_at(&self, at: [f32; 3]) -> i32 {
-        use paragon_core::world::rooms::LAYOUT_CHUNK;
-
+        use paragon_core::world::rooms::{LAYOUT_CHUNK, room_from_hits};
         if self.0.room_masks.is_empty() {
             return LAYOUT_CHUNK;
         }
         let Ok(collision) = self.0.collision.read() else {
             return LAYOUT_CHUNK;
         };
-        let Some(nearest) = collision.room_at(at) else {
+        let Some(nearest) = collision.first_room_hit(at) else {
             return LAYOUT_CHUNK;
         };
-        let known = |room| self.0.room_masks.contains_key(&room);
-        if known(nearest) {
-            return nearest;
-        }
-        paragon_core::world::rooms::room_from_hits(&collision.room_hits(at), &known)
+        let remaining = std::iter::once_with(|| collision.room_hits(at)).flatten().skip(1);
+        room_from_hits(std::iter::once(nearest).chain(remaining), |room| {
+            self.0.room_masks.contains_key(&room)
+        })
     }
 
     /// Each room's `sees` and `connects` (rooms.rs).

@@ -547,17 +547,22 @@ mod tests {
         assert_eq!(assets[0].id, 3);
         assert_eq!(assets[0].name.to_str_lossy(swf::UTF_8), "checkbox_mc");
 
-        // Both the root sprite (remapped to 3) and its child sprite (allocated >= 4) + DoInitAction(3) must exist.
-        let sprite_ids: Vec<u16> = parsed
+        // The exported symbol must actually place the imported child after remapping.
+        let sprites: Vec<_> = parsed
             .tags
             .iter()
             .filter_map(|t| match t {
-                Tag::DefineSprite(s) => Some(s.id),
+                Tag::DefineSprite(sprite) => Some(sprite),
                 _ => None,
             })
             .collect();
-        assert_eq!(sprite_ids.len(), 2);
-        assert!(sprite_ids.contains(&3));
+        assert_eq!(sprites.len(), 2);
+        let root = sprites.iter().find(|s| s.id == 3).expect("imported root");
+        let child = sprites.iter().find(|s| s.id != 3).expect("imported child");
+        assert!(root.tags.iter().any(|tag| matches!(
+            tag,
+            Tag::PlaceObject(place) if matches!(place.action, PlaceObjectAction::Place(id) if id == child.id)
+        )));
         assert!(parsed.tags.iter().any(|t| matches!(t, Tag::DoInitAction { id: 3, .. })));
     }
 

@@ -1,4 +1,4 @@
-//! Animatics, sound actions, voices and script-cut subtitles.
+//! Movie and sound actions, voices and script-cut subtitles.
 
 use crate::conversation::cutscene::{CutsceneSound, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
@@ -6,9 +6,6 @@ use crate::vector::ToGlam;
 use bevy::ecs::system::{InMut, SystemParam};
 use bevy::prelude::*;
 use paragon_core::conversation::state::ConversationState;
-use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::sound::SoundRequest;
-use paragon_core::gui::{GameMode, Interface};
 
 /// The audio and movies that a cutscene step can start or stop.
 #[derive(SystemParam)]
@@ -21,29 +18,6 @@ pub(super) struct CutMedia<'w, 's> {
     speaking: Query<'w, 's, &'static crate::audio::Speaking>,
     shown: Res<'w, crate::world::level::AreaToShow>,
     conversation: ResMut<'w, ConversationState>,
-}
-
-#[derive(SystemParam)]
-pub(in crate::conversation::cutscene) struct Animatics<'w> {
-    interface: ResMut<'w, Interface>,
-    modes: ResMut<'w, GameModeController>,
-    sounds: MessageWriter<'w, SoundRequest>,
-}
-
-impl Animatics<'_> {
-    pub(super) fn play(&mut self, name: &str) {
-        if self.interface.movie.disabled {
-            return;
-        }
-        // The player includes the movie extension. PlayMovie queues it, files the mode, and starts ducking.
-        self.interface.movies.push(name.to_owned());
-        if self.modes.set_game_mode(GameMode::Movie, false, None) {
-            self.interface.saving_flag = false;
-        }
-        self.sounds
-            .write(SoundRequest::Engine(paragon_core::audio::ducking::ON_MOVIE));
-        self.interface.movie.active = true;
-    }
 }
 
 pub(super) fn play_media(
@@ -81,14 +55,7 @@ pub(super) fn play_media(
                     .and_then(|a| a.position.glam())
                     .unwrap_or(Vec3::ZERO);
                 f.shown.0.as_ref().map_or_else(String::new, |area| {
-                    crate::audio::ambience::reverb_preset_at(
-                        &area.reverb_preset,
-                        area.triggers
-                            .iter()
-                            .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-                        Vec2::new(at.x, at.y),
-                    )
-                    .to_owned()
+                    crate::audio::ambience::area_reverb_preset_at(area, Vec2::new(at.x, at.y)).to_owned()
                 })
             };
             // A line cut's voice: in the conversation's slot, started in the call of its action's first run
@@ -106,13 +73,14 @@ pub(super) fn play_media(
                 debug!(
                     "line cut {}: voice {} ({:.2} s) at {:.2} s",
                     playing.name,
-                    clip.name,
+                    clip.line,
                     clip.seconds,
                     playing.player.time()
                 );
                 // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
                 // once.
                 dialogue.mode.cut_voice_until(line, f32::INFINITY);
+                playing.voiced = Some(text);
                 f.speak.write(crate::audio::Speak {
                     slot: crate::audio::VoiceSlot::Conversation,
                     clip,
@@ -126,7 +94,7 @@ pub(super) fn play_media(
                 info!(
                     "cutscene {}: voice {} at {:.2} s",
                     playing.name,
-                    clip.name,
+                    clip.line,
                     playing.player.time()
                 );
                 playing.voiced = Some(text);

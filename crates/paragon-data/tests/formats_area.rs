@@ -1,16 +1,7 @@
-//! The oracle for paragon-formats' area reader: every `.are` of the install read both ways, by DAOLib (through
-//! paragon-assets) and by `paragon_formats::area`, and every value paragon-assets gives compared, floats by their bits.
+//! Check the area view used by the engine against each installed .are's parsed fields.
+//! The asset adapter splits variables by type and supplies defaults for absent instance fields.
+//! Trigger sounds pass through the same load as area sounds (0x0079A000 and 0x007C2880).
 //! Skipped where there is no install (PARAGON_GAME names another).
-//!
-//! paragon-assets gives an area in its own shape, which each value of the new reader is turned into here: an object's
-//! Active as a flag (the object's own 1 where the instance lacks it), its variables split by kind, a placeable's
-//! initial state 0 where it has none, a creature's weapons drawn only where written true, a waypoint's map note only
-//! where it has one, an instance's own fields and reactions with their presence, a trigger's Type -1 where it has none,
-//! and the sounds as the audio host takes them (an area sound's id 0 for one without, a region's sounds with no tag or
-//! id, each cone field 0 where absent with a bit of `present` saying which are there). Text crosses the shim as C
-//! strings, so ours is compared up to its first NUL. Where the exe and DAOLib read a variable otherwise (the new reader
-//! reads its Value by its Type, as `ScriptVariableTable::ReadFromGff3` 0x00704240 does; DAOLib by the Value's own type),
-//! the two agree on every area whose variables' Values have the type their Type names.
 
 use std::collections::BTreeSet;
 
@@ -112,13 +103,12 @@ fn same_placed(t: &paragon_assets::AreaObject, o: &Placed) -> Result<(), &'stati
     Ok(())
 }
 
-/// A sound as the audio host takes it: an area sound with its tag and id, a region's without.
-fn same_sound(t: &paragon_assets::AreaSound, o: &Sound, in_region: bool) -> bool {
-    let (tag, id) = if in_region {
-        (String::new(), 0)
-    } else {
-        (c(&o.placed.tag), u32::try_from(o.object_id).unwrap_or(0))
-    };
+/// The audio host keeps the fields read by CCSoundObject::ReadFields (0x007C21C0).
+/// The trigger sound tag is checked separately against the original .are.
+fn same_sound(t: &paragon_assets::AreaSound, o: &Sound) -> bool {
+    // ObjectId defaults to 0xFFFFFFFF for both lists (0x0067DA40, 0x0079A000). The asset
+    // adapter uses zero to ask the world to allocate the missing id.
+    let id = if o.object_id == -1 { 0 } else { o.object_id as u32 };
     let present = u8::from(o.max_distance_mult.is_some())
         | (u8::from(o.cone_inside.is_some()) << 1)
         | (u8::from(o.cone_outside.is_some()) << 2)
@@ -126,7 +116,6 @@ fn same_sound(t: &paragon_assets::AreaSound, o: &Sound, in_region: bool) -> bool
     let zero = |f: Option<f32>| f.unwrap_or(0.0).to_bits();
     t.id == id
         && t.event == c(&o.sound)
-        && t.tag == tag
         && bits(&t.at) == bits(&o.placed.at)
         && bits(&t.turn) == bits(&o.placed.turn)
         && t.active == (o.placed.active.unwrap_or(1) != 0)
@@ -210,20 +199,19 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
     }
     for (i, (t, o)) in theirs.waypoints.iter().zip(&ours.waypoints).enumerate() {
         same_placed(t, &o.placed).map_err(|what| format!("waypoint {i}'s {what} differs"))?;
-        let note = o
-            .has_map_note
-            .then_some((o.map_note_enabled, o.map_note_type, o.map_note));
+        let note = o.map_note.map(|n| (n.enabled, n.kind, n.text));
         if t.map_note.map(|n| (n.enabled, n.kind, n.text)) != note {
             return Err(format!("waypoint {i}'s map note differs"));
         }
     }
-    for (kind, theirs, ours) in [
-        ("store", &theirs.stores, &ours.stores),
-        ("stage", &theirs.stages, &ours.stages),
-    ] {
-        for (i, (t, o)) in theirs.iter().zip(ours).enumerate() {
-            same_placed(t, o).map_err(|what| format!("{kind} {i}'s {what} differs"))?;
+    for (i, (t, o)) in theirs.stores.iter().zip(&ours.stores).enumerate() {
+        same_placed(t, &o.placed).map_err(|what| format!("store {i}'s {what} differs"))?;
+        if t.store.as_ref() != Some(&o.store) {
+            return Err(format!("store {i}'s own fields differ"));
         }
+    }
+    for (i, (t, o)) in theirs.stages.iter().zip(&ours.stages).enumerate() {
+        same_placed(t, o).map_err(|what| format!("stage {i}'s {what} differs"))?;
     }
     for (i, (t, o)) in theirs.triggers.iter().zip(&ours.triggers).enumerate() {
         same_placed(&t.object, &o.placed).map_err(|what| format!("trigger {i}'s {what} differs"))?;
@@ -237,7 +225,7 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
             && (m.enter_state, m.enter_delay_ms, m.exit_state, m.exit_delay_ms)
                 == (o.enter_state, o.enter_state_delay, o.exit_state, o.exit_state_delay)
             && t.sounds.len() == o.sounds.len()
-            && t.sounds.iter().zip(&o.sounds).all(|(ts, os)| same_sound(ts, os, true));
+            && t.sounds.iter().zip(&o.sounds).all(|(ts, os)| same_sound(ts, os));
         if !same {
             return Err(format!("trigger {i}'s region differs"));
         }
@@ -246,18 +234,18 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
         .sounds
         .iter()
         .zip(&ours.sounds)
-        .position(|(t, o)| !same_sound(t, o, false))
+        .position(|(t, o)| t.tag != c(&o.placed.tag) || !same_sound(t, o))
     {
         return Err(format!("sound {i} differs"));
     }
     Ok(())
 }
 
-/// Every area of the install shall read through paragon-formats as through DAOLib: the same files refused, and in each
+/// Every area of the install shall read through paragon-formats as through the asset adapter: the same files refused, and in each
 /// the area's own fields and variables, and every creature, placeable, waypoint, store, stage, trigger and sound with
 /// its own fields the same.
 #[test]
-fn the_installs_areas_read_as_daolib_reads_them() {
+fn the_area_adapter_preserves_each_installed_areas_fields() {
     let Some(index) = install() else { return };
     let mut read = 0usize;
     let mut wrong = Vec::new();
@@ -269,8 +257,8 @@ fn the_installs_areas_read_as_daolib_reads_them() {
                 same_area(&theirs, &ours)
             }
             (Err(_), Err(_)) => Ok(()),
-            (Ok(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, DAOLib refuses it: {e}")),
+            (Ok(_), Err(e)) => Err(format!("paragon-assets reads it, paragon-formats refuses it: {e}")),
+            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, paragon-assets refuses it: {e}")),
         };
         if let Err(what) = result {
             wrong.push(format!("{name}: {what}"));
@@ -284,4 +272,27 @@ fn the_installs_areas_read_as_daolib_reads_them() {
         &wrong[..wrong.len().min(10)]
     );
     assert!(read >= AREAS_AT_LEAST, "only {read} areas read");
+}
+
+/// CCTriggerAudioVolume::ReadSoundList (0x0079A000) loads each type-6 entry with
+/// CCSoundObject::LoadFromAreaStruct (0x007C2880), which registers the Tag read by
+/// CCObject::ReadFields (0x0069AAD0). arl300ar_fade.are includes amb_wierdamb_sgl.
+#[test]
+fn trigger_sound_tags_survive_loading_the_fade() {
+    let Some(index) = install() else { return };
+    let bytes = index.read("arl300ar_fade.are").expect("the Fade");
+    let area = paragon_assets::Area::parse(&bytes).expect("the Fade's area");
+    // modules/single player/data/designerareas.erf, TriggerList[27].SoundList, in file order.
+    let tags: Vec<_> = area.triggers[27].sounds.iter().map(|s| s.tag.as_str()).collect();
+    assert_eq!(
+        tags,
+        [
+            "amb_ext_nitewind2_lp",
+            "amb_int_caveres_sgl",
+            "amb_int_lowair_lp",
+            "amb_int_rumble1_lp",
+            "amb_rockgrnd_lp",
+            "amb_wierdamb_sgl",
+        ]
+    );
 }

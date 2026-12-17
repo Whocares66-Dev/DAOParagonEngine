@@ -218,27 +218,17 @@ mod apply_morph_tests {
         }
     }
 
+    /// ApplyMorph sets parameters in modes 0 and 1. Only mode 0 also takes vertices.
     #[test]
-    fn mode_0_sets_the_parameters() {
-        let mut instance = had();
-        morph(&mut instance, true, MORPH_MODE_APPLY);
-        assert_eq!(instance[&key("rim")], "2.5");
-        assert_eq!(instance[&key("opacity")], "0.5");
-    }
-
-    #[test]
-    fn mode_1_sets_the_parameters_and_never_takes_vertices() {
-        let mut instance = had();
-        assert!(!morph(&mut instance, true, MORPH_MODE_PARAMETERS));
-        assert_eq!(instance[&key("rim")], "2.5");
-    }
-
-    #[test]
-    fn mode_2_takes_the_parameters_off() {
-        let mut instance = had();
-        instance.insert(key("rim"), "2.5");
-        morph(&mut instance, true, MORPH_MODE_REMOVE);
-        assert_eq!(instance, had());
+    fn applying_a_morph_preserves_unrelated_parameters() {
+        for (mode, takes) in [(0, true), (1, false)] {
+            let mut instance = had();
+            assert_eq!(morph(&mut instance, true, mode), takes);
+            assert_eq!(instance[&key("rim")], "2.5");
+            assert_eq!(instance[&key("opacity")], "0.5");
+            assert!(morph(&mut instance, true, 2));
+            assert_eq!(instance, had());
+        }
     }
 
     #[test]
@@ -273,7 +263,8 @@ mod apply_morph_tests {
     #[test]
     fn a_morph_put_on_in_mode_0_and_off_in_mode_2_leaves_the_instance_as_it_was() {
         let mut instance = had();
-        morph(&mut instance, false, MORPH_MODE_APPLY);
+        assert!(!morph(&mut instance, false, MORPH_MODE_APPLY));
+        assert_eq!(instance[&key("rim")], "2.5");
         morph(&mut instance, false, MORPH_MODE_REMOVE);
         assert_eq!(instance, had());
     }

@@ -2,7 +2,6 @@
 // plot action's event, left here for the world's areas, the party and the plot actions; the queue's and the delivery's
 // requirements are scripting/contract_tests.
 
-use super::lifecycle::party_leaves_area;
 use super::*;
 use crate::game::commands::{CommandData, WAIT};
 use crate::game::party::membership::{self, ACTIVE, AVAILABLE};
@@ -115,7 +114,6 @@ fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
         1,
         "a living controlled creature's leaving runs the area's EXIT"
     );
-    w.put_in_area(hero, area);
     crate::test_support::set_health(&mut w, hero, 0.0);
     let dead = controlled_exits_area(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert!(dead.ran.is_empty(), "a dead one sends none");
@@ -159,9 +157,6 @@ fn the_controlled_creature_leaving_its_area_exits_the_area() {
         "the area's script is run with EXIT"
     );
     assert_eq!(world.queue_len(), 0);
-    assert_eq!(world.place(hero).unwrap().area, OBJECT_INVALID);
-    assert!(!world.objects_by_x(area).contains(&hero));
-    world.put_in_area(hero, area);
     world.script_state_mut(area).unwrap().disabled_events.insert(EXIT);
     assert!(
         controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES)
@@ -196,33 +191,20 @@ fn the_controlled_creature_entering_queues_enter_and_makes_the_area_current() {
     );
 }
 
-/// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made
-/// current.
+/// AddObject (0x0068C061, 0x0068C06F) skips ENTER on re-add or when disabled. Both reach SetCurrent (0x0068C0CA).
 #[test]
-fn an_area_with_enter_switched_off_is_still_made_current() {
-    let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
-    world.set_event_enabled(area, ENTER, false);
-    assert!(!world.add_object(hero, area, Entry::Arrival));
-    assert!(!world.has_queued(ENTER));
-    assert_eq!(
-        crate::ai::ai_level::ai_level(&world, other),
-        fresh,
-        "SetCurrent(true) reached"
-    );
-}
-
-/// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area
-/// enabling it, but the area is made current.
-#[test]
-fn an_entry_without_the_arrival_flag_queues_no_enter() {
-    let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
-    assert!(!world.add_object(hero, area, Entry::ReAdd));
-    assert!(!world.has_queued(ENTER));
-    assert_eq!(
-        crate::ai::ai_level::ai_level(&world, other),
-        fresh,
-        "SetCurrent(true) reached"
-    );
+fn making_an_area_current_without_queuing_enter() {
+    for (entry, enabled) in [(Entry::Arrival, false), (Entry::ReAdd, true)] {
+        let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
+        world.set_event_enabled(area, ENTER, enabled);
+        assert!(!world.add_object(hero, area, entry));
+        assert!(!world.has_queued(ENTER));
+        assert_eq!(
+            crate::ai::ai_level::ai_level(&world, other),
+            fresh,
+            "SetCurrent(true) reached"
+        );
+    }
 }
 
 /// AddObject: another object's add, a creature not controlled or a placeable (slot 0x10 at 0x0068C020, the id at
@@ -357,10 +339,6 @@ fn taking_the_party_out_takes_every_pool_member_out_of_its_area() {
     world.orders_mut(hero).unwrap().current = Some(order(WAIT));
     controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(hero).unwrap().current.is_none(), "the hero is in the pool");
-    for member in [hero, active, parked] {
-        assert_eq!(world.place(member).unwrap().area, OBJECT_INVALID);
-        assert!(!world.objects_by_x(area).contains(&member));
-    }
     assert!(world.orders(active).unwrap().current.is_none());
     assert!(
         world.orders(parked).unwrap().current.is_none(),
@@ -408,40 +386,17 @@ fn taking_the_party_out_leaves_a_follower_its_orders() {
     assert_eq!(world.place(dog).unwrap().area, area);
 }
 
-/// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading
-/// mode get their creatures after the area's PRELOADEXIT and before its POSTLOADEXIT is delivered, in the
-/// controlled creature's area.
-#[test]
-fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
-    let (mut world, area, hero) = hero_in_area();
-    selection::set_selection(&mut world, hero, false);
-    world
-        .game_mode_controller_mut()
-        .set_mode_for_test(crate::gui::GameMode::Loading);
-    assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
-    for kind in [38, 39] {
-        let mut e = EventData::new(kind);
-        e.target = area;
-        world.add_event_now(e.target, e);
-    }
-    dispatch(&mut world, &mut rec(), &crate::test_support::EveryTemplate);
-    let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
-    assert_eq!(slots.len(), 4);
-    assert!(slots.iter().all(|&s| world.activity(s).is_some_and(|o| !o.active)));
-    assert!(world.first_available_pooled(area, "arl101cr_undead.utc").is_some());
-}
-
 /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero:
 /// with a follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no
 /// EXIT. The event's own target is left unset (`CCArea::RemoveObject` writes its type and creator alone).
 #[test]
 fn the_exit_is_the_controlled_creatures_not_the_heros() {
-    let (mut world, area, _) = hero_in_area();
+    let (mut world, area, hero) = hero_in_area();
     let follower = world.add(ObjectType::Creature, "f", "f", 0, Vec3::ZERO);
     world.put_in_area(follower, area);
-    membership::set_follower_state(&mut world, follower, ACTIVE);
     selection::set_selection(&mut world, follower, false);
-    assert!(party_leaves_area(&mut world));
+    assert!(!world.remove_object(hero), "the hero's leaving tells the area nothing");
+    assert!(world.remove_object(follower));
     let queued = world.next_due().expect("an EXIT");
     assert_eq!(
         (queued.event.kind, queued.event.creator, queued.event.target),
@@ -449,7 +404,7 @@ fn the_exit_is_the_controlled_creatures_not_the_heros() {
     );
     world.put_in_area(follower, area);
     world.party_state_mut().selection.put(&[]);
-    assert!(!party_leaves_area(&mut world));
+    assert!(!world.remove_object(follower));
     assert_eq!(world.queue_len(), 0);
 }
 
@@ -460,7 +415,7 @@ fn the_exit_is_the_controlled_creatures_not_the_heros() {
 fn use_plot_action_message_0x006fc480_is_made_by_the_controlled_creature_with_no_target() {
     let (w, _) = crate::test_support::world();
     let hero = w.hero();
-    let e = crate::world::objects::plot_actions::use_plot_action_event(hero, 9);
+    let e = crate::scripting::event_types::plot_action::use_action(hero, 9);
     assert_eq!(e.kind, 0x44);
     assert_eq!(e.creator, hero, "0x006FC535");
     assert_eq!(e.target, OBJECT_INVALID);

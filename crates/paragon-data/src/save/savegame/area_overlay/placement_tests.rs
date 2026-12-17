@@ -115,76 +115,50 @@ fn the_waypoints_are_the_saves() {
     assert_eq!(wps, [("wp_kept", Vec3::new(9.0, 9.0, 0.0))]);
 }
 
-/// The file's area with two stores of the .are's StoreList, `store_a` and `store_b`.
-fn area_with_file_stores() -> Area {
-    let store = |tag: &str| file_placed(tag, tag, [0.0, 0.0, 0.0]);
-    Area {
-        stores: vec![store("store_a"), store("store_b")],
-        ..file_area()
+/// CCArea::ReadStoreList (0x0067AC00) uses the .are only when field 16017 is absent.
+/// An explicitly empty list removes both stores. Saved stores retain their order and location.
+#[test]
+fn store_list_distinguishes_absent_empty_and_populated_saves() {
+    let moved = Vec3::new(4.0, 5.0, 0.0);
+    let saved_stores = vec![
+        SavedStore {
+            template: Some("store_b".into()),
+            tag: Some("store_b".into()),
+            position: Some(moved.to_array()),
+            ..Default::default()
+        },
+        SavedStore {
+            template: Some("store_c".into()),
+            tag: Some("store_c".into()),
+            ..Default::default()
+        },
+    ];
+    for (whole, stores, expected) in [
+        (
+            false,
+            vec![],
+            vec![("store_a", Vec3::ZERO, false), ("store_b", Vec3::ZERO, false)],
+        ),
+        (true, vec![], vec![]),
+        (
+            true,
+            saved_stores,
+            vec![("store_b", moved, true), ("store_c", Vec3::ZERO, true)],
+        ),
+    ] {
+        let mut area = file_area();
+        area.stores = ["store_a", "store_b"].map(|tag| file_placed(tag, tag, [0.0; 3])).into();
+        let saved = SavedArea {
+            whole,
+            stores,
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let actual: Vec<_> = area
+            .stores
+            .iter()
+            .map(|s| (s.tag.as_str(), s.at, s.saved.is_some()))
+            .collect();
+        assert_eq!(actual, expected, "whole = {whole}");
     }
-}
-
-/// `CCArea::ReadStoreList` (0x0067AC00): with a save struct holding SavegameAreaStores (16017, `PUSH 0x3e91` at
-/// 0x0067AC62) the stores are the save's alone, in its order (0x0067AD2C), and the .are's StoreList is never read
-/// (0x0067AD39 `JMP 0x0067ae2c`).
-#[test]
-fn read_store_list_0x0067ac00_a_saved_area_takes_the_saves_stores_alone() {
-    let mut area = area_with_file_stores();
-    let saved = SavedArea {
-        whole: true,
-        stores: vec![
-            SavedStore {
-                template: Some("store_b".into()),
-                tag: Some("store_b".into()),
-                position: Some([4.0, 5.0, 0.0]),
-                ..Default::default()
-            },
-            SavedStore {
-                template: Some("store_c".into()),
-                tag: Some("store_c".into()),
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    };
-    overlay_area(&mut area, &saved, 1);
-    let stores: Vec<(&str, Vec3, bool)> = area
-        .stores
-        .iter()
-        .map(|s| (s.tag.as_str(), s.at, s.saved.is_some()))
-        .collect();
-    assert_eq!(
-        stores,
-        [
-            ("store_b", Vec3::new(4.0, 5.0, 0.0), true),
-            ("store_c", Vec3::ZERO, true)
-        ]
-    );
-    // A stores field present but empty still takes the save's branch (the field's BlockRef is not null at
-    // 0x0067AC87, the count 0 leaves at 0x0067AC9E `JBE 0x0067ae2c`): the area has no store, none of the .are's.
-    let mut area = area_with_file_stores();
-    let empty = SavedArea {
-        whole: true,
-        ..Default::default()
-    };
-    overlay_area(&mut area, &empty, 1);
-    assert!(area.stores.is_empty());
-}
-
-/// 0x0067AC00: a save struct without the stores field (0x0067AC87 `JZ 0x0067ad3e`; a save of Paragon's from before
-/// its lists were whole, which kept a count) reads the .are's StoreList: the file's stores stay, in their order.
-#[test]
-fn read_store_list_0x0067ac00_a_struct_without_the_field_reads_the_are_list() {
-    let mut area = area_with_file_stores();
-    let saved = SavedArea {
-        whole: false,
-        ..Default::default()
-    };
-    overlay_area(&mut area, &saved, 1);
-    let tags: Vec<(&str, bool)> = area
-        .stores
-        .iter()
-        .map(|s| (s.tag.as_str(), s.saved.is_some()))
-        .collect();
-    assert_eq!(tags, [("store_a", false), ("store_b", false)]);
 }

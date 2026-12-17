@@ -77,7 +77,8 @@ impl Tree {
     /// `GUI::GUIStore::HandleMessage_SetBackpackSortMessage` 0x00729A70: the message's sort (+4) is the party's
     /// backpack sort (`CCParty::SetBackpackSort` 0x00630380), and the backpack's view is rebuilt in it (`Refresh`
     /// 0x007FB570; the tree's sort is what the list is built by). The store's own view is not touched. Always handled
-    /// (AL = 1 at 0x00729AB9).
+    /// (AL = 1 at 0x00729AB9). `GUIInventory`'s handler (0x00731D60) is the same code over the inventory's backpack
+    /// view, and comes here too.
     pub fn handle_message_set_backpack_sort_message(&mut self, world: &mut World, sort: i32) -> bool {
         world.party_state_mut().backpack_sort = sort;
         self.sort = sort;
@@ -107,19 +108,12 @@ mod tests {
         assert_eq!(invoke.argument.as_deref(), Some(""));
     }
 
-    /// `ItemMove::ItemMove` 0x007617F0 clears the success byte (+0, 0x0076181B): a move that stops at the default is
-    /// answered not done.
-    #[test]
-    fn a_default_item_move_is_not_done() {
-        assert!(!crate::game::items::GuiItemMove::default().done);
-    }
-
     /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
     /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
     /// The drop of an id that is no item (`GetItemById` answering 0, 0x006A732A) stops there, for an id naming no
     /// object and for an object of another kind alike.
     #[test]
-    fn a_move_that_stops_at_the_default_moves_nothing() {
+    fn dropping_a_missing_or_non_item_id_reports_no_move_sound_or_overlay() {
         use crate::game::items::{GuiItemMove, drop_item_gui};
         use crate::math::Vec3;
         use crate::world::state::object::ObjectType;
@@ -127,14 +121,17 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let none = GuiItemMove::default();
-        assert_eq!(
-            drop_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
-            none,
-            "an absent id"
-        );
-        assert_eq!(drop_item_gui(&mut f.game, 0x7FFF_0001, placeable), none, "a placeable");
-        assert_eq!((none.sound_row, none.flash_full), (None, false));
+        for item in [0x7FFF_0000, placeable] {
+            assert_eq!(
+                drop_item_gui(&mut f.game, 0x7FFF_0001, item),
+                GuiItemMove {
+                    done: false,
+                    sound_row: None,
+                    flash_full: false
+                },
+                "item {item}"
+            );
+        }
     }
 
     /// Items of ids 1, 2, 3 made by `with` from the location's order of `fields`.
@@ -203,70 +200,36 @@ mod tests {
         }
     }
 
-    /// The tree and world after the backpack sort messages of `sorts`, each answered handled (0x00729AB9: AL = 1 on
-    /// every path).
-    fn sorted(sorts: &[i32]) -> (Tree, World) {
-        let (mut t, mut w) = (Tree::default(), World::default());
-        for &sort in sorts {
-            assert!(t.handle_message_set_backpack_sort_message(&mut w, sort));
+    /// GUIStore 0x00729A70 updates only the backpack. CCParty::SetBackpackSort
+    /// 0x00630380 stores even unknown values, which Refresh 0x007FB570 leaves in reverse order.
+    #[test]
+    fn backpack_sort_replaces_the_party_and_view_sort_without_reordering_the_store() {
+        for (sorts, expected) in [(&[1][..], 1), (&[1, 0], 0), (&[1, 2], 2), (&[7], 7), (&[7, -1], -1)] {
+            let mut w = World::default();
+            let mut t = Tree {
+                store: Some(StoreView {
+                    id: 9,
+                    items: named(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            for &sort in sorts {
+                assert!(t.handle_message_set_backpack_sort_message(&mut w, sort));
+            }
+            assert_eq!(
+                (w.party_state().backpack_sort, t.sort),
+                (expected, expected),
+                "{sorts:?}"
+            );
+            if expected == 1 {
+                assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 1, 2]);
+            } else if expected != 0 {
+                assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 2, 1]);
+            }
+            let store = t.store.as_ref().expect("the store");
+            assert_eq!(store.items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2, 3]);
         }
-        (t, w)
-    }
-
-    /// 0x00729A95..0x00729A9B: the value is the party's backpack sort (`CCParty::SetBackpackSort` 0x00630380).
-    #[test]
-    fn set_backpack_sort_sets_the_partys_backpack_sort() {
-        assert_eq!(sorted(&[]).1.party_state().backpack_sort, 0);
-        assert_eq!(sorted(&[1]).1.party_state().backpack_sort, 1);
-        // Sort 0 is handled as any other (0x00729AB9) and set back.
-        assert_eq!(sorted(&[1, 0]).1.party_state().backpack_sort, 0);
-    }
-
-    /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
-    #[test]
-    fn set_backpack_sort_rebuilds_the_backpack_in_the_new_sort() {
-        let (t, _) = sorted(&[1]);
-        assert_eq!(t.sort, 1);
-        assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 1, 2]);
-    }
-
-    /// Only the backpack view (+0xC0) is told: the store's view (+0xD0) and its list are left as they were.
-    #[test]
-    fn set_backpack_sort_leaves_the_stores_list_alone() {
-        let (mut t, mut w) = sorted(&[]);
-        t.store = Some(StoreView {
-            id: 9,
-            items: named(),
-            ..Default::default()
-        });
-        t.handle_message_set_backpack_sort_message(&mut w, 1);
-        let ids: Vec<u32> = t
-            .store
-            .as_ref()
-            .expect("the store")
-            .items
-            .iter()
-            .map(|i| i.id)
-            .collect();
-        assert_eq!(ids, [1, 2, 3]);
-    }
-
-    /// The sort is set, not combined: the last one given is the party's and the list's.
-    #[test]
-    fn set_backpack_sort_replaces_the_earlier_sort() {
-        let (t, w) = sorted(&[1, 2]);
-        assert_eq!((w.party_state().backpack_sort, t.sort), (2, 2));
-    }
-
-    /// `CCParty::SetBackpackSort` 0x00630380 hands its argument to the attribute's setter as it is (0x006303AB): a sort
-    /// outside 0..=2 is kept unclamped, and the list leaves it in the reversed order as it does newest first.
-    #[test]
-    fn set_backpack_sort_keeps_any_value_as_given() {
-        let (t, w) = sorted(&[7]);
-        assert_eq!((w.party_state().backpack_sort, t.sort), (7, 7));
-        assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 2, 1]);
-        let (t, w) = sorted(&[7, -1]);
-        assert_eq!((w.party_state().backpack_sort, t.sort), (-1, -1));
     }
 
     /// The tree after the item split's message, from a popup layer up or not; the message is handled (0x0060B9B0: AL =
@@ -287,7 +250,7 @@ mod tests {
     fn show_item_split_dialog_0x0060b960_brings_the_popup_layer_up_and_invokes_it_once() {
         for up in [false, true] {
             let t = split(up);
-            assert!(t.popup && t.up(Screen::PopupLayer), "up before: {up}");
+            assert!(!t.popup && t.up(Screen::PopupLayer), "up before: {up}");
             assert!(!t.any_screen(), "not pushed, up before: {up}");
             let [invoke] = t.invokes.as_slice() else {
                 panic!("one invoke, up before: {up}")

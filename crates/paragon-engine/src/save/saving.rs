@@ -26,10 +26,8 @@ use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task, block_on};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
-use paragon_core::gui::mode_effects::LoadKind;
-use paragon_core::gui::sound::SoundRequest;
-use paragon_core::gui::{GameMode, Interface, ModeData};
-use paragon_core::save::ask::{MANUAL_SAVE_CLICK, QUICK_SAVE_CLICK, SaveAsked, SaveKind};
+use paragon_core::gui::{Interface, ModeData};
+use paragon_core::save::ask::{SaveAsked, SaveKind, ask_for_save};
 use paragon_core::save::marks::SaveMarks;
 use paragon_core::save::worker::{KEY_FRAME_WAIT, SaveOutcome};
 #[cfg(any(feature = "gui", feature = "remote"))]
@@ -42,6 +40,8 @@ use std::sync::{Arc, Mutex};
 pub struct SaveAsk {
     pub asked: SaveAsked,
     pub file: String,
+    /// Only an explicit slot (or a rotating save kind) can replace its existing contents.
+    pub replace: bool,
 }
 
 /// The save under way and its scene.
@@ -109,8 +109,7 @@ const MAX_LOAD_PICTURE_WAIT: f32 = 10.0;
 
 /// A save the loading mode has taken.
 struct Run {
-    asked: SaveAsked,
-    file: String,
+    request: SaveAsk,
     /// The world's picture, taken as the save begins.
     #[cfg(feature = "gui")]
     picture: Option<crate::ui::picture::Destination>,
@@ -162,15 +161,20 @@ pub(super) fn ask_with_file(
     file: impl FnOnce(&mut World, i32) -> String,
     description: String,
 ) -> bool {
-    let asked = world
-        .run_system_cached_with(answer_save, (kind, slot, proxy_slot, description))
-        .expect("save proxy resources are installed");
+    // The host can still own a pending write outside the controller's loading mode.
+    if world.resource::<Saving>().busy() {
+        return false;
+    }
+    let asked = ask_for_save(rules::rules_mut(world), kind, slot, proxy_slot, description);
     let Some(asked) = asked else {
         info!("save: refused (kind {kind}, slot {slot}): the game does not allow it now");
         return false;
     };
     let file = file(world, asked.slot);
-    if !ask_ignoring_gate(world, SaveAsk { asked, file }) {
+    // The proxy resolved New Save (-1) to a number for the UI. It did not authorize replacing
+    // that directory. The worker must allocate a free slot under the same lock as publication.
+    let replace = asked.kind != SaveKind::Manual || slot >= 0;
+    if !ask_ignoring_gate(world, SaveAsk { asked, file, replace }) {
         return false;
     }
     #[cfg(feature = "gui")]
@@ -178,42 +182,6 @@ pub(super) fn ask_with_file(
         tree.0.lock().unwrap().save_game_begun(); // 0x006D1E1D, SetMode(0) at 0x006D1E23
     }
     true
-}
-
-/// Answer the proxy in the same order as core's save handler. The click precedes the slot and saving checks.
-fn answer_save(
-    In((kind, slot, proxy_slot, description)): In<(i32, i32, i32, String)>,
-    saving: Res<Saving>,
-    controller: Res<GameModeController>,
-    interface: Res<Interface>,
-    mut sounds: MessageWriter<SoundRequest>,
-) -> Option<SaveAsked> {
-    let kind = SaveKind::from_message(kind)?;
-    if !kind.ignores_gate()
-        && (saving.busy()
-            || controller.has_loading_request()
-            || (controller.mode() == GameMode::Loading
-                && matches!(interface.load_kind(), Some(LoadKind::GameLoad | LoadKind::Save))))
-    {
-        return None;
-    }
-    let click = match kind {
-        SaveKind::Manual => Some(MANUAL_SAVE_CLICK),
-        SaveKind::Quick => Some(QUICK_SAVE_CLICK),
-        SaveKind::Auto | SaveKind::PostCampaign => None,
-    };
-    if let Some(row) = click {
-        sounds.write(SoundRequest::Gui { row, column: "Click" });
-    }
-    let slot = kind.slot(slot, proxy_slot)?;
-    if kind.needs_saving_enabled() && (!interface.saving_flag || interface.training_mode != 0) {
-        return None;
-    }
-    Some(SaveAsked {
-        kind,
-        slot,
-        description: kind.description(description),
-    })
 }
 
 /// [`ask`] past the proxy's answer, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in
@@ -285,7 +253,7 @@ fn advance_save(
         let task = run.writing.take().expect("checked Some above");
         let result = block_on(task);
         if marks.writing() || exiting {
-            commands.queue(move |world: &mut World| finish_write(world, &run.file, &run.asked, result));
+            commands.queue(move |world: &mut World| finish_write(world, &run.request, result));
         } else {
             saving.screen.up = false;
             saving.screen.outro = false;
@@ -377,8 +345,7 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
     saving.screen.key_frame = false;
     saving.screen.outro = false;
     saving.run = Some(Run {
-        asked: what.asked,
-        file: what.file,
+        request: what,
         #[cfg(feature = "gui")]
         picture,
         #[cfg(feature = "gui")]
@@ -410,10 +377,10 @@ fn start_write(world: &mut World) {
         }
         Ok(prepared) => {
             let result = crate::save::savewrite::finish_prepared_own_save(prepared);
-            finish_write(world, &run.file, &run.asked, result);
+            finish_write(world, &run.request, result);
         }
         Err(err) => {
-            finish_write(world, &run.file, &run.asked, Err(err));
+            finish_write(world, &run.request, Err(err));
         }
     }
 }
@@ -421,18 +388,27 @@ fn start_write(world: &mut World) {
 /// The worker's steps 2 to 10 completion: writes step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile`
 /// 0x0048A030) on success alone. On disk failure, profile write is skipped, the failure is propagated to the
 /// core save worker and surfaced to the player, and the Saving screen is dismissed without playing the outro.
-fn finish_write(
-    world: &mut World,
-    file: &str,
-    asked: &SaveAsked,
-    result: Result<crate::save::savewrite::Made, String>,
-) {
+fn finish_write(world: &mut World, request: &SaveAsk, result: Result<crate::save::savewrite::Made, String>) {
+    let (file, asked) = (request.file.as_str(), &request.asked);
     match result {
         Ok(made) => {
             info!("save: {file} ({asked:?}) to {}", made.das.display());
             crate::save::profile::write_current(world);
             // The private loading worker belongs to core. Finish it at the same boundary as the write.
-            paragon_core::world::World::from_ecs_mut(world).finish_save();
+            let rules = paragon_core::world::World::from_ecs_mut(world);
+            if request.replace
+                && let Some(requested) = paragon_core::gui::panels::saves::slot_folder_of(file)
+                && !requested.eq_ignore_ascii_case(&made.slot)
+            {
+                rules
+                    .interface_mut()
+                    .floaties
+                    .push(paragon_core::gui::FloatyRequest::Status {
+                        text: format!("Saved to {}. Kept {requested} unchanged.", made.slot),
+                        colour: 0x00FF_FFFF,
+                    });
+            }
+            rules.finish_save();
             let mut saving = world.resource_mut::<Saving>();
             saving.last_outcome = Some(SaveOutcome::Saved);
             saving.screen.outro = saving.screen.movie;
@@ -467,14 +443,14 @@ fn finish_write(
 /// Captures a save of the original's format in Paragon's own folder, with its optional `screen.dds` thumbnail
 /// and mod co-save ready for off-thread serialization and atomic publication.
 fn prepare_das(world: &mut World, run: &Run) -> Result<crate::save::savewrite::PreparedOwnSave, String> {
-    let asked = &run.asked;
+    let asked = &run.request.asked;
     #[cfg(feature = "gui")]
     let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
     #[cfg(not(feature = "gui"))]
     let picture: Option<Vec<u8>> = None;
     crate::save::savewrite::prepare_own_with_screenshot(
         world,
-        &run.file,
+        run.request.replace.then_some(run.request.file.as_str()),
         asked.description.trim(),
         asked.kind.number(),
         picture.as_deref(),
@@ -511,7 +487,14 @@ pub fn quicksave_ignoring_gate(world: &mut World) -> bool {
         slot: paragon_core::save::ask::SINGLE_SAVE_SLOT,
         description: String::new(),
     };
-    ask_ignoring_gate(world, SaveAsk { asked, file })
+    ask_ignoring_gate(
+        world,
+        SaveAsk {
+            asked,
+            file,
+            replace: true,
+        },
+    )
 }
 
 /// The quicksave's file, named for the hero.
@@ -527,6 +510,7 @@ fn quicksave_file(hero: Res<ActiveHero>, table: Res<Objects>, objects: Query<&Ob
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::gui::GameMode;
     use paragon_core::world::state::timer::WorldClock;
 
     /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
@@ -553,6 +537,7 @@ mod tests {
                 description: "a name".into(),
             },
             file: "slot".into(),
+            replace: true,
         }
     }
 
@@ -566,6 +551,7 @@ mod tests {
         let asked = world.resource::<Saving>().asked.clone().expect("filed");
         assert_eq!((asked.file.as_str(), asked.asked.slot), ("slot_3", 3));
         assert_eq!(asked.asked.description, "a name");
+        assert!(!asked.replace);
         let mut world = app_world();
         assert!(ask(
             &mut world,
@@ -577,9 +563,26 @@ mod tests {
         ));
         let asked = world.resource::<Saving>().asked.clone().expect("filed");
         assert_eq!((asked.file.as_str(), asked.asked.description.as_str()), ("auto_2", ""));
+        assert!(asked.replace);
         let mut world = app_world();
         assert!(!ask(&mut world, 0, -1, -1, file, "a name".into()));
         assert!(!world.resource::<Saving>().busy());
+    }
+
+    #[test]
+    fn a_pending_save_cannot_be_replaced_by_another_request() {
+        let mut world = app_world();
+        let pending = what(SaveKind::Manual);
+        world.resource_mut::<Saving>().asked = Some(pending.clone());
+        assert!(!ask(
+            &mut world,
+            0,
+            -1,
+            2,
+            |_| panic!("busy proxy accepted a save"),
+            String::new()
+        ));
+        assert_eq!(world.resource::<Saving>().asked.as_ref(), Some(&pending));
     }
 
     /// `BeginSave` only files the request (0x005D8004 before 0x005D8056): no loading mode and no pause inside the call;
@@ -611,7 +614,7 @@ mod tests {
                 "{kind:?}: a save is being written"
             );
             let saving = world.resource::<Saving>();
-            assert_eq!(saving.run.as_ref().map(|r| &r.asked), Some(&what(kind).asked));
+            assert_eq!(saving.run.as_ref().map(|r| &r.request), Some(&what(kind)));
             assert!(
                 !saving.screen.up,
                 "{kind:?}: the screenshot frame keeps the screen hidden"
@@ -636,6 +639,58 @@ mod tests {
             assert!(!saving.screen.key_frame);
             assert!(saving.busy(), "{kind:?}: the key frame restarted the wait");
         }
+    }
+
+    #[test]
+    fn new_save_allocates_at_publication_but_an_explicit_slot_can_be_replaced() {
+        use crate::save::savewrite::{HeroFolder, finish_prepared_own_save};
+        let dir = std::env::temp_dir().join(format!("paragon-new-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let slot = dir.join("Characters/TestHero/Saves/Slot_1");
+        let prepare = |requested| {
+            let mut world = app_world();
+            world.insert_resource(crate::settings::Settings {
+                saves_dir: Some(dir.clone()),
+                ..Default::default()
+            });
+            world.insert_resource(HeroFolder(Some("TestHero".into())));
+            assert!(ask(
+                &mut world,
+                0,
+                requested,
+                1,
+                paragon_core::gui::panels::saves::stem,
+                "Test".into()
+            ));
+            paragon_core::world::World::from_ecs_mut(&mut world)
+                .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            let mut last = Schedule::new(Last);
+            last.add_systems(advance_save);
+            last.run(&mut world);
+            let run = world.resource_mut::<Saving>().run.take().unwrap();
+            prepare_das(&mut world, &run).unwrap()
+        };
+
+        // Slot_1 looked free when the menu opened. A partially written folder now hides a second save.
+        let new = prepare(-1);
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join("a.das"), []).unwrap();
+        std::fs::write(slot.join("b.das"), b"keep me").unwrap();
+        let made = finish_prepared_own_save(new).unwrap();
+        assert_eq!(made.slot, "Slot_2");
+        assert_eq!(std::fs::read(slot.join("b.das")).unwrap(), b"keep me");
+        let redirected = finish_prepared_own_save(prepare(1)).unwrap();
+        assert_eq!(redirected.slot, "Slot_3");
+        assert!(redirected.das.is_file());
+        assert_eq!(std::fs::read(slot.join("b.das")).unwrap(), b"keep me");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("last_played")).unwrap().trim(),
+            "own:TestHero/Slot_3"
+        );
+        let replaced = finish_prepared_own_save(prepare(2)).unwrap();
+        assert_eq!(replaced.slot, "Slot_2");
+        assert!(replaced.das.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Forces an ordinary manual save to fail on disk (blocked `Characters` path) and verifies that:

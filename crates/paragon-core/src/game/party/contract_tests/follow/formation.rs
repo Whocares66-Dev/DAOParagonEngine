@@ -17,7 +17,7 @@ fn would_be_with(
     arrival: bool,
 ) -> Option<Vec3> {
     let leader = w.hero();
-    would_be_location(&mut functions_with(w, grid).game, follower, leader, slot, arrival, None)
+    would_be_location(&mut functions_with(w, grid).game, follower, leader, slot, arrival)
 }
 
 /// When asked a follower's slot, the party shall immediately answer its active-party index less one (the head: the
@@ -125,16 +125,16 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
     for (case, n, setup, want) in cases {
         let (mut w, f) = party(n, Vec3::ZERO);
         let (o, leader) = setup(&mut w, &f);
-        let ground =
-            |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, _: Vec3, _: Vec3| Some(Vec3::new(7.0, -2.0, 0.0));
+        let found = |_| SafeSearch::Found(Vec3::new(7.0, -2.0, 0.0));
+        let ground = FreeGround::new(&found);
         let in_area = w.place(o).unwrap().area != OBJECT_INVALID;
-        let got = would_be_of(&mut w, o, leader, None);
+        let got = would_be_of(&mut w, o, leader);
         match (got, want) {
             (Some(got), Some(want)) => assert!(near(got, want), "{case}: {got:?}"),
             (got, want) => assert_eq!(got, want, "{case}"),
         }
         // The walk grid's free ground, for a follower in an area.
-        let free = would_be_of(&mut w, o, leader, Some(&ground));
+        let free = get_follower_would_be_location(&mut functions_with(&mut w, &ground).game, o, leader);
         if want.is_some() && in_area {
             assert_eq!(free, Some(Vec3::new(7.0, -2.0, 0.0)), "{case}: the free ground");
         } else {
@@ -144,10 +144,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
     // The head member about the third: the third's slot 1 (2 - 1) about it.
     let (mut w, f) = party(2, Vec3::ZERO);
     let hero = w.hero();
-    assert_eq!(
-        would_be_of(&mut w, hero, f[1], None),
-        would_be(&w, f[1], 1, false, None)
-    );
+    assert_eq!(would_be_of(&mut w, hero, f[1]), would_be(&mut w, hero, f[1], 1, false));
     // A walking slot asks no straight walk and no safe place.
     let (mut w, f) = party(1, BEHIND);
     let hero = w.hero();
@@ -155,7 +152,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
     follow_with(&mut w, &grid);
     let (kind, at, _) = goal(&w, f[0]).expect("a move to its slot");
     assert_eq!(kind, MOVE_TO_LOCATION);
-    assert!(near(at, would_be(&w, hero, 0, false, None).unwrap()), "{at:?}");
+    assert!(near(at, would_be(&mut w, f[0], hero, 0, false).unwrap()), "{at:?}");
     assert_eq!((grid.asked.get(), grid.walked.get()), (None, None));
 }
 
@@ -230,12 +227,12 @@ fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
     // A stranger has no slot: the same rule, asked as a script asks it.
     let area = w.place(hero).unwrap().area;
     let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
-    assert_eq!(would_be_of(&mut w, stranger, hero, None), Some(leader_at));
+    assert_eq!(would_be_of(&mut w, stranger, hero), Some(leader_at));
     let grid = SlotGrid::new(None, true, SafeSearch::Found(safe));
     let mut fns = functions(&mut w);
     fns.game.tables = &grid;
     assert_eq!(
-        get_follower_would_be_location(&mut fns.game, stranger, hero, None),
+        get_follower_would_be_location(&mut fns.game, stranger, hero),
         Some(safe)
     );
     assert_eq!(grid.asked.get(), Some((leader_at, 0.0, PAST_SLOTS_SAFE_REACH)));
@@ -362,6 +359,52 @@ fn a_spot_on_the_controlled_creature_is_replaced_by_the_arrival_slot() {
     }
 }
 
+/// When a follower's walking slot is not free for its own movement path, the party shall immediately ask NearestFree
+/// within 2 m toward the leader for that follower's mover (its radius; the host casts over the area's scene), and take
+/// the point it writes, found or where it stopped; a slot free for the path asks nothing. [SlotLocation 0x007605B0:
+/// `MovementPath::IsFree` 0x00A62A90 at 0x007606BC, `NearestFree(&position, &direction, 2.0f, path, 0, out)` 0x0073E7F0
+/// at 0x00760703]
+#[test]
+fn a_slots_free_ground_is_asked_for_the_followers_own_mover() {
+    let leader_at = Vec3::new(10.0, 10.0, 0.0);
+    let slot = Vec3::new(8.5, 9.0, 0.0);
+    let stopped = Vec3::new(9.0, 9.5, 0.25);
+    for (case, blocked) in [("free for its path", false), ("blocked under it", true)] {
+        let (mut w, f) = party(1, BEHIND);
+        let hero = w.hero();
+        put(&mut w, hero, leader_at);
+        let mut grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0; 80 * 80], 80);
+        if blocked {
+            let (row, column) = grid.cell_of(slot.xy());
+            grid.set_kind(row, column, 8);
+        }
+        crate::test_support::give_walk_grid(&mut w, f[0], grid);
+        let found = |_| SafeSearch::Stopped(stopped);
+        let ground = FreeGround::new(&found);
+        let got = get_follower_would_be_location(&mut functions_with(&mut w, &ground).game, f[0], hero);
+        let radius = crate::world::placement::safe_probe(&w, &crate::game::NoTables, f[0], false).half;
+        let asked = ground.asked.into_inner();
+        if blocked {
+            assert_eq!(got, Some(stopped), "{case}: the point NearestFree wrote");
+            let [(at, toward, reach, half)] = asked[..] else {
+                panic!("{case}: one search: {asked:?}");
+            };
+            assert!(
+                near(at, slot) && near(toward.extend(0.0), (leader_at - slot).xy().extend(0.0)),
+                "{case}"
+            );
+            assert_eq!(
+                (reach, half),
+                (2.0, radius),
+                "{case}: within 2 m, for the follower's mover"
+            );
+        } else {
+            assert!(near(got.unwrap(), slot), "{case}: {got:?}");
+            assert!(asked.is_empty(), "{case}: no search");
+        }
+    }
+}
+
 /// When the party places a member in an area on its arrival slot, it shall immediately move it to free ground toward
 /// the controlled creature and, with no straight walk back, to a safe place within 5 m. [SlotLocation 0x007605B0:
 /// 0x007606BC, 0x00760703, 0x00760766, 0x007607CD; 0x00AE7308]
@@ -416,4 +459,20 @@ fn an_arrival_spot_is_moved_to_free_ground_and_a_straight_walk() {
             None => assert!(!asked, "{case}: not asked"),
         }
     }
+}
+
+/// When a creature is placed in the party's formation, `SlotLocation` with its arrival flag shall make the follower's
+/// path target the leader before its straight-walk test, even where the walk is clear. [`PlaceInPartyFormation`
+/// 0x006AA440 -> `PartyFollow::SlotLocation` 0x007605B0: `targetId` at 0x0076074F, `Direct(1, 1)` at 0x00760766]
+#[test]
+fn an_arrival_slot_makes_the_leader_the_followers_path_target() {
+    let (mut w, f) = party(1, BEHIND);
+    let hero = w.hero();
+    party_byte(&mut w, f[0]);
+    let grid = SlotGrid::new(None, true, SafeSearch::Nothing);
+    let mut fns = functions(&mut w);
+    fns.game.tables = &grid;
+    place_in_party_formation(&mut fns.game, f[0], hero).unwrap();
+    assert!(grid.walked.get().is_some());
+    assert_eq!(fns.game.world.path_target(f[0]), Some(hero));
 }

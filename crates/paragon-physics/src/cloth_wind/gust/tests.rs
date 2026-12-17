@@ -29,105 +29,57 @@ fn train_at(axes: [f32; 3], strength: f32) -> GustTrain {
     train
 }
 
-/// 0x005865B0-0x005865DD: each axis's current times the strength's current, one float product each.
+// GetWindVector 0x005865B0 uses currents only. A short direction stays short.
 #[test]
-fn the_wind_is_each_axis_times_the_strength() {
-    let train = train_at([0.3, -0.7, 1.9], 2.5);
-    assert_eq!(train.get_wind_vector(), Vec3::new(0.3 * 2.5, -0.7 * 2.5, 1.9 * 2.5));
-}
-
-/// 0x005865B0-0x005865DD: the targets are never read; a target the current has not reached does not show.
-#[test]
-fn the_targets_do_not_show() {
-    let mut train = train_at([0.0, 1.0, 0.0], 3.0);
-    let before = train.get_wind_vector();
-    for channel in &mut train.axes {
-        channel.target = -50.0;
+fn wind_uses_smoothed_axes_and_strength_without_renormalizing() {
+    for (axes, strength, expected) in [
+        ([0.3, -0.7, 1.9], 2.5, [0.75, -1.75, 4.75]),
+        ([0., 1., 0.], 3., [0., 3., 0.]),
+        ([0.3, 0.4, 0.], 2., [0.6, 0.8, 0.]),
+    ] {
+        let mut train = train_at(axes, strength);
+        assert_eq!(train.get_wind_vector().to_array(), expected);
+        for channel in &mut train.axes {
+            channel.target = -50.;
+        }
+        train.strength.target = 0.;
+        assert_eq!(train.get_wind_vector().to_array(), expected);
     }
-    train.strength.target = 0.0;
-    assert_eq!(train.get_wind_vector(), before);
-    assert_eq!(before, Vec3::new(0.0, 3.0, 0.0));
 }
 
-/// 0x005865B0-0x005865DD: the direction is not renormalised; a short direction gives a short wind.
+// RandomFloatInRange 0x00586770. The 15-bit draw is stored at 0x0058679A,
+// then the x87 interpolation rounds once. The last two seeds give 0 and 32767.
 #[test]
-fn the_direction_is_not_renormalised() {
-    let train = train_at([0.3, 0.4, 0.0], 2.0);
-    let wind = train.get_wind_vector();
-    assert_eq!(wind, Vec3::new(0.3 * 2.0, 0.4 * 2.0, 0.0));
-    assert!((wind.length() - 1.0).abs() < 1e-6, "{wind:?}");
-}
-
-/// MSVC's `rand` step (0x00586776-0x0058677C).
-fn next_seed(seed: u32) -> u32 {
-    seed.wrapping_mul(0x343FD).wrapping_add(0x269EC3)
-}
-
-/// The seed whose next step is `next`: the step undone with the multiplier's inverse mod 2^32.
-fn seed_before(next: u32) -> u32 {
-    let mut inverse: u32 = 0x343FD;
-    for _ in 0..5 {
-        inverse = inverse.wrapping_mul(2u32.wrapping_sub(0x343FD_u32.wrapping_mul(inverse)));
+fn range_draws_cover_fractional_reversed_and_endpoint_values() {
+    for (seed, range, expected) in [
+        (1, [0., 1.], 0x3aa4_0148),
+        (12345, [0., 1.], 0x3e6d_01da),
+        (0xdead_beef, [0., 1.], 0x3f0f_431f),
+        (1, [0.1, 0.7], 0x3dce_566a),
+        (777, [0.1, 0.7], 0x3e16_aec7),
+        (0x1234_5678, [0.1, 0.7], 0x3eaf_c9c5),
+        (1, [0.7, 0.1], 0x3f33_01ff),
+        (99, [0.7, 0.1], 0x3f31_81fc),
+        (0xcafe_f00d, [0.7, 0.1], 0x3f04_4e08),
+        (0xa170_f641, [0.1, 0.2], 0x3dcc_cccd),
+        (0xf01b_f641, [0.1, 0.2], 0x3e4c_cccd),
+    ] {
+        assert_eq!(
+            ClothRandom(seed).random_float_in_range(range).to_bits(),
+            expected,
+            "seed {seed:#x}"
+        );
     }
-    next.wrapping_sub(0x269EC3).wrapping_mul(inverse)
 }
 
-/// 0x00586791-0x0058679A: the 15 bits of `seed` times 1/32767 in double, kept as a float.
-fn unit_of(seed: u32) -> f32 {
-    (f64::from((seed >> 16) & 0x7FFF) * paragon_math::random::UNIT_SCALE) as f32
-}
-
-/// 0x00586771-0x00586781: each call steps the stream once.
+// 0x00586771–0x00586781 advances once per call. Seed 1 gives 41 then 18467.
 #[test]
-fn each_draw_steps_the_stream_once() {
+fn consecutive_ranges_consume_consecutive_draws() {
     let mut random = ClothRandom(1);
-    random.random_float_in_range([0.0, 1.0]);
-    assert_eq!(random.0, next_seed(1));
-    random.random_float_in_range([3.0, 5.0]);
-    assert_eq!(random.0, next_seed(next_seed(1)));
-}
-
-/// 0x00586786-0x0058679A: the draw is bits 16-30 of the new seed times 1/32767, kept as a float.
-#[test]
-fn the_draw_is_fifteen_bits_over_32767() {
-    for seed in [1u32, 12345, 0xDEAD_BEEF] {
-        let mut random = ClothRandom(seed);
-        assert_eq!(random.random_float_in_range([0.0, 1.0]), unit_of(next_seed(seed)));
-    }
-}
-
-/// 0x0058679D-0x005867B0: `(hi - lo) * unit + lo`, rounded to a float once.
-#[test]
-fn the_range_is_lerped_and_rounded_once() {
-    for seed in [1u32, 777, 0x1234_5678] {
-        let (lo, hi) = (0.1f32, 0.7f32);
-        let unit = unit_of(next_seed(seed));
-        let wide = ((f64::from(hi) - f64::from(lo)) * f64::from(unit) + f64::from(lo)) as f32;
-        assert_eq!(ClothRandom(seed).random_float_in_range([lo, hi]), wide);
-    }
-}
-
-/// A draw of 0 gives `lo` exactly; a draw of 0x7FFF gives `hi`.
-#[test]
-fn the_ends_are_reached() {
-    let at_zero = seed_before(0);
-    let at_top = seed_before(0x7FFF << 16);
-    assert_eq!(next_seed(at_zero), 0);
-    assert_eq!(next_seed(at_top) >> 16, 0x7FFF);
-    assert_eq!(ClothRandom(at_zero).random_float_in_range([0.1, 0.2]), 0.1);
-    assert_eq!(ClothRandom(at_top).random_float_in_range([0.1, 0.2]), 0.2);
-}
-
-/// Bounds high first are no error: the same formula lands between them.
-#[test]
-fn reversed_bounds_land_between() {
-    for seed in [1u32, 99, 0xCAFE_F00D] {
-        let unit = unit_of(next_seed(seed));
-        let got = ClothRandom(seed).random_float_in_range([0.7, 0.1]);
-        let wide = ((f64::from(0.1f32) - f64::from(0.7f32)) * f64::from(unit) + f64::from(0.7f32)) as f32;
-        assert_eq!(got, wide);
-        assert!((0.1..=0.7).contains(&got), "{got}");
-    }
+    assert_eq!(random.random_float_in_range([0., 1.]).to_bits(), 0x3aa4_0148);
+    assert_eq!(random.0, 0x0029_e2c0);
+    assert_eq!(random.random_float_in_range([3., 5.]).to_bits(), 0x4084_11c8);
+    assert_eq!(random.0, 0xc823_f683);
 }
 
 #[test]
@@ -151,9 +103,7 @@ fn the_base_direction_is_the_offset_plus_the_worlds_normalised() {
     let mut train = GustTrain::new(block());
     train.offset = Vec3::new(0.0, 0.0, 2.0);
     train.sample_world_wind();
-    let sum = Vec3::new(-0.877, -0.481, 2.0);
-    let k = 1.0 / sum.length_squared().sqrt();
-    assert!((train.direction - sum * k).length() < 1e-6, "{:?}", train.direction);
+    assert!((train.direction - Vec3::new(-0.392_187_06, -0.215_099_19, 0.894_383_3)).length() < 1e-6);
 }
 
 /// `Vector3::Normalized` (0x00451A30): a sum of squared length 1e-6 or less is (1, 0, 0), not zero.
@@ -191,52 +141,16 @@ fn the_direction_becomes_the_channels_targets_only() {
     assert_eq!(currents, [0.5, 1.5, 2.5]);
 }
 
-/// 0x00586701, 0x00586755-0x0058675B: the base strength is the world's strength times the block's.
+// Constructor 0x005867C0 and Reset 0x005864E0. The first positive update
+// starts a gust before the first channel step.
 #[test]
-fn the_base_strength_is_the_worlds_times_the_blocks() {
-    let mut train = GustTrain::new(ClothWindBlock {
-        strength: 2.0,
-        world_strength: 3.0,
-        ..block()
-    });
-    train.sample_world_wind();
-    assert_eq!(train.base_strength, 6.0);
-}
-
-/// `ClothWind::ClothWind` (0x005867C0, 0x0095BA40) and its `Reset` (0x00586525-0x0058655A): all four channels'
-/// targets and currents are 0, so a new wind blows nothing.
-#[test]
-fn a_new_wind_blows_nothing() {
-    let train = GustTrain::new(block());
-    assert_eq!(train.get_wind_vector(), Vec3::ZERO);
-    for channel in train.axes.iter().chain([&train.strength]) {
-        assert_eq!((channel.target, channel.current), (0.0, 0.0));
-    }
-}
-
-/// 0x005867C4-0x005867D1: the base direction is zero, not (1, 0, 0); `Reset` copies the zeroed +0x18 into the base
-/// strength (0x005864F4-0x005864F8).
-#[test]
-fn a_new_wind_has_no_direction_or_strength() {
-    let train = GustTrain::new(ClothWindBlock {
-        strength: 3.0,
-        world_strength: 2.0,
-        ..block()
-    });
-    assert_eq!(train.direction, Vec3::ZERO);
-    assert_eq!(train.base_strength, 0.0);
-}
-
-/// `Reset` (0x005864ED-0x00586518): no gust, no extra strength, no time left and no offset; so the first update
-/// that moves time on starts a gust.
-#[test]
-fn a_new_wind_is_out_of_a_gust() {
+fn reset_wind_starts_with_a_gust() {
     let mut train = GustTrain::new(block());
-    assert!(!train.in_gust);
-    assert_eq!((train.extra, train.left, train.offset), (0.0, 0.0, Vec3::ZERO));
-    train.update(0.016, &mut ClothRandom::default());
+    assert_eq!(train.get_wind_vector(), Vec3::ZERO);
+    train.update(0.016, &mut ClothRandom(1));
     assert!(train.in_gust);
-    assert_eq!(train.extra, 2.0);
+    assert_eq!(train.extra, 2.);
+    assert_eq!(train.strength.current, 0.320_000_02);
 }
 
 /// `Reset` (0x0058651C): the sample countdown is 0, so a first update with a positive dt samples the level, and an
@@ -244,11 +158,11 @@ fn a_new_wind_is_out_of_a_gust() {
 #[test]
 fn a_new_wind_samples_on_its_first_step() {
     let mut still = GustTrain::new(block());
-    let mut random = ClothRandom::default();
+    let mut random = ClothRandom(7);
     still.update(0.0, &mut random);
     assert_eq!(still.sample_in, 0.0);
     assert_eq!(still.direction, Vec3::ZERO);
-    assert_eq!(random.0, ClothRandom::default().0);
+    assert_eq!(random.0, 7);
     assert_eq!(still.get_wind_vector(), Vec3::ZERO);
 
     let mut train = GustTrain::new(ClothWindBlock {
@@ -257,19 +171,15 @@ fn a_new_wind_samples_on_its_first_step() {
         ..block()
     });
     train.update(0.016, &mut ClothRandom::default());
-    assert_eq!(train.sample_in, SAMPLE_INTERVAL);
+    assert_eq!(train.sample_in, 10_000.0);
     assert_eq!(train.base_strength, 6.0);
-    assert!((train.direction - Vec3::new(-0.877, -0.481, 0.0).normalized()).length() < 1e-6);
+    assert!((train.direction - Vec3::new(-0.876_785_16, -0.480_882_2, 0.)).length() < 1e-6);
 }
 
 /// 0x0095BA40 and `ClothWindChannel::Reset` (0x005863E9-0x005863EE): no last step or dt, so the first step of a
 /// new wind is taken whole, not held to the response limit.
 #[test]
 fn a_new_wind_takes_its_first_step_whole() {
-    let train = GustTrain::new(block());
-    for channel in train.axes.iter().chain([&train.strength]) {
-        assert_eq!((channel.last_step, channel.last_dt), (0.0, 0.0));
-    }
     let mut train = GustTrain::new(ClothWindBlock {
         strength: 100.0,
         world_strength: 1.0,
@@ -277,7 +187,7 @@ fn a_new_wind_takes_its_first_step_whole() {
     });
     train.update(0.016, &mut ClothRandom::default());
     // The target is the base 100 plus the gust's 2; a held step would be 7 * 0.016.
-    let whole = ((f64::from(0.016f32) * 10.0) * 102.0) as f32;
+    let whole = 16.320_002;
     assert_eq!(train.strength.current, whole);
     assert_eq!((train.strength.last_step, train.strength.last_dt), (whole, 0.016));
 }
@@ -289,22 +199,13 @@ fn the_first_gust_turns_the_sampled_direction() {
         world_direction: [0.0, 1.0, 0.0],
         ..block()
     });
-    let mut random = ClothRandom::default();
-    train.update(0.016, &mut random);
+    train.update(0.016, &mut ClothRandom(1));
     assert_eq!(train.direction, Vec3::Y);
-    // The offset is kept already scaled by the direction change (0x00586A2F).
-    let turned = (train.offset + Vec3::Y).normalized();
-    assert_eq!(targets_of(&train), turned.to_array());
+    assert_eq!(targets_of(&train), [0.034_214_064, 0.999_109_57, -0.024_687_424]);
 }
 
 fn targets_of(train: &GustTrain) -> [f32; 3] {
     [train.axes[0].target, train.axes[1].target, train.axes[2].target]
-}
-
-/// A gust direction component of the seed `seed` (0x00586983-0x005869EB): the 15 bits times 2/32767 in double, less
-/// 1, rounded once.
-fn signed_of(seed: u32) -> f32 {
-    (f64::from((seed >> 16) & 0x7FFF) * paragon_math::random::SIGNED_UNIT_SCALE - 1.0) as f32
 }
 
 /// A train that has sampled the level and will not sample again for a while.
@@ -328,11 +229,8 @@ fn the_level_is_sampled_only_below_zero() {
     assert_eq!(train.sample_in, 0.0);
     assert_eq!(train.direction, Vec3::ZERO);
     train.update(0.25, &mut random);
-    assert_eq!(train.sample_in, SAMPLE_INTERVAL);
-    assert_eq!(
-        train.direction.to_array(),
-        Vec3::from_array(block().world_direction).normalized().to_array()
-    );
+    assert_eq!(train.sample_in, 10_000.0);
+    assert_eq!(train.direction.to_array(), [-0.876_785_16, -0.480_882_2, 0.]);
 
     let mut train = GustTrain::new(block());
     train.sample_in = f32::NAN;
@@ -373,8 +271,8 @@ fn a_gust_ends_in_a_calm() {
     }
     let mut random = ClothRandom(7);
     train.update(0.01, &mut random);
-    assert_eq!(random.0, next_seed(7));
-    assert_eq!(train.left, ClothRandom(7).random_float_in_range([0.3, 0.9]));
+    assert_eq!(random.0, 0x003d_7aae);
+    assert_eq!(train.left, 0.301_117);
     assert!(!train.in_gust);
     assert_eq!((train.extra, train.offset), (0.0, Vec3::ZERO));
     assert_eq!(targets_of(&train), train.direction.to_array());
@@ -391,16 +289,15 @@ fn a_calm_ends_in_a_gust() {
     let mut train = sampled(block);
     let mut random = ClothRandom(7);
     train.update(0.01, &mut random);
-    let mut expected = ClothRandom(7);
-    assert_eq!(train.extra, expected.random_float_in_range([1.0, 3.0]));
-    assert_eq!(train.left, expected.random_float_in_range([0.3, 0.9]));
+    assert_eq!(train.extra, 1.003_723_3);
+    assert_eq!(train.left, 0.619_016_05);
     assert!(train.in_gust);
-    // Three more draws for the direction.
-    assert_eq!(random.0, next_seed(next_seed(next_seed(expected.0))));
+    // Seed 7 draws 61, 17422, then three more for the direction.
+    assert_eq!(random.0, 0xbca1_51d2);
 }
 
 /// 0x0058694D-0x005869F2: the third draw times the ratio's x, the second its y, the first its z, each draw
-/// `r * 2/32767 - 1` rounded once.
+/// `r * 2/32767 - 1`.
 #[test]
 fn the_gust_direction_takes_the_draws_backwards() {
     let ratio = [1.0, 0.5, 0.2];
@@ -411,15 +308,27 @@ fn the_gust_direction_takes_the_draws_backwards() {
     };
     let mut train = sampled(block);
     train.update(0.01, &mut ClothRandom(7));
-    let s1 = next_seed(next_seed(next_seed(7)));
-    let (s2, s3) = (next_seed(s1), next_seed(next_seed(s1)));
-    let raw = [
-        signed_of(s3) * ratio[0],
-        signed_of(s2) * ratio[1],
-        signed_of(s1) * ratio[2],
-    ];
-    assert_eq!(train.offset.to_array(), Vec3::from_array(raw).normalized().to_array());
-    assert_eq!(signed_of(0), -1.0);
+    // Seed 7: after strength and duration, draws 15215, 7040, 15521 go to z, y, x.
+    assert_eq!(train.offset.to_array(), [-0.181_332_92, -0.982_193_65, -0.049_133_353]);
+}
+
+// 0x0058694D–0x00586A4A. Exercise the full weighted vector with a known stream,
+// independently of the default seed used by the host.
+#[test]
+fn wind_gust_direction_uses_axis_ratios_and_reverse_random_draw_order() {
+    let mut train = GustTrain::new(ClothWindBlock {
+        response: 20.,
+        strength: 2.,
+        world_strength: 3.,
+        world_direction: [0., 4., 0.],
+        gust_strength: [2.; 2],
+        gust_axis_ratio: [1., 2., 3.],
+        gust_direction_change: 0.5,
+        ..Default::default()
+    });
+    train.update(0.05, &mut ClothRandom(1));
+    let expected = Vec3::new(0.227_702_35, 7.607_52, -2.464_507);
+    assert!((train.get_wind_vector() - expected).length() < 2e-5);
 }
 
 /// 0x00586A02-0x00586A2F: the offset is the normalised vector ((1, 0, 0) when too short) times the direction
@@ -436,10 +345,7 @@ fn the_offset_is_kept_scaled() {
     train.update(0.01, &mut ClothRandom(7));
     assert_eq!(train.offset, Vec3::new(0.5, 0.0, 0.0));
     train.sample_world_wind();
-    assert_eq!(
-        train.direction.to_array(),
-        Vec3::new(0.5, 1.0, 0.0).normalized().to_array()
-    );
+    assert_eq!(train.direction.to_array(), [0.447_213_6, 0.894_427_2, 0.]);
 }
 
 /// 0x00586A32-0x00586A79: the targets are the base direction plus the offset, normalised by `Vector3::Normalized`:
@@ -489,11 +395,15 @@ fn every_channel_advances_by_the_updates_dt() {
     });
     train.left = 1.0;
     train.update(0.02, &mut ClothRandom(7));
-    let step = |target: f32| ((f64::from(0.02f32) * 4.0) * f64::from(target)) as f32;
-    assert_eq!(train.strength.current, step(6.0));
-    for channel in &train.axes {
-        assert_eq!(channel.current, step(channel.target));
-    }
+    assert_eq!(train.strength.current, 0.48);
+    assert_eq!(train.axes.map(|c| c.current), [-0.070_142_81, -0.038_470_575, 0.]);
     // A limit of 0 keeps no last step (`ClothWindChannel::Advance` 0x005862B0); the block's limit is passed.
     assert_eq!(train.strength.last_dt, 0.0);
+}
+
+/// RandomFloatInRange 0x00586770 advances the zero-initialized ClothWindRandomSeed at 0x00C32238.
+#[test]
+fn geometry_proof_cloth_first_draw_starts_from_zero() {
+    let mut rng = ClothRandom::default();
+    assert_eq!(rng.random_float_in_range([0.0, 1.0]), 38.0 * (1.0 / 32767.0));
 }

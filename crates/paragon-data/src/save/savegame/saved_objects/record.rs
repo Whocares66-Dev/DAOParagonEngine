@@ -31,8 +31,11 @@ pub fn set_vars(over: &mut Locals, vars: &[Var]) {
 pub fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event_script: &str) {
     if let Some(s) = world.script_state_mut(id) {
         set_vars(&mut s.locals, vars);
-        if !event_script.is_empty() {
+        // A script that differs from the one it has is set over it (`CCObject::LoadFromStruct` 0x00698ED0, 0x00699177 and
+        // 0x0069919B).
+        if !event_script.is_empty() && event_script != s.script {
             event_script.clone_into(&mut s.script);
+            s.script_set = true;
         }
     }
 }
@@ -57,17 +60,16 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         tag: i.tag.clone().unwrap_or_default(),
         stack: i.stack.unwrap_or(1),
         droppable: i.droppable.unwrap_or(false),
-        damaged: i.damaged.unwrap_or(false),
+        damaged: i.damaged,
         irremovable: i.irremovable.unwrap_or(false),
         indestructible: i.indestructible.unwrap_or(false),
         stealable: i.stealable.unwrap_or(false),
         plot: i.plot.unwrap_or(false),
-        // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is
-        // there in every item a save holds; an absent one defaults to 0.
-        material: Some(i.material.unwrap_or(0)),
+        // Each as the save has it, absent apart from 0 (`CCItem::LoadFromStruct` 0x00758340 tests the fields' presence).
+        material: i.material,
         ability: i.ability.unwrap_or(0),
         value: i.cost.unwrap_or(0),
-        base_cost: i.base_cost.filter(|&c| c != 0),
+        base_cost: i.base_cost,
         subitems: i.subitems.clone(),
         locals,
         props: paragon_core::game::items::ItemProps {
@@ -86,6 +88,32 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         current_vfx_power: i.current_vfx_power,
         heraldry: i.heraldry,
     }
+}
+
+/// Inventory::Load (0x00740790) reads the same lists and limits for the party and for an NPC.
+pub(in crate::save::savegame) fn load_inventory(
+    game: &mut Game<'_>,
+    owner: u32,
+    backpack: Option<&[SavedItem]>,
+    plot_items: Option<&[SavedItem]>,
+    money: Option<i32>,
+    max_items: Option<i32>,
+    recipes: Option<&[i32]>,
+) {
+    let items = |list: &[SavedItem]| list.iter().map(item_of).collect::<Vec<_>>();
+    let backpack = backpack.map(items);
+    let plot_items = plot_items.map(items);
+    saved::inventory_load(
+        game,
+        owner,
+        &saved::SavedInventory {
+            money: money.unwrap_or(0),
+            max_items,
+            recipes,
+            backpack: backpack.as_deref(),
+            plot_items: plot_items.as_deref(),
+        },
+    );
 }
 
 pub(super) fn restore_item(game: &mut Game<'_>, owner: u32, item: &SavedItem, holding: Holding) {

@@ -1,8 +1,6 @@
-//! The oracle for paragon-formats' readers of models and their animation (#565, stage 8): every file of each kind in
-//! the player's install read both ways, by DAOLib (through paragon-assets) and by `paragon_formats`, and every value
-//! paragon-assets gives compared, the first files and fields that differ named. A vertex element's values, a chunk's
-//! indices and a cloth's mesh at rest are compared by a hash of their bits. Skipped where there is no install
-//! (PARAGON_GAME names another). The counts are printed (`-- --nocapture`).
+//! Engine-facing model and animation data against the fields of the installed game files.
+//! Compare floating-point data by its bits and sample the root motion at every key.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -79,7 +77,9 @@ impl Tally {
             self.faults.len(),
             &self.faults[..self.faults.len().min(12)]
         );
-        assert!(self.files >= least, "{kind}: only {} files read", self.files);
+        let read = self.files - self.refused_both;
+        assert!(read >= least, "{kind}: only {read} files read");
+        assert!(self.compared > 0, "{kind}: no values compared");
     }
 }
 
@@ -105,7 +105,7 @@ const MESHES_AT_LEAST: usize = 10_000;
 /// counts and boxes; for each usage paragon-assets asks, the same format and the same values for every vertex; the same
 /// blend indices; the same indices. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_meshes_read_as_daolib_reads_them() {
+fn installed_meshes_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     for name in names(&index, "msh") {
@@ -121,10 +121,7 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -193,177 +190,91 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
 /// The `.mmh` files the install reads, at the least: every mesh has one.
 const MODELS_AT_LEAST: usize = 10_000;
 
-/// A model's node as paragon-assets gives it, from ours: its scale 1 where the file has none, its mesh's flags as the shim
-/// passes them.
-fn their_view_of(node: &model::Node) -> String {
-    let mesh = node.mesh.as_ref().map(|m| {
-        (
-            &m.chunk,
-            &m.material,
-            &m.part,
-            &m.bones_used,
-            m.cut_away,
-            m.use_variation_tint,
-            m.casts_runtime_shadow,
-        )
-    });
-    let trail = node.trail.as_ref().map(|t| {
-        (
-            &t.material,
-            t.segment_length.to_bits(),
-            t.duration.to_bits(),
-            t.use_variation_tint,
-        )
-    });
-    format!(
-        "{} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-        node.name,
-        node.kind,
-        node.parent,
-        node.translation.map(f32::to_bits),
-        node.rotation.map(f32::to_bits),
-        node.scale.unwrap_or(1.0).to_bits(),
-        node.bone,
-        mesh,
-        trail
-    )
+/// Compare the MMH fields the renderer consumes, including hooks, shadow casting and VFX meshes.
+fn same_node(asset: &paragon_assets::Node, file: &model::Node) -> bool {
+    let mesh = match (&asset.mesh, &file.mesh) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.chunk == b.chunk
+                && a.material == b.material
+                && a.part == b.part
+                && a.bones_used == b.bones_used
+                && a.cut_away == b.cut_away
+                && a.use_variation_tint == b.use_variation_tint
+                && a.casts_shadow == b.casts_runtime_shadow
+                && a.is_vfx_mesh == b.is_vfx_mesh
+        }
+        _ => false,
+    };
+    let trail = match (&asset.trail, &file.trail) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.material == b.material
+                && a.segment_length.to_bits() == b.segment_length.to_bits()
+                && a.duration.to_bits() == b.duration.to_bits()
+                && a.use_variation_tint == b.use_variation_tint
+        }
+        _ => false,
+    };
+    asset.name == file.name
+        && asset.kind == file.kind
+        && asset.parent == file.parent
+        && asset.translation.map(f32::to_bits) == file.translation.map(f32::to_bits)
+        && asset.rotation.map(f32::to_bits) == file.rotation.map(f32::to_bits)
+        && asset.scale.to_bits() == file.scale.unwrap_or(1.0).to_bits()
+        && asset.bone == file.bone
+        && asset.crust_hook == file.crust_hook
+        && mesh
+        && trail
 }
 
-fn their_node(node: &paragon_assets::Node) -> String {
-    let mesh = node.mesh.as_ref().map(|m| {
-        (
-            &m.chunk,
-            &m.material,
-            &m.part,
-            &m.bones_used,
-            m.cut_away,
-            m.use_variation_tint,
-            m.casts_shadow,
-        )
-    });
-    let trail = node.trail.as_ref().map(|t| {
-        (
-            &t.material,
-            t.segment_length.to_bits(),
-            t.duration.to_bits(),
-            t.use_variation_tint,
-        )
-    });
-    format!(
-        "{} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-        node.name,
-        node.kind,
-        node.parent,
-        node.translation.map(f32::to_bits),
-        node.rotation.map(f32::to_bits),
-        node.scale.to_bits(),
-        node.bone,
-        mesh,
-        trail
-    )
-}
-
-/// Our cloth as paragon-assets passes one: only with a mesh at rest that has places and whole indices; its places, its
-/// first texture coordinates (0 where it has none) and indices; an attachment's vertex none for the file's null.
-fn our_cloth(cloth: &model::Cloth) -> Option<String> {
-    let rest = cloth.rest.as_ref()?;
-    let places = rest.floats(rest.find(mesh::Usage::Position, 0)?)?;
-    let uvs = rest
+/// PhysicsCloth::AttachToShapes (0x008304F0) uses each vertex, attachment flag, shape and local point.
+/// The rest mesh uses XYZ and the first pair of texture coordinates for each vertex.
+fn same_cloth(asset: Option<&paragon_assets::Cloth>, file: Option<&model::Cloth>) -> bool {
+    let Some((file, rest, places)) = file.and_then(|c| {
+        let rest = c.rest.as_ref()?;
+        Some((c, rest, rest.floats(rest.find(mesh::Usage::Position, 0)?)?))
+    }) else {
+        return asset.is_none();
+    };
+    let Some(asset) = asset else { return false };
+    let coords = rest
         .find(mesh::Usage::TexCoord, 0)
         .and_then(|e| rest.floats(e))
         .unwrap_or_default();
-    let uvs: Vec<[f32; 2]> = (0..places.len())
-        .map(|i| uvs.get(i).map_or([0.0; 2], |uv| [uv[0], uv[1]]))
-        .collect();
-    let attachments: Vec<_> = cloth
-        .attachments
-        .iter()
-        .map(|a| {
-            (
-                a.kind,
-                (a.vertex != u32::MAX).then_some(a.vertex),
-                a.two_way,
-                a.tearable,
-                &a.shape,
-                a.local_position.map(|p| p.map(f32::to_bits)),
-            )
+    asset.material == file.material
+        && asset.stretching_stiffness.to_bits() == file.stretching_stiffness.to_bits()
+        && asset.bending_stiffness.to_bits() == file.bending_stiffness.to_bits()
+        && asset.damping.to_bits() == file.damping_coefficient.to_bits()
+        && asset.density.to_bits() == file.density.to_bits()
+        && asset.solver_iterations == file.solver_iterations
+        && asset.external_acceleration.map(f32::to_bits) == file.external_acceleration.map(f32::to_bits)
+        && asset.flags == file.flags
+        && asset.positions.len() == places.len()
+        && asset.uvs.len() == places.len()
+        && asset.indices == rest.indices()
+        && places.iter().enumerate().all(|(i, p)| {
+            let uv = coords.get(i).map_or([0.0; 2], |v| [v[0], v[1]]);
+            asset.positions[i].map(f32::to_bits) == [p[0], p[1], p[2]].map(f32::to_bits)
+                && asset.uvs[i].map(f32::to_bits) == uv.map(f32::to_bits)
         })
-        .collect();
-    Some(format!(
-        "{} {:?} {} {:?} {:x} {:x} {:x} {:x} {:x} {:x}",
-        cloth.material,
-        [
-            cloth.stretching_stiffness,
-            cloth.bending_stiffness,
-            cloth.damping_coefficient,
-            cloth.density
-        ]
-        .map(f32::to_bits),
-        cloth.solver_iterations,
-        cloth.external_acceleration.map(f32::to_bits),
-        cloth.flags,
-        hash(places.iter().flat_map(|p| [p[0], p[1], p[2]]).map(f32::to_bits)),
-        hash(uvs.iter().flatten().map(|f| f.to_bits())),
-        hash(rest.indices()),
-        hash(
-            attachments
-                .iter()
-                .map(|a| format!("{a:?}"))
-                .flat_map(String::into_bytes)
-                .map(u32::from)
-        ),
-        attachments.len()
-    ))
-}
-
-fn their_cloth(cloth: &paragon_assets::Cloth) -> String {
-    let attachments: Vec<_> = cloth
-        .attachments
-        .iter()
-        .map(|a| {
-            (
-                a.kind,
-                a.vertex,
-                a.two_way,
-                a.tearable,
-                &a.shape,
-                a.local_position.map(|p| p.map(f32::to_bits)),
-            )
+        && asset.attachments.len() == file.attachments.len()
+        && asset.attachments.iter().zip(&file.attachments).all(|(a, b)| {
+            a.kind == b.kind
+                && a.vertex == (b.vertex != u32::MAX).then_some(b.vertex)
+                && a.two_way == b.two_way
+                && a.tearable == b.tearable
+                && a.shape == b.shape
+                && a.local_position.map(|p| p.map(f32::to_bits)) == b.local_position.map(|p| p.map(f32::to_bits))
         })
-        .collect();
-    format!(
-        "{} {:?} {} {:?} {:x} {:x} {:x} {:x} {:x} {:x}",
-        cloth.material,
-        [
-            cloth.stretching_stiffness,
-            cloth.bending_stiffness,
-            cloth.damping,
-            cloth.density
-        ]
-        .map(f32::to_bits),
-        cloth.solver_iterations,
-        cloth.external_acceleration.map(f32::to_bits),
-        cloth.flags,
-        hash(cloth.positions.iter().flatten().map(|f| f.to_bits())),
-        hash(cloth.uvs.iter().flatten().map(|f| f.to_bits())),
-        hash(cloth.indices.iter().copied()),
-        hash(
-            attachments
-                .iter()
-                .map(|a| format!("{a:?}"))
-                .flat_map(String::into_bytes)
-                .map(u32::from)
-        ),
-        attachments.len()
-    )
 }
 
 /// Every model hierarchy the install reads shall be read alike by both readers: the same name and mesh file; the
 /// same nodes in the same order, each with its name, kind, parent, transform, bone, mesh (chunk, material, id, bones
-/// used, flags) and weapon trail; the same cloths, with their parameters, flags, mesh at rest (by hash) and
+/// used, flags) and weapon trail; the same cloths, with their parameters, flags, mesh at rest and
 /// attachments; the same node for each bone. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_models_read_as_daolib_reads_them() {
+fn installed_models_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     let mut cloths = 0usize;
@@ -380,10 +291,7 @@ fn the_installs_models_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -396,25 +304,21 @@ fn the_installs_models_read_as_daolib_reads_them() {
             continue;
         }
         for (at, (their, our)) in nodes.iter().zip(&ours.nodes).enumerate() {
-            let (a, b) = (their_node(their), their_view_of(our));
-            if a != b {
-                t.fault(&name, format!("node {at}: DAOLib {a}, ours {b}"));
+            if !same_node(their, our) {
+                t.fault(&name, format!("node {at} differs from the MMH"));
             }
-            let (a, b) = (
-                theirs.cloth(at).map(|c| their_cloth(&c)),
-                our.cloth.as_ref().and_then(our_cloth),
-            );
-            if a != b {
-                t.fault(&name, format!("node {at}'s cloth: DAOLib {a:?}, ours {b:?}"));
+            let cloth = theirs.cloth(at);
+            if !same_cloth(cloth.as_ref(), our.cloth.as_ref()) {
+                t.fault(&name, format!("node {at}'s cloth differs from the MMH"));
             }
-            cloths += usize::from(b.is_some());
+            cloths += usize::from(cloth.is_some());
             t.compared += 1;
         }
         if theirs.bones() != ours.bones().collect::<Vec<_>>() {
             t.fault(&name, "bones".into());
         }
     }
-    println!("{cloths} cloths compared");
+    assert!(cloths > 0, "no banner or flag cloth was loaded");
     t.finish("models", MODELS_AT_LEAST);
 }
 
@@ -450,7 +354,7 @@ fn our_numbers(value: &mao::Value) -> Vec<u32> {
 /// the same textures (slot, resource, request) in order, and the same parameters (element, name, every number) in
 /// order. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_material_objects_read_as_daolib_reads_them() {
+fn installed_material_objects_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     for name in names(&index, "mao") {
@@ -466,10 +370,7 @@ fn the_installs_material_objects_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -489,7 +390,7 @@ fn the_installs_material_objects_read_as_daolib_reads_them() {
         if their_textures != our_textures {
             t.fault(
                 &name,
-                format!("textures: DAOLib {their_textures:?}, ours {our_textures:?}"),
+                format!("textures: asset {their_textures:?}, ours {our_textures:?}"),
             );
         }
         let their_parameters: Vec<_> = theirs
@@ -505,7 +406,7 @@ fn the_installs_material_objects_read_as_daolib_reads_them() {
         if their_parameters != our_parameters {
             t.fault(
                 &name,
-                format!("parameters: DAOLib {their_parameters:?}, ours {our_parameters:?}"),
+                format!("parameters: asset {their_parameters:?}, ours {our_parameters:?}"),
             );
         }
         t.compared += their_textures.len() + their_parameters.len();
@@ -518,15 +419,10 @@ const CLIPS_AT_LEAST: usize = 4_000;
 /// The `.evt` files, at the least (DAOLib's reading: 3,161).
 const EVENT_FILES_AT_LEAST: usize = 1_000;
 
-/// How far apart a rotation key's parts may be: the exe's step and order of sums, which paragon-formats follows, and
-/// DAOLib's may differ in a float's last places.
-const ROTATION_TOLERANCE: f32 = 1e-6;
-
 /// Every clip the install reads shall be read alike by both readers: the same length and flags, the same channels
-/// (node, what, whether a rotation) and the same keys: each time bit for bit, each rotation within
-/// [`ROTATION_TOLERANCE`], each other value bit for bit. A file one refuses the other shall refuse.
+/// (node, what, whether a rotation) and the same keys: each time bit for bit, each value bit for bit. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_clips_read_as_daolib_reads_them() {
+fn installed_clips_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     for name in names(&index, "ani") {
@@ -542,10 +438,7 @@ fn the_installs_clips_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -572,17 +465,10 @@ fn the_installs_clips_read_as_daolib_reads_them() {
                 continue;
             }
             for (k, ((time, value), key)) in their.keys.iter().zip(&our.keys).enumerate() {
-                let same_value = if our.is_rotation() {
-                    value
-                        .iter()
-                        .zip(key.value)
-                        .all(|(a, b)| (a - b).abs() <= ROTATION_TOLERANCE)
-                } else {
-                    value.map(f32::to_bits) == key.value.map(f32::to_bits)
-                };
+                let same_value = value.map(f32::to_bits) == key.value.map(f32::to_bits);
                 if time.to_bits() != key.time.to_bits() || !same_value {
                     differs(format!(
-                        "key {k}: DAOLib ({time}, {value:?}), ours ({}, {:?})",
+                        "key {k}: asset ({time}, {value:?}), ours ({}, {:?})",
                         key.time, key.value
                     ));
                     break;
@@ -597,7 +483,7 @@ fn the_installs_clips_read_as_daolib_reads_them() {
 /// Every clip's events file the install reads shall be read alike by both readers: the same events in the same order,
 /// each its time bit for bit, its id, target and text. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_clip_events_read_as_daolib_reads_them() {
+fn installed_clip_events_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     for name in names(&index, "evt") {
@@ -613,10 +499,7 @@ fn the_installs_clip_events_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -628,8 +511,9 @@ fn the_installs_clip_events_read_as_daolib_reads_them() {
             .iter()
             .map(|e| (e.time.to_bits(), e.id, e.target, e.text.clone()))
             .collect();
-        if theirs != ours {
-            t.fault(&name, format!("DAOLib {theirs:?}, ours {ours:?}"));
+        // AnimationEventTarget (4018) is 1 throughout the shipped EVT files.
+        if theirs != ours || theirs.iter().any(|event| event.2 != 1) {
+            t.fault(&name, format!("asset {theirs:?}, file {ours:?}"));
         }
         t.compared += ours.len();
     }
@@ -639,24 +523,21 @@ fn the_installs_clip_events_read_as_daolib_reads_them() {
 /// The `.gad` files the install reads, at the least: one beside most creatures' clips.
 const ROOT_MOTIONS_AT_LEAST: usize = 1_000;
 
-/// How far DAOLib's turn at a key's time may be from the key: its slerp at a fraction of 0 weighs the key by a sine's
-/// ratio, which is 1 to a float's last places.
+/// How far the sampled value at a key's time may be from the key, relative to its size where that is past 1: slerp at a
+/// fraction of 0 weighs the key by a sine's ratio, and `InterpolateVectorKeys` (0x00A38C60) by the span times its
+/// reciprocal, each 1 to a float's last places.
 const SLERP_TOLERANCE: f32 = 1e-5;
 
-/// The key DAOLib's sampler stands on at a key's time (`KeysAround` in its Gad.cpp, 0x00A38DE0): the first key up to
-/// its time, else the last key before the first one past the time, else the last.
+/// The key at a sample time (0x00A38DE0): the last key at or before the time, the first before it.
 fn key_at(times: &[f32], time: f32) -> usize {
-    if times.first().is_none_or(|first| time <= *first) {
-        return 0;
-    }
-    times.iter().skip(1).position(|t| *t > time).unwrap_or(times.len() - 1)
+    times.iter().rposition(|t| *t <= time).unwrap_or(0)
 }
 
 /// Every root motion the install reads shall be read alike by both readers: the same length, the same flag, the same
-/// travel (the last translation key less the first), and at each key's time the same place, bit for bit, and the
-/// same turn, within [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
+/// travel (the last translation key less the first), and at each key's time the same place and the same turn, within
+/// [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
 #[test]
-fn the_installs_root_motions_read_as_daolib_reads_them() {
+fn installed_root_motions_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut t = Tally::default();
     for name in names(&index, "gad") {
@@ -672,10 +553,7 @@ fn the_installs_root_motions_read_as_daolib_reads_them() {
                 continue;
             }
             (theirs, ours) => {
-                t.fault(
-                    &name,
-                    format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                );
+                t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                 continue;
             }
         };
@@ -687,12 +565,17 @@ fn the_installs_root_motions_read_as_daolib_reads_them() {
             _ => [0.0; 3],
         };
         if theirs.travel().map(f32::to_bits) != travel.map(f32::to_bits) {
-            t.fault(&name, format!("travel: DAOLib {:?}, ours {travel:?}", theirs.travel()));
+            t.fault(&name, format!("travel: asset {:?}, ours {travel:?}", theirs.travel()));
         }
         let times: Vec<f32> = ours.translation.iter().map(|k| k.time).collect();
         for key in &ours.translation {
             let expected = ours.translation[key_at(&times, key.time)].position;
-            if theirs.position_at(key.time).map(|p| p.map(f32::to_bits)) != Some(expected.map(f32::to_bits)) {
+            let near = theirs.position_at(key.time).is_some_and(|p| {
+                p.iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() <= SLERP_TOLERANCE * b.abs().max(1.0))
+            });
+            if !near {
                 t.fault(&name, format!("place at {}", key.time));
                 break;
             }
@@ -738,7 +621,7 @@ const GFF: &[u8] = b"GFF ";
 /// and for each node's name an animation row names, the same flags. A room's: the same nodes, each found by its name
 /// with the same clip, speed and NoLoop. A name no node has shall find none in either.
 #[test]
-fn the_installs_blend_trees_read_as_daolib_reads_them() {
+fn installed_blend_trees_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut rows: HashMap<String, i32> = HashMap::new();
     for id in index.worksheet_rows(ANIMATIONS).expect("the animation tables") {
@@ -764,18 +647,19 @@ fn the_installs_blend_trees_read_as_daolib_reads_them() {
                     continue;
                 }
                 (theirs, ours) => {
-                    t.fault(
-                        &name,
-                        format!("DAOLib read: {}, ours: {:?}", theirs.is_ok(), ours.err()),
-                    );
+                    t.fault(&name, format!("asset read: {}, ours: {:?}", theirs.is_ok(), ours.err()));
                     continue;
                 }
             };
             for node in ours.nodes.iter().map(|n| n.name.as_str()).chain(["no such node"]) {
-                let mine = ours.find(node).map(|n| (n.file.clone(), n.speed.to_bits(), n.no_loop));
+                let mine = ours
+                    .nodes
+                    .iter()
+                    .find(|n| n.name.eq_ignore_ascii_case(node))
+                    .map(|n| (n.file.clone(), n.speed.to_bits(), n.no_loop));
                 let their = theirs.find(node).map(|n| (n.clip, n.speed.to_bits(), n.no_loop));
                 if mine != their {
-                    t.fault(&name, format!("room node {node}: DAOLib {their:?}, ours {mine:?}"));
+                    t.fault(&name, format!("room node {node}: asset {their:?}, ours {mine:?}"));
                 }
                 t.compared += 1;
             }
@@ -790,7 +674,7 @@ fn the_installs_blend_trees_read_as_daolib_reads_them() {
                 continue;
             }
             ours => {
-                t.fault(&name, format!("DAOLib read: {their_read}, ours: {:?}", ours.err()));
+                t.fault(&name, format!("asset read: {their_read}, ours: {:?}", ours.err()));
                 continue;
             }
         };
@@ -799,7 +683,7 @@ fn the_installs_blend_trees_read_as_daolib_reads_them() {
             if !seen.insert(node.to_ascii_lowercase()) {
                 continue;
             }
-            let found = ours.find(node);
+            let found = ours.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(node));
             let mine = found.filter(|n| !n.file.is_empty()).map(|n| n.file.clone());
             if index.tree_node_clip(&name, node) != mine {
                 t.fault(&name, format!("node {node}'s clip: ours {mine:?}"));

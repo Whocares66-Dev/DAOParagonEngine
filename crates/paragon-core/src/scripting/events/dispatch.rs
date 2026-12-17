@@ -1,14 +1,9 @@
 use super::{Dispatched, Scripts, deliver, frame_drains};
 use crate::game::combat::aoe;
-use crate::game::party::selection;
 use crate::gui::GameMode;
-use crate::scripting::list_scripts;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::objects::create;
 use crate::world::state::ai_master::Due;
-use crate::world::state::object::ObjectType;
 
 /// `AIMaster::UpdateState::s_unboundedQueueLength` (0x00C0137C): above this many queued events the drain takes them
 /// all.
@@ -21,8 +16,9 @@ const EVENTS_PER_BUDGET_STEP: usize = 10;
 const BUDGET_US_PER_STEP: i64 = 100;
 /// The base, the immediate 0x3E8 added at 0x0064AE76 in `AIMaster::UpdateState` (0x0064AE30): 1000 us.
 const BUDGET_BASE_US: i64 = 1000;
-/// The most events one dispatch delivers: this port's own bound, the exe's loop having none, so that a script which
-/// signals itself on every delivery cannot hold the frame.
+/// The most events one dispatch delivers. Improvement over the exe: `AIMaster::UpdateState` (0x0064AE30) loops while
+/// an event is due with no count, so above 500 queued (unbudgeted) a script that signals itself on every delivery holds
+/// the frame for ever; here a dispatch stops after this many.
 pub(super) const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
@@ -48,8 +44,9 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -
 /// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n`
 /// the events queued as it begins. The first event always runs; before each next one the slice's clock
 /// (`Clock::Microseconds`, [`crate::ai::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since
-/// it began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area
-/// load's own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
+/// it began is strictly past the budget: the rest wait for the next frame, the first frame's drain included. No budget
+/// in the loading mode (9, the area load's own world update, `limitTime` 0 at 0x0064B03C) or character creation's
+/// (`AIMaster::Update(0)`), or with more than 500 queued.
 ///
 /// The drain is made only where the exe's frame makes it ([`frame_drains`]): every queued event waits while the world
 /// clocks are stopped or the mode does not run the world, and such a frame delivers nothing from the queue. A delivery
@@ -67,9 +64,7 @@ pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, da
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 +
     // 1000`.
     let n = world.queue_len();
-    let budgeted = world.slice().has_pass()
-        && !matches!(mode, GameMode::Loading | GameMode::CharGen)
-        && n <= UNBOUNDED_QUEUE_LENGTH;
+    let budgeted = !matches!(mode, GameMode::Loading | GameMode::CharGen) && n <= UNBOUNDED_QUEUE_LENGTH;
     let budget = budgeted.then(|| {
         (
             world.slice().now_us(),
@@ -118,38 +113,6 @@ fn dispatch_within(
             }
             Some(Due::Script(target, queued)) => (target, queued),
         };
-        let kind = queued.event.kind;
-        // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
-        // scripts run there (list_scripts.rs, 0x006C915E). Armed as PRELOADEXIT is taken, run before POSTLOADEXIT or,
-        // with that held (the world map's wait in step 7, which follows step 5), at the end of this dispatch. The
-        // POSTLOADEXIT goes back behind what they queued: step 5's world update delivers that (0x006C9170) before
-        // step 8 queues the event.
-        if matches!(kind, 39 | 43) && world.module_lists().list_scripts.due() {
-            list_scripts::run_due(world, scripts, data, done);
-            let mut queued = queued;
-            queued.at = queued.at.max(world.world_ms());
-            world.queue_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
-            continue;
-        }
-        // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world
-        // update and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their
-        // creatures.
-        if matches!(kind, 39 | 43) && std::mem::take(&mut world.creature_pools_mut().due) {
-            let controlled = selection::controlled(world.party_state());
-            let area = world
-                .object(controlled)
-                .and(world.place(controlled))
-                .map_or(OBJECT_INVALID, |c| c.area);
-            let mut functions = crate::scripting::delivery::functions(world);
-            functions.game.tables = data;
-            create::create_pool_creatures(&mut functions.game, area);
-            done.log.append(&mut functions.game.take_printed());
-        }
-        if matches!(kind, 38 | 42) && world.get(target).is_some_and(|o| o.kind == ObjectType::Area) {
-            world.module_lists_mut().list_scripts.preload_ran();
-            world.creature_pools_mut().due = true;
-        }
         deliver(world, scripts, data, done, target, queued);
     }
-    list_scripts::run_due(world, scripts, data, done);
 }

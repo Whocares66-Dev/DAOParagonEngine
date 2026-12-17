@@ -193,7 +193,7 @@ fn a_handler_cannot_destroy_made_ammunition_during_a_switch() {
         "an unequip inside the switch leaves the made arrows"
     );
     assert!(b.unequip(c, made), "outside the switch the same unequip destroys them");
-    assert!(b.w.get(made).is_none());
+    assert!(b.gone(made));
 }
 
 /// When a switch brings in a two-hander, the equipment shall leave the old set's shield stored, not in the backpack,
@@ -368,38 +368,25 @@ fn a_load_sets_the_active_set_before_the_items() {
     assert_eq!((b.slot(c, MAIN), b.stowed(c, SET_0, MAIN)), (Some(worn), Some(stowed)));
 }
 
-/// When a load restores an item, the item location shall give the item its saved stacking group in a backpack and none
-/// in the equipment, where the position's y is the weapon set. [`ItemLocation::LoadItemList` 0x007626C0,
-/// `CCItem::StackingGroupID` +0x600]
+/// LoadItemList (0x007626C0) uses y as the weapon set in equipment. In a pack
+/// PositionToLocation (0x007CA6C0) truncates it toward zero for the stacking group.
 #[test]
-fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() {
-    for (case, holding, kept) in [("a backpack", IN_PACK, SAVED_GROUP), ("the equipment", STOWED, 0.0)] {
+fn a_restored_stacking_group_depends_on_the_location_and_saved_y() {
+    for (holding, y, group) in [
+        (STOWED, SAVED_GROUP, 0.0),
+        (IN_PACK, SAVED_GROUP, 3.0),
+        (IN_PACK, 3.75, 3.0),
+        (IN_PACK, 0.5, 0.0),
+        (IN_PACK, 17.999, 17.0),
+    ] {
         let mut b = Bench::new();
         let c = b.stranger();
         let mut item = saved("sword");
-        item.props.stacking_group = SAVED_GROUP;
+        item.props.stacking_group = y;
         let restored = b
             .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, holding))
             .unwrap();
-        assert_eq!(b.data(restored).props.stacking_group, kept, "{case}");
-    }
-}
-
-/// When a load restores an item into a backpack, the item location shall take the saved position's y cut toward zero as
-/// the item's stacking group, so two saved ys within one whole number are one group.
-/// [`ListItemLocation::PositionToLocation` 0x007CA6C0: `FISTP` truncating at 0x007CA704, the unsigned group stored at
-/// 0x007CA70A]
-#[test]
-fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
-    for (saved_y, group) in [(3.0, 3.0), (3.75, 3.0), (0.5, 0.0), (17.999, 17.0)] {
-        let mut b = Bench::new();
-        let c = b.stranger();
-        let mut item = saved("sword");
-        item.props.stacking_group = saved_y;
-        let restored = b
-            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, IN_PACK))
-            .unwrap();
-        assert_eq!(b.data(restored).props.stacking_group, group, "saved y {saved_y}");
+        assert_eq!(b.data(restored).props.stacking_group, group, "saved y {y}");
     }
 }
 
@@ -434,7 +421,7 @@ fn a_restored_worn_item_is_not_checked_and_adds_no_stats() {
     };
     let before = totals(&b);
     let damaged_boots = SavedItem {
-        damaged: true,
+        damaged: Some(1),
         ..saved("boots")
     };
     let worn = Holding::Slot {
@@ -542,7 +529,7 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
     for r in cases {
         let mut b = Bench::new();
         let cracked = crate::game::items::ItemTemplate {
-            damaged: true,
+            damaged: 1,
             ..b.data.items["sword"].clone()
         };
         b.data.items.insert("cracked".into(), cracked);
@@ -776,7 +763,7 @@ fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_eac
 }
 
 /// The creature takes the equipment shortfall after the backpack and destroys both sets of matches.
-/// Vanilla `CCCreature::TakeItemsByTag` (0x006B3410) discards the backpack move on a shortfall (#534).
+/// Improvement over the exe: `CCCreature::TakeItemsByTag` (0x006B3410) discards the backpack move on a shortfall (#534).
 #[test]
 fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
     let cases = [

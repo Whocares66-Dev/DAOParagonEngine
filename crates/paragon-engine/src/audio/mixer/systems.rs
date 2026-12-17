@@ -3,7 +3,7 @@
 use super::bus::reverb_buses;
 use super::limits::LimitScratch;
 use super::spatial::place_listener;
-use super::voice::State;
+use super::voice::{State, Step};
 use super::{Clip, Listener, Mixer, VoiceId, Volumes};
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::reverb::ReverbPresets;
@@ -11,7 +11,6 @@ use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future};
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
-use std::collections::HashSet;
 
 /// The picker's enter and leave on the categories ([`picker_categories`]), in `StateTransition` after the mode's enter
 /// hooks, as the switch is published (crate::modes).
@@ -28,10 +27,15 @@ pub(crate) fn register(app: &mut App) {
     add_mode_hooks(app);
     let options =
         crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
+    // `EclipseGame::InitializeSound` (0x00404260) gives the option to `SoundManager::Initialize` once, at the start.
+    if let Some(mut mixer) = app.world_mut().get_resource_mut::<Mixer>() {
+        mixer.force_stereo = options.number("AudioOptions.UseStereoSound") != 0.0;
+    }
     app.add_device_audio::<Clip>()
         .init_resource::<Listener>()
         .insert_resource(Volumes::from_options(&options))
         .init_resource::<ReverbPresets>()
+        .add_observer(pause_audio)
         // Sample the accepted pause and published switch before the sound systems following WorldPassSet.
         .add_systems(
             Update,
@@ -39,40 +43,56 @@ pub(crate) fn register(app: &mut App) {
                 .after(crate::scripting::world_pass::world_frame)
                 .in_set(crate::frame::WorldPassSet),
         )
+        // `UpdateSoundListener` (0x005D6610) at the head of `FrameUpdate` (0x005D7560), before the controller's update
+        // (the switch, the client pass, World_Update): the camera and the controlled creature where the last frame
+        // left them.
+        .add_systems(
+            Update,
+            place_listener
+                .after(crate::frame::InputDispatchSet)
+                .before(crate::frame::WorldPassSet),
+        )
         .add_systems(
             PostUpdate,
             (
-                place_listener,
                 crate::audio::ambience::listener_reverb,
                 drive.in_set(DriveSet),
                 reverb_buses,
             )
                 .chain()
-                // The listener takes the camera's and the controlled creature's places once the frame's transforms
-                // are propagated: where this frame is drawn from, not a frame behind, nor the origin for a creature
-                // drawn this frame (crate::transforms). Nothing before the propagation reads what the mixer does.
                 .after(TransformSystems::Propagate),
         );
 }
 
-/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of
-/// `SetCategoryPaused` outside the sound events is taken from the frame's facts too: `CClientExoApp::SetPaused`
-/// (0x005D6740) as the game's pause flag changes, with the mode it is then in (its duck too:
-/// `paragon_core::audio::ducking::Ducking::set_paused`). The other is the switch's ([`picker_categories`]).
+/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given.
 pub(super) fn track_mode(
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
-    clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     mut mixer: ResMut<Mixer>,
-    ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
-    let (Some(controller), Some(clock)) = (controller, clock) else {
-        return;
-    };
-    let mode = controller.mode();
-    if mixer.mode != mode {
+    if let Some(mode) = controller.map(|c| c.mode())
+        && mixer.mode != mode
+    {
         mixer.mode = mode;
     }
-    if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(clock.paused(), mode)) {
+}
+
+/// One of the two callers of `SetCategoryPaused` outside the sound events, `CClientExoApp::SetPaused` (0x005D6740), at
+/// each change it makes, inside the call, with the mode it is made in: its duck's play or stop carried out on the
+/// manager ([`crate::audio::ducking::carry_out`]) and the speech categories held or let go
+/// (`paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
+pub(crate) fn pause_audio(
+    change: On<paragon_core::world::state::timer::PauseChanged>,
+    mixer: Option<ResMut<Mixer>>,
+    (ducking, listener): (Option<ResMut<crate::audio::ducking::Ducking>>, Option<Res<Listener>>),
+) {
+    let (Some(mut mixer), Some(mut ducking), Some(listener)) = (mixer, ducking, listener) else {
+        return;
+    };
+    let (sound, categories) = ducking.0.pause_changed(change.paused, change.mode);
+    if let Some(sound) = sound {
+        crate::audio::ducking::carry_out(&mut mixer, &listener, sound);
+    }
+    if let Some((categories, paused)) = categories {
         for category in categories {
             mixer.set_category_paused(category, paused);
         }
@@ -102,8 +122,8 @@ pub struct DriveSet;
 #[derive(Default)]
 pub(super) struct DriveScratch {
     ended: Vec<VoiceId>,
-    ambient_vo: HashSet<VoiceId>,
     limits: LimitScratch,
+    channels: Vec<paragon_core::audio::mixer::Channel>,
 }
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
@@ -118,14 +138,14 @@ pub(super) struct DriveScratch {
 /// 0x005BD952, `TestOcclusion` 0x005BDBEB), the playback limits (0x005BDC26), the emitters' places handed to their
 /// sounds (creature_sound.rs, 0x005BDC7B) and the music's controller (music.rs, 0x005BDC98).
 ///
-/// A voice still loading is counted as playing: the exe's start is FMOD's own and answers `IsPlaying` at once
-/// (`Start` 0x005BAEB9 asks it), the load's delay is this mixer's.
+/// IsPlaying(true) (0x005C0590) requires active channels. A pending decode has none.
 ///
 pub(super) fn drive(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
+    output: Option<Res<crate::audio::audio_device::AudioOutput>>,
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
@@ -140,11 +160,18 @@ pub(super) fn drive(
     }
     let dt = time.delta_secs();
     let groups = reverb.as_deref().map(|r| &r.groups);
+    // The layout a voice started now plays out in (`CContentRenderer_FMOD::Init` 0x005C54B0's speaker mode).
+    let speakers = voice::speaker_mode(
+        output.map_or(2, |o| o.channels()),
+        mixer.force_stereo,
+        mixer.settings.limit_surround_51,
+    );
     let DriveScratch {
         ended,
-        ambient_vo,
         limits,
+        channels,
     } = &mut *scratch;
+    channels.clear();
     mixer.restore_scales();
     mixer.step_events(dt, &listener, ended);
     for id in ended.drain(..) {
@@ -152,19 +179,40 @@ pub(super) fn drive(
     }
     let Mixer {
         voices,
+        instances,
         ducks,
+        pitches,
         category_volumes,
         paused_categories,
+        categories,
         buses,
+        settings,
         ..
     } = &mut *mixer;
+    let frame = super::voice::CategoryFrame {
+        ducks,
+        pitches,
+        volumes: category_volumes,
+        paused: paused_categories,
+        tree: categories,
+    };
+    let occlusion = |e: &super::voice::Entry| {
+        if e.spec.spatial.is_some() {
+            instances.get(&e.instance).map_or(0.0, |i| i.occlusion.applied())
+        } else {
+            0.0
+        }
+    };
     for (&id, entry) in voices.iter_mut() {
+        if matches!(entry.state, State::Dormant) {
+            continue;
+        }
         let mut step_dt = dt;
         if let State::Loading(task) = &mut entry.state {
             let Some(done) = block_on(future::poll_once(task)) else {
                 continue;
             };
-            if !entry.finish_loading(done, buses, &mut commands, &mut clips) {
+            if !entry.finish_loading(done, buses, speakers, &mut commands, &mut clips) {
                 ended.push(id);
                 continue;
             }
@@ -172,17 +220,30 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        if let Some(entity) = entry.step_live(
-            step_dt,
-            &listener,
-            &volumes,
-            ducks,
-            category_volumes,
-            paused_categories,
-            groups,
-        ) {
-            commands.entity(entity).try_despawn();
-            ended.push(id);
+        match entry.step_live(id, step_dt, occlusion(entry), &listener, &volumes, &frame) {
+            Step::Dormant => {}
+            Step::Ended(entity) => {
+                commands.entity(entity).try_despawn();
+                ended.push(id);
+            }
+            Step::Playing(channel) => channels.push(channel),
+        }
+    }
+    let (mixed, silent, stolen) = settings.channels(channels);
+    for channel in mixed {
+        let entry = &voices[&channel.id];
+        entry.mix(channel.gain, occlusion(entry), &listener, groups);
+    }
+    for channel in silent {
+        if let State::Live(live) = &voices[&channel.id].state {
+            live.controls.set_virtual(true);
+        }
+    }
+    // End stolen waves through the ordinary completion path so multi-part events retain their other layers.
+    for channel in stolen {
+        if let State::Live(live) = &voices[&channel.id].state {
+            commands.entity(live.entity).try_despawn();
+            ended.push(channel.id);
         }
     }
     for id in ended.drain(..) {
@@ -199,13 +260,11 @@ pub(super) fn drive(
     if mixer.off {
         return;
     }
-    ambient_vo.clear();
-    ambient_vo.extend(mixer.voices.values().filter_map(|e| {
-        (!matches!(e.state, State::Dormant)
-            && voice::AMBIENT_VO
-                .iter()
-                .any(|category| category.eq_ignore_ascii_case(&e.spec.category)))
-        .then_some(e.instance)
-    }));
-    mixer.ambient_vo = ambient_vo.len();
+    // BTreeMap walks the IDs in reservation order. play_fev reserves each event's layers together.
+    mixer.ambient_vo = voice::update_ambient_vo_count(
+        mixer
+            .voices
+            .values()
+            .filter_map(|e| matches!(e.state, State::Live(_)).then_some((e.spec.category.as_str(), e.instance))),
+    );
 }

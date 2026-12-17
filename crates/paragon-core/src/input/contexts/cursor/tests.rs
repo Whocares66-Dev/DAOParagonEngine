@@ -1,5 +1,4 @@
 use super::*;
-use crate::input::modes::GroupId;
 
 /// A world with a living controlled hero, a living party member, a living friend, a living foe (another group with
 /// a hostile reaction), a dead stranger and a placeable.
@@ -22,7 +21,6 @@ fn cast() -> Cast {
     let at = crate::math::Vec3::ZERO;
     crate::game::party::membership::set_follower_state(&mut w, hero, 1);
     w.party_state_mut().selection.put(&[hero]);
-    assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     let member = w.add(Creature, "member", "member", area, at);
     crate::game::party::membership::set_follower_state(&mut w, member, 1);
     let friend = w.add(Creature, "friend", "friend", area, at);
@@ -113,45 +111,53 @@ fn update_input_context_0x00710120_chooses_the_cursors_group() {
     let c = cast();
     let none = ExploreCursor::default();
     let rows = [
-        (none.look().drag().gui().over(c.foe).aimed(true, 0), G::CursorLookMode),
-        (none.look().walkable(), G::CursorLookMode),
-        (none.drag().gui().aimed(true, 0), G::DragSelectMode),
-        (none.drag().walkable(), G::DragSelectMode),
-        (none.gui().walkable(), G::CursorOverGUI),
-        (none.gui().walkable().aimed(true, 0), G::TargetingModeOverGUI),
-        (none.gui().walkable().over(9999), G::CursorOverGUI),
-        (none.gui().over(c.member), G::CursorOverPortrait),
+        (
+            none.look().drag().gui().over(c.foe).aimed(true, 0),
+            G::CursorLookMode,
+            true,
+        ),
+        (none.look().walkable(), G::CursorLookMode, true),
+        (none.drag().gui().aimed(true, 0), G::DragSelectMode, true),
+        (none.drag().walkable(), G::DragSelectMode, true),
+        (none.gui(), G::CursorOverGUI, true),
+        (none.gui().walkable(), G::CursorOverGUI, false),
+        (none.gui().walkable().aimed(true, 0), G::TargetingModeOverGUI, true),
+        (none.gui().walkable().over(9999), G::CursorOverGUI, false),
+        (none.gui().over(c.member), G::CursorOverPortrait, true),
         (
             none.gui().over(c.member).aimed(false, TARGET_FRIENDLY),
             G::TargetingModeOverValidTarget,
+            true,
         ),
-        (none.aimed(true, 0), G::TargetingModeOverValidTarget),
-        (none.walkable().aimed(true, 0), G::TargetingModeOverValidTarget),
-        (none.aimed(false, 0), G::TargetingModeOverInvalidTarget),
+        (none.aimed(true, 0), G::TargetingModeOverValidTarget, true),
+        (none.walkable().aimed(true, 0), G::TargetingModeOverValidTarget, true),
+        (none.aimed(false, 0), G::TargetingModeOverInvalidTarget, true),
         (
             over(c.placeable).aimed(false, TARGET_PLACEABLE),
             G::TargetingModeOverValidTarget,
+            true,
         ),
         (
             over(c.placeable).aimed(false, TARGET_HOSTILE),
             G::TargetingModeOverInvalidTarget,
+            true,
         ),
         (
             over(c.placeable).aimed(true, TARGET_HOSTILE),
             G::TargetingModeOverValidTarget,
+            true,
         ),
-        (none.walkable(), G::CursorOverStaticGeometry),
-        (none, G::CursorOverNull),
-        (over(c.hero), G::CursorOverPartyMember),
-        (over(c.hero).gui(), G::CursorOverPortrait),
-        (over(c.member), G::CursorOverPartyMember),
-        (over(c.corpse), G::CursorOverUsableObject),
-        (over(c.foe), G::CursorOverHostileNPC),
-        (over(c.friend), G::CursorOverFriendlyNPC),
-        (over(c.placeable), G::CursorOverUsableObject),
+        (none.walkable(), G::CursorOverStaticGeometry, false),
+        (none, G::CursorOverNull, true),
+        (over(c.hero), G::CursorOverPartyMember, true),
+        (over(c.hero).gui(), G::CursorOverPortrait, true),
+        (over(c.member), G::CursorOverPartyMember, true),
+        (over(c.corpse), G::CursorOverUsableObject, true),
+        (over(c.foe), G::CursorOverHostileNPC, true),
+        (over(c.friend), G::CursorOverFriendlyNPC, true),
+        (over(c.placeable), G::CursorOverUsableObject, true),
     ];
-    for (cursor, group) in rows {
-        let disarm = cursor.look || cursor.dragging || cursor.aim.is_some() || !cursor.walkable_ground;
+    for (cursor, group, disarm) in rows {
         let context = explore_update_input_context(&c.w, &cursor);
         assert_eq!(context, CursorContext { group, disarm }, "{cursor:?}");
     }
@@ -164,7 +170,6 @@ fn update_input_context_0x00710120_the_controlled_creature_is_a_party_member_eve
     let mut c = cast();
     crate::test_support::set_health(&mut c.w, c.hero, 0.0);
     crate::test_support::set_health(&mut c.w, c.member, 0.0);
-    assert!(c.w.creature_dead(c.hero) && c.w.creature_dead(c.member));
     assert_eq!(group(&c.w, over(c.hero)), Group::CursorOverPartyMember);
     assert_eq!(group(&c.w, over(c.member)), Group::CursorOverUsableObject);
 }
@@ -247,57 +252,31 @@ fn update_input_context_0x00710120_closes_by_clearing_the_byte_off_walkable_grou
     }
 }
 
-/// The cursor's slot (slot 2, `PUSH 2` at 0x0069478C and 0x006947C1) as a group.
-fn cursor(modes: &InputModes) -> Option<GroupId> {
-    modes.slot(Slot::Cursor)
-}
-
-/// 0x00694730 over the interface: `CursorOverGUI` goes into the cursor's slot (Activate, 0x0069479B), in place of
-/// the group the explore mode left there.
+/// GameMode::UpdateInputContext (0x00694730) activates CursorOverGUI on entry
+/// and deactivates just that group on exit. Activate (0x00890CA0) skips a pushed
+/// group, and Deactivate (0x00890DB0) leaves a different group in the slot.
 #[test]
-fn update_input_context_0x00694730_over_the_interface_puts_cursor_over_gui() {
-    let mut modes = InputModes::default();
-    update_input_context(&mut modes, true);
-    assert_eq!(cursor(&modes), Some(Group::CursorOverGUI.into()));
-    let mut modes = InputModes::default();
-    modes.activate(Slot::Cursor, Group::CursorOverHostileNPC);
-    update_input_context(&mut modes, true);
-    assert_eq!(cursor(&modes), Some(Group::CursorOverGUI.into()));
-}
-
-/// Activate (0x00890CA0) refuses a group in the set: with `CursorOverGUI` pushed, the cursor's slot keeps its
-/// group.
-#[test]
-fn update_input_context_0x00694730_leaves_the_slot_when_cursor_over_gui_is_pushed() {
-    let mut modes = InputModes::default();
-    modes.activate(Slot::Cursor, Group::CursorOverFriendlyNPC);
-    modes.push(Group::CursorOverGUI);
-    update_input_context(&mut modes, true);
-    assert_eq!(cursor(&modes), Some(Group::CursorOverFriendlyNPC.into()));
-    assert!(modes.is_pushed(Group::CursorOverGUI));
-}
-
-/// 0x00694730 off the interface: `CursorOverGUI` is taken from the cursor's slot (Deactivate, 0x006947D0), leaving
-/// it empty.
-#[test]
-fn update_input_context_0x00694730_off_the_interface_takes_cursor_over_gui() {
-    let mut modes = InputModes::default();
-    update_input_context(&mut modes, true);
-    update_input_context(&mut modes, false);
-    assert_eq!(cursor(&modes), None);
-}
-
-/// Deactivate (0x00890DB0) empties the slot only when it holds the group: the explore mode's cursor group stays
-/// through the other modes when the pointer is off the interface.
-#[test]
-fn update_input_context_0x00694730_off_the_interface_keeps_another_cursor_group() {
-    let mut modes = InputModes::default();
-    modes.activate(Slot::Cursor, Group::CursorOverHostileNPC);
-    update_input_context(&mut modes, false);
-    assert_eq!(cursor(&modes), Some(Group::CursorOverHostileNPC.into()));
-    let mut empty = InputModes::default();
-    update_input_context(&mut empty, false);
-    assert_eq!(cursor(&empty), None);
+fn only_the_gui_cursor_group_follows_the_pointer_outside_explore() {
+    use Group::{CursorOverFriendlyNPC as Friendly, CursorOverGUI as Gui, CursorOverHostileNPC as Hostile};
+    for (before, pushed, over, after) in [
+        (None, false, true, Some(Gui)),
+        (Some(Hostile), false, true, Some(Gui)),
+        (Some(Friendly), true, true, Some(Friendly)),
+        (Some(Gui), false, false, None),
+        (Some(Hostile), false, false, Some(Hostile)),
+        (None, false, false, None),
+    ] {
+        let mut modes = InputModes::default();
+        if let Some(group) = before {
+            modes.activate(Slot::Cursor, group);
+        }
+        if pushed {
+            modes.push(Gui);
+        }
+        update_input_context(&mut modes, over);
+        assert_eq!(modes.slot(Slot::Cursor), after.map(Into::into), "{before:?} {over}");
+        assert_eq!(modes.is_pushed(Gui), pushed);
+    }
 }
 
 /// Only the cursor's slot is touched: the game mode's and the interface's slots and the set stay as they were.

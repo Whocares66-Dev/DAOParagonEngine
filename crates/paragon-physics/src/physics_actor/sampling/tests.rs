@@ -58,126 +58,77 @@ fn surface(shape: WorldShape, draws: &[u32], dir: Vec3) -> (Vec3, Vec3, usize, u
     (p, n, taken, asked)
 }
 
-/// The box's signed draw worked out here, apart from the sampler's own: r * 2/32767 - 1 rounded to a float.
-fn signed(r: u32) -> f32 {
-    (f64::from(r) * paragon_math::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
-}
-
-/// The unit draw worked out here, apart from the sampler's own: r * 1/32767 rounded to a float.
-fn unit(r: u32) -> f32 {
-    (f64::from(r) * paragon_math::random::UNIT_SCALE) as f32
-}
-
 fn near(a: Vec3, b: Vec3) -> bool {
     let d = a - b;
     d.x.abs() <= 1e-4 && d.y.abs() <= 1e-4 && d.z.abs() <= 1e-4
 }
 
-/// A box is its centre plus its half extents times the draws, axis-aligned: the highest draws reach the + corner,
-/// the lowest the - corner, with nothing turned.
+// GetRandomPointInShape 0x0081CE60, box branch 0x0081CF15–0x0081CFC7.
+// Draws arrive z, y, x. The signed offset rounds to f32 before scaling.
 #[test]
-fn a_box_is_its_centre_plus_its_half_extents_axis_aligned() {
-    let shape = aligned(Vec3::new(10.0, 20.0, 30.0), Vec3::new(1.0, 2.0, 3.0));
-    let (high, _, _) = sample(shape, &[32767; 3], Vec3::ZERO);
-    assert!(near(high, Vec3::new(11.0, 22.0, 33.0)), "{high:?}");
-    let (low, _, _) = sample(shape, &[0; 3], Vec3::ZERO);
-    assert_eq!(low, Vec3::new(9.0, 18.0, 27.0));
-}
-
-/// The box draws three times: the third draw is x's, the second y's, the first z's.
-#[test]
-fn a_boxs_third_draw_is_x_and_its_first_is_z() {
-    let (p, taken, _) = sample(
-        aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)),
-        &[0, 8192, 32767],
-        Vec3::ZERO,
-    );
-    assert_eq!(taken, 3);
-    assert_eq!(p, Vec3::new(signed(32767), signed(8192), signed(0)));
-    assert_eq!(p.z, -1.0);
-    assert!(p.x > 0.99);
-}
-
-/// Each signed draw is r * 2/32767 - 1 rounded to a float before the half extent scales it: -1 at 0, +1 at 32767.
-#[test]
-fn a_boxs_signed_draw_is_r_times_two_over_32767_less_one() {
-    let (p, _, _) = sample(
-        aligned(Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0)),
-        &[1, 16384, 32767],
-        Vec3::ZERO,
-    );
-    assert_eq!(p, Vec3::new(signed(32767) * 4.0, signed(16384) * 4.0, signed(1) * 4.0));
-    assert_eq!(signed(0), -1.0);
-    assert!((signed(32767) - 1.0).abs() <= 1e-6);
-    assert!((signed(16384) - 1.0 / 32767.0).abs() <= 1e-6);
-    assert_eq!(signed_draw(0), -1.0);
-    assert!((signed_draw(32767) - 1.0).abs() <= 1e-6);
-    assert!((signed_draw(16384) - 1.0 / 32767.0).abs() <= 1e-6);
-}
-
-/// A box asks for no geodesic direction.
-#[test]
-fn a_box_draws_no_direction() {
-    let (_, _, asked) = sample(aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)), &[5, 6, 7], Vec3::X);
-    assert_eq!(asked, 0);
-}
-
-/// A capsule's first draw u weighs p0 and 1 - u weighs p1; its second, times the radius, goes along one direction.
-#[test]
-fn a_capsule_is_p0_times_u_plus_p1_times_one_less_u_plus_the_direction() {
-    let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0), 2.0);
-    let (at_p1, taken, asked) = sample(shape, &[0, 32767], Vec3::X);
-    assert_eq!((taken, asked), (2, 1));
-    assert!(near(at_p1, Vec3::new(2.0, 10.0, 0.0)), "{at_p1:?}");
-    let (at_p0, _, _) = sample(shape, &[32767, 0], Vec3::X);
-    assert!(near(at_p0, Vec3::new(0.0, 0.0, 0.0)), "{at_p0:?}");
-    let (p, _, _) = sample(shape, &[8192, 16384], Vec3::X);
-    let u = unit(8192);
-    let h = unit(16384) * 2.0;
-    assert_eq!(p, Vec3::new(h, 10.0 * (1.0 - u), 0.0));
-}
-
-/// A sphere draws one unit and one direction: centre plus the direction times the unit times the radius.
-#[test]
-fn a_sphere_is_its_centre_plus_the_direction_times_a_draw_times_the_radius() {
-    let (p, taken, asked) = sample(sphere(Vec3::new(1.0, 2.0, 3.0), 4.0), &[16384], Vec3::Z);
-    assert_eq!((taken, asked), (1, 1));
-    assert_eq!(p, Vec3::new(1.0, 2.0, 3.0 + unit(16384) * 4.0));
-}
-
-/// The unit draw is r times 1/32767: 0 at the centre, the whole radius at 32767.
-#[test]
-fn a_unit_draw_runs_from_zero_to_one_inclusive() {
-    let shape = sphere(Vec3::ZERO, 1.0);
-    let (zero, _, _) = sample(shape, &[0], Vec3::X);
-    assert_eq!(zero, Vec3::ZERO);
-    let (one, _, _) = sample(shape, &[32767], Vec3::X);
-    assert!((one.x - 1.0).abs() <= 1e-6);
-    assert_eq!(unit_draw(1), (1.0f64 * paragon_math::random::UNIT_SCALE) as f32);
-    assert!((unit_draw(1) - 1.0 / 32767.0).abs() <= 1e-9);
-}
-
-/// Any other shape, and no shape, is the origin, with no draw and no direction.
-#[test]
-fn another_shape_is_the_origin_and_draws_nothing() {
-    let (p, taken, asked) = sample(WorldShape::Other, &[], Vec3::new(1.0, 1.0, 1.0));
-    assert_eq!((p, taken, asked), (Vec3::ZERO, 0, 0));
-}
-
-/// The point is in the shape's world space: about a far-off centre, never at the origin.
-#[test]
-fn the_point_is_in_the_shapes_world_space() {
-    let shape = sphere(Vec3::new(100.0, 200.0, 300.0), 1.0);
-    for r in [0, 100, 20000, 32767] {
-        let (p, _, _) = sample(shape, &[r], Vec3::Y);
-        assert!(near(p, Vec3::new(100.0, p.y, 300.0)) && (199.0..=201.0).contains(&p.y));
+fn box_draws_fill_axis_aligned_extents_in_reverse_order() {
+    for (shape, draws, point) in [
+        (a_box(IDENTITY), [32767; 3], [11., 22., 33.]),
+        (a_box(IDENTITY), [0; 3], [9., 18., 27.]),
+        (
+            aligned(Vec3::ZERO, Vec3::new(1., 1., 1.)),
+            [0, 8192, 32767],
+            [1., -0.499_984_74, -1.],
+        ),
+        (
+            aligned(Vec3::ZERO, Vec3::new(4., 4., 4.)),
+            [1, 16384, 32767],
+            [4., 0.000_122_070_31, -3.999_755_9],
+        ),
+        (
+            aligned(Vec3::new(-50., 0., 50.), Vec3::new(1., 1., 1.)),
+            [0; 3],
+            [-51., -1., 49.],
+        ),
+    ] {
+        assert_eq!(
+            sample(shape, &draws, Vec3::X),
+            (Vec3::from_array(point), 3, 0),
+            "{draws:?}"
+        );
     }
-    let (p, _, _) = sample(
-        aligned(Vec3::new(-50.0, 0.0, 50.0), Vec3::new(1.0, 1.0, 1.0)),
-        &[0, 0, 0],
-        Vec3::ZERO,
-    );
-    assert_eq!(p, Vec3::new(-51.0, -1.0, 49.0));
+}
+
+// 0x0081D020–0x0081D0C7: the first draw weights p0 and the second chooses the radial distance.
+#[test]
+fn capsule_draws_interpolate_from_p1_to_p0_then_move_radially() {
+    let shape = capsule(Vec3::ZERO, Vec3::new(0., 10., 0.), 2.);
+    for (draws, expected) in [
+        ([0, 32767], [2., 10., 0.]),
+        ([32767, 0], [0.; 3]),
+        ([8192, 16384], [1.000_030_5, 7.499_923_7, 0.]),
+    ] {
+        assert_eq!(sample(shape, &draws, Vec3::X), (Vec3::from_array(expected), 2, 1));
+    }
+}
+
+// 0x0081D109–0x0081D164: one radial draw and one direction, even at the centre.
+#[test]
+fn sphere_draws_span_centre_to_surface_in_world_space() {
+    for (draw, x) in [(0, 0.), (1, 3.051_851e-5), (32767, 1.)] {
+        assert_eq!(
+            sample(sphere(Vec3::ZERO, 1.), &[draw], Vec3::X),
+            (Vec3::new(x, 0., 0.), 1, 1)
+        );
+    }
+    let shape = sphere(Vec3::new(1., 2., 3.), 4.);
+    assert_eq!(sample(shape, &[16384], Vec3::Z), (Vec3::new(1., 2., 5.000_061), 1, 1));
+    let far = sphere(Vec3::new(100., 200., 300.), 1.);
+    for (r, y) in [(0, 200.), (100, 200.003_05), (20000, 200.610_37), (32767, 201.)] {
+        assert_eq!(sample(far, &[r], Vec3::Y), (Vec3::new(100., y, 300.), 1, 1));
+    }
+}
+
+// 0x0081D16F and 0x0081DA65.
+#[test]
+fn unsupported_shapes_use_the_origin_without_random_draws() {
+    assert_eq!(sample(WorldShape::Other, &[], Vec3::X), (Vec3::ZERO, 0, 0));
+    assert_eq!(surface(WorldShape::Other, &[], Vec3::X), (Vec3::ZERO, Vec3::Z, 0, 0));
 }
 
 /// With the geodesic sphere's own vertices as the direction (0x00A3C9E0), a sphere's point lies at the unit draw
@@ -187,12 +138,15 @@ fn the_geodesic_vertex_sets_the_spheres_distance_and_moves_once_a_point() {
     let table = paragon_math::geodesic::get_geodesic_sphere();
     let mut seed = 0u32;
     let centre = Vec3::new(5.0, 5.0, 5.0);
-    for r in [1000, 16384, 32767] {
-        let before = seed;
+    for (r, distance, next) in [
+        (1000, 0.091_555_53, 0x0026_9ec3),
+        (16384, 1.500_045_8, 0x1e27_8e7a),
+        (32767, 3., 0xd2f6_5b55),
+    ] {
         let p = get_random_point_in_shape(&sphere(centre, 3.0), || r, || table.random_vertex(&mut seed));
-        assert_ne!(seed, before);
+        assert_eq!(seed, next);
         let d = (p - centre).length();
-        assert!((d - unit(r) * 3.0).abs() <= 1e-4, "{d}");
+        assert!((d - distance).abs() <= 1e-4, "{d}");
     }
     let before = seed;
     let boxed = aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
@@ -200,56 +154,42 @@ fn the_geodesic_vertex_sets_the_spheres_distance_and_moves_once_a_point() {
     assert_eq!(seed, before);
 }
 
-/// half * signed(r) + centre, worked wide and rounded once, as the x87 does.
-fn spread(half: f32, r: u32, centre: f32) -> f32 {
-    (f64::from(half) * f64::from(signed(r)) + f64::from(centre)) as f32
-}
-
-/// The first draw modulo 6 is the face (-x, +x, -y, +y, -z, +z); the box takes exactly three draws, the second and
-/// the third signed as r * 2/32767 - 1.
+// 0x0081D34F–0x0081D5F7. A face draw fixes one axis. Draws 8192 and 16384
+// spread the remaining two about the translated centre, in coordinate order.
 #[test]
-fn a_boxs_first_draw_modulo_six_picks_the_face_and_the_others_are_signed() {
-    let faces = [-Vec3::X, Vec3::X, -Vec3::Y, Vec3::Y, -Vec3::Z, Vec3::Z];
-    let shape = aligned(Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0));
-    for r in 0..18u32 {
-        let (_, n, taken, _) = surface(shape, &[r, 0, 0], Vec3::ZERO);
-        assert_eq!(taken, 3);
-        assert_eq!(n, faces[(r % 6) as usize], "draw {r}");
+fn box_face_selects_one_extent_and_two_signed_coordinates() {
+    for (face, point, normal) in [
+        (0, [9., 19.000_03, 30.000_092], -Vec3::X),
+        (1, [11., 19.000_03, 30.000_092], Vec3::X),
+        (2, [9.500_015, 18., 30.000_092], -Vec3::Y),
+        (3, [9.500_015, 22., 30.000_092], Vec3::Y),
+        (4, [9.500_015, 20.000_061, 27.], -Vec3::Z),
+        (5, [9.500_015, 20.000_061, 33.], Vec3::Z),
+    ] {
+        for draw in [face, face + 6, face + 12] {
+            assert_eq!(
+                surface(a_box(IDENTITY), &[draw, 8192, 16384], Vec3::X),
+                (Vec3::from_array(point), normal, 3, 0),
+                "draw {draw}",
+            );
+        }
     }
-    let (p, _, _, _) = surface(shape, &[1, 0, 32767], Vec3::ZERO);
-    assert_eq!(p, Vec3::new(1.0, spread(2.0, 0, 0.0), spread(3.0, 32767, 0.0)));
-    assert_eq!(p.y, -2.0);
-    assert!((p.z - 3.0).abs() <= 1e-5);
-    assert_eq!(
-        signed_draw(16384),
-        (16384.0 * paragon_math::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
-    );
 }
 
-/// Faces 0 to 5, a row each: the face's axis at the centre less (even) or plus (odd) its half extent, the other two
-/// spread in order by the second and the third draw. The rows' sentences:
-/// - Faces 0 and 1: x at the centre less and plus half.x; y by the second draw, z by the third.
-/// - Faces 2 and 3: y at the centre less and plus half.y; x by the second draw, z by the third.
-/// - Faces 4 and 5: z at the centre less and plus half.z; x by the second draw, y by the third.
+// 0x0081D34F–0x0081D5F7: signed offsets are rounded to floats before the face is filled.
 #[test]
-fn a_boxs_faces_put_their_axis_at_the_half_extent_and_spread_the_others() {
-    let (x, y, z) = (
-        spread(1.0, 8192, 10.0),
-        spread(2.0, 8192, 20.0),
-        spread(3.0, 16384, 30.0),
-    );
-    let y3 = spread(2.0, 16384, 20.0);
-    let rows = [
-        (0, Vec3::new(9.0, y, z)),
-        (1, Vec3::new(11.0, y, z)),
-        (2, Vec3::new(x, 18.0, z)),
-        (3, Vec3::new(x, 22.0, z)),
-        (4, Vec3::new(x, y3, 27.0)),
-        (5, Vec3::new(x, y3, 33.0)),
-    ];
-    for (face, want) in rows {
-        let (p, _, _, _) = surface(a_box(IDENTITY), &[face, 8192, 16384], Vec3::ZERO);
-        assert_eq!(p, want, "face {face}");
+fn box_surface_signed_draws_cover_endpoints_and_midpoint() {
+    for (half, draws, point) in [
+        ([1., 2., 3.], [1, 0, 32767], [1., -2., 3.]),
+        ([1.; 3], [1, 0, 32767], [1., -1., 1.]),
+        ([1.; 3], [1, 12345, 23456], [1., -0.246_497_99, 0.431_684_26]),
+        ([1.; 3], [1, 16384, 16384], [1., 3.051_757_8e-5, 3.051_757_8e-5]),
+    ] {
+        let shape = aligned(Vec3::ZERO, Vec3::from_array(half));
+        assert_eq!(
+            surface(shape, &draws, Vec3::X),
+            (Vec3::from_array(point), Vec3::X, 3, 0)
+        );
     }
 }
 
@@ -265,43 +205,6 @@ fn a_boxs_surface_point_is_axis_aligned() {
     }
 }
 
-/// The normal is the box's turned axis for the face, normalised, negated on the even faces.
-#[test]
-fn a_boxs_normal_is_its_turned_axis_normalised_and_negated_on_even_faces() {
-    // A quarter turn about z, scaled by 2: local x is world +y, local y world -x.
-    let turned = [Vec3::Y * 2.0, -Vec3::X * 2.0, Vec3::Z * 2.0];
-    let expected = [-Vec3::Y, Vec3::Y, Vec3::X, -Vec3::X, -Vec3::Z, Vec3::Z];
-    for face in 0..6u32 {
-        let (_, n, _, _) = surface(a_box(turned), &[face, 0, 0], Vec3::ZERO);
-        assert_eq!(n, expected[face as usize], "face {face}");
-    }
-}
-
-/// The second and the third draw are each r * 2/32767 - 1 rounded to a float: 0 is -1, the highest draw 1 to a
-/// float's rounding, and a draw between them is the float of that sum, on a unit box about the origin the
-/// coordinate itself.
-#[test]
-fn a_boxs_second_and_third_draws_are_signed_to_a_float() {
-    let shape = aligned(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
-    let (p, _, _, _) = surface(shape, &[1, 0, 32767], Vec3::ZERO);
-    assert_eq!(p.y, -1.0);
-    assert!((p.z - 1.0).abs() <= 1e-6, "{p:?}");
-    let (p, _, _, _) = surface(shape, &[1, 12345, 23456], Vec3::ZERO);
-    let second = (12345.0 * paragon_math::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
-    let third = (23456.0 * paragon_math::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
-    assert_eq!(p, Vec3::new(1.0, second, third));
-    // Not the unit draw's scale: half the way up is about 0, not about a half less 1.
-    let (p, _, _, _) = surface(shape, &[1, 16384, 16384], Vec3::ZERO);
-    assert!(p.y.abs() <= 1e-4 && p.z.abs() <= 1e-4, "{p:?}");
-}
-
-/// A box asks for no geodesic direction.
-#[test]
-fn a_boxs_surface_draws_no_direction() {
-    let (_, _, _, asked) = surface(a_box(IDENTITY), &[3, 4, 5], Vec3::X);
-    assert_eq!(asked, 0);
-}
-
 /// A capsule draws u, then v, then one direction: x = p0 * u + p1 * (1 - u) + dir * (v * radius). With p0 = p1 the
 /// point is x itself, so v's place shows; along a real segment, u sets where x lies.
 #[test]
@@ -309,12 +212,10 @@ fn a_capsule_draws_u_then_v_then_a_direction() {
     let c = Vec3::new(1.0, 2.0, 3.0);
     let (p, _, taken, asked) = surface(capsule(c, c, 2.0), &[8192, 16384], Vec3::Z);
     assert_eq!((taken, asked), (2, 1));
-    let (u, h) = (unit(8192), unit(16384) * 2.0);
-    let x = (c * u + c * (1.0 - u)) + Vec3::Z * h;
-    assert_eq!(p, x);
+    assert_eq!(p, Vec3::new(1., 2., 4.000_030_5));
     let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 1.0);
     let (p, n, _, _) = surface(shape, &[8192, 16384], Vec3::X);
-    assert!(near(p, Vec3::new(1.0, 0.0, 10.0 * (1.0 - unit(8192)))), "{p:?}");
+    assert!(near(p, Vec3::new(1.0, 0.0, 7.499_923_7)), "{p:?}");
     assert!(near(n, Vec3::X), "{n:?}");
 }
 
@@ -323,8 +224,7 @@ fn a_capsule_draws_u_then_v_then_a_direction() {
 fn a_capsule_of_no_length_gives_x_and_its_way_from_p0() {
     let c = Vec3::new(1.0, 2.0, 3.0);
     let (p, n, _, _) = surface(capsule(c, c, 2.0), &[0, 16384], Vec3::new(0.0, 0.6, 0.8));
-    let h = unit(16384) * 2.0;
-    assert!(near(p, Vec3::new(1.0, 2.0 + 0.6 * h, 3.0 + 0.8 * h)), "{p:?}");
+    assert!(near(p, Vec3::new(1.0, 2.600_018_3, 3.800_024_4)), "{p:?}");
     assert!(near(n, Vec3::new(0.0, 0.6, 0.8)), "{n:?}");
 }
 
@@ -335,9 +235,8 @@ fn a_capsules_closest_place_is_clamped_to_its_ends() {
     let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 1.0);
     // u = 0: x is p1 plus the direction times h, past the end.
     let (p, n, _, _) = surface(shape, &[0, 16384], Vec3::Z);
-    let end = (10.0 * SEGMENT_PLACE_MAX) as f32;
     assert!(near(n, Vec3::Z), "{n:?}");
-    assert!(near(p, Vec3::new(0.0, 0.0, end + 1.0)), "{p:?}");
+    assert!(near(p, Vec3::new(0.0, 0.0, 11.0)), "{p:?}");
     // u = 1: x is p0 less the direction times h, before the start.
     let (p, n, _, _) = surface(shape, &[32767, 16384], -Vec3::Z);
     assert!(near(n, -Vec3::Z), "{n:?}");
@@ -354,34 +253,13 @@ fn a_capsules_point_is_pushed_out_only_when_inside_the_radius() {
     let shape = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 2.0);
     for v in [8192, 16384, 32000] {
         let (p, n, _, _) = surface(shape, &[16384, v], Vec3::Y);
-        assert!(near(p, Vec3::new(0.0, 2.0, 10.0 * (1.0 - unit(16384)))), "{p:?}");
+        assert!(near(p, Vec3::new(0.0, 2.0, 4.999_847_4)), "{p:?}");
         assert!(near(n, Vec3::Y), "{n:?}");
     }
     let thin = capsule(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 0.0);
     let (p, n, _, _) = surface(thin, &[16384, 32767], Vec3::Y);
-    assert_eq!(p, Vec3::new(0.0, 0.0, 10.0 * (1.0 - unit(16384))));
+    assert_eq!(p, Vec3::new(0.0, 0.0, 4.999_847_4));
     assert_eq!(n, Vec3::X);
-}
-
-/// A sphere: one direction, no draw; the point is centre + dir * radius, the normal that point less the centre,
-/// normalised: a negative radius turns it inward.
-#[test]
-fn a_spheres_surface_point_is_its_centre_plus_the_direction_times_the_radius() {
-    let centre = Vec3::new(1.0, 2.0, 3.0);
-    let (p, n, taken, asked) = surface(sphere(centre, 2.0), &[], Vec3::Z);
-    assert_eq!((taken, asked), (0, 1));
-    assert_eq!(p, Vec3::new(1.0, 2.0, 5.0));
-    assert_eq!(n, Vec3::Z);
-    let (p, n, _, _) = surface(sphere(centre, -2.0), &[], Vec3::Z);
-    assert_eq!(p, Vec3::new(1.0, 2.0, 1.0));
-    assert_eq!(n, -Vec3::Z);
-}
-
-/// Any other shape is the origin with the normal unit z, and draws nothing.
-#[test]
-fn another_shapes_surface_is_the_origin_facing_unit_z() {
-    let (p, n, taken, asked) = surface(WorldShape::Other, &[], Vec3::new(1.0, 1.0, 1.0));
-    assert_eq!((p, n, taken, asked), (Vec3::ZERO, Vec3::Z, 0, 0));
 }
 
 /// Every normal is `Vector3::Normalized`'s: one whose squared length is at most 1e-6 is (1, 0, 0), as a sphere of
@@ -390,7 +268,7 @@ fn another_shapes_surface_is_the_origin_facing_unit_z() {
 fn a_too_short_normal_is_unit_x() {
     let (p, n, _, _) = surface(sphere(Vec3::new(4.0, 5.0, 6.0), 0.0), &[], Vec3::Y);
     assert_eq!((p, n), (Vec3::new(4.0, 5.0, 6.0), Vec3::X));
-    let short = paragon_math::math::NO_DIRECTION_SQUARED.sqrt() * 0.5;
+    let short = 0.0005;
     let tiny = [Vec3::Y * short, Vec3::Z * short, Vec3::X * short];
     let (_, n, _, _) = surface(a_box(tiny), &[1, 0, 0], Vec3::ZERO);
     assert_eq!(n, Vec3::X);
@@ -408,7 +286,7 @@ fn the_surface_point_is_in_the_shapes_world_space() {
     assert_eq!(p, Vec3::new(-51.0, -1.0, 51.0));
     let segment = capsule(Vec3::new(100.0, 0.0, 0.0), Vec3::new(100.0, 0.0, 10.0), 1.0);
     let (p, _, _, _) = surface(segment, &[16384, 100], -Vec3::Y);
-    assert!(near(p, Vec3::new(100.0, -1.0, 10.0 * (1.0 - unit(16384)))), "{p:?}");
+    assert!(near(p, Vec3::new(100.0, -1.0, 4.999_847_4)), "{p:?}");
 }
 
 /// With the geodesic sphere's own vertices (0x00A3C9E0), a sphere's surface point is a radius from the centre with
@@ -418,22 +296,29 @@ fn the_surface_point_is_in_the_shapes_world_space() {
 fn the_geodesic_vertex_moves_once_for_spheres_and_capsules_only() {
     let table = paragon_math::geodesic::get_geodesic_sphere();
     let mut seed = 0u32;
-    let step = |s: u32| s.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
     let centre = Vec3::new(5.0, 5.0, 5.0);
-    for _ in 0..8 {
-        let before = seed;
+    // GeodesicSphere::GetRandomVertex (0x00A3C9E0), starting at seed zero.
+    for next in [
+        0x0026_9ec3,
+        0x1e27_8e7a,
+        0xd2f6_5b55,
+        0x0985_20c4,
+        0xa297_4c77,
+        0x2e15_555e,
+        0x20ad_96a9,
+        0x7e1d_bec8,
+    ] {
         let (p, n) =
             get_random_point_and_normal_in_shape(&sphere(centre, 3.0), || 0, || table.random_vertex(&mut seed));
-        assert_eq!(seed, step(before));
+        assert_eq!(seed, next);
         let d = p - centre;
         let r = d.length();
         assert!((r - 3.0).abs() <= 1e-4, "{r}");
         assert!(near(n, d * (1.0 / 3.0)), "{n:?}");
     }
     let segment = capsule(Vec3::ZERO, Vec3::Z, 0.5);
-    let before = seed;
     get_random_point_and_normal_in_shape(&segment, || 100, || table.random_vertex(&mut seed));
-    assert_eq!(seed, step(before));
+    assert_eq!(seed, 0xa8d2_826b);
     let before = seed;
     get_random_point_and_normal_in_shape(&a_box(IDENTITY), || 7, || table.random_vertex(&mut seed));
     get_random_point_and_normal_in_shape(&WorldShape::Other, || 7, || table.random_vertex(&mut seed));

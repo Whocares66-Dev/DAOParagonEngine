@@ -249,13 +249,14 @@ fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
 #[test]
 fn update_room_raises_the_point_by_the_objects_height() {
     let Some((install, g)) = tower() else { return };
-    let (probe, creature, _) = creature_and_waypoint([0.0; 3]);
-    let h = creature_height(&install, &probe, creature);
+    let (mut probe, creature, _) = creature_and_waypoint([0.0; 3]);
+    let h = creature_height(&install, &mut probe, creature);
     assert!(h > 0.0, "a creature's height: {h}");
     let z = where_a_raise_of(&g, h);
     let [x, y] = TOWER_FLOOR;
     let at = [x, y, z];
     let (mut w, creature, waypoint) = creature_and_waypoint(at);
+    assert_eq!(creature_height(&install, &mut w, creature), h);
     let area = w.place(creature).unwrap().area;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, CoreVec3::from_array(at));
     assert_eq!(
@@ -280,7 +281,7 @@ fn update_room_follows_the_object_where_it_moves() {
     let [x, y] = TOWER_FLOOR;
     let floor = g.height([x, y, 1.0]);
     let (mut w, creature, _) = creature_and_waypoint([x, y, floor]);
-    let h = creature_height(&install, &w, creature);
+    let h = creature_height(&install, &mut w, creature);
     let on = g.room_of(&w, creature);
     assert_eq!(on, Some(g.room_at([x, y, floor + h])));
     // Far enough under the floor that even the raised point is under it.
@@ -335,6 +336,7 @@ fn stationary_resize_invalidates_both_room_lookups() {
             true,
             w.model_state(id),
             w.creature(id),
+            None,
         )
     };
     let low = Some(g.room_at([x, y, z]));
@@ -346,4 +348,80 @@ fn stationary_resize_invalidates_both_room_lookups() {
     assert_eq!(parts(&w), high);
     w.creature_mut(id).unwrap().appearance_height = Some(1.0);
     assert_eq!(g.room_of(&w, id), low);
+}
+
+#[test]
+fn proof_room_probe_uses_zero_height_for_modelless_placeables() {
+    // CCObject::UpdateRoom 0x00695D70 adds exactly GetHeight(0) before RoomAt 0x005D1E00.
+    let install = Arc::new(Index::build(&std::env::temp_dir().join("empty-rooms"), None, None).unwrap());
+    let g = Ground::of(Collision::new(), true, false, &[], Default::default(), Some(install));
+    let (mut w, a, _) = two();
+    let area = w.place(a).unwrap().area;
+    let id = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
+    g.room_of(&w, id).unwrap();
+    let probe = g.0.rooms.lock().unwrap()[&id].0;
+    g.room_of_parts(
+        id,
+        w.get(id).unwrap(),
+        w.place(id).unwrap(),
+        true,
+        w.model_state(id),
+        None,
+        w.placeable(id),
+    )
+    .unwrap();
+    assert_eq!(g.0.rooms.lock().unwrap()[&id].0.z, probe.z);
+}
+
+/// A49's case (`157201bf2`): a body bag (`gen_ip_bodybag`, whose type names no model) snapped exactly onto the floor,
+/// fresh or decayed, probed by the room lookups. `CCObject::UpdateRoom` (0x00695D70) adds its `GetHeight(0)`: a fresh
+/// bag loads no model, 0; a decayed one has loaded its creature's corpse model (`InitBodyBagFromCreature` 0x007526F0
+/// over `GetBodyBagModelName` 0x0074CB80, the bone pile for apr_base row 1, which names none), so the top of that
+/// model's box (`GetModelTopHeight` 0x0074CC80) raises its probe. `IAreaLayout::RoomAt` (0x005D1E00) casts from 2 m
+/// above the probe down, so the floor under it is met and the bag is in the floor's room: the same room a point a
+/// metre above the floor finds, a room of the level's list. The 0.25 m floor the typed probe took before stood in for
+/// the missing box branch and a ray that could lose a floor it started on; with both ported, the exe's own rule finds
+/// the room and the floor is gone.
+#[test]
+fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
+    let Some(ground) = crate::test_support::shared_ground("lak303d") else {
+        return;
+    };
+    let (mut w, a, _) = two();
+    let area = w.place(a).unwrap().area;
+    for (x, y) in [(4.017, 3.053), (5.51, 4.92), (7.151, 6.859)] {
+        let floor = ground.ground_height([x, y, 10.0]).expect("the floor").point[2];
+        let room = ground.room_at([x, y, floor + 1.0]);
+        assert_ne!(room, LAYOUT_CHUNK, "a room of the level at ({x}, {y})");
+        for decayed in [false, true] {
+            let bag = w.add(
+                ObjectType::Placeable,
+                "gen_ip_bodybag",
+                "gen_ip_bodybag",
+                area,
+                CoreVec3::new(x, y, floor),
+            );
+            w.model_state_mut(bag).unwrap().appearance = 16;
+            let container = &mut w.placeable_mut(bag).unwrap().container;
+            container.is_body_bag = i32::from(!decayed);
+            container.body_bag_appearance = i32::from(decayed);
+            let typed = ground.room_of_parts(
+                bag,
+                w.get(bag).unwrap(),
+                w.place(bag).unwrap(),
+                true,
+                w.model_state(bag),
+                None,
+                w.placeable(bag),
+            );
+            assert_eq!(typed, Some(room), "decayed {decayed} at ({x}, {y})");
+            let probe = ground.0.rooms.lock().unwrap()[&bag].0.z;
+            if decayed {
+                assert!(probe > floor, "raised by the corpse model's box: {probe} over {floor}");
+            } else {
+                assert_eq!(probe, floor, "a fresh bag probed at the floor itself");
+            }
+            assert_eq!(ground.room_of(&w, bag), Some(room));
+        }
+    }
 }

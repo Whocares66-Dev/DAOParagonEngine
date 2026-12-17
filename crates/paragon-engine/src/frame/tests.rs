@@ -12,17 +12,28 @@ fn the_order_check_includes_standalone_world_resources() {
     assert_eq!(unordered_world_writers(app.world_mut(), Update).len(), 1);
 }
 
-/// The frame's tail on a frame clock whose step before and after its update is the one `real`, the world timer
-/// stopped while `time` is paused: the fade ([`advance_time_scale`]), then the animation manager's update
-/// ([`step_animation_clock`]); answers its game step.
+/// The frame's tail on a frame clock whose step before and after its update is the one `real`, the world timer's step
+/// `time`'s: the fade ([`advance_time_scale`]), then the animation manager's update ([`step_animation_clock`]); answers
+/// its game step.
 fn step_time_scale(scale: &mut TimeScale, animations: AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
-    advance_time_scale(scale, time.is_paused(), time, real);
+    advance_time_scale(scale, time, real);
     step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
 }
 
 /// [`step_time_scale`] with the animation manager unpaused.
 fn step(scale: &mut TimeScale, time: &mut Time<Virtual>, real: f32) -> f32 {
     step_time_scale(scale, AnimationPause::default(), time, real)
+}
+
+/// A whole frame of `real`: the world timer's advance at its head (none while `time` is paused), then [`step`].
+fn whole_frame(scale: &mut TimeScale, time: &mut Time<Virtual>, real: f32) -> f32 {
+    let advance = if time.is_paused() {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f32(real)
+    };
+    time.advance_by(advance);
+    step(scale, time, real)
 }
 
 /// `FrameUpdate` (0x005D7560) skips only the world timer's `Advance` while paused (0x005D757E) and gives the mode's
@@ -54,16 +65,15 @@ fn the_modes_clock_runs_while_the_world_is_paused() {
 }
 
 /// When the game is paused by any path, the world's clock shall step nothing from the next frame's head until the
-/// game is unpaused; the party picker's hold shall stand the clock with the game left unpaused.
+/// game is unpaused.
 /// [`SetWorldClocksStopped` 0x005D5540; FrameUpdate's `Advance` skipped while stopped, 0x005D757E; slot 18
 /// 0x005C5E80]
 #[test]
 fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
-    use crate::scripting::rules::{rules, rules_into, rules_mut};
+    use crate::scripting::rules::{rules_into, rules_mut};
     let mut app = App::new();
     rules_into(app.world_mut(), paragon_core::world::World::default());
     app.add_plugins(bevy::time::TimePlugin)
-        .init_resource::<ClockHolds>()
         .add_systems(First, follow_pause.before(bevy::time::TimeSystems));
     let stands = |app: &App| {
         let clock = app.world().resource::<Time<Virtual>>();
@@ -71,16 +81,12 @@ fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
     };
     app.update();
     assert!(!stands(&app).0, "running");
-    rules_mut(app.world_mut()).set_paused(true);
+    rules_mut(app.world_mut()).set_paused(true, false);
     app.update();
     assert_eq!(stands(&app), (true, true), "paused: the frame steps nothing");
-    rules_mut(app.world_mut()).set_paused(false);
+    rules_mut(app.world_mut()).set_paused(false, false);
     app.update();
     assert!(!stands(&app).0, "unpaused");
-    app.world_mut().resource_mut::<ClockHolds>().picker = true;
-    app.update();
-    assert_eq!(stands(&app), (true, true), "the picker holds the clock");
-    assert!(!rules(app.world()).paused(), "and pauses no game");
 }
 
 /// While a frame's update runs, the frame clock shall answer the step its last update left, and after `FrameStep`
@@ -161,7 +167,7 @@ fn a_scale_set_this_frame_steps_the_animation_this_frame_and_the_world_the_next(
     scale.animation_event("0.5", 7);
     let mut time = Time::<Virtual>::default();
     assert_eq!(time.relative_speed(), 1.0);
-    let stepped = step(&mut scale, &mut time, 0.016);
+    let stepped = whole_frame(&mut scale, &mut time, 0.016);
     // The fade has begun to move (0x005CC4D0), so the scale is below 1 already: the clips take it now.
     assert!(scale.current() < 1.0);
     assert!((stepped - 0.016 * scale.current()).abs() < 1e-7, "{stepped}");
@@ -201,9 +207,9 @@ fn the_fade_advances_by_the_frames_seconds() {
     let mut scale = TimeScale::default();
     scale.set_time_scale(0.5, 1.0, None);
     let mut time = Time::<Virtual>::default();
-    step(&mut scale, &mut time, 0.5);
+    whole_frame(&mut scale, &mut time, 0.5);
     assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
-    step(&mut scale, &mut time, 0.5);
+    whole_frame(&mut scale, &mut time, 0.5);
     assert!((scale.current() - 0.5).abs() < 1e-6, "{}", scale.current());
 }
 
@@ -215,52 +221,25 @@ fn a_paused_game_holds_the_fade() {
     scale.set_time_scale(0.5, 1.0, None);
     let mut time = Time::<Virtual>::default();
     time.pause();
-    step(&mut scale, &mut time, 0.5);
-    step(&mut scale, &mut time, 0.5);
+    whole_frame(&mut scale, &mut time, 0.5);
+    whole_frame(&mut scale, &mut time, 0.5);
     assert!((scale.current() - 1.0).abs() < 1e-6, "{}", scale.current());
     time.unpause();
-    step(&mut scale, &mut time, 0.5);
+    whole_frame(&mut scale, &mut time, 0.5);
     assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
 }
 
-/// `FrameUpdate` (0x005D77C8 to 0x005D77D9): a fade value of 0 or more is stored as the world timer's speed
-/// (+0x54), 0 itself included (`TEST AH, 0x1`: only a value under 0 jumps the store).
+/// FrameUpdate (0x005D7560, 0x005D77C8..0x005D77F6) skips negative world speeds but always scales animation.
 #[test]
-fn a_scale_of_zero_or_more_is_the_worlds_speed() {
+fn frame_scale_controls_world_and_animation_clocks() {
     let mut scale = TimeScale::default();
     let mut time = Time::<Virtual>::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.25);
-    scale.set_time_scale(0.0, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.0);
-}
-
-/// `FrameUpdate` (0x005D77D1): a fade value under 0 jumps over the store, so the world timer keeps the speed it
-/// had.
-#[test]
-fn a_scale_under_zero_leaves_the_worlds_speed() {
-    let mut scale = TimeScale::default();
-    let mut time = Time::<Virtual>::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    scale.set_time_scale(-0.5, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.25);
-}
-
-/// `FrameUpdate` (0x005D77E0 to 0x005D77F6) hands the animation manager the fade's value after the sign test's two
-/// ways have joined: the clips' step of the frame is scaled by it whether it went to the world timer or not.
-#[test]
-fn the_animation_takes_the_scale_whatever_its_sign() {
-    let mut scale = TimeScale::default();
-    let mut time = Time::<Virtual>::default();
-    let animations = AnimationPause::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
-    scale.set_time_scale(-0.5, 0.0, None);
-    assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+    for (factor, speed, animation) in [(0.25, 0.25, 0.004), (-0.5, 0.25, -0.008), (0.0, 0.0, 0.0)] {
+        scale.set_time_scale(factor, 0.0, None);
+        let dt = step(&mut scale, &mut time, 0.016);
+        assert_eq!(time.relative_speed(), speed, "scale {factor}");
+        assert!((dt - animation).abs() < 1e-7, "scale {factor}: {dt}");
+    }
 }
 
 /// The world's clock as the app starts it and the machine's, which has been read once.
@@ -516,4 +495,35 @@ fn mod_stages_bracket_world_pass_between_input_and_mode_update() {
         app.world().resource::<Log>().0,
         vec!["input", "pre_mod", "world_pass", "post_mod", "mode"]
     );
+}
+
+/// GUIPartyPicker::OnShow (0x0072B5B0) lifts pause. FrameUpdate (0x005D7560) advances the timer
+/// before GameModeController::Update (0x00641F90) skips the world pass.
+#[test]
+fn ecs_proof_party_picker_advances_world_timer_without_running_ai() {
+    use crate::scripting::rules::{rules, rules_into, rules_mut};
+    use paragon_core::gui::GameMode;
+
+    let mut app = App::new();
+    rules_into(app.world_mut(), paragon_core::world::World::default());
+    let world = rules_mut(app.world_mut());
+    world.set_game_mode(GameMode::PartyPicker, false);
+    world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
+    assert!(!world.game_mode_controller().runs_world());
+    paragon_core::gui::panels::party::kept_pause_lifted(world);
+    assert!(!world.paused());
+    app.add_plugins(bevy::time::TimePlugin)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .add_systems(First, follow_pause.before(bevy::time::TimeSystems))
+        .add_systems(Update, |world: &mut World| {
+            let elapsed = world.resource::<Time>().elapsed_secs_f64();
+            rules_mut(world).advance_clock(elapsed);
+        });
+    app.update();
+    let before = rules(app.world()).clock().world_ms();
+    app.update();
+    assert_eq!(rules(app.world()).clock().world_ms() - before, 50);
 }

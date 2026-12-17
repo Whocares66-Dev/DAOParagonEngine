@@ -10,7 +10,7 @@ use crate::world::state::tests_support::ask_conversation;
 /// A world in `start` entered over a game paused as `paused` says.
 fn entered_over(start: GameMode, paused: bool) -> World {
     let mut w = world();
-    assert!(w.set_paused(paused));
+    assert!(w.set_paused(paused, false));
     enter(&mut w, start);
     w
 }
@@ -30,7 +30,7 @@ struct Pause {
 fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     #[rustfmt::skip]
     let cases = [
-        Pause { case: "entered unpaused, paused by the host", paused_before: false, during: true, after: false },
+        Pause { case: "entered unpaused", paused_before: false, during: true, after: false },
         Pause { case: "entered paused", paused_before: true, during: true, after: true },
     ];
     for Pause {
@@ -41,13 +41,53 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     } in cases
     {
         let mut w = entered_over(GameMode::Gui, paused_before);
-        // The pause over a panel is the host's (scene_host.rs), the GUI mode keeping only what it found.
-        assert!(w.set_paused(during));
+        assert_eq!(w.paused(), during, "{case}: Enter pauses immediately");
         assert!(w.finish_gui_mode());
         w.update_game_mode(&mut NoHost);
         assert_eq!(mode(&w), GameMode::Explore, "{case}");
         assert_eq!(w.paused(), after, "{case}");
     }
+}
+
+/// When the GUI mode is left, its leave shall tell the screens to pop every full-screen screen, and turn the tutorials
+/// off only where there is a module. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens behind +0x95, SetEnabled(0)
+/// behind GetModule]
+#[test]
+fn leaving_the_gui_mode_pops_the_screens_and_turns_the_tutorials_off_only_with_a_module() {
+    for module in [true, false] {
+        let mut w = world_in(GameMode::Gui);
+        if !module {
+            let m = w.module();
+            w.destroy(m);
+        }
+        w.forget_told::<crate::gui::PopAllFullScreens>();
+        w.interface_mut().tutorials.enabled = true;
+        w.ask_mode(GameMode::Fixed, true);
+        w.finish_gui_mode();
+        w.update_game_mode(&mut NoHost);
+        assert_eq!(mode(&w), GameMode::Fixed, "module {module}");
+        assert_eq!(w.interface().tutorials.enabled, !module, "module {module}");
+        assert_eq!(
+            w.take_told::<crate::gui::PopAllFullScreens>().len(),
+            1,
+            "module {module}"
+        );
+    }
+}
+
+/// When a load takes the world map up as its screen (the world map's scene shown, a journey under way), the GUI mode's
+/// leave shall pop nothing. [GameModeLoading::UseWorldMapAsScreen 0x006C6060: +0x95 cleared at 0x006C60A8;
+/// GameModeGUI::Leave 0x007188C0]
+#[test]
+fn a_gui_mode_whose_pop_a_world_map_load_cleared_pops_nothing() {
+    let mut w = world_in(GameMode::Gui);
+    w.forget_told::<crate::gui::PopAllFullScreens>();
+    w.mode_states_mut().gui.pop_full_screens_on_leave = false;
+    w.ask_mode(GameMode::Fixed, true);
+    w.finish_gui_mode();
+    w.update_game_mode(&mut NoHost);
+    assert_eq!(mode(&w), GameMode::Fixed);
+    assert!(w.take_told::<crate::gui::PopAllFullScreens>().is_empty());
 }
 
 /// When a panel is opened while the GUI mode is current, the GUI mode shall never be entered again: no event 60, and
@@ -57,7 +97,7 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
 fn a_second_panel_is_no_second_enter() {
     let mut w = entered_over(GameMode::Gui, false);
     due_events(&mut w);
-    assert!(w.set_paused(true));
+    assert!(w.paused());
     w.ask_gui_mode();
     update(&mut w, 1.0);
     assert!(mode_changes(&due_events(&mut w)).is_empty());
@@ -166,9 +206,25 @@ fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     w.interface_mut().can_level_up.insert(hero);
     w.interface_mut().auto_level_up.insert(hero, 1);
     enter(&mut w, GameMode::Combat);
-    assert!(w.interface().auto_level_requests.is_empty(), "combat");
+    assert!(w.interface().auto_level_count.is_none(), "combat");
     enter(&mut w, GameMode::Explore);
-    assert_eq!(w.interface().auto_level_requests, [hero], "explore");
+    assert_eq!(
+        w.interface().auto_level_count,
+        Some(w.party_state().membership.active().len()),
+        "explore"
+    );
+}
+
+/// When Explore or Combat is entered, the camera's retarget shall set the steering's reset, which nothing clears.
+/// [GameModeExplore::RetargetCamera 0x0070BDF0 at 0x0070E863: FlagSteeringReset 0x0070AB00]
+#[test]
+fn entering_explore_or_combat_flags_the_steering_reset() {
+    let mut w = world();
+    w.game_mode_controller_mut().steering_reset = false;
+    enter(&mut w, GameMode::Combat);
+    assert!(w.game_mode_controller().steering_reset, "combat");
+    enter(&mut w, GameMode::Gui);
+    assert!(w.game_mode_controller().steering_reset, "kept");
 }
 
 /// While the party's auto level-up walks its members, each member shall be tested when its turn comes, after the member
@@ -250,7 +306,7 @@ fn a_trainings_pause_refuses_the_hosts_unpause() {
     let mut w = world_in(GameMode::Combat);
     w.interface_mut().training_mode = SESSION;
     enter(&mut w, GameMode::Explore);
-    assert!(!w.set_paused(false));
+    assert!(!w.set_paused(false, false));
     assert!(w.paused());
 }
 
@@ -297,7 +353,7 @@ fn leaving_explore_for_a_load_turns_the_tutorials_off_unless_it_is_a_save() {
 struct Slots {
     case: &'static str,
     start: GameMode,
-    entered: fn(&mut World),
+    ask: fn(&mut World),
     released: bool,
 }
 
@@ -309,24 +365,29 @@ fn a_scenes_enter_lets_the_partys_area_slots_go() {
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
-        Slots { case: "explore", start: Combat, entered: |w| enter(w, Explore), released: false },
-        Slots { case: "a cut", start: Explore, entered: |w| enter(w, Cutscene), released: true },
-        Slots { case: "a conversation", start: Explore, entered: |w| enter(w, Dialog), released: true },
-        Slots { case: "explore after a cut", start: Cutscene, entered: |w| { assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: false },
-        Slots { case: "a cut following a cut", start: Cutscene, entered: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: true },
+        Slots { case: "explore", start: Combat, ask: |w| w.set_game_mode(Explore, true), released: false },
+        Slots { case: "a cut", start: Explore, ask: |w| w.load_cutscene("cut".into(), Vec::new()), released: true },
+        Slots { case: "a conversation", start: Explore, ask: ask_conversation, released: true },
+        Slots { case: "explore after a cut", start: Cutscene, ask: |w| assert!(w.mark_cutscene_finished()), released: false },
+        Slots { case: "a cut following a cut", start: Cutscene, ask: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); }, released: true },
     ];
     for Slots {
         case,
         start,
-        entered,
+        ask,
         released,
     } in cases
     {
         let mut w = world_in(start);
-        area_slots_released(&mut w);
-        entered(&mut w);
-        assert_eq!(area_slots_released(&mut w), released, "{case}");
-        assert!(!area_slots_released(&mut w), "{case}: taken once");
+        ask(&mut w);
+        let switch = w.update_game_mode(&mut NoHost).expect(case);
+        assert_eq!(switch.entered.releases_party_area_slots(), released, "{case}");
+        assert_eq!(
+            mode_changes(&due_events(&mut w)),
+            [(switch.entered as i32, start as i32)],
+            "{case}"
+        );
+        assert_eq!(w.update_game_mode(&mut NoHost), None, "{case}: published once");
     }
 }
 
@@ -391,7 +452,7 @@ fn a_start_up_movie_returns_to_the_start_menu_once() {
     {
         let mut w = world_in(GameMode::Movie);
         w.interface_mut().movie.return_to_start_menu = start_up;
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         w.finish_movie();
         w.finish_movie();
         assert_eq!(w.paused(), paused_after, "{case}");
@@ -580,14 +641,11 @@ fn entering_the_gui_mode_pauses_clears_finished_and_becomes_interruptible() {
 /// asked. [GameModePregame::Enter 0x0064CB50; IsInterruptible 0x004137C0; CClientExoApp::ReturnToStartMenu 0x005DD310]
 #[test]
 fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_unpauses() {
-    use crate::gui::mode_effects::{
-        CreditEntry, credits_file_name, handle_message_refresh_credit_entries_message,
-        handle_message_show_credits_message, return_to_start_menu_credits_name,
-    };
+    use crate::gui::mode_effects::return_to_start_menu_credits_name;
     use crate::input::{modes::Slot, tables::Group};
 
     let mut w = world();
-    assert!(w.set_paused(true));
+    assert!(w.set_paused(true, false));
     w.module_lists_mut().module_name = "My Campaign".into();
     w.return_to_start_menu(false);
     assert!(!w.paused(), "ReturnToStartMenu unpauses immediately");
@@ -614,7 +672,6 @@ fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_un
         w.pregame_asked().map(|d| (d.scene, d.credits_module.clone())),
         Some((62, Some("My Campaign".into())))
     );
-    assert_eq!(credits_file_name("My Campaign", "en-us"), "mycampaign_en-us.cre");
     assert_eq!(
         return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |f| f == "mycampaign_en-us.cre"),
         "mycampaign_en-us.cre"
@@ -623,34 +680,4 @@ fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_un
         return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |_| false),
         "dao_en-us.cre"
     );
-
-    let entries = handle_message_refresh_credit_entries_message(
-        "DAO",
-        &[("Awakening", "Awakening"), ("No Credits", "None")],
-        "en-us",
-        |f| f == "awakening_en-us.cre",
-    );
-    assert_eq!(
-        entries,
-        [
-            CreditEntry {
-                title: "DAO".into(),
-                file_name: "dao_en-us.cre".into(),
-            },
-            CreditEntry {
-                title: "Awakening".into(),
-                file_name: "awakening_en-us.cre".into(),
-            },
-        ]
-    );
-    assert_eq!(
-        handle_message_show_credits_message(&entries, 0),
-        Some(("dao_en-us.cre", false))
-    );
-    assert_eq!(
-        handle_message_show_credits_message(&entries, 1),
-        Some(("awakening_en-us.cre", true))
-    );
-    assert_eq!(handle_message_show_credits_message(&entries, 2), None);
-    assert_eq!(handle_message_show_credits_message(&entries, -1), None);
 }

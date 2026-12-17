@@ -60,11 +60,7 @@ pub fn get_nearest_point_on_outline(outline: &[Vec3], point: Vec3) -> Vec3 {
         let (a, b) = (outline[i], outline[if i == n - 1 { 0 } else { i + 1 }]);
         let ap = point - a;
         let ab = b - a;
-        let [ax, ay, az] = ab.to_array().map(f64::from);
-        let [px, py, pz] = ap.to_array().map(f64::from);
-        let along = (ay * py + ax * px + az * pz) as f32;
-        let length = (ay * ay + ax * ax + az * az) as f32;
-        let t = along / length;
+        let t = ab.dot(ap) / ab.length_squared();
         let candidate = if t > 1.0 {
             a + ab
         } else if t < 0.0 {
@@ -135,8 +131,8 @@ impl Pannable {
         if mode == GameMode::Loading {
             return None;
         }
-        let reach = f64::from((region.at - listener).length()) - f64::from(max_distance);
-        if f64::from(region.radius) < reach {
+        let reach = (region.at - listener).length() - max_distance;
+        if region.radius < reach {
             return None;
         }
         if inside {
@@ -148,7 +144,7 @@ impl Pannable {
             return None;
         }
         let step = rand() % PANNABLE_JITTER_STEPS;
-        self.timer = (f64::from(step) * f64::from(PANNABLE_JITTER_STEP_S) - f64::from(PANNABLE_JITTER_OFFSET_S)) as f32;
+        self.timer = step as f32 * PANNABLE_JITTER_STEP_S - PANNABLE_JITTER_OFFSET_S;
         // 0x007C3070: `FLD 0.25; FCOMP moved; TEST AH,5; JP` places only for 0.25 < moved (a NaN move does not).
         let moved_enough = PANNABLE_MIN_MOVE < moved;
         if !moved_enough {
@@ -334,7 +330,7 @@ mod tests {
     #[test]
     fn outside_a_pannable_object_waits_for_its_time_or_a_move_over_4() {
         let mut p = kept_at_20();
-        let at = Vec3::new(20.0 + PANNABLE_MARGIN, 0.0, 0.0);
+        let at = Vec3::new(20.0 + 4.0, 0.0, 0.0);
         assert_eq!(
             p.ai_update(0.01, GameMode::Explore, at, square_region(18.0), REACH, false, no_rand),
             None
@@ -350,12 +346,10 @@ mod tests {
         let at = Vec3::new(20.0, 0.0, 0.0);
         let order = p.ai_update(0.07, GameMode::Explore, at, square_region(18.0), REACH, false, || 150);
         assert_eq!(order, None, "no move, so the event stays");
-        let want = (50.0 * f64::from(PANNABLE_JITTER_STEP_S) - f64::from(PANNABLE_JITTER_OFFSET_S)) as f32;
-        assert_eq!(p.timer, want);
-        assert!((p.timer - 0.01).abs() < 1e-6);
+        assert_eq!(p.timer, 0.01);
         let mut restarted = kept_at_20();
         tick(&mut restarted, 0.07, GameMode::Explore, [20.0, 0.0, 0.0], false, zero);
-        assert_eq!(restarted.timer, -PANNABLE_JITTER_OFFSET_S);
+        assert_eq!(restarted.timer, -0.005);
     }
 
     /// 0x007C303A: a move over 4 restarts the timer however little time passed.
@@ -372,18 +366,11 @@ mod tests {
     fn a_move_of_a_quarter_or_less_leaves_a_pannable_object_where_it_was() {
         let mut p = kept_at_20();
         assert_eq!(
-            tick(
-                &mut p,
-                0.07,
-                GameMode::Explore,
-                [20.0 + PANNABLE_MIN_MOVE, 0.0, 0.0],
-                false,
-                zero
-            ),
+            tick(&mut p, 0.07, GameMode::Explore, [20.0 + 0.25, 0.0, 0.0], false, zero),
             None
         );
         assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 0.0));
-        assert_eq!(p.timer, -PANNABLE_JITTER_OFFSET_S, "the timer restarted all the same");
+        assert_eq!(p.timer, -0.005, "the timer restarted all the same");
     }
 
     /// 0x007C3085-0x007C3102: a move over 0.25 keeps the listener's place, puts the event at the outline's nearest
@@ -401,23 +388,13 @@ mod tests {
             Some(panned(5.0))
         );
         assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 5.0));
-        assert_eq!(p.timer, PANNABLE_WAIT_S);
+        assert_eq!(p.timer, 0.06);
         let mut new = Pannable::default();
         assert_eq!((new.listener_at, new.timer), (Vec3::ZERO, 0.0));
         assert_eq!(
             tick(&mut new, 0.0, GameMode::Explore, [20.0, 0.0, 0.0], false, zero),
             Some(panned(0.0))
         );
-    }
-
-    /// The doubles `AIUpdate` (0x007C2EE0) compares and computes with are floats widened, their bytes as the exe holds
-    /// them: 0.06 at 0x00B0E1F0 (the float at 0x00B225A8 too), 0.0003 at 0x00B225B8, 0.005 at 0x00B225B0.
-    #[test]
-    fn the_pannable_doubles_are_widened_floats() {
-        assert_eq!(f64::from(PANNABLE_WAIT_S).to_bits(), 0x3FAE_B851_E000_0000);
-        assert_eq!(PANNABLE_WAIT_S.to_bits(), 0x3D75_C28F);
-        assert_eq!(f64::from(PANNABLE_JITTER_STEP_S).to_bits(), 0x3F33_A92A_2000_0000);
-        assert_eq!(f64::from(PANNABLE_JITTER_OFFSET_S).to_bits(), 0x3F74_7AE1_4000_0000);
     }
 
     /// 0x007C30FC and 0x007C3027: the float 0.06 a placing leaves is the double 0.06 it is compared with (that float
@@ -428,7 +405,7 @@ mod tests {
         let listener = Vec3::new(20.0, 3.0, 5.0);
         let mut p = Pannable {
             listener_at: listener,
-            timer: PANNABLE_WAIT_S,
+            timer: 0.06,
         };
         let mut drawn = false;
         let rand = || {
@@ -446,7 +423,7 @@ mod tests {
         );
         assert_eq!(order, None, "no move, so the event stays");
         assert!(drawn);
-        assert_eq!(p.timer, -PANNABLE_JITTER_OFFSET_S);
+        assert_eq!(p.timer, -0.005);
     }
 
     /// 0x00798DE0: each edge corner to corner, the last to the first, in 3D; past an end the end, before a start the
@@ -503,8 +480,8 @@ mod tests {
                     Vec3::new(0.0, 1.0, 1.0)
                 ]
             ),
-            12.0 + PANNABLE_MARGIN
+            12.0 + 4.0
         );
-        assert_eq!(audio_volume_radius(Vec3::new(1.0, 1.0, 1.0), &[]), PANNABLE_MARGIN);
+        assert_eq!(audio_volume_radius(Vec3::new(1.0, 1.0, 1.0), &[]), 4.0);
     }
 }

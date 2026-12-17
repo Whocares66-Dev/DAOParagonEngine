@@ -16,19 +16,12 @@ pub struct NodeBox {
 /// relative to the object's `place` (+0x100). No node with a box gives (0, 0, 0) both (the out-parameters' `FLDZ`
 /// stores, 0x0054922F). Only the place's position is taken off (no rotation). The first node with a box sets both
 /// corners (0x0054931B), then every node's moved corners are folded in. Each moved corner is box + translation then
-/// minus the place on the x87 stack, rounded to a float once (0x005493A9). The fold keeps the held corner unless the
+/// minus the place on the x87 stack, rounding each operation (0x005493A9). The fold keeps the held corner unless the
 /// moved one is strictly beyond it: min takes the node's only when the held is greater (`TEST AH, 0x41`, `JZ` at
 /// 0x005493DE), max only when the held is less (`TEST AH, 0x5`, `JNP` at 0x0054946E), so an equal or unordered compare
 /// keeps the held value.
 pub fn bounds_from_mesh_nodes(place: Vec3, nodes: &[NodeBox]) -> (Vec3, Vec3) {
-    let moved = |corner: Vec3, at: Vec3| -> [f32; 3] {
-        let one = |corner: f32, at: f32, place: f32| ((f64::from(corner) + f64::from(at)) - f64::from(place)) as f32;
-        [
-            one(corner.x, at.x, place.x),
-            one(corner.y, at.y, place.y),
-            one(corner.z, at.z, place.z),
-        ]
-    };
+    let moved = |corner: Vec3, at: Vec3| (corner + at - place).to_array();
     let mut min = [0.0f32; 3];
     let mut max = [0.0f32; 3];
     let mut first = true;
@@ -68,10 +61,10 @@ pub const SPHERE_HELD: u32 = 0x2_0000;
 /// the squared length, stored as a float, is compared with (`FCOMP` at 0x005455C8): one no longer makes none.
 const LEAST_SQUARED_DIAGONAL: f32 = 0.0001;
 /// The half of the box's diagonal a radius is, and of its sides the centre is (the double 0.5 at 0x00AE70F8).
-const HALF: f64 = 0.5;
+const HALF: f32 = 0.5;
 /// The quarter of the squared diagonal a tracked object's place is compared with (the double 0.25 at 0x00AE7FE8): the
 /// square of the half diagonal.
-const QUARTER: f64 = 0.25;
+const QUARTER: f32 = 0.25;
 /// The name of the node an object tracks (`Object::s_rootBoneName`, `L"Root"`): `Object::RegisterBoneNode` (0x00546D10)
 /// keeps the first bone node so named, the case not compared (`EqualsNoCase`), while the game draws.
 pub const ROOT_BONE: &str = "Root";
@@ -196,7 +189,7 @@ impl ObjectBounds {
         }
         let side = self.box_max - self.box_min;
         let squared_diagonal = side.y * side.y + side.x * side.x + side.z * side.z;
-        if f64::from(squared_diagonal) <= f64::from(LEAST_SQUARED_DIAGONAL) {
+        if squared_diagonal <= LEAST_SQUARED_DIAGONAL {
             return None;
         }
         let tracked = self.tracked.filter(|_| flags & FLAG_0X100 != 0);
@@ -205,17 +198,17 @@ impl ObjectBounds {
             tracked.unwrap_or(self.place),
             Vec3::new(self.scale, self.scale, self.scale),
         );
-        let middle = |least: f32, side: f32| (f64::from(side) * HALF + f64::from(least)) as f32;
+        let middle = |least: f32, side: f32| side * HALF + least;
         let centre = matrix.transform_point(Vec3::new(
             middle(self.box_min.x, side.x),
             middle(self.box_min.y, side.y),
             middle(self.box_min.z, side.z),
         ));
-        let half_diagonal = (f64::from(squared_diagonal.sqrt()) * HALF) as f32;
+        let half_diagonal = squared_diagonal.sqrt() * HALF;
         let radius = match tracked {
             Some(_) => {
                 let squared_distance = self.place.distance_squared(centre);
-                let quarter = (f64::from(squared_diagonal) * QUARTER) as f32;
+                let quarter = squared_diagonal * QUARTER;
                 if squared_distance > quarter {
                     squared_distance.sqrt()
                 } else {

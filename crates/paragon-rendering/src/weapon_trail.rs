@@ -15,7 +15,7 @@
 //!   `EnableWeaponTrail` calls (0x006A01B0). On: +0x1C0 and the reset +0x1C1 set; off: +0x1C2, fading, from 0. A switch
 //!   to what it is already does nothing. The command switches the weapons the creature holds as it runs and no other:
 //!   the byte it leaves on the creature (+0xB6D) is read by nothing, and a weapon's model loaded afterwards has nodes
-//!   of its own, off as their maker leaves them ([`TrailSetting`]).
+//!   of its own, off as their maker leaves them ([`TrailsEnabled`]).
 //!
 //! The ribbon drawn from the entries, and its material, are the app's (render/trails.rs).
 
@@ -25,30 +25,17 @@ use paragon_math::math::{Quat, Vec3};
 /// 120.0 at 0x00AFE6B8).
 pub const RATE: f32 = 120.0;
 
-/// A creature's weapon trail setting as the weapons it held were last given it, the host's memory of
-/// `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0).
-///
-/// The command calls `AnimBaseWield::SetWeaponTrailsEnabled` (0x00A676F0) once, on the weapons in the main and the off
-/// hand at that moment, and leaves the setting in the creature's byte +0xB6D, which the constructor clears (the store
-/// of 0 beside the creature's other defaults) and nothing reads: a weapon taken up later keeps its own nodes' state,
-/// off from their maker (0x005B1900), until the command runs again. Core keeps the setting on the creature; the host
-/// hands it to this each frame and switches the held weapons only when it answers.
-///
-/// Left: a command that asks for what the creature's setting already is. The exe carries it out all the same, on the
-/// weapons then held, so it turns on a weapon taken up since the last command; the setting alone does not show such a
-/// command was run, and this answers nothing for it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TrailSetting(bool);
-
-impl TrailSetting {
-    /// The setting to hand the weapons held now, where the creature's `setting` is not the one they were last given;
-    /// nothing while it stands.
-    pub fn take(&mut self, setting: bool) -> Option<bool> {
-        (self.0 != setting).then(|| {
-            self.0 = setting;
-            setting
-        })
-    }
+/// One run of `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0) on a creature with an animation base, told to the
+/// host at each run: `AnimBaseWield::SetWeaponTrailsEnabled` (0x00A676F0) on the weapons in the creature's main and
+/// off hand at that moment. The setting it also leaves in the creature's byte +0xB6D is read by nothing: a weapon taken
+/// up later keeps its own nodes' state, off from their maker (0x005B1900), until the command runs again, and a run
+/// asking for what the creature's byte already holds switches the weapons held all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct TrailsEnabled {
+    /// The creature's id.
+    pub creature: u32,
+    /// Switched on (true) or off.
+    pub on: bool,
 }
 
 /// A weapon trail node's state (the instance's +0x1AC to +0x1D4).
@@ -70,8 +57,9 @@ pub struct WeaponTrail {
 impl WeaponTrail {
     /// A node of that `MMHWeapontrailDuration` and `MMHWeapontrailSegmentLength`, off.
     pub fn new(duration: f32, segment_length: f32) -> Self {
-        // Chopped (the rounding control set at 0x005B1C06, `fistp` 0x005B1C2B), in a double: 0.35 s is 41 entries.
-        let count = (f64::from(duration) * f64::from(RATE)) as usize;
+        // The product (0x005B1BE8) rounded to 24 bits, the game thread's x87 precision since `CreateDevice` (0x00865D67,
+        // no FPU_PRESERVE), then chopped (the rounding control set at 0x005B1C06, `fistp` 0x005B1C2B): 0.35 s is 42.
+        let count = (duration * RATE) as usize;
         Self {
             length: segment_length,
             entries: vec![[Vec3::ZERO; 2]; count],
@@ -159,9 +147,9 @@ impl WeaponTrail {
             self.turn = turn;
             return;
         }
-        // `_ftol2` truncates; a negative count is 0. No remainder is carried, so above 120 frames a second nothing
-        // moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
-        let moved = ((f64::from(dt) * f64::from(RATE)) as i64).clamp(0, n as i64) as usize;
+        // The product rounded to 24 bits as at `Instantiate`; `_ftol2` truncates; a negative count is 0. No remainder
+        // is carried, so above 120 frames a second nothing moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
+        let moved = ((dt * RATE) as i64).clamp(0, n as i64) as usize;
         if moved > 0 && n > moved {
             self.entries.copy_within(0..n - moved, moved);
         }
@@ -183,19 +171,18 @@ impl WeaponTrail {
                     .abs();
                 // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at
                 // `back` 0 it is infinite and the push NaN, as the exe's.
-                let inverse_back = f64::from(1.0 / back);
-                let back_f64 = f64::from(back);
-                let bow = -f64::from(parallel) * 0.5 + 0.5;
+                let inverse_back = 1.0 / back;
+                let bow = -parallel * 0.5 + 0.5;
                 for entry in self.entries[1..moved].iter_mut().rev() {
                     let p = old[0].lerp(a, t);
                     // The model's turn slerped (0x004CBC10) gives the edge's way, z (0x004CB6D0), and the edge's foot
                     // is pushed along it by a bow: the distance of the lerped point from `half` over `back`, times pi's
                     // float (0x00AF14C8) and a half, its cosine (0x005B1542), times `back` and the edges' turn apart.
                     let z = self.turn.slerp(turn, t).rotate(Vec3::Z);
-                    let distance = f64::from((p - half).length());
-                    let bend = (distance * inverse_back * f64::from(std::f32::consts::PI) * 0.5) as f32;
-                    let cos = f64::from(f64::from(bend).cos() as f32);
-                    let push = (bow * (0.5 * (cos * back_f64))) as f32;
+                    let distance = (p - half).length();
+                    let bend = distance * inverse_back * std::f32::consts::PI * 0.5;
+                    let cos = f64::from(bend).cos() as f32;
+                    let push = bow * (0.5 * (cos * back));
                     let foot = z * push + p;
                     *entry = [foot, foot + z * self.length];
                     t += step;
@@ -223,30 +210,6 @@ mod tests {
 
     fn trail(entries: usize) -> WeaponTrail {
         WeaponTrail::new(entries as f32 / RATE, 0.03)
-    }
-
-    /// When EnableWeaponTrail changes a creature's setting, the trails of the weapons it holds then shall be switched,
-    /// and a weapon it takes up afterwards shall keep its trail off until the command changes the setting again.
-    /// [CCCreature::ForScript_EnableWeaponTrail 0x006A01B0; AnimBaseWield::SetWeaponTrailsEnabled 0x00A676F0; the
-    /// creature's +0xB6D is written and never read]
-    #[test]
-    fn a_trail_is_switched_on_the_weapons_held_when_the_command_runs() {
-        let mut setting = TrailSetting::default();
-        let mut held = trail(4);
-        // A creature the command never ran on: nothing is switched.
-        assert_eq!(setting.take(false), None);
-        // The command turns the trails on: the weapon held is switched.
-        let on = setting.take(true).expect("the command's setting");
-        held.switch(on, true);
-        assert!(held.drawn_now());
-        // A weapon taken up afterwards: the setting stands, so nothing is handed to it and its trail stays off.
-        let later = trail(4);
-        assert_eq!(setting.take(true), None);
-        assert!(!later.drawn_now());
-        // The command turns them off: the weapon held then is switched (the first one fades out).
-        let off = setting.take(false).expect("the command's setting");
-        held.switch(off, true);
-        assert!(held.fading && !held.on);
     }
 
     /// The middle filled foot's z after a fill from a head at (2, 0, 0) to one at (4, 0, 0) whose edge is along x: 0 on
@@ -320,19 +283,13 @@ mod tests {
         assert!(t.drawn_now(), "0.75 from 0, not 1.5");
     }
 
-    /// Duration x 120 truncated (rounding control 0xC00 at 0x005B1C06, `FISTP` at 0x005B1C2B): 0.35 as a float is just
-    /// under, so 41 where a round makes 42; 0.5 is 60 exactly.
     /// The edge's length is the blueprint's segment length as given (0x005B1AFE-0x005B1B04).
     /// Every entry's two points start at zero (0x005B1CA3-0x005B1CC9).
     /// A new trail is off and not fading, so not drawn, until a switch turns it on (0x005B1A00).
     #[test]
     fn a_new_trail() {
-        assert_eq!(WeaponTrail::new(0.35, 1.0).entries().len(), 41);
-        assert_eq!(WeaponTrail::new(0.5, 1.0).entries().len(), (0.5 * RATE) as usize);
-        assert_eq!(WeaponTrail::new(0.0, 1.0).entries().len(), 0);
-        assert_eq!(WeaponTrail::new(0.5, 0.75).length(), 0.75);
         let mut t = WeaponTrail::new(0.1, 1.0);
-        assert!(!t.entries().is_empty());
+        assert_eq!(t.entries().len(), 12);
         assert!(t.entries().iter().all(|e| *e == [Vec3::ZERO; 2]));
         assert!(!t.drawn_now());
         t.switch(false, false);
@@ -435,20 +392,22 @@ mod tests {
     #[test]
     fn the_fills_share_is_summed_not_divided() {
         let mut t = trail(10);
-        assert_eq!(t.entries().len(), 10);
         t.switch(true, false);
         t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
         t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 1.0);
-        let step = 1.0_f32 / 10.0;
-        let mut share = step;
-        for j in (1..10).rev() {
-            assert_eq!(
-                t.entries()[j],
-                [Vec3::ZERO.lerp(Vec3::X, share), Vec3::Z.lerp(Vec3::X + Vec3::Z, share)]
-            );
-            share += step;
-        }
-        assert_ne!(t.entries()[3][0].x, 7.0_f32 / 10.0);
+        let x = [
+            1.0,
+            0.900_000_1,
+            0.800_000_1,
+            0.700_000_05,
+            0.6,
+            0.5,
+            0.4,
+            0.3,
+            0.2,
+            0.1,
+        ];
+        assert_eq!(t.entries(), x.map(|x| [Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, 1.0)]));
     }
 
     /// A curved trail's foot is the lerped point pushed along the turned z by (0.5 - 0.5 |parallel|) x
@@ -461,17 +420,11 @@ mod tests {
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
         // The new edge along x, the last along z: not parallel at all. half (1, 0, 0), back 1.
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, Quat::IDENTITY, 1.0);
-        for (j, share) in [(3, 0.25_f64), (2, 0.5), (1, 0.75)] {
-            let p = 2.0 + 2.0 * share;
-            let push = 0.5 * ((p - 1.0) * std::f64::consts::FRAC_PI_2).cos() * 0.5;
+        for (j, p, push) in [(3, 2.5, -0.176_776_69), (2, 3.0, -0.25), (1, 3.5, -0.176_776_69)] {
             let [foot, tip] = t.entries()[j];
-            assert!(
-                (foot - Vec3::new(p as f32, 0.0, push as f32)).length() < 1e-5,
-                "{j}: {foot:?}"
-            );
-            assert!((tip - foot - Vec3::Z * t.length()).length() < 1e-6, "{j}: {tip:?}");
+            assert!((foot - Vec3::new(p, 0.0, push)).length() < 1e-5, "{j}: {foot:?}");
+            assert!((tip - foot - Vec3::Z * 0.03).length() < 1e-6, "{j}: {tip:?}");
         }
-        assert!(t.entries()[2][0].z < -0.24, "at the middle the cosine is -1");
     }
 
     /// An edge parallel to the last is not bowed: the factor 0.5 - 0.5 |dot| is 0.
@@ -494,10 +447,10 @@ mod tests {
         t.switch(true, true);
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
-        for (j, share) in [(3, 0.25), (2, 0.5), (1, 0.75)] {
+        for (j, angle) in [(3, 0.25_f32), (2, 0.5), (1, 0.75)] {
             let [foot, tip] = t.entries()[j];
-            let z = Quat::IDENTITY.slerp(turn, share).rotate(Vec3::Z);
-            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+            let z = Vec3::new(0.0, -angle.sin(), angle.cos());
+            assert!((tip - foot - z * 0.03).length() < 1e-6, "{j}: {:?}", tip - foot);
         }
     }
 
@@ -511,10 +464,10 @@ mod tests {
         t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, turn, 0.0);
         t.update(Vec3::X * 4.0, Vec3::X * 5.0, turn, 1.0);
         assert_eq!(t.entries()[0], [Vec3::X * 4.0, Vec3::X * 5.0]);
-        let z = turn.rotate(Vec3::Z);
+        let z = Vec3::new(0.0, -0.841_470_96, 0.540_302_3);
         for j in 1..4 {
             let [foot, tip] = t.entries()[j];
-            assert!((tip - foot - z * t.length()).length() < 1e-6, "{j}: {:?}", tip - foot);
+            assert!((tip - foot - z * 0.03).length() < 1e-6, "{j}: {:?}", tip - foot);
         }
     }
 

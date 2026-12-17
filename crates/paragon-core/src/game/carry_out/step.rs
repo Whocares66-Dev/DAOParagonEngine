@@ -22,8 +22,7 @@
 //! clip played and a tree changed ([`play_animation`]), the flight ([`fly`]), the jumps ([`jump`]) and the weapon
 //! switch ([`switch_weapon_sets`]), an attack's steps ([`attack`]) and a use of an ability's ([`use_ability`]); the
 //! starts that read the body or the scripts' functions run as the command starts ([`start_next`]): a deathblow's adds
-//! its cast's play ([`deathblow`]), an attack's and a use's their first steps. The ends an attack and a use leave on
-//! the body (`Commands::AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0) run there too, before the shared end's.
+//! its cast's play ([`deathblow`]), an attack's and a use's their first steps.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`], an attack's and a use's own questions of
@@ -31,7 +30,6 @@
 //! the install.
 
 use crate::ai::move_update::PathContext;
-use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::Game;
@@ -40,17 +38,12 @@ use crate::game::carry_out::FlyClip;
 use crate::game::carry_out::carrying::Carrying;
 use crate::game::carry_out::step::deathblow::begin_deathblow;
 use crate::game::carry_out::sub_actions::{Answer, Entry, Runs, SubAction, run_current_command};
-use crate::game::cast::use_ability::{Launched, UseHost};
+use crate::game::cast::use_ability::UseHost;
 use crate::game::combat::attack::line_of_sight::SightRay;
-use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
 use crate::game::commands::DEATHBLOW;
-use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::USE_ABILITY;
-use crate::game::commands::animation::Blend;
 use crate::game::swing::carry_out::AttackHost;
-use crate::game::sync::Placement;
-use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::placement::SafeProbe;
@@ -91,6 +84,15 @@ impl StepCx<'_, '_> {
         self.game.world.orders(self.object)?.current.as_ref()
     }
 
+    /// Both melee (0x007AA6A8) and ranged (0x007AA312) arm the creature's timer only for a positive float 5.
+    fn start_approach_timer(&mut self, timeout: Option<f32>) {
+        if let Some(seconds) = timeout
+            && let Some(creature) = self.game.world.creature_mut(self.object)
+        {
+            creature.timers.approach = approach::Approach::new(seconds);
+        }
+    }
+
     /// `ApproachTargetValid` (0x007A59C0) for a ranged or melee walk.
     fn approach_position(&self, target: u32, allow_dead: bool, away: f32) -> Option<Vec3> {
         let world = &*self.game.world;
@@ -114,18 +116,6 @@ pub trait CommandHost<N> {
     /// Edit each part independently so only writes are sent back to the creature.
     fn carrying_mut(&mut self) -> &mut Carrying;
     fn controller_mut(&mut self) -> &mut MovementController<N>;
-    /// Read the approach countdown and update its ticking flag when it runs out.
-    fn approach_timed_out(&mut self) -> bool {
-        let Some(mut timer) = self.parts().0.approach_timer else {
-            return false;
-        };
-        let was_ticking = timer.ticking;
-        let timed_out = timer.timed_out();
-        if was_ticking != timer.ticking {
-            self.carrying_mut().approach_timer = Some(timer);
-        }
-        timed_out
-    }
     /// Where the creature is drawn.
     fn here(&self) -> Vec3;
     /// The way its drawing faces (its turn's y axis).
@@ -143,14 +133,13 @@ pub trait CommandHost<N> {
     /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip
     /// for the row.
     fn fly_clip(&self, world: &World, row: i32) -> Option<FlyClip>;
-    /// `CCCreature::AnimationStepLength` (0x006957A0) of the row, seconds.
+    /// The row's step length in seconds, which the host answers with the one step length it times every step by
+    /// (`CCObject::AnimationStepLength` 0x006957A0: [`crate::animation::animation_step_length`] over the creature's
+    /// own rows, the engine's one builder `stepping::step_length_ms`).
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
     fn clip_seconds(&self, world: &World, row: i32) -> Option<f32>;
-    /// The seconds of the clip the creature plays for the row, its own node's or the one it was given in its place;
-    /// none where it has no clip for the row.
-    fn played_clip_seconds(&self, world: &World, row: i32) -> Option<f32>;
     /// The row the creature shows (`CCObject::GetPlayingAnimation` 0x006956B0): that of its last play, 0 before the
     /// first.
     fn playing_row(&self, world: &World) -> i32;
@@ -170,42 +159,23 @@ pub trait CommandHost<N> {
         eye: f32,
         retry: bool,
         probe: &SafeProbe,
-    ) -> Option<Vec2>;
-    /// `CCArea::GetSafeLocation` (0x0073E370) about `at` within `reach`, `reachable` its flag, for the jumps.
-    fn jump_spot(&self, grid: &WalkGrid, at: Vec3, reach: f32, reachable: bool, probe: &SafeProbe) -> Option<Vec3>;
-    /// The clip the creature plays for `row` where it holds a gob track (`AnimClip::HasGobAnim` 0x00A38F20, the `.gad`'s
-    /// field 4008), as `RootMotion::Start` (0x00A65BD0) keeps it; none for a clip without one, or no clip.
-    fn row_root_clip(&self, world: &World, row: i32) -> Option<crate::ai::movement::root_motion::Clip>;
+    ) -> Option<Vec3>;
     /// `Combat::LineOfSight` (0x0067C750) along `ray`, `target` ignored; clear where the level has no collision.
     fn sees(&self, ray: Option<SightRay>, target: u32) -> bool;
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
-    /// The pause played, looping, at the commands' blend.
-    fn play_pause(&mut self, world: &mut World);
-    /// The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
-    fn enter_idle(&mut self, world: &mut World);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self, world: &mut World);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its
-    /// int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws):
-    /// weapons not as asked are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, as a
+    /// walk's first run calls it with its int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing,
+    /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the
+    /// combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
     /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
     /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
     fn let_clip_run_out(&mut self, world: &mut World, row: Option<i32>);
-    /// The row's clip played, looping, at the commands' blend, where the creature has one.
-    fn play_looping(&mut self, world: &mut World, row: i32);
-    /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
-    fn play_row(&mut self, world: &mut World, row: i32, blend: Blend, looping: bool);
-    /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to
-    /// the placement's target over `seconds`, the step's length.
-    fn clip_placed(&mut self, world: &World, row: i32, seconds: f32, placement: Placement);
-    /// The row's clip played on another creature, the partner of this one's interaction, at `blend`, looping or once,
-    /// and placed where a placement is given (`PlayClipWithPlacement` 0x007A6C10 on the partner, 0x007A7261); nothing
-    /// where the partner has no clip for the row.
-    fn play_on_partner(&mut self, partner: u32, row: i32, blend: Blend, looping: bool, placement: Option<Placement>);
     /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
     /// fetched with them: a deathblow's cast, known only when the blow starts.
     fn fetch_clips(&mut self, world: &mut World, row: i32);
@@ -218,14 +188,8 @@ pub trait CommandHost<N> {
     /// Sheathing command's, or a weapon switch's draw: [`sheathing`]): the seconds of the clip it plays, none where it
     /// is done at once (the weapons as asked already, or no clip for the change).
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32>;
-    /// The flight clip's own event 0x23 turns the controller off when the clip reaches it
-    /// (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23): at this time.
-    fn controller_off_at(&mut self, at: f32);
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
-    /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
-    /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
-    fn pause_at_end(&mut self, world: &mut World);
     /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures'
     /// clock and the creature's milliseconds.
     fn attacking(
@@ -238,9 +202,6 @@ pub trait CommandHost<N> {
     /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
     /// [`Self::attacking`].
     fn using(&mut self, game: &mut Game<'_>, now: f32, ms: f32, run: &mut dyn FnMut(&mut Game<'_>, &mut dyn UseHost));
-    /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the
-    /// host puts it at the caster's hold node it leaves from and sounds its launch.
-    fn launched(&mut self, projectile: u32, launched: &Launched);
 
     /// A line for the script trace.
     fn say(&mut self, line: String);
@@ -259,15 +220,12 @@ fn announce<N>(host: &mut dyn CommandHost<N>, line: String) {
 }
 
 /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it,
-/// [`crate::game::end_shared`]), its pause playing where it was already standing; a walker that was moving goes to
-/// state 3 and its stop clip hands back to the pause.
-pub(super) fn stand<N>(world: &mut World, host: &mut dyn CommandHost<N>) {
+/// [`crate::game::end_shared`]): a walker that was moving goes to state 3 and its stop clip hands back to the pause; one
+/// already standing plays nothing (the shared end plays no clip).
+pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
     let w = host.controller_mut();
     let driven = w.driven;
     w.stop_movement(!driven);
-    if w.motion == Motion::Idle {
-        host.play_pause(world);
-    }
 }
 
 /// The creature's command step (`CCObject::StepCommands` 0x0073D320) at its turn in the world pass, in the order the
@@ -282,10 +240,10 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return;
     }
     // In an effect's pose: nothing else is done until it ends.
-    if host.posed(cx.game.world) {
+    if host.posed(cx.game.world) && !crate::game::effects::animation::executing_effect(cx.game.world, object) {
         return;
     }
-    let step_ms = whole_ms(cx.update_ms);
+    let step_ms = cx.update_ms as i32;
     if cx.game.world.orders(object).is_some_and(|o| o.current.is_none()) {
         start_next(cx, host);
     }
@@ -312,7 +270,7 @@ pub fn step_object_commands(game: &mut Game<'_>, object: u32, update_ms: f32) {
         game.world.start_next(object, game.tables);
     }
     let mut runs = ObjectRuns { game, object };
-    if let Answer::Failed(result) = run_current_command(&mut runs, object, whole_ms(update_ms)) {
+    if let Answer::Failed(result) = run_current_command(&mut runs, object, update_ms as i32) {
         game.world.complete(game.tables, object, result);
     }
 }
@@ -328,7 +286,17 @@ impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
         self.cx.game.world
     }
 
+    /// `CSSubActionHandler::Execute` (0x007A7300) for a creature: before every handler, on a step that has spent no
+    /// time, its progress record taken or held ([`crate::game::cast::sub_action_begin`]), whatever the sub-action (an
+    /// object that is no creature has no record, `CCObject::GetOrCreateSubActionProgress` answering null). The
+    /// `StoreProgress` after it is the conjure's own, the one kind that keeps a bar.
     fn run(&mut self, entry: &mut Entry) -> Answer {
+        crate::game::cast::sub_action_begin(
+            self.cx.game.world,
+            self.cx.object,
+            entry.action.number(),
+            entry.spent_ms,
+        );
         run_sub_action(self.cx, self.host, entry)
     }
 }
@@ -347,30 +315,32 @@ impl Runs for ObjectRuns<'_, '_> {
     fn run(&mut self, entry: &mut Entry) -> Answer {
         match entry.action {
             SubAction::Wait { ms } => wait::wait_answer(self.game.world, self.object, entry, ms),
-            SubAction::UseObject { target } => use_object::use_placeable::<()>(self.game, self.object, target, None),
+            SubAction::UseObject { target, action } => {
+                use_object::use_placeable::<()>(self.game, self.object, target, action, None)
+            }
             SubAction::PlayAnimation(ref mut step) => {
                 play_animation::run_object(self.game, self.object, step, entry.spent_ms, &mut entry.length_ms)
             }
-            SubAction::ApplyTree(_) => Answer::Failed(crate::game::combat::attack::FAILED),
+            SubAction::AimWait => Answer::Failed(crate::game::commands::INVALID_DATA),
+            SubAction::ApplyTree(_) | SubAction::Unsupported { .. } => {
+                Answer::Failed(crate::game::combat::attack::FAILED)
+            }
+            SubAction::ExecuteEffect { .. } if !self.game.world.creature_dead(self.object) => {
+                run_effect(self.game, self.object, entry)
+            }
             _ => Answer::GoingOn,
         }
     }
 }
 
-/// The step's milliseconds as the exe's timer gives them, whole (`ObjectTimer` +8, 0x006FA1D0).
-fn whole_ms(update_ms: f32) -> i32 {
-    update_ms.round() as i32
-}
-
 /// With nothing under way, the queue's head started (`StartNextCommand` 0x0073C7D0: the command made current and its
-/// steps put on the list, [`crate::world::World::start_next`]); the commands ended before are ended on the body first,
-/// an attack's and a use's own end before the shared one (`AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0, then
-/// `EndShared` 0x00746900, then the start). The starts that read the body or the scripts' functions run here: a
-/// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
+/// steps put on the list, [`crate::world::World::start_next`]); the walker given the shared ends of the commands ended
+/// before (`EndShared` 0x00746900's stop, [`CommandHost::end_commands`]) before the start is carried out. The starts
+/// that read the body or the scripts' functions run here: a deathblow's ([`begin_deathblow`])
+/// and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
     cx.game.world.start_next(object, cx.game.tables);
-    end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
     let Some(command) = cx.current() else {
         return;
@@ -395,11 +365,6 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
             let script_type = command.int(0);
             begin_deathblow(cx, host, target, script_type);
         }
-        ATTACK => {
-            let target = command.object(0);
-            let timeout = approach::approach_timeout(command);
-            attack::attack_start(cx, target, timeout);
-        }
         USE_ABILITY => {
             let command = command.clone();
             cx.game
@@ -413,7 +378,7 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
                         .first()
                         .copied()
                         .filter(|&id| id != crate::scripting::value::OBJECT_INVALID),
-                    location: command.location.as_ref().map(|loc| loc.position),
+                    location: command.location().map(|loc| loc.position),
                 });
             use_ability::use_start(cx, host, &command);
         }
@@ -421,64 +386,40 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     }
 }
 
-/// The ends of the creature's commands ended since its last step that an attack and a use leave on its body
-/// ([`attack::attack_end`], [`use_ability::use_end`]), told what has taken their place (the command just started, if
-/// any).
-fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
-    let object = cx.object;
-    let mut stack = [(0i32, 0i32); 4];
-    let mut stack_len = 0usize;
-    let mut overflow = Vec::new();
-    for e in cx.game.world.command_ends(object) {
-        if matches!(e.kind, ATTACK | USE_ABILITY) {
-            if stack_len < stack.len() {
-                stack[stack_len] = (e.kind, e.status);
-                stack_len += 1;
-            } else {
-                overflow.push((e.kind, e.status));
-            }
-        }
-    }
-    if stack_len == 0 {
-        return;
-    }
-    let after = cx.current().map(|c| c.kind);
-    for (kind, status) in stack[..stack_len].iter().copied().chain(overflow) {
-        match kind {
-            ATTACK => attack::attack_end(cx, host, status, after),
-            _ if status != SUCCESSFUL => use_ability::use_end(cx, host, after),
-            _ => {}
-        }
-    }
-}
-
 /// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type,
 /// and `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for the runner
-/// ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
-/// 0x007A8820); the other steps after the draw do nothing for a dead creature, as its body's carriers did nothing for
-/// it before the list.
+/// ([`run_current_command`]). An attack's blow and the jumps run for a dead owner too, whose own tests fail them (a
+/// swing's -1, 0x007A8820; JumpToObject's -3, JumpToLocation's -1); the other steps after the draw do nothing for a
+/// dead creature, as its body's carriers did nothing for it before the list.
 fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
     }
+    if let SubAction::Resume { kind } = entry.action
+        && !use_ability::resume(cx, entry, kind)
+    {
+        return Answer::Done;
+    }
     let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
-    attack::resolve_melee(cx.game.world, &mut entry.action);
     match &mut entry.action {
         SubAction::DrawOrSheathe { begun, on } => {
             sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
         }
-        SubAction::Strike(_) => attack::run(cx, host, entry),
+        SubAction::Unsupported { .. } => Answer::Failed(crate::game::combat::attack::FAILED),
+        SubAction::Strike(_) | SubAction::AimWait => attack::run(cx, host, entry),
+        // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
+        SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         _ if dead => Answer::GoingOn,
-        SubAction::AttackApproach(_) | SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => {
-            attack::run(cx, host, entry)
-        }
-        SubAction::Use(step) => use_ability::run(cx, host, step, &mut entry.length_ms),
-        SubAction::BeginAgain { .. } => use_ability::begin_again(cx, host),
+        SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
+        SubAction::Use(_) => use_ability::run(cx, host, entry),
+        SubAction::Resume { .. } => unreachable!("a resumed use's step is its use's step above"),
         SubAction::MoveToLocation(step) => move_to_location::run(cx, host, step),
         SubAction::ApproachRanged(step) => approach_ranged::run(cx, host, step),
         SubAction::ApproachMelee(step) => use_object::approach(cx, host, step),
-        SubAction::UseObject { target } => use_object::use_placeable(cx.game, cx.object, *target, Some(host)),
+        SubAction::UseObject { target, action } => {
+            use_object::use_placeable(cx.game, cx.object, *target, *action, Some(host))
+        }
         SubAction::MoveToMultiLocations(walk) => move_to_points::run(cx, host, walk),
         SubAction::Turn(turning) => turn::run(cx, host, turning),
         SubAction::Talk { target, waited } => talk::run(cx, host, *target, waited),
@@ -487,23 +428,36 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::ApplyTree(order) => play_animation::apply_tree(cx, order),
         SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),
         SubAction::Fly => fly::run(cx, host),
-        SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),
-        // The effects' poses carry sub-action 51 out and end it; the steering, the keys' drive.
-        SubAction::ExecuteEffect { .. } | SubAction::Drive => Answer::GoingOn,
+        SubAction::ExecuteEffect { .. } => run_effect(cx.game, cx.object, entry),
+        SubAction::Drive => Answer::GoingOn,
         SubAction::CountedDown { .. } => counted_down(cx, host, entry.length_ms - spent_ms),
         SubAction::Wait { .. } => unreachable!("the wait is run above"),
     }
 }
 
+/// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10). A creature can lose its drawing while
+/// its way out is still running. Its command keeps the same record and clock with or without a body.
+fn run_effect(game: &mut Game<'_>, object: u32, entry: &mut Entry) -> Answer {
+    use crate::game::effects::animation::{effect_exit_step, shows_an_effect};
+    let done = if let SubAction::ExecuteEffect { kept: Some(step), .. } = &mut entry.action {
+        step.elapsed_ms = entry.spent_ms;
+        let done = effect_exit_step(game.world, game.tables, object, step);
+        entry.length_ms = step.length_ms;
+        done
+    } else {
+        !shows_an_effect(game.world, object)
+    };
+    if done { Answer::Done } else { Answer::GoingOn }
+}
+
 /// A swing or a conjure a load put back set up ([`SubAction::CountedDown`]): done once nothing is left of its length,
-/// the creature standing in its pause (no clip is played again, as the exe's: DAOLib dev/SAVES.md :98).
-fn counted_down<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
+/// no clip played again, as the exe's (DAOLib dev/SAVES.md :98).
+fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
     if left_ms > 0 {
         return Answer::GoingOn;
     }
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} completes its command"));
-    host.play_pause(cx.game.world);
     Answer::Done
 }

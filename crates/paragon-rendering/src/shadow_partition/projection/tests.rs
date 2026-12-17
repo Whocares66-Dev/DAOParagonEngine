@@ -16,10 +16,8 @@ fn the_bounds_ease_from_the_last_frames_with_casters() {
     let was = caster_bounds(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
     let now = caster_bounds(Vec3::new(10.0, -10.0, 20.0), Vec3::new(30.0, 0.0, 10.0), true);
     let got = fit_projection(Some(&was), now);
-    assert_eq!(got.min, was.min + (now.min - was.min) * EASE);
-    assert_eq!(got.max, was.max + (now.max - was.max) * EASE);
-    assert!((got.min - Vec3::new(3.5, -3.5, 7.0)).length() < 1e-5);
-    assert!((got.max - Vec3::new(17.0, 6.5, 10.0)).length() < 1e-5);
+    assert_eq!(got.min, Vec3::new(3.5, -3.5, 7.0));
+    assert_eq!(got.max, Vec3::new(17.0, 6.5, 10.0));
     assert!(got.cast);
 }
 

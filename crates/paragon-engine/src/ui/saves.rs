@@ -18,13 +18,13 @@ mod screens;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use catalog::list_saves;
-pub use catalog::{Choose, choose_hero_and_refresh_saves, refresh};
+pub(crate) use catalog::party_listing;
+pub use catalog::{Choose, refresh};
 pub use jobs::{SaveJob, message, run_jobs};
 pub(crate) use metadata::dds_of;
 pub use metadata::{shot_into, write_picture_to};
 pub use screens::into_game;
-pub(crate) use screens::{inventory_close, inventory_show, save_load_close};
+pub(crate) use screens::{close_screens, inventory_close, inventory_show, save_load_close};
 
 pub use paragon_data::save::catalog::can_open_for_read;
 

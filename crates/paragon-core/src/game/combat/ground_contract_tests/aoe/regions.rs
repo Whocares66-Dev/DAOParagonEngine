@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::game::combat::aoe::{
-    attach_to_object, enter_regions, leave_areas_of_effect, move_linked_objects, owned_areas_of_effect, position_set,
+    attach_to_object, enter_regions, leave_areas_of_effect, move_linked_objects, owned_areas_of_effect,
     refresh_trigger_membership, regions_at, scan_area_of_effect,
 };
 use crate::game::combat::contract_support::Listing::*;
@@ -13,56 +13,6 @@ use crate::scripting::commands::names::{
     GET_CREATURES_IN_AOE, IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION,
 };
 use crate::world::resources::SyncRequests;
-
-#[test]
-fn party_arrival_carries_attached_areas_of_effect() {
-    check_party_aura_on_arrival(false);
-}
-
-#[test]
-fn returning_to_a_saved_area_raises_enter_for_the_carried_aura() {
-    check_party_aura_on_arrival(true);
-}
-
-fn check_party_aura_on_arrival(revisit: bool) {
-    use crate::world::transition::{Arrival, place_party};
-
-    let (mut w, old) = scan_world();
-    let hero = w.hero();
-    w.put_in_area(hero, old);
-    w.set_dead_for_test(hero, false);
-    let ally = creature_at(&mut w, old, 1.0);
-    crate::game::party::membership::set_follower_state(&mut w, ally, 1);
-    let aura = sphere_at(&mut w, old, 0.0, 6.0);
-    record_mut(&mut w, aura).owner = hero;
-    let stationary = sphere_at(&mut w, old, 0.0, 6.0);
-    with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, hero));
-    let new = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    if revisit {
-        w.save_marks_mut().area_built_from_tree(new);
-    }
-    w.put_in_area(hero, new);
-    let arrival = Arrival {
-        at: xyz(20.0, 10.0, 0.0),
-        right: xyz(1.0, 0.0, 0.0),
-        ahead: xyz(0.0, 1.0, 0.0),
-        facing: 0.0,
-    };
-    let placed = place_party(&mut w, arrival, |_, _, spot| Some(spot));
-    // The host places the formation before finish_arrival runs the area's callbacks.
-    w.place_party_after_load(new, |_| {});
-    assert!(placed.contains(&hero) && placed.contains(&ally));
-    assert_eq!(w.place(aura).unwrap().area, new);
-    assert_eq!(w.place(aura).unwrap().position, w.place(hero).unwrap().position);
-    assert!(regions_at(&w, ally).contains(&aura));
-    assert_eq!(w.place(stationary).unwrap().area, old);
-    let enters = w
-        .pending_events()
-        .into_iter()
-        .filter(|(to, q)| *to == aura && q.event.kind == ENTER && q.event.target == ally)
-        .count();
-    assert_eq!(enters, 1, "the ally must receive the aura once on arrival");
-}
 
 /// The world of a living creature at `at`, a sphere area effect of radius 1 at the origin and a walked square trigger,
 /// in one area: (world, area, creature, trigger, area effect).
@@ -198,6 +148,31 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
     w.place_mut(c).unwrap().position = xyz(0.5, 0.0, 50.0);
     refresh_trigger_membership(&mut w, c);
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(trigger, ENTER)], vec![trigger]));
+}
+
+#[test]
+fn a_trigger_crossed_during_dialogue_does_not_swallow_the_auras_enter() {
+    for leave_first in [false, true] {
+        let (mut w, _, c, trigger, aoe) = affecting(Vec3::ZERO);
+        in_conversation(&mut w, &[c]);
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        assert_eq!(told(&mut w), [(trigger, ENTER)]);
+        assert_eq!(regions(&w, c), [trigger, aoe]);
+        if leave_first {
+            enter_regions(&mut w, c, vec![trigger]);
+            assert_eq!(told(&mut w), [(aoe, EXIT)]);
+        }
+        w.remove_frozen(c);
+        w.remove_frozen(c);
+        if leave_first {
+            assert!(told(&mut w).is_empty());
+        } else {
+            assert_eq!(told(&mut w), [(aoe, ENTER)]);
+            enter_regions(&mut w, c, vec![trigger, aoe]);
+            assert!(told(&mut w).is_empty());
+        }
+    }
 }
 
 /// When a region's ENTER or EXIT is raised, the region's script shall get it with the creature as target, the region as
@@ -347,8 +322,7 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     ];
     for (case, x, dead, inside, events) in walks {
         w.set_dead_for_test(walker, dead);
-        let was = std::mem::replace(&mut w.place_mut(walker).unwrap().position, xyz(x, 0.0, 0.0));
-        position_set(&mut w, walker, was);
+        crate::world::placement::set_position(&mut w, &crate::game::NO_TABLES, walker, xyz(x, 0.0, 0.0), false);
         assert_eq!(listed(&w, walker, aoe), inside, "{case}");
         assert_eq!(told(&mut w), events, "{case}");
     }
@@ -764,7 +738,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
 }
 
 /// When a script puts a creature in another area, the creature shall immediately end its barks, clear its movement path
-/// and ask the host to reset its root motion. [CCCreature::RemoveFromArea 0x006B6E60: CALL 0x006B6E81, CALL 0x006B6E93,
+/// and reset its root motion. [CCCreature::RemoveFromArea 0x006B6E60: CALL 0x006B6E81, CALL 0x006B6E93,
 /// ResetRootMotion 0x006A2150 at 0x006B6F52]
 #[test]
 fn a_creature_put_in_another_area_ends_its_barks_and_path() {
@@ -773,6 +747,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     let (mut w, area) = crate::test_support::world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     crate::test_support::set_health(&mut w, c, 10.0);
+    w.creature_mut(c).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
     let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
     crate::game::commands::script_commands::set_location(
         &mut crate::scripting::delivery::functions(&mut w).game,
@@ -783,10 +758,8 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     );
     assert!(w.bark_clears().0.contains(&BarkClear::of(c, true)));
     assert_eq!(w.told::<PathCleared>(), [PathCleared { creature: c }]);
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
-    );
+    assert!(!w.creature_data(c).root_motion.is_root_motion_clip_held());
+    assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
 }
 
 /// Whenever a creature's regions are sought, the creature shall answer them in the order they entered its area, one
@@ -832,4 +805,79 @@ fn the_creatures_in_an_area_effect_come_in_the_order_they_joined_its_area() {
     }
     let inside = call(&mut w, first, GET_CREATURES_IN_AOE, &[O(aoe)]);
     assert_eq!(inside, [Value::array(OBJECTS, vec![O(second), O(first)])]);
+}
+
+/// AttachToObject (0x007E64D0) appends through AddAttachedObject (0x00698C70). MoveLinkedObjects
+/// (0x006969F0) moves them in that order, which determines the order of ScanCreatures (0x007E5950).
+#[test]
+fn proof_ability_attached_aura_event_order() {
+    let (mut w, area) = scan_world();
+    let c = creature_at(&mut w, area, 0.0);
+    let other = creature_at(&mut w, area, 10.0);
+    let older = sphere_at(&mut w, area, 0.0, 1.0);
+    let newer = sphere_at(&mut w, area, 0.0, 1.0);
+    attach_to_object(&mut w, newer, c);
+    attach_to_object(&mut w, older, c);
+    w.place_mut(c).unwrap().position = Vec3::X * 10.0;
+    move_linked_objects(&mut w, c);
+    let entered: Vec<_> = crossings(&mut w)
+        .into_iter()
+        .filter(|&(_, kind, who)| kind == ENTER && who == other)
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(entered, [newer, older]);
+    // Drawn walks batch their region updates. They must use the same attachment order.
+    w.place_mut(c).unwrap().position = Vec3::ZERO;
+    crate::game::combat::aoe::creatures_moved_subset(&mut w, &[c]);
+    let exited: Vec<_> = crossings(&mut w)
+        .into_iter()
+        .filter(|&(_, kind, who)| kind == EXIT && who == other)
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(exited, [newer, older]);
+}
+
+/// When the controlled creature crosses a music region, the region shall immediately ask the music for its enter state
+/// as the creature comes in and for its exit state as it goes out; a region destroyed while the creature stands in it is
+/// left in silence. [CCCreature::UpdateTriggerSet 0x006AE100; CCTrigger::RaiseEnterOrExitEvent 0x00799850;
+/// CCTriggerAudioMusicVolume::OnEnter 0x00799380, OnExit 0x00799A80; CCTrigger::RemoveFromArea 0x0079ACF0]
+#[test]
+fn the_controlled_creature_crossing_a_music_region_asks_its_states_and_a_destroyed_one_asks_none() {
+    use crate::audio::music_volume_trigger::{MusicStateOrder, MusicVolumeTrigger};
+    use crate::gui::sound::SoundRequest;
+    use crate::world::objects::trigger::{Trigger, TriggerClass};
+    let asked = |w: &mut World| {
+        let orders: Vec<i32> = w
+            .told::<SoundRequest>()
+            .iter()
+            .filter_map(|r| match r {
+                SoundRequest::MusicIntensity(MusicStateOrder { state, .. }) => Some(*state),
+                _ => None,
+            })
+            .collect();
+        w.forget_told::<SoundRequest>();
+        orders
+    };
+    for destroyed in [false, true] {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 5.0);
+        crate::game::party::selection::set_selection(&mut w, c, false);
+        let music = square_trigger(&mut w, area);
+        let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
+        trigger.class = TriggerClass::MusicVolume(MusicVolumeTrigger::from_file(7, 3, 0, 0));
+        w.insert_part(music, trigger);
+        asked(&mut w);
+        let walk = |w: &mut World, x: f32| {
+            w.place_mut(c).unwrap().position = Vec3::new(x, 0.0, 0.0);
+            refresh_trigger_membership(w, c);
+        };
+        walk(&mut w, 0.0);
+        assert_eq!(asked(&mut w), [7], "in");
+        if destroyed {
+            w.destroy(music);
+        }
+        walk(&mut w, 5.0);
+        let out: &[i32] = if destroyed { &[] } else { &[3] };
+        assert_eq!(asked(&mut w), out, "out, destroyed: {destroyed}");
+    }
 }

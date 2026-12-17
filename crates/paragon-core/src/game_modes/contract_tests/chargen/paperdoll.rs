@@ -3,10 +3,10 @@
 //! head committed to the hero (`CommitHeadMorph` 0x00803000).
 
 use super::*;
-use crate::audio::voice_play::{VOICE_EMITTER_HEIGHT, play_voice_emitter, voice_follows_model};
+use crate::audio::voice_play::{play_voice_emitter, voice_follows_model};
 use crate::game_modes::chargen::gui_paperdoll::{
-    COMMIT_EMPTIED_APPEARANCE, HEAD_CAMERA_MODE, PortraitRecord, command_apply_morph_execute, commit_head_morph,
-    handle_message_update_portrait_message, paper_creature_voice_at_listener, set_portrait_background,
+    PortraitRecord, command_apply_morph_execute, commit_head_morph, handle_message_update_portrait_message,
+    paper_creature_voice_at_listener, set_portrait_background,
 };
 use crate::world::creature::set_sound_set::sound_set;
 
@@ -85,7 +85,7 @@ fn the_figure_hides_its_weapons_only_in_the_heads_camera_mode() {
         Case { case, mode, hidden }
     }
     const CASES: [Case; 4] = [
-        row("the head's mode", HEAD_CAMERA_MODE, Is::Yes),
+        row("the head's mode", 1, Is::Yes),
         row("the whole body", 0, Is::No),
         row("past the head's", 2, Is::No),
         row("-1", -1, Is::No),
@@ -93,7 +93,6 @@ fn the_figure_hides_its_weapons_only_in_the_heads_camera_mode() {
     for Case { case, mode, hidden } in CASES {
         assert_eq!(command_apply_morph_execute(mode), hidden.yes(), "{case}");
     }
-    assert_eq!(HEAD_CAMERA_MODE, 1);
 }
 
 /// When a creature speaks while the paper creature's figure is made, the paperdoll shall immediately put the paper
@@ -124,7 +123,7 @@ fn the_paper_creatures_voice_is_at_the_listener_and_no_other() {
     ];
 
     let (speaker_at, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-    let above = Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT);
+    let above = Vec3::new(1.0, 2.0, 4.8);
     for Case {
         case,
         speaker,
@@ -163,7 +162,6 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
         set_again: false,
         changed: false,
     };
-    let row_0 = i32::from(COMMIT_EMPTIED_APPEARANCE);
     #[rustfmt::skip]
     let cases = [
         Commit { case: "no paper creature", paperdoll: false, head: Some(vec![1, 2, 3]), saved: Some(vec![9, 9]), hero_row: Some(5), committed: false, saved_after: Some(vec![9, 9]), hero_after: none(), },
@@ -173,7 +171,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
         Commit { case: "over a longer field", paperdoll: true, head: Some(vec![1, 2, 3]), saved: Some(vec![9; 5]), hero_row: None, committed: true, saved_after: Some(vec![1, 2, 3]), hero_after: none(), },
         Commit { case: "no save field, the hero set again", paperdoll: true, head: Some(vec![1, 2, 3]), saved: None, hero_row: Some(5), committed: true, saved_after: None, hero_after: Appearance { set_again: true, changed: true, }, },
         Commit { case: "a hero at another row: changed", paperdoll: true, head: Some(vec![1]), saved: Some(vec![]), hero_row: Some(5), committed: true, saved_after: Some(vec![1]), hero_after: Appearance { set_again: true, changed: true, }, },
-        Commit { case: "a hero at row 0: unchanged", paperdoll: true, head: Some(vec![1]), saved: None, hero_row: Some(row_0), committed: true, saved_after: None, hero_after: Appearance { set_again: true, changed: false, }, },
+        Commit { case: "a hero at row 0: unchanged", paperdoll: true, head: Some(vec![1]), saved: None, hero_row: Some(0), committed: true, saved_after: None, hero_after: Appearance { set_again: true, changed: false, }, },
     ];
     for Commit {
         case,
@@ -211,7 +209,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
             hero_row.unwrap_or(5),
             "{case}: the row kept"
         );
-        if hero_row == Some(row_0) {
+        if hero_row == Some(0) {
             assert_eq!(sound_set(&w, hero), "ss_other", "{case}: the set kept");
         }
     }
@@ -223,6 +221,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
 /// 0x007FEE81, 0x007FEEB9]
 #[test]
 fn the_portrait_saved_writes_its_seven_values_as_held() {
+    use paragon_formats::save::SavedPortrait;
     struct Case<'a> {
         case: &'a str,
         mine: PortraitRecord,
@@ -247,13 +246,33 @@ fn the_portrait_saved_writes_its_seven_values_as_held() {
         row("values out of range", wide, PortraitRecord::default()),
         row("zeros over an old portrait", PortraitRecord::default(), DISTINCT),
     ];
+    let fields = |r: PortraitRecord| SavedPortrait {
+        pitch: Some(r.pitch),
+        yaw: Some(r.yaw),
+        distance: Some(r.distance),
+        position_h: Some(r.move_h),
+        position_v: Some(r.move_v),
+        tint: Some(r.background),
+        expression: Some(r.expression),
+    };
     for Case { case, mine, before } in cases {
-        let mut saved = before;
+        let mut saved = fields(before);
         assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)), "{case}");
-        assert_eq!(saved, mine, "{case}");
-        assert_eq!(saved.to_list(), mine.to_list(), "{case}");
+        assert_eq!(saved, fields(mine), "{case}");
     }
-    let mut absent: Option<PortraitRecord> = None;
+    let mut partial = SavedPortrait {
+        distance: Some(1.0),
+        ..Default::default()
+    };
+    assert!(DISTINCT.save_portrait_settings_to_player_char(Some(&mut partial)));
+    assert_eq!(
+        partial,
+        SavedPortrait {
+            distance: Some(DISTINCT.distance),
+            ..Default::default()
+        }
+    );
+    let mut absent: Option<SavedPortrait> = None;
     assert!(
         !DISTINCT.save_portrait_settings_to_player_char(absent.as_mut()),
         "no record"
@@ -281,7 +300,7 @@ fn the_portrait_saved_writes_its_seven_values_as_held() {
 #[test]
 fn the_portrait_background_is_written_into_the_heros_record_as_given() {
     let mut w = world();
-    let hero = w.create_hero();
+    let hero = w.create_hero(None);
     let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
     let background = |w: &World, c: u32| w.creature_data(c).portrait_background;
     assert_eq!(background(&w, hero), None, "none before");

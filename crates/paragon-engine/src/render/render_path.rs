@@ -127,11 +127,11 @@ impl AreaLook {
         self.sun.filter(Self::usable_sun)
     }
 
-    /// A terrain level can light figures and project their shadows even under a black level sun.
+    /// Enclosed terrain can light figures independently of the level. Outdoors a moonless sky
+    /// leaves the shadow maps to practical lights, even where figures have their own colour.
     pub(crate) fn terrain_shadow_direction(&self) -> Option<Vec3> {
-        self.outdoor_sun()
-            .or_else(|| self.sun_char.filter(Self::usable_sun))
-            .map(|(direction, _)| direction)
+        let source = if self.sky.is_some() { self.sun } else { self.sun_char };
+        source.filter(Self::usable_sun).map(|(direction, _)| direction)
     }
 
     fn usable_sun(&(direction, rgb): &(Vec3, Vec3)) -> bool {
@@ -764,73 +764,43 @@ mod tests {
         }
     }
 
-    /// 0x005389BE: a record sets the flag, and the atmosphere's fog is the record's, not the area's.
+    /// SetFogOverride (0x005389B0) copies the entire record, and null restores the area fog.
     #[test]
-    fn a_record_turns_the_override_on_over_the_areas_fog() {
-        let mut app = atmosphere();
-        assert_eq!(fog_in_force(&app), Some((Vec3::X, AREA_INTENSITY, AREA_CAP)));
-        ask(&mut app, Some(record()));
-        assert!(app.world().resource::<FogOverride>().0.is_some(), "the flag is set");
-        assert_eq!(fog_in_force(&app), Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)));
-    }
-
-    /// 0x005389C5..0x005389E4: the record's colour, intensity, cap and zenith are what the override holds, each as
-    /// given.
-    #[test]
-    fn the_override_keeps_the_records_colour_intensity_cap_and_zenith() {
-        let mut app = atmosphere();
-        let given = FogRecord {
-            colour: Vec3::new(0.1, 0.2, 0.3),
-            intensity: 4.0,
-            cap: 0.6,
-            zenith: 45.0,
-        };
-        ask(&mut app, Some(given));
-        assert_eq!(app.world().resource::<FogOverride>().0, Some(given));
-        assert_eq!(fog_in_force(&app), Some((given.colour, 4.0, 0.6)));
-    }
-
-    /// Every field is written on each call: a second record replaces the first whole, none of the first's left.
-    #[test]
-    fn a_later_record_replaces_the_earlier_whole() {
-        let mut app = atmosphere();
-        ask(&mut app, Some(record()));
+    fn a_cut_can_replace_clear_and_reapply_the_fog_override() {
+        let area = (Vec3::X, AREA_INTENSITY, AREA_CAP);
+        let first = (Vec3::Y, RECORD_INTENSITY, RECORD_CAP);
         let later = FogRecord {
             colour: Vec3::Z,
             intensity: 1.0,
             cap: 0.5,
             zenith: 10.0,
         };
-        ask(&mut app, Some(later));
-        assert_eq!(app.world().resource::<FogOverride>().0, Some(later));
-        assert_eq!(fog_in_force(&app), Some((Vec3::Z, 1.0, 0.5)));
-    }
-
-    /// 0x005389B8: null clears the flag, and the area's own fog is in force again.
-    #[test]
-    fn null_clears_the_override_and_the_areas_fog_shows_again() {
-        let mut app = atmosphere();
-        ask(&mut app, Some(record()));
-        ask(&mut app, None);
-        assert_eq!(app.world().resource::<FogOverride>().0, None, "the flag is clear");
-        assert_eq!(fog_in_force(&app), Some((Vec3::X, AREA_INTENSITY, AREA_CAP)));
-    }
-
-    /// After a null, a record puts the override on again with its own values: the one before the null does not show.
-    #[test]
-    fn a_record_after_null_turns_the_override_on_with_its_own_values() {
-        let mut app = atmosphere();
-        ask(&mut app, Some(record()));
-        ask(&mut app, None);
         let next = FogRecord {
             colour: Vec3::ONE,
             intensity: 3.0,
             cap: 0.2,
             zenith: 60.0,
         };
-        ask(&mut app, Some(next));
-        assert_eq!(app.world().resource::<FogOverride>().0, Some(next));
-        assert_eq!(fog_in_force(&app), Some((Vec3::ONE, 3.0, 0.2)));
+        let given = FogRecord {
+            colour: Vec3::new(0.1, 0.2, 0.3),
+            intensity: 4.0,
+            cap: 0.6,
+            zenith: 45.0,
+        };
+        let mut app = atmosphere();
+        assert_eq!(fog_in_force(&app), Some(area));
+        for (request, expected) in [
+            (Some(given), (given.colour, 4.0, 0.6)),
+            (Some(record()), first),
+            (Some(later), (Vec3::Z, 1.0, 0.5)),
+            (Some(record()), first),
+            (None, area),
+            (Some(next), (Vec3::ONE, 3.0, 0.2)),
+        ] {
+            ask(&mut app, request);
+            assert_eq!(app.world().resource::<FogOverride>().0, request);
+            assert_eq!(fog_in_force(&app), Some(expected));
+        }
     }
 
     /// The level's row of the scenes' fog.

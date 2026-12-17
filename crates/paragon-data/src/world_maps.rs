@@ -7,10 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use paragon_core::world::state::object::TlkString;
 use paragon_core::world::worldmap::maps::{MapDef, PinDef, TrailDef};
 use paragon_core::world::worldmap::saved::{SavedMap, SavedPin, SavedWorldMap};
 use paragon_core::world::worldmap::{NO_STRING, PinStatus};
 use paragon_formats::gff4;
+use paragon_formats::plot::LocalisedString;
 use paragon_formats::save::{SavedCampaign, SavedWorldMapMap};
 
 /// A map's fields (DAOLib dev/gff4_fields.csv).
@@ -124,7 +126,7 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
     }
     let mut names = HashMap::with_capacity(c.world_map_pin_names.len());
     for (map, tag, name) in &c.world_map_pin_names {
-        names.entry((map.as_str(), tag.as_str())).or_insert(*name);
+        names.entry((map.as_str(), tag.as_str())).or_insert(name);
     }
     let flashing: HashSet<_> = c
         .world_map_flashing
@@ -136,17 +138,22 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
         .iter()
         .map(|(m, t)| (m.as_str(), t.as_str()))
         .collect();
-    let pins_of = |map: &str| -> Vec<SavedPin> {
+    let pins_of = |map: &str, ids: &[Option<u32>]| -> Vec<SavedPin> {
         c.world_map_pins
             .iter()
             .filter(|(m, ..)| m == map)
-            .map(|(_, tag, status)| SavedPin {
+            .enumerate()
+            .map(|(i, (_, tag, status))| SavedPin {
+                id: ids.get(i).copied().flatten(),
                 tag: tag.clone(),
                 status: PinStatus(*status),
                 last_state: PinStatus(*last_states.get(&(map, tag.as_str())).unwrap_or(&0)),
                 recently_activated: flashing.contains(&(map, tag.as_str())),
                 activated_once: Some(activated.contains(&(map, tag.as_str()))),
-                name: names.get(&(map, tag.as_str())).copied(),
+                name: names.get(&(map, tag.as_str())).map(|name| TlkString {
+                    strref: (name.strref != NO_STRING).then_some(name.strref as i32),
+                    text: (!name.text.is_empty()).then(|| name.text.clone()),
+                }),
             })
             .collect()
     };
@@ -155,18 +162,19 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
         .world_map_maps
         .iter()
         .map(|m| SavedMap {
+            id: m.id,
             tag: m.tag.clone(),
             player_area: m.player.clone(),
             before: m.before.clone(),
             after: m.after.clone(),
-            pins: pins_of(&m.tag),
+            pins: pins_of(&m.tag, &m.pin_ids),
         })
         .collect();
     for (map, ..) in &c.world_map_pins {
         if maps.iter().all(|m| m.tag != *map) {
             maps.push(SavedMap {
                 tag: map.clone(),
-                pins: pins_of(map),
+                pins: pins_of(map, &[]),
                 ..SavedMap::default()
             });
         }
@@ -202,7 +210,14 @@ pub fn write_saved_world_map(saved: &SavedWorldMap, c: &mut SavedCampaign) {
         .map(|(m, p)| (m, p.tag.clone()))
         .collect();
     c.world_map_pin_names = pins()
-        .filter_map(|(m, p)| p.name.map(|name| (m, p.tag.clone(), name)))
+        .filter_map(|(m, p)| {
+            let name = p.name.as_ref()?;
+            let name = LocalisedString {
+                strref: name.strref.map_or(NO_STRING, |id| id as u32),
+                text: name.text.clone().unwrap_or_default(),
+            };
+            (name.strref != NO_STRING || !name.text.is_empty()).then(|| (m, p.tag.clone(), name))
+        })
         .collect();
     c.world_map_pin_last_states = pins()
         .filter(|(_, p)| p.last_state.0 != 0)
@@ -212,6 +227,8 @@ pub fn write_saved_world_map(saved: &SavedWorldMap, c: &mut SavedCampaign) {
         .maps
         .iter()
         .map(|m| SavedWorldMapMap {
+            id: m.id,
+            pin_ids: m.pins.iter().map(|p| p.id).collect(),
             tag: m.tag.clone(),
             player: m.player_area.clone(),
             before: m.before.clone(),
@@ -226,12 +243,19 @@ mod tests {
     use paragon_core::world::worldmap::PinStatus;
     use paragon_formats::save::{SavedCampaign, SavedWorldMapMap};
 
+    fn name(strref: u32) -> super::LocalisedString {
+        super::LocalisedString {
+            strref,
+            text: String::new(),
+        }
+    }
+
     #[test]
     fn duplicate_pin_values_keep_the_first_and_membership_uses_any_match() {
         let campaign = SavedCampaign {
             world_map_pins: vec![("m".into(), "p".into(), 2), ("other".into(), "p".into(), 1)],
             world_map_pin_last_states: vec![("m".into(), "p".into(), 3), ("m".into(), "p".into(), 5)],
-            world_map_pin_names: vec![("m".into(), "p".into(), 7), ("m".into(), "p".into(), 8)],
+            world_map_pin_names: vec![("m".into(), "p".into(), name(7)), ("m".into(), "p".into(), name(8))],
             world_map_flashing: vec![("m".into(), "p".into()), ("m".into(), "p".into())],
             world_map_activated: vec![("m".into(), "p".into()), ("m".into(), "p".into())],
             ..Default::default()
@@ -239,7 +263,7 @@ mod tests {
         let saved = saved_world_map(&campaign);
         let pin = &saved.maps[0].pins[0];
         assert_eq!(pin.last_state, PinStatus(3));
-        assert_eq!(pin.name, Some(7));
+        assert_eq!(pin.name.as_ref().unwrap().strref, Some(7));
         assert!(pin.recently_activated);
         assert_eq!(pin.activated_once, Some(true));
         let other = &saved.maps[1].pins[0];
@@ -279,9 +303,11 @@ mod tests {
             world_map_pins: vec![("m".into(), "a".into(), 2), ("m".into(), "b".into(), 5)],
             world_map_activated: vec![("m".into(), "a".into())],
             world_map_flashing: vec![("m".into(), "b".into())],
-            world_map_pin_names: vec![("m".into(), "a".into(), 7), ("m".into(), "b".into(), 8)],
+            world_map_pin_names: vec![("m".into(), "a".into(), name(7)), ("m".into(), "b".into(), name(8))],
             world_map_pin_last_states: vec![("m".into(), "b".into(), 3)],
             world_map_maps: vec![SavedWorldMapMap {
+                id: Some(123),
+                pin_ids: vec![None, Some(4321)],
                 tag: "m".into(),
                 player: "area_a".into(),
                 before: vec![(1.0, 2.0)],
@@ -293,7 +319,7 @@ mod tests {
         assert_eq!(saved.maps[0].pins[1].last_state, PinStatus(3));
         let mut back = SavedCampaign::default();
         write_saved_world_map(&saved, &mut back);
-        assert_eq!(saved_world_map(&back), saved);
+        assert_eq!(back, c);
     }
 
     /// The install, with the player's copies of the add-ins (PARAGON_ADDINS); none without them or the game.

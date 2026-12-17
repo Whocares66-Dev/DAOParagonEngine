@@ -18,7 +18,7 @@ use crate::game::combat::deathblow::{
     deathblow_bind, deathblow_start,
 };
 use crate::game::commands::{ATTACK, CLEARED, CommandData, DEATHBLOW, EXECUTE_EFFECT, SUCCESSFUL};
-use crate::math::{Quat, Vec2};
+use crate::math::Quat;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{Tables, creature, world};
 use crate::world::game::Data;
@@ -114,26 +114,34 @@ fn a_deathblows_end_takes_its_attacker_off_the_follow_list_by_its_flag() {
     }
 }
 
-/// The end's search: within 5 m of the attacker, as a standing creature's (no direction); inside x < 1 is unsafe.
+/// The end's search, GetSafeLocation as DeathblowEnd asks it: within 5 m of the attacker from radius 0, reachable 0,
+/// snap 0 (the attacker's own height kept); inside x < 1 is unsafe.
 struct Unsafe;
 
 impl crate::world::game::Data for Unsafe {
-    fn snap_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
-        reach: f32,
-        toward: Option<Vec2>,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        assert_eq!((reach, toward), (END_SAFE_REACH, None));
-        Some(Some(if at.x < 1.0 { Vec3::new(1.0, at.y, 0.0) } else { at }))
+    ) -> Option<crate::world::placement::SafeSearch> {
+        let end = crate::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: END_SAFE_REACH,
+            reachable: false,
+            snap: false,
+        };
+        assert_eq!(ask, end);
+        let found = if at.x < 1.0 { Vec3::new(1.0, at.y, 0.0) } else { at };
+        Some(crate::world::placement::SafeSearch::Found(found))
     }
 }
 
 /// When a deathblow ends, however it ends, the deathblow command shall immediately put the attacker at the nearest safe
-/// place within 5 m, and one standing safely shall not be moved. [DeathblowEnd 0x00747403..0x00747459: GetSafeLocation
-/// 0x0073E370, SetPosition 0x00695540, 0x0069555E]
+/// place within 5 m, the search not snapping the attacker's place to the ground, and one standing safely shall not be
+/// moved. [DeathblowEnd 0x00747403..0x00747459: GetSafeLocation 0x0073E370 with reachable 0, snap false, creatureCheck
+/// 0, minRadius 0 (CSCommandHandler.cpp DeathblowEnd); SetPosition 0x00695540, 0x0069555E]
 #[test]
 fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     let mut w = World::default();
@@ -158,16 +166,15 @@ impl crate::world::game::Data for SearchedFrom {
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(crate::test_support::GROUND_UNDER)
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
-        _: f32,
-        _: Option<Vec2>,
+        _: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
+    ) -> Option<crate::world::placement::SafeSearch> {
         self.0.borrow_mut().push(at);
-        Some(None)
+        Some(crate::world::placement::SafeSearch::Nothing)
     }
 }
 
@@ -276,7 +283,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     // A walk grid on which a snap and the search would each move it.
     let grid = crate::test_support::Collision {
         ground: Some(crate::test_support::GROUND_UNDER),
-        snap: Some(Some(Vec3::new(1.0, 0.0, 0.0))),
+        safe: Some(Some(Vec3::new(1.0, 0.0, 0.0))),
         ..crate::test_support::Collision::default()
     };
     w.command_ended(&grid, p, &done, CLEARED, false);

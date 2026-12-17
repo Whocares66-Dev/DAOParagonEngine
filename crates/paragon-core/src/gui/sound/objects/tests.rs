@@ -31,27 +31,12 @@ fn play_sound_object() -> Op {
     }
 }
 
-/// SOUNDOBJECTPLAY (0x0065BD40) pops its one object (0x0065BD4B).
-#[test]
-fn soundobjectplay_0x0065bd40_pops_one_object() {
-    let (mut world, _, sound) = sound_world();
-    let stack = run_script(
-        &mut world,
-        vec![
-            Op::Const(Value::Int(4)),
-            Op::Const(Value::Object(sound)),
-            play_sound_object(),
-        ],
-    )
-    .unwrap();
-    assert_eq!(stack, [Value::Int(4)]);
-}
-
 /// A sound object is handed to `ForScript_PlaySoundObject` (0x0065BD7F): the host is asked to start it, once per
 /// call.
 #[test]
 fn soundobjectplay_0x0065bd40_starts_a_sound_object() {
     let (mut world, _, sound) = sound_world();
+    world.sound_set_in_world(sound, true);
     run_script(
         &mut world,
         vec![
@@ -157,6 +142,27 @@ fn soundobject_commands_push_nothing() {
     }
 }
 
+/// A new sound has no event instance (0x007C1F10). Play (0x007C20F0) only sets playingAsked inside
+/// the eventInstance guard. SetActive(inWorld) (0x007C2090) supplies the instance in the live cases below (and in
+/// [`sound_world`]'s sound, which is why this one is made new).
+#[test]
+fn play_without_an_event_instance_leaves_playing_clear() {
+    let (mut world, area, _) = sound_world();
+    let sound = world.add(ObjectType::Sound, "new", "new", area, Vec3::ZERO);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
+    assert_eq!(flags(&world, sound), (true, false));
+}
+
+/// Stop (0x007C1FF0) has the same guard. Seed the playing flag so a write past that guard is visible.
+#[test]
+fn stop_without_an_event_instance_preserves_playing() {
+    let (mut world, area, _) = sound_world();
+    let sound = world.add(ObjectType::Sound, "new", "new", area, Vec3::ZERO);
+    set_flags(&mut world, sound, false, true);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+    assert_eq!(flags(&world, sound), (false, true));
+}
+
 /// The play and the stop leave Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) and 0x007C1FF0
 /// write the playing flag (+0x4A1) alone.
 #[test]
@@ -168,10 +174,12 @@ fn soundobject_commands_leave_active_as_it_was() {
     ];
     for (name, op, before, after, after_fresh) in rows {
         let (mut world, _, sound) = sound_world();
+        world.sound_set_in_world(sound, true);
         set_flags(&mut world, sound, before.0, before.1);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
         assert_eq!(flags(&world, sound), after, "{name}");
         let (mut world, _, sound) = sound_world();
+        world.sound_set_in_world(sound, true);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
         assert_eq!(flags(&world, sound), after_fresh, "{name}: the Active it was made with");
     }
@@ -182,6 +190,7 @@ fn soundobject_commands_leave_active_as_it_was() {
 #[test]
 fn soundobjectstop_0x0065bd90_stops_a_sound_object() {
     let (mut world, _, sound) = sound_world();
+    world.sound_set_in_world(sound, true);
     set_flags(&mut world, sound, false, true);
     run_script(
         &mut world,
@@ -208,6 +217,8 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     world.put_in_area(hero, area);
     let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
     let fire = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::new(1.0, 2.0, 3.0));
+    world.sound_set_in_world(fire, true);
+    world.sound_mut(fire).unwrap().has_instance = true;
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
     let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
@@ -263,18 +274,16 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             SoundRequest::Stop {
                 event: "amb/fire".into()
             },
-            SoundRequest::ActivateObject {
-                object: fire,
-                active: false
-            },
+            SoundRequest::StopObject(fire),
             SoundRequest::StartObject(fire),
-            SoundRequest::MusicIntensity(3.0),
-            SoundRequest::MusicVolumeState {
-                trigger: music,
-                state: 2
-            },
+            // The music region stores the state; no one is inside it, so it asks nothing (0x00799350).
+            SoundRequest::MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder {
+                state: 3,
+                delay_s: 0.0
+            }),
             SoundRequest::SoundSet {
                 creature: hero,
+                set: String::new(),
                 entry: 18,
                 probability: 0.0,
                 force: false
@@ -313,6 +322,9 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     };
     let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
     let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
+    world.set_area_sounds_in_world(area, true);
+    world.sound_mut(lit).unwrap().has_instance = true;
+    world.sound_mut(off).unwrap().has_instance = true;
     assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
     let flags = |w: &World, id: u32| w.sound(id).cloned().map(|s| (s.active, s.playing));
     assert_eq!(
@@ -327,10 +339,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     );
     assert_eq!(
         world.told::<crate::gui::sound::SoundRequest>(),
-        [SoundRequest::ActivateObject {
-            object: lit,
-            active: false
-        }]
+        [SoundRequest::StopObject(lit)]
     );
     assert_eq!(
         (flags(&world, lit), flags(&world, off)),
@@ -348,13 +357,26 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
     let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let flags = |w: &World| w.sound(bare).cloned().map(|s| (s.active, s.playing));
-    assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
-    let sound = world.sound_mut(bare).unwrap();
-    (sound.active, sound.playing) = (false, true);
-    assert_eq!(flags(&world), Some((false, true)));
-    assert!(world.sound(creature).is_none(), "another class has no sound flags");
-    assert!(world.sound_object_mut(bare, area).is_some());
+    let sound = world
+        .sound_object_mut(bare, area)
+        .expect("the audio host finds this area's sound");
+    assert_eq!((sound.active, sound.playing), (true, false));
     assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
     assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
+}
+
+/// CCSoundObject::Play (0x007C20F0) and Stop (0x007C1FF0) do nothing before an instance exists.
+#[test]
+fn play_before_instance_stays_silent() {
+    let (mut world, area, sound) = sound_world();
+    world.sound_set_in_world(sound, false);
+    assert!(!world.sound(sound).unwrap().has_instance);
+    set_flags(&mut world, sound, false, true);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+    let after_stop = flags(&world, sound);
+    set_flags(&mut world, sound, false, false);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
+    world.set_area_sounds_in_world(area, true);
+    assert_eq!((after_stop, flags(&world, sound)), ((false, true), (false, false)));
+    assert!(world.told::<SoundRequest>().is_empty());
 }

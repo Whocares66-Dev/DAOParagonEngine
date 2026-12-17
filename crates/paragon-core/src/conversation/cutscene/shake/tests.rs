@@ -1,13 +1,5 @@
 use super::*;
 
-/// The CRT's generator: srand(1) then rand().
-#[test]
-fn the_generator_is_the_crts() {
-    let mut random = Randoms::default();
-    random.crt_srand(1);
-    assert_eq!([(); 5].map(|()| random.crt_rand()), [41, 18467, 6334, 26500, 19169]);
-}
-
 /// The white noise from seed 1 (the first samples read from the engine's formula, `rand() / 16383.5 - 1`), a run of
 /// one second.
 #[test]
@@ -55,7 +47,7 @@ fn the_other_noises_agree_with_the_readers_transcription() {
 /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole. At x = 1 the
 /// angle is pi's float, whose cosine stored as a float is -1: the second value comes back. At x = 0.5 the weights
 /// are a half each (to what pi's float leaves): the mean. x is not clamped: past 1 the cosine goes on, back to the
-/// first value at 2 through the mean at 1.5. At 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
+/// first value at 2 through the mean at 1.5. At 0.5 the subtraction rounds the weight to exactly a half.
 #[test]
 fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
     for (x, want, slack) in [
@@ -73,55 +65,29 @@ fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
         let got = cutscene_shake_cosine_interpolate(2.0, 4.0, x);
         assert!((got - 3.0).abs() < slack, "{x}: {got}");
     }
-    let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
-    assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
+    assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), 0.0);
 }
 
-/// The ease is a half cosine: a quarter of the way the weight is (1 - cos(pi / 4)) / 2, not a quarter.
+/// CosineInterpolate (0x00A3C0C0) rounds the angle to float. The last angle rounds from 39530385 to 39530384.
 #[test]
-fn the_interpolation_eases_by_a_half_cosine_not_linearly() {
-    let got = cutscene_shake_cosine_interpolate(0.0, 1.0, 0.25);
-    assert!((got - 0.146_446_6).abs() < 1e-6, "{got}");
-    // The weight on the first is one less the weight on the second.
-    let back = cutscene_shake_cosine_interpolate(1.0, 0.0, 0.25);
-    assert!((back - 0.853_553_4).abs() < 1e-6, "{back}");
+fn cosine_easing_uses_the_float_angle_even_outside_the_interval() {
+    for (a, b, x, expected, slack) in [
+        (0.0, 1.0, 0.25, 0.146_446_6, 1e-6),
+        (1.0, 0.0, 0.25, 0.853_553_4, 1e-6),
+        (0.0, 1.0, 12_582_912.0, 0.002_499_6, 1e-4),
+    ] {
+        let got = cutscene_shake_cosine_interpolate(a, b, x);
+        assert!((got - expected).abs() < slack, "{x}: {got}");
+    }
 }
 
-/// The angle is stored as a float before the cosine (0x00A3C0CA). At x = 3 x 2^22 the product with pi's float is
-/// the whole number 39530385, which a float holds only to a multiple of 4: the cosine is taken of 39530384, a
-/// radian less, about 0.100033 past a whole turn, so the weight is about 0.0025. The unrounded angle would give
-/// about 0.2732.
-#[test]
-fn the_interpolation_takes_the_cosine_of_the_angle_as_a_float() {
-    let got = cutscene_shake_cosine_interpolate(0.0, 1.0, 12_582_912.0);
-    assert!((got - 0.002_499_6).abs() < 1e-4, "{got}");
-}
-
-/// The fractal noise reads its coarse values through the interpolation: a sample on a coarse value's own time is
-/// that value (x = 0), and one between two of them lies between them. One octave at 1 Hz over 2 s: coarse values at
-/// 0 s and 1 s.
+/// At 1 Hz, seed 7 gives the first coarse value and a quarter-cycle sample (0x00A3C1E0, 0x00A3C0C0).
 #[test]
 fn the_fractal_noise_reads_its_coarse_values_by_the_interpolation() {
     let table = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("smooth");
-    let mut random = Randoms::default();
-    random.crt_srand(7);
-    let octave_seed = random.crt_rand();
-    random.crt_srand(octave_seed);
-    let coarse = white(&mut random, 4);
-    assert_eq!(table[0], coarse[0]);
-    let fraction = (0.25f64 * 100.0 * DT) as f32;
-    let want = cutscene_shake_cosine_interpolate(coarse[0], coarse[1], fraction);
-    assert!((table[25] - want).abs() < 1e-6, "{} against {want}", table[25]);
-}
 
-/// Octave `o`'s coarse white noise as the exe draws it: srand(seed), octaves + 1 draws, srand(draw o), then `size`
-/// values.
-fn octave_white(seed: u32, octaves: usize, o: usize, size: usize) -> Vec<f32> {
-    let mut random = Randoms::default();
-    random.crt_srand(seed);
-    let draws: Vec<u32> = (0..=octaves).map(|_| random.crt_rand()).collect();
-    random.crt_srand(draws[o]);
-    white(&mut random, size)
+    assert_eq!(table[0], -0.985_534_25);
+    assert_eq!(table[25], -0.916_036_2);
 }
 
 fn make(duration: f32, seed: u32, freq: f32, correlated: bool, roughness: f32, octaves: usize, n: usize) -> Vec<f32> {
@@ -144,17 +110,34 @@ fn the_table_holds_count_samples() {
     assert!(make(2.0, 7, 1.0, false, 0.5, 2, 0).is_empty());
 }
 
-/// The octave loop is inclusive: octaves 0 is one octave, octaves 1 is two, added into a zeroed table with no
-/// normalising.
+/// Reference samples from MakeOctaveNoise (0x00A3C1E0), using the CRT draws scaled by FillRandom
+/// (0x00A3C030) and the rounded angle of CosineInterpolate (0x00A3C0C0). The last octave is included.
 #[test]
-fn octaves_plus_one_octaves_are_summed_unnormalised() {
-    let c0 = octave_white(7, 0, 0, 4);
-    assert_eq!(make(2.0, 7, 1.0, false, 1.0, 0, 201)[0], c0[0]);
-    let c0 = octave_white(7, 1, 0, 4);
-    let c1 = octave_white(7, 1, 1, 6);
-    let table = make(2.0, 7, 1.0, false, 1.0, 1, 201);
-    assert_eq!(table[0], c0[0] + c1[0]);
-    assert_eq!(table[100], c0[1] + c1[2]);
+fn octave_samples_follow_frequency_persistence_and_smoothing() {
+    // (duration, seed, Hz, smooth, persistence, last octave, sample count, index, expected)
+    for (duration, seed, hz, smooth, persistence, last, count, at, expected) in [
+        (2.0, 7, 1.0, false, 1.0, 0, 201, 0, -0.985_534_25),
+        (2.0, 7, 1.0, false, 1.0, 1, 201, 0, -0.510_696_7),
+        (2.0, 7, 1.0, false, 1.0, 1, 201, 100, -0.267_708_42),
+        // At half a second the second octave has reached its next key.
+        (2.0, 5, 1.0, false, 1.0, 1, 201, 50, 0.913_998_96),
+        (1.0, 9, 0.1, false, 0.7, 3, 101, 0, -0.701_003_55),
+        // Smoothing uses the original neighbours, including the extra coarse sample.
+        (2.0, 3, 1.0, true, 0.0, 0, 201, 200, 0.468_230_25),
+        (1.0, 4, 1.0, true, 0.0, 0, 151, 0, -0.508_423_15),
+        (1.0, 4, 1.0, true, 0.0, 0, 151, 100, 0.193_456_84),
+        (1.0, 4, 1.0, true, 0.0, 0, 151, 150, 0.176_740_33),
+        (1.0, 4, 1.0, false, 0.0, 0, 101, 0, -0.987_487_44),
+        (1.0, 4, 1.0, false, 0.0, 0, 101, 100, 0.928_769_8),
+        // At 3 Hz the rounded period puts this just short of halfway between keys 1 and 2.
+        (1.0, 8, 3.0, false, 0.0, 0, 101, 50, -0.232_337_42),
+    ] {
+        let table = make(duration, seed, hz, smooth, persistence, last, count);
+        assert_eq!(
+            table[at], expected,
+            "seed {seed}, octave {last}, smooth {smooth}, sample {at}"
+        );
+    }
 }
 
 /// Each octave is reseeded from its own draw after srand(seed): the same arguments give the same table, another
@@ -164,82 +147,7 @@ fn each_octave_is_reseeded_from_the_seeds_draws() {
     let table = make(2.0, 11, 1.0, false, 1.0, 1, 201);
     assert_eq!(table, make(2.0, 11, 1.0, false, 1.0, 1, 201));
     assert_ne!(table, make(2.0, 12, 1.0, false, 1.0, 1, 201));
-    let c0 = octave_white(11, 1, 0, 4);
-    let c1 = octave_white(11, 1, 1, 6);
-    assert_eq!(table[200], c0[2] + c1[4]);
-}
-
-/// Octave o runs at 2^o x the frequency: at t = 0.5 octave 0 (period 1) is halfway, octave 1 (period 0.5) on its
-/// sample 1.
-#[test]
-fn octave_o_has_twice_the_previous_frequency() {
-    let c0 = octave_white(5, 1, 0, 4);
-    let c1 = octave_white(5, 1, 1, 6);
-    let table = make(2.0, 5, 1.0, false, 1.0, 1, 201);
-    assert_eq!(table[50], cutscene_shake_cosine_interpolate(c0[0], c0[1], 0.5) + c1[1]);
-}
-
-/// Octave o's amplitude is persistence^o by square-and-multiply in floats; each octave adds float(value x
-/// amplitude).
-#[test]
-fn octave_amplitudes_are_float_powers_of_the_persistence() {
-    let r = 0.7f32;
-    let amplitudes = [1.0, r, r * r, r * (r * r)];
-    let mut want = 0.0f32;
-    for (o, amplitude) in amplitudes.iter().enumerate() {
-        want += octave_white(9, 3, o, 1)[0] * amplitude;
-    }
-    assert_eq!(make(1.0, 9, 0.1, false, r, 3, 101)[0], want);
-}
-
-/// The coarse noise is trunc(duration / period) + 2 values: smoothed, the read at t = 2 of a 2 s run at 1 Hz is
-/// still an interior value, so a fourth value exists.
-#[test]
-fn the_coarse_noise_is_trunc_duration_over_period_plus_two() {
-    let c: Vec<f64> = octave_white(3, 0, 0, 4).iter().map(|&v| f64::from(v)).collect();
-    let table = make(2.0, 3, 1.0, true, 0.0, 0, 201);
-    assert_eq!(
-        table[200],
-        (c[1] * QUARTER + c[2] * MIDDLE_WEIGHT + c[3] * QUARTER) as f32
-    );
-}
-
-/// Correlated, the coarse noise is smoothed from a copy: (0.25, 0.5, 0.25) inside, 0.75 / 0.25 at the ends, each
-/// rounded once.
-#[test]
-fn correlated_noise_is_smoothed_with_rounded_once_sums() {
-    let c: Vec<f64> = octave_white(4, 0, 0, 3).iter().map(|&v| f64::from(v)).collect();
-    let table = make(1.0, 4, 1.0, true, 0.0, 0, 151);
-    assert_eq!(table[0], (c[0] * THREE_QUARTERS + c[1] * QUARTER) as f32);
-    assert_eq!(
-        table[100],
-        (c[0] * QUARTER + c[1] * MIDDLE_WEIGHT + c[2] * QUARTER) as f32
-    );
-    let last = (c[1] * QUARTER + c[2] * THREE_QUARTERS) as f32;
-    let middle = table[100];
-    assert_eq!(table[150], cutscene_shake_cosine_interpolate(middle, last, 0.5));
-}
-
-/// Uncorrelated, the coarse noise is the white values as drawn.
-#[test]
-fn uncorrelated_noise_is_the_white_values() {
-    let c = octave_white(4, 0, 0, 3);
-    let table = make(1.0, 4, 1.0, false, 0.0, 0, 101);
-    assert_eq!((table[0], table[100]), (c[0], c[1]));
-}
-
-/// Sample k is read at float(k x 0.01): index trunc(t / period), fraction (t - index x period) / period unrounded
-/// until the end.
-#[test]
-fn a_sample_interpolates_between_the_coarse_values_around_it() {
-    let c = octave_white(8, 0, 0, 5);
-    let period = 1.0f32 / 3.0;
-    let t = f64::from((50.0 * DT) as f32);
-    let index = (t / f64::from(period)) as usize;
-    assert_eq!(index, 1);
-    let fraction = ((t - index as f64 * f64::from(period)) / f64::from(period)) as f32;
-    let table = make(1.0, 8, 3.0, false, 0.0, 0, 101);
-    assert_eq!(table[50], cutscene_shake_cosine_interpolate(c[1], c[2], fraction));
+    assert_eq!(table[200], 0.366_466_22);
 }
 
 /// With one octave the persistence does nothing: octave 0's amplitude is 1.
@@ -263,12 +171,29 @@ fn crt(seed: u32) -> impl FnMut() -> u32 {
 /// `count` white values from srand(seed): rand() / 16383.5 - 1 (0x00A3C030).
 fn crt_white(seed: u32, count: usize) -> Vec<f32> {
     let mut rand = crt(seed);
-    (0..count).map(|_| (f64::from(rand()) / 16383.5 - 1.0) as f32).collect()
+    (0..count).map(|_| rand() as f32 / 16383.5 - 1.0).collect()
 }
 
-/// 0x00A3C53B..0x00A3C553: n = trunc(duration / DT) + 1 samples, DT the float 0.01 widened (the double at
-/// 0x00B58D30, 0xBF847AE140000000, negated): 0.7 s is 70.0000004 of them, so 71 samples, where the decimal 0.01
-/// would give 70.
+/// A rounded last sample can land on the next coarse key. Read that key without an extra RNG draw.
+#[test]
+fn rounded_duration_includes_the_last_coarse_key() {
+    let table = noise(
+        0.25_f32.next_down(),
+        7,
+        4.0,
+        1,
+        false,
+        0.0,
+        0.0,
+        0.0,
+        &mut Randoms::default(),
+    )
+    .expect("smooth");
+    assert_eq!(table.len(), 26);
+    assert_eq!(table[25], crt_white(crt(7)(), 2)[1]);
+}
+
+/// 0x00A3C53B..0x00A3C553 takes trunc(duration / DT) + 1 samples.
 #[test]
 fn make_noise_0x00a3c530_has_a_sample_every_hundredth_and_one_more() {
     for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2), (0.7, 71)] {
@@ -342,85 +267,70 @@ fn make_noise_0x00a3c530_type_2_is_the_octave_noise_with_the_roughness() {
     );
 }
 
-/// 0x00A3C59F..0x00A3C5D4: trunc(log2(1 / (0.01 f))) + 1, the reciprocal and both logs stored as floats. At 12.5 +
-/// 2^-20 the reciprocal is 7.99999957, a float 7.9999995 whose log as a float is ln 8's, which is exactly 3 times
-/// ln 2's: 3, so 4 octaves, where the unrounded log2 (2.99999992) gives 2 and the count 3.
+/// MakeNoise (0x00A3C530) stores both logs as floats and clamps the octave count after truncation.
 #[test]
-fn make_noise_0x00a3c530_the_octave_count_takes_its_logs_as_floats() {
-    assert_eq!(octave_count(12.5), 4);
-    assert_eq!(octave_count(12.500_001), 4);
-    assert_eq!(octave_count(1.0), 7);
-    assert_eq!(octave_count(0.1), 10);
+fn octave_count_uses_rounded_logs_and_clamps_to_three_through_one_hundred() {
+    for (hz, expected) in [
+        (12.5, 4),
+        (12.500_001, 4),
+        (12.500_002, 3),
+        (1.0, 7),
+        (0.1, 10),
+        (25.0, 3),
+        (50.0, 3),
+        (1000.0, 3),
+        (1e-30, 100),
+        (0.0, 3),
+        (-1.0, 3),
+    ] {
+        assert_eq!(octave_count(hz), expected, "{hz} Hz");
+    }
 }
 
-/// 0x00A3C5D7..0x00A3C5E8: the count is held to 3 to 100.
+/// MakeNoise (0x00A3C530) uses a one-sample half width for a short or unrepresentable period.
 #[test]
-fn make_noise_0x00a3c530_the_octave_count_is_three_to_a_hundred() {
-    assert_eq!(octave_count(25.0), MIN_OCTAVES);
-    assert_eq!(octave_count(50.0), MIN_OCTAVES);
-    assert_eq!(octave_count(1000.0), MIN_OCTAVES);
-    assert_eq!(octave_count(1e-30), MAX_OCTAVES);
-}
-
-/// 0x00A3C5CF, 0x008E3505: a frequency of 0 has an infinite quotient and one under 0 the log of a negative;
-/// CVTTSD2SI gives the lowest int for both, one more than which is still under 3.
-#[test]
-fn make_noise_0x00a3c530_the_octave_count_of_no_frequency_is_three() {
-    assert_eq!(octave_count(0.0), MIN_OCTAVES);
-    assert_eq!(octave_count(-1.0), MIN_OCTAVES);
-}
-
-/// 0x00A3C674..0x00A3C698: m = trunc(1 / (0.01 f)), at least 1. At 50 Hz the reciprocal is 2.00000004, so 2; at 100
-/// Hz and past it, 1.
-#[test]
-fn make_noise_0x00a3c530_the_correlated_half_width_is_the_period_in_samples() {
-    assert_eq!(correlated_half_width(1.0), 100);
-    assert_eq!(correlated_half_width(3.0), 33);
-    assert_eq!(correlated_half_width(50.0), 2);
-    assert_eq!(correlated_half_width(100.0), 1);
-    assert_eq!(correlated_half_width(1000.0), 1);
-}
-
-/// 0x00A3C682, 0x008E3505: a reciprocal no int holds (frequency 0, or 1e-12's 1e14) truncates to the lowest int,
-/// and a frequency under 0 to less than 1: m is 1, and the noise is the 100 Hz one.
-#[test]
-fn make_noise_0x00a3c530_the_correlated_half_width_of_no_frequency_is_one() {
-    assert_eq!(correlated_half_width(0.0), 1);
-    assert_eq!(correlated_half_width(1e-12), 1);
-    assert_eq!(correlated_half_width(-5.0), 1);
+fn correlated_half_width_is_at_least_one_sample() {
+    for (hz, expected) in [
+        (1.0, 100),
+        (3.0, 33),
+        (50.0, 2),
+        (100.0, 1),
+        (1000.0, 1),
+        (0.0, 1),
+        (1e-12, 1),
+        (-5.0, 1),
+    ] {
+        assert_eq!(correlated_half_width(hz), expected, "{hz} Hz");
+    }
     assert_eq!(
         noise(1.0, 5, 0.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default()),
         noise(1.0, 5, 100.0, 0, true, 0.0, 0.0, 0.0, &mut Randoms::default())
     );
 }
 
-/// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 (the double) is under
-/// rampIn. With a ramp of 0.05 that is samples 0 to 5, for 5 x 0.01 is 0.0499999988, under the float 0.05's
+/// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 is under
+/// rampIn. With a ramp of 0.05 that is samples 0 to 5, for 5 x 0.01 is 0.049999997, under the float 0.05's
 /// 0.0500000007.
 #[test]
 fn make_noise_0x00a3c530_ramps_in_over_its_first_samples() {
     let white = crt_white(2, 101);
     let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.05, 0.0, &mut Randoms::default()).expect("white");
     for k in 0..=5 {
-        assert_eq!(table[k], (k as f64 * DT) as f32 / 0.05 * white[k], "sample {k}");
+        assert_eq!(table[k], k as f32 * DT / 0.05 * white[k], "sample {k}");
     }
     assert_eq!(table[6..], white[6..]);
 }
 
 /// 0x00A3C831..0x00A3C977: from the end, while k x 0.01 > duration - rampOut, sample k is multiplied by
-/// float((duration - float(k x 0.01)) / rampOut), the difference not rounded first. A ramp of 0.6 over a second.
+/// (duration - k x 0.01) / rampOut. A ramp of 0.6 over a second.
 #[test]
 fn make_noise_0x00a3c530_ramps_out_over_its_last_samples() {
     let white = crt_white(2, 101);
     let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.0, 0.6, &mut Randoms::default()).expect("white");
-    let from = 1.0 - f64::from(0.6f32);
+    let from = 1.0 - 0.6;
     for (k, (got, v)) in table.iter().zip(&white).enumerate() {
-        let at = k as f64 * DT;
-        let want = if at > from {
-            ((1.0 - f64::from(at as f32)) / f64::from(0.6f32)) as f32 * v
-        } else {
-            *v
-        };
+        let at = k as f32 * DT;
+        let want = if at > from { (1.0 - at) / 0.6 * v } else { *v };
         assert_eq!(*got, want, "sample {k}");
     }
     assert_eq!(table[100], 0.0, "the last sample is at the run's end");
@@ -436,9 +346,9 @@ fn make_noise_0x00a3c530_a_ramp_longer_than_the_run_stops_at_the_tables_end() {
     let ramped_out = noise(0.025, 8, 10.0, 0, false, 0.0, 0.0, 0.5, &mut Randoms::default()).expect("white");
     assert_eq!((ramped_in.len(), ramped_out.len()), (3, 3));
     for k in 0..3 {
-        let at = (k as f64 * DT) as f32;
+        let at = k as f32 * DT;
         assert_eq!(ramped_in[k], at / 0.5 * white[k], "in, sample {k}");
-        let out = ((f64::from(0.025f32) - f64::from(at)) / 0.5) as f32;
+        let out = (0.025 - at) / 0.5;
         assert_eq!(ramped_out[k], out * white[k], "out, sample {k}");
     }
 }
@@ -450,9 +360,9 @@ fn make_noise_0x00a3c530_a_sample_under_both_ramps_takes_both() {
     let white = crt_white(4, 101);
     let table = noise(1.0, 4, 10.0, 0, false, 0.0, 0.7, 0.7, &mut Randoms::default()).expect("white");
     let k = 50;
-    let at = (k as f64 * DT) as f32;
+    let at = k as f32 * DT;
     let ramped_in = at / 0.7 * white[k];
-    let want = ((1.0 - f64::from(at)) / f64::from(0.7f32)) as f32 * ramped_in;
+    let want = (1.0 - at) / 0.7 * ramped_in;
     assert_eq!(table[k], want);
 }
 
@@ -486,17 +396,11 @@ fn white_shake() -> ShakeNoise {
 /// 0x007DAB6E: the table list is resized to the curve count, one table a curve, whatever their number.
 #[test]
 fn action_shake_0x007da990_makes_one_table_for_each_curve() {
-    for curves in [1, 3, 4] {
+    for curves in [0, 1, 3, 4] {
         let tables = action_shake(2.0, 3.0, curves, &white_shake(), &mut Randoms::default(), |_, _| 1.0);
         assert_eq!(tables.len(), curves);
         assert!(tables.iter().all(|t| t.len() == 101));
     }
-}
-
-/// 0x007DAB73: with no curves the loop does not run, and there is no table.
-#[test]
-fn action_shake_0x007da990_with_no_curves_makes_no_table() {
-    assert!(action_shake(2.0, 3.0, 0, &white_shake(), &mut Randoms::default(), |_, _| 1.0).is_empty());
 }
 
 /// 0x007DABEF: every table is the noise remade from the same seed over stop - start; with every curve 1 they are
@@ -514,6 +418,7 @@ fn action_shake_0x007da990_every_table_is_the_same_noise_over_the_actions_run() 
     };
     let want = noise(1.0, 5, 4.0, 2, true, 0.5, 0.2, 0.3, &mut Randoms::default()).expect("fractal");
     let tables = action_shake(2.0, 3.0, 3, &shake, &mut Randoms::default(), |_, _| 1.0);
+    assert_eq!(tables.len(), 3);
     for table in &tables {
         assert_eq!(table, &want);
     }
@@ -523,10 +428,10 @@ fn action_shake_0x007da990_every_table_is_the_same_noise_over_the_actions_run() 
 /// (which `EvalCurve` 0x007D30B0 adds to the start).
 #[test]
 fn action_shake_0x007da990_multiplies_sample_k_by_the_curve_at_k_hundredths() {
-    let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
+    let base = crt_white(7, 101);
     let tables = action_shake(2.0, 3.0, 1, &white_shake(), &mut Randoms::default(), |_, local| local);
     for (k, (got, v)) in tables[0].iter().zip(&base).enumerate() {
-        assert_eq!(*got, v * (k as f64 * DT) as f32, "sample {k}");
+        assert_eq!(*got, v * (k as f32 * DT), "sample {k}");
     }
     assert_eq!(tables[0][0], 0.0);
 }
@@ -534,7 +439,7 @@ fn action_shake_0x007da990_multiplies_sample_k_by_the_curve_at_k_hundredths() {
 /// 0x007DAC40: `EvalCurve(curveIndex, ..)`: table i is shaped by curve i and by no other.
 #[test]
 fn action_shake_0x007da990_table_i_is_shaped_by_curve_i() {
-    let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
+    let base = crt_white(7, 101);
     let tables = action_shake(2.0, 3.0, 3, &white_shake(), &mut Randoms::default(), |i, _| {
         [2.0, 0.0, -0.5][i]
     });
@@ -550,7 +455,7 @@ fn a_shake_of_four_curves_is_read_from_its_first_three_tables() {
     let tables = action_shake(2.0, 3.0, 4, &white_shake(), &mut Randoms::default(), |i, _| {
         (i + 1) as f32
     });
-    let base = noise(1.0, 7, 10.0, 0, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("white");
+    let base = crt_white(7, 101);
     assert_eq!(
         sample(&tables, 0.25),
         Some(Vec3::new(base[25], base[25] * 2.0, base[25] * 3.0))

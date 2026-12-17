@@ -14,16 +14,7 @@ fn build_key_names_0x00882680_keys_records_by_device_and_code() {
     assert_eq!(records.string_id(Device::Axis, 0), Some(2000));
     assert_eq!(records.string_id(Device::Gamepad, 0), Some(3000));
     assert_eq!(records.string_id(Device::Keyboard, 0), None, "BUTTON_NONE");
-    let keyboard_0c = KEY_NAMES
-        .iter()
-        .find(|(_, w)| w.device() == Some(Device::Keyboard) && w.code() == 0x0C)
-        .map(|(_, w)| *w)
-        .expect("a keyboard key with code 0x0C");
-    let keyboard_row = key_rows().find(|(w, _)| *w == keyboard_0c).map(|(_, r)| r);
-    assert_eq!(
-        records.string_id(Device::Keyboard, 0x0C).map(i64::from),
-        keyboard_row.map(i64::from)
-    );
+    assert_eq!(records.string_id(Device::Keyboard, 0x0C), Some(71), "minus");
     assert_eq!(records.string_id(Device::Mouse, 0x0C), Some(1000), "the left button");
 }
 
@@ -69,29 +60,26 @@ fn build_key_names_0x00882680_registers_each_name_with_its_bare_word() {
     assert_eq!(parse("Keyboard::BUTTON_NONE"), InputWord::NONE);
 }
 
-/// 0x0088271E to 0x00882752: the Shift, Ctrl and Alt prefixes and "Unknown Key" are the strings 0x5A460, 0x5B226,
-/// 0x5B227 and 0x5A461.
-#[test]
-fn build_key_names_0x00882680_sets_the_prefix_and_unknown_strings() {
-    assert_eq!(SHIFT_PREFIX_TEXT, 0x5A460);
-    assert_eq!(CTRL_PREFIX_TEXT, 0x5B226);
-    assert_eq!(ALT_PREFIX_TEXT, 0x5B227);
-    assert_eq!(UNKNOWN_KEY_TEXT, 0x5A461);
-}
-
-/// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display
-/// name; no two keys of a device share a row.
+/// BuildKeyNames (0x00882680) reads inputmap.gda rows 1..138, 1000..1011,
+/// 2000..2001 and 3000..3035 exactly once. Each lookup must reach a distinct row.
 #[test]
 fn build_key_names_0x00882680_gives_every_named_key_a_record() {
     let records = KeyRecords::build(|row| u32::try_from(row).ok());
-    let rows: Vec<(InputWord, i32)> = key_rows().collect();
-    assert_eq!(rows.len(), KEY_NAMES.len());
-    let mut seen = std::collections::HashSet::new();
-    for (word, row) in &rows {
-        assert!(seen.insert(*row), "row {row} read twice");
-        let device = word.device().expect("a device");
-        assert_eq!(records.string_id(device, word.code()), u32::try_from(*row).ok());
-    }
+    let mut rows: Vec<_> = KEY_NAMES
+        .iter()
+        .map(|(name, word)| {
+            records
+                .string_id(word.device().unwrap(), word.code())
+                .unwrap_or_else(|| panic!("{name}"))
+        })
+        .collect();
+    rows.sort_unstable();
+    let expected: Vec<_> = (1..=138)
+        .chain(1000..=1011)
+        .chain(2000..=2001)
+        .chain(3000..=3035)
+        .collect();
+    assert_eq!(rows, expected);
 }
 
 /// `BuildKeyNames` 0x00882680: the row each key's name is read from, and the code its record is added under, as the
@@ -131,35 +119,21 @@ fn build_key_names_0x00882680_reads_each_key_from_its_row() {
     assert_eq!(records.string_id(Device::Keyboard, UNBOUND_CODE), None, "no record");
 }
 
-/// `InputNames::NameOf` (0x00882070): a word found in the name map (0x0088208E) gives its own name (0x008820C8).
+/// NameOf (0x00882070) uses the device and code. Code 0x0C is minus on
+/// the keyboard and left click on the mouse. Missing words have a fixed fallback.
 #[test]
-fn name_of_0x00882070_gives_a_registered_words_name() {
-    use crate::word::mouse;
-    assert_eq!(key_name(InputWord(0x1000_003B)), "Keyboard::Button_F1");
-    assert_eq!(key_name(InputWord::mouse(mouse::LEFT)), "Mouse::LeftClick");
-    assert_eq!(key_name(InputWord(0x4000_0023)), "Gamepad::ThumbRY");
+fn name_of_0x00882070_looks_up_the_whole_device_word() {
+    for (word, name) in [
+        (0x1000_003B, "Keyboard::Button_F1"),
+        (0x1000_000C, "Keyboard::Button_Minus"),
+        (0x2000_000C, "Mouse::LeftClick"),
+        (0x4000_0023, "Gamepad::ThumbRY"),
+        (0x1000_FFFF, "---<ERROR - Unregistered value >---"),
+        (0x2000_FFFF, "---<ERROR - Unregistered value >---"),
+    ] {
+        assert_eq!(key_name(InputWord(word)), name, "{word:#x}");
+    }
     for (name, word) in KEY_NAMES {
         assert_eq!(key_name(*word), *name);
     }
-}
-
-/// `NameOf` (0x00882070): a word in no table gives the literal at 0x00B2ED38 (0x008820AD).
-#[test]
-fn name_of_0x00882070_gives_the_unregistered_text_for_an_unknown_word() {
-    assert_eq!(UNREGISTERED_NAME, "---<ERROR - Unregistered value >---");
-    assert_eq!(key_name(InputWord::key(UNBOUND_CODE)), UNREGISTERED_NAME);
-    assert_eq!(key_name(InputWord::mouse(UNBOUND_CODE)), UNREGISTERED_NAME);
-}
-
-/// `NameOf` (0x00882070) looks the whole word up, device and all: the keyboard's code 0x0C and the mouse's (the
-/// left button) are different keys with different names.
-#[test]
-fn name_of_0x00882070_looks_the_word_up_with_its_device() {
-    use crate::word::mouse;
-    let keyboard = key_name(InputWord::key(mouse::LEFT));
-    let button = key_name(InputWord::mouse(mouse::LEFT));
-    assert_ne!(keyboard, UNREGISTERED_NAME);
-    assert_ne!(keyboard, button);
-    assert_eq!(key_named(keyboard), Some(InputWord::key(mouse::LEFT)));
-    assert_eq!(key_named(button), Some(InputWord::mouse(mouse::LEFT)));
 }

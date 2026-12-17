@@ -198,15 +198,6 @@ impl World {
         }
     }
 
-    /// What was told of the object of id `id` placed ([`Placed`]) and not yet taken let go, the others told kept in
-    /// their order: a place filed for it that no longer stands (a transition's,
-    /// [`crate::world::transition::put_hero`]).
-    pub fn unmark_placed(&mut self, id: u32) {
-        for placed in self.take_told::<Placed>().into_iter().filter(|p| p.object != id) {
-            self.tell(placed);
-        }
-    }
-
     /// The objects told to the host as placed ([`Placed`]), in ascending id order, each once, taken.
     #[cfg(test)]
     pub(crate) fn take_placed(&mut self) -> Vec<u32> {
@@ -260,29 +251,28 @@ mod tests {
         )
     }
 
-    /// A creature's movement records shall be found by its id while it lives, each let go alone, and go with it.
+    /// The walker reads the campaign's movement after installation. Clearing one creature's
+    /// movement leaves the other's intact until destruction.
     #[test]
-    fn a_creatures_movement_records_are_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let (c, p) = set_all(&mut w);
-        assert_eq!(records(&w, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
-        let entity = w.entity_of(c).unwrap();
-        assert!(w.ecs().get::<Moving>(entity).is_some(), "on its entity");
+    fn creature_movement_survives_installation_and_clears_per_creature() {
+        let mut made = World::default();
+        let (c, p) = set_all(&mut made);
+        let (d, other) = set_all(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert_eq!(records(w, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
         w.set_moving(c, false);
         w.set_movement_enabled(c, true);
         w.remove_move_direction(c);
         w.remove_path_target(c);
         w.remove_path_blocker(c);
-        assert_eq!(records(&w, c), (false, true, None, None, None), "each let go alone");
-        let (d, _) = set_all(&mut w);
+        assert_eq!(records(w, c), (false, true, None, None, None));
+        assert_eq!(records(w, d), (true, false, Some(DIRECTION), Some(other), Some(other)));
         let entity = w.entity_of(d).unwrap();
-        w.destroy(d);
-        assert_eq!(
-            records(&w, d),
-            (false, true, None, None, None),
-            "gone with the creature"
-        );
-        assert!(w.ecs().get_entity(entity).is_err(), "its entity despawned");
+        w.destroy(d).unwrap();
+        assert_eq!(records(w, d), (false, true, None, None, None));
+        assert!(w.ecs().get_entity(entity).is_err());
     }
 
     /// When an area's objects are let go, a creature that stays shall keep no path blocker that names one of them, and
@@ -295,35 +285,5 @@ mod tests {
         w.unload(&[p, d]);
         assert_eq!(w.path_blocker(c), None, "its blocker gone");
         assert_eq!(w.path_target(c), Some(p), "its walk target kept");
-    }
-
-    /// Cancelling a placement removes all its copies and preserves the other messages' write order
-    /// and multiplicity, including messages kept across a buffer update.
-    #[test]
-    fn cancelling_a_placement_preserves_the_other_messages() {
-        let mut w = World::default();
-        let (c, p) = set_all(&mut w);
-        w.forget_told::<Placed>();
-        w.mark_placed(c);
-        w.mark_placed(p);
-        w.0.resource_mut::<bevy_ecs::message::Messages<Placed>>().update();
-        w.mark_placed(c);
-        w.mark_placed(p);
-        w.unmark_placed(c);
-        assert!(!w.is_placed(c));
-        assert_eq!(w.take_told::<Placed>(), [Placed { object: p }, Placed { object: p }]);
-        assert!(!w.is_placed(p));
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each creature shall bring its
-    /// movement records.
-    #[test]
-    fn a_world_moved_in_brings_each_creatures_movement_records() {
-        let mut made = World::default();
-        let (c, p) = set_all(&mut made);
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(records(world, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
     }
 }

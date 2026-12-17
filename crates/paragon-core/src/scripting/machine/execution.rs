@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::bytecode::DecodedInstruction;
 use super::operators::{Arith, shift_right};
 use super::{Error, Host, Machine, Op, SavedState, Script, StoredState};
-use crate::scripting::value::{Kind, Value, element_kind};
+use crate::scripting::value::{Engine, Kind, Value, element_kind};
 
 /// How many instructions the outermost run and every run nested in it may count together: the exe's loop adds one to
 /// the machine's count before each instruction and fails the run when the count has reached 0x20000 (`ADD [ESI+0x60],1;
@@ -340,12 +340,10 @@ impl Machine {
                 let seconds = self.pop_float()?;
                 let state = self.stack_pop_command()?; // 0x00A31A07
                 SPENT.set(*spent);
-                let res = host.wait_for(seconds, state);
-                *spent = SPENT.get();
-                res?;
                 // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the
-                // stack.
-                self.delayed = true;
+                // stack. Refused, the frame is deleted and the run goes on (0x00A31A07's `delete`).
+                self.delayed |= host.wait_for(seconds, state);
+                *spent = SPENT.get();
             }
             // The array's cell is counted before the index is popped, the index still on the stack
             // (lib-agent-2, from the exe: 0x00A30638, 0x00A308A5).
@@ -361,7 +359,7 @@ impl Machine {
                     .stack
                     .get(self.stack.len().saturating_sub(cells))
                     .ok_or("an array store past the stack")?;
-                match self.stack.get(at).ok_or("array slot past the stack")? {
+                match self.stack.get(at) {
                     // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above,
                     // 0x00A2EC7A); a value whose type is not the array's element type (the tag mapped by 0x00A2D010,
                     // compared at 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still
@@ -374,7 +372,7 @@ impl Machine {
                     // CALL 0x00A2D010 at 0x00A2EC9E, CMP at 0x00A2ECA8
                     // The element is written into the vector every copy of the array shares (the cell's `ScriptArray`
                     // points at the one `ScriptArrayRef`, 0x00A2D260): a script reads it through any of them.
-                    Value::Array(tag, elements) => {
+                    Some(Value::Array(tag, elements)) => {
                         if let Some(kind) = element_kind(*tag)
                             && kind.byte() == value.type_byte()
                         {
@@ -384,7 +382,10 @@ impl Machine {
                             });
                         }
                     }
-                    v => return Err(format!("an array wanted, {v:?} found")),
+                    Some(v) => return Err(format!("an array wanted, {v:?} found")),
+                    // The slot counted was the index's own, which the pop has just taken: the store answers 1 at once
+                    // (`arrayIndex == sp`, 0x00A2EC20), nothing stored and the value left on the stack.
+                    None => {}
                 }
             }
             Op::CpAlToPSp { offset, .. } | Op::CpAlToPBp { offset, .. } => {
@@ -399,11 +400,17 @@ impl Machine {
                 // (0x00A2F840) pushes the type's default first (lib-agent-2's reading): the scripts
                 // take `GetNearestObjectByTag(...)[0]` and test it with IsObjectValid
                 // (cir000ip_fade_jump, on a portal with no waypoint of its tag).
-                let element = match self.stack.get(at).ok_or("array slot past the stack")? {
-                    Value::Array(tag, elements) => elements
+                // The read pushes a cell of the element type (`PushCell`, `SetCellType` 0x00A2D090) and fills it only
+                // where its switch has a case. `ScriptArray::ElementType` (0x00A2D010) answers a tag outside its groups
+                // as it stands, so an array tagged 0x45 to 0x4F reads as that tag's empty cell. The slot counted may be
+                // the index's own, which the pop has just cleared (`ClearCell` 0x00A2F300 sets its tag to 0): the read
+                // then pushes a cell of tag 0 and goes on.
+                let element = match self.stack.get(at) {
+                    Some(Value::Array(tag, elements)) => elements
                         .get(index)
-                        .or_else(|| element_kind(*tag).map(Kind::default_value)),
-                    v => return Err(format!("an array wanted, {v:?} found")),
+                        .or_else(|| element_kind(*tag).or(Kind::of(*tag)).map(Kind::default_value)),
+                    Some(v) => return Err(format!("an array wanted, {v:?} found")),
+                    None => Some(Value::Engine(Engine::null(0))),
                 };
                 self.stack
                     .push(element.ok_or_else(|| format!("array element {index} is not there"))?);

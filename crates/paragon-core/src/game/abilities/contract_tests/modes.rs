@@ -528,8 +528,20 @@ fn the_order_reads_the_status_last_told_not_the_list() {
     in_modes(&mut w, c, &[OTHER, PLAIN]);
     assert_eq!(
         is_mode_on(&w, &mode_rows, c, OTHER),
+        0,
+        "listed by a save's load, not yet told"
+    );
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = &mode_rows;
+    crate::world::creature::model_loaded::on_model_loaded(
+        &mut f.game,
+        c,
+        crate::world::creature::model_loaded::MODEL_LOADED,
+    );
+    assert_eq!(
+        is_mode_on(&w, &mode_rows, c, OTHER),
         MODE_ON,
-        "listed by a save's load, never told: the model load's 1 (0x006C0560)"
+        "the model load's 1 (0x006C0560)"
     );
     let ring = item(&mut w, "ring", MELEE);
     item_instance(&mut w, c, POTION, "ring", ring);

@@ -14,8 +14,8 @@
 //! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on
 //! past a line with none; PARAGON_TALK="tag" opens one at the start.
 
-use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, barks_near, restore_barks};
-use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
+use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, bark_voiced, restore_barks};
+use crate::conversation::dialogue::lines::{choose, voice_began, voice_line, voice_refused};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
 use crate::conversation::dialogue::starting::{
     EntryAct, ask_talk, entry_acts, pass_on_entry_acts, start, talk_key, test_talk,
@@ -88,6 +88,7 @@ impl Plugin for DialoguePlugin {
             .init_resource::<OpenAt>()
             .init_resource::<crate::conversation::line_camera::LodOrigin>()
             .add_message::<StartConversation>()
+            .add_message::<barks::BarkText>()
             .add_message::<EntryAct>()
             .add_message::<paragon_core::game::party::TalkGender>()
             .add_systems(Startup, setup_text)
@@ -122,7 +123,7 @@ impl Plugin for DialoguePlugin {
                     voice_line,
                     shown_text.pipe(show).run_if(not(resource_exists::<RealConversation>)),
                     bark_on,
-                    barks_near.pipe(bark_place),
+                    bark_place,
                 )
                     .chain()
                     .in_set(DialogueSystems)
@@ -130,6 +131,12 @@ impl Plugin for DialoguePlugin {
                     .before(crate::frame::FrameStepSet)
                     .after(DialogueEntry)
                     .after(crate::scripting::world_pass::world_frame),
+            )
+            // `PlayVoice`'s answer reaches a bark's line in the frame the line was played, as the exe's `PlayLine` takes it
+            // inside its call: after the audio's decision, before the next frame's bark update.
+            .add_systems(
+                PostUpdate,
+                (bark_voiced, voice_refused).after(crate::audio::VoiceDecideSet),
             )
             // A line without a cut is shot by the line camera, a mode's placing of the rig in the frame's camera work.
             .add_systems(

@@ -31,6 +31,9 @@ impl CameraController {
     /// 5. the axes' inversions, then the pitch keys' 0.4;
     /// 6. with no pan key, the option on and the pan button up, the screen's edge ([`edge_pan`]); a cursor the input
     ///    does not have clears the pan.
+    ///
+    /// Its part kept beside the input, where the cursor's context and the steering read it: the look latch's step
+    /// (0x007EDCB0..0x007EDF4D, [`crate::look_latch::LookLatch::read_input`]), whose `latched` is given here in the frame.
     pub(super) fn read_input(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32, pan_asked: bool) -> Read {
         let (input, options) = (&frame.input, &frame.options);
         let mut read = Read::default();

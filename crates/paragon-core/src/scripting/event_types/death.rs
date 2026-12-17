@@ -15,8 +15,8 @@ pub fn finished(killer: u32) -> EventData {
     e
 }
 
-/// `CCPlayer::RaiseEntryEvents` (0x0069DA70, 0x0069DB68) for an entrant already dead: the type alone, no creator, no
-/// slot, no target field.
+/// Part of `CCPlayer::RaiseEntryEvents` (0x0069DA70, 0x0069DB68) (the DEATH event it queues) for an entrant already
+/// dead: the type alone, no creator, no slot, no target field.
 pub fn entrant_dead() -> EventData {
     EventData::new(KIND)
 }

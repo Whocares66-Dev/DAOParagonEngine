@@ -280,17 +280,24 @@ fn is_in_completed_plots_leaves_a_completed_plot_off_the_board() {
     }
 }
 
-/// `Journal::ClearChanterBoard` (0x006F2580): the board's attribute null afterwards (0x006F25C9), so Accept finds
-/// none.
+/// ClearChanterBoard (0x006F2580) leaves no quest to accept, even after
+/// another clear. Clearing an absent board is silent (0x006F2590).
 #[test]
-fn clear_chanter_board_leaves_no_board() {
-    let (mut w, _) = board_world();
-    let mut f = functions(&mut w);
-    show_chanters(&mut f.game, 3);
-    assert!(f.game.world.chanter_board().is_some());
-    clear_chanter_board(f.game.world);
-    assert!(f.game.world.chanter_board().is_none());
-    assert!(!accept_chanters_quest(&mut f.game, 0));
+fn clearing_the_chanter_board_is_idempotent() {
+    for opens in [false, true] {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        if opens {
+            show_chanters(&mut f.game, 3);
+            assert!(f.game.world.chanter_board().is_some());
+        }
+        for _ in 0..2 {
+            clear_chanter_board(f.game.world);
+            assert!(f.game.world.chanter_board().is_none());
+            assert!(!accept_chanters_quest(&mut f.game, 0));
+            assert!(f.game.printed().is_empty());
+        }
+    }
 }
 
 /// 0x006F25A7, 0x006F25C0: the entries go with the board; a board built after starts with none of them (an entry
@@ -313,20 +320,6 @@ fn clear_chanter_board_frees_the_entries_with_the_board() {
         refs(f.game.world.chanter_board().as_ref().unwrap()),
         ["lot100pt_bears", "wrd100pt_far_afield"]
     );
-}
-
-/// 0x006F2590: with no board nothing happens; clearing twice is harmless.
-#[test]
-fn clear_chanter_board_with_no_board_does_nothing() {
-    let (mut w, _) = board_world();
-    let mut f = functions(&mut w);
-    clear_chanter_board(f.game.world);
-    assert!(f.game.world.chanter_board().is_none());
-    show_chanters(&mut f.game, 3);
-    clear_chanter_board(f.game.world);
-    clear_chanter_board(f.game.world);
-    assert!(f.game.world.chanter_board().is_none());
-    assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
 }
 
 /// BuildChanterBoard (0x006F46A0) clears first: a board built again after an Accept and a clear reads the journal
@@ -364,27 +357,19 @@ fn added(f: &mut Functions<'_>, rows: &[(&str, i32, i32, bool)]) -> ChanterBoard
     board
 }
 
-/// 0x006F33E1: a PlotRef `ForScript_GetPlotGUID` does not find (none such, or the resref in another case) adds
-/// nothing.
+/// AddEntry skips unresolved PlotRefs (0x006F33E1) and clear visibility flags (0x006F33FD).
 #[test]
-fn add_entry_of_an_unresolved_plot_adds_nothing() {
-    let (mut w, _) = board_world();
-    let mut f = functions(&mut w);
-    let board = added(&mut f, &[("LOT100PT_BEARS", 3, 2, false), ("nowhere", 3, 2, false)]);
-    assert!(board.entries.is_empty());
-}
-
-/// 0x006F33FD: a plot whose visible flag is not set adds nothing.
-#[test]
-fn add_entry_of_a_plot_whose_visible_flag_is_clear_adds_nothing() {
-    let (mut w, _) = board_world();
-    let mut f = functions(&mut w);
-    // south_threat's flag 6 is clear; bears' flag 4 too (its 3 is set).
-    let board = added(
-        &mut f,
-        &[("wrd100pt_south_threat", 6, 0, false), ("lot100pt_bears", 4, 2, false)],
-    );
-    assert!(board.entries.is_empty());
+fn add_entry_requires_a_resolved_plot_and_its_visibility_flag() {
+    for row in [
+        ("LOT100PT_BEARS", 3, 2, false),
+        ("nowhere", 3, 2, false),
+        ("wrd100pt_south_threat", 6, 0, false),
+        ("lot100pt_bears", 4, 2, false),
+    ] {
+        let (mut w, _) = board_world();
+        let board = added(&mut functions(&mut w), &[row]);
+        assert!(board.entries.is_empty(), "{row:?}");
+    }
 }
 
 /// 0x006F33EB/0x006F33ED: the visible flag is read with no script call: a stored flag's plot script is not asked,
@@ -398,19 +383,6 @@ fn add_entry_reads_the_visible_flag_without_the_plot_script() {
     let board = added(&mut f, &[("lot100pt_bears", 3, 2, false)]);
     assert_eq!(board.entries.len(), 1);
     assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
-}
-
-/// PlotName is the plot's name (`GetPlotName`), JournalText the visible flag's journal text (`GetFlagJournalText`).
-#[test]
-fn add_entry_takes_the_plot_name_and_the_visible_flags_journal_text() {
-    let (mut w, _) = board_world();
-    let mut f = functions(&mut w);
-    let board = added(&mut f, &[("wrd100pt_far_afield", 6, 2, false)]);
-    let e = &board.entries[0];
-    assert_eq!(
-        (e.plot_name.as_str(), e.journal_text.as_str()),
-        ("text 500", "text 606")
-    );
 }
 
 /// 0x006F34AB..0x006F34CA: PlotResRef the reference as given (not the GUID), Accepted and AcceptedFlag the

@@ -56,15 +56,14 @@ use bevy_ecs::change_detection::{DetectChangesMut, Mut};
 /// given the whole of the time since its last. A creature's death is advanced by this same update, so a creature that
 /// is not updated gets its DEATH at its first update after.
 ///
-/// Stands for the object's `ObjectTimer::Update` 0x006FA1D0 and `SEffectsHolder::UpdateEffects` 0x007A1800 as
-/// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
-/// 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call them, the timer first, and `EffectsManager::Update`
-/// 0x007A1500 under it.
+/// Stands for `SEffectsHolder::UpdateEffects` 0x007A1800 as `CCCreature::Update` 0x006BE4B0, `CCPlaceable::Update`
+/// 0x0074DA40, `CCItem::Update` 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call it, and
+/// `EffectsManager::Update` 0x007A1500 under it, by the step of the object's `ObjectTimer::Update` 0x006FA1D0 read at
+/// its update's head ([`crate::ai::ai_slice::next_creature`]; 0x006BE58D for a creature).
 pub(crate) fn age_effects(game: &mut Game<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(game.world, holder) {
         return;
     }
-    game.world.update_object_timer(holder);
     age_listed(game, holder);
     if game.world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
         super::death::advance_death(game, holder);
@@ -134,7 +133,8 @@ fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>
 /// walk whether the effect leaves the list now.
 ///
 /// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; the start from
-/// 0x007A0B2E ([`start`]); a started temporary one given the step of the holder's timer (the holder's slot 0x2C at
+/// 0x007A0B2E ([`super::visuals::start`]); a started temporary one given the step of the holder's timer (the holder's
+/// slot 0x2C at
 /// 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A) and, its time used up, ended by `EndEffect` 0x007A0A90
 /// (the test at 0x007A0BA5, the call at 0x007A0BAC); the marker's step from 0x007A0BB1; the answer 1 for an effect
 /// invalid by now (0x007A0BF6) and for a started instant one (0x007A0C02), else 3.

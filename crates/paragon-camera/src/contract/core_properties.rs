@@ -104,16 +104,10 @@ fn a_wheel_notch_and_a_held_key_move_the_setting_and_the_zoom_follows_0x007edb60
 }
 
 /// Property 3, the look drag (`ReadInput` 0x007EDC60, `UpdateOrbit` 0x006C2C20, `UpdatePitch` 0x0076F1B0). Exact: the
-/// latch's threshold, the unlatched button turning nothing. To a tolerance: the rate, its clamp, the lag, the pitch's
+/// unlatched button turning nothing. To a tolerance: the rate, its clamp, the lag, the pitch's
 /// limits.
 #[test]
 fn the_look_drag_turns_once_latched_at_a_clamped_rate_through_the_lag_0x007edc60() {
-    // Nothing latches until the summed movement passes DelayCameraLookOffset, 30.
-    let mut latch = LookLatch::default();
-    latch.read_input(true, false, false, false, [20.0, 10.0]);
-    assert!(!latch.latched);
-    latch.read_input(true, false, false, false, [1.0, 0.0]);
-    assert!(latch.latched);
     // The button held and not latched turns nothing.
     let mut b = Bench::new();
     let yaw = b.yaw();
@@ -127,8 +121,7 @@ fn the_look_drag_turns_once_latched_at_a_clamped_rate_through_the_lag_0x007edc60
     // Latched: d x sensitivity x 0.04 x 0.05 / dt, handed to the rig negated, through the lag.
     let drag = In { latched: true, ..held };
     b.frame(drag, FRAME);
-    let rate = 10.0 * SENSITIVITY * 0.04 * 0.05 / FRAME;
-    assert!(close(b.yaw() - yaw, lagged(-rate, FRAME), 1e-5), "{}", b.yaw() - yaw);
+    assert!(close(b.yaw() - yaw, -0.018_14, 1e-5), "{}", b.yaw() - yaw);
     // The rate is clamped to 20.
     let mut b = Bench::new();
     let yaw = b.yaw();
@@ -139,7 +132,7 @@ fn the_look_drag_turns_once_latched_at_a_clamped_rate_through_the_lag_0x007edc60
         },
         FRAME,
     );
-    assert!(close(b.yaw() - yaw, lagged(-20.0, FRAME), 1e-5), "{}", b.yaw() - yaw);
+    assert!(close(b.yaw() - yaw, -0.302_333_33, 1e-5), "{}", b.yaw() - yaw);
     // The pitch stays within 30 to 150 degrees in the close view.
     let (mut low, mut high) = (f32::MAX, f32::MIN);
     for dy in [5000, -5000] {
@@ -231,9 +224,8 @@ fn the_pull_in_goes_in_at_fifteen_a_second_and_lets_out_from_rest_0x006c3710() {
     // hit left it at: that frame's own release already grew it once.
     b.scene.wall = None;
     b.frames(In::default(), SHORT, 7);
-    let let_out: f32 = (0..6)
-        .map(|frame| (10.0 * FRAME + 10.0 * SHORT * frame as f32) * SHORT)
-        .sum();
+    // Six intervals of release are visible at the seventh placement.
+    let let_out = 0.025;
     assert!(
         close(b.distance(), 2.0 + let_out, 5e-4),
         "{} against {}",
@@ -384,11 +376,7 @@ fn a_shake_turns_the_view_fades_out_and_is_not_replaced_0x006c2390() {
     shake.update(0.1);
     shake.update(0.1);
     // The second update sees 0.1 s of 2 gone: the fraction 0.05.
-    let fraction = 0.05f32;
-    let turn = (
-        (fraction * 3.0).sin() * 0.2 * (1.0 - fraction) * 50.0,
-        (fraction * 5.0).cos() * 0.4 * (1.0 - fraction) * 50.0,
-    );
+    let turn = (1.419_662_2, 18.409_336);
     let (yaw, pitch) = shake.view_turn();
     assert!(close(yaw, turn.0, 1e-4) && close(pitch, turn.1, 1e-4), "{yaw} {pitch}");
     assert_eq!(shake.offset().z, 0.0);

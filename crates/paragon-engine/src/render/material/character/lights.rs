@@ -1118,8 +1118,7 @@ mod growth_tests {
     use bevy::render::{
         MainWorld,
         render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
-        renderer::{RenderDevice, initialize_renderer},
-        settings::Backends,
+        renderer::RenderDevice,
     };
 
     fn full_table() -> (MainWorld, Vec<Handle<DaoCharacter>>) {
@@ -1235,10 +1234,11 @@ mod growth_tests {
     }
 
     #[test]
-    #[ignore = "requires a graphics adapter for buffer readback"]
     fn late_light_growth_never_publishes_unavailable_rows() {
         let (world, handles) = full_table();
-        let gpu = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &default()));
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
         let device = gpu.0;
         let mut buffers = RenderAssets::<GpuShaderBuffer>::default();
         let bytes = INITIAL_LIGHT_ROWS * CharacterLightData::BYTES;

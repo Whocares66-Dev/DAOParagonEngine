@@ -39,6 +39,7 @@ use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, Ef
 use crate::game::Game;
 use crate::game::commands::{CommandData, EXECUTE_EFFECT, SUBACTION_EXECUTE_EFFECT, Subaction, queue::Orders};
 use crate::game::data_arrays::{Flag, Lists};
+use crate::game::performing::PAUSE_ROW;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -377,13 +378,15 @@ pub(crate) fn pending_effect(world: &mut World, object: u32, data: &dyn Data, pl
 }
 
 /// A 32 first in a queue with nothing under way begun, as `CCObject::StepCommands` (0x0073D320) begins the next
-/// command, where `carry_out` has not (a creature it passed by in its step). Whether it began one.
+/// command, where `carry_out` has not (a creature it passed by in its step), for an active object only (the step's
+/// head, `JZ 0x0073d44f` on the byte +0x2C5). Whether it began one.
 pub fn begin_execute_effect(world: &mut World, object: u32) -> bool {
-    let next = world
-        .orders(object)
-        .filter(|o| o.current.is_none())
-        .and_then(|o| o.commands.front())
-        .is_some_and(|c| c.kind == EXECUTE_EFFECT);
+    let next = world.activity(object).is_some_and(|a| a.active)
+        && world
+            .orders(object)
+            .filter(|o| o.current.is_none())
+            .and_then(|o| o.commands.front())
+            .is_some_and(|c| c.kind == EXECUTE_EFFECT);
     if next {
         // An ExecuteEffect's start (`Commands::ExecuteEffectStart` 0x00742B70) reads no table.
         world.start_next(object, &crate::game::NoTables);
@@ -477,7 +480,14 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         return None;
     }
     let shown = top_animation_effect(world.effects(object)?)?;
-    let mut step = kept_effect_step(world.orders(object)?, shown)
+    let orders = world.orders(object)?;
+    if let Some(step) = orders.sub_actions.kept_effect()
+        && step.data.ints().get(2).copied().unwrap_or_default() > animation_priority(shown)
+    {
+        // An instant clip outranks the listed effect. Save the actual running step and its deadline.
+        return None;
+    }
+    let mut step = kept_effect_step(orders, shown)
         .cloned()
         .unwrap_or_else(|| effect_subaction(shown));
     if shown.duration_type == DURATION_DEATH {
@@ -489,4 +499,294 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         }
     }
     Some(vec![step])
+}
+
+/// The row `CSSubActionHandler::ExecuteEffect` (0x007AAC10) plays on the half of a broken sync pair that did not make
+/// it (`partner == creator ? 1 : 0x107`, `Game/CSSubActionHandler.cpp:3930` and `:3941`); its name in the Animations
+/// table is not read here.
+const SYNC_RESTORE_ROW: i32 = 0x107;
+/// The blend rate of ExecuteEffect's restore plays (`Play(row, 1.0, 2.5, false)`, `Game/CSSubActionHandler.cpp:3931`).
+const RESTORE_BLEND: f32 = 2.5;
+
+/// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10): the change of the effect it shows
+/// (`Game/CSSubActionHandler.cpp:3919-3995`), at the tick that finds a top animation effect of another type than its
+/// record's int 0, or its record's flag 0 set. Where the record shows a sync pair (flag 3), the pair is broken up by
+/// the record, as the effects that made it may already be gone: each half's effects of the pair's ability and creator
+/// removed, the partner played its restore row and the holder's next row made it, each unbound (`partnerId = -1`) and
+/// eased back (`ReverseIfPositive`). The record is then made of the new effect (its partner, creator, ability and sync
+/// flag); a new effect that is not sync lets the holder's pair go (`ReverseIfPositive`, `StopPartnerRate`); a
+/// paralysis plays the next row, any other animation binds a sync holder to its partner and writes the maker's record
+/// side. The clip of the new pose and its timing are the host's. A tick with no top effect, or one of lower priority,
+/// leaves the record alone.
+pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
+    use crate::animation::sync_align;
+    use crate::game::{effects::sync_pair, sync};
+    let Some(orders) = game.world.orders(holder).filter(|o| effect_command_running(o)) else {
+        return;
+    };
+    let Some(effect) = game.world.effects(holder).and_then(top_animation_effect) else {
+        return;
+    };
+    let prior = orders.sub_actions.kept_effect().map(|s| &s.data);
+    if let Some(data) = prior
+        && (animation_priority(effect) < data.ints().get(2).copied().unwrap_or(0)
+            || (data.ints().first() == Some(&effect.kind) && data.flags().first() != Some(&1)))
+    {
+        return;
+    }
+    let kind = effect.kind;
+    let row = effect.animation;
+    let pair = sync_pair::is_sync(game.tables, effect);
+    let mut step = effect_subaction(effect);
+    step.data.set_object(2, sync_pair::partner(holder, effect));
+    step.data.set_flag(3, i32::from(pair));
+    if effect.took(sync_pair::Taken::Controller) && !object_animation_loops(game.world, game.tables, holder, row) {
+        step.data.set_flag(5, 1);
+    }
+    let mut next = game
+        .world
+        .playing_rows(holder)
+        .map_or(PAUSE_ROW, crate::animation::playing::PlayingRows::next);
+    if let Some(old) = prior.filter(|data| data.flags().get(3) == Some(&1)) {
+        let other = old.objects().get(2).copied().unwrap_or(u32::MAX);
+        let creator = old.objects().get(3).copied().unwrap_or(u32::MAX);
+        let ability = old.ints().get(5).copied().unwrap_or_default();
+        for id in [other, holder] {
+            if game.world.creature(id).is_none() {
+                continue;
+            }
+            super::remove_effects_where(game, id, |e| e.ability == ability && e.creator == creator);
+            if id == other {
+                restore_pose(game, id, if other == creator { PAUSE_ROW } else { SYNC_RESTORE_ROW });
+            } else {
+                next = if other == creator { SYNC_RESTORE_ROW } else { PAUSE_ROW };
+            }
+            if let Some(align) = game.world.sync_align_mut(id) {
+                align.bound = None;
+            }
+            sync_align::reverse_if_positive(game.world, id);
+        }
+    }
+    if let Some(orders) = game.world.orders_mut(holder) {
+        orders.sub_actions.remember_effect(step);
+    }
+    if !pair {
+        sync_align::reverse_if_positive(game.world, holder);
+        sync_align::stop_partner_rate(game.world, holder);
+    }
+    if kind == TYPE_PARALYZE {
+        restore_pose(game, holder, next);
+    } else if row != 0 {
+        sync::sync_effect_shown(game.world, game.tables, holder, kind);
+        if !object_animation_loops(game.world, game.tables, holder, row) {
+            sync::sync_effect_record(game.world, game.tables, holder, kind);
+        }
+    }
+}
+
+/// The restore `Play(row, 1.0, 2.5, false)` of `CSSubActionHandler::ExecuteEffect` (0x007AAC10: on a broken pair's
+/// partner, and on the holder of a paralysis; `Game/CSSubActionHandler.cpp:3931`, `:3982`):
+/// [`crate::animation::play::played`], its fourth argument 0 (the pair is let go by the caller).
+fn restore_pose(game: &mut Game<'_>, object: u32, row: i32) {
+    crate::animation::play::played(game.world, game.tables, object, row, 1.0, RESTORE_BLEND, false);
+}
+
+/// How sub-action 51's first tick plays the row of the effect `e` it takes up (`CSSubActionHandler::ExecuteEffect`
+/// 0x007AAC10, `Game/CSSubActionHandler.cpp:4012-4048`): a looping row first (`IsAnimationLooping` 0x00695390), then the
+/// effect's flag 0 ([`super::death::DEATH_HELD_MARK`]), then a `sync` one (its int 3 clear) placed, then the appearance
+/// 0x4E29's short blend (the appearance record's word +0x58, as the paperdoll reads it), else the plain play.
+pub(in crate::game::effects) fn first_tick_play(
+    world: &World,
+    data: &dyn Data,
+    holder: u32,
+    e: &EffectData,
+    row: i32,
+    sync: bool,
+) -> super::death::DeathPlay {
+    use super::death::DeathPlay;
+    /// `cmp ax, 0x4E29` at 0x007AB1FA.
+    const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
+    if object_animation_loops(world, data, holder, row) {
+        DeathPlay::Loop
+    } else if e.engine.get(super::death::DEATH_HELD_MARK) != 0 {
+        DeathPlay::Held
+    } else if sync {
+        DeathPlay::Sync
+    } else if world
+        .model_state(holder)
+        .is_some_and(|m| m.appearance == SHORT_BLEND_APPEARANCE)
+    {
+        DeathPlay::OnceShort
+    } else {
+        DeathPlay::Once
+    }
+}
+
+/// Sub-action 51's first tick's play of `row` for the holder's shown effect of `kind`
+/// (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, `Game/CSSubActionHandler.cpp:4012-4048`), each through the
+/// creature's one play ([`crate::animation::play::played`]): a loop at the code -2.0 with its fourth argument, the step
+/// 0 (`durationMs = 0`); with the effect's flag 0 set nothing, the flag cleared, the step the row's
+/// (`AnimationStepLength` 0x006957A0); a sync one placed (`PlayEffectOneShotPlaced` 0x007A7290:
+/// [`crate::game::sync::play_clip_timed`] with [`crate::game::sync::play_effect_one_shot_placed`]'s record); any other
+/// timed by its step and played at 2.5, or at the code -3.0 for the appearance 0x4E29, its fourth argument 0. Answers
+/// the step's milliseconds (`durationMs - elapsedMs`).
+pub fn play_first_tick(
+    world: &mut World,
+    data: &dyn Data,
+    holder: u32,
+    kind: i32,
+    row: i32,
+    play: super::death::DeathPlay,
+) -> i32 {
+    use super::death::DeathPlay;
+    use crate::animation::play::played;
+    use crate::game::performing::{BLEND_CODE_FIFTH, BLEND_CODE_TWENTIETH};
+    let shown = |world: &World| world.effects(holder)?.valid().find(|e| e.kind == kind).cloned();
+    match play {
+        DeathPlay::Loop => {
+            played(world, data, holder, row, 1.0, BLEND_CODE_FIFTH, true);
+            0
+        }
+        DeathPlay::Held => {
+            if let Some(e) = world
+                .effects_mut(holder)
+                .and_then(|o| o.valid_mut().find(|e| e.kind == kind))
+            {
+                e.engine.set(super::death::DEATH_HELD_MARK, 0);
+            }
+            data.animation_step_length(world, holder, row)
+        }
+        DeathPlay::Sync => {
+            let placed = shown(world)
+                .and_then(|e| crate::game::sync::play_effect_one_shot_placed(world, data, holder, &e))
+                .unwrap_or_else(|| None.into());
+            crate::game::sync::play_clip_timed(world, data, holder, row, placed)
+        }
+        DeathPlay::Once | DeathPlay::OnceShort => {
+            let ms = data.animation_step_length(world, holder, row);
+            // The floats 0x00B03B08 (2.5) and 0x00AF553C (-3.0).
+            let blend = if play == DeathPlay::Once {
+                2.5
+            } else {
+                BLEND_CODE_TWENTIETH
+            };
+            played(world, data, holder, row, 1.0, blend, false);
+            ms
+        }
+    }
+}
+
+/// Sub-action 51's first tick of the holder's top effect `kind` showing `row` ([`play_first_tick`], how by
+/// [`first_tick_play`], its sync test the effect's int 3, `GetInteger(3)` at 0x007AB1A5); none where the holder shows no
+/// valid effect of the kind. Answers the step's milliseconds.
+pub fn effect_first_tick(world: &mut World, data: &dyn Data, holder: u32, kind: i32, row: i32) -> Option<i32> {
+    let e = world.effects(holder)?.valid().find(|e| e.kind == kind)?;
+    let play = first_tick_play(world, data, holder, e, row, !crate::game::sync::dont_interpolate(e));
+    Some(play_first_tick(world, data, holder, kind, row, play))
+}
+
+/// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10, 0x007AB5D8..0x007AB7F0): a command with no
+/// matching effect left plays its instant clip or the way out of the pose it showed. The runner counts the
+/// creature's own milliseconds before this call. A loop or a spent step finishes the sub-action immediately.
+pub(crate) fn effect_exit_step(world: &mut World, data: &dyn Data, holder: u32, step: &mut Subaction) -> bool {
+    let priority = step.data.ints().get(2).copied().unwrap_or_default();
+    if world
+        .effects(holder)
+        .and_then(top_animation_effect)
+        .is_some_and(|e| animation_priority(e) >= priority)
+    {
+        return false;
+    }
+    let started = step.data.is_flag_set(0);
+    if priority > 0 {
+        if !started {
+            let row = step.data.ints().get(1).copied().unwrap_or_default();
+            let creator = step.data.objects().get(1).copied().unwrap_or(OBJECT_INVALID);
+            play_once(world, data, holder, step, row, creator, false);
+        }
+        return step.elapsed_ms >= step.length_ms;
+    }
+    let kind = step.data.ints().first().copied().unwrap_or_default();
+    if kind == 0 {
+        return true;
+    }
+    let paralysis = kind == TYPE_PARALYZE;
+    if paralysis {
+        crate::world::creature::setters::set_animation_paused(world, holder, false);
+    }
+    let mut checks = step.data.ints().get(4).copied().unwrap_or_default();
+    // Integer 4 starts at three and is decremented on the first tick too. A pair still separating gets
+    // two more chances to switch to 0x107. That switch restarts PlayClipOnce, with a fresh duration.
+    let row = if !paralysis
+        && (!started || checks > 0)
+        && step.data.flags().get(3) == Some(&1)
+        && crate::animation::sync_align::are_both_rates_stopped(world, holder)
+    {
+        step.data.set_flag(3, 0);
+        Some(SYNC_RESTORE_ROW)
+    } else if started {
+        None
+    } else {
+        let playing = world
+            .playing_rows(holder)
+            .map(crate::animation::playing::PlayingRows::current);
+        if paralysis {
+            Some(playing.unwrap_or(PAUSE_ROW))
+        } else {
+            checks = 3;
+            let row = pose_end_row(
+                world,
+                data,
+                holder,
+                crate::animation::play::get_playing_animation(playing),
+            );
+            Some(if data.has_animation(world, holder, row).unwrap_or(true) {
+                row
+            } else {
+                PAUSE_ROW
+            })
+        }
+    };
+    step.data.set_int(4, checks.saturating_sub(1).max(0));
+    let done = if let Some(row) = row
+        && object_animation_loops(world, data, holder, row)
+    {
+        crate::animation::play::played(
+            world,
+            data,
+            holder,
+            row,
+            1.0,
+            crate::game::performing::BLEND_CODE_FIFTH,
+            true,
+        );
+        true
+    } else {
+        if let Some(row) = row {
+            play_once(world, data, holder, step, row, OBJECT_INVALID, true);
+        }
+        step.elapsed_ms >= step.length_ms
+    };
+    if done && step.data.is_flag_set(5) {
+        step.data.set_flag(5, 0);
+        crate::game::combat::deathblow::adjust_controller_interaction_count(world, holder, true);
+        world.end_manual_placement(data, holder);
+    }
+    done
+}
+
+/// Part of `CSSubActionHandler::PlayClipOnce` (0x007A5E80). The flag and deadline live on the sub-action across saves.
+fn play_once(
+    world: &mut World,
+    data: &dyn Data,
+    holder: u32,
+    step: &mut Subaction,
+    row: i32,
+    partner: u32,
+    ground: bool,
+) {
+    step.data.set_flag(0, 1);
+    let placed = crate::game::sync::play_clip_once(world, data, holder, partner, false, ground);
+    let ms = crate::game::sync::play_clip_timed(world, data, holder, row, placed);
+    step.length_ms = step.elapsed_ms.saturating_add(ms);
 }

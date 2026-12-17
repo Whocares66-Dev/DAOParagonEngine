@@ -1,4 +1,4 @@
-use super::{Event, swapped_mouse_code};
+use super::{Event, event::is_mouse_button, swapped_mouse_code};
 use crate::clicks::ClickTimes;
 use crate::tables::Trigger;
 use crate::word::{InputWord, Modifiers};
@@ -203,13 +203,16 @@ impl RawInput {
     }
 
     /// `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the keyboard's and the buttons' states read whole from the
-    /// devices (`GetDeviceState`), the keys by scancode and the buttons by their codes before the swap.
+    /// devices (`GetDeviceState`), the keys by scancode and the buttons by their codes before the swap. The mouse's state
+    /// holds eight buttons (`rgbButtons`, the codes `InputCode::IsMouseButton` 0x00880630 names), all the replays of
+    /// 0x0087F330 and 0x0087F5E0 visit: a code past them is not kept.
     pub fn refresh_device_states(
         &mut self,
         keys: impl IntoIterator<Item = u16>,
         buttons: impl IntoIterator<Item = u16>,
     ) {
         refresh_codes(&mut self.keys, keys);
+        let buttons = buttons.into_iter().filter(|&code| is_mouse_button(code));
         refresh_codes(&mut self.buttons, buttons);
     }
 }

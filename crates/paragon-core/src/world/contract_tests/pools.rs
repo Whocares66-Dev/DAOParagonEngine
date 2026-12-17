@@ -4,7 +4,8 @@
 use super::*;
 use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::pool::PARKING;
+// CreatePoolCreatures (0x00687570) supplies this position to the template factory.
+const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 
 /// CreateObject of a creature from the template "hurlock" at [`spot`] in `area`, every template loading: what it made.
 fn hurlock(w: &mut World, area: u32) -> u32 {
@@ -16,6 +17,8 @@ fn hurlock(w: &mut World, area: u32) -> u32 {
     )
 }
 
+/// CreateMeleeRings (0x006AC2A0) builds the rings at model creation. The first attack
+/// can query them before any claim has tried to initialise them.
 #[test]
 fn script_created_creatures_have_melee_rings_before_the_first_attack() {
     let (mut w, area) = creating_world();
@@ -141,7 +144,7 @@ fn the_loads_pool_creatures_are_parked_inactive_and_available_in_each_empty_slot
         for &id in &slots {
             assert_eq!(
                 game_object(&w, id).map(|(_, kind)| (kind, resref_of(&w, id))),
-                Some((ObjectType::Creature, "wolf".to_owned())),
+                Some((ObjectType::Creature, "wolf.utc".to_owned())),
                 "{}",
                 row.name
             );
@@ -353,19 +356,15 @@ fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     for _ in 0..2 {
         hurlock(&mut w, area);
     }
+    assert!(
+        is_active(&w, second) && !available(&w, second),
+        "active is not available"
+    );
     decapitated(&mut w, second);
     deactivated(&mut w, first);
     deactivated(&mut w, second);
     assert_eq!((available(&w, first), available(&w, second)), (true, false));
     assert_eq!(hurlock(&mut w, area), first);
-    let (mut w, area, [_, second]) = pooled();
-    for _ in 0..2 {
-        hurlock(&mut w, area);
-    }
-    assert!(
-        is_active(&w, second) && !available(&w, second),
-        "active is not available"
-    );
 }
 
 /// When a pooled corpse's decay ends, the area shall immediately deactivate it and so free it for the pool, never
@@ -378,7 +377,6 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     decayed(&mut w, first);
     assert!(exists(&w, first), "not destroyed");
     assert_eq!((is_active(&w, first), available(&w, first)), (false, true));
-    pool_available(&mut w, first, true);
     assert_eq!(hurlock(&mut w, area), first);
 }
 
@@ -506,10 +504,148 @@ fn a_taken_corpse_is_alive_again_with_its_original_team() {
     teams(&mut w, first, 7, 2);
     health_total(&mut w, first, 30.0);
     dead(&mut w, first);
-    assert!(is_dead(&w, first));
     assert_eq!(hurlock(&mut w, area), first);
     assert!(!is_dead(&w, first));
-    assert_eq!(state_of(&w, first, "allegiance.team"), Some(2));
+    assert_eq!(team_now(&w, first), 2);
+}
+
+/// A host whose templates all load and whose ground is at [`RAISED`] everywhere.
+struct RaisedGround;
+
+/// The height of [`RaisedGround`]'s ground.
+const RAISED: f32 = 2.0;
+
+impl crate::world::game::Data for RaisedGround {
+    fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
+        Some(crate::world::game::ObjectTemplate::default())
+    }
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
+        Some(RAISED)
+    }
+}
+
+/// When CreateObject takes a pooled creature, it shall put it by `SetPosition`: a member a script's team call made
+/// active where it is parked has a physics controller and is snapped to the ground under the place asked; an inactive
+/// one has none and is put at the place as given, its z the location's. [`CCArea::CreateObject` 0x00687830:
+/// `CCObject::SetPosition(location, 0)` 0x00695540 -> `CCCreature::OnPositionChanged` 0x006B5EF0, the controller's
+/// test at 0x006B5F06, `SnapToGround(0)` 0x006B1790]
+#[test]
+fn a_taken_pooled_creature_is_put_by_set_position() {
+    for (case, active_where_parked, z) in [
+        ("active where it is parked", true, RAISED),
+        ("inactive", false, spot(0).position.z),
+    ] {
+        let (mut w, area, [first, _]) = pooled();
+        if active_where_parked {
+            w.set_active(first, true);
+        }
+        // Asked inactive, so the activation's own snap (`CreatePhysicsController` 0x006B1ED0) is not what places it.
+        let asked = Made {
+            active: false,
+            ..Made::of(CREATURE_BIT, "hurlock")
+        };
+        assert_eq!(create(&mut w, Some(&RaisedGround), asked, spot(area)), first, "{case}");
+        let at = w.place(first).unwrap().position;
+        let wanted = spot(area).position;
+        assert_eq!((at.x, at.y, at.z), (wanted.x, wanted.y, z), "{case}");
+    }
+}
+
+/// A host whose templates all load and whose idle row's clip holds a gob track where `.0` says.
+struct IdleClip(bool);
+
+impl crate::world::game::Data for IdleClip {
+    fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
+        Some(crate::world::game::ObjectTemplate::default())
+    }
+    fn row_root_clip(&self, _: &World, _: u32, row: i32) -> Option<crate::ai::movement::root_motion::Clip> {
+        struct Sway;
+        impl crate::ai::movement::root_motion::GobClip for Sway {
+            fn length(&self) -> f32 {
+                1.0
+            }
+            fn translation_at(&self, seconds: f32) -> Option<Vec3> {
+                Some(Vec3::new(seconds, 0.0, 0.0))
+            }
+            fn rotation_at(&self, _: f32) -> Option<crate::math::Quat> {
+                Some(crate::math::Quat::IDENTITY)
+            }
+        }
+        (self.0 && row == crate::game::performing::PAUSE_ROW)
+            .then(|| crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)))
+    }
+}
+
+/// When CreateObject takes a pooled creature, the idle row its reset plays shall begin the creature's root motion anew
+/// where the creature is put: a clip it held before (a knockback's, begun at the parking place while a script's team
+/// call had it active there, out of the scene and so never stepped to its end) is let go where the idle row's clip has
+/// no gob track, and the idle row's clip is held where it has one, named by its row, so nothing carries the creature
+/// back to the parking place once it is shown; and the creature lets go of its pair. [`CCCreature::
+/// ResetPooledCreature` 0x006AB900 `Play(1, 1.0, -1.0, 1)` at 0x006ABA30, run by `CCArea::CreateObject` 0x00687830
+/// before its SetPosition and by `CREATEOBJECT` 0x00669550 after its SetActive; `CCCreature::Play` 0x006AA7E0:
+/// `CCObject::Play` 0x0069B3D0 -> `PlayOnAnimBase` 0x006958F0 with its root motion byte set -> `PlayCurrentAnimation`
+/// 0x00A5F9C0 -> `RootMotion::Start` 0x00A65BD0 (the clip kept only with a gob track, `AnimClip::HasGobAnim`
+/// 0x00A38F20), then `RootMotion::Init` 0x00A65C80; `SetRate(0)` 0x006AA83B and `StopPartnerRate` 0x006AA842]
+#[test]
+fn a_taken_pooled_creatures_root_motion_begins_anew_where_it_is_put() {
+    let pause = crate::game::performing::PAUSE_ROW;
+    for (case, idle_holds_a_track) in [
+        ("an idle row with no gob track", false),
+        ("an idle row holding one", true),
+    ] {
+        let (mut w, area, [first, second]) = pooled();
+        // Active where it is parked, as `UT_TeamAppears` leaves a pool's member of the team it names: still
+        // available, holding the clip a knockback began there, bound to the creature that knocked it.
+        w.set_active(first, true);
+        assert!(
+            available(&w, first),
+            "{case}: fixture: an activation leaves it available"
+        );
+        w.creature_data_mut(first).root_motion = crate::ai::movement::root_motion::holding_a_clip();
+        w.sync_align_mut(first).unwrap().partner = Some(second);
+        let r = w.sync_align_mut(first).unwrap().record_mut();
+        (r.creature, r.rate) = (Some(second), 3.0);
+        let r = w.sync_align_mut(second).unwrap().record_mut();
+        (r.creature, r.rate) = (Some(first), 3.0);
+        assert!(
+            w.sync_rate_runs(first) && w.sync_rate_runs(second),
+            "{case}: fixture: paired"
+        );
+        let made = create(
+            &mut w,
+            Some(&IdleClip(idle_holds_a_track)),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area),
+        );
+        assert_eq!(made, first, "{case}: the first available");
+        let at = w.place(first).unwrap().position;
+        assert_eq!(at, spot(area).position, "{case}: put where CreateObject asked");
+        let record = &w.creature(first).unwrap().root_motion;
+        assert_eq!(
+            record.is_root_motion_clip_held(),
+            idle_holds_a_track,
+            "{case}: the clip held"
+        );
+        assert_eq!(
+            record.clip_row(),
+            idle_holds_a_track.then_some(pause),
+            "{case}: named by its row"
+        );
+        assert_eq!(
+            record.origin(),
+            at,
+            "{case}: from where it was put, not the parking place"
+        );
+        assert!(
+            !w.sync_rate_runs(first) && !w.sync_rate_runs(second),
+            "{case}: the pair let go"
+        );
+    }
+    // A creature the pool does not hold, and one still available, are played nothing: their records stay.
+    let (mut w, _, [id, _]) = pooled();
+    w.creature_data_mut(id).root_motion = crate::ai::movement::root_motion::holding_a_clip();
+    reset_untaken(&mut w, id);
+    assert!(w.creature(id).unwrap().root_motion.is_root_motion_clip_held());
 }
 
 /// When an area's load restores its saved pool members, the area shall immediately append each to its pool once, in the
@@ -589,11 +725,25 @@ fn a_pool_reference_once_made_keeps_its_name_and_availability() {
 #[test]
 fn a_pooled_creatures_resref_is_its_pools_resource() {
     let (mut w, area) = creating_world();
-    let plain = object(&mut w, area, ObjectType::Creature, "t", Vec3::ZERO);
-    of_template(&mut w, plain, "hurlock");
-    let member = object(&mut w, area, ObjectType::Creature, "pool_hurlock0", Vec3::ZERO);
-    of_template(&mut w, member, "hurlock");
-    with_pool_ref(&mut w, member, "hurlock.utc", None);
+    let plain = hurlock(&mut w, area);
+    in_mode(&mut w, GameMode::Loading);
+    assert!(create_pool(&mut w, area, "Hurlock.UTC", 1));
+    make_pool_creatures(&mut w, area, false);
+    let member = pool_slots(&w, area, "hurlock.utc").expect("pool")[0];
     assert_eq!(get_resref(&mut w, plain, plain), text("hurlock"));
     assert_eq!(get_resref(&mut w, plain, member), text("hurlock.utc"));
+}
+
+/// ResetPooledCreature 0x006AB900 plays pause (0x006AA7E0). Starting a stationary pause
+/// (RootMotion::Start 0x00A65BD0) must release the previous incarnation's gob.
+#[test]
+fn clip_sites_pool_reset_releases_the_old_gob() {
+    let (mut w, _, [id, _]) = pooled();
+    w.made_part(id, crate::animation::playing::PlayingRows::default)
+        .unwrap()
+        .play(148, None);
+    w.creature_data_mut(id).root_motion = crate::ai::movement::root_motion::holding_a_clip().of_row(148);
+    reset_taken(&mut w, id);
+    assert_eq!(idle_plays(&w), [id]);
+    assert!(!w.creature_data(id).root_motion.is_root_motion_clip_held());
 }

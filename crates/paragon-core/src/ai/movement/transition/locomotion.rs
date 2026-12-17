@@ -11,19 +11,14 @@ pub fn stop_row(named: i32) -> Option<i32> {
 /// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
 const STOP_TRAVEL_FLOOR: f32 = 0.25;
 
-/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of
-/// the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
+/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8,
+/// [`STOP_TRAVEL_FLOOR`]) of the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
 /// (0x00A69BA0, argument
 /// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y
-/// then z on the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
+/// then z at the x87's 24-bit precision (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
 /// the quarter is taken.
 pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
-    end.map_or(0.0, |end| {
-        let (x, y, z) = (f64::from(end.x), f64::from(end.y), f64::from(end.z));
-        let squared = (x * x + y * y + z * z) as f32;
-        let length = f64::from(squared).sqrt() as f32;
-        STOP_TRAVEL_FLOOR * length
-    })
+    end.map_or(0.0, |end| STOP_TRAVEL_FLOOR * end.length())
 }
 
 /// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN
@@ -49,8 +44,8 @@ pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
 /// run's (`IsRunSpeed` 0x00A69C70): under 45 degrees (0x00B59A6C) the straight start, 84 `pauserunf` or 85
 /// `pausewalkf`; to 157.5 (0x00B59A70) the 90-degree ones, 91/92 run right/left, 93/94 walk, the clip's turn scaled by
 /// angle / 90; beyond, the 180-degree ones, 87/88 and 89/90, by angle / 180. A start backwards is
-/// [`START_BACKWARD_ROW`] ([`crate::ai::movement::movement_controller::MovementController::start_clip`] chooses it by the move flags
-/// first).
+/// [`START_BACKWARD_ROW`] ([`crate::ai::movement::movement_controller::MovementController::start_clip`] chooses it by
+/// the move flags first).
 pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     let side = i32::from(left);
     let walk = 2 * i32::from(!running);
@@ -73,12 +68,12 @@ pub const UNSCALED: f32 = 1.0;
 /// 0x00A6BD80 compares the clip's time with 0xFA at 0x00A6BDC2, `JGE` past the restart).
 const START_RESTART_MS: i32 = 250;
 
-/// `MovementAnimController::UpdateMotion` (0x00A6BD80) in mode 4, a start clip held (+0x5C): the start is begun again
-/// (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and `EnterStart` 0x00A6AE30, which now
-/// takes the run's clip) where the clip has played less than [`START_RESTART_MS`] (`played_ms`,
-/// [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has become a run
-/// speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes, 0x00A6B1DB) not one
-/// (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
+/// Part of `MovementAnimController::UpdateMotion` (0x00A6BD80) (the restart's test) in mode 4, a start clip held
+/// (+0x5C): the start is begun again (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and
+/// `EnterStart` 0x00A6AE30, which now takes the run's clip) where the clip has played less than [`START_RESTART_MS`]
+/// (`played_ms`, [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has
+/// become a run speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes,
+/// 0x00A6B1DB) not one (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
 /// [`crate::ai::movement::is_run_speed`]) against the run speed (+0x34).
 pub fn restarts_start(played_ms: i32, previous_target: f32, target: f32, run_speed: f32) -> bool {
     played_ms < START_RESTART_MS
@@ -135,14 +130,16 @@ pub fn get_transition_clip_id(
     if id == PAUSE_CLIP_ID { 0 } else { id }
 }
 
-/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from
+/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0): the travel a stop or start clip has left, the
+/// distance from
 /// the clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
 /// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller
 /// is stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
 /// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob
 /// track (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above
 /// 0 (a stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the
-/// clip has no gob track. The caller picks the clip and the playhead; the controller's approach tests
+/// clip has no gob track. The controller picks the clip and the playhead
+/// ([`crate::ai::movement::movement_controller::MovementController::stop_clip_travel_left`]); the approach tests
 /// (ApproachGoalMoved 0x007A50F0, FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place
 /// of 0. The speed test is `0 < speed` (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a
 /// NaN speed is 0 too.

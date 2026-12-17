@@ -160,36 +160,14 @@ fn set_party_picker_gui_status_0x00663660_fails_without_an_int_and_keeps_the_sta
 /// the cells under the call stay beneath its answer, the command's arity is 0, and it answers 0 after a push that
 /// takes (0x006636D1..0x006636DA): the script runs on.
 #[test]
-fn get_party_picker_gui_status_0x006636b0_takes_no_argument() {
-    let mut w = World::default();
-    w.interface_mut().party_picker = 2;
-    let (ran, stack) = run_party_picker_status(&mut w, &[I(7), st("kept")], &[(GET_PARTY_PICKER_GUI_STATUS, 0)]);
-    assert!(ran, "the command does not fail");
-    assert_eq!(stack, [I(7), st("kept"), I(2)]);
-}
-
-/// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 pushes one int, the party's status (`Attribute::Get` on
-/// party+0x74 at 0x006636C0, pushed at 0x006636CC), as it was stored, with no mapping or clamp.
-#[test]
-fn get_party_picker_gui_status_0x006636b0_pushes_the_stored_status() {
+fn get_party_picker_status_preserves_the_stack_and_the_stored_value() {
     for status in [0, 1, 2, 3, -5, 1000] {
         let mut w = World::default();
         w.interface_mut().party_picker = status;
-        let (ran, stack) = run_party_picker_status(&mut w, &[], &[(GET_PARTY_PICKER_GUI_STATUS, 0)]);
+        let get = (GET_PARTY_PICKER_GUI_STATUS, 0);
+        let (ran, stack) = run_party_picker_status(&mut w, &[I(7), st("kept")], &[get, get]);
         assert!(ran, "status {status}");
-        assert_eq!(stack, [I(status)], "status {status}");
+        assert_eq!(stack, [I(7), st("kept"), I(status), I(status)]);
+        assert_eq!(w.interface().party_picker, status);
     }
-}
-
-/// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 only reads (0x006636C0): two calls push the same value, and
-/// the status is unchanged after.
-#[test]
-fn get_party_picker_gui_status_0x006636b0_reading_changes_nothing() {
-    let mut w = World::default();
-    w.interface_mut().party_picker = 2;
-    let get = (GET_PARTY_PICKER_GUI_STATUS, 0);
-    let (ran, stack) = run_party_picker_status(&mut w, &[], &[get, get]);
-    assert!(ran);
-    assert_eq!(stack, [I(2), I(2)]);
-    assert_eq!(w.interface().party_picker, 2);
 }

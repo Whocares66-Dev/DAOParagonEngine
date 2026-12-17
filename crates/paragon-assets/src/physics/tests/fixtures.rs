@@ -139,12 +139,14 @@ pub(super) fn phy(shapes: &[(Fields, Option<Fields>)]) -> Vec<u8> {
     file.extend_from_slice(&0u32.to_le_bytes());
     let mut fields_at = 28 + 16 * templates.len();
     let mut fields = Vec::new();
-    for (label, list, size) in &templates {
+    for (label, list, size) in &mut templates {
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        list.sort_by_key(|f| f.0);
         file.extend_from_slice(*label);
         file.extend_from_slice(&(list.len() as u32).to_le_bytes());
         file.extend_from_slice(&(fields_at as u32).to_le_bytes());
         file.extend_from_slice(&size.to_le_bytes());
-        for (id, kind, offset) in list {
+        for (id, kind, offset) in list.iter() {
             for v in [id, kind, offset] {
                 fields.extend_from_slice(&v.to_le_bytes());
             }

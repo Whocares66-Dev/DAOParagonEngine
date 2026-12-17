@@ -23,7 +23,6 @@ pub mod rig;
 mod tactical;
 
 use bevy::prelude::*;
-pub(crate) use orbit::release_cursor;
 pub use rig::CameraDriver;
 
 use paragon_core::camera::{CameraController, CameraRig};
@@ -90,11 +89,6 @@ impl GameCamera {
     /// The orbit's yaw, radians (from +x toward +y, the way from the pivot to the camera).
     pub fn yaw(&self) -> f32 {
         self.rig.yaw()
-    }
-
-    /// `IsTacticalView` (0x0076EF10).
-    pub fn is_tactical_view(&self) -> bool {
-        self.controller.is_tactical_view()
     }
 
     /// Whether the explore camera has placed the rig at least once since turning on.
@@ -215,16 +209,19 @@ pub struct RoofTest {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CameraZoomedIn;
 
-/// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each
-/// started on the rig as `CCObject::ApplyCameraShake` (0x00695FE0,
-/// [`paragon_core::camera::apply_camera_shake`]) starts it. The shake's step is the rig's update's
-/// (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
-fn apply_camera_shake(
+/// The temporary camera shakes core's `EffectsManager::ApplyCameraShake` told, each started on the rig by the holder's
+/// slot 0x48 ([`paragon_core::camera::CameraShake::apply_camera_shake_params`]) with the effect's duration (+0x2C) and
+/// its own script floats (`CDataArrays::GetFloat` of the effect's arrays, not the engine's). The shake's step is the
+/// rig's update's (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
+fn start_told_shakes(
     mut shakes: MessageReader<paragon_core::game::effects::CameraShakeApplied>,
     mut game: ResMut<GameCamera>,
 ) {
     for shake in shakes.read() {
-        paragon_core::camera::apply_camera_shake(&mut game.rig.shake, &shake.effect);
+        let effect = &shake.effect;
+        game.rig
+            .shake
+            .apply_camera_shake_params(effect.duration_ms, effect.script.floats());
     }
 }
 
@@ -244,6 +241,7 @@ impl Plugin for GameCameraPlugin {
             .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
+            .add_message::<paragon_core::game_modes::game_mode_controller::CutsceneMarkedFinished>()
             .configure_sets(
                 PostUpdate,
                 (
@@ -259,7 +257,7 @@ impl Plugin for GameCameraPlugin {
             // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
             .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
-            .add_systems(Update, apply_camera_shake.in_set(CameraUpdateSet))
+            .add_systems(Update, start_told_shakes.in_set(CameraUpdateSet))
             // The frame's camera, once the frame's creatures are where they are drawn: a switch of mode clears the rig,
             // the mode that drives it is resolved and a conversation's pose kept or put back; the modes that place the
             // rig themselves do ([`CameraSystems::Write`], the conversation's line camera among them); the rig is
@@ -268,7 +266,12 @@ impl Plugin for GameCameraPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (explore::switch_mode, rig::resolve_driver, rig::keep_conversation_pose)
+                    (
+                        rig::hold_finished_cut,
+                        explore::switch_mode,
+                        rig::resolve_driver,
+                        rig::keep_conversation_pose,
+                    )
                         .chain()
                         .in_set(CameraSystems::Resolve),
                     (
@@ -364,7 +367,7 @@ mod tests {
         paragon_core::world::World::install(app.world_mut());
         app.init_resource::<GameCamera>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
-            .add_systems(Update, apply_camera_shake);
+            .add_systems(Update, start_told_shakes);
         app
     }
 

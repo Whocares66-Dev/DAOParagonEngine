@@ -62,7 +62,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     assert_eq!(w.interface().pregame.scene, Screen::Credits.id());
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         ..Tree::default()
     };
     t.game_mode_pregame_enter("en-us", |_| false);
@@ -82,7 +82,7 @@ fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them()
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         ..Tree::default()
     };
@@ -101,7 +101,7 @@ fn return_to_start_menu_0x005dd310_shows_dao_where_the_module_has_no_credits() {
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         ..Tree::default()
     };
@@ -119,7 +119,7 @@ fn return_to_start_menu_0x005dd310_without_credits_leaves_the_credits_name() {
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         credits_name: "earlier_en-us.cre".into(),
         ..Tree::default()
@@ -139,7 +139,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     assert_eq!(w.interface().pregame.scene, NO_PREGAME_SCENE);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         ..Tree::default()
     };
     t.game_mode_pregame_enter("en-us", |_| false);
@@ -156,7 +156,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
 /// shown again with no new request pushes nothing, and a new request with credits pushes them again.
 #[test]
 fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
-    let credits = Screen::Credits.id();
+    let credits = Screen::Credits;
     let mut t = Tree {
         pregame_scene: credits,
         ..Tree::default()
@@ -176,7 +176,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
 fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
     for scene in [NO_PREGAME_SCENE, Screen::Credits.id()] {
         let mut t = Tree {
-            pregame_scene: scene,
+            pregame_scene: Screen::of_id(scene),
             ..Tree::default()
         };
         assert_eq!(t.game_mode_pregame_enter("en-us", |_| false), "music/_menu");
@@ -184,35 +184,21 @@ fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
     assert_eq!(PREGAME_THEME, "music/_menu");
 }
 
-/// `GUIBookback::OnShow` (0x007169D0) on a back scene not yet shown (+0xBC clear) runs the base show
-/// (`GUIScene::OnShow` 0x00A55820, which marks it shown): the book coming up raises scene 0x3B.
+/// GUIBookback::OnShow (0x007169D0) raises a fresh back, clears ShowContents
+/// and preserves ShowBlack.
 #[test]
-fn on_show_0x007169d0_raises_the_back_scene() {
-    let mut t = book_tree();
-    assert!(!t.bookback.back_up);
-    book_frame(&mut t);
-    assert!(t.bookback.back_up);
-}
-
-/// A fresh show sets ShowContents (+0xC0) to 0 (slot +0x54 with 0, 0x007169F2), whatever it held: the movie
-/// reads 0.
-#[test]
-fn on_show_0x007169d0_hides_the_contents_on_a_fresh_show() {
-    let mut t = book_tree();
-    t.bookback.show_contents = true;
-    book_frame(&mut t);
-    assert!(!t.bookback.show_contents);
-    assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
-}
-
-/// The show touches the base show and +0xC0 alone: ShowBlack (+0xD0) keeps its value, on or off.
-#[test]
-fn on_show_0x007169d0_leaves_show_black() {
+fn a_fresh_book_show_clears_only_the_contents() {
     for black in [false, true] {
-        let mut t = book_tree();
-        t.bookback.show_black = black;
-        book_frame(&mut t);
-        assert_eq!(t.bookback.show_black, black);
+        for contents in [false, true] {
+            let mut t = book_tree();
+            t.bookback.show_black = black;
+            t.bookback.show_contents = contents;
+            book_frame(&mut t);
+            assert!(t.bookback.back_up);
+            assert!(!t.bookback.show_contents);
+            assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+            assert_eq!(t.bookback.show_black, black);
+        }
     }
 }
 
@@ -476,35 +462,22 @@ fn register_handler_start_dragging_message_0x0060f9a0_routes_the_message_to_its_
     assert!(!drag.ending);
 }
 
-/// 0x0060F3D0 hands `Tooltips.StartDragging` the message's two floats, +4 then +8 (0x0060F53E-0x0060F554), not the
-/// pointer.
+/// StartDragging (0x0060F3D0) forwards the two message coordinates in order.
+/// Missing arguments have the CreateDefault (0x00607EA0) zero values.
 #[test]
-fn handle_message_start_dragging_message_keeps_the_messages_two_floats_in_order() {
+fn start_dragging_handles_each_message_and_replaces_both_coordinates() {
     let mut tree = Tree::default();
-    tree.drag_message("GUI.StartDragging 12.5 -3");
-    assert_eq!(tree.drag.at, (12.5, -3.0));
-    tree.drag_message("StartDragging 7 9.25");
-    assert_eq!(tree.drag.at, (7.0, 9.25));
-}
-
-/// A StartDragging message without values holds 0.0 and 0.0 (`CreateDefault` 0x00607EA0), so Tooltips is told 0
-/// and 0.
-#[test]
-fn handle_message_start_dragging_message_without_values_gives_zeros() {
-    let mut tree = Tree::default();
-    tree.drag_message("GUI.StartDragging 5 6");
-    tree.drag_message("GUI.StartDragging");
-    assert_eq!(tree.drag.at, (0.0, 0.0));
-    tree.drag_message("GUI.StartDragging 8");
-    assert_eq!(tree.drag.at, (8.0, 0.0));
-}
-
-/// 0x0060F3D0 answers handled (AL 1 at 0x0060F5BC), whatever the message holds.
-#[test]
-fn handle_message_start_dragging_message_is_always_handled() {
-    let mut tree = Tree::default();
-    assert!(tree.drag_message("GUI.StartDragging"));
-    assert!(tree.drag_message("GUI.StartDragging 1 2"));
+    for (message, at) in [
+        ("GUI.StartDragging 12.5 -3", (12.5, -3.0)),
+        ("StartDragging 7 9.25", (7.0, 9.25)),
+        ("GUI.StartDragging 5 6", (5.0, 6.0)),
+        ("GUI.StartDragging", (0.0, 0.0)),
+        ("GUI.StartDragging 8", (8.0, 0.0)),
+        ("GUI.StartDragging 1 2", (1.0, 2.0)),
+    ] {
+        assert!(tree.drag_message(message), "{message}");
+        assert_eq!(tree.drag.at, at, "{message}");
+    }
     assert!(tree.drag_message("StartDragging x y"));
 }
 
@@ -1179,35 +1152,23 @@ fn handle_message_select_hero_message_0x006d1790_takes_the_listed_name_over_the_
     assert_eq!(tree.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Aedan_ Cousland"));
 }
 
-/// 0x006D1790: a negative index (JL at 0x006D179D) or one at or past the length (JNC at 0x006D17C6) leaves the
-/// hero.
+/// SelectHero (0x006D1790) always reports handled and refreshes saves once
+/// after selection. Out-of-range indices leave both the name and directory alone.
 #[test]
-fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_for_a_bad_index() {
-    for message in [
-        "SaveLoad.SelectHero -1",
-        "SaveLoad.SelectHero 2",
-        "SaveLoad.SelectHero 7",
-    ] {
+fn select_hero_refreshes_the_selected_folder_even_for_invalid_indices() {
+    for index in [-1, 0, 1, 2, 5, 7, 9] {
         let mut tree = two_heroes();
-        tree.handle_message_select_hero_message(message, |_| {});
-        assert_eq!(tree.saves.hero, "Lyna_ the Dalish", "{message}");
-        assert_eq!(tree.saves.current_hero(), "Lyna: the Dalish", "{message}");
-    }
-}
-
-/// 0x006D1790: `RefreshSaves` (0x006D1160, the call at 0x006D1838) runs for every index, a bad one included, and
-/// after the choice, so it lists the new hero's saves.
-#[test]
-fn handle_message_select_hero_message_0x006d1790_lists_the_saves_after_the_choice() {
-    for (message, listed) in [
-        ("SaveLoad.SelectHero 1", "Aedan_ Cousland"),
-        ("SaveLoad.SelectHero -1", "Lyna_ the Dalish"),
-        ("SaveLoad.SelectHero 9", "Lyna_ the Dalish"),
-    ] {
-        let mut tree = two_heroes();
+        let (folder, name) = if index == 1 {
+            ("Aedan_ Cousland", "Aedan: Cousland")
+        } else {
+            ("Lyna_ the Dalish", "Lyna: the Dalish")
+        };
         let mut seen = Vec::new();
-        tree.handle_message_select_hero_message(message, |t| seen.push(t.saves.hero.clone()));
-        assert_eq!(seen, vec![listed.to_owned()], "{message}");
+        let message = format!("SaveLoad.SelectHero {index}");
+        assert!(tree.handle_message_select_hero_message(&message, |t| seen.push(t.saves.hero.clone())));
+        assert_eq!(seen, [folder], "{message}");
+        assert_eq!(tree.saves.hero, folder, "{message}");
+        assert_eq!(tree.saves.current_hero(), name, "{message}");
     }
 }
 
@@ -1229,21 +1190,6 @@ fn handle_message_select_hero_message_0x006d1790_leaves_the_hero_list() {
         .map(|h| (h.name.clone(), h.folder.clone()))
         .collect();
     assert_eq!(before, after);
-}
-
-/// 0x006D1790 answers 1 (`MOV AL, 1` at 0x006D183E) for any index: the message is handled.
-#[test]
-fn handle_message_select_hero_message_0x006d1790_is_always_handled() {
-    for message in [
-        "SaveLoad.SelectHero 0",
-        "SaveLoad.SelectHero -1",
-        "SaveLoad.SelectHero 5",
-    ] {
-        assert!(
-            two_heroes().handle_message_select_hero_message(message, |_| {}),
-            "{message}"
-        );
-    }
 }
 
 /// `HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun: the description emptied (0x006D1E1D), then
@@ -1309,4 +1255,51 @@ fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_onl
     assert!(!t.any_screen(), "the screen is closed all the same");
     world.tick(0.0);
     assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
+}
+
+/// 0x0064CB50 clears ShowStartMenuContents. Only Update 0x0064CD20 can publish readiness.
+#[test]
+fn proof_camera_pregame_hides_contents_until_ready_update() {
+    let mut t = Tree::default();
+    t.game_mode_pregame_enter("en-us", |_| false);
+    assert_eq!(t.get("GameMode.ShowStartMenuContents").as_deref(), Some("0"));
+}
+
+/// GameModePregame::Enter 0x0064CB50 pushes any supplied scene id other than -1 at 0x0064CCD7.
+#[test]
+fn proof_camera_pregame_pushes_a_noncredits_initial_scene() {
+    let mut t = Tree {
+        pregame_scene: Screen::Skills,
+        ..Tree::default()
+    };
+    t.game_mode_pregame_enter("en-us", |_| false);
+    assert!(t.up(Screen::Skills));
+}
+
+/// GameModeGUI::Enter 0x007187D0 clears CloseSceneCompletely until SetFinished 0x00717BA0.
+#[test]
+fn proof_camera_gui_scene_is_open_until_finished() {
+    let t = Tree {
+        game_mode: GameMode::Gui,
+        ..Tree::default()
+    };
+    assert_eq!(t.get("GameMode.CloseSceneCompletely").as_deref(), Some("0"));
+}
+
+/// `SetValue` 0x0051BD40 sets the attribute from text as its type takes it: a number by the CRT's `wcstod` (a NaN, no
+/// digits, is 0), a string as it is (a save named NaN keeps its name, `SaveLoadProxy::HandleMessage` 0x006D1C60).
+#[test]
+fn set_value_reads_nan_as_a_number_only_for_a_number_attribute() {
+    let mut t = Tree::default();
+    t.set_attribute("Party.QuickbarExpandValue", "NaN");
+    assert_eq!(t.quickbar_expand, 0.0);
+    t.set_attribute("Player.MapZoom", "NaN");
+    assert_eq!(t.map_zoom, 0.0);
+    t.set_attribute(Tree::SAVE_NAME, "NaN");
+    assert_eq!(t.get(Tree::SAVE_NAME).as_deref(), Some("NaN"));
+    // The GUI system's int (0x00613B40, +0x258): Quickbar.as's layout sum before the layout is made.
+    t.set_attribute("GUI.QuickbarXMax", "NaN");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
+    t.set_attribute("GUI.QuickbarXMax", "1234.5");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("1234"));
 }

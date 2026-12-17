@@ -64,7 +64,6 @@ use crate::game::abilities::held::AbilityType;
 use crate::game::abilities::lists::saved_lists;
 use crate::game::abilities::passives::WeaponStyle;
 use crate::game::abilities::passives::saved_properties;
-use crate::game::approach::Approach;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::use_ability::{CastPhase, Casting, Launched};
@@ -294,7 +293,7 @@ pub(super) fn queue_wait(w: &mut World, c: u32) {
         c,
         crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
-            floats: vec![1.0],
+            ints: vec![1000],
             ..Default::default()
         },
     );
@@ -911,7 +910,7 @@ pub(super) fn flagged(w: &mut World, o: u32, flags: i32, invalid: bool) {
 
 /// `item` damaged, as a fight or a script leaves it.
 pub(super) fn damaged(w: &mut World, item: u32) {
-    w.item_mut(item).unwrap().damaged = true;
+    w.item_mut(item).unwrap().damaged = 1;
 }
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4),
@@ -946,6 +945,8 @@ pub(super) const USE_ROWS: crate::test_support::Tables = crate::test_support::Ta
         (1, "TargetType", 38, 4),
         (1, "Range", USE_SPELL, 1),
         (1, "Range", crate::test_support::ANY, 0),
+        // Every row's cast row read, 0: no cast clip (`UseAbility` 0x007A7440 fails -1 where the cell cannot be read).
+        (1, "CastAnim", crate::test_support::ANY, 0),
         (1, "ConjureAnim", USE_SPELL, 40),
         (1, "ConjureVFX", USE_SPELL, 12),
         (1, "Conditions", MELEE_SHIELD, 0x1 | 0x2),
@@ -991,7 +992,7 @@ pub(super) const PLAIN: i32 = 41;
 
 /// [`USE_ROWS`] as the tables a test hands the game.
 pub(super) fn use_rows() -> TableRows {
-    TableRows::default().with(&USE_ROWS)
+    TableRows::default().with(&USE_ROWS).item("gen_im_potion", 1)
 }
 
 /// A creature in `area`, alive (health 10).
@@ -1169,6 +1170,7 @@ pub(super) const ITEM_ROWS: crate::test_support::Tables = crate::test_support::T
         (abi_base::ID, "AbilityType", POULTICE, ITEM_TYPE),
         (abi_base::ID, "TargetType", POULTICE, TARGET_SELF | TARGET_FRIENDLY),
         (abi_base::ID, "Range", POULTICE, 0),
+        (abi_base::ID, "CastAnim", POULTICE, 0),
     ],
     floats: &[(abi_base::ID, "Cost", POULTICE, 0.0)],
     ..crate::test_support::Tables::NONE
@@ -1297,7 +1299,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         ability,
         target,
         point: Vec3::ZERO,
-        seen: Vec3::ZERO,
         vector: Vec3::ZERO,
         item: OBJECT_INVALID,
         row: AbilityRow::default(),
@@ -1313,15 +1314,11 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: Approach::default(),
+        timeout: None,
         phase,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
     }
@@ -1342,34 +1339,9 @@ pub(super) fn first_conjure(
     first_conjure_answered(RESULT_SUCCESS, conjure_anim, seconds, speed, prepare)
 }
 
-/// Whether the host was told the use ended with `status` (the use's `end`).
-pub(super) fn ended_with(host: &Recorded, status: i32) -> bool {
-    host.lines
-        .iter()
-        .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
-}
-
-/// A use of a ranged ability approaching its target, out of its reach of half a metre (`dead` sets the target's
-/// health to 0), run one frame: whether it goes on, and what it asked of its host.
-pub(super) fn ranged_approach(row: AbilityRow, reach: f32, dead: bool, blind: bool) -> (bool, Vec<&'static str>) {
-    let mut world = World::default();
-    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
-    crate::test_support::set_health(&mut world, caster, 10.0);
-    crate::test_support::set_health(&mut world, target, if dead { 0.0 } else { 10.0 });
-    state.row = row;
-    state.reach = Some(reach);
-    state.moves.approach = true;
-    let mut host = Recorded {
-        blind,
-        ..Recorded::default()
-    };
-    let (left, _) = step_use(&mut world, None, state, &mut host, caster);
-    (left.is_some(), host.asked)
-}
-
 /// The use's steps run for one of its owner's steps, from where `state`'s phase and flags say it is, in the order the
-/// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`): the approach unless
-/// the use moves not or its turn has begun, the turn, the pending step, the conjure, the use; each done hands on to
+/// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`), past its approach
+/// (the walks' own): the turn, the pending step, the conjure, the use; each done hands on to
 /// the next in the same step. A failure ends the command, as the runner does. The state while the use goes on (its
 /// last step done too: finished, the command waiting for its next step's head), and the projectile launched.
 pub(super) fn run_use(
@@ -1383,12 +1355,6 @@ pub(super) fn run_use(
     let answer = (|| {
         match state.phase {
             CastPhase::Approach => {
-                if state.moves.approach && !state.turning && !state.turn_begun {
-                    let answer = state.approach_run(&mut f.game, host, caster);
-                    if answer != Answer::Done {
-                        return answer;
-                    }
-                }
                 if state.moves.turn {
                     let answer = state.turn_run(&mut f.game, host, caster);
                     if answer != Answer::Done {
@@ -1419,6 +1385,7 @@ pub(super) fn run_use(
         launched = projectile;
         answer
     })();
+    host.hear_plays(f.game.world, caster);
     match answer {
         Answer::Failed(status) => {
             f.game.world.complete(&crate::game::NoTables, caster, status);

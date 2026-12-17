@@ -300,8 +300,8 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
         .collect())
 }
 
-/// How near a vertex's time a sample takes the vertex's own value: 1e-4 s, a double (0x00B10B98).
-const AT_VERTEX: f64 = 1e-4;
+/// `Curve::ValueAt` (0x007D2440) adds and subtracts the constant at 0x00B10B98 at x87's 24-bit precision.
+const AT_VERTEX: f32 = 1e-4;
 /// How near the curve's time a Bezier's bisection stops (0x00B23124).
 const BEZIER_TOLERANCE: f32 = 1e-5;
 /// The most halvings a Bezier's bisection makes (0x007CCDF0).
@@ -351,8 +351,7 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
     }
     let mut k = 0;
     for (next, vertex) in vertices.iter().enumerate().skip(1) {
-        let at = f64::from(vertex.time);
-        if at > f64::from(time) - AT_VERTEX && at < f64::from(time) + AT_VERTEX {
+        if time - AT_VERTEX < vertex.time && vertex.time < time + AT_VERTEX {
             return vertex.value;
         }
         if time < vertex.time {
@@ -377,19 +376,13 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
 /// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key
 /// before the first and the last after the last. None for no keys.
 pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
-    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
-    // The interpolator 0x00A38C60: each value weighted by the time to the other key.
-    Some(std::array::from_fn(|i| {
-        from[i + 1] + ((to[i + 1] - from[i + 1]) * fraction)
-    }))
+    crate::gad::sample_vector_keys(keys, time, |&[t, x, y, z]| (t, [x, y, z]))
 }
 
 /// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the
 /// engine's 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
 pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
-    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
-    let rotation = |k: &[f32; 5]| [k[1], k[2], k[3], k[4]];
-    Some(crate::gad::slerp(rotation(from), rotation(to), fraction))
+    crate::gad::sample_rotation_keys(keys, time, |&[t, x, y, z, w]| (t, [x, y, z, w]))
 }
 
 /// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D

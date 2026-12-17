@@ -106,7 +106,7 @@ pub fn disables_2da_probabilities(property: Option<i32>) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoundSetVoice {
     /// The line's voice event, `BuildVoiceOverName`'s (CALL at 0x0069FED3).
-    pub event: String,
+    pub name: crate::voice_play::VoiceOverName,
     /// Whether the creature's voice is stopped, its face's fade cut, before the line plays (`StopVoice(false, true)` at
     /// 0x0069FF12): a forced line's (0x0069FEFA) where the model has a voice (`HasVoice`, 0x0069FF03: with none there
     /// is nothing to stop), whether or not the line's event then sounds. An unforced line's voice replaces the
@@ -135,7 +135,7 @@ pub fn play_sound_set_voice(
     emitter_reverb: &str,
 ) -> SoundSetVoice {
     SoundSetVoice {
-        event: crate::voice_play::build_voice_over_name(set, strref, leader_female, event_exists).event,
+        name: crate::voice_play::build_voice_over_name(set, strref, leader_female, event_exists),
         stop_previous: force,
         reverb: emitter_reverb.to_owned(),
     }

@@ -25,35 +25,26 @@ pub struct ClothWindBlock {
     pub world_direction: [f32; 3],
 }
 
-/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream (\[0x00C32238\],
-/// 0x00586770), never seeded in the game; the seed is inferred.
-#[derive(Debug, Clone)]
+/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream
+/// (`ClothWindRandomSeed` 0x00C32238, 0x00586770), a static never seeded in the game, so 0 at the start.
+#[derive(Debug, Clone, Default)]
 pub struct ClothRandom(u32);
 
-impl Default for ClothRandom {
-    fn default() -> Self {
-        Self(1)
-    }
-}
-
 impl ClothRandom {
-    fn raw(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
-        ((self.0 >> 16) & 0x7FFF) as f32
+    fn raw(&mut self) -> u32 {
+        paragon_math::random::lcg_draw(&mut self.0)
     }
 
     /// `RandomFloatInRange` (0x00586770): the next 15 bits times the double at 0x00AF7EB0 (1/32767 as a float,
-    /// widened), kept as a float (0x00586791-0x0058679A), then `(most - least) * that + least` on the x87, rounded to a
-    /// float once (0x0058679D-0x005867B0).
+    /// widened, 0x00586791-0x0058679A), then `(most - least) * that + least` (0x0058679D-0x005867B0).
     fn random_float_in_range(&mut self, [least, most]: [f32; 2]) -> f32 {
-        let unit = (f64::from(self.raw()) * paragon_math::random::UNIT_SCALE) as f32;
-        ((f64::from(most) - f64::from(least)) * f64::from(unit) + f64::from(least)) as f32
+        (most - least) * paragon_math::random::random_unit_float(self.raw()) + least
     }
 
     /// A gust direction component (`ClothWind::Update` 0x00586983-0x005869EB): the 15 bits times the double at
-    /// 0x00AF7EB8 (2/32767 as a float, widened; read at 0x0058698D), less 1, rounded to a float once.
+    /// 0x00AF7EB8 (2/32767 as a float, widened; read at 0x0058698D), less 1.
     fn signed(&mut self) -> f32 {
-        (f64::from(self.raw()) * paragon_math::random::SIGNED_UNIT_SCALE - 1.0) as f32
+        paragon_math::random::random_signed_unit_float(self.raw())
     }
 }
 

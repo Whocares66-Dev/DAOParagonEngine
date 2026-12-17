@@ -4,7 +4,7 @@ use paragon_core::gui::{system::first_prereq_of, tree::Invoke};
 use paragon_gui::player::{ExternalValue, Reply};
 
 impl Hook {
-    pub(super) fn handle_fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+    pub(super) fn handle_fscommand(&self, name: &str, args: &str) -> Option<Reply> {
         if let Some(scaleform) = &self.scaleform
             && let Some(handled) = scaleform.handle_fscommand(&self.movie, name, args)
         {
@@ -44,10 +44,11 @@ impl Hook {
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0)
             // turned into what a text field takes: left as it is, the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
-                let text = self
-                    .tree
-                    .lock()
-                    .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
+                let text = paragon_core::gui::system::gui_external_replace_designer_tags(Some(args), |text| {
+                    self.tree
+                        .lock()
+                        .replace_designer_tags(text, &self.tags, |id| self.talks.string(id))
+                });
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
                 // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's
                 // Ruffle (the fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out
@@ -127,10 +128,17 @@ impl Hook {
             // read.
             "GetItemRequirements" => {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
-                let creature = i64::from(creature);
                 let tree = self.tree.lock();
                 let install = self.current_install();
-                let answer = crate::ui::requirements::answer(&tree, &install, &self.talks, item, creature);
+                let answer = self.lend.with(|lent| {
+                    crate::scripting::with_world_functions(
+                        &mut lent.world,
+                        &install,
+                        &lent.cache,
+                        Some(&self.talks),
+                        |f| crate::ui::requirements::answer(&tree, &mut f.game, item, i64::from(creature)),
+                    )
+                })?;
                 Some(ExternalValue::String(answer).into())
             }
             // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`):
@@ -187,9 +195,22 @@ impl Hook {
                 let name = paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
+            // `GuiFSCommand::GetValue` 0x0051D3B0: the attribute the argument names (`TokenManager::Find` 0x005C6E80),
+            // its text into `fsc_retval`; nothing for a path the tree lacks (the movie keeps its preset). The same
+            // reader as `GuiExternal::GetValue`'s.
+            "GetValue" => self
+                .tree_value(name, args)
+                .map(|text| ExternalValue::String(text).into()),
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
             // sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
+            // `GuiFSCommand::ListMemberNames` 0x00520340: the names of the attribute's members into `fsc_retval`;
+            // nothing for a path whose members the tree does not model (the exe's empty list sets nothing either).
+            "ListMemberNames" => {
+                let names = self.tree.lock().member_names(args.trim())?;
+                let names = names.iter().map(|n| ExternalValue::String((*n).into())).collect();
+                Some(ExternalValue::List(names).into())
+            }
             // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the
             // rest the value (with no space both the whole argument), set on the attribute (nothing for a path the tree
             // lacks); SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
@@ -199,7 +220,7 @@ impl Hook {
                     paragon_core::gui::system::gui_fs_command_set_value_unicode(args)
                 } else {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
-                    (path, std::borrow::Cow::Borrowed(value))
+                    (path.to_owned(), value.to_owned())
                 };
                 // Creature attributes belong to the lent world. Even without a current
                 // creature, never cache them under a path shared by every selection.
@@ -217,7 +238,7 @@ impl Hook {
                     });
                     return None;
                 }
-                let message = self.tree.lock().set_attribute(path, &value);
+                let message = self.tree.lock().set_attribute(&path, &value);
                 if let Some(message) = message {
                     self.messages.lock().unwrap().push(message);
                 }
@@ -305,6 +326,15 @@ impl Hook {
                     .push(Invoke::new(movie, "_root", "FinishSceneFromGame"));
                 None
             }
+            // "<scene>": `GuiFSCommand::HideGuiScene` 0x0051B840 hands the name to `GUISystem::CloseScreen` 0x00523FF0,
+            // which closes the scene it names (`SceneIdByName` 0x00523ED0) and nothing for a name of none: the stack's
+            // close, whose movie the host stops and drops. No shipped movie sends it (DAOLib dev/GUI.md).
+            "HideGuiScene" => {
+                if let Some(screen) = paragon_core::gui::full_screen::Screen::named(args) {
+                    self.tree.lock().full_screens.close(screen);
+                }
+                None
+            }
             // "<scale>": the movie's playback speed (`GuiFSCommand::SetTimeScale` 0x0051BEE0, core's
             // `gui_fs_command_set_time_scale`), which its step runs at (`drive`).
             "SetTimeScale" => {
@@ -312,12 +342,14 @@ impl Hook {
                 None
             }
             // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two
-            // are each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be
-            // stepped from within its own call, so the step waits in `advances` and is taken straight after the movie's
-            // step.
+            // since its last step (`GuiMovie::Step` 0x0051ADA0 resets the count) are each a step of it by no time. The
+            // exe advances the view inside the call; Ruffle's player cannot be stepped from within its own call, so the
+            // step waits in `advances`, taken straight after the movie's step, and the ones waiting are the count.
             "AdvanceFrame" => {
-                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut self.advanced) {
-                    self.advances.lock().unwrap().push(dt);
+                let mut advances = self.advances.lock().unwrap();
+                let mut count = advances.len() as i32;
+                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut count) {
+                    advances.push(dt);
                 }
                 None
             }

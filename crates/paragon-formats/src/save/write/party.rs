@@ -66,7 +66,7 @@ pub(super) fn write_party(b: &mut Builder, n: Node, p: &SavedParty) {
         }
         b.put_str_list(pm, l::UNREAD_CODEX, &p.unread_codex);
     }
-    b.put_u32_list(n, l::SEEN_LINES, &p.seen_lines);
+    b.put_u32_list(n, l::SEEN_LINES, p.seen_lines.as_deref().unwrap_or_default());
 }
 
 fn write_stored_item(b: &mut Builder, n: Node, s: SavedStoredItem) {

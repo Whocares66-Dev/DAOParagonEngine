@@ -23,16 +23,24 @@ fn get(w: &mut World, creator: u32, ability: i32, kind: i32) -> Vec<i32> {
     ))
 }
 
-/// Pops at 0x00674014, 0x00674032, 0x00674051: the creator, then the ability, then the type; one array pushed.
+/// GetEffectsByCreator (0x00673FB0) accepts zero for any ability or type (0x00A649B9).
 #[test]
-fn get_effects_by_creator_0x00673fb0_pops_creator_then_ability_then_type() {
+fn get_effects_by_creator_filters_ability_and_type_independently() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let a = EffectData { ability: 5, ..by(1, c) };
     let b = EffectData { kind: 1014, ..by(2, c) };
     put(&mut w, c, vec![a, b]);
-    assert_eq!(get(&mut w, c, 5, 0), [1]);
-    assert_eq!(get(&mut w, c, 0, 1014), [2]);
+
+    for (ability, kind, ids) in [
+        (5, 0, &[1][..]),
+        (0, 1014, &[2]),
+        (0, 0, &[1, 2]),
+        (0, 1013, &[1]),
+        (5, 1014, &[]),
+    ] {
+        assert_eq!(get(&mut w, c, ability, kind), ids, "ability {ability}, type {kind}");
+    }
 }
 
 /// Slot +0x8 at 0x00674073: an area as creator searches itself, its objects and its own effects.
@@ -110,16 +118,6 @@ fn get_effects_by_creator_0x00673fb0_takes_only_the_creators_effects() {
     let d = creature(&mut w, area, 0, Vec3::ZERO);
     put(&mut w, d, vec![by(1, c), by(2, d), by(3, OBJECT_INVALID)]);
     assert_eq!(get(&mut w, c, 0, 0), [1]);
-}
-
-/// 0x00A649B9: type 0 is any, another exactly.
-#[test]
-fn get_effects_by_creator_0x00673fb0_type_zero_is_any_else_exact() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    put(&mut w, c, vec![by(1, c), EffectData { kind: 1014, ..by(2, c) }]);
-    assert_eq!(get(&mut w, c, 0, 0), [1, 2]);
-    assert_eq!(get(&mut w, c, 0, 1013), [1]);
 }
 
 /// PUSH -1 and PUSH 0 (0x00674100, 0x0067412D): no id or duration filter, so the protected durations come too.

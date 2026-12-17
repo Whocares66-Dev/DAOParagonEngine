@@ -33,17 +33,22 @@ fn a_creatures_flight_plays_its_clip_toward_its_point() {
     }
 }
 
-/// While a flight's clip plays, a soft clear shall leave the flight under way and a hard clear end it; the play clears
-/// the body's desired facing. [Fly 0x007A3053 (the play added with byte 1), ClearCurrentCommand 0x0073C730,
-/// ApplyAnimationPlacement 0x007A33CB]
+/// While a flight's clip plays, a soft clear shall leave the flight under way and a hard clear end it; the play hands
+/// the body a placement that turns it and clears the controller’s desired facing. [Fly 0x007A3053 (the play added with
+/// byte 1), ClearCurrentCommand 0x0073C730, ApplyAnimationPlacement 0x007A3370]
 #[test]
 fn a_flights_clip_gives_way_to_a_hard_clear_only() {
     let (mut w, c) = flier(fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
     let mut host = fly_body();
-    host.controller.desired_facing = Vec3::X;
     fly_step(&mut w, &mut host, c, 0.0);
     assert!(w.orders(c).unwrap().sub_actions.plays_animation(), "the clip plays");
-    assert_eq!(host.controller.desired_facing, Vec3::ZERO);
+    let creature = w.creature(c).unwrap();
+    assert_eq!(creature.facing_asked, Some(Vec3::ZERO));
+    assert_eq!(
+        creature.root_motion.end_ms(),
+        1400,
+        "the default impact at 70% of 2 seconds"
+    );
     assert!(
         !w.clear_current_command(&NoTables, c, false, false),
         "a soft clear leaves it"

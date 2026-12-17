@@ -22,13 +22,11 @@ use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::script_variables::{Locals, SavedVar};
-use paragon_formats::save::{Save, SavedEffect, SavedItem, SavedQuest, Var, VarValue};
+use paragon_formats::save::{SavedEffect, SavedItem, SavedQuest, Var, VarValue};
 
-/// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had
-/// one.
-pub(super) fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
-    let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
-    world.ecs().resource::<Deaths>().decay.saved_total(had)
+/// The corpse decay's total time (field 16499, `Decays::saved_total`), which every save writes.
+pub(super) fn decay_total(world: &World) -> i32 {
+    world.ecs().resource::<Deaths>().decay.saved_total()
 }
 
 /// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`).

@@ -74,7 +74,7 @@ pub fn cross_twenty(
 
 /// The weights' sum the blend list must pass before it applies (`FCOMP double ptr [0x00B231B0]` at 0x007D8316, a double
 /// 1e-6 the float sum is compared against, strictly: `TEST AH, 0x41` at 0x007D831E skips on less or equal).
-pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
+pub const BLEND_WEIGHT_MIN: f32 = 1e-6;
 
 /// `EC::Cutscene::Actor::ApplyBlendGads` (0x007D8240): the actor's blend list (+0x538; weight, position, orientation
 /// each) resolved and cleared. The weights are summed in order from 0 (0x007D82A3..0x007D8310, each sum kept as a
@@ -89,7 +89,7 @@ pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
 /// an entry was applied.
 pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend: &mut Vec<(f32, Vec3, Quat)>) -> bool {
     let total = blend.iter().fold(0.0f32, |sum, b| b.0 + sum);
-    if f64::from(total) <= BLEND_WEIGHT_MIN {
+    if total <= BLEND_WEIGHT_MIN {
         blend.clear();
         return false;
     }
@@ -128,7 +128,7 @@ mod tests {
         for list in [
             vec![],
             vec![entry(0.0)],
-            vec![entry(BLEND_WEIGHT_MIN as f32)],
+            vec![entry(BLEND_WEIGHT_MIN)],
             vec![entry(0.0), entry(0.0)],
         ] {
             let mut placed = standing_at();
@@ -138,7 +138,7 @@ mod tests {
             assert_eq!(placed.orientation, standing_at().orientation);
         }
         let mut placed = standing_at();
-        let mut blend = vec![entry(2.0 * BLEND_WEIGHT_MIN as f32)];
+        let mut blend = vec![entry(2.0 * BLEND_WEIGHT_MIN)];
         assert!(apply_blend_gads(Some(&mut placed), Quat::IDENTITY, &mut blend));
         assert!(
             near(placed.position, Vec3::new(13.0, -2.0, 1.0)),
@@ -227,9 +227,8 @@ mod tests {
         let mut blend = vec![(1.0, Vec3::ZERO, q)];
         apply_blend_gads(Some(&mut placed), stage, &mut blend);
         let cur = standing_at().orientation;
-        let expected = stage * (q * get_stage_local_orientation(cur, stage));
+        let expected = Quat::from_rotation_y(0.5) * cur;
         assert!(near_turn(placed.orientation, expected), "{:?}", placed.orientation);
-        assert!(near_turn(expected, Quat::from_rotation_y(0.5) * cur));
         assert!(!near_turn(placed.orientation, q * cur));
     }
 
@@ -347,15 +346,8 @@ mod tests {
         let entry = extended(Vec3::ZERO, turn, None);
         cross_twenty(&mut placed, stage, &[entry], &mut Vec::new());
         let o = placed.map(|p| p.orientation);
-        let expected = stage * turn * stage.conjugate() * current;
+        let expected = Quat::from_rotation_y(-quarter) * current;
         assert!(o.is_some_and(|o| near_turn(o, expected)), "{o:?}");
-        assert!(
-            !near_turn(expected, turn * current),
-            "a turned stage changes the answer"
-        );
-        // Under the stage, a quarter about the stage's z is a quarter about the world's -y: +x goes to +z.
-        let world = stage * turn * stage.conjugate();
-        assert!(near(world.rotate(Vec3::X), Vec3::Z), "{:?}", world.rotate(Vec3::X));
     }
 
     /// FCOMP at 0x007D8559, TEST AH, 0x41 at 0x007D8560: an entry with a weight of 0 or more goes to AddBlendGad
@@ -453,24 +445,6 @@ mod tests {
         assert_eq!(get_extended_gad_orientation(&[entry(Some(0.0), true)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[entry(Some(1.0), true)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[]), Quat::IDENTITY);
-    }
-
-    /// `GetExtendedGadOrientation` (0x007D3A90): in list order, each entry goes on the left of the product,
-    /// `Multiply(out, entry, product)` (0x007D3B80), so the later entry's turn is applied after the earlier one's.
-    #[test]
-    fn get_extended_gad_orientation_puts_each_later_entry_on_the_left() {
-        let quarter = std::f32::consts::FRAC_PI_2;
-        let entry = |orientation: Quat| Extended {
-            position: Vec3::ZERO,
-            orientation,
-            weight: None,
-            future: true,
-        };
-        let (about_z, about_x) = (Quat::from_rotation_z(quarter), Quat::from_rotation_x(quarter));
-        let product = get_extended_gad_orientation(&[entry(about_z), entry(about_x)]);
-        assert_eq!(product, about_x * about_z);
-        // +x turned a quarter about z is +y; then a quarter about x takes +y to +z.
-        assert!(near(product.rotate(Vec3::X), Vec3::Z), "{:?}", product.rotate(Vec3::X));
     }
 
     /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets

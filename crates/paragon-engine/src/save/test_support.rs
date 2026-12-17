@@ -13,11 +13,15 @@ pub(super) fn add_area(world: &mut World) -> u32 {
     )
 }
 
-/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
+/// A world with the party placed in the area [`PARTY_AREA`] as a saved game's load places it: (world, area).
 pub(super) fn party_area() -> (World, u32) {
     let mut world = World::default();
     let area = add_area(&mut world);
-    paragon_core::game::party::membership::adopt_party(&mut world, area);
+    paragon_core::world::transition::place_party(
+        &mut world,
+        area,
+        paragon_core::world::transition::PartyPlacing::Loaded,
+    );
     (world, area)
 }
 

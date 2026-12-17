@@ -129,48 +129,21 @@ fn the_creatures_in_the_way_keep_the_near_lists_order() {
     assert_eq!(in_the_way(at, HUMAN, p, &near), vec![9, 3]);
 }
 
-/// When the creatures in a walker's way are listed, the in-the-way handler shall immediately sum the ahead dot and the
-/// flat distance in double width and round each once to a float. [internal; CCArea::CreaturesInTheWay 0x0073F230:
-/// 0x0073F398-0x0073F3BD, 0x0073F504, 0x0073F545]
+/// CCArea::CreaturesInTheWay (0x0073F398..0x0073F56A): the x87 precision set at 0x00865D67 rounds
+/// each product before summing. Both decisions below reverse if the sum alone is rounded.
 #[test]
-fn the_in_the_way_tests_round_their_sums_once() {
-    let wide = |v: f32| f64::from(v);
-    let nudge = |v: f32, k: i32| f32::from_bits(v.to_bits().wrapping_add_signed(k));
-    // The dot: a creature almost square beside the walker, nudged until each product rounded would sum to 0 (ahead) but
-    // the whole sum is under 0 (behind): it is behind, and the side line meeting its disc does not keep it.
+fn the_in_the_way_tests_round_each_product() {
     let at = Vec3::ZERO;
     let p = probe(at, Vec3::new(3.0, 4.0, 0.0));
-    let dir = (p - at).normalized();
-    let side = Vec3::new(dir.y, -dir.x, 0.0) * 0.3;
-    let m = (-200..=200)
-        .flat_map(|i| (-200..=200).map(move |j| (i, j)))
-        .map(|(i, j)| Vec3::new(nudge(side.x, i), nudge(side.y, j), 0.0))
-        .find(|m| {
-            m.y * dir.y + m.x * dir.x >= 0.0 && ((wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) as f32) < 0.0
-        })
-        .expect("a dot that rounding each product would flip");
-    assert!(
-        in_the_way(at, HUMAN, p, &[disc(5, m, 0.15)]).is_empty(),
-        "the dot rounded once"
-    );
-    // The flat distance: behind the walker, where the once-rounded distance and the sum of rounded squares differ about
-    // a float square, the disc of the lesser keeps it only when the once-rounded one is the lesser.
+    let beside = Vec3::new(f32::from_bits(0x3e75_c1cb), f32::from_bits(0xbe38_5159), 0.0);
+    assert_eq!(beside.dot(p.normalized()), 0.0);
+    assert_eq!(in_the_way(at, HUMAN, p, &[disc(5, beside, 0.15)]), [5]);
+
     let (at, p) = stretch();
-    let y = -0.17f32;
-    let found = (1..100_000).find_map(|k| {
-        let x = nudge(0.1, k);
-        let each = x * x + y * y;
-        let whole = (wide(y) * wide(y) + wide(x) * wide(x)) as f32;
-        let lesser = whole.min(each);
-        let r = lesser.sqrt();
-        (whole != each && r * r == lesser).then_some((Vec3::new(x, y, 0.0), r, whole == lesser))
-    });
-    let (b, r, kept) = found.expect("a flat distance whose two roundings differ about a float square");
-    assert_eq!(
-        !in_the_way(at, HUMAN, p, &[disc(5, b, r)]).is_empty(),
-        kept,
-        "the flat distance rounded once"
-    );
+    let behind = Vec3::new(f32::from_bits(0x3dcc_ccd2), -0.17, 0.0);
+    let radius = f32::from_bits(0x3e49_f6e2);
+    assert!(behind.xy().length_squared() > radius * radius);
+    assert!(in_the_way(at, HUMAN, p, &[disc(5, behind, radius)]).is_empty());
 }
 
 /// A world whose controlled creature, the walker, stands at the origin.
@@ -367,7 +340,7 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
         .commands
         .front()
         .unwrap()
-        .location
+        .location()
         .unwrap()
         .position;
     let want = Vec3::new(0.0, 0.5, 0.0) + (Vec3::X + Vec3::new(0.1, 0.5, 0.0).normalized()).normalized() * 0.7;
@@ -422,7 +395,6 @@ fn a_creature_that_cannot_be_pushed_is_asked_nothing() {
 fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    let area = w.place(one).unwrap().area;
     let found = Vec3::new(4.0, 5.0, 1.0);
     let tables = PushTables::sized(Some(found));
     assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
@@ -430,8 +402,8 @@ fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     assert_eq!(o.commands.len(), 1);
     let moved = o.commands.front().cloned().unwrap();
     assert_eq!(moved.kind, MOVE_TO_LOCATION);
-    let location = moved.location.unwrap();
-    assert_eq!((location.position, location.area), (found, area));
+    // Vector 0 alone (QueueMoveToLocation 0x0069EF30): the command keeps no area.
+    assert_eq!(moved.vectors, [found]);
     assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED), "running, flag 9");
     assert!(
         !moved.flag(FLAG_PLAYER) && !moved.flag(FLAG_FOLLOW),
@@ -451,8 +423,8 @@ fn a_pushed_creature_hears_player_command_added() {
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     let tables = PushTables::even();
     assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
-    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
-        .map(|q| (q.event.target, q.event.kind))
+    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given_to())
+        .map(|(to, q)| (to, q.event.kind))
         .collect();
     assert!(raised.contains(&(one, PLAYER_COMMAND_ADDED)), "{raised:?}");
 }
@@ -579,15 +551,14 @@ fn a_bump_level_the_table_lacks_is_100() {
         fn m2da_float(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<f32> {
             self.0.m2da_float(table, column, row, prefix)
         }
-        fn snap_location(
+        fn get_safe_location(
             &self,
             grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
-            reach: f32,
-            toward: Option<Vec2>,
+            ask: crate::ai::pathfinding::placement::SafeLocationAsk,
             probe: &SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self.0.snap_location(grid, at, reach, toward, probe)
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self.0.get_safe_location(grid, at, ask, probe)
         }
     }
     struct Case {
@@ -786,7 +757,7 @@ fn in_combat_a_walker_in_no_room_does_nothing() {
             Vec3::Y,
             false,
             true,
-            &mut blocked,
+            Some(&mut blocked),
             &|_, _| true,
             &|_, a, b| a != b,
         )

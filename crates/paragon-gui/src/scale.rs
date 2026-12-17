@@ -25,17 +25,19 @@ pub const DEFAULT_UI_REFERENCE_HEIGHT: f64 = 960.0;
 /// Original executable's `ResizeView` (0x005111B0) scale factor: `1.0` from 1024×768 up, and scaled down on smaller
 /// viewports so the stage stays at least 1024×768.
 pub fn legacy_view_scale(size: (u32, u32)) -> f64 {
-    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let s = if size.0 >= 1024 && size.1 >= 768 {
         1.0
     } else if size.0 as f32 / size.1.max(1) as f32 <= 1.333_333_4_f32 {
-        MIN_STAGE_WIDTH / w
+        MIN_STAGE_WIDTH as f32 / w
     } else {
-        MIN_STAGE_HEIGHT / h
+        MIN_STAGE_HEIGHT as f32 / h
     };
-    1.0 / s
+    f64::from(1.0 / s)
 }
 
+/// Automatic scaling and stage dimensions use Ruffle’s native f64 viewport units for drawing and hit testing.
+///
 /// Resolution-independent UI scale factor (`ViewportDimensions::scale_factor`) for a physical viewport `size` and user
 /// scale multiplier `user_scale` (default `1.0`).
 ///
@@ -64,51 +66,25 @@ pub fn ui_stage_size(size: (u32, u32), scale_factor: f64) -> (u32, u32) {
 mod tests {
     use super::*;
 
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() < 1e-6
-    }
-
+    /// UiScale in paragon-plugin uses the same stage dimensions for drawing and input.
     #[test]
-    fn auto_ui_scale_keeps_16_by_9_stage_constant_across_all_resolutions() {
-        for (w, h, expected_scale) in [
-            (1280, 720, 0.75),
-            (1920, 1080, 1.125),
-            (2560, 1440, 1.5),
-            (3840, 2160, 2.25),
-            (5120, 2880, 3.0),
+    fn auto_scale_keeps_the_stage_at_reference_height_unless_a_menu_would_clip() {
+        for (view, user, expected_scale, stage) in [
+            ((1280, 720), 1.0, 0.75, (1707, 960)),
+            ((1920, 1080), 1.0, 1.125, (1707, 960)),
+            ((2560, 1440), 1.0, 1.5, (1707, 960)),
+            ((3840, 2160), 1.0, 2.25, (1707, 960)),
+            ((5120, 2880), 1.0, 3.0, (1707, 960)),
+            // Ultrawide and its pillarboxed dialogue at 2560 by 1440 share a scale.
+            ((3440, 1440), 1.0, 1.5, (2293, 960)),
+            ((1024, 768), 1.0, 0.8, (1280, 960)),
+            // Portrait reaches the minimum width, maximum user scale the minimum height.
+            ((1000, 1200), 1.0, 0.9765625, (1024, 1229)),
+            ((3840, 2160), 2.0, 2.8125, (1365, 768)),
         ] {
-            let scale = auto_ui_scale((w, h), 1.0);
-            assert!(
-                close(scale, expected_scale),
-                "{w}x{h}: got scale {scale}, expected {expected_scale}"
-            );
-            assert_eq!(ui_stage_size((w, h), scale), (1707, 960), "{w}x{h} stage size");
+            let scale = auto_ui_scale(view, user);
+            assert!((scale - expected_scale).abs() < 1e-6, "{view:?} at {user} gave {scale}");
+            assert_eq!(ui_stage_size(view, scale), stage, "{view:?} at {user}");
         }
-    }
-
-    #[test]
-    fn ultrawide_and_pillarboxed_dialogue_share_identical_scale() {
-        let wide = auto_ui_scale((3440, 1440), 1.0);
-        let pillarboxed = auto_ui_scale((2560, 1440), 1.0);
-        assert!(close(wide, 1.5));
-        assert!(close(wide, pillarboxed));
-        assert_eq!(ui_stage_size((3440, 1440), wide), (2293, 960));
-    }
-
-    #[test]
-    fn narrow_viewports_and_high_user_scale_never_shrink_stage_below_1024_by_768() {
-        // Portrait / narrow viewport clamps width to 1024.
-        let narrow = auto_ui_scale((1000, 1200), 1.0);
-        let (sw, sh) = ui_stage_size((1000, 1200), narrow);
-        assert!(sw >= 1024 && sh >= 768, "narrow stage {sw}x{sh}");
-
-        // Aggressive user scale clamps height to 768 so full-screen menus never clip.
-        let maxed = auto_ui_scale((3840, 2160), 2.0);
-        let (sw, sh) = ui_stage_size((3840, 2160), maxed);
-        assert_eq!((sw, sh), (1365, 768));
-
-        // 4:3 resolutions keep stage >= 1024x768.
-        let four_three = auto_ui_scale((1024, 768), 1.0);
-        assert_eq!(ui_stage_size((1024, 768), four_three), (1280, 960));
     }
 }

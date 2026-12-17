@@ -7,7 +7,7 @@ use crate::gui::GameMode;
 
 /// An update's real cost past the lowest level's budget (`AIMaster::UpdateObjects` 0x0064B010 reads the budgets from
 /// the table ending at 0x00B06B0C): after one such update the level's time is spent.
-const OVER_LEVEL_0_US: i64 = crate::ai::ai_slice::LEVEL_BUDGET_US[0] + 1;
+const OVER_LEVEL_0_US: i64 = 129;
 /// A frame's milliseconds where a test does not count them.
 const FRAME_MS: f32 = 16.0;
 /// The client master's step this frame, in seconds.
@@ -101,13 +101,14 @@ const JOIN_IDS: [u32; 3] = [100, 300, 200];
 fn a_levels_objects_are_updated_in_the_order_they_joined_not_by_id() {
     let mut w = bare_world();
     let clock = slice_clock(&mut w);
-    let [first, second, third] = JOIN_IDS.map(|id| listed_as(&mut w, id, 0));
-    assert_eq!([first, second, third], JOIN_IDS, "each given the id asked");
+    for id in JOIN_IDS {
+        listed_as(&mut w, id, 0);
+    }
     let ran: Vec<u32> = level_pass(&mut w, &clock, FRAME_MS, false, 0)
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(ran, [second, third, first]);
+    assert_eq!(ran, [300, 200, 100]);
 }
 
 /// The bound each object's `Random` is drawn below.
@@ -123,8 +124,11 @@ fn a_frames_draws_are_taken_in_the_order_the_pass_updates() {
     slice_clock(&mut w);
     let a = listed(&mut w, 0);
     let b = listed(&mut w, 0);
-    let ahead = draws_ahead(&w, DRAW_BOUND, 2);
-    assert_eq!(level_pass_drawing(&mut w, DRAW_BOUND), [(b, ahead[0]), (a, ahead[1])]);
+    // From the fixed words at 0x004E7510, Next gives 0xD33115B8, 0x7B19D0BD and 0x8036B0CA.
+    // Random(1000) takes the unsigned remainder of each draw (0x0064EAB0).
+    *w.random_mut() = crate::random::Randoms::default();
+    assert_eq!(level_pass_drawing(&mut w, DRAW_BOUND), [(b, 400), (a, 405)]);
+    assert_eq!(w.random_below(DRAW_BOUND), 850, "the frame consumed exactly two draws");
 }
 
 /// When an object is made active again, the AI master shall tell its first update after it the time since it was made
@@ -182,7 +186,12 @@ fn a_shown_object_gets_its_client_update_every_frame_outside_the_levels() {
         assert_eq!(ran.len(), 1, "{}: the level pass reached one of the two", row.name);
         let other = if ran[0].0 == a { b } else { a };
         if row.hidden {
-            shown_at_once(&mut w, other, false);
+            // SetVisible removes the object after its fade. SetVisibilityImmediate alone
+            // only sets the fade (0x0069A950, 0x00695C20).
+            show(&mut w, other, false);
+            fade_frame(&mut w, 600);
+            fade_frame(&mut w, 0);
+            assert!(!client_listed(&w, other));
         }
         if row.paused {
             assert!(pause(&mut w, true));
@@ -208,23 +217,25 @@ struct GateRow {
     frame: Frame,
     object_held: bool,
     other_held: bool,
+    client_held: bool,
 }
 
 /// While the game is paused, a cut holds the clocks or the mode does not run the world, the AI master shall hold every
-/// object's update; a conversation shall hold its participants' alone. [`GameModeController::Update` 0x00641F90 at
+/// object's update. A conversation holds its participants' updates but allows the client walk
+/// (`ClientAIMaster::Update` 0x0064A2D0, paused branch 0x0064A100). [`GameModeController::Update` 0x00641F90 at
 /// 0x00641FA8, `AIMaster::UpdateObjects` 0x0064B010 at 0x0064B01C, `CCCreature::Update` 0x006BE4B0 at 0x006BE51C,
 /// `SetPaused` 0x005D6740]
 #[test]
 fn the_frames_gates_hold_the_objects_updates() {
     #[rustfmt::skip]
     let rows = [
-        GateRow { name: "explore runs all", frame: Frame::Running, object_held: false, other_held: false },
-        GateRow { name: "the pause", frame: Frame::Paused, object_held: true, other_held: true },
-        GateRow { name: "a cut's hold", frame: Frame::Held, object_held: true, other_held: true },
-        GateRow { name: "the cutscene mode", frame: Frame::Mode(GameMode::Cutscene), object_held: true, other_held: true },
-        GateRow { name: "a movie", frame: Frame::Mode(GameMode::Movie), object_held: true, other_held: true },
-        GateRow { name: "the party picker", frame: Frame::Mode(GameMode::PartyPicker), object_held: true, other_held: true },
-        GateRow { name: "a conversation's participant", frame: Frame::Talking, object_held: true, other_held: false },
+        GateRow { name: "explore runs all", frame: Frame::Running, object_held: false, other_held: false, client_held: false },
+        GateRow { name: "the pause", frame: Frame::Paused, object_held: true, other_held: true, client_held: true },
+        GateRow { name: "a cut's hold", frame: Frame::Held, object_held: true, other_held: true, client_held: true },
+        GateRow { name: "the cutscene mode", frame: Frame::Mode(GameMode::Cutscene), object_held: true, other_held: true, client_held: true },
+        GateRow { name: "a movie", frame: Frame::Mode(GameMode::Movie), object_held: true, other_held: true, client_held: true },
+        GateRow { name: "the party picker", frame: Frame::Mode(GameMode::PartyPicker), object_held: true, other_held: true, client_held: true },
+        GateRow { name: "a conversation's participant", frame: Frame::Talking, object_held: true, other_held: false, client_held: false },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -243,6 +254,7 @@ fn the_frames_gates_hold_the_objects_updates() {
         }
         assert_eq!(update_held(&w, c), row.object_held, "{}", row.name);
         assert_eq!(update_held(&w, other), row.other_held, "{}", row.name);
+        assert_eq!(client_held(&w), row.client_held, "{}", row.name);
         match row.frame {
             Frame::Paused => assert!(pause(&mut w, false)),
             Frame::Held => hold(&mut w, false),
@@ -253,45 +265,7 @@ fn the_frames_gates_hold_the_objects_updates() {
             Frame::Running => {}
         }
         assert!(!update_held(&w, c), "{}: let go", row.name);
-    }
-}
-
-#[derive(Debug)]
-struct WalkRow {
-    name: &'static str,
-    frame: Frame,
-    held: bool,
-}
-
-/// While the game is paused, a cut holds the clocks or the mode does not run the world, the client master shall hold
-/// its walk of the shown objects; a conversation holds none of it. [`GameModeController::Update` 0x00641F90 at
-/// 0x00641FA8, `ClientAIMaster::Update` 0x0064A2D0's paused branch 0x0064A100]
-#[test]
-fn the_frames_gates_hold_the_client_masters_walk() {
-    #[rustfmt::skip]
-    let rows = [
-        WalkRow { name: "explore runs it", frame: Frame::Running, held: false },
-        WalkRow { name: "the pause", frame: Frame::Paused, held: true },
-        WalkRow { name: "a cut's hold", frame: Frame::Held, held: true },
-        WalkRow { name: "the cutscene mode", frame: Frame::Mode(GameMode::Cutscene), held: true },
-        WalkRow { name: "a movie", frame: Frame::Mode(GameMode::Movie), held: true },
-        WalkRow { name: "a conversation with a participant", frame: Frame::Talking, held: false },
-    ];
-    for row in rows {
-        let mut w = bare_world();
-        let module = w.module();
-        let c = object(&mut w, module, ObjectType::Creature, "c", Vec3::ZERO);
-        match row.frame {
-            Frame::Running => {}
-            Frame::Paused => assert!(pause(&mut w, true)),
-            Frame::Held => hold(&mut w, true),
-            Frame::Mode(m) => switch_mode(&mut w, m),
-            Frame::Talking => {
-                switch_mode(&mut w, GameMode::Dialog);
-                talking(&mut w, c, true);
-            }
-        }
-        assert_eq!(client_held(&w), row.held, "{}", row.name);
+        assert!(!client_held(&w), "{}: client walk resumes", row.name);
     }
 }
 

@@ -29,7 +29,7 @@ fn main() {
         c.entry_area,
         c.entry_position,
         c.vars.len(),
-        c.groups.len(),
+        c.groups.as_ref().map_or(0, Vec::len),
         c.journal_active.len(),
         c.journal_completed.len()
     );

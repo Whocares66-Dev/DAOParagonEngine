@@ -10,7 +10,9 @@ use paragon_core::{
     game::commands::{CommandData, Subaction},
     world::World,
 };
-use paragon_formats::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
+#[cfg(test)]
+use paragon_formats::save::DataArrays;
+use paragon_formats::save::{SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 
 /// The shim's record as core's.
 fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand {
@@ -33,8 +35,8 @@ fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
 }
 
 /// A command of a save as the script world keeps it (`CommandData::from_saved`).
-pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandData {
-    CommandData::from_saved(&record(c), area, facing)
+pub fn command_from_saved(c: &SavedCommand) -> CommandData {
+    CommandData::from_saved(&record(c))
 }
 
 /// A command of the script world as a save keeps it (`CommandData::to_saved`).
@@ -63,16 +65,13 @@ pub fn restore_commands(
     queued: &[SavedCommand],
     subactions: Option<&[SavedSubaction]>,
 ) {
-    let Some(place) = world.place(object) else { return };
-    if current.is_none() && queued.is_empty() {
+    if world.place(object).is_none() || (current.is_none() && queued.is_empty()) {
         return;
     }
-    let (area, facing) = (place.area, place.facing());
-    let decode = |c| command_from_saved(c, area, facing);
     world.restore_commands(
         object,
-        current.map(decode),
-        queued.iter().map(decode).collect(),
+        current.map(command_from_saved),
+        queued.iter().map(command_from_saved).collect(),
         subactions.map(|l| l.iter().map(subaction_from_saved).collect()),
     );
 }
@@ -96,7 +95,6 @@ pub fn commands_of(
 }
 
 fn subaction_to_saved(s: Subaction) -> SavedSubaction {
-    let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, s.data.flags());
     SavedSubaction {
         kind: s.kind,
         flag: s.flag,
@@ -105,10 +103,7 @@ fn subaction_to_saved(s: Subaction) -> SavedSubaction {
         last_ms: s.last_ms,
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
-        data: DataArrays {
-            bools,
-            ..saved_lists(s.data.into())
-        },
+        data: saved_lists(s.data.into()),
     }
 }
 
@@ -198,45 +193,9 @@ pub fn live_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_formats::save::write::write_save;
 
-    /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
-    /// When a save's command is loaded and saved again, the save shall immediately hold its block's quaternion list as
-    /// the record held it: `Command::Read` (0x00744DF0) reads the block whole and `Command::Write` (0x007439C0) writes
-    /// it whole (`CDataArrays::WriteToSave` 0x00A5AA60 at 0x007439C0's call, its list 0x4107).
-    #[test]
-    fn a_commands_quaternions_go_through_a_load_and_a_save_as_held() {
-        let original = SavedCommand {
-            kind: 20,
-            data: DataArrays {
-                quaternions: vec![[0.0, 0.0, 0.5, 0.5]],
-                ..DataArrays::default()
-            },
-            ..SavedCommand::default()
-        };
-        assert_eq!(saved(record(&original)).data.quaternions, original.data.quaternions);
-    }
-
-    /// When a save's sub-action is loaded and saved again, the save shall immediately hold its flags as the record held
-    /// them, each the flag's word: `CDataArrays::ReadFromSave` (0x00A5BAD0) reads each byte of the list 0x4103 into a
-    /// word and `CDataArrays::WriteToSave` (0x00A5AA60) writes each word's low byte back (`SubAction::Write`
-    /// 0x00743C70).
-    #[test]
-    fn a_sub_actions_flags_go_through_a_load_and_a_save_as_held() {
-        let saved = SavedSubaction {
-            kind: paragon_core::game::commands::SUBACTION_WAIT,
-            data: DataArrays {
-                bools: vec![2, 0, 1],
-                ..DataArrays::default()
-            },
-            ..SavedSubaction::default()
-        };
-        let sub = subaction_from_saved(&saved);
-        assert_eq!(sub.data.flags(), [2, 0, 1]);
-        assert_eq!(subaction_to_saved(sub).data.bools, [2, 0, 1]);
-    }
-
-    /// vectors bit for bit.
+    /// Command::Read (0x00744DF0) and Command::Write (0x007439C0) preserve the whole
+    /// data block, including the quaternion list (0x4107) and signed zero in its components.
     #[test]
     fn a_record_copied_to_cores_and_back_is_itself() {
         let original = SavedCommand {
@@ -253,15 +212,18 @@ mod tests {
                 quaternions: vec![[0.0, -0.0, 0.5, 0.5]],
             },
         };
-        assert_eq!(saved(record(&original)), original);
-
+        let restored = saved(record(&original));
+        assert_eq!(restored, original);
         let mut save = crate::save::test_support::hero_save();
-        let empty = write_save(&save);
-        save.hero.as_mut().unwrap().commands = vec![original.clone()];
-        let expected = write_save(&save);
-        assert_ne!(expected, empty);
-        save.hero.as_mut().unwrap().commands[0] = saved(record(&original));
-        assert_eq!(write_save(&save), expected);
+        save.hero.as_mut().unwrap().commands = vec![restored];
+        let bytes = paragon_formats::save::write::write_save(&save);
+        let commands = crate::savegame::parse(&bytes).expect("reads").hero.unwrap().commands;
+        assert_eq!(commands.as_slice(), std::slice::from_ref(&original));
+        // PartialEq treats signed zero as equal. The parameter block must preserve its bits.
+        assert_eq!(commands[0].data.quaternions[0][1].to_bits(), 0x8000_0000);
+        for (got, expected) in commands[0].data.vectors.iter().zip(&original.data.vectors) {
+            assert_eq!(got.map(f32::to_bits), expected.map(f32::to_bits));
+        }
     }
 
     /// `SubAction::Write` (0x00743C70) writes the sub-action's own fields as held: type 0x415B, core byte 0x415C,
@@ -306,23 +268,37 @@ mod tests {
         assert_eq!(saved.data.quaternions, [[0.0, 0.0, 0.0, 1.0]]);
     }
 
-    /// `SubAction::Write` (0x00743C70) writes a move through places (0x34) with flag 0 clear and the live one kept.
+    /// SubAction::Write (0x00743C70) clears flag 0 for four action types.
+    /// Other flag bytes survive, including non-boolean values (0x00A5BAD0, 0x00A5AA60).
     #[test]
-    fn subaction_write_0x00743c70_a_saved_walk_has_flag_0_clear() {
-        let sub = Subaction {
-            kind: paragon_core::game::commands::SUBACTION_MOVE_POINTS,
-            data: paragon_core::game::data_arrays::Lists {
-                flags: [true, true].map(i32::from).to_vec(),
-                ..paragon_core::game::data_arrays::Lists::default()
-            }
-            .into(),
-            ..Subaction::default()
-        };
-        assert_eq!(subaction_to_saved(sub.clone()).data.bools, [0, 1]);
-        assert_eq!(
-            sub.data.flags().iter().map(|f| *f != 0).collect::<Vec<_>>(),
-            [true, true]
-        );
+    fn subaction_flags_are_cleared_only_for_actions_that_restart() {
+        for (kind, flags, expected) in [
+            (
+                paragon_core::game::commands::SUBACTION_WAIT,
+                &[2, 0, 1][..],
+                &[2, 0, 1][..],
+            ),
+            (4, &[1, 1], &[0, 1]),
+            (0xe, &[1, 1], &[0, 1]),
+            (0xf, &[1, 1], &[0, 1]),
+            (0x34, &[1, 1], &[0, 1]),
+        ] {
+            let saved = SavedSubaction {
+                kind,
+                data: DataArrays {
+                    bools: flags.to_vec(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let sub = subaction_from_saved(&saved);
+            assert_eq!(sub.data.flags(), flags, "read {kind:#x}");
+            assert_eq!(
+                subaction_to_saved(sub.for_save()).data.bools,
+                expected,
+                "write {kind:#x}"
+            );
+        }
     }
 
     /// A save's tactics table read onto a creature and written back is the same table, each follower word as stored (0,

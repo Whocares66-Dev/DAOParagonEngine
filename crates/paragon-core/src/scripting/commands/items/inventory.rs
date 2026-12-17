@@ -210,15 +210,16 @@ impl Functions<'_> {
         let n = opt_int(m, args, 3, -1)?;
         // ItemLocation::RemoveByTag (0x00761B30) compares tags exactly.
         let matches_tag = |world: &World, id| world.get(id).is_some_and(|item| *item.tag == *tag);
-        // Vanilla Inventory::RemoveByTag (0x00740430) restarts the count at the plot list and omits
-        // plot removals from its total. Walk both lists with one remaining count.
+        // Improvement over the exe (#534): Inventory::RemoveByTag (0x00740430) asks the plot list for the whole count
+        // again and leaves its removals out of the total, so a short backpack takes too many plot items. Here both
+        // lists are walked with one remaining count.
         let mut carried = inventory::location_items(self.game.world, o);
         carried.retain(|&id| matches_tag(self.game.world, id));
         let (mut moved, remaining) = inventory::remove_by_tag(&mut self.game, &carried, n);
 
-        // Vanilla CCCreature::TakeItemsByTag (0x006B3410) replaces the inventory move with the
-        // equipment move, leaking the detached inventory items. Keep every removed ID for destruction.
-        // Equipment is only searched for an outstanding positive count.
+        // Improvement over the exe (#534): CCCreature::TakeItemsByTag (0x006B3410) answers the equipment move alone
+        // on a shortfall, so the inventory matches it already took out are left in no place, never destroyed. Here
+        // every removed item is destroyed. Equipment is only searched for an outstanding positive count.
         if remaining > 0 && self.is_creature(o) {
             let mut worn = inventory::held(self.game.world, o, OPTION_EQUIPPED);
             worn.retain(|&id| matches_tag(self.game.world, id));
@@ -406,16 +407,18 @@ impl Functions<'_> {
             return Ok(());
         }
         for item in crate::game::items::inventory::stored_in(self.game.world, chest, follower) {
-            // Placed as a move is (0x00762990: the slot's test first, then out of the chest, then in): the chest's
-            // removal is `CCPlaceable::OnItemRemoved` (0x0074FC60: REMOVED, the party forgets the item as
-            // stored, the emptied check), which `take_item` is. The moves run with the inventory flags' 0x100 held
-            // (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked 0x007611A0 answers true while it is set, 0x0063942C), as
-            // 346 and 347 run theirs, so an item the follower could no longer equip goes back all the same.
+            // `ItemLocation::MoveItemTo(item, follower->equipment, {slot, set})` (0x00762990, the CALL in
+            // `CCParty::ForScript_RestoreFollowerInventory` 0x00639290), not `CCCreature::Equip`: the move alone, out
+            // of the chest (`CCPlaceable::OnItemRemoved` 0x0074FC60: REMOVED, the party forgets the item as stored,
+            // the emptied check) and into the slot (the on-equip and EQUIP, then INVENTORY_ADDED to a follower of the
+            // active party), with no ammunition step, no tutorial event and no quickbar step of Equip's. The moves
+            // run with the inventory flags' 0x100 held and no other (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked
+            // 0x007611A0 answers true while it is set, 0x0063942C), as 346 and 347 run theirs, so an item the
+            // follower could no longer equip goes back all the same and its events are raised.
             if let Some(at) = self.game.world.party_state().stored_items.get(&item).copied() {
                 let (slot, set) = (at.slot as i32, at.weapon_set as i32);
                 crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
-                    crate::game::items::inventory::take_item(game, item); // MoveItemTo's RemoveItem call, 0x00762AC5
-                    crate::game::items::equipment::equip(game, follower, item, slot, set);
+                    crate::game::items::equipment::equip_move(game, follower, item, slot, set);
                 });
             }
         }

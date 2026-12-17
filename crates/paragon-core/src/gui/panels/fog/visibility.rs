@@ -27,8 +27,8 @@ impl Grid {
             (lo.1.max(0)..=hi.1).any(|iy| {
                 self.is_set((ix, iy)) && {
                     let (cx, cy) = self.cell_to_world((ix, iy));
-                    let (dx, dy) = (f64::from(cx - x), f64::from(cy - y));
-                    ((dx * dx + dy * dy) as f32) < reach
+                    let (dx, dy) = (cx - x, cy - y);
+                    dx * dx + dy * dy < reach
                 }
             })
         })

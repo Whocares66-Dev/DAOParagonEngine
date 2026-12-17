@@ -1,5 +1,4 @@
 use super::{CYCLE, Screen};
-use crate::gui::panels::openers::ScreenAsk;
 
 /// `DragonAgeGUISystem`'s full-screen stack and the shown bytes of its scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,10 +16,9 @@ pub struct FullScreenStack {
     /// `CloseScene` 0x00606650), in the order called, until the host's scene hooks take them: a scene closed and shown
     /// again before they look (`ShowOnlyFullScreen` 0x00611740 of the scene up) is both.
     changes: Vec<(Screen, bool)>,
-    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
-    /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
-    /// Keep the request because Inventory alone cannot distinguish loot from equipment.
-    pub(super) waiting: Option<ScreenAsk>,
+    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked outside the GUI mode: the last one
+    /// asked, shown by the mode's enter (0x007187D0), after a conversation or a cutscene that holds the request.
+    pub(super) waiting: Option<Screen>,
 }
 
 impl Default for FullScreenStack {
@@ -135,8 +133,8 @@ impl FullScreenStack {
         std::mem::take(&mut self.changes)
     }
 
-    /// The screen asked for while a conversation or a cutscene held the GUI mode's request, taken to be shown now.
-    pub fn take_waiting(&mut self) -> Option<ScreenAsk> {
+    /// The screen asked for outside the GUI mode, taken to be shown by its enter.
+    pub fn take_waiting(&mut self) -> Option<Screen> {
         self.waiting.take()
     }
 
@@ -145,11 +143,12 @@ impl FullScreenStack {
         &self.closed
     }
 
-    /// `ShowScene` (0x0060AEB0) of a full-screen scene: nothing for one shown already. The stack is not touched: a
+    /// Part of `GUI::DragonAgeGUISystem::ShowScene` (0x0060AEB0). Record the OnShow transition for the host.
+    /// [`crate::gui::system::gui_opened`] handles script delivery for all scenes. The stack is not touched: a
     /// scene shown so alone (the party picker's cover, 0x22, `GameModePartyPicker::Enter` 0x0076CF40) is up but on no
     /// stack, so it asks for no GUI mode ([`super::Tree::follow_gui_mode`]).
     pub fn show(&mut self, screen: Screen) {
-        if !self.shown.contains(&screen) {
+        if screen != Screen::None && !self.shown.contains(&screen) {
             self.shown.push(screen);
             self.changes.push((screen, true));
         }
@@ -176,6 +175,7 @@ mod changes_tests {
     #[test]
     fn each_show_and_close_is_told_in_order_a_reopen_of_the_scene_up_included() {
         let mut s = FullScreenStack::default();
+        s.show(Screen::None);
         s.show_and_push(Screen::Options);
         s.show(Screen::Options);
         assert_eq!(

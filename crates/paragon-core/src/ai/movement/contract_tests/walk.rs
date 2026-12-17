@@ -6,12 +6,12 @@
 //! plain approach's goal (`PlainApproachGoal` 0x007A31C0).
 
 use super::*;
-use crate::ai::move_update::{MoveCx, PathCall, PathContext, Walk, path_blocker, plain_goal, walk};
+use crate::ai::move_update::{PathCall, PathContext, path_blocker, plain_goal};
 use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::request_path::Answer;
-use crate::game::approach::Approach;
 use crate::game::combat::melee_ring::Stall;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::placement::SafeSearch;
 
 /// The walls' grid's start and goal: row 2, columns 1 and 23, either side of the wall at column 8.
 fn ends(g: &WalkGrid) -> (Vec2, Vec2) {
@@ -34,8 +34,8 @@ fn path_call(object: u32, from: Vec2, to: Vec2) -> PathCall {
         object,
         follower: 0,
         level: None,
-        from,
-        to,
+        from: from.extend(0.0),
+        to: to.extend(0.0),
     }
 }
 
@@ -185,7 +185,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     let target = crate::test_support::creature(&mut w, area, 0, g.centre(10, 9));
     let stamp = stamp_at(g.centre(10, 9).xy());
     g.place_creature(target, stamp);
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let call = path_call(mover, a, b);
     let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
     w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
@@ -223,7 +223,7 @@ fn a_creature_moved_to_a_free_start_is_stamped_there() {
     let (mut w, area) = crate::test_support::world();
     let mover = crate::test_support::creature(&mut w, area, 0, start.extend(0.0));
     g.place_creature(mover, stamp_at(start));
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let call = path_call(mover, start, goal);
     request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     let moved = w.place(mover).expect("the mover").position.xy();
@@ -291,7 +291,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let (mut w, area, object) = area_with_creature();
     w.place_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let Answer::Barred(at) = search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b) else {
         panic!("the shut cells bar the way");
     };
@@ -478,7 +478,17 @@ fn the_away_goal_is_the_first_free_candidate_the_straight_walk_reaches() {
     let ahead = Vec2::new(4.0, 0.0);
     let barred = |p: Vec2| p.distance(ahead) > 0.01;
     let flee = |direct: &dyn Fn(Vec2) -> bool| {
-        crate::game::approach::away_goal::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, direct)
+        crate::game::approach::away_goal::choose_away_goal(
+            mover,
+            target,
+            4.0,
+            0.5,
+            &mut |n| n / 2,
+            &|_, _| true,
+            direct,
+            &|_| 0.0,
+        )
+        .map(Vec3::xy)
     };
     let goal = flee(&barred).expect("a candidate the straight walk reaches");
     assert!(barred(goal), "the first candidate, free, is barred: {goal:?}");
@@ -493,27 +503,65 @@ fn the_away_goal_is_the_first_free_candidate_the_straight_walk_reaches() {
 /// One ask of the safe-spot search: the point, the radius and the direction.
 type Ask = (Vec3, f32, Option<Vec2>);
 
-/// `plain_goal` over `row_of_blocks` with a search that records each ask and answers it by `answer`.
-fn plain_goal_asking(
-    answer: &dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
+/// The tables' two searches as a test gives them: each ask recorded (GetSafeLocation's with no direction, its flags
+/// beside it; NearestFree's with its direction) and answered by `answer`.
+struct Searches<'a> {
+    answer: &'a dyn Fn(Vec3, Option<Vec2>) -> SafeSearch,
+    asks: std::cell::RefCell<Vec<Ask>>,
+    flags: std::cell::RefCell<Vec<crate::ai::pathfinding::placement::SafeLocationAsk>>,
+}
+
+impl crate::world::game::Data for Searches<'_> {
+    fn get_safe_location(
+        &self,
+        _: Option<&WalkGrid>,
+        at: Vec3,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
+        _: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        self.asks.borrow_mut().push((at, ask.max_radius, None));
+        self.flags.borrow_mut().push(ask);
+        Some((self.answer)(at, None))
+    }
+    fn nearest_free(&self, _: Option<&WalkGrid>, at: Vec3, dir: Vec2, reach: f32, _: &SafeProbe) -> Option<SafeSearch> {
+        self.asks.borrow_mut().push((at, reach, Some(dir)));
+        Some((self.answer)(at, Some(dir)))
+    }
+}
+
+/// `plain_goal` over `row_of_blocks` with searches that record each ask and answer it by `answer`.
+fn plain_goal_searching(
+    answer: &dyn Fn(Vec3, Option<Vec2>) -> SafeSearch,
     place: Vec3,
     creature: Vec2,
     band: (f32, f32),
-) -> (Vec3, Vec<Ask>) {
-    let asks = std::cell::RefCell::new(Vec::new());
-    let search = |_: &WalkGrid, at: Vec3, radius: f32, toward: Option<Vec2>, _: &SafeProbe| {
-        asks.borrow_mut().push((at, radius, toward));
-        answer(at, toward)
+) -> (Vec3, Searches<'_>) {
+    let searches = Searches {
+        answer,
+        asks: Default::default(),
+        flags: Default::default(),
     };
     let goal = plain_goal(
-        &walk_context(&search),
+        &searches,
         &row_of_blocks(),
         &SafeProbe::default(),
         place,
         creature,
         band,
     );
-    (goal, asks.into_inner())
+    (goal, searches)
+}
+
+/// [`plain_goal_searching`] with searches that find `answer`'s point or nothing.
+fn plain_goal_asking(
+    answer: &dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
+    place: Vec3,
+    creature: Vec2,
+    band: (f32, f32),
+) -> (Vec3, Vec<Ask>) {
+    let found = |at, toward| answer(at, toward).map_or(SafeSearch::Nothing, SafeSearch::Found);
+    let (goal, searches) = plain_goal_searching(&found, place, creature, band);
+    (goal, searches.asks.into_inner())
 }
 
 /// A search with a direction (NearestFree 0x0073E7F0) finds the point a metre along it; one with none finds nothing.
@@ -615,434 +663,39 @@ fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
     }
 }
 
-/// One `walk` update of an approach for creature 1 standing at `here` over `grid` (none: no grid), every room seen,
-/// 33 ms, no look-ahead.
-fn walk_once(
-    approach: &mut Approach,
-    w: &mut World,
-    grid: Option<&mut WalkGrid>,
-    walker: &mut MovementController,
-    blocked: &mut Blocked,
-    here: Vec2,
-    goal: Vec2,
-) -> Walk {
-    let mut step = |w: &mut World| {
-        let cx = MoveCx {
-            object: 1,
-            ms: 33.0,
-            here,
-            z: 0.0,
-            game: &mut crate::scripting::delivery::functions(w).game,
-            ctx: walk_context(&nowhere),
-            walker,
-            strafes: false,
-            blocked,
-            view: &|_, _, _| true,
-            look_ahead: false,
-            stop_left: 0.0,
-        };
-        walk(approach, cx, goal, false)
+/// When a plain goal's searches answer 0 having written a point, the move update shall take the point written as the
+/// goal, its height the ground's under it: GetSafeLocation (reachable 0, snap 1, no least radius) stopped by its sphere
+/// or a grid of no cell, and NearestFree stopped likewise, each leave their `out` written. [PlainApproachGoal 0x007A31C0:
+/// `out` written first, GetSafeLocation and NearestFree (0x007A32E2, 0x007A3323) into it, `out` returned
+/// (CSSubActionHandler.cpp); GetSafeLocation 0x0073E370: 0x0073E496, 0x0073E4D1; NearestFree 0x0073E7F0: 0x0073E8C6]
+#[test]
+fn a_plain_goal_keeps_the_point_a_stopped_search_wrote() {
+    /// Fixture: the ground's height under the raw goal, where a stopped search leaves it.
+    const GROUND: f32 = 0.25;
+    let place = Vec3::new(0.0, 0.0, 1.0);
+    let raw = Vec3::new(0.0, 2.0, 1.0);
+    let stopped = |at: Vec3, toward: Option<Vec2>| match toward {
+        None => SafeSearch::Stopped(at.xy().extend(GROUND)),
+        Some(_) => SafeSearch::Nothing,
     };
-    match grid {
-        Some(grid) => crate::test_support::on_walk_grid(w, 1, grid, step),
-        None => step(w),
-    }
-}
-
-/// While the walker waits for a creature in its way (state 4), the move update shall never search, walk or count its
-/// standing. [MoveUpdate 0x007A9130: 0x007A9190; ApproachMelee 0x007AA7BA]
-#[test]
-fn a_walker_waiting_for_a_creature_in_its_way_does_nothing() {
-    let mut w = World::default();
-    let mut walker = MovementController::<()>::default();
-    let mut blocked = Blocked::Waiting(300);
-    let mut approach = Approach::new(0.0, None);
-    let here = Vec2::new(1.0, 1.0);
-    for _ in 0..200 {
-        // 6.6 s standing in combat with the count running would have ended it with -4.
-        let cx = MoveCx {
-            object: 1,
-            ms: 33.0,
-            here,
-            z: 0.0,
-            game: &mut crate::scripting::delivery::functions(&mut w).game,
-            ctx: walk_context(&nowhere),
-            walker: &mut walker,
-            strafes: false,
-            blocked: &mut blocked,
-            view: &|_, _, _| true,
-            look_ahead: true,
-            stop_left: 0.0,
-        };
-        assert_eq!(walk(&mut approach, cx, Vec2::new(5.0, 5.0), true), Walk::Going(None));
-    }
+    // Within the band: GetSafeLocation's stop is the goal.
+    let (goal, searches) = plain_goal_searching(&stopped, place, Vec2::new(0.0, 2.5), (3.0, 2.0));
+    assert_eq!(goal, raw.xy().extend(GROUND), "the safe search's stop");
+    let flags = searches.flags.into_inner();
     assert!(
-        !approach.stall.stood(here, 0.0, true, 4),
-        "the standing count did not run"
+        flags.iter().all(|a| a.min_radius == 0.0 && !a.reachable && a.snap) && flags.len() == 1,
+        "{flags:?}"
     );
-    assert!(approach.search.is_none() && approach.goal.is_none());
-}
-
-/// A walk over the walls' grid with a gap: its approach, world, grid and walker.
-struct Walking {
-    approach: Approach,
-    w: World,
-    g: WalkGrid,
-    walker: MovementController,
-}
-
-impl Walking {
-    /// One [`walk_once`] from `a` to `b`, nothing in the way.
-    fn step(&mut self, a: Vec2, b: Vec2) -> Walk {
-        let blocked = &mut Blocked::default();
-        walk_once(
-            &mut self.approach,
-            &mut self.w,
-            Some(&mut self.g),
-            &mut self.walker,
-            blocked,
-            a,
-            b,
-        )
-    }
-}
-
-/// A begun walk given a new goal over a detour: the fresh call's 4, the walker on `path` at `next`.
-fn fresh_four(path: Vec<Vec3>, next: usize, begun: bool) -> Walking {
-    let g = walled(Some((8, 20)));
-    let (a, b) = ends(&g);
-    let mut walking = Walking {
-        approach: Approach {
-            begun,
-            goal: Some(b),
-            regoaled: true,
-            ..Approach::new(0.0, None)
-        },
-        w: World::default(),
-        g,
-        walker: MovementController {
-            path,
-            next,
-            ..MovementController::<()>::default()
-        },
+    // Nearer than the least: NearestFree finding nothing leaves the safe search's stop.
+    let (goal, _) = plain_goal_searching(&stopped, place, Vec2::new(0.0, 1.0), (3.0, 2.0));
+    assert_eq!(goal, raw.xy().extend(GROUND), "kept past NearestFree's nothing");
+    // NearestFree stopping writes its own point.
+    let nearest_stops = |at: Vec3, toward: Option<Vec2>| match toward {
+        None => SafeSearch::Nothing,
+        Some(t) => SafeSearch::Stopped((at.xy() + t * 0.5).extend(GROUND)),
     };
-    assert_eq!(walking.step(a, b), Walk::Going(None), "the fresh call answers 4");
-    walking
-}
-
-/// When a begun walk searches again and the call answers 4, the move update shall immediately make the waypoint walked
-/// to its whole path, twice, next index 1. [HoldAtWaypoint 0x00A62BC0; FinishDirectPath 0x00A62C30:
-/// 0x00A62C37-0x00A62C7D; a walk not begun, or with no path, holds nothing]
-#[test]
-fn a_fresh_search_holds_the_waypoint_walked_to_as_the_whole_path() {
-    struct Case {
-        name: &'static str,
-        path: &'static [(i32, i32)],
-        next: usize,
-        begun: bool,
-        held: Option<(i32, i32)>,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "walking to the second of three", path: &[(2, 1), (5, 2), (5, 5)], next: 1, begun: true, held: Some((5, 2)) },
-        Case { name: "walking to the third: next set to 1", path: &[(2, 1), (5, 2), (5, 5)], next: 2, begun: true, held: Some((5, 5)) },
-        Case { name: "a walked path holds its last", path: &[(2, 1), (5, 2), (5, 5)], next: 3, begun: true, held: Some((5, 5)) },
-        Case { name: "a walk not begun holds nothing", path: &[(2, 1), (5, 2), (5, 5)], next: 1, begun: false, held: None },
-        Case { name: "no path holds nothing", path: &[], next: 0, begun: true, held: None },
-    ];
-    let g = walled(Some((8, 20)));
-    for case in cases {
-        let path: Vec<Vec3> = case.path.iter().map(|&(r, c)| g.centre(r, c)).collect();
-        let walker = fresh_four(path, case.next, case.begun).walker;
-        match case.held {
-            Some((r, c)) => {
-                assert_eq!(walker.path, vec![g.centre(r, c), g.centre(r, c)], "{}", case.name);
-                assert_eq!(walker.next, 1, "{}", case.name);
-            }
-            None => assert!(
-                walker.path.is_empty() && walker.next == 0,
-                "{}: {:?}",
-                case.name,
-                walker.path
-            ),
-        }
-    }
-}
-
-/// After a held pair is made, the move update shall walk it until the call whose path comes and drop it at that call,
-/// cutting nothing more at later calls. [Cancel 0x00A62960: 0x00A62967, 0x00A62975, 0x00A62983; FinishDirectPath
-/// 0x00A62C30 acting once, 0x00A62C7D]
-#[test]
-fn the_held_pair_is_walked_until_the_path_comes_and_then_dropped_once() {
-    let g = walled(Some((8, 20)));
-    let (a, b) = ends(&g);
-    let held = g.centre(5, 2);
-    let start = || fresh_four(vec![a.extend(0.0), held, g.centre(5, 5)], 1, true);
-    let mut walking = start();
-    assert_eq!(
-        (walking.walker.path.clone(), walking.walker.next),
-        (vec![held, held], 1),
-        "until the path comes: the pair"
-    );
-    let step = walking.step(a, b);
-    let walker = &walking.walker;
-    assert!(
-        matches!(step, Walk::Going(Some(_))),
-        "the path comes on the second call: {step:?}"
-    );
-    assert!(
-        walker.path.len() >= 2 && walker.path[0].xy() == a,
-        "the search's start first: {:?}",
-        walker.path
-    );
-    assert!(
-        !walker.path[..2].contains(&held),
-        "the held pair is gone: {:?}",
-        walker.path
-    );
-    assert_eq!(walker.next, 1);
-    assert!(walking.approach.growing, "the search grows the path it gave");
-    for _ in 0..3 {
-        walking.step(a, b);
-        let walker = &walking.walker;
-        assert_eq!(
-            walker.path.first().map(|p| p.xy()),
-            Some(a),
-            "the start first: {:?}",
-            walker.path
-        );
-        assert!(walker.next >= 1, "the index not set back to 0");
-    }
-    // The hold acts once: a later call answering 4 again leaves the walker's path and index.
-    let mut walking = start();
-    let other = vec![g.centre(6, 6), g.centre(7, 7), g.centre(8, 6)];
-    walking.walker.path = other.clone();
-    walking.walker.next = 2;
-    walking.walker.search = None;
-    assert_eq!(walking.step(a, b), Walk::Going(None), "the later call answers 4");
-    assert_eq!((walking.walker.path, walking.walker.next), (other, 2));
-}
-
-/// When the path request answers 4, the move update shall walk nothing that update and ask again at the next, making
-/// the creature's place its vector 2 so the standing count counts the next update. [MoveUpdate 0x007A9130:
-/// 0x007A9437-0x007A947D, 0x007A9460-0x007A946B]
-#[test]
-fn an_answer_4_walks_nothing_and_asks_again_at_the_next_update() {
-    let mut g = walled(Some((8, 20)));
-    let (a, b) = ends(&g);
-    let (mut w, mut walker, mut blocked) = (
-        World::default(),
-        MovementController::<()>::default(),
-        Blocked::default(),
-    );
-    let mut approach = Approach::new(0.0, None);
-    assert_eq!(
-        walk_once(&mut approach, &mut w, Some(&mut g), &mut walker, &mut blocked, a, b),
-        Walk::Going(None)
-    );
-    assert!(walker.path.is_empty(), "no path walked on a 4");
-    assert_eq!(approach.search, Some((b, 1)), "the search is kept");
-    let second = walk_once(&mut approach, &mut w, Some(&mut g), &mut walker, &mut blocked, a, b);
-    assert!(
-        matches!(second, Walk::Going(Some(_))),
-        "the next call gives the path: {second:?}"
-    );
-    assert!(walker.path.len() >= 2);
-    // Armed by the chosen goal, four updates of 299 ms standing pass the 1,000 ms limit: the first is no step.
-    let mut g = walled(Some((8, 20)));
-    let (mut w, mut walker, mut blocked) = (
-        World::default(),
-        MovementController::<()>::default(),
-        Blocked::default(),
-    );
-    let mut approach = Approach::new(0.0, None);
-    assert_eq!(
-        walk_once(&mut approach, &mut w, Some(&mut g), &mut walker, &mut blocked, a, b),
-        Walk::Going(None)
-    );
-    let stood: Vec<bool> = (0..4).map(|_| approach.stall.stood(a, 299.0, true, 4)).collect();
-    assert_eq!(stood, [false, false, false, true]);
-}
-
-/// If the path request answers 5 or 8, then the move update shall immediately fail the walk with -4; if it answers 6,
-/// with -9 (PATH_ACTION_REQUIRED), the blocker noted. [MoveUpdate 0x007A9130: 0x007A9310-0x007A934F, 0x007A9880]
-#[test]
-fn no_path_fails_the_walk_with_minus_4_and_a_barred_one_with_minus_9() {
-    let (mut w, mut walker, mut blocked) = (
-        World::default(),
-        MovementController::<()>::default(),
-        Blocked::default(),
-    );
-    let ended = walk_once(
-        &mut Approach::new(0.0, None),
-        &mut w,
-        None,
-        &mut walker,
-        &mut blocked,
-        Vec2::ZERO,
-        Vec2::new(5.0, 0.0),
-    );
-    assert_eq!(ended, Walk::Ended(-4), "no grid: no path");
-    let mut g = walled(Some((7, 0)));
-    let (a, b) = ends(&g);
-    let mut approach = Approach::new(0.0, None);
-    let ended =
-        (0..20).find_map(
-            |_| match walk_once(&mut approach, &mut w, Some(&mut g), &mut walker, &mut blocked, a, b) {
-                Walk::Ended(status) => Some(status),
-                Walk::Going(_) => None,
-            },
-        );
-    assert_eq!(ended, Some(crate::game::commands::PATH_ACTION_REQUIRED));
-    assert!(w.path_blocker(1).is_some());
-}
-
-/// A walker on the second waypoint of a path from `from` to `to`.
-fn walking(from: Vec2, to: Vec2) -> MovementController {
-    on_path(&[from.extend(0.0), to.extend(0.0)])
-}
-
-/// An approach whose first run is over, walking to `goal`.
-fn begun(goal: Vec2) -> Approach {
-    Approach {
-        begun: true,
-        goal: Some(goal),
-        ..Approach::new(0.0, None)
-    }
-}
-
-/// An attack or ability approach still walking or waiting respects Hold Positions for an
-/// active follower's own command. The player's explicit order still goes through.
-/// [MoveUpdate 0x007A9130, FilterMoveResult 0x007A3190, commands.gda rows 1 and 25]
-#[test]
-fn hold_positions_filters_attack_and_ability_approaches() {
-    use crate::game::commands::{ATTACK, CommandData, USE_ABILITY};
-    use crate::test_support::Tables;
-
-    const ROWS: Tables = Tables {
-        ints: &[
-            (crate::tables::commands::ID, "RespectHoldPosition", ATTACK, 1),
-            (crate::tables::commands::ID, "RespectHoldPosition", USE_ABILITY, 1),
-        ],
-        ..Tables::NONE
-    };
-    let here = Vec2::new(1.0, 1.0);
-    let goal = Vec2::new(10.0, 1.0);
-    for kind in [ATTACK, USE_ABILITY] {
-        for (hold, player_issued) in [(true, false), (true, true), (false, false)] {
-            for mut blocked in [Blocked::Clear, Blocked::Waiting(300)] {
-                let mut w = World::default();
-                let object = member(&mut w, here.extend(0.0));
-                w.party_state_mut().hold = hold;
-                w.orders_mut(object).unwrap().current = Some(CommandData {
-                    kind,
-                    player_issued,
-                    ..CommandData::default()
-                });
-                let result = on_game(&mut w, Some(&ROWS), |f| {
-                    let cx = MoveCx {
-                        object,
-                        ms: 33.0,
-                        here,
-                        z: 0.0,
-                        game: &mut f.game,
-                        ctx: walk_context(&nowhere),
-                        walker: &mut walking(here, goal),
-                        strafes: false,
-                        blocked: &mut blocked,
-                        view: &|_, _, _| true,
-                        look_ahead: true,
-                        stop_left: 0.0,
-                    };
-                    walk(&mut begun(goal), cx, goal, true)
-                });
-                let expected = if hold && !player_issued {
-                    Walk::Ended(crate::game::combat::ability::DISABLED)
-                } else {
-                    Walk::Going(None)
-                };
-                assert_eq!(
-                    result, expected,
-                    "{kind}, hold={hold}, player={player_issued}, {blocked:?}"
-                );
-            }
-        }
-    }
-}
-
-/// When the move update runs, the move update shall search only on its first run, a search under way, a goal chosen
-/// this update or state 2. [MoveUpdate 0x007A9130: 0x007A9219-0x007A9262; a chosen goal restarts the standing count
-/// unless in state 2, `*this != 2` at 0x007A924C]
-#[test]
-fn the_move_update_searches_only_on_its_first_run_a_search_a_new_goal_or_a_repath() {
-    struct Case {
-        name: &'static str,
-        approach: fn(Vec2) -> Approach,
-        blocked: Blocked,
-        searches: bool,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "the first run", approach: |_| Approach::new(0.0, None), blocked: Blocked::Clear, searches: true },
-        Case { name: "a begun walk on its path", approach: begun, blocked: Blocked::Clear, searches: false },
-        Case { name: "a search under way", approach: |g| Approach { search: Some((g, 1)), ..begun(g) }, blocked: Blocked::Clear, searches: true },
-        Case { name: "a goal chosen", approach: |g| Approach { regoaled: true, ..begun(g) }, blocked: Blocked::Clear, searches: true },
-        Case { name: "state 2", approach: begun, blocked: Blocked::Repath, searches: true },
-    ];
-    let (here, goal) = (Vec2::new(1.0, 1.0), Vec2::new(5.0, 5.0));
-    for case in cases {
-        let (mut w, mut walker, mut blocked) = (World::default(), walking(here, goal), case.blocked);
-        // With no grid every search answers no path: -4.
-        let step = walk_once(
-            &mut (case.approach)(goal),
-            &mut w,
-            None,
-            &mut walker,
-            &mut blocked,
-            here,
-            goal,
-        );
-        let want = if case.searches {
-            Walk::Ended(-4)
-        } else {
-            Walk::Going(None)
-        };
-        assert_eq!(step, want, "{}", case.name);
-    }
-}
-
-/// When a fresh search answers 4, the move update shall immediately stop a walk not yet begun, its path dropped, keep
-/// a begun one moving to its held waypoint, and set state 3 for 200 ms either way. [MoveUpdate 0x007A9130:
-/// 0x007A9240-0x007A92A7, StopMovement(!flag 0) at 0x007A9288, HoldAtWaypoint at 0x007A926E]
-#[test]
-fn a_fresh_search_stops_only_a_walk_not_begun_and_settles() {
-    for begun in [false, true] {
-        let mut g = walled(Some((8, 20)));
-        let (a, b) = ends(&g);
-        let held = Vec2::new(a.x, a.y + 0.5);
-        let mut w = World::default();
-        let mut walker = walking(a, held);
-        walker.motion = Motion::Moving;
-        let mut blocked = Blocked::Clear;
-        let mut approach = Approach {
-            begun,
-            regoaled: true,
-            ..Approach::new(0.0, None)
-        };
-        let answer = walk_once(&mut approach, &mut w, Some(&mut g), &mut walker, &mut blocked, a, b);
-        assert_eq!(answer, Walk::Going(None), "the search answers 4");
-        if begun {
-            assert_eq!(
-                (walker.path.clone(), walker.next),
-                (vec![held.extend(0.0), held.extend(0.0)], 1)
-            );
-            assert_eq!(walker.motion, Motion::Moving);
-        } else {
-            assert!(walker.path.is_empty(), "the path dropped");
-            assert_eq!(walker.motion, Motion::Stopping);
-        }
-        assert_eq!(blocked, Blocked::Settling(200));
-    }
+    let (goal, _) = plain_goal_searching(&nearest_stops, place, Vec2::new(0.0, 1.0), (3.0, 2.0));
+    assert_eq!(goal, Vec3::new(0.0, 2.5, GROUND), "NearestFree's stop");
 }
 
 /// When the walker is within the band, the move update shall immediately arrive, or with a sight needed and none, cut
@@ -1138,4 +791,42 @@ fn a_walker_standing_past_the_limit_fails() {
         short.stood(at, 100.0, true, 4)
     });
     assert_eq!(failed, Some(10), "the 11th short step passes 1000 ms");
+}
+
+/// CCArea::RequestPath 0x0073EA80 returns immediately with a found path, before any grid lookup.
+#[test]
+fn geometry_proof_found_path_survives_a_missing_grid() {
+    let (mut w, _, object) = area_with_creature();
+    let mut grid = row_of_blocks();
+    let (from, to) = ends(&grid);
+    let mut search = None;
+    let ctx = walk_context();
+    let tables = &crate::game::NoTables;
+    let first = grid_call(&mut grid, &mut search, object, 0, from, to);
+    assert!(matches!(first, Answer::Path { done: true, .. }));
+    assert!(w.walk_grid_of(object).is_none());
+    let call = path_call(object, from, to);
+    let answer = crate::ai::move_update::request_path(&mut w, tables, &ctx, &mut search, call);
+    assert_eq!(answer, Answer::Found);
+}
+
+/// CCArea::RequestPath 0x0073EA80 returns on found before touching the path's target or obstacle stamps.
+#[test]
+fn geometry_proof_found_path_keeps_its_walk_target() {
+    let (mut w, area, object) = area_with_creature();
+    let mut grid = row_of_blocks();
+    let (from, to) = ends(&grid);
+    let mut search = None;
+    let ctx = walk_context();
+    let tables = &crate::game::NoTables;
+    let target = w.add(ObjectType::Creature, "target", "target", area, to.extend(0.0));
+    let first = grid_call(&mut grid, &mut search, object, 0, from, to);
+    assert!(matches!(first, Answer::Path { done: true, .. }));
+    w.insert_path_target(object, target);
+    let call = path_call(object, from, to);
+    assert_eq!(
+        request_on(&mut w, tables, &ctx, &mut grid, &mut search, call),
+        Answer::Found
+    );
+    assert_eq!(w.path_target(object), Some(target));
 }

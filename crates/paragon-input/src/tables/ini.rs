@@ -99,10 +99,8 @@ const MODIFIER_NAMES: [(&str, Modifiers); 3] = [
 /// and is a modifier where it is one of `MODIFIER_NAMES`, case aside; any other is passed over. The last piece
 /// (`back` 0x00507730), trimmed the same way, is the key's name, looked up as it is, case and all, in the names' map
 /// (`InputNames::HasName` 0x00881AA0, `WordOf` 0x008820F0; [`key_named`]): a name there is its word with the modifiers
-/// (0x0088262E), one not there leaves no key, its modifiers dropped (0x00882614).
-///
-/// A piece of nothing but spaces and tabs makes the exe's trim throw out of the function and its caller's load; the
-/// texts the game writes (`ini_text`) and the shipped keymap.gda have none, and here it is no key.
+/// (0x0088262E), one not there leaves no key, its modifiers dropped (0x00882614). A piece of nothing but spaces and
+/// tabs trims to the empty name: no modifier, and as the last piece no key.
 pub fn parse(text: &str) -> InputWord {
     input_word_parse(text).unwrap_or(InputWord::NONE)
 }
@@ -113,12 +111,12 @@ fn input_word_parse(text: &str) -> Option<InputWord> {
     let name = pieces.next_back()?;
     let mut modifiers = Modifiers::NONE;
     for piece in pieces {
-        let piece = trim(piece, &SPACE_AND_TAB)?;
+        let piece = trim(piece, &SPACE_AND_TAB);
         if let Some((_, modifier)) = MODIFIER_NAMES.iter().find(|(n, _)| piece.eq_ignore_ascii_case(n)) {
             modifiers |= *modifier;
         }
     }
-    Some(key_named(trim(name, &SPACE_AND_TAB)?)?.with(modifiers))
+    Some(key_named(trim(name, &SPACE_AND_TAB))?.with(modifiers))
 }
 
 /// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at

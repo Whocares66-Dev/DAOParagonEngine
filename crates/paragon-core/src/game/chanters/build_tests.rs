@@ -271,14 +271,39 @@ fn show_chanters_gui(w: &mut World, cells: &[Value]) -> (Result<(), String>, Vec
     (result, machine.stack().to_vec())
 }
 
-/// ShowChantersGUI (0x00662F40) pops one int (StackPopInteger at 0x00662F81) and pushes nothing.
+/// ShowChantersGUI (0x00662F40) consumes the board ID, keeps the built board
+/// (0x00662FA3) and requests the full-screen GUI (0x00662FEB), even for a missing row.
 #[test]
-fn open_chanters_gui_pops_one_int_and_pushes_nothing() {
-    let (mut w, _) = board_world();
-    let (result, stack) = show_chanters_gui(&mut w, &[Value::Int(3)]);
-    assert!(result.is_ok(), "{result:?}");
-    assert!(stack.is_empty(), "{stack:?}");
-    assert_eq!(w.chanter_board().as_ref().map(|b| b.id), Some(3));
+fn opening_the_chanters_screen_keeps_the_requested_board_and_consumes_its_id() {
+    use crate::gui::full_screen::Screen;
+    use crate::gui::panels::openers::ScreenAsk;
+    for (id, label, header, texture, plots) in [
+        (
+            3,
+            "Lothering",
+            "text 337587",
+            "default_board.tga",
+            &["lot100pt_bears", "wrd100pt_far_afield"][..],
+        ),
+        (9, "", "", "", &[]),
+    ] {
+        let (mut w, _) = board_world();
+        let (result, stack) = show_chanters_gui(&mut w, &[Value::Int(id)]);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(stack.is_empty(), "{stack:?}");
+        assert_eq!(w.interface().screen_asks, [ScreenAsk::FullScreen(Screen::Chanters)]);
+        let board = w.chanter_board().as_ref().expect("a board is kept");
+        assert_eq!((board.id, board.label.as_str()), (id, label));
+        assert_eq!(shape(board), (header, texture, plots.len()));
+        assert_eq!(refs(board), plots);
+        for (entry, journal) in board.entries.iter().zip(["text 603", "text 606"]) {
+            assert_eq!(
+                (entry.plot_name.as_str(), entry.journal_text.as_str()),
+                ("text 500", journal)
+            );
+            assert_eq!((entry.accepted_flag, entry.accepted), (2, false));
+        }
+    }
 }
 
 /// 0x00662F88: a cell that is no int (or none) fails the command (-639 at 0x00662F8A) before the board is built.
@@ -291,28 +316,6 @@ fn open_chanters_gui_without_an_int_fails_and_builds_no_board() {
     assert!(w.chanter_board().is_none());
 }
 
-/// 0x00662F91..0x00662FA3: the popped int is the board BuildChanterBoard builds, kept as it built it.
-#[test]
-fn open_chanters_gui_builds_the_board_it_is_given() {
-    let (mut w, _) = board_world();
-    assert!(show_chanters_gui(&mut w, &[Value::Int(3)]).0.is_ok());
-    let kept = w.chanter_board().clone().expect("the board is kept");
-    let (mut fresh, _) = board_world();
-    let built = build_chanter_board(&mut functions(&mut fresh).game, 3);
-    assert_eq!(kept, built);
-    assert_eq!(refs(&kept), ["lot100pt_bears", "wrd100pt_far_afield"]);
-    assert_eq!(
-        (kept.header.as_str(), kept.label.as_str()),
-        ("text 337587", "Lothering")
-    );
-    // A board with no row is empty.
-    assert!(
-        build_chanter_board(&mut functions(&mut fresh).game, 9)
-            .entries
-            .is_empty()
-    );
-}
-
 /// BuildChanterBoard (0x006F46A0) clears the old board first: a second ShowChantersGUI leaves only its own board.
 #[test]
 fn open_chanters_gui_again_replaces_the_first_board() {
@@ -322,20 +325,6 @@ fn open_chanters_gui_again_replaces_the_first_board() {
     let board = w.chanter_board().as_ref().expect("a board is kept");
     assert_eq!((board.id, board.header.as_str()), (7, "?Camp"));
     assert!(board.entries.is_empty());
-}
-
-/// 0x00662FA8..0x00663004: the board is asked for as the full-screen GUI L"Chanters" (0xB07F44), the Chanter's
-/// board's scene, and the command answers 0: a board is kept for that screen even where the row gives it nothing.
-#[test]
-fn open_chanters_gui_asks_for_the_chanters_screen_and_succeeds() {
-    assert_eq!(
-        crate::gui::full_screen::Screen::named("Chanters"),
-        Some(crate::gui::full_screen::Screen::Chanters)
-    );
-    let (mut w, _) = board_world();
-    let (result, _) = show_chanters_gui(&mut w, &[Value::Int(9)]);
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(w.chanter_board().as_ref().map(|b| b.id), Some(9));
 }
 
 /// 0x006F48E5: a row whose ID the table does not give is read as row 0.

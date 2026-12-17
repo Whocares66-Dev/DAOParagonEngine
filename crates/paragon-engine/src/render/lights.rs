@@ -146,7 +146,7 @@ impl Plugin for SceneLightsPlugin {
     }
 }
 
-/// `PrepareFrame` (0x00462360) and the controllers' update: the controlled creature's place is the scene's player
+/// Supply the light manager with the controlled creature's place as the scene's player
 /// position (`CCCreature::OnPositionChanged` 0x006B5EF0 -> `SetPlayerPosition` 0x005387B0); the focus room is the room
 /// of the controlled creature (`CCObject::UpdateControlledRoom` 0x00697930), or of the cutscene's camera while one
 /// plays (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
@@ -159,13 +159,12 @@ pub(crate) fn prepare_lights(
     time: Res<Time>,
 ) {
     let Some(mut lights) = lights else { return };
-    let lights = &mut *lights;
     let controlled = party
         .as_deref()
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|t| t.translation);
-    let ground = crate::movement::ground::walk_scene();
+    let ground = crate::movement::ground::current();
     let camera = cutscenes
         .as_ref()
         .and_then(|c| c.playing.as_ref())

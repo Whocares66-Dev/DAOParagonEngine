@@ -7,14 +7,14 @@
 //!   target-type mask the aim is judged by in place of an ability's), `D` (+0x5C, the event number), the calling object
 //!   (+0x60), `E` (+0x64, the event's recipient) and the string (+0x68); the aim's size is `B` (0x00C35F78) and its
 //!   length 0, a circle where `B` is not 0. `C` is not used. [`ScriptTarget`] is that record and
-//!   [`Interface::request_target`](crate::gui::Interface::request_target) the command's side of it.
+//!   [`CursorTarget::request_target`](crate::input::aim::CursorTarget::request_target) the command's side of it.
 //! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the
 //!   controlled creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own
 //!   script, delivered at once (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::build_target_event`].
 //! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's,
 //!   whose +0x5C is 1) sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an
 //!   `AutoLevelUpMessage` to the level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event
-//!   56 ([`auto_level_up_party`]).
+//!   56 ([`auto_level_up_next`]).
 //!
 //! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length,
 //! +0x7C, is not 0, `LEA ECX,[ESI+0x2C]`), which delivery runs in place of the receiver's own (DAOLib
@@ -35,7 +35,7 @@ pub use ability::{
     on_caster, order_off_caster, valid_target,
 };
 pub use area::{AIM_QUERY_MARGIN, AimPlacement, AimedArea, mark_aimed_area, update_aim};
-pub use auto_level::{auto_level_up_next, auto_level_up_party};
+pub use auto_level::auto_level_up_next;
 pub use cursor::{
     CursorPick, Pointed, aim_cursor_name, aim_good, aim_record_valid, perform_ability_on_player_message,
     perform_ability_on_target_under_cursor_message,

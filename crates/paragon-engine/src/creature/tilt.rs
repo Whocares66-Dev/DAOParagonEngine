@@ -42,9 +42,9 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::creature::appearance::gender;
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_data::tables::Tables;
 
 /// apr_base's worksheet.
@@ -119,17 +119,15 @@ fn height(data: &InstallData, row: i32, object: Option<TiltObjectItem<'_, '_>>) 
     let Some(object) = object else {
         return apr_base_height(data, row, gender(None));
     };
-    let (Some(place), Some(model)) = (object.place, object.model) else {
-        return 0.0;
-    };
-    match object.object.kind {
-        ObjectType::Creature => object
-            .creature
-            .and_then(|c| c.appearance_height)
-            .unwrap_or_else(|| apr_base_height(data, model.appearance, gender(object.creature))),
-        ObjectType::Placeable => paragon_core::world::objects::placeable_height(data, model.appearance, place),
-        _ => 0.0,
-    }
+    paragon_core::world::objects::object_height(
+        data,
+        object.object,
+        object.place,
+        object.model,
+        object.creature,
+        None,
+        true,
+    )
 }
 
 /// The (pitch, roll) in degrees of a creature at `at` with the orientation vector `orientation` (the object's +0x130),

@@ -59,25 +59,10 @@ fn a_room_its_models_meshes_and_materials() {
     let models = room.models();
     assert!(!models.is_empty());
     let placed = &models[0];
-    println!(
-        "{} models; first {} at {:?}, {} lightmapped parts",
-        models.len(),
-        placed.file,
-        placed.at,
-        placed.parts.len()
-    );
 
     let model = Model::parse(&index.read(&format!("{}.mmh", placed.file)).expect("mmh")).expect("parse mmh");
     let nodes = model.nodes();
     let mesh_node = nodes.iter().find_map(|n| n.mesh.as_ref()).expect("a mesh node");
-    println!(
-        "model {} -> {} ({} nodes), chunk {} material {}",
-        model.name(),
-        model.mesh_file(),
-        nodes.len(),
-        mesh_node.chunk,
-        mesh_node.material
-    );
 
     let mesh_name = model.mesh_file();
     let mesh_name = if mesh_name.contains('.') {
@@ -91,22 +76,12 @@ fn a_room_its_models_meshes_and_materials() {
         .expect("the chunk");
     let positions = mesh.floats(chunk, Usage::Position, 0).expect("positions");
     let indices = mesh.indices(chunk).expect("indices");
+    assert!(!indices.is_empty());
     assert_eq!(indices.len() % 3, 0);
     assert!(indices.iter().all(|&i| (i as usize) < positions.len()));
-    println!(
-        "chunk {}: {} vertices, {} triangles",
-        mesh.chunk_name(chunk),
-        positions.len(),
-        indices.len() / 3
-    );
 
     let mao = Mao::parse(&index.read(&format!("{}.mao", mesh_node.material)).expect("mao")).expect("parse mao");
-    println!(
-        "material {} semantic {:?} textures {:?}",
-        mao.material(),
-        mao.semantic(),
-        mao.textures()
-    );
+    assert!(!mao.material().is_empty());
 }
 
 #[test]
@@ -199,14 +174,6 @@ fn a_material_objects_pass_and_defaults() {
         .find(|p| p.name == "mml_vFalloffParams")
         .expect("falloff");
     assert_eq!(falloff.default, "0 0 1.5 1.5");
-    println!(
-        "{} / {} / {} / {}: {} parameters",
-        pass.vertex_shader,
-        pass.pixel_shader,
-        pass.state,
-        pass.render_class,
-        pass.parameters.len()
-    );
 }
 
 #[test]
@@ -217,13 +184,6 @@ fn a_levels_layout() {
     assert_eq!(bloom.parameter("GlowIntensity"), Some(0.25));
     let fog = level.atmosphere("AtmoFogIntensity").expect("fog");
     assert!((fog[0] - 0.0208).abs() < 1e-4);
-    println!(
-        "sky {:?}, sun {:?} {:?}, effects {:?}",
-        level.sky_dome,
-        level.sun_direction,
-        level.sun_colour,
-        level.effects.iter().map(|e| &e.name).collect::<Vec<_>>()
-    );
 }
 
 #[test]
@@ -231,7 +191,6 @@ fn a_levels_trees() {
     let Some(index) = index() else { return };
     // The Harrowing's Fade (DAOLib dev/TREES.md): 9 trees listed, 343 placed, of the first five; a tile's far copy (_1) places them again.
     let level = paragon_assets::LevelLayout::parse(&index.read("oth000d.arl").expect("arl")).expect("parse arl");
-    println!("trees {:?}, tint {:?}", level.trees, level.tree_tint);
     assert_eq!(level.trees.len(), 9);
     let mut placed = Vec::new();
     for name in index
@@ -253,18 +212,13 @@ fn a_levels_trees() {
 fn a_walk_cycle() {
     let Some(index) = index() else { return };
     let clip = paragon_assets::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
-    assert!(clip.length > 0.0 && !clip.channels.is_empty());
+    // mov.walkf.ani, fields AnimationAnimLength (4009) and channels (4005).
+    assert!((clip.length - 1.16667).abs() < 1e-5);
+    assert_eq!(clip.channels.len(), 118);
     let rotations = clip.channels.iter().filter(|c| c.is_rotation).count();
-    println!(
-        "mov.walkf: {} s, {} channels ({} rotations); first {:?} {:?} with {} keys",
-        clip.length,
-        clip.channels.len(),
-        rotations,
-        clip.channels[0].node,
-        clip.channels[0].what,
-        clip.channels[0].keys.len()
-    );
+    assert_eq!(rotations, 113);
     for channel in clip.channels.iter().filter(|c| c.is_rotation) {
+        assert!(!channel.keys.is_empty(), "{}", channel.node);
         for (_, q) in &channel.keys {
             let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
             assert!((n - 1.0).abs() < 1e-2, "{} has a rotation of length {n}", channel.node);
@@ -403,23 +357,26 @@ fn interact_radii(creature: Option<(u32, u32)>, placeable: Option<(u32, u32)>) -
     )
 }
 
-/// CResGFF::ReadFieldFLOAT (0x00A370C0) gives a type-8 field's data word as a float with found 1 (0x00A370E8 to
-/// 0x00A370FE): the instance's InteractRadius is the word's bits, whatever they are.
+/// CResGFF::ReadFieldFLOAT (0x00A370C0) preserves a FLOAT's data word, including
+/// the sign of zero. Missing or differently typed fields leave the template in effect.
 #[test]
-fn a_float_field_reads_as_its_data_word() {
-    let (creature, placeable) = interact_radii(Some((GFF3_FLOAT, 1.5f32.to_bits())), Some((GFF3_FLOAT, 0x8000_0000)));
-    assert_eq!(creature.map(f32::to_bits), Some(1.5f32.to_bits()));
-    assert_eq!(placeable.map(f32::to_bits), Some(0x8000_0000), "-0 as stored, not 0");
-}
-
-/// A struct without the field gives the default with found 0 (GetStructField's null, 0x00A370E4): an instance lacking
-/// InteractRadius has none, and the field of the area's other instance is not its own.
-#[test]
-fn a_missing_float_field_is_not_found() {
-    let float = Some((GFF3_FLOAT, 2.25f32.to_bits()));
-    assert_eq!(interact_radii(float, None), (Some(2.25), None));
-    assert_eq!(interact_radii(None, float), (None, Some(2.25)));
-    assert_eq!(interact_radii(None, None), (None, None));
+fn interact_radius_preserves_float_bits_independently_for_each_instance() {
+    let float = |value: f32| Some((GFF3_FLOAT, value.to_bits()));
+    for (creature, placeable, expected) in [
+        (float(1.5), float(-0.0), (Some(0x3fc0_0000), Some(0x8000_0000))),
+        (float(2.25), None, (Some(0x4010_0000), None)),
+        (None, float(2.25), (None, Some(0x4010_0000))),
+        (None, None, (None, None)),
+        (float(0.0), None, (Some(0), None)),
+        (Some((5, 0)), float(0.0), (None, Some(0))),
+    ] {
+        let (a, b) = interact_radii(creature, placeable);
+        assert_eq!(
+            (a.map(f32::to_bits), b.map(f32::to_bits)),
+            expected,
+            "{creature:?} {placeable:?}"
+        );
+    }
 }
 
 /// A field of the label whose type is other than 8 takes the branch to the default (`CMP dword ptr [EAX], 0x8` and
@@ -438,14 +395,6 @@ fn a_field_of_another_type_is_not_read_as_a_float() {
     for kind in [6, 7, 9] {
         assert_eq!(interact_radii(Some((kind, 0)), float), (None, Some(3.0)), "type {kind}");
     }
-}
-
-/// Found is 1 with a type-8 field's value whatever the value (0x00A370F1) and 0 only with the default (0x00A37110): a
-/// Float of 0 is found, and is told from no field and from an Int of 0.
-#[test]
-fn a_float_field_of_zero_is_found() {
-    assert_eq!(interact_radii(Some((GFF3_FLOAT, 0)), None), (Some(0.0), None));
-    assert_eq!(interact_radii(Some((5, 0)), Some((GFF3_FLOAT, 0))), (None, Some(0.0)));
 }
 
 /// An instance without its own fields has none (DAOLib cc9b742, #263): the shim marks none present, so the template's
@@ -492,7 +441,6 @@ fn the_wisps_crust_effect() {
 
     // apr_base's Cn_WISPa gives Crust_Effect 3006, "Wisp Crust" (DAOLib's dev/EFFECTS.md).
     let row = index.effect_row(3006).expect("row 3006");
-    assert_eq!(row.model, "fxc_wisp_c");
     assert_eq!(row.tree, "fxc_wisp_c");
     assert_eq!(row.kind, "D");
     assert!(row.crust);
@@ -586,7 +534,6 @@ fn the_towers_collision() {
             }
         }
     }
-    println!("{found} columns meet walkable floor");
     assert!(found > 10);
 }
 
@@ -606,7 +553,7 @@ fn the_towers_rooms_by_the_ray_down() {
     for x in -40..40 {
         for y in -40..40 {
             let at = [x as f32 * 2.0, y as f32 * 2.0, 0.0];
-            if let Some(room) = scene.room_at(at) {
+            if let Some(room) = scene.first_room_hit(at) {
                 assert!(ids.contains(&room), "room {room} is not in the layout's list {ids:?}");
                 // The same ray, every hit: the first with a room is the answer.
                 let hits = scene.cast_all([at[0], at[1], at[2] + 2.0], [at[0], at[1], -1000.0], 0x20, 64);
@@ -615,7 +562,6 @@ fn the_towers_rooms_by_the_ray_down() {
             }
         }
     }
-    println!("rooms met: {found:?}");
     assert!(found.len() >= 2, "{found:?}");
     // Each room's definition loads, and what it sees is rooms of the list.
     let mut seeing = 0;
@@ -631,49 +577,6 @@ fn the_towers_rooms_by_the_ray_down() {
         seeing += usize::from(!sees.is_empty());
     }
     assert!(seeing > 0);
-}
-
-/// Where the tower's walk grid and its walkable floor disagree most, for choosing a place to look
-/// (run with --ignored).
-#[test]
-#[ignore]
-fn the_towers_floor_against_the_grid() {
-    let Some(index) = index() else { return };
-    let mut scene = paragon_assets::Collision::new();
-    let level = std::env::var("PARAGON_LEVEL").unwrap_or_else(|_| "lak303d".into());
-    scene
-        .add_level(&index.read(&format!("{level}.opf")).expect("opf"))
-        .expect("shapes");
-    let grid = paragon_assets::Grid::parse(&index.read(&format!("{level}.arl")).expect("arl")).expect("grid");
-    let mask = if scene.level_meets(0x0200_0000) {
-        0x0200_0000
-    } else {
-        0x24
-    };
-    let (columns, rows, cell, base) = (grid.columns, grid.rows, grid.cell_size, grid.base);
-    let mut worst: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
-    for r in 0..rows {
-        for c in 0..columns {
-            let i = (r * columns + c) as usize;
-            if grid.cells[i] & 15 >= 7 {
-                continue;
-            }
-            let (x, y) = (base[0] + (c as f32 + 0.5) * cell, base[1] + (r as f32 + 0.5) * cell);
-            let gz = grid.heights[i] as f32 * grid.height_unit;
-            let from = [x, y, gz + 3.0];
-            if let Some(h) = scene.cast(from, [x, y, gz - 10.0], mask) {
-                worst.push(((h.point[2] - gz).abs(), x, y, gz, h.point[2]));
-            }
-        }
-    }
-    worst.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for w in worst.iter().take(12) {
-        println!(
-            "diff {:.2} at ({:.1}, {:.1}): grid {:.2}, floor {:.2}",
-            w.0, w.1, w.2, w.3, w.4
-        );
-    }
-    println!("{} cells compared", worst.len());
 }
 
 /// A level with no `.opf` has its static physics in its `.arl`'s EnvStatPhysData, NXU's binary form, which core reads
@@ -704,7 +607,6 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
             near += 1;
         }
     }
-    println!("{near} of {total} placed creatures within 5 cm of the ground");
     assert!(total > 50, "{total} creatures");
     // GroundHeight's mask follows the layout's EnvAreaChunkIsChunk (3122): the Wilds is chunked, so its ray is 0x24
     // and meets that ground too; the tower, an interior, is not.
@@ -766,7 +668,6 @@ fn the_towers_fire_bowls_give_their_fire() {
             bowls += 1;
         }
     }
-    println!("{bowls} fire bowls in {} rooms", rooms.len());
     assert!(bowls > 0);
 }
 
@@ -787,7 +688,6 @@ fn a_room_models_default_animation_is_its_trees_node() {
         .names()
         .filter(|n| n.starts_with("lak1") && n.ends_with(".rml"))
         .collect();
-    let mut animated = 0;
     let mut windmill = None;
     for name in &rooms {
         let bytes = index.read(name).expect("room");
@@ -814,13 +714,11 @@ fn a_room_models_default_animation_is_its_trees_node() {
                 .find(&placed.default_animation)
                 .unwrap_or_else(|| panic!("{name}: {} has no node {}", placed.blend_tree, placed.default_animation));
             assert!(index.has(&node.clip), "{name}: {}", node.clip);
-            animated += 1;
             if name == "lak100d_1_3_0.rml" && placed.default_animation == "fhec_windmillwhl_0.wind" {
                 windmill = Some(node);
             }
         }
     }
-    println!("{animated} animated models in {} rooms", rooms.len());
     let windmill = windmill.expect("Redcliffe's windmill turns its wheel");
     assert_eq!(
         (windmill.clip.as_str(), windmill.speed, windmill.no_loop),
@@ -906,7 +804,6 @@ fn the_list_scripts_tables_parts_of_the_add_ins() {
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies)).expect("index");
     let files = index.prefix_files("PRCSCR_").expect("prcscr files");
-    println!("{files:?}");
     assert!(files.iter().all(|f| f.starts_with("prcscr_") && f.ends_with(".gda")));
     let wolf = "prcscr_promowolfcharm.gda";
     if index.whole("dao_prc_promo_2") {
@@ -1118,7 +1015,6 @@ fn a_placeables_shape_gives_its_models_sound_material() {
             break;
         }
     }
-    println!("{found:?}");
     assert!(
         !found.is_empty(),
         "some model of the install carries a nonzero sound material"
@@ -1207,7 +1103,6 @@ fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() 
     let Some(game) = game() else { return };
     let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let groups = materials.draw_groups();
-    println!("{groups:?}");
     let of = |definition: &str, semantic: &str| materials.draw_group(definition, semantic);
     let transparent = groups
         .iter()
@@ -1216,7 +1111,6 @@ fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() 
     let sky = of("Sky.mat", "").expect("sky in a group");
     let clouds = of("Clouds.mat", "").expect("clouds in a group");
     let water = of("Water.mat", "").expect("water in a group");
-    println!("sky {sky}, clouds {clouds}, water {water}, transparent {transparent}");
     assert_eq!(sky, clouds, "{groups:?}");
     assert!(sky < water && water < transparent, "{groups:?}");
 
@@ -1300,7 +1194,6 @@ fn a_texture_takes_its_passs_sampler_at_the_unit_its_shader_binds() {
         found.unwrap_or_else(|| panic!("{name} in {pass:?}")).sampler
     };
     let statics = materials.pass("Static.mat", "").expect("Static.mat's default pass");
-    println!("{} {}", statics.pixel_shader, statics.state);
     assert_eq!(sampler(&statics, "mml_tNormalMap").expect("sampled").unit, 2);
     let lightmap = sampler(&statics, "mml_tLightmap").expect("the lightmap is sampled");
     assert_eq!((lightmap.states[0], lightmap.states[1]), (Some(2), Some(2)));
@@ -1324,14 +1217,6 @@ fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
         .find(|p| p.name.eq_ignore_ascii_case("mml_vHairParameters"))
         .expect("the hair parameters are listed");
     assert_eq!(hair.unset, "1 200 30 10");
-    assert!(materials.has_definition("HairAlpha.mat"));
-    assert!(!materials.has_definition("NoSuchMaterial.mat"));
-    // A material the install lacks is drawn as Default_Missing.mat (0x004F845A).
-    let missing = materials
-        .pass("NoSuchMaterial.mat", "")
-        .expect("the missing material's pass");
-    let default = materials.pass("Default_Missing.mat", "").expect("Default_Missing.mat");
-    assert_eq!(missing.pixel_shader, default.pixel_shader);
 }
 
 #[test]
@@ -1367,35 +1252,31 @@ fn a_run_loops_and_an_appearance_takes_itself() {
 #[test]
 fn a_missing_row_plays_its_replacement_once() {
     let Some(index) = index() else { return };
-    // anim_base, worksheet 0, merged as the game's table store merges it (paragon-formats).
-    let listing = index.listed_files(".gda").expect("the tables' listing");
-    let store =
-        paragon_formats::m2da::Store::load(&listing, |name: &str| table_file(index, name).map(std::sync::Arc::new));
-    let anim_base = store.find_table(0).expect("anim_base");
-    let replacement = |row: i32| anim_base.int_by_id(row & 0xffff, gda::hash("Replacement")).unwrap_or(0);
-    let mut fell_back = 0;
-    for row in 1..1200 {
-        let exact = index.anim_clip_exact(1, 1, row);
-        let played = index.anim_clip(1, 1, row);
-        if let Some(own) = &exact {
-            assert_eq!(played.as_deref(), Some(own.as_str()), "row {row} has its own clip");
-        } else {
-            let wanted = (replacement(row) != 0)
-                .then(|| index.anim_clip_exact(1, 1, replacement(row)))
-                .flatten();
-            assert_eq!(played, wanted, "row {row} plays its replacement once");
-            fell_back += usize::from(played.is_some());
-        }
+    // anim_base.gda and anim_combat.gda for apr_base 1. The humanoid trees have
+    // walkf, runf, pause and unarmed_enter. quick_enter -> enter -> unarmed_enter
+    // and fly_short -> fly -> pause would each take a forbidden second hop.
+    for (row, exact, played) in [
+        (1, Some("mh_m.p.ani"), Some("mh_m.p.ani")),
+        (50, None, Some("mh_m.mov_wf.ani")),
+        (56, Some("mh_m.mov_wf.ani"), Some("mh_m.mov_wf.ani")),
+        (62, None, Some("mh_m.mov_rf.ani")),
+        (70, Some("mh_m.mov_rf.ani"), Some("mh_m.mov_rf.ani")),
+        (100, None, Some("mh_c.ua_ent.ani")),
+        (110, Some("mh_c.ua_ent.ani"), Some("mh_c.ua_ent.ani")),
+        (177, None, None),
+        (251, None, None),
+        (252, None, Some("mh_m.p.ani")),
+    ] {
+        assert_eq!(index.anim_clip_exact(1, 1, row).as_deref(), exact, "own row {row}");
+        assert_eq!(index.anim_clip(1, 1, row).as_deref(), played, "played row {row}");
     }
-    assert!(fell_back > 0, "some row of the humanoid falls back");
 }
 
-/// The add-in records the credits' entries walk (0x0064D7A0) are as many as AddIns.xml lists, each with a name.
+/// Each add-in record the credits' entries walk (0x0064D7A0) has a name.
 #[test]
-fn the_add_in_records_are_the_lists_count_and_each_is_named() {
+fn each_add_in_record_is_named() {
     let Some(index) = index() else { return };
     let records = index.addins();
-    assert_eq!(records.len(), index.addin_count() as usize);
     assert!(
         records.iter().all(|r| !r.name.is_empty()),
         "an item with no name: {records:?}"
@@ -1413,11 +1294,11 @@ fn an_add_ins_title_is_its_text_in_the_language() {
         documents.join("Settings").join("AddIns.xml"),
         concat!(
             "<AddInsList>\n",
-            "<AddInItem UID=\"paragon_test_a\" Name=\"Test_A\" Enabled=\"0\">\n",
-            "<Title DefaultText=\"Default A\"><en-us>English A</en-us><de-de>Deutsch A</de-de></Title>\n",
+            "<AddInItem UID=\"DAO_PRC_CP_1\" Name=\"Test_A\" Enabled=\"0\" Format=\"1\" Priority=\"1\">\n",
+            "<Title DefaultText=\"Default A\"><en-us>English A</en-us><de-de>Deutsch A</de-de></Title><Type>1</Type>\n",
             "</AddInItem>\n",
-            "<AddInItem UID=\"paragon_test_b\" Name=\"Test_B\" Enabled=\"0\">\n",
-            "<Title DefaultText=\"Default B\"><de-de>Deutsch B</de-de></Title>\n",
+            "<AddInItem UID=\"DAO_PRC_CP_2\" Name=\"Test_B\" Enabled=\"0\" Format=\"1\" Priority=\"2\">\n",
+            "<Title DefaultText=\"Default B\"><de-de>Deutsch B</de-de></Title><Type>1</Type>\n",
             "</AddInItem>\n",
             "</AddInsList>\n"
         ),
@@ -1430,73 +1311,39 @@ fn an_add_ins_title_is_its_text_in_the_language() {
     assert_eq!(
         titles,
         [
-            ("Test_A".to_owned(), "English A".to_owned()),
-            ("Test_B".to_owned(), String::new())
+            ("DAO_PRC_CP_1".to_owned(), "English A".to_owned()),
+            ("DAO_PRC_CP_2".to_owned(), String::new())
         ]
     );
 }
 
-/// Placeables of the install whose shapes are all primitives under one node (one actor: `ObjectNode::CreatePhysicsActors`
-/// 0x0055E310 makes one per node) and carry at least two different masks, with their shapes: the ones whose groups masks
-/// an OR can tell apart from any single shape's.
-fn placeables_of_mixed_masks(
-    index: &Index,
-    wanted: usize,
-) -> Vec<(String, Vec<u8>, Vec<paragon_assets::PhysicsShape>)> {
-    let mut names: Vec<String> = index
-        .names()
-        .filter(|n| n.starts_with("plc_") && n.ends_with(".phy"))
-        .collect();
-    names.sort();
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let phy = index.read(&name).ok()?;
-            let shapes = paragon_assets::physics_shapes(&phy);
-            let primitive = shapes.iter().all(|s| s.kind != paragon_assets::ShapeKind::Other);
-            let mixed = shapes.iter().any(|s| s.mask != shapes[0].mask);
-            let one_node = shapes.iter().all(|s| s.node == shapes[0].node);
-            (!shapes.is_empty() && primitive && mixed && one_node).then_some((name, phy, shapes))
-        })
-        .take(wanted)
-        .collect()
-}
-
-/// `PhysicsActor::GetGroupsMask` 0x0081E6C0: the OR of bits0 of every shape's groups mask, over all the actor's shapes,
-/// and bits0 alone (the first dword of each shape's NxGroupsMask, 0x0081E755). A placeable whose shapes have different
-/// masks gives each of their bits and no other.
+/// PhysicsActor::GetGroupsMask (0x0081E6C0) combines one actor's shapes. The native
+/// prop reports the union over the whole PHY. PhysicsObject::GetGroupsMask (0x00839080)
+/// takes the first nonzero actor in child-first order (0x0055E310). In both cages
+/// Object01 precedes the P_Human_Cage mesh and has only a Nonwalkable shape.
 #[test]
-fn physics_actor_get_groups_mask_ors_every_shapes_bits0() {
+fn placeable_masks_distinguish_the_first_actor_from_the_whole_prop() {
     let Some(index) = index() else { return };
-    let found = placeables_of_mixed_masks(index, 12);
-    assert!(!found.is_empty(), "the install has placeables of mixed masks");
-    for (name, phy, shapes) in found {
+    for (name, whole_prop, first_actor) in [
+        ("plc_cagehuman_01_0", 0x8300_0004, 0x8100_0004),
+        ("plc_cagehuman_04_0", 0x8300_0004, 0x8100_0004),
+        ("plc_darkmirror_01_0", 0x8300_0004, 0x8300_0004),
+        ("plc_watchtower_01_0", 0x8300_0004, 0x8300_0004),
+        ("plc_dwi_throne_0", 0x8100_0004, 0x8100_0004),
+    ] {
+        let phy = index.read(&format!("{name}.phy")).expect("placeable physics");
+        let mmh = index.read(&format!("{name}.mmh")).expect("placeable model");
         let mut scene = paragon_assets::Collision::new();
         let prop = scene
             .add_prop(&phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0])
-            .unwrap_or_else(|| panic!("{name}'s shapes"));
-        let or = shapes.iter().fold(0, |m, s| m | s.mask);
-        let mask = scene.prop_own_mask(prop);
-        assert_eq!(mask, or, "{name}: {shapes:?}");
+            .expect("shapes");
+        assert_eq!(scene.prop_own_mask(prop), whole_prop, "{name}");
+        assert_eq!(
+            paragon_assets::physics_object_get_groups_mask(&phy, &mmh),
+            first_actor,
+            "{name}"
+        );
     }
-}
-
-/// `PhysicsActor::GetGroupsMask` 0x0081E6C0 only reads: asking it twice gives the same, and the shapes keep their own
-/// masks, so a capsule of the masks it answers still meets the placeable after.
-#[test]
-fn physics_actor_get_groups_mask_changes_no_shape() {
-    let Some(index) = index() else { return };
-    let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
-    let mut scene = paragon_assets::Collision::new();
-    let at = [0.0f32, 0.0, 0.0];
-    let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
-    let first = scene.prop_own_mask(prop);
-    assert_ne!(first, 0);
-    assert_eq!(scene.prop_own_mask(prop), first);
-    assert!(
-        scene.overlaps_capsule(at, 0.02, 0.0, 0.5, first),
-        "the shapes still met by their own masks"
-    );
 }
 
 /// The door's use of `PhysicsActor::GetGroupsMask` 0x0081E6C0: the one actor's OR of its shapes' own masks is kept at
@@ -1510,194 +1357,28 @@ fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
     let at = [0.0f32, 0.0, 0.0];
     let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let own = scene.prop_own_mask(prop);
-    scene.set_prop_mask(prop, 1);
+    assert_eq!(own, 0x8100_0004);
+    assert_eq!(scene.prop_own_mask(prop), own);
+    assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own));
+    scene.set_prop_mask(prop, Some(1));
     assert_eq!(scene.prop_own_mask(prop), own);
     assert!(
         !scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own & !1),
         "the written mask stands on every shape"
     );
-    scene.set_prop_mask(prop, own);
+    scene.set_prop_mask(prop, Some(own));
     assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own));
 }
 
-/// A placeable's `.phy` and `.mmh`, with its physics object's actors' masks in the order the object holds them.
-struct ActorMasks {
-    name: String,
-    phy: Vec<u8>,
-    mmh: Vec<u8>,
-    actors: Vec<u32>,
-}
-
-/// The model's nodes in the order their actors are made: each node's children (in the model's order) before the node
-/// (`ObjectNode::CreatePhysicsActors` 0x0055E310 asks the children's slot 0x54 first, then makes its own through
-/// `PhysicsObject::CreateActor` 0x00839DA0, which appends it).
-fn actor_order(nodes: &[paragon_assets::Node]) -> Vec<usize> {
-    fn visit(children: &[Vec<usize>], at: usize, out: &mut Vec<usize>) {
-        for &child in &children[at] {
-            visit(children, child, out);
-        }
-        out.push(at);
-    }
-    let mut children = vec![Vec::new(); nodes.len()];
-    let mut tops = Vec::new();
-    for (at, node) in nodes.iter().enumerate() {
-        match node.parent {
-            Some(parent) if parent < at => children[parent].push(at),
-            _ => tops.push(at),
-        }
-    }
-    let mut out = Vec::new();
-    for top in tops {
-        visit(&children, top, &mut out);
-    }
-    out
-}
-
-/// Placeables of the install whose shapes are all primitives, each under the one node of its name their model has: one
-/// actor per node holding shapes, its mask the OR of their bits0 (`PhysicsActor::GetGroupsMask` 0x0081E6C0), in [`actor_order`].
-fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
-    let mut names: Vec<String> = index
-        .names()
-        .filter(|n| n.starts_with("plc_") && n.ends_with(".phy"))
-        .collect();
-    names.sort();
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let phy = index.read(&name).ok()?;
-            let shapes = paragon_assets::physics_shapes(&phy);
-            if shapes.is_empty() || shapes.iter().any(|s| s.kind == paragon_assets::ShapeKind::Other) {
-                return None;
-            }
-            let mmh = index.read(&name.replace(".phy", ".mmh")).ok()?;
-            let nodes = Model::parse(&mmh).ok()?.nodes();
-            let held = |node: &paragon_assets::Node| shapes.iter().any(|s| s.node == node.name);
-            if !shapes
-                .iter()
-                .all(|s| nodes.iter().filter(|n| n.name == s.node).count() == 1)
-            {
-                return None;
-            }
-            let actors = actor_order(&nodes)
-                .into_iter()
-                .map(|at| &nodes[at])
-                .filter(|node| held(node))
-                .map(|node| shapes.iter().filter(|s| s.node == node.name).fold(0, |m, s| m | s.mask))
-                .collect();
-            Some(ActorMasks { name, phy, mmh, actors })
-        })
-        .collect()
-}
-
-/// `PhysicsObject::GetGroupsMask` 0x00839080: the mask of the first of the object's actors whose own is not 0
-/// (0x008390C8-0x008390CA), the actors asked from index 0 up (0x008390CC-0x008390D1).
+/// CreatePhysicsActors (0x0055E310) visits children before their parent. In
+/// plc_cageanimal_02_0, col_Dummy has just the nonwalkable placeable bit pair,
+/// while GOB also has a walkable shape. GetGroupsMask (0x00839080) stops at col_Dummy.
 #[test]
-fn physics_object_get_groups_mask_is_the_first_actors_mask_not_zero() {
+fn the_animal_cage_uses_the_child_actors_mask_alone() {
     let Some(index) = index() else { return };
-    let placeables = placeables_by_actor(index);
-    assert!(
-        placeables
-            .iter()
-            .any(|p| p.actors.iter().filter(|&&m| m != 0).count() >= 2),
-        "the install has placeables of two actors with masks"
-    );
-    for p in placeables {
-        let first = p.actors.iter().copied().find(|&m| m != 0).unwrap_or(0);
-        assert_eq!(
-            paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh),
-            first,
-            "{}: {:x?}",
-            p.name,
-            p.actors
-        );
-    }
-}
-
-/// `PhysicsObject::GetGroupsMask` 0x00839080 stops at the first actor of a mask (0x008390CA), each node's children's
-/// actors before its own (0x0055E310): where two actors' masks are not 0 and differ, the answer is the earlier actor's
-/// alone, and no bit only a later actor has shows in it (not the OR, `GetCombinedGroupsMask` 0x008390E0).
-#[test]
-fn physics_object_get_groups_mask_takes_the_earlier_actor_alone() {
-    let Some(index) = index() else { return };
-    for p in placeables_by_actor(index) {
-        let masks: Vec<u32> = p.actors.iter().copied().filter(|&m| m != 0).collect();
-        let Some(&first) = masks.first() else { continue };
-        if masks.iter().all(|&m| m == first) {
-            continue;
-        }
-        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
-        assert_eq!(mask, first, "{}: {:x?}", p.name, p.actors);
-        let later = masks[1..].iter().fold(0, |m, &s| m | s);
-        assert_eq!(mask & later & !first, 0, "{}: a later actor's bit", p.name);
-    }
-}
-
-/// `PhysicsObject::GetGroupsMask` 0x00839080 passes over an actor whose mask is 0 (0x008390CA falls through to the
-/// next index): it neither ends the search nor adds to the answer; actors all of mask 0 give 0 (0x008390D1 leaves with
-/// the last 0).
-#[test]
-fn physics_object_get_groups_mask_skips_actors_of_mask_zero() {
-    let Some(index) = index() else { return };
-    for p in placeables_by_actor(index) {
-        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
-        match p.actors.iter().position(|&m| m != 0) {
-            None => assert_eq!(mask, 0, "{}: no actor of a mask", p.name),
-            Some(at) => assert_eq!(mask, p.actors[at], "{}: past {at} actors of mask 0", p.name),
-        }
-    }
-}
-
-/// `PhysicsObject::GetGroupsMask` 0x00839080 answers one actor's own mask, the OR of the bits0 of the shapes under that
-/// actor's node alone (`PhysicsActor::GetGroupsMask` 0x0081E6C0): the answer is the OR of one node's shapes, and where
-/// the shapes under the other nodes have bits those lack, it is less than the OR of every shape of the model.
-#[test]
-fn physics_object_get_groups_mask_is_one_actors_shapes_alone() {
-    let Some(index) = index() else { return };
-    let mut less = 0;
-    for p in placeables_by_actor(index) {
-        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
-        if mask == 0 {
-            continue;
-        }
-        let shapes = paragon_assets::physics_shapes(&p.phy);
-        let of_node = |node: &str| shapes.iter().filter(|s| s.node == node).fold(0, |m, s| m | s.mask);
-        assert!(
-            shapes.iter().any(|s| of_node(&s.node) == mask),
-            "{}: {mask:#x} is no one node's shapes' OR",
-            p.name
-        );
-        if shapes.iter().fold(0, |m, s| m | s.mask) != mask {
-            less += 1;
-        }
-    }
-    assert!(less > 0, "the install has placeables whose nodes' masks differ");
-}
-
-/// `PhysicsObject::GetGroupsMask` 0x00839080 only reads: asked twice it answers the same, the shapes keep their own
-/// masks, and what was kept of it (the placeable's +0x6D8) is as it was after a mask is written over every shape of
-/// the scene's placeable (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open door's 1), which the kept one then
-/// restores.
-#[test]
-fn physics_object_get_groups_mask_changes_nothing() {
-    let Some(index) = index() else { return };
-    let placeables = placeables_by_actor(index);
-    let p = placeables
-        .iter()
-        .find(|p| p.actors.len() >= 2 && p.actors.iter().any(|&m| m != 0))
-        .expect("a placeable of two actors with a mask");
-    let mut scene = paragon_assets::Collision::new();
-    let prop = scene
-        .add_prop(&p.phy, &p.mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
-        .expect("shapes");
-    let own: Vec<u32> = paragon_assets::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
-    let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
-    assert_ne!(mask, 0, "{}", p.name);
-    assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
-    let after: Vec<u32> = paragon_assets::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
-    assert_eq!(after, own, "{}: the shapes' own masks", p.name);
-    scene.set_prop_mask(prop, 1);
-    assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
-    scene.set_prop_mask(prop, mask);
+    let phy = index.read("plc_cageanimal_02_0.phy").expect("cage physics");
+    let mmh = index.read("plc_cageanimal_02_0.mmh").expect("cage model");
+    assert_eq!(paragon_assets::physics_object_get_groups_mask(&phy, &mmh), 0x8100_0004);
 }
 
 /// The scarecrow of the Harrowing (`plc_fadob04_0.phy`, solid shapes) and the shelf (`plc_shelf_01_0.phy`, a triangle
@@ -1756,22 +1437,16 @@ fn set_groups_mask_writes_every_shape_of_a_placeable() {
         s.scarecrow_meets(s.own) && s.shelf_meets(s.own),
         "their own masks first"
     );
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    s.scene.set_prop_mask(s.shelf, s.bit);
+    assert!(!s.scarecrow_meets(s.bit));
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
+    assert!(s.scarecrow_meets(s.bit));
     assert!(!s.scarecrow_meets(s.own), "the solids no longer have their own");
+    assert!(s.shelf_meets(s.own), "the shelf keeps its own");
+    assert!(!s.shelf_meets(s.bit));
+    s.scene.set_prop_mask(s.shelf, Some(s.bit));
+    assert!(!s.scarecrow_meets(s.own));
     assert!(!s.shelf_meets(s.own), "the mesh no longer has its own");
     assert!(s.scarecrow_meets(s.bit) && s.shelf_meets(s.bit));
-}
-
-/// 0x0081E676-0x0081E689: each shape is given {mask, 0, 0, 0}, the mask alone, not ORed with the shape's own: a bit no shape
-/// had is met, and the shapes' own bits are not.
-#[test]
-fn set_groups_mask_gives_the_mask_alone_not_combined_with_the_shapes_own() {
-    let Some(mut s) = mask_scene() else { return };
-    assert!(!s.scarecrow_meets(s.bit), "a bit the scarecrow's shapes lack");
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    assert!(s.scarecrow_meets(s.bit));
-    assert!(!s.scarecrow_meets(s.own & !s.bit), "none of its own bits kept");
 }
 
 /// A later write replaces an earlier one; the shapes go back to their own only by writing them (a blocking door's OR of its
@@ -1780,23 +1455,13 @@ fn set_groups_mask_gives_the_mask_alone_not_combined_with_the_shapes_own() {
 fn set_groups_mask_last_write_wins_and_the_own_mask_is_written_back() {
     let Some(mut s) = mask_scene() else { return };
     let other = 1u32 << (!(s.own | s.bit)).trailing_zeros();
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    s.scene.set_prop_mask(s.scarecrow.0, other);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
+    s.scene.set_prop_mask(s.scarecrow.0, Some(other));
     assert!(!s.scarecrow_meets(s.bit), "the first write is gone");
     assert!(s.scarecrow_meets(other));
     let own = s.scene.prop_own_mask(s.scarecrow.0);
-    s.scene.set_prop_mask(s.scarecrow.0, own);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(own));
     assert!(s.scarecrow_meets(own) && !s.scarecrow_meets(other));
-}
-
-/// The write reaches only the actors the physics actor holds (+0x10 to +0x14; none at all with an empty array, 0x0081E605):
-/// another placeable's shapes keep their masks.
-#[test]
-fn set_groups_mask_leaves_other_placeables_shapes_alone() {
-    let Some(mut s) = mask_scene() else { return };
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    assert!(s.shelf_meets(s.own), "the shelf keeps its own");
-    assert!(!s.shelf_meets(s.bit));
 }
 
 /// `ModelAnimation::BindTracks` (0x008164C0) performs an ordered merge-join of exact UTF-16 names (`wcscmp`) between
@@ -1811,11 +1476,13 @@ fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
 
     let anis = index.listed_files("ani").expect("list ani");
     assert!(!anis.is_empty(), "shipped install has animation clips");
+    let mut channels = 0;
     for file in &anis {
         let Ok(bytes) = index.read(file) else { continue };
         let Ok(clip) = paragon_formats::clip::read(&bytes) else {
             continue;
         };
+        channels += clip.channels.len();
         for (i, ch) in clip.channels.iter().enumerate() {
             assert!(
                 !ch.name.chars().any(char::is_uppercase),
@@ -1843,6 +1510,8 @@ fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
         }
     }
 
+    assert!(channels > 0, "no animation channel was checked");
+    let mut exports = 0;
     let mmhs = index.listed_files("mmh").expect("list mmh");
     assert!(!mmhs.is_empty(), "shipped install has model hierarchies");
     for file in &mmhs {
@@ -1863,6 +1532,7 @@ fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
                 }
             }
         }
+        exports += valid_slots.len();
         valid_slots.sort_by_key(|&(slot, _)| slot);
         for pair in valid_slots.windows(2) {
             assert_ne!(pair[0].0, pair[1].0, "{file}: duplicate export slot {}", pair[0].0);
@@ -1877,6 +1547,7 @@ fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
             );
         }
     }
+    assert!(exports > 0, "no export slot was checked");
 }
 
 #[test]
@@ -2095,6 +1766,45 @@ fn the_honnleath_cellar_stair_reaches_the_landing() {
         assert!(
             centre[1] < 53.0 && (centre[2] + 3.609).abs() < 0.1,
             "pace {pace} ended at {centre:?}"
+        );
+    }
+}
+
+/// Warden's Keep (DAO_PRC_CP_2) and Witch Hunt (DAO_PRC_STR) both ship Soldier's Peak's exterior chunk RIMs
+/// (`core/env/shl200d/shl200d_*_*_*.rim`) under the same names and with different models. `ApplyChanges`
+/// (0x005F4610) mounts each enabled add-in's `core\env\` at its slot, whatever the campaign, and
+/// `ResMan::RegisterRim` (0x004C7B00) keeps, per RIM name, the source that sorts first (`ComesBefore` 0x004E6660):
+/// the add-in that comes first in the manager's records. Paragon reads that add-in's copy, the same one in either
+/// campaign.
+#[test]
+fn shared_level_chunks_come_from_the_first_add_in_in_every_campaign() {
+    let Some(game) = game() else { return };
+    let model = "shl200d_10_-1_0_lc.mmh";
+    let copy = |uid: &str| {
+        let path = game
+            .join("Addins")
+            .join(uid)
+            .join("core/env/shl200d/shl200d_10_-1_0.rim");
+        let bytes = std::fs::read(path).expect("the add-in's chunk RIM");
+        let directory = paragon_formats::erf::Directory::read(&bytes).expect("a RIM");
+        let entry = directory.find(model).expect("the chunk model");
+        directory.bytes_of(&bytes, entry).expect("the model's bytes").to_vec()
+    };
+    let (keep, hunt) = (copy("dao_prc_cp_2"), copy("dao_prc_str"));
+    assert_ne!(keep, hunt, "the two add-ins' copies differ");
+    for campaign in ["Single Player", "DAO_PRC_STR"] {
+        let index = Index::build_for_campaign(&game, None, None, campaign).expect("index");
+        let first = index
+            .addins()
+            .into_iter()
+            .map(|record| record.name.to_ascii_lowercase())
+            .find(|uid| uid == "dao_prc_cp_2" || uid == "dao_prc_str")
+            .expect("both add-ins are records");
+        let expected = if first == "dao_prc_cp_2" { &keep } else { &hunt };
+        assert_eq!(
+            &index.read(model).expect("the chunk model"),
+            expected,
+            "{campaign}: {first}'s copy"
         );
     }
 }

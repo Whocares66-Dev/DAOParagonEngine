@@ -76,16 +76,16 @@ impl CharGenMode {
     }
 }
 
-/// `GameModeCharGen::Enter` (0x00719540), the GUI tree's part, once the controller's switch has entered the mode (the
-/// pause and the animations are the switch's, [`crate::game_modes::enter_leave`]): the screens' creature the controlled
-/// one (`SetSelectedChar` 0x0060C830 at 0x00719641). The screen's show, the input group and the camera are the host's,
+/// Part of `GameModeCharGen::Enter` (0x00719540): the GUI tree's part, once the controller's switch has entered the
+/// mode (the pause and the animations are the switch's, [`crate::game_modes::enter_leave`]): the screens' creature the
+/// controlled one (`SetSelectedChar` 0x0060C830 at 0x00719641). The screen's show, the input group and the camera are the host's,
 /// from the answer.
 ///
 /// Not made: the JZ at 0x00719623 past the creature and the screen where the GUI system (the app's +0x158) is null,
 /// which lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked
 /// for scene 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and
 /// `GetParty` (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
-pub fn game_mode_char_gen_entered(world: &crate::world::World, tree: &mut Tree) -> CharGenEnter {
-    tree.set_selected_char(Some(crate::game::party::selection::controlled(world.party_state())));
-    world.interface().chargen.entered()
+pub fn game_mode_char_gen_entered(controlled: u32, mode: &CharGenMode, tree: &mut Tree) -> CharGenEnter {
+    tree.set_selected_char(Some(controlled));
+    mode.entered()
 }

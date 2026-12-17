@@ -1,15 +1,15 @@
 //! A walk through several places (`CSSubActionHandler::MoveToMultiLocations` 0x007A9BD0, sub-action 52, which
 //! `CommandMoveToMultiLocations` 0x00673280 carries out): its first run, each run's walk and look-ahead, event 79 at a
 //! place, the two paths (`CreateAlternatePath` 0x00A63240, `SelectPrimaryPath` 0x00A632C0, `AdoptAlternatePath`
-//! 0x00A63210, `MovementPath::Free` 0x00A625B0), the path object's reset, its save, and its move update (0x007A9130).
+//! 0x00A63210, `MovementPath::Free` 0x00A625B0), the path object's reset and its save. Its move update is the walks'
+//! one (0x007A9130), whose runs for it are the points walks' (`crate::game::commands::contract_tests::walks::moves`).
 
 use super::*;
 use crate::ai::multi_move::{
-    EVENT_REACHED, LOOP_FLAG, MOVE_AHEAD, MOVE_WALK, Mover as Walks, MultiMove, MultiMoveWalker, PLACES_FIRST_VECTOR,
-    PathSlots, Points, SlotPath, deliver_reached, first_goals, reached_event,
+    EVENT_REACHED, LOOP_FLAG, MOVE_AHEAD, MOVE_WALK, Mover as Walks, MultiMove, PLACES_FIRST_VECTOR, PathSlots, Points,
+    SlotPath, deliver_reached, first_goals, reached_event,
 };
-use crate::game::combat::melee_ring::Stall;
-use crate::game::commands::{CommandData, Location, MOVE_TO_POINTS, SUBACTION_MOVE_POINTS};
+use crate::game::commands::{CommandData, MOVE_TO_POINTS, SUBACTION_MOVE_POINTS};
 
 /// A place on the x axis.
 fn x(v: f32) -> Vec3 {
@@ -25,13 +25,7 @@ fn points_command(places: &[f32], first: i32, looped: bool) -> CommandData {
         ints: vec![0, first, 0, 0, places.len() as i32, first, first],
         objects: vec![7],
         strings: vec!["s".into()],
-        locations: places
-            .iter()
-            .map(|&p| Location {
-                position: x(p),
-                ..Location::default()
-            })
-            .collect(),
+        vectors: crate::game::commands::points_vectors(places.iter().map(|&p| x(p))),
         flags,
         ..CommandData::default()
     }
@@ -70,7 +64,7 @@ impl Walks for Line {
     fn here(&self) -> Vec3 {
         x(self.x)
     }
-    fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
+    fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         if flags == MOVE_AHEAD {
             self.aheads.push(walk.goal.x);
             self.slots.current().push(walk.goal.x);
@@ -166,7 +160,7 @@ impl Walks for Script {
     fn here(&self) -> Vec3 {
         self.at
     }
-    fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
+    fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let on_alternate = self.slots.current().is_empty();
         let (goal, ahead_from, new_goal, searching) = (walk.goal, walk.ahead_from, walk.new_goal, walk.searching);
         self.calls.push(Call {
@@ -252,7 +246,7 @@ fn each_place_reached_runs_its_event_at_once_in_order() {
     for (i, event) in run.iter().enumerate() {
         assert_eq!(
             (event.creator, event.target, event.data.ints().to_vec()),
-            (42, 42, vec![i as i32, 3])
+            (42, crate::scripting::value::OBJECT_INVALID, vec![i as i32, 3])
         );
     }
 }
@@ -302,31 +296,6 @@ fn the_first_run_places_the_count_sets_its_flags_and_makes_the_goals() {
     assert_eq!(walk.places, vec![x(6.0), x(11.0)]);
     assert!(!s.slots.has_alternate_path());
     assert_eq!(s.slots.current(), &vec![1.0], "the primary current");
-    // Over a real walker: an earlier walk's place left in vector 2 is replaced, so a creature that then stands is
-    // counted from its first walk part and fails after more than 1,000 ms of 100 ms updates, the eleventh.
-    let here = x(2.0);
-    let (mut w, mut walker, mut slots) = (
-        World::default(),
-        MovementController::<()>::default(),
-        PathSlots::new(SlotPath::default()),
-    );
-    let mut stall = Stall::default();
-    stall.placed(Vec2::new(40.0, 0.0));
-    let mut mover = MultiMoveWalker {
-        game: &mut crate::scripting::delivery::functions(&mut w).game,
-        ctx: walk_context(&nowhere),
-        object: 1,
-        here,
-        walker: &mut walker,
-        stall: &mut stall,
-        slots: &mut slots,
-        ms: 100.0,
-        met: false,
-        reached: Vec::new(),
-    };
-    through(&[5.0, 9.0], false).first_run(&mut mover, |p| p);
-    stall.restart();
-    assert_eq!((0..100).position(|_| stall.stood(here.xy(), 100.0, true, 2)), Some(10));
 }
 
 /// When a walk through places runs first, the multi-place walk shall make each place's goal from floats 0 and 1 as the
@@ -341,15 +310,14 @@ fn the_first_goals_take_the_floats_before_they_are_clamped() {
         grid,
         Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
     );
-    let ctx = walk_context(&nowhere);
     let places = [x(5.0)];
     // A float 1 below 0 puts the goal on the far side of the place, where no spot is safe.
     assert_eq!(
-        first_goals(&w, &crate::game::NoTables, &ctx, 1, Vec2::ZERO, &places, (1.0, -2.0)),
+        first_goals(&w, &crate::game::NoTables, 1, Vec2::ZERO, &places, (1.0, -2.0)),
         vec![x(7.0)]
     );
     assert_eq!(
-        first_goals(&w, &crate::game::NoTables, &ctx, 1, Vec2::ZERO, &places, (1.0, 2.0)),
+        first_goals(&w, &crate::game::NoTables, 1, Vec2::ZERO, &places, (1.0, 2.0)),
         vec![x(3.0)]
     );
 }
@@ -617,7 +585,8 @@ fn a_walk_is_saved_as_its_sub_action() {
         (walk.radius, walk.goal)
     );
     assert_eq!(saved.data.vectors()[PLACES_FIRST_VECTOR..], walk.places[..]);
-    let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, saved.data.flags());
+    let saved = saved.for_save();
+    let flags = saved.data.flags();
     assert_eq!(flags[0], 0, "set up again on a load");
 }
 
@@ -853,67 +822,4 @@ fn a_passed_waypoint_makes_the_next_point_next() {
         (advance.position, advance.direction, advance.passed, advance.done),
         (Vec2::new(0.0, 1.0), Vec2::Y, false, false)
     );
-}
-
-/// One move update of `walk` with `flags` for creature 1 at `here` with no walk grid, its controller moving along a
-/// path, its in-the-way state `blocked`: the answer and the controller after.
-fn multi_update(walk: &mut MultiMove, here: Vec3, blocked: Blocked, flags: u32) -> (i32, MovementController) {
-    let mut w = World::default();
-    let mut walker = MovementController {
-        motion: Motion::Moving,
-        ..on_path(&[Vec3::ZERO, Vec3::X])
-    };
-    let mut stall = Stall::default();
-    let mut slots = PathSlots::new(SlotPath::default());
-    slots.current().blocked = blocked;
-    let mut mover = MultiMoveWalker {
-        game: &mut crate::scripting::delivery::functions(&mut w).game,
-        ctx: walk_context(&nowhere),
-        object: 1,
-        here,
-        walker: &mut walker,
-        stall: &mut stall,
-        slots: &mut slots,
-        ms: 33.0,
-        met: false,
-        reached: Vec::new(),
-    };
-    let answer = mover.move_update(walk, flags);
-    (answer, walker)
-}
-
-/// When a walk through places' move update runs, the move update shall answer 0 while waiting, -4 stopped on no path,
-/// and 1 stopped within the band. [MoveUpdate 0x007A9130: 0x007A9190, 0x007A9310, WithinBand 0x007A964C; the
-/// look-ahead's flags 9 never walk]
-#[test]
-fn the_walks_move_update_waits_fails_or_arrives() {
-    struct Case {
-        name: &'static str,
-        begun: bool,
-        at_goal: bool,
-        blocked: Blocked,
-        flags: u32,
-        answer: i32,
-        motion: Motion,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "waiting out a creature in the way", begun: false, at_goal: false, blocked: Blocked::Waiting(300), flags: MOVE_WALK, answer: 0, motion: Motion::Moving },
-        Case { name: "no path: stopped, -4", begun: false, at_goal: false, blocked: Blocked::Clear, flags: MOVE_WALK, answer: -4, motion: Motion::Stopping },
-        Case { name: "within the band: stopped, 1", begun: true, at_goal: true, blocked: Blocked::Clear, flags: MOVE_WALK, answer: 1, motion: Motion::Stopping },
-        Case { name: "the look-ahead never walks", begun: true, at_goal: true, blocked: Blocked::Clear, flags: 9, answer: 0, motion: Motion::Moving },
-    ];
-    for case in cases {
-        let mut walk = through(&[5.0, 9.0], false);
-        walk.begun = case.begun;
-        let here = if case.at_goal { walk.goal } else { Vec3::ZERO };
-        let (answer, walker) = multi_update(&mut walk, here, case.blocked, case.flags);
-        assert_eq!((answer, walker.motion), (case.answer, case.motion), "{}", case.name);
-        if case.answer == -4 {
-            assert!(walker.path.is_empty(), "{}", case.name);
-        }
-        if matches!(case.blocked, Blocked::Waiting(_)) {
-            assert!(!walk.begun, "{}: nothing done", case.name);
-        }
-    }
 }

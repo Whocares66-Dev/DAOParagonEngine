@@ -38,133 +38,88 @@ fn set_roam_radius(w: &mut World, o: u32, r: f32) -> Vec<Value> {
     call(w, hero, SET_ROAM_RADIUS, &[O(o), F(r)])
 }
 
-/// The roam radius a creature holds (+0xCE0), which its roam reads.
-fn roam_radius(w: &World, o: u32) -> f32 {
-    w.creature(o).unwrap().roam_radius
-}
-
-/// The roam radius an object holds: a creature's (+0xCE0), none for an object of another kind, which has no roam.
-fn held_roam_radius(w: &World, o: u32) -> Option<f32> {
-    w.creature(o).map(|c| c.roam_radius)
-}
-
-/// When a script asks a creature's roam location, the creature shall immediately answer its roam position, in its own
-/// area, facing the zero vector; a creature never given one shall answer the position 0. [GetRoamLocation 0x006668D0:
-/// +0xCD0-+0xCD8 at 0x00666972-0x00666986, the area +0x254 at 0x00666969, FLDZ at 0x00666995-0x006669AB]
+/// SetRoamLocation (0x00666A10) replaces the position only. GetRoamLocation (0x006668D0)
+/// supplies the creature's own area and a zero orientation, even before the first write.
 #[test]
-fn the_roam_location_is_the_roam_position_in_the_creatures_own_area() {
+fn the_roam_location_is_the_last_position_in_the_creatures_own_area() {
     let (mut w, area) = world();
     let module = w.module();
     let elsewhere = object(&mut w, module, ObjectType::Area, "b", Vec3::ZERO);
-    let roaming = template_creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
-    let there = location_at(&mut w, elsewhere, Vec3::new(3.0, 4.0, 5.0));
-    set_roam_location(&mut w, roaming, there);
-    let never = template_creature(&mut w, area, 0, Vec3::new(10.0, 2.0, 0.0));
-    // (case, the creature, the position answered)
-    let cases = [
-        ("a roam set in another area", roaming, Vec3::new(3.0, 4.0, 5.0)),
-        ("no roam set: 0, not where it stands", never, Vec3::ZERO),
-    ];
-    for (case, c, position) in cases {
+    let c = template_creature(&mut w, area, 0, Vec3::new(10.0, 2.0, 0.0));
+    for (source_area, position) in [
+        (None, Vec3::ZERO),
+        (Some(elsewhere), Vec3::new(3.0, 4.0, 5.0)),
+        (Some(area), Vec3::new(4.0, 5.0, 6.0)),
+        (Some(area), Vec3::new(7.0, 8.0, 9.0)),
+    ] {
+        if let Some(from) = source_area {
+            let l = location_at(&mut w, from, position);
+            assert!(set_roam_location(&mut w, c, l).is_empty());
+        }
         let l = roam_location(&mut w, c);
         assert_eq!(
             (l.area, l.position, l.orientation),
             (area, position, Some(Vec3::ZERO)),
-            "{case}"
+            "{source_area:?} at {position:?}"
         );
     }
 }
 
-/// If a script asks the roam location of an object that is no creature, or of no object, then the creature shall
-/// immediately answer the default location: area -1, both vectors zero. [GetRoamLocation 0x006668D0: GetCreatureById
-/// 0x005D58C0, the JZ at 0x00666967, CScriptLocation 0x007ABD00]
+/// GetCreatureById (0x005D58C0) fails for each target. The two setters (0x00666A10, 0x00666AB0)
+/// push nothing and leave the caller alone. GetRoamLocation (0x006668D0) returns the default
+/// CScriptLocation (0x007ABD00) on both reads.
 #[test]
-fn the_roam_location_of_no_creature_is_the_default() {
+fn roam_commands_ignore_non_creatures() {
     let (mut w, area) = world();
-    let p = placeable(&mut w, area, Vec3::new(1.0, 1.0, 0.0));
-    let gone = gone(&mut w, area);
+    let hero = w.hero();
+    let home = location_at(&mut w, area, Vec3::new(1.0, 2.0, 3.0));
+    set_roam_location(&mut w, hero, home);
+    set_roam_radius(&mut w, hero, 9.0);
+    let marker = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
+    let empty = Location {
+        area: OBJECT_INVALID,
+        position: Vec3::ZERO,
+        facing: -90.0,
+        orientation: Some(Vec3::ZERO),
+    };
     for (case, o) in [
-        ("a placeable", p),
+        ("a placeable", placeable(&mut w, area, Vec3::new(1.0, 1.0, 0.0))),
+        ("an item", object(&mut w, area, ObjectType::Item, "i", Vec3::ZERO)),
         ("an area", area),
-        ("a destroyed creature", gone),
+        ("the module", w.module()),
+        ("a destroyed creature", gone(&mut w, area)),
         ("no object", OBJECT_INVALID),
     ] {
-        assert_eq!(roam_location(&mut w, o), Location::empty(), "{case}");
-    }
-}
-
-/// When a script sets a creature's roam location, the creature shall immediately hold the location's position as its
-/// roam position, the last call standing. [SetRoamLocation 0x00666A10: MOVAPS at 0x00666A81, no test before it]
-#[test]
-fn a_roam_location_set_is_the_creatures_roam_position() {
-    let (mut w, area) = world();
-    let c = template_creature(&mut w, area, 0, Vec3::ZERO);
-    for at in [Vec3::new(4.0, 5.0, 6.0), Vec3::new(7.0, 8.0, 9.0)] {
-        let l = location_at(&mut w, area, at);
-        assert!(set_roam_location(&mut w, c, l).is_empty());
-        assert_eq!(roam_location(&mut w, c).position, at, "{at:?}");
-    }
-}
-
-/// If a script sets the roam location of an object that is no creature, or of no object, then the creature shall
-/// immediately store none and push nothing. [SetRoamLocation 0x00666A10: GetCreatureById 0x005D58C0, the JZ at
-/// 0x00666A62, XOR EAX at 0x00666AA0]
-#[test]
-fn a_roam_location_set_on_no_creature_is_stored_nowhere() {
-    let (mut w, area) = world();
-    let p = placeable(&mut w, area, Vec3::ZERO);
-    let item = object(&mut w, area, ObjectType::Item, "i", Vec3::ZERO);
-    let module = w.module();
-    let gone = gone(&mut w, area);
-    for (case, o) in [
-        ("a placeable", p),
-        ("an item", item),
-        ("an area", area),
-        ("the module", module),
-    ] {
-        let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
-        assert!(set_roam_location(&mut w, o, l).is_empty(), "{case}");
-        assert!(w.creature(o).is_none_or(|c| c.roam.is_none()), "{case}");
-    }
-    for (case, o) in [("a destroyed creature", gone), ("no object", OBJECT_INVALID)] {
-        let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
-        assert!(set_roam_location(&mut w, o, l).is_empty(), "{case}");
-    }
-}
-
-/// When a script sets a creature's roam radius, the creature shall immediately hold the float as given, a zero and a
-/// negative kept, the last call standing. [SetRoamRadius 0x00666AB0: FLD and FSTP at 0x00666AF8-0x00666AFC, no clamp]
-#[test]
-fn a_roam_radius_is_held_as_given() {
-    let (mut w, area) = world();
-    let c = template_creature(&mut w, area, 0, Vec3::ZERO);
-    for r in [7.5, 0.0, -3.0, 1000.0, 4.0, 9.0] {
-        assert!(set_roam_radius(&mut w, c, r).is_empty());
-        assert_eq!(roam_radius(&w, c), r, "{r}");
-    }
-}
-
-/// If a script sets the roam radius of an object that is no creature, or of no object, then the creature shall
-/// immediately change no radius and push nothing. [SetRoamRadius 0x00666AB0: GetCreatureById 0x005D58C0, the JZ at
-/// 0x00666AF6, XOR EAX at 0x00666B02]
-#[test]
-fn a_roam_radius_set_on_no_creature_changes_nothing() {
-    let (mut w, area) = world();
-    let p = placeable(&mut w, area, Vec3::ZERO);
-    let item = object(&mut w, area, ObjectType::Item, "i", Vec3::ZERO);
-    let module = w.module();
-    for (case, o) in [
-        ("a placeable", p),
-        ("an item", item),
-        ("an area", area),
-        ("the module", module),
-    ] {
-        let before = held_roam_radius(&w, o);
+        assert_eq!(roam_location(&mut w, o), empty, "{case}");
+        assert!(set_roam_location(&mut w, o, marker.clone()).is_empty(), "{case}");
         assert!(set_roam_radius(&mut w, o, 12.0).is_empty(), "{case}");
-        assert_eq!(held_roam_radius(&w, o), before, "{case}");
+        assert_eq!(roam_location(&mut w, o), empty, "{case}");
+        assert_eq!(roam_location(&mut w, hero).position, Vec3::new(1.0, 2.0, 3.0), "{case}");
+        assert_eq!(w.creature_data(hero).roam_radius, 9.0, "{case}");
     }
-    let gone = gone(&mut w, area);
-    for (case, o) in [("a destroyed creature", gone), ("no object", OBJECT_INVALID)] {
-        assert!(set_roam_radius(&mut w, o, 12.0).is_empty(), "{case}");
+}
+
+/// SetRoamRadius (0x00666AB0) stores the last float without clamping. CheckRoamDistance (0x006A2D30)
+/// skips radius zero and queues ROAM_DIST_EXCEEDED (97) only beyond a nonzero radius.
+#[test]
+fn the_last_script_radius_controls_the_roam_distance_event() {
+    // (radius, distance from the centre, event count)
+    for (radius, distance, expected) in [
+        (7.5, 7.5, 0),
+        (0.0, 8.0, 0),
+        (-3.0, 0.0, 1),
+        (1000.0, 999.0, 0),
+        (4.0, 5.0, 1),
+        (9.0, 8.0, 0),
+    ] {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, distance));
+        set_roam_radius(&mut w, c, 1.0);
+        assert!(set_roam_radius(&mut w, c, radius).is_empty());
+        assert_eq!(w.creature_data(c).roam_radius, radius);
+        // Start the creature clock, pass the two-second threshold, then run the check.
+        frames(&mut w, &Sight::default(), &[16.0, 2001.0, 16.0]);
+        let count = told(&mut w, c).iter().filter(|e| e.0 == 97).count();
+        assert_eq!(count, expected, "radius {radius}, distance {distance}");
     }
 }

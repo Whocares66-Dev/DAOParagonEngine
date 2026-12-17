@@ -1,11 +1,6 @@
-//! The oracle for paragon-formats' campaign reader: every `.cif` of the install (the campaign's, the add-ins' and the
-//! offers') read both ways, by DAOLib (through paragon-assets) and by `paragon_formats::campaign`, and every value
-//! paragon-assets gives compared. Skipped where there is no install (PARAGON_GAME names another).
-//!
-//! Where the two differ by design: DAOLib reads a variable's value by the value's own type and gives none where it is
-//! unset, where the new reader reads it by the variable's kind as `ReadFromListField17000` (0x00704F60) does; so an
-//! object variable, unset in every file, is none in DAOLib's and OBJECT_INVALID in ours. Text crosses the shim as C
-//! strings, so ours is compared up to its first NUL.
+//! Compare the engine-facing asset view against the fields of the installed game files.
+//! The adapter uses paragon-formats and converts those fields for engine callers.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
 use std::path::{Path, PathBuf};
 
@@ -43,7 +38,7 @@ fn c(text: &str) -> String {
     text.split('\0').next().unwrap_or_default().to_owned()
 }
 
-/// A variable of ours as paragon-assets gives it: its kind as written, and its value read by the value's own type.
+/// ReadFromListField17000 (0x00704F60) reads by variable kind. The asset view represents an unset object as None.
 fn as_theirs((name, value): &(String, Variable)) -> (String, u8, CampaignValue) {
     let (kind, value) = match value {
         Variable::Int(v) => (1, CampaignValue::Int(*v)),
@@ -63,7 +58,7 @@ fn as_theirs((name, value): &(String, Variable)) -> (String, u8, CampaignValue) 
 }
 
 #[test]
-fn every_campaign_file_reads_as_daolib_reads_it() {
+fn campaign_assets_preserve_the_installed_cif_fields() {
     let Some(game) = game() else {
         return;
     };
@@ -74,7 +69,7 @@ fn every_campaign_file_reads_as_daolib_reads_it() {
     let mut bad = Vec::new();
     for path in &files {
         let bytes = std::fs::read(path).expect("read");
-        let theirs = paragon_assets::Campaign::parse(&bytes).expect("DAOLib reads it");
+        let theirs = paragon_assets::Campaign::parse(&bytes).expect("paragon-assets reads it");
         let ours = Campaign::parse(&bytes).expect("ours reads it");
         let mut wrong = Vec::new();
         if theirs.script != c(&ours.script) || theirs.entry_area != c(&ours.entry_area) {

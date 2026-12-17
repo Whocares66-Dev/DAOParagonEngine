@@ -24,21 +24,6 @@ impl rules::Scripts for Installed<'_> {
         ran
     }
 
-    fn plot_flag(&mut self, world: &mut paragon_core::world::World, plot: &str, flag: i32, owner: u32) -> bool {
-        crate::scripting::plots::plot_flag(world, self.install, self.cache, self.talks, plot, flag, owner)
-    }
-
-    fn set_plot_flag(
-        &mut self,
-        world: &mut paragon_core::world::World,
-        plot: &str,
-        flag: i32,
-        value: bool,
-        owner: u32,
-    ) {
-        crate::scripting::plots::set_plot_flag(world, self.install, self.cache, self.talks, plot, flag, value, owner);
-    }
-
     fn release_look_at(
         &mut self,
         world: &mut paragon_core::world::World,
@@ -47,17 +32,6 @@ impl rules::Scripts for Installed<'_> {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
             rules::scene_objects::release_look_at(&mut f.game, creature, None)
         })
-    }
-
-    fn deliver_now(
-        &mut self,
-        world: &mut paragon_core::world::World,
-        receiver: u32,
-        event: paragon_core::scripting::events::EventData,
-    ) {
-        crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
-            f.run_event_script(receiver, event); // DeliverNow's ProcessEvent, 0x0064ADD0
-        });
     }
 
     fn with_game(

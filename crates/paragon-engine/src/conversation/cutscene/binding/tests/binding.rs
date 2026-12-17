@@ -125,7 +125,14 @@ fn bind_tagged(kind: ObjectType, tag: &str, lod: i32, paired: bool) -> (Playing,
     world.put_in_area(hero, area);
     let object = world.add(kind, tag, tag, area, Vec3::X.core());
     crate::scripting::rules::rules_into(&mut ecs, world);
-    crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
+    ecs.init_resource::<Messages<crate::world::rooms::AiUpdateNow>>();
+    let drawing = crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
+    if kind == ObjectType::Placeable {
+        let mut player = AnimationPlayer::default();
+        player.play(AnimationNodeIndex::new(1));
+        ecs.entity_mut(drawing)
+            .insert((AnimationGraphHandle::default(), player));
+    }
     let cut = Cutscene {
         actors: vec![Actor {
             id: 1,
@@ -173,10 +180,46 @@ fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
     assert_eq!(playing.henchmen.bound, [guard]);
 }
 
-/// `EC::Cutscene::Actor::Bind` (0x007E36B0): `BindObject` (`SaveLodState` 0x006952A0) runs before `ForceModelLevel`
-/// (0x007CD160), fixing the vanilla ordering bug (#467). While bound, the creature uses the actor's forced LOD; on
-/// release (`RestoreLodState` 0x006952C0), its pre-cut LOD state is restored instead of keeping the cut's forced
-/// levels.
+/// BindObjectToActor (0x007E30B0) records an object without a drawing. Actor::Bind
+/// (0x007E36B0) still binds that object and a mapped creature suppresses the template figure.
+#[test]
+fn undrawn_objects_are_held_and_restored_by_the_cut() {
+    for kind in [ObjectType::Creature, ObjectType::Placeable] {
+        let mut ecs = World::new();
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let hero = world.hero();
+        world.put_in_area(hero, area);
+        let object = world.add(kind, "guard", "guard", area, BOUND_AT.core());
+        crate::scripting::rules::rules_into(&mut ecs, world);
+        ecs.init_resource::<Messages<crate::world::rooms::AiUpdateNow>>();
+        let mut actor = blank_actor();
+        actor.id = 1;
+        actor.mapping_tag = "guard".into();
+        if kind == ObjectType::Creature {
+            actor.creature = "template".into();
+        }
+        let mut playing = play(cut_of(0.0, vec![actor]));
+        bind_over(&mut ecs, &mut playing);
+        assert_eq!(playing.actors[0].object, Some(object));
+        assert_eq!(playing.actors[0].entity, None);
+        assert!(!playing.actors[0].figure);
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let rules = crate::scripting::rules::rules_mut(&mut ecs);
+        assert!(rules.is_frozen(object));
+        rules.place_mut(object).unwrap().position = FINAL_AT.core();
+        release(&mut queue, playing, rules, None, None);
+        assert!(!rules.is_frozen(object));
+        assert_eq!(rules.place(object).unwrap().position, BOUND_AT.core());
+        queue.apply(&mut ecs);
+    }
+}
+
+/// Improvement over the exe: `EC::Cutscene::Actor::Bind` (0x007E36B0) calls `ForceModelLevel` (0x007CD160, at
+/// 0x007E39C6) before `BindObject` (0x007E3A00, `SaveLodState` 0x006952A0), so the exe saves the forced levels and its
+/// release (`RestoreLodState` 0x006952C0) leaves the creature at the cut's LOD (#467). Paragon saves first: while bound
+/// the creature uses the actor's forced LOD, and the release restores its pre-cut state. The pin of protected
+/// improvement A07.
 #[test]
 fn actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release() {
     use paragon_core::rendering::model_lod_level::{LEVEL_1_UNAVAILABLE, NO_MODEL_LEVEL, forced_unavailable_levels};
@@ -218,9 +261,10 @@ fn actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release() {
     }
 }
 
-/// Across consecutive conversation line cuts sharing a participant, the first bind saves the pre-cut LOD state before
-/// forcing line 1's LOD, the second line's bind updates the forced LOD without clobbering the saved pre-cut state,
-/// and final release restores the original pre-cut LOD state (#467).
+/// Improvement over the exe: across consecutive conversation line cuts sharing a participant, the exe's
+/// `Actor::Bind` (0x007E36B0) forces line 1's LOD before `BindParticipant` (0x007F1E90) saves it, so the end of the
+/// conversation restores the first forced LOD (#467). Paragon's first bind saves the pre-cut state, the second line's
+/// bind changes the forced LOD without clobbering it, and the final release restores the pre-cut state. A07's pin.
 #[test]
 fn consecutive_line_cuts_preserve_pre_cut_lod_across_rebinds() {
     use bevy::ecs::system::RunSystemOnce;
@@ -356,35 +400,16 @@ fn actor_bind_0x007e36b0_a_resolved_waypoint_is_neither_drawn_nor_bound() {
     assert_eq!(playing.henchmen.bound, [mark]);
 }
 
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor mapped to an area's creature (+0x1C0 not -1)
-/// answers that creature's appearance record (the creature's +0x7B0, 0x007CE5BB), never one of a figure of its own,
-/// though its file names a model.
+/// GetAppearanceRecord (0x007CE5A0) prefers the mapped creature, then the actor's own figure.
 #[test]
-fn get_appearance_record_0x007ce5a0_a_mapped_actor_answers_its_creatures_appearance() {
+fn bound_actors_use_the_mapped_appearance_then_their_own() {
     let (answers, creature) = bound_appearances();
-    let (tree, own, entity) = &answers[0];
-    assert_eq!(*entity, Some(creature));
-    assert_eq!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
-    assert_eq!(*own, None, "no figure of its own is made");
-}
-
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with no mapped creature (+0x1C0 is -1) that
-/// has a figure of its own (+0x1E0 set) answers its own record (the actor's +0x1F0, 0x007CE5CB): the figure drawn
-/// from its own model, not the area's creature.
-#[test]
-fn get_appearance_record_0x007ce5a0_an_unmapped_actor_answers_its_own_figures_appearance() {
-    let (answers, creature) = bound_appearances();
+    let mapped = Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER));
+    assert_eq!(answers[0], (mapped, None, Some(creature)));
     let (tree, own, entity) = &answers[1];
     assert!(entity.is_some_and(|e| e != creature));
     assert_eq!(own.as_deref(), Some(FIXTURE_OWN_MODEL));
-    assert_ne!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
-}
-
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with neither a mapped creature nor a figure of
-/// its own answers no record (0x007CE5D2), and `GetHeight` (0x007CE5E0) then gives [`DEFAULT_HEIGHT`].
-#[test]
-fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
-    let (answers, _) = bound_appearances();
+    assert_ne!(*tree, mapped);
     assert_eq!(answers[2], (None, None, None));
     assert_eq!(
         paragon_core::conversation::cutscene::actor::get_height(Acted::default().height),
@@ -571,4 +596,72 @@ fn fx_and_light_bare_models_bind_and_crusts_resolve_targets_out_of_order() {
         ecs.get_entity(mage_entity).is_ok(),
         "mapped target creature survives release"
     );
+}
+
+/// Actor::Bind 0x007E36B0 makes a model for every named actor, then a crust over the target's handle.
+#[test]
+fn crust_binds_over_a_null_camera_or_master() {
+    for (master, model) in [(false, "tools_null"), (true, "base_light"), (false, "")] {
+        let mut ecs = World::new();
+        crate::scripting::rules::rules_into(&mut ecs, paragon_core::world::World::default());
+        let mut playing = play(cut_of(
+            5.0,
+            vec![
+                Actor {
+                    id: 7,
+                    master,
+                    model: model.into(),
+                    ..blank_actor()
+                },
+                Actor {
+                    id: 8,
+                    model: "fx_x".into(),
+                    crust_target: Some(7),
+                    ..blank_actor()
+                },
+            ],
+        ));
+        bind_over(&mut ecs, &mut playing);
+        let crust = playing.actors[1].entity.expect("target actor exists");
+        let effect = ecs.get::<crate::render::vfx::CutsceneEffect>(crust).unwrap();
+        assert_eq!(effect.crust_target, playing.actors[0].entity);
+        if !model.is_empty() {
+            assert!(effect.crust_target.is_some());
+        }
+    }
+}
+
+/// A script cut's state 2 (`CutscenePlayer::Update` 0x007E3D30) runs each bound placeable's `AIUpdate(0)`
+/// (`CCPlaceable::AIUpdate` 0x0074D8C0) after showing every bound object; `BindLookAt` (0x007F2460) takes the
+/// placeable model's trees off (`RemoveAllAnimationTrees` 0x0054D4A0), which `BindObjectToActor` (0x007E30B0) kept by
+/// name, and the teardown (`~CutscenePlayer` 0x007E10A0) puts them back.
+#[test]
+fn a_script_cut_updates_a_bound_placeable_and_gives_back_its_trees() {
+    let (playing, mut world, chest) = bind_tagged(ObjectType::Placeable, "chest", 0, false);
+    let asked: Vec<u32> = world
+        .resource_mut::<Messages<crate::world::rooms::AiUpdateNow>>()
+        .drain()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(asked, [chest], "its AIUpdate asked at once");
+    let entity = playing.actors[0].entity.unwrap();
+    let own = AnimationNodeIndex::new(1);
+    assert!(
+        !world.get::<AnimationPlayer>(entity).unwrap().is_playing_animation(own),
+        "its trees off"
+    );
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    release(
+        &mut queue,
+        playing,
+        crate::scripting::rules::rules_mut(&mut world),
+        None,
+        None,
+    );
+    queue.apply(&mut world);
+    assert!(
+        world.get::<AnimationPlayer>(entity).unwrap().is_playing_animation(own),
+        "its trees back"
+    );
+    assert_eq!(world.get::<AnimationGraphHandle>(entity).unwrap().0, Handle::default());
 }

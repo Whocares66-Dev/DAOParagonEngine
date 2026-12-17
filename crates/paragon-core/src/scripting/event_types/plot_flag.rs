@@ -2,7 +2,6 @@
 //! (`Plots::RunPlotScript` 0x0075BEA0).
 
 use crate::game::data_arrays::{Int, Object, Text};
-use crate::scripting::events::EventData;
 
 /// `EVENT_TYPE_SET_PLOT`.
 pub const SET_PLOT: i32 = 27;
@@ -27,34 +26,3 @@ pub const DEFINED: Int = Int::at(4);
 pub const ENTRY_TYPE: Int = Int::at(5);
 /// The owner object (`SetObject(0, ..)`).
 pub const OWNER: Object = Object::at(0);
-
-/// Arguments for [`plot_script`].
-pub struct PlotScriptArgs<'a> {
-    pub kind: i32,
-    pub caller: u32,
-    pub guid: &'a str,
-    pub resref: &'a str,
-    pub flag: i32,
-    pub value: bool,
-    pub old: bool,
-    pub defined: bool,
-    pub entry_type: i32,
-    pub owner: u32,
-}
-
-/// `Plots::RunPlotScript` (0x0075BEA0): `kind` (`SET_PLOT` or `GET_PLOT`), creator the controlled creature, target
-/// left invalid, strings `[guid, resref]`, ints `[0, flag, value, old, defined, entry_type]`, object 0 `owner`.
-pub fn plot_script(args: PlotScriptArgs<'_>) -> EventData {
-    let mut e = EventData::new(args.kind);
-    e.creator = args.caller;
-    e.data.set(GUID, args.guid.to_owned());
-    e.data.set(RESREF, args.resref.to_owned());
-    e.data.set(RESERVED, 0);
-    e.data.set(FLAG, args.flag);
-    e.data.set(VALUE, i32::from(args.value));
-    e.data.set(OLD, i32::from(args.old));
-    e.data.set(DEFINED, i32::from(args.defined));
-    e.data.set(ENTRY_TYPE, args.entry_type);
-    e.data.set(OWNER, args.owner);
-    e
-}

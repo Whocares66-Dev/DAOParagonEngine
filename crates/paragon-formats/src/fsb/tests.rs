@@ -29,8 +29,8 @@ fn bank(headers: &[Vec<u8>], pad: usize, data: usize) -> Vec<u8> {
     b.extend((headers.len() as u32).to_le_bytes());
     b.extend((table as u32).to_le_bytes());
     b.extend((data as u32).to_le_bytes());
-    b.extend(VERSION.to_le_bytes());
-    b.extend(bank_mode::MPEG_PADDED.to_le_bytes());
+    b.extend(0x0004_0000u32.to_le_bytes());
+    b.extend(0x20u32.to_le_bytes());
     b.extend([0u8; 8]);
     b.extend([0xABu8; 16]);
     for h in headers {
@@ -83,7 +83,7 @@ fn a_bank_gives_its_header_and_each_samples_fields() {
     );
     assert_eq!(
         (bank.header.version, bank.header.mode, bank.header.hash),
-        (VERSION, 0x20, [0xAB; 16])
+        (0x0004_0000, 0x20, [0xAB; 16])
     );
     let voice = &bank.samples[0];
     assert_eq!(
@@ -114,15 +114,15 @@ fn the_samples_bytes_follow_one_another_after_the_headers_and_their_padding() {
         96,
     );
     let bank = Bank::parse(&bytes).unwrap();
-    let start = (HEADER_SIZE + 2 * SAMPLE_HEADER_SIZE + 16) as u64;
-    assert_eq!((bank.samples[0].offset, bank.samples[1].offset), (start, start + 64));
-    let b = bytes_of(&bytes, &bank.samples[1]).unwrap();
-    assert_eq!((b.len(), b[0]), (32, 64));
-    assert_eq!(bytes_of(&bytes[..bytes.len() - 1], &bank.samples[1]), None);
+    // FSB4 has a 48-byte header, two 80-byte sample headers here and 16 bytes of padding.
+    assert_eq!((bank.samples[0].offset, bank.samples[1].offset), (224, 288));
+    assert_eq!(bank.samples[1].size, 32);
+    assert_eq!(bytes[bank.samples[1].offset as usize], 64);
+    assert!(Bank::parse(&bytes[..bytes.len() - 1]).is_err());
 }
 
 /// A caller that reads only the start of a bank's file shall be told from the bank's header how many bytes hold
-/// every sample's header, and the bank read from those bytes and the file's size is the one read from the whole.
+/// every sample's header. paragon-data reads only those bytes and checks the sample against the file size.
 #[test]
 fn a_bank_is_read_from_its_headers_and_its_files_size_alone() {
     let bytes = bank(
@@ -131,11 +131,13 @@ fn a_bank_is_read_from_its_headers_and_its_files_size_alone() {
         64,
     );
     let len = headers_len(&bytes[..HEADER_SIZE]).unwrap();
-    assert_eq!(len, HEADER_SIZE + SAMPLE_HEADER_SIZE + 16);
-    assert_eq!(
-        Bank::parse_headers(&bytes[..len], bytes.len() as u64),
-        Bank::parse(&bytes)
-    );
+    assert_eq!(len, 144);
+    let headers = &bytes[..len];
+    let bank = Bank::parse_headers(headers, 208).unwrap();
+    let sample = &bank.samples[0];
+    assert_eq!((sample.name.as_str(), sample.offset, sample.size), ("a.wav", 144, 64));
+    assert_eq!(sample.sync_points, [0, 5]);
+    assert!(Bank::parse_headers(headers, 207).is_err());
 }
 
 /// Where a sample's header is larger than 80 bytes and goes on with `SYNC`, the sample shall have that many sync
@@ -209,9 +211,15 @@ fn what_is_not_a_whole_bank_this_reads_is_refused() {
 /// a console's or Ogg's, else PCM of 8 bits for that bit and of 16 without it.
 #[test]
 fn a_samples_codec_is_named_by_its_mode_bits() {
-    assert_eq!(codec_of(mode::IMA_ADPCM | mode::MPEG), Codec::ImaAdpcm);
-    assert_eq!(codec_of(mode::MPEG_LAYER_3 | mode::BITS_16), Codec::Mpeg);
-    assert_eq!(codec_of(mode::OGG), Codec::Other);
-    assert_eq!(codec_of(mode::BITS_8 | mode::MONO), Codec::Pcm8);
-    assert_eq!(codec_of(mode::MONO), Codec::Pcm16);
+    // FSOUND mode words in an FSB4 sample header, independent of the reader's masks.
+    for (mode, codec) in [
+        (0x0040_0200, Codec::ImaAdpcm),
+        (0x1000_0010, Codec::Mpeg),
+        (0x0800_0000, Codec::Other),
+        (0x28, Codec::Pcm8),
+        (0x20, Codec::Pcm16),
+    ] {
+        let bytes = bank(&[sample_header("a.wav", 10, 64, mode, 8000, &[])], 0, 64);
+        assert_eq!(Bank::parse(&bytes).unwrap().samples[0].codec, codec, "{mode:#x}");
+    }
 }

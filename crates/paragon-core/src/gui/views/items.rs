@@ -16,7 +16,7 @@ pub struct ItemView {
     pub stack: i32,
     pub cost: i32,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     pub plot: bool,
     /// bitm_base's EquippableSlots, a mask of the equipment slots (`Item.EquippableSlots`).
     pub slots: i32,
@@ -97,6 +97,8 @@ pub struct StoreView {
 
 #[derive(Clone, Debug, Default)]
 pub struct PaperdollView {
+    /// Character files listed by the creation screen (0x007BB090).
+    pub seeded: Vec<crate::game_modes::chargen::gui_paperdoll::CharData>,
     pub camera_mode: i32,
     /// The picture of the figure's head, once there is one.
     pub portrait: Option<String>,
@@ -105,6 +107,21 @@ pub struct PaperdollView {
 }
 
 impl ItemView {
+    /// One of the item's lists emptied (`ArrayFromText`, `Tree::clear_item_list`), here
+    /// if the item is `id`'s and in each rune of it that is.
+    pub fn clear_list(&mut self, id: u32, list: &str) {
+        if self.id == id {
+            match list {
+                "Properties" => self.properties.clear(),
+                "PropertyPowers" => self.powers.clear(),
+                _ => self.runes.clear(),
+            }
+        }
+        for rune in self.runes.iter_mut().flatten() {
+            rune.clear_list(id, list);
+        }
+    }
+
     /// A path below the item's token: the members `CCItem::RegisterDataTree` (0x007546F0) names on the item's data
     /// tree, each the item's attribute as it holds it (the `AddMember` and `SetMemberName` pairs, 0x00754845 to
     /// 0x0075523C), and the object's own (ID, Tag, Name, ObjectID).
@@ -119,7 +136,7 @@ impl ItemView {
             ["StackSize"] => Some(self.stack.to_string()),
             ["Cost"] => Some(self.cost.to_string()),
             ["Unique"] => Some(flag(self.unique)),
-            ["Damaged"] => Some(flag(self.damaged)),
+            ["Damaged"] => Some(self.damaged.to_string()),
             ["MaterialType"] => Some(self.material.to_string()),
             ["EquippableSlots"] => Some(self.slots.to_string()),
             ["MaterialProgression"] => Some(self.material_progress.to_string()),

@@ -66,9 +66,9 @@ pub(super) fn visuals_stopped(w: &mut World) -> Vec<(u32, bool)> {
 
 /// The clips the host was handed to play for an activation, since the last look, taken: (object, animation).
 pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
-    w.take_told::<crate::animation::play::AppearClip>()
+    w.take_told::<crate::animation::play::Played>()
         .into_iter()
-        .map(|c| (c.creature, c.row))
+        .map(|c| (c.object, c.row))
         .collect()
 }
 
@@ -204,14 +204,6 @@ pub(super) fn engine_set_active(w: &mut World, o: u32, on: bool, rows: Option<&c
 /// `o` with a deactivation pending (+0x421), as an animated SetObjectActive leaves it.
 pub(super) fn deactivation_pending(w: &mut World, o: u32) {
     w.activity_mut(o).expect("the object").deactivating = true;
-}
-
-/// `o`'s AI level as stored, and the level `UpdateAILevel` would choose now.
-pub(super) fn ai_levels(w: &World, o: u32) -> (i32, i32) {
-    (
-        crate::ai::ai_level::ai_level(w, o),
-        crate::ai::ai_level::chosen_ai_level(w, o),
-    )
 }
 
 /// The deaths under way the effects manager holds, as (creature, killer, due).

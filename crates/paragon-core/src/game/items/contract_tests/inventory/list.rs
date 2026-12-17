@@ -419,39 +419,6 @@ fn a_re_added_stack_merges_onto_the_entry_that_now_takes_it() {
     assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events);
 }
 
-/// When a list's save is written, the item location shall set its most slots as MaxItems (16226) after its list,
-/// whatever they are (a script's limit, no room, no limit), wherever the struct has the field.
-/// [`ListItemLocation::SaveItemList` 0x007CA810: `SetInt32(0x3F62)` at 0x007CA840, no `HasField` before it]
-#[test]
-fn a_lists_save_writes_its_most_slots_as_max_items() {
-    use crate::save::labels::MAX_ITEMS;
-    use crate::test_support::Fields;
-    use crate::world::state::record::{Label, Value as Field};
-    const SCRIPTS_LIMIT: i32 = 3;
-    let mut g = Bench::new();
-    let chest = g.chest();
-    for (case, slots) in [
-        ("a script's limit", SCRIPTS_LIMIT),
-        ("no room", 0),
-        ("no limit", NO_ITEM_LIMIT),
-    ] {
-        g.w.set_max_slots(chest, slots);
-        let mut save = Fields::template(&[MAX_ITEMS]);
-        g.w.save_max_slots(chest, &mut save);
-        assert_eq!(
-            save.values[&Label::Number(MAX_ITEMS)],
-            Some(Field::Int(slots)),
-            "{case}"
-        );
-    }
-    let mut lacking = Fields::template(&[]);
-    g.w.save_max_slots(chest, &mut lacking);
-    assert!(
-        lacking.set.is_empty(),
-        "a struct whose template lacks the field is left"
-    );
-}
-
 #[test]
 fn displaced_and_unequipped_items_regroup_with_identical_backpack_entries() {
     let mut g = Bench::new();

@@ -33,7 +33,7 @@ fn near(a: f32, b: f32) -> bool {
 /// An angle in degrees, in quarter turns, as `Vector3::ToAngle` (0x004EE570) gives it: by the exe's factor (the
 /// double at 0x00AF0E50, a little over 180 / pi), so a quarter turn is 90.00008.
 fn degrees(quarter_turns: f32) -> f32 {
-    (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
+    std::f32::consts::FRAC_PI_2 * quarter_turns * crate::math::angle::DEGREES_PER_RADIAN
 }
 
 /// effects.gda's rows for the sync effects: each effect type's `Priority` and `Animation`.
@@ -545,7 +545,7 @@ fn play_effect_one_shot_placed_0x007a4d83_fades_in_by_the_placements_share() {
         facing: None,
         percentage,
     };
-    let nearest = PLACED_FADE_SHARE as f32;
+    let nearest = 0.01_f32;
     assert!(!placed_clip_fades(&share(nearest)));
     assert!(placed_clip_fades(&share(f32::from_bits(nearest.to_bits() + 1))));
     assert!(!placed_clip_fades(&share(nearest * 0.5)));
@@ -824,45 +824,28 @@ fn sync_effect_placement_asks_no_ground_height() {
     assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
 }
 
-/// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int
-/// 1 of 1 turns the holder to the effect's float 0; with any other value it turns to its partner.
+/// SyncEffectPlacement reads the facing from float 0 for mode 1 (0x007A6E38)
+/// or vector 2 for mode 2 (0x007A6E58). Other modes face the partner along -Y.
 #[test]
-fn sync_effect_placement_faces_float_0_only_where_int_1_is_1() {
+fn a_sync_effects_facing_mode_selects_the_angle_point_or_partner() {
     let (w, ogre, hero) = ogre_and_hero(2.0);
-    let facing = |int1: i32| {
-        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.set_ints(vec![0, int1]);
-        e.engine.set_floats(vec![degrees(EIGHTH)]);
-        placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
-    };
-    assert_eq!(facing(FACE_FLOAT0), degrees(EIGHTH));
-    for other in [0, 3, -1] {
-        assert!(
-            (facing(other).abs() - 180.0).abs() < 1e-3,
-            "int 1 of {other} faces the ogre, along -y"
-        );
-    }
-}
-
-/// `SyncEffectPlacement` (0x007A6E58..0x007A6E7D): the record's byte +0x31 is `GetInteger(1) == 2` and its point
-/// the effect's vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its
-/// partner.
-#[test]
-fn sync_effect_placement_faces_the_point_only_where_int_1_is_2() {
-    let (w, ogre, hero) = ogre_and_hero(2.0);
-    let facing = |int1: i32| {
-        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.set_ints(vec![0, int1]);
-        e.engine
-            .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
-        placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
-    };
-    assert!(near(facing(FACE_POINT), -degrees(1.0)), "faces the point, along +x");
-    for other in [0, 3, -1] {
-        assert!(
-            (facing(other).abs() - 180.0).abs() < 1e-3,
-            "int 1 of {other} faces the ogre, along -y"
-        );
+    for (by_point, mode) in [(false, 1), (true, 2)] {
+        for int1 in [mode, 0, 3, -1] {
+            let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+            e.engine.set_ints(vec![0, int1]);
+            if by_point {
+                e.engine
+                    .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
+            } else {
+                e.engine.set_floats(vec![degrees(EIGHTH)]);
+            }
+            let facing = placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap();
+            match int1 {
+                1 => assert_eq!(facing, degrees(EIGHTH)),
+                2 => assert!(near(facing, -degrees(1.0)), "along +X"),
+                _ => assert!((facing.abs() - 180.0).abs() < 1e-3, "mode {int1}"),
+            }
+        }
     }
 }
 
@@ -1089,4 +1072,41 @@ fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
     }
     let none = sync_table(None, Some(ATK), Some(TARG), Some(DISTANCE));
     assert_eq!(sync_placement(&none, SYNC_ROW), None);
+}
+
+/// ExecuteEffect 0x007AAC10 keeps the pair on sub-action 51 even after the displayed effect was removed.
+#[test]
+fn replacing_a_sync_pose_releases_both_halves() {
+    use crate::game::Game;
+    use crate::game::effects::animation::{begin_execute_effect, show_top_effect};
+    let (mut w, ogre, hero) = ogre_and_hero(1.0);
+    let rows =
+        crate::test_support::TableRows::default()
+            .with(&EFFECT_ROWS)
+            .float(TABLE_SYNC_ABILITIES, "Percentage", 1, 1.0);
+    w.effects_mut(hero).unwrap().push(effect(TYPE_GRABBED, ogre, 1, hero));
+    w.effects_mut(ogre).unwrap().push(effect(TYPE_GRABBING, ogre, 1, hero));
+    for id in [hero, ogre] {
+        w.orders_mut(id)
+            .unwrap()
+            .commands
+            .push_back(crate::game::commands::CommandData {
+                kind: crate::game::commands::EXECUTE_EFFECT,
+                ..Default::default()
+            });
+        assert!(begin_execute_effect(&mut w, id));
+        show_top_effect(&mut Game::new(&mut w, &rows, None), id);
+    }
+    assert_eq!(w.sync_align(hero).unwrap().bound, Some(ogre));
+    let r = w.sync_align_mut(hero).unwrap().record_mut();
+    r.creature = Some(ogre);
+    r.a = Some(3);
+    r.b = Some(1);
+    r.rate = 4.0;
+    *w.effects_mut(hero).unwrap() = vec![effect(TYPE_OVERWHELMED, ogre, 0, hero)].into();
+    show_top_effect(&mut Game::new(&mut w, &rows, None), hero);
+    assert_eq!(w.sync_align(hero).unwrap().bound, None);
+    assert_eq!(w.sync_align(ogre).unwrap().bound, None);
+    assert_eq!(w.sync_align(hero).unwrap().record().unwrap().rate, -10.0);
+    assert!(w.effects(ogre).unwrap().valid().next().is_none());
 }

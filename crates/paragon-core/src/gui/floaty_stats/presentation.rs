@@ -40,9 +40,10 @@ pub const ARROW_OTHER: i32 = 1;
 
 /// `OffscreenIndicatorFloaty::Update` (0x00765210, 0x00765283-0x007652E6): a creature's arrow's type, and whether it
 /// shows. It shows only in combat (`GetGameMode` 1), and a party member's only with the tactical camera too (the
-/// explore controller's slot 0x3C, 0x0076EF50: its +0x90).
-pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
-    let combat = mode == GameMode::Combat;
+/// explore controller's slot 0x3C, 0x0076EF50: its +0x90). Only the controlled creature's area is considered.
+/// No visible byte is read (0x00765255-0x007652E6), so a hidden creature still gets its arrow.
+pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool, same_area: bool) -> (i32, bool) {
+    let combat = same_area && mode == GameMode::Combat;
     if party {
         (ARROW_PARTY, combat && tactical)
     } else {
@@ -73,50 +74,26 @@ pub const APPEARANCE_HEIGHT: f32 = 1.8;
 mod tests {
     use super::*;
 
-    /// 0x0063BFD4: a depth at or inside s_depthNear clamps t to 0, so the Lerp gives s_scaleNear, full size.
-    ///
-    /// 0x0063BFE3: a depth at or beyond s_depthFar clamps t to 1, so the Lerp gives s_scaleFar, two thirds.
-    ///
-    /// 0x0063BF80 then 0x0063BF60: between the depths t = (depth - near) / (far - near) unclamped, and the scale is
-    /// near + t * (far - near): 1 at 5 m falling linearly to 2/3 at 30 m.
-    ///
-    /// 0x00C00B18..0x00C00B24: the statics 0x0063BFA0 reads are 5 m and 30 m for the depths, 1 and 0x3F2AAAAB for
-    /// the scales.
-    ///
-    /// 0x0063BFA0: t is clamped before the Lerp, so the scale never rises with depth and stays within 2/3..1.
+    /// CalcDistanceScale (0x0063BFA0) clamps to full size through 5 m and to two thirds
+    /// (0x3F2AAAAB) from 30 m. Intermediate depths interpolate linearly.
     #[test]
     fn the_scale_falls_from_full_size_to_two_thirds_between_the_depths() {
-        {
-            assert_eq!(distance_scale(FLOATY_DEPTH_NEAR), FLOATY_SCALE_NEAR);
-            assert_eq!(distance_scale(2.0), FLOATY_SCALE_NEAR);
-            assert_eq!(distance_scale(0.0), FLOATY_SCALE_NEAR);
-            assert_eq!(distance_scale(-3.0), FLOATY_SCALE_NEAR);
+        let far = f32::from_bits(0x3F2A_AAAB);
+        for depth in [-3.0, 0.0, 2.0, 5.0] {
+            assert_eq!(distance_scale(depth), 1.0, "{depth}");
         }
-        {
-            assert!((distance_scale(FLOATY_DEPTH_FAR) - FLOATY_SCALE_FAR).abs() < 1e-6);
-            assert!((distance_scale(90.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
-            assert!((distance_scale(1000.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
-            assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
+        for depth in [30.0, 90.0, 1000.0] {
+            assert_eq!(distance_scale(depth), far, "{depth}");
         }
-        {
-            assert!((distance_scale(17.5) - 5.0 / 6.0).abs() < 1e-6);
-            assert!((distance_scale(10.0) - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
-            assert!((distance_scale(25.0) - (1.0 - 0.8 / 3.0)).abs() < 1e-6);
+        for (depth, expected) in [(10.0, 14.0 / 15.0), (17.5, 5.0 / 6.0), (25.0, 11.0 / 15.0)] {
+            assert!((distance_scale(depth) - expected).abs() < 1e-6, "{depth}");
         }
-        {
-            assert_eq!(FLOATY_DEPTH_NEAR, 5.0);
-            assert_eq!(FLOATY_DEPTH_FAR, 30.0);
-            assert_eq!(FLOATY_SCALE_NEAR, 1.0);
-            assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
-        }
-        {
-            let mut last = f32::INFINITY;
-            for step in -10..=100 {
-                let s = distance_scale(step as f32 * 0.5);
-                assert!(s <= last);
-                assert!((FLOATY_SCALE_FAR - 1e-6..=FLOATY_SCALE_NEAR).contains(&s));
-                last = s;
-            }
+        let mut last = f32::INFINITY;
+        for step in -10..=100 {
+            let s = distance_scale(step as f32 * 0.5);
+            assert!(s <= last);
+            assert!((far..=1.0).contains(&s));
+            last = s;
         }
     }
 
@@ -129,44 +106,36 @@ mod tests {
         }
     }
 
-    /// 0x00765290-0x007652DE: the type is 0 for a party member, 1 for any other creature, in every mode and view.
-    ///
-    /// 0x007652D6-0x007652E6: another creature's arrow shows in combat (mode 1) and in no other mode; its branch makes
-    /// no slot 0x3C call, so tactical or not it is the same.
-    ///
-    /// 0x00765299-0x007652BE: a party member's arrow shows only in combat with the tactical camera.
+    /// OffscreenIndicatorFloaty::Update (0x00765210) shows the party's type 0 only
+    /// in tactical combat. Other creatures get type 1 throughout combat.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_the_type_and_when_the_arrow_shows() {
-        {
-            for mode in MODES {
-                for tactical in [false, true] {
-                    assert_eq!(arrow_kind_and_shows(true, mode, tactical).0, ARROW_PARTY);
-                    assert_eq!(arrow_kind_and_shows(false, mode, tactical).0, ARROW_OTHER);
-                }
+        for mode in [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::PartyPicker,
+        ] {
+            for tactical in [false, true] {
+                assert_eq!(
+                    arrow_kind_and_shows(true, mode, tactical, true),
+                    (0, false),
+                    "{mode:?} {tactical}"
+                );
+                assert_eq!(
+                    arrow_kind_and_shows(false, mode, tactical, true),
+                    (1, false),
+                    "{mode:?} {tactical}"
+                );
             }
-            assert_eq!((ARROW_PARTY, ARROW_OTHER), (0, 1));
         }
-        {
-            for mode in MODES {
-                for tactical in [false, true] {
-                    assert_eq!(
-                        arrow_kind_and_shows(false, mode, tactical).1,
-                        mode == GameMode::Combat,
-                        "{mode:?} {tactical}"
-                    );
-                }
-            }
-        }
-        {
-            for mode in MODES {
-                for tactical in [false, true] {
-                    assert_eq!(
-                        arrow_kind_and_shows(true, mode, tactical).1,
-                        mode == GameMode::Combat && tactical,
-                        "{mode:?} {tactical}"
-                    );
-                }
-            }
+        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, false, true), (0, false));
+        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, true, true), (0, true));
+        for tactical in [false, true] {
+            assert_eq!(arrow_kind_and_shows(false, GameMode::Combat, tactical, true), (1, true));
         }
     }
 
@@ -188,16 +157,6 @@ mod tests {
     #[test]
     fn size_from_apr_base_0x00748a40_a_found_zero_height_stands() {
         assert_eq!(creature_height(Some(0.0)), 0.0);
-        assert_eq!(creature_height(None), APPEARANCE_HEIGHT);
+        assert_eq!(creature_height(None), 1.8);
     }
-
-    const MODES: [GameMode; 7] = [
-        GameMode::Invalid,
-        GameMode::Explore,
-        GameMode::Combat,
-        GameMode::Dead,
-        GameMode::Gui,
-        GameMode::Dialog,
-        GameMode::Cutscene,
-    ];
 }

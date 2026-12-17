@@ -1,4 +1,3 @@
-use super::event::{COMPLEX_EVENT, SIMPLE_EVENT};
 use super::*;
 
 /// A project's bytes, built field by field.
@@ -45,7 +44,7 @@ impl Build {
     fn head(name: &str) -> Self {
         Self::default()
             .raw(b"FEV1")
-            .u32(VERSION)
+            .u32(0x003A_0000)
             .u32(20)
             .u32(21)
             .text(name)
@@ -121,12 +120,12 @@ fn sample() -> Vec<u8> {
         .u32(0)
         .u32(0)
         .u32(1)
-        .event_head(SIMPLE_EVENT, "one", 1)
+        .event_head(16, "one", 1)
         .instance()
         .u32(1)
         .text("VOambient")
         // the group's own event
-        .event_head(COMPLEX_EVENT, "two", 1)
+        .event_head(8, "two", 1)
         .u16(9) // layer flags
         .i16(-2) // priority
         .i16(0) // parameter
@@ -192,26 +191,32 @@ fn a_project_gives_its_banks_categories_and_events_by_path_in_file_order() {
         (project.categories.name.as_str(), project.categories.volume),
         ("master", 1.0)
     );
-    assert!(project.categories.find("master").is_some() && project.categories.find("vo").is_none());
     let paths: Vec<_> = project.events().into_iter().map(|e| e.path).collect();
     assert_eq!(paths, ["proj/VO/deep/one", "proj/VO/two"]);
-    assert_eq!(project.event("proj/VO/two").map(|e| e.category.as_str()), Some("music"));
-    assert_eq!(project.event("proj/vo/two"), None);
+    assert_eq!(project.groups[0].events[0].category, "music");
     assert_eq!(project.trailer, b"comp\0\0\0\0");
 }
 
 #[test]
-fn event_lookup_preserves_slashes_in_names_and_uses_the_first_matching_path() {
+fn event_listing_keeps_duplicate_paths_in_subgroup_first_order() {
     let mut project = Project::parse(&sample()).unwrap();
     project.name = "audio/proj".into();
     let top = &mut project.groups[0];
     top.events[0].name = "deep/one".into();
 
-    let path = "audio/proj/VO/deep/one";
+    // paragon-data's Project::position takes the first match in this listing.
     let events = project.events();
-    assert_eq!(events.iter().filter(|event| event.path == path).count(), 2);
-    assert!(std::ptr::eq(project.event(path).unwrap(), events[0].event));
-    assert!(project.event("audio/proj/VO/dee/one").is_none());
+    let listed: Vec<_> = events
+        .iter()
+        .map(|e| (e.path.as_str(), e.event.category.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("audio/proj/VO/deep/one", "VOambient"),
+            ("audio/proj/VO/deep/one", "music")
+        ]
+    );
 }
 
 /// A simple event shall be read as one layer of one instance with no controlling parameter, no parameters and no
@@ -219,11 +224,17 @@ fn event_lookup_preserves_slashes_in_names_and_uses_the_first_matching_path() {
 #[test]
 fn a_simple_event_is_one_layer_of_one_instance() {
     let project = Project::parse(&sample()).unwrap();
-    let one = project.event("proj/VO/deep/one").unwrap();
+    let one = &project.groups[0].groups[0].events[0];
     assert!(one.simple);
     assert_eq!(
-        (one.volume, one.max_playbacks, one.fade_in_ms, one.fade_out_ms),
-        (0.5, 3, 100, 200)
+        (
+            one.volume,
+            one.priority,
+            one.max_playbacks,
+            one.fade_in_ms,
+            one.fade_out_ms
+        ),
+        (0.5, 41, 3, 100, 200)
     );
     assert_eq!((one.min_distance, one.max_distance, one.mode), (1.0, 40.0, 0x10));
     assert_eq!(one.guid, [7; 16]);
@@ -246,7 +257,7 @@ fn a_simple_event_is_one_layer_of_one_instance() {
 #[test]
 fn a_complex_events_parameters_and_envelopes_are_read_whole() {
     let project = Project::parse(&sample()).unwrap();
-    let two = project.event("proj/VO/two").unwrap();
+    let two = &project.groups[0].events[0];
     assert!(!two.simple);
     let time = &two.parameters[0];
     assert_eq!(
@@ -294,7 +305,7 @@ fn a_user_property_is_an_integer_a_float_or_a_text_by_its_type() {
             value: PropertyValue::Integer(1)
         }]
     );
-    let two = project.event("proj/VO/two").unwrap();
+    let two = &project.groups[0].events[0];
     assert_eq!(
         two.property("UseMaxPlaybacksFix").map(|p| &p.value),
         Some(&PropertyValue::Integer(1))
@@ -381,7 +392,8 @@ fn definitions_templates_and_reverbs_follow_the_groups() {
         (template.pitch_randomization, template.position_randomization),
         (0.2, 3.0)
     );
-    let definition = project.definition("/vo/line").unwrap();
+    let definition = &project.definitions[0];
+    assert_eq!(definition.name, "/vo/line");
     assert_eq!(definition.template, 0);
     assert_eq!(
         definition.entries,
@@ -454,7 +466,7 @@ fn what_is_not_a_whole_fev1_project_is_refused() {
 fn a_count_the_file_cannot_hold_is_refused() {
     let banks = Build::default()
         .raw(b"FEV1")
-        .u32(VERSION)
+        .u32(0x003A_0000)
         .u32(0)
         .u32(0)
         .text("p")
@@ -464,7 +476,7 @@ fn a_count_the_file_cannot_hold_is_refused() {
     assert_eq!(Project::parse(&banks).unwrap_err().what, "the bank count");
     let name = Build::default()
         .raw(b"FEV1")
-        .u32(VERSION)
+        .u32(0x003A_0000)
         .u32(0)
         .u32(0)
         .u32(u32::MAX)
@@ -478,7 +490,7 @@ fn a_count_the_file_cannot_hold_is_refused() {
         .u32(0)
         .u32(0)
         .u32(1)
-        .event_head(COMPLEX_EVENT, "e", 1)
+        .event_head(8, "e", 1)
         .u16(0)
         .i16(0)
         .i16(-1)
@@ -518,7 +530,7 @@ fn an_unknown_type_word_is_refused() {
         "an event's type (8 or 16)"
     );
     assert_eq!(
-        Project::parse(&event(SIMPLE_EVENT, 2)).unwrap_err().what,
+        Project::parse(&event(16, 2)).unwrap_err().what,
         "a simple event's layer count (1)"
     );
     let property = Build::head("p").u32(1).text("g").u32(1).text("n").u32(3).zeros(64).0;
@@ -538,34 +550,4 @@ fn an_unknown_type_word_is_refused() {
         .zeros(64)
         .0;
     assert_eq!(Project::parse(&entry).unwrap_err().what, "an entry's type (0, 1 or 2)");
-}
-
-/// A parameter name that starts with `#` and has a colon shall be an order to the game: its kind between the two,
-/// its fields after the colon cut at commas, each trimmed of spaces and tabs; any other name is none.
-#[test]
-fn a_parameter_name_with_a_hash_and_a_colon_is_an_order() {
-    assert_eq!(
-        directive_of("#duck:ambient,1000,66,2000,-4"),
-        Some(Directive {
-            kind: "duck".into(),
-            fields: ["ambient", "1000", "66", "2000", "-4"].map(String::from).to_vec()
-        })
-    );
-    assert_eq!(
-        directive_of("#music: bhm_mage_end ,\t1"),
-        Some(Directive {
-            kind: "music".into(),
-            fields: vec!["bhm_mage_end".into(), "1".into()]
-        })
-    );
-    assert_eq!(
-        directive_of("#pause:"),
-        Some(Directive {
-            kind: "pause".into(),
-            fields: vec![String::new()]
-        })
-    );
-    assert_eq!(directive_of("time"), None);
-    assert_eq!(directive_of("#nocolon"), None);
-    assert_eq!(directive_of(""), None);
 }

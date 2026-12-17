@@ -169,8 +169,8 @@ pub(super) fn attach(
     pen.turn(params, &install.0, false, |d| finish_area(d, area, drawn, finished));
 }
 
-/// The area shown drawn, in its load's order: its placeables by their models (one with none that a save kept as an
-/// entity with no mesh; one with none the area alone places is not placed), then its creatures not made already.
+/// The area shown drawn, in its load's order: its placeables by their models (one with none as an entity with no mesh),
+/// then its creatures not made already.
 fn draw_area(
     d: &mut Drawing,
     area: &Area,
@@ -188,8 +188,7 @@ fn draw_area(
                 drawn += count;
                 Some(entity)
             }
-            None if placed.saved.is_some() => Some(d.place(format!("placeable {}", placed.template), placed)),
-            None => None,
+            None => Some(d.place(format!("placeable {}", placed.template), placed)),
         });
     }
     let mut creatures = Vec::with_capacity(area.creatures.len());
@@ -222,7 +221,6 @@ pub(super) enum Finish {
         /// Its index among the area's creatures.
         index: usize,
         object: u32,
-        equipped: Option<crate::world::level::redraw::DrawnEquipped>,
         row: Option<i32>,
         /// What its figure was drawn in ([`DrawnIn`](crate::world::level::redraw::DrawnIn)): what its template's read
         /// equipped it with, or, for one a save or an area left before restores, what it was restored in.
@@ -257,25 +255,16 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
             Finish::Creature {
                 index,
                 object,
-                equipped,
                 row,
                 worn,
             } => {
                 let (Some((entity, built)), Some(placed)) = (creatures[index].take(), area.creatures.get(index)) else {
                     continue;
                 };
-                if let Some(equipped) = equipped {
-                    d.commands.entity(entity).insert(equipped);
-                }
                 if let Some(worn) = worn {
                     d.commands
                         .entity(entity)
                         .insert(crate::world::level::redraw::DrawnIn(worn));
-                }
-                if let Some(row) = row {
-                    d.commands
-                        .entity(entity)
-                        .insert(crate::scripting::performer::play_rows::StartRow(row));
                 }
                 d.commands
                     .entity(entity)
@@ -283,7 +272,13 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                 if !placed.active {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }
-                d.animate_creature(entity, placed, &built);
+                d.animate_body(
+                    entity,
+                    placed.at,
+                    placed.turn,
+                    &built,
+                    Some(row.unwrap_or(crate::creature::clipset::PAUSE_ROW)),
+                );
             }
         }
     }

@@ -1,15 +1,5 @@
 use super::*;
 
-/// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409, 0x00753411, 0x00753420),
-/// whatever the extension is, and keeps one without a dot whole (rfind's npos).
-#[test]
-fn read_display_0x007532e0_cuts_an_icon_at_its_last_dot() {
-    assert_eq!(icon_name("it_sword.dds"), "it_sword");
-    assert_eq!(icon_name("it_sword.tga"), "it_sword");
-    assert_eq!(icon_name("it.sword.dds"), "it.sword");
-    assert_eq!(icon_name("it_sword"), "it_sword");
-}
-
 fn fields() -> TemplateFields {
     TemplateFields {
         icon: Some("it_sword.dds".into()),
@@ -43,7 +33,13 @@ fn read_display_0x007532e0_writes_the_templates_icon_or_bitm_bases() {
     read_display(None, |_| Some("bitm".into()), &mut out);
     assert_eq!(out, callers());
 
-    for (icon, expected) in [("it.sword.tga", "it.sword"), ("it_sword", "it_sword")] {
+    for (icon, expected) in [
+        ("it_sword.dds", "it_sword"),
+        ("it_sword.tga", "it_sword"),
+        ("it.sword.dds", "it.sword"),
+        ("it.sword.tga", "it.sword"),
+        ("it_sword", "it_sword"),
+    ] {
         let mut out = callers();
         let t = TemplateFields {
             icon: Some(icon.into()),

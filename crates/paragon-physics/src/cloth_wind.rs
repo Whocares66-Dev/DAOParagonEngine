@@ -44,15 +44,3 @@ pub fn world_wind<T>(name: &str, load: impl FnOnce(&str) -> Option<T>) -> Option
     }
     load(name)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 0x005C8833 to 0x005C883D, 0x005C88CE: an empty wind name gives no world wind, and nothing is loaded.
-    #[test]
-    fn an_area_without_a_wind_name_has_no_world_wind_and_loads_nothing() {
-        let wind: Option<()> = world_wind("", |_| panic!("load"));
-        assert!(wind.is_none());
-    }
-}

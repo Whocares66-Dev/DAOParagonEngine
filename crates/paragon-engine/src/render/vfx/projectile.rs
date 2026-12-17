@@ -220,17 +220,6 @@ mod tests {
         assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 3.0 * STEP);
     }
 
-    /// Below ImpactTimeout the projectile stays and its cessation does not begin (the `JP` at 0x007E6C94).
-    #[test]
-    fn update_impact_timer_below_the_timeout_begins_no_cessation() {
-        let mut ecs = world();
-        let arrow = arrived(&mut ecs, 1.0);
-        run(&mut ecs, STEP, 15);
-        let l = ecs.get::<Landed>(arrow).unwrap();
-        assert_eq!(l.ceasing, None);
-        assert_eq!(l.t, 15.0 * STEP);
-    }
-
     /// The timer reaching ImpactTimeout exactly begins the cessation (`FCOMPP`, `TEST AH, 0x41` at 0x007E6C8D: equal
     /// counts), as does passing it.
     #[test]
@@ -239,6 +228,7 @@ mod tests {
         let exact = arrived(&mut ecs, 1.0);
         let past = arrived(&mut ecs, 1.0 - STEP / 2.0);
         run(&mut ecs, STEP, 15);
+        assert_eq!(ecs.get::<Landed>(exact).unwrap().t, 15.0 * STEP);
         assert_eq!(ecs.get::<Landed>(exact).unwrap().ceasing, None);
         assert_eq!(ecs.get::<Landed>(past).unwrap().ceasing, None);
         run(&mut ecs, STEP, 1);

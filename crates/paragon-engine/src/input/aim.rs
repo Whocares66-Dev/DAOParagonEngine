@@ -9,9 +9,9 @@
 //!   the aim ([`perform_ability`]).
 //! - **The click** (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0, the select button's release, bound in the
 //!   valid-target context alone; input/clicks.rs): a portrait's creature (`GUITargetedPlayer` 0x00C35FF0) is used on if
-//!   `valid_target` takes it, else nothing; otherwise the cursor object if taken; otherwise, wherever the pick met
-//!   something, at its point with no target, a cone's point brought within its range of the caster. Nothing under the
-//!   cursor at all: the aim stays ([`perform_on_target_under_cursor`]).
+//!   `valid_target` takes it, else nothing; otherwise the cursor object if taken; otherwise, where the pick met ground
+//!   (the record, which an object never is), at its point with no target, a cone's point brought within its range of
+//!   the caster. No ground record: the aim stays ([`perform_on_target_under_cursor`]).
 //! - **Paused**: the mode's update runs paused as unpaused, so the aim, its mark and its click all work paused; the
 //!   command waits in the queue.
 //!
@@ -20,7 +20,7 @@
 //! objects' +0x42E, which `UpdateGlow` lights, glow.rs) is marked ([`update_aim`]).
 //!
 //! Open on #169: BeginTargeting's option test (ClientOptions +0x614, which shows "Target Required" instead) taken as
-//! off; the pick's point on an object taken as the object's position; the room's creature query taken as every
+//! off; the room's creature query taken as every
 //! creature of the area within the radius and 5 m.
 
 use crate::input::controls::UnderCursor;
@@ -59,7 +59,6 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<AimArea>().add_systems(
         Update,
         (
-            take_script_request,
             perform_on_selected,
             aim_area.pipe(update_aim).run_if(
                 |input: Option<Res<paragon_core::input::InputState>>, area: Res<AimArea>| {
@@ -131,30 +130,6 @@ pub fn perform_ability(
     }
 }
 
-/// A script's `RequestTarget` begun as the aim, in the frame it was asked (core's `begin_requested_targeting`).
-/// The state is borrowed to write only in a frame that has a request.
-fn take_script_request(
-    mut interface: ResMut<paragon_core::gui::Interface>,
-    mut input: ResMut<paragon_core::input::InputState>,
-) {
-    if interface.target_request.is_some() {
-        input.begin_requested_targeting(&mut interface);
-    }
-}
-
-/// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none
-/// for the ground) at `point`, run at once on its receiver, and the aim ended.
-fn deliver_target_event(
-    world: &mut paragon_core::world::World,
-    request: &paragon_core::gui::explore_targeting::ScriptTarget,
-    target: u32,
-    point: Vec3,
-) {
-    let event = request.build_target_event(world, target, point.core());
-    world.deliver_now(request.receiver, event, request.own_script().map(str::to_owned));
-    world.input_mut().aim.end();
-}
-
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event
 /// delivered.
 fn pick_for_aim(
@@ -168,9 +143,8 @@ fn pick_for_aim(
 ) {
     match &aim.script {
         Some(request) => {
-            // An object's pick carries the object's position (+0x120); the ground's has none of an object.
-            let at = point.or_else(|| world.place(target).map(|o| o.position.glam()));
-            deliver_target_event(world, request, target, at.unwrap_or_default());
+            request.deliver_target_event(world, target, point.map(ToCore::core));
+            world.input_mut().aim.end();
         }
         None => use_ability(
             world,
@@ -186,11 +160,11 @@ fn pick_for_aim(
     }
 }
 
-/// `PerformAbilityOnPlayerMessage` (0x00711940, a party member by id: a portrait's) and
-/// `PerformAbilityOnSelectedTargetMessage` (0x00711A00, `g_selectedTarget`): the aim picks the object where
-/// `ValidTarget` takes it for the aim's target type (`GetAimTargetType`), as the click on it does (0x007116C0): the
-/// ability used on it (its point the zero vector), or the script's event delivered with the object's position. Nothing
-/// where no aim is up, or the object is not there or not taken.
+/// Part of `PerformAbilityOnPlayerMessage` (0x00711940, a party member by id: a portrait's) and of
+/// `PerformAbilityOnSelectedTargetMessage` (0x00711A00, `g_selectedTarget`), core's choice carried out: the aim picks
+/// the object where `ValidTarget` takes it for the aim's target type (`GetAimTargetType`), as the click on it does
+/// (0x007116C0): the ability used on it (its point the zero vector), or the script's event delivered with the object's
+/// position. Nothing where no aim is up, or the object is not there or not taken.
 pub fn perform_on_object(
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -233,9 +207,10 @@ fn perform_on_selected(
     }
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data:
-/// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
-fn use_ability(
+/// Part of `GameModeExplore::UseAbility` (0x00711680): core's `input::aim::use_ability` with the install's scripts and
+/// data: the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim
+/// ended. The quickbar's and the aim's picks and the remote control's player orders call it.
+pub(crate) fn use_ability(
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
@@ -247,13 +222,20 @@ fn use_ability(
     point: Option<Vec3>,
 ) {
     let order = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::input::aim::use_ability(&mut f.game, ability, caster, item, target, point.core())
+        paragon_core::gui::explore_actions::game_mode_explore_use_ability(
+            &mut f.game,
+            ability,
+            caster,
+            item,
+            target,
+            point.core(),
+        )
     });
     info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
 
-/// Where the pick met something (the record +0xD0's point, game axes): the ground met, or an object's position
-/// (INFERRED: the record's point on an object).
+/// Where the aim's mark is placed (`UpdateAim` 0x00710F80): the cursor object's position (+0x120), else the ground
+/// record's point (+0xD0), game axes.
 fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec3> {
     match *under {
         UnderCursor::Ground { at, .. } => Some(at),
@@ -262,8 +244,9 @@ fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec
     }
 }
 
-/// `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): the aim's pick of what is under the cursor, a portrait's
-/// creature (`portrait`, `GUITargetedPlayer`) first (core's `perform_ability_on_target_under_cursor_message`).
+/// Part of `PerformAbilityOnTargetUnderCursorMessage` (0x007116C0): core's choice
+/// (`perform_ability_on_target_under_cursor_message`) of what is under the cursor, a portrait's creature (`portrait`,
+/// `GUITargetedPlayer`) first, carried out.
 pub fn perform_on_target_under_cursor(
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -285,7 +268,7 @@ pub fn perform_on_target_under_cursor(
         aim.reach,
         portrait,
         under.object(),
-        pick_point(under, w).map(ToCore::core),
+        under.ground().map(|(at, _)| at.core()),
     );
     let (target, point) = match picked {
         Some(CursorPick::Object(id)) => (id, None),
@@ -296,12 +279,11 @@ pub fn perform_on_target_under_cursor(
     pick_for_aim(world, install, cache, talks, &aim, target, point);
 }
 
-/// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area, read from the rules ([`update_aim`]
-/// keeps them).
+/// Part of `UpdateAim` (0x00710F80) and of `MarkAimedArea` (0x00710B90): the host's inputs to core's `update_aim` and
+/// `mark_aimed_area`, the mark and what is inside the area read from them ([`update_aim`] keeps them).
 fn aim_area(
     world: &World,
     install: Res<crate::world::level::Install>,
-    over: Res<crate::ui::hud::PointerOverGui>,
     under: Res<UnderCursor>,
     ground: Option<Res<crate::movement::ground::Ground>>,
 ) -> (Option<Mark>, Vec<u32>) {
@@ -313,10 +295,8 @@ fn aim_area(
         .aim
         .aim()
         .and_then(|aim| {
-            let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-            let object = under.object();
             let good =
-                paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
+                paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, under.object(), pointed(&under));
             let me = w.place(paragon_core::game::party::selection::controlled(w.party_state()))?;
             let at = pick_point(&under, w).unwrap_or_default();
             let reach = (aim.ability != 0).then_some(aim.reach);
@@ -334,7 +314,6 @@ fn aim_area(
             let query = Some(
                 ground
                     .as_deref()
-                    .and_then(crate::movement::ground::Ground::walk)
                     .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| {
                         g.seen_from(g.room_at(mark.at.to_array()))
                     }),
@@ -364,21 +343,8 @@ fn update_aim(In((mark, inside)): In<(Option<Mark>, Vec<u32>)>, mut area: ResMut
 }
 
 /// The cursor's name while aiming (core's `aim_cursor_name`, 0x0070F600), from what the pick answered.
-pub fn cursor_name(
-    w: &paragon_core::world::World,
-    aim: &Aim,
-    under: &UnderCursor,
-    portrait: Option<u32>,
-    pressed: bool,
-) -> String {
-    paragon_core::gui::explore_targeting::aim_cursor_name(
-        w,
-        aim.shape,
-        aim.target_type,
-        pointed(under),
-        portrait,
-        pressed,
-    )
+pub fn cursor_name(w: &paragon_core::world::World, aim: &Aim, under: &UnderCursor, pressed: bool) -> String {
+    paragon_core::gui::explore_targeting::aim_cursor_name(w, aim.shape, aim.target_type, pointed(under), pressed)
 }
 
 /// What the pick answered, as core's aim rules read it.
@@ -396,7 +362,6 @@ mod tests {
     use super::*;
     use crate::scripting::ScriptCache;
     use crate::world::level::Install;
-    use bevy::ecs::system::RunSystemOnce;
     use paragon_core::game::combat::ability::TARGET_GROUND;
     use paragon_core::scripting::commands::names::{ENABLEV_EVENT, GET_LOCAL_INT, REQUEST_TARGET, SET_LOCAL_INT};
     use paragon_core::scripting::machine::{Machine, Op, Pair, Script};
@@ -469,11 +434,11 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = receiver;
         crate::scripting::with_world_functions(&mut w, &install, &cache, None, |f| machine.run(&request, f)).unwrap();
-        w.ecs_mut().run_system_once(take_script_request).unwrap();
         assert!(w.input().aim.aim().is_some());
         let ground = UnderCursor::Ground {
             at: Vec3::X,
             walkable: true,
+            can_move: true,
         };
         perform_on_target_under_cursor(&mut w, &install, &cache, None, &ground, None);
         assert!(w.input().aim.aim().is_none());
@@ -481,12 +446,9 @@ mod tests {
     }
 
     #[test]
-    fn request_target_respects_the_receivers_disabled_event() {
-        assert_eq!(ground_pick(1001, false), [0, 0]);
-    }
-
-    #[test]
-    fn request_target_notifies_the_listener_after_the_receiver() {
-        assert_eq!(ground_pick(3, true), [1, 2]);
+    fn ground_pick_respects_disabled_events_and_notifies_receiver_before_listener() {
+        for (event, enabled, seen) in [(1001, false, [0, 0]), (3, true, [1, 2])] {
+            assert_eq!(ground_pick(event, enabled), seen, "event {event}");
+        }
     }
 }

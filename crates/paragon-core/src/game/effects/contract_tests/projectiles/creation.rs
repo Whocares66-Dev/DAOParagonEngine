@@ -226,7 +226,7 @@ fn a_loaded_model_gives_the_flight_its_length_and_width() {
     assert_eq!((flight.length, flight.width), (0.9, 0.2));
 }
 
-/// If a projectile's row model does not load, then the projectile shall immediately be neither flying nor drawn, its
+/// If a projectile's row model does not load, then the projectile shall immediately be out of flight, its
 /// length and width 0. [LoadModel 0x007E7390: 0x007E746D; MarkForRemoval 0x007E6850 (+0x444 = 2)]
 #[test]
 fn a_projectile_whose_model_fails_is_not_flying() {
@@ -235,13 +235,9 @@ fn a_projectile_whose_model_fails_is_not_flying() {
     let good = fire_model_row(&mut w, MEASURED_ROW);
     let p = w.projectile(broken).unwrap();
     assert!(!p.in_flight());
-    assert!(drawn_projectile(&w, broken, None).is_none());
     let flight = p.flight.as_ref().unwrap();
     assert_eq!((flight.length, flight.width), (0.0, 0.0));
-    assert!(
-        drawn_projectile(&w, good, None).is_some(),
-        "a loaded one, fired alike, is drawn"
-    );
+    assert!(w.projectile(good).unwrap().in_flight(), "a loaded one flies");
 }
 
 /// If a projectile's model does not load, then the projectile manager shall remove it at the first update of a frame
@@ -266,7 +262,7 @@ fn a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time() {
         |w| {
             step += 1;
             let secs: f32 = if step == 1 { 0.0 } else { 0.05 };
-            w.set_paused(step == 2);
+            w.set_paused(step == 2, false);
             w.clock_mut().now += f64::from(secs);
             if w.projectile_update_secs(secs).is_some() {
                 fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());

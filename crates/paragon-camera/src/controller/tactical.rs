@@ -166,8 +166,9 @@ impl CameraController {
 
     /// `PlayerPan` (0x007703F0). Keys and edge: the kept offset moves along the camera's flat right and forward at 20
     /// m/s, each axis by itself. A middle drag that moved: on its first frame the anchor is the cursor less the pan's
-    /// input; the anchor and the cursor are unprojected onto the horizontal plane through the focus, and the drag's
-    /// offset is the first point less the second. Either way the kept offset takes the creature's move since last
+    /// input, the cursor read as its axis pair, (-1, -1) where it has none; the anchor and the cursor are unprojected
+    /// onto the horizontal plane through the focus, each hit zero where its ray runs along it, and the drag's offset is
+    /// the first point less the second. Either way the kept offset takes the creature's move since last
     /// frame. The new offsets are kept only if the party would stay in view and the camera clear of the level
     /// (`PanClearsLevel` 0x0076F420: true in a level of rooms, else a sphere at the camera's place moved as the offsets
     /// move); otherwise the anchor becomes the cursor and the present drag is folded into the kept offset.
@@ -185,14 +186,14 @@ impl CameraController {
             let (forward, right) = Self::flat_axes(rig);
             let step = PAN_SPEED * dt;
             pan += right * (read.pan[0] * step) + forward * (step * read.pan[1]);
-        } else if read.pan != [0.0; 2]
-            && let Some(cursor) = frame.input.cursor
-        {
+        } else if read.pan != [0.0; 2] {
+            // `InputAxisPair(0x2B)` answers (-1, -1) with no cursor (`OnWindowMessage` 0x00414970), a pixel like another.
+            let cursor = frame.input.cursor.unwrap_or([-1; 2]);
             let anchor = *anchor.get_or_insert([cursor[0] - read.pan[0] as i32, cursor[1] - read.pan[1] as i32]);
-            let ground = |pixel| (frame.ground_under)(pixel, self.focus.z);
-            if let (Some(held), Some(under)) = (ground(anchor), ground(cursor)) {
-                drag = Vec3::new(held.x - under.x, held.y - under.y, 0.0);
-            }
+            // Both hits start at zero (0x007703F0), which a parallel `IntersectSegment` (0x004D4300) leaves.
+            let ground = |pixel| (frame.ground_under)(pixel, self.focus.z).unwrap_or_default();
+            let (held, under) = (ground(anchor), ground(cursor));
+            drag = Vec3::new(held.x - under.x, held.y - under.y, 0.0);
         }
         pan.x += self.target_was.x - target.place.x;
         pan.y += self.target_was.y - target.place.y;
@@ -209,7 +210,7 @@ impl CameraController {
             self.drag = drag;
             self.drag_anchor = anchor;
         } else {
-            self.drag_anchor = frame.input.cursor;
+            self.drag_anchor = Some(frame.input.cursor.unwrap_or([-1; 2]));
             self.pan += self.drag;
             self.drag = Vec3::ZERO;
         }

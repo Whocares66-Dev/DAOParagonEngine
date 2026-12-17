@@ -46,6 +46,8 @@ pub struct CutscenePlayer {
     end_script: String,
     animatic: String,
     play_until_voice: bool,
+    /// The shadow radius and area effects switch, consumed by the renderer at the next change of cut.
+    pending_render: Option<(f32, bool)>,
     /// The skip markers' start times, ascending (+0x190).
     skip_markers: Vec<f32>,
     /// Skipped to its end by the player's skip (+0x1B4): as the cut is let go its sounds stop instead of playing out,
@@ -62,9 +64,10 @@ pub struct CutscenePlayer {
 }
 
 impl CutscenePlayer {
-    /// A player of a loaded cut (`CutscenePlayer::CutscenePlayer` 0x007E26E0 then `Load` 0x007E1910), its actors not
-    /// yet bound. `skip_markers` are its `SkipMarker` actions' starts, in any order: each is kept or not as its
-    /// constructor decides ([`keeps_skip_marker`]).
+    /// `CutscenePlayer::Load` (0x007E1910): initialize the clock, script, movie and skip markers for a file
+    /// that passed [`loads`]. Actor binding follows in the host. The renderer takes the loaded overrides
+    /// once through [`Self::apply_render_load`], after restoring any previous cut's globals. That step
+    /// delegates the shadow radius to `ShadowReach::begin_cut` and the area switch to `FrameEffects::set_level_effects`.
     pub fn new(
         name: String,
         header: CutHeader,
@@ -90,12 +93,29 @@ impl CutscenePlayer {
             end_script: header.end_script,
             animatic: header.animatic,
             play_until_voice: header.play_until_voice,
+            pending_render: Some((header.shadow_radius, header.enable_level_fbes)),
             skip_markers,
             skipped_to_end: false,
             played_through: false,
             stage,
             binds: Vec::new(),
         }
+    }
+
+    /// A newly loaded player replaces the previous cut's settings, even when it plays the same file.
+    pub fn render_pending(&self) -> bool {
+        self.pending_render.is_some()
+    }
+
+    /// Apply this load's settings once and return the previous shadow override for teardown.
+    pub fn apply_render_load(
+        &mut self,
+        reach: &mut crate::rendering::shadow_maps::ShadowReach,
+        effects: &mut crate::rendering::frame_effects::FrameEffects,
+    ) -> Option<f32> {
+        let (radius, enabled) = self.pending_render.take()?;
+        effects.set_level_effects(enabled);
+        Some(reach.begin_cut(radius))
     }
 
     pub fn name(&self) -> &str {
@@ -162,11 +182,6 @@ impl CutscenePlayer {
     /// is over (state 7); any other plays. Playing, the clock moves and the step answers; at the last frame a script's
     /// cut skips itself and answers false in the same update.
     pub fn update(&mut self, dt: f32, world: &mut World) -> PlayerUpdate {
-        self.update_with_movie(dt, |movie| world.play_movie(movie))
-    }
-
-    /// Advance playback, passing the movie name to `play_movie` if an animatic starts.
-    pub fn update_with_movie(&mut self, dt: f32, play_movie: impl FnOnce(&str)) -> PlayerUpdate {
         match self.state {
             PlayerState::Bound => PlayerUpdate::Waiting,
             PlayerState::Over => PlayerUpdate::Over,
@@ -175,7 +190,7 @@ impl CutscenePlayer {
                 let mut movie = String::with_capacity(self.animatic.len() + super::actions::MOVIE_EXTENSION.len());
                 movie.push_str(&self.animatic);
                 movie.push_str(super::actions::MOVIE_EXTENSION);
-                play_movie(&movie);
+                world.play_movie(&movie); // `GameModeMovie::PlayMovie` 0x006DC680
                 PlayerUpdate::Movie
             }
             PlayerState::Started | PlayerState::Playing => {
@@ -193,9 +208,14 @@ impl CutscenePlayer {
     }
 
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the next update jumps to the first skip marker the seconds
-    /// have not reached; false where none is left.
-    pub fn seek_to_next_skip_marker(&mut self) -> bool {
-        self.clock.seek_to_next_skip_marker(&self.skip_markers)
+    /// have not reached; false where none is left, the music then handed back to `main` where its track asks
+    /// (`ReturnToMainIfFlagged` 0x005B73F0, told to the host as [`crate::gui::sound::SoundRequest::MusicReturnToMain`]).
+    pub fn seek_to_next_skip_marker(&mut self, world: &mut crate::world::World) -> bool {
+        let sought = self.clock.seek_to_next_skip_marker(&self.skip_markers);
+        if !sought {
+            world.tell(crate::gui::sound::SoundRequest::MusicReturnToMain);
+        }
+        sought
     }
 
     /// `CutscenePlayer::Skip` (0x007CD0F0): the running bit cleared and the cut over (state 7), its played-through byte

@@ -1,4 +1,5 @@
-//! 2D polygon point-in-polygon tests shared by world triggers, audio reverb regions, and music triggers.
+//! 2D polygon point-in-polygon tests shared by world triggers, audio reverb regions, and music triggers, and the
+//! triangle test of the melee ring and the walk grid.
 
 use crate::math::Vec2;
 
@@ -45,4 +46,18 @@ pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
         }
     }
     count & 1 == 1
+}
+
+/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when
+/// `(p - a).cross(b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
+/// inside; only one winding can hold a point). The melee ring's places run clockwise from +Y, so centre, vertex, next
+/// vertex is the winding that does. Only a product below 0 is outside: a product that is not a number passes each test
+/// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). Also the walk grid's
+/// `TriangleClear` test (`Pathfinding::Grid::TriangleClear` 0x00A471E0, 0x00A47353).
+pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+    let holds = |o: Vec2, u: Vec2| {
+        let x = (p - o).cross(u - o);
+        x >= 0.0 || x.is_nan()
+    };
+    holds(a, b) && holds(b, c) && holds(c, a)
 }

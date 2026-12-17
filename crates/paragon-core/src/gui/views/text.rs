@@ -29,7 +29,6 @@ pub fn number(n: f32) -> String {
             format!("{sign}1.#SNAN")
         };
     }
-    let n = f64::from(n);
     if n == 0.0 {
         return if n.is_sign_negative() { "-0".into() } else { "0".into() };
     }

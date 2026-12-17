@@ -330,7 +330,7 @@ pub(super) fn tutorials(
     {
         // BRP flushes the command before replying. SetPaused refreshes the popup if training keeps the game paused.
         commands.queue(|world: &mut World| {
-            RulesWorld::from_ecs_mut(world).set_paused(false);
+            RulesWorld::from_ecs_mut(world).set_paused(false, false);
         });
         training != 0
     } else {

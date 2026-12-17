@@ -1,8 +1,9 @@
 //! Scene frames, physics-scene trait, bound attachment shapes, and the shared MSVC LCG stream.
 
 use super::super::blueprint::{Emitter, ShapeKind};
-use super::super::spawn_count::{SpawnDraws, random_signed_unit_float, random_unit_float};
+use super::super::spawn_count::SpawnDraws;
 use paragon_math::math::{Mat4, Quat, Vec3};
+use paragon_math::random::{random_signed_unit_float, random_unit_float};
 
 /// An emitter node's place in the level: its world matrix (scale and all) and its orientation, which the exe keeps
 /// beside the matrix and reads for the node's turned axes.
@@ -94,22 +95,16 @@ pub fn attachment_shapes(
     crust_bone().or_else(|| (!followed.is_empty()).then(|| followed.to_vec()))
 }
 
-/// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), never seeded, for every draw of the area: the
-/// exe's several streams give the same distributions, and their sequences cannot be matched (they are stepped from
-/// several threads).
+/// MSVC's `rand` ([`paragon_math::random::lcg_draw`]) on the particles' state (`g_randomState`, a static never seeded,
+/// so 0 at the start: `Random15` in daodecomp `AgeMapKey.cpp`), for every draw of the area: the exe's several streams
+/// give the same distributions, and their sequences cannot be matched (they are stepped from several threads).
+#[derive(Default)]
 pub struct Lcg(pub u32);
-
-impl Default for Lcg {
-    fn default() -> Self {
-        Self(1)
-    }
-}
 
 impl Lcg {
     /// The next 15 bits, 0 to 32767, for a choice by `%`.
     pub fn raw(&mut self) -> u32 {
-        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
-        (self.0 >> 16) & 0x7FFF
+        paragon_math::random::lcg_draw(&mut self.0)
     }
 
     /// A draw from -1 to 1 (`RandomSignedUnitFloat` 0x0053DF30).

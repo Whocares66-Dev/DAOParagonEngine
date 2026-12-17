@@ -13,9 +13,9 @@ use crate::world::placement;
 
 /// How near a placeable must be to a barred position for `CCCreature::PathBlocker` to test it, squared: the double at
 /// 0x00B0F858 (25, 5 m), compared at 0x006A7EDA.
-const PATH_BLOCKER_REACH_SQUARED: f64 = 25.0;
+const PATH_BLOCKER_REACH_SQUARED: f32 = 25.0;
 
-/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`crate::ai::pathfinding::grid::WalkGrid::request`]) for a
+/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`paragon_pathfinding::grid::WalkGrid::request`]) for a
 /// creature, its search kept in `search` (the controller's, or a path slot's) between calls: the mover's own stamp
 /// lifted in place before the call and put back after, whatever the answer (`LiftObstacle` 0x00A627D0 at 0x0073ED63,
 /// `PlaceObstacle` 0x006A3BC0 at 0x0073EF7B), so the search reads the live grid without it. A start that was not free
@@ -50,15 +50,28 @@ pub fn request_path(
         from,
         to,
     } = call;
-    let mover = mover_of(world, tables, object);
-    // RequestPath leaves the creature's class and personal space in the pathfinder (daodecomp `CCObjectPath.cpp:63-64`)
-    // unless its path has answered 1 (the return before them).
-    if !search.as_ref().is_some_and(PathSearch::found) {
-        world.set_pathfinder_mover(PathfinderMover {
-            size: mover.size,
-            class: mover.class,
-        });
+    // The path's walk target (+0x94) as the move update leaves it before the call: written from the sub-action's
+    // object 0 where that is not invalid (0x007A92BB-0x007A92DA), a creature or not, and zeroed with the path's `Reset`
+    // where the walk settles a new search (0x00A628CB). It stays through the walk's stop.
+    let walked_to = world
+        .orders(object)
+        .and_then(|o| o.current.as_ref())
+        .and_then(|c| c.objects.first().copied())
+        .filter(|&t| t != crate::scripting::value::OBJECT_INVALID);
+    if let Some(to) = walked_to {
+        world.insert_path_target(object, to);
     }
+    // RequestPath (0x0073EA80) answers a found path (`path->found == 1`) before anything else: no grid looked up, no
+    // mover set, no stamp lifted (daodecomp `CCAreaPathing.cpp:584-586`).
+    if search.as_ref().is_some_and(PathSearch::found) {
+        return Answer::Found;
+    }
+    let mover = mover_of(world, tables, object);
+    // RequestPath leaves the creature's class and personal space in the pathfinder (daodecomp `CCObjectPath.cpp:63-64`).
+    world.set_pathfinder_mover(PathfinderMover {
+        size: mover.size,
+        class: mover.class,
+    });
     if world.walk_grid_of(object).is_none() {
         return Answer::NoPath;
     }
@@ -67,22 +80,8 @@ pub fn request_path(
     let _search = world.slice().time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.remove_path_blocker(object);
-    // The path's walk target (+0x94) as the move update leaves it before the call: zeroed with the path's `Reset` where
-    // the walk settles a new search (0x00A628CB), then written from the sub-action's object 0 where that is not invalid
-    // (0x007A92BB-0x007A92DA), a creature or not. It stays through the walk's stop.
-    let walked_to = world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .and_then(|c| c.objects.first().copied())
-        .filter(|&t| t != crate::scripting::value::OBJECT_INVALID);
-    match walked_to {
-        Some(to) => {
-            world.insert_path_target(object, to);
-        }
-        None if !search.as_ref().is_some_and(PathSearch::under_way) => {
-            world.remove_path_target(object);
-        }
-        None => {}
+    if walked_to.is_none() && !search.as_ref().is_some_and(PathSearch::under_way) {
+        world.remove_path_target(object);
     }
     // RequestPath lifts the stamp of `GetCreatureById(path->targetId)` beside the mover's (daodecomp
     // `CCObjectPath.cpp:106-108`): the walk target just written, which a search under way keeps whatever the order now
@@ -113,7 +112,7 @@ pub fn request_path(
     // creatures' controllers: the probe is made only for a call that repairs an end.
     let repairs = world
         .walk_grid_of(object)
-        .is_some_and(|grid| grid.ends_need_rays(search, from, to, mover));
+        .is_some_and(|grid| grid.ends_need_rays(search, from.xy(), to.xy(), mover));
     let probe = repairs.then(|| placement::safe_probe(world, tables, object, false));
     let request = world.with_walk_grid_and_random(object, |grid, random| {
         Some(grid?.request(
@@ -146,7 +145,7 @@ pub fn request_path(
             // was lifted.
             let stamp = match request.moved_start {
                 Some(start) if id == object => CreatureStamp {
-                    position: start,
+                    position: start.xy(),
                     ..stamp
                 },
                 _ => stamp,
@@ -156,12 +155,9 @@ pub fn request_path(
     }
     drop(lift);
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));
+    // NearestFree's start with its height (0x0073ED20), where SetPosition puts the creature (0x0073ED32).
     if let Some(start) = request.moved_start {
-        let z = ground(world, start);
-        if let Some(o) = world.place_mut(object) {
-            o.position = start.extend(z);
-        }
-        world.mark_placed(object);
+        crate::world::placement::set_position(world, tables, object, start, false);
     }
     if let Answer::Barred(barred) = request.answer {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
@@ -186,14 +182,8 @@ fn placeable_blocks(world: &World, tables: &dyn Data, id: u32, barred: Vec3) -> 
         return false;
     };
     // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
-    let (dx, dy, dz) = (
-        f64::from(barred.x - at.position.x),
-        f64::from(barred.y - at.position.y),
-        f64::from(barred.z - at.position.z),
-    );
-    let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
     // A NaN is unordered and fails (the JP at 0x006A7EE5).
-    f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
+    barred.distance_squared(at.position) <= PATH_BLOCKER_REACH_SQUARED
         && world
             .model_state(id)
             .is_some_and(|model| placeables::covers(tables, world.placeable(p.id), at, model, barred.xy()))

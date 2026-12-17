@@ -777,6 +777,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
     #[rustfmt::skip]
     let cases = [
         TargetRow("a live door in sight", the_door, true, Ok(true)),
+        TargetRow("a module is no CCObject", |w, _, _| w.module(), true, Err(USE_INVALID_DATA)),
         TargetRow("a live door out of sight", the_door, false, Err(FAILED)),
         TargetRow("a target gone", gone, true, Err(USE_INVALID_DATA)),
         TargetRow("a target gone, before the sight is asked", gone, false, Err(USE_INVALID_DATA)),
@@ -797,8 +798,8 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 }
 
 /// When a creature uses a placeable whose TrapFlag is 1, the use shall queue TRAP_TRIGGERED to it, creator the user,
-/// where enabled, queue no USE, and be done; a user that is no creature uses it. [CSSubActionHandler::UseObject
-/// 0x007A78F0 (0x007A7A4C, +0x628), `trap_on_use`]
+/// the event's target left invalid, where enabled, queue no USE, and be done; a user that is no creature uses it.
+/// [CSSubActionHandler::UseObject 0x007A78F0 (0x007A7A4C, +0x628); CScriptEvent 0x0069BAC0]
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
@@ -807,12 +808,12 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     }
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     let due = w.take_due_for_test();
-    let sprung: Vec<(u32, u32)> = due
+    let sprung: Vec<(u32, u32, u32)> = due
         .iter()
         .filter(|(_, e)| e.kind == TRAP_TRIGGERED)
-        .map(|(_, e)| (e.target, e.creator))
+        .map(|(to, e)| (*to, e.creator, e.target))
         .collect();
-    assert_eq!(sprung, [(door, user)]);
+    assert_eq!(sprung, [(door, user, OBJECT_INVALID)]);
     assert!(!due.iter().any(|(_, e)| e.kind == USE), "no USE");
     w.script_state_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
@@ -825,8 +826,8 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     assert_eq!(queued(&mut w, USE).len(), 1, "a user that is no creature uses it");
 }
 
-/// When the use sub-action uses a placeable with USE enabled, it shall queue USE (14) to it, creator the user, int 0 1
-/// when the user is on its front side in 3-D (the dot not below 0) and 0 when not; with USE off, none. [UseObject
+/// When the use sub-action uses a placeable with USE enabled, it shall queue USE (14) to it, creator the user, the
+/// event's target left invalid (CScriptEvent 0x0069BAC0), int 0 1 when the user is on its front side in 3-D (the dot not below 0) and 0 when not; with USE off, none. [UseObject
 /// 0x007A78F0 (0x007A7AFC, Vector3::Dot3 0x008D8B60 with Normalized 0x00451A30, AddEventDeltaTime 0x007A7BC5)]
 #[test]
 fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
@@ -844,11 +845,13 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
         w.place_mut(door).unwrap().orientation = orientation;
         w.place_mut(user).unwrap().position = at;
         assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL, "{case}");
-        let used: Vec<(u32, u32, Vec<i32>)> = queued(&mut w, USE)
+        let used: Vec<(u32, u32, u32, Vec<i32>)> = w
+            .take_due_for_test()
             .into_iter()
-            .map(|e| (e.target, e.creator, e.data.ints().to_vec()))
+            .filter(|(_, e)| e.kind == USE)
+            .map(|(to, e)| (to, e.creator, e.target, e.data.ints().to_vec()))
             .collect();
-        assert_eq!(used, [(door, user, vec![front])], "{case}");
+        assert_eq!(used, [(door, user, OBJECT_INVALID, vec![front])], "{case}");
     }
     let (mut w, door, user) = door_and_user();
     w.script_state_mut(door).unwrap().disabled_events.insert(USE);
@@ -1083,7 +1086,7 @@ const BOW_TABLES: Tables = Tables {
     ..Tables::NONE
 };
 
-/// How the attack ended before the attacker's next step.
+/// How the command ended.
 #[derive(Clone, Copy, Debug)]
 enum Ended {
     /// A script's hard clear (status -2).
@@ -1092,14 +1095,14 @@ enum Ended {
     Failed,
     /// Its last step done: the step's head ends it with success.
     Succeeded,
-    /// Cleared, a use of an ability put in its place.
-    UseTookOver,
+    /// Cleared, a command of `kind` put in its place.
+    TakenOver(i32),
 }
 
-/// An attacker with an attack under way (its list a step that goes on), a bow in its main hand where `bow`, ended as
-/// `ended`; then its next step, with the bow's tables where `tables`. What the body was asked: the pause played, and
-/// whether its path was let go.
-fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
+/// A creature with a command of `kind` under way at a target (its list a step that goes on), a bow in its main hand
+/// where `bow`, ended as `ended` over the bow's tables where `tables`. The pauses its body was told to play by then
+/// (row 1, `Played`), before any step of the creature's.
+fn command_ended_pauses(kind: i32, bow: bool, tables: bool, ended: Ended) -> usize {
     let (mut w, area) = crate::test_support::world();
     let attacker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     let target = crate::test_support::creature(&mut w, area, 0, Vec3::X);
@@ -1119,30 +1122,29 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
     w.add_command(
         attacker,
         CommandData {
-            kind: ATTACK,
+            kind,
+            ints: vec![1],
             objects: vec![target],
             ..CommandData::default()
         },
     );
     w.start_next(attacker, &crate::game::NoTables);
     w.orders_mut(attacker).unwrap().sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
+    w.take_told::<crate::animation::play::Played>();
+    let data: &dyn crate::world::game::Data = if tables { &BOW_TABLES } else { &crate::game::NoTables };
     match ended {
-        Ended::Cleared => w.clear_all_commands(&crate::game::NoTables, attacker),
-        Ended::Failed => w.complete(
-            &crate::game::NoTables,
-            attacker,
-            crate::game::combat::attack::TARGET_DESTROYED,
-        ),
+        Ended::Cleared => w.clear_all_commands(data, attacker),
+        Ended::Failed => w.complete(data, attacker, crate::game::combat::attack::TARGET_DESTROYED),
         Ended::Succeeded => {
-            w.complete(&crate::game::NoTables, attacker, SUCCESSFUL);
-            crate::scripting::events::end_finished_command(&mut w, &crate::game::NoTables, attacker);
+            w.complete(data, attacker, SUCCESSFUL);
+            crate::scripting::events::end_finished_command(&mut w, data, attacker);
         }
-        Ended::UseTookOver => {
-            w.clear_all_commands(&crate::game::NoTables, attacker);
+        Ended::TakenOver(after) => {
+            w.clear_all_commands(data, attacker);
             w.add_command(
                 attacker,
                 CommandData {
-                    kind: USE_ABILITY,
+                    kind: after,
                     ints: vec![1],
                     objects: vec![target],
                     ..CommandData::default()
@@ -1150,39 +1152,37 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
             );
         }
     }
-    let mut body = Bare::default();
-    body.controller.path = vec![Vec3::ZERO, Vec3::Y];
-    body.controller.next = 1;
-    let data: Option<&dyn crate::world::game::Data> = tables.then_some(&BOW_TABLES);
-    step_with_tables(&mut w, &mut body, attacker, 0.0, data);
-    (body.paused_at_end, body.controller.path.is_empty())
+    w.told::<crate::animation::play::Played>()
+        .iter()
+        .filter(|p| p.object == attacker && p.row == crate::game::performing::PAUSE_ROW)
+        .count()
 }
 
-/// An attack's end row: its name, a bow in hand, the tables given, how it ended, the pauses played, and whether the
-/// path is let go.
-struct EndRow(&'static str, bool, bool, Ended, usize, bool);
+/// A command's end row: its name, the command, a bow in hand, the tables given, how it ended, and the pauses played.
+struct EndRow(&'static str, i32, bool, bool, Ended, usize);
 
-/// When an attack ends by any way but success, its end on the body shall, at the attacker's next step, play the pause
-/// of a ranged attacker and let a melee one stand; a use put in its place has only the path let go.
-/// [Commands::AttackEnd 0x00746B30 (HasRangedWeapon 0x006A2AD0 at 0x00746B50, the status 0x00746B4C),
-/// CSCommandHandler::End 0x00742190]
+/// When an attack ends by any way but success, its end shall play the pause of a ranged attacker inside the end,
+/// whatever takes its place, and a melee one's none; when a use of an ability ends by any way but success, its end
+/// shall play the caster's pause, whatever takes its place; a success plays none. [Commands::AttackEnd 0x00746B30
+/// (HasRangedWeapon 0x006A2AD0 at 0x00746B50, the status 0x00746B4C, `Play(1, 1.0, -2.0, 1)` before `EndShared`),
+/// Commands::UseAbilityEnd 0x00746BA0 (`Play(1, 1.0, -2.0, 1)` at 0x00746D07), CSCommandHandler::End 0x00742190]
 #[test]
-fn an_attacks_end_pauses_a_ranged_attacker_that_did_not_succeed() {
+fn an_attacks_and_a_uses_end_play_the_pause_inside_the_end() {
     #[rustfmt::skip]
-    const CASES: [EndRow; 6] = [
-        EndRow("a cleared ranged attacker plays its pause", true, true, Ended::Cleared, 1, false),
-        EndRow("a ranged attacker's failure plays its pause", true, true, Ended::Failed, 1, false),
-        EndRow("no ranged weapon without the tables, no pause", true, false, Ended::Failed, 0, false),
-        EndRow("a ranged attacker's success plays no pause", true, true, Ended::Succeeded, 0, false),
-        EndRow("a melee attacker cleared stands", false, true, Ended::Cleared, 0, false),
-        EndRow("a use that took over has the path let go", true, true, Ended::UseTookOver, 0, true),
+    const CASES: [EndRow; 10] = [
+        EndRow("a cleared ranged attacker plays its pause", ATTACK, true, true, Ended::Cleared, 1),
+        EndRow("a ranged attacker's failure plays its pause", ATTACK, true, true, Ended::Failed, 1),
+        EndRow("no ranged weapon without the tables, no pause", ATTACK, true, false, Ended::Failed, 0),
+        EndRow("a ranged attacker's success plays no pause", ATTACK, true, true, Ended::Succeeded, 0),
+        EndRow("a melee attacker cleared plays none", ATTACK, false, true, Ended::Cleared, 0),
+        EndRow("a use taking over still has the pause", ATTACK, true, true, Ended::TakenOver(USE_ABILITY), 1),
+        EndRow("a cleared use plays the pause", USE_ABILITY, false, true, Ended::Cleared, 1),
+        EndRow("a failed use plays the pause", USE_ABILITY, false, true, Ended::Failed, 1),
+        EndRow("a use's success plays none", USE_ABILITY, false, true, Ended::Succeeded, 0),
+        EndRow("an attack taking over still has the pause", USE_ABILITY, false, true, Ended::TakenOver(ATTACK), 1),
     ];
-    for EndRow(case, bow, tables, ended, paused, dropped) in CASES {
-        let (asked, path_gone) = attack_ended(bow, tables, ended);
-        assert_eq!(asked, paused, "{case}");
-        if dropped {
-            assert!(path_gone, "{case}");
-        }
+    for EndRow(case, kind, bow, tables, ended, paused) in CASES {
+        assert_eq!(command_ended_pauses(kind, bow, tables, ended), paused, "{case}");
     }
 }
 

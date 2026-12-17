@@ -1,11 +1,6 @@
-//! The oracle for paragon-formats' walk grid reader: every level layout's grid (`.arl`) and every placeable's patches
-//! (`.pwk`) of the install read both ways, by DAOLib (through paragon-assets) and by `paragon_formats::walk_grid`, and
-//! every value paragon-assets gives compared, floats by their bits. Skipped where there is no install (PARAGON_GAME names
-//! another).
-//!
-//! paragon-assets gives the grid in its own shape: the clearance through `get_clearance` (`Pathfinding::Grid::GetClearance`
-//! 0x00A46830, a rule, which the new reader leaves to its caller), the light subsets as one list (the 8-bit one where
-//! the file has it, else the 16-bit one), an entrance's parent as -1 for none, and no normal or sector size.
+//! Compare the engine-facing asset view against the fields of the installed game files.
+//! The adapter uses paragon-formats and converts those fields for engine callers.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
 use std::collections::BTreeSet;
 
@@ -49,14 +44,20 @@ fn same_grid(theirs: &paragon_assets::Grid, ours: &Grid) -> Result<(), String> {
     if theirs.cell_size.to_bits() != ours.cell_size.to_bits() || theirs.padding.to_bits() != ours.padding.to_bits() {
         return differs("cell size or padding");
     }
-    let clearance = paragon_assets::get_clearance(ours.columns, ours.rows, ours.clearance);
+    // World::GetClearance (0x00A46830) uses the stored clearance only on grids with cells.
+    let clearance = if ours.columns > 0 && ours.rows > 0 {
+        ours.clearance
+    } else {
+        1.0
+    };
     if theirs.clearance.to_bits() != clearance.to_bits() {
         return differs("clearance");
     }
     if bits(&theirs.base) != bits(&ours.base) {
         return differs("base");
     }
-    if theirs.height_unit.to_bits() != walk_grid::HEIGHT_UNIT.to_bits() {
+    // Grid::CellHeight (0x00A492D0) multiplies each stored height by 0.0625.
+    if theirs.height_unit != 0.0625 {
         return differs("height unit");
     }
     if theirs.cells != ours.cells || theirs.heights != ours.heights || theirs.sounds != ours.sounds {
@@ -93,11 +94,11 @@ fn same_grid(theirs: &paragon_assets::Grid, ours: &Grid) -> Result<(), String> {
                     (e.column, e.row, edges, e.parent.map_or(-1, i32::from))
                 })
                 .collect();
-            let daolib: Vec<(i32, i32, Vec<(u32, u8)>, i32)> = tb
+            let adapter: Vec<(i32, i32, Vec<(u32, u8)>, i32)> = tb
                 .iter()
                 .map(|e| (e.column, e.row, e.edges.clone(), e.parent))
                 .collect();
-            if mine != daolib {
+            if mine != adapter {
                 return Err(format!("coarse level {l}'s block {b} differs"));
             }
         }
@@ -105,10 +106,10 @@ fn same_grid(theirs: &paragon_assets::Grid, ours: &Grid) -> Result<(), String> {
     Ok(())
 }
 
-/// Every level layout's walk grid shall read through paragon-formats as through DAOLib: the same layouts without one,
+/// Every level layout's walk grid shall read through paragon-formats as through the asset adapter: the same layouts without one,
 /// and in each grid its size, cells, heights, sounds, light subsets, collision and coarse levels the same.
 #[test]
-fn the_installs_walk_grids_read_as_daolib_reads_them() {
+fn installed_walk_grids_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let (mut read, mut without) = (0usize, 0usize);
     let mut wrong = Vec::new();
@@ -123,8 +124,8 @@ fn the_installs_walk_grids_read_as_daolib_reads_them() {
                 without += 1;
                 Ok(())
             }
-            (Ok(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, DAOLib refuses it: {e}")),
+            (Ok(_), Err(e)) => Err(format!("paragon-assets reads it, paragon-formats refuses it: {e}")),
+            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, paragon-assets refuses it: {e}")),
         };
         if let Err(what) = result {
             wrong.push(format!("{name}: {what}"));
@@ -140,10 +141,10 @@ fn the_installs_walk_grids_read_as_daolib_reads_them() {
     assert!(read >= GRIDS_AT_LEAST, "only {read} grids read");
 }
 
-/// Every placeable's patch file shall read through paragon-formats as through DAOLib: the same states, each patch's
+/// Every placeable's patch file shall read through paragon-formats as through the asset adapter: the same states, each patch's
 /// size, cell, base, padding and cells the same.
 #[test]
-fn the_installs_walk_patches_read_as_daolib_reads_them() {
+fn installed_walk_patches_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let (mut files, mut states) = (0usize, 0usize);
     let mut wrong = Vec::new();
@@ -170,8 +171,8 @@ fn the_installs_walk_patches_read_as_daolib_reads_them() {
                 }
             }
             (Err(_), Err(_)) => Ok(()),
-            (Ok(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, DAOLib refuses it: {e}")),
+            (Ok(_), Err(e)) => Err(format!("paragon-assets reads it, paragon-formats refuses it: {e}")),
+            (Err(e), Ok(_)) => Err(format!("paragon-formats reads it, paragon-assets refuses it: {e}")),
         };
         if let Err(what) = result {
             wrong.push(format!("{name}: {what}"));

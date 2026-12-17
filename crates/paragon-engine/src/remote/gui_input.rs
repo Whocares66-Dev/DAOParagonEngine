@@ -71,15 +71,13 @@ pub(super) fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
             .type_text(&text);
         return Ok(json!({ "ok": true }));
     }
-    world
-        .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
-        .push(
-            &action,
-            x,
-            y,
-            number("button").unwrap_or(0.0) as u8,
-            number("amount").unwrap_or(1.0) as f32,
-        )
-        .map_err(bad)?;
+    crate::ui::gui::remote_hooks::act(
+        world,
+        &action,
+        (x, y),
+        number("button").unwrap_or(0.0) as u8,
+        number("amount").unwrap_or(1.0) as f32,
+    )
+    .map_err(bad)?;
     Ok(json!({ "ok": true }))
 }

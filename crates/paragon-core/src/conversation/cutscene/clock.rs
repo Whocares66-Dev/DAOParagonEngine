@@ -32,7 +32,7 @@ pub struct Clock {
 }
 
 /// The half added to the seconds' frames to take the nearest frame: the double 0.5 at 0x00AE70F8 (0x007E438C).
-const HALF_FRAME: f64 = 0.5;
+const HALF_FRAME: f32 = 0.5;
 
 /// The clock's warm-up (+0x114: 0, 1, 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,8 +119,8 @@ impl Clock {
         }
         self.jump_target = 0.0;
         // `fld [acc]; fmul [fps]; fadd qword [0x00AE70F8]; call _ftol2_sse` (0x007E4386..0x007E4392): the product and
-        // the half on the x87 stack, never rounded to a float, the sum truncated.
-        let mut frame = (f64::from(self.acc) * f64::from(self.fps) + HALF_FRAME) as i32;
+        // the sum round to 24 bits on the x87 stack before truncation.
+        let mut frame = (self.acc * self.fps + HALF_FRAME) as i32;
         if !self.ended && frame >= self.last_frame {
             frame = self.last_frame;
             self.ended = true;
@@ -135,9 +135,9 @@ impl Clock {
         }
     }
 
-    /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in order) the
-    /// seconds have not reached (`acc < marker`, 0x007CF31A) becomes the jump target, and the next update goes there;
-    /// false when there is none, the target left as it was.
+    /// Part of `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the first marker (the skip markers' starts, in
+    /// order) the seconds have not reached (`acc < marker`, 0x007CF31A) becomes the jump target, and the next update
+    /// goes there; false when there is none, the target left as it was.
     pub fn seek_to_next_skip_marker(&mut self, markers: &[f32]) -> bool {
         match markers.iter().copied().find(|&m| self.acc < m) {
             Some(m) => {
@@ -157,15 +157,14 @@ mod tests {
     use crate::conversation::cutscene::tests_support::SHORT;
 
     /// `Update` 0x007E4386..0x007E4392: the frame is ftol(acc * fps + 0.5) worked on the x87 stack. At 30 frames a
-    /// second, 0.35 s (the float 0.3499999940395355) is 10.4999998 frames, so frame 10; worked in floats the product
-    /// rounds to 10.5 and the frame would be 11.
+    /// second, 0.35 s rounds to 10.5 frames before the half-frame addition.
     #[test]
-    fn update_0x007e4386_rounds_to_the_frame_unrounded_by_floats() {
+    fn update_0x007e4386_rounds_a_half_frame_up() {
         let mut clock = Clock::new(30.0, 10.0);
         clock.update(0.0);
         clock.update(0.0);
         clock.update(0.35);
-        assert_eq!(clock.time(), 10.0 / 30.0);
+        assert_eq!(clock.time(), 11.0 / 30.0);
     }
 
     /// Fixture: no seconds.
@@ -273,28 +272,21 @@ mod tests {
 
     /// 0x007CF323, 0x007CF351: the first marker above the seconds, in order, is the target.
     #[test]
-    fn the_next_skip_marker_is_the_first_above_the_seconds() {
-        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
-        clock.acc = 1.0;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, FIRST_MARKER);
-        clock.acc = 3.0;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, SECOND_MARKER, "a marker passed is not a target");
-    }
-
-    /// 0x007CF323: strictly less-than, so a marker the seconds sit on is passed for the next.
-    #[test]
-    fn a_skip_marker_the_seconds_sit_on_is_passed() {
-        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
-        clock.acc = FIRST_MARKER;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, SECOND_MARKER);
-        clock.acc = SECOND_MARKER;
-        assert!(
-            !clock.seek_to_next_skip_marker(&MARKERS),
-            "the last marker reached leaves none"
-        );
+    fn seek_targets_the_first_marker_strictly_after_the_elapsed_seconds() {
+        for (seconds, expected) in [
+            (1.0, Some(FIRST_MARKER)),
+            (3.0, Some(SECOND_MARKER)),
+            (FIRST_MARKER, Some(SECOND_MARKER)),
+            (SECOND_MARKER, None),
+        ] {
+            let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+            clock.acc = seconds;
+            assert_eq!(
+                clock.seek_to_next_skip_marker(&MARKERS).then_some(clock.jump_target),
+                expected,
+                "{seconds}"
+            );
+        }
     }
 
     /// 0x007CF38C: with no marker above the seconds, or none at all, the answer is false and the target is not written.

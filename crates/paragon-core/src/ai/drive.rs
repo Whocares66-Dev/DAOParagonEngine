@@ -18,7 +18,7 @@
 //!   (and the weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`drive_start`], whose
 //!   mode [`drive`] hands on at the first run). The host keeps no list of sub-actions, so the command's own data stands
 //!   for its sub-action's (`CommandData::floats` and `flags`).
-//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`](crate::ai::in_way::step).
+//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`drive`].
 
 use crate::game::Game;
 
@@ -31,6 +31,7 @@ use crate::game::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
 use crate::game::party::follow;
 use crate::game::party::membership;
 use crate::game::party::selection;
+use crate::math::angle::{HALF_TURN, wrap_degrees};
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
@@ -68,11 +69,6 @@ pub enum Mover {
     Turning,
 }
 
-/// An angle wrapped into -180 to 180 degrees (`Angle::Wrap` 0x004EDD70, core's `wrap_degrees`: -180 stays -180).
-pub fn wrap(angle: f32) -> f32 {
-    crate::math::angle::wrap_degrees(angle, -crate::math::angle::HALF_TURN, crate::math::angle::HALF_TURN)
-}
-
 /// How far the creature's facing may be from the heading before the formation changes its side, degrees (the float at
 /// 0x00B00618, compared at 0x006ADD35; the same float as [`IDLE_TURN`]).
 pub const FLIP_SIDE_ANGLE: f32 = 90.0;
@@ -105,7 +101,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
 
 /// Update the party formation for a creature's steering heading.
 pub fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, steer: Steer) {
-    let facing = crate::math::angle::wrap_degrees(
+    let facing = wrap_degrees(
         creature_facing,
         steering::STEERING_WRAP_MIN,
         steering::STEERING_WRAP_MAX,
@@ -197,6 +193,14 @@ pub struct Apply {
     pub run: bool,
 }
 
+/// A drive that still has a sub-action to run, whether player-controlled or left stopping.
+pub fn live_drive(orders: &commands::queue::Orders) -> Option<&CommandData> {
+    orders
+        .current
+        .as_ref()
+        .filter(|c| c.kind == DRIVE && !orders.sub_actions.is_empty())
+}
+
 /// `CSSubActionHandler::Drive` (0x007A8C20), for the creature whose current command is a drive under way; none
 /// otherwise.
 /// - A creature whose moves are held back (`MoveBlockedByHoldPosition` 0x007A2AE0, at 0x007A8C89:
@@ -212,8 +216,14 @@ pub struct Apply {
 /// and its overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the
 /// legs). Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk
 /// grid's own stamps are the host's). The vector 0 write of the position is never read by anything.
-pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
-    let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
+pub fn drive(
+    game: &mut Game<'_>,
+    object: u32,
+    mover: Mover,
+    at: Vec3,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> Option<Step> {
+    let live = live_drive(game.world.orders(object)?)?;
     let tables = game.tables;
     if commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
         game.world
@@ -227,17 +237,7 @@ pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     if in_party {
         apply &= selection::controlled(game.world.party_state()) == object;
     }
-    if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
-        c.set_flag(FLAG_REFRESHED, false);
-        c.set_flag(FLAG_STARTED, true);
-    }
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
-    if !started {
-        modal::cancel_auto_modals(game, object);
-        if in_party {
-            follow::replan(game.world);
-        }
-    }
     let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
     let facing = live.floats.get(FACING).copied().unwrap_or(heading);
     let direction = Vec3::from_angle(heading).xy();
@@ -246,6 +246,28 @@ pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
         facing: Vec3::from_angle(facing).xy(),
         run: live.flag(FLAG_RUN),
     });
+    if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
+        c.set_flag(FLAG_REFRESHED, false);
+        c.set_flag(FLAG_STARTED, true);
+    }
+    if !started {
+        modal::cancel_auto_modals(game, object);
+        if in_party {
+            follow::replan(game.world);
+        }
+    }
+    // Probe along the heading every frame, including while stopping (0x007A8F3A).
+    crate::ai::in_way::step(
+        game,
+        object,
+        at,
+        direction.extend(0.0),
+        false,
+        false,
+        None,
+        &approach::is_in_combat,
+        view,
+    );
     // `SetMoving` (0x007A8E7E) has made the controller move in the same call where the direction was given.
     let ended = mover == Mover::Idle && apply.is_none();
     if ended {
@@ -293,7 +315,7 @@ pub fn runs(length: f32) -> bool {
 
 /// Whether a standing creature facing `facing` is turned to the camera's way `camera` (both engine degrees).
 pub fn turns_to_camera(camera: f32, facing: f32) -> bool {
-    wrap(camera - facing).abs() > IDLE_TURN
+    wrap_degrees(camera - facing, -HALF_TURN, HALF_TURN).abs() > IDLE_TURN
 }
 
 /// Whether the player turns the camera this frame (0x00763CD0, 0x00763E71..0x00763F0B): the act button (input 14) down

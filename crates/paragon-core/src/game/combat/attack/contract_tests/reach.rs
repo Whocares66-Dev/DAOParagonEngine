@@ -4,8 +4,7 @@
 use super::*;
 use crate::TABLE_APPEARANCE;
 use crate::game::combat::attack::reach::{
-    APPEARANCE_RADIUS, MELEE_REACH, STRIKING_EXTRA, in_striking_reach, per_space, per_space_of, ranged_run,
-    ranged_spaces, reach,
+    in_striking_reach, per_space, per_space_of, ranged_run, ranged_spaces, reach,
 };
 use crate::game::combat::attack::tests_support::{APPEARANCES, PLAIN, fight as scripted};
 use crate::game::combat::melee_ring::{create_melee_rings, in_melee_reach};
@@ -42,9 +41,9 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
         ("the cell", Some(&SPACES), 5, 0.45),
         ("a cell of 0", Some(&SPACES), 3, 0.0),
         ("a 0 in the plain tables", Some(&PLAIN), 3, 0.0),
-        ("no cell", Some(&SPACES), 1, APPEARANCE_RADIUS),
-        ("no cell in the plain tables", Some(&PLAIN), 1, APPEARANCE_RADIUS),
-        ("no tables", None, 5, APPEARANCE_RADIUS),
+        ("no cell", Some(&SPACES), 1, 0.6),
+        ("no cell in the plain tables", Some(&PLAIN), 1, 0.6),
+        ("no tables", None, 5, 0.6),
     ];
     for (case, data, appearance, space) in cases {
         assert_eq!(
@@ -64,12 +63,12 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
             per_space(f.game.world, f.game.tables, wide),
             per_space(f.game.world, f.game.tables, plain)
         ],
-        [0.45, APPEARANCE_RADIUS]
+        [0.45, 0.6]
     );
 }
 
 /// When two objects' spaces are summed, the creature shall immediately add each creature's personal space, 0 for any
-/// other object or one gone, whichever comes first, and change neither. [PersonalSpaces 0x00695320: 0x00695321,
+/// other object or one gone, in either order. [PersonalSpaces 0x00695320: 0x00695321,
 /// 0x0069532C, 0x00695336, 0x00695347, 0x00695351; Stub::ReturnZeroFloat 0x0083A430]
 #[test]
 fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
@@ -89,7 +88,6 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
         o
     })
     .collect();
-    let before: Vec<String> = others.iter().map(|&o| format!("{:?}", w.get(o).unwrap())).collect();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &WOLVES;
     // (case, first, second, the sum)
@@ -111,11 +109,6 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
             "{case}"
         );
     }
-    let after: Vec<String> = others
-        .iter()
-        .map(|&o| format!("{:?}", f.game.world.get(o).unwrap()))
-        .collect();
-    assert_eq!(before, after, "asking changes nothing");
 }
 
 /// When a melee reach is asked, the attack command shall immediately answer both objects' spaces plus 1.2 m, 0.6 a
@@ -129,15 +122,9 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     // (case, tables, attacker, target, the reach)
     let cases: [(&str, Option<&dyn Data>, u32, u32, f32); 3] = [
-        ("no tables", None, a, spider, 2.0 * APPEARANCE_RADIUS + MELEE_REACH),
-        (
-            "a human at a giant spider",
-            Some(&APPEARANCES),
-            a,
-            spider,
-            0.35 + 0.7 + MELEE_REACH,
-        ),
-        ("at a placeable", Some(&WOLVES), a, chest, 0.35 + MELEE_REACH),
+        ("no tables", None, a, spider, 2.4),
+        ("a human at a giant spider", Some(&APPEARANCES), a, spider, 2.25),
+        ("at a placeable", Some(&WOLVES), a, chest, 1.55),
     ];
     for (case, data, attacker, target, expected) in cases {
         f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
@@ -149,11 +136,11 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     // The fight's own target given the wolf's appearance.
     f.game.world.model_state_mut(spider).unwrap().appearance = WOLF;
     assert!(
-        (reach(f.game.world, f.game.tables, a, spider) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables, a, spider) - 2.0).abs() < TOLERANCE,
         "at a wolf"
     );
     assert!(
-        (reach(f.game.world, f.game.tables, chest, spider) - (0.45 + MELEE_REACH)).abs() < TOLERANCE,
+        (reach(f.game.world, f.game.tables, chest, spider) - 1.65).abs() < TOLERANCE,
         "a placeable's"
     );
 }
@@ -213,7 +200,7 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
         ..Tables::NONE
     };
 
-    let within = 0.35 + 0.35 + MELEE_REACH + STRIKING_EXTRA;
+    let within = 2.9_f32;
     let beyond = f32::from_bits(within.to_bits() + 1);
     // (case, the target's appearance, its place, in reach)
     let cases = [

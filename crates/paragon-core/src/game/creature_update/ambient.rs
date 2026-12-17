@@ -112,7 +112,7 @@ pub fn ambient(
     let Some(member) = member_within_range_2d(world, at, AMBIENT_RANGE_SQUARED) else {
         return;
     };
-    let event = crate::scripting::event_types::ambient_continue::party_near(id, member);
+    let event = crate::scripting::event_types::ambient_continue::event(id, member);
     crate::scripting::events::run_event_now(world, scripts, data, done, id, event);
 }
 
@@ -156,5 +156,8 @@ pub fn ambient_idle_row(
         transition_to,
     };
     let row = crate::animation::first_looping_row(&rows, row);
-    (row != 0).then_some(row)
+    // SetNextAnimation (0x006956D0) refuses a one-shot even at the five-step limit.
+    (row != 0)
+        .then_some(row)
+        .and_then(|row| crate::animation::next_animation(row, loops))
 }

@@ -196,8 +196,8 @@ pub trait Host {
     /// which the host lends the step. The exe makes them in the action's constructor, as the cut's actions are read
     /// from its file, so its draws come at the cut's load, before its first update (a difference of timing, #577).
     fn shake_tables(&self, actor: usize, action: usize) -> Vec<Vec<f32>>;
-    /// `TraceGroundHeight` (0x007D8EB0): the highest accepted hit of the physics scene's ray down from `range` above
-    /// the place; none where nothing accepted is met or the area has no scene.
+    /// Part of `TraceGroundHeight` (0x007D8EB0), the host's ray: the highest accepted hit of the physics scene's ray
+    /// down from `range` above the place; none where nothing accepted is met or the area has no scene.
     fn trace_ground_height(&self, place: Vec3, range: f32) -> Option<f32>;
     /// `CCArea::RoomAt` (0x0067B3A0) for [`super::step_update_room`]: the room id at `place`, or none where the area
     /// has no ground scene.

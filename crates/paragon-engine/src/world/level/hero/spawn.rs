@@ -14,8 +14,7 @@ use paragon_core::world::state::{movement_controller::Placed, object::place::Pla
 
 /// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
-/// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
-/// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
+/// nearest the grid's middle. PARAGON_WALK can override the appearance's walk cycle.
 pub fn spawn_character(
     mut params: ParamSet<(&World, Option<HeroDraw>)>,
     hero: Option<Res<ActiveHero>>,
@@ -51,7 +50,7 @@ pub fn spawn_character(
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
-    if let Some(ground) = ground.as_deref().and_then(Ground::walk) {
+    if let Some(ground) = ground.as_deref() {
         at.z = ground.height(at.to_array());
     }
     let hero = hero.0;
@@ -101,8 +100,6 @@ pub fn spawn_character(
         let chosen = startup.and_then(|s| s.character.as_deref());
         let hero_look = chosen.is_none().then_some(current_look.as_ref()).flatten();
         let file = chosen.unwrap_or(if hero_look.is_some() { "hero" } else { "hm_arm_hvya_0" });
-        let walk_file = startup.and_then(|s| s.walk.as_deref()).unwrap_or("mov.walkf.ani");
-        let walk = paragon_data::animation_clips::read_clip(&install.0, walk_file);
         let (mut loader, fills_from) =
             assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
         // Stream hero assets non-blockingly during initial area/save loads (`redraw.is_none()`);
@@ -176,8 +173,7 @@ pub fn spawn_character(
             walker,
             built,
             &mut state,
-            walk_file,
-            walk,
+            startup.and_then(|s| s.walk.as_deref()),
             kept_performer,
             startup.and_then(|s| s.appearance),
         );

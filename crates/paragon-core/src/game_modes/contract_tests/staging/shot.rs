@@ -3,10 +3,7 @@
 //! 0x0068D270).
 
 use super::*;
-use crate::game_modes::staging::{
-    EYE_NODES, SHOT_DISTANCE, SHOT_DROP, SHOT_FOV, SHOT_NUDGE_SCALE, SHOT_NUDGE_SIN, SHOT_SCALE, dialogue_fov,
-    dialogue_shot, eyes_local, partner_is,
-};
+use crate::game_modes::staging::{dialogue_fov, dialogue_shot, eyes_local, partner_is};
 use crate::scripting::value::OBJECT_INVALID;
 
 /// Fixture: the tolerance of a place worked out with the close-up's degrees instead of its stored doubles, metres.
@@ -14,12 +11,6 @@ const DEGREES_TOLERANCE: f32 = 1e-5;
 
 /// A creature's eyes 1.7 m above its feet, in its model.
 const EYES: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.7 };
-
-/// Each lane of `v` times the share 0.9 (the double at 0x00B0E1F8), rounded to a float.
-fn share(v: Vec3) -> Vec3 {
-    let scale = |a: f32| (f64::from(a) * SHOT_SCALE) as f32;
-    Vec3::new(scale(v.x), scale(v.y), scale(v.z))
-}
 
 /// A creature speaker's close-up with a partner: its feet, facing, eyes in the model and the partner's feet, and the
 /// camera with its tolerance (0 for the exe's own arithmetic, exactly).
@@ -41,21 +32,18 @@ fn a_creatures_close_up_stands_0_9_m_from_its_eyes_toward_the_partner() {
     let v = Vec3::new;
     let (s, c) = 15f32.to_radians().sin_cos();
     let up30 = v(0.0, 30f32.to_radians().cos(), 30f32.to_radians().sin());
-    let tipped = crate::math::Quat::from_yaw_pitch_roll(up30.to_angle(), up30.elevation(), 0.0)
-        .normalize()
-        .rotate(EYES);
-    let along = |p: Vec3| EYES + swung(p.normalized() * SHOT_DISTANCE);
-    let from_tipped = |p: Vec3| tipped + swung(v(p.x - tipped.x, p.y - tipped.y, 0.0).normalized() * SHOT_DISTANCE);
-    let (near, far) = (v(1.2, 1.6, 0.0), v(30.0, 40.0, 0.0));
+    let near = v(1.2, 1.6, 0.0);
     let tol = DEGREES_TOLERANCE;
     #[rustfmt::skip]
     let cases = [
         Creature { case: "toward +x", at: Vec3::ZERO, facing: Vec3::Y, eyes: EYES, partner: v(5.0, 0.0, 0.0), camera: v(0.9 * c, 0.9 * s, 1.7), tolerance: tol },
         Creature { case: "the eyes' offset off the way", at: v(1.0, 1.0, 0.0), facing: Vec3::Y, eyes: v(0.0, 2.0, 1.7), partner: v(1.0, 6.0, 0.0), camera: v(1.0 - 0.9 * s, 3.0 + 0.9 * c, 1.7), tolerance: tol },
-        Creature { case: "a near partner", at: Vec3::ZERO, facing: Vec3::Y, eyes: EYES, partner: near, camera: along(near), tolerance: 0.0 },
-        Creature { case: "a far partner", at: Vec3::ZERO, facing: Vec3::Y, eyes: EYES, partner: far, camera: along(far), tolerance: 0.0 },
+        Creature { case: "a near partner", at: Vec3::ZERO, facing: Vec3::Y, eyes: EYES, partner: near, camera: v(0.335_250_26, 0.835_228_86, 1.7), tolerance: 0.0 },
+        Creature { case: "a far partner", at: Vec3::ZERO, facing: Vec3::Y, eyes: EYES, partner: v(0.0, 50.0, 0.0), camera: v(-0.232_937_13, 0.869_333_2, 1.7), tolerance: 0.0 },
         Creature { case: "the bearing turns the eyes", at: Vec3::ZERO, facing: Vec3::X, eyes: v(0.0, 0.1, 1.7), partner: v(0.1, 10.0, 0.0), camera: v(0.1 - 0.9 * s, 0.9 * c, 1.7), tolerance: tol },
-        Creature { case: "the elevation tips the eyes", at: Vec3::ZERO, facing: up30, eyes: EYES, partner: v(0.0, 10.0, 0.0), camera: from_tipped(v(0.0, 10.0, 0.0)), tolerance: 0.0 },
+        // 0x0068CB00 uses an estimate. With the math crate's exact reciprocal square root,
+        // the squared quaternion length is 0.99999994 and the eye offset is -0.8500002 m.
+        Creature { case: "the elevation tips the eyes", at: Vec3::ZERO, facing: up30, eyes: EYES, partner: v(0.0, 10.0, 0.0), camera: v(-0.232_937_13, 0.019_333_005, 1.472_243_2), tolerance: 0.0 },
     ];
     for case in cases {
         let (from, _) = dialogue_shot(case.at, case.facing, Some(case.eyes), Some(case.partner));
@@ -72,6 +60,15 @@ fn a_creatures_close_up_stands_0_9_m_from_its_eyes_toward_the_partner() {
     );
 }
 
+/// PlaceDialogueCamera (0x0068D4B0): at 50 m the reciprocal length stored by
+/// Normalized (0x00451A30) is just below 0.02. The two swing products at
+/// 0x0068D6BF..0x0068D6F0 round separately on the game thread (0x00865610).
+#[test]
+fn dialogue_camera_rounds_the_swing_products_before_subtracting() {
+    let (from, _) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(EYES), Some(Vec3::new(30.0, 40.0, 0.0)));
+    assert_eq!(from, Vec3::new(0.335_250_2, 0.835_228_8, 1.7));
+}
+
 /// When a no-creature speaker's line is filmed with a partner, the dialogue mode's staging shall immediately stand the
 /// camera 1 m over its feet plus 0.9 of the flat way to the partner, swung 15 degrees. [PlaceDialogueCamera 0x0068D4B0:
 /// 0x0068D5AF, 0x0068D65E..0x0068D67E, 0x0068D6C3, 0x0068D714]
@@ -81,20 +78,20 @@ fn a_placeables_close_up_stands_1_m_up_0_9_of_the_way_out() {
         case: &'static str,
         at: Vec3,
         partner: Vec3,
+        camera: Vec3,
     }
     let v = Vec3::new;
-    let up = v(0.0, 0.0, 1.0);
+
     #[rustfmt::skip]
     let cases = [
-        Placeable { case: "10 m along +x", at: Vec3::ZERO, partner: v(10.0, 0.0, 0.0) },
-        Placeable { case: "a partner higher up", at: v(4.0, 5.0, 0.5), partner: v(14.0, 5.0, 3.0) },
-        Placeable { case: "the Redcliffe speaker's place", at: v(271.3933, 300.8003, 1.1725), partner: v(270.0582, 300.2379, 1.2033) },
+        Placeable { case: "10 m along +x", at: Vec3::ZERO, partner: v(10.0, 0.0, 0.0), camera: v(8.693_333, 2.329_371_5, 1.0) },
+        Placeable { case: "a partner higher up", at: v(4.0, 5.0, 0.5), partner: v(14.0, 5.0, 3.0), camera: v(12.693_333, 7.329_371_5, 1.5) },
+        Placeable { case: "the Redcliffe speaker's place", at: v(271.3933, 300.8003, 1.1725), partner: v(270.0582, 300.2379, 1.2033), camera: v(270.363_65, 300.000_4, 2.172_500_1) },
     ];
     for case in cases {
         let (at, p) = (case.at, case.partner);
-        let flat = v(p.x - at.x - up.x, p.y - at.y - up.y, 0.0);
         let (from, _) = dialogue_shot(at, Vec3::Y, None, Some(p));
-        assert_eq!(from, (at + up) + swung(share(flat)), "{}", case.case);
+        assert_eq!(from, case.camera, "{}", case.case);
     }
 }
 
@@ -108,17 +105,18 @@ fn with_no_partner_the_close_up_stands_0_9_of_the_facing_out() {
         at: Vec3,
         facing: Vec3,
         eyes: Option<Vec3>,
+        camera: Vec3,
     }
     let v = Vec3::new;
     #[rustfmt::skip]
     let cases = [
-        Alone { case: "a creature facing +y", at: v(2.0, 3.0, 0.0), facing: Vec3::Y, eyes: Some(EYES) },
-        Alone { case: "a creature facing up and out", at: v(2.0, 3.0, 1.0), facing: v(0.0, 0.6, 0.8), eyes: Some(v(0.3, 0.2, 1.7)) },
-        Alone { case: "no creature", at: v(2.0, 3.0, 1.0), facing: v(0.0, 0.6, 0.8), eyes: None },
+        Alone { case: "a creature facing +y", at: v(2.0, 3.0, 0.0), facing: Vec3::Y, eyes: Some(EYES), camera: v(1.767_062_9, 3.869_333_3, 0.0) },
+        Alone { case: "a creature facing up and out", at: v(2.0, 3.0, 1.0), facing: v(0.0, 0.6, 0.8), eyes: Some(v(0.3, 0.2, 1.7)), camera: v(1.860_237_7, 3.521_6, 1.72) },
+        Alone { case: "no creature", at: v(2.0, 3.0, 1.0), facing: v(0.0, 0.6, 0.8), eyes: None, camera: v(1.860_237_7, 3.521_6, 1.72) },
     ];
     for case in cases {
         let (from, _) = dialogue_shot(case.at, case.facing, case.eyes, None);
-        assert_eq!(from, case.at + swung(share(case.facing)), "{}", case.case);
+        assert_eq!(from, case.camera, "{}", case.case);
     }
 }
 
@@ -144,17 +142,9 @@ fn the_close_up_looks_at_the_eyes_nudged_and_low() {
         let (_, got) = dialogue_shot(case.at, Vec3::Y, Some(EYES), case.partner);
         assert!(within(got, case.look, DEGREES_TOLERANCE), "{}: {got:?}", case.case);
     }
-    // The target in the exe's arithmetic: the eyes' offset is (0, 0, 1.7) facing +y, so the camera's xy is the swung
-    // way.
-    let (from, got) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(EYES), Some(v(5.0, 0.0, 0.0)));
-    let (sx, sy) = (f64::from(from.x), f64::from(from.y));
-    let nudge = f64::from(SHOT_NUDGE_SCALE);
-    let target = v(
-        (nudge * sx + sy * SHOT_NUDGE_SIN) as f32,
-        (sy * nudge - sx * SHOT_NUDGE_SIN) as f32,
-        (f64::from(EYES.z) - SHOT_DROP) as f32,
-    );
-    assert_eq!(got, target - from, "the target, each sum rounded once");
+    // The 15-degree swing and two-degree nudge use the game's stored constants.
+    let (_, got) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(EYES), Some(v(5.0, 0.0, 0.0)));
+    assert_eq!(got, v(-0.860_674_26, -0.263_134_5, -0.059_999_943));
 }
 
 /// When the close-up is given the camera rig, the dialogue mode's staging shall, at the rig's next update, have it aim
@@ -185,7 +175,7 @@ fn the_rig_aims_along_the_close_ups_look() {
     let aim = rig.orientation.rotate(Vec3::Y);
     assert!(within(aim, look.normalized(), 1e-4), "{aim:?}");
     assert!(
-        (look.z + SHOT_DROP as f32).abs() < 1e-5,
+        (look.z + 0.06).abs() < 1e-5,
         "level with the eyes, looking 0.06 m down: {look:?}"
     );
 }
@@ -224,12 +214,11 @@ fn the_close_ups_field_of_view_is_40_degrees_over_the_aspect() {
     #[rustfmt::skip]
     let cases = [
         View { case: "2:1", aspect: 2.0, fov: 20.0 },
-        View { case: "16:9", aspect: wide, fov: (f64::from(SHOT_FOV) / f64::from(wide)) as f32 },
+        View { case: "16:9", aspect: wide, fov: 22.5 },
     ];
     for case in cases {
         assert_eq!(dialogue_fov(case.aspect), case.fov, "{}", case.case);
     }
-    assert!((dialogue_fov(wide) - 22.5).abs() < 1e-4, "the running game's 22.5");
 }
 
 /// When a creature speaker's eyes are asked, the dialogue mode's staging shall immediately take the midpoint of
@@ -270,7 +259,10 @@ fn a_creatures_eyes_are_its_eye_nodes_midpoint_else_its_head() {
             case.nodes.iter().find(|x| x.0 == n).map(|x| x.1)
         });
         assert_eq!(got, case.eyes, "{}", case.case);
-        let only_eye_nodes = asked.borrow().iter().all(|n| EYE_NODES.contains(&n.as_str()));
+        let only_eye_nodes = asked
+            .borrow()
+            .iter()
+            .all(|n| ["eye_left", "eye_right", "lefteye", "righteye", "head"].contains(&n.as_str()));
         assert!(only_eye_nodes, "{}: {:?}", case.case, asked.borrow());
     }
 }

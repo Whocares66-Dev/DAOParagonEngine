@@ -17,7 +17,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
-#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct Trigger {
     /// The class it was made as, with that class's own fields.
     pub class: TriggerClass,
@@ -77,7 +77,7 @@ impl TriggerOutline {
 
 /// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the
 /// .are's Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum TriggerClass {
     /// `CCTrigger` (type 0, and any type past 5: the switch's default case).
     #[default]
@@ -156,15 +156,16 @@ crate::record! { Trap {
     checks: Record;
 } }
 
-/// A music-volume trigger's state (`CCTriggerAudioMusicVolume`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MusicVolume {
-    /// The music state its entry sets (+0x510), as `SetEnterState` (0x00799350) stores it: 0 as made (0x0079B452).
-    pub enter_state: i32,
-}
+/// A music-volume trigger's state (`CCTriggerAudioMusicVolume`): its states and delays (+0x510 to +0x51C, 0 as made,
+/// 0x0079B452) and whether the controlled creature is inside (+0x520).
+pub use crate::audio::music_volume_trigger::MusicVolumeTrigger as MusicVolume;
 
-crate::record! { MusicVolume {
+crate::record! { foreign MusicVolume {
     enter_state: Int;
+    exit_state: Int;
+    enter_delay_s: Float;
+    exit_delay_s: Float;
+    inside: Flag;
 } }
 
 impl Default for Trigger {
@@ -295,7 +296,7 @@ mod tests {
             (2, TriggerClass::Trap(trap)),
             (3, TriggerClass::Reverb),
             (4, TriggerClass::Sounds),
-            (5, TriggerClass::MusicVolume(MusicVolume { enter_state: 0 })),
+            (5, TriggerClass::MusicVolume(MusicVolume::default())),
             (6, TriggerClass::Plain),
             (-1, TriggerClass::Plain),
         ];
@@ -304,16 +305,10 @@ mod tests {
             assert_eq!(made.class, class, "type {kind}");
             let saved = if (0..=5).contains(&kind) { kind } else { 0 };
             assert_eq!(made.class.kind(), saved, "type {kind} saved");
+            // CCTrigger::CCTrigger 0x0079B0B0 initializes the shared base.
+            assert_eq!((made.key.name.as_str(), made.key.auto_remove), ("", 0));
+            assert!(!made.lifecycle.spawned);
         }
-    }
-
-    /// When a trigger is made, its key shall have no tag and not be removed on use, and its first entry shall be to
-    /// come. [`CCTrigger::CCTrigger` 0x0079B0B0: +0x460 at 0x0079B133, +0x47C at 0x0079B150, +0x500 at 0x0079B1F9]
-    #[test]
-    fn a_trigger_is_made_with_no_key_and_not_spawned() {
-        let made = Trigger::made(0);
-        assert_eq!((made.key.name.as_str(), made.key.auto_remove), ("", 0));
-        assert!(!made.lifecycle.spawned);
     }
 
     /// When a trigger's record field is set by its path, a class's own record shall take it only on a trigger of that
@@ -392,7 +387,7 @@ mod tests {
     /// `CCTrigger::RaiseEnterOrExitEvent` 0x00799850; `CCArea::GetAreasOfEffectAffecting` 0x0073EFE0]
     #[test]
     fn trigger_enter_and_exit_0x006ae100_queues_events_and_updates_regions() {
-        use crate::game::combat::aoe::{ENTER, EXIT, refresh_trigger_membership, regions_at};
+        use crate::game::combat::aoe::{refresh_trigger_membership, regions_at};
         use crate::math::Vec3;
         use crate::world::state::object::ObjectType;
 
@@ -422,26 +417,31 @@ mod tests {
         w.place_mut(walker).unwrap().position = Vec3::new(0.5, 0.5, 0.0);
         refresh_trigger_membership(&mut w, walker);
         assert_eq!(w.creature(walker).unwrap().regions, [first]);
-        let due: Vec<(i32, u32, u32, Vec<u32>)> = w
-            .take_due_for_test()
-            .into_iter()
-            .map(|(queue_to, e)| (e.kind, queue_to, e.creator, e.data.objects().to_vec()))
-            .collect();
-        assert_eq!(due, [(ENTER, first, walker, vec![first])]);
+        // CCObject::RaiseEnterOrExitEvent (0x00698850) addresses the trigger
+        // but sets the script target to the creature. Triggers have no ability.
+        let due = w.take_due_for_test();
+        assert_eq!(due.len(), 1);
+        let (to, event) = &due[0];
+        assert_eq!(
+            (*to, event.kind, event.creator, event.target),
+            (first, 8, walker, walker)
+        );
+        assert_eq!(event.data.objects(), [first]);
+        assert_eq!(event.data.ints(), [0]);
 
         // Cross from first to second: EXIT(first) queued before ENTER(second).
         w.place_mut(walker).unwrap().position = Vec3::new(10.5, 0.5, 0.0);
         refresh_trigger_membership(&mut w, walker);
         assert_eq!(w.creature(walker).unwrap().regions, [second]);
         let due: Vec<(i32, u32)> = w.take_due_for_test().into_iter().map(|(t, e)| (e.kind, t)).collect();
-        assert_eq!(due, [(EXIT, first), (ENTER, second)]);
+        assert_eq!(due, [(9, first), (8, second)]);
 
         // Becoming inactive or dead yields empty `regions_at` and queues EXIT(second).
         w.activity_mut(walker).unwrap().active = false;
         assert!(regions_at(&w, walker).is_empty());
         refresh_trigger_membership(&mut w, walker);
         let due: Vec<(i32, u32)> = w.take_due_for_test().into_iter().map(|(t, e)| (e.kind, t)).collect();
-        assert_eq!(due, [(EXIT, second)]);
+        assert_eq!(due, [(9, second)]);
         assert!(w.creature(walker).unwrap().regions.is_empty());
 
         // Reactivating while dead still stays out of regions.
@@ -488,8 +488,8 @@ mod tests {
                 template_locals: None,
                 region_script: "",
                 reactions: &reactions,
+                music: None,
             },
-            |_| {},
             |_| {},
         );
         assert!(w.trigger(t).unwrap().lifecycle.spawned);
@@ -520,10 +520,19 @@ mod tests {
         assert!(trap.set_field("trap.disarmable", record::Value::Flag(false)));
         assert!(trap.set_field("trap.checks.detection", record::Value::Int(25)));
         assert!(trap.set_field("trap.checks.disarm", record::Value::Int(30)));
-        assert_eq!(trap.field("trap.detectable"), Some(record::Value::Flag(false)));
-        assert_eq!(trap.field("trap.disarmable"), Some(record::Value::Flag(false)));
         assert_eq!(trap.field("trap.checks.detection"), Some(record::Value::Int(25)));
         assert_eq!(trap.field("trap.checks.disarm"), Some(record::Value::Int(30)));
+        assert_eq!(
+            trap.class,
+            TriggerClass::Trap(Trap {
+                detectable: false,
+                disarmable: false,
+                checks: TrapChecks {
+                    detection: 25,
+                    disarm: 30
+                },
+            })
+        );
         assert!(trap.records().iter().any(|(name, _)| *name == "trap"));
 
         for other_kind in [PLAIN, TRANSITION, REVERB, SOUNDS, MUSIC_VOLUME] {
@@ -543,7 +552,6 @@ mod tests {
     fn trigger_geometry_0x00799130_contains_point_matches_even_odd_ray_and_ignores_z() {
         use crate::game::combat::aoe::regions_at;
         use crate::math::Vec3;
-        use crate::world::interact::contains_point;
         use crate::world::state::object::ObjectType;
 
         // Concave L-shape: [0,2]x[0,2] minus [1,2]x[1,2].
@@ -555,7 +563,7 @@ mod tests {
             Vec2::new(1.0, 2.0),
             Vec2::new(0.0, 2.0),
         ];
-        // Slanted polygon to also cover non-axis-aligned and vertical edges.
+        // Slanted edges.
         let diamond = vec![
             Vec2::new(10.0, 0.0),
             Vec2::new(12.0, 1.0),
@@ -563,34 +571,29 @@ mod tests {
             Vec2::new(8.0, 1.0),
         ];
 
-        let cases = [
-            ("inside lower arm of L", Vec2::new(0.5, 0.5), &l_shape, true),
-            ("inside upper arm of L", Vec2::new(0.5, 1.5), &l_shape, true),
-            ("inside right wing of L", Vec2::new(1.5, 0.5), &l_shape, true),
-            ("inside concave notch (outside)", Vec2::new(1.5, 1.5), &l_shape, false),
-            ("above L", Vec2::new(0.5, 2.5), &l_shape, false),
-            ("below L", Vec2::new(0.5, -0.5), &l_shape, false),
-            ("inside diamond center", Vec2::new(10.0, 1.0), &diamond, true),
-            ("outside diamond corner", Vec2::new(11.8, 1.8), &diamond, false),
-        ];
-        for (name, p, poly, expected) in cases {
-            assert_eq!(contains_point(p, poly), expected, "{name}");
-        }
-
-        // An empty outline never contains a point; a 2-vertex segment at p.x == next.x triggers the 0x007992EA tie-breaker.
-        assert!(!contains_point(Vec2::ZERO, &[]));
-        assert!(contains_point(Vec2::ZERO, &[Vec2::ZERO, Vec2::new(1.0, 0.0)]));
-        assert!(!contains_point(Vec2::new(0.5, 0.5), &[Vec2::ZERO, Vec2::new(1.0, 0.0)]));
-
+        // Exercise the outline's bounds and polygon test together. An enclosing box alone
+        // would accept the notch of the L or a corner of the diamond.
         // `regions_at` calls ContainsPoint in 2D (x, y), ignoring Z height.
         let (mut w, area) = crate::test_support::world();
         let trig = w.add(ObjectType::Trigger, "l", "", area, Vec3::ZERO);
         w.set_trigger_outlines(vec![(trig, l_shape)]);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.5, 0.5, 50.0));
         w.set_dead_for_test(c, false);
-        assert_eq!(regions_at(&w, c), [trig]);
-        w.place_mut(c).unwrap().position = Vec3::new(1.5, 1.5, 0.0);
-        assert!(regions_at(&w, c).is_empty());
+        for (x, y, inside) in [
+            (0.5, 0.5, true),
+            (0.5, 1.5, true),
+            (1.5, 0.5, true),
+            (1.5, 1.5, false),
+            (0.5, 2.5, false),
+            (0.5, -0.5, false),
+        ] {
+            w.place_mut(c).unwrap().position = Vec3::new(x, y, 50.0);
+            assert_eq!(
+                regions_at(&w, c).as_slice(),
+                inside.then_some(trig).as_slice(),
+                "({x}, {y})"
+            );
+        }
 
         // TriggerOutline::contains_point matches polygon containment with AABB rejection.
         let outline = TriggerOutline::new(diamond);
@@ -598,5 +601,8 @@ mod tests {
         assert!(!outline.contains_point(Vec2::new(11.8, 1.8)));
         assert!(!outline.contains_point(Vec2::new(100.0, 100.0)));
         assert!(!TriggerOutline::new(Vec::new()).contains_point(Vec2::ZERO));
+        let segment = TriggerOutline::new(vec![Vec2::ZERO, Vec2::new(1.0, 0.0)]);
+        assert!(segment.contains_point(Vec2::ZERO), "vertex tie at 0x007992EA");
+        assert!(!segment.contains_point(Vec2::new(0.5, 0.5)));
     }
 }

@@ -6,14 +6,14 @@ use std::collections::HashMap;
 pub(super) const MINIMAP_RADIUS: f32 = 73.0;
 
 /// What the radius is widened by before the rim clamps (the double 5.0 at 0x00B02CD0, `FADD` at 0x0060BE9D).
-const MAP_RIM_SLACK: f64 = 5.0;
+const MAP_RIM_SLACK: f32 = 5.0;
 
 /// Degrees per radian of the rim arrow's heading (the double at 0x00B02CC8, `FMUL` at 0x0060BEFF): its bytes are
 /// 0x404CA5DC0D03CF26, 180 over the float pi (57.29577791868205), not the float nearest 180/pi.
-const MAP_RIM_DEGREES_PER_RADIAN: f64 = 180.0 / std::f32::consts::PI as f64;
+const MAP_RIM_DEGREES_PER_RADIAN: f32 = 180.0 / std::f32::consts::PI;
 
 /// The turn added to the rim arrow's heading (the double 90.0 at 0x00B02CC0, `FADD` at 0x0060BF0D).
-const MAP_RIM_HEADING_TURN: f64 = 90.0;
+const MAP_RIM_HEADING_TURN: f32 = 90.0;
 
 /// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0), in the map's pixels as 0x00610D50 calls it: a place `p` against
 /// the centre `c` (the camera's pivot). The distance is multiplied by the area's scale (+0x574, what the minimap told
@@ -22,9 +22,11 @@ const MAP_RIM_HEADING_TURN: f64 = 90.0;
 /// radius / distance`, with the heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A
 /// radius of 0 or less keeps the place, inside (the full map passes 0).
 ///
-/// The exe's precision: the squared length is rounded to a float before its root, the root and its scaled distance to
-/// floats; the radius plus 5 is compared unrounded (x87), and the rim's place is worked in x87 from the floats and
-/// rounded once; the heading's atan2 takes the float differences and each step after it is rounded to a float.
+/// The exe's precision: every x87 step is a float's, the game thread's x87 rounding to 24 bits (the device made without
+/// D3DCREATE_FPU_PRESERVE, `D3DDriver::ChooseBehaviorFlags` 0x00865610). So the radius plus 5 is rounded before the
+/// compare (`FADD` at 0x0060BE9D: 2^24 + 5 is 2^24 + 4), and the rim's `x - cx` (`FSUBR` at 0x0060BEB6) is the `SUBPS`
+/// difference (0x0060BE4B) the distance was taken from; the heading's atan2 takes the float differences, and its
+/// product uses the single-precision degrees factor.
 pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
     if radius.is_nan() || radius <= 0.0 {
         return ((p.0, p.1, 0.0), true);
@@ -33,27 +35,24 @@ pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32
     let (dx, dy) = (p.0 - c.0, p.1 - c.1);
     let distance = ground_distance(dx, dy) * scale;
     // 0x0060BE97-0x0060BEA6: clamped when radius + 5 <= distance, or unordered.
-    if f64::from(radius) + MAP_RIM_SLACK > f64::from(distance) {
+    if radius + MAP_RIM_SLACK > distance {
         return ((p.0, p.1, 0.0), true);
     }
-    let rim = |v: f32, centre: f32| {
-        let centre = f64::from(centre);
-        ((f64::from(v) - centre) / f64::from(distance) * f64::from(radius) + centre) as f32
-    };
-    let heading = (f64::from(dy).atan2(f64::from(dx)) as f32 as f64 * MAP_RIM_DEGREES_PER_RADIAN) as f32;
+    let heading = f64::from(dy).atan2(f64::from(dx)) as f32 * MAP_RIM_DEGREES_PER_RADIAN;
     (
         (
-            rim(p.0, c.0),
-            rim(p.1, c.1),
-            (f64::from(heading) + MAP_RIM_HEADING_TURN) as f32,
+            dx / distance * radius + c.0,
+            dy / distance * radius + c.1,
+            heading + MAP_RIM_HEADING_TURN,
         ),
         false,
     )
 }
 
+/// The square root of dx*dx + dy*dy (and the square of a zero z), each step a float's at the game thread's single
+/// precision (`ClampToMapRadius` 0x0060BDE0; `UpdateMapIconPosition`'s `Dot` and `sqrtf`, 0x006A94C9-0x006A94F4).
 fn ground_distance(dx: f32, dy: f32) -> f32 {
-    let (dx, dy) = (f64::from(dx), f64::from(dy));
-    ((dx * dx + dy * dy) as f32).sqrt()
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// The camera icon's turn, the first three floats' third (`UpdateSharedMapCreatures` 0x00610D50 sends
@@ -84,10 +83,9 @@ const MAP_ICON_SNAP_DISTANCE: f32 = 10.0;
 /// 0x006A9547). `dt` is the time since the batch was last built (`DragonAgeGUISystem` +0x158); a negative one gives the
 /// real place and leaves the icon's place as it was (0x006A95B3).
 ///
-/// The distance is the float square root of dx*dx + dy*dy summed unrounded and rounded to a float
-/// (0x006A94C9-0x006A94F4); the speed is rounded to a float (0x006A9549) and the share `speed * dt / distance` is
-/// worked unrounded, then 1 at or above 1, 0 at or below 0 or NaN (a zero distance with dt 0, 0x006A9558-0x006A9583),
-/// and rounded to a float (0x006A9586). The step is `Vector3::Lerp` (0x005B0DB0) from the icon's place to the real one
+/// Every step is a float's, the game thread's x87 rounding to 24 bits (0x00865610): the distance is [`ground_distance`]
+/// (0x006A94C9-0x006A94F4), the speed's quotient, product and sum (0x006A9535-0x006A9549) and the share `speed * dt /
+/// distance`, then 1 at or above 1, 0 at or below 0 or NaN (a zero distance with dt 0, 0x006A9558-0x006A9583). The step is `Vector3::Lerp` (0x005B0DB0) from the icon's place to the real one
 /// by that share.
 pub fn update_map_icon_position(
     shown: &mut Option<(f32, f32)>,
@@ -114,14 +112,13 @@ pub fn update_map_icon_position(
         let speed = if paused {
             MAP_ICON_PAUSED_SPEED
         } else {
-            (f64::from(distance) / f64::from(MAP_ICON_SPEED_DIVISOR) * f64::from(MAP_ICON_SPEED_FACTOR)
-                + f64::from(MAP_ICON_SPEED_FACTOR)) as f32
+            distance / MAP_ICON_SPEED_DIVISOR * MAP_ICON_SPEED_FACTOR + MAP_ICON_SPEED_FACTOR
         };
-        let share = f64::from(speed) * f64::from(dt) / f64::from(distance);
+        let share = speed * dt / distance;
         let t = if share >= 1.0 {
             1.0
         } else if share > 0.0 {
-            share as f32
+            share
         } else {
             0.0
         };
@@ -141,30 +138,6 @@ const MINIMAP_PERIOD: f32 = 0.066_666_67;
 /// at 0x00AE2E00): the accumulator it leaves is negative, so the icons are drawn at the creatures' own places and do
 /// not move.
 pub const MAP_ON_SHOW_DT: f32 = -1.0;
-
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch,
-/// and with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a
-/// float at 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds `MINIMAP_PERIOD` (an
-/// unordered sum does not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
-/// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6),
-/// whichever scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as
-/// it stands.
-///
-/// Left: the exe returns before the add when the scene has no movie (`Scene`, then `ScaleformManager::FindMovie`,
-/// 0x00610E46-0x00610E6A). Whether a movie is there is the host's to know, and its movie starts frames after its scene
-/// is shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host
-/// holds the batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD
-/// closed) the icons keep following their creatures, where the exe's stay and catch up over the first batches after.
-/// The Minimap scene's other gate, the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor
-/// and never cleared.
-pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
-    *accumulated += dt;
-    // 0x00610E8F: C0 is set below the period and by an unordered compare.
-    if minimap && (accumulated.is_nan() || *accumulated < MINIMAP_PERIOD) {
-        return None;
-    }
-    Some(std::mem::take(accumulated))
-}
 
 /// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: walking the active
 /// party in its order, each member that exists and is not the controlled creature (`CCCreature::IsControlled`
@@ -216,7 +189,7 @@ pub struct Built {
 }
 
 /// The GUI system's batches for the map scenes (`UpdateSharedMapCreatures` 0x00610D50): the accumulator the two scenes
-/// share (+0x158, [`shared_map_batch_due`]) and the count of batches built, which numbers each ([`Built::serial`]).
+/// share (+0x158, [`SharedMapBatches::update`]) and the count of batches built, which numbers each ([`Built::serial`]).
 #[derive(Clone, Debug, Default)]
 pub struct SharedMapBatches {
     since: f32,
@@ -224,14 +197,29 @@ pub struct SharedMapBatches {
 }
 
 impl SharedMapBatches {
-    /// A call of `UpdateSharedMapCreatures` (0x00610D50) for a scene, `dt` on: where a batch is due
-    /// ([`shared_map_batch_due`]), `build` makes it from the step and it is numbered as a new one. The exe sends every
-    /// batch it builds (the three `SetVariableArray` calls) and calls the minimap's `UpdateMinimap` after each, whether
-    /// or not it repeats the one before, so the movie lays itself out within a period of anything it reads changing:
-    /// its batch, or the tokens it observes (the area's picture and extents, the pivot, the scale), which a movie made
-    /// again by a load is told frames after its first batch. No batch is held back for repeating the last.
+    /// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch,
+    /// and with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a
+    /// float at 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds `MINIMAP_PERIOD` (an
+    /// unordered sum does not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
+    /// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6),
+    /// whichever scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as
+    /// it stands.
+    ///
+    /// Left: the exe returns before the add when the scene has no movie (`Scene`, then `ScaleformManager::FindMovie`,
+    /// 0x00610E46-0x00610E6A). Whether a movie is there is the host's to know, and its movie starts frames after its scene
+    /// is shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host
+    /// holds the batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD
+    /// closed) the icons keep following their creatures, where the exe's stay and catch up over the first batches after.
+    /// The Minimap scene's other gate, the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor
+    /// and never cleared.
+    /// Each delivered batch has its own serial, even when its contents repeat.
+    /// A reloaded movie can receive its area tokens several frames after the first batch.
     pub fn update(&mut self, dt: f32, minimap: bool, build: impl FnOnce(f32) -> Built) -> Option<Built> {
-        let step = shared_map_batch_due(&mut self.since, dt, minimap)?;
+        self.since += dt;
+        if minimap && (self.since.is_nan() || self.since < MINIMAP_PERIOD) {
+            return None;
+        }
+        let step = std::mem::take(&mut self.since);
         let mut built = build(step);
         self.built = self.built.wrapping_add(1);
         built.serial = self.built;
@@ -243,10 +231,10 @@ impl SharedMapBatches {
 /// 0x00611234).
 const MINIMAP_INSIDE: i32 = 0x10;
 
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the
+/// Build the batch of one map scene, the Minimap (0x2A) or the
 /// full map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each
 /// listed creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator
-/// [`shared_map_batch_due`] answers), put on the rim past it (`ClampToMapRadius` about the pivot with the area's
+/// [`SharedMapBatches::update`] answers), put on the rim past it (`ClampToMapRadius` about the pivot with the area's
 /// `scale`, radius `MINIMAP_RADIUS` for the minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus
 /// `MINIMAP_INSIDE` when inside the rim.
 ///

@@ -409,6 +409,16 @@ impl CameraRig {
         }
     }
 
+    /// Part of `GameModeCutscene::MarkFinished` (0x00691F40), its calls on the rig in its order: the final place, the
+    /// orientation and the field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0
+    /// seconds, `SetOrientation` 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds), so no blend runs on.
+    pub fn hold_pose(&mut self) {
+        let (place, orientation, fov) = (self.place, self.orientation, self.fov);
+        self.set_position(place, 0.0, 0);
+        self.set_orientation(orientation, 0.0, false);
+        self.set_fov(fov, 0.0, 0);
+    }
+
     /// `SetOrientation` (0x006C4EC0): a rotation blend (kind 1, key 0) from the present orientation to `to`. `rate` is
     /// seconds when `in_seconds`, else degrees a second over the angle between them (acos of the dot of the two, times
     /// 57.29582: the exe's measure). With a rate of 0 the camera is turned at once: the rig is updated by 0 seconds,
@@ -423,7 +433,7 @@ impl CameraRig {
         let angle = if rate == 0.0 || in_seconds {
             0.0
         } else {
-            self.orientation.dot(to).min(1.0).acos() * 57.295_826
+            f64::from(self.orientation.dot(to).min(1.0)).acos() as f32 * paragon_math::math::angle::DEGREES_PER_RADIAN
         };
         self.behaviours[at].data = Data::Rotation {
             to,

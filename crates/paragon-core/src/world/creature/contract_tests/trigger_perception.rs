@@ -28,6 +28,10 @@ type Change = fn(&mut World, u32, u32, u32) -> (u32, u32);
 fn as_made(_: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
     (a, b)
 }
+fn reversed(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
+    w.place_mut(b).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    (b, a)
+}
 fn high_above(w: &mut World, a: u32, b: u32, _: u32) -> (u32, u32) {
     w.place_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 200.0);
     (a, b)
@@ -88,7 +92,8 @@ fn no_perceiver(_: &mut World, _: u32, b: u32, _: u32) -> (u32, u32) {
 fn trigger_perception_takes_the_other_in_at_once() {
     use Answer::*;
     // (case, the change, the answer): a hostile 40 m off, past the perceiver's range.
-    const CASES: [(&str, Change, Answer); 13] = [
+    const CASES: [(&str, Change, Answer); 14] = [
+        ("the first argument perceives the second", reversed, Taken),
         ("past its range, within 60 m", as_made, Taken),
         ("59 m on the ground, 200 m above", high_above, Taken),
         ("60 m on the ground", sixty_on_the_ground, Refused),
@@ -108,11 +113,12 @@ fn trigger_perception_takes_the_other_in_at_once() {
         let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(40.0, 0.0, 0.0), RANGE);
         let (a, b) = change(&mut w, me, foe, area);
         told(&mut w, a);
-        let caller = if w.get(a).is_some() { a } else { me };
-        let got = int(&mut w, caller, TRIGGER_PERCEPTION, &[O(a), O(b)]);
+        // The perceiver is the first pop (0x0065A7BD), even when the caller is the second.
+        let got = int(&mut w, me, TRIGGER_PERCEPTION, &[O(a), O(b)]);
         assert_eq!(got, i32::from(answer == Taken), "{name}");
         if answer == Taken {
             assert!(perceives(&mut w, a, b), "{name}");
+            assert!(!perceives(&mut w, b, a), "{name}");
             assert_eq!(told(&mut w, a), [(APPEAR, b, vec![1, 0, 0, 0])], "{name}");
         } else {
             assert!(w.creature(a).is_none_or(|c| !c.perception.perceives(b)), "{name}");
@@ -135,17 +141,6 @@ fn trigger_perception_of_one_perceived_answers_0() {
     frames(&mut w, &Sight::default(), &[16.0]);
     assert!(perceives(&mut w, me, foe));
     assert!(told(&mut w, me).iter().all(|e| e.0 != DISAPPEAR));
-}
-
-/// When a script calls TriggerPerception, perception shall immediately take the first argument as the perceiver and the
-/// second as the one it perceives. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: the pops 0x0065A7BD, 0x0065A7DC]
-#[test]
-fn trigger_perception_takes_the_perceiver_first() {
-    let (mut w, area) = world();
-    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(10.0, 0.0, 0.0), RANGE);
-    assert_eq!(trigger(&mut w, foe, me), 1);
-    assert!(perceives(&mut w, foe, me) && !perceives(&mut w, me, foe));
-    assert_eq!(told(&mut w, foe), [(APPEAR, me, vec![1, 0, 0, 0])]);
 }
 
 /// TriggerPerception run in a script with `args` (the first on top) and `data` as the install's: the stack it leaves,
@@ -186,7 +181,8 @@ fn trigger_perception_needs_the_perceivers_room_to_see() {
         let got = run(&mut w, Some(&rooms), &[O(me), O(foe)]);
         assert_eq!(got, Some(vec![I(i32::from(answer == Taken))]), "{case}");
         assert_eq!(perceives(&mut w, me, foe), answer == Taken, "{case}");
-        assert_eq!(told(&mut w, me).is_empty(), answer == Refused, "{case}");
+        let expected = (answer == Taken).then_some((APPEAR, foe, vec![1, 0, 0, 0]));
+        assert_eq!(told(&mut w, me), expected.as_slice(), "{case}");
     }
 }
 
@@ -233,6 +229,6 @@ fn trigger_perception_by_a_party_member_marks_what_it_meets() {
         assert_eq!(trigger(&mut w, me, foe), 1, "{case}");
         assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");
         assert!(w.creature_data(foe).seen_by_party, "{case}");
-        assert_eq!(told(&mut w, me).len(), 1, "{case}: its APPEAR");
+        assert_eq!(told(&mut w, me), [(APPEAR, foe, vec![1, stealth, 0, 0])], "{case}");
     }
 }

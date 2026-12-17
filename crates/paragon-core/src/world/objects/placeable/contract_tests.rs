@@ -32,28 +32,6 @@
 //! The triggers (`CCTrigger`: their outline, `ContainsPoint` 0x00799130, and their side of a creature's region list)
 //! are in combat's ground contract (game/combat/ground_contract_tests/aoe/regions.rs) and world/interact.rs, shared
 //! with the area effect; the waypoints' map pins are the map's (gui/panels/map.rs).
-//!
-//! # Open list
-//!
-//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
-//! none of them is a test until it is settled.
-//!
-//! 1. The physics report's trap branch has no sender: `CPhysicsTriggerReport::OnTrigger` (0x007E96B0) raises
-//!    TRAP_TRIGGERED when a controller's shape (mask 0x10) enters a placeable's (mask 4); `raise_trap_triggered_event`
-//!    (game/traps.rs) ports the raise and nothing calls it, which shapes carry the two masks being the physics page's.
-//!    The raise itself is a requirement (trap.rs); a placeable walked into springs nothing here.
-//! 2. The door's moving word (+0x6B0, stored at 0x0074FA06 in every state change of a door, cleared by animation event
-//!    13) is not kept, and the report's leave branch (0x007E97A7: a controller leaving a still door runs
-//!    `CCCreature::OnPositionChanged` 0x006B5EF0 with its flag set) is missing.
-//! 3. A door's collision is derived from "active and BlockVis" whenever the shapes are asked (`shapes_of`,
-//!    world/objects/placeables.rs), where the exe writes the physics mask only at a state change, the model's entry to
-//!    the scene and a scene's edges (`UpdateDoorCollision` 0x0074E850), so after `SetActive` the two can differ until
-//!    the next of them; an inactive placeable's shapes being out of the scene was seen in the game (#242), how is
-//!    `CCObject::SetActive`'s to read. `health.rs`'s open item 3 test states Paragon's side.
-//! 4. The physics report's enters and stays (0x007E96B0) come from a per-frame overlap test (`TriggerReport`,
-//!    game/traps.rs, marked inferred) standing for PhysX 2.8.1's trigger pairs; the rules on them are `trap.rs`'s.
-//! 5. The state table is read by column name through the host's data (`placeable_row`), where the exe finds the action
-//!    groups by position against BlockVis (0x00A3BBB0); the same for every shipped table.
 
 use super::contract_support::*;
 

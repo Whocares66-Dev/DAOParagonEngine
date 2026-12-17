@@ -997,7 +997,7 @@ fn event_value(w: &mut World, creator: u32, names: &[&str]) -> Value {
 /// The degrees `Vector3::ToAngle` (0x004EE570) gives for an arctangent of `radians`: the float times the exe's degrees
 /// per radian (the double at 0x00AF0E50), rounded to a float; a quarter turn is 90.00008.
 fn exe_degrees(radians: f32) -> f32 {
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    radians * DEGREES_PER_RADIAN
 }
 
 /// A location in `area` at `position` held by its engine facing alone.

@@ -2,7 +2,7 @@
 
 use super::super::blueprint::Emitter;
 use super::super::orientation::{Axes, Eye, WORLD_AXES};
-use super::super::particle::{Particle, apply_movement_spread};
+use super::super::particle::Particle;
 use super::super::sim::{EmitterSim, Lcg};
 use super::super::test_frames::particle;
 use super::test_support::{
@@ -20,23 +20,6 @@ fn spreading(orientation_behavior: u32) -> Emitter {
         inv_movement_spread_update_delay: 1000.0,
         ..sprite_emitter()
     }
-}
-
-/// Fixture: one step of `emitter` over `p`, and the velocity the spread gives about `first` then `second` on a
-/// fresh stream (the step's first draws are the spread's).
-fn spread_against(emitter: &Emitter, p: Particle, first: Vec3, second: Vec3) -> (Vec3, Vec3) {
-    let sim = stepped(emitter, vec![p], STEP);
-    let live = &sim.live;
-    let expected = apply_movement_spread(
-        p.velocity,
-        first,
-        second,
-        live.movement_delay,
-        live.movement_spread,
-        STEP,
-        &mut Lcg::default(),
-    );
-    (sim.particles[0].velocity, expected)
 }
 
 /// Fixture: a ribbon emitter (`ObjectNodeEmitterSpriteLinked<SpriteParticle>`: linked, no mesh, no physics).
@@ -84,18 +67,21 @@ fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
         Vec3::new(0.8, 0.0, 0.6),
     );
     p.axes = Axes { a, b, normal };
-    for facing in [0, 1, 2] {
-        let (got, expected) = spread_against(&spreading(facing), p, a, b);
-        assert_eq!(got, expected, "facing {facing}");
+    // MSVC rand from seed 1 yields 41 for the gate, then 18467 and 6334 for
+    // the 90 and 45 degree spreads. Rotate +Z about the two indicated axes.
+    let about_a = Vec3::new(-0.175_926_86, -0.115_683_675, 0.977_582_2);
+    let about_normal = Vec3::new(-0.324_847_4, -0.096_783_966, 0.940_801_26);
+    for (facing, expected) in [
+        (0, about_a),
+        (1, about_a),
+        (2, about_a),
+        (3, about_normal),
+        (4, about_normal),
+        (7, Vec3::new(0.0, 0.0, 0.868_560_25)),
+    ] {
+        let sim = stepped(&spreading(facing), vec![p], STEP);
+        assert_eq!(sim.particles[0].velocity, expected, "facing {facing}");
     }
-    for facing in [3, 4] {
-        let (got, expected) = spread_against(&spreading(facing), p, normal, b);
-        assert_eq!(got, expected, "facing {facing}");
-    }
-    // Any other facing: zero axes, the velocity scaled by the cosines.
-    let (got, expected) = spread_against(&spreading(7), p, Vec3::ZERO, Vec3::ZERO);
-    assert_eq!(got, expected);
-    assert!(got.length() < 1.0);
 }
 
 /// `UpdateOrientation` 0x0057C7B0 calls the spread only for a spread other than 0 (no draw, no turn otherwise), and
@@ -111,14 +97,17 @@ fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         ..spreading(1)
     };
     let mut sim = holding(&still, vec![p]);
-    let mut random = Lcg::default();
+    let mut random = Lcg(1);
     idle(STEP).run(&mut sim, &still, &mut random);
     assert_eq!(sim.particles[0].velocity, p.velocity);
-    assert_eq!(random.0, Lcg::default().0, "no draw");
+    assert_eq!(random.0, Lcg(1).0, "no draw");
     // Spinning: the turn is about the axes at the angle before this step's spin.
     p.spin = 0.25;
-    let (got, expected) = spread_against(&spreading(1), p, Vec3::X, Vec3::Y);
-    assert_eq!(got, expected);
+    let sim = stepped(&spreading(1), vec![p], STEP);
+    assert_eq!(
+        sim.particles[0].velocity,
+        Vec3::new(-0.454_122_48, -0.198_433_22, 0.868_560_25)
+    );
 }
 
 /// `UpdateParticles` 0x00584C20 (0x00584C48-0x00584C5D): an age of 0 or more, 0 included, grows by the step.
@@ -271,24 +260,15 @@ fn ribbon_update_particles_spreads_in_birth_order() {
     younger.inv_life = 0.02;
     younger.velocity = Vec3::new(1.0, 0.0, 0.0);
     let sim = stepped(&emitter, vec![older, younger], STEP);
-    let live = &sim.live;
-    let mut random = Lcg::default();
-    let expected: Vec<Vec3> = [older, younger]
-        .iter()
-        .map(|p| {
-            apply_movement_spread(
-                p.velocity,
-                Vec3::X,
-                Vec3::Y,
-                live.movement_delay,
-                live.movement_spread,
-                STEP,
-                &mut random,
-            )
-        })
-        .collect();
+    // Gate and two angles per joint, draws (41, 18467, 6334) then (26500, 19169, 15724).
     let got: Vec<Vec3> = sim.particles.iter().map(|p| p.velocity).collect();
-    assert_eq!(got, expected);
+    assert_eq!(
+        got,
+        [
+            Vec3::new(-0.454_122_48, -0.198_433_22, 0.868_560_25),
+            Vec3::new(0.999_500_3, 0.0, 0.031_610_08),
+        ]
+    );
 }
 
 /// `UpdateParticles` 0x00584C20: the kill test (0x00584C60) comes before `SpriteParticle::Update` (0x00584CC5), so

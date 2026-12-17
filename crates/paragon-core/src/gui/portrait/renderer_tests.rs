@@ -1,17 +1,6 @@
 use super::*;
 use crate::gui::portrait::TAG_PAPERDOLL;
 
-/// Render poses a figure by anim_base 678 for gender 2 and 677 for any other (0x007F48D3-0x007F48E1).
-#[test]
-fn the_expression_clip_follows_the_gender() {
-    assert_eq!(expression_clip(GENDER_FEMALE), EXPRESSION_CLIP_FEMALE);
-    assert_eq!(EXPRESSION_CLIP_FEMALE, 678);
-    assert_eq!(expression_clip(1), EXPRESSION_CLIP_MALE);
-    assert_eq!(EXPRESSION_CLIP_MALE, 677);
-    assert_eq!(expression_clip(0), EXPRESSION_CLIP_MALE);
-    assert_eq!(expression_clip(3), EXPRESSION_CLIP_MALE);
-}
-
 /// Setup (0x007F3E20) names the target the prefix `portrait_` (0x00C11C48, pushed at 0x007F3F30), the creature's
 /// tag (+0xB8) and the count in decimal (0x007F3F4F). Its concatenation (FUN_004c35f0 at 0x007F3F36) changes no
 /// case: the tag is in the name as it stands. It takes the global count as it was for the name and raises it by one
@@ -20,7 +9,6 @@ fn the_expression_clip_follows_the_gender() {
 /// 0x007F3FD5): the token is the name itself, so the movie's `img://<token>` asks for the target.
 #[test]
 fn setup_names_the_target_by_the_prefix_the_tag_and_the_count() {
-    assert_eq!(PORTRAIT_NAME_PREFIX, "portrait_");
     let mut counter = 12;
     assert_eq!(
         setup(&mut counter, "gen00fl_alistair", 1, 1).name,
@@ -46,8 +34,7 @@ fn setup_names_the_target_by_the_prefix_the_tag_and_the_count() {
 
     let mut counter = 7;
     let made = setup(&mut counter, TAG_PAPERDOLL, 1, 1);
-    assert_eq!(made.name, format!("{PORTRAIT_NAME_PREFIX}{TAG_PAPERDOLL}7"));
-    assert!(!made.name.contains('.'), "a bare name, no extension");
+    assert_eq!(made.name, "portrait_paperdoll7");
 }
 
 /// Setup gives the clone the creature's appearance type as it stands (+0x58, 0x007F3FE3) and its gender
@@ -73,50 +60,27 @@ fn the_portrait_is_146_pixels_square_cleared_to_transparent_black_and_lit_by_the
     assert_eq!(PORTRAIT_LIGHT_PROBE, "el_lp_outside_day");
 }
 
-/// RefreshClone (0x007F4440) poses the clone where its appearance type (+0x58) is its original one (+0x5A,
-/// 0x007F45F0) and it is a humanoid (0x007F45FF): a creature in its own shape and humanoid is given the expression
-/// clip.
+/// RefreshClone (0x007F4440, 0x007F45F0–0x007F4623) plays a clip only for an unchanged humanoid.
+/// Gender 2 alone gets anim_base 678, as in Render (0x007F46E0).
 #[test]
-fn refresh_clone_poses_a_humanoid_in_its_own_shape() {
-    assert_eq!(clip_of(1, 1, true, 1), Some(EXPRESSION_CLIP_MALE));
-    assert_eq!(clip_of(15, 15, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
-}
-
-/// RefreshClone (0x007F4440): a creature whose type is not its original one (a shapechanged mage) is given no clip
-/// (`JNZ 0x007F469D` at 0x007F45F3), even a humanoid one, either way round.
-#[test]
-fn refresh_clone_does_not_pose_a_changed_shape() {
-    assert_eq!(clip_of(2, 1, true, 1), None);
-    assert_eq!(clip_of(1, 2, true, GENDER_FEMALE), None);
-}
-
-/// RefreshClone (0x007F4440): a creature that is no humanoid is given no clip (`JZ 0x007F469D` at 0x007F4606), even
-/// in its own shape.
-#[test]
-fn refresh_clone_does_not_pose_a_creature_that_is_no_humanoid() {
-    assert_eq!(clip_of(3, 3, false, 1), None);
-    assert_eq!(clip_of(3, 3, false, GENDER_FEMALE), None);
-}
-
-/// RefreshClone (0x007F4440): the clip is 0x2A6 for gender 2 and 0x2A5 for any other (0x007F4612-0x007F4623), the
-/// gender read of the creature.
-#[test]
-fn refresh_clone_takes_the_female_clip_for_gender_2_alone() {
-    assert_eq!(EXPRESSION_CLIP_FEMALE, 0x2A6);
-    assert_eq!(EXPRESSION_CLIP_MALE, 0x2A5);
-    assert_eq!(clip_of(1, 1, true, GENDER_FEMALE), Some(EXPRESSION_CLIP_FEMALE));
-    for gender in [0, 1, 3] {
+fn refresh_clone_chooses_an_expression_for_unchanged_humanoids() {
+    for (appearance, original, humanoid, gender, expected) in [
+        (1, 1, true, 0, Some(677)),
+        (1, 1, true, 1, Some(677)),
+        (1, 1, true, 2, Some(678)),
+        (1, 1, true, 3, Some(677)),
+        (15, 15, true, 2, Some(678)),
+        (2, 1, true, 1, None),
+        (1, 2, true, 2, None),
+        (3, 3, false, 1, None),
+        (3, 3, false, 2, None),
+    ] {
+        let clone = refresh_clone(Vec::<i32>::new(), |slot| *slot, appearance, original, humanoid, gender);
         assert_eq!(
-            clip_of(1, 1, true, gender),
-            Some(EXPRESSION_CLIP_MALE),
-            "gender {gender}"
+            clone.clip, expected,
+            "{appearance}/{original}, humanoid {humanoid}, gender {gender}"
         );
     }
-}
-
-/// `refresh_clone` of a creature that wears nothing: the clip it is held in.
-fn clip_of(appearance: i32, original: i32, humanoid: bool, gender: i32) -> Option<i32> {
-    refresh_clone(Vec::<i32>::new(), |slot| *slot, appearance, original, humanoid, gender).clip
 }
 
 /// `refresh_clone` of a humanoid in its own shape wearing an item in each of `slots`: the slots it still wears.
@@ -129,7 +93,6 @@ fn wears_of(slots: &[i32]) -> Vec<i32> {
 /// (`CAppearance::SlotOfInventorySlot` 0x007480D0), so the clone wears none of them.
 #[test]
 fn refresh_clone_takes_off_the_weapons_and_the_helmet() {
-    assert_eq!(CLONE_BARE_SLOTS, [5, 3, 4]);
     assert_eq!(wears_of(&[0, 1, 2, 5]), Vec::<i32>::new());
     for slot in [0, 1, 2, 5] {
         assert_eq!(wears_of(&[slot]), Vec::<i32>::new(), "inventory slot {slot}");

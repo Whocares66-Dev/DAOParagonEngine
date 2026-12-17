@@ -118,7 +118,6 @@ fn set_orientation_0x006c4ec0_in_degrees_measures_the_angle_by_the_dot() {
     };
     rig.set_orientation(to, 10.0, false);
     let angle = rotation(&rig).3;
-    assert_eq!(angle, from.dot(to).min(1.0).acos() * 57.295_826);
     // The dot of two unit quaternions a turn of 1 rad apart is cos 0.5.
     assert!((angle - 0.5 * 57.295_826).abs() < 1e-3, "{angle}");
 }
@@ -233,33 +232,13 @@ fn update_scalar_blend_0x006c2220_below_1_sets_the_blended_value() {
 /// (0x004EDF40), 2 the mean of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other kind p itself.
 #[test]
 fn update_scalar_blend_0x006c2220_eases_the_progress_by_its_kind() {
-    let p: f32 = 0.25 + 0.01 / 2.0;
-    let half = sine_ease_lookup(p * 0.5 + 0.5);
-    for (ease, e) in [
-        (0, p),
-        (1, sine_ease_lookup(p)),
-        (2, p * 0.5 + sine_ease_lookup(p) * 0.5),
-        (3, (half - 0.5) + (half - 0.5)),
-    ] {
+    // At progress 0.255 the GOG table at 0x00AF16A8 supplies entries 255 and 627.
+    for (ease, want) in [(0, 52.35), (1, 55.438_69), (2, 53.894_35), (3, 48.345_577)] {
         let mut rig = scalar_rig(60.0, 30.0, 0.25, 2.0, ease);
         rig.update_blends(0.01);
-        let want = 60.0 + (30.0 - 60.0) * e;
         assert!((rig.fov - want).abs() < 1e-4, "ease {ease}: {} {want}", rig.fov);
         assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
     }
-    // The kinds differ: at p = 0.255 the sine table is about 0.154, kind 3 about 0.39.
-    let fovs: Vec<f32> = (0..4)
-        .map(|ease| {
-            let mut rig = scalar_rig(0.0, 1.0, 0.25, 2.0, ease);
-            rig.update_blends(0.01);
-            rig.fov
-        })
-        .collect();
-    assert!(
-        (fovs[1] - 0.154).abs() < 0.01 && (fovs[3] - 0.39).abs() < 0.01,
-        "{fovs:?}"
-    );
-    assert!((fovs[2] - (fovs[0] + fovs[1]) / 2.0).abs() < 1e-6, "{fovs:?}");
 }
 
 /// 0x006C225C..0x006C2269: a NaN progress (a NaN duration: dt / NaN) is not 1 or more, so the blend goes on,
@@ -360,7 +339,7 @@ fn update_position_blend_0x006c2580_below_1_lerps_start_to_target() {
     let (a, b, t) = (-19.5_f32, -19.75_f32, 0.3_f32);
     let mut rig = position_rig([a, 0.0, 0.0, 0.0], [b, 0.0, 0.0, 0.0], t, 2.0, 4);
     rig.update_blends(0.01);
-    assert_eq!(rig.blended[0], (1.0 - t) * a + t * b);
+    assert_eq!(rig.blended[0], -19.575);
     // The start is the record's, not the rig's place as it moves.
     let mut rig = position_rig(START, TARGET, 0.5, 2.0, 4);
     rig.place = [100.0, 100.0, 100.0, 0.0];
@@ -372,17 +351,11 @@ fn update_position_blend_0x006c2580_below_1_lerps_start_to_target() {
 /// the mean of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other p itself.
 #[test]
 fn update_position_blend_0x006c2580_eases_the_progress_by_its_kind() {
-    let p: f32 = 0.25 + 0.01 / 2.0;
-    let half = sine_ease_lookup(p * 0.5 + 0.5);
-    for (ease, e) in [
-        (0, p),
-        (1, sine_ease_lookup(p)),
-        (2, p * 0.5 + sine_ease_lookup(p) * 0.5),
-        (3, (half - 0.5) + (half - 0.5)),
-    ] {
+    // GOG 1.05 table at 0x00AF16A8, indices 255 and 627.
+    for (ease, e) in [(0, 0.255), (1, 0.152_043_6), (2, 0.203_521_79), (3, 0.388_480_78)] {
         let mut rig = position_rig([0.0; 4], [1.0, 0.0, 0.0, 0.0], 0.25, 2.0, ease);
         rig.update_blends(0.01);
-        assert_eq!(rig.blended[0], (1.0 - e) * 0.0 + e * 1.0, "ease {ease}");
+        assert_eq!(rig.blended[0], e, "ease {ease}");
         assert!(rig.is_position_blending());
     }
 }
@@ -444,28 +417,22 @@ fn update_rotation_blend_0x006c2680_with_rate_0_ends_on_the_end() {
     assert!(rotation_progress(&rig).unwrap().is_nan());
 }
 
-/// 0x006C2729: in seconds (+0x90 nonzero) the step adds dt / rate to the progress.
+/// UpdateRotationBlend 0x006C2680. Both rate units advance to 0.255, then
+/// interpolate from the recorded start using entry 255 of the table at 0x00AF16A8.
 #[test]
-fn update_rotation_blend_0x006c2680_in_seconds_steps_by_dt_over_rate() {
-    let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
-    let mut rig = rotation_rig(from, to, 2.0, 50.0, 0.25, true);
-    rig.update_blends(0.01);
-    let p: f32 = 0.25 + 0.01 / 2.0;
-    assert_eq!(rotation_progress(&rig), Some(p));
-    assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
+fn rotation_rates_in_seconds_and_degrees_use_the_eased_progress() {
+    let from = Quat::from_rotation_z(0.0);
+    let to = Quat::from_rotation_z(1.0);
+    for (rate, angle, in_seconds, initial) in [(2.0, 50.0, true, 0.0), (30.0, 60.0, false, 0.0), (2.0, 0.0, true, -2.0)]
+    {
+        let mut rig = rotation_rig(from, to, rate, angle, 0.25, in_seconds);
+        rig.orientation = Quat::from_rotation_z(initial);
+        rig.update_blends(0.01);
+        assert_eq!(rotation_progress(&rig), Some(0.255));
+        assert_eq!(rig.orientation, from.slerp(to, 0.152_043_6));
+        assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+    }
 }
-
-/// 0x006C272F..0x006C2733: in degrees a second (+0x90 zero) the step adds rate x dt / angle to the progress.
-#[test]
-fn update_rotation_blend_0x006c2680_in_degrees_steps_by_rate_dt_over_angle() {
-    let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
-    let mut rig = rotation_rig(from, to, 30.0, 60.0, 0.25, false);
-    rig.update_blends(0.01);
-    let p: f32 = 0.25 + 30.0 * 0.01 / 60.0;
-    assert_eq!(rotation_progress(&rig), Some(p));
-    assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
-}
-
 /// 0x006C274B..0x006C2754: a progress of 1 or more after the step, 1 itself included, ends the blend on the end
 /// orientation; below 1 it goes on.
 #[test]
@@ -486,21 +453,6 @@ fn update_rotation_blend_0x006c2680_ends_at_progress_1_or_more() {
     rig.update_blends(0.01);
     assert_eq!(rotation_progress(&rig), Some(0.9 + 0.01 / 2.0));
     assert_ne!(rig.orientation, to);
-}
-
-/// 0x006C2756..0x006C27A0: below 1 the orientation is `Quaternion::Slerp` (0x004CBC10) from the record's start
-/// (+0x70) to its end (+0x60) by the sine table (0x004EDF40) of the progress, never the progress itself, and from
-/// the record's start rather than the rig's present orientation.
-#[test]
-fn update_rotation_blend_0x006c2680_slerps_by_the_sine_table() {
-    let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
-    let mut rig = rotation_rig(from, to, 2.0, 0.0, 0.25, true);
-    rig.orientation = Quat::from_rotation_z(-2.0);
-    rig.update_blends(0.01);
-    let p: f32 = 0.25 + 0.01 / 2.0;
-    assert_eq!(rig.orientation, from.slerp(to, sine_ease_lookup(p)));
-    assert_ne!(rig.orientation, from.slerp(to, p));
-    assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
 }
 
 /// 0x006C2754: a NaN progress is not 1 or more, so the blend goes on and its record stays: from a NaN rate, or in

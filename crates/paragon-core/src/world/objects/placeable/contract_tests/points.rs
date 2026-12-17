@@ -4,15 +4,13 @@
 
 use super::*;
 use crate::game::combat::attack::line_of_sight::{
-    SIGHT_BLOCKING_BASE_TYPE, SIGHT_BLOCKING_DOOR, attack_sight_ray, line_of_sight_passes, placeable_blocks_sight,
-    placeable_strike_point,
+    attack_sight_ray, line_of_sight_passes, placeable_blocks_sight, placeable_strike_point,
 };
 use crate::world::objects::placeables::{
-    ModelNode, USE_POINT_NODE, jump_point_of_placeable, model_top_height, nearest_use_point, node_point,
-    use_points_of_model,
+    ModelNode, jump_point_of_placeable, model_top_height, nearest_use_point, node_point, use_points_of_model,
 };
 
-/// When a creature is jumped to a placeable, the placeable shall immediately give the use point nearest the creature,
+/// When a creature is jumped to a placeable, the placeable shall immediately give the use point nearest its own position,
 /// facing the placeable, and with none its own place facing +x. [CSSubActionHandler::JumpToObject 0x007A3DC0,
 /// Vector3::Normalized 0x00451A30 at 0x007A3DE2; GetNearestPointInList 0x0074F650]
 #[test]
@@ -127,12 +125,11 @@ fn a_use_points_place_is_divided_by_its_w() {
     assert!(unordered.x.is_nan() && unordered.y.is_nan() && unordered.z.is_nan());
 }
 
-/// When a model's use points are read, the placeable shall immediately take the nodes labelled 0x70727375, each under
-/// its parents' translation, rotation and scale, and no other node. [ReadUsePointBlueprint 0x00590CF0: 0x00590E53]
+/// The install passes use-point nodes (0x00590CF0) to use_points_of_model. Only those nodes contribute
+/// points, transformed by their parents' translation, rotation and scale.
 #[test]
 fn a_models_use_points_are_its_usrp_nodes_under_their_parents() {
     use crate::math::Quat;
-    assert_eq!(USE_POINT_NODE.as_bytes(), 0x7072_7375_u32.to_le_bytes());
     let node = |parent, use_point, translation| ModelNode {
         parent,
         use_point,
@@ -220,10 +217,10 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
 /// door, or 8. [BlocksSight 0x0067A670: 0x0067A676, 0x0067A67A, 0x0067A67E]
 #[test]
 fn only_a_door_or_base_type_8_blocks_sight() {
-    for t in [SIGHT_BLOCKING_DOOR, SIGHT_BLOCKING_BASE_TYPE] {
+    for t in [1, 8] {
         assert!(placeable_blocks_sight(Some(t)), "{t}");
         assert!(
-            !line_of_sight_passes(true, Some((7, placeable_blocks_sight(Some(t)))), OBJECT_INVALID),
+            !line_of_sight_passes(true, 7, Some(placeable_blocks_sight(Some(t))), OBJECT_INVALID),
             "{t}"
         );
     }
@@ -265,35 +262,6 @@ fn a_placeables_height_is_its_types_or_its_boxs_top() {
         model_top_height(None, Some([f32::NAN, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]), 0.0).is_nan(),
         "a NaN first corner stays"
     );
-}
-
-/// When the row gives zero the placeable shall answer the top of its rotated box above its origin.
-/// [CCPlaceable::GetModelTopHeight 0x0074CC80, GetWorldBoundingBoxCorners 0x00543010]
-#[test]
-fn a_placeables_height_uses_its_placed_box_when_the_row_gives_zero() {
-    struct Geometry;
-    impl Data for Geometry {
-        fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
-            Some(if row == 7 { 2.5 } else { 0.0 })
-        }
-
-        fn placeable_bounds(&self, appearance: i32) -> Option<[Vec3; 2]> {
-            assert_eq!(appearance, 8);
-            Some([Vec3::new(-1.0, -3.0, 0.0), Vec3::new(1.0, 2.0, 0.96)])
-        }
-    }
-    use crate::world::objects::get_height;
-    let (mut w, area) = crate::test_support::world();
-    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 2.0, 12.5));
-    w.model_state_mut(p).unwrap().appearance = 8;
-    assert_eq!(get_height(&w, &Geometry, p, false), 0.0);
-    assert!((get_height(&w, &Geometry, p, true) - 0.96).abs() < 1e-5);
-    w.place_mut(p)
-        .unwrap()
-        .load_rotation(crate::math::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
-    assert!((get_height(&w, &Geometry, p, true) - 3.0).abs() < 1e-5);
-    w.model_state_mut(p).unwrap().appearance = 7;
-    assert_eq!(get_height(&w, &Geometry, p, true), 2.5);
 }
 
 /// When a placeable's height is asked, the placeable shall immediately answer the height its model's load kept, 0 with

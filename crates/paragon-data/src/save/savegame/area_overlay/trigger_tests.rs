@@ -2,6 +2,7 @@ use super::overlay_area;
 use super::placement_tests::file_area;
 use crate::save::area::Area;
 use glam::{Vec2, Vec3};
+use paragon_core::world::area::{REVERB_REGION, SOUNDS_REGION};
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 
@@ -80,15 +81,19 @@ fn a_saved_region_keeps_its_kind_and_shape() {
     assert_eq!(area.sounds[0].event, "saved_sound");
 }
 
-fn region_loaded(
-    kind: i32,
-    configure: impl FnOnce(&mut crate::save::area::Trigger),
-    region: SavedTrigger,
-) -> crate::save::area::Trigger {
+/// Load one region over a file region with a different preset and, for sound volumes, a different sound.
+fn region_loaded(kind: i32, region: SavedTrigger) -> crate::save::area::Trigger {
     let mut area = file_area();
-    area.triggers[2].kind = kind;
-    area.triggers[2].reverb = "file_preset".into();
-    configure(&mut area.triggers[2]);
+    let file = &mut area.triggers[2];
+    file.kind = kind;
+    file.class = kind;
+    file.reverb = "file_preset".into();
+    if kind == SOUNDS_REGION {
+        file.sounds.push(paragon_assets::AreaSound {
+            event: "file_region_sound".into(),
+            ..Default::default()
+        });
+    }
     let saved = SavedArea {
         whole: true,
         triggers: vec![SavedTrigger {
@@ -102,64 +107,34 @@ fn region_loaded(
     area.triggers.remove(0)
 }
 
-/// The file's reverb region (`reverb_hall`, preset "file_preset") and a whole save holding `region` in its place.
-fn reverb_region_loaded(region: SavedTrigger) -> crate::save::area::Trigger {
-    region_loaded(paragon_core::world::area::REVERB_REGION, |_| {}, region)
-}
-
-/// `CCTriggerAudioReverb::LoadFromStruct` (0x0079A9D0) loads the plain trigger's struct first
-/// (`CCTrigger::LoadFromStruct` 0x0079A7E0, CALL at 0x0079AA01): a saved reverb region takes its tag, place,
-/// orientation, Active flag and points from the save.
+/// CCTriggerAudioVolume (0x0079AB40) loads CCTriggerAudioReverb (0x0079A9D0), which loads the base trigger
+/// (0x0079A7E0) and reads preset 16108 with an empty default. Both kinds replace the file's preset.
 #[test]
-fn a_saved_reverb_region_takes_a_triggers_fields_from_its_struct() {
-    let t = reverb_region_loaded(SavedTrigger {
-        orientation: Some([0.0, 0.0, 1.0, 0.0]),
-        active: Some(false),
-        geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
-        reverb: Some("cave".into()),
-        ..saved_trigger_of("reverb_hall", [5.0, 6.0, 0.0])
-    });
-    assert_eq!(t.kind, paragon_core::world::area::REVERB_REGION);
-    assert_eq!(t.placed.tag, "reverb_hall");
-    assert_eq!(t.placed.at, Vec3::new(5.0, 6.0, 0.0));
-    assert!(!t.placed.active);
-    assert_eq!(
-        t.outline,
-        [Vec2::new(5.0, 6.0), Vec2::new(7.0, 6.0), Vec2::new(5.0, 8.0)]
-    );
-}
-
-/// Its preset (+0x510) is the struct's 16108 (GetStringById at 0x0079AA2D, assigned at 0x0079AA3E), not the file's.
-#[test]
-fn a_saved_reverb_regions_preset_is_the_saves() {
-    let t = reverb_region_loaded(SavedTrigger {
-        reverb: Some("cave".into()),
-        ..saved_trigger_of("reverb_hall", [0.0, 0.0, 0.0])
-    });
-    assert_eq!(t.reverb, "cave");
-}
-
-/// A struct without 16108 leaves the preset empty, not the file's: GetStringById's default is L"" (0x00ADEF14,
-/// pushed at 0x0079AA06).
-#[test]
-fn a_saved_reverb_region_without_a_preset_has_none() {
-    let t = reverb_region_loaded(saved_trigger_of("reverb_hall", [0.0, 0.0, 0.0]));
-    assert_eq!(t.reverb, "");
-}
-
-/// The file's sounds region (`reverb_hall` at the origin, preset "file_preset", one sound "file_region_sound") and
-/// a whole save holding `region` in its place.
-fn sounds_region_loaded(region: SavedTrigger) -> crate::save::area::Trigger {
-    region_loaded(
-        paragon_core::world::area::SOUNDS_REGION,
-        |t| {
-            t.sounds = vec![paragon_assets::AreaSound {
-                event: "file_region_sound".into(),
-                ..Default::default()
-            }];
-        },
-        region,
-    )
+fn audio_regions_restore_the_trigger_and_preset() {
+    for (kind, tag) in [(REVERB_REGION, "reverb_hall"), (SOUNDS_REGION, "sounds_room")] {
+        for (preset, expected) in [(Some("cave"), "cave"), (None, "")] {
+            let t = region_loaded(
+                kind,
+                SavedTrigger {
+                    orientation: Some([0.0, 0.0, 1.0, 0.0]),
+                    active: Some(false),
+                    geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+                    reverb: preset.map(str::to_owned),
+                    ..saved_trigger_of(tag, [5.0, 6.0, 0.0])
+                },
+            );
+            assert_eq!(t.kind, kind);
+            assert_eq!(t.placed.tag, tag);
+            assert_eq!(t.placed.at, Vec3::new(5.0, 6.0, 0.0));
+            assert_eq!(t.placed.turn.to_array(), [0.0, 0.0, 1.0, 0.0]);
+            assert!(!t.placed.active);
+            assert_eq!(
+                t.outline,
+                [Vec2::new(5.0, 6.0), Vec2::new(7.0, 6.0), Vec2::new(5.0, 8.0)]
+            );
+            assert_eq!(t.reverb, expected, "{tag} with {preset:?}");
+        }
+    }
 }
 
 fn saved_sound(event: &str, at: [f32; 3]) -> SavedSound {
@@ -170,90 +145,44 @@ fn saved_sound(event: &str, at: [f32; 3]) -> SavedSound {
     }
 }
 
-/// `CCTriggerAudioVolume::LoadFromStruct` (0x0079AB40) first loads the reverb region's struct (CALL 0x0079A9D0 at
-/// 0x0079AB4E), which in turn loads the plain trigger's (0x0079A7E0): a saved sounds region takes its tag, place,
-/// Active flag and points from the save.
+/// Only CCTriggerAudioVolume (0x0079AB40) loads list 16111. LoadSoundListFromSave (0x0079A620) resizes
+/// to the saved count and puts every sound at the region after loading it, preserving order and duplicates.
 #[test]
-fn a_saved_sounds_region_takes_a_triggers_fields_from_its_struct() {
-    let t = sounds_region_loaded(SavedTrigger {
-        active: Some(false),
-        geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
-        ..saved_trigger_of("sounds_room", [5.0, 6.0, 0.0])
-    });
-    assert_eq!(t.kind, paragon_core::world::area::SOUNDS_REGION);
-    assert_eq!(t.placed.tag, "sounds_room");
-    assert_eq!(t.placed.at, Vec3::new(5.0, 6.0, 0.0));
-    assert!(!t.placed.active);
-    assert_eq!(
-        t.outline,
-        [Vec2::new(5.0, 6.0), Vec2::new(7.0, 6.0), Vec2::new(5.0, 8.0)]
-    );
-}
-
-/// Through the reverb load (0x0079A9D0), a sounds region's preset is the struct's 16108, not the file's. When the
-/// struct holds none, the preset is GetStringById's default L"" (0x00ADEF14).
-#[test]
-fn a_saved_sounds_regions_preset_is_the_saves_or_empty() {
-    let t = sounds_region_loaded(SavedTrigger {
-        reverb: Some("cave".into()),
-        ..saved_trigger_of("sounds_room", [0.0, 0.0, 0.0])
-    });
-    assert_eq!(t.reverb, "cave");
-    let t = sounds_region_loaded(saved_trigger_of("sounds_room", [0.0, 0.0, 0.0]));
-    assert_eq!(t.reverb, "");
-}
-
-/// After the reverb load, the sound list is rebuilt from the save (CALL 0x0079A620 at 0x0079AB56). There is one
-/// object for each saved sound, in the saved order, and each is put at the region's position (SetPosition at
-/// 0x0079A708), not where the sound was saved. The file's sounds are not kept.
-#[test]
-fn a_saved_sounds_regions_sounds_are_the_saves_at_the_region() {
-    let t = sounds_region_loaded(SavedTrigger {
-        reverb: Some("cave".into()),
-        sounds: vec![
-            saved_sound("first", [1.0, 2.0, 3.0]),
-            saved_sound("second", [7.0, 8.0, 9.0]),
-        ],
-        ..saved_trigger_of("sounds_room", [5.0, 6.0, 0.0])
-    });
-    let sounds: Vec<(&str, [f32; 3])> = t.sounds.iter().map(|s| (s.event.as_str(), s.at)).collect();
-    assert_eq!(sounds, [("first", [5.0, 6.0, 0.0]), ("second", [5.0, 6.0, 0.0])]);
-    assert_eq!(
-        t.reverb, "cave",
-        "the sound list's load leaves the preset the reverb's load set"
-    );
-}
-
-/// A saved list with no sounds resizes the region's list to 0 (FixedArray Resize at 0x0079A67D): the region has no
-/// sounds, and the file's sounds are not kept.
-#[test]
-fn a_saved_sounds_region_with_no_sounds_has_none() {
-    let t = sounds_region_loaded(saved_trigger_of("sounds_room", [0.0, 0.0, 0.0]));
-    assert!(t.sounds.is_empty());
-}
-
-/// Only the sounds region's load reads the sound list: 0x0079AB40 is the one caller of 0x0079A620 (CALL at
-/// 0x0079AB56). A reverb region's struct loads through 0x0079A9D0 alone, which reads the preset (16108) and no
-/// 16111: it makes no sound objects, whatever list the struct holds, and still takes its preset.
-#[test]
-fn a_saved_reverb_region_loads_no_sound_list() {
-    use paragon_core::world::area::REVERB_REGION;
-    let mut area = file_area();
-    let saved = SavedArea {
-        whole: true,
-        triggers: vec![SavedTrigger {
-            trigger_type: Some(REVERB_REGION),
-            reverb: Some("cave".into()),
-            sounds: vec![saved_sound("stray", [1.0, 2.0, 3.0])],
-            ..saved_trigger_of("reverb_room", [5.0, 6.0, 0.0])
-        }],
-        ..Default::default()
-    };
-    overlay_area(&mut area, &saved, 1);
-    assert_eq!(area.triggers.len(), 1, "the save's region alone");
-    let t = &area.triggers[0];
-    assert_eq!((t.kind, t.reverb.as_str()), (REVERB_REGION, "cave"));
-    assert!(t.sounds.is_empty());
+fn only_sound_volumes_restore_the_sound_list_at_the_region() {
+    let at = [10.0, 20.0, 3.0];
+    let first = saved_sound("first", [1.0, 2.0, 3.0]);
+    let second = saved_sound("second", [7.0, 8.0, 9.0]);
+    let third = saved_sound("third", [0.0; 3]);
+    for (kind, sounds, expected) in [
+        (REVERB_REGION, vec![first.clone()], vec![]),
+        (SOUNDS_REGION, vec![], vec![]),
+        (
+            SOUNDS_REGION,
+            vec![first.clone(), second.clone()],
+            vec!["first", "second"],
+        ),
+        (
+            SOUNDS_REGION,
+            vec![first, second, third.clone()],
+            vec!["first", "second", "third"],
+        ),
+        (SOUNDS_REGION, vec![third.clone(), third], vec!["third", "third"]),
+    ] {
+        let t = region_loaded(
+            kind,
+            SavedTrigger {
+                reverb: Some("cave".into()),
+                sounds,
+                ..saved_trigger_of("sounds_room", at)
+            },
+        );
+        assert_eq!((t.kind, t.reverb.as_str()), (kind, "cave"));
+        let events: Vec<_> = t.sounds.iter().map(|s| s.event.as_str()).collect();
+        assert_eq!(events, expected, "region class {kind}");
+        for sound in t.sounds {
+            assert_eq!(sound.at, at, "{}", sound.event);
+        }
+    }
 }
 
 /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or
@@ -269,54 +198,6 @@ fn an_older_save_of_paragons_keeps_the_file_regions_and_not_a_destroyed_trigger(
     overlay_area(&mut area, &saved, 1);
     assert_eq!(tags(&area.triggers), ["trig_first", "reverb_hall"]);
     assert_eq!(area.sounds[0].event, "file_sound");
-}
-
-/// A whole save holding one sounds region (class 4) with these sound objects, the region at `at`.
-fn area_with_sounds_region(at: [f32; 3], sounds: Vec<SavedSound>) -> Area {
-    let mut area = file_area();
-    area.triggers[2].sounds = vec![paragon_assets::AreaSound {
-        event: "file_region_sound".into(),
-        ..Default::default()
-    }];
-    let saved = SavedArea {
-        whole: true,
-        triggers: vec![SavedTrigger {
-            trigger_type: Some(4),
-            sounds,
-            ..saved_trigger_of("reverb_hall", at)
-        }],
-        ..Default::default()
-    };
-    overlay_area(&mut area, &saved, 1);
-    area
-}
-
-fn sound_named(event: &str) -> SavedSound {
-    saved_sound(event, [0.0; 3])
-}
-
-/// Every entry of a sounds region's saved list (16111) becomes one of its sounds, in the saved order: the loop
-/// makes one object for each (0x0079A694 to 0x0079A73D), and none is dropped, since
-/// `CCSoundObject::LoadFromSaveStruct` 0x007C2BE0 always answers nonzero (0x007C2C28 `OR EBP,1`), so the delete at
-/// 0x0079A72C never runs.
-#[test]
-fn a_sounds_region_has_each_saved_sound_in_order() {
-    let area = area_with_sounds_region([0.0; 3], vec![sound_named("a"), sound_named("b"), sound_named("c")]);
-    let events: Vec<&str> = area.triggers[0].sounds.iter().map(|s| s.event.as_str()).collect();
-    assert_eq!(events, ["a", "b", "c"]);
-}
-
-/// Each sound loaded with a sounds region is placed at the region's own position, not where the sound saved itself:
-/// `CCObject::SetPosition` 0x00695540 with the trigger's position (this+0x120, 0x0079A6FF) after the load.
-#[test]
-fn a_sounds_regions_sounds_are_put_at_the_region() {
-    let sound = SavedSound {
-        position: [5.0, 6.0, 7.0],
-        ..sound_named("a")
-    };
-    let area = area_with_sounds_region([10.0, 20.0, 3.0], vec![sound.clone(), sound]);
-    let at: Vec<[f32; 3]> = area.triggers[0].sounds.iter().map(|s| s.at).collect();
-    assert_eq!(at, [[10.0, 20.0, 3.0], [10.0, 20.0, 3.0]]);
 }
 
 /// Each sound keeps its saved object id (field 0x17, given to `CCSoundObjectPannable` 0x007C2B20 at 0x0079A6D6) and
@@ -341,8 +222,14 @@ fn a_sounds_regions_sounds_keep_their_saved_id_and_fields() {
         occludable: true,
         ..Default::default()
     };
-    let area = area_with_sounds_region([0.0; 3], vec![sound]);
-    let s = &area.triggers[0].sounds[0];
+    let region = region_loaded(
+        SOUNDS_REGION,
+        SavedTrigger {
+            sounds: vec![sound],
+            ..saved_trigger_of("reverb_hall", [0.0; 3])
+        },
+    );
+    let s = &region.sounds[0];
     assert_eq!(
         (s.id, s.tag.as_str(), s.event.as_str()),
         (0x7F00_0010, "amb_drip", "amb/drip")
@@ -357,15 +244,6 @@ fn a_sounds_regions_sounds_keep_their_saved_id_and_fields() {
     assert_eq!((s.priority, s.occludable), (7, true));
 }
 
-/// A sounds region saved with an empty list has no sounds: the list is resized to its count, 0 (0x0079A67D), and
-/// the loop is skipped (0x0079A686 `JBE`); the file's region's sounds do not stand in.
-#[test]
-fn a_sounds_region_saved_with_no_sounds_has_none() {
-    let area = area_with_sounds_region([0.0; 3], Vec::new());
-    assert_eq!(area.triggers[0].kind, 4);
-    assert!(area.triggers[0].sounds.is_empty());
-}
-
 /// The file area (with its one sound object, "file_sound") loaded from a whole save holding these sound objects.
 fn area_with_saved_sounds(sounds: Vec<SavedSound>) -> Area {
     let mut area = file_area();
@@ -378,108 +256,55 @@ fn area_with_saved_sounds(sounds: Vec<SavedSound>) -> Area {
     area
 }
 
-/// A saved sound object sits at its own saved position (0x4207-0x4209 stored at +0x120..+0x128, 0x007C2CCD to
-/// 0x007C2D03), over what the object's base load gave it.
+/// CCArea::ReadSoundList (0x0067DA40) keeps the saved order. Unlike a region, the area leaves each
+/// sound at its own position. CCSoundObject::LoadFromSaveStruct (0x007C2BE0) reads all four orientation
+/// floats verbatim, keeps the Active flag, and treats even a zero cone field as present.
 #[test]
-fn a_saved_sound_object_sits_at_its_saved_position() {
-    let at = |p| SavedSound {
-        position: p,
-        ..sound_named("a")
-    };
-    let area = area_with_saved_sounds(vec![at([1.0, 2.0, 3.0]), at([-4.0, 5.5, 0.25])]);
-    let at: Vec<[f32; 3]> = area.sounds.iter().map(|s| s.at).collect();
-    assert_eq!(at, [[1.0, 2.0, 3.0], [-4.0, 5.5, 0.25]]);
-}
-
-/// A saved sound object's orientation is its four saved floats, w as saved (0x420A-0x420D at +0x130..+0x13C,
-/// 0x007C2D1E to 0x007C2D6F): nothing normalises or rebuilds it.
-#[test]
-fn a_saved_sound_objects_orientation_is_its_four_saved_floats() {
-    let sound = SavedSound {
-        orientation: [0.1, 0.2, 0.3, 0.4],
-        ..sound_named("a")
-    };
-    let area = area_with_saved_sounds(vec![sound]);
-    assert_eq!(area.sounds[0].turn, [0.1, 0.2, 0.3, 0.4]);
-}
-
-/// A saved sound object's Active is the saved flag (0x4205 as a bool, 0x007C2C73 to 0x007C2C84), not reset by the
-/// load: one switched off stays off, one on stays on.
-#[test]
-fn a_saved_sound_objects_active_is_as_saved() {
-    let active = |a| SavedSound {
-        active: a,
-        ..sound_named("a")
-    };
-    let area = area_with_saved_sounds(vec![active(false), active(true)]);
-    let flags: Vec<bool> = area.sounds.iter().map(|s| s.active).collect();
-    assert_eq!(flags, [false, true]);
-}
-
-/// A saved sound object's tag (SoundTag 0x4204) and event (SoundName 0x4206) are the saved strings (0x007C2C2F to
-/// 0x007C2CA2), the two kept apart.
-#[test]
-fn a_saved_sound_objects_tag_and_event_are_as_saved() {
-    let sound = SavedSound {
-        tag: "amb_fire".into(),
-        ..sound_named("amb/fire_loop")
-    };
-    let area = area_with_saved_sounds(vec![sound]);
-    let s = &area.sounds[0];
-    assert_eq!((s.tag.as_str(), s.event.as_str()), ("amb_fire", "amb/fire_loop"));
-}
-
-/// A saved sound object keeps its volume and pitch (0x420E, 0x420F), its fades in ms (0x4210, 0x4211), its priority
-/// (0x4216) and whether it is occludable (0x4217), as saved (0x007C2D85 to 0x007C2E85), and its saved object id.
-#[test]
-fn a_saved_sound_object_keeps_its_saved_playback_fields() {
-    let sound = SavedSound {
+fn area_sounds_keep_their_own_placement_and_playback_settings_in_order() {
+    let fire = SavedSound {
         id: 0x7F00_0020,
+        tag: "amb_fire".into(),
+        orientation: [0.1, 0.2, 0.3, 0.4],
+        active: false,
         volume: -12.0,
         pitch: 0.5,
         fade_in_ms: 250,
         fade_out_ms: 1000,
+        max_distance_mult: 2.0,
+        cone_inside: 45.0,
+        cone_outside: 0.0,
+        cone_volume: -9.0,
         priority: 3,
         occludable: true,
-        ..sound_named("a")
+        ..saved_sound("amb/fire_loop", [1.0, 2.0, 3.0])
     };
-    let area = area_with_saved_sounds(vec![sound]);
+    let rain = SavedSound {
+        active: true,
+        ..saved_sound("rain", [-4.0, 5.5, 0.25])
+    };
+    let area = area_with_saved_sounds(vec![fire, rain, saved_sound("wind", [0.0; 3])]);
+    let sounds: Vec<_> = area.sounds.iter().map(|s| (s.event.as_str(), s.at, s.active)).collect();
+    assert_eq!(
+        sounds,
+        [
+            ("amb/fire_loop", [1.0, 2.0, 3.0], false),
+            ("rain", [-4.0, 5.5, 0.25], true),
+            ("wind", [0.0; 3], false),
+        ]
+    );
     let s = &area.sounds[0];
-    assert_eq!(s.id, 0x7F00_0020);
+    assert_eq!((s.id, s.tag.as_str()), (0x7F00_0020, "amb_fire"));
+    assert_eq!(s.turn, [0.1, 0.2, 0.3, 0.4]);
     assert_eq!(
         (s.volume, s.pitch, s.fade_in_ms, s.fade_out_ms),
         (-12.0, 0.5, 250, 1000)
     );
     assert_eq!((s.priority, s.occludable), (3, true));
-}
-
-/// The four optional fields (MaxDistanceMult, ConeInside, ConeOutside, ConeVolume: 0x4212-0x4215) are read from the
-/// save with no check of whether it holds them (0x007C2DF1 to 0x007C2E47), so all four count as present (bits 0 to
-/// 3), zeros too.
-#[test]
-fn a_saved_sound_objects_cone_fields_are_always_taken() {
-    let sound = SavedSound {
-        max_distance_mult: 2.0,
-        cone_inside: 45.0,
-        cone_outside: 0.0,
-        cone_volume: -9.0,
-        ..sound_named("a")
-    };
-    let area = area_with_saved_sounds(vec![sound]);
-    let s = &area.sounds[0];
     assert_eq!(
         (s.max_distance_mult, s.cone_inside, s.cone_outside, s.cone_volume),
         (2.0, 45.0, 0.0, -9.0)
     );
     assert_eq!(s.present, 0x0F);
-}
-
-/// The load never fails (its answer ORed with 1, 0x007C2C28): every saved sound object is made, in the saved order.
-#[test]
-fn every_saved_sound_object_is_made_in_order() {
-    let area = area_with_saved_sounds(vec![sound_named("a"), sound_named("b"), sound_named("c")]);
-    let events: Vec<&str> = area.sounds.iter().map(|s| s.event.as_str()).collect();
-    assert_eq!(events, ["a", "b", "c"]);
 }
 
 /// An area with a saved struct takes its sound objects from the save alone, an empty list too

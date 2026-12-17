@@ -1,13 +1,10 @@
 //! ECS writes to the rules objects while effect clips play.
 
-use crate::scripting::ScriptTrace;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::looking::LookAtWrites;
-use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::queue::Orders;
-use paragon_core::game::effects::animation::{effect_command_running, has_pose_effect};
 use paragon_core::world::resources::{EventQueue, SyncRequests};
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::{Object, ObjectType};
@@ -18,14 +15,12 @@ use paragon_core::world::state::object_table::Objects;
 pub(in crate::scripting) struct PoseObjects<'w, 's> {
     pub(super) objects: Query<'w, 's, &'static Object>,
     pub(super) effects: Query<'w, 's, &'static mut Effects>,
-    pub(super) orders: Query<'w, 's, (Entity, &'static Object, &'static mut Orders)>,
+    pub(super) orders: Query<'w, 's, &'static Orders>,
     pub(super) creatures: Query<'w, 's, &'static mut CreatureData>,
     looks: Query<'w, 's, &'static mut LookAtWrites>,
     items: Query<'w, 's, &'static mut paragon_core::game::items::ItemData>,
-    pub(super) align: Query<'w, 's, &'static mut SyncAlign>,
     pub(super) sync: ResMut<'w, SyncRequests>,
     events: ResMut<'w, EventQueue>,
-    pub(super) trace: Option<ResMut<'w, ScriptTrace>>,
 }
 
 impl PoseObjects<'_, '_> {
@@ -52,72 +47,16 @@ impl PoseObjects<'_, '_> {
         }
     }
 
-    pub(super) fn shows_effect(&self, holder: Entity) -> bool {
-        self.effects
-            .get(holder)
-            .is_ok_and(|effects| has_pose_effect(&effects.0))
-    }
-
-    // Successful completion releases sub-action 51. The next command step still owns EndShared and its event.
-    pub(super) fn end_effect(&mut self, holder: Entity, object: u32, now: f32) {
-        if let Ok((_, _, mut orders)) = self.orders.get_mut(holder)
-            && effect_command_running(&orders)
-        {
-            orders.sub_actions.release();
-            if let Some(trace) = self.trace.as_deref_mut() {
-                trace.push_with(|| format!("{now:.2} s: object {object} finishes command 32"));
-            }
-        }
-    }
-
     pub(super) fn take_sync_flags(&mut self, holder: Entity, kind: i32, looping: bool) {
-        use paragon_core::game::effects::sync_pair::Taken;
+        use paragon_core::game::effects::sync_pair;
         if !self.objects.get(holder).is_ok_and(|o| o.kind == ObjectType::Creature) {
             return;
         }
         let Ok(mut effects) = self.effects.get_mut(holder) else {
             return;
         };
-        let Some(effect) = effects.0.valid_mut().find(|e| e.kind == kind) else {
-            return;
-        };
-        if effect.took(Taken::Tree) {
-            effect.engine.set_flag(Taken::Tree as usize, 0);
-        }
-        if !looping {
-            let clip = Taken::Clip as usize;
-            if effect.engine.is_flag_set(clip) {
-                effect.engine.set_flag(clip, 0);
-            }
-            if effect.took(Taken::Controller) {
-                effect.engine.set_flag(Taken::Controller as usize, 0);
-            }
-        }
-    }
-
-    pub(super) fn stop_sync_pair(&mut self, table: &Objects, owner: u32, holder: Entity) {
-        self.stop_sync_rate(table, owner, holder);
-        if let Some(partner) = self.align.get(holder).ok().and_then(|align| align.partner)
-            && let Some(entity) = table.entity(partner)
-            && self.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Creature)
-            && self.align.get(entity).is_ok_and(|align| align.partner_bound_to(owner))
-        {
-            self.stop_sync_rate(table, partner, entity);
-        }
-    }
-
-    fn stop_sync_rate(&mut self, table: &Objects, owner: u32, entity: Entity) {
-        let Ok(mut align) = self.align.get_mut(entity) else {
-            return;
-        };
-        let effects = align.set_rate(0.0);
-        if let Some(partner) = effects.unlink.and_then(|id| table.entity(id))
-            && let Ok(mut partner) = self.align.get_mut(partner)
-        {
-            partner.partner = None;
-        }
-        if effects.clear_root_motion_flags {
-            self.sync.0.push(SyncRequest::ClearRootMotionFlags(owner));
+        if let Some(effect) = effects.0.valid_mut().find(|e| e.kind == kind) {
+            sync_pair::taken_over_by_its_command(effect, looping);
         }
     }
 

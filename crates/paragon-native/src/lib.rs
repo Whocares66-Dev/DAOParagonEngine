@@ -30,8 +30,8 @@ mod build_plan_tests {
         TargetInfo, configure_flags, native_config_stamp, native_paths, os_lock, prebuilt_dir, toolchain_identity,
     };
     use std::path::Path;
-    use std::sync::{Arc, Barrier};
-    use std::time::{Duration, Instant};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
 
     fn target(triple: &str, os: &str, arch: &str, env: &str, host: &str) -> TargetInfo {
         TargetInfo {
@@ -60,19 +60,9 @@ mod build_plan_tests {
         let arm_prebuilt = prebuilt_dir(root, "physx", &arm, &arm_flags, "", &[b"recipe"]);
         let x64_prebuilt = prebuilt_dir(root, "physx", &x64, &x64_flags, "", &[b"recipe"]);
         assert_ne!(arm_prebuilt, x64_prebuilt);
-        assert!(
-            arm_prebuilt
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("physx-aarch64-apple-darwin-")
-        );
-        assert!(
-            x64_prebuilt
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("physx-x86_64-apple-darwin-")
+        assert_ne!(
+            arm_prebuilt,
+            prebuilt_dir(root, "physx", &arm, &arm_flags, "", &[b"changed recipe"])
         );
 
         let (_, arm_build, arm_install, arm_lock) = native_paths(root, &arm);
@@ -151,6 +141,15 @@ mod build_plan_tests {
         let arm_flags = configure_flags(&arm, &native, Some(r"C:\vcpkg"));
         assert!(x64_flags.contains(&"-DVCPKG_TARGET_TRIPLET=x64-windows-static-md".to_owned()));
         assert!(arm_flags.contains(&"-DVCPKG_TARGET_TRIPLET=arm64-windows-static-md".to_owned()));
+
+        // Sibling worktrees must share the prebuilt library (dev/BUILD.md)
+        // even though CMake receives checkout-specific manifest paths.
+        let sibling = Path::new("/workspace/another");
+        let other_flags = configure_flags(&arm, &sibling.join("native"), Some(r"C:\vcpkg"));
+        assert_eq!(
+            prebuilt_dir(root, "physx", &arm, &arm_flags, "", &[b"recipe"]),
+            prebuilt_dir(sibling, "physx", &arm, &other_flags, "", &[b"recipe"])
+        );
     }
 
     #[test]
@@ -159,25 +158,21 @@ mod build_plan_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let lock_path = dir.join("build.lock");
 
-        let barrier = Arc::new(Barrier::new(2));
-        let p1 = lock_path.clone();
-        let b1 = Arc::clone(&barrier);
-        let holder = std::thread::spawn(move || {
-            let _guard = os_lock(&p1);
-            b1.wait();
-            std::thread::sleep(Duration::from_millis(120));
+        let first = os_lock(&lock_path);
+        let (sender, receiver) = mpsc::channel();
+        let contender = std::thread::spawn(move || {
+            sender.send(()).unwrap();
+            let _second = os_lock(&lock_path);
+            sender.send(()).unwrap();
         });
-
-        barrier.wait();
-        let started = Instant::now();
-        let _second = os_lock(&lock_path);
-        let waited = started.elapsed();
-        holder.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-
-        assert!(
-            waited >= Duration::from_millis(80),
-            "expected second locker to block until first released lock, waited {waited:?}"
-        );
+        receiver.recv().unwrap();
+        // Keep the first guard alive for the whole check, even when the test
+        // thread gets descheduled before observing the contender.
+        let while_held = receiver.recv_timeout(Duration::from_millis(80));
+        drop(first);
+        contender.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(while_held, Err(RecvTimeoutError::Timeout));
+        receiver.recv().expect("second build entered after release");
     }
 }

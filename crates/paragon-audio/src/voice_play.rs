@@ -44,12 +44,6 @@ pub fn build_voice_over_name(
 /// position plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
 pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
 
-/// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
-pub fn voice_event_path(clip: &str) -> Option<String> {
-    let (bank, line) = clip.trim_end_matches(".wav").split_once('/')?;
-    Some(format!("{bank}/VO/{line}"))
-}
-
 /// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05), in the game's z.
 pub fn emitter_at(position: Vec3) -> Vec3 {
     Vec3::new(position.x, position.y, position.z + VOICE_EMITTER_HEIGHT)
@@ -120,8 +114,8 @@ pub enum VoiceStart {
     Now,
 }
 
-/// `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face (its
-/// model, player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
+/// Part of `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face
+/// (its model, player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
 pub fn play_voice_start(face_played: bool, face_sync: bool) -> VoiceStart {
     if face_played {
         VoiceStart::Face { voice: face_sync }
@@ -140,7 +134,6 @@ pub fn voice_follows_model(voice_at_listener: bool) -> bool {
 #[cfg(test)]
 mod voice_tests {
     use super::*;
-    use crate::music_ducks::stop_sound_matches;
 
     /// `AnimBase::PlayVoice` 0x00A5DA60's stops and start, a row each (keeping the old voice, it playing, the line
     /// resolving):
@@ -169,9 +162,6 @@ mod voice_tests {
             let want = PlayVoice { stop_previous, start };
             assert_eq!(play_voice(keep, playing, resolves), want, "{keep} {playing} {resolves}");
         }
-        assert!(stop_sound_matches("bank/VO/1_m", "bank/VO/1_m"));
-        assert!(!stop_sound_matches("bank/VO/2_m", "bank/VO/1_m"));
-        assert!(!stop_sound_matches("Bank/VO/1_m", "bank/VO/1_m"));
     }
 
     /// 0x00A5DBD7..0x00A5DC20: a model with the voice-at-listener byte (+0x1A8) set has its voice's emitter at the
@@ -181,9 +171,7 @@ mod voice_tests {
     fn play_voice_0x00a5da60_places_the_emitter_at_the_listener_or_above_the_model() {
         let (model, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(7.0, 8.0, 9.0));
         assert_eq!(play_voice_emitter(model, true, listener), listener);
-        let above = Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT);
-        assert_eq!(play_voice_emitter(model, false, listener), above);
-        assert_eq!(emitter_at(model), Vec3::new(1.0, 2.0, 4.8));
+        assert_eq!(play_voice_emitter(model, false, listener), Vec3::new(1.0, 2.0, 4.8));
     }
 
     // 0x00A5DCB2..0x00A5DCDA: a face played answers true without starting the voice; with faceSync it is handed the
@@ -195,16 +183,6 @@ mod voice_tests {
         assert_eq!(play_voice_start(true, false), VoiceStart::Face { voice: false });
         assert_eq!(play_voice_start(false, true), VoiceStart::Now);
         assert_eq!(play_voice_start(false, false), VoiceStart::Now);
-    }
-
-    // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
-    #[test]
-    fn a_clips_voice_event_is_its_banks_vo_group() {
-        assert_eq!(
-            voice_event_path("bhm100_jowan/36451_m.wav").as_deref(),
-            Some("bhm100_jowan/VO/36451_m")
-        );
-        assert_eq!(voice_event_path("36667_m (tone)"), None);
     }
 
     // AnimBase::SetPosition 0x00A5CD85: the emitter is moved with the model only while the byte is clear.

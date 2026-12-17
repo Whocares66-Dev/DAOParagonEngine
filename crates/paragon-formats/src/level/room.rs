@@ -223,7 +223,6 @@ fn placed(m: &gff4::Struct<'_>) -> Placed {
 mod tests {
     use super::*;
     use crate::gff4::{GENERIC, LIST};
-    use crate::level::NO_TURN;
     use crate::level::test_file::{
         F32, GENERIC_REFS, Gff4, QUATERNION, S8, S32, STRING, STRUCT_REFS, U8, VECTOR3, VECTOR4,
     };
@@ -330,8 +329,8 @@ mod tests {
         let m = &r.models[0];
         assert_eq!(m.file, "lak303d_pillar");
         assert_eq!(m.at, [1.0, 2.0, 3.0]);
-        assert_eq!(m.turn, NO_TURN);
-        assert_eq!(m.scale, NO_SCALE);
+        assert_eq!(m.turn, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(m.scale, 1.0);
         assert_eq!(m.cut_away_override, 2);
         assert_eq!(m.blend_tree, "lak303d_0");
         assert_eq!(m.instance_id, "");
@@ -340,9 +339,9 @@ mod tests {
         assert_eq!(r.bounds_center, [0.0; 3]);
         assert_eq!(m.parts[0].offset_scale, [0.5, 0.25, 0.5, 0.5]);
         assert_eq!(m.parts[1].atlas, "");
-        assert_eq!(m.parts[1].offset_scale, WHOLE_ATLAS);
+        assert_eq!(m.parts[1].offset_scale, [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(m.user_params[0].name, "fire");
-        assert_eq!(m.user_params[0].value, UNSET_USER_PARAM);
+        assert_eq!(m.user_params[0].value, [0.0, 0.0, 0.0, 1.0]);
     }
 
     /// A placed tree shall read as written, a turn and a tint it lacks as none and zero.
@@ -353,7 +352,7 @@ mod tests {
             r.trees,
             [PlacedTree {
                 at: [5.0, 6.0, 7.0],
-                turn: NO_TURN,
+                turn: [0.0, 0.0, 0.0, 1.0],
                 scale: 0.3,
                 tree: 4,
                 tint: [0.0; 4],

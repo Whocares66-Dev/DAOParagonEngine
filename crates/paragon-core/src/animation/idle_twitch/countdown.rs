@@ -14,7 +14,7 @@ pub struct TwitchCountdown(pub i32);
 
 /// A creature one of whose commands ended since its last twitch pass (`EndShared` 0x00746900 calls
 /// `ResetTwitchCountdown` 0x006A59D0 at 0x00746A90): its next pass rolls the countdown again first
-/// ([`super::Frame::command_ended`]). The exe rolls it inside the end; the roll reads the tables (the countdown's base) that
+/// ([`super::update`]). The exe rolls it inside the end; the roll reads the tables (the countdown's base) that
 /// the end's world does not hold, so the pass does it. A marker of the creature's entity until that pass takes it
 /// ([`World::take_twitch_reset`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
@@ -151,34 +151,65 @@ mod tests {
         }
     }
 
-    /// The GUI mode shortens everyone's wait, a party member's included; out of it a party member waits longest and a
-    /// hostile shortest.
+    /// ResetTwitchCountdown (0x006A59D0) truncates globals.gda's Value and selects GUI before
+    /// party membership, then hostility. Fractions distinguish truncation from rounding.
     #[test]
-    fn the_gui_mode_overrides_who_the_creature_is() {
-        assert_eq!(base_ms(&globals(), GameMode::Gui, true, false), 5_000);
-        assert_eq!(base_ms(&globals(), GameMode::Gui, false, true), 5_000);
-        assert!(
-            base_ms(&globals(), GameMode::Explore, true, true) > base_ms(&globals(), GameMode::Explore, false, false)
-        );
-        assert!(
-            base_ms(&globals(), GameMode::Explore, false, false) > base_ms(&globals(), GameMode::Explore, false, true)
-        );
+    fn idle_wait_selects_the_first_applicable_row() {
+        let rows = crate::test_support::TableRows::default()
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 12, 100.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 13, 200.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 14, 300.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 15, 400.9);
+        for (party, hostile, wait, shipped) in [
+            (false, false, 300, 10_000),
+            (false, true, 200, 6_000),
+            (true, false, 100, 12_000),
+            (true, true, 100, 12_000),
+        ] {
+            assert_eq!(base_ms(&rows, GameMode::Gui, party, hostile), 400);
+            assert_eq!(base_ms(&rows, GameMode::Explore, party, hostile), wait);
+            assert_eq!(base_ms(&globals(), GameMode::Gui, party, hostile), 5_000);
+            assert_eq!(base_ms(&globals(), GameMode::Explore, party, hostile), shipped);
+        }
+        assert_eq!(load_offset_ms(&rows, true, 9999), -200);
+        assert_eq!(load_offset_ms(&rows, false, 9999), 4999);
     }
 
-    /// A hostile that has just loaded is due within 0 to 3 s (its first wait less its own row), a friendly later than a
-    /// plain wait by up to 5 s, so the area's friendlies are staggered (0x006C2118).
+    /// OnCreated (0x006C2010) draws a friendly offset before the wait. A hostile subtracts
+    /// row 13 without drawing. The CRT stream seeded with 1 begins 41, 18467, 6334 (0x008E6A8E).
+    #[test]
+    fn initial_countdown_draws_an_offset_only_for_friendlies() {
+        for (hostile, base, expected, next_draw) in [(true, 6_000, 41, 18_467), (false, 10_000, 13_508, 6334)] {
+            let mut random = Randoms::default();
+            assert_eq!(initial_countdown(&globals(), base, hostile, &mut random).0, expected);
+            assert_eq!(random.crt_rand(), next_draw);
+        }
+    }
+
+    /// A hostile that has just loaded is due within 0 to 3 s, a friendly up to 5 s later (0x006C2118).
     #[test]
     fn a_load_staggers_the_friendlies_and_hurries_the_hostiles() {
-        let hostile = countdown_ms(6_000, 2_999, load_offset_ms(&globals(), true, 123));
-        assert!((0..3_000).contains(&hostile), "{hostile}");
-        let a = countdown_ms(10_000, 0, load_offset_ms(&globals(), false, 0));
-        let b = countdown_ms(10_000, 0, load_offset_ms(&globals(), false, 4_999));
-        assert_eq!(b - a, 4_999);
+        assert_eq!(countdown_ms(6_000, 2_999, load_offset_ms(&globals(), true, 123)), 2_999);
+        assert_eq!(countdown_ms(10_000, 0, load_offset_ms(&globals(), false, 0)), 10_000);
+        assert_eq!(
+            countdown_ms(10_000, 0, load_offset_ms(&globals(), false, 4_999)),
+            14_999
+        );
     }
 
-    /// A row at 0 or less gives no wait of its own: the offset alone (the function's other branch).
+    /// 0x006A59D0 adds the offset after the half-base remainder. Nonpositive rows give only the offset.
     #[test]
-    fn a_row_not_above_zero_waits_only_the_offset() {
-        assert_eq!(countdown_ms(0, 77, 250), 250);
+    fn countdown_adds_the_initial_offset_after_the_draw() {
+        for (base, draw, offset, expected) in [
+            (100, 0, -20, 80),
+            (100, 49, -20, 129),
+            (100, 50, -20, 80),
+            (100, 32767, -20, 97),
+            (-100, 99, 17, 17),
+            (0, 99, 17, 17),
+            (0, 77, 250, 250),
+        ] {
+            assert_eq!(countdown_ms(base, draw, offset), expected, "{base}, {draw}");
+        }
     }
 }

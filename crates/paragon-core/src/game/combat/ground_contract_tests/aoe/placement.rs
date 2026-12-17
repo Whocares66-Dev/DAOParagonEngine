@@ -431,3 +431,46 @@ fn an_area_effects_flags_are_the_scripts() {
     call(&mut w, c, SET_AOE_FLAGS, &[O(aoe), I(1)]);
     assert_eq!(call(&mut w, c, GET_AOE_FLAGS, &[O(aoe)]), [I(1)]);
 }
+
+/// ApplyAreaOfEffect (0x007A0230) tests only aoeObjectId for an existing instance, then overwrites object 0.
+#[test]
+fn proof_ability_script_object_cannot_suppress_aoe() {
+    let (mut w, area) = scan_world();
+    let c = creature_at(&mut w, area, 0.0);
+    let mut effect = aoe_effect(SPHERE_ROW);
+    effect.script.set_object(0, c);
+    assert_eq!(effect.aoe_object_id, None);
+    assert_eq!(apply(&mut w, c, &mut effect), AreaOfEffectApplied::Made);
+    assert_ne!(effect.script.objects()[0], c);
+}
+
+/// RemoveAreaOfEffect (0x007A0520) destroys only the dedicated instance. Object 0 is cleared separately.
+#[test]
+fn proof_ability_script_object_cannot_destroy_another_aoe() {
+    let (mut w, area) = scan_world();
+    let other = sphere_at(&mut w, area, 0.0, 3.0);
+    w.aoe_mut(other).unwrap().effect = 51;
+    let mut effect = aoe_effect(SPHERE_ROW);
+    effect.script.set_object(0, other);
+    crate::game::combat::aoe::remove_area_of_effect(&mut w, &mut effect);
+    assert_eq!(w.aoe(other).unwrap().effect, 51);
+}
+
+/// ApplyAreaOfEffect (0x007A0230) clears a non-object creator after SetLocation (0x007E60D0) has queued
+/// ENTER through ScanCreatures (0x007E5950) and RaiseEnterOrExitEvent (0x00698850).
+#[test]
+fn proof_ability_first_enter_precedes_creator_cleanup() {
+    let (mut w, area) = scan_world();
+    let c = creature_at(&mut w, area, 0.0);
+    let mut effect = aoe_effect(SPHERE_ROW);
+    effect.creator = area;
+    assert_eq!(apply(&mut w, c, &mut effect), AreaOfEffectApplied::Made);
+    let id = effect.aoe_object_id.unwrap();
+    assert_eq!(w.aoe(id).unwrap().creator, OBJECT_INVALID);
+    let events: Vec<_> = queued_events(&mut w)
+        .into_iter()
+        .filter(|(to, e)| *to == id && e.kind == ENTER)
+        .map(|(_, e)| (e.creator, e.target))
+        .collect();
+    assert_eq!(events, [(area, c)]);
+}

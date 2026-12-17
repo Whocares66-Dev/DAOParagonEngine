@@ -1,8 +1,8 @@
 //! Timed follow planning, catch-up speeds and regrouping after conversations.
 
 use super::{
-    FollowState, Ground, SLOTS, issue_move, leader_perceives, reset_catch_up, set_catch_up, should_move, slot_of,
-    slot_raw, would_be, would_be_location,
+    FollowState, SLOTS, get_follower_would_be_location, issue_move, leader_perceives, reset_catch_up, set_catch_up,
+    should_move, slot_of, would_be_location,
 };
 use crate::game::Game;
 use crate::game::combat::perception::distance_2d;
@@ -35,7 +35,7 @@ const NEAR: f32 = 1.0;
 /// - 0x00760FB5, the signed slot test, which lets a negative slot through: `GetFollowerSlot` counts one only for the
 ///   head member behind a controlled creature outside the active party, which the game does not make (`ShouldMove`
 ///   would read its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
-pub(crate) fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
+pub(crate) fn follow_update(game: &mut Game<'_>) {
     let leader = controlled(game.world.party_state());
     let Some(l) = game.world.place(leader) else { return };
     let (area, leader_orientation) = (l.area, l.orientation);
@@ -53,25 +53,18 @@ pub(crate) fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
     let (active, non_party) = (membership.active().len(), membership.non_party().len());
     for index in 0..active {
         let follower = game.world.party_state().membership.active()[index];
-        follow_member(game, ground, leader, follower, area, leader_orientation);
+        follow_member(game, leader, follower, area, leader_orientation);
     }
     for index in 0..non_party {
         let membership = &game.world.party_state().membership;
         let follower = membership.non_party()[index];
         if !membership.active().contains(&follower) {
-            follow_member(game, ground, leader, follower, area, leader_orientation);
+            follow_member(game, leader, follower, area, leader_orientation);
         }
     }
 }
 
-fn follow_member(
-    game: &mut Game<'_>,
-    ground: Option<Ground>,
-    leader: u32,
-    follower: u32,
-    area: u32,
-    leader_orientation: Vec3,
-) {
+fn follow_member(game: &mut Game<'_>, leader: u32, follower: u32, area: u32, leader_orientation: Vec3) {
     // A creature with its appearance record (0x00760F32, 0x00760F3F: +0x7B0 not null), the leader left out
     // (0x00760F53). The record lives as long as the creature does (`per_space`'s +0x7B0), so the test is the kind's
     // alone: whether the member is active is not asked.
@@ -88,7 +81,7 @@ fn follow_member(
     {
         return;
     }
-    let Some(spot) = would_be_location(game, follower, leader, slot as i32, false, ground) else {
+    let Some(spot) = would_be_location(game, follower, leader, slot as i32, false) else {
         return;
     };
     let here = game.world.place(follower).map_or(spot, |o| o.position);
@@ -129,7 +122,7 @@ fn follow_member(
     // its slot of the arrival formation in the leader's area. WouldBeLocation's SlotLocation with arrival 1
     // (0x00760810 to 0x007605B0): for a follower in an area, the walk test to the leader's place (+0x120,
     // 0x00760846) and the safe place about it where there is none.
-    let Some(spot) = would_be_location(game, follower, leader, slot as i32, true, ground) else {
+    let Some(spot) = would_be_location(game, follower, leader, slot as i32, true) else {
         return;
     };
     // The turn is kept on the object, not `place`d: the host would put the follower back where
@@ -168,39 +161,33 @@ pub fn replan(world: &mut World) {
     world.party_state_mut().follow.timer = PERIOD;
 }
 
-/// A conversation's end (`CCParty::CatchUpMembers` 0x006326C0, from GameModeDialog's leave): unless the party holds,
-/// every member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled creature
-/// is no longer perceived by, by the member's own perception range and the ray between their eyes (`IsStillPerceived`
-/// with its third argument 0, 0x0063279B; `view` and `ray` are as
+/// `CCParty::CatchUpMembers` (0x006326C0), run at a conversation's end (GameModeDialog's leave): unless the party
+/// holds, every member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled
+/// creature is no longer perceived by, by the member's own perception range and the ray between their eyes
+/// (`IsStillPerceived` with its third argument 0, 0x0063279B; `view` and `ray` are as
 /// [`crate::game::combat::perception::still_perceived_in_own_range`]'s), is set on its walking slot at once
-/// (GetFollowerWouldBeLocation, then `SetPosition` with no area, 0x006327DA).
+/// (GetFollowerWouldBeLocation 0x00632640, [`get_follower_would_be_location`], then `CCObject::SetPosition(spot, 0)`, 0x006327DA:
+/// [`crate::world::placement::set_position`], so the member is snapped to the ground and out of an overlap there, and
+/// its regions and the areas of effect it carries follow it).
 pub fn party_after_conversation(
-    world: &mut World,
-    ground: Option<Ground>,
+    game: &mut crate::game::Game<'_>,
     view: &dyn Fn(&World, u32, u32) -> bool,
     ray: &dyn Fn(&World, u32, u32) -> bool,
 ) {
-    if world.party_state().hold {
+    if game.world.party_state().hold {
         return;
     }
-    let leader = controlled(world.party_state());
-    for member in members(world) {
+    let leader = controlled(game.world.party_state());
+    for member in members(game.world) {
         if member == leader
-            || world.get(member).is_none()
-            || perception::still_perceived_in_own_range(world, member, leader, view, ray)
+            || game.world.get(member).is_none()
+            || perception::still_perceived_in_own_range(game.world, member, leader, view, ray)
         {
             continue;
         }
-        // The slot past the table is the leader's own place here (GetSafeLocation within 4 m in the exe: 0x00632640's
-        // note).
-        let spot = match usize::try_from(slot_raw(world, member, leader)) {
-            Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, ground),
-            _ => world.place(leader).map(|l| l.position),
+        let Some(spot) = get_follower_would_be_location(game, member, leader) else {
+            continue;
         };
-        let Some(spot) = spot else { continue };
-        if let Some(o) = world.place_mut(member) {
-            o.position = spot;
-        }
-        world.after_set_location(member);
+        crate::world::placement::set_position(game.world, game.tables, member, spot, false); // CALL 0x00695540 at 0x006327DA
     }
 }

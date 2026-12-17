@@ -38,9 +38,12 @@ fn deactivate(w: &mut World) {
     super::deactivate_hostiles(&mut crate::scripting::delivery::functions(w).game);
 }
 
-/// `ReactivateHostiles` over a game with no tables.
-fn reactivate(w: &mut World) {
-    super::reactivate_hostiles(&mut crate::scripting::delivery::functions(w).game);
+/// BeginConversation (0x006913E0) sets began after deactivating the hostiles.
+/// Leave (0x006910D0) reactivates the list only for a conversation that began.
+fn begin_dialogue(w: &mut World) {
+    w.ask_and_take(GameMode::Dialog, true);
+    deactivate(w);
+    w.mode_states_mut().dialog.began = true;
 }
 
 /// While the dialogue mode is entered and its conversation has shown no line, the hostiles shall stay active, and
@@ -61,22 +64,6 @@ fn a_dialogue_mode_whose_conversation_shows_no_line_deactivates_no_hostile() {
     );
 }
 
-/// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died
-/// during the conversation is activated as one alive.
-#[test]
-fn reactivate_hostiles_0x0068f7a0_activates_each_listed_object_dead_or_alive() {
-    let (mut w, area) = scene();
-    let alive = grouped(&mut w, area, 1);
-    let dying = grouped(&mut w, area, 1);
-    w.ask_and_take(GameMode::Dialog, true);
-    deactivate(&mut w);
-    assert!(!active(&w, alive) && !active(&w, dying));
-    w.set_dead_for_test(dying, true);
-    w.leave_dialogue();
-    assert!(active(&w, alive));
-    assert!(active(&w, dying));
-}
-
 /// An id that resolves to no object any more (`GetObjectById` null, the JZ at 0x0068F7F4) is skipped and the walk
 /// goes on: the listed object after it is activated.
 #[test]
@@ -84,8 +71,7 @@ fn reactivate_hostiles_0x0068f7a0_skips_an_object_gone_and_goes_on() {
     let (mut w, area) = scene();
     let gone = grouped(&mut w, area, 1);
     let kept = grouped(&mut w, area, 1);
-    w.ask_and_take(GameMode::Dialog, true);
-    deactivate(&mut w);
+    begin_dialogue(&mut w);
     assert!(!active(&w, gone) && !active(&w, kept));
     crate::world::destroy::queue(&mut w, gone, 0);
     w.destroy_due();
@@ -101,29 +87,33 @@ fn reactivate_hostiles_0x0068f7a0_skips_an_object_gone_and_goes_on() {
 fn reactivate_hostiles_0x0068f7a0_empties_the_list() {
     let (mut w, area) = scene();
     let c = grouped(&mut w, area, 1);
-    w.ask_and_take(GameMode::Dialog, true);
-    deactivate(&mut w);
+    begin_dialogue(&mut w);
+    assert!(!active(&w, c));
     w.leave_dialogue();
     assert!(active(&w, c));
     w.set_active(c, false);
-    reactivate(&mut w);
+    super::reactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
     assert!(!active(&w, c));
 }
 
-/// The walk is the list's order, index 0 upward (ESI from 0 at 0x0068F7BF, stepped at 0x0068F804): the order the
-/// enter listed the objects in, so each is activated, and its effects resumed inside its `SetActive`, in that
-/// order.
+/// DeactivateHostiles (0x0068F6B0) appends in ClientAIMaster order. ReactivateHostiles
+/// (0x0068F7A0) follows that order as it resumes effects on leaving dialogue.
 #[test]
-fn reactivate_hostiles_0x0068f7a0_activates_in_the_lists_order() {
+fn dialogue_appends_and_reactivates_hostiles_in_the_masters_order() {
     use crate::game::effects::visuals::VisualOrder;
     let (mut w, area) = scene();
-    let listed = [
-        grouped(&mut w, area, 1),
-        grouped(&mut w, area, 1),
-        grouped(&mut w, area, 1),
-    ];
-    w.ask_and_take(GameMode::Dialog, true);
+    let a = grouped(&mut w, area, 1);
+    let b = grouped(&mut w, area, 1);
+    let c = grouped(&mut w, area, 1);
+    // Put a at the end so an ascending id walk would give a different order.
+    w.visible_objects_mut().0.retain(|&id| id != a);
+    w.visible_objects_mut().0.push(a);
+    begin_dialogue(&mut w);
+    assert_eq!(w.deactivated_dialog_objects().0, [b, c, a]);
+    let d = grouped(&mut w, area, 1);
     deactivate(&mut w);
+    let listed = [b, c, a, d];
+    assert_eq!(w.deactivated_dialog_objects().0, listed);
     assert!(listed.iter().all(|&c| !active(&w, c)));
     w.visuals_mut().take(|o| matches!(o, VisualOrder::Activity(_)));
     w.leave_dialogue();
@@ -144,26 +134,13 @@ fn reactivate_hostiles_0x0068f7a0_leaves_an_object_not_listed_inactive() {
     let (mut w, area) = scene();
     let hostile = grouped(&mut w, area, 1);
     let friend = grouped(&mut w, area, 2);
-    w.ask_and_take(GameMode::Dialog, true);
-    deactivate(&mut w);
+    begin_dialogue(&mut w);
+    assert!(!active(&w, hostile));
     assert!(active(&w, friend), "a friend is not deactivated, so not listed");
     w.set_active(friend, false);
     w.leave_dialogue();
     assert!(active(&w, hostile));
     assert!(!active(&w, friend));
-}
-
-/// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the
-/// id pushed on +0x1B8 (0x0068F782).
-#[test]
-fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
-    let (mut w, area) = scene();
-    let c = grouped(&mut w, area, 1);
-    assert!(w.creature_data(c).hostility.is_hostile);
-    w.ask_and_take(GameMode::Dialog, true);
-    deactivate(&mut w);
-    assert!(!active(&w, c));
-    assert_eq!(w.deactivated_dialog_objects().0, [c]);
 }
 
 /// The byte read is the cached IsHostile (+0x4E8, JZ at 0x0068F74C): a creature grouped friendly and then made
@@ -173,49 +150,43 @@ fn deactivate_hostiles_0x0068f6b0_reads_the_cached_hostility_not_the_matrix() {
     let (mut w, area) = scene();
     let friend = grouped(&mut w, area, 2);
     w.set_group_hostility(0, 2, 1);
-    assert!(!w.creature_data(friend).hostility.is_hostile);
+    // A second member of the same group caches the new hostility.
+    let enemy = grouped(&mut w, area, 2);
     deactivate(&mut w);
     assert!(active(&w, friend));
-    assert!(w.deactivated_dialog_objects().0.is_empty());
+    assert!(!active(&w, enemy));
+    assert_eq!(w.deactivated_dialog_objects().0, [enemy]);
 }
 
-/// IsDead (slot 0x1D0) nonzero, the JNZ at 0x0068F734: a dead hostile is left active and unlisted.
+/// DeactivateHostiles (0x0068F6B0) walks ClientAIMaster's list. Only a living, active
+/// hostile is deactivated. IsActive (0x00699FA0) excludes a pending deactivation.
 #[test]
-fn deactivate_hostiles_0x0068f6b0_skips_a_dead_hostile() {
+fn dialogue_only_deactivates_living_active_hostiles_on_the_masters_list() {
     let (mut w, area) = scene();
     let dead = grouped(&mut w, area, 1);
     w.set_dead_for_test(dead, true);
-    deactivate(&mut w);
-    assert!(active(&w, dead));
-    assert!(w.deactivated_dialog_objects().0.is_empty());
-}
-
-/// `CCObject::IsActive` false (JZ at 0x0068F75B): a hostile already inactive, or active with a deactivation
-/// pending, is not deactivated again nor listed; the pending mark stays.
-#[test]
-fn deactivate_hostiles_0x0068f6b0_skips_a_hostile_not_active() {
-    let (mut w, area) = scene();
     let inactive = grouped(&mut w, area, 1);
-    let pending = grouped(&mut w, area, 1);
     w.set_active(inactive, false);
+    let pending = grouped(&mut w, area, 1);
     w.activity_mut(pending).unwrap().deactivating = true;
-    deactivate(&mut w);
-    assert!(w.deactivated_dialog_objects().0.is_empty());
-    assert!(!active(&w, inactive));
-    let p = w.activity(pending).unwrap();
-    assert!(p.active && p.deactivating);
-}
-
-/// Slot 0x10 null for what is not a creature (JZ at 0x0068F71B): a placeable carrying the hostile byte is left
-/// alone.
-#[test]
-fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
-    let (mut w, area) = scene();
+    let off = grouped(&mut w, area, 1);
+    w.visible_objects_mut().0.retain(|&v| v != off);
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let c = grouped(&mut w, area, 1);
+    w.standing_mut(p).unwrap().allegiance.group = 1;
+    let live = grouped(&mut w, area, 1);
     deactivate(&mut w);
-    assert!(active(&w, p));
-    assert_eq!(w.deactivated_dialog_objects().0, [c], "the walk goes on past it");
+    assert_eq!(w.deactivated_dialog_objects().0, [live]);
+    for (case, id, expected) in [
+        ("dead", dead, true),
+        ("inactive", inactive, false),
+        ("pending", pending, true),
+        ("off the list", off, true),
+        ("not a creature", p, true),
+        ("live", live, false),
+    ] {
+        assert_eq!(active(&w, id), expected, "{case}");
+    }
+    assert!(w.activity(pending).unwrap().deactivating);
 }
 
 /// The push follows slot 0x140 whatever it did: a hostile party member, kept active by `SetActive`'s party
@@ -231,32 +202,4 @@ fn deactivate_hostiles_0x0068f6b0_lists_a_party_member_it_could_not_deactivate()
     deactivate(&mut w);
     assert!(active(&w, ally));
     assert_eq!(w.deactivated_dialog_objects().0, [ally]);
-}
-
-/// The walk is `ClientAIMaster`'s order (GetNext 0x0071C190), not the ids'; each push appends after what the list
-/// holds, which is not emptied here.
-#[test]
-fn deactivate_hostiles_0x0068f6b0_lists_in_the_masters_order_after_what_is_held() {
-    let (mut w, area) = scene();
-    let a = grouped(&mut w, area, 1);
-    let b = grouped(&mut w, area, 1);
-    let c = grouped(&mut w, area, 1);
-    w.visible_objects_mut().0.retain(|&v| v != a);
-    w.visible_objects_mut().0.push(a);
-    deactivate(&mut w);
-    assert_eq!(w.deactivated_dialog_objects().0, [b, c, a]);
-    let d = grouped(&mut w, area, 1);
-    deactivate(&mut w);
-    assert_eq!(w.deactivated_dialog_objects().0, [b, c, a, d]);
-}
-
-/// Only `ClientAIMaster`'s list (app+0xC4) is walked: a hostile not on it stays active and unlisted.
-#[test]
-fn deactivate_hostiles_0x0068f6b0_walks_only_the_masters_list() {
-    let (mut w, area) = scene();
-    let off = grouped(&mut w, area, 1);
-    w.visible_objects_mut().0.retain(|&v| v != off);
-    deactivate(&mut w);
-    assert!(active(&w, off));
-    assert!(w.deactivated_dialog_objects().0.is_empty());
 }

@@ -61,6 +61,8 @@ fn latch_yaw_pitch_thresholds_and_signed_cancellation() {
     let mut latch = LookLatch::default();
     latch.read_input(true, false, false, false, [100.0, -100.0]);
     assert_eq!(latch, LookLatch::default());
+    latch.read_input(true, false, false, false, [0.4, 0.0]);
+    assert_eq!(latch, LookLatch::default());
 }
 
 /// 0x007EE008 preserves unlatched travel; 0x007EE028 keeps a pan hold; EE030 clears on release.
@@ -77,8 +79,11 @@ fn latch_release_and_button_handoff_preserve_the_exe_state_machine() {
     latch.read_input(false, false, false, false, [0.0; 2]);
     assert_eq!(latch, LookLatch::default());
     for (look, pan, both) in [(false, true, false), (true, false, true)] {
+        latch.read_input(true, false, false, false, [10.0, 0.0]);
+        assert!(!latch.latched);
         latch.read_input(look, pan, both, false, [0.0; 2]);
         assert!(latch.latched);
+        assert_eq!(latch.travel, 0.0);
         latch.read_input(false, false, false, false, [0.0; 2]);
     }
 }
@@ -195,12 +200,9 @@ fn explore_combat_reentry_rebuilds_behaviours_and_preserves_zoom_setting() {
     }
 }
 
-/// 0x0076EAB0..EB9F: absolute-distance blend, zero at and above 0.5; no extra clamp below -1.
+/// GetViewBlend (0x0076EAB0) drives both GetPivotOffset (0x0076F640) and UpdateFieldOfView (0x0076F120).
 #[test]
-fn view_blend_pins_endpoints_band_and_outside_range() {
-    for (zoom, expected) in [(-2.5, 0.0), (-1.0, 1.0), (-0.25, 0.5), (0.5, 0.0), (1.0, 0.0)] {
-        near(get_view_blend(zoom), expected);
-    }
+fn halfway_view_blend_sets_pivot_height_and_fov() {
     let (stage, mut controller, mut rig) = ready(true);
     rig.clear_behaviours();
     rig.set_zoom(0.375); // controller zoom -0.25: halfway through the view blend.
@@ -222,6 +224,8 @@ fn edge_panning_boundaries_corners_and_small_clients() {
         ([798.0, 598.0], [0.0, 0.0]),
         ([0.0, 300.0], [-1.0, 0.0]),
         ([400.0, 599.0], [0.0, -1.0]),
+        ([400.0, 0.0], [0.0, 1.0]),
+        ([799.0, 300.0], [1.0, 0.0]),
     ] {
         assert_eq!(edge_pan(at, [800.0, 600.0]), expected);
     }
@@ -343,20 +347,23 @@ fn manager_clamps_long_frames_for_shake_and_orbit_together() {
 /// 0x006C4CB2 computes 1 - trunc(dt / -0.015), including the extra zero-length step.
 #[test]
 fn substep_counts_remainders_zero_and_exact_multiples() {
-    for (dt, count) in [
-        (0.0, 1),
-        (0.01, 1),
-        (0.015, 2),
-        (0.03, 3),
-        (0.04, 3),
-        (MANAGER_STEP, 11),
+    for (dt, expected) in [
+        (0.0, &[0.0][..]),
+        (0.01, &[0.01]),
+        (0.015, &[0.015, 0.0]),
+        (0.02, &[0.015, 0.005]),
+        (0.03, &[0.015, 0.015, 0.0]),
+        (0.04, &[0.015, 0.015, 0.009_999_999]),
     ] {
-        let steps: Vec<_> = substeps(dt).collect();
-        assert_eq!(steps.len(), count, "dt {dt}");
-        assert!(steps.iter().all(|&h| h <= SUBSTEP));
-        near(steps.iter().sum(), dt);
+        assert_eq!(substeps(dt).collect::<Vec<_>>(), expected, "dt {dt}");
     }
-    assert_eq!(substeps(SUBSTEP).collect::<Vec<_>>(), vec![SUBSTEP, 0.0]);
+    // At the cap (0x00C038F4), the quotient rounds to ten, but the repeated
+    // float subtractions at 0x006C4DE0 leave a short tenth and a negative last step.
+    assert_eq!(MANAGER_STEP.to_bits(), 0x3E19_9999);
+    let steps: Vec<_> = substeps(MANAGER_STEP).collect();
+    assert_eq!(steps[..9], [0.015; 9]);
+    assert_eq!(steps[9..], [f32::from_bits(0x3C75_C281), f32::from_bits(0xB260_0000)]);
+    near(steps.iter().sum(), MANAGER_STEP);
     assert_eq!(substeps(-0.03).count(), 0);
 }
 
@@ -367,24 +374,19 @@ fn orbit_lag_substeps_carry_velocity_but_input_rates_last_only_one_frame() {
     let yaw = rig.yaw();
     rig.set_input(false, 1.0, 0.0);
     rig.update_blends(0.04);
-    let mut speed = 0.0;
-    let mut angle = yaw;
-    for h in [0.015, 0.015, 0.01] {
-        speed += (60.0 - 20.0 * speed) * h;
-        angle += speed * h;
-    }
-    near(rig.yaw(), angle);
-    near(rig.orbit().unwrap().yaw_speed, speed);
+    // The first two 15 ms steps leave speeds 0.9 and 1.53. The last 10 ms adds 0.294.
+    near(rig.yaw(), yaw + 0.05469);
+    near(rig.orbit().unwrap().yaw_speed, 1.824);
     rig.update_blends(DT);
-    speed += -20.0 * speed * DT;
-    near(rig.orbit().unwrap().yaw_speed, speed);
-    near(rig.yaw(), angle + speed * DT);
+    near(rig.orbit().unwrap().yaw_speed, 1.4592);
+    near(rig.yaw(), yaw + 0.069282);
 }
 
 /// 0x006C2F46..2F76: reaching zero is not expiry; only a strictly negative countdown starts trail.
 #[test]
 fn trail_countdown_arm_idempotence_expiry_and_clear() {
     let mut trail = Trail::default();
+    assert!(!trail.step(0.1));
     trail.arm();
     assert_eq!(trail.wait, 0.5);
     assert!(!trail.step(0.25));
@@ -393,6 +395,7 @@ fn trail_countdown_arm_idempotence_expiry_and_clear() {
     assert!(!trail.step(0.25));
     assert!(!trail.step(0.0));
     assert!(trail.step(0.01));
+    assert!(trail.step(0.01) && trail.following);
     let following = trail;
     trail.arm();
     assert_eq!(trail, following);

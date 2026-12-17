@@ -103,14 +103,14 @@ impl<'a> LineParser<'a> {
             return false;
         };
         if self.effect.resource_named(lhs).is_some() {
-            // Only a number sets it; anything else is ignored, and the line is accepted (0x00460653).
+            // Only a number sets it; anything else fails the line (`iswdigit` 0x00460653, false at 0x004609ED).
             if starts_with_digit(rhs) {
                 self.filter.instructions.push(Instruction::SetResource {
                     resource: lhs.to_owned(),
                     value: number(rhs),
                 });
             }
-            return true;
+            return starts_with_digit(rhs);
         }
         if let Some(source) = self.effect.resource_named(rhs) {
             if is_surface(Some(source)) {

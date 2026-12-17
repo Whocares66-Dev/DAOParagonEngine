@@ -459,6 +459,8 @@ fn a_refusal_ends_a_buy_messages_walk() {
     assert_eq!(s.purse(), PURSE - 2 * SWORD_CHARGED);
 }
 
+/// Improvement over the exe: `Store::BuyItem` (0x007ECF00) lets `MergeStack` (0x00755D10) fill the buyer's stack and
+/// charges nothing when the rest is refused; here a lot that does not fit whole moves nothing.
 #[test]
 fn a_refused_partial_purchase_grants_no_units_and_changes_no_money() {
     use crate::game::store::trade::buy;

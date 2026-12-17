@@ -121,8 +121,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Game<'_>, o: u32) {
         let s = &f.world.interface().quickbars[&o].slots[&key];
         let ability = s.ability;
         // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
-        if ability == 0
-            || crate::game::combat::ability::find_instance_for(f.world, f.tables, o, ability, &s.tag).is_some()
+        if ability == 0 || crate::game::combat::ability::find_instance(f.world, f.tables, o, ability, &s.tag).is_some()
         {
             continue;
         }
@@ -175,15 +174,15 @@ pub fn update_quickbar_usable(f: &mut Game<'_>, o: u32) {
     f.world.interface_mut().quickbar_cursor.insert(o, next);
 }
 
-/// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar`
+/// Part of `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830), the world's half: the GUI system's `SelectedChar`
 /// attribute (+0x15C, set through its slot 0x54 at 0x0060C847) made `creature`, the interface's selected character;
 /// then, for a creature the app has (`GetCreatureById` 0x005D58C0, JZ at 0x0060C85E), its stats' quickbar: one step of
 /// the usable marks ([`update_quickbar_usable`], 0x0060C873, which the new selection lets through) and the bar's
 /// rebuild ([`rebuild_movie_quick_slots`] through `RebuildQuickbar` 0x00719AB0, 0x0060C87A); both do nothing for a
 /// creature without the party's data, as an id the app does not have. The third call, `RefreshCreatureAttributes`
 /// (0x0071E300, 0x0060C881), keeps nothing here: the stats' attribute mirror is worked out where it is read
-/// (perception.rs). The tree's side, the screens' creature, is [`crate::gui::tree::Tree::set_selected_char`], which asks for
-/// this ([`crate::gui::tree::Tree::selected_asks`]).
+/// (perception.rs). The tree's side, the screens' creature, is [`crate::gui::tree::Tree::set_selected_char`], which
+/// asks for this ([`crate::gui::tree::Tree::selected_asks`]).
 pub fn set_selected_char(game: &mut Game<'_>, creature: u32) {
     game.world.interface_mut().selected_char = Some(creature);
     update_quickbar_usable(game, creature);

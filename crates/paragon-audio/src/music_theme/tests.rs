@@ -11,13 +11,8 @@ fn a_theme_change_waits_five_frames_then_loads_and_plays_nothing() {
     assert!(theme.set_theme("music\\town", THEME_CHANGE_FRAMES, &mut host));
     // Asking for the same pending theme with '/' instead of '\\' is a no-op and keeps the delay intact.
     assert!(theme.set_theme("music/town", 0, &mut host));
-    assert_eq!(
-        theme.state(),
-        ThemeState::ThemeChangeDelay {
-            frames: THEME_CHANGE_FRAMES
-        }
-    );
-    for left in (1..THEME_CHANGE_FRAMES).rev() {
+    assert_eq!(theme.state(), ThemeState::ThemeChangeDelay { frames: 5 });
+    for left in (1..5).rev() {
         theme.update(0.1, false, &mut host);
         assert_eq!(theme.state(), ThemeState::ThemeChangeDelay { frames: left });
     }
@@ -53,12 +48,13 @@ fn the_first_track_fades_in_over_its_designed_fade_in() {
     assert!(host.plays(MAIN));
     assert!(!host.log.iter().any(|l| l.starts_with("place main")));
     let fading = host.named(MAIN).map_or_default(|e| e.volume);
-    assert!(fading > 0.0 && fading < 1.0, "fading in: {fading}");
+    // State 6 holds the fade at 0.0001. State 7 sounds that level before the first 100 ms step.
+    assert_eq!(fading, 0.0001);
     theme.update(10.0, false, &mut host);
     let heard = host.named(MAIN).map_or_default(|e| e.volume);
     assert!(
-        heard > 0.0 && heard < 1.0,
-        "the long frame sounds the fade it began with: {heard}"
+        (heard - 0.1001).abs() < 1e-6,
+        "100 ms into the one-second fade: {heard}"
     );
     theme.update(0.1, false, &mut host);
     assert_eq!(host.named(MAIN).map(|e| e.volume), Some(1.0));
@@ -100,6 +96,8 @@ fn main_to_combat_starts_on_the_old_tracks_timeline_behind_its_stinger() {
     if let Some(combat) = host.named(COMBAT) {
         combat.sync_points = vec![9_000, 12_000, 40_000];
     }
+    // LoadTheme (0x005C27A0) already started this stinger paused. Observe only the switch.
+    host.log.clear();
     theme.set_track(COMBAT, false, false);
     settle(&mut theme, &mut host, false);
     assert_eq!((theme.state(), theme.current_track()), (ThemeState::Playing, COMBAT));
@@ -208,7 +206,11 @@ fn the_music_state_set_during_a_theme_change_reaches_the_new_theme() {
     let mut theme = town_theme(&mut host);
     theme.set_theme("music/_menu", THEME_CHANGE_FRAMES, &mut host);
     theme.set_music_state(3.0, &mut host);
-    assert_eq!(theme.music_state(), 3.0);
+    assert_eq!(
+        host.named(MAIN).and_then(|e| e.music_state),
+        Some(0.0),
+        "old theme unchanged"
+    );
     for _ in 0..=THEME_CHANGE_FRAMES {
         theme.update(0.1, false, &mut host);
     }

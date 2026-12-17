@@ -109,16 +109,16 @@ pub fn attach_to_owner_model<M>(
 pub const EFFECT_OBJECT_NODE: &str = "GOB";
 
 /// `GraphicsStructures::Object::AttachEffectObject` (0x00543BD0): which of the owner's nodes a crust-bound effect sits
-/// on. `names` are the owner's nodes depth first from its root, each before its children, as `FindNodeByName`
+/// on. `nodes` pair each node handle with its name, depth first from its root, each before its children, as `FindNodeByName`
 /// (0x005426A0, `ObjectNode::FindNodeByName` 0x0055E280) walks them: the first named [`EFFECT_OBJECT_NODE`] in any case
-/// (0x0055E29F), its index answered; the effect sits on the node itself with no offset (0x00543C7D). None where no node
+/// (0x0055E29F), its handle returned; the effect sits on the node itself with no offset (0x00543C7D). None where no node
 /// has the name: the effect is left attached to nothing (`AttachToObjectNode` 0x0054D860 refuses a null node,
 /// 0x0054D898). Before the lookup the effect's crust hooks are paired with the owner's (`CrustHookMap::AttachObject`
 /// 0x00562FE0), which the host does as it makes the effect's nodes; the pairing does not decide the attach.
-pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<usize> {
-    names
+pub fn attach_effect_object<'a, N>(nodes: impl IntoIterator<Item = (N, &'a str)>) -> Option<N> {
+    nodes
         .into_iter()
-        .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
+        .find_map(|(node, name)| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE).then_some(node))
 }
 
 /// `CrustHookMap::HasSameNodeCounts` (0x00562E50): whether `CrustHookMap::AttachObject` (0x00562FE0) may pair an
@@ -126,24 +126,16 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
 /// the owner, one entry a node (`CrustHookMap::AddNode` 0x00563450). Every id of `own` that the other also holds must
 /// have as many nodes in each (0x00562F80); an id the other lacks is not compared (0x00562F52). A map with no id
 /// answers true.
-pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
-    if own.is_empty() || other.is_empty() {
-        return true;
+pub fn has_same_node_counts(own: impl IntoIterator<Item = u8>, other: impl IntoIterator<Item = u8>) -> bool {
+    // Hook IDs are bytes. Count the copies actually instantiated for each ID, skipping absent IDs in either map.
+    let mut counts = [(0usize, 0usize); 256];
+    for id in own {
+        counts[usize::from(id)].0 += 1;
     }
-    for (i, id) in own.iter().enumerate() {
-        if own[..i].contains(id) {
-            continue;
-        }
-        let theirs = other.iter().filter(|o| *o == id).count();
-        if theirs == 0 {
-            continue;
-        }
-        let ours = 1 + own[i + 1..].iter().filter(|o| *o == id).count();
-        if theirs != ours {
-            return false;
-        }
+    for id in other {
+        counts[usize::from(id)].1 += 1;
     }
-    true
+    counts.iter().all(|&(a, b)| a == 0 || b == 0 || a == b)
 }
 
 /// An object's place as the game holds it: its position (`CCObject` +0x120) and its orientation (+0x130), the direction
@@ -163,13 +155,13 @@ pub const UNTURNED: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 /// one keeps its own, which for an effect on an object is [`UNTURNED`] (no caller of `Place` on an object gives one,
 /// 0x00697830). This is the only thing that keeps an effect that is not crust-bound with its owner: nothing of the
 /// owner's scale or of its model's own turns reaches it.
-pub fn follow_owner(effect: Place, owner: Place, fixed_orientation: bool) -> Place {
+pub fn follow_owner(model: Place, item_facing: Option<Vec3>, fixed_orientation: bool) -> Place {
     Place {
-        position: owner.position,
+        position: model.position,
         orientation: if fixed_orientation {
-            effect.orientation
+            UNTURNED
         } else {
-            owner.orientation
+            item_facing.unwrap_or(model.orientation)
         },
     }
 }
@@ -219,6 +211,8 @@ mod tests {
         assert_eq!(tint(Some(params), "0xFFFF0000"), Some(params));
         assert_eq!(tint(Some(params), "0"), Some(params));
         assert_eq!(tint(None, "0xFFFF0000"), Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(tint(None, "0xFF00FF00"), Some([0.0, 1.0, 0.0, 1.0]));
+        assert_eq!(tint(Some([1.0; 4]), "0xFF00FF00"), Some([1.0; 4]));
         assert_eq!(tint(None, "0"), None);
         assert_eq!(tint(None, ""), None);
     }
@@ -238,6 +232,16 @@ mod tests {
         );
         let cases: &[Case] = &[
             ("no owner found", None, Some(2), true, true, true, None),
+            ("no owner or target", None, None, true, false, false, None),
+            (
+                "a plain effect",
+                Some(Some(5)),
+                None,
+                true,
+                false,
+                false,
+                Some(OwnerAttach::Bound(5)),
+            ),
             ("an owner with no model", Some(None), None, true, false, false, None),
             (
                 "an owner with no model, a target's given",
@@ -293,31 +297,9 @@ mod tests {
     fn an_effect_enters_its_targets_or_owners_scene_else_the_one_shown() {
         assert_eq!(add_effect_to_scene(Some(7), Some(Some(3)), Some(Some(4))), Some(3));
         assert_eq!(add_effect_to_scene(Some(7), Some(None), Some(Some(4))), None);
+        assert_eq!(add_effect_to_scene(Some(7), Some(None), None), None);
         assert_eq!(add_effect_to_scene(Some(7), None, Some(Some(4))), Some(4));
         assert_eq!(add_effect_to_scene(Some(7), None, Some(None)), None);
         assert_eq!(add_effect_to_scene(Some(7), None::<Option<u32>>, None), Some(7));
-    }
-
-    /// `AttachEffectObject` (0x00543BD0): the first node named GOB in any case, depth first; none where none is.
-    #[test]
-    fn a_crust_bound_effect_sits_on_the_owners_first_gob_node() {
-        assert_eq!(attach_effect_object(["root", "spine", "gob", "GOB"]), Some(2));
-        assert_eq!(attach_effect_object(["root", "spine"]), None);
-    }
-
-    /// `HasSameNodeCounts` (0x00562E50), case by case.
-    #[test]
-    fn hooks_pair_only_where_every_shared_id_has_as_many_nodes() {
-        let cases: &[(&str, &[u8], &[u8], bool)] = &[
-            ("no id", &[], &[1, 1], true),
-            ("the same counts", &[1, 1, 2], &[2, 1, 1], true),
-            ("an id the other lacks is not compared", &[1, 3], &[1], true),
-            ("the other's extra ids are not looked at", &[1], &[1, 4, 4], true),
-            ("one id short", &[1], &[1, 1], false),
-            ("one id over", &[1, 1], &[1], false),
-        ];
-        for &(case, own, other, pairs) in cases {
-            assert_eq!(has_same_node_counts(own, other), pairs, "{case}");
-        }
     }
 }

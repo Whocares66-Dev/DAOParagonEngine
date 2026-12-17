@@ -3,10 +3,9 @@
 
 use super::super::blueprint::{Emitter, Splat};
 use super::super::particle::Particle;
-use super::super::physics::SCENE_GRAVITY as PARTICLE_GRAVITY;
 use super::super::sim::{EmitterSim, Lcg, ParticleScene};
 use super::super::splats::spawn_splat;
-use super::super::test_frames::{landing, on_contact};
+use super::super::test_frames::landing;
 use super::test_support::{
     Inputs, LIFE, STEP, armed, at_rest, at_x, burst, holding, idle, physics_emitter, sprite_emitter, stepped, tagged,
     tags_of,
@@ -367,23 +366,21 @@ fn update_particles_runs_the_physics_then_the_orientation() {
     p.spin = 1.0;
     let sim = stepped(&emitter, vec![p], 0.25);
     let p = sim.particles[0];
-    assert!(
-        (p.position.z + PARTICLE_GRAVITY * 0.25 * 0.25).abs() < 1e-5,
-        "{}",
-        p.position.z
-    );
-    assert!((p.body.z + PARTICLE_GRAVITY * 0.25).abs() < 1e-5, "{}", p.body.z);
+    assert!((p.position.z + 0.6125).abs() < 1e-5, "{}", p.position.z);
+    assert!((p.body.z + 2.45).abs() < 1e-5, "{}", p.body.z);
     assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
 }
 
-/// `UpdateFromPhysics` 0x00554220 (`PUSH 0x5` at 0x00554243, NX_ACCELERATION): the world acceleration is added to
-/// the actor as an acceleration, so its body gains it times the step, whatever the particle's size.
+/// UpdateFromPhysics (0x00554220) applies acceleration independent of size and
+/// reads back the new pose. The particle retains its birth velocity.
 #[test]
-fn update_from_physics_adds_the_world_acceleration_as_an_acceleration() {
-    let small = accelerated(false, Quat::IDENTITY, 1.0);
-    assert_eq!(small.body, Vec3::new(0.5, 0.0, 0.0));
-    let large = accelerated(false, Quat::IDENTITY, 4.0);
-    assert_eq!(large.body, small.body);
+fn world_acceleration_moves_the_body_without_changing_birth_velocity() {
+    for size in [1.0, 4.0] {
+        let p = accelerated(false, Quat::IDENTITY, size);
+        assert_eq!(p.body, Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(p.position, Vec3::new(0.25, 0.0, 0.0));
+        assert_eq!(p.velocity, Vec3::new(0.0, 0.0, 3.0));
+    }
 }
 
 /// `UpdateFromPhysics` 0x00554220 adds the node's +0x3D0, which the physics emitter's update fills from +0x3C0
@@ -401,23 +398,6 @@ fn update_from_physics_turns_an_object_space_acceleration() {
     assert_eq!(world.body, Vec3::new(0.5, 0.0, 0.0));
 }
 
-/// `UpdateFromPhysics` 0x00554220 (slot 0x8 at 0x0055425E, `GetTranslationDivW` 0x0053CA70): the particle's place
-/// is the actor's, which its body carries: from rest, the step's new body times the step.
-#[test]
-fn update_from_physics_takes_the_place_from_the_actor() {
-    let p = accelerated(false, Quat::IDENTITY, 1.0);
-    assert_eq!(p.position, Vec3::new(0.25, 0.0, 0.0));
-}
-
-/// `UpdateFromPhysics` 0x00554220 reads back only the pose: the particle's velocity keeps its birth value while the
-/// body's changes.
-#[test]
-fn update_from_physics_leaves_the_velocity_at_its_birth_value() {
-    let p = accelerated(false, Quat::IDENTITY, 1.0);
-    assert_eq!(p.velocity, Vec3::new(0.0, 0.0, 3.0));
-    assert_ne!(p.body, Vec3::ZERO);
-}
-
 /// `OnContact` 0x00554280 marks the particle (+0x75, 0x0055428D), and the emitter's next particle update removes it
 /// (0x00552482-0x0055248A): a landed physics particle, aged -1 here, is gone after the next step.
 #[test]
@@ -428,21 +408,13 @@ fn on_contact_a_landed_particle_goes_at_the_next_update() {
     assert_eq!(tags_of(&sim), vec![0.02]);
 }
 
-/// `OnContact` 0x00554280: a particle touching where it starts lands 0.01 above the touch below its centre, the
-/// touch's normal up.
+/// OnContact (0x00554280) offsets the impact 0.01 m out from the surface.
 #[test]
-fn on_contact_a_start_touch_lands_off_the_touch_below_the_centre() {
-    let at = landing(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5);
-    assert_eq!(at, on_contact(Vec3::new(1.0, 2.0, 2.5), Vec3::new(0.0, 0.0, -1.0)));
-    assert!((at.z - 2.51).abs() < 1e-6, "{}", at.z);
-    assert_eq!((at.x, at.y), (1.0, 2.0));
-}
-
-/// `OnContact` 0x00554280: a swept particle lands 0.01 off its touch point along the touch's outward normal.
-#[test]
-fn on_contact_a_swept_touch_lands_off_the_touch_along_its_normal() {
-    let at = landing(Vec3::new(2.0, 0.0, 0.0), Vec3::X, 0.25);
-    assert_eq!(at, on_contact(Vec3::new(1.75, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)));
-    assert!((at.x - 1.76).abs() < 1e-6, "{}", at.x);
-    assert_eq!((at.y, at.z), (0.0, 0.0));
+fn landing_offsets_start_and_swept_contacts() {
+    for (centre, normal, radius, expected) in [
+        (Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5, Vec3::new(1.0, 2.0, 2.51)),
+        (Vec3::new(2.0, 0.0, 0.0), Vec3::X, 0.25, Vec3::new(1.76, 0.0, 0.0)),
+    ] {
+        assert_eq!(landing(centre, normal, radius), expected);
+    }
 }

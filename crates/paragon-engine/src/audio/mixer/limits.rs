@@ -15,39 +15,26 @@ pub(super) struct PlaybackLimit {
     pub(super) max_distance: f32,
 }
 
-/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530
-/// asks).
-pub(super) const USE_MAX_PLAYBACKS_FIX: &str = "UseMaxPlaybacksFix";
-
 #[derive(Default)]
 pub(super) struct LimitScratch {
-    instances: Vec<VoiceId>,
     group: Vec<LimitedVoice>,
     orders: Vec<(VoiceId, bool)>,
 }
 
 impl Mixer {
-    /// `SoundManager::UpdatePlaybackLimits` (0x005BBFF0), once a frame: each event's registered instances, by the path
-    /// they were asked by, ordered by distance to the listener
-    /// ([`paragon_core::audio::playback_limits::update_playback_limits`]); an instance past the limit is stopped and
-    /// stays wanted (silent, held), one within it that is silent is started again from its start. Each stop and start
-    /// moves its category's ducking count as the instance's own do (0x005B93D0, 0x005BAE7E).
+    /// `SoundManager::UpdatePlaybackLimits` (0x005BBFF0), once a frame: each event's registered instances (the
+    /// manager's groups by the path they were asked by, +0xB8, kept from frame to frame), ordered by distance to the
+    /// listener in place ([`paragon_core::audio::playback_limits::update_playback_limits`], so a tie keeps the last
+    /// frame's order); an instance past the limit is stopped with the stop's `OnStop` and count (0x005B9330) and stays
+    /// wanted (silent, held), one within it that is silent is started again from its start by `Start`
+    /// ([`Mixer::start`]): its `OnStart`, its track and its count.
     pub(super) fn update_playback_limits(&mut self, listener: Vec3, scratch: &mut LimitScratch) {
-        let LimitScratch {
-            instances,
-            group,
-            orders,
-        } = scratch;
-        instances.clear();
-        instances.extend(self.voices.iter().filter_map(|(&id, e)| e.limit.as_ref().map(|_| id)));
-        let path = |id: VoiceId| self.voices[&id].limit.as_ref().unwrap().path.as_str();
-        // The limit pass reads the last positive max-playbacks value and breaks distance ties from this order.
-        instances.sort_unstable_by(|&a, &b| path(a).cmp(path(b)).then_with(|| a.cmp(&b)));
-        for ids in instances.chunk_by(|&a, &b| path(a) == path(b)) {
+        let LimitScratch { group, orders } = scratch;
+        for ids in self.limit_groups.values_mut() {
             group.clear();
             group.extend(ids.iter().map(|&id| {
                 let e = &self.voices[&id];
-                let limit = e.limit.as_ref().unwrap();
+                let limit = e.limit.as_ref().expect("a registered instance");
                 LimitedVoice {
                     key: id,
                     at: e.spec.spatial.as_ref().map_or(Vec3::ZERO, |s| s.at).core(),
@@ -58,33 +45,31 @@ impl Mixer {
                     stopped: e.is_stopping(),
                 }
             }));
-            orders.extend(
-                step_playback_limits(group, listener.core())
-                    .into_iter()
-                    .map(|order| match order {
-                        LimitOrder::Stop(i) => (group[i].key, true),
-                        LimitOrder::Start(i) => (group[i].key, false),
-                    }),
-            );
+            let steps = step_playback_limits(group, listener.core());
+            for (id, v) in ids.iter_mut().zip(group.iter()) {
+                *id = v.key;
+            }
+            orders.extend(steps.into_iter().map(|order| match order {
+                LimitOrder::Stop(i) => (group[i].key, true),
+                LimitOrder::Start(i) => (group[i].key, false),
+            }));
         }
         for (instance, stop) in orders.drain(..) {
-            if stop {
-                if self.voices.get(&instance).is_none_or(|e| e.limited) {
-                    continue;
-                }
-                self.count_stop(instance);
-            } else {
-                self.count_start(instance);
+            if !stop {
+                self.start(instance); // `Start(0, false)` (0x005BAC80)
+                continue;
             }
-            for e in self.voices.values_mut().filter(|e| e.instance == instance) {
-                e.limited = stop;
+            if self.voices.get(&instance).is_none_or(|e| e.limited) {
+                continue;
+            }
+            // `Stop(false)` (0x005B9330): `OnStop` and the count, then the content silenced; the instance's +0xC0 cleared
+            // again, so it stays wanted for a later pass to start.
+            self.on_stop(instance);
+            for e in self.instance_voices(instance) {
+                e.limited = true;
                 if let State::Live(l) = &mut e.state {
-                    if stop {
-                        l.target = 0.0;
-                        l.rate = voice::fade_rate(Some(e.spec.fade_out), 0.0);
-                    } else {
-                        l.restart(&e.spec);
-                    }
+                    l.target = 0.0;
+                    l.rate = voice::fade_rate(Some(e.spec.fade_out), 0.0);
                 }
             }
         }

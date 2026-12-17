@@ -85,7 +85,6 @@ impl FloatyLayer {
             }
             let in_world = model.scene.shown();
             let to_camera = place.position.distance(eye);
-            let interactive = w.standing(id).is_some_and(interact::interactive);
             let lit = highlight_key || model.highlighted;
             if explore {
                 let target = o.kind == ObjectType::Creature && w.creature(id).is_some_and(|c| c.cursor_targeted);
@@ -94,7 +93,6 @@ impl FloatyLayer {
                     ObjectType::Creature if !lit && !target => false,
                     ObjectType::Creature => {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
-                        let party = f.members().contains(&id);
                         floaty_stats::creature_stats_floaty(floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target,
@@ -104,10 +102,8 @@ impl FloatyLayer {
                                 .activity(id)
                                 .is_some_and(crate::world::state::activity::Activity::is_active), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
-                            interactive,
-                            stealthed: w.creature(id).is_some_and(|c| c.concealment.stealth_mode != 0), // +0x7F0 of 0x006BA810
-                            in_party: party,
-                            can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
+                            pickable: crate::world::creature::pickable::is_pickable(w, id),
+                            can_glow: interact::creature_can_glow(w, f.data(), id), // slot 0x19C, 0x006A532D
                             in_world,
                             // Slot 0x1A0, its object test `CCObject::IsWithinCameraRange` 0x00694DF0.
                             camera_range: effect_queries::within_camera_range(w, id, to_camera <= CAMERA_RANGE),
@@ -117,11 +113,9 @@ impl FloatyLayer {
                     }
                     _ => {
                         // `CCPlaceable::UpdateInteractionMarker` (0x0074CA80).
-                        lit && f.can_glow(id) // slot 0x19C, 0x0074CA9B
-                            && interactive
+                        lit && interact::can_glow(w, id, model.shown_in_room) // slot 0x19C includes active and interactive, 0x0074CA9B
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
                             && !crate::world::objects::door::is_door(w, &crate::game::NO_TABLES, id)
-                            && w.activity(id).is_some_and(crate::world::state::activity::Activity::is_active)
                             && in_world
                             && to_camera <= CAMERA_RANGE
                             && to_camera <= PLACEABLE_RANGE

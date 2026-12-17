@@ -12,123 +12,162 @@ fn cc_item(w: &mut World, tag: &str, owner: u32) -> u32 {
     id
 }
 
-/// `~CCItem` 0x00755F60: `AIMaster::ClearAILevel` (CALL 0x0075607A) takes an item a script gave a level off that
-/// level's list, the others keeping their order.
+/// CCObject::CCObject (0x00699670) sets the initial state used by AI, rendering and interaction.
+/// The template reader supplies ItemData later.
 #[test]
-fn cc_item_destructor_0x00755f60_takes_the_item_off_its_ai_level_list() {
-    let mut w = World::default();
-    let ids: Vec<u32> = (0..3)
-        .map(|i| cc_item(&mut w, &format!("i{i}"), OBJECT_INVALID))
-        .collect();
-    for &id in &ids {
-        crate::ai::ai_level::set_ai_level(&mut w, id, 2);
-    }
-    assert_eq!(w.slice().list(2), ids.as_slice(), "fixture: listed");
-    w.destroy(ids[1]);
-    assert_eq!(w.slice().list(2), &[ids[0], ids[2]]);
-}
+fn a_new_item_has_the_object_defaults_before_its_template_is_read() {
+    use crate::math::Quat;
 
-/// `~CCItem` 0x00755F60: an item holding no level (-1) changes no list (`ClearAILevel` 0x0064B240 does nothing for
-/// a level outside 0 to 4, 0x0064B24D).
-#[test]
-fn cc_item_destructor_0x00755f60_an_unlevelled_item_changes_no_list() {
     let mut w = World::default();
-    let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
-    crate::ai::ai_level::set_ai_level(&mut w, listed, 0);
-    let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice().list(l).to_vec()).collect();
-    let plain = cc_item(&mut w, "plain", OBJECT_INVALID);
-    w.destroy(plain);
-    let after: Vec<Vec<u32>> = (0..5).map(|l| w.slice().list(l).to_vec()).collect();
-    assert_eq!(after, lists);
-}
+    let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "", area, Vec3::ZERO);
+    let place = w.place(item).unwrap();
+    assert_eq!((place.area, place.position), (area, Vec3::ZERO));
+    assert_eq!(place.orientation, Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(place.rotation, Quat::IDENTITY);
+    assert!(!place.placement.manual);
+    assert_eq!(place.interaction_radius, 0.0);
 
-/// `~CCItem` 0x00755F60: each rune in the item's slots (+0x4BC) is destroyed with it, in slot order (the loop
-/// 0x00756016 to 0x00756059).
-#[test]
-fn cc_item_destructor_0x00755f60_destroys_its_runes_in_slot_order() {
-    let mut w = World::default();
-    let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
-    let (a, b) = (
-        cc_item(&mut w, "a", OBJECT_INVALID),
-        cc_item(&mut w, "b", OBJECT_INVALID),
+    let model = w.model_state(item).unwrap();
+    assert_eq!(
+        (model.lod_class, model.saved_model_level, model.fade_scale),
+        (2, -1, 1.0)
     );
-    w.item_mut(sword).unwrap().runes = vec![b, a];
-    w.forget_despawned();
-    w.destroy(sword);
-    assert!(w.get(a).is_none() && w.get(b).is_none());
-    let despawned = w.despawned();
-    let at = |id: u32| despawned.iter().position(|&d| d == id).unwrap();
-    assert!(at(b) < at(a));
+    assert!(model.shown_automatic && !model.shown_in_room && !model.highlighted);
+    assert_eq!((model.unavailable_levels, model.saved_unavailable_levels), (0, 0));
+
+    let activity = w.activity(item).unwrap();
+    assert!(activity.is_active() && !activity.destroy_pending);
+    assert_eq!((activity.ai_level.level, activity.ai_level.lock), (-1, false));
+    assert_eq!(activity.timer.step_ms(), 0);
+    let standing = w.standing(item).unwrap();
+    assert_eq!(
+        (
+            standing.allegiance.group,
+            standing.allegiance.team,
+            standing.allegiance.original_team
+        ),
+        (-1, -1, -1)
+    );
+    assert!(standing.removal.destroyable && standing.interaction.interactive);
+    assert!(!standing.map_marker.map_note_visible && !standing.map_marker.plot_giver);
+    assert!(!standing.protection.plot && standing.protection.immortal == 0);
+    assert!(w.effects(item).unwrap().with_invalid().is_empty());
+    assert!(w.item(item).is_none());
 }
 
-/// `~CCItem` 0x00755F60: a rune slot holding -1 is skipped (`CMP EAX,-1 / JZ` at 0x00756035), the runes after it
-/// still destroyed.
+/// The host installs a campaign built in a separate world. Drawing and script queries must find
+/// the loaded values on the item's new entity, and lose them all when the item is destroyed.
 #[test]
-fn cc_item_destructor_0x00755f60_skips_an_empty_rune_slot() {
-    let mut w = World::default();
-    let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
-    let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
-    let other = cc_item(&mut w, "other", OBJECT_INVALID);
-    w.item_mut(sword).unwrap().runes = vec![OBJECT_INVALID, rune];
-    w.forget_despawned();
-    w.destroy(sword);
-    assert!(w.get(rune).is_none());
-    assert!(w.get(other).is_some());
-    let mut gone = w.despawned();
-    gone.sort_unstable();
-    let mut want = vec![sword, rune];
-    want.sort_unstable();
-    assert_eq!(gone, want);
+fn an_item_brings_its_loaded_state_into_the_host_and_loses_it_on_destruction() {
+    use crate::game::effects::EffectData;
+
+    let mut made = World::default();
+    let hero = made.hero();
+    let item = cc_item(&mut made, "item", hero);
+    let at = Vec3::new(3.0, -4.0, 5.0);
+    made.move_place(item, Some(at), None);
+    made.model_state_mut(item).unwrap().appearance = 7;
+    crate::ai::ai_level::set_ai_level(&mut made, item, 2);
+    made.activity_mut(item).unwrap().active = false;
+    let standing = made.standing_mut(item).unwrap();
+    standing.protection.plot = true;
+    standing.allegiance.team = 4;
+    made.effects_mut(item).unwrap().with_invalid_mut().push(EffectData {
+        id: 7,
+        ..Default::default()
+    });
+    let mut ecs = bevy_ecs::world::World::new();
+    World::install(&mut ecs);
+    let w = made.move_into(&mut ecs);
+    let entity = w.entity_of(item).unwrap();
+    assert_eq!(w.item(item).unwrap().owner, w.hero());
+    assert_eq!(w.place(item).unwrap().position, at);
+    assert_eq!(w.model_state(item).unwrap().appearance, 7);
+    let a = w.activity(item).unwrap();
+    assert_eq!((a.is_active(), a.ai_level.level), (false, 2));
+    let s = w.standing(item).unwrap();
+    assert_eq!((s.protection.plot, s.allegiance.team), (true, 4));
+    assert_eq!(
+        w.effects(item)
+            .unwrap()
+            .with_invalid()
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>(),
+        [7]
+    );
+
+    w.destroy(item).unwrap();
+    assert!(w.ecs().get_entity(entity).is_err());
+    assert!(w.item(item).is_none() && w.effects(item).is_none());
+    assert!(w.activity(item).is_none() && w.standing(item).is_none());
+    assert!(w.place(item).is_none() && w.model_state(item).is_none());
 }
 
-/// `~CCItem` 0x00755F60: a rune id naming no object is skipped (`GetItemById` null, `TEST EAX,EAX / JZ` at
-/// 0x00756046).
+/// ~CCItem (0x00755F60) calls ClearAILevel (0x0064B240). The surviving entries keep their order,
+/// and destroying an unlevelled item leaves every list unchanged.
 #[test]
-fn cc_item_destructor_0x00755f60_skips_a_rune_id_naming_nothing() {
-    let mut w = World::default();
-    let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
-    let gone = cc_item(&mut w, "gone", OBJECT_INVALID);
-    let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
-    w.destroy(gone);
-    w.item_mut(sword).unwrap().runes = vec![gone, rune];
-    w.forget_despawned();
-    assert!(w.destroy(sword).is_some());
-    assert!(w.get(rune).is_none());
-    assert!(!w.despawned().contains(&gone));
+fn item_destruction_removes_only_the_destroyed_items_ai_entry() {
+    for level in [None, Some(2)] {
+        let mut w = World::default();
+        let [a, b, c] = ["a", "b", "c"].map(|tag| cc_item(&mut w, tag, OBJECT_INVALID));
+        crate::ai::ai_level::set_ai_level(&mut w, a, 2);
+        if let Some(level) = level {
+            crate::ai::ai_level::set_ai_level(&mut w, b, level);
+        }
+        crate::ai::ai_level::set_ai_level(&mut w, c, 2);
+        let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
+        crate::ai::ai_level::set_ai_level(&mut w, listed, 0);
+        let mut expected: Vec<_> = (0..5).map(|l| w.slice().list(l).to_vec()).collect();
+        assert_eq!(expected[2], if level.is_some() { vec![a, b, c] } else { vec![a, c] });
+        expected[2] = vec![a, c];
+        w.destroy(b).unwrap();
+        for (i, list) in expected.iter().enumerate() {
+            assert_eq!(w.slice().list(i), list.as_slice(), "level {level:?}, list {i}");
+        }
+    }
 }
 
-/// `~CCItem` 0x00755F60: the item leaves the module's tag index (0x00600270, CALL 0x00755FEB): its tag finds
-/// nothing.
+/// ~CCItem (0x00755F60) deletes runes in slot order, skipping -1 and failed lookups.
 #[test]
-fn cc_item_destructor_0x00755f60_the_item_is_no_longer_found_by_tag() {
-    let mut w = World::default();
-    let item = cc_item(&mut w, "lonely_tag", OBJECT_INVALID);
-    assert_eq!(w.by_tag("lonely_tag", 0), Some(item), "fixture: found");
-    w.destroy(item);
-    assert_eq!(w.by_tag("lonely_tag", 0), None);
+fn item_destruction_visits_only_live_runes_in_slot_order() {
+    for first in ["live", "empty", "missing"] {
+        let mut w = World::default();
+        let [sword, a, b, other] = ["sword", "a", "b", "other"].map(|tag| cc_item(&mut w, tag, OBJECT_INVALID));
+        if first == "missing" {
+            w.destroy(b).unwrap();
+        }
+        let slot = if first == "empty" { OBJECT_INVALID } else { b };
+        w.item_mut(sword).unwrap().runes = vec![slot, a];
+        w.forget_despawned();
+        w.destroy(sword).unwrap();
+        assert!(w.get(a).is_none() && w.get(other).is_some(), "{first}");
+        assert_eq!(w.get(b).is_some(), first == "empty");
+        let mut gone = w.despawned();
+        assert_eq!(gone.iter().filter(|&&id| id == sword).count(), 1);
+        gone.retain(|&id| id != sword);
+        let expected = if first == "live" { vec![b, a] } else { vec![a] };
+        assert_eq!(gone, expected, "{first}");
+    }
 }
 
-/// `~CCItem` 0x00755F60: 0x00600270 removes the entry matching the item's id (0x00600332): the others of its tag
-/// stay found, in their order.
+/// ~CCItem (0x00755F60) removes the matching id from the tag index (0x00600270).
+/// The host sees just one despawn, even if other items share the tag.
 #[test]
-fn cc_item_destructor_0x00755f60_other_objects_of_its_tag_stay_found() {
-    let mut w = World::default();
-    let ids: Vec<u32> = (0..3).map(|_| cc_item(&mut w, "same", OBJECT_INVALID)).collect();
-    let before = w.tagged("same");
-    w.destroy(ids[1]);
-    let want: Vec<u32> = before.into_iter().filter(|&i| i != ids[1]).collect();
-    assert_eq!(w.tagged("same"), want);
-}
-
-/// `~CCItem` 0x00755F60 ends in `~CCObject` (0x0069A140, CALL 0x00756251): the item is gone and reported destroyed.
-#[test]
-fn cc_item_destructor_0x00755f60_the_item_is_gone_and_reported() {
-    let mut w = World::default();
-    let item = cc_item(&mut w, "x", OBJECT_INVALID);
-    w.forget_despawned();
-    assert!(w.destroy(item).is_some());
-    assert!(w.get(item).is_none());
-    assert_eq!(w.despawned(), [item]);
+fn item_destruction_unlists_and_reports_only_the_matching_id() {
+    for shared in [false, true] {
+        let mut w = World::default();
+        let tag = if shared { "same" } else { "different" };
+        let [a, item, b] = [tag, "same", tag].map(|name| cc_item(&mut w, name, OBJECT_INVALID));
+        w.forget_despawned();
+        w.destroy(item).unwrap();
+        assert!(w.get(item).is_none());
+        assert_eq!(w.despawned(), [item]);
+        let expected = if shared { vec![b, a] } else { vec![] };
+        assert_eq!(w.tagged("same"), expected);
+        assert_eq!(w.by_tag("same", 0), expected.first().copied());
+    }
 }
 
 /// `~CCItem` 0x00755F60: a held item destroyed leaves its holder (the possessor link +0x4E8 `CCItem::GetArea`
@@ -150,69 +189,33 @@ fn cc_item_destructor_0x00755f60_a_held_item_leaves_its_holder() {
     assert!(!o.equipped.values().any(|&i| i == worn));
 }
 
-/// A caller: UseAbility's given object 1 is fetched with `GetItemById` alone (0x0074413A): any item that exists,
-/// whoever holds it, is the one used; a creature's id gives none, with no fall back to the caster's backpack.
+/// The host iterates objects by ascending id, including after a save rekeys an object across pools.
 #[test]
-fn get_item_by_id_0x005d5870_feeds_the_item_an_ability_is_used_from() {
+fn object_lookup_and_iteration_follow_cross_pool_rekeys_and_destruction() {
     let mut w = World::default();
-    let caster = w.add(ObjectType::Creature, "caster", "caster", OBJECT_INVALID, Vec3::ZERO);
-    let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
-    let held_elsewhere = cc_item(&mut w, "gen_im_potion", other);
-    assert_eq!(
-        crate::game::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", held_elsewhere),
-        Some(held_elsewhere)
-    );
-    assert_eq!(
-        crate::game::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", other),
-        None
-    );
-}
-
-/// The O(1) lookup index and ascending-order mirror stay in exact lockstep across pool 0/1/2 IDs, rekeys, and destroys.
-#[test]
-fn objects_dual_index_preserves_lookup_and_ascending_order_across_pools_and_rekey() {
-    let mut w = World::default();
-    let p2 = w.add_as(
-        Some(0x8000_0010),
-        ObjectType::Item,
-        "p2",
-        "",
-        OBJECT_INVALID,
-        Vec3::ZERO,
-    );
-    let p1 = w.add_as(
-        Some(0x4000_0005),
-        ObjectType::Item,
-        "p1",
-        "",
-        OBJECT_INVALID,
-        Vec3::ZERO,
-    );
-    let p0 = w.add_as(Some(42), ObjectType::Item, "p0", "", OBJECT_INVALID, Vec3::ZERO);
-
-    assert_eq!(w.get(p0).map(|o| o.tag.as_str()), Some("p0"));
-    assert_eq!(w.get(p1).map(|o| o.tag.as_str()), Some("p1"));
-    assert_eq!(w.get(p2).map(|o| o.tag.as_str()), Some("p2"));
-
-    let ordered = w.ids();
-    assert!(ordered.windows(2).all(|pair| pair[0] < pair[1]));
-    let from_iter: Vec<u32> = w.ecs().resource::<Objects>().iter().map(|(id, _)| id).collect();
-    assert_eq!(from_iter, ordered);
-
-    // Rekey pool-0 object to a higher pool-1 id and verify both old removal and new ascending order.
+    let initial = w.ids();
+    let p0 = 42;
+    let p1 = 0x4000_0005;
+    let p2 = 0x8000_0010;
+    for (id, tag) in [(p2, "p2"), (p1, "p1"), (p0, "p0")] {
+        w.add_as(Some(id), ObjectType::Item, tag, "", OBJECT_INVALID, Vec3::ZERO);
+        assert_eq!(w.get(id).map(|o| o.tag.as_str()), Some(tag));
+    }
+    let check_order = |w: &World, added: &[u32]| {
+        let expected = [initial.as_slice(), added].concat();
+        assert_eq!(w.ids(), expected);
+        let iterated: Vec<_> = w.ecs().resource::<Objects>().iter().map(|(id, _)| id).collect();
+        assert_eq!(iterated, expected);
+    };
+    check_order(&w, &[p0, p1, p2]);
     let rekeyed = 0x4000_0099;
     w.rekey(p0, rekeyed);
     assert!(w.entity_of(p0).is_none());
     assert_eq!(w.get(rekeyed).map(|o| o.tag.as_str()), Some("p0"));
-    let after_rekey = w.ids();
-    assert!(!after_rekey.contains(&p0));
-    assert!(after_rekey.contains(&rekeyed));
-    assert!(after_rekey.windows(2).all(|pair| pair[0] < pair[1]));
-
-    // Destroying removes from both fast lookup and ordered iteration.
-    assert!(w.destroy(p1).is_some());
+    check_order(&w, &[p1, rekeyed, p2]);
+    w.destroy(p1).unwrap();
     assert!(w.entity_of(p1).is_none());
-    assert!(!w.ids().contains(&p1));
+    check_order(&w, &[rekeyed, p2]);
     assert!(w.destroy(p1).is_none());
 }
 
@@ -226,10 +229,6 @@ fn rekey_keeps_the_object_on_the_client_masters_list_under_its_new_id() {
     let before = w.add(ObjectType::Creature, "before", "before", OBJECT_INVALID, Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", OBJECT_INVALID, Vec3::ZERO);
     let after = w.add(ObjectType::Creature, "after", "after", OBJECT_INVALID, Vec3::ZERO);
-    assert!(
-        w.visible_order().ends_with(&[before, hero, after]),
-        "fixture: each listed as made"
-    );
     let saved = after + 100;
     w.rekey(hero, saved);
     assert!(

@@ -1,7 +1,6 @@
 //! The party's Survival and the creatures its leader tracks.
 
 use super::SURVIVAL_ABILITY;
-use crate::game::combat;
 use crate::game::party::membership;
 use crate::tables::{ranges, survival};
 use crate::world::World;
@@ -42,7 +41,7 @@ pub struct Survival {
     /// The Level a Trackable creature tracked has at most (+0x428: the best level plus survival.gda's `DetectLevel`);
     /// -1 with no Survival.
     pub detect: i32,
-    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100 in double, stored as a float); 0
+    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100); 0
     /// for none.
     pub range: f32,
     /// Sense Darkspawn (flag 0x20, kept by the packing's `and 0xE0`), and Survival 4's flag 0x10 (APPEAR every update):
@@ -67,8 +66,10 @@ impl Default for Survival {
 }
 
 /// `0x00631F30`: the party's tracking worked out again from its active members and stored ([`Tracking::survival`]). The
-/// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a maximum
-/// of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that rank, and
+/// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, each asked of the skills'
+/// list alone (`HasAbility(id, 3)` 0x0071BEC0, as Sense Darkspawn is), the best level a maximum of their level as the
+/// interface last showed it (`Attributes[15]`'s Total, truncated: 0x00632008-0x0063203E,
+/// [`crate::game::combat::CreatureData::shown_level`]); the row of survival.gda is that rank, and
 /// row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range are the tables',
 /// read at each call (0x006320F2..0x006321B3: `bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100` on
 /// the x87 stack, stored as a float, 0x0063222C..0x00632236); PrimaryRange is 0.0 where the cell is absent (the local's
@@ -81,11 +82,12 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
             continue;
         }
         let Some(o) = world.abilities(m) else { continue };
-        if let Some(r) = (1..=4).rev().find(|r| o.holds(SURVIVAL_ABILITY + r)) {
+        let skills = o.of_type(crate::game::abilities::held::AbilityType::Skill);
+        if let Some(r) = (1..=4).rev().find(|r| skills.contains(&(SURVIVAL_ABILITY + r))) {
             rank = rank.max(r);
         }
-        max_level = max_level.max(world.property(m, combat::LEVEL_PROPERTY, crate::world::properties::TOTAL) as i32);
-        darkspawn |= o.holds(SENSE_DARKSPAWN);
+        max_level = max_level.max(world.creature(m).map_or(0, |c| c.shown_level as i32));
+        darkspawn |= skills.contains(&SENSE_DARKSPAWN);
     }
     // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
     if rank < 1 {
@@ -108,9 +110,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
             Some((_, detect, _)) if rank > 0 => detect.saturating_add(max_level),
             _ => -1,
         },
-        range: cells.map_or(0.0, |(percent, ..)| {
-            (f64::from(percent) * f64::from(primary) / PERCENT) as f32
-        }),
+        range: cells.map_or(0.0, |(percent, ..)| percent as f32 * primary / PERCENT),
         darkspawn,
         appear_every_update: rank > 0 && cells.is_some_and(|(.., stealth)| stealth),
     };
@@ -118,7 +118,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
 
 /// What survival.gda's `Range` is a percentage of: the double 100.0 at 0x00AED110 the product is divided by
 /// (0x00632230).
-const PERCENT: f64 = 100.0;
+const PERCENT: f32 = 100.0;
 
 /// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored and the
 /// creatures tracked that the leader does not perceive. One resource of the Bevy world under [`World`], which the rules reach through

@@ -138,10 +138,10 @@ pub(super) fn keys(
     }
 }
 
-/// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
+/// Part of `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
 /// (Paragon's own file: `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter
 /// (`OnEnter`, the switch's own point: crate::modes).
-pub(super) fn end_first_run(mut movies: ResMut<Movies>, settings: Option<Res<crate::settings::Settings>>) {
+pub(super) fn save_first_run_cleared(mut movies: ResMut<Movies>, settings: Option<Res<crate::settings::Settings>>) {
     let path = settings.as_ref().and_then(|s| s.options_file.as_deref());
     let mut options = crate::ui::options::load_from(path);
     if options.end_first_run() {
@@ -204,26 +204,15 @@ pub(super) struct PlayFrame<'w, 's> {
     audio_output: Option<Res<'w, crate::audio::audio_device::AudioOutput>>,
 }
 
-/// Updates movie playback using direct ECS parameters. The rare return to the start menu uses core's
-/// pause and mode-request API after the playback commands have been applied.
+/// The host owns the player and its queue. Core finishes the mode after playback commands apply.
 pub(super) fn play(
     mut frame: PlayFrame,
     mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    mut interface: ResMut<Interface>,
-    mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
 ) {
-    let movie_mode = mode.mode() == GameMode::Movie;
-    if play_movies(&mut frame, movie_mode) {
-        sounds.write(paragon_core::gui::sound::SoundRequest::Stop {
-            event: paragon_core::audio::ducking::ON_MOVIE.into(),
-        });
-        interface.movie.finish();
-        if std::mem::take(&mut interface.movie.return_to_start_menu) {
-            // Unpausing goes through core's training-mode gate and can refresh its popup.
-            frame
-                .commands
-                .queue(|world: &mut World| RulesWorld::from_ecs_mut(world).return_to_start_menu(false));
-        }
+    if play_movies(&mut frame, mode.mode() == GameMode::Movie) {
+        frame
+            .commands
+            .queue(|world: &mut World| RulesWorld::from_ecs_mut(world).finish_movie());
     }
 }
 

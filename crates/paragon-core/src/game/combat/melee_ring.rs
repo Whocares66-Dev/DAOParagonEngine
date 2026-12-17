@@ -22,7 +22,7 @@
 //!    first, on each the place under the attacker's bearing and then -1, +1, -2, +2, the first free run whose stand
 //!    point fits taken and marked.
 //! 5. The release (`CCCreature::ReleaseMeleeRingClaim` 0x006A3610, [`release_melee_ring_claim`]), from the shared end
-//!    of every command ([`World::end_shared_creature`]): the attacker's claims on the rings of the command's object 0.
+//!    of every command ([`World::finish_command_owned`]): the attacker's claims on the rings of the command's object 0.
 //! 6. The scripts' reads: GetMeleeRingPosition ([`ring_centre`]) and GetCreaturesInMeleeRing ([`creatures_in_ring`]).
 //!
 //! A creature never given its model has no rings, as in the exe (an empty vector): every creature in play is built at
@@ -37,7 +37,7 @@ pub use approach::{Stall, in_melee_reach, on_place, within_band};
 mod claim;
 pub use claim::{RingFit, claimants, melee_place, melee_ring_place, release_melee_ring_claim, with_own_stamp_lifted};
 mod geometry;
-pub use geometry::{point_in_triangle, ring_facing};
+pub use geometry::ring_facing;
 mod model;
 pub use model::{create_melee_rings, update_melee_ring_centre, update_melee_ring_centres_shown, update_ring_centres};
 mod refresh;

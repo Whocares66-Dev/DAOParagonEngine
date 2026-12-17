@@ -69,7 +69,7 @@ pub fn pick(
                     break;
                 }
             }
-            Met::Other(owner) => {
+            Met::Other { owner, .. } => {
                 *last = owner;
                 return Picked::Nothing;
             }

@@ -1,25 +1,21 @@
 use super::selection::Picked;
 
 /// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to
-/// -1, +0xD0 and +0xD4 to 0 at 0x0070F287-0x0070F29B). A portrait's creature (`GUITargetedPlayer`, neither 0 nor -1:
-/// [`crate::gui::system::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an
-/// object the pick took is the object (kind 2, 0x0070F2B7). Ground the pick took (kind 1, 0x0070F2C8) is kept, with
-/// `GameModeExplore::CanMoveTo`'s (0x0070C840) answer for it as its walkable byte (+0xD4, 0x0070F2DB), not the record's
-/// own; `can_move_to` gets the point and the record's byte. Nothing picked is nothing.
+/// -1, +0xD0 to null and +0xD4 to 0 at 0x0070F287-0x0070F29B), and the ground's walkable flag (+0xD4). A portrait's
+/// creature (`GUITargetedPlayer`, neither 0 nor -1: [`crate::gui::system::targeted_player`]) is the object whatever the
+/// pick met (0x0070F2A7-0x0070F2C0). Otherwise an object the pick took is the object (kind 2, 0x0070F2B7), with no
+/// record. Ground the pick took (kind 1, 0x0070F2C8) is the record (+0xD0), its own walkable byte (+0x18) as it is, and
+/// the flag `GameModeExplore::CanMoveTo`'s (0x0070C840) answer for it (0x0070F2DB); `can_move_to` gets the point and the
+/// record's byte. The flag is clear with no ground record. Nothing picked is nothing.
 pub fn update_cursor(
     targeted_player: Option<u32>,
     picked: Picked,
     can_move_to: impl FnOnce([f32; 3], bool) -> bool,
-) -> Picked {
-    if let Some(id) = targeted_player {
-        return Picked::Object(id);
-    }
-    match picked {
-        Picked::Ground { walkable, at } => Picked::Ground {
-            walkable: can_move_to(at, walkable),
-            at,
-        },
-        other => other,
+) -> (Picked, bool) {
+    match (targeted_player, picked) {
+        (Some(id), _) => (Picked::Object(id), false),
+        (None, Picked::Ground { walkable, at }) => (picked, can_move_to(at, walkable)),
+        (None, other) => (other, false),
     }
 }
 

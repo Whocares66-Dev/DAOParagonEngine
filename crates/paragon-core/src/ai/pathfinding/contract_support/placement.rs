@@ -55,16 +55,26 @@ impl Data for SnapHost {
     ) -> Option<bool> {
         Some(false)
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
-        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Option<&WalkGrid>,
         at: Vec3,
-        reach: f32,
-        toward: Option<Vec2>,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        self.asked.lock().unwrap().push((at, reach, toward));
-        Some(self.answer)
+    ) -> Option<crate::world::placement::SafeSearch> {
+        self.asked.lock().unwrap().push((at, ask.max_radius, None));
+        Some(crate::test_support::found_or_nothing(self.answer))
+    }
+    fn nearest_free(
+        &self,
+        _: Option<&WalkGrid>,
+        at: Vec3,
+        dir: Vec2,
+        reach: f32,
+        _: &SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        self.asked.lock().unwrap().push((at, reach, Some(dir)));
+        Some(crate::test_support::found_or_nothing(self.answer))
     }
 }
 
@@ -78,7 +88,6 @@ pub(crate) const fn flat_ground(z: f32) -> crate::test_support::Collision {
         attack_line_of_sight: None,
         location_safe: None,
         walk_straight: None,
-        snap: None,
         safe: None,
     }
 }
@@ -101,7 +110,7 @@ impl Ground {
     }
 }
 
-impl Scene for Ground {
+impl Scene<SafeProbe> for Ground {
     fn ground_height(&self, _: Vec3) -> f32 {
         self.ground
     }
@@ -112,7 +121,7 @@ impl Scene for Ground {
         self.walks
     }
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        probe.creatures_clear(at.xy())
+        probe.ray_clear(at, |_, _| None)
     }
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
         self.sphere_clear
@@ -126,18 +135,6 @@ pub(crate) fn disc(id: u32, x: f32, y: f32) -> Disc {
         centre: Vec2::new(x, y),
         radius: 0.3,
     }
-}
-
-/// The reach `IsSegmentClearOfCreatures` (0x0073D780) tests a creature with: its radius plus the mover's plus the
-/// margin, the sum stored as a float (0x0073D819, 0x0073D82A).
-pub(crate) fn reach_of(creature: f32, mover: f32) -> f32 {
-    creature + (f64::from(mover) + crate::world::placement::MOVER_MARGIN) as f32
-}
-
-/// `IsSegmentClearOfCreatures` (0x0073D780) for a mover of 0.3 m from `from` to `to` against `discs`: whether none
-/// blocks.
-pub(crate) fn segment_clear(from: Vec2, to: Vec2, discs: &[Disc]) -> bool {
-    crate::world::placement::segment_clear_of_creatures(from, to, 0.3, discs)
 }
 
 /// Which of `among`, in that order, `mover`'s probe with the creature check lists as discs.

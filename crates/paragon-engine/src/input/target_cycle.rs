@@ -63,7 +63,7 @@ fn pending_can_glow(w: &paragon_core::world::World, install: &paragon_assets::In
 
 /// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it,
 /// else its tag (the template's name is the interface's to read).
-fn object_name(o: &Object) -> String {
+pub(crate) fn object_name(o: &Object) -> String {
     o.name.text.clone().unwrap_or_else(|| o.tag.clone())
 }
 

@@ -44,6 +44,10 @@ pub struct Member {
     /// `CCCreature::InitMembers` 0x006B4DB4 files under the creature's token, which the save writer stores as
     /// SavegameCreatureCanChangeEquipment): the paperdoll and the inventory lock their slots.
     pub equipment_locked: bool,
+    /// The portrait's marks `Paralyzed` and `Poisoned` (the creature's attributes `RefreshPoolMemberState` 0x006BBCB0
+    /// sets).
+    pub paralyzed: bool,
+    pub poisoned: bool,
     /// The `EquipmentLayout` token (creature +0x634, `CCCreature::LoadEquipmentLayout` 0x006A3EB0's `Layout`).
     pub equipment_layout: u32,
     /// The `CanSwitchWeaponSets` token (creature +0x644, `EnableWeaponSets != 0`, 0x006A3F9F).

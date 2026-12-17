@@ -9,7 +9,7 @@ const PORTRAIT_DISTANCE_BIAS: f32 = 0.0;
 
 /// What PlaceCamera scales the biased distance by before dividing it by the view (the double 30.0 at 0x00AF7068, `FMUL`
 /// at 0x007F33A0), so the camera stands 30 / [`PORTRAIT_FOV`] times the row's distance off the head.
-const PORTRAIT_DISTANCE_SCALE: f64 = 30.0;
+const PORTRAIT_DISTANCE_SCALE: f32 = 30.0;
 
 /// The portrait camera's view in degrees (`s_fovDegrees` 0x00C11C4C): the distance is divided by it (`FDIV` at
 /// 0x007F33A6) and the camera is given it in radians (0x007F36A6-0x007F36C5).
@@ -52,8 +52,7 @@ pub struct CameraPlace {
 /// (0x007F35E4; a node's place has w 1) and a renderer with no camera (0x007F36A0; Setup 0x007F3E20 makes it before
 /// Render).
 pub fn place_camera(pose: &Pose, head: Option<Vec3>) -> CameraPlace {
-    let distance = ((f64::from(PORTRAIT_DISTANCE_BIAS) + f64::from(pose.distance)) * PORTRAIT_DISTANCE_SCALE
-        / f64::from(PORTRAIT_FOV)) as f32;
+    let distance = (PORTRAIT_DISTANCE_BIAS + pose.distance) * PORTRAIT_DISTANCE_SCALE / PORTRAIT_FOV;
     let back = Quat::from_yaw_pitch_roll(0.0, pose.pitch, 0.0).rotate(Vec3::new(0.0, distance, 0.0));
     let axes = Quat::from_yaw_pitch_roll((-back).to_angle(), -pose.pitch, 0.0);
     let mut eye = back;

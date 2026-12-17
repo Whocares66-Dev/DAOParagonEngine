@@ -20,23 +20,52 @@ pub enum Met {
     /// Kind 2: Items, Creatures, Placeables or the selection group (0x1, 0x2, 0x4, 0x20000) on a shape with an owner.
     Object(u32),
     /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and the
-    /// record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither. With it the record's
-    /// object id (+0x14), which `World::Raycast` writes whatever the kind (`result.objectId = hit.objectId`): the
-    /// shape's owner, none for a shape with none.
-    Other(Option<u32>),
+    /// record keeps the one already in the buffer ([`RecordKinds::reuse`]). With it what `World::Raycast` writes
+    /// whatever the kind: the record's object id (+0x14, `result.objectId = hit.objectId`), the shape's owner or none,
+    /// its walkable byte (+0x18) and its point.
+    Other {
+        owner: Option<u32>,
+        walkable: bool,
+        at: [f32; 3],
+    },
 }
 
 /// The classifier (0x00648B70): an object by its groups when the shape has an owner, else the ground, else neither.
 pub fn classify(bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Met {
-    if bits0 & OBJECT_GROUPS != 0 {
-        owner.map_or(Met::Other(None), Met::Object)
-    } else if bits0 & GROUND_GROUPS != 0 {
-        Met::Ground {
-            walkable: bits0 & NONWALKABLE == 0,
-            at,
+    let walkable = bits0 & NONWALKABLE == 0;
+    match owner {
+        Some(id) if bits0 & OBJECT_GROUPS != 0 => Met::Object(id),
+        _ if bits0 & OBJECT_GROUPS == 0 && bits0 & GROUND_GROUPS != 0 => Met::Ground { walkable, at },
+        _ => Met::Other { owner, walkable, at },
+    }
+}
+
+/// The kinds the cursor's record buffer holds from one pick to the next (`GameModeExplore`'s `hits`, reused by
+/// `CastCursorRay` 0x0070B590): 0 none (the constructor's), 1 the ground, 2 an object, a slot each, in the order the
+/// last pick's records were sorted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::resource::Resource)]
+pub struct RecordKinds([u8; CURSOR_RAY_CAPACITY]);
+
+impl RecordKinds {
+    /// Part of `World::Raycast` (0x006497A0): it writes each kept hit into its slot without clearing the kind, and
+    /// `World::ClassifyHit` (0x00648B70) writes none for a hit of neither kind: that record keeps its slot's kind from
+    /// an earlier ray, with this hit's point, walkable byte and object id (an object's slot with no owner names none,
+    /// `OBJECT_INVALID`). Each slot then holds its record's kind for the next pick.
+    pub fn reuse(&mut self, hits: &mut [Hit]) {
+        for (kind, hit) in self.0.iter_mut().zip(hits) {
+            if let Met::Other { owner, walkable, at } = hit.met {
+                hit.met = match *kind {
+                    1 => Met::Ground { walkable, at },
+                    2 => Met::Object(owner.unwrap_or(crate::scripting::value::OBJECT_INVALID)),
+                    _ => hit.met,
+                };
+            }
+            *kind = match hit.met {
+                Met::Ground { .. } => 1,
+                Met::Object(_) => 2,
+                Met::Other { .. } => 0,
+            };
         }
-    } else {
-        Met::Other(owner)
     }
 }
 

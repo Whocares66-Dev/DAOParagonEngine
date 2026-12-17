@@ -74,7 +74,12 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
         Case { case: "an object that is no projectile", id: me, shown: Some(area), drawn: false },
     ];
     for Case { case, id, shown, drawn } in cases {
-        assert_eq!(drawn_projectile(&w, id, shown).is_some(), drawn, "{case}");
+        let area = w.place(id).map_or(OBJECT_INVALID, |at| at.area);
+        let by_creature = |p: &Projectile| w.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature);
+        let asked = w
+            .projectile(id)
+            .is_some_and(|p| drawn_projectile(p, area, shown, by_creature(p)));
+        assert_eq!(asked, drawn, "{case}");
     }
 }
 

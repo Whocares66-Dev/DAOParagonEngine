@@ -5,12 +5,7 @@ use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::{DisplayChange, Options};
-use paragon_core::scripting::events::{EventData, Queued};
-use paragon_core::world::ActiveModule;
-use paragon_core::world::resources::EventQueue;
-use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::state::timer::WorldClock;
 use paragon_data::tables::Tables;
 
 /// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
@@ -31,9 +26,7 @@ pub(crate) fn message_with_options(
 ) -> bool {
     {
         let mut t = tree.lock();
-        if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse_with_custom(message, |name| {
-            t.key_descriptions.contains_key(name)
-        }) {
+        if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
             t.remap_messages.push(remap);
             return true;
         }
@@ -154,6 +147,7 @@ pub struct ApplyFrame<'w, 's> {
     gamma: ResMut<'w, crate::render::display_gamma::GammaOption>,
     definitions: Res<'w, crate::world::level::MaterialDefinitions>,
     settings: Option<Res<'w, crate::settings::Settings>>,
+    effects: ResMut<'w, paragon_core::rendering::frame_effects::FrameEffects>,
     shadows: ResMut<'w, crate::render::shadow::Quality>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
@@ -162,61 +156,19 @@ pub struct ApplyFrame<'w, 's> {
     cameras: Query<'w, 's, &'static mut Msaa, With<crate::render::render_path::PathCamera>>,
 }
 
-/// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's
+/// What the options tell the rules ([`apply`]): the difficulty, the gore and the loot's
 /// shimmer, and the creatures' show distance.
 struct OptionsTold {
     difficulty: i32,
-    options_changed: bool,
     show_gore: bool,
     loot_shimmer: bool,
     creature_show_distance: f32,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct ModuleEvents<'w, 's> {
-    module: Res<'w, ActiveModule>,
-    table: Res<'w, Objects>,
-    objects: Query<'w, 's, (), With<Object>>,
-    clock: Res<'w, WorldClock>,
-    queue: ResMut<'w, EventQueue>,
-}
-
-impl ModuleEvents<'_, '_> {
-    fn options_changed(&mut self) {
-        let module = self.module.0;
-        if !self
-            .table
-            .entity(module)
-            .is_some_and(|entity| self.objects.contains(entity))
-        {
-            return;
-        }
-
-        let mut event = EventData::new(96); // EVENT_TYPE_OPTIONS_CHANGED
-        event.creator = module;
-        event.target = module;
-        let at = self.clock.world_ms();
-        let (day, time_of_day) = self.clock.world_timer();
-        let off = (time_of_day < 0).then_some(day);
-        // AddEventNow delivers after events already due at this time, skipping out-of-range saved times.
-        let queue = &mut self.queue.0;
-        let index = queue
-            .iter()
-            .position(|(_, queued, _, off)| off.is_none() && queued.at > at)
-            .unwrap_or(queue.len());
-        queue.insert(
-            index,
-            (
-                module,
-                Queued {
-                    at,
-                    event,
-                    script: None,
-                },
-                module,
-                off,
-            ),
-        );
+/// Let the rules queue the notification after the options are applied. The start menu has no module.
+fn notify_module(world: &mut World) {
+    if world.contains_resource::<Objects>() {
+        paragon_core::gui::panels::options::raise_options_changed(paragon_core::world::World::from_ecs_mut(world));
     }
 }
 
@@ -225,18 +177,11 @@ impl ModuleEvents<'_, '_> {
 pub fn apply(
     frame: ApplyFrame,
     mut interface: ResMut<paragon_core::gui::Interface>,
-    mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
-    mut module_events: Option<ModuleEvents>,
     mut saved_cache: Local<Option<(u64, Options)>>,
 ) {
     let told = apply_options(frame, &mut saved_cache);
     if interface.game_difficulty != told.difficulty {
         interface.game_difficulty = told.difficulty;
-    }
-    if told.options_changed
-        && let Some(events) = &mut module_events
-    {
-        events.options_changed();
     }
     if interface.show_gore != told.show_gore {
         interface.show_gore = told.show_gore;
@@ -246,11 +191,6 @@ pub fn apply(
     }
     if interface.creature_show_distance != told.creature_show_distance {
         interface.creature_show_distance = told.creature_show_distance;
-    }
-    if let Some((_, saved)) = saved_cache.as_ref()
-        && crate::render::frame::apply_changed_options(effects.bypass_change_detection(), saved)
-    {
-        effects.set_changed();
     }
 }
 
@@ -265,6 +205,7 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         definitions,
         settings,
         mut shadows,
+        mut effects,
         mut windows,
         monitors,
         mut render_resolution,
@@ -279,7 +220,6 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     t.options.set_window(window);
     let difficulty = t.options.difficulty();
     let options_changed = t.options.take_options_changed();
-    let show_gore = game_toggle(&t.options, "GameOptions.ShowGore", "ShowGore");
     let loot_shimmer = game_toggle(&t.options, "GameOptions.LootShimmer", "LootShimmer");
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
@@ -308,6 +248,9 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         *saved_cache = Some((kept_gen, t.options.saved()));
     }
     let saved = &saved_cache.as_ref().expect("populated above").1;
+    // ShowGore as last kept: `ApplyChangedOptions` gives every creature its gore level again where it changed
+    // (`ApplyGoreLevel`), so a control moved and cancelled leaves the creatures as they were.
+    let show_gore = game_toggle(saved, "GameOptions.ShowGore", "ShowGore");
     if let Some(quality) = apply_changed_texture_pack(saved) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
@@ -332,18 +275,21 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:
     // `EnableShadows` -> `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
     let mut next = *shadows;
-    next.0.apply_changed_options(saved);
+    if crate::render::frame::apply_changed_options(effects.bypass_change_detection(), Some(&mut next.0), saved) {
+        effects.set_changed();
+    }
     if next != *shadows {
         *shadows = next;
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world,
     // a load, takes it again).
     let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
-    let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(saved);
-    definitions.set_detail(detail, &mut commands);
+    definitions.set_detail(effects.detail(), &mut commands);
+    if options_changed {
+        commands.queue(notify_module);
+    }
     OptionsTold {
         difficulty,
-        options_changed,
         show_gore,
         loot_shimmer,
         creature_show_distance,
@@ -460,7 +406,7 @@ pub fn key_remap(
     use paragon_core::input::tables::Action;
     let mut t = tree.lock();
     for message in t.remap_messages.drain(..) {
-        remap.handle(message);
+        remap.handle(message, &mut keys);
     }
     let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
     for ask in t.key_file_asks.drain(..) {
@@ -579,10 +525,52 @@ mod tests {
         }
     }
 
+    /// ShowGore moved on the screen reaches the creatures only at OK. [ApplyChangedOptions 0x005E1370: ApplyGoreLevel on
+    /// every creature where ShowGore changed; HandleMessage_CommitOptionsMessage 0x005E6B60]
+    #[test]
+    fn gore_moved_on_the_screen_waits_for_ok() {
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let tree = SharedTree::default();
+        tree.lock().options = Options::from_texts(Some("[GameOptions]\nShowGore=1\n"), None);
+        tree.lock().options.backup();
+        tree.lock().options.set("GameOptions.ShowGore", "0");
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.insert_resource(tree.clone())
+            .init_resource::<Volumes>()
+            .init_resource::<crate::render::display_gamma::GammaOption>()
+            .insert_resource(crate::world::level::MaterialDefinitions(
+                paragon_assets::Materials::open(&game).unwrap().into(),
+            ))
+            .insert_resource(crate::render::shadow::Quality(default()))
+            .init_resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+            .add_systems(Update, apply);
+        app.update();
+        assert!(
+            app.world().resource::<paragon_core::gui::Interface>().show_gore,
+            "moved, not kept"
+        );
+        let notified = |app: &App| {
+            paragon_core::world::World::from_ecs(app.world())
+                .has_queued(paragon_core::scripting::event_types::options_changed::KIND)
+        };
+        assert!(!notified(&app));
+        tree.lock().options.commit_options_message();
+        app.update();
+        assert!(notified(&app));
+        assert!(
+            !app.world().resource::<paragon_core::gui::Interface>().show_gore,
+            "kept at OK"
+        );
+    }
+
     #[test]
     fn options_changed_uses_the_core_event_queue_order() {
         use bevy::ecs::system::RunSystemOnce;
-        use paragon_core::gui::panels::options::raise_options_changed;
+        use paragon_core::scripting::events::{EventData, Queued};
+        use paragon_core::world::resources::EventQueue;
 
         let mut rules = paragon_core::world::World::default();
         let module = rules.module();
@@ -615,31 +603,22 @@ mod tests {
         };
 
         rules.ecs_mut().insert_resource(waiting());
-        raise_options_changed(&mut rules);
-        let expected = rules.ecs_mut().remove_resource::<EventQueue>().unwrap();
-        rules.ecs_mut().insert_resource(waiting());
         rules
             .ecs_mut()
-            .run_system_once(|mut events: ModuleEvents| events.options_changed())
+            .run_system_once(|mut commands: Commands| commands.queue(notify_module))
             .unwrap();
-
-        let records = |queue: &EventQueue| {
-            queue
-                .0
-                .iter()
-                .map(|(to, queued, caller, off)| {
-                    (
-                        *to,
-                        queued.at,
-                        queued.event.clone(),
-                        queued.script.clone(),
-                        *caller,
-                        *off,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(records(rules.ecs().resource::<EventQueue>()), records(&expected));
+        let queue = &rules.ecs().resource::<EventQueue>().0;
+        let kind = paragon_core::scripting::event_types::options_changed::KIND;
+        assert_eq!(
+            queue.iter().map(|(_, q, _, _)| q.event.kind).collect::<Vec<_>>(),
+            [10, 11, kind, 12]
+        );
+        let (to, queued, caller, off) = &queue[2];
+        assert_eq!(
+            (*to, queued.at, queued.event.creator, *caller, *off),
+            (module, now, module, module, None)
+        );
+        assert_eq!(queued.script, None);
     }
 
     fn texture_pack(value: &str) -> Options {

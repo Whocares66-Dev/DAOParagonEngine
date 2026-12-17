@@ -27,14 +27,6 @@ fn effectareaofeffect_0x00662610_pushes_a_new_type_5_effect() {
     assert_ne!(a.id, b.id);
 }
 
-/// SetInteger(0) at 0x00662795: the id in int 0, alone.
-#[test]
-fn effectareaofeffect_0x00662610_keeps_the_id_in_int_0() {
-    let (mut w, _) = world();
-    let hero = w.hero();
-    assert_eq!(made(&mut w, hero, "s", 0).script.ints(), [7]);
-}
-
 /// ToLowerAscii (0x0066271C) before ReplaceFirst (0x00662765): string 0 the lower-cased name, its ".ncs" cut;
 /// ReplaceFirst replaces one occurrence only, and a name without one is kept, lower-cased.
 #[test]
@@ -70,11 +62,19 @@ fn effectareaofeffect_0x00662610_sets_engine_int_2_for_a_positive_vfx() {
 fn effectareaofeffect_0x00662610_with_two_arguments_pops_no_vfx() {
     let (mut w, _) = world();
     let hero = w.hero();
-    let stack = call_counted(&mut w, hero, EFFECT_AREA_OF_EFFECT, &[I(7), res("s"), I(77)], 2);
+    let stack = call_counted(
+        &mut w,
+        hero,
+        EFFECT_AREA_OF_EFFECT,
+        &[I(7), res("My_Script.NCS"), I(77)],
+        2,
+    );
     assert_eq!(stack.len(), 2);
     assert_eq!(stack[0], I(77));
     let e = effect_of(&stack[1]);
     assert_eq!(e.script.ints(), [7]);
+    assert_eq!(e.script.strings(), ["my_script"]);
+    assert_eq!(e.creator, hero);
     assert!(e.engine.ints().is_empty());
 }
 

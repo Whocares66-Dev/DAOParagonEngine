@@ -3,9 +3,10 @@
 use crate::gui::tree::Tree;
 
 impl Tree {
-    /// `SetSelectedChar` (0x0060C830): the screens' creature; `None` is the controlled one. The index follows at once,
-    /// for a movie that reads it before the tree is next made. The creature's quickbar refresh is asked of the frame's
-    /// pass ([`Self::selected_asks`]).
+    /// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830): the screens' creature (+0x15C); `None` is the
+    /// controlled one. The index follows at once, for a movie that reads it before the tree is next made. The world's
+    /// half, the creature's quickbar (`crate::gui::quickbar::set_selected_char`), is asked of the frame's pass, in
+    /// the order called ([`Self::selected_asks`]).
     pub fn set_selected_char(&mut self, creature: Option<u32>) {
         self.selected_char = creature;
         let id = creature.unwrap_or(self.last_controlled);
@@ -23,14 +24,23 @@ impl Tree {
         self.set_selected_char(follower.or(redirect));
     }
 
-    /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not
-    /// it moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the
-    /// screens' creature is the controlled one again and a follower the arrows or an alert picked is dropped. The
-    /// `SelectedChar` token it also sets (0x00637420) is the controlled creature, read live.
+    /// Part of `CCParty::OnSelectionChanged` (0x00637220): the screens' share, every change of the selection, whether
+    /// or not it moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the
+    /// screens' creature is the controlled one again and a follower the arrows or an alert picked is dropped. Told by
+    /// the observer (`crate::game::party::selection::SelectionChanged`), each taken in its order
+    /// ([`Self::take_selection_changes`]). The `SelectedChar` token it also sets (0x00637420) is the controlled
+    /// creature, read live.
     pub fn on_selection_changed(&mut self, controlled: u32) {
         self.last_controlled = controlled;
-        self.selected_char = None;
-        self.selected_asks.push(controlled); // CALL 0x0060C830 at 0x0063743A
+        self.set_selected_char(None); // CALL 0x0060C830 at 0x0063743A
+    }
+
+    /// [`Self::on_selection_changed`] of each change the selection's observer told and the host has not yet carried
+    /// out, in the order told, each taken once: what the host runs before the screens next read or set their creature.
+    pub fn take_selection_changes(&mut self, world: &mut crate::world::World) {
+        for change in world.take_told::<crate::game::party::selection::SelectionChanged>() {
+            self.on_selection_changed(change.controlled);
+        }
     }
 }
 

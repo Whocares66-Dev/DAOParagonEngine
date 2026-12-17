@@ -10,11 +10,10 @@ pub const USE: i32 = 0x44;
 /// The plot action id (`SetInteger(0, ..)`).
 pub const ACTION: Int = Int::at(0);
 
-/// `ArmyControl::HandleMessage_UsePlotActionMessage` (0x006FC480, 0x006FC535): creator the controlled creature,
+/// Part of `ArmyControl::HandleMessage_UsePlotActionMessage` (0x006FC480, 0x006FC535): creator the controlled creature,
 /// target left invalid, int 0 the plot action id.
-pub fn use_action(controlled: u32, id: i32) -> EventData {
-    let mut e = EventData::new(USE);
-    e.creator = controlled;
+pub(crate) fn use_action(controlled: u32, id: i32) -> EventData {
+    let mut e = EventData::from_creator(USE, controlled);
     e.data.set(ACTION, id);
     e
 }

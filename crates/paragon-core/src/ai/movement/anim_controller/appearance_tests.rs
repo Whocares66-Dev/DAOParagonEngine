@@ -152,14 +152,6 @@ fn load_appearance_0x00a6b2b0_keeps_a_zero_or_negative_speed_as_read() {
     assert!(is_run_speed(0.5, loaded.run_speed));
 }
 
-/// 0x00A6B3D7, 0x00A6B3EC: each name is cut to its length less four.
-#[test]
-fn load_appearance_0x00a6b2b0_names_the_trees_without_their_extension() {
-    let loaded = load_appearance(&two_trees(), ROW, 1, &|_| true);
-    assert_eq!(loaded.movement_tree, "mh");
-    assert_eq!(loaded.combat_move_tree, "cmh");
-}
-
 /// 0x00A6B3A3: `MovementTree` not found jumps past the read of `CombatMoveTree`.
 #[test]
 fn load_appearance_0x00a6b2b0_reads_no_combat_tree_without_a_movement_tree() {
@@ -173,45 +165,32 @@ fn load_appearance_0x00a6b2b0_reads_no_combat_tree_without_a_movement_tree() {
     assert_eq!(*row.asked.borrow(), [MOVEMENT_TREE_COLUMN]);
 }
 
-/// 0x00A6B42F and 0x00A6B47A: `HasResource` of each name with `_fem.anb`, and `_fem` appended to the one that has
-/// it.
+/// LoadAppearance (0x00A6B2B0) strips both extensions, then checks each
+/// _fem.anb resource independently for gender 2 only (0x00A6B403).
 #[test]
-fn load_appearance_0x00a6b2b0_gives_a_female_each_fem_tree_the_install_has() {
-    let both = load_appearance(&two_trees(), ROW, 2, &|_| true);
-    assert_eq!(
-        (both.movement_tree.as_str(), both.combat_move_tree.as_str()),
-        ("mh_fem", "cmh_fem")
-    );
-    let only_combat = load_appearance(&two_trees(), ROW, 2, &|name| name == "cmh_fem.anb");
-    assert_eq!(
-        (
-            only_combat.movement_tree.as_str(),
-            only_combat.combat_move_tree.as_str()
-        ),
-        ("mh", "cmh_fem")
-    );
-    let only_movement = load_appearance(&two_trees(), ROW, 2, &|name| name == "mh_fem.anb");
-    assert_eq!(
-        (
-            only_movement.movement_tree.as_str(),
-            only_movement.combat_move_tree.as_str()
-        ),
-        ("mh_fem", "cmh")
-    );
-}
-
-/// 0x00A6B403: a gender that is not 2 jumps past both `HasResource` calls.
-#[test]
-fn load_appearance_0x00a6b2b0_gives_no_fem_tree_to_another_gender() {
-    for gender in [0, 1, 3] {
-        let asked = std::cell::Cell::new(false);
-        let loaded = load_appearance(&two_trees(), ROW, gender, &|_| {
-            asked.set(true);
-            true
+fn movement_tree_stems_follow_gender_and_available_resources() {
+    for (gender, movement, combat, expected) in [
+        (0, true, true, ("mh", "cmh")),
+        (1, true, true, ("mh", "cmh")),
+        (3, true, true, ("mh", "cmh")),
+        (2, true, true, ("mh_fem", "cmh_fem")),
+        (2, false, true, ("mh", "cmh_fem")),
+        (2, true, false, ("mh_fem", "cmh")),
+        (2, false, false, ("mh", "cmh")),
+    ] {
+        let loaded = load_appearance(&two_trees(), ROW, gender, &|name| {
+            assert_eq!(gender, 2);
+            match name {
+                "mh_fem.anb" => movement,
+                "cmh_fem.anb" => combat,
+                _ => panic!("unexpected resource {name}"),
+            }
         });
-        assert_eq!(loaded.movement_tree, "mh", "gender {gender}");
-        assert_eq!(loaded.combat_move_tree, "cmh", "gender {gender}");
-        assert!(!asked.get(), "gender {gender}");
+        assert_eq!(
+            (loaded.movement_tree.as_str(), loaded.combat_move_tree.as_str()),
+            expected,
+            "{gender}"
+        );
     }
 }
 
@@ -241,15 +220,26 @@ fn load_appearance_0x00a6b2b0_combat_move_tree_file_is_the_name_with_its_extensi
 }
 
 #[test]
-fn appearance_removes_four_characters_without_splitting_utf8() {
+fn appearance_preserves_multibyte_stems_and_checks_female_resources() {
     let row = AppearanceRow {
         strings: vec![
             (MOVEMENT_TREE_COLUMN, "équidés.abç"),
-            (COMBAT_MOVE_TREE_COLUMN, "猫🚶abc"),
+            (COMBAT_MOVE_TREE_COLUMN, "猫.anb"),
         ],
         ..AppearanceRow::default()
     };
     let trees = load_appearance(&row, ROW, 2, &|name| name == "équidés_fem.anb");
     assert_eq!(trees.movement_tree, "équidés_fem");
     assert_eq!(trees.combat_move_tree, "猫");
+}
+
+/// LoadAppearance (0x00A6B2B0) subtracts four wchar_t units from the length.
+/// The supplementary character occupies two units, leaving the whole stem.
+#[test]
+fn movement_tree_extension_is_four_utf16_units() {
+    let row = AppearanceRow {
+        strings: vec![(MOVEMENT_TREE_COLUMN, "mh.anb"), (COMBAT_MOVE_TREE_COLUMN, "猫.🚶a")],
+        ..AppearanceRow::default()
+    };
+    assert_eq!(load_appearance(&row, ROW, 1, &|_| false).combat_move_tree, "猫");
 }

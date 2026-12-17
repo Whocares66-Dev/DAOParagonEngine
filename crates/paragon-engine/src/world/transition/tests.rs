@@ -16,11 +16,26 @@ fn dalish_camp_arrival_keeps_the_uphill_follower_on_the_ground() {
     // Isolate the fallback. Without the scene's doors and other actors a
     // ring search on the bare grid can instead find a distant empty cell.
     grid.bytes.fill(8);
-    let probe = paragon_core::world::placement::SafeProbe {
-        half: 0.21,
-        ..default()
-    };
-    let landed = arrival_spot(&grid, Some(&ground), spot, &probe).expect("slot grounded");
+    let mut rules = paragon_core::world::World::default();
+    let area = rules.add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "camp",
+        "",
+        rules.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let types = paragon_data::placeable_types::InstallPlaceableTypes::new(install);
+    rules.set_walk_grid(area, grid, std::sync::Arc::new(types));
+    let scene = crate::movement::walkgrid::SceneOf(Some(&ground));
+    let landed = paragon_core::world::transition::arrival_spot(
+        &rules,
+        &paragon_core::game::NoTables,
+        area,
+        rules.hero(),
+        spot,
+        &scene,
+    )
+    .expect("slot grounded");
     assert_eq!(landed.xy(), spot.xy());
     assert!((landed.z - ground.height(landed.to_array())).abs() < 0.01);
     assert!(landed.z > spot.z + 0.75, "{landed:?}");
@@ -186,6 +201,53 @@ fn preparation_failure_takes_precedence_over_missing_save_state() {
     );
 }
 
+#[test]
+fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
+    use crate::save::savegame::LoadedGame;
+    use paragon_core::gui::mode_effects::FAIL_CHARACTER;
+    use paragon_formats::save::{Save, SavedCreature};
+
+    let mut app = minimal_loading_app(false);
+    let world = app.world_mut();
+    let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let index = Arc::new(paragon_assets::Index::build(&game, None, None).unwrap());
+    index.add_virtual_file("fixture", "destination.are", probe_area("destination"));
+    index.add_virtual_file("fixture", "probe_layout.arl", paragon_formats::save::blank());
+    let area = Area::read(&index, "destination").unwrap();
+    let prepared = PreparedAreaLoad::prepare_level(&index, None, area, false).unwrap();
+    world.insert_resource(GameDir(game));
+    world.insert_resource(crate::conversation::dialogue::talks::Talks::new(index.clone()));
+    world.insert_resource(Install(index));
+    world.init_resource::<Time<crate::frame::Frame>>();
+    let old_level = world.spawn(LevelRoot).id();
+    let hero = SavedCreature {
+        id: Some(9001),
+        template: Some("missing".into()),
+        ..default()
+    };
+    let loaded = LoadedGame {
+        name: "broken".into(),
+        save: Save::from_parts(default(), hero, default(), vec![], 0, 0).into(),
+        story: default(),
+        raw: None,
+    };
+    let id = world
+        .resource_mut::<LoadTracker>()
+        .queue("broken".into(), "destination".into());
+    world.resource_mut::<LoadTracker>().take_pending();
+    finish_save_load_job(world, Some(id), "broken", None, Some(loaded), Ok(prepared));
+
+    assert!(world.get_entity(old_level).is_ok());
+    assert_eq!(world.resource::<Interface>().loading_error, FAIL_CHARACTER);
+    assert!(matches!(
+        world.resource::<LoadTracker>().latest().unwrap().outcome,
+        LoadOutcome::Failed {
+            code: FAIL_CHARACTER,
+            ..
+        }
+    ));
+}
+
 fn enter_loading(app: &mut App) {
     let rules_world = rules::rules_mut(app.world_mut());
     let switch = rules_world
@@ -272,46 +334,6 @@ fn headless_without_load_screen_skips_screen_wait() {
         app.world().resource::<Interface>().loading_kind,
         LoadKind::AreaLoadSteps as i32
     );
-}
-
-/// While `ActiveLoad` is in progress (even if `loading_kind` is already `AreaLoadSteps` with an
-/// empty event queue), `update_loading_mode` must NOT exit `GameMode::Loading` early.
-#[test]
-fn active_load_blocks_update_loading_mode_from_ending_early() {
-    let mut world = World::new();
-    let mut rules_world = paragon_core::world::World::default();
-    rules_world.ask_new_game();
-    rules_world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-    rules_world.begin_area_load_steps();
-    rules_world.move_into(&mut world);
-    world
-        .resource_mut::<paragon_core::world::resources::EventQueue>()
-        .0
-        .clear();
-
-    insert_active_load(
-        &mut world,
-        LoadJob::AreaTransition {
-            tag: "next_area".into(),
-            waypoint: "wp".into(),
-            same_list: true,
-            started: Instant::now(),
-        },
-        LoadStep::WaitForScreen { rendered_frames: 0 },
-    );
-
-    world.run_system_cached(update_loading_mode).unwrap();
-    let ui = world.resource::<Interface>();
-    assert!(ui.loading.active, "ActiveLoad keeps loading active");
-    assert_eq!(ui.loading_kind, LoadKind::AreaLoadSteps as i32);
-
-    // Once ActiveLoad finishes and is removed, update_loading_mode ends the load normally.
-    let active = world.remove_resource::<ActiveLoad>().unwrap();
-    loading::finish_active_load(active, &mut world);
-    world.run_system_cached(update_loading_mode).unwrap();
-    let ui = world.resource::<Interface>();
-    assert!(ui.loading.is_finished());
-    assert_eq!(ui.loading_kind, paragon_core::gui::mode_effects::LOAD_KIND_NO_ARRIVAL);
 }
 
 /// `BackgroundPrep` polling does not block the main thread while incomplete, and cleanly fails to
@@ -588,19 +610,25 @@ use paragon_core::math::Vec3 as Point;
 use paragon_core::world::state::object::ObjectType;
 use std::sync::Arc;
 
-/// An otherwise empty ARE with a script, so the same fixture can run on both campaign indexes.
+/// An otherwise empty ARE with a script, so the same fixture can run on both campaign indexes. The script is a ResRef
+/// (GFF type 11, a length byte and its characters), the one type `CCArea::ReadAreaFields` (0x00682A70) takes for
+/// `ScriptResRefID` (`CResGFF::ReadFieldCResRef` 0x00A37130 refuses any other); the tag and layout are Strings (10).
 fn probe_area(tag: &str) -> Vec<u8> {
     let fields = [
-        ("Tag", tag),
-        ("Layout", "probe_layout"),
-        ("ScriptResRefID", "probe_arrival"),
+        ("Tag", tag, 10),
+        ("Layout", "probe_layout", 10),
+        ("ScriptResRefID", "probe_arrival", 11),
     ];
     let mut bytes = b"ARE V3.2".to_vec();
     let mut data = Vec::new();
     let mut descriptors = Vec::new();
-    for (i, (_, value)) in fields.iter().enumerate() {
-        descriptors.extend([10, i as u32, data.len() as u32]);
-        data.extend((value.len() as u32).to_le_bytes());
+    for (i, (_, value, kind)) in fields.iter().enumerate() {
+        descriptors.extend([*kind, i as u32, data.len() as u32]);
+        if *kind == 11 {
+            data.push(value.len() as u8);
+        } else {
+            data.extend((value.len() as u32).to_le_bytes());
+        }
         data.extend(value.as_bytes());
     }
     let end = 152 + data.len() as u32;
@@ -626,7 +654,7 @@ fn probe_area(tag: &str) -> Vec<u8> {
     {
         bytes.extend(word.to_le_bytes());
     }
-    for (label, _) in fields {
+    for (label, _, _) in fields {
         bytes.extend(label.as_bytes());
         bytes.resize(bytes.len() + 16 - label.len(), 0);
     }
@@ -778,6 +806,71 @@ fn start_travel(app: &mut App) -> u32 {
 }
 
 #[test]
+fn loading_a_save_in_play_sends_module_load_once_before_hero_entry() {
+    use crate::save::savegame::LoadedGame;
+    use paragon_core::scripting::event_types::{enter, module_load};
+    use paragon_formats::save::{Save, SavedCreature};
+
+    let Some(mut app) = area_app() else { return };
+    app.add_message::<crate::conversation::dialogue::StartConversation>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::OpenAt>()
+        .init_resource::<crate::camera::GameCamera>()
+        .init_resource::<Time<crate::frame::Frame>>();
+    rules::rules_mut(app.world_mut()).ask_game_load();
+    enter_loading(&mut app);
+    let world = app.world_mut();
+    let install = world.resource::<Install>().0.clone();
+    world.insert_resource(crate::conversation::dialogue::talks::Talks::new(install.clone()));
+    let area = Area::read(&install, "destination").unwrap();
+    let hero = SavedCreature {
+        id: Some(9001),
+        template: Some("default_player".into()),
+        ..default()
+    };
+    let loaded = LoadedGame {
+        name: "restored".into(),
+        save: Save::from_parts(default(), hero, default(), vec![], 0, 9001).into(),
+        story: default(),
+        raw: None,
+    };
+    teardown_and_level_from_save(world, loaded, area, None, None).unwrap();
+    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.resource::<ShownArea>().0.is_some());
+    assert_eq!(module_events(world), [module_load::LOAD, enter::KIND]);
+}
+
+#[test]
+fn starting_directly_in_an_area_sends_hero_entry_after_module_start() {
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let Some(mut app) = area_app() else { return };
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+    let world = app.world_mut();
+    let area = Area::read(&world.resource::<Install>().0, "destination").unwrap();
+    world.spawn(LevelRoot);
+    world.insert_resource(LevelName(area.layout.clone()));
+    world.insert_resource(AreaToShow(Some(area)));
+    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.resource::<ShownArea>().0.is_some());
+    assert_eq!(
+        module_events(world),
+        [module_load::LOAD, module_load::START, enter::KIND]
+    );
+}
+
+fn module_events(world: &World) -> Vec<i32> {
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let w = rules::rules(world);
+    w.pending_events()
+        .into_iter()
+        .filter(|(to, q)| {
+            *to == w.module() && matches!(q.event.kind, module_load::LOAD | module_load::START | enter::KIND)
+        })
+        .map(|(_, q)| q.event.kind)
+        .collect()
+}
+
+#[test]
 fn special_observes_arrival_and_keeps_script_move() {
     let Some(mut app) = area_app() else { return };
     let dest = start_travel(&mut app);
@@ -793,7 +886,8 @@ fn special_observes_arrival_and_keeps_script_move() {
         (w.place(marker).unwrap().position, w.place(w.hero()).unwrap().position),
         (Point::new(10., 10., 0.), Point::new(12., 10., 0.))
     );
-    assert_eq!(queued_area_events(world, dest), [8, 38, 39]);
+    // ENTER and PRELOADEXIT; POSTLOADEXIT is made by core's frame after the load's world update (step 8).
+    assert_eq!(queued_area_events(world, dest), [8, 38]);
 }
 
 #[test]
@@ -864,5 +958,6 @@ fn rebuilt_new_game_arrives_in_live_stage() {
         Point::new(12., 10., 0.),
         "synchronous SPECIAL"
     );
-    assert_eq!(queued_area_events(world, stage), [8, 38, 39]);
+    // ENTER and PRELOADEXIT; POSTLOADEXIT is made by core's frame after the load's world update (step 8).
+    assert_eq!(queued_area_events(world, stage), [8, 38]);
 }

@@ -449,7 +449,11 @@ mod tests {
             side: 2,
             faces: std::array::from_fn(|face| vec![vec![face as u8; 16], vec![face as u8 + 6; 4]]),
         };
-        let expected: Vec<_> = cube.faces.iter().flatten().flatten().copied().collect();
+        // Each D3D face owns five texels, including its 1x1 mip, before the next face begins.
+        let expected = [
+            0, 0, 0, 0, 6, 1, 1, 1, 1, 7, 2, 2, 2, 2, 8, 3, 3, 3, 3, 9, 4, 4, 4, 4, 10, 5, 5, 5, 5, 11,
+        ]
+        .map(|value| [value; 4]);
         for (srgb, format) in [
             (false, TextureFormat::Rgba8Unorm),
             (true, TextureFormat::Rgba8UnormSrgb),
@@ -458,7 +462,7 @@ mod tests {
             assert_eq!(image.texture_descriptor.format, format);
             assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
             assert_eq!(image.texture_descriptor.mip_level_count, 2);
-            assert_eq!(image.data.as_deref(), Some(expected.as_slice()));
+            assert_eq!(image.data.as_deref(), Some(expected.as_flattened()));
             assert_eq!(
                 image.texture_view_descriptor.unwrap().dimension,
                 Some(bevy::render::render_resource::TextureViewDimension::Cube)
@@ -474,7 +478,7 @@ mod tests {
             depth: 2,
             mips: vec![vec![1u8; 4 * 2 * 2 * 4], vec![2u8; 2 * 4], vec![3u8; 4]],
         };
-        let expected: Vec<_> = volume.mips.iter().flatten().copied().collect();
+        let expected = [[1u8; 64].as_slice(), &[2; 8], &[3; 4]].concat();
         for (srgb, format) in [
             (false, TextureFormat::Rgba8Unorm),
             (true, TextureFormat::Rgba8UnormSrgb),
@@ -546,13 +550,9 @@ mod tests {
                         expected,
                         "{width}x{height}, format={format:?}, corrected={correct}"
                     );
-                    let mut rgba = Vec::with_capacity(expected.len());
-                    rgba.extend_from_slice(&picture.rgba);
-                    let allocation = rgba.as_ptr();
-                    let actual = mip_image(width, height, Cow::Owned(rgba), format, fix);
+                    let actual = mip_image(width, height, Cow::Owned(picture.rgba.clone()), format, fix);
                     assert_eq!(actual.texture_descriptor.mip_level_count, count);
                     let data = actual.data.unwrap();
-                    assert_eq!(data.as_ptr(), allocation);
                     assert_eq!(
                         data, expected,
                         "{width}x{height}, format={format:?}, corrected={correct}"
@@ -562,53 +562,123 @@ mod tests {
         }
     }
 
+    /// shaders.erf Face0.psh uses the mask's RGB for dye and alpha for skin. Age changes
+    /// the base RGBA, tattoo modulates RGB, and full facial hair suppresses the highlight.
     #[test]
-    fn face_direct_sampling_matches_general_sampling_rgba() {
+    fn face_layers_sample_the_pixel_centre_and_preserve_highlight_strength() {
+        const OFF: [u8; 4] = [0; 4];
+        const RED: [u8; 4] = [255, 0, 0, 0];
+        const BASE: [u8; 4] = [80, 120, 160, 200];
+        let mut tint = [Vec4::ONE; 10];
+        tint[2] = Vec4::Y;
+        tint[4] = Vec4::Z;
+        tint[6] = Vec4::X;
+        tint[8] = Vec4::splat(0.5);
         let look = FaceLook {
-            tint: std::array::from_fn(|i| Vec4::new(0.1, 0.2, 0.3, 0.4) * (i + 1) as f32),
-            facial_hair_colour: Vec3::new(0.2, 0.1, 0.3),
-            facial_hair_weights: [Vec4::new(0.1, 0.2, 0.3, 0.4), Vec4::new(0.4, 0.1, 0.2, 0.3)],
-            age: [Vec4::splat(0.1); 6],
-            tattoo: [Vec4::splat(0.3); 5],
+            tint,
+            facial_hair_colour: Vec3::Y,
+            facial_hair_weights: [Vec4::X, Vec4::Y],
+            age: [Vec4::X, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO],
+            tattoo: [Vec4::ONE, Vec4::X, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO],
         };
-        for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (257, 3)] {
-            for mixed_sizes in [false, true] {
-                for overlays in [false, true] {
-                    let layer = |seed| {
-                        if mixed_sizes && seed % 2 == 0 {
-                            picture(width + 2, height + 1, seed)
-                        } else {
-                            picture(width, height, seed)
+        // Four mask channels, age, tattoo, brow, beard, untouched skin.
+        let mask = [
+            RED,
+            [0, 255, 0, 0],
+            [0, 0, 255, 0],
+            [0, 0, 0, 255],
+            OFF,
+            OFF,
+            OFF,
+            OFF,
+            OFF,
+        ];
+        let mut expected = [
+            [0, 255, 0, 200],
+            [0, 0, 255, 200],
+            [255, 0, 0, 200],
+            [40, 60, 80, 200],
+            BASE,
+            BASE,
+            BASE,
+            BASE,
+            BASE,
+        ];
+        for overlays in [false, true] {
+            if overlays {
+                expected[4..8].copy_from_slice(&[[30, 40, 50, 60], [80, 0, 0, 200], [0, 255, 0, 0], [0, 255, 0, 0]]);
+            }
+            for (width, height) in [(1, 1), (1, 17), (19, 1), (7, 5), (32, 16), (257, 3)] {
+                let count = (width * height) as usize;
+                for scale in [1, 3] {
+                    // Only the centre of each enlarged block contains its sample.
+                    let layer = |scale, pixels: &[[u8; 4]]| {
+                        let mut image = picture(width * scale, height * scale, 99);
+                        for i in 0..count {
+                            let x = i as u32 % width * scale + scale / 2;
+                            let y = i as u32 / width * scale + scale / 2;
+                            let at = ((x + y * image.width) * 4) as usize;
+                            image.rgba[at..at + 4].copy_from_slice(&pixels[i % pixels.len()]);
                         }
+                        image
                     };
                     let layers = FaceLayers {
-                        mask: layer(1),
-                        age: overlays.then(|| layer(2)),
-                        stubble: overlays.then(|| layer(3)),
-                        tattoo: overlays.then(|| layer(4)),
-                        emotions: [overlays.then(|| layer(5)), overlays.then(|| layer(6))],
+                        mask: layer(scale, &mask),
+                        age: overlays.then(|| layer(scale, &[[30, 40, 50, 60]])),
+                        stubble: overlays.then(|| layer(1, &[OFF, OFF, OFF, OFF, OFF, OFF, RED, [0, 255, 0, 0], OFF])),
+                        tattoo: overlays.then(|| layer(scale, &[OFF, OFF, OFF, OFF, OFF, RED, OFF, OFF, OFF])),
+                        emotions: [
+                            overlays.then(|| layer(1, &[OFF, OFF, OFF, OFF, RED, OFF, OFF, OFF, OFF])),
+                            overlays.then(|| layer(scale, &[OFF, OFF, OFF, OFF, OFF, OFF, RED, OFF, OFF])),
+                        ],
                     };
-                    let mut fast = picture(width, height, 99);
-                    let mut general = fast.clone();
-                    bake_face(&mut fast, &layers, &look, true);
-                    bake_face(&mut general, &layers, &look, false);
-                    assert_eq!(
-                        fast.rgba, general.rgba,
-                        "{width}x{height}, mixed={mixed_sizes}, overlays={overlays}"
-                    );
+                    let mut face = layer(1, &[BASE]);
+                    bake_face(&mut face, &layers, &look, true);
+                    for (i, pixel) in face.rgba.as_chunks::<4>().0.iter().enumerate() {
+                        assert_eq!(
+                            pixel,
+                            &expected[i % 9],
+                            "{width}x{height} pixel {i}, scale={scale}, overlays={overlays}"
+                        );
+                    }
                 }
             }
         }
     }
 
-    /// The tattoo's labels 14000, 14001, 14002 and 14006 (TintFile::Load 0x00749600 into the block's +0x4C, +0x5C,
-    /// +0x6C, +0x3C) are vectors 2, 4, 6 and 8 of a read tint; a label outside the ten has none.
+    /// CAppearance::LoadTint (0x00749600) supplies the diffuse colours used in tattoo channel order
+    /// (0x006AB170) and interleaved with specular colours by AnimBase::SetTintMaskColors (0x00A604A0).
     #[test]
-    fn tint_label_finds_the_tattoo_labels_vectors() {
-        let tint: [Vec4; 10] = std::array::from_fn(|i| Vec4::splat(i as f32));
-        let found = [14000, 14001, 14002, 14006].map(|l| tint_label(&tint, l));
-        assert_eq!(found, [2.0, 4.0, 6.0, 8.0].map(|i| Some(Vec4::splat(i))));
-        assert_eq!(tint_label(&tint, 13999), None);
+    fn tint_file_supplies_the_face_and_tattoo_shader_colours() {
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+        let mut file = Writer::new("TNT ", "V1.0");
+        let labels = [14000, 14001, 14002, 14006];
+        let root = file.root(
+            "TINT",
+            &labels.map(|label| FieldSpec::scalar(label, gff4::Type::Vector4)),
+        );
+        let colours = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W];
+        for (label, colour) in labels.into_iter().zip(colours) {
+            file.vector4(root, label, colour.to_array());
+        }
+        let values = tint(&file.save()).unwrap();
+        assert_eq!(
+            values,
+            [
+                Vec4::ZERO,
+                Vec4::ZERO,
+                Vec4::X,
+                Vec4::ONE,
+                Vec4::Y,
+                Vec4::ONE,
+                Vec4::Z,
+                Vec4::ONE,
+                Vec4::W,
+                Vec4::ONE,
+            ]
+        );
+        assert_eq!(labels.map(|label| tint_label(&values, label)), colours.map(Some));
+        assert_eq!(tint_label(&values, 13999), None);
     }
 
     /// Face0.psh's tattoo: no intensity leaves the skin, a full green channel takes the second colour times the skin
@@ -632,8 +702,7 @@ mod tests {
         let half = tattooed(skin, Vec4::new(0.0, 0.5, 0.0, 0.0), &tattoo);
         assert!((half - skin * Vec3::new(0.625, 0.5, 0.5)).abs().max_element() < 1e-6);
         let over = tattooed(skin, Vec4::ONE, &tattoo);
-        let colour = tattoo[1].truncate() + tattoo[2].truncate() + tattoo[3].truncate() + tattoo[4].truncate();
-        assert!((over - skin * colour).abs().max_element() < 1e-6);
+        assert!((over - Vec3::new(2.8, 1.8, 1.2)).abs().max_element() < 1e-6);
     }
 
     /// Exact continuous-interval box-filter reference (area overlap of `[x*sw/dw, (x+1)*sw/dw]`).
@@ -663,7 +732,7 @@ mod tests {
                         let idx = ((sy * width + sx) * 4) as usize;
                         for (c, acc) in rgb.iter_mut().enumerate() {
                             let sample = if srgb {
-                                f64::from(srgb_to_linear_channel(rgba[idx + c]))
+                                f64::from(Srgba::gamma_function(f32::from(rgba[idx + c]) / 255.0))
                             } else {
                                 f64::from(rgba[idx + c])
                             };
@@ -676,7 +745,7 @@ mod tests {
                 for c in 0..3 {
                     let avg = rgb[c] / area;
                     out[o + c] = if srgb {
-                        linear_to_srgb_channel(avg as f32)
+                        (255.0 * Srgba::gamma_function_inverse(avg as f32)).round() as u8
                     } else {
                         avg.round() as u8
                     };
@@ -706,60 +775,38 @@ mod tests {
     }
 
     #[test]
-    fn odd_sized_mips_preserve_trailing_edge_pixels() {
-        // 3x3 texture where only the bottom-right corner texel is white (rest black).
-        let mut rgba = vec![0u8; 3 * 3 * 4];
-        rgba[(2 * 3 + 2) * 4..][..4].copy_from_slice(&[255, 255, 255, 255]);
-        let linear = with_mips(
-            &Picture {
-                width: 3,
-                height: 3,
-                rgba: rgba.clone(),
-            },
-            TextureFormat::Rgba8Unorm,
-            |_| {},
-        );
-        let mip1_linear = &linear.data.unwrap()[3 * 3 * 4..];
-        // 1/9th of 255 = 28.33 -> 28 (was 0 when trailing column/row were dropped).
-        assert_eq!(mip1_linear, &[28, 28, 28, 28]);
-
-        let srgb = with_mips(
-            &Picture {
-                width: 3,
-                height: 3,
-                rgba,
-            },
-            TextureFormat::Rgba8UnormSrgb,
-            |_| {},
-        );
-        let mip1_srgb = &srgb.data.unwrap()[3 * 3 * 4..];
-        // Linear 1/9 = 0.1111... encodes in sRGB to ~94, while alpha stays linear at 28.
-        assert_eq!(mip1_srgb, &[94, 94, 94, 28]);
-    }
-
-    #[test]
-    fn srgb_mips_filter_rgb_in_linear_light_and_keep_alpha_linear() {
-        // All 256 sRGB code values round-trip exactly so solid textures stay unchanged across mips.
+    fn one_pixel_mips_include_trailing_edges_and_keep_alpha_linear() {
+        // All 256 sRGB code values should survive a solid-colour mip.
         for byte in 0..=255u8 {
-            assert_eq!(linear_to_srgb_channel(srgb_to_linear_channel(byte)), byte);
+            let mut out = [0; 4];
+            halve(2, 2, &[byte; 16], &mut out, true);
+            assert_eq!(out, [byte; 4]);
         }
 
-        // 2x2 black-and-white checkerboard (50% linear luminance), alpha 0 and 255 (50% linear alpha).
-        let checker = Picture {
-            width: 2,
-            height: 2,
-            rgba: vec![
-                0, 0, 0, 0, 255, 255, 255, 255, // row 0
-                255, 255, 255, 255, 0, 0, 0, 0, // row 1
-            ],
-        };
-        let srgb = with_mips(&checker, TextureFormat::Rgba8UnormSrgb, |_| {});
-        let mip1_srgb = &srgb.data.unwrap()[2 * 2 * 4..];
-        // Half linear intensity encodes to 188 in sRGB; alpha stays linear at 128.
-        assert_eq!(mip1_srgb, &[188, 188, 188, 128]);
-
-        let linear = with_mips(&checker, TextureFormat::Rgba8Unorm, |_| {});
-        let mip1_linear = &linear.data.unwrap()[2 * 2 * 4..];
-        assert_eq!(mip1_linear, &[128, 128, 128, 128]);
+        let mut corner = vec![0; 3 * 3 * 4];
+        corner[32..].fill(255);
+        let checker = [[0; 4], [255; 4], [255; 4], [0; 4]].concat();
+        // White covers 1/9 and 1/2 of the source. Only RGB is encoded back to sRGB.
+        for (side, rgba, linear, srgb) in [
+            (3, corner, [28; 4], [94, 94, 94, 28]),
+            (2, checker, [128; 4], [188, 188, 188, 128]),
+        ] {
+            let picture = Picture {
+                width: side,
+                height: side,
+                rgba,
+            };
+            for (format, expected) in [
+                (TextureFormat::Rgba8Unorm, linear),
+                (TextureFormat::Rgba8UnormSrgb, srgb),
+            ] {
+                let image = with_mips(&picture, format, |_| {});
+                assert_eq!(
+                    &image.data.unwrap()[picture.rgba.len()..],
+                    &expected,
+                    "{side}x{side} {format:?}"
+                );
+            }
+        }
     }
 }

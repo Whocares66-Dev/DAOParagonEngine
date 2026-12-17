@@ -374,13 +374,13 @@ fn a_draw_waits_up_to_a_tenth_of_a_second_and_a_sheathe_one_to_three_seconds() {
     }
     let mut stream = crate::random::Randoms::default();
     let mut once = stream;
-    let want = once.crt_rand();
+    once.crt_rand();
     let mut draws = 0;
     let c = weapon_command(false, || {
         draws += 1;
         stream.crt_rand()
     });
-    assert_eq!((draws, c.ints[1]), (1, 1000 + (want % 2000) as i32));
+    assert_eq!((draws, c.ints[1]), (1, 1041));
     assert_eq!(stream, once, "the stream stepped once");
 }
 

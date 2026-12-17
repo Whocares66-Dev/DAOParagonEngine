@@ -1,7 +1,6 @@
-//! The add-in manager's records from the player's settings: the settings' AddIns.xml read (paragon-formats' `addins`),
-//! each item made a record (`AddInsManager::ToAddInRecord` 0x005F3AB0) with its release date written in the locale
-//! (`Online::ParseReleaseDate` 0x004AA890, called by `ParseAddInItem` 0x005F65C0), its folder looked for
-//! (`FindAddInFolder` 0x005F0A90), and the load's rules applied (core's `app::add_ins::load_add_ins`).
+//! The add-in manager's records from the player's settings, loaded by paragon-assets' `add_in_records` (the one load
+//! the install index mounts from) with the release date written in the locale (`Online::ParseReleaseDate` 0x004AA890,
+//! called by `ParseAddInItem` 0x005F65C0), the entitlements and the images the running install answers.
 
 mod offers;
 
@@ -9,8 +8,7 @@ pub use offers::load_offers;
 
 use std::path::{Path, PathBuf};
 
-use paragon_core::app::add_ins::{AddInFolder, AddInRecord, DEFAULT_IMAGE};
-use paragon_formats::addins::AddInItem;
+use paragon_formats::addins::AddInRecord;
 
 /// The settings' file the add-in manager reads (`OPTIONS` alias + L"AddIns.xml", 0x005FA760).
 const ADD_INS_XML: &str = "AddIns.xml";
@@ -24,109 +22,6 @@ const TRIM: [char; 3] = ['\t', '\n', ' '];
 
 fn trimmed(s: &str) -> String {
     s.trim_matches(TRIM).to_owned()
-}
-
-/// `AddInsManager::ToAddInRecord` (0x005F3AB0): the working entry made a record. The UID, the module, the title, the
-/// description, the rating and its description, the URL and the release date trimmed; the image trimmed, or
-/// [`DEFAULT_IMAGE`] where the item named none; the version, the game version and the publisher as they are; the type
-/// by `wcstol`; the priority, the switches as read. `release_date` is the item's date as `ParseReleaseDate`
-/// (0x004AA890) leaves it, read only for an item of a non-zero format (`ParseAddInItem` 0x005F65C0 calls it).
-pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<String>) -> AddInRecord {
-    let date = if item.format != 0 {
-        release_date(&item.release_date).unwrap_or_else(|| item.release_date.clone())
-    } else {
-        item.release_date.clone()
-    };
-    AddInRecord {
-        module: trimmed(&item.module),
-        uid: trimmed(&item.uid),
-        title: trimmed(&item.title),
-        description: trimmed(&item.description),
-        image: if item.image.is_empty() {
-            DEFAULT_IMAGE.to_owned()
-        } else {
-            trimmed(&item.image)
-        },
-        rating: trimmed(&item.rating),
-        rating_description: trimmed(&item.rating_description),
-        url: trimmed(&item.url),
-        release_date: trimmed(&date),
-        version: item.version.clone(),
-        game_version: item.game_version.clone(),
-        publisher: item.publisher.clone(),
-        kind: paragon_core::scripting::strings::wcstol(&item.kind),
-        priority: item.priority,
-        bioware: item.bioware,
-        enabled: item.enabled,
-        requires_authorization: item.requires_authorization,
-        prereqs: item
-            .prereqs
-            .iter()
-            .map(|p| (p.product_id, p.micro_content_id.clone(), p.title.clone()))
-            .collect(),
-        ..AddInRecord::default()
-    }
-}
-
-/// `AddInsManager::FindAddInFolder` (0x005F0A90): the add-in's folder under the profile's `AddIns\` first, then under
-/// the install's: found with something in it in either, found empty, or in neither. A folder found empty in the
-/// profile's still has the install's looked at.
-pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path, uid: &str) -> AddInFolder {
-    let mut found = AddInFolder::Missing;
-    for root in profile_add_ins.into_iter().chain([install_add_ins]) {
-        let Some(folder) = find_dir_ci(root, uid) else {
-            continue;
-        };
-        if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some()) {
-            return AddInFolder::HasFiles;
-        }
-        found = AddInFolder::Empty;
-    }
-    found
-}
-
-/// The add-in manager's records from an AddIns.xml's bytes (`LoadAddIns` 0x005FA760): each item read in `locale`, made
-/// a record with its date by `release_date`, kept or not by its completeness and its folder (`folder`), authorized
-/// where `authorized` says, and the load's end run with `has_resource` (core's `load_add_ins`). None where the file
-/// is not an add-in list.
-pub fn load_add_ins(
-    xml: &[u8],
-    locale: &str,
-    release_date: impl Fn(&str) -> Option<String>,
-    folder: impl Fn(&str) -> AddInFolder,
-    authorized: impl Fn(&str) -> bool,
-    has_resource: impl Fn(&str) -> bool,
-) -> Option<Vec<AddInRecord>> {
-    let items = paragon_formats::addins::read(xml, locale)?;
-    Some(load_items(&items, release_date, folder, authorized, has_resource))
-}
-
-fn load_items(
-    items: &[AddInItem],
-    release_date: impl Fn(&str) -> Option<String>,
-    folder: impl Fn(&str) -> AddInFolder,
-    authorized: impl Fn(&str) -> bool,
-    has_resource: impl Fn(&str) -> bool,
-) -> Vec<AddInRecord> {
-    let entries: Vec<(AddInRecord, bool, AddInFolder)> = items
-        .iter()
-        .map(|item| {
-            let complete = paragon_core::app::add_ins::is_complete(&item.uid, &item.kind, item.priority);
-            // `AddParsedEntry` (0x005FA590) asks `FindAddInFolder` only of a complete entry, by its UID as read (`w0`).
-            let found = if complete {
-                folder(&item.uid)
-            } else {
-                AddInFolder::Missing
-            };
-            (to_add_in_record(item, &release_date), complete, found)
-        })
-        .collect();
-    paragon_core::app::add_ins::load_add_ins(
-        entries,
-        authorized,
-        paragon_core::app::add_ins::EXECUTABLE_VERSION,
-        has_resource,
-    )
 }
 
 /// Find a directory matching `name` case-insensitively inside `parent` (GOG ships `Addins/`, Windows creates `AddIns/`).
@@ -176,40 +71,29 @@ fn sorted_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Scan `<root>/*/manifest.xml` under the given add-in roots, deduplicating by lowercased UID (earlier roots win).
-fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> {
-    let mut seen = std::collections::HashSet::new();
-    let mut items = Vec::new();
-    for root in roots {
-        for dir in sorted_dirs(root) {
-            let Some(manifest) = find_file_ci(&dir, "manifest.xml") else {
-                continue;
-            };
-            let Ok(bytes) = std::fs::read(&manifest) else {
-                continue;
-            };
-            let Some(found) = paragon_formats::addins::read_manifest(&bytes, locale) else {
-                continue;
-            };
-            for item in found {
-                let key = item.uid.trim().to_ascii_lowercase();
-                if !key.is_empty() && seen.insert(key) {
-                    items.push(item);
-                }
-            }
-        }
-    }
-    items
+/// Cache the same records the journal reads for the lifetime of this campaign's index.
+/// The commands need no localized dates or prices.
+pub(crate) fn prc(install: &paragon_assets::Index) -> std::sync::Arc<paragon_core::app::add_ins::Prc> {
+    install.kept(|| {
+        let (game, profile, campaign) = install.add_in_context();
+        let records = records_with_profile(profile, install, game, |_| None).unwrap_or_default();
+        let offers = load_offers(
+            profile,
+            game,
+            &paragon_assets::language(),
+            |_| None,
+            [',', '.'],
+            |name| install.has(name),
+        );
+        paragon_core::app::add_ins::Prc::for_campaign(records, !offers.is_empty(), campaign)
+    })
 }
 
-/// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start:
-/// 1. `<profile>/Settings/AddIns.xml` (if present),
-/// 2. `<game>/__support/userdocs/AddIns.xml` (GOG Ultimate Edition default),
-/// 3. scanning each installed add-in folder's `manifest.xml` (`<profile>/AddIns` then `<game>/Addins`).
-///
-/// Each item's folder is looked for under the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's
-/// `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in whole (`install.whole(uid)`), its
-/// release date made by `release_date`.
+/// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: paragon-assets'
+/// `add_in_records` of the items `add_in_items` finds (the profile's AddIns.xml, else Paragon's fallbacks), the same
+/// load the install index mounts from. Each item's folder is looked for under the profile's `AddIns\` and the
+/// install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in
+/// whole (`install.whole(uid)`), its release date made by `release_date`. None where no item is found.
 pub fn records(
     install: &paragon_assets::Index,
     game: &Path,
@@ -226,37 +110,19 @@ pub fn records_with_profile(
     game: &Path,
     release_date: impl Fn(&str) -> Option<String>,
 ) -> Option<Vec<AddInRecord>> {
-    let profile_add_ins = profile.and_then(|p| find_dir_ci(p, ADD_INS_FOLDER));
-    let install_add_ins = find_dir_ci(game, ADD_INS_FOLDER).unwrap_or_else(|| game.join(ADD_INS_FOLDER));
-    let language = paragon_assets::language();
-    let folder = |uid: &str| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid);
-    let authorized = |uid: &str| install.whole(uid);
-    let has_resource = |name: &str| install.has(name);
-
-    let profile_xml = profile
-        .and_then(|p| find_dir_ci(p, SETTINGS_FOLDER))
-        .and_then(|settings| find_file_ci(&settings, ADD_INS_XML))
-        .and_then(|path| std::fs::read(path).ok());
-    if let Some(xml) = profile_xml {
-        return load_add_ins(&xml, &language, release_date, folder, authorized, has_resource);
-    }
-
-    if let Some(xml) = find_userdocs_file(game, ADD_INS_XML).and_then(|path| std::fs::read(path).ok()) {
-        return load_add_ins(&xml, &language, release_date, folder, authorized, has_resource);
-    }
-
-    let mut roots = Vec::new();
-    if let Some(dir) = &profile_add_ins {
-        roots.push(dir.clone());
-    }
-    if install_add_ins.is_dir() {
-        roots.push(install_add_ins.clone());
-    }
-    let items = scan_manifests(&roots, &language);
+    let items = paragon_assets::add_in_items(game, profile, &paragon_assets::language());
     if items.is_empty() {
         return None;
     }
-    Some(load_items(&items, release_date, folder, authorized, has_resource))
+    let profile_add_ins = profile.and_then(|p| find_dir_ci(p, ADD_INS_FOLDER));
+    let install_add_ins = find_dir_ci(game, ADD_INS_FOLDER).unwrap_or_else(|| game.join(ADD_INS_FOLDER));
+    Some(paragon_assets::add_in_records(
+        &items,
+        release_date,
+        |uid| paragon_assets::find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid),
+        |uid| install.whole(uid),
+        |name| install.has(name),
+    ))
 }
 
 /// Decodes raw `AddIns.xml` bytes (UTF-8 with optional BOM, or UTF-16LE/BE) into a `String`
@@ -434,14 +300,8 @@ pub fn set_add_in_enabled_in_profile(profile: &Path, game: &Path, uid: &str, ena
         let bytes = std::fs::read(&userdocs).map_err(|e| format!("read {}: {e}", userdocs.display()))?;
         decode_xml_text(&bytes)?
     } else {
-        let mut roots = Vec::new();
-        if let Some(dir) = find_dir_ci(profile, ADD_INS_FOLDER) {
-            roots.push(dir);
-        }
-        if let Some(dir) = find_dir_ci(game, ADD_INS_FOLDER) {
-            roots.push(dir);
-        }
-        let items = scan_manifests(&roots, &paragon_assets::language());
+        // Neither list: the installed add-ins' manifests (paragon-assets' `add_in_items`, Paragon's fallback).
+        let items = paragon_assets::add_in_items(game, Some(profile), &paragon_assets::language());
         let mut generated = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<AddInsList>\n");
         for item in &items {
             let item_enabled = if item.uid.trim().eq_ignore_ascii_case(uid.trim()) {
@@ -564,10 +424,12 @@ pub fn scan_module_folder_infos(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_assets::AddInFolder;
 
     #[test]
     fn manifest_scans_skip_wrong_types_and_keep_the_first_uid_in_directory_order() {
-        let root = std::env::temp_dir().join(format!("paragon-manifests-{}", std::process::id()));
+        let game = std::env::temp_dir().join(format!("paragon-manifests-{}", std::process::id()));
+        let root = game.join("Addins");
         for (dir, uid) in [("z", "test"), ("a", "TEST")] {
             let folder = root.join(dir);
             std::fs::create_dir_all(&folder).unwrap();
@@ -576,10 +438,10 @@ mod tests {
             assert!(find_dir_ci(&folder, "manifest.xml").is_none());
         }
         assert!(find_file_ci(&root, "A").is_none());
-        let items = scan_manifests(std::slice::from_ref(&root), "en-us");
+        let items = paragon_assets::add_in_items(&game, None, "en-us");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].uid, "TEST");
-        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(game).unwrap();
     }
 
     /// Fixture: an AddIns.xml of three items of format 1: two complete and one with no type (incomplete).
@@ -596,22 +458,20 @@ mod tests {
     /// complete entries whose folders are found, by priority.
     #[test]
     fn to_add_in_record_0x005f3ab0_and_the_load_make_the_managers_records() {
-        let records = load_add_ins(
-            FIXTURE.as_bytes(),
-            "en-us",
+        let records = paragon_assets::add_in_records(
+            &paragon_formats::addins::read(FIXTURE.as_bytes(), "en-us").unwrap(),
             |date| (date == "03/11/2009").then(|| "3/11/2009".to_owned()),
             |_| AddInFolder::HasFiles,
             |_| false,
             |name| name == "a_img.dds",
-        )
-        .unwrap();
+        );
         let uids: Vec<&str> = records.iter().map(|r| r.uid.as_str()).collect();
         assert_eq!(uids, ["a", "b"], "c has no type: incomplete");
         let b = &records[1];
         assert_eq!((b.title.as_str(), b.publisher.as_str()), ("Bee", " P "));
         assert_eq!(
             (b.image.as_str(), b.release_date.as_str()),
-            (DEFAULT_IMAGE, "3/11/2009")
+            ("DefaultAddIn", "3/11/2009")
         );
         assert_eq!((b.kind, b.enabled, b.requires_authorization), (1, true, true));
         assert_eq!(records[0].image, "a_img");

@@ -2,7 +2,6 @@ use super::capture;
 use crate::save::savegame;
 use crate::save::test_support::{add_area, through_das};
 use glam::Vec3;
-use paragon_core::game::party::membership;
 use paragon_core::game::party::selection;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
@@ -18,9 +17,7 @@ fn a_loaded_save_is_captured_again() {
     let Ok(name) = std::env::var("PARAGON_TEST_SAVE") else {
         return;
     };
-    let Ok(savegame::SaveFile { save, .. }) = savegame::open(&name, |_| {}) else {
-        return;
-    };
+    let savegame::SaveFile { save, .. } = savegame::open(&name, |_| {}).expect("open PARAGON_TEST_SAVE");
     let install = std::sync::Arc::new(
         paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
     );
@@ -34,7 +31,7 @@ fn a_loaded_save_is_captured_again() {
         2,
         paragon_core::math::Vec3::ZERO,
     );
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
     world.place_party_after_load(area, |_| {});
     // The selection and the leader, as the host restores them (savegame.rs).
@@ -112,7 +109,7 @@ fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
         ("tst100ar".to_owned(), "al_tst".to_owned()),
         ("tst200ar".to_owned(), "al_tst".to_owned()),
     ]);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
     capture(&world, None, tree, &Default::default(), &|_, _| None)
         .expect("capture")
@@ -129,71 +126,37 @@ fn stale(tag: &str) -> SavedArea {
     }
 }
 
-/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save already holds has its old struct removed
-/// (`RemoveListElement` on a name match, 0x006FB6FF and 0x006FB784) and one fresh struct of its name added
-/// (0x006FB985): the save holds that name once, the struct written now.
+/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0) replaces only whole-name matches for loaded areas
+/// (0x006FB6F1), then adds one fresh record per loaded area (0x006FB985). The unloaded list entry
+/// tst200ar gets no new struct. A sentinel room distinguishes carried records from fresh ones.
 #[test]
-fn prepare_save_structs_0x006fb3a0_replaces_a_loaded_areas_old_struct() {
-    let mut tree = savegame::SaveTree::default();
-    tree.write(stale("tst100ar"));
-    let areas = captured_areas(&tree);
-    let of_name: Vec<&SavedArea> = areas
-        .iter()
-        .filter(|a| a.tag.eq_ignore_ascii_case("tst100ar"))
-        .collect();
-    assert_eq!(of_name.len(), 1);
-    assert!(of_name[0].rooms_viewed.is_empty());
+fn prepare_save_structs_replaces_only_loaded_areas() {
+    for (before, retained) in [
+        (vec![], None),
+        (vec!["tst100ar"], None),
+        (vec!["tst100ar", "tst300ar"], Some("tst300ar")),
+        (vec!["tst100ar_b"], Some("tst100ar_b")),
+    ] {
+        let mut tree = savegame::SaveTree::default();
+        for tag in &before {
+            tree.write(stale(tag));
+        }
+        let areas = captured_areas(&tree);
+        let mut actual: Vec<_> = areas
+            .iter()
+            .map(|a| (a.tag.as_str(), a.rooms_viewed.as_slice()))
+            .collect();
+        actual.sort_unstable();
+        let mut expected = vec![("tst100ar", &[][..])];
+        if let Some(tag) = retained {
+            expected.push((tag, &[7]));
+        }
+        assert_eq!(actual, expected, "previous areas {before:?}");
+    }
 }
 
-/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save does not hold yet gets a struct of its own
-/// (the list grown at 0x006FB817, the name set at 0x006FB985).
-#[test]
-fn prepare_save_structs_0x006fb3a0_adds_a_struct_for_a_loaded_area_new_to_the_save() {
-    let areas = captured_areas(&savegame::SaveTree::default());
-    assert_eq!(
-        areas.iter().filter(|a| a.tag.eq_ignore_ascii_case("tst100ar")).count(),
-        1
-    );
-}
-
-/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): only the names of loaded areas are matched for removal (pushed
-/// where `GetAreaById` answers an area, 0x006FB4D6), so an area the save holds that is not loaded keeps its struct
-/// as it was.
-#[test]
-fn prepare_save_structs_0x006fb3a0_keeps_an_unloaded_areas_struct() {
-    let mut tree = savegame::SaveTree::default();
-    tree.write(stale("tst100ar"));
-    tree.write(stale("tst300ar"));
-    let areas = captured_areas(&tree);
-    let kept: Vec<&SavedArea> = areas
-        .iter()
-        .filter(|a| a.tag.eq_ignore_ascii_case("tst300ar"))
-        .collect();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].rooms_viewed, [7]);
-}
-
-/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an entry of the list whose area is not loaded (`GetAreaById`
-/// null, 0x006FB4D6 and 0x006FB8A1) adds no struct.
-#[test]
-fn prepare_save_structs_0x006fb3a0_adds_nothing_for_an_unloaded_entry() {
-    let areas = captured_areas(&savegame::SaveTree::default());
-    assert!(!areas.iter().any(|a| a.tag.eq_ignore_ascii_case("tst200ar")));
-}
-
-/// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an area is matched by its name as a whole (`operator==` on the
-/// struct's field 1, 0x006FB6F1), so a struct of another area whose name only begins the same is kept.
-#[test]
-fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
-    let mut tree = savegame::SaveTree::default();
-    tree.write(stale("tst100ar_b"));
-    let areas = captured_areas(&tree);
-    assert_eq!(areas.iter().filter(|a| a.tag == "tst100ar").count(), 1);
-    assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.rooms_viewed == [7]));
-}
-
-#[test]
-fn an_unloaded_area_from_a_loaded_save_keeps_commands_and_matches_the_first_duplicate_pose() {
+/// Unloaded areas keep their saved structs in place (0x006FB3A0). No creature in them is recaptured.
+fn check_unloaded_creatures(second_x: f32) {
     use paragon_formats::save::{SavedCommand, SavedCreature};
 
     let (mut world, area) = crate::save::test_support::party_area();
@@ -208,27 +171,59 @@ fn an_unloaded_area_from_a_loaded_save_keeps_commands_and_matches_the_first_dupl
         }],
         ..Default::default()
     };
-    unloaded.creatures = vec![creature(1.0, 20), creature(1.000_01, 21)];
+    let original = [creature(1.0, 20), creature(second_x, 21)];
+    unloaded.creatures = original.to_vec();
     let mut base = crate::save::test_support::hero_save();
     base.areas.push(unloaded);
     let base = std::sync::Arc::new(base);
     let tree = savegame::SaveTree::of(base.clone());
     let saved = capture(&world, Some(&base), &tree, &Default::default(), &|_, _| None).unwrap();
     let kept = &saved.area("tst300ar").unwrap().creatures;
-    assert_eq!(kept, &[creature(1.0, 20), creature(1.0, 21)]);
-    assert_eq!(base.areas[0].creatures[1], creature(1.000_01, 21));
+    assert_eq!(base.areas[0].creatures, original);
+    assert_eq!(kept, &original);
 }
 
-/// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into `.das`
-/// re-saves (including subsequent re-saves over an existing `.das`), while a fresh capture without a base
-/// leaves it `None`.
+#[test]
+fn unloaded_creatures_keep_their_commands_and_positions() {
+    check_unloaded_creatures(2.0);
+}
+
+#[test]
+fn unloaded_creatures_keep_distinct_nearby_positions_for_duplicate_ids() {
+    check_unloaded_creatures(1.000_01);
+}
+
+/// `PortraitProperties` (0x006A9F10) starts with distance 0.6 and all other settings zero.
+/// `CCCreature::SaveToStruct` (0x006B2470) writes all seven fields in the player's CRP1 template.
+#[test]
+fn a_fresh_hero_saves_the_default_portrait_camera() {
+    use crate::save::test_support::{captured, party_area};
+    use paragon_formats::save::SavedPortrait;
+
+    let (world, _) = party_area();
+    let saved = through_das(&captured(&world));
+    assert_eq!(
+        saved.hero.unwrap().portrait,
+        Some(SavedPortrait {
+            pitch: Some(0.0),
+            yaw: Some(0.0),
+            tint: Some(0.0),
+            expression: Some(0.0),
+            distance: Some(0.6),
+            position_h: Some(0.0),
+            position_v: Some(0.0),
+        })
+    );
+}
+
+/// A loaded hero's portrait camera survives capture and repeated .das saves (0x006B2470).
 #[test]
 fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
     use paragon_formats::save::SavedPortrait;
 
     let mut world = World::default();
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
 
     let fresh = capture(
@@ -239,7 +234,6 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
         &|_, _| None,
     )
     .expect("fresh capture");
-    assert_eq!(fresh.hero.as_ref().unwrap().portrait, None);
 
     let portrait = SavedPortrait {
         pitch: Some(0.15),
@@ -289,7 +283,7 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
 fn new_game_capture_without_base_writes_campaign_resource_and_area_list() {
     let mut world = World::default();
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
     world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
     world.module_lists_mut().current_list = Some("bhm01al_tower".into());

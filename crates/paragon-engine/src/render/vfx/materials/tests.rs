@@ -7,18 +7,6 @@ const TINT: Vec4 = Vec4::new(0.25, 0.5, 0.75, 0.5);
 const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
 
 #[test]
-fn material_colour_uses_frame_space_and_preserves_alpha() {
-    use crate::render::frame_space::{srgb_to_linear_rgb, srgb_to_linear_rgba};
-
-    let authored = Vec4::new(-0.25, 0.5, 2.0, -0.0);
-    let expected = srgb_to_linear_rgb(authored.truncate()).extend(authored.w);
-    assert_eq!(
-        srgb_to_linear_rgba(authored).to_array().map(f32::to_bits),
-        expected.to_array().map(f32::to_bits)
-    );
-}
-
-#[test]
 fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
     use crate::render::material::scene_fog::FogScene;
     use crate::render::state::Draw;
@@ -35,6 +23,30 @@ fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
     });
     let material = materials.get(&handle).unwrap();
     assert_eq!(material.params.fog_scene, FogScene::Level.uniform());
+}
+
+/// TextureManager::Load (0x00845D80) tries PNG after DDS and TGA, and caches by the extensionless name.
+#[test]
+fn png_only_particle_decal() {
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("particle-png"), None, None).unwrap();
+    // One RGBA texel.
+    install.add_virtual_file(
+        "test",
+        "spark.png",
+        vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31,
+            21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 224, 22, 83, 252, 15, 0, 1, 180, 1, 66, 152, 216,
+            222, 52, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ],
+    );
+    let mut library = EffectLibrary::default();
+    let mut images = Assets::default();
+    let handle = library.image(&install, &mut images, "Spark").expect("PNG decal");
+    assert_eq!(
+        images.get(&handle).unwrap().data.as_deref(),
+        Some([11, 22, 33, 255].as_slice())
+    );
+    assert_eq!(library.image(&install, &mut images, "spark.dds"), Some(handle));
 }
 
 #[test]
@@ -117,6 +129,35 @@ fn volume_dds_texture_loads_as_3d_image_with_mips_and_repeat_w() {
     assert_eq!(sampler.address_mode_w, ImageAddressMode::Repeat);
 }
 
+/// MaterialObjectManager::Load (0x004F72D0) tries .mao.xml first for both passes.
+/// GetObject (0x004F78E0) asks for the default object if neither file exists.
+#[test]
+fn xml_only_trail_material_renders() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let install = paragon_assets::Index::build(&game, None, None).unwrap();
+    let definitions = paragon_assets::Materials::open(&game).unwrap();
+    let bytes = install.read("weapontrail_streaks.mao").unwrap();
+    install.add_virtual_file("test", "qa_trail.mao.xml", bytes);
+    let mut app = vfx_app();
+    let mut library = EffectLibrary::default();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let trail = library
+        .trail_material(&install, &definitions, &mut assets, "qa_trail")
+        .expect("XML pass 0");
+    assert!(trail.distortion.is_some(), "XML pass 1");
+    let fallback = mao::load_mao_pass(&install, &definitions, "qa_absent").unwrap();
+    assert_eq!(
+        fallback.mao.material(),
+        mao::load_mao_pass(&install, &definitions, "Default_Miss01")
+            .unwrap()
+            .mao
+            .material()
+    );
+}
+
 #[test]
 fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
     use crate::render::material::distortion::DistortionKind;
@@ -147,42 +188,25 @@ fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
     assert_eq!(modifiers.texture_descriptor.dimension, TextureDimension::D2);
 }
 
-/// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set
-/// to the tint, all four components (CALL 0x005467EA), in place of its material's own value.
+/// SetVariationTint (0x00546700) replaces all four channels only on opted-in nodes.
 #[test]
-fn set_variation_tint_0x00546700_a_flagged_node_takes_the_tint_in_place_of_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT));
-}
-
-/// SetVariationTint 0x00546700: a node whose blueprint does not answer UseVariationTint (JZ 0x005467D0) is not
-/// written, so it keeps its material's own value.
-#[test]
-fn set_variation_tint_0x00546700_an_unflagged_node_keeps_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), false, Some(OWN)), Some(OWN));
-}
-
-/// SetVariationTint 0x00546700 is called only with a tint (0x007EAA69, 0x007EAA7F): on an object given none, no
-/// node is written, flagged or not.
-#[test]
-fn set_variation_tint_0x00546700_no_tint_writes_no_node() {
-    assert_eq!(set_variation_tint(None, true, Some(OWN)), Some(OWN));
-    assert_eq!(set_variation_tint(None, false, Some(OWN)), Some(OWN));
-}
-
-/// SetVariationTint 0x00546700: SetParameter adds the parameter where the material has none (0x004F3FAF), so a
-/// flagged node with no value of its own still takes the tint; with nothing written there is no value.
-#[test]
-fn set_variation_tint_0x00546700_a_material_with_no_multiplier_of_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), true, None), Some(TINT));
-    assert_eq!(set_variation_tint(Some(TINT), false, None), None);
-    assert_eq!(set_variation_tint(None, true, None), None);
-}
-
-/// SetVariationTint 0x00546700 writes the tint itself, not a product with the material's value: a tint of zero
-/// leaves zero, and the material's value is no factor of it.
-#[test]
-fn set_variation_tint_0x00546700_the_tint_replaces_and_does_not_multiply() {
-    assert_eq!(set_variation_tint(Some(Vec4::ZERO), true, Some(OWN)), Some(Vec4::ZERO));
+fn variation_tint_replaces_the_multiplier_only_on_flagged_nodes() {
+    for (tint, flagged, own, expected) in [
+        (Some(TINT), true, Some(OWN), Some(TINT)),
+        (Some(TINT), false, Some(OWN), Some(OWN)),
+        (None, true, Some(OWN), Some(OWN)),
+        (None, false, Some(OWN), Some(OWN)),
+        (Some(TINT), true, None, Some(TINT)),
+        (Some(TINT), false, None, None),
+        (None, true, None, None),
+        (Some(Vec4::ZERO), true, Some(OWN), Some(Vec4::ZERO)),
+    ] {
+        assert_eq!(
+            set_variation_tint(tint, flagged, own),
+            expected,
+            "{tint:?}, {flagged}, {own:?}"
+        );
+    }
     assert_ne!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT * OWN));
 }
 
@@ -448,7 +472,8 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
     let mut library = EffectLibrary::default();
     let (aura, ratio) = library.effect(&install, &definitions, &mut assets, 90088, 1.).unwrap();
     assert_eq!(ratio, 1.);
-    assert!(aura.row.model.eq_ignore_ascii_case("fxa_aura_p"));
+    let (model, _) = paragon_core::rendering::emitter::model_for_size(&aura.row.sizes, 1.).unwrap();
+    assert!(model.eq_ignore_ascii_case("fxa_aura_p"));
     assert_eq!(aura.meshes.len(), 2);
     assert!(
         aura.effect

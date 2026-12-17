@@ -13,7 +13,7 @@ pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
 /// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, which the
 /// record's float share is compared with as a double (`FCOMP double ptr` at 0x007A4D75), so the float nearest 0.01,
 /// just under it, does not reach it.
-pub const PLACED_FADE_SHARE: f64 = 0.01;
+pub const PLACED_FADE_SHARE: f32 = 0.01_f32.next_up();
 
 /// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at
 /// blend 3.0 (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0
@@ -24,7 +24,7 @@ pub fn placed_clip_fades(p: &Placement) -> bool {
 
 /// The compare of [`placed_clip_fades`] on a record's share (+0x24 of the record, 0x007A4D72..0x007A4D83).
 fn share_fades(share: f32) -> bool {
-    f64::from(share) >= PLACED_FADE_SHARE
+    share >= PLACED_FADE_SHARE
 }
 
 /// How `PlayEffectOneShotPlaced` plays an effect's clip: [`super::play_effect_one_shot_placed`]'s answer.
@@ -82,4 +82,41 @@ pub fn play_clip_once(
         ..ClipRequest::new(partner, initiator, CLIP_ONCE_NO_TABLE, 0)
     };
     PlacedPlay::from(compute_clip_placement(world, data, actor, &request))
+}
+
+/// `CSSubActionHandler::PlayClipTimed` (0x007A4D50) of `row` on `object`: the row's step (`AnimationStepLength`
+/// 0x006957A0, [`Data::animation_step_length`]), the placement applied over it where the record places anything
+/// ([`apply_animation_placement`]), then `Play(row, 1.0, 3.0 or -1.0, resetSyncRate)` by the record's share
+/// ([`PlacedPlay::fades`]) through the creature's one play ([`crate::animation::play::played`]); its fourth argument is
+/// the record's byte +0x28, which the record's constructor (0x007A23F0) clears and only `PlayClipOnce`'s callers set, so
+/// 0 for every call made here. Answers the step's milliseconds, which the sub-action's end time is (`durationMs =
+/// elapsedMs + ms`).
+pub fn play_clip_timed(world: &mut World, data: &dyn Data, object: u32, row: i32, placed: PlacedPlay) -> i32 {
+    let ms = data.animation_step_length(world, object, row);
+    if let Some(placement) = placed.placement {
+        apply_animation_placement(world, object, ms, &placement);
+    }
+    // The floats 0x00AE7130 (3.0) and 0x00AE2E00 (-1.0) at 0x007A4D83.
+    let blend = if placed.fades {
+        3.0
+    } else {
+        crate::animation::play::BLEND_AT_ONCE
+    };
+    crate::animation::play::played(world, data, object, row, 1.0, blend, false);
+    ms
+}
+
+/// `CSSubActionHandler::ApplyAnimationPlacement` (0x007A3370): the root motion's target place where the placement gives
+/// one (`SetRootMotionTargetPosition`), its target yaw where it gives one (`SetRootMotionTargetYaw`) with the movement
+/// controller's desired facing cleared (`SetDesiredFacing` of the zero vector at 0x007A33CB: the ask kept on the
+/// creature, [`crate::game::combat::CreatureData::facing_asked`], which the host's controller carries out), and the
+/// end time `max(101, share x ms)` ([`end_ms`]).
+pub fn apply_animation_placement(world: &mut World, object: u32, ms: i32, placement: &Placement) {
+    if let Some(c) = world.creature_mut(object) {
+        c.root_motion
+            .place_toward(placement.position, placement.facing, end_ms(placement.percentage, ms));
+        if placement.facing.is_some() {
+            c.facing_asked = Some(crate::math::Vec3::ZERO);
+        }
+    }
 }

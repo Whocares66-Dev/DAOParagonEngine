@@ -231,47 +231,32 @@ mod tests {
         assert_eq!(w.plots().journal.story_plot, "old");
     }
 
-    /// `CloseQuestGroup` (0x00663F00): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00663F84)
-    /// completes every entry filed under it (`CompletePlotGroup` 0x006F5DA0); an entry of another group stays.
+    /// CloseQuestGroup (0x00663F00) finds groups without case (0x006EBAC0), completes exact matches
+    /// (0x006F5DA0) and treats an unknown group as an individual plot (0x006F5380).
     #[test]
-    fn close_quest_group_completes_a_groups_entries() {
-        let (mut w, _) = crate::test_support::world();
-        w.plots_mut().journal.add_plot_group("grp", 0);
-        listed(&mut w, "a", "grp");
-        listed(&mut w, "b", "other");
-        listed(&mut w, "c", "grp");
-        assert!(close_quest_group(&mut w, st("grp")).ok());
-        assert_eq!(active(&w), ["b"]);
-        assert_eq!(completed(&w), ["a", "c"]);
-        assert!(w.plots().journal.completed.iter().all(|e| e.completed));
-    }
-
-    /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but
-    /// `CompletePlotGroup` (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed
-    /// under another case stays, and the name is not taken as a plot either.
-    #[test]
-    fn close_quest_group_a_group_found_without_case_completes_exact_matches() {
-        let (mut w, _) = crate::test_support::world();
-        w.plots_mut().journal.add_plot_group("grp", 0);
-        listed(&mut w, "a", "grp");
-        listed(&mut w, "GRP", "");
-        listed(&mut w, "b", "GRP");
-        assert!(close_quest_group(&mut w, st("GRP")).ok());
-        assert_eq!(active(&w), ["a", "GRP"]);
-        assert_eq!(completed(&w), ["b"]);
-    }
-
-    /// `CloseQuestGroup` (0x00663F00): a name that is no group is one plot, completed (`CompletePlot` 0x006F5380, CALL
-    /// at 0x00663FA2): marked completed and moved to the completed list.
-    #[test]
-    fn close_quest_group_completes_a_plot_that_is_no_group() {
-        let (mut w, _) = crate::test_support::world();
-        listed(&mut w, "quest", "");
-        listed(&mut w, "other", "");
-        assert!(close_quest_group(&mut w, st("quest")).ok());
-        assert_eq!(active(&w), ["other"]);
-        assert_eq!(completed(&w), ["quest"]);
-        assert!(w.plots().journal.completed[0].completed);
+    fn close_quest_group_matches_the_group_then_completes_exact_entries() {
+        for (name, entries, remaining, done) in [
+            (
+                "grp",
+                &[("a", "grp"), ("b", "other"), ("c", "grp")][..],
+                &["b"][..],
+                &["a", "c"][..],
+            ),
+            ("GRP", &[("a", "grp"), ("GRP", ""), ("b", "GRP")], &["a", "GRP"], &["b"]),
+            ("quest", &[("quest", ""), ("other", "")], &["other"], &["quest"]),
+        ] {
+            let (mut w, _) = crate::test_support::world();
+            if name != "quest" {
+                w.plots_mut().journal.add_plot_group("grp", 0);
+            }
+            for &(plot, group) in entries {
+                listed(&mut w, plot, group);
+            }
+            assert!(close_quest_group(&mut w, st(name)).ok());
+            assert_eq!(active(&w), remaining, "{name}");
+            assert_eq!(completed(&w), done, "{name}");
+            assert!(w.plots().journal.completed.iter().all(|e| e.completed));
+        }
     }
 
     /// `CloseQuestGroup` (0x00663F00) passes both completes the event flag 0 (`PUSH 0x0` at 0x00663F8B): neither a

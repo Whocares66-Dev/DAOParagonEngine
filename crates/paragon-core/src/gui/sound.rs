@@ -31,33 +31,35 @@ pub enum SoundRequest {
     /// StopSound (0x00651190): every instance PlaySound started whose full path (the event's group
     /// path and name) equals it, exactly; a sound object's own event is not among them.
     Stop { event: String },
-    /// SetMusicIntensity (0x0065D070): the music event's parameter (its +0x8C), the transition 0;
-    /// nothing where no music event plays. SetMusicVolumeStateByTag writes the same parameter;
-    /// the last writer wins.
-    MusicIntensity(f32),
-    /// SetMusicVolumeStateByTag (0x0065D1B0): a music-volume trigger's state changed; applied
-    /// to the music event at once (with the trigger's transition) only while the player is in
-    /// the trigger, else when the player enters it.
-    MusicVolumeState { trigger: u32, state: i32 },
+    /// `SoundManager::SetMusicIntensity(state, delay)` (0x005B6E80): the music's `music_state` after the delay, nothing
+    /// where no music event plays; the last writer wins. Asked by SetMusicIntensity (0x0065D070, no delay) and by a
+    /// music-volume trigger's enter and exit (`CCTriggerAudioMusicVolume::OnEnter` 0x00799380, `OnExit` 0x00799A80),
+    /// whether the controlled creature crossed it, the selection changed or a script set its state by tag.
+    MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder),
+    /// A cut's skip with no marker left (`CutscenePlayer::SeekToNextSkipMarker` 0x007CF2E0): the music's
+    /// `ReturnToMainIfFlagged` (0x005B73F0).
+    MusicReturnToMain,
     /// A sound object's event started (again, if it plays: no check), at its position with its
     /// area's reverb there (PlaySoundObject); its playing flag (+0x4A1) set, its Active left;
     /// nothing where it has no event instance (not in the world).
     StartObject(u32),
     /// A sound object's event stopped (StopSoundObject): its playing flag cleared, its Active left.
     StopObject(u32),
-    /// A sound object given Active (ActivateSoundByTag, `SetActive` 0x007C2190), which went from
-    /// the other value: stored, and played or stopped with it.
-    ActivateObject { object: u32, active: bool },
     /// PlaySoundSet (0x006624C0): a line of a creature's soundset, for the host to choose and
     /// play as the backend does (0x006B5740): see [`SoundRequest`].
     SoundSet {
         creature: u32,
+        /// The creature's sound set as the call reads it (+0x96C, 0x006B57BC), whatever a later `SetSoundSet` makes it.
+        set: String,
         entry: i32,
         probability: f32,
         /// The backend's force argument (0x006B5740's third): the script command's and the party picker's are 0, the
         /// GUI's test is 1. The backend also forces entry 18 (COMBAT DEATH) itself (0x006B578A).
         force: bool,
     },
+    /// A sound set's project loaded or let go (`SetSoundSet` 0x006BD0E0, a creature's destructor 0x006BB3E4), in the one
+    /// stream with the sound sets' lines, so each line is chosen with the projects as its call found them.
+    Project(crate::audio::sound_set::ProjectStep),
 }
 
 #[cfg(test)]

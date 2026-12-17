@@ -52,17 +52,38 @@ pub(super) fn item_template(
     install: &paragon_assets::Index,
     resref: &str,
 ) -> Option<paragon_core::game::items::ItemTemplate> {
-    let name = format!("{resref}.uti");
-    let bytes = install.read_with_campaign_fallback(&name).ok()?;
-    let file = Template::parse(&bytes).ok()?;
-    let item = file.item();
-    // CCItem::ReadFields reads these separately from PropertiesList, which
-    // can be empty even when the item grants an on-hit bonus.
-    let on_hit = (
-        item.on_hit_effect_id()
-            .unwrap_or(paragon_core::game::items::NO_ON_HIT_PROPERTY),
-        item.on_hit_power().unwrap_or(0),
-    );
+    use paragon_assets::ItemFile;
+    use paragon_core::game::items::ItemTemplate;
+
+    install
+        .with_item_file(resref, |file| match file {
+            ItemFile::Template(template) => read_item(&template.item()),
+            ItemFile::Placement {
+                base_item,
+                stack,
+                variation,
+            } => ItemTemplate {
+                base_item,
+                stack,
+                variation,
+                ..ItemTemplate::default()
+            },
+        })
+        .ok()?
+}
+
+fn read_item(item: &paragon_formats::template::Item<'_>) -> paragon_core::game::items::ItemTemplate {
+    let script = crate::templates::item_script(item);
+    // `CCItem::ReadFields` (0x007572D0) appends the on-hit pair inside the list branch (0x0075768E).
+    let none = paragon_core::game::items::NO_ON_HIT_PROPERTY;
+    let on_hit = if item.has_properties_list() {
+        (
+            item.on_hit_effect_id().unwrap_or(none),
+            item.on_hit_power().unwrap_or(0),
+        )
+    } else {
+        (none, 0)
+    };
     // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776
     // in `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
     let properties: Vec<(i32, i32)> = item
@@ -73,27 +94,28 @@ pub(super) fn item_template(
     let base_item = item.base_item().unwrap_or(0);
     let material = item.material().unwrap_or(0);
     let byte = |v: Option<u8>| i32::from(v.unwrap_or(0));
-    Some(paragon_core::game::items::ItemTemplate {
+    paragon_core::game::items::ItemTemplate {
         base_item,
         variation: byte(item.model_variation()),
         material,
         material_progress: item.material_progress().unwrap_or(0),
-        // No item template of the install has a StackSize: one.
-        stack: 1,
+        stack: item.stack_size().unwrap_or(1),
         tag: item.tag().unwrap_or_default(),
         cost: item.cost().unwrap_or(0),
+        droppable: byte(item.droppable()) != 0,
+        stealable: byte(item.stealable()) != 0,
         plot: byte(item.plot()) != 0,
         unique: byte(item.unique()) != 0,
-        damaged: byte(item.damaged()) != 0,
+        damaged: byte(item.damaged()),
         heraldry: byte(item.heraldry()),
         ability: item.ability_id().unwrap_or(-1),
-        script: item.script().unwrap_or_default(),
-        locals: crate::templates::locals_of(&item.var_table()),
+        script: script.script,
+        locals: script.locals,
         properties,
         on_hit,
         crafting_recipe: item.crafting_recipe_id().unwrap_or(0),
         sub_group: item.inv_subgroup().unwrap_or(0),
-    })
+    }
 }
 
 /// A creature's `.utc` items: each Equip_ItemList entry's slot its struct ID, its set its

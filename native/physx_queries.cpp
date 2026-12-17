@@ -30,6 +30,8 @@
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
 
 namespace paragon::physics
 {
@@ -183,179 +185,126 @@ bool Overlap(const Capsule &capsule, const PxGeometry &target, const PxTransform
            PxGeometryQuery::overlap(moving.geometry, moving.pose, target, pose);
 }
 
-std::optional<RayHit> Raycast(const Point &from, const Point &unit, float least, float most,
-                              const PxGeometry &geometry, const PxTransform &pose)
+// The authored normal of a mesh's triangle the ray met, and whether the ray met its back.
+std::pair<PxVec3, bool> TriangleNormal(const PxTriangleMeshGeometry &mesh, const PxTransform &pose, PxU32 face,
+                                       const PxVec3 &direction)
 {
-    const auto runtime = GetRuntime();
-    const auto origin = Vector(from), direction = Vector(unit);
-    if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || most <= least)
-        return std::nullopt;
-    const bool mesh = geometry.getType() == PxGeometryType::eTRIANGLEMESH;
-    std::optional<RayHit> result;
-    auto keep = [&](const PxGeomRaycastHit &hit, float distance, bool reverse) {
-        if (distance < least || distance > most || (result && distance >= result->distance))
-            return;
-        auto normal = hit.normal;
-        bool back = reverse;
-        if (mesh)
-        {
-            PxTriangle triangle;
-            PxMeshQuery::getTriangle(static_cast<const PxTriangleMeshGeometry &>(geometry), pose, hit.faceIndex,
-                                     triangle);
-            triangle.normal(normal);
-            back = normal.dot(direction) > 0;
-        }
-        // GroundHeight uses the upper normal, while cursor filtering needs the
-        // authored face orientation before that flip (0x00685430; #285).
-        if (normal.z < 0)
-            normal = -normal;
-        result = RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal), back};
-    };
-    PxGeomRaycastHit hit;
-    const auto flags = PxHitFlag::eDEFAULT | PxHitFlag::eMESH_BOTH_SIDES;
-    if (PxGeometryQuery::raycast(origin + direction * least, direction, geometry, pose, most - least, flags, 1, &hit))
-    {
-        // A solid containing the origin reports an artificial t=0 hit rather
-        // than its exit. The reverse SDK ray below supplies the real exit.
-        if (mesh || hit.distance > 0)
-            keep(hit, least + hit.distance, false);
-    }
-    if (!mesh)
-    {
-        PxBounds3 bounds;
-        if (PxGeometryQuery::computeGeomBounds(bounds, geometry, pose))
-        {
-            // Keep the reverse origin just beyond this shape, rather than at
-            // an unbounded ground ray's far end, to avoid subtracting 100 km
-            // float distances to recover a centimetre-scale contact.
-            const float far = PxMin(most, (bounds.getCenter() - origin).dot(direction) +
-                                              bounds.getExtents().dot(direction.abs()) + 0.01F);
-            if (far > least &&
-                PxGeometryQuery::raycast(origin + direction * far, -direction, geometry, pose, far - least,
-                                         PxHitFlag::eDEFAULT, 1, &hit) &&
-                hit.distance > 0)
-                keep(hit, far - hit.distance, true);
-        }
-    }
-    return result;
+    PxTriangle triangle;
+    PxMeshQuery::getTriangle(mesh, pose, face, triangle);
+    PxVec3 normal;
+    triangle.normal(normal);
+    return {normal, normal.dot(direction) > 0};
 }
 
-void RaycastAll(const Point &from, const Point &unit, float least, float most, bool frontOnly,
-                const PxGeometry &geometry, const PxTransform &pose,
-                void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx)
+// Improvement over the exe: the runtime is PhysX 5, not the 32-bit Ageia 2.8 the exe ships (A72); its answers are
+// shaped here to 2.8.1's.
+// One shape's answer to a scene ray, as the shapes of the game's SDK answer it (PhysXCore.dll 2.8.1.21: the game asks
+// for SDK 0x2080100, NxCreatePhysicsSDK at 0x008194A6; PhysicsScene::RaycastClosestSegment 0x0082DEB0 casts
+// NxScene::raycastClosestShape and RaycastAllSegment 0x0082E420 raycastAllShapes, both over NX_ALL_SHAPES, and each
+// asks the shape's own raycast):
+// - a mesh (TriangleMeshShape::raycast 0x100F7CF0): its nearest triangle, the back faces culled unless the shape has
+//   NX_MESH_DOUBLE_SIDED (the ray collider's culling is the mesh flags' bit 1 inverted, 0x100F802F..0x100F8045);
+// - a box (BoxShape::raycast 0x1003A060): where the ray enters it, and nothing where the ray starts inside it
+//   (NxRayAABBIntersect2 0x1017A440 answers 0 for an origin within the bounds on every axis, 0x1017A602..0x1017A619,
+//   and the shape answers false, 0x1003A41A);
+// - a sphere (SphereShape::raycast 0x100DE2E0) or a capsule (CapsuleShape::raycast 0x1003ECB0): where the ray enters
+//   it, or the ray's start itself where that is inside (the ray-sphere test 0x101743E0 writes the origin and time 0,
+//   0x1017442F..0x10174455; a capsule's nearer root below 0 is taken as 0, 0x1003F03F), the normal then from the
+//   sphere's centre (0x100DE611) or the nearest point of the capsule's axis (0x1003F0C8) to the start.
+std::optional<RayHit> Raycast(const Point &from, const Point &unit, float most,
+                              const PxGeometry &geometry, const PxTransform &pose, bool doubleSided)
 {
     const auto runtime = GetRuntime();
     const auto origin = Vector(from), direction = Vector(unit);
-    if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || most <= least)
-        return;
-    const bool mesh = geometry.getType() == PxGeometryType::eTRIANGLEMESH;
-    auto emit = [&](const PxGeomRaycastHit &hit, float distance, bool reverse, std::uint32_t sub) {
-        if (distance < least || distance > most)
-            return;
-        auto normal = hit.normal;
-        bool back = reverse;
-        if (mesh)
-        {
-            PxTriangle triangle;
-            PxMeshQuery::getTriangle(static_cast<const PxTriangleMeshGeometry &>(geometry), pose, hit.faceIndex,
-                                     triangle);
-            triangle.normal(normal);
-            back = normal.dot(direction) > 0;
-        }
-        if (frontOnly && back)
-            return;
-        if (normal.z < 0)
-            normal = -normal;
-        visit(RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal), back}, sub, ctx);
-    };
-    if (mesh)
-    {
-        PxHitFlags flags = PxHitFlag::eDEFAULT | PxHitFlag::eMESH_MULTIPLE;
-        if (!frontOnly)
-            flags |= PxHitFlag::eMESH_BOTH_SIDES;
-        constexpr PxU32 kStackHits = 64;
-        constexpr PxU32 kMaxHits = 65536;
-        PxGeomRaycastHit stack[kStackHits];
-        std::vector<PxGeomRaycastHit> overflow;
-        PxGeomRaycastHit *raw = stack;
-        PxU32 count = PxGeometryQuery::raycast(origin + direction * least, direction, geometry, pose, most - least,
-                                               flags, kStackHits, stack);
-        if (count == kStackHits)
-        {
-            overflow.resize(kStackHits * 2);
-            for (;;)
-            {
-                count = PxGeometryQuery::raycast(origin + direction * least, direction, geometry, pose, most - least,
-                                                 flags, static_cast<PxU32>(overflow.size()), overflow.data());
-                if (count < overflow.size() || overflow.size() >= kMaxHits)
-                    break;
-                overflow.resize(std::min<std::size_t>(overflow.size() * 2, kMaxHits));
-            }
-            raw = overflow.data();
-        }
-        if (count == 0)
-            return;
-        if (count == 1)
-        {
-            emit(raw[0], least + raw[0].distance, false, raw[0].faceIndex);
-            return;
-        }
-        // PhysX's eMESH_MULTIPLE tests triangles independently, so a ray grazing a shared edge or vertex of one mesh
-        // reports both adjacent triangles at the same distance. Sort in-place and collapse same-side seam duplicates
-        // within this mesh while keeping distinct walls and opposite-side faces.
-        std::sort(raw, raw + count, [](const PxGeomRaycastHit &a, const PxGeomRaycastHit &b) {
-            return a.distance != b.distance ? a.distance < b.distance : a.faceIndex < b.faceIndex;
-        });
-        bool hasLast[2] = {false, false};
-        float lastDist[2] = {0.0F, 0.0F};
-        for (PxU32 i = 0; i < count; ++i)
-        {
-            const float distance = least + raw[i].distance;
-            if (distance < least || distance > most)
-                continue;
-            PxTriangle triangle;
-            PxMeshQuery::getTriangle(static_cast<const PxTriangleMeshGeometry &>(geometry), pose, raw[i].faceIndex,
-                                     triangle);
-            PxVec3 normal;
-            triangle.normal(normal);
-            const bool back = normal.dot(direction) > 0;
-            if (frontOnly && back)
-                continue;
-            const int side = back ? 1 : 0;
-            const float tol = 1e-5F * std::max(1.0F, distance);
-            if (hasLast[side] && distance - lastDist[side] <= tol)
-                continue;
-            hasLast[side] = true;
-            lastDist[side] = distance;
-            if (normal.z < 0)
-                normal = -normal;
-            visit(RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal), back}, raw[i].faceIndex,
-                  ctx);
-        }
-        return;
-    }
+    if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || !(most > 0))
+        return std::nullopt;
+    const auto type = geometry.getType();
     PxGeomRaycastHit hit;
-    if (PxGeometryQuery::raycast(origin + direction * least, direction, geometry, pose, most - least,
-                                 PxHitFlag::eDEFAULT, 1, &hit) &&
-        hit.distance > 0)
+    const PxHitFlags flags = doubleSided ? PxHitFlag::eDEFAULT | PxHitFlag::eMESH_BOTH_SIDES : PxHitFlag::eDEFAULT;
+    if (!PxGeometryQuery::raycast(origin, direction, geometry, pose, most, flags, 1, &hit))
+        return std::nullopt;
+    auto normal = hit.normal;
+    if (type == PxGeometryType::eTRIANGLEMESH)
     {
-        emit(hit, least + hit.distance, false, 0);
+        bool back;
+        std::tie(normal, back) =
+            TriangleNormal(static_cast<const PxTriangleMeshGeometry &>(geometry), pose, hit.faceIndex, direction);
+        if (back && !doubleSided)
+            return std::nullopt;
     }
-    if (!frontOnly)
+    else if (hit.distance <= 0)
     {
-        PxBounds3 bounds;
-        if (PxGeometryQuery::computeGeomBounds(bounds, geometry, pose))
+        // The start is inside the solid: modern PhysX answers distance 0 for every kind.
+        if (type == PxGeometryType::eBOX)
+            return std::nullopt;
+        auto nearest = pose.p;
+        if (type == PxGeometryType::eCAPSULE)
         {
-            const float far = PxMin(most, (bounds.getCenter() - origin).dot(direction) +
-                                              bounds.getExtents().dot(direction.abs()) + 0.01F);
-            if (far > least &&
-                PxGeometryQuery::raycast(origin + direction * far, -direction, geometry, pose, far - least,
-                                         PxHitFlag::eDEFAULT, 1, &hit) &&
-                hit.distance > 0)
-            {
-                emit(hit, far - hit.distance, true, 1);
-            }
+            // Modern PhysX capsules run along local x.
+            const auto half = pose.q.rotate(PxVec3(static_cast<const PxCapsuleGeometry &>(geometry).halfHeight, 0, 0));
+            const float length = (half * 2.0F).magnitudeSquared();
+            const float along = length > 0 ? PxClamp((origin - (pose.p - half)).dot(half * 2.0F) / length, 0.0F, 1.0F)
+                                           : 0.0F;
+            nearest = pose.p - half + half * 2.0F * along;
         }
+        normal = (origin - nearest).getNormalized();
+    }
+    return RayHit{hit.distance, ToPoint(origin + direction * hit.distance), ToPoint(normal)};
+}
+
+// Every triangle of a mesh shape a ray meets, each as Raycast answers it.
+void RaycastMesh(const Point &from, const Point &unit, float most, bool doubleSided,
+                 const PxTriangleMeshGeometry &geometry, const PxTransform &pose,
+                 void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx)
+{
+    const auto runtime = GetRuntime();
+    const auto origin = Vector(from), direction = Vector(unit);
+    if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || !(most > 0))
+        return;
+    PxHitFlags flags = PxHitFlag::eDEFAULT | PxHitFlag::eMESH_MULTIPLE;
+    if (doubleSided)
+        flags |= PxHitFlag::eMESH_BOTH_SIDES;
+    constexpr PxU32 kStackHits = 64;
+    constexpr PxU32 kMaxHits = 65536;
+    PxGeomRaycastHit stack[kStackHits];
+    std::vector<PxGeomRaycastHit> overflow;
+    PxGeomRaycastHit *raw = stack;
+    PxU32 count = PxGeometryQuery::raycast(origin, direction, geometry, pose, most, flags,
+                                           kStackHits, stack);
+    if (count == kStackHits)
+    {
+        overflow.resize(kStackHits * 2);
+        for (;;)
+        {
+            count = PxGeometryQuery::raycast(origin, direction, geometry, pose, most, flags,
+                                             static_cast<PxU32>(overflow.size()), overflow.data());
+            if (count < overflow.size() || overflow.size() >= kMaxHits)
+                break;
+            overflow.resize(std::min<std::size_t>(overflow.size() * 2, kMaxHits));
+        }
+        raw = overflow.data();
+    }
+    // PhysX's eMESH_MULTIPLE tests triangles independently, so a ray grazing a shared edge or vertex of one mesh
+    // reports both adjacent triangles at the same distance. Sort in-place and collapse same-side seam duplicates
+    // within this mesh while keeping distinct walls and opposite-side faces.
+    std::sort(raw, raw + count, [](const PxGeomRaycastHit &a, const PxGeomRaycastHit &b) {
+        return a.distance != b.distance ? a.distance < b.distance : a.faceIndex < b.faceIndex;
+    });
+    bool hasLast[2] = {false, false};
+    float lastDist[2] = {0.0F, 0.0F};
+    for (PxU32 i = 0; i < count; ++i)
+    {
+        const float distance = raw[i].distance;
+        auto [normal, back] = TriangleNormal(geometry, pose, raw[i].faceIndex, direction);
+        if (distance > most || (back && !doubleSided))
+            continue;
+        const int side = back ? 1 : 0;
+        const float tol = 1e-5F * std::max(1.0F, distance);
+        if (hasLast[side] && distance - lastDist[side] <= tol)
+            continue;
+        hasLast[side] = true;
+        lastDist[side] = distance;
+        visit(RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal)}, raw[i].faceIndex, ctx);
     }
 }
 
@@ -914,7 +863,8 @@ bool Mesh::Overlaps(const Capsule &capsule, const Pose &pose) const
     return Overlap(capsule, geometry, Transform(pose));
 }
 
-bool Mesh::MeetsBox(const Point &centre, const Point &halfExtents, const Pose &pose) const
+bool Mesh::MeetsCapsuleAndBox(const Capsule &capsule, const Point &centre, const Point &halfExtents,
+                              std::span<const std::uint32_t> shapeOf, const Pose &pose) const
 {
     const auto runtime = GetRuntime();
     // PhysX 5's box takes positive half sizes; 2.8's AABB test takes a flat one too. A half size of 0 (a capsule of no
@@ -922,25 +872,46 @@ bool Mesh::MeetsBox(const Point &centre, const Point &halfExtents, const Pose &p
     const auto positive = [](float h) { return std::max(h, std::numeric_limits<float>::min()); };
     const physx::PxBoxGeometry box(positive(halfExtents[0]), positive(halfExtents[1]), positive(halfExtents[2]));
     const physx::PxTransform at(Vector(centre));
+    const PxCapsule moving(capsule);
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
     const physx::PxTransform placed = Transform(pose);
-    return box.isValid() && at.isValid() && placed.isValid() &&
-           physx::PxGeometryQuery::overlap(box, at, geometry, placed);
+    if (!box.isValid() || !at.isValid() || !placed.isValid() || !moving.geometry.isValid() || !moving.pose.isValid())
+        return false;
+    // The shapes whose triangles a volume meets, by the cooked triangles' original order (the cooking's remap table).
+    const auto *remap = impl_->mesh->getTrianglesRemap();
+    const auto shapes = [&](const physx::PxGeometry &volume, const physx::PxTransform &where) {
+        std::vector<std::uint32_t> met;
+        physx::PxU32 faces[256];
+        bool overflow = true;
+        for (physx::PxU32 start = 0; overflow; start += 256)
+        {
+            const auto n =
+                physx::PxMeshQuery::findOverlapTriangleMesh(volume, where, geometry, placed, faces, 256, start, overflow);
+            for (physx::PxU32 i = 0; i < n; ++i)
+                met.push_back(shapeOf.empty() ? 0 : shapeOf[remap ? remap[faces[i]] : faces[i]]);
+        }
+        std::ranges::sort(met);
+        return met;
+    };
+    const auto byCapsule = shapes(moving.geometry, moving.pose);
+    return !byCapsule.empty() && std::ranges::any_of(shapes(box, at), [&](std::uint32_t shape) {
+               return std::ranges::binary_search(byCapsule, shape);
+           });
 }
 
-std::optional<RayHit> Mesh::Ray(const Point &from, const Point &unit, float least, float most,
-                              const Pose &pose) const
+std::optional<RayHit> Mesh::Ray(const Point &from, const Point &unit, float most, bool doubleSided,
+                                const Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
-    return Raycast(from, unit, least, most, geometry, Transform(pose));
+    return Raycast(from, unit, most, geometry, Transform(pose), doubleSided);
 }
 
-void Mesh::RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly,
+void Mesh::RayAll(const Point &from, const Point &unit, float most, bool doubleSided,
                   void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx,
                   const Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
-    RaycastAll(from, unit, least, most, frontOnly, geometry, Transform(pose), visit, ctx);
+    RaycastMesh(from, unit, most, doubleSided, geometry, Transform(pose), visit, ctx);
 }
 
 std::optional<SweepHit> Mesh::Sweep(const Capsule &capsule, const Point &motion,
@@ -968,21 +939,12 @@ bool Overlaps(const Capsule &capsule, Kind kind, const Point &dimensions, float 
     return target && Overlap(capsule, target->geometry.any(), target->pose);
 }
 
-std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most,
+std::optional<RayHit> Ray(const Point &from, const Point &unit, float most,
                           Kind kind, const Point &dimensions, float radius, float height,
                           const Pose &pose)
 {
     const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
-    return target ? Raycast(from, unit, least, most, target->geometry.any(), target->pose) : std::nullopt;
-}
-
-void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, Kind kind,
-            const Point &dimensions, float radius, float height, const Pose &pose,
-            void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx)
-{
-    const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
-    if (target)
-        RaycastAll(from, unit, least, most, frontOnly, target->geometry.any(), target->pose, visit, ctx);
+    return target ? Raycast(from, unit, most, target->geometry.any(), target->pose, false) : std::nullopt;
 }
 
 std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Capsule &other)

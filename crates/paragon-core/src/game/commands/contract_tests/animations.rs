@@ -595,6 +595,23 @@ fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
     }
 }
 
+/// PlayAnimation (0x007A4390) skips setup when the saved flag 0 is set. The object's loader has already
+/// started its looping animation, so only the remaining time and the exit belong to this command.
+#[test]
+fn a_restored_loop_runs_to_its_exit_without_a_second_play() {
+    let (mut before, c) = player();
+    script_play(&mut before, c, PRAY, 3, true, true);
+    before.frame(TICK_MS);
+    before.frame(100.0);
+    let (queue, current, steps) = before.w.saved_commands(c, &|_, _| None);
+    let (mut after, restored) = player();
+    after.w.load_commands(restored, current.as_ref(), &queue, steps);
+    assert_eq!(after.current(restored), PLAY_ANIMATION);
+    let result = shown(&mut after, restored);
+    assert_eq!(result.result, SUCCESSFUL);
+    assert_eq!(rows(&result), [(RISE, Blend::ExitClip, false)]);
+}
+
 /// When a load gives back a play under way, the PlayAnimation sub-action shall go on with the lead its record holds: a
 /// one-shot saved with its lead cleared hands on whole at 3.0. [`CurrentActionQueue::Read` 0x00747100; 0x007A4390 reads
 /// int 5 each step]
@@ -610,7 +627,7 @@ fn a_loaded_play_goes_on_with_its_records_lead() {
         .into(),
         ..Subaction::default()
     };
-    let mut p = PlayingAnimation::read(&record);
+    let mut p = PlayingAnimation::decode_play(&record.data);
     assert_eq!((p.phase(), p.lead()), (Some(0), 0));
     let clip = |row: i32| CLIPS.iter().find(|r| r.0 == row).map_or(0.0, |r| r.1);
     let step = |row: i32| CLIPS.iter().find(|r| r.0 == row).map_or(0.0, |r| r.2);
@@ -627,6 +644,7 @@ fn a_loaded_play_goes_on_with_its_records_lead() {
     assert_eq!(
         next,
         crate::game::commands::animation::AnimationStep::Run {
+            first: None,
             play: Some(PRAY),
             seconds: clip(PRAY),
             blend: Blend::TRANSITION
@@ -1151,8 +1169,11 @@ fn an_interactions_enter_alone_is_placed_against_its_partner() {
             (GET_UP, Blend::ExitClip, false)
         ]
     );
-    assert_eq!(body.placed.iter().map(|(row, ..)| *row).collect::<Vec<_>>(), [SIT_DOWN]);
-    assert!(body.partner_played.is_empty());
+    assert_eq!(
+        s.w.creature(c).unwrap().root_motion.end_ms(),
+        101,
+        "the placed enter's minimum duration"
+    );
 }
 
 /// When InteractWithObject changes an interaction under way, the sync animation shall take the change at its next run:
@@ -1236,11 +1257,11 @@ fn an_actors_step_plays_the_other_sides_clip_on_a_creature_partner() {
     );
     s.frames(2);
     assert_eq!(rows_played(&s, giver), [EMBRACE_GIVEN]);
-    let on_partner: Vec<(u32, i32)> = s.bodies[&giver]
-        .partner_played
-        .iter()
-        .map(|(partner, row, ..)| (*partner, *row))
-        .collect();
+    let on_partner: Vec<_> =
+        s.w.told_iter::<crate::animation::play::Played>()
+            .filter(|p| p.object == taker)
+            .map(|p| (p.object, p.row))
+            .collect();
     assert_eq!(on_partner, [(taker, EMBRACE_TAKEN)]);
 }
 
@@ -1260,7 +1281,7 @@ fn an_actor_already_showing_its_clip_plays_neither_side_again() {
     );
     let time = lasted(&mut s, taker);
     assert!(s.bodies[&taker].played.is_empty());
-    assert!(s.bodies[&taker].partner_played.is_empty());
+    assert!(rows_played(&s, giver).is_empty());
     assert!((EMBRACE_SECONDS..=EMBRACE_SECONDS + slack(1)).contains(&time), "{time}");
     assert_eq!(s.completes(taker), [(INTERACT, SUCCESSFUL)]);
 }
@@ -1346,8 +1367,8 @@ fn an_interactions_readied_clips_are_its_sides_cells() {
 }
 
 /// When an actor's interaction with a creature waits or is under way, the interact command shall ready the partner the
-/// other side's clips, and none for the partner's own step. [0x007A6EA0: the partner's play from the actor's step, CALL
-/// 0x007A7206]
+/// other side's clips, and none for another command, a partner that is no creature, or the actor itself. [0x007A6EA0:
+/// the partner's play from the actor's step, CALL 0x007A7206]
 #[test]
 fn an_actors_partner_is_readied_the_other_sides_clips() {
     const ROWS: Tables = Tables {
@@ -1372,19 +1393,31 @@ fn an_actors_partner_is_readied_the_other_sides_clips() {
         flags,
         ..CommandData::default()
     };
-    w.orders_mut(actor).unwrap().commands.push_back(command);
+    let is_creature = |id| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
     assert_eq!(
-        partner_rows(&w, actor, &ROWS),
+        partner_rows(&ROWS, actor, &command, is_creature),
         Some((partner, vec![701, 703])),
         "the initiator's partner: Sync"
     );
     assert_eq!(
-        partner_rows(&w, partner, &ROWS),
+        partner_rows(&ROWS, actor, &command, |_| false),
         None,
-        "the partner's own step readies nothing"
+        "a partner that is no creature"
     );
-    w.orders_mut(actor).unwrap().commands[0].objects = vec![actor];
-    assert_eq!(partner_rows(&w, actor, &ROWS), None, "the actor itself");
+    let walk = CommandData {
+        kind: crate::game::commands::MOVE_TO_LOCATION,
+        ..command.clone()
+    };
+    assert_eq!(partner_rows(&ROWS, actor, &walk, is_creature), None, "another command");
+    let alone = CommandData {
+        objects: vec![actor],
+        ..command
+    };
+    assert_eq!(
+        partner_rows(&ROWS, actor, &alone, is_creature),
+        None,
+        "the actor itself"
+    );
 }
 
 /// When a phase is begun, the sync animation shall play its side's cell on the actor and the other's on a creature
@@ -1525,4 +1558,13 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         assert!(!crate::test_support::snapped(&w, o), "{status}: no snap");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
     }
+}
+
+#[test]
+fn audit_ai_full_lead_plays_both_clips() {
+    // PlayAnimation 0x007A4390 plays the first row before testing RemainingMs against the lead.
+    let (mut s, c) = player();
+    engine_play(&mut s, c, &[WAVE, 1, 0, 1, RISE, 1000]);
+    let plays = shown(&mut s, c).plays;
+    assert_eq!(plays.iter().map(|p| p.row).collect::<Vec<_>>(), [WAVE, RISE]);
 }

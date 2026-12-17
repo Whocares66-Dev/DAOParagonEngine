@@ -56,20 +56,6 @@ fn get_area_0x00655000_reads_a_held_items_own_area() {
     );
 }
 
-/// `UserTogglePauseMessage` (0x006403C0) in a paused training mode whose step waits for 1069: the toggle asks for
-/// the unpause (0x006403D6 SETZ) with byPlayer 1 (0x006403C7), so SetPaused sends the step its event (0x005D67CF),
-/// which genev_tutorial hears before the call returns, and the game goes on.
-#[test]
-fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
-    let mut r = Bench::new();
-    r.training(crate::world::TRAINING_UNPAUSE, None);
-    r.w.set_paused(true);
-    let pause = !r.w.paused();
-    assert!(r.with(|f| user_set_paused(&mut f.game, pause)));
-    assert!(!r.w.paused());
-    assert_eq!(r.tutorial_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
-}
-
 /// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it
 /// asks for the controlled creature and, there being one (0x006932F8), runs genev_tutorial on it at once, before
 /// the call returns: the script's event targets the creature (DeliverEventScript gives an untargeted event its
@@ -80,8 +66,8 @@ fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
 #[test]
 fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once() {
     let mut r = Bench::new();
-    let hero = r.training(1069, None);
-    r.w.set_paused(true);
+    let hero = r.training(1069, 0);
+    r.w.set_paused(true, false);
     let queued = r.w.queue_len();
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert!(!r.w.paused());
@@ -92,9 +78,9 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
     assert_eq!(r.w.queue_len(), queued, "delivered inside the call, not queued");
 
     let mut r = Bench::new();
-    r.training(1069, None);
+    r.training(1069, 0);
     r.w.party_state_mut().selection.put(&[]);
-    r.w.set_paused(true);
+    r.w.set_paused(true, false);
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert_eq!(
         r.tutorial_int("kind"),
@@ -104,14 +90,14 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
 
     // No training mode: the unpause is not the training's, and nothing is sent.
     let mut r = Bench::new();
-    r.training(1069, None);
+    r.training(1069, 0);
     r.w.interface_mut().training_mode = 0;
-    r.w.set_paused(true);
+    r.w.set_paused(true, false);
     assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert_eq!(r.tutorial_int("kind"), None);
     // A step awaiting another type hears nothing of an equip.
     let mut r = Bench::new();
-    let hero = r.training(1070, None);
+    let hero = r.training(1070, 0);
     let sword = r.item_of(SWORD);
     assert!(r.equip_item(hero, sword, 0, -1));
     assert_eq!(r.tutorial_int("kind"), None);

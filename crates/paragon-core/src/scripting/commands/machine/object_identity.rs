@@ -54,15 +54,8 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn get_res_ref(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let resref = match self.game.world.get(object) {
-            // The wide string at +0x1CC, the resref the creature was loaded from (CCCreature::LoadTemplate 0x006A27B0:
-            // ResRef::ToCString). A pooled creature was made by CreatePoolCreatures from the pool's resource as given,
-            // extension and all.
-            Some(o) if o.kind.has_script_state() => self
-                .game
-                .world
-                .creature(object)
-                .and_then(|c| c.pool.as_ref())
-                .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
+            // The wide string at +0x1CC, independent of any pool reference (0x00659595).
+            Some(o) if o.kind.has_script_state() => o.resref.clone(),
             // An object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by its type byte alone, an area's
             // (4, slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the party, a world map and a pin are none
             // of these: the empty resref (`JNZ 0x00659641` at 0x006595EA), as an id of nothing.

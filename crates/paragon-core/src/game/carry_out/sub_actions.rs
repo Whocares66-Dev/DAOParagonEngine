@@ -22,8 +22,9 @@ mod codec;
 mod list;
 mod start;
 
+pub use codec::loaded;
 pub use list::SubActionList;
-pub use start::{loaded, queue_temporary_trees_removal, started};
+pub use start::{queue_temporary_trees_removal, started};
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::interact::Interacting;
@@ -38,7 +39,7 @@ use crate::game::commands::{
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
 use crate::game::swing::AttackOrder;
-use crate::game::swing::carry_out::{AttackApproach, Strike};
+use crate::game::swing::carry_out::Strike;
 use crate::world::World;
 use crate::world::properties::TreeOrder;
 
@@ -66,8 +67,9 @@ pub enum SubAction {
     /// Sub-actions 42, 40 and 39, `CSSubActionHandler::TurnToward` 0x007A51F0 behind each: a turn where the owner
     /// stands.
     Turn(Turning),
-    /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0).
-    UseObject { target: u32 },
+    /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0) with `action` (its
+    /// int 0), both of the copy of its command's data `Commands::UseObjectStart` (0x00745920) gives it.
+    UseObject { target: u32, action: i32 },
     /// Sub-action 12, `CSSubActionHandler::Talk` 0x007A3700: the dialogue event given to `target` (its object 0) a step
     /// after its first run (`waited`, its flag 0).
     Talk { target: u32, waited: bool },
@@ -92,29 +94,31 @@ pub enum SubAction {
     SwitchWeaponSet { set: i32 },
     /// Sub-action 51, `CSSubActionHandler::ExecuteEffect` 0x007AAC10: an effect's pose, which the effects carry out and
     /// end; `kept` the record a load put back, which a save writes again while the same effect shows.
-    ExecuteEffect { kept: Option<Box<Subaction>> },
+    ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each
     /// frame and ends (`crate::ai::drive`).
     Drive,
-    /// A swing (1), a shot (2), a side turn attack (13) or a conjure (7) that a load put back with its set-up done
+    /// A swing (1), a shot (2) or a side turn attack (13) of an attack that a load put back with its set-up done
     /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`
     /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
     /// dev/SAVES.md :98). `kind` is its type.
     CountedDown { kind: u32 },
-    /// Sub-action 4 or 15 of an attack, its approach (`ApproachMelee` 0x007AA560, `ApproachRanged` 0x007AA200).
-    AttackApproach(Box<AttackApproach>),
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),
+    /// The wait between Aim and Fire in a restored ranged attack or ability.
+    AimWait,
     /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
     AttackTurn { order: AttackOrder, turning: bool },
     /// Sub-action 1, 2 or 13 of an attack, its blow.
     Strike(Box<Strike>),
-    /// A step of a use of an ability (4, 15 or 14; 39 or 40; 50; 7; 8).
+    /// A step of a use of an ability after its approach (39 or 40; 50; 7; 8).
     Use(Box<UseAbility>),
-    /// A use of an ability a load put back with no conjure set up: its start runs again at its first run
-    /// ([`crate::game::carry_out::step`]), as the use's state (its row, its conjure's timing and effect) is not in the
-    /// save's records. `first` is the saved list's first type, which a save writes again.
-    BeginAgain { first: u32 },
+    /// A step of a use of an ability a load put back (`CurrentActionQueue::Read` 0x00747100 appends each as saved), of
+    /// the saved type `kind`: at its first run the use's state is made from the command under way and the step goes on
+    /// as that use's [`SubAction::Use`] (`crate::game::carry_out::step::use_ability::resume`).
+    Resume { kind: u32 },
+    /// Saved record without a handler. Retain it in sequence and fail when the dispatcher reaches it.
+    Unsupported { kind: u32 },
 }
 
 /// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
@@ -168,18 +172,19 @@ impl SubAction {
             Self::SwitchWeaponSet { .. } => SUBACTION_SWITCH_WEAPON_SET,
             Self::ExecuteEffect { .. } => SUBACTION_EXECUTE_EFFECT,
             Self::Drive => SUBACTION_DRIVE,
-            Self::AttackApproach(step) => step.number(),
+            Self::AimWait => crate::game::commands::SUBACTION_AIM_WAIT,
             Self::AttackPrepare(_) => crate::game::commands::SUBACTION_PENDING,
             Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
             Self::Strike(strike) => strike.kind.number(),
             Self::Use(step) => step.number(),
-            Self::CountedDown { kind } | Self::BeginAgain { first: kind } => *kind,
+            Self::CountedDown { kind } | Self::Resume { kind } | Self::Unsupported { kind } => *kind,
         }
     }
 }
 
-/// One step on the list: its kind, its byte that keeps it from a soft clear, and its time (the exe's record
-/// `SubAction`, 0x20 bytes: +4 the byte, +0xC the time spent, +0x14 the length; a length of 0 is untimed).
+/// One step on the list: its kind, its byte that keeps it from a soft clear, its time and the rest of its record (the
+/// exe's `SubAction`, 0x20 bytes: +4 the byte, +0x8 the interruptable byte, +0xC the time spent, +0x10 the last time,
+/// +0x14 the length, +0x18 the start delay, +0x1C the data; a length of 0 is untimed).
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub action: SubAction,
@@ -190,6 +195,12 @@ pub struct Entry {
     pub spent_ms: i32,
     /// Its length in milliseconds (+0x14); 0 is untimed, and the runner counts no time against it.
     pub length_ms: i32,
+    /// The record as a load read it (`SubAction::Read` 0x00744FC0), a new step's empty: the interruptable byte, the
+    /// last time and the start delay no handler here writes, and the data under what the step writes of its own; a
+    /// save writes them back (`SubAction::Write` 0x00743C70).
+    pub record: Subaction,
+    /// Until the first run after load, preserve even absent slots and non-boolean flag words verbatim.
+    pub(crate) write_payload: bool,
 }
 
 impl Entry {
@@ -200,6 +211,8 @@ impl Entry {
             uninterruptible,
             spent_ms: 0,
             length_ms: 0,
+            record: Subaction::default(),
+            write_payload: true,
         }
     }
 
@@ -220,6 +233,17 @@ impl Entry {
     pub fn remaining_ms(&self) -> i32 {
         if self.length_ms > 0 {
             self.length_ms - self.spent_ms
+        } else {
+            0
+        }
+    }
+
+    /// RunCurrentCommand (0x0073CB60) spends a positive start delay only on a timed action.
+    fn spend_delay(&mut self, step_ms: i32) -> i32 {
+        let delay = self.record.delay_ms;
+        if delay > 0 && self.length_ms > 0 {
+            self.record.delay_ms = (delay - step_ms).max(0);
+            delay
         } else {
             0
         }
@@ -274,12 +298,14 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
     let mut answer = Answer::Done;
     let mut used = 0;
     loop {
-        if step_ms <= used {
-            return answer;
-        }
-        let Some(mut entry) = runs.world().orders_mut(object).and_then(|o| o.sub_actions.take_front()) else {
+        let Some((index, mut entry)) = runs
+            .world()
+            .orders_mut(object)
+            .and_then(|o| o.sub_actions.take_ready(&mut used, step_ms.max(0)))
+        else {
             return answer;
         };
+        entry.write_payload = true;
         let counted = entry.count(used, step_ms);
         let ran = runs.run(&mut entry);
         let released = runs.world().orders_mut(object).is_none_or(|o| o.sub_actions.end_run());
@@ -292,7 +318,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         match ran {
             Answer::GoingOn => {
                 if let Some(o) = runs.world().orders_mut(object) {
-                    o.sub_actions.put_back(entry);
+                    o.sub_actions.resume_at(index, entry, step_ms);
                 }
                 return Answer::GoingOn;
             }

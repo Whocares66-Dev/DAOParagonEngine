@@ -1,10 +1,7 @@
 //! Read and animate the caster’s body.
 
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
-use crate::scripting::performer::{
-    BLEND, Performer,
-    weapons::{play_stance, set_weapon_state},
-};
+use crate::scripting::performer::{BLEND, Performer, weapons::play_stance};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::World;
@@ -25,47 +22,24 @@ pub(in crate::scripting) struct Caster<'a> {
 }
 
 impl Caster<'_> {
-    /// The lengths of the clips the body was given, where it has them: a body with clips answers for the rows it was
-    /// given them for; one with none (no `Performer`) has nothing loaded to say a row is missing by, and its step is
-    /// read from its appearance's trees in the install.
-    pub(super) fn loaded<'l>(&self, lengths: &'l dyn Fn(i32) -> Option<f32>) -> Option<&'l dyn Fn(i32) -> Option<f32>> {
-        self.performer.is_some().then_some(lengths)
-    }
-
     /// The clip of an animation row and its length, where the creature has one loaded.
     pub(in crate::scripting) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.performer.as_ref()?.clips.get(&row).copied()
     }
 
-    /// The events of a cast clip's row (`cast_events`).
-    pub(super) fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
+    /// Cast, Aim and Fire read marks from the clip selected by the current trees, as
+    /// OnAnimationEvent (0x00694EE0) receives them during playback.
+    pub(super) fn cast_events(&self, install: &paragon_assets::Index, row: i32) -> [Option<f32>; 3] {
         self.performer
             .as_ref()
-            .and_then(|p| p.cast_events.get(&row).copied())
-            .unwrap_or_default()
+            .filter(|p| p.clips.contains_key(&row))
+            .and_then(|p| crate::scripting::performer::clips::tree_file(install, p.clips.trees(), row))
+            .map_or([None; 3], |file| super::cast_events(install, &file))
     }
 
     /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
     pub(in crate::scripting) fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
         self.play_with(row, node, repeat, BLEND);
-    }
-
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set ([`set_weapon_state`]: 1 draws, 2
-    /// sheathes).
-    pub(super) fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) {
-        match (self.performer.as_deref_mut(), self.player.as_deref_mut()) {
-            (Some(performer), Some(player)) => {
-                let mode = if drawn { 1 } else { 2 };
-                set_weapon_state(world, performer, player, object, mode, now);
-            }
-            _ => {
-                // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
-                if let Some(o) = world.creature_mut(object) {
-                    o.combat
-                        .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
-                }
-            }
-        }
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 and the attack's `AttackPrepare` (0x007A6150)
@@ -74,19 +48,17 @@ impl Caster<'_> {
     /// trees set to match, where the combat flag +0xB29 is not already the wanted state (0x007A509F, once
     /// `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
     /// 0x007A50CC, [`paragon_core::game::performing::as_asked_trees`]).
-    pub(super) fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, combat_state, has_weapon_set) = world.creature(object).map_or(
-            (drawn, paragon_core::game::combat::combat_data::CombatState::Out, false),
-            |o| {
-                (
-                    o.combat.weapons_drawn(),
-                    o.combat.state(),
-                    // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`.
-                    o.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None,
-                )
-            },
-        );
-        if was == drawn {
+    pub(super) fn full_stance(
+        &mut self,
+        world: &mut World,
+        data: &dyn paragon_core::world::game::Data,
+        object: u32,
+        drawn: bool,
+        now: f32,
+    ) -> Option<f32> {
+        let combat = &world.creature(object)?.combat;
+        if combat.weapons_drawn() == drawn {
+            let has_weapon_set = combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None;
             // 0x007A509F, 0x007A50CC: weapons as asked leave the trees alone where the combat flag already is
             // (`stance_wanted`) or the creature has a weapon set record, else the combat trees follow.
             if let Some(performer) = self.performer.as_deref_mut()
@@ -97,30 +69,8 @@ impl Caster<'_> {
             }
             return None;
         }
-        let overlay = self
-            .performer
-            .as_ref()
-            .and_then(|p| p.upper.and(p.drawing.map(|d| d.1)));
-        if paragon_core::game::performing::stance_already(drawn, was, overlay) {
-            return None;
-        }
-        if let (Some(performer), Some(player), Some(transitions), Some(rows)) = (
-            self.performer.as_deref_mut(),
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) {
-            return play_stance(
-                world,
-                performer,
-                player,
-                transitions,
-                rows,
-                object,
-                drawn,
-                combat_state,
-                now,
-            );
+        if let Some(performer) = self.performer.as_deref_mut() {
+            return play_stance(world, data, performer, object, drawn, now);
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat

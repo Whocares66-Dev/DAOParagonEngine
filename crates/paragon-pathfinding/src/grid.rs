@@ -163,13 +163,6 @@ impl WalkGrid {
             .map(usize::from)
     }
 
-    /// Whether two grids hold the same cells (kinds, counters, the crowding ring): for tests that a stamp lifted is
-    /// back.
-    #[cfg(test)]
-    pub fn same_bytes(&self, other: &Self) -> bool {
-        self.bytes == other.bytes
-    }
-
     /// `Pathfinding::Grid::CellKind` (0x00A49070): a cell's kind, its byte's low four bits (`AND AL, 0xf` at
     /// 0x00A4909F), row-major with the columns the stride (`IMUL` at 0x00A49097). [`OFF_GRID`], 9, for a cell off the
     /// grid (a row or column below 0 or at the count or past it, 0x00A4907F-0x00A49095) and on a grid that holds no
@@ -271,16 +264,13 @@ impl WalkGrid {
     }
 
     /// A cell's middle as IsFree takes it (`Pathfinding::Grid::CellPosition` 0x00A49B70, no trace): the index times the
-    /// cell (+0x30) plus the grid's padding (+0x38) plus the base (0x00A49BA9-0x00A49BC2, on the x87 stack, rounded
-    /// once to a float); off the grid the base corner, the function returning early with it (0x00A49B90-0x00A49BA3).
+    /// cell (+0x30) plus the grid's padding (+0x38) plus the base (0x00A49BA9-0x00A49BC2, at 24-bit precision).
+    /// Off the grid the base corner is returned (0x00A49B90-0x00A49BA3).
     pub fn centre_of(&self, row: i32, column: i32) -> Vec2 {
         if self.index(row, column).is_none() {
             return self.base;
         }
-        let at = |i: i32, base: f32| {
-            (f64::from(i) * f64::from(self.cell) + f64::from(self.padding) + f64::from(base)) as f32
-        };
-        Vec2::new(at(column, self.base.x), at(row, self.base.y))
+        cell_xy(row, column, self.cell, self.padding, self.base)
     }
 
     /// `Pathfinding::Grid::CellPosition` (0x00A49B70) with no trace (`useTrace` 0): the cell's middle as
@@ -347,6 +337,12 @@ impl WalkGrid {
     }
 }
 
+/// Grid::CellPosition's in-bounds XY calculation (0x00A49BA9), shared by level grids and placeable patches.
+pub(super) fn cell_xy(row: i32, column: i32, cell: f32, padding: f32, base: Vec2) -> Vec2 {
+    let at = |i: i32, origin: f32| i as f32 * cell + padding + origin;
+    Vec2::new(at(column, base.x), at(row, base.y))
+}
+
 /// The row or column of `v` on a grid whose cells of side `cell` start at `base`, `padding` inside it (Grid +0x38), as
 /// `Pathfinding::Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it, the index the grid's tests
 /// (`CircleClear` 0x00A46FC0, `TriangleClear` 0x00A471E0, `GetCellHeight` 0x00A473A0) take both corners of a box by:
@@ -355,15 +351,14 @@ impl WalkGrid {
 /// row or column, the high corner of a box too (0x00A470C2: a box that ends just below the base still tests the first
 /// cells).
 fn cell_index(v: f32, base: f32, padding: f32, cell: f32) -> i32 {
-    // The x87 stack keeps the steps' results unrounded (FLD float, FSUB padding at 0x00A49417, FSUB base at 0x00A4941A,
-    // FDIV cell at 0x00A4941D, FADD the double 0.5 at 0x00A49420; DAOLib Grid.cpp's IndexOf does them in double): done
-    // in f64 here.
-    let index = ((f64::from(v) - f64::from(padding) - f64::from(base)) / f64::from(cell) + CELL_ROUNDING).trunc();
+    // FSUB padding, FSUB base, FDIV cell and FADD 0.5 (0x00A49417-0x00A49420) each round to 24 bits
+    // on the game thread (0x00865D67). Combining the two subtractions can select a neighbouring cell.
+    let index = (v - padding - base) / cell + CELL_ROUNDING;
     // `_ftol2_sse` answers 0x80000000 for a value past the 32-bit range or NaN (the calls at 0x00A49426 and
     // 0x00A49454), which the negative clamp (0x00A4945D-0x00A49463) turns into 0: a huge coordinate reads cell 0, not
-    // the last cell. The range is 0 up to 2^31 (`-f64::from(i32::MIN)`), the first value `_ftol2_sse` (0x008E34F0)
+    // the last cell. The range is 0 up to 2^31 (`-(i32::MIN as f32)`), the first value `_ftol2_sse` (0x008E34F0)
     // cannot truncate.
-    if (0.0..-f64::from(i32::MIN)).contains(&index) {
+    if (0.0..-(i32::MIN as f32)).contains(&index) {
         index as i32
     } else {
         0
@@ -371,11 +366,4 @@ fn cell_index(v: f32, base: f32, padding: f32, cell: f32) -> i32 {
 }
 
 /// The 0.5 added before the truncation: the double at 0x00AE70F8 (`FADD` at 0x00A49420).
-const CELL_ROUNDING: f64 = 0.5;
-
-#[cfg(test)]
-impl WalkGrid {
-    pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> Self {
-        crate::contract_support::make(bytes, side)
-    }
-}
+const CELL_ROUNDING: f32 = 0.5;

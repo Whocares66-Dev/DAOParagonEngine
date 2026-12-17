@@ -8,6 +8,28 @@ use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{DataArrays, Save, SavedArea, SavedCreature, SavedEffect};
 
+/// Tables with an item template, of stack 1 and nothing else, for every resref: a saved item's load makes no item whose
+/// template it cannot read (`ItemLocation::LoadItemList` 0x007626C0).
+pub(crate) struct AnyItem;
+
+impl paragon_core::world::game::Data for AnyItem {
+    fn item_template(&self, _: &str) -> Option<paragon_core::game::items::ItemTemplate> {
+        Some(paragon_core::game::items::ItemTemplate {
+            stack: 1,
+            ..Default::default()
+        })
+    }
+}
+
+/// Empty creature templates for save tests whose hero and companions need no installed data.
+pub(super) struct PartyTemplates;
+
+impl paragon_core::world::game::Data for PartyTemplates {
+    fn object_template(&self, file: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
+        file.ends_with(".utc").then(Default::default)
+    }
+}
+
 /// The area the party stands in in [`party_area`].
 pub(super) const PARTY_AREA: &str = "tst100ar";
 
@@ -22,11 +44,19 @@ pub(super) fn add_area(world: &mut World) -> u32 {
     )
 }
 
-/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
+/// Each creature of the party pool put in `area` silently, its lists and team only (no events, no effects): the party
+/// as a capture reads it.
+pub(super) fn put_party(world: &mut World, area: u32) {
+    for member in paragon_core::game::party::membership::pool(world) {
+        world.put_in_area(member, area);
+    }
+}
+
+/// A world with the party put in the area [`PARTY_AREA`]: (world, area).
 pub(super) fn party_area() -> (World, u32) {
     let mut world = World::default();
     let area = add_area(&mut world);
-    paragon_core::game::party::membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     (world, area)
 }
 
@@ -128,6 +158,7 @@ fn placed(tag: &str, at: Vec3) -> crate::save::area::Placed {
         map_note: None,
         fields: Default::default(),
         reactions: Default::default(),
+        store: None,
     });
     placed.at = at;
     placed
@@ -237,29 +268,63 @@ pub(super) fn with_install_data<T>(
     call(&mut f)
 }
 
+/// The install's compiled scripts, each read once; its copies share what they have read.
+#[derive(Clone)]
+pub(super) struct InstallScripts<'a> {
+    install: &'a paragon_assets::Index,
+    cache: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, Option<std::sync::Arc<paragon_core::scripting::machine::Script>>>,
+        >,
+    >,
+}
+
+impl<'a> InstallScripts<'a> {
+    pub(super) fn new(install: &'a paragon_assets::Index) -> Self {
+        Self {
+            install,
+            cache: Default::default(),
+        }
+    }
+}
+
+impl paragon_core::scripting::events::Scripts for InstallScripts<'_> {
+    fn load(&mut self, name: &str) -> Option<std::sync::Arc<paragon_core::scripting::machine::Script>> {
+        let key = name.to_ascii_lowercase();
+        if let Some(script) = self.cache.lock().unwrap().get(&key) {
+            return script.clone();
+        }
+        let script = super::campaign::load_script(self.install, &key)
+            .ok()
+            .map(std::sync::Arc::new);
+        self.cache.lock().unwrap().insert(key, script.clone());
+        script
+    }
+}
+
+/// The world's script machine over the install: its scripts and its tables, as the game installs them for the events
+/// a rule raises now.
+pub(super) struct InstallHost {
+    pub(super) scripts: InstallScripts<'static>,
+    pub(super) data: &'static crate::install_data::InstallData<'static>,
+}
+
+impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
+    fn with(
+        &self,
+        run: &mut dyn FnMut(&mut dyn paragon_core::scripting::events::Scripts, &dyn paragon_core::world::game::Data),
+    ) {
+        run(&mut self.scripts.clone(), self.data);
+    }
+}
+
+/// The world a load of `save` makes, its scripts the install's.
 pub(super) fn world_from_save(
     game: &std::path::Path,
     install: &paragon_assets::Index,
     talks: &crate::talk_tables::Talks,
     save: &Save,
 ) -> World {
-    struct Scripts<'a> {
-        install: &'a paragon_assets::Index,
-        cache: std::collections::HashMap<String, Option<std::sync::Arc<paragon_core::scripting::machine::Script>>>,
-    }
-    impl paragon_core::scripting::events::Scripts for Scripts<'_> {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<paragon_core::scripting::machine::Script>> {
-            let key = name.to_ascii_lowercase();
-            self.cache
-                .entry(key.clone())
-                .or_insert_with(|| {
-                    super::campaign::load_script(self.install, &key)
-                        .ok()
-                        .map(std::sync::Arc::new)
-                })
-                .clone()
-        }
-    }
     let data = crate::install_data::InstallData::new(install, None);
     let mut world =
         super::campaign::world_of_campaign(game, install, &super::profile::profile_file(), &data, |world| {
@@ -269,10 +334,7 @@ pub(super) fn world_from_save(
             paragon_core::world::plots::saves::load_plot_resources(&mut f.game, files);
         });
     let data = crate::install_data::InstallData::new(install, Some(talks));
-    let mut scripts = Scripts {
-        install,
-        cache: Default::default(),
-    };
+    let mut scripts = InstallScripts::new(install);
     super::savegame::world_restore::restore_world(
         &mut world,
         install,

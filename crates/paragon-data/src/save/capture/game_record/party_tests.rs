@@ -13,54 +13,56 @@ use paragon_core::world::plots::journal;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::Save;
 
-/// The world's approval records, not the base save's, go into a `.das` save and come back (#161).
+/// Run the same party load as the host (CCParty::Load, 0x00637D50) without game resources.
+/// All records used here carry their values in the save.
+fn restored_party(save: &Save) -> World {
+    let path = std::env::temp_dir().join(format!("paragon-no-templates-{}", std::process::id()));
+    let index = paragon_assets::Index::build(&path, None, None).expect("empty index");
+    let mut world = World::default();
+    savegame::world_restore::restore_world(
+        &mut world,
+        &index,
+        &crate::talk_tables::Talks::default(),
+        save,
+        (0.0, None),
+        &crate::save::test_support::PartyTemplates,
+        |world, load| {
+            let mut f = functions(world);
+            f.game.tables = &crate::save::test_support::PartyTemplates;
+            load(&mut f);
+        },
+    );
+    world
+}
+
+/// CCParty::WriteToSave (0x006343A0) writes each follower's ID, signed approval and description.
+/// Load (0x00637D50) associates these with the restored follower.
 #[test]
 fn approval_round_trips() {
-    let (mut world, area) = party_area();
-    let id = world.add(
-        ObjectType::Creature,
-        "alistair",
-        "alistair",
-        area,
-        Vec3::new(1.0, 2.0, 0.0),
-    );
-    membership::set_follower_state(&mut world, id, 1);
-    approval::restore_approval(
-        &mut world,
-        &[approval::ApprovalRecord {
-            follower: id,
+    let (mut world, ids) = party_world(&[("alistair", 1), ("sten", 2)]);
+    let records = [
+        approval::ApprovalRecord {
+            follower: ids[0],
             approval: 37,
             description: Some(555),
-        }],
-    );
+        },
+        approval::ApprovalRecord {
+            follower: ids[1],
+            approval: -12,
+            description: Some(371),
+        },
+    ];
+    approval::restore_approval(&mut world, &records);
     let first = captured(&world);
-    let first_party = first.party.as_ref().expect("first party");
-    assert_eq!(first_party.approval, vec![(id as i32, 37)]);
-    assert_eq!(first_party.approval_desc, vec![(id as i32, 555)]);
     let read = through_das(&first);
-    let read_party = read.party.as_ref().expect("read party");
-    assert_eq!(read_party.approval, first_party.approval);
-    assert_eq!(read_party.approval_desc, first_party.approval_desc);
-    let (mut again, area2) = party_area();
-    let id2 = again.add(
-        ObjectType::Creature,
-        "alistair",
-        "alistair",
-        area2,
-        Vec3::new(1.0, 2.0, 0.0),
-    );
-    assert_eq!(id2, id);
-    let records: Vec<approval::ApprovalRecord> = read_party
-        .approval
-        .iter()
-        .map(|&(i, l)| approval::ApprovalRecord {
-            follower: i as u32,
-            approval: l,
-            description: read_party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1),
-        })
-        .collect();
-    approval::restore_approval(&mut again, &records);
-    assert_eq!(approval::approval_records(&again), approval::approval_records(&world));
+    for save in [&first, &read] {
+        let party = save.party.as_ref().unwrap();
+        assert_eq!(party.approval, [(ids[0] as i32, 37), (ids[1] as i32, -12)]);
+        assert_eq!(party.approval_desc, [(ids[0] as i32, 555), (ids[1] as i32, 371)]);
+    }
+    let loaded = restored_party(&read);
+    assert!(ids.iter().all(|&id| membership::in_pool(&loaded, id)));
+    assert_eq!(approval::approval_records(&loaded), records);
 }
 
 /// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a `.das` save
@@ -135,6 +137,7 @@ fn the_partys_settings_round_trip() {
     let pack = |world: &mut World| {
         let party = world.party();
         let mut f = functions(world);
+        f.game.tables = &crate::save::test_support::AnyItem;
         let new = restore_item(&mut f.game, party, &saved_item(0, "gen_im_new", 1), Holding::Pack);
         let old = restore_item(&mut f.game, party, &saved_item(0, "gen_im_old", 1), Holding::Pack);
         (new.unwrap(), old.unwrap())
@@ -171,6 +174,7 @@ fn the_partys_settings_round_trip() {
     let party = again.party();
     {
         let mut f = functions(&mut again);
+        f.game.tables = &crate::save::test_support::AnyItem;
         for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
             restore_item(&mut f.game, party, &saved_item(id, resref, 1), Holding::Pack);
         }
@@ -196,24 +200,17 @@ fn the_partys_settings_round_trip() {
     assert_eq!(second.hero.as_ref().unwrap().auto_level_up, Some(2));
 }
 
-/// The saved selection (0x3F8E) is the controlled creature (`GetControlledCreatureId` at 0x0063463A), not the hero.
+/// CCParty::WriteToSave (0x006343A0) stores the controlled creature in 0x3F8E.
+/// An empty party has no selection, even though the hero object still exists.
 #[test]
-fn the_saved_selection_is_the_controlled_creature() {
+fn saved_selection_is_the_controlled_creature_or_invalid() {
     let (mut world, ids) = party_world(&[("sten", 1)]);
     selection::set_selection(&mut world, ids[0], false);
     assert_eq!(captured(&world).party.unwrap().selected, ids[0]);
-}
-
-/// With none ever controlled (a party a load has just made) the saved selection is -1 (0x0063462D), never the hero
-/// in its place.
-#[test]
-fn no_controlled_creature_saves_an_invalid_selection() {
-    let (mut world, _) = party_world(&[("sten", 1)]);
     membership::empty_for_load(&mut world);
-    let saved = captured(&world);
-    let party = saved.party.as_ref().unwrap();
-    assert_eq!(party.selected, OBJECT_INVALID);
-    assert_ne!(party.selected, world.hero());
+    let saved = captured(&world).party.unwrap();
+    assert_eq!(saved.selected, u32::MAX);
+    assert_ne!(saved.selected, world.hero());
 }
 
 /// The pool list: the active party in its order (the leader moved to its head), the hero left out, then the pool's
@@ -275,6 +272,7 @@ fn new_items_are_the_backpacks_then_the_plot_items() {
     let party = world.party();
     let [plot, pack, old] = {
         let mut f = functions(&mut world);
+        f.game.tables = &crate::save::test_support::AnyItem;
         ["gen_im_plot", "gen_im_new", "gen_im_old"]
             .map(|r| restore_item(&mut f.game, party, &saved_item(0, r, 1), Holding::Pack).unwrap())
     };
@@ -330,21 +328,18 @@ fn only_active_journal_entries_save_updated_and_the_offer() {
     }
 }
 
-/// The marked quest (0x407E) is its resref, "" with none marked (0x006EE264-0x006EE2CF).
+/// Journal::WriteToSave (0x006ED770) writes the marked quest's resource name (empty
+/// when none is marked) alongside the current story text, fields 0x407E and 0x407F.
 #[test]
-fn the_marked_quest_is_saved_by_resref_or_empty() {
+fn the_journal_saves_its_marked_quest_and_story_text() {
     let (mut world, _) = party_world(&[]);
-    assert_eq!(captured(&world).campaign.journal_marked, "");
-    world.plots_mut().journal.active_quest = "q1".into();
-    assert_eq!(captured(&world).campaign.journal_marked, "q1");
-}
-
-/// The story text (0x407F) is the journal's current one (+0x1A4, 0x006EE249).
-#[test]
-fn the_story_text_saved_is_the_current_one() {
-    let (mut world, _) = party_world(&[]);
-    world.plots_mut().journal.story_text = 4242;
-    assert_eq!(captured(&world).campaign.journal_story_text, Some(4242));
+    for (quest, text) in [("", 4242), ("q1", 4243)] {
+        world.plots_mut().journal.active_quest = quest.into();
+        world.plots_mut().journal.story_text = text;
+        let campaign = captured(&world).campaign;
+        assert_eq!(campaign.journal_marked, quest);
+        assert_eq!(campaign.journal_story_text, Some(text));
+    }
 }
 
 /// The plot groups (0x408D) in their order, each with its resref, its two open flags and its priority, an unset one
@@ -378,7 +373,7 @@ fn the_plot_groups_are_saved_in_order_with_their_values() {
         got,
         [
             ("g2".to_owned(), 3, false, true),
-            ("g1".to_owned(), journal::PLOT_GROUP_UNSET, true, false)
+            ("g1".to_owned(), 0xFFFF, true, false)
         ]
     );
 }
@@ -403,21 +398,4 @@ fn the_plot_destinations_are_saved_in_the_maps_order_with_their_guids() {
     ];
     world.plots_mut().journal.destinations = destinations.clone();
     assert_eq!(captured(&world).campaign.plot_destinations, destinations);
-}
-
-/// Each approval record: the follower's id, its approval and its description.
-#[test]
-fn approval_records_keep_id_value_and_description() {
-    let (mut world, ids) = party_world(&[("sten", 2)]);
-    approval::restore_approval(
-        &mut world,
-        &[approval::ApprovalRecord {
-            follower: ids[0],
-            approval: -12,
-            description: Some(371),
-        }],
-    );
-    let p = captured(&world).party.unwrap();
-    assert!(p.approval.contains(&(ids[0] as i32, -12)));
-    assert!(p.approval_desc.contains(&(ids[0] as i32, 371)));
 }

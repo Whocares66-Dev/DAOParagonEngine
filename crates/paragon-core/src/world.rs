@@ -417,7 +417,7 @@ impl World {
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
         world.create_party();
-        let hero = world.create_hero();
+        let hero = world.create_hero(None);
         // The hero's making ends in its `RestoreState` (0x006A8AC0), whose `SetFollowerState(hero, 1)` joins it to the
         // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts
         // again from an empty party (`membership::empty_for_load`).
@@ -811,7 +811,6 @@ mod tests {
         ecs.resource_mut::<BarkClears>()
             .0
             .push(crate::conversation::ambient::BarkClear::of(marker, true));
-        ecs.resource_mut::<CreaturePools>().due = true;
         ecs.resource_mut::<AreaListIndex>()
             .0
             .insert("area".to_owned(), marker.to_string());
@@ -832,7 +831,7 @@ mod tests {
         }
         ecs.resource_mut::<SyncRequests>()
             .0
-            .push(SyncRequest::ResetRootMotion(marker));
+            .push(SyncRequest::ClearRootMotionFlags(marker));
         world.set_script_host(std::sync::Arc::new(Host));
         world.hold_for_game_load(Vec::new(), marker);
         world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
@@ -902,7 +901,6 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let pools = ecs.resource::<CreaturePools>();
-        assert_eq!(pools.due, seeded);
         assert_eq!(pools.pools.len(), marks.len());
         if let Some(id) = marker {
             assert_eq!(world.pool(id, "creature").map(<[_]>::len), Some(1));
@@ -933,7 +931,7 @@ mod tests {
             marks
                 .iter()
                 .copied()
-                .map(SyncRequest::ResetRootMotion)
+                .map(SyncRequest::ClearRootMotionFlags)
                 .collect::<Vec<_>>()
         );
     }

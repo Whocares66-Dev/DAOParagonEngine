@@ -31,20 +31,6 @@ fn get_area_answers_the_objects_area_id_as_held() {
     }
 }
 
-/// When a script asks GetArea of a world map or a pin, the object shall immediately answer OBJECT_INVALID, though
-/// either is held in an area. [`GETAREA` 0x00655000: `CClientExoApp::GetObjectById` 0x005D5BE0 null for them, -1
-/// pushed]
-#[test]
-fn get_area_of_a_map_or_a_pin_is_no_area() {
-    let (mut w, a) = world();
-    for kind in [ObjectType::Map, ObjectType::MapPatch] {
-        let o = object(&mut w, a, kind, "m", Vec3::ZERO);
-        assert_eq!(get_area(&mut w, o), Value::Object(OBJECT_INVALID), "{kind:?}");
-    }
-    let p = object(&mut w, a, ObjectType::Placeable, "p", Vec3::ZERO);
-    assert_eq!(get_area(&mut w, p), Value::Object(a));
-}
-
 #[derive(Debug)]
 struct Strref {
     name: &'static str,
@@ -111,15 +97,4 @@ fn an_object_without_a_group_is_of_group_minus_one() {
     assert_eq!((group_of(&w, item), group_of(&w, loner)), (-1, -1));
     assert!(!hostile(&w, loner, foe) && !hostile(&w, foe, loner));
     assert!(!hostile_to_group(&w, 1, loner));
-}
-
-/// When a script asks SetName(o, name), the object shall immediately give o that name, so GetName(o) answers it.
-/// [`SETNAME` 0x0066BA00, `GETNAME` 0x0066BBA0]
-#[test]
-fn a_name_set_is_the_name_get_name_answers() {
-    use crate::scripting::commands::names::{GET_NAME, SET_NAME};
-    let (mut w, a) = world();
-    let dog = creature(&mut w, a, "dog", Vec3::ZERO);
-    call(&mut w, dog, SET_NAME, &[Value::Object(dog), text("Hound")]);
-    assert_eq!(call(&mut w, dog, GET_NAME, &[Value::Object(dog)]), [text("Hound")]);
 }

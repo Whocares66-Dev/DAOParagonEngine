@@ -1,6 +1,6 @@
 use crate::{camera, grab_mode};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::app::platform::WindowMessage;
 
 pub(super) fn add_window_systems(
@@ -20,11 +20,11 @@ pub(super) fn add_window_systems(
         .insert_resource(crate::render::render_scale::RenderResolution::with_selected(
             startup_size,
         ))
-        .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
+        .add_systems(First, (pump_messages, on_activate_app))
         .add_systems(
             Update,
             (
-                make_window_position.run_if(not(resource_exists::<WindowPositioned>)),
+                position_primary_window,
                 start_device_window.run_if(resource_exists::<StartupWindowSize>),
             )
                 .chain(),
@@ -100,26 +100,25 @@ pub(super) fn background_window(window: Window) -> Window {
     }
 }
 
-/// Marker inserted once [`make_window_position`] has centred the primary window.
-#[derive(Resource)]
-struct WindowPositioned;
-
 /// Configured startup resolution from `PARAGON_SIZE` or `DragonAge.ini`, kept until [`start_device_window`] applies
 /// the initial display mode so DPI scaling applied when winit creates the window cannot alter the requested mode (#575).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 struct StartupWindowSize(UVec2);
 
-/// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]),
+/// Apply [`paragon_core::app::platform::make_window_position`] to the primary window,
 /// set once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
 /// `AdjustWindowRectEx` gives the exe's) centred on the primary monitor, the desktop window's client rectangle. Bevy's
 /// `Centered` centres the client area alone and stops at the monitor's corner, so a window of the desktop's size had
 /// its frame on the screen's left edge and its last columns off the right, where the screen's edge pan (`ReadInput`
 /// 0x007EE515) could not reach them (#496).
-fn make_window_position(
-    mut commands: Commands,
+fn position_primary_window(
+    mut positioned: Local<bool>,
     mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
+    if *positioned {
+        return;
+    }
     let Ok((entity, mut window)) = primary.single_mut() else {
         return;
     };
@@ -132,9 +131,9 @@ fn make_window_position(
     let Some((desktop, outer)) = sizes else {
         return;
     };
-    commands.insert_resource(WindowPositioned);
-    let [x, y] = paragon_core::app::platform::make_window_position(desktop, outer);
-    window.position = bevy::window::WindowPosition::At(IVec2::new(x, y));
+    let origin = paragon_core::app::platform::make_window_position(desktop, outer);
+    window.position = bevy::window::WindowPosition::At(IVec2::from_array(origin));
+    *positioned = true;
 }
 
 /// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is:
@@ -324,56 +323,6 @@ impl Platform {
     }
 }
 
-fn set_cursor_grab(cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>, mode: CursorGrabMode) {
-    for mut options in cursor {
-        if options.grab_mode != mode {
-            options.grab_mode = mode;
-        }
-    }
-}
-
-/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part
-/// ([`paragon_core::app::platform::Platform::on_window_message`]) for the primary window's messages as Bevy reports
-/// them: a move or a resize, and a focus change, which winit has from WM_ACTIVATE then WM_SETFOCUS or WM_KILLFOCUS. A
-/// hold let go is the orbit's ([`camera::release_cursor`]).
-fn on_window_message(
-    (mut moved, mut resized, mut focused): (
-        MessageReader<bevy::window::WindowMoved>,
-        MessageReader<bevy::window::WindowResized>,
-        MessageReader<bevy::window::WindowFocused>,
-    ),
-    mut platform: ResMut<Platform>,
-    mut camera: Option<ResMut<camera::GameCamera>>,
-    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    primary: Query<Entity, With<PrimaryWindow>>,
-) {
-    let messages = moved
-        .read()
-        .map(|m| (m.window, WindowMessage::Move))
-        .chain(resized.read().map(|m| (m.window, WindowMessage::Size)))
-        .chain(focused.read().flat_map(|m| {
-            let focus = if m.focused {
-                WindowMessage::SetFocus
-            } else {
-                WindowMessage::KillFocus
-            };
-            [(m.window, WindowMessage::Activate(m.focused)), (m.window, focus)]
-        }));
-    for (window, message) in messages {
-        if !primary.contains(window) {
-            continue;
-        }
-        let mut held = camera.as_ref().is_some_and(|c| c.cursor_held);
-        let mode = platform.0.on_window_message(message, &mut held).map(grab_mode);
-        if let Some(game) = camera.as_mut().filter(|c| c.cursor_held && !held) {
-            camera::release_cursor(game, platform.0, &mut cursor);
-        }
-        if let Some(mode) = mode {
-            set_cursor_grab(&mut cursor, mode);
-        }
-    }
-}
-
 /// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip
 /// ([`paragon_core::app::platform::Platform::pump_cursor`]) given to the primary window. The rest is Bevy's and
 /// winit's, which run before the frame's schedule: the typed characters cleared (`RawInputWin32::ClearTypedInput`
@@ -381,14 +330,55 @@ fn on_window_message(
 /// none is left (false returned), and WM_QUIT (0x12) asking the worker threads to stop
 /// (`ThreadManager::RequestShutdown` 0x004BC3A0) and handing its wParam back as the exit code (true returned): winit's
 /// loop exit, Bevy's `AppExit`.
+///
+/// The clip precedes message dispatch (0x004147CB). Pass events in arrival order to
+/// [`paragon_core::app::platform::Platform::on_window_message`] so focus loss can free
+/// the cursor for this frame. A focus notification represents activation followed by set/kill focus.
 fn pump_messages(
+    mut events: MessageReader<bevy::window::WindowEvent>,
     mut platform: ResMut<Platform>,
-    camera: Option<Res<camera::GameCamera>>,
-    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    mut camera: Option<ResMut<camera::GameCamera>>,
+    mut primary: Query<(Entity, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
-    let held = camera.is_some_and(|c| c.cursor_held);
-    if let Some(mode) = platform.0.pump_cursor(held).map(grab_mode) {
-        set_cursor_grab(&mut cursor, mode);
+    use bevy::window::WindowEvent;
+    let Ok((window, mut cursor)) = primary.single_mut() else {
+        events.clear();
+        return;
+    };
+    let held = camera.as_ref().is_some_and(|c| c.cursor_held);
+    if let Some(mode) = platform.0.pump_cursor(held).map(grab_mode)
+        && cursor.grab_mode != mode
+    {
+        cursor.grab_mode = mode;
+    }
+    for event in events.read() {
+        let (message, follow) = match event {
+            WindowEvent::WindowMoved(m) if m.window == window => (WindowMessage::Move, None),
+            WindowEvent::WindowResized(m) if m.window == window => (WindowMessage::Size, None),
+            WindowEvent::WindowFocused(m) if m.window == window => {
+                let focus = if m.focused {
+                    WindowMessage::SetFocus
+                } else {
+                    WindowMessage::KillFocus
+                };
+                (WindowMessage::Activate(m.focused), Some(focus))
+            }
+            _ => continue,
+        };
+        for message in std::iter::once(message).chain(follow) {
+            let was_held = camera.as_ref().is_some_and(|c| c.cursor_held);
+            let mut held = was_held;
+            if let Some(clip) = platform.0.on_window_message(message, &mut held) {
+                cursor.grab_mode = grab_mode(clip);
+            }
+            if was_held
+                && !held
+                && let Some(game) = camera.as_mut()
+            {
+                game.cursor_held = false;
+                cursor.visible = true;
+            }
+        }
     }
 }
 
@@ -420,6 +410,7 @@ pub(super) fn window_size(options: &paragon_core::gui::panels::options::Options,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::window::CursorGrabMode;
 
     fn platform(full_screen: bool, clipped: bool) -> Platform {
         Platform(paragon_core::app::platform::Platform { full_screen, clipped })
@@ -473,12 +464,10 @@ mod tests {
     #[test]
     fn a_focus_loss_ends_the_orbits_hold_and_shows_the_cursor() {
         let mut app = App::new();
-        app.add_message::<bevy::window::WindowMoved>()
-            .add_message::<bevy::window::WindowResized>()
-            .add_message::<bevy::window::WindowFocused>()
+        app.add_message::<bevy::window::WindowEvent>()
             .insert_resource(platform(true, true))
             .insert_resource(camera::GameCamera::default())
-            .add_systems(Update, on_window_message);
+            .add_systems(Update, pump_messages);
         app.world_mut().resource_mut::<camera::GameCamera>().cursor_held = true;
         let window = app
             .world_mut()
@@ -493,7 +482,10 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .write_message(bevy::window::WindowFocused { window, focused: false });
+            .write_message(bevy::window::WindowEvent::WindowFocused(bevy::window::WindowFocused {
+                window,
+                focused: false,
+            }));
         app.update();
         assert!(!app.world().resource::<camera::GameCamera>().cursor_held);
         let options = app.world().get::<CursorOptions>(window).unwrap();
@@ -501,7 +493,10 @@ mod tests {
         assert_eq!(options.grab_mode, CursorGrabMode::None);
         assert!(!app.world().resource::<Platform>().0.clipped);
         app.world_mut()
-            .write_message(bevy::window::WindowFocused { window, focused: true });
+            .write_message(bevy::window::WindowEvent::WindowFocused(bevy::window::WindowFocused {
+                window,
+                focused: true,
+            }));
         app.update();
         assert_eq!(
             app.world().get::<CursorOptions>(window).unwrap().grab_mode,

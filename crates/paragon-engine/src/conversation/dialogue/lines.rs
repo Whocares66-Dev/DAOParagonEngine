@@ -1,7 +1,7 @@
 //! The dialogue's frame as the app runs it: selection and skip messages, the
 //! mode's update (core's `DialogueMode::update`), and the line shown voiced.
 
-use crate::audio::{Hush, Speak, VoiceSlot, Voices};
+use crate::audio::{Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::DialogueInput;
 use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
@@ -10,9 +10,9 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::conversation::mode_host::with_dialogue_mode;
 use crate::input::KeyMessage;
 use crate::scripting::ScriptCache;
-use crate::scripting::performer::play_rows::PlayRow;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::conversation::Files;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, SelectReplyError, VoiceNow};
 use paragon_core::game::combat::CreatureData;
@@ -29,6 +29,22 @@ pub(super) fn voice_began(
 ) {
     for b in began.read().filter(|b| b.slot == VoiceSlot::Conversation) {
         dialogue.mode.voice_began(time.elapsed_secs(), b.seconds);
+    }
+}
+
+/// A sample can exist while its event fails to resolve. In that case VoiceBegan will never arrive.
+pub(super) fn voice_refused(mut answers: MessageReader<crate::audio::VoiceAnswered>, mut commands: Commands) {
+    for answer in answers.read() {
+        if !answer.started
+            && answer.speak.slot == VoiceSlot::Conversation
+            && let Some(speaker) = answer.speak.speaker
+        {
+            commands.queue(move |world: &mut World| {
+                with_dialogue_mode(world, |mode, world| {
+                    talk(world, |talk| mode.voice_refused(talk, speaker));
+                });
+            });
+        }
     }
 }
 
@@ -155,17 +171,12 @@ pub(super) struct VoiceScene<'w, 's> {
     _scripts: Res<'w, ScriptCache>,
     _talks: Res<'w, Talks>,
     faces: crate::creature::face::FaceLookup<'w, 's>,
-    was_playing: Local<'s, bool>,
-    revert: Local<'s, Option<u32>>,
 }
 
 /// What [`voice_line`] tells the audio and the performers, written once the line's rule has run.
 #[derive(Default)]
 struct VoiceOut {
-    revert: Option<PlayRow>,
-    gesture: Option<PlayRow>,
-    cancel: bool,
-    hush: bool,
+    gesture: Option<RowPlay>,
     speak: Option<Speak>,
 }
 
@@ -178,88 +189,50 @@ struct Voiced {
     dt: f32,
 }
 
-/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line: the last line's voice stopped and its speaker
-/// put back in its pause where it reverts (`TakeReply` 0x0068D98C); then, for a staged line with no cut whose speaker
-/// exists, its gesture (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a
-/// line's cut has its own voice (cutscene.rs). The conversation's end stops its voice.
+/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line (the last line's voice stop is core's,
+/// `TakeReply` 0x0068D8F0 and `ShowLine`'s head): for a staged line with no cut whose speaker exists, its gesture
+/// (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a line's cut has its own
+/// voice (cutscene.rs).
 pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dialogue: Option<ResMut<Dialogue>>) {
     let (Some(mut scene), Some(mut dialogue)) = (scene, dialogue) else {
         return;
     };
     let mut out = VoiceOut::default();
-    let voiced = voice_of_line(&mut scene, dialogue.reborrow(), &mut out);
-    if voiced.is_none() && out.revert.is_none() && !out.hush {
+    let Some(v) = voice_of_line(&mut scene, dialogue.reborrow(), &mut out) else {
         return;
-    }
+    };
     // A line's new timer can offer replies immediately, running their conditions before the audio messages.
-    if let Some(v) = voiced {
-        commands.queue(move |world: &mut World| {
-            if !crate::scripting::rules::ScriptResources::available(world) {
-                return;
-            }
-            with_dialogue_mode(world, |mode, world| {
-                talk(world, |talk| {
-                    mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
-                });
+    commands.queue(move |world: &mut World| {
+        if !crate::scripting::rules::ScriptResources::available(world) {
+            return;
+        }
+        with_dialogue_mode(world, |mode, world| {
+            talk(world, |talk| {
+                mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
             });
         });
-    }
+    });
     commands.run_system_cached_with(write_voice, out);
 }
 
-fn write_voice(
-    In(out): In<VoiceOut>,
-    rows: Option<MessageWriter<PlayRow>>,
-    cancel: Option<MessageWriter<crate::audio::CancelFadeOut>>,
-    speak: Option<MessageWriter<Speak>>,
-    hush: Option<MessageWriter<Hush>>,
-) {
-    if let Some(mut rows) = rows {
-        for row in out.revert.into_iter().chain(out.gesture) {
-            rows.write(row);
-        }
-    }
-    if out.cancel
-        && let Some(mut cancel) = cancel
-    {
-        cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
+fn write_voice(In(out): In<VoiceOut>, rows: Option<MessageWriter<RowPlay>>, speak: Option<MessageWriter<Speak>>) {
+    if let (Some(row), Some(mut rows)) = (out.gesture, rows) {
+        rows.write(row);
     }
     if let (Some(clip), Some(mut speak)) = (out.speak, speak) {
         speak.write(clip);
-    }
-    if out.hush
-        && let Some(mut hush) = hush
-    {
-        hush.write(Hush(VoiceSlot::Conversation));
     }
 }
 
 /// [`voice_line`]'s reading of the line shown: what it plays put in `out`, and the voicing the mode is to be told of,
 /// none where no line is to be voiced.
 fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut VoiceOut) -> Option<Voiced> {
-    // The previous voice's stop (`AnimBase::StopVoice` 0x00A5D360) resets its face at once where the skip's flag is set
-    // (`CancelFadeOut` 0x0084E790), else the face eases to rest.
-    let reset = dialogue.mode.resets_face();
-    if !dialogue.is_playing() {
-        if std::mem::take(&mut *s.was_playing) {
-            out.cancel = reset;
-            out.hush = true;
-        }
-        if let Some(object) = s.revert.take() {
-            out.revert = Some(PlayRow { object, row: 1 });
-        }
-        return None;
-    }
-    *s.was_playing = true;
-    if !dialogue.mode.has_line_to_voice() {
+    if !dialogue.is_playing() || !dialogue.mode.has_line_to_voice() {
         return None;
     }
     let mode = &mut dialogue.mode;
     if !mode.take_line_to_voice() {
         return None;
-    }
-    if let Some(object) = s.revert.take() {
-        out.revert = Some(PlayRow { object, row: 1 });
     }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
         return None;
@@ -267,16 +240,12 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     let l = file.line(line)?;
     let by_cut = mode.plays_cut();
     let speaks = mode.stages_line() && !by_cut && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
-    if speaks {
-        if let Some(row) = l.animation {
-            out.gesture = Some(PlayRow {
-                object: speaker,
-                row: row as i32,
-            });
-        }
-        if l.revert_animation {
-            *s.revert = Some(speaker);
-        }
+    if speaks && let Some(row) = l.animation {
+        out.gesture = Some(RowPlay {
+            blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+            object: speaker,
+            row: row as i32,
+        });
     }
     // A matching dialogue clip alone cannot voice a cut without a speak-line action.
     let voice = (speaks || (by_cut && mode.has_voice()))
@@ -284,8 +253,9 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             if l.no_vo_in_game {
                 return None;
             }
+            // `BuildVoiceOverName` (0x007F2B70): the party leader's gender, core's rule.
             let leader = s.table.entity(s.party.leader).and_then(|e| s.creatures.get(e).ok());
-            let female = paragon_core::world::creature::appearance::gender(leader) == 2;
+            let female = paragon_core::conversation::voice::voice_female_of(leader);
             s.voices.voice(&file.voice_bank, l.text, female)
         })
         .flatten();
@@ -295,7 +265,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     let timing = voice
         .as_ref()
         .filter(|_| !by_cut)
-        .and_then(|v| s.faces.timing(speaker, &v.name));
+        .and_then(|v| s.faces.timing(speaker, &v.line));
     let length = speaks.then(|| {
         let voice = voice.as_ref().map_or(0.0, |v| {
             paragon_core::game_modes::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
@@ -303,19 +273,15 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         paragon_core::game_modes::staging::line_length(voice, l.no_vo_in_game)
     });
     let has_voice = voice.is_some();
-    out.cancel = reset;
-    match voice.filter(|_| !by_cut) {
-        Some(clip) => {
-            info!("voice {} ({:.1} s)", clip.name, clip.seconds);
-            out.speak = Some(Speak {
-                slot: VoiceSlot::Conversation,
-                clip,
-                speaker: Some(speaker),
-                reverb: String::new(),
-                keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
-            });
-        }
-        None => out.hush = true,
+    if let Some(clip) = voice.filter(|_| !by_cut) {
+        info!("voice {} ({:.1} s)", clip.line, clip.seconds);
+        out.speak = Some(Speak {
+            slot: VoiceSlot::Conversation,
+            clip,
+            speaker: Some(speaker),
+            reverb: String::new(),
+            keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
+        });
     }
     Some(Voiced {
         speaker,

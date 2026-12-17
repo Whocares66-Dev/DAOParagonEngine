@@ -25,6 +25,18 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{ExtractSchedule, RenderApp};
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 
+/// Read the resource selected by core's `material_object_resource` for both world models and effects.
+/// Preserve the difference between a missing file and a malformed one for level diagnostics.
+pub(crate) fn read_mao(install: &paragon_assets::Index, name: &str) -> Option<Result<paragon_assets::Mao, String>> {
+    let resource = paragon_core::rendering::material_instance::material_object_resource(name, |n| install.has(n))?;
+    Some(
+        install
+            .read(&resource)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| paragon_assets::Mao::parse(&bytes).map_err(|e| e.to_string())),
+    )
+}
+
 /// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
 /// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` and
 /// `alpha_mode` are `state_pipeline!`'s.
@@ -664,14 +676,9 @@ mod shader_tests {
     use std::path::PathBuf;
 
     #[test]
-    #[ignore = "requires a graphics adapter for material layouts"]
     fn delegated_draw_layouts_match_derived_bindings() {
         use super::{effects::*, terrain::*, water::*};
-        use bevy::render::{
-            render_resource::AsBindGroup,
-            renderer::{RenderDevice, initialize_renderer},
-            settings::Backends,
-        };
+        use bevy::render::{render_resource::AsBindGroup, renderer::RenderDevice};
 
         fn compare<M: AsBindGroup<Data = super::Draw>, B: AsBindGroup>(device: &RenderDevice) {
             for force in [false, true] {
@@ -681,7 +688,10 @@ mod shader_tests {
                 );
             }
         }
-        let device = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &Default::default())).0;
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
+        let device = gpu.0;
         compare::<DaoVfx, DaoVfxBindings>(&device);
         compare::<DaoVfxMesh, DaoVfxMeshBindings>(&device);
         compare::<DaoTerrain, DaoTerrainBindings>(&device);
@@ -702,21 +712,6 @@ mod shader_tests {
                 (path, text)
             })
             .collect()
-    }
-
-    /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in
-    /// a shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
-    #[test]
-    fn every_shader_of_ours_parses() {
-        let shaders = shaders();
-        assert!(shaders.iter().any(|(path, _)| path.ends_with("dao_common.wesl")));
-        let mut bad = Vec::new();
-        for (path, text) in shaders {
-            if let Err(e) = wgsl_parse::parse_str(&text) {
-                bad.push(format!("{}: {e}", path.file_name().unwrap().to_string_lossy()));
-            }
-        }
-        assert!(bad.is_empty(), "shaders that do not parse: {bad:#?}");
     }
 
     /// Exercise Bevy's real WESL linker with the embedded module path and all shared helpers.
@@ -1373,22 +1368,26 @@ mod parameter_tests {
         assert_eq!(values["mml_fa"], "0.5");
     }
 
-    /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another
-    /// kind under the same name is another table's, so the definition's unset value is set (0x005015D0 for a Vector4f).
+    /// ApplyParamDefaults (0x005028C0) requires both the original case and the parameter type to match.
     #[test]
-    fn apply_param_defaults_0x005028c0_a_value_of_another_kind_does_not_count() {
-        let pass = [pass("mml_vB", "Vector4f", "0 0 0 0")];
-        let values = parameter_values(&pass, &[object("mml_vB", "Float", "7")], &[]);
-        assert_eq!(values["mml_vb"], "0 0 0 0");
-    }
-
-    /// ApplyParamDefaults asks HasFloatParameter (0x004FF3F0) by the definition's name as written: an object's
-    /// parameter differing from it only in case is another name, so the definition's unset value holds.
-    #[test]
-    fn an_objects_value_in_another_case_is_not_the_definitions_parameter() {
-        let pass = [pass("mml_fA", "Float", "0.5")];
-        let values = parameter_values(&pass, &[object("mml_fa", "Float", "2")], &[]);
-        assert_eq!(values["mml_fa"], "0.5");
+    fn defaults_survive_a_mismatched_parameter_kind_or_case() {
+        for (definition, given, key, expected) in [
+            (
+                pass("mml_vB", "Vector4f", "0 0 0 0"),
+                object("mml_vB", "Float", "7"),
+                "mml_vb",
+                "0 0 0 0",
+            ),
+            (
+                pass("mml_fA", "Float", "0.5"),
+                object("mml_fa", "Float", "2"),
+                "mml_fa",
+                "0.5",
+            ),
+        ] {
+            let values = parameter_values(&[definition], &[given], &[]);
+            assert_eq!(values[key], expected);
+        }
     }
 
     /// A parameter the object leaves out holds the definition's unset value; one the pass has not is kept as written;

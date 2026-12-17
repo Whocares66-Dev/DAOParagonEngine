@@ -9,9 +9,9 @@ pub const KIND: i32 = 84;
 /// The shown scene's id (or 2 for inventory opened as a container view) (`SetInteger(0, ..)`).
 pub const SCENE: Int = Int::at(0);
 
-/// `ShowScene` (0x0060AEB0): creator and target the module, int 0 the scene id.
-pub fn show_scene(module: u32, scene: i32) -> EventData {
-    let mut e = EventData::for_self(KIND, module);
+/// Part of `GUI::DragonAgeGUISystem::ShowScene` (0x0060AEB0): creator the module, int 0 the scene id.
+pub(crate) fn show_scene(module: u32, scene: i32) -> EventData {
+    let mut e = EventData::from_creator(KIND, module);
     e.data.set(SCENE, scene);
     e
 }

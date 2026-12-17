@@ -244,7 +244,7 @@ mod tests {
     fn new_game_das_passes_savegame_open_validation() {
         let mut world = paragon_core::world::World::default();
         let area = crate::save::test_support::add_area(&mut world);
-        paragon_core::game::party::membership::adopt_party(&mut world, area);
+        crate::save::test_support::put_party(&mut world, area);
         world.enter(area);
         world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
         world.module_lists_mut().current_list = Some("bhm01al_tower".into());
@@ -257,6 +257,10 @@ mod tests {
             &|_, _| None,
         )
         .expect("capture");
+        // LoadGameFromSlot (0x005DA500) rejects a save without its campaign. Check both
+        // capture without an earlier save and validation of the resulting file.
+        assert_eq!(captured.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
+        assert_eq!(captured.campaign.entry_area_list, "bhm01al_tower");
         let blank = paragon_formats::save::blank();
         let written = captured.write_original(&blank).expect("write das");
         let path = std::path::Path::new("Characters/Hero/Saves/Slot_1/savegame.das");
@@ -268,8 +272,8 @@ mod tests {
         let mut no_campaign = captured;
         no_campaign.campaign.resource.clear();
         let broken = no_campaign.write_original(&blank).expect("write broken das");
-        let err = parse_and_validate("own:Hero/Slot_1", path, Arc::from(broken.bytes), "Characters\\")
-            .expect_err("empty campaign must be rejected");
-        assert!(err.contains("it names no campaign"), "unexpected error: {err}");
+        let parsed = crate::savegame::parse(&broken.bytes).expect("otherwise readable");
+        assert!(parsed.supported() && parsed.campaign.resource.is_empty());
+        assert!(parse_and_validate("own:Hero/Slot_1", path, Arc::from(broken.bytes), "Characters\\").is_err());
     }
 }

@@ -7,7 +7,6 @@ use crate::conversation::ambient::{
     end_entry_look_ats, near_hero, play_line_look_ats, restore_order, speaker_in_dialogue,
 };
 use crate::conversation::tags::listener_of;
-use crate::conversation::walk::start_line_of_text;
 use crate::scripting::commands::names::CLEAR_AMBIENT_DIALOGS;
 use crate::scripting::value::Value::{Int, Object};
 use crate::test_support::{as_heard, call, conversation_written, creature};
@@ -25,12 +24,12 @@ fn bark_pair_world() -> (World, u32, u32, u32) {
 /// Another live bark as `Arm` and `Clear` compare it: its owner, its conversation's participants, when it was made.
 type Other = (u32, &'static [u32], f64);
 
-fn live(others: &[Other]) -> Vec<ActiveBark<'static>> {
+fn live(others: &[Other]) -> Vec<ActiveBark> {
     others
         .iter()
         .map(|&(owner, participants, started)| ActiveBark {
             owner,
-            participants,
+            participants: participants.to_vec(),
             started,
         })
         .collect()
@@ -38,7 +37,7 @@ fn live(others: &[Other]) -> Vec<ActiveBark<'static>> {
 
 /// `Arm` for the line of the bark owned by 9, made at 1.0, said by `speaker`, the speaker near and out of any dialogue.
 fn arm(speaker: u32, others: &[Other]) -> (Request, Vec<usize>) {
-    arm_ambient_dialog(false, speaker, 9, 1.0, &live(others), true)
+    arm_ambient_dialog(false, speaker, 9, 1.0, &live(others), &BarkBuckets::default(), || true)
 }
 
 /// A world with the hero, the controlled creature, at the origin of an area, and that area.
@@ -128,7 +127,8 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
         let in_dialogue = speaker_in_dialogue(&w, speaker);
         assert_eq!(in_dialogue, refused, "{case}");
         let older = live(&[(speaker, &[], 0.0)]);
-        let (request, ended) = arm_ambient_dialog(in_dialogue, speaker, 9, 1.0, &older, true);
+        let (request, ended) =
+            arm_ambient_dialog(in_dialogue, speaker, 9, 1.0, &older, &BarkBuckets::default(), || true);
         if refused {
             assert_eq!(
                 (request, ended),
@@ -179,10 +179,10 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
         ),
         ("no other bark: the range alone answers", &[], Request::Plays, &[]),
         (
-            "older ones met before a refusal stay ended",
-            &[(2, &[1], 0.5), (3, &[1], 0.25), (1, &[], 3.0)],
+            "older ones met before a refusal, in the map's order, stay ended",
+            &[(4, &[1], 3.0), (2, &[1], 0.5), (3, &[1], 0.25)],
             Request::Refused,
-            &[0, 1],
+            &[1, 2],
         ),
     ];
     for (case, others, request, ended) in cases {
@@ -312,7 +312,7 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
     for (case, speaker, shown) in cases {
         let near = near_hero(&w, speaker);
         assert_eq!(near, shown, "{case}");
-        let answer = arm_ambient_dialog(false, speaker, 9, 0.0, &[], near);
+        let answer = arm_ambient_dialog(false, speaker, 9, 0.0, &[], &BarkBuckets::default(), || near);
         let request = if shown { Request::Plays } else { Request::Silent };
         assert_eq!(answer, (request, vec![]), "{case}: answered true either way");
     }
@@ -529,14 +529,15 @@ fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
 }
 
 /// When a script runs ClearAmbientDialogs on a creature, the bark manager shall end the barks it owns or takes part in,
-/// each with its face fade cut; on OBJECT_INVALID every bark. [CLEARAMBIENTDIALOGS 0x006510F0: 0x0065111B, 0x0065111E;
+/// each with its face fade cut; on OBJECT_INVALID every bark. [CLEARAMBIENTDIALOGS 0x006510F0: 0x0065111B, 0x0065111E, return 1 at 0x00651136;
 /// Clear 0x006FF8E0: 0x006FF992, 0x006FF99D, 0x006FF9AD, 0x006FF9BA]
 #[test]
 fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     let (mut w, area) = crate::test_support::world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
-    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(OBJECT_INVALID)]);
+    for target in [c, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]), [Int(1)]);
+    }
     let [one, all] = w.bark_clears().0[..] else {
         panic!("{:?}", w.bark_clears().0)
     };
@@ -572,17 +573,6 @@ fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     ];
     for (case, clear, others, ended) in cases {
         assert_eq!(clear.ended(&live(others), &BarkBuckets::default()), ended, "{case}");
-    }
-}
-
-/// When a script runs ClearAmbientDialogs, the command shall immediately answer 1, whatever it cleared.
-/// [CLEARAMBIENTDIALOGS 0x006510F0: StackPushInteger(1) at 0x00651136]
-#[test]
-fn clear_ambient_dialogs_answers_1() {
-    let (mut w, area) = crate::test_support::world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    for target in [c, OBJECT_INVALID] {
-        assert_eq!(call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]), [Int(1)]);
     }
 }
 
@@ -702,11 +692,8 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     assert_eq!(s.bark_events().0, [12]);
     // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same
     // rule. A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
-    let lines = [Some(npc(4, &[1])), Some(reply(9, &[2])), Some(npc(9, &[]))];
-    assert_eq!(
-        start_line_of_text(lines.iter().map(|l| l.as_ref().map(|l| l.text)), 9),
-        Some(1)
-    );
+    let lines = vec![Some(npc(4, &[1])), Some(reply(9, &[2])), Some(npc(9, &[]))];
+    assert_eq!(saved_start(lines, 9), Some(1));
 }
 
 /// After a load, the bark manager shall start the saved barks in this order: the first saved, then each time the last
@@ -729,4 +716,29 @@ fn loaded_barks_start_first_then_from_the_back() {
         order.sort_unstable();
         assert_eq!(order, (0..n).collect::<Vec<_>>(), "{n} saved: each once");
     }
+}
+
+/// Update 0x006FF570 drains the whole saved list on its first running update. Open 0x007EF310 needs no live owner, so
+/// a missing one holds back no other bark, and its own bark is made too, its line unarmed (Arm 0x006FF190: silent).
+#[test]
+fn a_missing_owner_does_not_block_saved_barks() {
+    let mut s = Stage::new(bark_lines());
+    s.begin();
+    let mut saved = s.barks.write_to_save();
+    saved.push(BarkSave {
+        owner: 0x123456,
+        ..saved[0].clone()
+    });
+    s.barks = AmbientDialogs::default();
+    s.barks.read_from_save(&saved);
+    s.barks(0.0, &|_| None);
+    assert_eq!(s.bark_events().0, [10]);
+    assert!(s.barks.entry(0x123456).is_some(), "the missing owner's bark is made");
+}
+
+/// `Arm` (0x006FF190) visits the other entries in the map's order (its buckets, then the owners), so a newer bark of the
+/// speaker keyed lower in the bucket refuses the line before an older one later in the bucket is ended.
+#[test]
+fn arm_visits_the_lower_owner_before_an_older_conflict_in_the_same_bucket() {
+    assert_eq!(arm(1, &[(3, &[1], 0.25), (1, &[], 3.0)]), (Request::Refused, vec![]));
 }

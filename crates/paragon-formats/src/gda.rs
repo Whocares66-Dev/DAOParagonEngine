@@ -57,21 +57,29 @@ const FIELD_BOOL: u16 = gff4::Type::U8 as u16;
 /// (`ECString::ToLowerAscii` then `Crc32` 0x004CA9A0, as `GdaStore::FindTableByName` 0x004E0590 keys a table's
 /// name; DAOLib's `GdaColumnHash` is the same over ASCII). A table holds the hash alone.
 pub fn hash(name: &str) -> u32 {
-    let mut crc = !0u32;
-    for unit in name.encode_utf16() {
-        let lowered = if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
-            unit + u16::from(b'a' - b'A')
-        } else {
-            unit
-        };
-        for byte in lowered.to_le_bytes() {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (CRC32_POLYNOMIAL & 0u32.wrapping_sub(crc & 1));
-            }
-        }
+    let lowered = |unit: u16| match u8::try_from(unit) {
+        Ok(byte) => u16::from(byte.to_ascii_lowercase()),
+        Err(_) => unit,
+    };
+    crc32_wide(name.encode_utf16().map(lowered))
+}
+
+/// One byte through `Crc32Wide`'s (0x004CA9A0) CRC-32 (the reflected polynomial of its table at 0x00AF07E0, bit by
+/// bit): the state after it. A const fn, so a column's hash can be made where it is named.
+pub const fn crc32_byte(crc: u32, byte: u8) -> u32 {
+    let mut crc = crc ^ byte as u32;
+    let mut bit = 0;
+    while bit < 8 {
+        crc = (crc >> 1) ^ (CRC32_POLYNOMIAL & 0u32.wrapping_sub(crc & 1));
+        bit += 1;
     }
-    !crc
+    crc
+}
+
+/// `Crc32Wide` (0x004CA9A0): the CRC-32 (`OR EAX,-1` at 0x004CA9A4 the start, the result inverted) of each UTF-16
+/// unit's two bytes, low first, case kept: what `StringMap` keys with and, over a lowered name, a column's [`hash`].
+pub fn crc32_wide(units: impl IntoIterator<Item = u16>) -> u32 {
+    !units.into_iter().flat_map(u16::to_le_bytes).fold(!0, crc32_byte)
 }
 
 /// A column's type as `G2DA::GetCellTypeByIndices` (0x004ED970) answers it: in a V0.2 table the column's own byte, in
@@ -257,7 +265,7 @@ impl Table {
         self.columns.iter().position(|c| c.hash == hash)
     }
 
-    /// The first row, in the file's order, whose first cell read as an int is `id` (`G2DA::FindRow` 0x004ED250).
+    /// `G2DA::FindRow` (0x004ED250) takes the first row whose first word is `id`.
     pub fn find_row(&self, id: i32) -> Option<usize> {
         (0..self.rows.len()).find(|&row| self.int_at_label(row, FIRST_CELL) == Some(id))
     }

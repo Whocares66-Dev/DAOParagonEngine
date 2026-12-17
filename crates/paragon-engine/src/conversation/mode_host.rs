@@ -27,6 +27,7 @@ pub(crate) fn begin_frame(
     world: &mut bevy::prelude::World,
     elapsed: f64,
     seconds: f32,
+    frame_seconds: f32,
 ) -> Option<paragon_core::frame::FrameRun> {
     let mut queue = CommandQueue::default();
     let parts = world.contains_resource::<Dialogue>()
@@ -44,10 +45,10 @@ pub(crate) fn begin_frame(
                 talks: talks.unwrap_or(&no_talks),
                 data: &data,
             };
-            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds)
+            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds, frame_seconds)
         } else {
             let mut none = paragon_core::game_modes::game_mode_controller::NoHost;
-            paragon_core::frame::FrameRun::begin(rules, &mut none, elapsed, seconds)
+            paragon_core::frame::FrameRun::begin(rules, &mut none, elapsed, seconds, frame_seconds)
         }
     });
     queue.apply(world);
@@ -111,6 +112,15 @@ pub(crate) fn with_dialogue_mode<R>(
 }
 
 impl FrameHost for ModeHost<'_> {
+    fn cursor_position(&self, world: &World) -> (i32, i32) {
+        world
+            .ecs()
+            .get_resource::<crate::input::Inputs>()
+            .map_or((0, 0), |inputs| {
+                inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition)
+            })
+    }
+
     fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
         let open_at = world.ecs_mut().resource_mut::<OpenAt>().0.take();
         self.dialogue(world, open_at, |host, world| host.accept_conversation(world, request))
@@ -128,6 +138,47 @@ impl FrameHost for ModeHost<'_> {
         self.dialogue(world, None, |host, world| host.delete_conversation(world));
         crate::save::capture::save_slots::autosave(world.ecs_mut());
         let_go_line_into(world.ecs_mut(), self.queue);
+    }
+
+    // Core takes the failure popup before this call. Preserve the menu's scene and credits
+    // across start_over, which replaces the old module's interface along with the world.
+    #[cfg(feature = "gui")]
+    fn pregame_unload(&mut self, world: &mut World) {
+        use bevy::prelude::{FromWorld, error, info};
+
+        let world = world.ecs_mut();
+        let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
+            return;
+        };
+        {
+            let mut t = tree.lock();
+            if t.front_end == 0 {
+                return;
+            }
+            let i = world.resource::<paragon_core::gui::Interface>();
+            info!(
+                "front end: the pregame mode unloads the game (credits music {}, scene {})",
+                i.end_credits_music, i.pregame.scene
+            );
+            t.end_credits = i.end_credits_music;
+            t.pregame_scene = paragon_core::gui::full_screen::Screen::of_id(i.pregame.scene);
+            t.pregame_credits_module = i.pregame.credits_module.clone();
+        }
+        crate::ui::saves::close_screens(world);
+        match crate::save::savegame::loading::start_over(world) {
+            Ok(()) => {
+                let mut t = tree.lock();
+                t.front_end = 0;
+                t.saves.hero.clear();
+                t.saves.hero_name = None;
+                info!("front end: back to the start menu");
+            }
+            Err(e) => error!("{e}"),
+        }
+        if world.contains_resource::<crate::ui::stage::Stage>() {
+            let stage = crate::ui::stage::Stage::from_world(world);
+            world.insert_resource(stage);
+        }
     }
 
     fn end_cutscene(&mut self, world: &mut World) {

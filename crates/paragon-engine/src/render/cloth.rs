@@ -25,12 +25,9 @@
 //!   With a renderer, GPU compute steps the sheet and writes the vertices by default.
 //!   Set `PARAGON_GPU_CLOTH=0` to use the CPU sheet and vertex writer.
 //!
-//! Left: which vertices an attachment to shapes holds (types 1 and 2: PhysX takes the vertices that lie inside the
-//! object's shapes, 0x00830581-0x008306A3). The shapes are the model's `.phy`'s (`paragon_assets::physics_shapes`), each in
-//! its node's frame, and neither the model's name nor its nodes' places are handed to this module, so the top row of
-//! the sheet in the game's z stands for them ([`top_row`]; the banners' one shape is the pole's capsule over their top
-//! edge, DAOLib dev/SCENE.md section 8). A type-3 vertex is held where it rests, the file's local position on the
-//! shape not being passed by the shim.
+//! The vertices an attachment holds are core's walk of the file's list over the model's `.phy` shapes, each in its
+//! node's frame ([`shape_held_vertices`]: types 1 and 2 the vertices that lie inside the shapes, PhysX's 0x00830581 to
+//! 0x008306A3). Left: a type-3 vertex is held where it rests, its local position on the shape not used.
 //!
 //! Inferred (#169): the solver (stiffness per iteration, damping per step).
 //!
@@ -48,11 +45,10 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
 use paragon_assets::Cloth;
-use paragon_core::physics::cloth::Attachment;
 use paragon_core::physics::cloth_wind::{ClothWindBlock, GustTrain, bounding_sphere_centre, bounding_sphere_radius};
 use paragon_core::physics::physics_scene::MAX_TIMESTEP;
 
-pub use sheet::{ClothShape, cloth_shapes_for_node, held_vertices, rest_mesh, shape_held_vertices, top_row};
+pub use sheet::{ClothShape, cloth_shapes_for_node, rest_mesh, shape_held_vertices};
 
 /// The physics scene's gravity along z, which a cloth with the gravity flag falls by: -9.8 (`g_physicsGravityZ`, the
 /// float at 0x00B27634, given to the scene's description by `CreateScene` 0x00837410), not standard gravity's 9.81.
@@ -118,10 +114,8 @@ pub struct ClothNode {
     rest: Vec<Vec3>,
     indices: Vec<u32>,
     solver: Solver,
-    /// The file's attachment list, which says where the sheet is held.
-    attachments: Vec<Attachment>,
-    /// Vertices held by exact `.phy` shape containment (`AttachToShapes`, 0x008304F0); empty falls back to `top_row`.
-    shape_held: Vec<usize>,
+    /// The vertices its attachments hold it at (`AttachToShapes` 0x008304F0, [`shape_held_vertices`]).
+    held: Vec<usize>,
     mesh: Handle<Mesh>,
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
@@ -183,20 +177,12 @@ impl ClothNode {
         Self::with_shape_held(cloth, mesh, Vec::new())
     }
 
-    pub fn with_shape_held(cloth: &Cloth, mesh: Handle<Mesh>, shape_held: Vec<usize>) -> Self {
+    pub fn with_shape_held(cloth: &Cloth, mesh: Handle<Mesh>, held: Vec<usize>) -> Self {
         Self {
             rest: cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect(),
             indices: cloth.indices.clone(),
             solver: Solver::of(cloth),
-            attachments: cloth
-                .attachments
-                .iter()
-                .map(|a| Attachment {
-                    kind: a.kind,
-                    vertex: a.vertex,
-                })
-                .collect(),
-            shape_held,
+            held,
             mesh,
             wind: None,
             sheet: None,

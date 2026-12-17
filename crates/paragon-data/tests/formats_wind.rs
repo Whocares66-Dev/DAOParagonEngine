@@ -1,10 +1,6 @@
-//! The oracle for paragon-formats' wind reader: every `.wnd` of the install read both ways, by DAOLib (through
-//! paragon-assets) and by `paragon_formats::wind`, and every value paragon-assets gives compared by its bits. Skipped where there
-//! is no install (PARAGON_GAME names another).
-//!
-//! paragon-assets gives two views of a wind: what `SpeedTreeLibrary::LoadWinds` (0x005369C0) hands a tree's CSpeedWind
-//! (`wind_read`: the gusts' frequency a second, the file's over 60) and the cloth's block with the wind's strength and
-//! direction (`wind_cloth_read`). Each is compared in its shape.
+//! Compare the engine-facing asset view against the fields of the installed game files.
+//! The adapter uses paragon-formats and converts those fields for engine callers.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
 use std::collections::BTreeSet;
 
@@ -34,7 +30,7 @@ fn bits(floats: &[f32]) -> Vec<u32> {
     floats.iter().map(|f| f.to_bits()).collect()
 }
 
-/// The seconds in a minute: the file's gust frequency is a minute's, a CSpeedWind's a second's.
+/// SpeedTreeLibrary::LoadWinds (0x005369C0) converts the file’s gusts per minute to gusts per second.
 const SECONDS_A_MINUTE: f32 = 60.0;
 /// The wind files: 115 with the add-ins' (DAOLib #196), 92 of them in the core's levels.
 const WINDS_AT_LEAST: usize = 80;
@@ -94,10 +90,10 @@ fn their_cloth(c: &paragon_assets::ClothWindBlock) -> Vec<f32> {
     out
 }
 
-/// Every wind file of the install shall read through paragon-formats as through DAOLib: the same files refused, and in
+/// Every wind file of the install shall read through paragon-formats as through the asset adapter: the same files refused, and in
 /// each what the trees and the cloth take the same.
 #[test]
-fn the_installs_winds_read_as_daolib_reads_them() {
+fn installed_winds_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut read = 0usize;
     let mut wrong = Vec::new();
@@ -116,8 +112,8 @@ fn the_installs_winds_read_as_daolib_reads_them() {
                 }
             }
             (None, Err(_)) => Ok(()),
-            (Some(_), Err(e)) => Err(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-            (None, Ok(_)) => Err("paragon-formats reads it, DAOLib refuses it".to_owned()),
+            (Some(_), Err(e)) => Err(format!("paragon-assets reads it, paragon-formats refuses it: {e}")),
+            (None, Ok(_)) => Err("paragon-formats reads it, paragon-assets refuses it".to_owned()),
         };
         if let Err(what) = result {
             wrong.push(format!("{name}: {what}"));

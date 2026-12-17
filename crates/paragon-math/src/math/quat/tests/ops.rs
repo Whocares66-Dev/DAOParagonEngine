@@ -46,27 +46,20 @@ fn multiply_is_the_hamilton_product() {
 /// 0x004CB6A5, 0x004CB6C4), every product and sum a float's, to the bit.
 #[test]
 fn multiply_sums_floats_in_the_exes_order() {
-    for (a, b) in [
+    let q = Quat::from_xyzw;
+    for (a, b, expected) in [
         (
-            Quat::from_xyzw(0.1, -0.7, 0.3, 0.64),
-            Quat::from_xyzw(-0.45, 0.2, 0.81, 0.3),
+            q(0.1, -0.7, 0.3, 0.64),
+            q(-0.45, 0.2, 0.81, 0.3),
+            [0xBF62_8F5B, 0xBE98_9375, 0x3EA0_75F7, 0x3E09_374B],
         ),
         (
-            Quat::from_xyzw(0.377, 0.513, -0.291, 0.715),
-            Quat::from_xyzw(0.623, -0.119, 0.457, 0.624),
+            q(0.377, 0.513, -0.291, 0.715),
+            q(0.623, -0.119, 0.457, 0.624),
+            [0x3F61_68C7, 0xBDF2_CCF4, 0xBE60_8DD5, 0x3ECF_867E],
         ),
     ] {
-        let [x, y, z, w] = a.to_array();
-        let [rx, ry, rz, rw] = b.to_array();
-        assert_eq!(
-            (a * b).to_array().map(f32::to_bits),
-            [
-                (((x * rw + rx * w) + y * rz) - z * ry).to_bits(),
-                (((ry * w - rz * x) + y * rw) + z * rx).to_bits(),
-                (((rz * w + ry * x) - y * rx) + z * rw).to_bits(),
-                (((w * rw - x * rx) - ry * y) - z * rz).to_bits(),
-            ]
-        );
+        assert_eq!((a * b).to_array().map(f32::to_bits), expected);
     }
 }
 
@@ -113,24 +106,15 @@ fn rotate_vector_by_the_identity_is_the_vector() {
     assert_eq!(Quat::IDENTITY.rotate(v), v);
 }
 
-/// 0x004CB6D0: the products of two components each stored as a float (0x004CB6DB..0x004CB729), the rest in the
-/// x87's width, each row summed in the exe's order and stored as a float once (0x004CB76E, 0x004CB7A4, 0x004CB7E2).
+/// 0x004CB6D0 on the game thread: after CreateDevice (0x00865D67, no
+/// FPU_PRESERVE), the row sums round to 24 bits at each operation.
 #[test]
-fn rotate_vector_is_the_matrix_rounded_once_in_the_exes_order() {
+fn rotate_vector_rounds_each_row_operation() {
     let q = Quat::from_xyzw(0.1, -0.7, 0.3, 0.64);
     let v = Vec3::new(0.3, -2.0, 1.5);
-    let p = |a: f32, b: f32| f64::from(a * b);
-    let (xx, yy, zz) = (p(q.x, q.x), p(q.y, q.y), p(q.z, q.z));
-    let (xy, xz, xw) = (p(q.y, q.x), p(q.z, q.x), p(q.w, q.x));
-    let (yz, yw, zw) = (p(q.z, q.y), p(q.w, q.y), p(q.z, q.w));
-    let (vx, vy, vz) = (f64::from(v.x), f64::from(v.y), f64::from(v.z));
-    let x = ((1.0 - (yy + zz) * 2.0) * vx + (xy - zw) * 2.0 * vy + (yw + xz) * 2.0 * vz) as f32;
-    let y = ((1.0 - (xx + zz) * 2.0) * vy + (xy + zw) * 2.0 * vx + (yz - xw) * 2.0 * vz) as f32;
-    let z = ((xz - yw) * 2.0 * vx + (yz + xw) * 2.0 * vy + (1.0 - (xx + yy) * 2.0) * vz) as f32;
-    let r = q.rotate(v);
     assert_eq!(
-        [r.x.to_bits(), r.y.to_bits(), r.z.to_bits()],
-        [x.to_bits(), y.to_bits(), z.to_bits()]
+        q.rotate(v).to_array().map(f32::to_bits),
+        [0xBE82_0C48, 0xC016_52BE, 0x3F5E_ECC2]
     );
 }
 
@@ -237,10 +221,11 @@ fn slerp_goes_the_short_way_round() {
 #[test]
 fn slerp_of_near_quaternions_is_a_straight_line_left_unnormalised() {
     let a = Quat::from_rotation_z(0.5);
-    let mix = |c: f32| (f64::from(c) * 0.25 + 0.75 * f64::from(c)) as f32;
+    assert_eq!(a.slerp(a, 0.25), a);
+    let close = Quat::from_xyzw(0.001, 0.0, 0.0, 1.0);
     assert_eq!(
-        a.slerp(a, 0.25),
-        Quat::from_xyzw(mix(a.x), mix(a.y), mix(a.z), mix(a.w))
+        Quat::IDENTITY.slerp(close, 0.25),
+        Quat::from_xyzw(0.000_25, 0.0, 0.0, 1.0)
     );
     let long = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
     assert_eq!(

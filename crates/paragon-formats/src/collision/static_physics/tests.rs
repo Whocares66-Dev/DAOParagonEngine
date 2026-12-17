@@ -80,6 +80,10 @@ fn xml_opf_parses_meshes_actors_shapes_and_links_records() {
           </NxShapeDesc>
         </NxBoxShapeDesc>
         <NxTriangleMeshShapeDesc meshData="mesh_0">
+          <NxMeshShapeFlag id="meshFlags">
+            <NX_MESH_SMOOTH_SPHERE_COLLISIONS>false</NX_MESH_SMOOTH_SPHERE_COLLISIONS>
+            <NX_MESH_DOUBLE_SIDED>true</NX_MESH_DOUBLE_SIDED>
+          </NxMeshShapeFlag>
           <NxShapeDesc name="mesh0">
             <NxGroupsMask bits0="36"/>
           </NxShapeDesc>
@@ -122,6 +126,8 @@ fn xml_opf_parses_meshes_actors_shapes_and_links_records() {
     assert_eq!(a.shapes[1].kind, Kind::Mesh);
     assert_eq!(a.shapes[1].mesh, 0);
     assert_eq!(a.shapes[1].record, 1);
+    assert!(a.shapes[1].double_sided, "the mesh shape's NX_MESH_DOUBLE_SIDED");
+    assert!(!a.shapes[0].double_sided);
 }
 
 #[test]
@@ -175,7 +181,10 @@ fn binary_nxu_sdk_272_parses_actor_and_mesh() {
     sdesc_body.extend_from_slice(&mask_blk);
     let sdesc_blk = nxu_block(31, &sdesc_body);
 
+    // A mesh shape's id, its mesh flags (NX_MESH_DOUBLE_SIDED, bit 1) and its paging mode, then its description.
     let mut mshape_body = nxu_string("m0");
+    mshape_body.extend_from_slice(&2u32.to_le_bytes());
+    mshape_body.extend_from_slice(&0u32.to_le_bytes());
     mshape_body.extend_from_slice(&sdesc_blk);
     let mshape_blk = nxu_block(38, &mshape_body);
 
@@ -220,4 +229,46 @@ fn binary_nxu_sdk_272_parses_actor_and_mesh() {
     assert_eq!(phys.actors[0].shapes[0].kind, Kind::Mesh);
     assert_eq!(phys.actors[0].shapes[0].mesh, 0);
     assert_eq!(phys.actors[0].shapes[0].groups_mask[0], STATIC_GEOMETRY);
+    assert!(phys.actors[0].shapes[0].double_sided);
+}
+
+#[test]
+fn proof_nxu_uses_record_order_for_nonnegative_tokens() {
+    // NXU_notifyActor 0x0082A6F0 tests each token against -1 and takes the next packed
+    // record. The first populated actor and shape use slot zero even if the tokens say 1.
+    let xml = br#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+        <NxSceneDesc><NxActorDesc hasBody="false" userProperties="1,1">
+        <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
+        </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let actors = [
+        ActorRecord {
+            room: 17,
+            ..Default::default()
+        },
+        ActorRecord::default(),
+    ];
+    let bytes = frame_opf(
+        xml,
+        &actors,
+        &[ShapeRecord { words: [0; 3] }, ShapeRecord { words: [1; 3] }],
+    );
+    let parsed = static_physics_of(&bytes).unwrap();
+    let a = &parsed.actors[0];
+    assert_eq!((a.record, a.room, a.shapes[0].record), (0, 17, 0));
+}
+
+/// A shape's `NxShapeFlag` in the XML stream: the trigger and ray bits the scene's queries read
+/// (`NX_TRIGGER_ON_ENTER` 1, `NX_SF_DISABLE_RAYCASTING` 0x40; PhysXCore.dll 2.8.1.21 0x100D0DCB, 0x100CD0FB).
+#[test]
+fn xml_shape_flags_keep_the_trigger_and_ray_bits() {
+    let xml = br#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+        <NxSceneDesc><NxActorDesc hasBody="false" userProperties="0,0">
+        <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxShapeFlag id="shapeFlags">
+        <NX_TRIGGER_ON_ENTER>true</NX_TRIGGER_ON_ENTER><NX_TRIGGER_ON_LEAVE>false</NX_TRIGGER_ON_LEAVE>
+        <NX_SF_DISABLE_RAYCASTING>true</NX_SF_DISABLE_RAYCASTING></NxShapeFlag>
+        <NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
+        </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let bytes = frame_opf(xml, &[ActorRecord::default()], &[ShapeRecord { words: [0; 3] }]);
+    let parsed = static_physics_of(&bytes).unwrap();
+    assert_eq!(parsed.actors[0].shapes[0].flags, 0x41);
 }

@@ -17,6 +17,7 @@ pub enum EventOwner {
     Manager,
     Caller,
     Cutscene,
+    Music,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +53,7 @@ struct Slot {
     inside: bool,
     selected: usize,
     played: bool,
+    began: f32,
     respawn: Option<f32>,
 }
 
@@ -70,12 +72,13 @@ fn in_range(p: &Parameter, inst: &fev::Instance) -> bool {
 }
 
 impl Timeline {
-    pub(super) fn stops_silent_path(&self, name: &str) -> bool {
-        self.slots.is_empty() && paragon_core::audio::music_ducks::stop_sound_matches(&self.event.event_path(), name)
-    }
-
-    fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, voice: VoiceSpec, start: bool) -> VoiceId {
+    fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, mut voice: VoiceSpec, start: bool) -> VoiceId {
         let modulation = modulation(&part, &self.parameters, voice.spatial.is_some());
+        voice.music = self.owner == EventOwner::Music;
+        let event = part.event.event();
+        voice.priority = event.priority;
+        voice.pan.speakers = event.speakers;
+        voice.pan.level = event.pan_level;
         let id = mixer.reserve(voice, start);
         mixer.voices.get_mut(&id).expect("reserved voice").modulation = modulation;
         self.slots.push(Slot {
@@ -84,6 +87,7 @@ impl Timeline {
             inside: start,
             selected: i,
             played: start,
+            began: self.playback_time,
             respawn: None,
         });
         id
@@ -119,17 +123,20 @@ impl Timeline {
         let retain_silent = self.retain_silent();
         let time_ended = manager && self.time_max.is_some_and(|max| self.elapsed >= max);
         let mut keep = false;
+        let mut waiting_for_music = false;
         for slot in &mut self.slots {
             let entry = voices.get_mut(&slot.id).expect("event owns its part");
             if expired && entry.stop_after.is_none() {
                 entry.fade_out(entry.spec.fade_out);
             }
             let pending = slot.step(entry, bank, rng, &self.parameters, self.playback_time, dt);
+            waiting_for_music |= entry.spec.music && entry.stop_after.is_none() && !slot.inside;
             keep |= !matches!(entry.state, State::Dormant)
                 || (!time_ended && pending)
                 || (retain_silent && entry.stop_after.is_none());
         }
-        keep
+        // Mage Origin/main is silent at state 0, but must still respond to a subsequent state 1 or 3.
+        keep || (waiting_for_music && self.slots.iter().all(|s| !s.inside))
     }
 
     fn new(event: &EventRef, values: &[(&str, f32)], owner: EventOwner) -> Self {
@@ -184,7 +191,7 @@ fn modulation(part: &Part, parameters: &[Parameter], spatial: bool) -> Modulatio
                 }
             }
             // fmod_event.dll 0x10014326..0x10014351: 2^(8y - 4) times the base speed.
-            ("", 0x14) => result.speed *= 2f32.powf(value().clamp(0.0, 1.0) * 8.0 - 4.0),
+            ("", 0x14) => result.speed *= f64::from(value().clamp(0.0, 1.0) * 8.0 - 4.0).exp2() as f32,
             ("", 0x204) => result.wet *= value().clamp(0.0, 1.0),
             ("FMOD Lowpass Simple" | "FMOD Lowpass", _) if env.unknown1 == 0 => {
                 result.lowpass = filter_hz(env, value(), 10.0);
@@ -202,7 +209,7 @@ fn modulation(part: &Part, parameters: &[Parameter], spatial: bool) -> Modulatio
 fn filter_hz(env: &fev::Envelope, value: f32, min: f32) -> f32 {
     let value = value.clamp(0.0, 1.0);
     if env.unknown3[1] == 1 {
-        min * (22000.0 / min).powf(value)
+        min * f64::from(22000.0 / min).powf(f64::from(value)) as f32
     } else {
         min + (22000.0 - min) * value
     }
@@ -247,7 +254,7 @@ impl Slot {
         if !inside {
             self.respawn = None;
         }
-        if was_inside && !inside && entry.spec.looping {
+        if was_inside && !inside && (entry.spec.looping || entry.spec.music) {
             match &mut entry.state {
                 State::Live(l) => {
                     l.target = 0.0;
@@ -263,8 +270,10 @@ impl Slot {
                 && was_inside
                 && let Repeat::Spawn { min_ms, max_ms } = self.part.repeat
             {
+                // Music intervals run from the start of the last wave (e.g. Lothering/Sten).
+                let from = if entry.spec.music { self.began } else { now };
                 self.respawn
-                    .get_or_insert_with(|| now + Repeat::spawn_wait(min_ms, max_ms, rng.next_f32()));
+                    .get_or_insert_with(|| from + Repeat::spawn_wait(min_ms, max_ms, rng.next_f32()));
             }
             if entered || self.respawn.is_some_and(|at| now >= at) {
                 if self.played
@@ -274,6 +283,7 @@ impl Slot {
                     entry.spec.wave = self.part.entries[i].0.clone();
                 }
                 self.played = true;
+                self.began = now;
                 entry.state = State::load(bank, &entry.spec.wave);
                 self.respawn = None;
             }
@@ -311,31 +321,27 @@ impl Mixer {
             }
             ids.push(timeline.add_part(self, part, i, voice, start));
         }
-        // An order-only event needs a stoppable instance even without a wave or a Time parameter.
-        if ids.is_empty()
-            && (timeline.time_max.is_some()
-                || super::events::has_duck_orders(event)
-                || !super::pause_orders(event).is_empty())
-        {
-            ids.push(self.allocate_id());
+        if owner == EventOwner::Music {
+            // SwitchTrack (0x005C2D00) plays the theme directly through FMOD. Only the
+            // triggering sound goes through SoundEventInstance::OnStart (0x005B9170).
+            if let Some(&id) = ids.first() {
+                self.link_layers(id, &ids);
+            }
+        } else {
+            // An order-only event needs a stoppable instance even without a wave or a Time parameter.
+            if ids.is_empty()
+                && (timeline.time_max.is_some()
+                    || super::events::has_duck_orders(event)
+                    || !super::pause_orders(event).is_empty())
+            {
+                ids.push(self.allocate_id());
+            }
+            self.on_start(&ids, event);
         }
-        self.on_start(&ids, event);
         if let Some(&id) = ids.first() {
             self.timelines.insert(id, timeline);
         }
         ids
-    }
-
-    /// The music controller chooses its current piece and entry and owns its repeats.
-    pub(crate) fn play_music_piece(&mut self, mut part: Part, selected: usize, state: f32, spec: VoiceSpec) -> VoiceId {
-        if self.off {
-            return self.allocate_id();
-        }
-        let mut timeline = Timeline::new(&part.event, &[("music_state", state)], EventOwner::Caller);
-        part.repeat = Repeat::Once; // The theme schedules its own spawns.
-        let id = timeline.add_part(self, part, selected, spec, true);
-        self.timelines.insert(id, timeline);
-        id
     }
 
     pub(crate) fn set_parameter(&mut self, id: VoiceId, name: &str, value: f32) {
@@ -359,10 +365,20 @@ impl Mixer {
         t.step_parts(&mut self.voices, &self.bank, &mut self.rng, 0.0);
     }
 
+    /// `SoundEventInstance::PinProject(true)` (0x005BAF30): an instance not yet the manager's and holding no project
+    /// loads its event's project (the path's first segment, `LoadProject` 0x005BA220), held until it is deleted
+    /// (`~SoundEventInstance` 0x005BA350 unloads it); it is the manager's from then on, to play out.
     pub(crate) fn pin_event(&mut self, id: VoiceId) {
-        if let Some(t) = self.timelines.get_mut(&id) {
-            t.owner = EventOwner::Manager;
+        let Some(t) = self.timelines.get_mut(&id) else { return };
+        if t.owner != EventOwner::Manager
+            && let Some(instance) = self.instances.get_mut(&id).filter(|i| i.project.is_none())
+        {
+            let name = instance.path.split('/').next().unwrap_or_default().to_ascii_lowercase();
+            if self.projects.load_project(&name, self.bank.project(&name).is_some()) {
+                instance.project = Some(name);
+            }
         }
+        t.owner = EventOwner::Manager;
     }
 
     pub(super) fn step_events(&mut self, dt: f32, listener: &Listener, ended: &mut Vec<VoiceId>) {
@@ -385,14 +401,14 @@ impl Mixer {
                 .as_ref()
                 .filter(|_| listener.placed)
                 .map(|s| s.offset(listener).length() / s.scale.max(f32::EPSILON));
-            let held = first.paused
-                || first.limited
-                || self
-                    .paused_categories
-                    .contains(first.pause_key.as_deref().unwrap_or(&first.spec.category))
-                || first
-                    .parent_category
-                    .is_some_and(|c| self.paused_categories.contains(c));
+            let frame = super::voice::CategoryFrame {
+                ducks: &self.ducks,
+                pitches: &self.pitches,
+                volumes: &self.category_volumes,
+                paused: &self.paused_categories,
+                tree: &self.categories,
+            };
+            let held = first.paused || first.limited || first.category_held(&frame);
 
             for (p, file) in t.parameters.iter_mut().zip(&event.parameters) {
                 if distance_parameter(&file.name)
@@ -414,4 +430,64 @@ impl Mixer {
             keep
         });
     }
+}
+
+/// The armour equip cue has reduced fronts and a full centre. Party picker clips have
+/// only reduced fronts, while the music projects use full fronts.
+#[test]
+fn stereo_events_deliver_their_speaker_levels_to_the_decoder() {
+    use super::tests::{front_gains_for_voice, test_mixer, test_spec};
+    for (front, centre, expected) in [
+        (0.501_187, 1.0, 0.866_711),
+        (0.398_107, 0.0, 0.398_107),
+        (1.0, 0.0, 1.0),
+    ] {
+        let mut mixer = test_mixer();
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
+        let mut event = mixer.bank.event("fixture/loop").unwrap();
+        let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
+        design.speakers = [front, front, centre, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let id = mixer.play_fev(&event, &[], EventOwner::Caller, false, |_, _| test_spec())[0];
+        for gain in front_gains_for_voice(mixer, id) {
+            assert!((gain - expected).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn music_waits_for_its_state_and_times_each_spawn_from_the_last_start() {
+    use super::tests::{event_named, test_mixer, test_spec};
+    let mut mixer = test_mixer();
+    crate::audio::mixer::tests::cache_test_sound(&mixer);
+    let mut event = mixer.bank.event("fixture/loop").unwrap();
+    let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
+    design.parameters = event_named("fixture/loop", &["music_state"]).event().parameters.clone();
+    design.layers[0].parameter = 0;
+    design.layers[0].instances[0].start = 0.5;
+    let id = mixer.play_fev(&event, &[("music_state", 0.0)], EventOwner::Music, true, |_, _| {
+        test_spec()
+    })[0];
+    mixer.timelines.get_mut(&id).unwrap().slots[0].part.repeat = Repeat::Spawn {
+        min_ms: 5000,
+        max_ms: 5000,
+    };
+    let listener = Listener::default();
+    let mut ended = Vec::new();
+    mixer.step_events(7.0, &listener, &mut ended);
+    assert!(ended.is_empty() && !mixer.is_loading(id));
+    mixer.set_parameter(id, "music_state", 1.0);
+    mixer.step_events(0.0, &listener, &mut ended);
+    assert!(mixer.is_loading(id));
+    // A four-second wave at a five-second interval leaves a one-second gap.
+    mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+    mixer.step_events(4.0, &listener, &mut ended);
+    assert!(!mixer.is_loading(id));
+    mixer.step_events(1.0, &listener, &mut ended);
+    assert!(mixer.is_loading(id));
+    mixer.set_parameter(id, "music_state", 0.0);
+    mixer.step_events(0.0, &listener, &mut ended);
+    assert!(ended.is_empty() && !mixer.is_loading(id));
+    mixer.stop_event(id, true);
+    mixer.step_events(0.0, &listener, &mut ended);
+    assert_eq!(ended, [id]);
 }

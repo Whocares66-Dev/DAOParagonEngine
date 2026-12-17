@@ -30,12 +30,7 @@ impl World {
     /// [`crate::gui::ModeData::for_test`]'s datum), the save proxy's flag cleared for a base mode that turns saving off
     /// ([`Self::set_game_mode`]); nothing switched.
     pub(crate) fn ask_mode(&mut self, mode: GameMode, force: bool) {
-        if self
-            .game_mode_controller_mut()
-            .set_game_mode(mode, force, crate::gui::ModeData::for_test(mode))
-        {
-            self.interface_mut().saving_flag = false;
-        }
+        self.request_game_mode(mode, force, crate::gui::ModeData::for_test(mode));
     }
 
     /// For tests: `mode` asked for ([`Self::ask_mode`]) and the controller's update run (`Update` 0x00641F90), as the
@@ -126,7 +121,7 @@ impl World {
 
     pub(crate) fn leave_movie(&mut self) {
         if self.game_mode_controller().current == GameMode::Movie {
-            self.interface_mut().movie.finish();
+            self.finish_movie();
             self.update_game_mode(&mut NoHost);
         }
     }
@@ -134,7 +129,7 @@ impl World {
     /// The GUI mode asked for over a game paused as `paused` says, and entered by the controller's update.
     pub(crate) fn enter_gui_mode(&mut self, paused: bool) {
         if self.game_mode_controller().current != GameMode::Gui {
-            self.set_paused(paused);
+            self.set_paused(paused, false);
         }
         self.ask_gui_mode();
         self.update_game_mode(&mut NoHost);

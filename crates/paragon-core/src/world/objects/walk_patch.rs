@@ -31,7 +31,10 @@ pub trait PlaceableTypes: Send + Sync {
     /// The type's patches, one a state (`CCPlaceable::LoadWalkPatches` 0x007500E0: `<ModelName>_<appearance>.pwk`);
     /// none for a type with none.
     fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>>;
-    /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): `placeable_types.RemoveWhenDead` set.
+    /// Part of `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0, [`removed_when_dead`]): the install's answer for the walk
+    /// grid's stamps, which hold no tables.
+    ///
+    /// [`removed_when_dead`]: crate::world::objects::placeable::removed_when_dead
     fn removed_when_dead(&self, appearance: i32) -> bool;
 }
 
@@ -90,13 +93,13 @@ impl World {
         self.apply_walk_patch(placeable, state, write);
     }
 
-    /// `CCPlaceable::SetActive` (0x0074F200) after `CCObject::SetActive`: the current state's patch stamped as it
-    /// activates, lifted as it deactivates.
+    /// Part of `CCPlaceable::SetActive` (0x0074F200) (the walk patch) after `CCObject::SetActive`: the current state's
+    /// patch stamped as it activates, lifted as it deactivates.
     pub(crate) fn placeable_set_active(&mut self, placeable: u32, active: bool) {
         self.apply_current_walk_patch(placeable, PatchWrite::for_activity(active));
     }
 
-    /// `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its state's
+    /// Part of `CCPlaceable::SetLocation` (0x00750B10), after its `CCObject::SetLocation`: an active placeable stamps its state's
     /// patch on the grid of the area it is now in.
     pub(crate) fn placeable_entered(&mut self, placeable: u32) {
         if self
@@ -159,24 +162,6 @@ impl World {
         self.area_grids_mut().changed();
     }
 
-    /// `CCPlaceable::ForScript_SetTrapDetected(detected, force)` (0x0074FBD0): nothing for the flag the trap has unless
-    /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off.
-    /// The glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
-    pub(crate) fn for_script_set_trap_detected(&mut self, placeable: u32, detected: i32, force: bool) {
-        let Some(p) = self.placeable_mut(placeable) else {
-            return;
-        };
-        if !p.set_trap_detected(detected) && !force {
-            return;
-        }
-        let write = if detected != 0 {
-            PatchWrite::Stamp
-        } else {
-            PatchWrite::Lift
-        };
-        self.count_trap_patch(placeable, write);
-    }
-
     /// A grid read again for `area`, stamped by the placeables already in it, down the area's list of static objects:
     /// each active one's state patch, as its entry stamped it (0x00750B10), then its trap's flag applied with force
     /// (`CCPlaceable::RestoreState` 0x007500D0, which `CCArea::RestoreStateOnObjects` 0x0067C0D0 runs on every object
@@ -202,32 +187,19 @@ fn placeable_appearance(world: &World, o: u32) -> Option<i32> {
     Some(world.model_state(o)?.appearance)
 }
 
-/// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
-/// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
-/// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
-pub(crate) fn add_to_scene_walk_patch(game: &mut Game<'_>, o: u32) {
-    let Some(appearance) = placeable_appearance(game.world, o) else {
-        return;
-    };
-    let Some(mask) = game.tables.placeable_groups_mask(appearance) else {
-        return;
-    };
-    let first = game.world.placeable_mut(o).is_some_and(|p| p.take_collision_mask(mask));
-    if first {
-        game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
-    }
-}
-
 /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when
 /// dead lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has
-/// none to lift and one alive loses it.
-pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32) {
+/// none to lift and one alive loses it. Whether it was such a death (`IsRemovedWhenDead`'s branch, which opens the
+/// collision next).
+pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32) -> bool {
     let Some(appearance) = placeable_appearance(game.world, o) else {
-        return;
+        return false;
     };
-    if health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance) {
+    let removed = health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance);
+    if removed {
         game.world.apply_current_walk_patch(o, PatchWrite::Lift);
     }
+    removed
 }
 
 #[cfg(test)]

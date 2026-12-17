@@ -1386,3 +1386,30 @@ fn removing_an_ability_drops_its_queued_uses() {
         assert!(w.take_due_for_test().is_empty(), "{case}: no event");
     }
 }
+
+#[test]
+fn audit_ai_dialogue_clear_preserves_queued_static_orders() {
+    // BeginConversation 0x006913E0 calls ForScript_ClearAllCommands(1,1) 0x0073C930.
+    // The second flag only governs the current command.
+    let (mut s, c) = alone();
+    let wait = s.wait(c, 2.0);
+    s.add(c, &wait, 0, 1, 0);
+    assert_eq!(s.waiting(c), [WAIT]);
+    s.w.clear_all_commands(&crate::game::NoTables, c);
+    assert_eq!(s.waiting(c), [WAIT]);
+}
+
+#[test]
+fn audit_ai_wait_holds_interrupted_conjure_progress() {
+    // CSSubActionHandler::Execute 0x007A7300 marks a partial bar interrupted on any new untracked step.
+    let (mut s, c) = alone();
+    let bar = s.w.progress_mut(c).unwrap();
+    bar.kind = crate::game::commands::SUBACTION_CONJURE;
+    bar.set(0.5);
+    let wait = s.wait(c, 2.0);
+    s.give(c, &wait);
+    s.frames(3);
+    assert_eq!(s.current(c), WAIT);
+    let bar = s.w.progress(c).unwrap();
+    assert_eq!((bar.value, bar.held), (0.5, true));
+}

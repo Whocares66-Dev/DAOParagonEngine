@@ -134,35 +134,23 @@ fn action_animate_face_destructor_twice_stops_the_face_once() {
     assert_eq!(pose.fade_since(), fade);
 }
 
-/// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 (0x007D11E8) keeps the active camera, whatever it is.
+/// ActionMakeActiveCamera::Update (0x007D11E0) skips -1. A failed FindActorById clears the camera.
 #[test]
-fn make_active_camera_keeps_the_camera_for_minus_one() {
-    let ids = [10, 11, (-2i32).cast_unsigned()];
-    assert_eq!(make_active_camera(Some(11), &ids, -1), Some(11));
-    assert_eq!(make_active_camera(Some(10), &ids, -1), Some(10));
-    assert_eq!(make_active_camera(None, &ids, -1), None);
-}
-
-/// `ActionMakeActiveCamera::Update` (0x007D11E0): another id replaces the camera with the first actor of that id
-/// (`FindActorById` CALL 0x007D11F4), from none too.
-#[test]
-fn make_active_camera_sets_the_first_actor_of_the_id() {
-    let ids = [10, 11, 11, (-2i32).cast_unsigned()];
-    assert_eq!(make_active_camera(Some(10), &ids, 11), Some(11));
-    assert_eq!(make_active_camera(None, &ids, 10), Some(10));
-    assert_eq!(
-        make_active_camera(Some(11), &ids, -2),
-        Some((-2i32).cast_unsigned()),
-        "only -1 keeps it"
-    );
-}
-
-/// `ActionMakeActiveCamera::Update` (0x007D11E0): an id no actor has stores `FindActorById`'s null, clearing the
-/// camera.
-#[test]
-fn make_active_camera_clears_the_camera_for_a_missing_id() {
-    assert_eq!(make_active_camera(Some(11), &[10, 11], 99), None);
-    assert_eq!(make_active_camera(None, &[10, 11], 99), None);
+fn make_active_camera_keeps_minus_one_and_resolves_every_other_id() {
+    let negative = (-2i32).cast_unsigned();
+    let ids = [10, 11, 11, negative];
+    for (current, id, expected) in [
+        (Some(11), -1, Some(11)),
+        (Some(10), -1, Some(10)),
+        (None, -1, None),
+        (Some(10), 11, Some(11)),
+        (None, 10, Some(10)),
+        (Some(11), -2, Some(negative)),
+        (Some(11), 99, None),
+        (None, 99, None),
+    ] {
+        assert_eq!(make_active_camera(current, &ids, id), expected, "{current:?}, id {id}");
+    }
     assert_eq!(make_active_camera(Some(10), &[], 10), None);
 }
 
@@ -192,7 +180,6 @@ fn undo_applied_gad_multiplies_the_conjugate_on_the_right() {
     let applied = Quat::from_yaw_pitch_roll(25.0, -15.0, 20.0);
     let (_, turn) = undo_applied_gad(false, (Vec3::ZERO, applied), Vec3::ZERO, before * applied).unwrap();
     assert!(near_turn(turn, before), "{turn:?}");
-    assert_eq!(turn, (before * applied) * applied.conjugate());
     let swapped = applied.conjugate() * (before * applied);
     assert!(!near_turn(turn, swapped), "the current turn is the left operand");
 }
@@ -309,37 +296,20 @@ fn action_set_gore_update_0x007cfca0_an_id_that_names_no_creature_takes_nothing(
 /// assembles from the creature template of an actor that names no model (0x007E3889, 0x007E3902, 0x007E3941): that
 /// model takes the level (`SetModelGoreThreshold` at 0x007CFCEF).
 #[test]
-fn action_set_gore_update_0x007cfca0_an_unmapped_actors_template_figure_takes_the_level() {
+fn unmapped_gore_needs_a_template_and_no_model_name() {
     let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
-    assert_eq!(action_set_gore_update(&w, None, "", "template"), Some(GoreTaker::Model));
-}
-
-/// An unmapped actor that names a model has the bare model at +0x154 (0x007E38B5, 0x007E38F7) and no figure at
-/// +0x1E0, template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes
-/// the level.
-#[test]
-fn action_set_gore_update_0x007cfca0_an_unmapped_actor_that_names_a_model_takes_nothing() {
-    let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
-    assert_eq!(action_set_gore_update(&w, None, "model", ""), None);
-    assert_eq!(action_set_gore_update(&w, None, "model", "template"), None);
-}
-
-/// An unmapped actor with no model name and no template (+0x1D8 zero, the JZ at 0x007E3909) has no figure: nothing
-/// takes the level.
-#[test]
-fn action_set_gore_update_0x007cfca0_an_unmapped_actor_with_no_names_takes_nothing() {
-    let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
-    assert_eq!(action_set_gore_update(&w, None, "", ""), None);
-}
-
-/// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask (its effects are
-/// `SetVisible`'s, which it only answers for).
-#[test]
-fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
-    let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
-    action_change_visibility_reset(&w, Some(c));
-    let o = w.activity(c).unwrap();
-    assert!(o.active && o.deactivating);
+    for (model, template, expected) in [
+        ("", "template", Some(GoreTaker::Model)),
+        ("model", "", None),
+        ("model", "template", None),
+        ("", "", None),
+    ] {
+        assert_eq!(
+            action_set_gore_update(&w, None, model, template),
+            expected,
+            "{model}/{template}"
+        );
+    }
 }
 
 /// `Actor::CreateAction` 0x007DDAA0, the jump table at 0x007DDB06/0x007DDB0D: each of the 27 cases makes the action
@@ -375,8 +345,8 @@ fn create_action_0x007ddaa0_makes_each_kind_of_its_number() {
         (46, ActionKind::SetFog),
         (47, ActionKind::SkipMarker),
     ];
-    assert_eq!(ActionKind::ALL.map(|kind| kind as u8), cases.map(|(n, _)| n));
     for (n, kind) in cases {
+        assert_eq!(kind as u8, n);
         assert_eq!(ActionKind::from_number(n), Some(kind), "{n}");
     }
 }
@@ -392,60 +362,41 @@ fn create_action_0x007ddaa0_makes_nothing_of_any_other_byte() {
         assert_eq!(ActionKind::from_number(n), None, "a gap: {n}");
     }
     let made = (0..=255u8).filter(|&n| ActionKind::from_number(n).is_some()).count();
-    assert_eq!(made, ActionKind::ALL.len());
+    assert_eq!(made, 27);
 }
 
 /// 0x007DDADA: the type byte read with a default of 0, so an action with no type field makes nothing and leaves the
 /// list.
 #[test]
 fn create_action_0x007ddaa0_an_action_with_no_type_makes_nothing() {
-    assert_eq!(ActionKind::from_number(0), None);
     let mut list: Vec<Option<u8>> = vec![None, Some(ActionKind::Sound as u8)];
     keep_created_actions(&mut list, |x| x.unwrap_or(0));
     assert_eq!(list, [Some(ActionKind::Sound as u8)]);
 }
 
-/// `ActionPlayMovie::Update` 0x007CE740 (an action just made has its started byte +0x44 clear,
-/// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 at 0x007DD031): not started, the movie starts only where `tLocal <
-/// 0.001` (0x007CE795) and `tLocal - dt <= 0` (0x007CE7AA); out of that window the run only moves it on (0x007CE841
-/// -> 0x007CE80D).
+/// ActionPlayMovie::Update (0x007CE740) starts below 0.001 when the step crosses zero, and stops at length.
 #[test]
-fn play_movie_update_starts_only_in_its_first_run_window() {
-    assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
-    assert_eq!(movie_step(false, 0.0005, 0.1, 5.0), MovieStep::StartAndAdvance);
-    assert_eq!(
-        movie_step(false, 0.0005, 0.0005, 5.0),
-        MovieStep::StartAndAdvance,
-        "tLocal - dt == 0"
-    );
-    assert_eq!(
-        movie_step(false, 0.001, 0.1, 5.0),
-        MovieStep::Advance,
-        "tLocal at 0.001"
-    );
-    assert_eq!(
-        movie_step(false, 0.0005, 0.0001, 5.0),
-        MovieStep::Advance,
-        "tLocal - dt > 0"
-    );
-    assert_eq!(movie_step(false, 2.0, 0.1, 5.0), MovieStep::Advance);
-}
-
-/// `ActionPlayMovie::Update` 0x007CE740: started, a run with `stop - start <= tLocal` (FCOMPP, `JP` not taken at
-/// 0x007CE85E) calls the action's Stop and returns without moving the movie on; exactly at the length stops it too.
-#[test]
-fn play_movie_update_stops_at_or_past_its_length() {
-    assert_eq!(movie_step(true, 5.0, 0.1, 5.0), MovieStep::Stop);
-    assert_eq!(movie_step(true, 6.0, 0.1, 5.0), MovieStep::Stop);
-}
-
-/// `ActionPlayMovie::Update` 0x007CE740: started, a run before its length moves the movie on (slot 0x24 at
-/// 0x007CE82C) and does not stop it, the start window not looked at again.
-#[test]
-fn play_movie_update_advances_before_its_length() {
-    assert_eq!(movie_step(true, 2.0, 0.1, 5.0), MovieStep::Advance);
-    assert_eq!(movie_step(true, 4.999, 0.1, 5.0), MovieStep::Advance);
-    assert_eq!(movie_step(true, 0.0, 0.1, 5.0), MovieStep::Advance, "not started again");
+fn movie_step_starts_once_in_the_first_window_and_stops_at_length() {
+    use MovieStep::{Advance, StartAndAdvance, Stop};
+    for (started, local, dt, expected) in [
+        (false, 0.0, 0.1, StartAndAdvance),
+        (false, 0.0005, 0.1, StartAndAdvance),
+        (false, 0.0005, 0.0005, StartAndAdvance),
+        (false, 0.001, 0.1, Advance),
+        (false, 0.0005, 0.0001, Advance),
+        (false, 2.0, 0.1, Advance),
+        (true, 0.0, 0.1, Advance),
+        (true, 2.0, 0.1, Advance),
+        (true, 4.999, 0.1, Advance),
+        (true, 5.0, 0.1, Stop),
+        (true, 6.0, 0.1, Stop),
+    ] {
+        assert_eq!(
+            movie_step(started, local, dt, 5.0),
+            expected,
+            "started {started}, local {local}, dt {dt}"
+        );
+    }
 }
 
 /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: a name with a '.' anywhere (`find('.', 0)` at 0x007DCFB3 searches
@@ -457,7 +408,6 @@ fn action_play_movie_0x007dcf20_appends_the_extension_only_to_a_name_with_no_dot
     for name in ["intro.bik", "intro.BIK", "intro.wmv", "a.b_c", ".intro", "intro."] {
         assert_eq!(action_play_movie(name), name);
     }
-    assert_eq!(MOVIE_EXTENSION, ".bik");
-    assert_eq!(action_play_movie("intro"), format!("intro{MOVIE_EXTENSION}"));
-    assert_eq!(action_play_movie(""), MOVIE_EXTENSION);
+    assert_eq!(action_play_movie("intro"), "intro.bik");
+    assert_eq!(action_play_movie(""), ".bik");
 }

@@ -2,11 +2,9 @@
 
 use super::Kept;
 use crate::ui::gui::SharedTree;
-use crate::ui::gui::movies::{GUI_MOVIE_CURSOR, Movies, stop_movie};
-use crate::ui::gui::screen_messages::TalkAsked;
+use crate::ui::gui::movies::{GUI_MOVIE_CURSOR, Movies};
 use bevy::ecs::system::InRef;
 use bevy::prelude::*;
-use paragon_core::game::party::PartyData;
 use paragon_gui::player::{ExternalValue, Gui};
 
 pub(super) fn deliver(
@@ -17,14 +15,6 @@ pub(super) fn deliver(
     map_batch: &mut (u64, u64),
     suppress_pause_indicator: bool,
 ) {
-    // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
-    // animating its route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`);
-    // gui_map.rs's `travel` holds the load.
-    if name == "worldmap" && tree.lock().map_leg != paragon_core::gui::panels::world_map::Leg::None {
-        let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
-        let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
-        tree.lock().map_motion = Some((travelling, animating));
-    }
     // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's
     // call from the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come,
     // 5 s after.
@@ -117,44 +107,25 @@ pub(super) fn deliver(
     }
 }
 
-pub(super) struct FrameResult {
-    pub(super) at: (i32, i32),
-    pub(super) shift: bool,
-    pub(super) portrait_clicked: Option<u32>,
-    pub(super) talk_asked: Option<u32>,
-}
-
-pub(super) fn publish(world: &mut World, tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, result: FrameResult) {
-    let selection = world
-        .run_system_cached_with(publish_input, (&*movies, &*keep, &result))
+/// The frame's movie output published: the pointer over the interface and the portrait under it for the cursor's pick
+/// (a click on a portrait is the mode's own, on the cursor's object: input/clicks.rs), then the scripted click.
+pub(super) fn publish(world: &mut World, movies: &Movies, keep: &Kept) {
+    world
+        .run_system_cached_with(publish_input, (movies, keep))
         .expect("movie output resources");
-    if let Some(member) = selection {
-        // Selecting a party member can synchronously run the member's ON_SELECT script.
-        let world = paragon_core::world::World::from_ecs_mut(world);
-        let changed = paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(world).game,
-            member,
-            result.shift,
-        );
-        info!(
-            "portrait click: {} {}",
-            world.get(member).map_or("?", |o| o.tag.as_str()),
-            if changed { "selected" } else { "kept" }
-        );
-    }
-    deliver_callbacks(tree, movies, keep, result.at);
-    if let Some((x, y, at)) = crate::settings::Settings::in_world(world).gui.click {
-        scripted(movies, x, y, at);
+    if let Some((x, y, at)) = crate::settings::Settings::in_world(world).gui.click
+        && let Some(action) = scripted(movies, at)
+        && let Err(e) = crate::ui::gui::remote_hooks::act(world, action, (x, y), 0, 0.0)
+    {
+        warn!("gui: scripted click: {e}");
     }
 }
 
 fn publish_input(
-    (InRef(movies), InRef(keep), InRef(result)): (InRef<Movies>, InRef<Kept>, InRef<FrameResult>),
+    (InRef(movies), InRef(keep)): (InRef<Movies>, InRef<Kept>),
     tree: Res<SharedTree>,
     mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
-    mut talk: ResMut<TalkAsked>,
-    party: Option<Res<PartyData>>,
-) -> Option<u32> {
+) {
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
     pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the
@@ -190,20 +161,18 @@ fn publish_input(
         .get("GameModeExplore.GUITargetedPlayer")
         .and_then(|v| v.trim().parse::<i64>().ok())
         .and_then(paragon_core::gui::system::targeted_player);
-    if result.talk_asked.is_some() {
-        talk.0 = result.talk_asked;
-    }
-    result
-        .portrait_clicked
-        .filter(|member| party.is_some_and(|party| party.membership.active().contains(member)))
 }
 
-fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at: (i32, i32)) {
+pub(super) fn deliver_callbacks(
+    tree: &SharedTree,
+    movies: &mut Movies,
+    invokes: &mut Vec<paragon_core::gui::tree::Invoke>,
+    at: (i32, i32),
+) {
     // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
     // comes to nothing with none loaded: what the loop above has left of the callbacks.
-    keep.invokes
-        .extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
-    for call in keep.invokes.drain(..) {
+    invokes.extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
+    for call in invokes.drain(..) {
         if let Some(movie) = movies.list.iter_mut().find(|m| m.name == call.movie)
             && let Some(gui) = movie.gui.as_mut()
         {
@@ -217,30 +186,27 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
     // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI
     // update after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none
     // loaded.
-    keep.invokes
-        .extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
-    for stop in keep.invokes.drain(..) {
+    invokes.extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
+    for stop in invokes.drain(..) {
         if let Some(movie) = movies.list.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
-            stop_movie(movie, at);
+            movie.stop(at);
         } else {
             debug!("gui: no movie {} to stop", stop.movie);
         }
     }
 }
 
-/// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.
-fn scripted(movies: &mut Movies, x: f64, y: f64, at: f32) {
-    let Some(movie) = movies.list.first_mut() else { return };
-    let (elapsed, started) = (movie.elapsed, movie.started);
-    let Some(gui) = movie.gui.as_mut() else { return };
-    if !started {
-        return;
-    }
+/// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` presses the left button at the window's
+/// point `seconds` after the first movie started and lets go 0.1 s later, as the remote control's do (the game's input,
+/// then the movies' routing): the action of the frame, none for one with neither.
+fn scripted(movies: &Movies, at: f32) -> Option<&'static str> {
+    let movie = movies.list.first().filter(|m| m.started && m.gui.is_some())?;
     // The frame the time is crossed in: 20 ms either side is the same frame at any rate worth having.
-    if (elapsed - at).abs() < 0.02 {
-        gui.mouse_move(x, y);
-        gui.mouse_button(x, y, 0, true);
-    } else if (elapsed - at - 0.1).abs() < 0.02 {
-        gui.mouse_button(x, y, 0, false);
+    if (movie.elapsed - at).abs() < 0.02 {
+        Some("press")
+    } else if (movie.elapsed - at - 0.1).abs() < 0.02 {
+        Some("release")
+    } else {
+        None
     }
 }

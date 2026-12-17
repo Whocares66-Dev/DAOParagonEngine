@@ -88,9 +88,8 @@ pub fn patches(pwk: &[u8]) -> paragon_assets::Result<Vec<WalkPatch>> {
 
 /// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
 pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
-    cell(install, appearance, "BaseType")?
-        .number()
-        .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
+    let data = crate::install_data::InstallData::new(install, None);
+    paragon_core::world::objects::placeable::base_type_of(None, &data, || appearance)
 }
 
 /// The groups mask a placeable type's model's physics object answers as `CCPlaceable::AddToScene` (0x0074F7A0) takes it
@@ -113,13 +112,6 @@ pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
     })
 }
 
-/// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): the type's `RemoveWhenDead` set.
-pub fn removed_when_dead(install: &Index, appearance: i32) -> bool {
-    cell(install, appearance, "RemoveWhenDead")
-        .and_then(|c| c.number())
-        .is_some_and(|n| n != 0.0)
-}
-
 /// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]),
 /// each type's patches read once and kept on the install.
 pub struct InstallPlaceableTypes {
@@ -138,6 +130,7 @@ impl paragon_core::world::objects::walk_patch::PlaceableTypes for InstallPlaceab
     }
 
     fn removed_when_dead(&self, appearance: i32) -> bool {
-        removed_when_dead(&self.install, appearance)
+        let data = crate::install_data::InstallData::new(&self.install, None);
+        paragon_core::world::objects::placeable::removed_when_dead(&data, appearance)
     }
 }

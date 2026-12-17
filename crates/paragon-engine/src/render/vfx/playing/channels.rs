@@ -1,6 +1,6 @@
 //! Clip blending and the runtime targets of bound animation channels.
 
-use super::lifetime::step_effect;
+use super::lifetime::{arm_bursts, step_effect};
 use super::{VisualEffect, end, object_delta};
 use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::DaoVfxMesh;
@@ -21,6 +21,8 @@ use std::sync::Arc;
 /// One live cutscene `PlayAnimation` clip driving a cutscene [`VisualEffect`]'s channels.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CutsceneClipSample {
+    pub(crate) action: usize,
+    pub(crate) sought: bool,
     pub(crate) file: String,
     pub(crate) time: f32,
     pub(crate) weight: f32,
@@ -202,14 +204,7 @@ fn apply_bound_channel(
             }
         }
         tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-            let start = state.lights.partition_point(|light| light.item < item);
-            for light in state.lights[start..].iter_mut().take_while(|light| light.item == item) {
-                changed |= match parameter {
-                    tag::LIGHT_COLOUR => light.colour.map(f32::to_bits) != value.map(f32::to_bits),
-                    _ => light.radius.to_bits() != value[0].to_bits(),
-                };
-                light.get_export_value(parameter, value);
-            }
+            changed |= paragon_core::rendering::lights::effect::drive_lights(&mut state.lights, item, parameter, value);
         }
         tag::MATERIAL_COLOUR => {
             changed |= drive_material_colour(commands, &mut state.vfx_meshes, item, value, drawn, mesh_materials);
@@ -319,6 +314,11 @@ fn drive_cutscene_channels(
 ) {
     let clips_in = drive.map_or(&[][..], |d| d.clips.as_slice());
     let state = effect.bypass_change_detection();
+    state.cutscene_times.retain(|(action, _)| {
+        clips_in
+            .iter()
+            .any(|sample| sample.action == *action && sample.weight > 0.0)
+    });
     if clips_in.is_empty() && state.bound.is_empty() {
         return;
     }
@@ -333,16 +333,44 @@ fn drive_cutscene_channels(
             }
         }
     }
+    let mut changed = false;
     let mut active: Vec<(Arc<PhaseClip>, f32, f32)> = Vec::with_capacity(clips_in.len());
     for sample in clips_in {
         if sample.weight > 0.0
             && let Some(Some(clip)) = state.cutscene_clips.get(&sample.file)
         {
             let seek = paragon_core::animation::clip_time::seek_time(sample.time, clip.seconds);
+            // A cut drives its own clock and skips step_effect. Dispatch event 16 here
+            // before sampling the channels. Two actions can play the same file.
+            if !clip.events.is_empty() {
+                let last = state
+                    .cutscene_times
+                    .iter_mut()
+                    .find(|(action, _)| *action == sample.action);
+                let from = if let Some((_, previous)) = last {
+                    Some(std::mem::replace(previous, seek))
+                } else {
+                    state.cutscene_times.push((sample.action, seek));
+                    None
+                };
+                if !sample.sought {
+                    for (at, name) in &clip.events {
+                        // Dispatch the first pose immediately. A short impact clip can be
+                        // replaced by its duration clip before we see a second pose.
+                        let crossed = match from {
+                            None => *at <= seek,
+                            Some(prev) if seek < prev => *at > prev || *at <= seek,
+                            Some(prev) => *at > prev && *at <= seek,
+                        };
+                        if crossed {
+                            changed |= arm_bursts(&mut state.emitters, &state.asset, name);
+                        }
+                    }
+                }
+            }
             active.push((Arc::clone(clip), clip.quantised(seek), sample.weight));
         }
     }
-    let mut changed = false;
     if !active.is_empty() {
         indices.clear();
         indices.extend(state.bound.iter().copied().enumerate().map(|(at, key)| (key, at)));

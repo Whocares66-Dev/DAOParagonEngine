@@ -84,9 +84,9 @@ pub fn wcstoul(s: &str) -> u32 {
     }
 }
 
-/// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float. Blanks,
-/// a sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's, 0x0064F82B) are read as far as they go;
-/// no digits gives 0, trailing junk is ignored, the C locale's point.
+/// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float (read
+/// here straight to the float). Blanks, a sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's,
+/// 0x0064F82B) are read as far as they go; no digits gives 0, trailing junk is ignored, the C locale's point.
 pub fn wcstod_f32(s: &str) -> f32 {
     let b = trim_c_spaces(s.as_bytes());
     let s = &s[s.len() - b.len()..];
@@ -115,25 +115,25 @@ pub fn wcstod_f32(s: &str) -> f32 {
     }
     // Rust's parser takes `e` alone; rewrite a `d`/`D` exponent on the stack in the common case.
     let parsed = match d_exp {
-        None => s[..end].parse::<f64>(),
+        None => s[..end].parse::<f32>(),
         Some(exp) if end <= 128 => {
             let mut buf = [0u8; 128];
             buf[..end].copy_from_slice(&b[..end]);
             buf[exp] = b'e';
-            std::str::from_utf8(&buf[..end]).unwrap_or("").parse::<f64>()
+            std::str::from_utf8(&buf[..end]).unwrap_or("").parse::<f32>()
         }
-        Some(_) => s[..end].replace(['d', 'D'], "e").parse::<f64>(),
+        Some(_) => s[..end].replace(['d', 'D'], "e").parse::<f32>(),
     };
-    parsed.map_or(0.0, |d| d as f32)
+    parsed.unwrap_or(0.0)
 }
 
 /// The set most of `ECString::Trim`'s callers pass (the wide string at 0x00ADEE0C: a space and a tab).
 pub const SPACE_AND_TAB: [char; 2] = [' ', '\t'];
 
-/// `ECBase::ECString::Trim` (0x004C3310): the text from its first character not in `chars` through its last one.
-pub fn trim<'a>(text: &'a str, chars: &[char]) -> Option<&'a str> {
-    let first = text.find(|c| !chars.contains(&c))?;
-    let last = text.rfind(|c| !chars.contains(&c))?;
-    let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
-    Some(&text[first..end])
+/// `ECBase::ECString::Trim` (0x004C3310): the text from its first character not in `chars` through its last one, as
+/// `CheckedSubstring` (0x004C3250) cuts it from `find_first_not_of` for `find_last_not_of - first + 1`. A text of
+/// nothing but `chars`, the empty one among them, finds no first (`npos`), an offset past the text's size, for which
+/// `CheckedSubstring` gives the empty string: so does this.
+pub fn trim<'a>(text: &'a str, chars: &[char]) -> &'a str {
+    text.trim_matches(chars)
 }

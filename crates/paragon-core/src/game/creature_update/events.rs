@@ -88,6 +88,10 @@ pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     if t.heartbeat_s > interval {
         let sum = t.heartbeat_s;
         t.heartbeat_s = 0.0;
-        raise(world, id, crate::scripting::event_types::heartbeat2::beat(id, sum));
+        // 0x006BE901..0x006BE918 sets the creator and float 0. Delivery supplies the target.
+        let mut beat = EventData::new(HEARTBEAT2);
+        beat.creator = id;
+        beat.data.set(crate::scripting::event_types::heartbeat2::SECONDS, sum);
+        raise(world, id, beat);
     }
 }

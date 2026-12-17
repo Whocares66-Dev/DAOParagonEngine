@@ -26,11 +26,10 @@
 //! frozen from its `AddParticipant` (the owner and the party's leader as the start line plays, `PlayStartLine`
 //! 0x007F2370; every line's speaker, `PlayLine` 0x007F1EF0; a no-cut line's speaker and camera partner, `ShowLine`
 //! 0x0068E250; a line cut's actors) until its record is erased (`RemoveMarked`, `RemoveParticipant`) or the
-//! conversation ends. A release leaves it listed, so frozen. [`admit`] and [`erase`] keep `World::frozen` to the list;
+//! conversation ends. A release leaves it listed, so frozen. [`Participants::add_participant`] and [`erase`] keep `World::frozen` to the list;
 //! nothing else puts a participant in or takes it out.
 //!
-//! This file is the list and its rules, with no world in it: each call answers the creatures whose binding or release
-//! is due, for the caller to do (`bind_effects`, `release_effects`).
+//! The list answers the creatures whose binding or release is due, for the caller to do (`bind_effects`, `release_effects`).
 
 use super::Scripts;
 use super::ambient::BarkClear;
@@ -78,31 +77,34 @@ impl Participants {
         self.0.iter_mut().find(|p| p.id == id)
     }
 
-    pub(super) fn contains(&self, id: u32) -> bool {
-        self.0.iter().any(|p| p.id == id)
-    }
-
-    /// `AddParticipant` (0x007F19E0).
-    pub fn add_participant(&mut self, id: u32) {
-        match self.find(id) {
-            Some(p) => p.marked = false,
-            None => self.0.push(Participant {
+    /// `AddParticipant` (0x007F19E0) reuses an existing record and clears its removal mark.
+    /// Only the active dialogue supplies a world to freeze. A cut binding freezes in bind_effects.
+    pub fn add_participant(&mut self, id: u32, freeze_in: Option<&mut World>) -> usize {
+        let index = if let Some(index) = self.0.iter().position(|p| p.id == id) {
+            self.0[index].marked = false;
+            index
+        } else {
+            self.0.push(Participant {
                 id,
                 bound: false,
                 marked: false,
                 ambient: -1,
                 pose: PoseRecord::default(),
-            }),
+            });
+            self.0.len() - 1
+        };
+        if let Some(world) = freeze_in {
+            world.insert_frozen(id);
         }
+        index
     }
 
     /// `BindParticipant` (0x007F1E90): whether the creature is to be bound now, which is on its first bind only. That
     /// bind starts the record's ambient pattern afresh (+0x10 = -1 at 0x007F1ED3); a record already bound keeps its
     /// own.
     pub fn bind_participant(&mut self, id: u32) -> bool {
-        self.add_participant(id);
-        let Some(p) = self.find(id) else { return false };
-        p.marked = false;
+        let index = self.add_participant(id, None);
+        let p = &mut self.0[index];
         if p.bound {
             return false;
         }
@@ -112,8 +114,8 @@ impl Participants {
         true
     }
 
-    /// `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the end of
-    /// `Actor::Bind` (0x007E3CF4) for an actor of a line's cut: the record of its creature takes the actor's
+    /// Part of `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the
+    /// end of `Actor::Bind` (0x007E3CF4) for an actor of a line's cut: the record of its creature takes the actor's
     /// CutsceneActorAmbientAnim (+0x4EC) as its +0x10, -1 included. None for a creature without a record.
     pub fn set_ambient(&mut self, id: u32, ambient: i32) {
         if let Some(p) = self.find(id) {
@@ -199,12 +201,6 @@ pub struct Released {
     pub ambient: i32,
 }
 
-/// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
-pub fn admit(world: &mut World, list: &mut Participants, id: u32) {
-    list.add_participant(id);
-    world.insert_frozen(id);
-}
-
 /// Records erased from the list: no longer participants, so no longer frozen.
 pub fn erase(world: &mut World, erased: &[u32]) {
     for &id in erased {
@@ -253,7 +249,8 @@ pub fn bind_object(
 ///   it (cutscene.rs, `ClipSet::cleared`). `StopAll` also makes the next animation 1 (+0x140 at 0x00A5C94A), which
 ///   `ClipSet::cleared` keeps as it was: `AnimBase::StopAll` is not ported.
 /// - `HardStop`, the look-at's reset, `StopAllSounds`, the equip events 5 and 6, `SetCombatTrees(0)` and the
-///   appearance's snapshot act on what the app holds too (performer.rs `bound_to_cut`, lookat.rs, the cut's weapons).
+///   appearance's snapshot act on what the app holds too: the creature is told to the host as [`BoundForScene`]
+///   (performer.rs `bound_to_cut`), the look-at is lookat.rs', the weapons the cut's.
 pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -> bool {
     // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90,
     // `CCPlaceable::SetActive` 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C,
@@ -270,6 +267,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
     }
     let kind = world.get(object).map(|o| o.kind);
     if kind == Some(ObjectType::Creature) {
+        world.tell(BoundForScene { creature: object });
         enters_dialogue(world, scripts, object);
         // BindLookAt hard-stops the controller before disabling it (0x007F25BD). The drawn walker
         // stops in bound_to_cut. Clear the rules' last motion sample here too, since ReleaseLookAt
@@ -279,6 +277,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD),
         // so its `IsMoving` (0x00A630E0) answers false until the release.
         world.set_movement_enabled(object, false);
+        world.destroy_physics_controller(object); // 0x007F25EE
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither
     // class has none.
@@ -289,6 +288,14 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
         });
     }
     world.insert_frozen(object)
+}
+
+/// A creature bound for a scene (`Conversation::BindLookAt` 0x007F2460, its creature branch), told to the host for what
+/// the bind does to its body: `HardStop`, `StopAllSounds` (0x0069E590) and `SetCombatTrees(0)` (0x006A7F30). A line
+/// cut's participant is bound on its first bind only (`BindParticipant` 0x007F1E90), so it is told once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct BoundForScene {
+    pub creature: u32,
 }
 
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature and delivered at once

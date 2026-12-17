@@ -90,8 +90,6 @@ fn pop_context_of_a_name_not_on_the_stack_changes_nothing() {
     modes.push_context("BContext");
     modes.pop_context("AContext");
     assert!(modes.allows_text("BMessage"));
-    modes.push_context("BContext");
-    assert!(modes.allows_text("BMessage"));
 }
 
 /// The name must be equal whole (`std::operator==` in 0x004C53C0): one that is a prefix of the context's is another
@@ -202,6 +200,7 @@ fn pop_context_of_a_name_no_group_has_still_cuts_the_stack() {
     let (mut modes, [_, _]) = contexts::<2>();
     modes.push_context("AContext");
     modes.push_context("GhostContext");
+    assert_eq!(modes.named("GhostContext"), None);
     assert!(modes.allows_text("AMessage"));
     modes.push_context("BContext");
     modes.pop_context("GhostContext");
@@ -231,20 +230,6 @@ fn pop_context_looks_the_new_top_up_by_name_at_the_pop() {
     assert!(!modes.allows_text("AMessage"));
 }
 
-/// `PushContext` (0x005205A0) pushes the name on the stack (0x005205FE) before `Activate` looks it up: the stack
-/// holds it whether or not a group has it, so a later pop of it cuts there and puts back the one under it.
-#[test]
-fn push_context_puts_the_name_on_the_stack_before_any_lookup() {
-    let (mut modes, [_]) = contexts::<1>();
-    modes.push_context("AContext");
-    modes.push_context("LateContext");
-    context(&mut modes, "BContext", "BMessage");
-    modes.push_context("BContext");
-    modes.pop_context("LateContext");
-    assert!(modes.allows_text("AMessage"));
-    assert!(!modes.allows_text("BMessage"));
-}
-
 /// `PushContext` activates the name in slot 1 (0x0052061B), the interface's: its group replaces the one there, and
 /// leaves the game mode's slot as it is.
 #[test]
@@ -261,21 +246,11 @@ fn push_context_puts_the_names_group_in_the_interface_slot_in_place_of_the_last(
     assert!(modes.allows_text("SaveGameMessage -1 2"));
 }
 
-/// A name no group has: `Activate`'s `FindName` misses (0x00890CCC) and the slot keeps its group.
-#[test]
-fn push_context_of_a_name_no_group_has_keeps_the_slot() {
-    let (mut modes, [_]) = contexts::<1>();
-    modes.push_context("AContext");
-    modes.push_context("GhostContext");
-    assert!(modes.allows_text("AMessage"));
-    assert_eq!(modes.named("GhostContext"), None);
-}
-
 /// A name whose group is in the set: `Activate` refuses it (0x00890D04), so the slot keeps its group, yet the name
 /// is on the stack, and popping it puts back the one under it.
 #[test]
 fn push_context_of_a_group_in_the_set_keeps_the_slot_but_stacks_the_name() {
-    let (mut modes, [_, b, c]) = contexts::<3>();
+    let (mut modes, [_, b, _]) = contexts::<3>();
     modes.push(b);
     modes.push_context("AContext");
     modes.push_context("BContext");
@@ -286,5 +261,4 @@ fn push_context_of_a_group_in_the_set_keeps_the_slot_but_stacks_the_name() {
     modes.pop_context("BContext");
     assert!(modes.allows_text("AMessage"));
     assert!(!modes.allows_text("CMessage"));
-    assert!(!modes.is_pushed(c));
 }

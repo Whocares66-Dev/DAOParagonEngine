@@ -129,6 +129,11 @@ pub struct Controller {
     /// +0x780) only through sizes that overlap nothing ([`crate::world::placement::update_controller_extents`]); none
     /// before its first update and while the creature has no controller. Not saved: a load makes the controller again.
     pub extents: Option<Extents>,
+    /// Size requested when the capsule was made, including the party floors at that time.
+    pub built: Option<crate::world::placement::Controller>,
+    /// SetPhysicsController can destroy the capsule even when the creature lacks its script local.
+    /// A later successful CreatePhysicsController replaces it.
+    pub released: bool,
 }
 
 /// A controller capsule's radius and the height of its cylinder.
@@ -152,6 +157,8 @@ impl Default for Controller {
             interaction_count: 1,
             included: None,
             extents: None,
+            built: None,
+            released: false,
         }
     }
 }

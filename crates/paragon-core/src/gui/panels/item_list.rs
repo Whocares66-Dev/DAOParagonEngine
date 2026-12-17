@@ -37,7 +37,7 @@ impl NewlyAcquiredShown {
     /// What `Refresh` (0x007FB570) writes back to the items: an item folded into an entry that is newly acquired (item
     /// +0x620, 0x007FB842) makes the entry's own item newly acquired (`GetItemById` of the entry's `Item`, its +0x620
     /// set to 1, 0x007FB8CF), so the flag is the world item's, which the save keeps and `ClearNewlyAcquiredFlag`
-    /// clears. The entries kept are [`refresh`]'s, whose `newly_acquired` is already that, and are let go; one whose
+    /// clears. The entries kept are [`refresh()`]'s, whose `newly_acquired` is already that, and are let go; one whose
     /// item is gone is skipped (0x007FB8BC).
     pub fn write_back(&mut self, world: &mut World) {
         for e in std::mem::take(&mut self.0).iter().filter(|e| e.newly_acquired) {

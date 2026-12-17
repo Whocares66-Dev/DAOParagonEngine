@@ -19,22 +19,13 @@ fn clone_of(worn: &[i32], held: Option<&[i64]>, appearance: i32) -> StageClone<i
 /// 0x007663C4): the item of the inventory's head slot is not on the clone.
 #[test]
 fn create_stage_clone_takes_the_helmet_off() {
-    assert_eq!(
-        crate::animation::character::slot_of_inventory_slot(HEAD),
-        STAGE_CLONE_BARE_SLOT
-    );
-    let clone = clone_of(&KIT, None, PLAIN_APPEARANCE);
-    assert!(!clone.wears.contains(&HEAD));
-    assert!(clone_of(&[HEAD], None, PLAIN_APPEARANCE).wears.is_empty());
-}
-
-/// Only slot 5 is written between the copy (0x0076638E) and the load (0x007663EC): the weapons, the chest, the
-/// boots, the gloves and the cloak stay, in the source's order, and a bare-headed source's clone wears all it
-/// wears.
-#[test]
-fn create_stage_clone_keeps_every_other_item_in_order() {
-    assert_eq!(clone_of(&KIT, None, PLAIN_APPEARANCE).wears, vec![0, 1, 4, 6, 7, 8]);
-    assert_eq!(clone_of(&[8, 0, 4], None, PLAIN_APPEARANCE).wears, vec![8, 0, 4]);
+    for (worn, expected) in [
+        (&KIT[..], &[0, 1, 4, 6, 7, 8][..]),
+        (&[HEAD], &[]),
+        (&[8, 0, 4], &[8, 0, 4]),
+    ] {
+        assert_eq!(clone_of(worn, None, PLAIN_APPEARANCE).wears, expected, "{worn:?}");
+    }
 }
 
 /// A source with a model has `CopyEquipmentToPaperCreature` (0x007B8950) run on the clone (0x007664E0): the clone
@@ -51,25 +42,17 @@ fn create_stage_clone_gives_the_sources_paperdoll_effects() {
 /// would have given, and the clone is dressed all the same.
 #[test]
 fn create_stage_clone_gives_no_effects_of_a_source_with_no_model() {
-    let clone = clone_of(&KIT, None, crate::game::effects::paperdoll::FIRE_CRUST_APPEARANCE);
+    let clone = clone_of(&KIT, None, 0x1c);
     assert!(clone.effects.is_empty());
     assert_eq!(clone.wears, vec![0, 1, 4, 6, 7, 8]);
 }
 
-/// The copy reads the clone's appearance type, the source's (0x0076633E): the fire crust's appearance keeps the
+/// The copy reads the clone's appearance type, the source's (0x0076633E): the fire crust's appearance (0x1C, 0x007B8950) keeps the
 /// source's row 10 unmarked, another appearance does not; what the clone wears has no say.
 #[test]
 fn create_stage_clone_chooses_the_effects_by_the_appearance() {
-    let held = [crate::game::effects::paperdoll::FIRE_CRUST_ROW, SHOWN_ROW];
-    assert_eq!(
-        clone_of(
-            &KIT,
-            Some(&held),
-            crate::game::effects::paperdoll::FIRE_CRUST_APPEARANCE
-        )
-        .effects,
-        vec![crate::game::effects::paperdoll::FIRE_CRUST_ROW, SHOWN_ROW]
-    );
+    let held = [10, SHOWN_ROW];
+    assert_eq!(clone_of(&KIT, Some(&held), 0x1c).effects, vec![10, SHOWN_ROW]);
     assert_eq!(clone_of(&KIT, Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
     assert_eq!(clone_of(&[], Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
 }
@@ -79,7 +62,6 @@ fn create_stage_clone_chooses_the_effects_by_the_appearance() {
 #[test]
 fn stage_clone_look_slots_puts_the_target_in_slot_two_alone() {
     let camera = Vec3::new(1.0, 8.0, 2.5);
-    assert_eq!(STAGE_CLONE_LOOK_SLOT, 2);
     assert_eq!(stage_clone_look_slots(Some(camera)), [None, None, Some(camera), None]);
     assert_eq!(stage_clone_look_slots(None), [None; 4]);
 }

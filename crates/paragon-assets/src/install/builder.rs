@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use paragon_formats::{erf, gff4};
 
-use super::addins::{parse_addins_xml, scan_manifests};
+use super::addins::{add_in_items, add_in_records, find_add_in_folder, offers};
 use super::archive::read_directory;
 use super::cache::{keep_directories, load_kept, system_time_to_i64};
 use super::paths::{extension, folders_sorted, path_to_slash, relative_slash};
 use super::{
-    AddInEntry, ArchiveRecord, Base, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE,
-    Options, PendingArchive, Source, SourceKind, Unused, campaign_file_name, find_ci,
+    ArchiveRecord, Base, CopyRecord, DirectoryData, DirectoryRead, InstallIndex, KeptDirectory, LOOSE, Options,
+    PendingArchive, Source, SourceKind, Unused, campaign_file_name, find_ci,
 };
 
 /// Maximum worker threads used when scanning archive directories in parallel.
@@ -63,7 +63,18 @@ impl InstallIndex {
         let exe_path = find_ci(&find_ci(game, "bin_ship"), "DAOrigins.exe");
         let keys = Arc::new(erf::KeyRing::from_gog_exe(&exe_path).unwrap_or_default());
 
-        let (addins_list, offers_list) = load_addins_and_offers(game, documents);
+        // The add-ins' records come before any folder is collected: `LoadAddIns` (0x005FA760) runs before the mounts.
+        // The install does not read entitlements or images: neither decides a mount here.
+        let profile_add_ins = documents.map(|docs| find_ci(docs, "AddIns"));
+        let install_add_ins = find_ci(game, "Addins");
+        let addins_list = add_in_records(
+            &add_in_items(game, documents, &options.language),
+            |_| None,
+            |uid| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid),
+            |_| false,
+            |_| false,
+        );
+        let offers_list = offers(game, documents);
 
         let mut builder = IndexBuilder {
             game: game.to_path_buf(),
@@ -81,16 +92,6 @@ impl InstallIndex {
         };
 
         builder.walk();
-
-        // Documents replaces the entire Game folder, including its archive readability.
-        for (id, source) in builder.sources.iter().enumerate() {
-            if let Some(i) = source.addin {
-                let selected = &mut builder.addins[i].source;
-                if selected.is_none() || source.base == Base::Documents {
-                    *selected = Some(id as u32);
-                }
-            }
-        }
 
         let kept = builder.options.cache.as_deref().map_or_default(load_kept);
         let reads = builder.read_directories(&kept);
@@ -164,59 +165,6 @@ impl InstallIndex {
     }
 }
 
-/// Loads `AddIns.xml` and `offers.xml` using the fallback chain:
-/// 1. `<documents>/Settings/<file>`
-/// 2. `<game>/__support/userdocs/<file>` (GOG Ultimate Edition default userdocs)
-/// 3. Synthesize from `AddIns/*/manifest.xml` (Documents then Game) or `Offers/*/manifest.xml` (Game).
-fn load_addins_and_offers(game: &Path, documents: Option<&Path>) -> (Vec<AddInEntry>, Vec<AddInEntry>) {
-    let docs_settings = documents.map(|docs| find_ci(docs, "Settings"));
-    let userdocs = find_ci(&find_ci(game, "__support"), "userdocs");
-
-    let read_from_settings_or_userdocs = |file_name: &str| -> Option<Vec<u8>> {
-        if let Some(ref settings) = docs_settings {
-            let path = find_ci(settings, file_name);
-            if path.is_file() {
-                return fs::read(&path).ok();
-            }
-        }
-        let fallback = find_ci(&userdocs, file_name);
-        if fallback.is_file() {
-            return fs::read(&fallback).ok();
-        }
-        None
-    };
-
-    let addins_list = if let Some(bytes) = read_from_settings_or_userdocs("AddIns.xml") {
-        parse_addins_xml(&bytes, "AddInItem")
-    } else {
-        let mut roots = Vec::new();
-        if let Some(docs) = documents {
-            let dir = find_ci(docs, "AddIns");
-            if dir.is_dir() {
-                roots.push(dir);
-            }
-        }
-        let game_addins = find_ci(game, "Addins");
-        if game_addins.is_dir() {
-            roots.push(game_addins);
-        }
-        scan_manifests(&roots, "AddInsList", "AddInItem")
-    };
-
-    let offers_list = if let Some(bytes) = read_from_settings_or_userdocs("offers.xml") {
-        parse_addins_xml(&bytes, "OfferItem")
-    } else {
-        let game_offers = find_ci(game, "Offers");
-        if game_offers.is_dir() {
-            scan_manifests(&[game_offers], "OfferList", "OfferItem")
-        } else {
-            Vec::new()
-        }
-    };
-
-    (addins_list, offers_list)
-}
-
 /// Builder state used only during [`InstallIndex::build_with_options`].
 struct IndexBuilder {
     game: PathBuf,
@@ -224,8 +172,8 @@ struct IndexBuilder {
     plugins: PathBuf,
     options: Options,
     keys: Arc<erf::KeyRing>,
-    addins: Vec<AddInEntry>,
-    offers: Vec<AddInEntry>,
+    addins: Vec<paragon_formats::addins::AddInRecord>,
+    offers: Vec<super::OfferEntry>,
     sources: Vec<Source>,
     archives: Vec<ArchiveRecord>,
     pending: Vec<PendingArchive>,
@@ -266,31 +214,12 @@ impl IndexBuilder {
 
     fn walk(&mut self) {
         let packages_dir = find_ci(&self.game, "packages");
-        let core = find_ci(&packages_dir, "core");
-        let core_override = find_ci(&core, "override");
-
-        let core_src = self.add_source(SourceKind::Core, Base::Game, &core);
-        self.collect(core_src, &core, Some(&core_override));
-
-        let ovr_src = self.add_source(SourceKind::Override, Base::Game, &core_override);
-        self.collect(ovr_src, &core_override, None);
-
+        self.collect_core_and_modules(Base::Game);
         for (name, folder) in folders_sorted(&packages_dir) {
             if !name.eq_ignore_ascii_case("core") {
                 let src = self.add_source(SourceKind::Package, Base::Game, &folder);
                 self.collect(src, &folder, None);
             }
-        }
-
-        let modules_dir = find_ci(&self.game, "modules");
-        for (name, folder) in folders_sorted(&modules_dir) {
-            let kind = if name.eq_ignore_ascii_case("single player") {
-                SourceKind::Campaign
-            } else {
-                SourceKind::Module
-            };
-            let src = self.add_source(kind, Base::Game, &folder);
-            self.collect(src, &folder, None);
         }
 
         let game_addins = find_ci(&self.game, "Addins");
@@ -323,11 +252,63 @@ impl IndexBuilder {
             self.collect(src, &folder, None);
         }
 
-        let docs_packages = find_ci(&docs, "packages");
-        let docs_core = find_ci(&docs_packages, "core");
-        let docs_override = find_ci(&docs_core, "override");
-        let src = self.add_source(SourceKind::Override, Base::Documents, &docs_override);
-        self.collect(src, &docs_override, None);
+        self.collect_core_and_modules(Base::Documents);
+    }
+
+    // SetUpSources (0x0040DFF0) and BuildModulePath (0x005D4550) have both installed and writable roots.
+    fn collect_core_and_modules(&mut self, base: Base) {
+        let root = self.base_folder(base);
+        let core = find_ci(&find_ci(root, "packages"), "core");
+        let modules = find_ci(root, "modules");
+        let overrides = find_ci(&core, "override");
+        let src = self.add_source(SourceKind::Core, base, &core);
+        self.collect(src, &core, Some(&overrides));
+        let src = self.add_source(SourceKind::Override, base, &overrides);
+        self.collect(src, &overrides, None);
+        for (name, folder) in folders_sorted(&modules) {
+            let kind = if name.eq_ignore_ascii_case("single player") {
+                SourceKind::Campaign
+            } else {
+                SourceKind::Module
+            };
+            let src = self.add_source(kind, base, &folder);
+            self.collect(src, &folder, None);
+        }
+    }
+
+    /// `AddInsManager::AddFolderSource` (0x005ECB30): whether an installed add-in folder's files are mounted. Each
+    /// folder `MountResources` (0x005EF460) and `ApplyChanges` (0x005F4610) mount is tried under the profile's
+    /// `AddIns\` first and, only where that is no folder, under the install's (whose copies `addin_copy` places 10000
+    /// lower). The mounts: the add-in's root and `module\` (alone), and of `module\` and `core\` the `data`, `env`,
+    /// `patch`, `override`, `audio\sound`, `audio\vo\<language>`, `locale\<locale>` and `textures\<quality>` folders
+    /// with what they hold.
+    fn add_folder_source(&self, source: u32, root: &Path, dir: &Path) -> bool {
+        let source = &self.sources[source as usize];
+        let Some(docs) = &self.documents else {
+            return true;
+        };
+        if source.kind != SourceKind::AddIn || source.base != Base::Game {
+            return true;
+        }
+        let parts: Vec<_> = dir
+            .strip_prefix(root)
+            .unwrap_or(dir)
+            .iter()
+            .map(|p| p.to_string_lossy())
+            .collect();
+        let depth = match parts.get(1).map(|folder| folder.to_ascii_lowercase()).as_deref() {
+            None => parts.len(),
+            Some("locale" | "textures") => 3,
+            Some("audio") if parts.get(2).is_some_and(|kind| kind.eq_ignore_ascii_case("vo")) => 4,
+            Some("audio") => 3,
+            Some(_) => 2,
+        };
+        let profile = find_ci(&find_ci(docs, "AddIns"), &source.uid);
+        !parts
+            .iter()
+            .take(depth)
+            .fold(profile, |path, part| find_ci(&path, part))
+            .is_dir()
     }
 
     fn collect(&mut self, source: u32, root: &Path, skip: Option<&Path>) {
@@ -339,6 +320,7 @@ impl IndexBuilder {
 
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
+            let selected = self.add_folder_source(source, root, &dir);
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
@@ -356,7 +338,7 @@ impl IndexBuilder {
                     stack.push(path);
                     continue;
                 }
-                if !ft.is_file() {
+                if !selected || !ft.is_file() {
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -381,7 +363,7 @@ impl IndexBuilder {
                     });
                     continue;
                 }
-                if name == "manifest.xml" {
+                if name == "manifest.xml" || !paragon_formats::resources::is_valid_resource_name(&name) {
                     continue;
                 }
                 let size = entry.metadata().map_or(0, |m| m.len());

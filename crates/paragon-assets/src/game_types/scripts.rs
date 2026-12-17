@@ -100,11 +100,12 @@ impl Strings {
         Ok(strings)
     }
 
-    /// Reorders the loaded tables for a gender (`CTlkTable::SetGender` 0x004E5CF0), moving matching tables to the
-    /// front in reverse order on every call (including repeated calls for the same gender).
+    /// Apply [talk_tables::TalkTables::set_gender] independently to the two search lists.
+    /// Fallback text must never outrank a match in the active campaign.
     pub fn set_gender(&mut self, female: bool) {
-        self.tables.set_gender(female);
-        self.fallback.set_gender(female);
+        for list in [&mut self.tables, &mut self.fallback] {
+            list.set_gender(female);
+        }
     }
 
     /// The tables read, in the order searched: a file name in lower case ("core_en-us.tlk") and whether it is a `_f`

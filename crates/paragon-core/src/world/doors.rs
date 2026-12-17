@@ -136,12 +136,32 @@ pub fn get_body_bag_model_name(
     bag: u32,
     creature: Option<u32>,
 ) -> String {
-    let appearance = cache_body_bag_appearance_value(world, bag, creature);
+    body_bag_model_name(data, cache_body_bag_appearance_value(world, bag, creature))
+}
+
+/// The model name `GetBodyBagModelName` (0x0074CB80) reads for a creature appearance already cached: apr_base's
+/// `CorpseModel` of the row, else [`BONE_PILE_MODEL`].
+pub fn body_bag_model_name(data: &dyn crate::world::game::Data, appearance: i32) -> String {
     let model = crate::tables::apr_base::corpse_model(data, appearance);
     if model.is_empty() {
         BONE_PILE_MODEL.to_owned()
     } else {
         model
+    }
+}
+
+/// The model a placeable loads: a bag whose corpse has decayed (no body bag any more, +0x660 clear, with its creature's
+/// appearance cached, +0x668) the body bag model of that appearance (`CCPlaceable::FinishLoad` 0x007528D0 and
+/// `InitBodyBagFromCreature` 0x007526F0 over [`body_bag_model_name`]); any other its type's `ModelName` (placeable_types,
+/// hash 0xFD8403D5), none where that is empty.
+pub fn loaded_model_name(
+    data: &dyn crate::world::game::Data,
+    appearance: i32,
+    placeable: Option<&Placeable>,
+) -> Option<String> {
+    match placeable.and_then(|p| p.container.decayed_appearance()) {
+        Some(corpse) => Some(body_bag_model_name(data, corpse)),
+        None => Some(crate::tables::placeable_types::model_name(data, appearance)).filter(|m| !m.is_empty()),
     }
 }
 

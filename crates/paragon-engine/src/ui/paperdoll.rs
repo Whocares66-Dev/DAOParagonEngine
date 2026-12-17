@@ -20,7 +20,7 @@
 //! outside, #191), and the render world copies the image into it each frame (`copy_figure`): so the figure is drawn in
 //! the movie's own order, under the text over the window and the movies after it, on either render path. The camera
 //! looks at the figure from the front, turned by the turn buttons and a drag (the messages
-//! `Paperdoll.RotatePaperdoll*`, gui_stage.rs's `Stage::yaw`). The copy is made again whenever the figure is (an item
+//! `Paperdoll.RotatePaperdoll*`, the paperdoll orientation's `Quat::yaw`). The copy is made again whenever the figure is (an item
 //! equipped changes its meshes).
 //!
 //! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched

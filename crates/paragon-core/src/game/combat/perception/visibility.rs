@@ -15,12 +15,10 @@ pub const EYE_HEIGHT: f32 = 1.8;
 
 /// `Math::Vector4f::Distance2D` (0x0067A000): the distance on the ground alone, x and y, that perception measures (its
 /// z term is `FLDZ` squared, 0x0067A02D, so the 60 m is horizontal). The difference is taken in single precision
-/// (`SUBPS`, 0x0067A015), the two squares summed on the x87 stack, where they are exact, and the sum stored as a float
+/// (`SUBPS`, 0x0067A015), the two squares summed on the x87 stack at 24 bits, and the sum stored as a float
 /// (0x0067A033) before its square root (`_CIsqrt` 0x008E6240), itself stored as a float (0x0067A040).
 pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
-    let (dx, dy) = (f64::from(a.x - b.x), f64::from(a.y - b.y));
-    let sum = (dx * dx + dy * dy) as f32;
-    f64::from(sum).sqrt() as f32
+    (a - b).xy().length()
 }
 
 /// Why a perceived creature is no longer perceived.
@@ -77,9 +75,9 @@ pub(super) fn still_perceived(
     Ok(())
 }
 
-/// `IsStillPerceived` (0x006A8D60) measured by the perceiver's own range and in sight, as `CCParty::CatchUpMembers`
-/// (0x006326C0, its call at 0x0063279B) asks it of a member and the controlled creature: `view` as the update's, `ray`
-/// the eye-to-eye line of sight.
+/// Part of `IsStillPerceived` (0x006A8D60): [`still_perceived`] measured by the perceiver's own range and in sight, as
+/// `CCParty::CatchUpMembers` (0x006326C0, its call at 0x0063279B) asks it of a member and the controlled creature:
+/// `view` as the update's, `ray` the eye-to-eye line of sight.
 pub fn still_perceived_in_own_range(
     world: &World,
     perceiver: u32,

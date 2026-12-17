@@ -10,6 +10,7 @@ mod appearance;
 mod clip_sounds;
 mod impacts;
 
+pub(super) use appearance::sound_size;
 pub use appearance::{Materials, set_sound_materials};
 pub use clip_sounds::{
     SCUFF_MARK, bodyfall, foley, footstep, placeable_sound, steps_take_new_instances, surface_of, vegetation,
@@ -35,10 +36,6 @@ fn trim_owned(mut text: String, matches: impl Fn(char) -> bool + Copy) -> Option
     text.truncate(end);
     text.replace_range(..start, "");
     Some(text)
-}
-
-fn trim_label(text: String) -> Option<String> {
-    trim_owned(text, |c| crate::SPACE_AND_TAB.contains(&c))
 }
 
 #[cfg(test)]

@@ -52,7 +52,7 @@ impl BandCountdown {
 }
 
 /// The viewer's jump: `_s_viewerJumpDistanceSquared` (0x00AFFDF0), the double compared at 0x005CA329 ([`ChunkOrigin`]).
-const JUMP_DISTANCE_SQUARED: f64 = 900.0;
+const JUMP_DISTANCE_SQUARED: f32 = 900.0;
 
 /// The point the band pass measures from: the area's ChunkManager's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads
 /// it when a pass is due). In explore and combat it is the explore controller's focus (ctl+0xC0), which
@@ -89,7 +89,7 @@ impl ChunkOrigin {
         explore
             && old.is_some_and(|o| {
                 let d = o.distance_squared(focus);
-                f64::from(d) > JUMP_DISTANCE_SQUARED
+                d > JUMP_DISTANCE_SQUARED
             })
     }
 
@@ -109,9 +109,8 @@ impl ChunkOrigin {
 pub(super) const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
 
 /// The factor on a dead creature's band distance where it is not an active party member (the double 1.2 at 0x00AFEBC0,
-/// 0x00617229): a double, so the float distance is multiplied by 1.2 as a double has it and the product stored as a
-/// float (`FMUL double ptr`, `FSTP float ptr` 0x0061722F), which is not always the float product by the float 1.2.
-pub(super) const DEAD_BAND_FACTOR: f64 = 1.2;
+/// 0x00617229, stored at 0x0061722F).
+pub(super) const DEAD_BAND_FACTOR: f32 = 1.2;
 
 /// `LodManager::BandDistance` 0x006170F0, an object's distance for the band pass from the pass's point `eye`
 /// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and
@@ -145,7 +144,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     if o.kind == crate::world::state::object::ObjectType::Creature {
         d *= size_factor(size);
         if world.creature_dead(id) && !crate::game::party::membership::is_active_party_member(world, id) {
-            d = (f64::from(d) * DEAD_BAND_FACTOR) as f32;
+            d *= DEAD_BAND_FACTOR;
         }
     }
     if door {

@@ -32,13 +32,14 @@ impl Source for TemplateFields<'_> {
                     .map(|(_, own)| own.iter().copied().map(char::from).collect::<String>());
                 (strref.is_some() || text.is_some()).then_some(Value::Tlk(TlkString { strref, text }))
             }
-            Width::F32 => self
-                .0
-                .f32(name)
-                .or_else(|| self.0.f64(name).map(|v| v as f32))
-                .map(Value::Float),
+            // CResGFF::ReadFieldBYTE (0x00A36E90) and its siblings reject fields of the wrong type.
+            Width::U8 => self.0.u8(name).map(|v| Value::Int(i32::from(v))),
+            Width::I16 => self.0.i16(name).map(|v| Value::Int(i32::from(v))),
+            Width::U16 => self.0.u16(name).map(|v| Value::Int(i32::from(v))),
+            Width::I32 => self.0.i32(name).map(Value::Int),
+            Width::U32 => self.0.u32(name).map(|v| Value::Int(v as i32)),
+            Width::F32 => self.0.f32(name).map(Value::Float),
             Width::Vec3 | Width::Quat => None,
-            _ => self.0.int(name).map(|v| Value::Int(width.narrow(v))),
         }
     }
 }
@@ -172,6 +173,19 @@ pub fn with_saved_struct<R>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn proof_template_protection_requires_a_byte() {
+        // CCObject::ReadFields (0x0069AAD0) asks ReadFieldBYTE (0x00A36E90)
+        // for Plot. An INT does not override the object's prior value.
+        let mut bytes = gff3_with_loc_name(0, &[]);
+        bytes[68..72].copy_from_slice(&(gff3::Type::Int as u32).to_le_bytes());
+        bytes[76..80].copy_from_slice(&1u32.to_le_bytes());
+        bytes[80..87].copy_from_slice(b"Plot\0\0\0");
+        let file = gff3::File::parse(&bytes).unwrap();
+        assert_eq!(file.root().u8("Plot"), None);
+        assert_eq!(TemplateFields(file.root()).get(Label::Name("Plot"), Width::U8), None);
+    }
+
     /// Build a minimal GFF3 file with a single `LocName` field holding `strref` and optional inline substrings.
     fn gff3_with_loc_name(strref: u32, substrings: &[(u32, &[u8])]) -> Vec<u8> {
         let mut field_data = Vec::new();
@@ -222,48 +236,30 @@ mod tests {
         out
     }
 
+    /// ReadFieldCExoLocString (0x00A37300) takes only the first inline string,
+    /// even if a later one has a lower language ID.
     #[test]
     fn template_loc_string_keeps_strref_and_first_inline_substring() {
-        // Standalone add-in template (e.g. PC_GAMER_TALE): both a strref and an inline English name.
-        let bytes = gff3_with_loc_name(431_228, &[(0, b"Tapster's Waitress")]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
-        assert_eq!(
-            val,
+        let read = |id, strings: &[(u32, &[u8])]| {
+            let bytes = gff3_with_loc_name(id, strings);
+            let file = gff3::File::parse(&bytes).unwrap();
+            TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk)
+        };
+        let tlk = |strref, text: Option<&str>| {
             Some(Value::Tlk(TlkString {
-                strref: Some(431_228),
-                text: Some("Tapster's Waitress".to_owned()),
+                strref,
+                text: text.map(str::to_owned),
             }))
-        );
-
-        // Inline-only name (NO_STRREF + embedded string).
-        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[(0, b"Custom NPC")]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
+        };
         assert_eq!(
-            val,
-            Some(Value::Tlk(TlkString {
-                strref: None,
-                text: Some("Custom NPC".to_owned()),
-            }))
+            read(431_228, &[(1, b"Tapster's Waitress"), (0, b"Other")]),
+            tlk(Some(431_228), Some("Tapster's Waitress"))
         );
-
-        // Standard base-game template (strref only, no inline substrings).
-        let bytes = gff3_with_loc_name(1234, &[]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
         assert_eq!(
-            val,
-            Some(Value::Tlk(TlkString {
-                strref: Some(1234),
-                text: None,
-            }))
+            read(gff3::NO_STRREF, &[(0, b"Custom NPC")]),
+            tlk(None, Some("Custom NPC"))
         );
-
-        // Empty LocString (NO_STRREF and no inline substrings) is omitted.
-        let bytes = gff3_with_loc_name(gff3::NO_STRREF, &[]);
-        let file = gff3::File::parse(&bytes).unwrap();
-        let val = TemplateFields(file.root()).get(Label::Name("LocName"), Width::Tlk);
-        assert_eq!(val, None);
+        assert_eq!(read(1234, &[]), tlk(Some(1234), None));
+        assert_eq!(read(gff3::NO_STRREF, &[]), None);
     }
 }

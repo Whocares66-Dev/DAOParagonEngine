@@ -294,6 +294,7 @@ fn expiring_one_upkeep_copy_preserves_the_other_valid_copys_cost() {
     let holder = crate::test_support::creature(&mut world, area, 0, crate::math::Vec3::ZERO);
     let game = &mut crate::scripting::delivery::functions(&mut world).game;
     game.world.clock_mut().now = 10.0;
+    game.world.update_object_timer(holder);
     age_effects(game, holder);
     let mut effect = EffectData {
         id: 7,
@@ -313,6 +314,7 @@ fn expiring_one_upkeep_copy_preserves_the_other_valid_copys_cost() {
     apply_effect_on_object(game, holder, effect);
     assert_eq!(game.world.effects(holder).unwrap().valid().count(), 2);
     game.world.clock_mut().now = 11.0;
+    game.world.update_object_timer(holder);
     age_effects(game, holder);
     assert_eq!(game.world.effects(holder).unwrap().valid().count(), 1);
     assert_eq!(game.world.creature(holder).unwrap().ability_upkeep_cost, -20.0);

@@ -11,18 +11,19 @@ use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 impl Drawing<'_, '_, '_, '_> {
-    /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
-    /// whether it plays an ambient pattern.
-    pub(in crate::world::level) fn animate_creature(
-        &mut self,
-        entity: Entity,
-        placed: &crate::world::area::Placed,
-        built: &Creature,
-    ) {
-        self.animate_figure(entity, placed.at, placed.turn, built);
+    /// A figure without a new creature to start (paperdoll, cutscene or redress).
+    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
+        self.animate_body(entity, at, turn, built, None);
     }
 
-    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
+    pub(in crate::world::level) fn animate_body(
+        &mut self,
+        entity: Entity,
+        at: Vec3,
+        turn: Quat,
+        built: &Creature,
+        start: Option<i32>,
+    ) {
         let _phase = paragon_assets::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
@@ -109,7 +110,7 @@ impl Drawing<'_, '_, '_, '_> {
             gender: built.gender,
         };
         let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_file(install, ctree, set, id)
+            crate::scripting::performer::clips::tree_file(install, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(install, set, id)
@@ -130,19 +131,15 @@ impl Drawing<'_, '_, '_, '_> {
         let combat_run = combat_of(70).as_deref().and_then(&mut make);
         // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
         let run = clip_of(70).as_deref().and_then(&mut make);
-        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
-        // else the humanoid one; kept apart from the animations by row.
-        let walk = clip_of(56)
+        let walk = crate::creature::trees::walk_file(install, &moves.movement_tree)
             .as_deref()
-            .and_then(&mut make)
-            .or_else(|| make("mov.walkf.ani"));
+            .and_then(&mut make);
         // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut chosen_files: Vec<(String, usize)> = Vec::new();
-        let mut cast_events = HashMap::with_capacity(CASTS.len());
         for id in swings
             .iter()
             .copied()
@@ -164,11 +161,6 @@ impl Drawing<'_, '_, '_, '_> {
                 {
                     other_files.push((id, stamp, other));
                 }
-            }
-            if CASTS.contains(&id)
-                && let Some(file) = &file
-            {
-                cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
             if let Some(file) = file
                 && let Some(made) = make(&file)
@@ -279,29 +271,28 @@ impl Drawing<'_, '_, '_, '_> {
                 (h, sampling)
             }),
         );
-        let mut draw = crate::creature::ambient::Draw((u64::from(at.x.to_bits()) << 32) ^ u64::from(at.y.to_bits()));
         let mut player = AnimationPlayer::default();
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
-        // A body's first rows (`AnimBase::AnimBase` 0x00A60B50) with the trees its model was built with (`BuildModel`
-        // 0x006BDC70), the pause's play recorded in them; the set brings them to the creature's object (`ClipSet`'s
-        // hooks).
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         *rows.trees_mut() = base.clone();
-        // A pause the trees lack has no clip to seek in.
-        let start = pause_length.map_or(0.0, |length| {
-            let phase = draw.pause_phase();
-            if phase < 0.0 { length + phase } else { phase }
-        });
-        transitions
-            .play(
-                &mut rows,
-                &mut player,
-                crate::creature::clipset::PAUSE_ROW,
-                pause_node,
-                std::time::Duration::ZERO,
-            )
-            .repeat()
-            .seek_to(start.max(0.0));
+        if let Some(row) = start {
+            // ChooseAmbientIdle (0x006A26D0) sets next before BuildModel plays it. A saved
+            // animation can still take its place before the first world pass.
+            rows.set_next(row);
+            self.commands
+                .entity(entity)
+                .insert(crate::scripting::performer::play_rows::StartRow);
+        } else {
+            transitions
+                .play(
+                    &mut rows,
+                    &mut player,
+                    crate::creature::clipset::PAUSE_ROW,
+                    pause_node,
+                    std::time::Duration::ZERO,
+                )
+                .repeat();
+        }
         // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the
         // others.
         let clips_by_id = pause_length.map(|length| (1, (pause_node, length))).into_iter().chain(
@@ -342,7 +333,6 @@ impl Drawing<'_, '_, '_, '_> {
         performer.layers = Some(layers);
         performer.kinds = kinds;
         performer.events = draw_events;
-        performer.cast_events = cast_events;
         performer.set_weapon_set(built.record);
         for (row, stamp, at) in other_rows {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));

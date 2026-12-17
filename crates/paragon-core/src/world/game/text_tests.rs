@@ -1,3 +1,4 @@
+use super::script_test_support::assert_pop_failure;
 use super::script_test_support::resource;
 use super::script_test_support::script_run;
 use super::script_test_support::text;
@@ -43,41 +44,25 @@ fn float_to_string_0x004c2b80_writes_percent_f_with_six_decimals() {
     assert_eq!(float_to_string(-1e-7), "-0.000000");
 }
 
-/// 0x004C2B80's buffer count is 31 units (EDX = 0x1F at 0x004C2BA3): text of 31 units or more is cut to its first
-/// 30, the CRT terminating it in the last slot (0x008E78D8), with no failure. The head is the value's digits.
+/// FloatToWide 0x004C2B80 passes 31 units to swprintf, including the terminator
+/// (0x008E78D8). Check both sides of the 30-character limit without depending on
+/// the CRT's low digits for very large floats.
 #[test]
-fn float_to_string_0x004c2b80_cuts_text_past_thirty_units_to_thirty() {
-    // 1e30 as a float is 1000000015047466219876688855040: 31 integer digits, then ".000000".
-    let s = float_to_string(1e30);
-    assert_eq!(s.chars().count(), 30, "{s}");
-    assert!(s.starts_with("10000000150474662"), "{s}");
-    assert!(!s.contains('.'), "{s}");
-    let s = float_to_string(-1e30);
-    assert_eq!(s.chars().count(), 30, "{s}");
-    assert!(s.starts_with("-10000000150474662"), "{s}");
-    // 1e23 as a float is 99999997781963083612160 (23 digits): with its '-' and ".000000" 31 units, the last decimal
-    // cut.
-    let s = float_to_string(-1e23);
-    assert_eq!(s.chars().count(), 30, "{s}");
-    assert!(s.starts_with("-9999999778196308"), "{s}");
-    assert!(s.ends_with(".00000"), "{s}");
-}
-
-/// 0x004C2B80: text of 30 units or fewer fits with its terminator (0x008E7891 to 0x008E78B9) and is given whole.
-#[test]
-fn float_to_string_0x004c2b80_keeps_text_of_thirty_units_or_fewer_whole() {
+fn float_to_string_preserves_up_to_thirty_units() {
     assert_eq!(float_to_string(12345678.0), "12345678.000000");
     assert_eq!(float_to_string(-16777216.0), "-16777216.000000");
-    // 1e22 as a float is 9999999778196308361216 (22 digits): 29 units in all.
-    let s = float_to_string(1e22);
-    assert_eq!(s.chars().count(), 29, "{s}");
-    assert!(s.starts_with("9999999778196308"), "{s}");
-    assert!(s.ends_with(".000000"), "{s}");
-    // 1e23 as a float, 23 digits: exactly 30 units, kept whole.
-    let s = float_to_string(1e23);
-    assert_eq!(s.chars().count(), 30, "{s}");
-    assert!(s.starts_with("9999999778196308"), "{s}");
-    assert!(s.ends_with(".000000"), "{s}");
+    for (value, length, prefix, decimals) in [
+        (1e22, 29, "9999999778196308", Some("000000")),
+        (1e23, 30, "9999999778196308", Some("000000")),
+        (-1e23, 30, "-9999999778196308", Some("00000")),
+        (1e30, 30, "10000000150474662", None),
+        (-1e30, 30, "-10000000150474662", None),
+    ] {
+        let s = float_to_string(value);
+        assert_eq!(s.chars().count(), length, "{s}");
+        assert!(s.starts_with(prefix), "{s}");
+        assert_eq!(s.split_once('.').map(|(_, fraction)| fraction), decimals, "{s}");
+    }
 }
 
 /// A talk table holding two strings: 42 "Ostagar" and 43 "Lothering"; no other id.
@@ -101,50 +86,29 @@ fn tlk_table_string(cells: [Value; 2]) -> (bool, Vec<Value>) {
     )
 }
 
-/// GetTlkTableString(id, gender) as a script calls it: the gender pushed first, the id last.
-fn get_tlk_table_string(id: i32, gender: i32) -> (bool, Vec<Value>) {
-    tlk_table_string([Value::Int(gender), Value::Int(id)])
-}
-
-/// 0x00654BA8 pops the id first (it is handed to `CTlkTable::GetString`, 0x00654C13), 0x00654BE4 the gender second;
-/// both are taken off and one string is pushed, the cell beneath left where it was. 0x00654C23 then 0x00654C41: the
-/// talk table's string of the id is pushed as a string.
+/// GetTlkTableString 0x00654B50 pops id then gender. CTlkTable::GetString
+/// (0x004E4990) looks up only the id and leaves the empty string for a miss.
 #[test]
-fn get_tlk_table_string_0x00654b50_pops_the_id_then_the_gender_and_pushes_its_string() {
-    assert_eq!(
-        get_tlk_table_string(43, 0),
-        (true, vec![Value::Int(7), text("Lothering")])
-    );
-    assert_eq!(get_tlk_table_string(42, 1).1[1], text("Ostagar"));
-    assert_eq!(get_tlk_table_string(43, 1).1[1], text("Lothering"));
-    // The id is the cell on top: swapped, 0 is the id (no string) and 43 the gender.
-    let swapped = tlk_table_string([Value::Int(43), Value::Int(0)]);
-    assert_eq!(swapped, (true, vec![Value::Int(7), text("")]));
-}
-
-/// 0x00654C1A: `CTlkTable::GetString` is handed the id alone (its third argument the constant 0), so gender 0, 1,
-/// or one the exe turns into 0 (0x00654C07) all answer the same string.
-#[test]
-fn get_tlk_table_string_0x00654b50_answers_the_same_string_for_any_gender() {
-    for gender in [0, 1, 2, -1, i32::MAX] {
-        let (run, stack) = get_tlk_table_string(42, gender);
-        assert!(run, "gender {gender}");
-        assert_eq!(stack[1], text("Ostagar"), "gender {gender}");
-    }
-}
-
-/// 0x00654B84: the string pushed starts empty, and a lookup that finds nothing (GetString's 0) leaves it so: an id
-/// no table has, -1 among them, pushes "" and the command still succeeds (0x00654C85).
-#[test]
-fn get_tlk_table_string_0x00654b50_pushes_the_empty_string_for_an_id_no_table_has() {
-    for id in [0, 44, -1] {
+fn get_tlk_table_string_uses_the_id_on_top_of_the_stack() {
+    for (id, gender, expected) in [
+        (43, 0, "Lothering"),
+        (43, 1, "Lothering"),
+        (0, 43, ""), // Swapped arguments.
+        (42, 0, "Ostagar"),
+        (42, 1, "Ostagar"),
+        (42, 2, "Ostagar"),
+        (42, -1, "Ostagar"),
+        (42, i32::MAX, "Ostagar"),
+        (0, 0, ""),
+        (44, 0, ""),
+        (-1, 0, ""),
+    ] {
         assert_eq!(
-            get_tlk_table_string(id, 0),
-            (true, vec![Value::Int(7), text("")]),
-            "id {id}"
+            tlk_table_string([Value::Int(gender), Value::Int(id)]),
+            (true, vec![Value::Int(7), text(expected)]),
+            "id {id}, gender {gender}"
         );
     }
-    // No talk table at all: the same empty string.
     let cells = [Value::Int(0), Value::Int(42)];
     let no_table = script_run(&mut World::default(), None, GET_TLK_TABLE_STRING, &cells, 2);
     assert_eq!(no_table, (true, vec![text("")]));
@@ -155,10 +119,17 @@ fn get_tlk_table_string_0x00654b50_pushes_the_empty_string_for_an_id_no_table_ha
 #[test]
 fn get_tlk_table_string_0x00654b50_fails_without_a_push_where_a_pop_fails() {
     // The id is no int: the first pop fails; the gender is no int: the second pop fails after the id's.
-    for cells in [[Value::Int(0), text("42")], [Value::Float(0.0), Value::Int(42)]] {
-        let (run, stack) = tlk_table_string(cells);
-        assert!(!run);
-        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
+    for (cells, remaining) in [
+        ([Value::Int(0), text("42")], 2),
+        ([Value::Float(0.0), Value::Int(42)], 1),
+    ] {
+        assert_pop_failure(
+            &mut World::default(),
+            Some(&two_strings()),
+            GET_TLK_TABLE_STRING,
+            &cells,
+            remaining,
+        );
     }
 }
 
@@ -187,13 +158,7 @@ fn is_string_empty_0x00657d80_pushes_whether_the_string_has_length_zero() {
 #[test]
 fn is_string_empty_0x00657d80_fails_without_a_push_where_the_cell_is_no_string() {
     for cell in [Value::Int(0), Value::Object(OBJECT_INVALID), resource("")] {
-        let (run, stack) = is_string_empty(cell.clone());
-        assert!(!run, "{cell:?}");
-        assert!(!stack.contains(&Value::Int(1)), "{cell:?}: {stack:?}");
-        assert!(
-            !stack.iter().skip(1).any(|v| matches!(v, Value::Int(_))),
-            "{cell:?}: {stack:?}"
-        );
+        assert_pop_failure(&mut World::default(), None, IS_STRING_EMPTY, &[cell], 1);
     }
 }
 
@@ -211,81 +176,71 @@ fn get_name(world: &mut World, o: u32) -> Vec<Value> {
     with_strings(world, GET_NAME, &[Value::Object(o)])
 }
 
-/// GetName (0x0066BBA0): an object found by `GetObjectById` (0x0066BC1D) answers its name attribute's text (+0xD4,
-/// `LocString::GetText` at 0x0066BC33): the text SetName gave it, also over a strref SetLocName gave before (the
-/// text is there, so `GetText` 0x004D1EB0 does not look the strref up). One object popped, one string pushed
-/// (0x0066BCB7); the name is left as it was.
+/// GetName 0x0066BBA0 uses LocString::GetText (0x004D1EB0) on the creature's name.
+/// SetText (0x004D1BB0) replaces the display text and preserves the string id that
+/// GetNameStrref (0x00669370) reads.
 #[test]
-fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
-    use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
+fn get_name_resolves_the_last_literal_or_localized_name() {
+    use crate::scripting::commands::names::{GET_NAME_STRREF, SET_LOC_NAME, SET_NAME};
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    with_strings(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
-    assert_eq!(get_name(&mut w, c), [text("Rex")]);
-    assert_eq!(get_name(&mut w, c), [text("Rex")]);
-    assert_eq!(w.get(c).unwrap().name.text.as_deref(), Some("Rex"));
-    let d = creature(&mut w, area, 0, Vec3::ZERO);
-    with_strings(&mut w, SET_LOC_NAME, &[Value::Object(d), Value::Int(42)]);
-    with_strings(&mut w, SET_NAME, &[Value::Object(d), text("Rex")]);
-    assert_eq!(get_name(&mut w, d), [text("Rex")]);
-}
-
-/// GetName (0x0066BBA0): the name attribute given a strref by SetLocName answers the talk table's text of it.
-#[test]
-fn get_name_0x0066bba0_answers_the_strrefs_text_set_loc_name_gave() {
-    use crate::scripting::commands::names::{SET_LOC_NAME, SET_NAME};
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    with_strings(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
-    with_strings(&mut w, SET_LOC_NAME, &[Value::Object(c), Value::Int(42)]);
-    assert_eq!(get_name(&mut w, c), [text("Ostagar")]);
-}
-
-/// GetName (0x0066BBA0): an area (`GetAreaById` at 0x0066BC4F) answers the text of its `.are` Name LocString
-/// (+0x158, 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "". The branch at
-/// 0x0066BC58 has that one `LocString::GetText` of the area's +0x158; the +0xD4 name attribute is the object
-/// branch's (0x0066BC26), so a name string held on an area changes nothing of its answer.
-#[test]
-fn get_name_0x0066bba0_an_area_answers_its_are_name() {
-    use crate::world::area as area_rules;
-    use crate::world::state::script_variables::Locals;
-    for held in [None, Some("Other")] {
-        let mut w = World::default();
-        let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
-        let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
-        for a in [named, unnamed] {
-            w.get_mut(a).unwrap().name.text = held.map(Into::into);
-        }
-        assert_eq!(get_name(&mut w, named), [text("Lothering")], "{held:?}");
-        assert_eq!(get_name(&mut w, unnamed), [text("")], "{held:?}");
+    for (command, value, expected, strref) in [
+        (SET_NAME, text("Rex"), "Rex", -1),
+        (SET_LOC_NAME, Value::Int(42), "Ostagar", 42),
+        (SET_NAME, text("Dog"), "Dog", 42),
+    ] {
+        with_strings(&mut w, command, &[Value::Object(c), value]);
+        assert_eq!(get_name(&mut w, c), [text(expected)]);
+        assert_eq!(
+            with_strings(&mut w, GET_NAME_STRREF, &[Value::Object(c)]),
+            [Value::Int(strref)]
+        );
+        assert_eq!(get_name(&mut w, c), [text(expected)]);
     }
 }
 
-/// GetName (0x0066BBA0): the module (`GetModuleById` at 0x0066BC7A) answers its name (`CCModule::ForScript_GetName`
-/// 0x0051B370, +0x230, at 0x0066BC8A), not its tag; an empty name answers "".
+/// GetName (0x0066BBA0) reads the area's .are Name. SetName (0x0066BA00) only
+/// changes CCObjects, so it cannot replace the area's name or supply a missing one.
 #[test]
-fn get_name_0x0066bba0_the_module_answers_its_name() {
+fn get_name_0x0066bba0_an_area_answers_its_are_name() {
+    use crate::scripting::commands::names::SET_NAME;
+    use crate::world::area::add_area_object;
+    use crate::world::state::script_variables::Locals;
     let mut w = World::default();
-    let module = w.module();
-    w.module_lists_mut().module_name = "Single Player".into();
-    assert_eq!(get_name(&mut w, module), [text("Single Player")]);
-    w.module_lists_mut().module_name = String::new();
-    assert_eq!(get_name(&mut w, module), [text("")]);
+    for (resref, name, expected) in [("ost100ar", Some(43), "Lothering"), ("other", None, "")] {
+        let area = add_area_object(&mut w, None, resref, "", Locals::default(), name);
+        assert_eq!(get_name(&mut w, area), [text(expected)]);
+        with_strings(&mut w, SET_NAME, &[Value::Object(area), text("Other")]);
+        assert_eq!(get_name(&mut w, area), [text(expected)]);
+    }
 }
 
-/// GetName (0x0066BBA0): the party is found by none of `GetObjectById`, `GetAreaById` and `GetModuleById`, and
-/// answers the empty string the handler began with (0x0066BBDA), even with a name or strref of its own; so does an
-/// id naming nothing, OBJECT_INVALID among them.
+/// SetLocName (0x00664440) returns on a failed GetObjectById (0x005D5BE0).
+/// GetName (0x0066BBA0) has a separate lookup for an area's .are Name.
 #[test]
-fn get_name_0x0066bba0_the_party_or_no_object_answers_empty() {
+fn set_loc_name_cannot_change_an_area_name() {
+    use crate::scripting::commands::names::SET_LOC_NAME;
+    use crate::world::area::add_area_object;
+    use crate::world::state::script_variables::Locals;
     let mut w = World::default();
-    let party = w.party();
+    let area = add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
+    with_strings(&mut w, SET_LOC_NAME, &[Value::Object(area), Value::Int(42)]);
+    assert_eq!(get_name(&mut w, area), [text("Lothering")]);
+}
+
+/// GetName (0x0066BBA0) checks the module last (0x0051B370). The party and
+/// missing ids leave the answer empty even if the module itself has a name.
+#[test]
+fn get_name_only_reads_the_module_name_for_the_module() {
+    let mut w = World::default();
+    let (module, party) = (w.module(), w.party());
     w.get_mut(party).unwrap().name.text = Some("Wardens".into());
     w.get_mut(party).unwrap().name.strref = Some(42);
-    let none = w.module() + 1000;
-    assert!(w.get(none).is_none());
-    for o in [party, none, OBJECT_INVALID] {
-        assert_eq!(get_name(&mut w, o), [text("")], "{o}");
+    for name in ["Single Player", ""] {
+        w.module_lists_mut().module_name = name.into();
+        for (id, expected) in [(module, name), (party, ""), (module + 1000, ""), (OBJECT_INVALID, "")] {
+            assert_eq!(get_name(&mut w, id), [text(expected)], "object {id}, module {name:?}");
+        }
     }
 }
 
@@ -303,38 +258,24 @@ fn to_string_0x00668f30_writes_an_int_as_signed_decimal() {
     assert_eq!(stack, [Value::Int(7), text("3")]);
 }
 
-/// 0x00668F30: an object that is a `CCObject` (the slot +0x18 cast) answers its tag (+0xB8, read at 0x00669037),
-/// not its name or resref.
+/// ToString 0x00668F30 pushes the CCObject tag (0x00669037), "OBJECT_INVALID" if the
+/// cast fails (0x0066902C), or an empty string when the id names nothing (0x0066901F).
 #[test]
-fn to_string_0x00668f30_answers_an_objects_tag() {
+fn to_string_distinguishes_object_tags_from_failed_casts_and_missing_ids() {
     let (mut w, area) = world();
     let c = w.add(ObjectType::Creature, "guard_01", "guard", area, Vec3::ZERO);
     w.get_mut(c).unwrap().name.text = Some("Rex".into());
     let p = w.add(ObjectType::Placeable, "chest_02", "chest", area, Vec3::ZERO);
-    assert_eq!(to_string(&mut w, Value::Object(c)), [text("guard_01")]);
-    assert_eq!(to_string(&mut w, Value::Object(p)), [text("chest_02")]);
-}
-
-/// 0x00668F30: an id `GetGameObjectById` (0x005D5840) finds nothing for skips the assign (the JZ at 0x0066901F) and
-/// pushes the empty string, OBJECT_INVALID too.
-#[test]
-fn to_string_0x00668f30_answers_empty_for_an_id_naming_nothing() {
-    let (mut w, _) = world();
-    let none = w.module() + 1000;
-    assert!(w.get(none).is_none());
-    assert_eq!(to_string(&mut w, Value::Object(none)), [text("")]);
-    assert_eq!(to_string(&mut w, Value::Object(OBJECT_INVALID)), [text("")]);
-}
-
-/// 0x00668F30: the module, an area and the party are game objects but no `CCObject` (the slot +0x18 cast null, the
-/// JZ at 0x0066902C): each answers "OBJECT_INVALID" (0x00B082C0), not its tag.
-#[test]
-fn to_string_0x00668f30_answers_object_invalid_for_the_module_an_area_and_the_party() {
-    let (mut w, area) = world();
-    let (module, party) = (w.module(), w.party());
-    for o in [module, area, party] {
-        assert!(w.get(o).is_some(), "{o}");
-        assert_eq!(to_string(&mut w, Value::Object(o)), [text("OBJECT_INVALID")], "{o}");
+    for (id, expected) in [
+        (c, "guard_01"),
+        (p, "chest_02"),
+        (w.module(), "OBJECT_INVALID"),
+        (area, "OBJECT_INVALID"),
+        (w.party(), "OBJECT_INVALID"),
+        (w.module() + 1000, ""),
+        (OBJECT_INVALID, ""),
+    ] {
+        assert_eq!(to_string(&mut w, Value::Object(id)), [text(expected)], "{id}");
     }
 }
 

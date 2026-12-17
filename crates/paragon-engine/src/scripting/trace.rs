@@ -3,60 +3,7 @@
 use bevy::prelude::*;
 use paragon_core::world::resources::WorldNotes;
 
-/// What the scripts did lately, numbered from 1: events delivered and commands begun and ended,
-/// the last thousand kept (for the remote control's `paragon/trace`).
-#[derive(Resource, Default)]
-pub struct ScriptTrace {
-    lines: std::collections::VecDeque<(u64, String)>,
-    next: u64,
-    enabled: bool,
-}
-
-impl ScriptTrace {
-    pub fn new(enabled: bool) -> Self {
-        Self {
-            lines: std::collections::VecDeque::new(),
-            next: 0,
-            enabled,
-        }
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
-    }
-
-    pub fn push(&mut self, line: String) {
-        if !self.enabled {
-            return;
-        }
-        self.next += 1;
-        self.lines.push_back((self.next, line));
-        if self.lines.len() > 1000 {
-            self.lines.pop_front();
-        }
-    }
-
-    /// Formats and records a trace line only when tracing is enabled, avoiding allocations otherwise.
-    pub fn push_with(&mut self, line: impl FnOnce() -> String) {
-        if self.enabled {
-            self.push(line());
-        }
-    }
-
-    /// The lines after the `after`th.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub fn since(&self, after: u64) -> impl Iterator<Item = (u64, &str)> {
-        self.lines
-            .iter()
-            .filter(move |(n, _)| *n > after)
-            .map(|(n, l)| (*n, l.as_str()))
-    }
-
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub fn last(&self) -> u64 {
-        self.next
-    }
-}
+pub use paragon_core::scripting::trace::ScriptTrace;
 
 /// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
 pub(super) fn log_notes(notes: Option<ResMut<WorldNotes>>) {

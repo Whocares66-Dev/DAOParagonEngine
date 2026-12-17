@@ -3,16 +3,10 @@
 
 use crate::game::items::inventory::InventoryList;
 use crate::game::party::membership;
-use crate::save::labels;
 use crate::world::World;
 use crate::world::state::object::{ObjectType, Purse};
 use crate::world::state::record;
-use crate::world::state::record::{Handle, Sink, Width};
 use std::collections::BTreeMap;
-
-/// MaxItems (16226), a list location's most slots in its save: written after its list (`ListItemLocation::SaveItemList`
-/// 0x007CA810), read before it (`ListItemLocation::LoadItemList` 0x007CA990).
-pub const MAX_ITEMS: Handle<i32> = Handle::saved(labels::MAX_ITEMS, Width::I32);
 
 /// What an object holds and wears: a creature's equipment (`CCCreature` +0xBE0, the slots of its active weapon set and
 /// the weapons of the other), and what its `Inventory` keeps (+0xBF0: the backpack's and the plot items' locations,
@@ -124,21 +118,21 @@ impl World {
     /// inventory's and the store's `PartyBackpackView` (0x00731330, `GUIStore` 0x007296B0) and the craft (0x0073FF6C)
     /// are over it.
     pub fn party_backpack(&self) -> Vec<u32> {
-        self.party_location(InventoryList::Backpack)
+        self.inventory_list(self.party(), InventoryList::Backpack).collect()
     }
 
     /// The party's `PlotItems` (its `Inventory`'s +0x18, `GetPlotItems`), in order: the inventory's
     /// `PartyPlotItemsView` (0x007313A2) is over it.
     pub fn party_plot_items(&self) -> Vec<u32> {
-        self.party_location(InventoryList::PlotItems)
+        self.inventory_list(self.party(), InventoryList::PlotItems).collect()
     }
 
-    fn party_location(&self, list: InventoryList) -> Vec<u32> {
-        self.backpack(self.party())
+    /// One of the separate lists held together in the shared inventory vector.
+    pub(crate) fn inventory_list(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = u32> + '_ {
+        self.backpack(owner)
             .iter()
             .copied()
-            .filter(|&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
-            .collect()
+            .filter(move |&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
     }
 
     /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems,
@@ -154,14 +148,6 @@ impl World {
     pub fn max_slots(&self, o: u32) -> i32 {
         self.holdings(self.pack_of(o))
             .map_or(crate::game::items::loot::BACKPACK_MAX as i32, |p| p.purse.max_slots)
-    }
-
-    /// `ListItemLocation::SaveItemList` (0x007CA810), its own part: after the list's items
-    /// (`ItemLocation::SaveItemList` 0x00761D10, called at 0x007CA823) the location's most slots are set as MaxItems
-    /// (`SetInt32(0x3F62)` at 0x007CA840) whatever they are, a script's limit, 0 and no limit alike, with no `HasField`
-    /// before it (the sink sets nothing in a struct whose template lacks the field).
-    pub fn save_max_slots(&self, o: u32, s: &mut dyn Sink) {
-        MAX_ITEMS.write_save(s, &self.max_slots(o));
     }
 
     /// Whether an object's items are kept in an `Inventory` (a creature's, the party's: with the plot items' and the

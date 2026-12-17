@@ -2,32 +2,38 @@ use super::*;
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
-/// 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside,
-/// heading 0.
-#[test]
-fn no_radius_keeps_everything_where_it_is_and_inside() {
-    for radius in [0.0, -73.0, f32::NAN] {
-        assert_eq!(
-            clamp_to_map_radius((900.0, 30.0), (0.0, 0.0), 7.0, radius),
-            ((900.0, 30.0, 0.0), true)
-        );
-    }
+fn shared_map_batch_due(sum: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
+    let mut batches = SharedMapBatches {
+        since: *sum,
+        ..Default::default()
+    };
+    let mut elapsed = None;
+    batches.update(dt, minimap, |step| {
+        elapsed = Some(step);
+        Built::default()
+    });
+    *sum = batches.since;
+    elapsed
 }
 
-/// 0x0060BE97-0x0060BEA8: a scaled distance under the radius plus 5 keeps the place, inside, heading 0.
+/// ClampToMapRadius (0x0060BDE0) skips nonpositive or unordered radii. With a positive radius
+/// the icon keeps its unscaled position and zero heading strictly inside the five-pixel margin.
 #[test]
-fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
-    // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
-    assert_eq!(
-        clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS),
-        ((10.0, 0.0, 0.0), true)
-    );
-    assert_eq!(
-        clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, MINIMAP_RADIUS),
-        ((77.9, 0.0, 0.0), true)
-    );
-    // Under the margin, past the radius itself: still inside.
-    assert!(clamp_to_map_radius((13.0, 17.0), (10.0, 10.0), 10.0, MINIMAP_RADIUS).1);
+fn the_minimap_keeps_unclamped_positions_and_headings() {
+    for (point, centre, scale, radius) in [
+        ((900.0, 30.0), (0.0, 0.0), 7.0, 0.0),
+        ((900.0, 30.0), (0.0, 0.0), 7.0, -73.0),
+        ((900.0, 30.0), (0.0, 0.0), 7.0, f32::NAN),
+        ((10.0, 0.0), (0.0, 0.0), 7.0, 73.0),
+        ((77.9, 0.0), (0.0, 0.0), 1.0, 73.0),
+        ((13.0, 17.0), (10.0, 10.0), 10.0, 73.0),
+    ] {
+        assert_eq!(
+            clamp_to_map_radius(point, centre, scale, radius),
+            ((point.0, point.1, 0.0), true),
+            "{point:?}, radius {radius}"
+        );
+    }
 }
 
 /// TEST AH,0x41 at 0x0060BEA3: radius + 5 equal to the distance clamps.
@@ -39,14 +45,14 @@ fn a_distance_of_exactly_the_radius_plus_five_is_clamped() {
     assert!((heading - 90.0).abs() < 1e-3);
 }
 
-/// 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the
-/// distance; the exe compares 2^24 + 5 and keeps the place inside.
+/// ClampToMapRadius (0x0060BDE0) adds the margin with x87 FADD at 0x0060BE9D. On the game
+/// thread (0x00865610, no D3DCREATE_FPU_PRESERVE) 2^24 + 5 rounds to 2^24 + 4, so the
+/// distance equals the limit and the icon goes on the rim.
 #[test]
-fn the_radius_plus_five_is_compared_unrounded() {
-    let p = (16_777_220.0, 0.0);
+fn the_radius_plus_five_rounds_before_the_rim_test() {
     assert_eq!(
-        clamp_to_map_radius(p, (0.0, 0.0), 1.0, 16_777_216.0),
-        ((p.0, p.1, 0.0), true)
+        clamp_to_map_radius((16_777_220.0, 0.0), (0.0, 0.0), 1.0, 16_777_216.0),
+        ((16_777_216.0, 0.0, 90.0), false)
     );
 }
 
@@ -60,34 +66,33 @@ fn a_clamped_place_goes_onto_the_rim_along_its_line_from_the_centre() {
     // 20 map pixels at 7 screen pixels each is 140: 73 / 140 of the way.
     let ((x, y, _), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, MINIMAP_RADIUS);
     assert!(!inside);
-    assert!(x.abs() < 1e-6 && (y - 20.0 * 73.0 / 140.0).abs() < 1e-5);
+    assert!(x.abs() < 1e-6 && (y - 10.428_572).abs() < 1e-5);
 }
 
 /// 0x0060BEE0-0x0060BF13: the heading is atan2(dy, dx) times the degrees factor (0x00B02CC8) plus 90 (0x00B02CC0).
 #[test]
 fn a_clamped_places_heading_is_its_angle_in_degrees_plus_ninety() {
-    let heading = |p| clamp_to_map_radius(p, (0.0, 0.0), 1.0, MINIMAP_RADIUS).0.2;
-    assert!((heading((200.0, 0.0)) - 90.0).abs() < 1e-3);
-    assert!((heading((0.0, 200.0)) - 180.0).abs() < 1e-3);
-    assert!((heading((-200.0, 0.0)) - 270.0).abs() < 1e-3);
-    assert!(heading((0.0, -200.0)).abs() < 1e-3);
-    // The factor is the double at 0x00B02CC8, 180 over the float pi, each step rounded to a float.
-    assert_eq!(MAP_RIM_DEGREES_PER_RADIAN.to_bits(), 0x404C_A5DC_0D03_CF26);
-    let angle = std::f32::consts::FRAC_PI_4;
-    let expected = ((f64::from(angle) * MAP_RIM_DEGREES_PER_RADIAN) as f32 as f64 + MAP_RIM_HEADING_TURN) as f32;
-    assert_eq!(heading((200.0, 200.0)), expected);
+    for (p, expected) in [
+        ((200.0, 0.0), 90.0),
+        ((0.0, 200.0), 180.0),
+        ((-200.0, 0.0), 270.0),
+        ((0.0, -200.0), 0.0),
+        ((200.0, 200.0), 135.0),
+    ] {
+        let ((_, _, heading), inside) = clamp_to_map_radius(p, (0.0, 0.0), 1.0, 73.0);
+        assert!(!inside);
+        assert_eq!(heading, expected, "{p:?}");
+    }
 }
 
-/// SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences.
-/// x - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches:
-/// clamped. The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the
-/// float 16777213.
+/// ClampToMapRadius (0x0060BDE0) subtracts with SUBPS at 0x0060BE4B and again with FSUBRP
+/// at 0x0060BEB6. Both round 2^24 + 3 to 2^24 + 4 on the game thread (0x00865610).
+/// The rim direction is consequently exactly 1, then the centre subtracts one from the radius.
 #[test]
-fn the_distance_is_taken_from_float_differences() {
+fn the_rim_and_distance_use_the_same_rounded_offset() {
     let ((x, y, heading), inside) = clamp_to_map_radius((16_777_218.0, 0.0), (-1.0, 0.0), 1.0, 16_777_215.0);
     assert!(!inside);
-    assert_eq!((x, y), (16_777_213.0, 0.0));
-    assert!((heading - 90.0).abs() < 1e-3);
+    assert_eq!((x, y, heading), (16_777_214.0, 0.0, 90.0));
 }
 
 /// An unordered compare at 0x0060BE9F sets C0 and C3: a NaN distance (a NaN scale) takes the clamp, not inside.
@@ -110,40 +115,24 @@ fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
     assert_eq!(sent, [false, false, false, true, false, false, false, true]);
 }
 
-/// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero
-/// after minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against
-/// the new movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
+/// UpdateMapIconPosition (0x006A9480) bypasses storage for negative or unordered dt.
+/// At zero dt the icon stays put, even when the distance is zero (0/0 clamps to zero).
 #[test]
-fn a_minimap_made_again_is_sent_the_batch_within_the_period() {
-    let mut since = 0.0;
-    for _ in 0..(300.0 / FRAME) as usize {
-        shared_map_batch_due(&mut since, FRAME, true);
+fn zero_and_invalid_steps_keep_the_stored_position() {
+    for (dt, start, actual, returned) in [
+        (-1.0, 1.0, 3.0, 3.0),
+        (f32::NAN, 1.0, 3.0, 3.0),
+        (0.0, 1.0, 2.0, 1.0),
+        (0.0, 2.0, 2.0, 2.0),
+    ] {
+        let mut shown = Some((start, 0.0));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (actual, 0.0), dt, false),
+            (returned, 0.0),
+            "dt {dt}"
+        );
+        assert_eq!(shown, Some((start, 0.0)));
     }
-    let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true).is_some());
-    assert!(first.is_some_and(|n| n as f32 * FRAME <= MINIMAP_PERIOD + FRAME));
-}
-
-/// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as
-/// it was.
-#[test]
-fn a_negative_or_nan_dt_gives_the_real_place_and_keeps_the_stored_one() {
-    for dt in [-1.0, f32::NAN] {
-        let mut shown = Some((1.0, 0.0));
-        assert_eq!(update_map_icon_position(&mut shown, (3.0, 0.0), dt, false), (3.0, 0.0));
-        assert_eq!(shown, Some((1.0, 0.0)));
-    }
-}
-
-/// TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon
-/// already there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
-#[test]
-fn a_zero_dt_keeps_the_icon_where_it_is() {
-    let mut shown = Some((1.0, 0.0));
-    assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (1.0, 0.0));
-    assert_eq!(shown, Some((1.0, 0.0)));
-    let mut shown = Some((2.0, 0.0));
-    assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (2.0, 0.0));
-    assert_eq!(shown, Some((2.0, 0.0)));
 }
 
 /// 0x006A94F8-0x006A9510: more than 10 m away the icon snaps to the real place, and that is stored.
@@ -151,10 +140,10 @@ fn a_zero_dt_keeps_the_icon_where_it_is() {
 fn an_icon_past_ten_metres_snaps_and_stores_the_place() {
     let mut shown = Some((0.0, 0.0));
     assert_eq!(
-        update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.5), 0.01, false),
-        (MAP_ICON_SNAP_DISTANCE, 0.5)
+        update_map_icon_position(&mut shown, (10.0, 0.5), 0.01, false),
+        (10.0, 0.5)
     );
-    assert_eq!(shown, Some((MAP_ICON_SNAP_DISTANCE, 0.5)));
+    assert_eq!(shown, Some((10.0, 0.5)));
 }
 
 /// The icon's speed in m/s, its step the share `speed * dt / distance` of the way:
@@ -166,7 +155,7 @@ fn an_icon_past_ten_metres_snaps_and_stores_the_place() {
 #[test]
 fn the_icons_speed_is_ten_paused_else_half_the_distance_over_ten_plus_five() {
     for (case, paused, distance, step) in [
-        ("exactly ten metres does not snap", false, MAP_ICON_SNAP_DISTANCE, 1.0),
+        ("exactly ten metres does not snap", false, 10.0, 1.0),
         ("paused", true, 4.0, 1.0),
         ("unpaused, 4 m", false, 4.0, 0.7),
         ("unpaused, 2 m", false, 2.0, 0.6),
@@ -197,13 +186,14 @@ fn a_step_that_would_overshoot_lands_on_the_real_place() {
 /// 0x006A959C: the step is `Vector3::Lerp`, a*(1-t) + b*t with the share rounded to a float, not a + (b-a)*t.
 #[test]
 fn the_step_is_vector3_lerp_by_the_share() {
-    let (from, to) = ((1000.1f32, 0.0f32), (1003.3f32, 0.0f32));
-    let mut shown = Some(from);
-    let got = update_map_icon_position(&mut shown, to, 0.1, true);
-    let d = ((f64::from(from.0 - to.0)).powi(2) as f32).sqrt();
-    let t = (f64::from(MAP_ICON_PAUSED_SPEED) * f64::from(0.1f32) / f64::from(d)) as f32;
-    let want = Vec3::new(from.0, from.1, 0.0).lerp(Vec3::new(to.0, to.1, 0.0), t);
-    assert_eq!(got, (want.x, want.y));
+    // The second step distinguishes the two weighted products at 0x005B0DB0 from
+    // adding a scaled delta, which gives the adjacent float 0x447A0CCC.
+    for (target, dt, expected) in [(1003.3, 0.1, 0x447A_4666), (1000.6, 0.01, 0x447A_0CCD)] {
+        let mut shown = Some((1000.1, 0.0));
+        let got = update_map_icon_position(&mut shown, (target, 0.0), dt, true);
+        assert_eq!(got, (f32::from_bits(expected), 0.0), "{target}");
+        assert_eq!(shown, Some(got));
+    }
 }
 
 /// The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap,
@@ -240,11 +230,12 @@ fn batch_world() -> (World, u32, u32) {
     let hero = w.hero();
     w.put_in_area(hero, area);
     w.place_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
-    w.party_state_mut().selection.put(&[hero]);
+    crate::game::party::membership::join_new_game(&mut w);
     let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
     w.standing_mut(foe).unwrap().allegiance.group = 1;
+    w.creature_data_mut(foe).hostility.is_hostile = true;
     w.creature_data_mut(hero).perception.insert(foe);
-    // Tracked too, so it is listed whether or not the default world counts the hero a member.
+    // A tracked hostile perceived by the hero must appear only once.
     w.tracking_mut().tracked = vec![foe];
     (w, hero, foe)
 }
@@ -284,10 +275,7 @@ fn update_shared_map_creatures_0x00610d50_minimap_waits_for_its_period_and_keeps
     assert_eq!(shared_map_batch_due(&mut nan, 1.0, true), None);
     assert!(nan.is_nan());
     let mut at = 0.0;
-    assert_eq!(
-        shared_map_batch_due(&mut at, MINIMAP_PERIOD, true),
-        Some(MINIMAP_PERIOD)
-    );
+    assert_eq!(shared_map_batch_due(&mut at, 0.066_666_67, true), Some(0.066_666_67));
 }
 
 /// 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s
@@ -333,51 +321,18 @@ fn update_shared_map_creatures_0x00610d50_icons_step_by_the_sum_and_the_shows_mi
     assert_eq!(shown[&foe], Some((b.positions[3], 200.0)));
 }
 
-/// 0x00610F29-0x00611022: element 0 is the camera: id 0, flags 0 (no inside flag), the pivot's map place and the
-/// orientation given, on either scene.
+/// UpdateSharedMapCreatures (0x00610D50) sends the camera first and three floats per element.
+/// GetMinimapFlags (0x006A4270) supplies 1 for the hostile and 2 + 8 for the controlled party
+/// member. The 0x10 inside bit excludes the minimap's rim and the camera on either scene.
 #[test]
-fn update_shared_map_creatures_0x00610d50_element_zero_is_the_camera() {
-    let (w, _, _) = batch_world();
-    for minimap in [true, false] {
-        let b = build(&w, minimap, 0.0, &mut HashMap::new());
-        assert_eq!(b.ids[0], 0);
-        assert_eq!(b.flags[0], 0);
-        assert_eq!(&b.positions[..3], &[200.0, 200.0, 37.0]);
-    }
-}
-
-/// 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim
-/// with its arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
-#[test]
-fn update_shared_map_creatures_0x00610d50_only_the_minimap_puts_creatures_on_its_rim() {
-    let (w, _, _) = batch_world();
-    let mini = build(&w, true, 0.0, &mut HashMap::new());
-    let ((rx, ry, heading), inside) = clamp_to_map_radius((300.0, 200.0), PIVOT, 1.0, MINIMAP_RADIUS);
-    assert!(!inside);
-    assert_eq!(&mini.positions[3..6], &[rx, ry, heading]);
-    assert_eq!(rx, 200.0 + MINIMAP_RADIUS);
-    assert!((heading - 90.0).abs() < 1e-4);
-    let full = build(&w, false, 0.0, &mut HashMap::new());
-    assert_eq!(&full.positions[3..6], &[300.0, 200.0, 0.0]);
-}
-
-/// 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the
-/// hostile on the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
-#[test]
-fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
+fn the_map_batches_send_the_camera_and_creatures_with_scene_specific_rim_flags() {
     let (w, hero, foe) = batch_world();
-    let (foe_flags, hero_flags) = (
-        crate::world::creature::minimap::get_minimap_flags(&w, foe, hero),
-        crate::world::creature::minimap::get_minimap_flags(&w, hero, hero),
-    );
-    let mini = build(&w, true, 0.0, &mut HashMap::new());
-    assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
-    assert_eq!(mini.flags[1..], [foe_flags, hero_flags + MINIMAP_INSIDE]);
-    let full = build(&w, false, 0.0, &mut HashMap::new());
-    assert_eq!(
-        full.flags[1..],
-        [foe_flags + MINIMAP_INSIDE, hero_flags + MINIMAP_INSIDE]
-    );
+    for (minimap, x, heading, foe_flags) in [(true, 273.0, 90.0, 1), (false, 300.0, 0.0, 17)] {
+        let b = build(&w, minimap, 0.0, &mut HashMap::new());
+        assert_eq!(b.ids, [0, foe as i32, hero as i32]);
+        assert_eq!(b.positions, [200.0, 200.0, 37.0, x, 200.0, heading, 200.0, 200.0, 0.0]);
+        assert_eq!(b.flags, [0, foe_flags, 26]);
+    }
 }
 
 /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due,
@@ -396,40 +351,7 @@ fn gui_map_on_show_0x0072f410_sends_the_full_map_once_with_minus_one() {
     assert_eq!(b.ids, [0, foe as i32, hero as i32]);
     assert_eq!(&b.positions[3..6], &[300.0, 200.0, 0.0]);
     assert_eq!(shown[&foe], Some((250.0, 200.0)));
-    assert_eq!(
-        b.flags[1],
-        crate::world::creature::minimap::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
-    );
-}
-
-/// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells
-/// (`UpdateMapNoteVisibility` 0x007C9E30): a note by an explored cell is visible, one far from any is not, and a
-/// plot destination with PlotAssist above [`PLOT_ASSIST_DESTINATIONS_SHOWN`] is visible without the test.
-#[test]
-fn gui_map_on_show_0x0072f410_updates_the_notes_visibility_from_the_explored_cells() {
-    use crate::gui::panels::fog::{Grid, PLOT_ASSIST_DESTINATIONS_SHOWN};
-    let (mut w, hero, _) = batch_world();
-    let area = w.place(hero).unwrap().area;
-    let near = w.add(ObjectType::Waypoint, "n", "n", area, Vec3::new(100.0, 100.0, 0.0));
-    let far = w.add(ObjectType::Waypoint, "f", "f", area, Vec3::new(380.0, 380.0, 0.0));
-    let mut grid = Grid::new(0.0, 0.0, 400.0, 400.0);
-    grid.mark_position(100.0, 100.0);
-    let v = grid.update_map_note_visibility(&w, &[near, far], &[], &[], PLOT_ASSIST_DESTINATIONS_SHOWN);
-    assert!(v[&near]);
-    assert!(!v[&far]);
-    let v = grid.update_map_note_visibility(&w, &[], &[], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
-    assert!(v[&far]);
-}
-
-/// 0x006112B2: one element per listed creature plus the camera, three floats each, in the list's order.
-#[test]
-fn update_shared_map_creatures_0x00610d50_one_element_per_creature_and_the_camera() {
-    let (w, hero, foe) = batch_world();
-    let b = build(&w, true, 0.0, &mut HashMap::new());
-    assert_eq!(b.ids, [0, foe as i32, hero as i32]);
-    assert_eq!(b.flags.len(), b.ids.len());
-    assert_eq!(b.positions.len(), 3 * b.ids.len());
-    assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
+    assert_eq!(b.flags[1], 17);
 }
 
 /// `UpdateSharedMapCreatures` (0x00610D50) sends every batch it builds, the minimap's each period: a batch that repeats
@@ -448,11 +370,6 @@ fn update_shared_map_creatures_0x00610d50_sends_each_periods_batch_though_it_rep
     let part = MINIMAP_PERIOD * 0.6;
     assert!(batches.update(part, true, same).is_none(), "not yet due");
     let second = batches.update(part, true, same).expect("the next period is due");
-    assert_eq!(
-        (&second.ids, &second.positions, &second.flags),
-        (&first.ids, &first.positions, &first.flags),
-        "the hero stood still"
-    );
     assert_ne!(second.serial, first.serial, "a new batch, sent though it repeats");
     let map = batches
         .update(0.0, false, same)

@@ -1,4 +1,4 @@
-use super::{SafeProbe, controller_of, placement_overlaps, safe_probe_at};
+use super::{SafeProbe, placement_overlaps, safe_probe_at};
 use crate::game::NoTables;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -39,7 +39,6 @@ pub(super) const fn shapes(statics: bool, controllers: bool) -> crate::test_supp
         attack_line_of_sight: None,
         location_safe: None,
         walk_straight: None,
-        snap: None,
         safe: None,
     }
 }
@@ -118,16 +117,17 @@ fn the_capsule_tested_is_the_controllers_at_the_position_given() {
     let (hero, _) = hero_in_an_area(&mut world);
     world.place_mut(hero).unwrap().position = Vec3::new(1.0, 1.0, 1.0);
     let record = Record(std::sync::Mutex::new(None));
+    crate::world::creature::appearance::size_from_apr_base(&mut world, &record, hero);
     let at = Vec3::new(4.0, 5.0, 6.0);
     assert!(!placement_overlaps(&world, &record, hero, at));
-    let me = controller_of(&world, &record, hero);
-    assert_eq!(*record.0.lock().unwrap(), Some((at, me.radius, me.height, me.above)));
+    // Height 1.5 and personal space 0.5 give these dimensions at 0x006B2059..0x006B20CB.
+    assert_eq!(*record.0.lock().unwrap(), Some((at, 0.3, 0.7, 0.75)));
 }
 
-/// Only a creature in the mover's own area and with a controller is a controller the capsule can meet: one on the
-/// spot in another area, or inactive, is not.
+/// ControllerOverlaps (0x006B1600) queries the area's scene. A different owner (0x0081C970)
+/// counts only when its controller is present in that scene and touches the capsule.
 #[test]
-fn creatures_in_another_area_or_with_no_controller_are_not_met() {
+fn only_a_nearby_controller_in_the_movers_area_counts() {
     let mut world = World::default();
     let (hero, area) = hero_in_an_area(&mut world);
     let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
@@ -138,12 +138,20 @@ fn creatures_in_another_area_or_with_no_controller_are_not_met() {
         elsewhere,
         Vec3::new(3.0, 0.0, 0.0),
     );
-    world.activity_mut(other).unwrap().active = true;
-    assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
-    world.put_in_area(other, area);
-    assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
-    world.activity_mut(other).unwrap().active = false;
-    assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
+    for (other_area, active, x, meets) in [
+        (elsewhere, true, 3.0, false),
+        (area, true, 3.0, true),
+        (area, true, 9.0, false),
+        (area, false, 3.0, false),
+    ] {
+        world.put_in_area(other, other_area);
+        world.activity_mut(other).unwrap().active = active;
+        assert_eq!(
+            placement_overlaps(&world, &NoTables, hero, Vec3::new(x, 0.0, 0.0)),
+            meets,
+            "area {other_area}, active {active}, x {x}"
+        );
+    }
 }
 
 /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the
@@ -159,19 +167,6 @@ fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
     assert!(!placement_overlaps(&world, &nothing, hero, Vec3::ZERO));
 }
 
-/// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995):
-/// another creature's controller is reported under that creature's id, not the mover's, so it counts where it
-/// stands.
-#[test]
-fn another_creatures_controller_is_its_own_id_and_counts() {
-    let mut world = World::default();
-    let (hero, area) = hero_in_an_area(&mut world);
-    let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(3.0, 0.0, 0.0));
-    world.activity_mut(other).unwrap().active = true;
-    assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
-    assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(9.0, 0.0, 0.0)));
-}
-
 /// OverlapCapsule's report (0x008276B0) skips a shape whose GetActorObjectId (0x0081C970) is on the exclusion list
 /// 0x006B1600 fills with the mover's id: the mover's own controller never counts, wherever it stands, even under a
 /// host that says every pair of controllers overlaps; another's at the same place still does.
@@ -180,12 +175,14 @@ fn the_movers_own_controller_never_counts_wherever_it_stands() {
     let mut world = World::default();
     let (hero, area) = hero_in_an_area(&mut world);
     let all = shapes(false, true);
+    let here = Vec3::new(5.0, 0.0, 0.0);
+    world.place_mut(hero).unwrap().position = here;
     assert!(!placement_overlaps(&world, &all, hero, Vec3::ZERO));
-    let here = world.place(hero).unwrap().position;
     assert!(!placement_overlaps(&world, &all, hero, here));
-    let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "other", "other", area, here);
     world.activity_mut(other).unwrap().active = true;
-    assert!(placement_overlaps(&world, &all, hero, Vec3::ZERO));
+    assert!(placement_overlaps(&world, &all, hero, here));
+    assert!(placement_overlaps(&world, &NoTables, hero, here));
 }
 
 /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's
@@ -196,31 +193,20 @@ fn with_no_exclusion_list_every_controller_is_kept_the_movers_own_included() {
     let (hero, area) = hero_in_an_area(&mut world);
     let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(2.0, 0.0, 0.0));
     world.activity_mut(other).unwrap().active = true;
-    let hero_at = world.place(hero).unwrap().position;
+    world.place_mut(hero).unwrap().position = Vec3::ZERO;
     let feet = |p: &SafeProbe| {
         let mut v: Vec<Vec3> = p.others.iter().map(|o| o.feet).collect();
         v.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
         v
     };
-    let mut both = vec![hero_at, Vec3::new(2.0, 0.0, 0.0)];
-    both.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
-    assert_eq!(feet(&safe_probe_at(&world, &NoTables, area, 0.3, None)), both);
+    assert_eq!(
+        feet(&safe_probe_at(&world, &NoTables, area, 0.3, None)),
+        [Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)]
+    );
     assert_eq!(
         feet(&safe_probe_at(&world, &NoTables, area, 0.3, Some(hero))),
         vec![Vec3::new(2.0, 0.0, 0.0)]
     );
-}
-
-/// 0x008276D9 clears the found flag for every shape: the mover's own controller, dropped, does not carry over to
-/// another creature's controller standing on the same spot, which counts.
-#[test]
-fn each_shape_is_judged_on_its_own_an_excluded_one_does_not_drop_the_next() {
-    let mut world = World::default();
-    let (hero, area) = hero_in_an_area(&mut world);
-    world.place_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
-    let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(5.0, 0.0, 0.0));
-    world.activity_mut(other).unwrap().active = true;
-    assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(5.0, 0.0, 0.0)));
 }
 
 /// 0x008277BD: the report always answers true, so the query goes on through every shape: with the mover's own

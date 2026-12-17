@@ -389,7 +389,8 @@ fn a_creatures_destructor_takes_its_bag_only_while_it_is_a_body_bag() {
     assert!(w.get(pairs[1]).is_some());
 }
 
-/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without.
+/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without. The
+/// bag stays in the scene, drawn at nothing (`SetVisibilityImmediate` 0x00695C20 neither unregisters nor removes it).
 #[test]
 fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
     let mut w = World::default();
@@ -403,10 +404,16 @@ fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
         Vec3::new(1.0, 0.0, 0.0),
     );
     w.activity_mut(bag).unwrap().active = true;
+    let look = |w: &World| {
+        (
+            crate::world::objects::scene::drawn(w, bag),
+            crate::world::objects::scene::scene_alpha(w, bag),
+        )
+    };
     crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
-    assert!(!crate::world::objects::scene::drawn(&w, bag));
+    assert_eq!(look(&w), (true, 0.0));
     crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
-    assert!(crate::world::objects::scene::drawn(&w, bag));
+    assert_eq!(look(&w), (true, 1.0));
 }
 
 /// Fixture: the corpse's money, what the loot's move takes.
@@ -747,7 +754,7 @@ fn update_corpse_decay_fades_by_the_time_left_and_leaves_the_list() {
     w.creature_data_mut(c).decay.dead_ms = TOTAL_MS - 1800.0;
     update_corpse_decay(&mut w, c, 0.0);
     let d = &w.creature_data(c).decay;
-    assert_eq!(d.fade, Some((1800.0 / FADE_MS) as f32));
+    assert_eq!(d.fade, Some(1800.0 / FADE_MS as f32));
     assert!(!d.stepped, "more than the step time left");
     assert!(w.deaths().decay.pending.is_empty());
 }
@@ -770,27 +777,31 @@ fn update_corpse_decay_steps_at_the_step_time_left() {
     );
 }
 
+/// A pooled corpse of DecayBehaviour 3 (the Blackmarsh dragon's wisps, apr_base 20001) is back in its pool about three
+/// seconds after its DEATH, whatever the corpse time: creature_core's DEATH calls SpawnBodyBag for a creature that
+/// cannot die permanently, which sets a delay of 1000 for behaviour 3 before any other test (0x006A91E0), and the
+/// decay's end makes the pooled creature inactive and available (0x006BC7B4). A behaviour 0 corpse waits out the total.
 #[test]
-fn blackmarsh_wisps_return_to_the_pool_before_the_next_regeneration() {
+fn a_pooled_behaviour_3_corpse_is_back_in_its_pool_three_seconds_after_spawn_body_bag() {
     let mut w = World::default();
     w.deaths_mut().decay.total_ms = 120_000.0;
-    let wisp = corpse(&mut w, 0);
-    let other = corpse(&mut w, 0);
+    let (wisp, other) = (corpse(&mut w, 3), corpse(&mut w, 0));
     for c in [wisp, other] {
         make_pooled(&mut w, c);
         w.activity_mut(c).unwrap().active = true;
     }
-    w.creature_data_mut(wisp).pool.as_mut().unwrap().name = "stb110cr_fade_dragon_wisp.utc".into();
+    on_game(&mut w, |g| {
+        for c in [wisp, other] {
+            crate::game::combat::body_bag::spawn_body_bag(g, c, false);
+        }
+    });
     for c in [wisp, other] {
-        update_corpse_decay(&mut w, c, 1.0);
+        update_corpse_decay(&mut w, c, 2.9);
         assert!(!w.get_pool_available(c), "the fade must finish first");
-        update_corpse_decay(&mut w, c, 1.1);
+        update_corpse_decay(&mut w, c, 0.2);
     }
-    assert!(w.get_pool_available(wisp));
-    assert!(!w.activity(wisp).unwrap().active);
-    assert!(!w.get_pool_available(other));
-    assert!(w.activity(other).unwrap().active);
-    assert_eq!(corpse_fade(&w, other), None);
+    assert!(w.get_pool_available(wisp) && !w.activity(wisp).unwrap().active);
+    assert!(!w.get_pool_available(other) && w.activity(other).unwrap().active);
 }
 
 /// 0x006BC795..0x006BC7DA: at the total the fade is 0, the step runs at once, a pooled creature is made inactive
@@ -878,8 +889,9 @@ fn init_body_bag_from_creature_shows_the_bag_and_its_creature_leaves_it() {
     let c = corpse(&mut w, 0);
     let bag = bagged(&mut w, c);
     w.activity_mut(bag).unwrap().active = true;
-    assert!(
-        !crate::world::objects::scene::drawn(&w, bag),
+    assert_eq!(
+        crate::world::objects::scene::scene_alpha(&w, bag),
+        0.0,
         "fixture: a body bag is hidden"
     );
     init_bag(&mut w, bag, c);
@@ -1002,13 +1014,11 @@ fn a_shown_corpse_decays_through_a_conversation_and_a_hidden_one_does_not() {
     assert!(dead_ms(&w, hidden) > 0.0);
 }
 
+/// `CCModule::WriteToSave` (0x005FEC00) writes the decay total whatever it is, the default included.
 #[test]
-fn the_decay_total_is_kept_when_set() {
+fn the_decay_total_is_always_saved() {
     let mut decay = Decays::default();
-    assert_eq!(decay.saved_total(false), None);
+    assert_eq!(decay.saved_total(), 60_000);
     decay.total_ms = 90_000.0;
-    assert_eq!(decay.saved_total(false), Some(90_000));
-    decay.total_ms = 60_000.0;
-    assert_eq!(decay.saved_total(false), None);
-    assert_eq!(decay.saved_total(true), Some(60_000));
+    assert_eq!(decay.saved_total(), 90_000);
 }

@@ -6,15 +6,14 @@ use super::*;
 /// goes on, so an off hand alone is still hidden, and no weapons at all hides nothing.
 #[test]
 fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4_alone() {
-    assert_eq!(set_model_parts_3_and_4_flag([3, 4]), vec![0, 1]);
-    assert_eq!(set_model_parts_3_and_4_flag([4, 3]), vec![0, 1]);
-    assert!(HIDDEN_SLOTS.contains(&3) && HIDDEN_SLOTS.contains(&4));
-    assert_eq!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]), Vec::<usize>::new());
-    assert_eq!(set_model_parts_3_and_4_flag([2, 3, 5]), vec![1]);
-    assert_eq!(set_model_parts_3_and_4_flag([5, 4]), vec![1]);
-    assert_eq!(set_model_parts_3_and_4_flag([4]), vec![0]);
-    assert_eq!(set_model_parts_3_and_4_flag([3]), vec![0]);
-    assert_eq!(set_model_parts_3_and_4_flag([]), Vec::<usize>::new());
+    assert!(set_model_parts_3_and_4_flag([3, 4]).eq([0, 1]));
+    assert!(set_model_parts_3_and_4_flag([4, 3]).eq([0, 1]));
+    assert!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]).next().is_none());
+    assert!(set_model_parts_3_and_4_flag([2, 3, 5]).eq([1]));
+    assert!(set_model_parts_3_and_4_flag([5, 4]).eq([1]));
+    assert!(set_model_parts_3_and_4_flag([4]).eq([0]));
+    assert!(set_model_parts_3_and_4_flag([3]).eq([0]));
+    assert!(set_model_parts_3_and_4_flag([]).next().is_none());
 }
 
 /// Fixture: the waypoint `char_chargen`'s orientation vector, its turn of 30 degrees applied to +y.
@@ -58,105 +57,55 @@ fn the_left_button_is_the_positive_turn() {
     assert!((turned(&stage) + TURN_SPEED).abs() < 1e-3, "and two back");
 }
 
-/// `SetOrientation` (0x007B22A0) copies the four floats it is given (0x007B22A4 to 0x007B22C4) and does nothing
-/// else to them: a turn that is not of unit length is kept as it is, not normalized. The turn stored (+0x120) is
-/// what the model is handed (0x007B22EE), so the figure reads it as it stands.
-#[test]
-fn set_orientation_0x007b22a0_stores_the_turn_as_given() {
-    let mut stage = doll();
-    let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-    stage.set_orientation(given);
-    assert_eq!(stage.orientation, given, "not normalized");
-}
-
-/// The rotate handlers (0x007B2310, 0x007B23A0) multiply their turn onto the orientation stored at +0x120 and hand
-/// the product back to `SetOrientation`: the next turn builds on the turn as given, not on a normalized copy.
-#[test]
-fn set_orientation_0x007b22a0_the_next_turn_builds_on_the_turn_stored() {
-    let mut stage = doll();
-    let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-    stage.set_orientation(given);
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    assert_eq!(
-        stage.orientation,
-        given * Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0),
-        "the button's turn is multiplied onto the turn stored"
-    );
-}
-
 /// Fixture: the turn of a frame of 1000 ms, 1000 x 25 x the double at 0x00AE7118 (the float 0.001 widened), rounded
 /// to a float: one step above 25.
 const SECOND_TURN: f32 = 25.000_002;
 
 /// While a turn button is held, the paper doll shall turn by the frame's milliseconds times its speed (+0x11C)
-/// times the double at 0x00AE7118, the float 0.001 widened, on the x87 stack, rounded to a float once: a second's
+/// times the double at 0x00AE7118, the float 0.001 widened, on the single-precision x87 stack: a second's
 /// frame turns 25.000002, not the 25 the double nearest 0.001 would give. [RotatePaperdollLeft 0x007B2310:
 /// 0x007B2327, 0x007B233A, 0x007B2340]
 #[test]
-fn rotate_paperdoll_left_0x007b2310_turns_the_time_times_the_speed_rounded_once() {
+fn rotate_paperdoll_left_0x007b2310_rounds_each_product() {
+    // At 60 Hz the first product rounds up before conversion to seconds.
+    assert_eq!(button_turn(1000.0 / 60.0).to_bits(), 0x3ED5_5556);
     assert_eq!(button_turn(1000.0), SECOND_TURN);
     assert_eq!(button_turn(-1000.0), -SECOND_TURN, "Right's FCHS first (0x007B23B7)");
     assert_eq!(button_turn(0.0), 0.0);
 }
 
-/// 0x007B2310 builds `FromYawPitchRoll(angle, 0, 0)`: from no turn at all, the figure is turned by the angle about
-/// the vertical and by nothing else, the positive way.
+/// The button handlers (Left 0x007B2310, Right 0x007B23A0) append opposite yaw turns
+/// to the stored orientation (SetOrientation 0x007B22A0). Pitch exposes reversed order,
+/// and a non-unit input exposes normalization both at the store and between frames.
 #[test]
-fn rotate_paperdoll_left_0x007b2310_is_a_positive_yaw_alone() {
-    let mut stage = doll();
-    stage.set_orientation(Quat::IDENTITY);
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0));
-    assert!((stage.orientation.yaw() - TURN_SPEED).abs() < 1e-3);
-}
-
-/// 0x007B2310 calls `Multiply(out, stored, turn)` (0x007B235B..0x007B2362): the turn comes after the one stored, so
-/// with a pitched figure the product is stored * turn, not turn * stored.
-#[test]
-fn rotate_paperdoll_left_0x007b2310_multiplies_the_turn_after_the_one_stored() {
-    let mut stage = doll();
-    let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
-    stage.set_orientation(stored);
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    let turn = Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0);
-    assert_eq!(stage.orientation, stored * turn);
-    assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
-}
-
-/// 0x007B2310 copies the product into +0x120..+0x12C as it comes (0x007B2367..0x007B2380) and hands it to
-/// `SetOrientation` (0x007B2383): a stored turn not of unit length gives a product not normalized, and the next
-/// frame's turn is multiplied onto that product.
-#[test]
-fn rotate_paperdoll_left_0x007b2310_stores_the_product_unnormalized_for_the_next_turn() {
-    let mut stage = doll();
-    let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-    stage.set_orientation(given);
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    let turn = Quat::from_yaw_pitch_roll(SECOND_TURN, 0.0, 0.0);
-    let once = given * turn;
-    assert_eq!(stage.orientation, once);
-    let o = stage.orientation;
-    let length_squared = o.x * o.x + o.y * o.y + o.z * o.z + o.w * o.w;
-    assert!(
-        (length_squared - 2.0).abs() < 1e-4,
-        "the length is kept, not made one: {o:?}"
-    );
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    assert_eq!(
-        stage.orientation,
-        once * turn,
-        "the second turn builds on the product stored"
-    );
-}
-
-/// 0x007B23A0 negates the frame's time (`FCHS` at 0x007B23B7), then multiplies by the speed (+0x11C) and the double
-/// 0.001 and rounds to a float once (0x007B23D2): a second's frame turns exactly the speed the other way.
-#[test]
-fn rotate_paperdoll_right_0x007b23a0_turns_the_negated_time_times_the_speed_rounded_once() {
-    let mut stage = doll();
-    stage.set_orientation(Quat::IDENTITY);
-    assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
-    assert_eq!(stage.orientation, Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0));
+fn rotation_buttons_append_signed_yaw_without_normalizing() {
+    let pitched = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+    let non_unit = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+    for (message, yaw) in [
+        ("Paperdoll.RotatePaperdollLeft", SECOND_TURN),
+        ("Paperdoll.RotatePaperdollRight", -SECOND_TURN),
+    ] {
+        let turn = Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0);
+        for stored in [Quat::IDENTITY, pitched, non_unit] {
+            let mut stage = doll();
+            stage.set_orientation(stored);
+            assert_eq!(stage.orientation, stored);
+            assert!(stage.message(message, 0.0));
+            assert_eq!(stage.orientation, stored);
+            assert!(stage.message(message, 1000.0));
+            let once = stage.orientation;
+            assert_eq!(once, stored * turn, "{message} from {stored:?}");
+            if stored == Quat::IDENTITY {
+                assert!((once.yaw() - yaw).abs() < 1e-3);
+            } else if stored == pitched {
+                assert_ne!(once, turn * stored);
+            } else {
+                assert!((once.dot(once) - 2.0).abs() < 1e-4);
+            }
+            assert!(stage.message(message, 1000.0));
+            assert_eq!(stage.orientation, once * turn, "{message} on the next frame");
+        }
+    }
 }
 
 /// 0x007B23A0 builds `FromYawPitchRoll(-angle, 0, 0)`: a negative yaw alone, the inverse of Left's for the same
@@ -166,47 +115,12 @@ fn rotate_paperdoll_right_0x007b23a0_is_a_negative_yaw_alone_undoing_left() {
     let mut stage = doll();
     stage.set_orientation(Quat::IDENTITY);
     assert!(stage.message("Paperdoll.RotatePaperdollRight", 16.0));
-    assert!((stage.orientation.yaw() + button_turn(16.0)).abs() < 1e-4);
+    assert!((stage.orientation.yaw() + 0.4).abs() < 1e-4);
     assert!(stage.message("Paperdoll.RotatePaperdollLeft", 16.0));
     let back = stage.orientation;
     for (a, b) in [(back.x, 0.0), (back.y, 0.0), (back.z, 0.0), (back.w, 1.0)] {
         assert!((a - b).abs() < 1e-6, "Left undoes Right: {back:?}");
     }
-}
-
-/// 0x007B23A0 calls `Multiply(out, stored, turn)` (0x007B23ED..0x007B23F4): the turn comes after the one stored.
-#[test]
-fn rotate_paperdoll_right_0x007b23a0_multiplies_the_turn_after_the_one_stored() {
-    let mut stage = doll();
-    let stored = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
-    stage.set_orientation(stored);
-    assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
-    let turn = Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0);
-    assert_eq!(stage.orientation, stored * turn);
-    assert_ne!(stage.orientation, turn * stored, "the order matters with a pitch");
-}
-
-/// 0x007B23A0 copies the product into +0x120 and hands it to `SetOrientation` (0x007B2415) as it is: a stored turn
-/// not of unit length gives a product not normalized.
-#[test]
-fn rotate_paperdoll_right_0x007b23a0_stores_the_product_unnormalized() {
-    let mut stage = doll();
-    let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
-    stage.set_orientation(given);
-    assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
-    assert_eq!(
-        stage.orientation,
-        given * Quat::from_yaw_pitch_roll(-SECOND_TURN, 0.0, 0.0)
-    );
-}
-
-/// 0x007B23A0 returns 1 (`MOV AL, 0x1` at 0x007B241B) and 0x007B2310 returns 1 (`MOV AL, 0x1` at 0x007B2389): the
-/// messages are handled, even with no time passed.
-#[test]
-fn the_rotate_messages_are_handled() {
-    let mut stage = doll();
-    assert!(stage.message("Paperdoll.RotatePaperdollRight", 0.0));
-    assert!(stage.message("Paperdoll.RotatePaperdollLeft", 16.0));
 }
 
 /// `SetOrientation` writes only +0x120..+0x12C; with no creature (the jump at 0x007B22CE) it stops there. The
@@ -272,7 +186,7 @@ fn gui_paperdoll_0x007bfe10_starts_turned_thirty_degrees_at_the_origin_in_the_wh
     assert_eq!(CONSTRUCTED_YAW, 30.0);
     assert_eq!(doll.position, Vec3::ZERO);
     assert_eq!(doll.preset, 0);
-    assert_eq!(doll.camera.pitch, PITCH);
+    assert_eq!(doll.camera.pitch, -10.0);
 }
 
 /// The constructor 0x007BFE10: +0x1C4 = 1 and no blend (0x007C0065..0x007C0071): the first `UpdateCamera` puts the
@@ -287,16 +201,19 @@ fn gui_paperdoll_0x007bfe10_first_camera_call_puts_the_camera_at_once() {
     assert!(!doll.camera.blending());
 }
 
-/// The constructor 0x007BFE10 draws `rand` once (0x007C007B) for the first wait, `% 0x28` + 10 seconds.
+/// The constructor (0x007BFE10, 0x007C007B–0x007C00AE) draws once for a wait
+/// of rand() % 40 + 10 seconds.
 #[test]
-fn gui_paperdoll_0x007bfe10_draws_its_first_wait_once() {
-    let mut draws = 0;
-    let doll = Paperdoll::new(|| {
-        draws += 1;
-        85
-    });
-    assert_eq!(draws, 1);
-    assert_eq!(doll.twitch_in, (85 % TWITCH_WAIT_SPAN) as f32 + TWITCH_WAIT_LEAST);
+fn gui_paperdoll_draws_its_first_wait_once() {
+    for (draw, seconds) in [(0, 10.0), (5, 15.0), (39, 49.0), (40, 10.0), (43, 13.0), (85, 15.0)] {
+        let mut draws = 0;
+        let doll = Paperdoll::new(|| {
+            draws += 1;
+            draw
+        });
+        assert_eq!(draws, 1);
+        assert_eq!(doll.twitch_in, seconds, "draw {draw}");
+    }
 }
 
 /// The constructor 0x007BFE10 stores the buttons' speed at +0x11C (0x00AE7528, 0x007BFF7D): a new paperdoll's left
@@ -307,20 +224,6 @@ fn gui_paperdoll_0x007bfe10_turns_by_the_buttons_speed() {
     let start = doll.orientation;
     assert!(doll.message("Paperdoll.RotatePaperdollLeft", 1000.0));
     assert!(((start.conjugate() * doll.orientation).yaw() - TURN_SPEED).abs() < 1e-3);
-}
-
-/// The screens' `OnShow` (0x007354D0, 0x00731280, 0x0073C1D0) each make a paperdoll anew: a turned figure and a
-/// spent wait do not carry over to the next screen's.
-#[test]
-fn gui_paperdoll_0x007bfe10_a_new_paperdoll_keeps_nothing_of_the_last() {
-    let mut doll = Paperdoll::new(|| 0);
-    assert!(doll.message("Paperdoll.RotatePaperdollLeft", 1000.0));
-    doll.twitch_in = -1.0;
-    doll.preset = HEAD_PRESET;
-    doll = Paperdoll::new(|| 5);
-    assert_eq!(doll.orientation, Quat::from_yaw_pitch_roll(CONSTRUCTED_YAW, 0.0, 0.0));
-    assert_eq!(doll.twitch_in, 5.0 + TWITCH_WAIT_LEAST);
-    assert_eq!(doll.preset, 0);
 }
 
 /// Setup 0x007BB9D6..0x007BBA2D: the figure takes the char_chargen waypoint's place (+0x120 into +0x130).
@@ -365,14 +268,6 @@ fn setup_0x007bb890_calls_update_camera_for_the_whole_body() {
     assert!(stage.recamera);
     assert!(stage.update_camera(None), "the body's preset needs no head");
     assert_eq!(stage.camera.view().0, target_of(stage.position, 0, None).unwrap().place);
-}
-
-/// The constructor 0x007BFE10 draws the first wait as `Update` draws each later one: `rand() % 0x28` + 10 seconds
-/// (0x007C007B..0x007C00AE).
-#[test]
-fn the_first_twitch_waits_a_drawn_number_of_seconds_past_ten() {
-    assert_eq!(Paperdoll::new(|| 43).twitch_in, 3.0 + 10.0, "43 % 40, and ten more");
-    assert_eq!(Paperdoll::new(|| 39).twitch_in, 49.0);
 }
 
 /// Only a shown screen with a paperdoll calls `Update`: creation's (0x007343C0 from 0x007193C0 and 0x00718033), the

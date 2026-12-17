@@ -4,6 +4,7 @@ use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, SendTap
 use crate::audio::soundbank::PcmData;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
+use paragon_core::audio::voice::{MAX_SPEAKERS, SpeakerMode};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
@@ -11,7 +12,10 @@ use std::time::Duration;
 /// The gains a voice's source reads each few hundred samples.
 #[derive(Debug)]
 pub struct Controls {
-    gain: [AtomicU32; 2],
+    /// The layout its source plays out in, fixed at its start (`speaker_mode`).
+    pub(super) speakers: SpeakerMode,
+    /// Each of the layout's speakers' gain, in its channel order.
+    gain: [AtomicU32; MAX_SPEAKERS],
     speed: AtomicU32,
     cutoff: [AtomicU32; 2],
     /// Dry-only low-pass cutoff in Hz (`0.0` for bypassed), applied strictly after the wet reverb send so occluded
@@ -23,13 +27,22 @@ pub struct Controls {
     send: AtomicU32,
     /// The voice is held where it is (`Event::setPaused`): its source plays silence and does not move on.
     paused: AtomicBool,
+    /// A virtual voice keeps its playback clock, but skips sampling, filtering and reverb.
+    virtualized: AtomicBool,
     /// A place to move to, in frames, plus one (0 for none): `SetChannelGroupPositionMs` (0x005BF470).
     seek: AtomicU64,
 }
 
 impl Default for Controls {
     fn default() -> Self {
+        Self::new(SpeakerMode::Stereo)
+    }
+}
+
+impl Controls {
+    pub(super) fn new(speakers: SpeakerMode) -> Self {
         Self {
+            speakers,
             gain: Default::default(),
             speed: AtomicU32::new(1.0f32.to_bits()),
             cutoff: Default::default(),
@@ -37,6 +50,7 @@ impl Default for Controls {
             wet: Default::default(),
             send: AtomicU32::new(NO_SEND),
             paused: AtomicBool::new(false),
+            virtualized: AtomicBool::new(false),
             seek: AtomicU64::new(0),
         }
     }
@@ -58,6 +72,14 @@ impl Controls {
 
     pub(super) fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub(super) fn set_virtual(&self, silent: bool) {
+        if silent {
+            self.set(0.0, 0.0);
+            self.set_wet(0.0, 0.0, NO_SEND);
+        }
+        self.virtualized.store(silent, Ordering::Relaxed);
     }
 
     fn is_paused(&self) -> bool {
@@ -84,11 +106,20 @@ impl Controls {
         (load_pair(&self.wet), self.send.load(Ordering::Relaxed))
     }
 
+    /// Set only the front pair, clearing every other speaker.
     pub(super) fn set(&self, left: f32, right: f32) {
-        store_pair(&self.gain, left, right);
+        let mut gains = [0.0; MAX_SPEAKERS];
+        (gains[0], gains[1]) = (left, right);
+        self.set_speakers(gains);
     }
 
-    pub(super) fn get(&self) -> [f32; 2] {
+    pub(super) fn set_speakers(&self, gains: [f32; MAX_SPEAKERS]) {
+        for (a, g) in self.gain.iter().zip(gains) {
+            a.store(g.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn get(&self) -> [f32; MAX_SPEAKERS] {
         load_pair(&self.gain)
     }
 }
@@ -99,8 +130,8 @@ fn store_pair(pair: &[AtomicU32; 2], left: f32, right: f32) {
     pair[1].store(right.to_bits(), Ordering::Relaxed);
 }
 
-/// The left and right gain [`store_pair`] wrote.
-fn load_pair(pair: &[AtomicU32; 2]) -> [f32; 2] {
+/// The gains [`store_pair`] or [`Controls::set_speakers`] wrote.
+fn load_pair<const N: usize>(pair: &[AtomicU32; N]) -> [f32; N] {
     pair.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed)))
 }
 
@@ -125,7 +156,7 @@ fn lowpass_coeff(hz: f32, rate: f32) -> f32 {
     if !hz.is_finite() || hz <= 0.0 {
         0.0
     } else {
-        1.0 - (-std::f32::consts::TAU * hz / rate.max(1.0)).exp()
+        1.0 - f64::from(-std::f32::consts::TAU * hz / rate.max(1.0)).exp() as f32
     }
 }
 
@@ -145,7 +176,7 @@ fn hermite_cubic(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
     ((c3 * t + c2) * t + c1) * t + c0
 }
 
-/// [`Clip`] played: stereo out of any channels, each side times its gain.
+/// [`Clip`] played: its layout's channels out of any channels, each speaker its side of the wave times its gain.
 pub struct ClipDecoder {
     clip: Clip,
     pub(super) frame: usize,
@@ -159,10 +190,11 @@ pub struct ClipDecoder {
     dry_coeff: f32,
     dry_low: [f32; 2],
     lead: usize,
-    phase: u8,
+    /// The output channel to give next.
+    phase: usize,
     pair: [f32; 2],
-    current: [f32; 2],
-    target: [f32; 2],
+    current: [f32; MAX_SPEAKERS],
+    target: [f32; MAX_SPEAKERS],
     since: u32,
     ramp: f32,
     tap: Option<SendTap>,
@@ -171,6 +203,7 @@ pub struct ClipDecoder {
     send: u32,
     out: Option<BusOut>,
     paused: bool,
+    virtualized: bool,
 }
 
 impl ClipDecoder {
@@ -205,7 +238,14 @@ impl ClipDecoder {
             send: NO_SEND,
             out: clip.bus.clone().map(BusOut::new),
             paused: false,
+            virtualized: false,
         }
+    }
+
+    fn advance(&mut self) {
+        self.fraction += self.speed;
+        self.frame += self.fraction as usize;
+        self.fraction = self.fraction.fract();
     }
 
     fn next_pair(&mut self) -> Option<[f32; 2]> {
@@ -222,6 +262,10 @@ impl ClipDecoder {
                 return None;
             }
             self.frame %= frames;
+        }
+        if self.virtualized {
+            self.advance();
+            return Some([0.0; 2]);
         }
         let ch = usize::from(self.clip.pcm.channels.max(1));
         let s = &self.clip.pcm.samples;
@@ -263,9 +307,7 @@ impl ClipDecoder {
                     t,
                 ) * scale;
             }
-            self.fraction += self.speed;
-            self.frame += self.fraction as usize;
-            self.fraction = self.fraction.fract();
+            self.advance();
         }
         for (side, sample) in pair.iter_mut().enumerate() {
             if self.cutoff[0] > 0.0 {
@@ -307,6 +349,18 @@ impl Iterator for ClipDecoder {
                 self.target = self.clip.controls.get();
                 (self.wet_target, self.send) = self.clip.controls.wet();
                 self.paused = self.clip.controls.is_paused();
+                let silent = self.clip.controls.virtualized.load(Ordering::Relaxed);
+                if silent && !self.virtualized {
+                    if let Some(tap) = &mut self.tap {
+                        tap.push(NO_SEND, [0.0; 2]);
+                    }
+                    self.current.fill(0.0);
+                    self.wet.fill(0.0);
+                    self.low.fill(0.0);
+                    self.high_dc.fill(0.0);
+                    self.dry_low.fill(0.0);
+                }
+                self.virtualized = silent;
                 if let Some(frame) = self.clip.controls.take_seek() {
                     (self.frame, self.lead, self.fraction) = (frame, 0, 0.0);
                     self.low = [0.0; 2];
@@ -317,8 +371,14 @@ impl Iterator for ClipDecoder {
             // A paused voice holds its place and sounds nothing.
             self.pair = if self.paused { [0.0; 2] } else { self.next_pair()? };
             self.since = (self.since + 1) % 256;
+            if self.virtualized {
+                self.phase = 1;
+                return Some(0.0);
+            }
+            for (current, target) in self.current.iter_mut().zip(self.target) {
+                *current += (target - *current) * self.ramp;
+            }
             for i in 0..2 {
-                self.current[i] += (self.target[i] - self.current[i]) * self.ramp;
                 self.wet[i] += (self.wet_target[i] - self.wet[i]) * self.ramp;
             }
             if let Some(tap) = &mut self.tap {
@@ -337,10 +397,14 @@ impl Iterator for ClipDecoder {
                 }
             }
         }
-        let side = usize::from(self.phase);
-        self.phase = 1 - self.phase;
+        let channel = self.phase;
+        let speakers = self.clip.controls.speakers;
+        self.phase = (channel + 1) % speakers.channels();
+        if self.virtualized {
+            return Some(0.0);
+        }
         Some(paragon_core::audio::voice::soft_limit(
-            self.pair[side] * self.current[side],
+            speakers.source(channel, self.pair) * self.current[channel],
         ))
     }
 }
@@ -351,7 +415,13 @@ impl Source for ClipDecoder {
     }
 
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(2).unwrap_or(ChannelCount::MIN)
+        // A reverb bus's output is stereo; a voice's its layout's.
+        let n = if self.out.is_some() {
+            2
+        } else {
+            self.clip.controls.speakers.channels()
+        };
+        ChannelCount::new(n as u16).unwrap_or(ChannelCount::MIN)
     }
 
     fn sample_rate(&self) -> SampleRate {

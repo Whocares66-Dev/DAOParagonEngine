@@ -24,6 +24,7 @@ use bevy::audio::{AudioSource, Decodable, Source};
 use paragon_assets::Index;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{envelope_at, instance_plays, pick_entry};
+use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
 use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
@@ -188,6 +189,29 @@ impl EventRef {
             }
         }
         e.max_distance
+    }
+
+    /// `CContent_FMOD::GetEventProperties` (0x005BE8E0) of the event's instance as `LoadEvent` (0x005C3390) and
+    /// `Resolve` (0x005BA530) leave it ([`EventProperties::resolved`]): its own fades, distances and cones, the maximum
+    /// the effective one ([`Self::effective_max_distance`]), registered for the playback limits where the event's user
+    /// property `UseMaxPlaybacksFix` is 1.
+    pub fn properties(&self) -> paragon_core::audio::event_properties::EventProperties {
+        use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
+        let e = self.event();
+        let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
+        paragon_core::audio::event_properties::EventProperties {
+            volume: 1.0,
+            pitch: 0.0,
+            fade_in_ms: e.fade_in_ms as i32,
+            fade_out_ms: e.fade_out_ms as i32,
+            min_distance: e.min_distance,
+            max_distance: self.effective_max_distance(),
+            cone_inside: e.cone_inside,
+            cone_outside: e.cone_outside,
+            cone_outside_volume: e.cone_outside_volume,
+            custom_rolloff: e.mode & MODE_CUSTOM_ROLLOFF != 0,
+        }
+        .resolved(limited, e.mode & MODE_3D != 0, e.mode & MODE_HEAD_RELATIVE != 0)
     }
 }
 
@@ -512,14 +536,34 @@ impl super::VoiceSource for SoundBank {
         if bank.is_empty() || strref == u32::MAX {
             return None;
         }
-        let samples = self.bank(bank)?;
+        // `BuildVoiceOverName` (0x007F2B70) asks `SoundManager::EventExists` (0x005BBBD0), not the sample bank.
         let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
-            samples.find(event.rsplit('/').next().unwrap_or(event)).is_some()
+            self.event(event).is_some()
         });
-        let sample = samples.bank.find(&chosen.line)?;
+        self.voice_clip(bank, chosen, false)
+    }
+}
+
+impl SoundBank {
+    pub(super) fn voice_clip(
+        &self,
+        bank: &str,
+        chosen: super::VoiceOverName,
+        sound_set: bool,
+    ) -> Option<super::VoiceClip> {
+        let event = self.event(&chosen.event).map(Arc::new);
+        let seconds = self
+            .bank(bank)
+            .and_then(|samples| samples.bank.find(&chosen.line).map(paragon_data::sound_files::seconds));
+        // Dialogue timing can be read from an isolated sample. A monster's sound set
+        // can instead have only an event, which picks its own wave at playback.
+        if seconds.is_none() && (!sound_set || event.is_none()) {
+            return None;
+        }
         Some(super::VoiceClip {
-            name: format!("{bank}/{}.wav", chosen.line),
-            seconds: paragon_data::sound_files::seconds(sample),
+            line: chosen.line,
+            event,
+            seconds: seconds.unwrap_or_default(),
             tone: None,
         })
     }
@@ -538,7 +582,7 @@ pub fn decode_mpeg(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
 
 #[cfg(test)]
 impl SoundBank {
-    pub(super) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
+    pub(crate) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
         self.index()
             .unwrap()
             .kept(BankCache::default)

@@ -114,7 +114,7 @@ fn clear_ai_level_0x0064b240_takes_a_new_placeable_trigger_and_area_of_effect_of
             .into_iter()
             .map(|kind| w.add(kind, "o", "", here, Vec3::ZERO))
             .collect();
-        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, false, true);
         for &o in &made {
             assert_eq!(ai_level(&w, o), 0, "{o}");
             assert!(w.slice().list(0).contains(&o), "{o} made at level 0");
@@ -126,7 +126,7 @@ fn clear_ai_level_0x0064b240_takes_a_new_placeable_trigger_and_area_of_effect_of
             assert_eq!(ai_level(&w, o), -1, "{o}");
             assert!(!w.slice().list(0).contains(&o), "{o}");
         }
-        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, false, true);
         assert!(made.iter().all(|o| !w.slice().list(0).contains(o)));
     }
 }
@@ -137,7 +137,7 @@ fn clear_ai_level_0x0064b240_takes_a_new_placeable_trigger_and_area_of_effect_of
 fn clear_ai_level_0x0064b240_set_ai_level_moves_a_new_placeable_off_level_0() {
     let (mut w, here) = crate::test_support::world();
     let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-    crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+    crate::ai::ai_slice::begin_frame(&mut w, false, true);
     assert!(w.slice().list(0).contains(&p), "made at level 0");
     store_ai_level(&mut w, p, 2);
     assert!(!w.slice().list(0).contains(&p));

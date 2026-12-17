@@ -1,18 +1,14 @@
 //! Advance the cutscene player and dispatch the effects of its step.
 
-use super::{
-    drawing::draw_step,
-    media::{Animatics, play_media},
-};
+use super::{drawing::draw_step, media::play_media};
 use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
-use crate::conversation::cutscene::{CutsceneSound, Cutscenes, Playing};
+use crate::conversation::cutscene::{Cutscenes, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::scripting::{ScriptCache, rules as seam};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene::cutscene_player::{PlayerState, PlayerUpdate};
-use paragon_core::game::party::PartyData;
 use paragon_core::gui::sound::SoundRequest;
 use paragon_core::world::state::object_table::Objects;
 
@@ -25,8 +21,7 @@ use paragon_core::world::state::object_table::Objects;
 /// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`.
 pub(in crate::conversation::cutscene) fn update(
     mut commands: Commands,
-    cutscenes: Option<ResMut<Cutscenes>>,
-    animatics: Option<Animatics>,
+    cutscenes: Option<Res<Cutscenes>>,
     ready: Option<(
         Res<Objects>,
         Res<crate::world::level::Install>,
@@ -38,37 +33,18 @@ pub(in crate::conversation::cutscene) fn update(
         Res<Dialogue>,
     )>,
 ) {
-    let (Some((_, _, _, time, _, _, _, _)), Some(mut cutscenes)) = (ready, cutscenes) else {
+    let (Some(_), Some(cutscenes)) = (ready, cutscenes) else {
         return;
     };
-    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
+    let Some(playing) = cutscenes.playing.as_ref() else {
         return;
     };
     if playing.player.state() == PlayerState::Bound || (playing.player.is_over() && playing.line.is_some()) {
         return;
     }
-    // A cut with an animatic only hands off to the movie mode. It never steps its actors.
-    let Some(mut animatics) = animatics.filter(|_| !playing.cut.movie.is_empty()) else {
-        commands.run_system_cached(step_cut);
-        return;
-    };
-    match playing
-        .player
-        .update_with_movie(time.delta_secs(), |name| animatics.play(name))
-    {
-        PlayerUpdate::Movie => {
-            info!("cutscene {}: plays its movie {}", playing.name, playing.cut.movie);
-            cutscenes.set_changed();
-        }
-        PlayerUpdate::Over if playing.line.is_none() => {
-            commands.queue(move |world: &mut World| {
-                let mut later = CommandQueue::default();
-                finish_script_cut(world, &mut later);
-                later.apply(world);
-            });
-        }
-        _ => {}
-    }
+    // The player's update is core's over the rules' world, a cut with an animatic included: it hands its movie to the
+    // movie mode there (`CutscenePlayer::update`, which calls the one `PlayMovie` port) and never steps its actors.
+    commands.run_system_cached(step_cut);
 }
 
 // The actor timeline and visibility effects take the core world. The finish can also run the end script.
@@ -103,17 +79,6 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         PlayerUpdate::Over => return true,
     };
     if sought {
-        // A jump ran every actor's `StopActions` and cleared the speaking count (+0xE8, 0x007E4337, 0x007E4377).
-        // It cuts short the voice and face (0x007CE660), sound (0x007CD2D0) and movie (0x007CE880).
-        let slot = if let Some(line) = playing.line {
-            let now = world.resource::<Time>().elapsed_secs();
-            world.resource_mut::<Dialogue>().mode.cut_voice_until(line, now);
-            crate::audio::VoiceSlot::Conversation
-        } else {
-            crate::audio::VoiceSlot::Cutscene
-        };
-        world.write_message(crate::audio::Hush(slot));
-        world.write_message(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.player.time());
     }
     // Stop a movie action before queuing any media that the step just started (0x007CE880).
@@ -127,9 +92,7 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         return false;
     }
     // ActionSpeakLine's call to BuildVoiceOverName (0x007DC329).
-    let leader = world.resource::<PartyData>().leader;
-    let creature = world.resource::<Objects>().entity(leader).and_then(|e| world.get(e));
-    let female = paragon_core::world::creature::appearance::gender(creature) == 2;
+    let female = paragon_core::conversation::voice::voice_female(seam::rules(world));
     if world
         .run_system_cached_with(play_media, (&mut *playing, female, movie_stopped))
         .is_err()
@@ -160,14 +123,4 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         info!("cutscene {} at its end ({:.2} s)", playing.name, playing.player.time());
     }
     over
-}
-
-fn finish_script_cut(world: &mut World, later: &mut CommandQueue) {
-    let mut cutscenes = world.resource_mut::<Cutscenes>();
-    cutscenes.set_changed();
-    if cutscenes.playing.as_ref().is_some_and(|playing| playing.line.is_none())
-        && let Some(done) = cutscenes.playing.take()
-    {
-        finish(later, done, world);
-    }
 }

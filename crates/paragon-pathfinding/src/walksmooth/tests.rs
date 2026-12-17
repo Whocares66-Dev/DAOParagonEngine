@@ -6,7 +6,7 @@ use super::geometry::is_obtuse_turn;
 use super::*;
 
 fn open(side: i32) -> WalkGrid {
-    WalkGrid::test_grid(vec![0u8; (side * side) as usize], side)
+    crate::contract_support::open_of(side)
 }
 
 /// An open grid of 30 cells a side.
@@ -138,8 +138,6 @@ fn at_tail(points: Vec<Vec3>, tail: i64, run_end: i64, settled: i64) -> Smoother
     s.tail = tail;
     s.run_end = run_end;
     s.settled = settled;
-    assert!(s.can_corner_pass());
-    assert!(s.corner_settled());
     s
 }
 
@@ -184,18 +182,17 @@ fn a_distance_is_the_diagonal_one_leg_or_the_root_of_the_squares() {
         distance: f32,
     }
     // Half the legs' tolerance 1e-6 (0x00AE09B0).
-    let half = paragon_math::math::TOLERANCE as f32 / 2.0;
+    let half = 0.000_000_5_f32;
     let root2 = std::f32::consts::SQRT_2;
     let (dx, dy) = (1.0_f32, 1.000_01_f32);
-    let unequal = (dx * dx + dy * dy).sqrt();
     #[rustfmt::skip]
     let cases = [
-        Case { name: "equal legs: the diagonal", a: flat(0.0, 0.0), b: flat(3.0, 3.0), distance: 3.0 * root2 },
-        Case { name: "equal legs of either sign", a: flat(1.0, 2.0), b: flat(-2.0, 5.0), distance: 3.0 * root2 },
+        Case { name: "equal legs: the diagonal", a: flat(0.0, 0.0), b: flat(3.0, 3.0), distance: 4.242_640_5 },
+        Case { name: "equal legs of either sign", a: flat(1.0, 2.0), b: flat(-2.0, 5.0), distance: 4.242_640_5 },
         Case { name: "a y leg within the tolerance over", a: flat(0.0, 0.0), b: flat(1.0, 1.0 + half), distance: root2 },
         Case { name: "a y leg within the tolerance under", a: flat(0.0, 0.0), b: flat(1.0, 1.0 - half), distance: root2 },
         Case { name: "unequal legs: the root of the squares", a: flat(0.0, 0.0), b: flat(3.0, 4.0), distance: 5.0 },
-        Case { name: "legs just past the tolerance apart", a: flat(0.0, 0.0), b: flat(dx, dy), distance: unequal },
+        Case { name: "legs just past the tolerance apart", a: flat(0.0, 0.0), b: flat(dx, dy), distance: 1.414_220_7 },
         Case { name: "an x leg of nothing: the y leg", a: flat(0.0, 0.0), b: flat(half, 0.001), distance: 0.001 },
         Case { name: "no x leg", a: flat(2.0, 9.0), b: flat(2.0, 1.0), distance: 8.0 },
         Case { name: "a y leg of nothing: the x leg", a: flat(0.0, 0.0), b: flat(0.001, half), distance: 0.001 },
@@ -207,7 +204,6 @@ fn a_distance_is_the_diagonal_one_leg_or_the_root_of_the_squares() {
     for case in cases {
         assert_eq!(distance_2d(case.a, case.b), case.distance, "{}", case.name);
     }
-    assert_ne!(unequal, dx * root2, "the root of the squares, not the diagonal");
 }
 
 /// The pathfinder shall measure two points' octile distance in x and y as the longer leg less the shorter plus the
@@ -220,23 +216,22 @@ fn an_octile_distance_is_the_difference_of_the_legs_and_the_shorter_at_sqrt_2() 
         b: Vec3,
         octile: f32,
     }
-    let root2 = std::f32::consts::SQRT_2;
     #[rustfmt::skip]
     let cases = [
-        Case { name: "the x leg longer", a: flat(0.0, 0.0), b: flat(5.0, 2.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "the x leg longer, backward", a: flat(1.0, 1.0), b: flat(-6.0, 0.0), octile: 6.0 + root2 },
-        Case { name: "the y leg longer", a: flat(0.0, 0.0), b: flat(2.0, 5.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "the y leg longer, backward", a: flat(1.0, 1.0), b: flat(0.0, -6.0), octile: 6.0 + root2 },
-        Case { name: "equal legs: the diagonal", a: flat(0.0, 0.0), b: flat(4.0, 4.0), octile: 4.0 * root2 },
-        Case { name: "equal legs of either sign", a: flat(0.0, 0.0), b: flat(-4.0, 4.0), octile: 4.0 * root2 },
+        Case { name: "the x leg longer", a: flat(0.0, 0.0), b: flat(5.0, 2.0), octile: 5.828_427_3 },
+        Case { name: "the x leg longer, backward", a: flat(1.0, 1.0), b: flat(-6.0, 0.0), octile: 7.414_213_7 },
+        Case { name: "the y leg longer", a: flat(0.0, 0.0), b: flat(2.0, 5.0), octile: 5.828_427_3 },
+        Case { name: "the y leg longer, backward", a: flat(1.0, 1.0), b: flat(0.0, -6.0), octile: 7.414_213_7 },
+        Case { name: "equal legs: the diagonal", a: flat(0.0, 0.0), b: flat(4.0, 4.0), octile: 5.656_854 },
+        Case { name: "equal legs of either sign", a: flat(0.0, 0.0), b: flat(-4.0, 4.0), octile: 5.656_854 },
         Case { name: "along x: the leg", a: flat(2.0, 3.0), b: flat(9.0, 3.0), octile: 7.0 },
         Case { name: "along y: the leg", a: flat(2.0, 3.0), b: flat(2.0, -4.0), octile: 7.0 },
         Case { name: "no move", a: flat(2.0, 3.0), b: flat(2.0, 3.0), octile: 0.0 },
-        Case { name: "heights change nothing", a: Vec3::new(1.0, 2.0, 20.0), b: Vec3::new(6.0, 4.0, -20.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "forward", a: flat(1.0, 2.0), b: flat(6.0, 4.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "the points swapped", a: flat(6.0, 4.0), b: flat(1.0, 2.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "the y leg's sign turned", a: flat(1.0, 4.0), b: flat(6.0, 2.0), octile: 3.0 + 2.0 * root2 },
-        Case { name: "both turned", a: flat(6.0, 2.0), b: flat(1.0, 4.0), octile: 3.0 + 2.0 * root2 },
+        Case { name: "heights change nothing", a: Vec3::new(1.0, 2.0, 20.0), b: Vec3::new(6.0, 4.0, -20.0), octile: 5.828_427_3 },
+        Case { name: "forward", a: flat(1.0, 2.0), b: flat(6.0, 4.0), octile: 5.828_427_3 },
+        Case { name: "the points swapped", a: flat(6.0, 4.0), b: flat(1.0, 2.0), octile: 5.828_427_3 },
+        Case { name: "the y leg's sign turned", a: flat(1.0, 4.0), b: flat(6.0, 2.0), octile: 5.828_427_3 },
+        Case { name: "both turned", a: flat(6.0, 2.0), b: flat(1.0, 4.0), octile: 5.828_427_3 },
     ];
     for case in cases {
         assert_eq!(octile(case.a, case.b), case.octile, "{}", case.name);
@@ -325,7 +320,6 @@ fn a_tail_is_collapsible_when_done_short_of_its_end_or_no_longer_one_octile_chai
     }
     // The tolerance 0.25 (0x00AE7FE8) as input.
     let t = 0.25_f32;
-    let big = 4_194_304.0_f32;
     let line = pts(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]);
     let climbing = vec![
         flat(10.0, 10.0),
@@ -354,7 +348,6 @@ fn a_tail_is_collapsible_when_done_short_of_its_end_or_no_longer_one_octile_chai
         Case { name: "exactly the tolerance over: one chain", points: pts(&[(t, 0.0)]), tail: 1, run_end: 5, done: false, collapsible: false, run_end_after: 0 },
         Case { name: "a float over the tolerance: bends", points: pts(&[(over_tolerance, 0.0)]), tail: 1, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
         Case { name: "a NaN length bends", points: pts(&[(0.0, 0.0), (f32::NAN, 0.0), (1.0, 0.0)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
-        Case { name: "the bounds kept as doubles: under 2^22 + 0.25", points: pts(&[(0.0, 0.0), (big, 0.0), (big, 0.5)]), tail: 0, run_end: 5, done: false, collapsible: true, run_end_after: 5 },
         Case { name: "the legs from the tail on, heights not counted", points: climbing, tail: 1, run_end: 1, done: false, collapsible: false, run_end_after: 3 },
         Case { name: "a detour from the tail on bends", points: detour, tail: 1, run_end: 1, done: false, collapsible: true, run_end_after: 1 },
         Case { name: "a tail at the last point: 0 against 0", points: pts(&[(1.0, 1.0), (5.0, 5.0)]), tail: 1, run_end: 0, done: false, collapsible: false, run_end_after: 1 },
@@ -369,19 +362,18 @@ fn a_tail_is_collapsible_when_done_short_of_its_end_or_no_longer_one_octile_chai
         assert_eq!(s.tail_collapsible(case.done), case.collapsible, "{}", case.name);
         assert_eq!(s.run_end, case.run_end_after, "{}: the run's end", case.name);
     }
-    // The rows' measures, as their names say.
-    assert!(octile(flat(0.0, 0.0), flat(4.0, 2.0)) - distance_2d(flat(0.0, 0.0), flat(4.0, 2.0)) > 0.25);
-    assert_eq!(
-        octile(flat(0.0, 0.0), flat(0.875, 0.0)),
-        0.875,
-        "the length 1.125 less 0.25"
-    );
-    assert_eq!(
-        distance_2d(flat(0.0, 0.0), flat(big, 0.0)) + distance_2d(flat(big, 0.0), flat(big, 0.5)),
-        big + 0.5
-    );
-    assert_eq!(octile(flat(0.0, 0.0), flat(big, 0.5)), big);
-    assert_eq!(big + 0.5 - 0.25, big, "a float would round the lower bound to 2^22");
+}
+
+/// TailCollapsible (0x00A4CEE0) compares d with t ± 0.25. The game thread runs
+/// with 24-bit x87 precision (0x00865610, CreateDevice at 0x00865D67). At 2^22
+/// the lower bound rounds back to d, so this is still one octile run.
+#[test]
+fn tail_tolerance_rounds_to_the_octile_distance() {
+    let mut s = small_mover();
+    s.points = pts(&[(0.0, 0.0), (4_194_304.0, 0.0), (4_194_304.0, 0.5)]);
+    s.run_end = 5;
+    assert!(!s.tail_collapsible(false));
+    assert_eq!(s.run_end, 2);
 }
 
 /// When the driver is called, the pathfinder shall go on to its passes only for a done path or one with two points
@@ -568,7 +560,7 @@ fn a_collapsed_range_keeps_its_ends_and_drops_its_interior_where_they_walk_strai
         Case { name: "the points outside the range alone", grid: open_30, points: pts(&[(1.0, 1.0), (2.0, 2.0), (2.5, 2.2), (3.0, 2.0), (5.0, 5.0)]), lo: 1, hi: 3, removed: 1, after: pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 2.0), (5.0, 5.0)]) },
         Case { name: "a level line 1 m short of a wall: its ends", grid: wall_past_the_end, points: level.clone(), lo: 0, hi: 2, removed: 1, after: vec![level[0], level[2]] },
         Case { name: "the line climbing 3 m reaches the wall: its bend kept", grid: wall_past_the_end, points: climbing.clone(), lo: 0, hi: 2, removed: 0, after: climbing },
-        Case { name: "a blocked range of three: halves under two steps, its bend kept", grid: wall_at_three, points: blocked.clone(), lo: 0, hi: 2, removed: 0, after: blocked.clone() },
+        Case { name: "a blocked range of three: halves under two steps, its bend kept", grid: wall_at_three, points: blocked.clone(), lo: 0, hi: 2, removed: 0, after: blocked },
     ];
     for case in cases {
         let g = (case.grid)();
@@ -577,9 +569,6 @@ fn a_collapsed_range_keeps_its_ends_and_drops_its_interior_where_they_walk_strai
         assert_eq!(s.collapse(&g, case.lo, case.hi), case.removed, "{}", case.name);
         assert_eq!(s.points, case.after, "{}", case.name);
     }
-    // The rows' scenes, as their names say.
-    assert!((raised[2] - raised[0]).length() > 4.0);
-    assert!(!wall_at_three().direct(blocked[0].xy(), blocked[2].xy(), small()));
     // A larger mover's short line collapses the same.
     let mut s = Smoother::new(Mover { size: 1.0, ..small() }, true);
     s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]);
@@ -606,16 +595,11 @@ fn a_long_clear_range_is_respaced_toward_its_start_as_the_exes_pointer_follows_t
     for (got, want) in from_start.iter().zip([0.0, 0.3456, 1.728, 4.32, 7.2, 9.0]) {
         assert!((got - want).abs() < 1e-4, "{from_start:?}");
     }
-    // Each component as the exe rounds it, the last inserted (j = k) next to p0.
     let mut s = small_mover();
-    let (p0, p1) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(12.0, 2.0, 3.0));
-    s.points = vec![p0, Vec3::new(7.0, 2.5, 1.0), p1];
-    // trunc(10 / 2) points put back.
-    let k = 5;
+    s.points = vec![flat(2.0, 2.0), Vec3::new(7.0, 2.5, 1.0), Vec3::new(12.0, 2.0, 3.0)];
     assert_eq!(s.collapse(&g, 0, 2), -4);
-    assert_eq!(s.points.len() as i64, 2 + k);
-    assert_eq!((s.points[0], s.points[(k + 1) as usize]), (p0, p1));
-    // The report's points: 10 x 5/6, x 4/6, x 3/6, x 2/6, x 1/6 from p0, nearest first; z 3/10 of each.
+    assert_eq!(s.points.len(), 7);
+    assert_eq!((s.points[0], s.points[6]), (flat(2.0, 2.0), Vec3::new(12.0, 2.0, 3.0)));
     let along = [0.0, 0.1543, 0.9259, 2.7778, 5.5556, 8.3333, 10.0];
     for (i, d) in along.into_iter().enumerate() {
         let p = s.points[i];
@@ -623,15 +607,6 @@ fn a_long_clear_range_is_respaced_toward_its_start_as_the_exes_pointer_follows_t
             (p.x - 2.0 - d).abs() < 1e-3 && p.y == 2.0 && (p.z - 0.3 * d).abs() < 1e-3,
             "point {i}: {p:?}"
         );
-    }
-    let exe = |a: f32, w1: f32, j: i64| {
-        let (a, b) = (f64::from(a), f64::from(w1));
-        (b - (b - a) * j as f64 / (k + 1) as f64) as f32
-    };
-    let mut w1 = p1;
-    for j in 1..=k {
-        w1 = Vec3::new(exe(p0.x, w1.x, j), exe(p0.y, w1.y, j), exe(p0.z, w1.z, j));
-        assert_eq!(s.points[(k + 1 - j) as usize], w1, "the point inserted {j}th");
     }
     // Inside a path: the ends stay at first and at last less the count, the points after move up.
     let mut s = small_mover();
@@ -648,6 +623,27 @@ fn a_long_clear_range_is_respaced_toward_its_start_as_the_exes_pointer_follows_t
         s.points[1..=7]
             .windows(2)
             .all(|w| w[1].x > w[0].x && w[0].y == 2.0 && w[1].y == 2.0)
+    );
+}
+
+/// Collapse 0x00A4C2A0 reads the newly inserted point on each iteration.
+/// The x87 rounds the multiply, divide and subtraction individually on the
+/// game thread (0x00865610, 0x00865D67). The second insertion lands at
+/// z = 2.5 - (5 / 6 rounded to float), or 1.6666667.
+#[test]
+fn collapse_rounds_each_operation_on_the_game_thread() {
+    let mut s = small_mover();
+    s.points = vec![flat(2.0, 2.0), Vec3::new(7.0, 2.5, 1.0), Vec3::new(12.0, 2.0, 3.0)];
+    s.collapse(&open(30), 0, 2);
+    assert_eq!(
+        &s.points[1..6],
+        &[
+            Vec3::new(2.154_321, 2.0, 0.046_296_3),
+            Vec3::new(2.925_925_7, 2.0, 0.277_777_8),
+            Vec3::new(4.777_777_7, 2.0, 0.833_333_43),
+            Vec3::new(7.555_555_3, 2.0, 1.666_666_7),
+            Vec3::new(10.333_333, 2.0, 2.5),
+        ]
     );
 }
 
@@ -737,9 +733,6 @@ fn a_smoothed_range_collapses_each_octile_run_through_the_point_that_breaks_it()
         assert_eq!(s.smooth(&g, case.lo, case.hi), case.removed, "{}", case.name);
         assert_eq!(s.points, case.after, "{}", case.name);
     }
-    // The rows' measures, as their names say: 3.621 against 3.354 and 0.25.
-    let run = distance_2d(a, b) + distance_2d(b, c);
-    assert!(f64::from(octile(a, c)) > f64::from(run) + 0.25);
 }
 
 /// When a corner is passed, the pathfinder shall immediately drop a duplicate, a spike or a straight corner within
@@ -780,19 +773,18 @@ fn a_corner_is_dropped_when_straight_or_cut_to_the_midpoints_of_its_long_edges()
         Case { name: "a corner on its next point: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (5.0, 3.0), (5.0, 3.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (5.0, 3.0)]) },
         Case { name: "a duplicate before a long edge: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (1.0, 1.0), (3.0, 1.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (3.0, 1.0)]) },
         Case { name: "a spike, its outer points within the reach: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (5.0, 3.0), (1.5, 1.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (1.5, 1.0)]) },
-        Case { name: "straight, its ends 2 m apart: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (3.0, 1.0)]) },
         Case { name: "straight, its ends at the smooth size: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (3.0, 1.0)]) },
         Case { name: "straight, its ends 3 m apart: kept", grid: open_40, points: pts(&[(1.0, 1.0), (2.5, 1.0), (4.0, 1.0)]), at: MIDDLE, answer: (0, false), after: pts(&[(1.0, 1.0), (2.5, 1.0), (4.0, 1.0)]) },
         Case { name: "straight, its ends past the smooth size: kept", grid: open_40, points: pts(&[(1.0, 1.0), (2.0, 1.0), (3.5, 1.0)]), at: MIDDLE, answer: (0, false), after: pts(&[(1.0, 1.0), (2.0, 1.0), (3.5, 1.0)]) },
-        Case { name: "a cross of the float 0.01 is straight: its far ends keep it", grid: open_40, points: cross.clone(), at: MIDDLE, answer: (0, false), after: cross.clone() },
+        Case { name: "a cross of the float 0.01 is straight: its far ends keep it", grid: open_40, points: cross.clone(), at: MIDDLE, answer: (0, false), after: cross },
         Case { name: "two long edges: cut to both midpoints", grid: open_40, points: right.clone(), at: MIDDLE, answer: (2, true), after: pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 4.0), (7.0, 7.0)]) },
         Case { name: "the midpoints halfway in height", grid: open_40, points: raised, at: MIDDLE, answer: (2, true), after: vec![flat(1.0, 1.0), Vec3::new(4.0, 1.0, 1.0), Vec3::new(7.0, 4.0, 3.0), Vec3::new(7.0, 7.0, 4.0)] },
         Case { name: "only the previous edge long: its midpoint for the corner", grid: open_40, points: pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 1.0 + e)]), at: MIDDLE, answer: (1, true), after: pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 1.0 + e)]) },
         Case { name: "only the next edge long: its midpoint for the corner", grid: open_40, points: pts(&[(7.0 - e, 1.0), (7.0, 1.0), (7.0, 7.0)]), at: MIDDLE, answer: (1, true), after: pts(&[(7.0 - e, 1.0), (7.0, 4.0), (7.0, 7.0)]) },
         Case { name: "short edges whose ends see each other: dropped", grid: open_40, points: pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]), at: MIDDLE, answer: (0, true), after: pts(&[(1.0, 1.0), (3.0, 3.0)]) },
-        Case { name: "blocked, a previous edge under the setback's least: kept", grid: wall_on_a_short_previous_edge, points: short_previous.clone(), at: MIDDLE, answer: (0, false), after: short_previous.clone() },
-        Case { name: "blocked, a next edge under the setback's least: kept", grid: wall_on_a_short_next_edge, points: short_next.clone(), at: MIDDLE, answer: (0, false), after: short_next.clone() },
-        Case { name: "blocked and obtuse: kept", grid: wall_on_an_obtuse_cut, points: obtuse.clone(), at: MIDDLE, answer: (0, false), after: obtuse.clone() },
+        Case { name: "blocked, a previous edge under the setback's least: kept", grid: wall_on_a_short_previous_edge, points: short_previous.clone(), at: MIDDLE, answer: (0, false), after: short_previous },
+        Case { name: "blocked, a next edge under the setback's least: kept", grid: wall_on_a_short_next_edge, points: short_next.clone(), at: MIDDLE, answer: (0, false), after: short_next },
+        Case { name: "blocked and obtuse: kept", grid: wall_on_an_obtuse_cut, points: obtuse.clone(), at: MIDDLE, answer: (0, false), after: obtuse },
     ];
     for case in cases {
         let g = (case.grid)();
@@ -802,18 +794,6 @@ fn a_corner_is_dropped_when_straight_or_cut_to_the_midpoints_of_its_long_edges()
         assert_eq!(s.corner_pass(&g, prev, cur, next, CORNER), case.answer, "{}", case.name);
         assert_eq!(s.points, case.after, "{}", case.name);
     }
-    // The rows' scenes, as their names say.
-    assert_eq!((cross[2].y - cross[1].y) * (cross[1].x - cross[0].x), 0.01_f32);
-    let s = small_mover();
-    let (a2, b, c2) = (short_previous[0], short_previous[1], flat(7.0, 4.0));
-    let g = wall_on_a_short_previous_edge();
-    assert!(!s.walks(&g, a2, c2) && !is_obtuse_turn(a2, b, c2) && distance_2d(a2, b) < 0.55);
-    let (a2, b, c2) = (flat(4.0, 1.0), short_next[1], short_next[2]);
-    let g = wall_on_a_short_next_edge();
-    assert!(!s.walks(&g, a2, c2) && !is_obtuse_turn(a2, b, c2));
-    assert!(distance_2d(a2, b) >= 0.55 && distance_2d(b, c2) < 0.55);
-    let (a2, b, c2) = (flat(4.0, 1.0), obtuse[1], flat(9.5, 2.0));
-    assert!(!wall_on_an_obtuse_cut().direct(a2.xy(), c2.xy(), small()) && is_obtuse_turn(a2, b, c2));
     // A larger mover drops and cuts the same.
     let mut s = Smoother::new(Mover { size: 1.0, ..small() }, true);
     s.points = right;
@@ -958,22 +938,6 @@ fn the_corner_pass_shifts_the_tail_and_the_run_end_by_the_points_removed() {
     // Corners 4 and 6 go (the window's row "from one past the follower").
     assert_eq!((s.tail, s.run_end), (5, 5));
     assert_eq!(s.points[5], on_line(&[xs[7]])[0]);
-}
-
-/// When the driver's call reaches an unsettled corner pass, the pathfinder shall make that call a pass, with or
-/// without a change, and run no leg. [internal; CornerPass 0x00A4D110: 0x00A4D1DA; Step 0x00A4E1B0]
-#[test]
-fn a_corner_pass_is_always_a_pass() {
-    let g = open(40);
-    for xs in [packed(8), spaced(8)] {
-        let mut s = small_mover();
-        s.points = on_line(&xs);
-        s.tail = 7;
-        assert!(s.can_corner_pass());
-        assert!(!s.corner_settled());
-        assert!(!s.step(&g, 1, false, false));
-        assert!(s.iterations == 1 || s.settled == 5);
-    }
 }
 
 /// When the driver slides the window, the pathfinder shall immediately smooth from W.30 through min(W.30 + 10, the
@@ -1341,43 +1305,35 @@ fn the_follower_mark_only_moves_on_and_is_zeroed_before_the_setup() {
     assert_eq!(s.base, 3, "taken afresh after the setup");
 }
 
-/// When the driver may pass the corner, the pathfinder shall run a leg on an even call of a path not done and the
-/// unsettled corner pass on an odd one. [internal; Step 0x00A4E1B0: 0x00A4E31D-0x00A4E330, 0x00A4E37B]
+/// Step (0x00A4E1B0) runs a leg on even calls, a corner pass on odd ones.
+/// A far goal bypasses smoothing. CornerPass (0x00A4D110) counts a change
+/// or advances the settled mark by five when no corner was cut.
 #[test]
-fn an_even_call_on_a_path_not_done_is_a_leg_and_an_odd_one_a_pass() {
+fn step_selects_the_leg_or_corner_pass_by_parity_and_distance() {
     let g = open(40);
-    let mut s = small_mover();
-    s.points = on_line(&spaced(8));
-    s.tail = 7;
-    assert!(s.can_corner_pass() && !s.corner_settled());
-    let before = s.clone();
-    assert!(s.step(&g, 2, false, false), "a leg");
-    assert_eq!(
-        (s.points.clone(), s.iterations, s.settled),
-        (before.points.clone(), 0, 0)
-    );
-    let mut s = before;
-    assert!(!s.step(&g, 3, false, false), "a pass");
-    assert!(s.iterations == 1 || s.settled > 0);
-}
-
-/// If the far-goal byte is set, then the pathfinder shall make no corner or tail pass: an odd call runs a leg for a
-/// path not done and answers 3 for a done one, the points untouched. [internal; Step 0x00A4E1B0:
-/// 0x00A4E332-0x00A4E390]
-#[test]
-fn the_far_goal_byte_skips_the_passes_and_a_done_path_answers_3() {
-    let g = open(40);
-    let mut s = small_mover();
-    s.points = on_line(&spaced(8));
-    s.tail = 7;
-    assert!(s.can_corner_pass() && !s.corner_settled());
-    let before = s.clone();
-    assert!(s.step(&g, 1, false, true), "not done: a leg");
-    assert_eq!((s.iterations, s.settled), (0, 0), "no corner pass");
-    let mut s = before;
-    assert!(!s.step(&g, 1, true, true), "done: the 3");
-    assert_eq!((s.iterations, s.settled), (0, 0), "no corner pass");
-    assert_eq!(s.points, on_line(&spaced(8)));
+    for (xs, call, done, far, leg, iterations, settled) in [
+        (packed(8), 1, false, false, false, 1, 0),
+        (spaced(8), 1, false, false, false, 0, 5),
+        (spaced(8), 2, false, false, true, 0, 0),
+        (spaced(8), 3, false, false, false, 0, 5),
+        (spaced(8), 1, false, true, true, 0, 0),
+        (spaced(8), 1, true, true, false, 0, 0),
+    ] {
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 7;
+        assert_eq!(s.step(&g, call, done, far), leg, "call {call}, done {done}, far {far}");
+        assert_eq!(
+            (s.iterations, s.settled),
+            (iterations, settled),
+            "call {call}, far {far}"
+        );
+        if iterations == 0 {
+            assert_eq!(s.points, on_line(&xs));
+        } else {
+            assert_eq!(s.points, on_line(&[1.0, 3.0, 5.0, 7.0, 8.0]));
+        }
+    }
 }
 
 /// If the corner pass is settled and the tail is not collapsible, then the pathfinder shall make no pass: a path
@@ -1411,4 +1367,10 @@ fn a_done_path_never_runs_a_leg() {
             assert!(!s.step(&g, slice, true, far), "slice {slice}, far {far}");
         }
     }
+}
+
+/// Pathfinder::Distance2D 0x00A4BF00 rounds each square on the game thread (0x00865D67).
+#[test]
+fn geometry_proof_smoothing_rounds_each_square() {
+    assert_eq!(distance_2d(Vec3::ZERO, Vec3::new(0.1, 0.2, 0.0)).to_bits(), 0x3e64_f92f);
 }

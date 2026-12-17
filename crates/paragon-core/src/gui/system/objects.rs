@@ -117,7 +117,8 @@ pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f
     (now, crate::gui::views::fill_of(now, total))
 }
 
-/// `bar_value` directly from an object's [`CreatureProperties`] for own/heroic properties (e.g. health, mana/stamina).
+/// `bar_value` directly from an object's [`crate::world::properties::set::CreatureProperties`] for own/heroic
+/// properties (e.g. health, mana/stamina).
 pub fn bar_value_of(
     properties: Option<&crate::world::properties::set::CreatureProperties>,
     property: i32,

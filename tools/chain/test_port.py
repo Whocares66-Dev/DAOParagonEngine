@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import packet
@@ -37,45 +38,58 @@ class Rules(unittest.TestCase):
         code under split_tests, and would have gone to the judge)."""
         src = ("fn a() {}\n#[cfg(test)]\nmod t1 {\n    #[test]\n    fn x() {}\n}\nfn b() {}\n#[cfg(test)]\nuse foo::bar;\n"
                "#[cfg(test)]\n#[allow(x)]\nmod t2 {\n}\nfn c() {}\n")
-        self.assertEqual(port.code_of(src), "fn a() {}\nfn b() {}\nfn c() {}\n")
+        expected = "fn a() {}\nfn b() {}\nfn c() {}\n"
+        self.assertEqual(port.code_of(src), expected)
         more = src.replace("    fn x() {}\n", "    fn x() {}\n    #[test]\n    fn y() {}\n")
-        self.assertEqual(port.code_of(more), port.code_of(src))
-        self.assertNotEqual(port.code_of(src.replace("fn b() {}", "fn b() { 1; }")), port.code_of(src))
-
-    def test_a_file_of_tests_is_all_tests(self):
-        for path in ("crates/core/src/items/tests.rs", "crates/data/tests/ldf_types.rs"):
-            self.assertTrue(port.TEST_FILE.search(path), path)
-        self.assertFalse(port.TEST_FILE.search("crates/core/src/world.rs"))
+        self.assertEqual(port.code_of(more), expected)
+        self.assertEqual(port.code_of(src.replace("fn b() {}", "fn b() { 1; }")), "fn a() {}\nfn b() { 1; }\nfn c() {}\n")
 
     def test_a_files_tests_are_its_last_top_level_test_item(self):
-        code, tests = port.split_tests(RUST)
+        earlier = "fn first() {}\n#[cfg(test)]\nmod earlier {}\n"
+        code, tests = port.split_tests(earlier + RUST)
+        self.assertEqual(code + tests, earlier + RUST)
         self.assertTrue(code.endswith("// 0x00401010\n\n"))
         self.assertTrue(tests.startswith("#[cfg(test)]\nmod tests {"))
         self.assertEqual(port.split_tests("fn a() {}\n"), ("fn a() {}\n", ""))
 
-    def test_a_citation_in_a_doc_or_a_body_gives_the_whole_fn_and_one_outside_gives_none(self):
+    def test_a_citation_selects_the_whole_function_only_if_it_belongs_to_one(self):
         lines = RUST.splitlines()
-        self.assertEqual(packet.enclosing_fn(lines, 0), (0, 6))   # in the doc: the fn below, doc included
-        self.assertEqual(packet.enclosing_fn(lines, 3), (0, 6))   # in the body
-        self.assertIsNone(packet.enclosing_fn(lines, 8))          # the const after the fn
+        cases = [
+            (lines, 0, (0, 6)),  # doc
+            (lines, 3, (0, 6)),  # body
+            (lines, 8, None),  # const after the function
+            (["//! Cites 0x007FB570.", "//! And 0x007CAB80."], 0, None),
+            (["fn a() {", "}", "// after 0x007FB570"], 2, None),
+        ]
+        for source, index, expected in cases:
+            with self.subTest(line=source[index]):
+                self.assertEqual(packet.enclosing_fn(source, index), expected)
 
-    def test_a_citation_in_a_file_of_comments_only_is_in_no_fn(self):
-        self.assertIsNone(packet.enclosing_fn(["//! Cites 0x007FB570.", "//! And 0x007CAB80."], 0))
-        self.assertIsNone(packet.enclosing_fn(["fn a() {", "}", "// after 0x007FB570"], 2))
-
-    def test_a_call_the_service_refused_stops_the_run_and_is_not_the_agents_cannot(self):
+    def test_only_service_failures_and_rejected_limits_stop_the_run(self):
         refused = {"subtype": "success", "is_error": True, "api_error_status": 403, "terminal_reason": "api_error",
-                   "result": "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"}  # as it was logged
+                   "result": "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"}
         self.assertIn("API error 403", port.cut_short(refused, ""))
-        self.assertEqual(port.cut_short({}, "You've hit your 5-hour limit"), "a usage limit was hit")
-        self.assertIsNone(port.cut_short({"structured_output": {"verdict": "cannot"}}, ""))  # the agent's own word
-        self.assertIsNone(port.cut_short({}, ""))  # no answer and no error: a killed or stalled call, as before
+        limit = "a usage limit was hit"
+        event = '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","rateLimitType":"seven_day"}}'
+        cases = [
+            ({}, event % "allowed", None),
+            ({}, event % "rejected", limit),
+            ({}, "You've hit your weekly limit", limit),
+            ({}, "You've hit your 5-hour limit", limit),
+            ({"structured_output": {"verdict": "cannot"}}, "", None),
+            ({}, "", None),  # no answer and no error
+        ]
+        for result, log, expected in cases:
+            with self.subTest(result=result, log=log):
+                self.assertEqual(port.cut_short(result, log), expected)
 
     def test_an_answer_that_says_it_did_not_read_is_caught(self):
         for said in ("I did not read the rest of the load path", "slot +0x1cc, which I did not resolve", "unverified",
                      "so I have not confirmed", "I did not check whether any shipped file has that"):
-            self.assertTrue(port.NOT_READ.search(said), said)
-        self.assertIsNone(port.NOT_READ.search("the exe reads the stack size and Paragon does the same"))
+            with self.subTest(summary=said):
+                self.assertTrue(port.no_contract({"contract": [{"test": "stack_size"}], "summary": said, "left": []}))
+        self.assertIsNone(port.no_contract({"contract": [{"test": "stack_size"}],
+                                           "summary": "the exe reads the stack size and Paragon does the same", "left": []}))
 
     def test_an_x87_line_whose_destination_ghidra_does_not_print_is_marked(self):
         shown = packet.strip("007e6ac3: FMUL ST1\n007e6acd: FMUL float ptr [ESI + 0x46c]\n0081143f: FSUB ST0,ST1\n007e6ad3: FADDP")
@@ -105,6 +119,7 @@ class Rules(unittest.TestCase):
         rb = {x: {"commits": ["b" + x], "failed": None, "answer": answer} for x in ("0x1", "0x2")}
         judged = {"commits": ["j2"], "failed": None, "session": "s"}
         settled = []
+        stages = mock.Mock(return_value=judged)
 
         def agent_batch(addrs, name, model, st):
             st["slots"].setdefault(name, {"head": "h"})
@@ -115,37 +130,32 @@ class Rules(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
                 port, RECORDS=d, agent_batch=agent_batch, compare=compare, settle=lambda wt, env, results, *rest: settled.append(dict(results)),
-                stages=lambda *a, **k: dict(judged), write_record=lambda *a: "changed", sh=lambda *a, **k: (0, ""),
+                stages=stages, write_record=lambda *a: "changed", sh=lambda *a, **k: (0, ""),
                 head=lambda wt: "h", diff_of=lambda wt, r: ""), mock.patch.object(port.pk, "packet", lambda addr, wt: ""):
             port.run_batch(["0x1", "0x2"], 1, "m", "j", "base")
+        stages.assert_called_once()
+        self.assertEqual(stages.call_args.args[0], "0x2")
+        self.assertNotIn("build.ps1", stages.call_args.args[4])
         self.assertEqual(len(settled), 1)
-        self.assertIs(settled[0]["0x1"], ra["0x1"])
+        self.assertEqual(settled[0]["0x1"]["commits"], ["a0x1"])
         self.assertEqual(settled[0]["0x2"]["commits"], ["j2"])
 
-    def one_reading(self, x, changed):
-        """compare over an audited function read once: what it decided, and whether the comparator was asked."""
+    def test_only_code_changes_send_a_successful_single_reading_to_the_judge(self):
         ended = threading.Event()
         ended.set()
-        asked = []
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, ask=lambda *a, **k: asked.append(1) or ({}, 0, 0, 0, None), code_changed=lambda wt, r: changed):
-            st = {"path": os.path.join(d, "pair-1.json"), "one": ["0x1"], "slots": {"a1": {"results": {"0x1": x}}}, "why": {}}
-            port.compare(["0x1"], 1, "j", st, ended)
-        return st["why"]["0x1"], asked
-
-    def test_an_audited_function_that_changes_only_tests_is_read_once_and_not_judged(self):
-        x = {"commits": ["c1"], "failed": None, "answer": {"verdict": "changed", "summary": "tests"}}
-        w, asked = self.one_reading(x, changed=False)
-        self.assertFalse(w["differs"])
-        self.assertEqual(w["keep"], "A")
-        self.assertEqual(asked, [], "no comparison and no second reading")
-
-    def test_an_audited_function_whose_code_changes_goes_to_the_judge(self):
-        x = {"commits": ["c1"], "failed": None, "answer": {"verdict": "changed", "summary": "ported"}}
-        w, asked = self.one_reading(x, changed=True)
-        self.assertTrue(w["differs"])
-        self.assertIn("changed code", w["why"])
-        self.assertEqual(asked, [])
+        for changed, summary in ((False, "tests"), (True, "ported")):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(port, "ask") as ask, mock.patch.object(port, "code_changed", return_value=changed):
+                x = {"commits": ["c1"], "failed": None, "answer": {"verdict": "changed", "summary": summary}}
+                st = {"path": os.path.join(d, "pair-1.json"), "one": ["0x1"], "slots": {"a1": {"results": {"0x1": x}}}, "why": {}}
+                port.compare(["0x1"], 1, "j", st, ended)
+                ask.assert_not_called()
+                decision = st["why"]["0x1"]
+                self.assertEqual(decision["differs"], changed)
+                if changed:
+                    self.assertIn("changed code", decision["why"])
+                else:
+                    self.assertEqual(decision["keep"], "A")
 
     def test_an_audited_function_takes_one_agent_and_an_unported_one_two(self):
         """B's slot reads only the batch's unported functions; a batch of audits takes no second slot."""
@@ -177,17 +187,13 @@ class Rules(unittest.TestCase):
             asked.append(1)
             return {"equivalent": False, "keep": "neither", "differences": []}, 0.1, 1, 0.1, "s"
 
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, ask=ask, diff_of=lambda wt, r: "d"),                 mock.patch.object(port.pk, "packet", lambda addr, wt: ""):
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, RECORDS=d, ask=ask, diff_of=lambda wt, r: "d"), \
+                mock.patch.object(port.pk, "packet", lambda addr, wt: ""):
             st = {"path": os.path.join(d, "pair-1.json"), "one": [], "slots": {"a1": {"results": {"0x1": x}}, "b1": {"results": {"0x1": y}}},
                   "why": {}}
             port.compare(["0x1"], 1, "j", st, ended)
         self.assertEqual(asked, [1])
         self.assertTrue(st["why"]["0x1"]["differs"])
-
-    def test_no_agent_is_given_a_build_command(self):
-        """Principle 5: the script type-checks once at the item's end; an agent builds nothing while it writes."""
-        self.assertFalse([t for t in port.TOOLS if "build.ps1" in t or "cargo" in t])
-        self.assertNotIn("build.ps1", port.BRIEF)
 
     def test_a_batch_whose_agent_raises_ends_and_says_so(self):
         """It once never ended: the comparison waited for the agents' end, which the exception skipped."""
@@ -274,7 +280,8 @@ class Rules(unittest.TestCase):
                          "PartyTactics::ResizeEntries 0x007AF2E0: A resize keeps live rows and fills new ones from the preset (0x007AF2E0)")
         again = {"commit": "F 0x1: Tests pin its name, the same each call"}  # the function given a second time
         self.assertEqual(port.subject("F", "0x1", again, fallback), "F 0x1: Tests pin its name, the same each call")
-        for bad in ("I added seven ResizeEntries tests to the mod tests", "", "x" * (port.SUBJECT + 1), "Tests for my port of the resize"):
+        self.assertEqual(port.subject("F", "0x1", {"commit": "x" * 90}, fallback), "F 0x1: " + "x" * 90)
+        for bad in ("I added seven ResizeEntries tests to the mod tests", "", "x" * 91, "Tests for my port of the resize"):
             self.assertTrue(port.subject("F", "0x1", {"commit": bad}, fallback).endswith(": " + fallback), bad)
 
     def test_a_functions_home_is_the_file_that_cites_it_most_and_a_file_of_tests_only_when_no_other_does(self):
@@ -323,7 +330,7 @@ class Rules(unittest.TestCase):
             return []
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, cargo=cargo, sh=sh, run_tests=run_tests, commit=lambda wt, env, message: None):
+                port, cargo=cargo, sh=sh, run_tests=run_tests):
             why = port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
         return calls, why
 
@@ -333,57 +340,45 @@ class Rules(unittest.TestCase):
         self.assertIn("does not compile", why)
         self.assertIn("crates/core/src/x.rs:1:1", why)
 
-    def test_a_warning_is_a_finding_but_the_tests_still_run(self):
-        calls, why = self.batch_check_with(0, "warning: unused variable: `y`\n  --> crates/core/src/x.rs:2:9\n"
-                                              "warning: `paragon-core` (lib) generated 1 warning\n")
-        self.assertEqual(calls, ["lint", "rules", "clippy", "tests"])
-        self.assertIn("unused variable", why)
-        self.assertNotIn("generated 1 warning", why)
+    def test_lint_rules_and_warnings_are_reported_without_stopping_the_tests(self):
+        warning = ("warning: unused variable: `y`\n  --> crates/core/src/x.rs:2:9\n"
+                   "warning: `paragon-core` (lib) generated 1 warning\n")
+        cases = [
+            (warning, 0, 0, "unused variable"),
+            ("", 0, 1, "adds #[allow(x)] in crates/core/src/x.rs"),
+            ("", 1, 0, "a lint flag"),
+        ]
+        for output, lint_rc, rules_rc, finding in cases:
+            with self.subTest(finding=finding):
+                calls, why = self.batch_check_with(0, output, lint_rc, rules_rc)
+                self.assertEqual(calls, ["lint", "rules", "clippy", "tests"])
+                self.assertIn(finding, why)
+                self.assertNotIn("generated 1 warning", why)
 
-    def test_a_suppression_is_refused_at_the_batch_not_first_at_the_train(self):
-        calls, why = self.batch_check_with(0, "", rules_rc=1)
-        self.assertEqual(calls, ["lint", "rules", "clippy", "tests"])
-        self.assertIn("adds #[allow(x)] in crates/core/src/x.rs", why)
+    def test_touched_crates_are_linted_with_the_features_the_train_uses(self):
+        cases = [
+            ("crates/paragon/src/creature/gore.rs", "paragon", "remote"),
+            ("crates/paragon-gui/src/pointer.rs", "paragon-gui", "ruffle"),
+        ]
+        for path, package, feature in cases:
+            diff = f"diff --git a/{path} b/{path}\n+a\n"
 
-    def test_a_lint_flag_stops_neither_clippy_nor_the_tests(self):
-        calls, why = self.batch_check_with(0, "", lint_rc=1)
-        self.assertEqual(calls, ["lint", "rules", "clippy", "tests"])
-        self.assertIn("a lint flag", why)
+            def sh(*cmd, cwd=None):
+                return (0, diff) if cmd[:2] == ("git", "diff") else (0, "")
 
-    def test_a_batch_that_touches_the_app_has_the_app_linted(self):
-        linted = []
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.multiple(port, sh=sh, run_tests=lambda wt, env, tests: []), \
+                    mock.patch.object(port, "cargo", return_value=(0, "")) as cargo:
+                self.assertEqual(port.files_of(diff), [path])
+                port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
+                commands = [call.args for call in cargo.call_args_list if call.args[0] == "clippy"]
+                self.assertEqual([args[args.index("-p") + 1] for args in commands], ["paragon-core", package])
+                for args in commands:
+                    self.assertIn("--all-targets", args)
+                self.assertNotIn("--features", commands[0])
+                self.assertEqual(commands[1][commands[1].index("--features") + 1], feature)
 
-        def cargo(*args, cwd=None, env=None):
-            if args[0] == "clippy":
-                linted.append(" ".join(args[args.index("-p") + 1:][:1] + args[args.index("--all-targets") + 1:]))
-            return 0, ""
-
-        diff = "diff --git a/crates/paragon/src/creature/gore.rs b/crates/paragon/src/creature/gore.rs\n+a\n"
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, cargo=cargo, sh=lambda *a, cwd=None: (0, "" if "lint.py" in " ".join(a) or "rules.py" in " ".join(a) else diff),
-                run_tests=lambda wt, env, tests: []):
-            port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
-        self.assertEqual(linted, ["paragon-core", "paragon --features remote"])
-
-    def test_a_batch_that_touches_the_interface_crate_has_it_linted(self):
-        linted = []
-
-        def cargo(*args, cwd=None, env=None):
-            if args[0] == "clippy":
-                linted.append(" ".join(args[args.index("-p") + 1:][:1] + args[args.index("--all-targets") + 1:]))
-            return 0, ""
-
-        diff = "diff --git a/crates/paragon-gui/src/pointer.rs b/crates/paragon-gui/src/pointer.rs\n+a\n"
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, cargo=cargo, sh=lambda *a, cwd=None: (0, "" if "lint.py" in " ".join(a) or "rules.py" in " ".join(a) else diff),
-                run_tests=lambda wt, env, tests: []):
-            port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
-        self.assertEqual(linted, ["paragon-core", "paragon-gui --features ruffle"])  # player.rs is behind `ruffle`
-
-    def test_the_files_of_a_diff(self):
-        self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
-
-    def landed_with(self, runner, batch, records, queued=True):
+    def landed_with(self, runner, batch, records, queued):
         """The landing check over a batch record and its functions' records, in a temporary folder: which records stand."""
         with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "RECORDS", d):
             b = {"batch": batch, "functions": list(records), "commits": ["c"], "queued": True}
@@ -397,25 +392,25 @@ class Rules(unittest.TestCase):
                     json.dump(rec, f)
             port.landings(runner)
             standing = {a for a in records if os.path.exists(os.path.join(d, a, "record.json"))}
-            return standing, json.load(open(os.path.join(d, batch + ".batch.json"), encoding="utf-8")).get("result")
+            return standing, json.loads(Path(d, batch + ".batch.json").read_text(encoding="utf-8")).get("result")
 
-    def test_a_dropped_batch_sets_its_functions_aside(self):
-        runner = "train [b6-1 b7-1 ]: NOT PUSHED (x.log)\n  failing batch: b6-1 (its files are in the errors)\n"
-        recs = {"0x00000001": {"batch": "b6-1"}, "0x00000002": {"batch": "b6-1"}, "0x00000003": {"batch": "b5-0"}}
-        self.assertEqual(self.landed_with(runner, "b6-1", recs), ({"0x00000003"}, "dropped"))
-
-    def test_a_skipped_commit_sets_aside_only_the_function_whose_record_holds_it(self):
-        runner = "train [b2-1 b3-1 ]: PUSHED SKIPPED aaaaaaaa11 SKIPPED cccccccc33 (x.log)\n"
-        recs = {"0x00000001": {"batch": "b2-1", "agents": [{"commits": ["aaaaaaaa11112222"]}]},
-                "0x00000002": {"batch": "b2-1", "agents": [{"commits": ["bbbbbbbb"]}]}}
-        # cccccccc33 is in no record: a carried copy, ignored.
-        self.assertEqual(self.landed_with(runner, "b2-1", recs), ({"0x00000002"}, "landed"))
-
-    def test_a_batch_no_train_has_settled_waits_and_one_queued_before_the_check_is_left(self):
-        recs = {"0x00000001": {"batch": "b1-1"}}
-        self.assertEqual(self.landed_with("train [b1-1 ]: NOT PUSHED (x.log)\n", "b1-1", recs), ({"0x00000001"}, None))
-        dropped = "  failing batch: b1-1 (taken off the queue)\n"
-        self.assertEqual(self.landed_with(dropped, "b1-1", recs, queued=False), ({"0x00000001"}, None))
+    def test_only_dropped_batches_and_skipped_commits_release_their_functions(self):
+        pending = {"0x00000001": {"batch": "b1-1"}}
+        cases = [
+            ("train [b6-1 b7-1 ]: NOT PUSHED (x.log)\n  failing batch: b6-1 (its files are in the errors)\n",
+             "b6-1", {"0x00000001": {"batch": "b6-1"}, "0x00000002": {"batch": "b6-1"}, "0x00000003": {"batch": "b5-0"}},
+             True, {"0x00000003"}, "dropped"),
+            # cccccccc33 is a carried copy with no record.
+            ("train [b2-1 b3-1 ]: PUSHED SKIPPED aaaaaaaa11 SKIPPED cccccccc33 (x.log)\n",
+             "b2-1", {"0x00000001": {"batch": "b2-1", "agents": [{"commits": ["aaaaaaaa11112222"]}]},
+                      "0x00000002": {"batch": "b2-1", "agents": [{"commits": ["bbbbbbbb"]}]}},
+             True, {"0x00000002"}, "landed"),
+            ("train [b1-1 ]: NOT PUSHED (x.log)\n", "b1-1", pending, True, {"0x00000001"}, None),
+            ("  failing batch: b1-1 (taken off the queue)\n", "b1-1", pending, False, {"0x00000001"}, None),
+        ]
+        for log, batch, records, queued, remaining, outcome in cases:
+            with self.subTest(log=log):
+                self.assertEqual(self.landed_with(log, batch, records, queued), (remaining, outcome))
 
     def test_a_files_next_batch_waits_while_its_file_is_held(self):
         files = lambda addrs: {a[0] for a in addrs}  # here an address's first letter is its Rust file
@@ -477,7 +472,6 @@ class Rules(unittest.TestCase):
             (["0x00000011", "0x00000012"], "base"), (["0x00000013", "0x00000014"], "base"),
             (["0x00000015"], "base"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
-
     def test_files_go_in_the_order_the_run_was_given_not_by_path(self):
         """The run's priority (AI first) was lost when the list was sorted by path: a file goes where its first function
         stands in the list given."""
@@ -497,85 +491,48 @@ class Rules(unittest.TestCase):
                                             model="m", judge="j", budget=None))
         self.assertEqual(began, [["0x00000001", "0x00000003"], ["0x00000002"]])
 
+    def test_pair_count_changes_apply_to_new_batches_and_let_running_batches_finish(self):
+        addresses = ["0x%08X" % i for i in range(1, 9)]
+        real_wait = concurrent.futures.wait
+        for initial, revised, change_at in ((1, 3, 2), (3, 1, 1)):
+            with self.subTest(initial=initial, revised=revised), tempfile.TemporaryDirectory() as d:
+                pairs = Path(d, "pairs.txt")
+                pairs.write_text(str(initial), encoding="utf-8")
+                waves = []
 
-    def test_the_pair_count_is_read_again_between_batches(self):
-        """Raised, more pairs start at the next free moment; lowered, a pair above it finishes its batch and takes no
-        other (the 6-to-9 change of 2026-11-14 restarted the run)."""
-        home = {"0x%08X" % i: "crates/core/src/f%d.rs" % i for i in range(1, 9)}
-        started, at_once, lock = [], [], threading.Lock()
-        working = []
+                def run_batch(addrs, k, model, judge, start):
+                    return k, addrs[0]
 
-        def run_batch(addrs, k, model, judge, start):
-            with lock:
-                working.append(k)
-                started.append(k)
-                at_once.append(len(working))
-            time.sleep(0.05)
-            with lock:
-                working.remove(k)
-            return "end of " + addrs[-1]
+                def wait(fs, timeout=None, return_when=None):
+                    # Change the setting while the driver waits. Finish the whole wave together
+                    # so the next assignments can be checked without relying on thread timing.
+                    if len(waves) + 1 == change_at:
+                        pairs.write_text(str(revised), encoding="utf-8")
+                    done, pending = real_wait(fs, timeout=timeout)
+                    waves.append(sorted(f.result() for f in done))
+                    return done, pending
 
-        with tempfile.TemporaryDirectory() as d:
-            pairs = os.path.join(d, "pairs.txt")
-            with open(pairs, "w", encoding="utf-8") as f:
-                f.write("1\n")
-            real_wait = concurrent.futures.wait
-            calls = []
+                with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch,
+                                         settled=lambda n: True, master_now=lambda: "base", decided=set,
+                                         home_file=lambda addr, repo: addr + ".rs", sh=lambda *cmd, **kw: (0, "")), \
+                        mock.patch.object(port.concurrent.futures, "wait", wait):
+                    port.cmd_run(argparse.Namespace(addr=addresses.copy(), pairs=initial, batch=1, model="m", judge="j", budget=None))
+                self.assertEqual(sorted(addr for wave in waves for _, addr in wave), addresses)
+                self.assertEqual([k for k, _ in waves[0]], list(range(1, initial + 1)))
+                self.assertEqual([k for k, _ in waves[change_at]], list(range(1, revised + 1)))
+                for wave in waves[change_at:]:
+                    self.assertLessEqual(len(wave), revised)
+                    self.assertTrue(all(1 <= k <= revised for k, _ in wave))
 
-            def wait(fs, timeout=None, return_when=None):
-                calls.append(1)
-                if len(calls) == 2:  # after the first batch began: the count raised to 3
-                    with open(pairs, "w", encoding="utf-8") as f:
-                        f.write("3\n")
-                return real_wait(fs, timeout=timeout, return_when=return_when)
-
-            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
-                                     home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
-                    mock.patch.object(port.concurrent.futures, "wait", wait):
-                port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=1, batch=1, model="m", judge="j", budget=None))
-        self.assertEqual(started[0], 1)
-        self.assertEqual(max(started), 3, "pairs 2 and 3 joined once the count was raised")
-        self.assertLessEqual(max(at_once), 3)
-
-    def test_a_lowered_count_lets_the_extra_pairs_finish_and_take_no_other(self):
-        home = {"0x%08X" % i: "crates/core/src/f%d.rs" % i for i in range(1, 9)}
-        started, lock = [], threading.Lock()
-
-        def run_batch(addrs, k, model, judge, start):
-            with lock:
-                started.append(k)
-            time.sleep(0.05)
-            return "end of " + addrs[-1]
-
-        with tempfile.TemporaryDirectory() as d:
-            pairs = os.path.join(d, "pairs.txt")
-            with open(pairs, "w", encoding="utf-8") as f:
-                f.write("3\n")
-            real_wait = concurrent.futures.wait
-            calls = []
-
-            def wait(fs, timeout=None, return_when=None):
-                calls.append(1)
-                if len(calls) == 1:  # three batches at work: the count lowered to 1
-                    with open(pairs, "w", encoding="utf-8") as f:
-                        f.write("1\n")
-                return real_wait(fs, timeout=timeout, return_when=return_when)
-
-            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
-                                     home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
-                    mock.patch.object(port.concurrent.futures, "wait", wait):
-                port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=3, batch=1, model="m", judge="j", budget=None))
-        self.assertEqual(sorted(started[:3]), [1, 2, 3], "three at work before the change")
-        self.assertEqual(set(started[3:]), {1}, "after it, only pair 1 takes batches")
-        self.assertEqual(len(started), 8, "every batch still ran")
-
-    def test_a_missing_pairs_file_takes_the_start_value(self):
+    @mock.patch.object(port, "MAX_PAIRS", 12)
+    def test_pair_count_defaults_to_start_and_stays_within_the_worker_pool(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "PAIRS_FILE", os.path.join(d, "p.txt")):
             self.assertEqual(port.pairs_now(6), 6)
-            self.assertEqual(open(port.PAIRS_FILE, encoding="utf-8").read().strip(), "6")
-            with open(port.PAIRS_FILE, "w", encoding="utf-8") as f:
-                f.write("40")
-            self.assertEqual(port.pairs_now(6), port.MAX_PAIRS)
+            self.assertEqual(Path(port.PAIRS_FILE).read_text(encoding="utf-8").strip(), "6")
+            for setting, expected in (("40", 12), ("0", 1), ("broken", 6)):
+                with self.subTest(setting=setting):
+                    Path(port.PAIRS_FILE).write_text(setting, encoding="utf-8")
+                    self.assertEqual(port.pairs_now(6), expected)
 
 
 NL = chr(10)
@@ -583,7 +540,7 @@ TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_b
 
 
 class JudgeSetting(unittest.TestCase):
-    def test_a_model_carries_its_own_effort(self):
+    def test_agent_commands_honor_effort_and_grant_no_build_tools(self):
         """The judge as "opus:xhigh": the porters' model at another effort (Fable ran out, 2026-11-14)."""
         seen = []
 
@@ -592,12 +549,18 @@ class JudgeSetting(unittest.TestCase):
             stdout.write('{"type":"result","structured_output":{"verdict":"same"},"num_turns":1}\n')
             return mock.Mock(returncode=0)
 
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "STOP", []), mock.patch.object(port.subprocess, "run", run):
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, STOP=[], EFFORT="medium"), \
+                mock.patch.object(port.subprocess, "run", run):
             port.ask("p", d, {}, "opus:xhigh", os.path.join(d, "j.jsonl"))
             port.ask("p", d, {}, "opus", os.path.join(d, "a.jsonl"))
+        for cmd in seen:
+            self.assertIn("--allowedTools", cmd)
+            self.assertIn("Read", cmd)
+            allowed = [arg for arg in cmd if arg.startswith("Bash(")]
+            self.assertFalse([tool for tool in allowed if "build.ps1" in tool or "cargo" in tool])
         self.assertEqual(seen[0][seen[0].index("--model") + 1], "opus")
         self.assertEqual(seen[0][seen[0].index("--effort") + 1], "xhigh")
-        self.assertEqual(seen[1][seen[1].index("--effort") + 1], port.EFFORT)
+        self.assertEqual(seen[1][seen[1].index("--effort") + 1], "medium")
 
     def test_the_judge_file_overrides_the_default(self):
         with tempfile.TemporaryDirectory() as d:
@@ -639,15 +602,6 @@ class RetryFailed(unittest.TestCase):
             self.assertEqual(port.record("0x00000001")["outcome"], "failed")
 
 
-class UsageLimit(unittest.TestCase):
-    def test_an_allowed_rate_limit_event_is_not_a_limit(self):
-        allowed = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"}}'
-        rejected = '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}}'
-        self.assertIsNone(port.cut_short({}, allowed))
-        self.assertEqual(port.cut_short({}, rejected), "a usage limit was hit")
-        self.assertEqual(port.cut_short({}, "You've hit your weekly limit"), "a usage limit was hit")
-
-
 class Decided(unittest.TestCase):
     def test_not_needed_and_replaced_are_skipped_left_is_not(self):
         """The ledger's settled functions are neither listed nor run (the rule of 2026-11-07); one left for later is."""
@@ -677,7 +631,8 @@ class NoStart(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with mock.patch.object(port.subprocess, "run", run):
-                port.ask("p", d, {}, "m", log)
+                answer = port.ask("p", d, {}, "m", log)[0]
+            self.assertEqual(answer["verdict"], "ported")
             self.assertEqual(port.STOP, [])
 
 
@@ -712,6 +667,14 @@ class OntoMaster(unittest.TestCase):
         self.git("commit", "-q", "-m", msg)
         return self.git("rev-parse", "HEAD")
 
+    def test_only_changes_outside_test_files_count_as_code(self):
+        for path, changed in (("crates/core/src/items/tests.rs", False), ("crates/data/tests/ldf_types.rs", False),
+                              ("crates/core/src/world.rs", True)):
+            with self.subTest(path=path):
+                self.write(path, "fn added() {}" + NL)
+                commit = self.commit("add " + path)
+                self.assertEqual(port.code_changed(self.d, {"commits": [commit]}), changed)
+
     def test_commit_formats_only_the_files_it_changed(self):
         """Not `cargo fmt --all` (23 to 27 s after every function): rustfmt on the changed files alone."""
         self.write("crates/core/src/untouched.rs", "fn   untouched( ) {}\n")
@@ -719,6 +682,7 @@ class OntoMaster(unittest.TestCase):
         self.write("crates/core/src/x.rs", "fn   edited( ) {}\n")
         self.assertTrue(port.commit(self.d, dict(os.environ), "the edit"))
         self.assertEqual(self.read("crates/core/src/x.rs"), "fn edited() {}\n")
+        self.assertEqual(self.git("show", "HEAD:crates/core/src/x.rs"), "fn edited() {}")
         self.assertEqual(self.read("crates/core/src/untouched.rs"), "fn   untouched( ) {}\n")
 
     def master(self, rel, text):
@@ -772,7 +736,8 @@ class OntoMaster(unittest.TestCase):
         self.assertEqual(asked, ["s1"])
         self.assertEqual(len(results["0x1"]["commits"]), 1)
         self.assertIsNone(results["0x1"]["failed"])
-        self.assertIn("let a = 1; let b = 2;", self.read("crates/core/src/x.rs"))
+        commit = results["0x1"]["commits"][0]
+        self.assertIn("let a = 1; let b = 2;", self.git("show", commit + ":crates/core/src/x.rs"))
 
     def test_a_conflict_left_unresolved_fails_its_function_and_drops_its_commit(self):
         m = self.master("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; }"))
@@ -790,7 +755,6 @@ class OntoMaster(unittest.TestCase):
         self.assertEqual(results["0x1"]["commits"], [])
         self.assertIsNone(results["0x1"]["failed"])
         self.assertEqual(self.git("rev-parse", "HEAD"), m)
-
 
     def test_a_pick_that_cannot_begin_fails_its_function_and_is_not_taken_for_an_empty_one(self):
         m = self.master("crates/core/src/y.rs", "fn y() {}" + NL)

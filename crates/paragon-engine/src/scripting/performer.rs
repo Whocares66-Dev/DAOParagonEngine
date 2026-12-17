@@ -17,7 +17,7 @@ pub(crate) mod play_rows;
 pub(crate) mod stepping;
 pub(crate) mod stops;
 #[cfg(test)]
-mod tests_support;
+pub(crate) mod tests_support;
 pub(crate) mod weapons;
 
 pub(super) mod effects;
@@ -74,9 +74,7 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Its cast clips' events by row (`cast_events`: 7, 9, 10). Then whether it fights with two weapons (a DW style:
-    /// each hand's swing has its own rows).
-    pub cast_events: HashMap<i32, [Option<f32>; 3]>,
+    /// Whether it fights with two weapons (each hand's swing has its own rows).
     pub dual_wield: bool,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
@@ -171,7 +169,6 @@ impl Performer {
             stance_known: false,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
-            cast_events: HashMap::default(),
             dual_wield: false,
             flinch: None,
             layers: None,
@@ -191,7 +188,7 @@ impl Performer {
     /// to the pause) are dropped with it. The new figure's appearance row is the controller's as
     /// `MovementController::SetAppearanceType` (0x00A63D10, from `CCCreature::BuildModel` 0x006BDC70) keeps it: answers
     /// whether it differs from the last built (a shape taken), for which the caller stops the controller hard
-    /// ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
+    /// ([`stops::hard_stop`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
     pub fn refigure(
         &mut self,
         figure: Self,
@@ -218,16 +215,15 @@ impl Performer {
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
         self.events = figure.events;
-        self.cast_events = figure.cast_events;
         self.dual_wield = figure.dual_wield;
         self.wield = figure.wield;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
         self.flinch = None;
         self.upper = None;
-        // `keep_through_redress` replaces `AnimationPlayer` with a fresh `PAUSE_ROW` player;
-        // clearing `pose` lets `effect_poses` cleanly replay any still-active effect on the new
-        // graph instead of leaving a stale pose that blocks `step_commands`.
+        // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
+        self.borrowed_clips.clear();
+        // BuildModel replays the effect after the new graph takes over.
         self.pose = None;
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);

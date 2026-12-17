@@ -14,6 +14,7 @@ use crate::scripting::events::EventData;
 use crate::world::World;
 
 mod requests;
+pub use requests::CutsceneMarkedFinished;
 mod switch;
 
 #[cfg(test)]
@@ -24,15 +25,20 @@ mod test_helpers;
 /// the passes its schedule runs. A host with none of those parts ([`NoHost`]) accepts every conversation and does
 /// nothing else.
 pub trait FrameHost {
-    /// `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the conversation's
-    /// file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its start line is
-    /// played as a bark and the request is dropped; accepted, it is held for the mode's enter.
+    /// Current value of the cursor axis pair (input 0x2B) at the instant a mode enters.
+    fn cursor_position(&self, _world: &World) -> (i32, i32) {
+        (0, 0)
+    }
+
+    /// Part of `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the
+    /// conversation's file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its
+    /// start line is played as a bark and the request is dropped; accepted, it is held for the mode's enter.
     fn accept_conversation(&mut self, _world: &mut World, _request: ConversationRequest) -> bool {
         true
     }
-    /// `GameModeDialog::Enter` (0x0068FE40), the host's part: the accepted conversation made the active one and its
-    /// start line played (`PlayStartLine` at 0x0068FE81), the mode already 4; a start line that does not play finishes
-    /// the mode (0x0068FEB2).
+    /// Part of `GameModeDialog::Enter` (0x0068FE40), the host's part: the accepted conversation made the active one and
+    /// its start line played (`PlayStartLine` at 0x0068FE81), the mode already 4; a start line that does not play
+    /// finishes the mode (0x0068FEB2).
     fn enter_dialogue(&mut self, _world: &mut World) {}
     /// The dialogue mode's leave deletes its conversation (`GameModeDialog::Leave` 0x006910D0: `~Conversation`
     /// 0x007F0F50 on the mode's conversation, then the delete): called once inside the leave, the mode still 4 and its
@@ -43,6 +49,12 @@ pub trait FrameHost {
     /// called once inside the leave, the mode still 5 and the world held, after the subtitle is cleared and before the
     /// clocks are let go, the second take, the next mode's enter and event 60.
     fn end_cutscene(&mut self, _world: &mut World) {}
+    /// Part of `GameModePregame::Enter` (0x0064CB50): its first act, the module let go where one is loaded
+    /// (`GetModule`, then `CClientExoApp::UnloadModule` 0x005D6A50 at 0x0064CB9F: the GUI unloaded, the module deleted,
+    /// the events cleared, the save game object let go), for every entry into mode 8 whoever asked for it. The host's:
+    /// it makes the world again (the start menu's). Called once inside the enter, the mode already 8, before the
+    /// enter's box is shown; the old mode has left with the module loaded.
+    fn pregame_unload(&mut self, _world: &mut World) {}
     /// The game's tables, which a conversation's and a cut's enter ask of each placeable of the area: its slot 0x94
     /// (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) reads its state's primary action from the placeable
     /// state table (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). A host with no tables has every placeable
@@ -77,8 +89,8 @@ pub struct Switch {
 /// The published state is a view, not a second owner: the controller owns the current mode, because `bevy_state` writes
 /// `State` before any `OnExit` runs while the exe's leave runs under the old mode, the mode finally entered is chosen
 /// only after the leave (the switch's second take), and scripts run inside the take, the leave, the enter and event 60.
-/// What the switch does to the host's own state follows the published transition: the camera rig cleared and the idle
-/// cursor seeded for a mode entered ([`GameMode::has_enter`]), the party's area slots let go for a scene
+/// What the switch does to the host's own state follows the published transition: the camera rig cleared
+/// for a mode entered ([`GameMode::has_enter`]), the party's area slots let go for a scene
 /// ([`GameMode::releases_party_area_slots`]).
 pub fn publish_switch(world: &mut bevy_ecs::world::World, switch: Switch) {
     let Some(mut next) = world.get_resource_mut::<bevy_state::state::NextState<GameMode>>() else {
@@ -118,6 +130,10 @@ pub struct GameModeController {
     /// The queue of requests (+0x9C), taken in the order made (`InsertRequest` 0x00641220 inserts at index 0, the take
     /// reads the back, 0x00640CE1), each before the base request.
     requests: std::collections::VecDeque<crate::gui::ModeRequest>,
+    /// `GameModeExplore::s_steeringReset` (0x00C371B8): set by `FlagSteeringReset` (0x0070AB00), which
+    /// `RetargetCamera` (0x0070BDF0) calls at each explore or combat enter (0x0070E863), and cleared by nothing; while
+    /// set the player's steering never turns the creature to the camera (`crate::ai::drive::camera_latch`).
+    pub steering_reset: bool,
 }
 
 impl World {
@@ -142,6 +158,7 @@ impl Default for GameModeController {
             base_mode: GameMode::Explore,
             base_force: false,
             requests: Default::default(),
+            steering_reset: false,
         }
     }
 }
@@ -251,5 +268,6 @@ impl GameModeController {
 /// Whether a request is a loading request for an area transition (the kinds 4, 5 and 7 `SetGameMode` tests at
 /// 0x0064150B).
 fn is_transition(request: &crate::gui::ModeRequest) -> bool {
-    matches!(&request.data, Some(crate::gui::ModeData::Loading(loading)) if loading.is_transition())
+    request.mode == GameMode::Loading
+        && matches!(&request.data, Some(crate::gui::ModeData::Loading(loading)) if loading.kind().is_area_change())
 }

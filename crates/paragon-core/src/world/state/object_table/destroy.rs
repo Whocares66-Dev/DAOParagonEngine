@@ -60,6 +60,8 @@ impl World {
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master
             // app+0x1AC).
             crate::ai::ai_level::clear_ai_level(self, id);
+            // SyncAlign::~SyncAlign (0x007C1EE0), even when the creature has already left its area.
+            crate::animation::sync_align::stop_partner_rate(self, id);
         } else if matches!(
             initial_kind,
             ObjectType::Item | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
@@ -85,7 +87,7 @@ impl World {
         let areas: Vec<u32> = self.effects(id).map_or_else(Vec::new, |o| {
             o.valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
-                .filter_map(crate::game::effects::EffectData::aoe_id)
+                .filter_map(|e| e.aoe_object_id)
                 .collect()
         });
         for aoe in areas {
@@ -126,7 +128,9 @@ impl World {
             && !c.voice.sound_set.is_empty()
         {
             let set = std::mem::take(&mut c.voice.sound_set);
-            self.tell(crate::audio::sound_set::ProjectStep::Unload(set));
+            self.tell(crate::gui::sound::SoundRequest::Project(
+                crate::audio::sound_set::ProjectStep::Unload(set),
+            ));
         }
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another
         // made) has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived

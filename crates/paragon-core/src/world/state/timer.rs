@@ -55,9 +55,6 @@ pub const DAY_MS: i64 = HOUR_LENGTH.day_ms as i64;
 /// (`WorldTimer` +0x50, the float the two conversions below divide by).
 pub const DAY_SECONDS: f32 = HOUR_LENGTH.day_seconds as f32;
 
-/// The milliseconds of a second the timer's conversions multiply by (the double 1000.0 at 0x00AEBC00).
-const SECOND_MS_F: f64 = 1000.0;
-
 /// What `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers for a NaN: the integer indefinite, 0x80000000.
 const FTOL_INDEFINITE: i32 = i32::MIN;
 
@@ -78,7 +75,7 @@ pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
     if rest.is_nan() {
         return FTOL_INDEFINITE;
     }
-    (f64::from(rest) * SECOND_MS_F) as i32
+    paragon_math::time::ms_of(rest) as i32
 }
 
 /// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time, the rest
@@ -186,12 +183,6 @@ pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -
     of_day.wrapping_add(ms)
 }
 
-/// A calendar date and time as the world timer's total milliseconds: [`day_number`] days of [`DAY_MS`] and
-/// [`milliseconds_of_day`] at the constructor's hour, the time `EC::WorldTimer::SetDateTime` (0x00A35E80) sets.
-pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
-    day_number(year, month, day) as i64 * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
-}
-
 /// The date the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: year 1340 (`PUSH 0x53c` at
 /// 0x00A35F96), month 6 (`PUSH 0x6` at 0x00A35F91), day 1 (`PUSH 0x1` at 0x00A35F88).
 const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
@@ -199,16 +190,12 @@ const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
 /// 0x17` at 0x00A35F86, `PUSH 0x3b` at 0x00A35F84, `PUSH 0x38` at 0x00A35F82) and 0 ms (`PUSH 0x0` at 0x00A35F80).
 const NEW_GAME_TIME: (u32, u32, u32, i32) = (0x17, 0x3B, 0x38, 0);
 
-/// The timer a new game starts at: the constructor's date, which `WorldTime` reads as day 450,381 and 3,296,000 ms.
-pub(crate) const NEW_GAME_TIMER_MS: f64 = date_time_ms(
-    NEW_GAME_DATE.0,
-    NEW_GAME_DATE.1,
-    NEW_GAME_DATE.2,
-    NEW_GAME_TIME.0,
-    NEW_GAME_TIME.1,
-    NEW_GAME_TIME.2,
-    NEW_GAME_TIME.3,
-) as f64;
+/// The timer a new game starts at, as (day, ms of day): the constructor's date (`EC::WorldTimer::SetDateTime`
+/// 0x00A35E80: [`day_number`] and [`milliseconds_of_day`]), which `WorldTime` reads as day 450,381 and 3,296,000 ms.
+const NEW_GAME_TIMER: (i32, i32) = (
+    day_number(NEW_GAME_DATE.0, NEW_GAME_DATE.1, NEW_GAME_DATE.2),
+    milliseconds_of_day(NEW_GAME_TIME.0, NEW_GAME_TIME.1, NEW_GAME_TIME.2, NEW_GAME_TIME.3),
+);
 
 /// The microseconds in a millisecond by which `SetWorldTime` (0x00A35A80) divides the timer's running total (`__alldiv`
 /// by 1,000) before setting the offsets.
@@ -255,7 +242,7 @@ pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
 /// stamp, 0 where the world time is now earlier than it (SubtractTimes' -2 leaves the result 0), and stamps the time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjectTimer {
-    stamp: Option<(i32, i32)>,
+    stamp: (i32, i32),
     /// The milliseconds the last update gave (+8), which the object's effects read as their step of time
     /// (`EffectsManager::AgeEffect` 0x007A0B10 through the holder's slot 0x2C).
     step_ms: u32,
@@ -264,11 +251,13 @@ pub struct ObjectTimer {
 impl ObjectTimer {
     /// `ObjectTimer::Update` (0x006FA1D0) at the world time `now` (`WorldTimer::WorldTime` 0x00A35AF0): the
     /// milliseconds since the last update.
-    pub fn update(&mut self, now: (i32, i32)) -> u32 {
-        // The first update only stamps (0x006FA211): +8 keeps the 0 the timer was made with.
-        let Some(then) = self.stamp.replace(now) else { return 0 };
-        self.step_ms = subtract_times(now, then).map_or(0, |(_, ms)| ms as u32);
-        self.step_ms
+    pub fn update(&mut self, now: (i32, i32)) -> f32 {
+        // Both words zero means unstamped, even if the timer already ran at day zero, midnight.
+        let then = std::mem::replace(&mut self.stamp, now);
+        if then != (0, 0) {
+            self.step_ms = subtract_times(now, then).map_or(0, |(_, ms)| ms as u32);
+        }
+        self.step_ms as f32
     }
 
     /// The milliseconds the last update gave (+8): 0 for a timer updated once or never.
@@ -289,11 +278,20 @@ impl ObjectTimer {
 /// So the main menu's world time is the date less the machine's time since it started, plus the seconds run since. On a
 /// machine up about a hundred hours that is 50 days (of two hours) before the date: vanilla showed day 450331 at the
 /// menu (#428). A load from the menu then sets the save's time (`WorldTimer::Load` 0x00A36010), and an object timer
-/// last stamped at the menu gives the whole gap on its next update.
-pub fn world_timer(world: &mut World, clock_us: i64) {
-    let ((year, month, day), (hour, minute, second, ms)) = (NEW_GAME_DATE, NEW_GAME_TIME);
-    world.set_date_time(year, month, day, hour, minute, second, ms);
-    world.clock_mut().timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
+/// last stamped at the menu gives the whole gap on its next update. The host reads the machine's clock; the rest is
+/// this.
+pub fn world_timer(clock: &mut WorldClock, clock_us: i64) {
+    clock.set_timer(NEW_GAME_TIMER.0, NEW_GAME_TIMER.1);
+    let (days, ms) = split_world_time(clock_us);
+    clock.timer_offset.0 -= days;
+    clock.timer_offset.1 -= ms;
+}
+
+/// A running total of microseconds as `SplitWorldTime` cuts it for `SetWorldTime` (0x00A35A80) and `WorldTime`
+/// (0x00A35AF0): its whole milliseconds (`__alldiv` by 1,000) as whole days of [`DAY_MS`] and the milliseconds left.
+fn split_world_time(us: i64) -> (i32, i32) {
+    let ms = us / TIMER_US_PER_MS;
+    ((ms / DAY_MS) as i32, (ms % DAY_MS) as i32)
 }
 
 /// The world's clock: the world timer (`EC::WorldTimer`, the app's +0xD4) with what stops it, held once. One resource
@@ -304,12 +302,12 @@ pub fn world_timer(world: &mut World, clock_us: i64) {
 pub struct WorldClock {
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
-    /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
-    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
-    /// offsets, the running total, which is the host's `now`, left alone). The first world's is the constructor's date
-    /// ([`world_timer`]); a new game's goes on from it, the unload keeping the application's
-    /// ([`Self::keep_world_timer`]).
-    pub timer_offset_ms: f64,
+    /// The world timer's offsets (`EC::WorldTimer` +0x10 days, +0x14 milliseconds; DAOLib dev/SAVES.md "the world
+    /// timer"), which `WorldTime` adds to the running total's days and milliseconds ([`Self::timer_after`]). A load sets
+    /// them (`SetWorldTime`, 0xA35A80: the time less the running total, which is the host's `now`, left alone). The first
+    /// world's are the constructor's date ([`world_timer`]); a new game's goes on from it, the unload keeping the
+    /// application's ([`Self::keep_world_timer`]).
+    timer_offset: (i32, i32),
     /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
     /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
     timer_frozen: Option<(i32, i32)>,
@@ -355,7 +353,7 @@ impl Default for WorldClock {
     fn default() -> Self {
         Self {
             now: 0.0,
-            timer_offset_ms: NEW_GAME_TIMER_MS,
+            timer_offset: NEW_GAME_TIMER,
             timer_frozen: None,
             frame_clock: None,
             held: false,
@@ -481,8 +479,8 @@ impl WorldClock {
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's
     /// kept reading is the given time too.
     fn set_timer(&mut self, day: i32, time_ms: i32) {
-        let total_ms = world_timer_advance(self.now) / TIMER_US_PER_MS;
-        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - total_ms as f64;
+        let (days, ms) = split_world_time(world_timer_advance(self.now));
+        self.timer_offset = (day - days, time_ms - ms);
         if self.timer_frozen.is_some() {
             self.timer_frozen = Some((day, time_ms));
         }
@@ -504,13 +502,22 @@ impl WorldClock {
         i64::from(day) * DAY_MS + i64::from(ms)
     }
 
-    /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
-    /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
-    /// (`__alldiv` by 1,000 at 0x00A35B25).
+    /// The world timer `seconds` from now: what an event due then is saved with (`WorldTime` 0x00A35AF0). The running
+    /// total there is [`world_timer_advance`]'s whole microseconds, split into days and milliseconds ([`split_world_time`],
+    /// `__alldiv` by 1,000 at 0x00A35B25) and each added to its offset; the milliseconds are summed as an unsigned word,
+    /// which borrows a day only while within a day of wrapping and then carries whole days, so an offset more than a day
+    /// below zero reads as a count near 2^32 carried forward.
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
-        let total_ms = world_timer_advance(self.now + seconds) / TIMER_US_PER_MS;
-        let total = self.timer_offset_ms as i64 + total_ms;
-        (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
+        let (days, ms) = split_world_time(world_timer_advance(self.now + seconds));
+        let day_ms = DAY_MS as u32;
+        let mut day = self.timer_offset.0.wrapping_add(days);
+        let mut elapsed = self.timer_offset.1.wrapping_add(ms) as u32;
+        while elapsed > u32::MAX - day_ms {
+            day = day.wrapping_sub(1);
+            elapsed = elapsed.wrapping_add(day_ms);
+        }
+        day = day.wrapping_add((elapsed / day_ms) as i32);
+        (day, (elapsed % day_ms) as i32)
     }
 }
 
@@ -557,24 +564,13 @@ impl World {
         self.clock_mut().set_held(held);
     }
 
-    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540, [`WorldClock::set_world_clocks_stopped`]).
-    pub fn set_world_clocks_stopped(&mut self, stopped: bool) {
-        self.clock_mut().set_world_clocks_stopped(stopped);
-    }
-
-    /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
-    /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: by
-    /// the object's update before its effects' ([`crate::game::effects::age::age_effects`]), at each change of its
-    /// active byte (`CCObject::SetActive` 0x00698CD0, at 0x00698E17) and at its release from a conversation
-    /// (`Conversation::ReleaseObjectFromScene` 0x007F2800, at 0x007F2B0B and 0x007F2B50); the last two so that the time
-    /// an object spent inactive or held is not in the step of its next update.
-    pub(crate) fn update_object_timer(&mut self, object: u32) {
+    /// Resolve an object's Activity without marking it changed by the clock. Like the client timer, it
+    /// advances through [ObjectTimer::update]. Activation and scene release also stamp it to exclude held time.
+    pub(crate) fn update_object_timer(&mut self, object: u32) -> f32 {
         let now = self.world_timer();
-        if let Some(entity) = self.entity_of(object)
-            && let Some(mut o) = self.0.get_mut::<crate::world::state::activity::Activity>(entity)
-        {
-            o.bypass_change_detection().timer.update(now);
-        }
+        self.entity_of(object)
+            .and_then(|e| self.0.get_mut::<crate::world::state::activity::Activity>(e))
+            .map_or(0.0, |mut o| o.bypass_change_detection().timer.update(now))
     }
 
     /// The app's byte +0x100 ([`WorldClock::world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
@@ -594,7 +590,8 @@ impl World {
         self.slice().update_secs(id, frame_secs)
     }
 
-    /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no
+    /// `CClientExoApp::SetPaused` (0x005D6740): the game paused or not (the host's clock), `by_player` its byPlayer, recorded
+    /// in `UserPaused` (+0xE8, 0x005D69FA) when the state changes: a paused world updates no
     /// creature, so a command queued in a pause (the save's own: the module's GAMEMODE_CHANGE handler gives the party a
     /// Wait) begins when the game goes on, as the original's saves hold it queued.
     ///
@@ -605,26 +602,21 @@ impl World {
     /// over a pause the player lifted no longer unpauses at its consume
     /// ([`crate::gui::tutorials::TutorialControl::consume_in`]). The explore and combat modes' own addition,
     /// `StopIfNoInput`, is the host's (steer.rs). What the change does to the sound (the `OnGamePause` duck and the
-    /// speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::set_paused`], which the host
-    /// gives this flag as it changes.
+    /// speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::pause_changed`], which the host
+    /// gives each change told ([`PauseChanged`]).
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while
     /// the tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is
     /// false (the popup is refreshed instead, 0x005D68F1: [`crate::gui::tutorials::refresh_popup`]). The one exception
     /// is the player's own unpause for a step that waits for it,
     /// [`crate::gui::tutorials::user_set_paused`]: every other caller (`ToggleGamePause`, the dialogue,
-    /// the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first (0x005D6757)
+    /// the GUI and loading) passes byPlayer 0. A call that changes nothing is dropped first (0x005D6757)
     /// and answers true. The answer is whether the game is now as asked.
     ///
     /// This flag is the game's one pause: every caller of the exe's `SetPaused` calls this, and the host's world clock
-    /// follows it at the head of each frame, never the other way.
-    pub fn set_paused(&mut self, paused: bool) -> bool {
-        self.set_paused_by(paused, false)
-    }
-
-    /// `CClientExoApp::SetPaused(paused, byPlayer)` (0x005D6740): sets the pause state and records `byPlayer` in
-    /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes.
-    pub(crate) fn set_paused_by(&mut self, paused: bool, by_player: bool) -> bool {
+    /// follows it at the head of each frame, never the other way. Its parts: the player's unpause of a training step
+    /// ([`crate::gui::tutorials::user_set_paused`]) and the sound's share, from [`PauseChanged`].
+    pub fn set_paused(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused() == paused {
             return true;
         }
@@ -637,7 +629,7 @@ impl World {
     }
 
     /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has
-    /// let it.
+    /// let it, and told the host with the mode then current ([`PauseChanged`]).
     pub(crate) fn apply_paused(&mut self, paused: bool, by_player: bool) {
         let clock = self.clock_mut();
         clock.set_world_clocks_stopped(paused);
@@ -646,6 +638,8 @@ impl World {
         if !paused {
             self.interface_mut().tutorials.paused = false;
         }
+        let mode = self.game_mode_controller().mode();
+        self.0.trigger(PauseChanged { paused, mode });
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -685,4 +679,14 @@ impl World {
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
         self.clock().timer_after(seconds)
     }
+}
+
+/// A `CClientExoApp::SetPaused` (0x005D6740) that changed the pause, with the mode current at the call, triggered at the
+/// change: the host's observers carry out its effects inside the call, as the exe does, the mode told
+/// (`GameModeExplore::OnPausedChanged` 0x0070B950, the steering stopped on an unpause) and the sound (the `OnGamePause`
+/// duck and the speech categories, 0x005D67E8..0x005D69CF, [`crate::audio::ducking::Ducking::pause_changed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::event::Event)]
+pub struct PauseChanged {
+    pub paused: bool,
+    pub mode: crate::gui::GameMode,
 }

@@ -1,13 +1,12 @@
 //! The performer's weapons: drawn and sheathed, the stance played, moved between hand and back.
 
-use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
-use crate::scripting::performer::combat_moves::play_overlay_animation;
-use crate::scripting::performer::{BLEND, Performer};
+use crate::scripting::performer::Performer;
+use crate::scripting::performer::combat_moves::play_overlay_for_weapons;
 use bevy::prelude::*;
-use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::CommandData;
+use paragon_core::world::game::Data;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -17,7 +16,7 @@ pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i
     let _phase = paragon_assets::profile::phase("weapon_events");
     let mut events: Vec<(f32, i32)> = crate::scripting::performer::clips::clip_events(install, file)
         .unwrap_or_default()
-        .into_iter()
+        .iter()
         .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)
         .map(|e| (e.time as f32, e.id as i32))
         .collect();
@@ -33,10 +32,8 @@ pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i
 /// and plays its unarmed row 110 or 111 where it has one (`paragon_core::game::performing::draw_or_sheathe_step`).
 pub(in crate::scripting) fn sheathing(
     world: &mut paragon_core::world::World,
+    data: &dyn Data,
     performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    transitions: &mut ClipSet,
-    rows: &mut PlayingRows,
     object: u32,
     command: &CommandData,
     now: f32,
@@ -52,133 +49,72 @@ pub(in crate::scripting) fn sheathing(
         return None; // RET 0x007A298A
     }
     let drawn = paragon_core::game::performing::sheathing_drawn(command, was);
-    // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has
-    // weight.
-    let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
-    if paragon_core::game::performing::stance_already(drawn, was, overlay) {
-        return None; // RET 0x007A298A
-    }
-    // CALL 0x007A2883
-    play_stance(
-        world,
-        performer,
-        player,
-        transitions,
-        rows,
-        object,
-        drawn,
-        combat_state,
-        now,
-    )
+    play_stance(world, data, performer, object, drawn, now)
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon
 /// style begun, its length answered; none for a creature with no such clip.
 pub(in crate::scripting) fn play_stance(
     world: &mut paragon_core::world::World,
+    data: &dyn Data,
     performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    transitions: &mut ClipSet,
-    rows: &mut PlayingRows,
     object: u32,
     drawn: bool,
-    combat_state: paragon_core::game::combat::combat_data::CombatState,
     now: f32,
 ) -> Option<f32> {
-    // `HasAnimation` (0x00694E70, 0x007A2893 and 0x007A2944): the clip cache holds a clip for each row the creature
-    // has.
-    let step = paragon_core::game::performing::draw_or_sheathe_step(drawn, combat_state, |row| {
+    use paragon_core::game::performing::StanceStep;
+    let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
+    let step = paragon_core::game::performing::play_stance(world, data, object, drawn, overlay, |row| {
         performer.clips.contains_key(&row)
-    });
-    // The row's own clip puts the temporary trees' removal at the back of the list (0x007A28CB).
-    paragon_core::game::carry_out::queue_temporary_trees_removal(world, object, step);
-    // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0).
-    let play = |performer: &mut Performer,
-                player: &mut AnimationPlayer,
-                transitions: &mut ClipSet,
-                rows: &mut PlayingRows,
-                row: i32| {
-        if paragon_core::game::performing::combat_trees_asked_by(row).is_some() {
-            performer.stance_wanted = drawn;
-        }
-        let (node, seconds) = performer.clips.get(&row).copied()?;
-        transitions.play(rows, player, row, node, BLEND);
-        // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and
-        // the unarmed row's): its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7,
-        // 0x00694FE0), the clip's last fifth left to the animation's own end. Vanilla's quick draw (1.133 s clip) ends
-        // its command 0.93 s in, Eluvian 2026-11-04.
-        Some((paragon_core::game::performing::stance_step(seconds), row))
-    };
-    match step {
-        paragon_core::game::performing::StanceStep::Clip(row) => {
-            let (seconds, _) = play(performer, player, transitions, rows, row)?;
-            // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by
-            // them.
+    })?;
+    let row = match step {
+        StanceStep::Clip(row) => {
             performer.drawing = Some((now, row, 0));
-            Some(seconds)
+            row
         }
-        paragon_core::game::performing::StanceStep::Hands { unarmed } => {
-            // 0x007A28E8: both hands' bytes change at once, and no weapon is moved (`SetWeaponsDrawn(.., 0)`).
-            if let Some(o) = world.creature_mut(object) {
-                o.combat
-                    .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
-            }
-            if let Some(row) = unarmed {
-                play(performer, player, transitions, rows, row).map(|(seconds, _)| seconds)
-            } else {
-                // 0x007A296D: `SetCombatTrees(!drawn)`.
-                performer.stance_wanted = drawn;
-                None
-            }
+        StanceStep::Hands { unarmed: Some(row) } => row,
+        StanceStep::Hands { unarmed: None } => {
+            // 0x007A296D: without a clip there is no play to switch the trees.
+            performer.stance_wanted = drawn;
+            return None;
         }
-    }
+    };
+    // Flag 3 leaves the clip's last fifth to its own end (0x007A44AE).
+    Some(paragon_core::game::performing::stance_step(
+        performer.clips.get(&row)?.1,
+    ))
 }
 
 /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as `Drive` (0x007A8C20) calls it on its
-/// first run: a `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where
+/// first run, a walk on its first (core's `CommandHost::set_weapon_state`) and a use's conjure (`CarrierHost::
+/// overlay_stance`): a `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where
 /// the movement controller's combat flag (`CCCreature` +0xB29, +0xF9 of the controller at +0xA30: `stance_wanted`)
 /// already is, nothing where the creature has a weapon set (`CCCombatData` +0x1C, not `s_weaponSetNone`, -1), else the
 /// combat trees follow (`SetCombatTrees` 0x006A7F30). With them not as asked, the overlay: row 108 or 109 on the upper
 /// body at a 3.0 blend, no command, the weapons moving at its events; with no such clip the combat trees change at
 /// once.
 pub(crate) fn set_weapon_state(
-    world: &paragon_core::world::World,
-    performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    object: u32,
-    mode: i32,
-    now: f32,
-) {
-    let Some(creature) = world.creature(object) else {
-        return;
-    };
-    set_weapon_state_with(creature, performer, player, mode, |performer, player, wanted| {
-        play_overlay_animation(world, performer, player, object, wanted, now);
-    });
-}
-
-fn set_weapon_state_with(
     creature: &CreatureData,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
     mode: i32,
-    play_overlay: impl FnOnce(&mut Performer, &mut AnimationPlayer, bool),
+    now: f32,
 ) {
     // 0x007A4FBD: a mode of 0 returns; 0x007A4FC8: 2 sheathes.
     let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) else {
         return;
     };
-    if creature.combat.weapons_drawn() != wanted {
+    let drawn = creature.combat.weapons_drawn();
+    if drawn != wanted {
         // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played
-        // over the legs unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by
+        // over the legs unless `PlayOverlayAnimation` declines (0x007A5013, 3.0 blend, not forced); the combat trees by
         // `overlay_path_trees` (0x007A5002, 0x007A502E, 0x007A5036). A declined overlay changes nothing.
-        let in_combat = creature.combat.is_in_combat();
+        let in_combat = creature.combat.state().is_in_combat();
         let has_clip = performer
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));
-        // The `PlayOverlayAnimation` call (0x007A5013, 3.0 blend, not forced) is the clip's play.
         if has_clip {
-            play_overlay(performer, player, wanted);
+            play_overlay_for_weapons(performer, player, drawn, wanted, now);
         }
         if let Some(on) = paragon_core::game::performing::overlay_path_trees(has_clip, in_combat, wanted) {
             performer.stance_wanted = on;
@@ -290,10 +226,10 @@ mod figure_tests {
     use crate::scripting::commands::stance;
     use crate::scripting::performer::combat_moves::additive_animations;
     use crate::scripting::performer::mode_trees::apply_mode_trees;
-    use crate::scripting::performer::play_rows::{PlayRow, ReplayRow};
     use crate::scripting::performer::tests_support::{creature, hands, set};
     use crate::world::level::Weapons;
     use bevy::platform::collections::HashMap;
+    use paragon_core::animation::play::RowPlay;
     use paragon_core::game::combat::combat_data::DrawnHand;
 
     use super::*;
@@ -310,9 +246,7 @@ mod figure_tests {
     ) -> (App, Entity, u32) {
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
-        app.add_message::<ReplayRow>()
-            .add_message::<PlayRow>()
-            .add_systems(Update, systems);
+        app.add_message::<RowPlay>().add_systems(Update, systems);
         let (entity, id) = creature(&mut app);
         if turn {
             app.insert_resource(crate::scripting::world_pass::PassCreature {
@@ -337,12 +271,60 @@ mod figure_tests {
         );
         let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
         let creature = world.get::<CreatureData>(object).unwrap();
-        let drawn = creature.combat.weapons_drawn();
-        set_weapon_state_with(creature, &mut performer, &mut player, 1, |performer, player, wanted| {
-            crate::scripting::performer::combat_moves::play_overlay_for_weapons(performer, player, drawn, wanted, 0.0);
-        });
+        set_weapon_state(creature, &mut performer, &mut player, 1, 0.0);
         *world.get_mut::<Performer>(entity).unwrap() = performer;
         *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
+    }
+
+    /// DrawOrSheathe (0x007A26E0) uses PlayAnimation (0x007A4390). Its Play resets root motion at
+    /// the creature's position and tells the body to show the row exactly once, even for the fallback.
+    #[test]
+    fn a_full_draw_rebases_the_root_and_enters_combat_trees() {
+        use crate::scripting::performer::play_rows::show_played;
+        use crate::scripting::rules;
+        use paragon_core::animation::play::Played;
+        use paragon_core::math::Vec3 as CoreVec3;
+        for row in [100, 110] {
+            let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+            app.init_resource::<crate::scripting::performer::play_rows::Shown>()
+                .add_message::<Played>()
+                .add_systems(Update, show_played);
+            hands(&mut app, id, false);
+            let node = AnimationNodeIndex::new(2);
+            let mut body = Performer::new(AnimationNodeIndex::new(1), HashMap::default());
+            body.clips.insert(row, (node, 1.0));
+            app.world_mut()
+                .get_mut::<Performer>(drawing)
+                .unwrap()
+                .borrowed_clips
+                .insert(row, (node, 1.0));
+            rules::with_tables(app.world_mut(), |game| {
+                game.world
+                    .creature_mut(id)
+                    .unwrap()
+                    .root_motion
+                    .play(None, CoreVec3::Y, CoreVec3::Y, 1.0);
+                let draw = CommandData {
+                    ints: vec![1],
+                    ..default()
+                };
+                assert_eq!(sheathing(game.world, game.tables, &mut body, id, &draw, 0.0), Some(0.8));
+                assert_eq!(game.world.creature(id).unwrap().root_motion.origin(), CoreVec3::ZERO);
+                assert_eq!(body.drawing.is_some(), row == 100);
+            });
+            app.update();
+            let w = rules::rules(app.world());
+            let rows = w.playing_rows(id).unwrap();
+            assert_eq!((rows.plays(), rows.current()), (1, row));
+            assert!(app.world().get::<Performer>(drawing).unwrap().stance_wanted);
+            assert!(
+                app.world()
+                    .get::<AnimationPlayer>(drawing)
+                    .unwrap()
+                    .animation(node)
+                    .is_some()
+            );
+        }
     }
 
     /// A shield (slot 4) hung on the figure's sheathed node, drawn on its drawn node.
@@ -389,6 +371,34 @@ mod figure_tests {
         );
         assert!(app.world().get::<Weapons>(drawn.figure).is_some());
         assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    /// `SetCombatTrees` (0x006A7F30) has no dead test: a `LeaveCombat` (0x006ABBF0) that reaches it on a creature
+    /// already at 0 health swaps its trees back as on a living one, so a beast that died in combat and lives again
+    /// stands and runs out of combat in its exploring trees, its combat state 0.
+    #[test]
+    fn a_dead_creature_leaves_its_combat_trees() {
+        let (mut app, entity, id) = creature_app(stance, true);
+        app.update();
+        app.world_mut().get_mut::<Performer>(entity).unwrap().stance_wanted = true;
+        let world = app.world_mut();
+        let object = world
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(id)
+            .unwrap();
+        crate::scripting::rules::rules_mut(world).store_property(
+            id,
+            paragon_core::game::combat::HEALTH,
+            paragon_core::world::properties::PropertyValue::Current,
+            0.0,
+        );
+        world
+            .entity_mut(object)
+            .insert(paragon_core::game::combat::combat_state::PendingCombatBody(vec![
+                paragon_core::game::combat::combat_state::BodyChange::Trees(false),
+            ]));
+        app.update();
+        assert!(!app.world().get::<Performer>(entity).unwrap().stance_wanted);
     }
 
     /// A draw on the move out of combat (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108): the

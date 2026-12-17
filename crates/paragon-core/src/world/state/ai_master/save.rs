@@ -1,6 +1,6 @@
 //! Save and load of the AI master's event queue.
 
-use super::{LOCATION_EVENT, SAVED_DATA_EVENTS, SAVED_PLAIN_EVENTS, SCRIPT_EVENT};
+use super::{LOCATION_EVENT, SAVED_DATA_EVENTS, SCRIPT_EVENT};
 use crate::scripting::events::{EventData, Queued};
 use crate::world::World;
 use crate::world::state::timer::DAY_MS;
@@ -92,8 +92,8 @@ impl World {
     /// call at 0x0064ABD9) with no time comparison, and each it does not deleted (slot 0 at 0x0064ABCD). Answers how
     /// many were kept.
     ///
-    /// The record's id alone decides (the switch at 0x0079C0F0): one of [`SAVED_PLAIN_EVENTS`] is read as its five base
-    /// fields, whatever else the record holds ([`World::restore_plain_event`]); one of [`SAVED_DATA_EVENTS`] with its
+    /// The record's id alone decides (the switch at 0x0079C0F0): one of [`super::SAVED_PLAIN_EVENTS`] is read as its five base
+    /// fields, whatever else the record holds ([`World::restore_plain_at`]); one of [`SAVED_DATA_EVENTS`] with its
     /// script event too, which is always kept (`ReadBaseFromSave` 0x0079BF60 and `CScriptEvent::ReadFromSave`
     /// 0x0069CDC0 both answer true), a record without that struct reading the constructor's event
     /// (`CScriptEvent::CScriptEvent` 0x0069BAC0: type 0, no creator or target, no script); any other id is deleted. The
@@ -121,33 +121,19 @@ impl World {
             // The pair is read as the file has it (`ReadBaseFromSave` 0x0079BF60): milliseconds outside a day stay so,
             // and the compare answers -2 for them (0x00A35BE0).
             let off = (!(0..DAY_MS).contains(&i64::from(record.time))).then_some(record.day);
-            if SAVED_PLAIN_EVENTS.contains(&record.id) {
-                if self.restore_plain_event(record.id, record.caller, record.target, at) {
-                    kept += 1;
-                    if let Some(last) = self.event_queue_mut().0.back_mut() {
-                        last.3 = off;
-                    }
-                }
+            if !SAVED_DATA_EVENTS.contains(&record.id) {
+                kept += usize::from(self.restore_plain_at(record.id, record.caller, record.target, at, off));
                 continue;
             }
-            if !SAVED_DATA_EVENTS.contains(&record.id) {
-                continue; // CAIEvent::ReadFromSave answers false: deleted at 0x0064ABCD
-            }
             let ReadScriptEvent { event, script } = record.data.unwrap_or_else(|| ReadScriptEvent {
-                event: crate::scripting::event_types::plain::empty(),
+                event: EventData::new(0),
                 script: None,
             });
-            let queued = Queued { at, event, script };
+            let mut queued = Queued { at, event, script };
             if record.id == LOCATION_EVENT {
-                self.restore_location_event(record.target, queued);
-            } else {
-                self.queue_restored(record.target, queued);
+                queued = Self::location_event(queued);
             }
-            // The record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads into the
-            // node's +0xC for every id), and its day where its milliseconds are outside a day.
-            if let Some(last) = self.event_queue_mut().0.back_mut() {
-                (last.2, last.3) = (record.caller, off);
-            }
+            self.append_restored(record.target, queued, record.caller, off);
             kept += 1;
         }
         kept

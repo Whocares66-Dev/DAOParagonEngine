@@ -1,10 +1,9 @@
-//! The plot script commands' own pops and pushes: a flag read and set by a script, a plot's names, its GUID by its
-//! resref, and a flag's reward.
+//! The script commands for reading and setting a party plot flag, finding a GUID by resref and looking up
+//! a reward. The name getters are covered by world/game/data_tests.rs.
 
 use super::*;
 use crate::scripting::commands::names::{
-    GET_PARTY_PLOT_FLAG, GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID,
-    GET_PLOT_RES_REF, SET_PARTY_PLOT_FLAG,
+    GET_PARTY_PLOT_FLAG, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, SET_PARTY_PLOT_FLAG,
 };
 use crate::scripting::value::Value::{Int as I, Object as O};
 
@@ -21,7 +20,8 @@ enum Named {
 }
 
 /// When GetPartyPlotFlag runs, the script command shall pop the object, the plot, the flag and, past three arguments,
-/// the call-script int, and push the plot manager's answer, whatever the object. [GetPartyPlotFlag 0x00660200:
+/// the call-script int, and push the plot manager's answer, whatever the object. The script hears the caller as
+/// owner (0x00660323, 0x00660329). [GetPartyPlotFlag 0x00660200:
 /// 0x00660255, 0x00660280, 0x006602BB, 0x006602C4, 0x006602D6, 0x0066030D, 0x00660337, 0x00660346]
 #[test]
 fn get_party_plot_flag_answers_the_party_plot_managers_flag() {
@@ -58,16 +58,15 @@ fn get_party_plot_flag_answers_the_party_plot_managers_flag() {
         };
         let mut args = vec![O(object), s(case.key), I(case.flag)];
         args.extend(case.call.map(I));
+        let caller = w.add(ObjectType::Creature, "who", "who", OBJECT_INVALID, Vec3::ZERO);
         let mut f = plot_game(&mut w, Some(&mut scripts));
-        let stack = run_command(&mut f, hero, GET_PARTY_PLOT_FLAG, &args);
+        let stack = run_command(&mut f, caller, GET_PARTY_PLOT_FLAG, &args);
         assert_eq!(stack, [I(case.answer)], "{}", case.name);
-        assert_eq!(
-            !f.game.printed().is_empty(),
-            case.heard,
-            "{}: {:?}",
-            case.name,
-            f.game.printed()
-        );
+        if case.heard {
+            assert_eq!(f.game.printed()[7], caller.to_string(), "{}", case.name);
+        } else {
+            assert!(f.game.printed().is_empty(), "{}: {:?}", case.name, f.game.printed());
+        }
     }
 }
 
@@ -106,85 +105,27 @@ fn get_party_plot_flag_fails_on_a_wrong_pop() {
     }
 }
 
-/// When GetPartyPlotFlag asks a plot script, the script command shall give the running script's caller as the owner,
-/// the event's object 0. [GetPartyPlotFlag 0x00660200: MOV EDX,[EDI+0x8] at 0x00660323, pushed at 0x00660329]
+/// SetPartyPlotFlag (0x0065FB90) pops the optional fifth argument only when present and
+/// asks the party's manager to set the flag (0x0075F7E0). It pushes no result.
 #[test]
-fn get_party_plot_flag_gives_the_caller_as_the_owner() {
-    let (mut w, mut scripts) = game();
-    let party = w.party();
-    let owner = w.add(
-        ObjectType::Creature,
-        "who",
-        "who",
-        OBJECT_INVALID,
-        crate::math::Vec3::ZERO,
-    );
-    let mut f = plot_game(&mut w, Some(&mut scripts));
-    run_command(&mut f, owner, GET_PARTY_PLOT_FLAG, &[O(party), s(QUEST), I(256), I(0)]);
-    assert_eq!(f.game.printed()[7], owner.to_string());
-}
-
-/// When a script sets a flag or asks a plot's names, the script command shall pop its arguments and push the plot's
-/// flag name, its name's string id or its resref, SetPartyPlotFlag nothing. [SetPartyPlotFlag 0x0065FB90;
-/// GetPlotFlagName 0x0065FFB0 over GetFlagName 0x0075F420; GetPlotEntryName 0x00660390; GetPlotResRef 0x0065FD30 over
-/// 0x0075F070]
-#[test]
-fn the_plot_commands_set_a_flag_and_answer_a_plots_names() {
-    struct Case {
-        name: &'static str,
-        command: u16,
-        args: Vec<Value>,
-        stack: Vec<Value>,
+fn set_party_plot_flag_stores_nonzero_as_true_and_pushes_nothing() {
+    for (key, flag, value, call, stored, heard) in [
+        (QUEST, 0, 1, Some(0), true, false),
+        (QUEST, 0, 5, None, true, false),
+        (QUEST, 0, -1, Some(1), true, true),
+        ("nope", 6, 1, Some(0), false, false),
+    ] {
+        let (mut w, mut scripts) = game();
+        let hero = w.hero();
+        let object = if key == QUEST { w.party() } else { OBJECT_INVALID };
+        let mut args = vec![O(object), s(key), I(flag), I(value)];
+        args.extend(call.map(I));
+        let mut f = plot_game(&mut w, Some(&mut scripts));
+        let stack = run_command(&mut f, hero, SET_PARTY_PLOT_FLAG, &args);
+        assert!(stack.is_empty(), "{args:?}");
+        assert_eq!(!f.game.printed().is_empty(), heard, "{args:?}");
+        assert_eq!(read(&mut w, key, flag), stored, "{args:?}");
     }
-    let (mut w, mut scripts) = game();
-    let (hero, party) = (w.hero(), w.party());
-    let cases = [
-        Case {
-            name: "SetPartyPlotFlag",
-            command: SET_PARTY_PLOT_FLAG,
-            args: vec![O(party), s(QUEST), I(0), I(1), I(0)],
-            stack: vec![],
-        },
-        Case {
-            name: "GetPlotFlagName",
-            command: GET_PLOT_FLAG_NAME,
-            args: vec![s(QUEST), I(256)],
-            stack: vec![s("FLAG_256")],
-        },
-        Case {
-            name: "GetPlotEntryName",
-            command: GET_PLOT_ENTRY_NAME,
-            args: vec![s(QUEST)],
-            stack: vec![I(10)],
-        },
-        Case {
-            name: "GetPlotResRef",
-            command: GET_PLOT_RES_REF,
-            args: vec![s(QUEST)],
-            stack: vec![s("quest")],
-        },
-    ];
-    for case in cases {
-        let stack = run_command(
-            &mut plot_game(&mut w, Some(&mut scripts)),
-            hero,
-            case.command,
-            &case.args,
-        );
-        assert_eq!(stack, case.stack, "{}", case.name);
-    }
-    assert!(read(&mut w, QUEST, 0), "SetPartyPlotFlag set the flag");
-    let mut f = plot_game(&mut w, Some(&mut scripts));
-    run_command(
-        &mut f,
-        hero,
-        SET_PARTY_PLOT_FLAG,
-        &[O(OBJECT_INVALID), s("nope"), I(6), I(1), I(0)],
-    );
-    assert!(
-        f.game.printed().is_empty() && !read(&mut w, "nope", 6),
-        "a plot not known: nothing"
-    );
 }
 
 /// When GetPlotGUID runs with a party, the script command shall pop one string and push the GUID of the plot whose

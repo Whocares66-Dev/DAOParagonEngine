@@ -122,7 +122,7 @@ impl LevelLights {
     /// A figure's first lights at a place in game space: the layout lamps and probe that reach its body.
     /// Figure lamp indices start at `fills_from` in the loader's lamps.
     pub(super) fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
-        let room = crate::movement::ground::walk_scene().map(|g| g.room_at(at.to_array()));
+        let room = crate::movement::ground::current().map(|g| g.room_at(at.to_array()));
         let (lamps, figure_roles, probe) = self.scene.figure_choice(at, room, fills_from);
         ObjectLighting {
             lamps,
@@ -146,7 +146,7 @@ impl LevelLights {
         let (room, second_room) = match rooms {
             Some((a, b)) if a >= 0 && b >= 0 && a != b => (Some(a), Some(b)),
             _ => (
-                crate::movement::ground::walk_scene().map(|g| g.room_at(centre.to_array())),
+                crate::movement::ground::current().map(|g| g.room_at(centre.to_array())),
                 None,
             ),
         };

@@ -215,6 +215,30 @@ fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
+/// The event a name is (`ParseFBEffectEvent` 0x00455980), compared without case: [`Event::Other`] (11) for a name it
+/// does not know. A frame effect's stage (`ReadElementAttributes` 0x00469E60) and a submission program's `trigger`
+/// (`ParseTrigger` 0x00473360) both ask it. There is no 4.
+pub fn event_named(name: &str) -> Event {
+    const NAMES: [(&str, Event); 12] = [
+        ("start", Event::Start),
+        ("stop", Event::Stop),
+        ("beginframe", Event::BeginFrame),
+        ("endframe", Event::EndFrame),
+        ("staticgeomstart", Event::StaticGeomStart),
+        ("staticgeom_start", Event::StaticGeomStart),
+        ("staticgeomend", Event::StaticGeomEnd),
+        ("staticgeom_end", Event::StaticGeomEnd),
+        ("motiongeometrystart", Event::MotionGeometryStart),
+        ("motiongeometryend", Event::MotionGeometryEnd),
+        ("distortionmaskend", Event::DistortionMaskEnd),
+        ("userdefined", Event::UserDefined),
+    ];
+    NAMES
+        .iter()
+        .find(|(text, _)| same(name, text))
+        .map_or(Event::Other, |(_, event)| *event)
+}
+
 /// `_wtoi`: leading blanks, a sign, digits; anything else is 0.
 fn atoi(text: &str) -> i32 {
     let b = text.as_bytes();

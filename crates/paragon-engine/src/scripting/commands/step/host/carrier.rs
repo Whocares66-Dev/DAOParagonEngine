@@ -9,12 +9,11 @@ use crate::scripting::performer::Performer;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::Game;
-use paragon_core::game::approach::Approach;
 use paragon_core::game::carrier::{Blend, CarrierHost};
 use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::game::combat::attack::line_of_sight::SightRay;
 use paragon_core::game::swing::carry_out::AttackHost;
-use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
+use paragon_core::math::Vec3 as CoreVec3;
 
 /// The animation state an attack or ability carrier reads and can change while it runs rules or scripts.
 /// The drawing remains readable in Bevy during the call. Only the carrier's edits are applied afterward.
@@ -34,7 +33,6 @@ impl CarrierAnimation {
         let mut performer = Performer::new(source.pause, Default::default());
         performer.clips.clone_from(&source.clips);
         performer.kinds.clone_from(&source.kinds);
-        performer.cast_events.clone_from(&source.cast_events);
         performer.walk = source.walk;
         performer.run = source.run;
         performer.stance_wanted = source.stance_wanted;
@@ -105,10 +103,8 @@ impl CommandBody<'_> {
         let mut animation = CarrierAnimation::read(world, self.entity, self.holder)?;
         let seconds = crate::scripting::performer::weapons::sheathing(
             world,
+            &crate::scripting::install_data::InstallData::new(self.install, self.talks),
             &mut animation.performer,
-            &mut animation.player,
-            &mut animation.transitions,
-            &mut animation.rows,
             object,
             command,
             now,
@@ -140,7 +136,6 @@ macro_rules! with_carrier {
         let mut carrier = Carrier {
             host: Host {
                 ground: $step.ground,
-                focus: $step.focus,
                 now: $now,
                 ms: $ms,
                 install: $step.install,
@@ -173,17 +168,7 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn AttackHost),
     ) {
-        with_carrier!(
-            self,
-            game,
-            now,
-            ms,
-            Shown {
-                shots: self.shots,
-                motions: self.motions
-            },
-            run
-        );
+        with_carrier!(self, game, now, ms, Shown { motions: self.motions }, run);
     }
 
     pub(super) fn use_ability(
@@ -227,27 +212,6 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
         fn shot_sight([&] self, ray: Option<SightRay>, target: u32) -> bool;
         fn point_sight([&] self, ray: SightRay) -> bool;
-        fn ranged_goal([&mut] self, f: &mut paragon_core::game::Game<'_>, object: u32, here: CoreVec2, place: CoreVec3, most: f32, least: f32) -> CoreVec2;
-    }
-
-    fn drop_path(&mut self) {
-        *self.walker_changed |= !self.host.body.walker.path.is_empty() || self.host.body.walker.next != 0;
-        self.host.drop_path();
-    }
-
-    fn walk(
-        &mut self,
-        game: &mut Game<'_>,
-        approach: &mut Approach,
-        object: u32,
-        goal: CoreVec2,
-        look_ahead: bool,
-        stop_left: f32,
-        runs: bool,
-    ) -> Option<i32> {
-        *self.walker_changed = true;
-        self.host
-            .walk(game, approach, object, goal, look_ahead, stop_left, runs)
     }
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
@@ -264,7 +228,6 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
 impl UseHost for Carrier<'_, '_, ()> {
     delegate! {
         fn plays_clips([&] self) -> bool;
-        fn play_at_speed([&mut] self, row: i32, speed: f32);
         fn own_cast_timing([&] self, world: &RulesWorld, object: u32, row: i32) -> Option<OwnCast>;
         fn cast_command_seconds([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
         fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
@@ -285,25 +248,17 @@ impl UseHost for Carrier<'_, '_, ()> {
         self.host.drop_walk();
     }
 
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
+    fn hand_back(&mut self, until: Option<(f32, i32)>) {
         *self.walker_changed = true;
         *self.next_changed = true;
-        self.host.hand_back(finished, until);
+        self.host.hand_back(until);
     }
 }
 
 impl AttackHost for Carrier<'_, '_, Shown<'_>> {
     delegate! {
-        fn play_at([&mut] self, row: i32, speed: f32, fade: Option<f32>);
-        fn play_pause([&mut] self);
         fn built_dual_wield([&] self) -> bool;
         fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
-        fn arrow_launched([&mut] self, shooter: u32, target: u32, row: i32, from: CoreVec3, to: CoreVec3, seconds: f32);
-    }
-
-    fn stop_movement(&mut self) {
-        *self.walker_changed = true;
-        self.host.stop_movement();
     }
 
     fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {

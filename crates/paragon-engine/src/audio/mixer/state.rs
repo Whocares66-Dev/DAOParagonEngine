@@ -3,11 +3,10 @@
 use super::voice::{Entry, State};
 use super::{Spatial, VoiceId, VoiceSpec, Volumes};
 use crate::audio::reverb::ReverbBuses;
-use crate::audio::soundbank::{AudioRng, EventRef, SoundBank};
+use crate::audio::soundbank::{AudioRng, SoundBank};
 use bevy::prelude::*;
 #[cfg(test)]
 use paragon_core::audio::categories::category_is_paused;
-use paragon_core::audio::categories::parent_category;
 use paragon_core::audio::ducking::CategoryDucking;
 use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
 use paragon_core::audio::mixer::{SoundSettings, voice_position_ms};
@@ -30,6 +29,13 @@ pub struct Mixer {
     pub off: bool,
     /// The ducks on the categories now (ducking.rs), by lower-case name: the gain a category's voices are given.
     pub ducks: HashMap<String, f32>,
+    /// The ducks' pitches on the categories now (ducking.rs, `SetCategory` 0x005C3A80's pitch), by lower-case name.
+    pub pitches: HashMap<String, f32>,
+    /// The `audio_categories` project's category tree (`AddCategory` 0x005C4980), loaded with the project.
+    pub categories: paragon_core::audio::categories::CategoryTree,
+    /// The options' `UseStereoSound` as the start gave it (`SoundManager::Initialize`'s `forceStereo`, which
+    /// [`paragon_core::audio::voice::speaker_mode`] reads).
+    pub force_stereo: bool,
     /// The event instances of the ambient VO categories counted at the end of the last frame (the manager's +0x58,
     /// recounted by 0x005BD880 each frame, [`paragon_core::audio::voice::update_ambient_vo_count`]), which the start of another is judged
     /// against ([`Mixer::refuses_ambient_vo`]).
@@ -41,13 +47,14 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice
     /// of one does not move on, whether it began before the pause or after.
     pub(super) paused_categories: HashSet<String>,
-    /// Only instances with pause orders need an entry. A silent timeline also has an instance ID.
-    pub(super) instance_pauses: BTreeMap<VoiceId, Vec<String>>,
+    /// The event instances, by their first voice or silent timeline ([`Mixer::on_start`]).
+    pub(super) instances: BTreeMap<VoiceId, super::events::Instance>,
+    /// The instances registered for their event's playback limit, by the path they were asked by (the manager's map at
+    /// +0xB8: `Resolve` 0x005BA530 appends, `~SoundEventInstance` 0x005BA350 removes), each group in the order the
+    /// last [`Mixer::update_playback_limits`] sorted it to.
+    pub(super) limit_groups: BTreeMap<String, Vec<VoiceId>>,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
-    /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which
-    /// stands for the instance: their ducks run while it sounds (ducking.rs).
-    pub(super) ducking: Vec<(VoiceId, EventRef)>,
     /// The tracks the events started since the last frame hand the music controller ([`Mixer::on_start`],
     /// `paragon_core::audio::event::start_track`), taken by gamesound.rs.
     pub(super) music: Vec<paragon_core::audio::event::MusicOrder>,
@@ -57,8 +64,12 @@ pub struct Mixer {
     /// Authored linear base volumes from `audio_categories.fev` (parent × child, lower-case name; e.g. `voambient_ss`
     /// at 0.708 / -3 dB).
     pub category_volumes: HashMap<String, f32>,
-    /// Per-mixer PRNG stream for wave picks, spawn waits, and occlusion rolls.
+    /// Per-mixer PRNG stream for wave picks and spawn waits.
     pub rng: AudioRng,
+    /// The projects the manager holds (`SoundProjectMap`, +0x94), each with its holders' count and its sound sets'
+    /// shuffle bags: a creature's set (`SetSoundSet` 0x006BD0E0), an instance its pin keeps (`PinProject`
+    /// 0x005BAF30).
+    pub(crate) projects: paragon_core::audio::sound_set::SoundSetBags,
 }
 
 /// The settings of an install's `sound_settings` table ([`SoundSettings`]).
@@ -72,15 +83,20 @@ pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
             .worksheet_cell(table, row, "Value")
             .ok()
             .and_then(|c| c.number())
+            .map(|v| v as f32)
     };
-    // Row 1 of INTERNAL_TABLE is the virtual channels (0x005B5F20); row 14 into +0x2C and row 17 into +0x38.
-    SoundSettings::from_values(
-        value(TABLE, 0),
-        value(TABLE, 1),
-        value(INTERNAL_TABLE, 1),
-        value(TABLE, 14),
-        value(TABLE, 17),
-    )
+    // Internal rows 0 and 1 are the real and total channel counts (0x005B5F20).
+    SoundSettings {
+        limit_surround_51: value(TABLE, 20).is_some_and(|v| v > 0.0),
+        ..SoundSettings::from_values(
+            value(TABLE, 0),
+            value(TABLE, 1),
+            value(INTERNAL_TABLE, 0),
+            value(INTERNAL_TABLE, 1),
+            value(TABLE, 14),
+            value(TABLE, 17),
+        )
+    }
 }
 
 impl Mixer {
@@ -96,17 +112,21 @@ impl Mixer {
             voices: BTreeMap::new(),
             off,
             ducks: Default::default(),
+            pitches: Default::default(),
+            categories: Default::default(),
+            force_stereo: false,
             ambient_vo: 0,
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
-            instance_pauses: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            limit_groups: BTreeMap::new(),
             mode: GameMode::default(),
-            ducking: Vec::new(),
             music: Vec::new(),
             category_ducking: CategoryDucking::default(),
             category_volumes: HashMap::new(),
             rng: AudioRng::default(),
+            projects: Default::default(),
         }
     }
 
@@ -185,7 +205,7 @@ impl Mixer {
     /// Whether a category is held: paused itself or under a paused parent.
     #[cfg(test)]
     pub(super) fn category_held(&self, category: &str) -> bool {
-        category_is_paused(category, |c| self.paused_categories.contains(c))
+        category_is_paused(category, &self.categories, |c| self.paused_categories.contains(c))
     }
 
     /// Whether the voice's category is held (tests).
@@ -226,35 +246,29 @@ impl Mixer {
         }
     }
 
-    /// Every started spatial voice (both loading and live, skipping dormant timeline layers) with its occlusion and
-    /// the gain it has before distance and occlusion: its volume, its fade, its category's options volume and duck
-    /// (occlusion.rs). Visiting `State::Loading` voices ensures newly started spatial sounds are ray-tested on frame 1
-    /// before playback begins, preventing a 1-frame un-occluded pop.
-    pub fn each_spatial(
-        &mut self,
-        volumes: &Volumes,
-        mut f: impl FnMut(&Spatial, &mut OcclusionState, f32, &mut AudioRng),
-    ) {
-        for e in self.voices.values_mut() {
-            let fade = match &e.state {
-                State::Live(l) => l.fade,
-                State::Loading(_) => {
-                    if e.spec.fade_in > 0.0 {
-                        0.0
-                    } else {
-                        1.0
-                    }
-                }
-                State::Dormant => continue,
-            };
-            if let Some(s) = &e.spec.spatial {
-                let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
-                f(
-                    s,
-                    &mut e.occlusion,
-                    e.spec.gain * e.modulation.gain * fade * category,
-                    &mut self.rng,
-                );
+    /// TestOcclusion (0x005B7220) samples the first active layer, including a loading one so the
+    /// first frame is already occluded. All layers share the event's smoothing and first-test flag.
+    pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
+        let frame = super::voice::CategoryFrame {
+            ducks: &self.ducks,
+            pitches: &self.pitches,
+            volumes: &self.category_volumes,
+            paused: &self.paused_categories,
+            tree: &self.categories,
+        };
+        for (&id, instance) in &mut self.instances {
+            let layers = self.voices.range(id..).map(|(_, e)| e).take_while(|e| e.instance == id);
+            for e in layers {
+                let Some(spatial) = &e.spec.spatial else { continue };
+                let fade = match &e.state {
+                    State::Live(l) => l.fade,
+                    State::Loading(_) if e.spec.fade_in > 0.0 => 0.0,
+                    State::Loading(_) => 1.0,
+                    State::Dormant => continue,
+                };
+                let gain = e.spec.gain * e.modulation.gain * fade * e.category_gain(volumes, &frame);
+                f(spatial, &mut instance.occlusion, gain);
+                break;
             }
         }
     }
@@ -270,7 +284,7 @@ impl Mixer {
         id
     }
 
-    pub(super) fn reserve(&mut self, spec: VoiceSpec, start: bool) -> VoiceId {
+    pub(super) fn reserve(&mut self, mut spec: VoiceSpec, start: bool) -> VoiceId {
         let id = self.allocate_id();
         if self.off {
             return id;
@@ -280,25 +294,18 @@ impl Mixer {
         } else {
             State::Dormant
         };
+        // A single key for authored volumes, gains, pitches and pauses. The instance keeps the FEV spelling.
+        spec.category.make_ascii_lowercase();
         self.voices.insert(
             id,
             Entry {
-                parent_category: parent_category(&spec.category),
-                pause_key: spec
-                    .category
-                    .bytes()
-                    .any(|c| c.is_ascii_uppercase())
-                    .then(|| spec.category.to_ascii_lowercase()),
                 spec,
-                occlusion: OcclusionState::default(),
                 state,
                 modulation: Default::default(),
                 stop_after: None,
-                event: None,
                 instance: id,
                 paused: false,
                 volume: 1.0,
-                counted: None,
                 limit: None,
                 limited: false,
             },
@@ -311,19 +318,10 @@ impl Mixer {
         self.voices.contains_key(&id) || self.timelines.contains_key(&id)
     }
 
-    /// Fades the voice out over `secs` and ends it.
+    /// ReleaseClipAttachments (0x00A603C0) stops the FMOD event directly. A clip release
+    /// overrides every layer's fade while the instance keeps its orders until playback ends.
     pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
-        if let Some(e) = self.voices.get_mut(&id) {
-            e.fade_out(secs);
-        } else if self.timelines.remove(&id).is_some() {
-            self.end_voice(id);
-        }
-    }
-
-    /// Ends the voice at once.
-    pub fn stop(&mut self, id: VoiceId) {
-        self.count_stop(id);
-        self.fade_out(id, 0.0);
+        self.fade_layers(id, Some(secs));
     }
 
     /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB,
@@ -348,33 +346,27 @@ impl Mixer {
     }
 
     /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
-    /// [`paragon_core::audio::occlusion::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the
+    /// [`paragon_core::audio::occlusion::movement_instance_occludable`]'s (`PlayMovementSoundInstance` 0x006AA940, the
     /// instance's +0xBD), by whether its creature is the controlled one and its event's category. A voice heard as it
     /// is has no occlusion test.
     pub fn set_movement_instance_occludable(&mut self, id: VoiceId, controlled: bool) {
         if let Some(e) = self.voices.get_mut(&id)
             && let Some(s) = e.spec.spatial.as_mut()
         {
-            s.occludable = paragon_core::audio::occlusion::play_movement_sound_instance(controlled, &e.spec.category);
+            s.occludable = paragon_core::audio::occlusion::movement_instance_occludable(controlled, &e.spec.category);
         }
     }
 
-    /// Moves a voice that is heard from a place.
-    pub fn set_at(&mut self, id: VoiceId, at: Vec3) {
-        if let Some(e) = self.voices.get_mut(&id)
-            && let Some(s) = e.spec.spatial.as_mut()
-        {
+    /// FlushTransformToInstances (0x005B7710) moves every layer of the event together.
+    /// Set3DOrientation (0x005B67F0) also sets the cone axis when the emitter has a facing.
+    pub fn place_event(&mut self, id: VoiceId, at: Vec3, facing: Option<Vec3>) {
+        let direction =
+            facing.map(|axis| paragon_core::audio::voice::cone_direction(crate::vector::ToCore::core(axis)));
+        for s in self.instance_voices(id).filter_map(|e| e.spec.spatial.as_mut()) {
             s.at = at;
-        }
-    }
-
-    /// Sets the directional cone forward axis of a 3D voice (`SoundEventInstance::Set3DOrientation` 0x005B67F0,
-    /// `CContent_FMOD::Set3DOrientation` 0x005BF660).
-    pub fn set_orientation(&mut self, id: VoiceId, forward: Vec3) {
-        if let Some(e) = self.voices.get_mut(&id)
-            && let Some(s) = e.spec.spatial.as_mut()
-        {
-            s.cone.direction = paragon_core::audio::voice::cone_direction(crate::vector::ToCore::core(forward));
+            if let Some(direction) = direction {
+                s.cone.direction = direction;
+            }
         }
     }
 
@@ -382,7 +374,7 @@ impl Mixer {
     /// content (slot +0x8C), whose send follows it from the next frame
     /// ([`paragon_core::audio::reverb_groups::reverb_send`]).
     pub fn set_reverb_preset_name(&mut self, id: VoiceId, name: &str) {
-        if let Some(e) = self.voices.get_mut(&id) {
+        for e in self.instance_voices(id) {
             name.clone_into(&mut e.spec.reverb_preset);
         }
     }

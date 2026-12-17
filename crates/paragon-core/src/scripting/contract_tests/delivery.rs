@@ -590,7 +590,7 @@ fn an_event_delivered_now_runs_before_the_call_returns() {
     let hero = w.hero();
     w.script_state_mut(hero).unwrap().script = "rec".into();
     crate::test_support::install_scripts(&mut w, reporters(&["rec"]), None);
-    assert!(w.set_paused(true));
+    assert!(w.set_paused(true, false));
     w.take_delivered_now();
     w.deliver_now(hero, EventData::new(SCRIPTS_OWN), None);
     assert_eq!(

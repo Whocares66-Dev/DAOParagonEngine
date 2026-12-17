@@ -7,6 +7,8 @@
 //! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`), the fade
 //! 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
 //! `Decay(self, 1)` (the end) are one `step` with `atEnd` false or true.
+//!
+//! The corpse clock and its deadlines retain millisecond precision over long script-set delays.
 
 use crate::world::World;
 
@@ -55,12 +57,10 @@ impl Default for Decays {
 }
 
 impl Decays {
-    /// The total time a save keeps (SavegameCreatureTimeBeforeDecay, field 16499, whole milliseconds): kept where the
-    /// save the game was loaded from had one (`had`) or a script (command 702) has changed the default ([`TOTAL_MS`]),
-    /// else none.
-    pub fn saved_total(&self, had: bool) -> Option<i32> {
-        let total = self.total_ms as i32;
-        (had || total != TOTAL_MS as i32).then_some(total)
+    /// The total time a save keeps (SavegameCreatureTimeBeforeDecay, field 16499, whole milliseconds): written by every
+    /// save, the default ([`TOTAL_MS`]) too (`CCModule::WriteToSave` 0x005FEC00 sets the global's int unconditionally).
+    pub fn saved_total(&self) -> i32 {
+        self.total_ms as i32
     }
 
     /// A creature destroyed leaves the pending list (`~CCCreature` 0x006BAFE0: `VectorRemoveValue` 0x004E9640 at

@@ -227,7 +227,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         let e = &mut w.effects_mut(holder).unwrap().list[0];
         e.creator = ogre;
         e.engine.set_flags(vec![1, 1, 1]);
-        taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
+        taken_over_by_its_command(e, looping);
         assert!(!list_of(&w, holder)[0].took(Taken::Tree), "{case}: the tree");
         rule(&mut w, Some(&PAIR_ROWS), |f| {
             crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)

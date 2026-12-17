@@ -59,11 +59,6 @@ impl CombatData {
         self.state = state;
     }
 
-    /// `CCCreature::IsInCombat` (0x006A2580).
-    pub fn is_in_combat(&self) -> bool {
-        self.state.is_in_combat()
-    }
-
     /// The attack target (+0x04, `GetAttackTarget` 0x00655000, `[[creature+0xC60]+4]` at 0x00655063), none for -1.
     /// Nothing clears it at an attack's end: an enemy between two swings still has its target, which the AI's "being
     /// attacked by a melee attack" condition reads.
@@ -78,9 +73,14 @@ impl CombatData {
     }
 
     /// An ability's start writes its target once its checks pass (`Commands::UseAbilityStart` 0x00743F50, the store at
-    /// 0x00744204): `target`, except that a self-cast (`Some(user)`) or a ground-targeted cast (`None`, e.g. a
-    /// directional/AoE spell like Flame Blast) preserves the previous attack target so follow-up auto-targeted
-    /// abilities do not lose the current combat target.
+    /// 0x00744204): `target`, except that a self-cast (`Some(user)`, the compare at 0x007441F8) keeps the previous
+    /// attack target.
+    ///
+    /// Improvement over the exe (57cb3fd45): the exe writes -1 for a ground-targeted cast
+    /// (CSCommandHandler.cpp:1007-1011); Paragon keeps the previous attack target for one (`None`, a directional or
+    /// area spell like Flame Blast), so follow-up auto-targeted abilities do not lose the current combat target.
+    /// Pinned by `the_start_writes_the_attack_target_unless_on_itself_or_ground` and
+    /// `a_ground_cast_keeps_the_previous_attack_target`.
     pub fn ability_target_chosen(&mut self, user: u32, target: Option<u32>) {
         if let Some(target) = target
             && target != user
@@ -93,7 +93,7 @@ impl CombatData {
     /// (`in_party`, the creature's byte +0xC95, `InPartyByte`) that is not in combat is left with no target; anyone
     /// else keeps it.
     pub fn ability_ended(&mut self, in_party: bool) {
-        if in_party && !self.is_in_combat() {
+        if in_party && !self.state.is_in_combat() {
             self.attack_target = None;
         }
     }

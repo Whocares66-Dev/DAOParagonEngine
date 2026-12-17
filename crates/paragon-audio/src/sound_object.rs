@@ -34,7 +34,7 @@ pub struct SoundObjectState {
 }
 
 impl SoundObjectState {
-    /// The vtable +0x140 setter (0x007C2090; the ledger calls it `SetActive`, it sets the +0x4A2 flag): the area's load
+    /// `CCSoundObject::SetActive` (0x007C2090), the in-world setter at vtable +0x140. The area's load
     /// ends with it true for every sound object (0x0067C160), its teardown with it false. True makes the event if
     /// there is none; false stops the object and deletes the instance.
     pub fn set_in_world(&mut self, in_world: bool) -> InWorldOrder {
@@ -51,7 +51,7 @@ impl SoundObjectState {
         InWorldOrder::StopAndDelete
     }
 
-    /// `ForScript_PlaySoundObject` (0x007C20F0): with an event instance, the playing flag (+0x4A1) is set and the event
+    /// `CCSoundObject::Play` (0x007C20F0): with an event instance, the playing flag (+0x4A1) is set and the event
     /// started (the host's, again if it plays: no check); without one, nothing. Active (+0x4A0) is left as it is, so a
     /// script's play does not save the object as on. Whether the host has an event to start.
     pub fn play_sound_object(&mut self) -> bool {
@@ -61,7 +61,7 @@ impl SoundObjectState {
         self.has_instance
     }
 
-    /// `ForScript_StopSoundObject` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped;
+    /// `CCSoundObject::Stop` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped;
     /// Active is left set, so the tick ([`Self::ai_update_plays`]) starts an active object again. The flag is a latch:
     /// nothing else clears it, not an event ending or going out of earshot (FMOD's own). Whether the host has an event
     /// to stop.
@@ -73,18 +73,16 @@ impl SoundObjectState {
     }
 
     /// `CCSoundObject::SetActive` (0x007C2190): a changed value is kept and starts (`Play`) or stops (`Stop`) the
-    /// object; the same value does nothing.
+    /// instance if present. The same value does nothing.
     pub fn set_active(&mut self, active: bool) -> Option<ActiveOrder> {
         if active == self.active {
             return None;
         }
         self.active = active;
         if active {
-            self.play_sound_object();
-            Some(ActiveOrder::Play)
+            self.play_sound_object().then_some(ActiveOrder::Play)
         } else {
-            self.stop_sound_object();
-            Some(ActiveOrder::Stop)
+            self.stop_sound_object().then_some(ActiveOrder::Stop)
         }
     }
 
@@ -116,8 +114,8 @@ mod tests {
         let mut s = SoundObjectState::default();
         assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
         assert!(!s.ai_update_plays(GameMode::Explore), "not active");
-        assert_eq!(s.set_active(true), Some(ActiveOrder::Play));
         assert_eq!(s.set_active(true), None);
+        assert!(s.active && !s.playing);
         assert!(s.ai_update_plays(GameMode::Explore));
         assert!(!s.ai_update_plays(GameMode::Loading));
         s.playing = true;
@@ -137,7 +135,7 @@ mod tests {
         assert_eq!(on.set_active(true), None);
         assert_eq!((on.active, on.playing), (true, false));
         let mut off = on;
-        assert_eq!(off.set_active(false), Some(ActiveOrder::Stop));
+        assert_eq!(off.set_active(false), None);
         assert_eq!((off.active, off.playing), (false, false));
         for s in [&mut on, &mut off] {
             assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
@@ -261,7 +259,7 @@ mod tests {
         }
     }
 
-    /// `ForScript_StopSoundObject` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1:
+    /// `CCSoundObject::Stop` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1:
     /// without one the stop touches nothing, whatever the flags hold, and there is no event to stop. 0x007C1FFE: an
     /// object with an event instance has its playing flag cleared, and the host is told there is an event to stop (CALL
     /// 0x005B9330 at 0x007C2005); the instance is stopped, not deleted. The playing flag is a latch: a second stop
@@ -326,7 +324,7 @@ mod tests {
     // 0x007C21A6: going to true calls ForScript_PlaySoundObject: the playing flag set where there is an instance.
     // 0x007C21AE: going to false calls ForScript_StopSoundObject: the playing flag cleared where there is an instance.
     // Without an instance (+0x440 null) the play and the stop leave the playing flag (0x007C1FF8, and PlaySoundObject's
-    // own test): Active changes, playing does not, and the order still goes to the host.
+    // own test): Active changes, playing does not, and there is no order for the host.
     #[test]
     fn set_active_0x007c2190_plays_or_stops_the_object() {
         let mut s = flags(false, false, true, true);
@@ -335,10 +333,10 @@ mod tests {
         assert_eq!(s.set_active(false), Some(ActiveOrder::Stop));
         assert!(!s.active && !s.playing);
         let mut s = SoundObjectState::default();
-        assert_eq!(s.set_active(true), Some(ActiveOrder::Play));
+        assert_eq!(s.set_active(true), None);
         assert!(s.active && !s.playing);
         let mut s = flags(true, true, false, false);
-        assert_eq!(s.set_active(false), Some(ActiveOrder::Stop));
+        assert_eq!(s.set_active(false), None);
         assert!(!s.active && s.playing);
     }
 }

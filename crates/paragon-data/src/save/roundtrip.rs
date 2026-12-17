@@ -230,22 +230,27 @@ fn put_area(
 
 fn install() -> Option<(std::path::PathBuf, Arc<paragon_assets::Index>)> {
     let game = crate::test_support::game()?;
-    let index = paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).ok()?;
+    let index =
+        paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
     Some((game, Arc::new(index)))
 }
 
 /// A save of the original restored into the script world and captured again (the campaign, the hero, the party and the
-/// area the party is in), with the world it was captured from.
-fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
+/// area the party is in), with the bytes of the original file.
+fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     let (game, install) = install()?;
-    let loaded = savegame::open(name, |_| {}).ok()?;
+    let loaded = savegame::open(name, |_| {}).unwrap_or_else(|err| panic!("{name}: {err}"));
     let save = loaded.save.clone();
     let (talks, _) = crate::talk_tables::Talks::new(install.clone());
     let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
     world.interface_mut().story_so_far = loaded.story;
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, saved_area, Some(&loaded.raw), &install);
-    paragon_core::game::party::membership::adopt_party(&mut world, area);
+    paragon_core::world::transition::place_party(
+        &mut world,
+        area,
+        paragon_core::world::transition::PartyPlacing::Loaded,
+    );
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
     world.place_party_after_load(area, |_| {});
     let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
@@ -265,13 +270,8 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     .expect("capture");
     // Laid over a file as a write over a base is (savewrite.rs: the engine's quirks).
     crate::save::savewrite::quirks(&mut again, &|_| false);
-    let original = std::fs::read(paragon_assets::save::find_save(name)?).expect("read");
-    Some((again, original, world))
-}
-
-/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`) in a single pass.
-fn written(again: &Save, _world: &World, base: &[u8]) -> Vec<u8> {
-    again.write_original(base).expect("written").bytes
+    let original = std::fs::read(paragon_assets::save::find_save(name).expect("opened save")).expect("read");
+    Some((again, original))
 }
 
 fn report(before: &Save, after: &Save) -> BTreeMap<String, (usize, String)> {
@@ -309,10 +309,10 @@ fn names() -> Vec<String> {
 fn a_save_restored_and_captured_is_the_save() {
     let mut wrong = Vec::new();
     for name in names() {
-        let Some((again, original, world)) = captured(&name) else {
+        let Some((again, original)) = captured(&name) else {
             continue;
         };
-        let written = written(&again, &world, &original);
+        let written = again.write_original(&original).expect("written").bytes;
         keep("paragon.das", &written);
         eprintln!("{name}");
         // The story so far a load read (`SaveGame::ParseData` 0x006488A0 keeps the file's tree) is what the save
@@ -332,24 +332,6 @@ fn a_save_restored_and_captured_is_the_save() {
         );
     }
     assert!(wrong.is_empty(), "not written as read: {wrong:#?}");
-}
-
-/// Written over core's blank save, what a load needs of the file and the model holds is there: listed, not asserted yet
-/// (the gaps are the ones #373 names).
-#[test]
-fn a_save_written_over_the_blank_is_listed_against_the_save() {
-    for name in names() {
-        let Some((again, original, world)) = captured(&name) else {
-            continue;
-        };
-        let written = written(&again, &world, &paragon_formats::save::blank());
-        keep("blank.das", &written);
-        eprintln!("{name}");
-        report(
-            &crate::savegame::parse(&original).expect("base"),
-            &crate::savegame::parse(&written).expect("reads"),
-        );
-    }
 }
 
 /// A save written over core's blank `.das` and read again keeps the journal, the plot actions, the world map's lists,
@@ -376,10 +358,14 @@ fn a_das_over_blank_reloads_with_every_captured_list() {
     // when absent where the file has an empty list, which both say as no command under way.
     let mut lost = Vec::new();
     for name in names() {
-        let Some((again, _, world)) = captured(&name) else {
+        let Some((again, _)) = captured(&name) else {
             continue;
         };
-        let written = written(&again, &world, &paragon_formats::save::blank());
+        let written = again
+            .write_original(&paragon_formats::save::blank())
+            .expect("written")
+            .bytes;
+        keep("blank.das", &written);
         eprintln!("{name}");
         let out = report(&again, &crate::savegame::parse(&written).expect("reads"));
         lost.extend(

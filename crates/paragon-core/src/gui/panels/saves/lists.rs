@@ -30,7 +30,8 @@ pub fn list_name(word: &str, slot: i32, save_name: &str, area: &str, fallback: &
 }
 
 /// `SaveLoadProxy::FindNewestSaveOfKind` (0x006CDE50): of a character's saves of the engine's `kind` (0 to 3, the
-/// folders of [`slot_prefix`]'s prefix, listed by `FindFiles` 0x004C97C0 at 0x006CDF45 sorted by name without regard to
+/// folders of [`super::slot_prefix`]'s prefix, listed by `FindFiles` 0x004C97C0 at 0x006CDF45 sorted by name without
+/// regard to
 /// case), in that order, each whose time is strictly later than the newest's so far (none: 0, the caller's start at
 /// 0x006CF117) becomes the newest (0x006CE0AE to 0x006CE0C1, then 0x006CE0F9 to 0x006CE11D): a save as old as the
 /// newest leaves it. `folder_of` gives a save's engine kind and slot folder's name, none for a save of no such folder;

@@ -157,9 +157,9 @@ pub(crate) fn fly_at(
     let (dx, dy) = (o.position.x - point.x, o.position.y - point.y);
     let distance = (dx * dx + dy * dy + 0.0 * 0.0).sqrt(); // 0x007A2C12 to 0x007A2C28
     // FCHS, FMUL double [0x00AF14C0]
-    let radians = (-f64::from(to_facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
-    let (sin, cos) = radians.sin_cos(); // FSINCOS at 0x007A2C5D
-    let angle = Vec3::new(sin, cos, 0.0).signed_angle_between(o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
+    let radians = crate::math::angle::degrees_to_radians(-to_facing);
+    let (sin, cos) = f64::from(radians).sin_cos(); // FSINCOS at 0x007A2C5D
+    let angle = Vec3::new(sin as f32, cos as f32, 0.0).signed_angle_between(o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
     let walk_test = !skip_walk_test; // CALL 0x00A5A280 (GetFlag(0)) at 0x007A2D19
     let straight = walk_test && walks(o.position, point); // CALL 0x00A46710 at 0x007A2D84
     fly(

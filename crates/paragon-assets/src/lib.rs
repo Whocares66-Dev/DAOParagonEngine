@@ -35,6 +35,10 @@ pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physi
 
 mod game_types;
 mod install;
+pub use install::{
+    AddInFolder, CONTENT_ADD_IN, EXECUTABLE_VERSION, add_in_items, add_in_records, check_game_version,
+    collect_enabled_add_in_names, find_add_in_folder, load_add_ins, resolve_content_image,
+};
 mod render_types;
 pub use game_types::*;
 pub use render_types::*;

@@ -1,10 +1,13 @@
 //! Ground snapping and position-change bookkeeping.
 
-use super::{SafeProbe, has_controller, placement_overlaps, safe_probe};
+use super::{SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
+use crate::ai::pathfinding::placement::SafeLocationAsk;
+use crate::game::combat::aoe;
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
 use crate::world::state::object::place::Place;
 
 /// How far the snap's GetSafeLocation goes for a standing creature (0x00B0F298, 10.0).
@@ -13,12 +16,22 @@ pub const SNAP_REACH: f32 = 10.0;
 /// 0x006B1896).
 pub const NEAREST_FREE_REACH: f32 = 1.0;
 
-/// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
-/// control's `paragon/setposition`). Answers where it landed.
+/// A creature put at `at` through the snap, kept for the host to move: `CCCreature::SnapToGround`'s (0x006B1790) own
+/// `SetPosition(spot, 0)` (0x006B18FD), which stores nothing where the spot is the creature's place already
+/// (0x0069555E) and runs OnPositionChanged with the snap's +0x774 byte set, so it does not snap again (0x006B5F20).
+/// Asked of the creature's own place by `EndManualPlacement` (0x006BA870) and a trap's controller test, and of another
+/// place by the remote control's `paragon/setposition`. Answers where it landed.
 pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
     let landed = snap_placement(world, tables, object, at);
-    apply_position(world, object, landed);
+    apply_snap(world, tables, object, landed);
     landed
+}
+
+/// The controller has already selected the point. Its nested SetPosition must not snap again.
+pub(crate) fn apply_snap(world: &mut World, tables: &dyn Data, object: u32, landed: Vec3) {
+    if world.place(object).is_some_and(|p| p.position != landed) {
+        apply_position(world, tables, object, landed);
+    }
 }
 
 /// `CCObject::SetPosition(p, force)` (0x00695540) of an object at run time, as the engine's own callers make it (the
@@ -32,15 +45,26 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     let Some(place) = world.place(object) else {
         return;
     };
-    let mode = world.game_mode_controller().mode();
-    if let Some(position) = position_to_set(place, p, force, mode, |p| snap_placement(world, tables, object, p)) {
-        apply_position(world, object, position);
+    if !force && place.position == p {
+        return;
     }
+    // SetPosition always passes flag 0 to the handler, including a forced write.
+    let position = if should_snap(place, place.position, p, false)
+        && world.get(object).is_some_and(|o| o.kind == ObjectType::Creature)
+        && world.game_mode_controller().mode() != GameMode::Loading
+    {
+        snap_placement(world, tables, object, p)
+    } else {
+        p
+    };
+    apply_position(world, tables, object, position);
 }
 
-/// SetPosition for an undrawn walk. A short step leaves the capsule where it was, so the
-/// next step compares against the same feet until the accumulated displacement warrants a snap.
-/// A jump or other external placement invalidates the previous pair of (creature, capsule).
+/// SetPosition for an undrawn walk (`MoveUpdate` 0x007A9130 -> `SetPosition` 0x00695540). A short step leaves the
+/// capsule where it was, so the next step compares against the same feet until the accumulated displacement warrants
+/// a snap. A jump or other external placement invalidates the previous pair of (creature, capsule). A creature with no
+/// physics controller keeps the place as given: `CCCreature::OnPositionChanged` (0x006B5EF0) snaps only through its
+/// controller.
 pub(crate) fn set_undrawn_position(
     world: &mut World,
     tables: &dyn Data,
@@ -56,53 +80,45 @@ pub(crate) fn set_undrawn_position(
         .take()
         .filter(|(was, _)| *was == place.position)
         .map_or(place.position, |(_, feet)| feet);
-    let position = if place.placement.manual || world.game_mode_controller().mode() == GameMode::Loading {
+    let position = if place.placement.manual
+        || world.game_mode_controller().mode() == GameMode::Loading
+        || !has_controller(world, tables, object)
+    {
         to
-    } else if !has_controller(world, tables, object) {
-        // The path already supplies the horizontal step. Like walk_without_capsule on
-        // screen, ask for the floor at the destination from the previous height. The
-        // capsule snap below would leave these walkers at the old height indefinitely.
-        let at = Vec3::new(to.x, to.y, place.position.z);
-        Vec3::new(to.x, to.y, tables.ground_height(at).unwrap_or(to.z))
     } else if should_snap(place, feet, to, false) {
         snap_placement(world, tables, object, to)
     } else {
         *capsule = Some((to, feet));
         to
     };
-    apply_position(world, object, position);
+    apply_position(world, tables, object, position);
 }
 
-/// The position to write for a SetPosition request, using the caller's ground snap for eligible moves.
-/// An equal position with `force` clear needs no write.
-pub fn position_to_set(
-    place: &Place,
-    to: Vec3,
-    force: bool,
-    mode: GameMode,
-    snap: impl FnOnce(Vec3) -> Vec3,
-) -> Option<Vec3> {
-    if !force && to == place.position {
-        return None; // JZ 0x006955A9 at 0x00695568
-    }
-    // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
-    Some(
-        if mode != GameMode::Loading && should_snap(place, place.position, to, false) {
-            snap(to)
-        } else {
-            to
-        },
-    )
-}
-
-fn apply_position(world: &mut World, object: u32, position: Vec3) {
+fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: Vec3) {
     let Some(place) = world.place_mut(object) else {
         return;
     };
     let was = std::mem::replace(&mut place.position, position);
+    let kind = world.get(object).map(|o| o.kind);
+    if kind == Some(ObjectType::AreaOfEffect) {
+        // CCAreaOfEffectObject::OnPositionChanged (0x007E64A0) scans the new and old centres.
+        // An attached effect following its owner needs no teleport notification or AI update.
+        aoe::scan_area_of_effect(world, object, Some(position), Some(was));
+        return;
+    }
     world.after_set_location(object);
-    // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
-    crate::game::combat::aoe::position_set(world, object, was);
+    if kind == Some(ObjectType::Creature) {
+        on_position_changed(world, tables, object, position);
+    }
+}
+
+/// `CCCreature::OnPositionChanged` (0x006B5EF0) after the controller has settled. First
+/// move the attached effects (0x006B5FC3), then sample the new cell (0x006B6084) and
+/// vegetation (0x006B60F8) before refreshing the creature's own crossings (0x006B610A).
+fn on_position_changed(world: &mut World, tables: &dyn Data, object: u32, position: Vec3) {
+    aoe::move_linked_objects(world, object);
+    crate::audio::movement_sound_state::update_position_sound(world, tables, object, position);
+    aoe::refresh_trigger_membership(world, object);
 }
 
 /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
@@ -174,23 +190,29 @@ pub fn snap_ground(
     if let Some(z) = tables.ground_height(at) {
         ground.z = z;
     }
-    if search_needed(ground)
-        && let Some(Some(spot)) = {
-            let toward = direction.map(toward);
-            let reach = if toward.is_some() {
-                NEAREST_FREE_REACH
-            } else {
-                SNAP_REACH
-            };
-            tables.snap_location(grid, ground, reach, toward, &probe())
-        }
-    {
-        return spot;
+    if !search_needed(ground) {
+        return ground;
     }
-    ground
+    // A moving creature: NearestFree within 1 m (0x006B18A9); else GetSafeLocation within 10 m, reachable 0, snap 1,
+    // from radius 0 (0x006B18E0). Only an answer 1 moves it.
+    let found = if let Some(direction) = direction {
+        tables.nearest_free(grid, ground, toward(direction), NEAREST_FREE_REACH, &probe())
+    } else {
+        let ask = SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: SNAP_REACH,
+            reachable: false,
+            snap: true,
+        };
+        tables.get_safe_location(grid, ground, ask, &probe())
+    };
+    match found {
+        Some(SafeSearch::Found(spot)) => spot,
+        _ => ground,
+    }
 }
 
-/// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770,
+/// The gate before the snap in [`on_position_changed`]: the creature has a physics controller (+0x770,
 /// the JZ at 0x006B5F06; [`has_controller`]), is not in manual placement (+0x420, 0x006B5F13;
 /// [`Placement::manual`](crate::world::state::object::Placement::manual)) and not inside its own snap (+0x774,
 /// 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to 0x006B1914; [`snap_placement`] places
@@ -200,7 +222,7 @@ pub fn snap_ground(
 /// `force` (the call's flag, 0x006B5F61). Undrawn walks keep the capsule's feet separately so short moves accumulate
 /// against the same threshold (see `set_undrawn_position`). The squared distance is `DistanceSquared`
 /// (0x0045B080) with x, y and z summed as a float. A NaN goes to the flag.
-pub(crate) fn on_position_changed(
+pub(crate) fn should_snap_controller(
     world: &World,
     tables: &dyn Data,
     object: u32,
@@ -218,5 +240,5 @@ fn should_snap(place: &Place, was: Vec3, to: Vec3, force: bool) -> bool {
     let (Vec3 { x: tx, y: ty, z: tz }, Vec3 { x: wx, y: wy, z: wz }) = (to, was);
     let [dx, dy, dz] = [tx - wx, ty - wy, tz - wz];
     let squared = dz * dz + (dy * dy + dx * dx);
-    f64::from(squared) > crate::world::objects::script_commands::SNAP_MOVE_SQUARED || force
+    squared > crate::world::objects::script_commands::SNAP_MOVE_SQUARED || force
 }

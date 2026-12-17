@@ -15,7 +15,7 @@ fn can_use_item_pushes_whether_the_creature_can_use_the_item() {
     for (case, damaged, answer) in ASKED {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
-        g.data(item).damaged = damaged;
+        g.data(item).damaged = damaged.into();
         let stack = can_use_command(&mut g, &sheets(), Some(I(UNDER)), [O(c), O(item)]);
         assert_eq!(stack, [I(UNDER), I(answer)], "{case}");
     }
@@ -270,7 +270,7 @@ fn the_interfaces_can_use_question_names_the_creature_then_the_item() {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         let placeable = g.chest();
-        g.data(item).damaged = damaged;
+        g.data(item).damaged = damaged.into();
         let id = |cell| match cell {
             Cell::Creature => c,
             Cell::Hero => g.w.hero(),

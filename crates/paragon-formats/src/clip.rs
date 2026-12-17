@@ -235,12 +235,14 @@ fn channel_of(s: &gff4::Struct<'_>, length: f32) -> Channel {
     }
 }
 
-/// Reads an animation clip. Refuses bytes that are no GFF4 or not of type `"ANI "`.
+/// Reads an animation clip as `Animation::ModelAnimation::Load` (0x00815FB0) does: from any valid GFF4 image, whatever
+/// its file type (`Gff4::ImageView::IsValid` checks the header's size, magic and version alone). Refuses bytes that
+/// are no GFF4, where the exe reads every field as its default.
 pub fn read(bytes: &[u8]) -> Result<Clip, ReadError> {
     let file = gff4::File::parse(bytes)?;
-    let root = file.root().filter(|_| file.file_type() == "ANI").ok_or(ReadError {
+    let root = file.root().ok_or(ReadError {
         at: 0,
-        what: "an animation clip: a GFF4 of type ANI",
+        what: "an animation clip: a GFF4 with a root struct",
     })?;
     let length = root.f32(LENGTH).unwrap_or(0.0);
     let flag = |label| root.u8(label).unwrap_or(0) != 0;
@@ -294,6 +296,17 @@ mod tests {
     use crate::gff4::{GENERIC, REFERENCE};
     use crate::mesh::tests::{At, F32, F64, GENERIC_REFS, Gff, STRING, STRUCT_REFS, U8, U16, U32, U64};
 
+    #[test]
+    fn proof_animation_load_uses_the_image_and_fields() {
+        // ModelAnimation::Load (0x00815FB0) checks ImageView::IsValid (GFF V4.0)
+        // and reads AnimationAnimLength without comparing the file type at offset 12.
+        let mut g = Gff::new(*b"TEST");
+        let top = g.template(*b"ani ", &[(LENGTH, F32, 0)]);
+        let root = g.add(top);
+        g.f32s(root, LENGTH, &[1.25]);
+        assert_eq!(read(&g.bytes()).ok().map(|clip| clip.length), Some(1.25));
+    }
+
     /// Whether two rotations are within a float's last places of each other.
     fn near(a: [f32; 4], b: [f32; 4]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
@@ -304,11 +317,17 @@ mod tests {
     #[test]
     fn a_32_bit_rotation_puts_its_largest_part_where_its_place_says() {
         let middle = (511 << 22) | (511 << 12) | (511 << 2);
-        let small = -0.5 * STEP_10;
-        let w = (1.0 - 3.0 * small * small).sqrt();
-        assert!(near(rotation32(middle | 3), [small, small, small, w]));
-        assert!(near(rotation32(middle), [w, small, small, small]));
-        assert!(near(rotation32(middle | 1), [small, w, small, small]));
+        // DecodeRotation32 (0x00811370), all three 10-bit codes half a step below zero.
+        let small = -0.000_691_209_f32;
+        let w = 0.999_999_3;
+        for (place, expected) in [
+            (0, [w, small, small, small]),
+            (1, [small, w, small, small]),
+            (2, [small, small, w, small]),
+            (3, [small, small, small, w]),
+        ] {
+            assert!(near(rotation32(middle | place), expected), "place {place}");
+        }
         // The step is 2 / (sqrt 2 * 1023): the greatest part, 1023, is 1 / sqrt 2.
         assert!((rotation32(1023 << 22)[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
     }
@@ -428,20 +447,26 @@ mod tests {
         let mut g = Gff::new(*b"ANI ");
         let t = clip_templates(&mut g, &[(KEY_TIME, U16, 0), (KEY_DATA, U64, 0)]);
         let top = g.add(t.0);
-        let packed = (1_048_575u64 << 43) | (1_048_575 << 22) | (524_287 << 2) | 3;
+        // DecodeRotation64 (0x00811660), different values in the two 21-bit and one 20-bit slots.
+        let packed = (1_572_864u64 << 43) | (524_288 << 22) | (655_360 << 2) | 3;
         let k = g.add(t.3);
         g.put(k, KEY_DATA, &packed.to_le_bytes());
-        let c = channel(&mut g, t, "head_rotation", ROTATION_64, &[k]);
+        let c = channel(&mut g, t, "head_rotation", 4, &[k]);
         g.generic_refs(top, NODE_LIST, &[c]);
         let clip = read(&g.bytes()).unwrap();
         assert!(clip.channels[0].is_rotation());
-        assert_eq!(clip.channels[0].keys[0].value, rotation64(packed));
+        let rotation = clip.channels[0].keys[0].value;
+        assert!(
+            near(rotation, [0.353_554, -0.353_553, 0.176_777_54, 0.847_790_8]),
+            "{rotation:?}"
+        );
     }
 
-    /// A clip's events shall be read in the file's order with their time, id, target and text; a file of another
-    /// type, or cut short, shall be refused by both readers.
+    /// A clip's events shall be read in the file's order with their time, id, target and text; the clip reader takes
+    /// any GFF4 as `ModelAnimation::Load` (0x00815FB0) does, an events file giving a clip of no channels; a file cut
+    /// short shall be refused.
     #[test]
-    fn events_read_in_order_and_other_files_are_refused() {
+    fn events_read_in_order_and_a_cut_file_is_refused() {
         let mut h = Gff::new(*b"EVT ");
         // The top struct is the first template's, and its list names the second, the events'.
         let top = h.template(*b"evt ", &[(EVENT_LIST, 1, STRUCT_REFS)]);
@@ -473,7 +498,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1.5, 16, "sparks"), (0.25, 0, "")]
         );
-        assert!(read(&bytes).is_err());
+        assert!(read(&bytes).unwrap().channels.is_empty());
         assert!(events(&bytes[..30]).is_err());
     }
 }

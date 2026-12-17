@@ -130,7 +130,6 @@ fn prepare_0x0065c760_on_an_object_replaces_an_area_of_effect_once_and_keeps_an_
     let inner = aoe(&mut w, area, caster);
     let outer = aoe(&mut w, area, inner);
     let unknown = 0x7654_3210;
-    assert!(w.get(unknown).is_none());
     for (given, stored) in [(outer, inner), (unknown, unknown), (OBJECT_INVALID, OBJECT_INVALID)] {
         call(
             &mut w,

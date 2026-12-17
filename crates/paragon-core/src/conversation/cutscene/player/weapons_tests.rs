@@ -1,20 +1,11 @@
 use super::weapons::*;
 
-/// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at
-/// 0x007D1261) and slot 4 by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by its own call, so both hands
-/// come back undrawn.
-#[test]
-fn action_draw_weapon_reset_0x007d1260_sheathes_both_hands() {
-    assert_eq!(action_draw_weapon_reset(), (false, false));
-}
-
 /// The teardown's `Actor::Reset` (0x007D8920, slot +0x8 at 0x007D8A91) runs `ActionDrawWeapon::Reset` (0x007D1260):
 /// a creature the conversation keeps bound between two line cuts holds its weapons sheathed, whatever the last cut
 /// drew, while the cut playing keeps its own asks.
 #[test]
 fn action_draw_weapon_reset_0x007d1260_leaves_a_bound_creature_sheathed_between_cuts() {
     // No cut playing (the last torn down): the bound creature sheathed.
-    assert_eq!(wanted_weapons(&[], &[7]), [(7, action_draw_weapon_reset())]);
     assert_eq!(wanted_weapons(&[], &[7]), [(7, (false, false))]);
     // A cut playing: its own asks stand; a bound creature not in it is sheathed.
     let playing = [(5, (true, true))];

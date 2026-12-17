@@ -124,7 +124,10 @@ fn tell_journal(game: &mut Game<'_>, plot: &PlotData, flag: &PlotFlagData) {
         return;
     }
     if text {
-        update_entry(game, entry_of(plot, flag));
+        game.world
+            .plots_mut()
+            .journal
+            .update_entry(entry_of(plot, flag), &talk(game.tables));
         if !banner && !ends && !game.world.plots().journal.is_in_completed_plots(&resref) {
             game.world.tell(QuestNotice {
                 resref: resref.clone(),
@@ -180,7 +183,7 @@ fn tell_tutorial(game: &mut Game<'_>, key: &str, plot: &PlotData, flag: &PlotFla
             mode,
         );
         if pauses {
-            game.world.set_paused(true); // AddTutorial 0x00693F10: `SetPaused(1, 0)` at 0x006940EC
+            game.world.set_paused(true, false); // AddTutorial 0x00693F10: `SetPaused(1, 0)` at 0x006940EC
         }
     }
     if plot.flag(flag.id + 1).is_some() {
@@ -206,12 +209,8 @@ fn is_board_visible_flag(game: &Game<'_>, resref: &str, flag: i32) -> bool {
     })
 }
 
-/// A quest told the journal by name, with the talk table's texts (`Journal::UpdateEntry` 0x006F5040).
-pub fn update_entry(game: &mut Game<'_>, entry: JournalEntry) {
-    game.world.plots_mut().journal.update_entry(entry, &talk(game.tables));
-}
-
-/// A quest completed (`Journal::CompletePlot` 0x006F5380); with `fire_event`, a quest that moved to the completed
+/// `Journal::CompletePlot` (0x006F5380): a quest completed ([`super::journal::Journal::complete_plot`]); with
+/// `fire_event`, a quest that moved to the completed
 /// ones tells the module: `EVENT_TYPE_PLOT_COMPLETED`, its name text as string 0, queued with no delay, the module
 /// its creator and target (0x006F56FB..0x006F5726). A flag's set asks for the event; a script's CloseQuestGroup and
 /// a load do not.
@@ -223,16 +222,20 @@ pub fn complete_plot(game: &mut Game<'_>, resref: &str, fire_event: bool) {
     }
 }
 
-/// Every quest in progress under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0), each telling the
-/// module as [`complete_plot`] does with `fire_event`.
+/// `Journal::CompletePlotGroup` (0x006F5DA0): every quest in progress filed under a heading (compared exactly), taken
+/// as the list stands, completed in the list's order through [`complete_plot`] with `fire_event`.
 pub fn complete_plot_group(game: &mut Game<'_>, group: &str, fire_event: bool) {
-    let names = game
+    let members: Vec<String> = game
         .world
-        .plots_mut()
+        .plots()
         .journal
-        .complete_plot_group(group, &talk(game.tables));
-    if fire_event {
-        names.into_iter().for_each(|name| tell_module_completed(game, name));
+        .in_progress
+        .iter()
+        .filter(|e| e.group == group)
+        .map(|e| e.resref.clone())
+        .collect();
+    for resref in members {
+        complete_plot(game, &resref, fire_event);
     }
 }
 

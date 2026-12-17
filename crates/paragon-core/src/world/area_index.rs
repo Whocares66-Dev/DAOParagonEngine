@@ -4,7 +4,6 @@
 //! id still names one) as closures.
 
 use crate::math::Vec3;
-use std::collections::HashMap;
 
 /// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00): a binary search over
 /// the list at +0x690 between 0 and the last index, both inclusive, probing the middle `(lo + hi) / 2`. An object the
@@ -12,7 +11,7 @@ use std::collections::HashMap;
 /// below the probed X keeps that index as the upper end; an `x` above it, or one unordered with it (`TEST AH,0x41` /
 /// `JP` at 0x0067CD80), moves past it. `None` when the list is empty, or when every object is below `x` (the last one
 /// is compared, 0x0067CD34, and passed).
-pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -> Option<usize> {
+pub fn find_index_by_x<T: Copy>(ids: &[T], x: f32, x_of: impl Fn(T) -> Option<f32>) -> Option<usize> {
     let last = ids.len().checked_sub(1)?; // an empty list: the upper end -1 is below 0, and lo != hi (0x0067CD92)
     let (mut lo, mut hi) = (0usize, last);
     loop {
@@ -115,7 +114,7 @@ pub fn walk_nearest(
             let Vec3 { x: px, y: py, z: pz } = pos;
             let (dx, dy, dz) = (px - ax, py - ay, pz - az);
             let d = dx * dx + dy * dy + dz * dz;
-            if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
+            if out.len() >= count && count > 0 && out[count - 1].0 < dx * dx {
                 if offset < 1 {
                     left_done = true;
                     next = offset.abs();
@@ -239,18 +238,12 @@ impl CreatureSelection {
         }
     }
 
-    /// Whether a saved creature is kept (a creature with no importance field always is: 0x00683A24 `CMP EAX,-0x1` on
-    /// the read's default, `JZ 0x00683a41` past the filter).
-    ///
-    /// Left: a field that holds -1 itself, which the exe cannot tell from a missing one. No save holds it: a creature's
-    /// importance is 0 from `CCCreature::CCCreature` (0x006B9ED0, the store at 0x006BA73D) or its file's 0 or 1, and
-    /// `CCCreature::SaveToStruct` (0x006B2470) writes that.
+    /// Whether a saved creature is kept: its importance read with the default -1 for a missing field, and -1 always
+    /// kept, a field that holds -1 itself as a missing one (0x00683A24 `CMP EAX,-0x1`, `JZ 0x00683a41` past the filter).
     pub fn keeps_saved(&self, importance: Option<i32>) -> bool {
-        match (self.saved, importance) {
-            (None, _) => false,
-            (Some(_), None) => true,
-            (Some((min, mode)), Some(i)) => importance_filter_matches(i, min, mode),
-        }
+        let importance = importance.unwrap_or(-1);
+        self.saved
+            .is_some_and(|(min, mode)| importance == -1 || importance_filter_matches(importance, min, mode))
     }
 
     /// Whether a creature of the area's file is made (one with no importance field is not).
@@ -290,48 +283,6 @@ impl CreatureSelection {
 /// passed it by.
 pub fn saved_creature_is_made(world: &crate::world::World, id: u32) -> bool {
     world.get(id).is_none()
-}
-
-/// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType`
-/// 0x006863C0, `AddObjectToTeam` 0x00687980, `RemoveObjectFromTeam` 0x00687A50). Team -1 is none and is never kept.
-#[derive(Clone, Default, Debug)]
-pub struct TeamMaps {
-    teams: HashMap<(u8, i32), Vec<u32>>,
-}
-
-impl TeamMaps {
-    pub fn add(&mut self, kind: u8, team: i32, id: u32) {
-        if team != -1 {
-            self.teams.entry((kind, team)).or_default().push(id);
-        }
-    }
-
-    /// `CCArea::RemoveObjectFromTeam` (0x00687A50): team -1 is none and nothing is done (0x00687A55); else every entry
-    /// of the object on its type's team goes (`VectorRemoveValue` 0x004E9640, a `std::remove` and erase), and a team
-    /// left empty is dropped (0x00687A9D, 0x00680DE0). A team the map lacks is left as it is (0x00687A7A).
-    pub fn remove(&mut self, kind: u8, team: i32, id: u32) {
-        if team == -1 {
-            return;
-        }
-        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.teams.entry((kind, team)) {
-            let list = entry.get_mut();
-            list.retain(|&o| o != id);
-            if list.is_empty() {
-                entry.remove();
-            }
-        }
-    }
-
-    pub fn members(&self, kind: u8, team: i32) -> &[u32] {
-        self.teams.get(&(kind, team)).map_or(&[], Vec::as_slice)
-    }
-
-    /// An object given another id (a load's rekey): its entries follow.
-    pub fn rekey(&mut self, old: u32, new: u32) {
-        for id in self.teams.values_mut().flatten().filter(|id| **id == old) {
-            *id = new;
-        }
-    }
 }
 
 /// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by

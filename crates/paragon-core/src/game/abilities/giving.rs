@@ -64,11 +64,11 @@ pub(crate) const ACQUIRED: i32 = 1;
 pub(crate) const LOST: i32 = -1;
 
 /// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450), for an item ability only: EVENT_TYPE_ABILITY_ACQUIRED
-/// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator and target the
-/// creature, objects the creature and the item, ints `sign` and the ability.
+/// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator the
+/// creature, no target, objects the creature and the item, ints `sign` and the ability.
 fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: u32, sign: i32) {
     let event = crate::scripting::event_types::ability_acquired::item_ability(creature, sign, ability, item);
-    world.add_event_now(event.target, event);
+    world.add_event_now(creature, event);
 }
 
 /// The weapon style `creature`'s passives stand put on for (no style for an object with no abilities).

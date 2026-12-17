@@ -3,8 +3,7 @@
 
 use super::*;
 use crate::game_modes::screens::{
-    DEATH_RES_PARTY, POPUP_RESULT, death_resurrect, game_mode_dead_leave, gui_death_close, popup_result,
-    pushed_over_death,
+    death_resurrect, game_mode_dead_leave, gui_death_close, popup_result, pushed_over_death,
 };
 use crate::gui::Interface;
 use crate::gui::full_screen::Screen;
@@ -50,7 +49,7 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
         let e = &q.event;
         assert_eq!(
             (to, e.kind, e.creator, q.at, q.script.as_ref()),
-            (module, DEATH_RES_PARTY, module, w.world_ms(), None),
+            (module, 61, module, w.world_ms(), None),
             "{case}"
         );
         assert_eq!(e.data.objects(), [c], "{case}");
@@ -270,9 +269,10 @@ fn a_script_boxs_button_makes_popup_result_for_the_module() {
         let mut w = picker_world(&POOL);
         let c = id(&w, controlled);
         crate::game::party::selection::set_selection(&mut w, c, false);
-        let owner = w.module();
-        let e = popup_result(&w, owner, row, button, input).expect(case);
-        assert_eq!((e.kind, e.target, e.creator), (POPUP_RESULT, w.module(), c), "{case}");
+        let owner = w.hero();
+        let (receiver, e) = popup_result(&w, owner, row, button, input).expect(case);
+        assert_eq!(receiver, w.module());
+        assert_eq!((e.kind, e.target, e.creator), (76, OBJECT_INVALID, c), "{case}");
         assert_eq!(
             (
                 e.data.objects().to_vec(),

@@ -205,7 +205,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, no
         *cached = flags;
     }
     if is_lone_simulated_death(game.world, holder, &release) {
-        super::super::death::on_revive(game.world, holder);
+        super::super::death::on_revive(game.world, game.tables, holder);
     }
     if release.kind == TYPE_UPKEEP {
         // EndEffect already invalidated just this entry. Exclude no script ID (-1 is

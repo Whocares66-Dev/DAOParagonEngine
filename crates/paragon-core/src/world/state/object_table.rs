@@ -2,11 +2,17 @@
 //! destroyed.
 //!
 //! Each object is an entity of the Bevy world under [`World`]: its [`ObjectId`], its [`Kind`], its [`Object`], and the
-//! groups that have left `Object` as components of their own: the [`Effects`] it holds, where it is ([`Place`]), its
-//! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]), its model's ([`ModelState`]), what it
-//! holds and wears ([`Holdings`]), its [`Standing`], and what the exe keeps on several of its classes: its
-//! [`Abilities`], its properties ([`CreatureProperties`]), its sub-action progress ([`SubActionProgress`]) and its
-//! loaded shots ([`LoadedShots`]); and its kind's own part where its kind has one
+//! groups that have left `Object` as components of their own: the [`Effects`](super::effects_holder::Effects) it holds,
+//! where it is ([`Place`](super::object::place::Place)), its
+//! [`Activity`](super::activity::Activity), its commands ([`Orders`](crate::game::commands::queue::Orders)), its script
+//! state ([`ScriptState`](super::script_variables::ScriptState)), its model's
+//! ([`ModelState`](super::object::model_state::ModelState)), what it
+//! holds and wears ([`Holdings`](crate::game::items::list_item_location::Holdings)), its
+//! [`Standing`](super::standing::Standing), and what the exe keeps on several of its classes: its
+//! [`Abilities`](crate::game::abilities::held::Abilities), its properties
+//! ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), its sub-action progress
+//! ([`SubActionProgress`](crate::game::cast::SubActionProgress)) and its
+//! loaded shots ([`LoadedShots`](crate::game::end_shared::LoadedShots)); and its kind's own part where its kind has one
 //! ([`kind_parts`](crate::world::state::object::kind_parts)). The id is the exe's (the pools of
 //! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
 //! outside. [`Objects`] finds an entity by its id in O(1) via a direct-mixed hash table while keeping ascending id

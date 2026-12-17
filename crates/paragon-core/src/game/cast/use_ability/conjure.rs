@@ -3,39 +3,26 @@ use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{conjure_loop_from, sub_action_begin, sub_action_end};
+use crate::game::cast::{conjure_loop_from, sub_action_end};
 use crate::game::commands::SUBACTION_CONJURE;
 use crate::game::effects::engine_adds;
+use crate::game::performing::BLEND_CODE_FIFTH;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// A use that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past its status test at 0x00746BE6):
-/// the creature and the ability (the command's int 0), told ([`World::tell`]) for [`take_failed_uses`], which takes the
-/// ability's conjure visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29):
-/// the world cannot name the visual without the ability's row. A use that ends in success keeps it to the end of its
-/// own time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
-pub struct FailedUse {
-    pub creature: u32,
-    pub ability: i32,
-}
-
-/// The conjure effects of the uses that ended other than in success ([`FailedUse`], taken in the order told): the
-/// ability's `ConjureVFX` (`CRules::GetInt` with the column hash 0x2B6BDC9F) taken off the creature where it names one
-/// (0x00746C29), each going to its cessation at once. A use that ends in success keeps its effect until the effect's
-/// own time is out ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
-pub fn take_failed_uses(game: &mut Game<'_>) {
-    for FailedUse {
-        creature: object,
-        ability,
-    } in game.world.take_told::<FailedUse>()
-    {
-        let row = crate::game::combat::ability::AbilityRow::read(game.tables, ability).map_or(0, |r| r.conjure_vfx);
-        if row != 0 {
-            engine_adds::remove_visual_effects(game, object, row, ability);
-        }
+/// The conjure visual of a use that ended other than in success taken off its creature (`Commands::UseAbilityEnd`
+/// 0x00746BA0, past its status test at 0x00746BE6, CSCommandHandler.cpp:1985-1996): the ability's `ConjureVFX`
+/// (`CRules::GetInt` with the column hash 0x2B6BDC9F) where it names one, its matching effects (`RemoveMatchingEffects`
+/// by the ability and that row, 0x00746C29) each going to its cessation at once, before the end's shared part
+/// (`EndShared` 0x00746900). A use that ends in success keeps its effect until the effect's own time is out
+/// ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
+pub(crate) fn remove_conjure_visual(game: &mut Game<'_>, object: u32, ability: i32) {
+    let row = crate::game::combat::ability::AbilityRow::read(game.tables, ability).map_or(0, |r| r.conjure_vfx);
+    if row != 0 {
+        engine_adds::remove_visual_effects(game, object, row, ability);
     }
 }
+
 impl Casting {
     /// One run of the conjure (sub-action 7, `CSSubActionHandler::Conjure` 0x007A66A0). Its first
     /// (`conjure_first_run`): -8 for a disabling effect; with a ConjureAnim its held visual effect started, the
@@ -53,7 +40,7 @@ impl Casting {
         length_ms: &mut i32,
     ) -> Answer {
         let now = host.now();
-        self.each_run(world, host, object);
+        self.each_run(world, tables, host, object);
         let CastPhase::Conjure { from, until, loop_from } = self.phase else {
             return self.conjure_first_run(world, tables, host, object, length_ms);
         };
@@ -120,9 +107,10 @@ impl Casting {
         if conjures {
             host.drop_walk();
             // The ConjureAnim at the step's float 0, its speed, for a conjure of some time (int 4 above 0, 0x007A673B;
-            // the float at 0x007A6742, the call at 0x007A676C).
-            if seconds > 0.0 && start.is_some() {
-                host.play_at_speed(self.row.conjure_anim, self.conjure_speed);
+            // the float at 0x007A6742, the call at 0x007A676C): `Play(anim, speed, -2.0, 1)`.
+            if seconds > 0.0 {
+                let (row, speed, fifth) = (self.row.conjure_anim, self.conjure_speed, BLEND_CODE_FIFTH);
+                crate::animation::play::played(world, tables, object, row, speed, fifth, true);
             }
             // Then the conjure's own draw or sheathe over its clip, also with no clip for a conjure time of 0
             // (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).
@@ -142,7 +130,6 @@ impl Casting {
         // The sub-action record's length is in ms (+0x14, field 0x4160, `SubAction::Read` 0x00744FC0).
         let length = (seconds * MS_PER_SECOND).round() as i32;
         *length_ms = length;
-        sub_action_begin(world, object, SUBACTION_CONJURE, 0);
         sub_action_end(world, object, SUBACTION_CONJURE, 0, length, 0);
         self.phase = CastPhase::Conjure {
             from: now,

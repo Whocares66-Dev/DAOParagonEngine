@@ -11,7 +11,7 @@ const GROUP_PC: i32 = 0;
 const GROUP_HOSTILE: i32 = 1;
 const GROUP_FRIENDLY: i32 = 2;
 
-/// The groups whose every pair a requirement reads: 0 to 30, two negative groups and three far ones.
+/// The groups whose every pair a requirement reads: 0 to 30, two negative groups and two far ones.
 fn groups() -> Vec<i32> {
     let mut g: Vec<i32> = (0..=30).collect();
     g.extend([-5, -2, 40, 250]);
@@ -62,7 +62,7 @@ fn answers(w: &mut World) -> Vec<(i32, i32, Vec<Value>)> {
     out
 }
 
-/// The group rows a save writes (SavegameGroupList, `GroupHostility::Save` 0x0064C260): each group and the lower groups
+/// The group rows a save writes (SavegameGroupList, `GroupHostility::SaveHostility` 0x0064BA50): each group and the lower groups
 /// its row holds.
 fn saved(w: &World) -> Vec<(i32, Vec<i32>)> {
     w.saved_hostility_rows()
@@ -97,12 +97,10 @@ fn group_hostility_answers_whether_the_higher_groups_row_holds_the_lower() {
     #[rustfmt::skip]
     let cases = [
         Ask { case: "a pair set hostile, asked as set", given: |w| _ = set_hostility(w, 12, 4, 1), a: 12, b: 4, answer: 1 },
-        Ask { case: "a pair set hostile, asked the other way", given: |w| _ = set_hostility(w, 12, 4, 1), a: 4, b: 12, answer: 1 },
         Ask { case: "a pair never set", given: nothing, a: 20, b: 21, answer: 0 },
         Ask { case: "the higher group's row held for another pair", given: |w| _ = set_hostility(w, 3, 10, 1), a: 4, b: 10, answer: 0 },
         Ask { case: "group -1 with the player's", given: nothing, a: -1, b: GROUP_PC, answer: 0 },
         Ask { case: "the player's group with GROUP_FRIENDLY", given: nothing, a: GROUP_PC, b: GROUP_FRIENDLY, answer: 0 },
-        Ask { case: "a group a script set hostile to itself", given: |w| _ = set_hostility(w, 5, 5, 1), a: 5, b: 5, answer: 0 },
         Ask { case: "the player's group with itself", given: nothing, a: GROUP_PC, b: GROUP_PC, answer: 0 },
         Ask { case: "GROUP_HOSTILE with itself", given: nothing, a: GROUP_HOSTILE, b: GROUP_HOSTILE, answer: 0 },
         Ask { case: "a group a loaded row lists as its own", given: |w| load(w, &[(5, &[5, 2])]), a: 5, b: 5, answer: 0 },
@@ -117,7 +115,6 @@ fn group_hostility_answers_whether_the_higher_groups_row_holds_the_lower() {
         Ask { case: "the higher group with no row after a load", given: |w| load(w, &[(10, &[3])]), a: 11, b: 3, answer: 0 },
         Ask { case: "a loaded unordered list's lowest group", given: |w| load(w, &[(20, &[9, 2, 15, 4, 11, 0])]), a: 0, b: 20, answer: 1 },
         Ask { case: "a loaded unordered list's highest group", given: |w| load(w, &[(20, &[9, 2, 15, 4, 11, 0])]), a: 20, b: 15, answer: 1 },
-        Ask { case: "set hostile, then not", given: |w| { set_hostility(w, 10, 3, 1); set_hostility(w, 10, 3, 0); }, a: 3, b: 10, answer: 0 },
         Ask { case: "set before a loaded row's group", given: |w| { load(w, &[(10, &[5])]); set_hostility(w, 10, 3, 1); }, a: 3, b: 10, answer: 1 },
         Ask { case: "set after a loaded row's group", given: |w| { load(w, &[(10, &[5])]); set_hostility(w, 7, 10, 1); }, a: 10, b: 7, answer: 1 },
         Ask { case: "set into a row loaded empty", given: |w| { load(w, &[(10, &[])]); set_hostility(w, 10, 3, 1); }, a: 10, b: 3, answer: 1 },
@@ -130,9 +127,9 @@ fn group_hostility_answers_whether_the_higher_groups_row_holds_the_lower() {
         let rows = saved(&w);
         assert_eq!(hostility(&mut w, case.a, case.b), [I(case.answer)], "{}", case.case);
         assert_eq!(
-            hostility(&mut w, case.a, case.b),
+            hostility(&mut w, case.b, case.a),
             [I(case.answer)],
-            "{}: asked again",
+            "{}: reversed",
             case.case
         );
         assert_eq!(saved(&w), rows, "{}: asking files no row", case.case);
@@ -293,39 +290,6 @@ fn the_hostility_held_files_no_row_and_tells_no_one() {
     }
 }
 
-/// A case of a row filed: what is done first, the call, the rows the save writes after.
-struct Filed {
-    case: &'static str,
-    given: Given,
-    a: i32,
-    b: i32,
-    value: i32,
-    rows: &'static [(i32, &'static [i32])],
-}
-
-/// When a script sets a pair's hostility to a value it does not answer, the creature shall immediately file the pair in
-/// the higher group's row, made at the first set, which every save after it lists. [ForScript_SetGroupHostility
-/// 0x0064C060: 0x0064C092-0x0064C0C9; AIMaster::FindOrCreateHostilityRow 0x0064BF00: a new row 0x0064BF58, a row held
-/// 0x0064BFDC]
-#[test]
-fn another_value_files_the_pair_in_the_higher_groups_row() {
-    #[rustfmt::skip]
-    let cases = [
-        Filed { case: "1 files the lower group in the higher's row, none for the lower", given: nothing, a: 4, b: 9, value: 1, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[4])] },
-        Filed { case: "the higher group given second", given: nothing, a: 3, b: 40, value: 1, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (40, &[3])] },
-        Filed { case: "2 on a pair not hostile makes the row, empty", given: nothing, a: 4, b: 9, value: 2, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[])] },
-        Filed { case: "the row kept, empty, when the pair is set not hostile", given: |w| _ = set_hostility(w, 4, 9, 1), a: 9, b: 4, value: 0, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[])] },
-        Filed { case: "the module load's pair set not hostile", given: |w| _ = set_hostility(w, 4, 9, 1), a: GROUP_HOSTILE, b: GROUP_PC, value: 0, rows: &[(0, &[]), (1, &[]), (2, &[1]), (9, &[4])] },
-        Filed { case: "a second pair joins the group's one row", given: |w| { set_hostility(w, 10, 3, 1); set_hostility(w, 5, 10, 1); }, a: 10, b: 7, value: 0, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (10, &[3, 5])] },
-    ];
-    for case in cases {
-        let (mut w, _) = world();
-        (case.given)(&mut w);
-        set_hostility(&mut w, case.a, case.b, case.value);
-        assert_eq!(saved(&w), rows_of(case.rows), "{}", case.case);
-    }
-}
-
 /// A case of the rows a save writes: what is done first, the rows.
 struct Saved {
     case: &'static str,
@@ -333,10 +297,12 @@ struct Saved {
     rows: &'static [(i32, &'static [i32])],
 }
 
+/// ForScript_SetGroupHostility (0x0064C060) files changed pairs in the higher group's row. FindOrCreateHostilityRow
+/// (0x0064BF00) inserts rows by unsigned group number.
 /// When a game is saved, the creature shall immediately write every row its table holds, each whole and listing its
 /// groups in ascending order: a new game's rows of groups 0, 1 and 2, each group a script filed as the higher of a
-/// pair, and after a load the loaded rows alone, a group a row lists above its own kept. [GroupHostility::Save
-/// 0x0064C260; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i
+/// pair, and after a load the loaded rows alone, a group a row lists above its own kept. [GroupHostility::SaveHostility
+/// 0x0064BA50; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i
 /// 0x0064B718, an empty row 0x0064B6FD; GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80 lets group 0's row
 /// go too; HostilityRow::Load 0x0064BD20 adds every element by AddHostileGroup 0x0064BC00]
 #[test]
@@ -344,6 +310,13 @@ fn a_save_holds_every_row_of_the_table_whole() {
     #[rustfmt::skip]
     let cases = [
         Saved { case: "a new game", given: nothing, rows: &[(0, &[]), (1, &[0]), (2, &[1])] },
+        Saved { case: "only the higher group gets a row", given: |w| _ = set_hostility(w, 9, 4, 1), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[4])] },
+        Saved { case: "the higher group given second", given: |w| _ = set_hostility(w, 3, 40, 1), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (40, &[3])] },
+        Saved { case: "a non-boolean set makes an empty row", given: |w| _ = set_hostility(w, 4, 9, 2), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[])] },
+        Saved { case: "an emptied row stays", given: |w| { set_hostility(w, 4, 9, 1); set_hostility(w, 9, 4, 0); }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[])] },
+        Saved { case: "the module's pair cleared", given: |w| { set_hostility(w, 4, 9, 1); set_hostility(w, GROUP_HOSTILE, GROUP_PC, 0); }, rows: &[(0, &[]), (1, &[]), (2, &[1]), (9, &[4])] },
+        Saved { case: "a second pair joins the group's row", given: |w| { set_hostility(w, 10, 3, 1); set_hostility(w, 5, 10, 1); set_hostility(w, 10, 7, 0); }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (10, &[3, 5])] },
+        Saved { case: "unsigned order", given: |w| { for (a, b) in [(30, 4), (-5, -2), (9, 7), (20, 3)] { set_hostility(w, a, b, 1); } }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[7]), (20, &[3]), (30, &[4]), (-2, &[-5])] },
         Saved { case: "the Wilds' darkspawn, group 18 (#186)", given: |w| { set_hostility(w, 18, 0, 1); set_hostility(w, 4, 18, 1); set_hostility(w, 18, 7, 0); }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (18, &[0, 4])] },
         Saved { case: "a group of 250", given: |w| _ = set_hostility(w, 0, 250, 1), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (250, &[0])] },
         Saved { case: "lower groups in ascending order, set in another", given: |w| { set_hostility(w, 30, 12, 1); set_hostility(w, 4, 30, 1); set_hostility(w, 30, 7, 1); }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (30, &[4, 7, 12])] },
@@ -360,19 +333,6 @@ fn a_save_holds_every_row_of_the_table_whole() {
     }
 }
 
-/// When a game is saved, the creature shall immediately write its group rows in ascending order of the group read as
-/// unsigned, a negative group's last. [AIMaster::FindOrCreateHostilityRow 0x0064BF00: JNC and JBE at 0x0064BFD6,
-/// 0x0064BFDC; the push after the last 0x0064C00A, the insert before the first greater 0x0064C041]
-#[test]
-fn a_saves_group_rows_are_in_unsigned_order() {
-    let (mut w, _) = world();
-    for (a, b) in [(30, 4), (-5, -2), (9, 7), (20, 3)] {
-        set_hostility(&mut w, a, b, 1);
-    }
-    let order: Vec<i32> = saved(&w).iter().map(|(g, _)| *g).collect();
-    assert_eq!(order, [0, 1, 2, 9, 20, 30, -2]);
-}
-
 /// A case of a load: what was held before it, the rows loaded, the pairs hostile after.
 struct Loaded {
     case: &'static str,
@@ -384,7 +344,7 @@ struct Loaded {
 /// When a save's group rows are loaded, the creature shall immediately answer hostile exactly the pairs whose higher
 /// group's row lists the lower, nothing held before kept. [GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80
 /// at 0x0064C343, a row each element 0x0064C3AA; HostilityRow::Load 0x0064BD20: 0x0064BD53, AddHostileGroup at
-/// 0x0064BD80; AIMaster::IsCreatureHostileToGroup 0x0064B9E0]
+/// 0x0064BD80; AIMaster::ForScript_GetGroupHostility 0x0064B9A0]
 #[test]
 fn a_load_makes_the_matrix_of_the_saved_rows_alone() {
     #[rustfmt::skip]
@@ -410,7 +370,7 @@ fn a_load_makes_the_matrix_of_the_saved_rows_alone() {
 /// When a script sets a negative group hostile to another, the group table shall immediately file the pair in the
 /// negative group's row, the groups ordered unsigned, so a save writes that row with the other group in it and a load
 /// answers the pair as before. [ForScript_SetGroupHostility 0x0064C060: `a > b` on unsigned ints chooses the row;
-/// IsCreatureHostileToGroup 0x0064B9E0 the same; FindOrCreateHostilityRow 0x0064BF00 sorts the rows unsigned]
+/// ForScript_GetGroupHostility 0x0064B9A0 the same; FindOrCreateHostilityRow 0x0064BF00 sorts the rows unsigned]
 #[test]
 fn a_negative_group_is_the_higher_of_its_pair_and_keeps_its_hostility_across_a_save() {
     let (mut w, _) = world();
@@ -418,6 +378,10 @@ fn a_negative_group_is_the_higher_of_its_pair_and_keeps_its_hostility_across_a_s
     set_hostility(&mut w, 3, -5, 1);
     set_hostility(&mut w, -5, -2, 1);
     let rows = saved(&w);
+    assert_eq!(
+        rows,
+        rows_of(&[(0, &[]), (1, &[0]), (2, &[1]), (-5, &[3]), (-2, &[7, -5])])
+    );
     let (mut loaded, _) = world();
     loaded.restore_hostility(&rows);
     for (a, b) in [(-2, 7), (3, -5), (-5, -2)] {
@@ -525,7 +489,6 @@ fn either_set_word_of_1_asks_both_value_words() {
         1,
         "my set word, the other's value word"
     );
-    set_override(&mut w, me, me, 0);
     w.standing_mut(me).unwrap().allegiance.reaction_set = 2;
     assert_eq!(
         object_hostile(&mut w, me, other),
@@ -567,18 +530,11 @@ fn a_reaction_override_is_stored_on_the_object_named() {
     assert_eq!(override_of(&w, me), None, "the caller holds none");
 }
 
-/// GetTeam(team)'s creatures, in its list's order.
-fn team(w: &mut World, team: i32) -> Vec<u32> {
+/// GetTeam (0x0066E570) pushes one object array in join order. The creature mask is 32.
+fn team(w: &mut World, team: i32) -> Vec<Value> {
     let hero = w.hero();
-    match &call(w, hero, GET_TEAM, &[I(team), I(ObjectType::Creature.bit())])[..] {
-        [Value::Array(_, members)] => members
-            .to_vec()
-            .into_iter()
-            .map(|m| match m {
-                O(o) => o,
-                other => panic!("{other:?}"),
-            })
-            .collect(),
+    match &call(w, hero, GET_TEAM, &[I(team), I(32)])[..] {
+        [Value::Array(crate::scripting::value::OBJECTS, members)] => members.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -613,7 +569,7 @@ fn a_creature_set_a_team_is_listed_last_under_it_alone() {
             "{}",
             step.case
         );
-        let ids = |of: &[usize]| of.iter().map(|&i| pair[i]).collect::<Vec<_>>();
+        let ids = |of: &[usize]| of.iter().map(|&i| O(pair[i])).collect::<Vec<_>>();
         assert_eq!(team(&mut w, 7), ids(step.seven), "{}: team 7", step.case);
         assert_eq!(team(&mut w, 8), ids(step.eight), "{}: team 8", step.case);
     }

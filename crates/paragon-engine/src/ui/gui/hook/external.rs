@@ -1,7 +1,6 @@
 use super::{Hook, external_to_scaleform, gui_external_send_message, scaleform_to_external};
 use bevy::prelude::*;
 use paragon_gui::player::ExternalValue;
-use std::borrow::Cow;
 
 impl Hook {
     pub(super) fn handle_external(&self, name: &str, args: &[ExternalValue]) -> ExternalValue {
@@ -26,16 +25,13 @@ impl Hook {
             // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its
             // attribute's number; anything else null.
             "GetNumber" => paragon_core::gui::system::gui_external_get_number(args.len(), string, |path| {
-                self.tree_value(name, path, |text| text.parse().unwrap_or(0.0))
+                self.tree_value(name, path).map(|text| text.parse().unwrap_or(0.0))
             })
             .map_or(ExternalValue::Null, ExternalValue::Number),
             // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`):
             // one string argument, its attribute's text; anything else null.
             "GetValue" | "GetString" => paragon_core::gui::system::gui_external_get_value(args.len(), string, |path| {
-                self.tree_value(name, path, |text| match text {
-                    Cow::Borrowed(text) => text.to_owned(),
-                    Cow::Owned(text) => text,
-                })
+                self.tree_value(name, path)
             })
             .map_or(ExternalValue::Null, ExternalValue::String),
             // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first
@@ -63,46 +59,60 @@ impl Hook {
                 ExternalValue::Undefined
             }
             // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its
-            // creature (core's `gui_external_id`, `GetCreatureById`, any creature) answers whether it can level up
-            // (`CCCreature::CanLevelUp`), a bool; any other count, or no such creature (0x00714045), sets no value. The
-            // creatures the tree has views of are the bar's, the summons, the pool and the screens' creature: the
-            // record shows one of them, in camp any of the pool.
+            // creature (core's `gui_external_id`, `GetCreatureById`, any creature of the world) answers whether it can
+            // level up (`CCCreature::CanLevelUp` 0x006ACBC0, core's `can_level_up`), a bool; any other count, or no
+            // such creature (0x00714045), sets no value.
             "CanLevelUpFromCharacterSheet" => {
                 let [ExternalValue::Number(n)] = args else {
                     return ExternalValue::Undefined;
                 };
                 let id = paragon_core::gui::system::gui_external_id(*n);
-                let tree = self.tree.lock();
-                tree.creature(id)
-                    .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
+                let install = self.current_install();
+                let data = crate::scripting::install_data::InstallData::new(&install, Some(&self.talks));
+                self.lend
+                    .with(|lent| {
+                        lent.world
+                            .creature(id)
+                            .is_some()
+                            .then(|| paragon_core::world::properties::can_level_up(&lent.world, &data, id))
+                    })
+                    .flatten()
+                    .map_or(ExternalValue::Undefined, ExternalValue::Bool)
             }
-            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none
+            // (GuiExternal::GetGender 0x007140C0): the creature's byte (`CCCreature::GetGender` 0x006A3650, core's
+            // `appearance::gender`) of any creature of the world, 0 for no creature; any argument count but none
             // (`JC` at 0x007140E8). The id is core's `gui_external_id`, truncated.
             "GetGender" => {
                 let id = match args.first() {
                     Some(ExternalValue::Number(n)) => paragon_core::gui::system::gui_external_id(*n),
                     _ => return ExternalValue::Undefined,
                 };
-                let gender = self.tree.lock().creature(id).map_or(0, |m| m.gender);
+                let gender = self
+                    .lend
+                    .with(|lent| paragon_core::world::creature::appearance::gender(lent.world.creature(id)))
+                    .unwrap_or(paragon_core::world::creature::appearance::GENDER_CONSTRUCTED);
                 ExternalValue::Number(f64::from(gender))
             }
-            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item
-            // (0x00713F65), else no answer; the id is core's `gui_external_id`, truncated. The answer is core's
-            // `ignores_requirements` (0x00755E50).
+            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item of the
+            // world (0x00713F65), else no answer; the id is core's `gui_external_id`, truncated. The answer is core's
+            // `ignores_requirements` (`CCItem::IgnoresRequirements` 0x00755E50).
             "IgnoreItemRequirements" => {
                 let [ExternalValue::Number(id)] = args else {
                     return ExternalValue::Undefined;
                 };
-                let tree = self.tree.lock();
                 let install = self.current_install();
                 let data = crate::scripting::install_data::InstallData::new(&install, None);
-                tree.item(paragon_core::gui::system::gui_external_id(*id))
-                    .map_or(ExternalValue::Undefined, |item| {
-                        ExternalValue::Bool(paragon_core::game::items::can_use::ignores_requirements(
+                let id = paragon_core::gui::system::gui_external_id(*id);
+                self.lend
+                    .with(|lent| {
+                        let item = lent.world.item(id)?;
+                        Some(paragon_core::game::items::can_use::ignores_requirements(
                             &data,
-                            &item.properties,
+                            &item.props.properties,
                         ))
                     })
+                    .flatten()
+                    .map_or(ExternalValue::Undefined, ExternalValue::Bool)
             }
             // "<ability>": whether `GuiAbilityRecords::Find` (0x0062C730, core's `gui_ability_record_exists`) holds the
             // ability, the number 1 or 0 (`GuiExternal::AbilityExists` 0x0051D130, core's

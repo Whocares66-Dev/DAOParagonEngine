@@ -148,3 +148,29 @@ fn sweep_capsule_answers_nothing_where_it_touches_nothing() {
     assert!(swept_along_x(&scene, 20.0, SWEEP_RADIUS, u32::MAX).is_none());
     assert!(swept_along_x(&scene, 20.0, SWEEP_RADIUS, TREE_MASK).is_none());
 }
+
+#[test]
+fn proof_capsule_overlap_needs_both_tests_on_the_same_mesh_shape() {
+    // PhysicsScene::OverlapCapsule (0x0082EC20) calls overlapAABBTriangles on each reported NxShape.
+    // The low floor hits only the capsule. The triangle in the box corner misses the capsule.
+    let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxTriangleMeshDesc id="low"><NxSimpleTriangleMesh>
+        <points>-2 -2 -0.3 2 -2 -0.3 0 2 -0.3</points><triangles>0 1 2</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxTriangleMeshDesc id="corner"><NxSimpleTriangleMesh>
+        <points>0.8 0.8 0 1.2 0.8 0 0.8 1.2 0</points><triangles>0 1 2</triangles>
+      </NxSimpleTriangleMesh></NxTriangleMeshDesc>
+      <NxSceneDesc><NxActorDesc hasBody="false">
+        <NxTriangleMeshShapeDesc meshData="low"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+        <NxTriangleMeshShapeDesc meshData="corner"><NxShapeDesc><NxGroupsMask bits0="32"/>
+        </NxShapeDesc></NxTriangleMeshShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut bytes = ((xml.len() + 16) as u32).to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(xml.as_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    let mut scene = Collision::new();
+    assert_eq!(scene.add_level(&bytes).unwrap(), 2);
+    assert!(!scene.overlaps_capsule([0.0; 3], 1.0, 0.1, 0.0, STATIC_GEOMETRY));
+}

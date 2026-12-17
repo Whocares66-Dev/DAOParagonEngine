@@ -1,5 +1,5 @@
 use super::{decay_total, script_variable_table_write_to_save};
-use crate::save::test_support::{empty_save, hero_save};
+use crate::save::test_support::hero_save;
 use paragon_core::world::World;
 use paragon_core::world::state::script_variables::Locals;
 use paragon_formats::save::{SavedArea, SavedCreature, SavedPlaceable};
@@ -52,19 +52,14 @@ fn only_changed_variables_of_the_five_types_are_written() {
     let back = crate::savegame::parse(&written.bytes).expect("reads");
     let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
     assert_eq!(area.creatures[0].vars, vars);
-    assert_eq!(area.placeables[0].vars.len(), vars.len());
-    assert_eq!(area.vars.len(), vars.len());
+    assert_eq!(area.placeables[0].vars, vars);
+    assert_eq!(area.vars, vars);
 }
 
-/// The decay's total is kept where the save the game came from had one (`Decays::saved_total`'s `had`).
+/// The decay's total is written by every save, the default too (`CCModule::WriteToSave` 0x005FEC00).
 #[test]
-fn the_decay_total_is_kept_where_the_base_save_had_one() {
-    let world = World::default();
-    let mut base = empty_save();
-    assert_eq!(decay_total(&world, None), None);
-    assert_eq!(decay_total(&world, Some(&base)), None);
-    base.campaign.creature_time_before_decay = Some(60_000);
-    assert_eq!(decay_total(&world, Some(&base)), Some(60_000));
+fn the_decay_total_is_written_by_every_save() {
+    assert_eq!(decay_total(&World::default()), 60_000);
 }
 
 /// A creature's looping animation is written into its struct, the hero's, a pool member's and an area creature's

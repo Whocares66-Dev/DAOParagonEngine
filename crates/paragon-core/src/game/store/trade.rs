@@ -191,7 +191,7 @@ fn buy_lot(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
         // No room (0x007ED0B8): the part of an endless item is destroyed; anything else goes back unchanged and merges
         // again.
         if game.world.item(item).is_some_and(|i| i.props.infinite) {
-            inventory::remove_and_destroy(game, taken);
+            inventory::for_script_destroy_object(game, taken, 0); // 0x007ED0D5
         } else {
             set_mark(game.world, taken, mark);
             inventory::move_into(game, taken, store);

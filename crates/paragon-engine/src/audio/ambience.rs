@@ -25,20 +25,17 @@ mod reverb;
 mod tests;
 
 pub(crate) use reverb::listener_reverb;
-pub use reverb::{ListenerReverbState, area_reverb_preset_at, reverb_preset_at};
+pub use reverb::{ListenerReverbState, area_reverb_preset_at};
 
-use crate::audio::mixer::VoiceId;
+use crate::audio::mixer::{Listener, Mixer};
 use bevy::prelude::*;
 use object::Object;
 use paragon_assets::AreaSound;
-use paragon_core::audio::sound_object::SoundObjectState;
 
 /// An area's sound objects and what they play.
 #[derive(Resource, Default)]
 pub struct Ambience {
     objects: Vec<Object>,
-    /// Objects with active runs, including those waiting to respawn a voice.
-    playing: usize,
     /// The area the objects are of.
     area: String,
     /// The area object the own list's objects were linked under (`Ambience::link`), none before.
@@ -46,10 +43,6 @@ pub struct Ambience {
 }
 
 impl Ambience {
-    pub fn playing(&self) -> usize {
-        self.playing
-    }
-
     /// The sound objects of the area `tag` as they stand, for a save (the area's own list at 0x007C2970, which writes
     /// each object's fields with its Active flag, and each sounds region's by its index among the area's triggers);
     /// none where the area's objects are not the ones made yet.
@@ -132,47 +125,24 @@ impl Ambience {
         }
     }
 
-    /// ActivateSoundByTag (`SoundRequest::ActivateObject`): `CCSoundObject::SetActive` (0x007C2190), core's
-    /// `SoundObjectState::set_active`, on the object: a changed Active is kept and plays or stops the object (its
-    /// playing flag with it); the same value does nothing. Only an object of the area's own list is one
-    /// (`CCArea::ActivateSoundByTag` 0x0067C230 walks the area's list).
-    pub fn set_active(&mut self, object: u32, active: bool) -> usize {
-        self.each(object, |s| {
-            s.set_active(active);
-        })
-    }
-
-    /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the playing flag set,
-    /// Active left as it is. The object sounds while the listener is within its range, as FMOD's event does.
-    pub fn play(&mut self, object: u32) -> usize {
-        self.each(object, |s| {
-            s.play_sound_object();
-        })
+    /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the object played
+    /// ([`playback::play_object`]): its playing flag set, Active left as it is, its event started again.
+    pub fn play(&mut self, object: u32, mixer: &mut Mixer, listener: &Listener) -> usize {
+        let objects = self.objects.iter_mut().filter(|o| o.object == Some(object));
+        objects.map(|o| playback::play_object(o, mixer, listener)).count()
     }
 
     /// StopSoundObject (`SoundRequest::StopObject`, `ForScript_StopSoundObject` 0x007C1FF0): the playing flag cleared
     /// and the event stopped; Active left, so the tick starts an active object again.
-    pub fn stop(&mut self, object: u32) -> Vec<VoiceId> {
-        let mut voices = Vec::new();
+    pub fn stop(&mut self, object: u32, mixer: &mut Mixer) {
         for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
             let mut state = o.state();
             state.stop_sound_object();
             o.keep(state);
-            self.playing -= usize::from(o.playing());
-            voices.extend(o.take_voices());
+            if let Some(id) = o.instance.take() {
+                mixer.stop_event(id, false);
+            }
         }
-        voices
-    }
-
-    fn each(&mut self, object: u32, mut f: impl FnMut(&mut SoundObjectState)) -> usize {
-        let mut n = 0;
-        for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
-            let mut state = o.state();
-            f(&mut state);
-            o.keep(state);
-            n += 1;
-        }
-        n
     }
 }
 

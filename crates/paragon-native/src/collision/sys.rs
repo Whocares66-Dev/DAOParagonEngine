@@ -93,6 +93,12 @@ pub struct DlParsedLevelShape {
     pub height: f32,
     pub rotation: [f32; 9],
     pub translation: [f32; 3],
+    /// Non-zero: a mesh shape's `NX_MESH_DOUBLE_SIDED`.
+    pub double_sided: i32,
+    /// The shape's `NxShapeFlag`.
+    pub flags: u32,
+    /// Non-zero: the shape has a user record.
+    pub recorded: i32,
 }
 
 /// One placeable shape, posed in its model.
@@ -135,7 +141,7 @@ unsafe extern "C" {
     ) -> i64;
     pub fn dl_collision_add_trees(collision: *mut DlCollision, trees: *const DlTreeInstance, count: usize) -> i64;
     pub fn dl_collision_prop_enable(collision: *mut DlCollision, prop: u32, enabled: i32);
-    pub fn dl_collision_prop_set_mask(collision: *mut DlCollision, prop: u32, mask: u32);
+    pub fn dl_collision_prop_set_mask(collision: *mut DlCollision, prop: u32, mask: u32, written: i32);
     pub fn dl_collision_prop_set_trigger_margin(collision: *mut DlCollision, prop: u32, margin: f32);
     pub fn dl_collision_prop_set_pose(collision: *mut DlCollision, prop: u32, at: *const f32, turn: *const f32);
     pub fn dl_collision_prop_own_mask(collision: *const DlCollision, prop: u32) -> u32;
@@ -158,14 +164,6 @@ unsafe extern "C" {
         hit: *mut DlCollisionHit,
     ) -> i32;
     pub fn dl_collision_cast_all(
-        collision: *const DlCollision,
-        from: *const f32,
-        to: *const f32,
-        mask: u32,
-        hits: *mut DlCollisionHit,
-        capacity: u32,
-    ) -> u32;
-    pub fn dl_collision_cast_all_front(
         collision: *const DlCollision,
         from: *const f32,
         to: *const f32,
@@ -197,8 +195,9 @@ unsafe extern "C" {
         radius: f32,
         height: f32,
         mask: u32,
-        centre: *mut f32,
-    ) -> i32;
+        hits: *mut DlSweepHit,
+        capacity: u32,
+    ) -> u32;
     pub fn dl_collision_sweep_first(
         collision: *const DlCollision,
         p0: *const f32,

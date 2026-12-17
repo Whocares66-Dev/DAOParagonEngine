@@ -6,7 +6,7 @@
 //! 0x00838EB0 with the trigger shape's groups mask, the other shape's and the status: enter 1, stay 2, leave 4,
 //! `FromNxTriggerFlags`) has two halves, and the exe's shapes reach both:
 //! - **The placeable's twin as the trigger, a controller the other** (masks 0x04 and 0x10, on enter; the tests at
-//!   0x007E97CC to 0x007E97DA): event 77 ([`raise_placeable_collision`]). The twins are in shape group 3
+//!   0x007E97CC to 0x007E97DA): event 77 ([`raise_placeable_collision_event`]). The twins are in shape group 3
 //!   (`PhysicsActor::CreateTriggerShapes` 0x00820120).
 //! - **A controller as the trigger, a placeable's shape the other** (masks 0x10 and 0x04; 0x007E96B4, 0x007E96C3): on
 //!   enter event 16 ([`controller_entered`]), on stay a still door's put-back of the creature ([`controller_stays`]),
@@ -35,7 +35,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::math::Vec3;
 use crate::scripting::event_types::{placeable_collision, trap_triggered};
-use crate::scripting::events::gated;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeable::Placeable;
@@ -58,25 +57,6 @@ pub const TRIGGER_MARGIN: f32 = 0.2;
 /// The groups-mask bit a trigger box needs for the collision branch of `CPhysicsTriggerReport::OnTrigger`
 /// (0x007E96B0): the trigger shape is the placeable's (mask 0x04, the `.phy` box's own).
 pub const PLACEABLE_MASK: u32 = 0x04;
-
-/// `CSSubActionHandler::UseObject` (0x007A78F0), the trap's part: a creature using a placeable whose TrapFlag is 1
-/// queues EVENT_TYPE_TRAP_TRIGGERED (creator the user, no object, int or vector) where the event is enabled on the
-/// placeable, and sends nothing where it is not; either way the use returns without sending USE. True where the use
-/// is taken so (the caller sends no USE). A user that is not a creature, or a placeable with TrapFlag 0, is left to
-/// the use.
-pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
-    if !world.placeable(target).is_some_and(|h| h.trap.flag == 1)
-        || !world.get(user).is_some_and(|u| u.kind == ObjectType::Creature)
-    {
-        return false;
-    }
-    if !gated(world, target, TRAP_TRIGGERED) {
-        let e = trap_triggered::on_use(user, target);
-        // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
-        world.add_event_now(e.target, e);
-    }
-    true
-}
 
 /// The share of a controller's radius and height its kinematic actor's capsule has, the capsule PhysX's trigger
 /// reports are made for (NxCharacter 2.8.1, `CapsuleController`'s constructor: `capsuleDesc.radius = radius * 0.8f`,
@@ -172,38 +152,13 @@ impl TriggerReport {
     }
 }
 
-/// Inline buffer for placeables that raised a collision event during a single step, avoiding heap allocations for the
-/// typical case of a few overlapped placeables per substep.
-#[derive(Default)]
-struct RaisedPlaceables {
-    inline: [u32; 8],
-    inline_len: usize,
-    overflow: Vec<u32>,
-}
-
-impl RaisedPlaceables {
-    fn contains(&self, id: u32) -> bool {
-        self.inline[..self.inline_len].contains(&id) || self.overflow.contains(&id)
-    }
-
-    fn push(&mut self, id: u32) {
-        if self.inline_len < self.inline.len() {
-            self.inline[self.inline_len] = id;
-            self.inline_len += 1;
-        } else {
-            self.overflow.push(id);
-        }
-    }
-}
-
 /// `CPhysicsTriggerReport::OnTrigger` (0x007E96B0) for one step's reports, the entered before the stayed:
 /// - a box entered (the controller the trigger, 0x007E96B4, 0x007E96C3): its placeable's trap ([`controller_entered`]);
 /// - a box stayed in: a still door's put-back of the creature ([`controller_stays`]);
 /// - a twin entered (0x007E97CC to 0x007E97DA): the placeable's collision event, as `RaisePlaceableCollisionEvent`
-///   (0x0074DAA0) lets it through ([`raise_placeable_collision`]);
+///   (0x0074DAA0) lets it through ([`raise_placeable_collision_event`]);
 /// - a twin stayed in, and any leave: nothing.
 pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports) {
-    let mut raised = RaisedPlaceables::default();
     for &(creature, placeable, shape) in &reports.entered {
         match shape {
             PlaceableShape::Own(_) => {
@@ -214,7 +169,7 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
                     .unwrap_or(Vec3::ZERO);
                 _ = controller_entered(world, creature, placeable, velocity);
             }
-            PlaceableShape::Twin(_) => raise_placeable_collision(world, placeable, creature, &mut raised),
+            PlaceableShape::Twin(_) => raise_placeable_collision_event(world, placeable, creature),
         }
     }
     for &(creature, placeable, shape) in &reports.staying {
@@ -222,21 +177,6 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
             controller_stays(world, tables, creature, placeable);
         }
     }
-}
-
-/// `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): the event is raised for the controlled creature alone
-/// (`GetControlledCreatureId`), only while the placeable's repeat byte (+0x6CD) is clear and only while the creature's
-/// movement controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20); the raise sets
-/// the byte ([`raise_placeable_collision_event`]). `CCPlaceable::AIUpdate` (0x0074D8C0) clears the byte each unpaused
-/// frame (`ClientAIMaster::Update` 0x0064A2D0), so within one step's reports a placeable raises once though two of its
-/// twins are entered together: `raised` holds the placeables whose byte this step set.
-fn raise_placeable_collision(world: &mut World, placeable: u32, creature: u32, raised: &mut RaisedPlaceables) {
-    let controlled = crate::game::party::selection::controlled(world.party_state());
-    if creature != controlled || raised.contains(placeable) || !world.moving(creature) {
-        return;
-    }
-    raised.push(placeable);
-    raise_placeable_collision_event(world, placeable, creature);
 }
 
 /// The report's enter (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, status bit 1 at 0x007E96D0): where the other
@@ -274,11 +214,9 @@ pub fn still_door(world: &World, data: &dyn Data, placeable: u32) -> bool {
     if placeable_data.is_some_and(Placeable::door_moving) {
         return false;
     }
-    let byte = placeable_data.and_then(|h| h.base_type).unwrap_or_else(|| {
-        let appearance = entity_ref.get::<ModelState>().map_or(0, |m| m.appearance);
-        crate::tables::placeable_types::base_type(data, appearance)
-    });
-    (byte & 0xFF) == crate::world::objects::door::DOOR_BASE_TYPE
+    crate::world::objects::placeable::base_type_of(placeable_data, data, || {
+        entity_ref.get::<ModelState>().map_or(0, |m| m.appearance)
+    }) == Some(crate::world::objects::door::DOOR_BASE_TYPE)
 }
 
 /// The report's stay (0x007E96B0, status bit 2 at 0x007E9740): while a creature's capsule stays in a shape of a door
@@ -310,39 +248,44 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     let Some(at) = entity_ref.get::<Place>().map(|c| c.position) else {
         return false;
     };
-    if !still_door(world, tables, placeable) || !placement::on_position_changed(world, tables, creature, at, at, true) {
+    if !still_door(world, tables, placeable)
+        || !placement::should_snap_controller(world, tables, creature, at, at, true)
+    {
         return false;
     }
-    let landed = placement::snap_placement(world, tables, creature, at);
-    if landed != at {
-        if let Some(mut c) = world.ecs_mut().get_mut::<Place>(entity) {
-            c.position = landed;
-        }
-        world.after_set_location(creature); // kept for the host to move what shows it
-        crate::game::combat::aoe::position_set(world, creature, at);
-    }
+    placement::put_with_snap(world, tables, creature, at);
     true
 }
 
-/// `RaisePlaceableCollisionEvent` (0x0074DAA0): the event, queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10,
-/// ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the placeable its creator and target, the creature
-/// object 0, no ints and no vector.
+/// `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): raised for the controlled creature alone
+/// (`GetControlledCreatureId`), only while the placeable's byte +0x6CD is clear and only while the creature's movement
+/// controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20). The raise sets the byte,
+/// which `CCPlaceable::AIUpdate` (0x0074D8C0) clears each unpaused frame, so a placeable raises once between two of its
+/// updates though the controlled creature enters several of its twins. The event is queued as
+/// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0) does, to wait for the next drain: type 77 to the
+/// placeable, its creator, the creature object 0, no ints and no vector.
 pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
-    let e = placeable_collision::collision(placeable, creature);
-    world.add_event_now(e.target, e);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
+    if creature != controlled || !world.moving(creature) {
+        return;
+    }
+    let Some(p) = world.placeable_mut(placeable).filter(|p| !p.collision_event_raised) else {
+        return;
+    };
+    p.collision_event_raised = true;
+    world.add_event_now(placeable, placeable_collision::collision(placeable, creature));
 }
 
 /// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): the trap's count taken off the walk grid first
 /// (`UnstampTrapPatch` 0x0074E640 at 0x0074F925, [`World::count_trap_patch`]: the placeable's current patch at its
 /// place and facing now; nothing where its area has no grid or its state no patch), its detected flag left as it is;
 /// then EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at
-/// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: the placeable its creator and target
-/// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0
-/// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints.
-pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, position: Vec3) {
+/// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: to the placeable, its creator
+/// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and the velocity its vector 0
+/// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints. [`trap_triggered::triggered`] fills those slots.
+pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, velocity: Vec3) {
     world.count_trap_patch(placeable, crate::world::objects::walk_patch::PatchWrite::Lift);
-    let e = trap_triggered::triggered(placeable, object, position);
-    world.add_event_now(e.target, e);
+    world.add_event_now(placeable, trap_triggered::triggered(placeable, object, velocity));
 }
 
 #[cfg(test)]
@@ -382,14 +325,31 @@ mod tests {
         assert!(r5.staying.is_empty());
     }
 
+    /// RaisePlaceableCollisionEvent (0x0074DAA0) suppresses repeats for every
+    /// placeable in one step, even when the controller overlaps many twins.
     #[test]
-    fn raised_placeables_handles_inline_and_overflow_entries() {
-        let mut raised = RaisedPlaceables::default();
-        for id in 0..12 {
-            assert!(!raised.contains(id));
-            raised.push(id);
-            assert!(raised.contains(id));
+    fn entering_many_pairs_of_twins_queues_one_collision_per_placeable() {
+        let mut w = World::default();
+        let hero = w.hero();
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        w.set_moving(hero, true);
+        let mut reports = TriggerReports::default();
+        let mut places = Vec::new();
+        for _ in 0..12 {
+            let p = w.add(ObjectType::Placeable, "p", "", 0, Vec3::ZERO);
+            places.push(p);
+            reports.entered.push((hero, p, PlaceableShape::Twin(0)));
         }
-        assert!(!raised.contains(99));
+        for &p in &places {
+            reports.entered.push((hero, p, PlaceableShape::Twin(1)));
+        }
+        on_trigger(&mut w, &crate::game::NO_TABLES, &reports);
+        let mut collisions = Vec::new();
+        while let Some((to, q)) = w.next_due_to() {
+            if q.event.kind == 77 {
+                collisions.push(to);
+            }
+        }
+        assert_eq!(collisions, places);
     }
 }

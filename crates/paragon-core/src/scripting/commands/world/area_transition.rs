@@ -17,11 +17,12 @@ impl Functions<'_> {
         // answer 0); a world always has one, so only a module object gone answers so.
         // The tag is looked up as given, an empty one too (0x00600AA3): no test of it before.
         // ForScript_DoAreaTransition called at 0x0065F70D
-        let ok = self.has_module() && self.game.world.module_has_area(&area);
-        if ok {
-            // `SetGameMode(9, 1, data)` at 0x00600B9F; ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
-            self.game.world.ask_area_transition(&area, &waypoint, m.caller);
-        }
+        // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
+        let ok = self.has_module()
+            && self
+                .game
+                .world
+                .for_script_do_area_transition(&area, &waypoint, m.caller);
         m.push(Value::Int(ok.into()));
         Ok(())
     }

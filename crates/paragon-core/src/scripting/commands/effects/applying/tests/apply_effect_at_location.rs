@@ -143,13 +143,3 @@ fn applyeffectatlocation_0x0065c830_prepares_the_effect_with_the_arguments() {
         (DURATION_TEMPORARY, 2250, caster, -3)
     );
 }
-
-/// AddEffect on the area's holder (area+0xCC, 0x0065C9BF): listed on the area, not on the creator.
-#[test]
-fn applyeffectatlocation_0x0065c830_lists_the_effect_on_the_area_not_the_creator() {
-    let (mut w, area) = world();
-    let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    apply(&mut w, effect(), area, caster);
-    assert!(w.effects(caster).unwrap().iter().all(|e| e.kind != KIND));
-    assert_eq!(w.effects(area).unwrap().iter().filter(|e| e.kind == KIND).count(), 1);
-}

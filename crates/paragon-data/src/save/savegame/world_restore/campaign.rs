@@ -11,11 +11,13 @@ pub(super) fn restore_cheat(interface: &mut Interface, save: &Save) {
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
-/// set); a save with none leaves the world's default.
+/// set); a save with none, or with the field unset, sets the default 60000 over whatever was there
+/// (`CCModule::ReadFromSave` 0x005FF8B0).
 pub(super) fn restore_decay(deaths: &mut Deaths, save: &Save) {
-    if let Some(ms) = save.campaign.creature_time_before_decay {
-        deaths.decay.total_ms = f64::from(ms);
-    }
+    deaths.decay.total_ms = save
+        .campaign
+        .creature_time_before_decay
+        .map_or(paragon_core::game::combat::decay::TOTAL_MS, f64::from);
 }
 
 /// Step 7: set the host clocks and restore the module's saved id.
@@ -25,6 +27,28 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
     clock.now = now;
     if let Some(total) = frame_clock {
         clock.set_frame_clock(total);
+    }
+    // GOG registers the module and maps before creating the party and hero. The new-game
+    // objects already present here must not block those ids (ApplyLoadedMaps 0x00701120).
+    world.unregister_world_map_objects();
+    let claimed = |id| {
+        save.campaign.id == id
+            || save
+                .campaign
+                .world_map_maps
+                .iter()
+                .any(|m| m.id == Some(id) || m.pin_ids.contains(&Some(id)))
+    };
+    if claimed(world.party()) || claimed(world.hero()) {
+        // Either placeholder can occupy the other's destination.
+        for _ in 0..2 {
+            if let Some(party) = &save.party {
+                world.rekey(world.party(), party.id);
+            }
+            if let Some(hero) = save.hero.as_ref().and_then(|h| h.id) {
+                world.rekey(world.hero(), hero);
+            }
+        }
     }
     world.restore_module_id(save.campaign.id);
 }
@@ -49,11 +73,17 @@ pub(super) fn read_counters(world: &mut World, save: &Save) {
 }
 
 /// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
-/// journal, the world map, the corpses' decay, the plot actions and the groups' hostility.
+/// groups' hostility, the journal, the world map, the corpses' decay and the plot actions.
 pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::world::game::Data, save: &Save) {
     let module = world.module();
     if let Some(m) = world.script_state_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
+    }
+    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310), read after the variables and before the
+    // journal (`CCModule::ReadFromSave` 0x005FF8B0): the table is cleared and made of the saved rows only where the
+    // save has the list (`GetStructListField` 0x4042 gives a block); a save without it keeps the module's own rows.
+    if let Some(groups) = &save.campaign.groups {
+        world.restore_hostility(groups);
     }
     // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its
     // Updated false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read
@@ -103,7 +133,17 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
-    world.read_world_map_from_save(&crate::world_maps::saved_world_map(&save.campaign));
+    let mut map = crate::world_maps::saved_world_map(&save.campaign);
+    // MapLocation::LoadFromSave (0x007F7090) tests LocString::GetText (0x004D1EB0)
+    // before replacing the resource name. Preserve the id for future language changes.
+    for pin in map.maps.iter_mut().flat_map(|m| &mut m.pins) {
+        if let Some(name) = &pin.name
+            && name.get_text(|id| data.string(id as i32)).is_empty()
+        {
+            pin.name = None;
+        }
+    }
+    world.read_world_map_from_save(&map);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), save);
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds
@@ -115,9 +155,4 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         save.campaign.plot_actions_enabled,
         save.campaign.plot_actions_set,
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
-    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the
-    // save has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows.
-    // Left: the record gives an absent list and an empty one alike (an empty vector), so the table is made of the saved
-    // rows in both cases; every save of the game's own writer has the list.
-    world.restore_hostility(&save.campaign.groups);
 }

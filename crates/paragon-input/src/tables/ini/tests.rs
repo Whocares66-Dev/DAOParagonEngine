@@ -1,13 +1,5 @@
 use super::*;
-use crate::tables::{KEY_NAMES, UNREGISTERED_NAME};
-
-/// Fixture: a scancode in no key-name table.
-const UNBOUND_CODE: u16 = 0xFFFF;
-
-/// Fixture: F1's word, as the name map holds it.
-fn f1() -> InputWord {
-    key_named("Keyboard::Button_F1").expect("F1 is a named key")
-}
+use crate::tables::KEY_NAMES;
 
 /// `InputWord::Parse` 0x008823C0, a row each (the text, the word's bits, F1's bits being `k`):
 /// - a name alone is its word from the name map (`WordOf` 0x008820F0, stored at 0x00882632), no modifiers;
@@ -22,11 +14,12 @@ fn f1() -> InputWord {
 ///   not a modifier;
 /// - the text is cut at `+` (0x00B2EDA4) with `Split` 0x004C4C20, which leaves an empty piece out (0x004C4C63,
 ///   0x004C4CB2): a leading, trailing or doubled `+` adds no piece, and a text of no pieces is no key (0x00882425,
-///   0x00882446 past the parse; the 0 of 0x00882403).
+///   0x00882446 past the parse; the 0 of 0x00882403);
+/// - a piece of only spaces and tabs trims to the empty name (`CheckedSubstring` 0x004C3250 at Trim's offset past the
+///   end): before the name it is no modifier and the parse goes on; as the name it is none of the map's.
 #[test]
 fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
-    let k = f1().0;
-    assert_eq!(f1().modifiers(), Modifiers::NONE);
+    let k = 0x1000_003B;
     for (text, bits) in [
         ("Keyboard::Button_F1", k),
         ("Keyboard::Button_A", 0x1000001E),
@@ -54,11 +47,12 @@ fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
         ("", 0),
         ("+", 0),
         ("+++", 0),
+        ("Shift + \t + Keyboard::Button_F1", k | 0x100000),
+        (" + Keyboard::Button_F1", k),
+        ("Shift + \t ", 0),
     ] {
         assert_eq!(parse(text), InputWord(bits), "{text:?}");
     }
-    assert_eq!(InputWord(k | 0x100000), f1().with(Modifiers::SHIFT));
-    assert_eq!(InputWord(k | 0x400000), f1().with(Modifiers::ALT));
 }
 
 /// `InputWord::ToIniText` 0x0088E560: a word of 0 is the empty text (0x0088E59E, 0x0088E5AA, 0x0088E5AE). Each
@@ -70,36 +64,22 @@ fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
 /// unregistered text (0x00B2ED38, 0x008820AD).
 #[test]
 fn input_word_to_ini_text_0x0088e560_writes_the_prefixes_then_the_bare_name() {
-    let f1 = f1();
-    let name = key_name(f1);
-    assert_eq!(name, "Keyboard::Button_F1");
-    let (shift, ctrl, alt) = (Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT);
-    let a = key_named("Keyboard::Button_A").unwrap();
-    let unnamed = InputWord::key(UNBOUND_CODE);
     for (word, want) in [
-        (InputWord::NONE, String::new()),
-        (f1, name.to_owned()),
-        (InputWord(f1.0 | 0x100000), format!("{INI_SHIFT}{name}")),
-        (InputWord(f1.0 | 0x400000), format!("{INI_ALT}{name}")),
-        (InputWord(f1.0 | 0x200000), format!("{INI_CONTROL}{name}")),
-        (f1.with(ctrl | shift), format!("{INI_SHIFT}{INI_CONTROL}{name}")),
-        (f1.with(ctrl | alt), format!("{INI_ALT}{INI_CONTROL}{name}")),
-        (
-            f1.with(alt | ctrl | shift),
-            format!("{INI_SHIFT}{INI_ALT}{INI_CONTROL}{name}"),
-        ),
-        (f1.with(ctrl), "Control + Keyboard::Button_F1".to_owned()),
-        (
-            f1.with(alt | ctrl | shift),
-            "Shift + Alt + Control + Keyboard::Button_F1".to_owned(),
-        ),
-        (a.with(alt), format!("{INI_ALT}Keyboard::Button_A")),
-        (unnamed, UNREGISTERED_NAME.to_owned()),
-        (unnamed.with(shift), format!("{INI_SHIFT}{UNREGISTERED_NAME}")),
+        (0, ""),
+        (0x1000_003B, "Keyboard::Button_F1"),
+        (0x1010_003B, "Shift + Keyboard::Button_F1"),
+        (0x1040_003B, "Alt + Keyboard::Button_F1"),
+        (0x1020_003B, "Control + Keyboard::Button_F1"),
+        (0x1030_003B, "Shift + Control + Keyboard::Button_F1"),
+        (0x1050_003B, "Shift + Alt + Keyboard::Button_F1"),
+        (0x1060_003B, "Alt + Control + Keyboard::Button_F1"),
+        (0x1070_003B, "Shift + Alt + Control + Keyboard::Button_F1"),
+        (0x1040_001E, "Alt + Keyboard::Button_A"),
+        (0x1000_FFFF, "---<ERROR - Unregistered value >---"),
+        (0x1010_FFFF, "Shift + ---<ERROR - Unregistered value >---"),
     ] {
-        assert_eq!(ini_text(word), want, "{word:?}");
+        assert_eq!(ini_text(InputWord(word)), want, "{word:#x}");
     }
-    assert_eq!(key_name(a.with(shift)), "Keyboard::Button_A");
 }
 
 /// `ToIniText` 0x0088E560 then 0x008823C0: every combination of modifiers on a named key reads back as written.

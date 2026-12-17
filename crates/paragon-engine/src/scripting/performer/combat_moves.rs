@@ -5,6 +5,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::objects::{Naming, named_in};
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
+use crate::scripting::performer::weapons::set_weapon_state;
 use crate::scripting::{Draws, ObjectDrawings};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -14,23 +15,10 @@ use paragon_core::game::performing::EVADE_V1;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only
-/// where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no
-/// weight yet (0x00696B99; the other row's clip does not matter). Whether the clip was played.
-pub(in crate::scripting) fn play_overlay_animation(
-    world: &paragon_core::world::World,
-    performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    object: u32,
-    drawn: bool,
-    now: f32,
-) -> bool {
-    let Some(was) = world.creature(object).map(|o| o.combat.weapons_drawn()) else {
-        return false;
-    };
-    play_overlay_for_weapons(performer, player, was, drawn, now)
-}
-
+/// Part of `CCObject::PlayOverlayAnimation` (0x00696B50): the draw or sheathe row's clip put on the body's upper layer
+/// at a 3.0 blend, not forced, as the rule allows (`paragon_core::game::performing::play_overlay_animation`): played
+/// only where the weapons are not as asked, the creature has the clip, an override or additive one, and the clip has
+/// no weight (`GetWeightById` at 0x00696B99, whoever played it). Whether the clip was played.
 pub(in crate::scripting) fn play_overlay_for_weapons(
     performer: &mut Performer,
     player: &mut AnimationPlayer,
@@ -39,10 +27,10 @@ pub(in crate::scripting) fn play_overlay_for_weapons(
     now: f32,
 ) -> bool {
     let row = paragon_core::game::performing::overlay_row(drawn);
-    let blocked = paragon_core::game::performing::overlay_blocked(performer.drawing.map(|d| (d.1, now - d.0)), drawn);
     if was != drawn
         && let Some((node, seconds)) = performer.clips.get(&row).copied()
-        && paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), false, blocked)
+        && let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0)
+        && paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), false, weighted)
     {
         player.play(node).set_weight(0.0);
         performer.upper = Some((node, now, seconds));
@@ -52,40 +40,20 @@ pub(in crate::scripting) fn play_overlay_for_weapons(
     false
 }
 
-/// Apply the drive's weapon overlay after its rules have released the world.
+/// [`set_weapon_state`] of the object `object` drawn by `stance`, from a system holding the world (the drive's first run,
+/// the command step's walks).
 pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
-    use paragon_core::game::combat::combat_data::WeaponSet;
-    use paragon_core::game::performing;
-
-    let Some(wanted) = performing::weapon_state_wanted(mode) else {
+    let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
     };
-    let Some(creature) = paragon_core::world::World::from_ecs(world).creature(object) else {
+    let Ok([holder, mut drawing]) = world.get_entity_mut([holder, stance]) else {
         return;
     };
-    let combat = &creature.combat;
-    let (drawn, in_combat, has_weapon_set) = (
-        combat.weapons_drawn(),
-        combat.is_in_combat(),
-        combat.weapon_set() != WeaponSet::None,
-    );
-    let Ok(mut drawing) = world.get_entity_mut(stance) else {
-        return;
-    };
-    let Ok((mut performer, mut player)) = drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>() else {
-        return;
-    };
-    let trees = if drawn == wanted {
-        performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set)
-    } else {
-        let has_clip = performer.clips.contains_key(&performing::overlay_row(wanted));
-        if has_clip {
-            play_overlay_for_weapons(&mut performer, &mut player, drawn, wanted, now);
-        }
-        performing::overlay_path_trees(has_clip, in_combat, wanted)
-    };
-    if let Some(on) = trees {
-        performer.stance_wanted = on;
+    if let (Some(creature), Ok((mut performer, mut player))) = (
+        holder.get::<CreatureData>(),
+        drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>(),
+    ) {
+        set_weapon_state(creature, &mut performer, &mut player, mode, now);
     }
 }
 
@@ -324,18 +292,24 @@ fn queue_evade(
 /// (0x006A7F30, the combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the
 /// emitters at +0x870, the call at 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5:
 /// [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6 are the cut's weapons
-/// (`ActionDrawWeapon`). Not done: the physics controller's destruction. Run right after the cutscenes' binds (`load`,
-/// `follow_dialogue` in conversation/cutscene.rs), so a creature bound in a frame is stopped in that frame, before the
-/// cut's first update, as the exe's bind stops it inside the call.
+/// (`ActionDrawWeapon`). Not done: the physics controller's destruction. Part of the bind: each creature core's bind
+/// told ([`paragon_core::conversation::participants::BoundForScene`]), a line cut's participant on its first bind only.
+/// Run right after the cutscenes' binds (`load`, `follow_dialogue` in conversation/cutscene.rs), so a creature bound in
+/// a frame is stopped in that frame, before the cut's first update, as the exe's bind stops it inside the call.
 pub(crate) fn bound_to_cut(
     mut commands: Commands,
     mut stops: MessageWriter<crate::audio::creature_sound::StopAllSounds>,
-    mut bound: Query<
-        (Entity, &mut Performer, &mut crate::world::level::Walker),
-        Added<crate::conversation::cutscene::Acting>,
-    >,
+    mut told: MessageReader<paragon_core::conversation::participants::BoundForScene>,
+    drawings: crate::scripting::ObjectDrawings,
+    mut bound: Query<(&mut Performer, &mut crate::world::level::Walker)>,
 ) {
-    for (entity, mut performer, mut walker) in &mut bound {
+    for told in told.read() {
+        let Some(entity) = drawings.entity(told.creature) else {
+            continue;
+        };
+        let Ok((mut performer, mut walker)) = bound.get_mut(entity) else {
+            continue;
+        };
         // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail
         // jump, 0x0069E5A5).
         stops.write(crate::audio::creature_sound::StopAllSounds(entity));
@@ -351,6 +325,20 @@ mod figure_tests {
     use crate::scripting::performer::tests_support::{creature, hands};
 
     use super::*;
+
+    /// 0x00696B50 checks GetWeightById, even if the weight came from a different overlay caller.
+    #[test]
+    fn clip_sites_weapon_overlay_declines_a_weighted_node() {
+        let node = AnimationNodeIndex::new(2);
+        let mut performer = Performer::new(AnimationNodeIndex::new(1), default());
+        performer.clips.insert(108, (node, 1.0));
+        performer
+            .kinds
+            .insert(node, paragon_core::animation::clip_set::Sampling::Override);
+        let mut player = AnimationPlayer::default();
+        player.play(node).set_weight(0.5);
+        assert!(!play_overlay_for_weapons(&mut performer, &mut player, false, true, 0.5));
+    }
 
     /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90,
     /// called at 0x006AA92A) for every row: the equip overlay that has run out is stopped and its layer let go, whether
@@ -397,5 +385,33 @@ mod figure_tests {
                 "row {row}, combat {combat}: the clip's sounds are let go"
             );
         }
+    }
+
+    /// `BindParticipant` (0x007F1E90) binds a participant for a scene (`BindLookAt` 0x007F2460) on its first bind
+    /// only: the creature core's bind tells is stopped with its sounds; one a following line's cut takes again, its
+    /// drawing acting anew with nothing told, is not.
+    #[test]
+    fn only_a_bind_core_tells_stops_the_creatures_sounds() {
+        use crate::audio::creature_sound::StopAllSounds;
+        use crate::conversation::cutscene::Acting;
+        use paragon_core::conversation::participants::BoundForScene;
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_message::<StopAllSounds>()
+            .add_systems(Update, super::bound_to_cut);
+        let (entity, id) = crate::scripting::performer::tests_support::creature(&mut app);
+        app.world_mut().write_message(BoundForScene { creature: id });
+        app.world_mut().entity_mut(entity).insert(Acting);
+        app.update();
+        let stops = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<StopAllSounds>>()
+                .drain()
+                .count()
+        };
+        assert_eq!(stops(&mut app), 1, "the bind told");
+        app.world_mut().entity_mut(entity).remove::<Acting>().insert(Acting);
+        app.update();
+        assert_eq!(stops(&mut app), 0, "acting again is no bind");
     }
 }

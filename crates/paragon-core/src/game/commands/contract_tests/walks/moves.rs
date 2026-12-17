@@ -463,26 +463,64 @@ fn a_walk_that_arrives_ends_with_success_at_the_next_step() {
     }
 }
 
-/// After a hard stop from outside the command drops a walker's path, the walk shall search its goal afresh and walk on,
-/// its move ending with success at the place. [MovementController::HardStop 0x00A63AF0, MoveUpdate 0x007A9130]
-#[test]
-fn a_walk_whose_path_a_hard_stop_dropped_walks_on_to_its_place() {
-    /// How far the walker is on its way when it is stopped, metres.
-    const ON_ITS_WAY: f32 = 1.0;
-    let (mut s, c) = walker(false);
+/// Stop an active command after it has moved a metre on a completed path search.
+fn hard_stopped_walker(drawn: bool) -> (Stage, u32, Vec3) {
+    let (mut s, c) = walker(drawn);
     send(&mut s, c, GOAL);
-    let mut frames = 0;
-    while away(&s, c, START) < ON_ITS_WAY {
+    for _ in 0..MOST_FRAMES {
         s.frame(FRAME_MS);
-        frames += 1;
-        assert!(frames < MOST_FRAMES, "never on its way");
+        if away(&s, c, START) >= 1.0 {
+            break;
+        }
     }
+    assert!(away(&s, c, START) >= 1.0);
+    let at = s.w.place(c).unwrap().position;
     let controller = &mut s.bodies.get_mut(&c).unwrap().controller;
-    controller.clear_path();
+    let path = controller.path.clone();
+    let next = controller.next;
+    assert!(next < path.len());
     controller.hard_stop();
-    until_over(&mut s, c);
-    assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
-    assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    s.frame(FRAME_MS);
+    let controller = &s.bodies[&c].controller;
+    assert_eq!(controller.motion, Motion::Idle);
+    assert_eq!(controller.sound_state(), 0);
+    assert!(!controller.stamps_soft());
+    assert_eq!(controller.path, path);
+    assert_eq!(controller.next, next);
+    assert_eq!(s.w.place(c).unwrap().position, at);
+    (s, c, at)
+}
+
+/// HardStop leaves the waypoint intact. MoveUpdate issues SetMoving only in its path request block,
+/// so a completed search stays stopped and the ordinary standing limit ends the command.
+/// [HardStop 0x00A63AF0, MoveUpdate 0x007A9130, Update 0x00A644E0]
+#[test]
+fn a_hard_stopped_walk_keeps_its_path_without_setting_off_again() {
+    for drawn in [false, true] {
+        let (mut s, c, at) = hard_stopped_walker(drawn);
+        stood_until_over(&mut s, c);
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, INVALID_PATH)]);
+        assert_eq!(s.w.place(c).unwrap().position, at);
+    }
+}
+
+/// A separate Clear leaves the walker stopped. In-the-way state 2 requests the replacement path
+/// and starts movement again. [MoveUpdate 0x007A9190, 0x007A935F]
+#[test]
+fn a_hard_stopped_walk_resumes_on_repath_but_not_on_clear() {
+    for drawn in [false, true] {
+        let (mut s, c, at) = hard_stopped_walker(drawn);
+        s.bodies.get_mut(&c).unwrap().controller.clear_path();
+        s.frame(FRAME_MS);
+        let controller = &s.bodies[&c].controller;
+        assert_eq!(controller.motion, Motion::Idle);
+        assert!(controller.path.is_empty());
+        assert_eq!(s.w.place(c).unwrap().position, at);
+        s.bodies.get_mut(&c).unwrap().carrying.blocked = Blocked::Repath;
+        until_over(&mut s, c);
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
 }
 
 /// If a walker above AI level 1 moves under 2 cm an update for over two seconds of updates, then its move shall fail
@@ -914,7 +952,6 @@ fn a_wait_for_a_creature_in_the_way_with_time_left_drops_the_walk() {
     for (case, left, drops) in [("time left", 100, true), ("run out", 0, false)] {
         let mut carrying = Carrying {
             blocked: Blocked::Waiting(left),
-            ..Carrying::default()
         };
         let mut walker = walking();
         assert_eq!(carrying.movement_tick(&mut walker, 16), drops, "{case}");
@@ -1098,7 +1135,7 @@ fn an_unfinished_singleton_does_not_complete_a_move() {
 fn multi_location_stall_uses_the_creatures_update_clock() {
     for update_ms in [200.0, 300.0] {
         let mut command = through_points();
-        command.locations.remove(0);
+        command.vectors = crate::game::commands::points_vectors(command.points()[1..].to_vec());
         command.ints[4] = 1;
         let (mut w, c) = mover(command);
         w.activity_mut(c).unwrap().ai_level.level = 2;
@@ -1123,12 +1160,69 @@ fn multi_location_stall_uses_the_creatures_update_clock() {
     }
 }
 
+/// A walk through `places` on the x axis, metres from the origin.
+fn through_xs(places: &[f32]) -> CommandData {
+    let mut command = through_points();
+    command.vectors = crate::game::commands::points_vectors(places.iter().map(|&x| Vec3::new(x, 0.0, 0.0)));
+    command.ints[4] = places.len() as i32;
+    command
+}
+
+/// When a walk through places runs its move update (the walks' one, with 7), the move update shall answer 0 with
+/// nothing searched while its walker waits out a creature in its way, answer -4 with no path (flag 4 still set: the
+/// walk's failure) and 1 within the last place's band in the update that searched (the walk done). [MoveUpdate
+/// 0x007A9130: 0x007A9190, 0x007A9310, 0x007A935F-0x007A93D5, WithinBand at 0x007A964C; MoveToMultiLocations
+/// 0x007A9BD0: 0x007A9E46, 0x007A9E5D]
+#[test]
+fn a_walk_through_places_move_update_waits_fails_or_arrives() {
+    let (mut w, c) = mover(through_points());
+    let mut host = Bare::default();
+    host.carrying.blocked = Blocked::Waiting(300);
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let walk = &points_walk(&w, c).expect("waiting").points.walk;
+    assert!(!walk.begun && walk.new_goal, "waiting: nothing searched, flag 3 kept");
+    assert!(host.controller.path.is_empty() && completes(&mut w, c).is_empty());
+    // No walk grid: no path, the walker stopped and the walk failed.
+    let (mut w, c) = mover(through_points());
+    let mut host = Bare::default();
+    step_elapsed(&mut w, &mut host, c, 0.0, None, None, BENCH_MS);
+    assert!(host.controller.path.is_empty());
+    assert_eq!(completes(&mut w, c), [(MOVE_TO_POINTS, INVALID_PATH)]);
+    // A last place where the walker stands: searched and found within its band in the same update, done.
+    let (mut w, c) = mover(through_xs(&[0.0]));
+    step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+    assert_eq!(ends_by_next(&mut w, c), [(MOVE_TO_POINTS, SUCCESSFUL)]);
+}
+
+/// While a walk through places searches ahead (the move update with 9), the move update shall search the next leg on
+/// the alternate path and neither walk nor end there, even with the walker within the next place's band; the walker
+/// keeps its own path. [MoveUpdate 0x007A9130: 0x007A93D5 (bit 2); MoveToMultiLocations 0x007A9BD0: 0x007AA05D]
+#[test]
+fn a_walk_through_places_look_ahead_never_walks() {
+    let (mut w, c) = mover(through_xs(&[3.0, 0.0, 4.0]));
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let points = &points_walk(&w, c).expect("under way").points;
+    assert_eq!(
+        (points.walk.ahead, points.walk.ahead_ready),
+        (1, false),
+        "the next leg searched"
+    );
+    let mut slots = points.slots.clone();
+    assert!(slots.has_alternate_path());
+    slots.create_alternate_path();
+    let ahead = slots.current().path.clone();
+    assert_eq!(
+        ahead.last().map(|p| p.x.round()),
+        Some(0.0),
+        "the next leg kept: {ahead:?}"
+    );
+    assert_eq!(host.controller.path.last().map(|p| p.x.round()), Some(3.0));
+    assert!(!w.finished(c) && completes(&mut w, c).is_empty());
+}
+
 #[test]
 fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
-    use crate::ai::move_update::{MoveCx, PathContext, Walk as Outcome, walk};
-    use crate::game::approach::Approach;
-    use crate::game::combat::melee_ring::melee_place;
-    use crate::game::creature_throttle::UpdateThrottle;
     use crate::world::objects::scene;
     const SPEEDS: Tables = Tables {
         floats: &[(
@@ -1139,58 +1233,136 @@ fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
         )],
         ..Tables::NONE
     };
-    for drawn in [true, false] {
-        let (mut s, c) = walker(drawn);
-        let there = START + Vec3::X * 8.0;
-        let foe = s.creature(there);
-        into_combat(&mut s.w, c);
-        s.w.activity_mut(c).unwrap().ai_level.level = 2;
-        s.w.creature_data_mut(c).combat.set_attack_target(Some(foe));
-        assert_eq!(scene::controller_drawn(&s.w, c), drawn);
-        let listed = scene::client_listed(&s.w, c);
-        if !drawn {
-            assert!(!listed);
-            assert_eq!(
-                UpdateThrottle::default().frame_dt(0.1, false, listed, false, false, false, 0),
-                None
-            );
-        }
-        let mut approach = Approach::new(0.0, None);
-        let mut controller = MovementController::<()>::default();
-        let mut blocked = Blocked::Clear;
-        let goal = melee_place(&mut s.w, &SPEEDS, c, foe).expect("open ring");
-        for _ in 0..if drawn { 1 } else { 30 } {
-            let here = s.w.place(c).unwrap().position;
-            let mut game = crate::game::Game::bare(&mut s.w);
-            game.tables = &SPEEDS;
-            let cx = MoveCx {
-                object: c,
-                ms: 100.0,
-                here: here.xy(),
-                z: here.z,
-                game: &mut game,
-                ctx: PathContext {
-                    scene: None,
-                    focus: None,
-                    safe_spot: &nowhere,
-                },
-                walker: &mut controller,
-                strafes: false,
-                blocked: &mut blocked,
-                view: &|_, _, _| true,
-                look_ahead: true,
-                stop_left: 0.0,
-            };
-            let result = walk(&mut approach, cx, goal, true);
-            assert!(matches!(result, Outcome::Going(_)), "{result:?}");
-            assert!(controller.path.len() > 1);
-        }
-        let at = s.w.place(c).unwrap().position;
-        if drawn {
-            assert_eq!(at, START, "the client pass moves drawn creatures");
-        } else {
-            assert!((there - at).length() < 8.0);
-            assert_eq!(s.w.place(c).unwrap().orientation, controller.orientation);
-        }
+    let (mut w, area, c) = live();
+    let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+    set_health(&mut w, foe, 10.0);
+    into_combat(&mut w, c);
+    w.activity_mut(c).unwrap().ai_level.level = 2;
+    scene::set_visible(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        false,
+        0.0,
+        0.0,
+    );
+    scene::set_visibility_immediate(&mut w, c, false);
+    assert!(!scene::controller_drawn(&w, c));
+    queue(
+        &mut w,
+        c,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![foe],
+            ..CommandData::default()
+        },
+    );
+    let (mut host, mut grid) = (Bare::default(), open_ground());
+    for i in 0..30 {
+        step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&SPEEDS));
     }
+    // Not drawn, the attack's own move update steps it (0x007A94EC to 0x007A9521) toward its ring place.
+    let at = w.place(c).unwrap();
+    assert!(at.position.x > 0.5, "it walked toward its target: {:?}", at.position);
+    assert_eq!(at.orientation, host.controller.orientation);
+}
+
+/// MoveUpdate (0x007A935F) walks the first non-4 answer immediately. It rechecks the gait as the search
+/// grows the path if the controller has stopped. A previous approach's timeout belongs to neither update.
+#[test]
+fn multi_move_walks_the_first_path_and_resumes_a_grown_path() {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+    use crate::game::approach::Approach;
+    let mut grid = walled(Some((8, 20)));
+    let start = centre(&grid, 2, 1).extend(0.0);
+    let goal = centre(&grid, 2, 23).extend(0.0);
+    let mut command = through_xs(&[goal.x]);
+    command.vectors = crate::game::commands::points_vectors([goal]);
+    let (mut w, c) = mover(command);
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        ..Bare::default()
+    };
+    let timer = &mut w.creature_data_mut(c).timers.approach;
+    *timer = Approach::new(0.1);
+    timer.tick_approach_timer(200.0);
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(points_walk(&w, c).unwrap().walk.searching.is_some());
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    let walk = &points_walk(&w, c).unwrap().walk;
+    assert!(walk.growing.is_some() && walk.stall.is_stalling());
+    assert_eq!(w.creature_data(c).timers.approach.countdown_ms, -100);
+    assert!(!host.controller.running);
+    into_combat(&mut w, c);
+    host.controller.set_state(Motion::Moving);
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(!host.controller.running, "a moving walker keeps its gait");
+    host.controller.set_state(Motion::Idle);
+    host.controller.anim = Default::default();
+    step_on(&mut w, &mut host, c, 0.15, &mut grid);
+    assert!(host.controller.running, "an idle walker takes the combat run");
+}
+
+/// MoveToMultiLocations (0x007A9BD0) can consume a nonzero result without ending the command.
+/// A stall requests a stop, while FilterMoveResult (0x007A3190) alone does not touch the controller.
+#[test]
+fn intermediate_waypoint_failure_does_not_drop_the_walk() {
+    for held in [false, true] {
+        let (mut w, c) = mover(through_xs(&[3.0, 4.0]));
+        w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        host.controller.set_state(Motion::Moving);
+        if held {
+            w.effects_mut(c).unwrap().push(EffectData {
+                flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
+                ..EffectData::default()
+            });
+        }
+        for i in 1..=12 {
+            step_elapsed(&mut w, &mut host, c, i as f32 * 0.2, Some(&mut grid), None, 200.0);
+            if points_walk(&w, c).unwrap().points.walk.current == 1 {
+                break;
+            }
+        }
+        assert_eq!(points_walk(&w, c).unwrap().points.walk.current, 1);
+        assert_eq!(
+            host.controller.motion,
+            if held { Motion::Moving } else { Motion::Stopping }
+        );
+    }
+}
+
+/// MoveUpdate calls KeepWalkerOutOfConversation (0x007A3B90) after checking combat blockers too.
+#[test]
+fn a_melee_attack_walk_stays_out_of_a_conversation() {
+    use crate::gui::GameMode;
+    let (mut w, area, c) = live();
+    let foe = creature(&mut w, area, 0, Vec3::new(0.0, 4.0, 0.0));
+    set_health(&mut w, foe, 10.0);
+    into_combat(&mut w, c);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
+    w.conversation_state_mut()
+        .keep_out
+        .around(Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.0, 3.0, 0.0));
+    queue(
+        &mut w,
+        c,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![foe],
+            ..CommandData::default()
+        },
+    );
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    for i in 0..3 {
+        step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+    }
+    assert!(matches!(steps(&w, c)[..], [SubAction::ApproachMelee(_), ..]));
+    assert_eq!(host.carrying.blocked, Blocked::Waiting(i32::MAX));
+    assert!(w.conversation_state().keep_out.kept.contains(&c));
 }

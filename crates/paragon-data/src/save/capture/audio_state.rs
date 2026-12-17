@@ -1,6 +1,5 @@
 use glam::Vec3;
-use paragon_core::audio::music_volume_trigger::MusicVolumeTrigger;
-use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
+use paragon_formats::save::{SavedArea, SavedSound, SavedTrigger};
 pub type AmbienceSnapshot = (
     Vec<paragon_assets::AreaSound>,
     Vec<(usize, Vec<paragon_assets::AreaSound>)>,
@@ -8,7 +7,7 @@ pub type AmbienceSnapshot = (
 
 /// An area's audio carried from its earlier struct (`before`): what the script world does not hold whole, since a sound
 /// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region
-/// is a script object, and takes its states and its kind from the earlier trigger of its id). The shown area's is then
+/// is a script object, whose states are its own, and takes its kind from the earlier trigger of its id). The shown area's is then
 /// laid over from the host and the area's sound objects in the script world.
 pub fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
     saved.sound_objects.clone_from(&before.sound_objects);
@@ -17,7 +16,6 @@ pub fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
             t.kind.clone_from(&b.kind);
             t.reverb.clone_from(&b.reverb);
             t.sounds.clone_from(&b.sounds);
-            t.music = b.music;
         }
     }
     for b in &before.triggers {
@@ -63,13 +61,11 @@ struct AudioTrigger {
     saved_id: Option<u32>,
     reverb: String,
     sounds: Vec<SavedSound>,
-    music: Option<SavedMusic>,
 }
 
 /// The audio of the area shown, as the host holds it now: the sound objects with the Active flag a script left
-/// (`ActivateSoundByTag`, core's `SoundObjectState::set_active`), the reverb and sounds regions' presets and sounds,
-/// the music regions' states (`SetMusicVolumeStateByTag`). What the writers 0x007C2970, 0x0079A450, 0x0079A600 (its
-/// sound list 0x00799B90) and 0x00799FA0 write of them.
+/// (`ActivateSoundByTag`, core's `SoundObjectState::set_active`), the reverb and sounds regions' presets and sounds.
+/// What the writers 0x007C2970, 0x0079A450 and 0x0079A600 (its sound list 0x00799B90) write of them.
 pub struct AudioNow {
     tag: String,
     /// The area was made without a save's struct, so a trigger the save lacks is the file's own and may be added.
@@ -103,23 +99,13 @@ fn own_sounds_of(
         .collect()
 }
 
-fn saved_music(m: &MusicVolumeTrigger) -> SavedMusic {
-    SavedMusic {
-        enter_state: Some(m.enter_state),
-        exit_state: Some(m.exit_state),
-        enter_delay_s: Some(m.enter_delay_s),
-        exit_delay_s: Some(m.exit_delay_s),
-    }
-}
-
 impl AudioNow {
-    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states) and
-    /// its own sound objects as the script world holds them (`objects`, `KeptArea::sounds`).
+    /// An area's audio, with what the ambience holds of it and its own sound objects as the script world holds them
+    /// (`objects`, `KeptArea::sounds`). A music region is the script world's (the trigger's own record).
     pub fn of_area(
         shown: &crate::save::area::Area,
         ambience: Option<AmbienceSnapshot>,
         active: impl Fn(u32) -> Option<bool>,
-        music: &[(usize, MusicVolumeTrigger)],
         objects: &[u32],
     ) -> Self {
         let made = ambience;
@@ -127,7 +113,7 @@ impl AudioNow {
             .triggers
             .iter()
             .enumerate()
-            .filter(|(_, t)| matches!(t.kind, 3..=5))
+            .filter(|(_, t)| matches!(t.kind, 3 | 4))
             .map(|(i, t)| {
                 let at = t.placed.at;
                 let sounds = match &made {
@@ -137,21 +123,6 @@ impl AudioNow {
                         .map_or_default(|(_, l)| l.iter().map(sound_of).collect()),
                     None => t.sounds.iter().map(sound_of).collect(),
                 };
-                let music = (t.kind == 5).then(|| {
-                    music
-                        .iter()
-                        .find(|(r, _)| *r == i)
-                        .map(|(_, m)| saved_music(m))
-                        .or(t.saved_music)
-                        .unwrap_or_else(|| {
-                            saved_music(&MusicVolumeTrigger::from_file(
-                                t.music.enter_state,
-                                t.music.exit_state,
-                                t.music.enter_delay_ms,
-                                t.music.exit_delay_ms,
-                            ))
-                        })
-                });
                 AudioTrigger {
                     kind: t.kind,
                     tag: t.placed.tag.clone(),
@@ -163,7 +134,6 @@ impl AudioNow {
                     saved_id: t.placed.saved.as_ref().map(crate::save::savegame::SavedObject::id),
                     reverb: t.reverb.clone(),
                     sounds,
-                    music,
                 }
             })
             .collect();
@@ -207,7 +177,7 @@ impl AudioNow {
                 Some(i) => i,
                 // A region the audio host makes alone is added when the save knows its id, or has no struct of the area
                 // (a new game): else the file's own record of it stays as it is.
-                None if t.kind != 5 && (t.saved_id.is_some() || self.unsaved) => {
+                None if t.saved_id.is_some() || self.unsaved => {
                     saved.triggers.push(SavedTrigger {
                         id: Some(t.saved_id.unwrap_or(0)),
                         template: Some(t.template.clone()),
@@ -225,13 +195,10 @@ impl AudioNow {
             let s = &mut saved.triggers[at];
             s.kind = paragon_core::world::area::trigger_save_label(Some(t.kind)).into();
             s.trigger_type = Some(t.kind);
-            if t.kind != 5 {
-                s.reverb = Some(t.reverb.clone());
-            }
+            s.reverb = Some(t.reverb.clone());
             if t.kind == 4 {
                 s.sounds.clone_from(&t.sounds);
             }
-            s.music = t.music;
         }
     }
 }
@@ -242,7 +209,7 @@ mod tests {
     use crate::save::{savegame, test_support::audio_area};
     /// `saved` with the audio host of the shown `area` laid over it, as the area's writer lays it.
     fn laid_over(area: crate::save::area::Area, mut saved: SavedArea) -> SavedArea {
-        AudioNow::of_area(&area, None, |_| None, &[], &[]).apply(&mut saved);
+        AudioNow::of_area(&area, None, |_| None, &[]).apply(&mut saved);
         saved
     }
 
@@ -257,16 +224,24 @@ mod tests {
             tag: "tst100ar_audio".into(),
             id: 9,
             whole: true,
+            // The music region as its object's record writes it (0x00799FA0).
             triggers: vec![SavedTrigger {
                 id: Some(0x7F00_0002),
-                kind: "TRGR".into(),
+                kind: "TRAM".into(),
                 tag: Some("music_region".into()),
                 position: Some([30.0, 10.0, 0.0]),
+                trigger_type: Some(5),
+                music: Some(paragon_formats::save::SavedMusic {
+                    enter_state: Some(3),
+                    exit_state: Some(1),
+                    enter_delay_s: Some(0.5),
+                    exit_delay_s: Some(2.0),
+                }),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        AudioNow::of_area(&audio_area(), None, |id| (id == 100).then_some(false), &[], &[100]).apply(&mut saved);
+        AudioNow::of_area(&audio_area(), None, |id| (id == 100).then_some(false), &[100]).apply(&mut saved);
         let kinds: Vec<&str> = saved.triggers.iter().map(|t| t.kind.as_str()).collect();
         assert_eq!(kinds, ["TRAM", "TRAV"]);
         let mut save = crate::save::test_support::hero_save();
@@ -296,33 +271,58 @@ mod tests {
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
     }
 
+    /// A music region's states are its file's, the delays from milliseconds (`CCTriggerAudioMusicVolume::ReadFields`
+    /// 0x00799AD0), and a whole save's over them: 16113 to 16116 into the enter and exit states and the delays, in
+    /// seconds, each 0 where the save lacks it (`LoadFromStruct` 0x0079AAA0: `PUSH 0x3ef1` at 0x0079AABC, the defaults
+    /// at 0x0079AAC3, 0x0079AAE2, `FLDZ` at 0x0079AAEF and 0x0079AB12); neither writes the inside byte (+0x520).
     #[test]
-    fn music_prefers_live_state_then_partial_saved_state_then_file_values() {
-        let mut area = audio_area();
-        area.triggers[0].kind = 0; // Filtered out, but the music region still has index 1.
-        let partial = SavedMusic {
-            exit_state: Some(8),
+    fn a_music_regions_states_are_its_files_or_a_whole_saves() {
+        let file = audio_area().triggers.remove(1).music_volume();
+        assert_eq!(
+            (
+                file.enter_state,
+                file.exit_state,
+                file.enter_delay_s,
+                file.exit_delay_s,
+                file.inside
+            ),
+            (3, 1, 0.5, 2.0, false)
+        );
+        let loaded = |music| {
+            let saved = SavedArea {
+                whole: true,
+                triggers: vec![SavedTrigger {
+                    tag: Some("music_region".into()),
+                    position: Some([10.0, 20.0, 0.0]),
+                    trigger_type: Some(5),
+                    geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                    music,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut area = crate::save::area::Area::default();
+            savegame::area_overlay::overlay_area(&mut area, &saved, 1);
+            let t = area.triggers[0].music_volume();
+            (t.enter_state, t.exit_state, t.enter_delay_s, t.exit_delay_s, t.inside)
+        };
+        let all = paragon_formats::save::SavedMusic {
+            enter_state: Some(4),
+            exit_state: Some(2),
+            enter_delay_s: Some(1.5),
+            exit_delay_s: Some(0.000_25),
+        };
+        let exit_alone = paragon_formats::save::SavedMusic {
+            exit_state: Some(6),
             ..Default::default()
         };
-        area.triggers[1].saved_music = Some(partial);
-        let capture = |music: &[_]| AudioNow::of_area(&area, None, |_| None, music, &[]).triggers[0].music;
-        assert_eq!(capture(&[]), Some(partial));
-        let live = MusicVolumeTrigger::from_file(2, 4, 250, 750);
+        assert_eq!(loaded(Some(all)), (4, 2, 1.5, 0.000_25, false), "all four");
+        assert_eq!(loaded(None), (0, 0, 0.0, 0.0, false), "none");
         assert_eq!(
-            capture(&[(1, live)]),
-            Some(SavedMusic {
-                enter_state: Some(2),
-                exit_state: Some(4),
-                enter_delay_s: Some(live.enter_delay_s),
-                exit_delay_s: Some(live.exit_delay_s),
-            })
+            loaded(Some(exit_alone)),
+            (0, 6, 0.0, 0.0, false),
+            "the exit state alone"
         );
-        area.triggers[1].saved_music = None;
-        area.triggers[1].music.exit_delay_ms = 750;
-        let file = AudioNow::of_area(&area, None, |_| None, &[], &[]).triggers[0]
-            .music
-            .unwrap();
-        assert_eq!(file.exit_delay_s, Some(live.exit_delay_s));
     }
 
     /// The sounds region (TRAV) of `audio_area` with `sounds`, saved as the area's writer lays the audio host over it.

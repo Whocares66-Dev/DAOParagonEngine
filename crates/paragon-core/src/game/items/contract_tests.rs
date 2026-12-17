@@ -898,15 +898,15 @@ impl<T: Data> Bench<T> {
     }
 
     /// The hero in a training mode whose step waits for the tutorial event `kind` (and the one slot `slot`).
-    pub(crate) fn training(&mut self, kind: i32, slot: Option<u64>) -> u32 {
+    pub(crate) fn training(&mut self, kind: i32, slot: i32) -> u32 {
         let hero = self.w.hero();
         crate::game::party::selection::set_selection(&mut self.w, hero, false);
         self.w.interface_mut().training_mode = 2;
-        self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        self.w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
             step: 1,
             kind,
             event: slot,
-        });
+        };
         hero
     }
 
@@ -1058,7 +1058,7 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
             &mut f.game,
             store,
             Some(&template),
-            store_load::Source::Area(&StoreFields::default()),
+            store_load::Source::Area(&StoreTemplate::default()),
         )
     });
     Scene { b, hero, store }

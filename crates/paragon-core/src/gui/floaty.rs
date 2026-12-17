@@ -172,7 +172,7 @@ pub struct FloatyLayer {
     /// Whether the layer's scene was up at the last update, so its show ([`FloatyLayer::on_show`]) is seen once.
     scene_up: bool,
     /// Each bark's line and its message floaty, by the bark's entry as the host names it.
-    barks: HashMap<u64, (u32, Option<u32>)>,
+    barks: HashMap<u64, Option<u32>>,
 }
 
 impl FloatyLayer {
@@ -296,11 +296,6 @@ impl FloatyLayer {
             }
             _ => {}
         }
-    }
-
-    /// The owners with a stats floaty, whose names the frame reads before the pass (0x00764E81).
-    pub fn stats_owners(&self) -> impl Iterator<Item = u32> + '_ {
-        self.stats.keys().copied()
     }
 }
 

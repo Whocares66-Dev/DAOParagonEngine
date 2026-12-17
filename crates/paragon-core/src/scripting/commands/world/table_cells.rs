@@ -23,8 +23,8 @@ impl Functions<'_> {
         // The column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C: 0x0065404E in
         // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
         // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column
-        // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
-        let column = crate::trim(&popped, &crate::SPACE_AND_TAB).unwrap_or(&popped);
+        // of only spaces and tabs is the empty one.
+        let column = crate::trim(&popped, &crate::SPACE_AND_TAB);
         // No table found (none of that number, or no rules loaded) is the command's own empty answer pushed
         // (0x0065424E, GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
         let data = self.game.tables;

@@ -5,8 +5,7 @@
 
 use crate::ai::pathfinding::contract_support::*;
 use crate::ai::pathfinding::grid::OFF_GRID;
-use crate::ai::pathfinding::placeable_patch::{SPOT_REACH, segment_intersection_2d};
-use crate::world::placement::Disc;
+use crate::ai::pathfinding::placeable_patch::segment_intersection_2d;
 
 /// When two segments are crossed, the placeable shall immediately answer their crossing, t rounded to a float, where t
 /// and u are within 0..=1; none when parallel. [internal; SegmentIntersection2D 0x0074BBC0: 0x0074BBF3-0x0074BCA2]
@@ -87,6 +86,19 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
         let spot = spot_of(&g, &patch, case.facing, case.user, case.dz, ring, &|_| true);
         assert!(near(spot, case.spot), "{}: {spot:?}", case.name);
     }
+    // A 0.6 horizontal component projects the north edge to y = 5 + 0.75 * 0.6.
+    // The user's 0.5 m of clearance is then added in world space, giving 5.95 instead of 6.25.
+    let tilted = g.melee_ring_spot(
+        Some(&one_cell_patch()),
+        PLACE.extend(0.0),
+        Vec3::new(0.0, 0.6, 0.8),
+        Vec3::new(5.25, 9.0, 0.0),
+        plain_ring(),
+        &|_| true,
+        None,
+        &SafeProbe::default(),
+    );
+    assert!(near(tilted.map(Vec3::xy), Vec2::new(5.25, 5.95)), "{tilted:?}");
     // Eight cells long, 4 m: 0.75 of it is 3, held to 2.5; at (1, 5) the east edge is 5.25.
     let long = WalkPatch {
         columns: 8,
@@ -99,14 +111,14 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
     let spot = g.melee_ring_spot(
         Some(&long),
         Vec3::new(1.0, 5.0, 0.0),
-        Vec2::Y,
+        Vec3::Y,
         Vec3::new(9.5, 5.25, 0.0),
         door,
         &|_| true,
         None,
         &SafeProbe::default(),
     );
-    assert!(near(spot, Vec2::new(8.25, 5.25)), "{spot:?}");
+    assert!(near(spot.map(Vec3::xy), Vec2::new(8.25, 5.25)), "{spot:?}");
     // A user inside the rectangle meets no edge and stays, above or below the placeable alike.
     for dz in [0.0, 3.0, -3.0] {
         let inside = Vec2::new(5.4, 5.3);
@@ -122,40 +134,6 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
         spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, plain_ring(), &|_| true),
         Some(user)
     );
-    // A user of PersonalSpace 0.5 at (8.25, 5.25) of an unturned patch at (5, 5): the east edge, then 0.5.
-    let ring = UseRing {
-        personal_space: 0.5,
-        interact: 0.0,
-        door: false,
-        area_transition: false,
-        retry: false,
-        circle: crate::world::doors::no_patch_radius(0.5),
-    };
-    let spot = g.melee_ring_spot(
-        Some(&one_cell_patch()),
-        Vec3::new(5.0, 5.0, 0.0),
-        Vec2::Y,
-        Vec3::new(8.25, 5.25, 0.0),
-        ring,
-        &|_| true,
-        None,
-        &SafeProbe::default(),
-    );
-    assert!(near(spot, Vec2::new(6.25, 5.25)), "{spot:?}");
-}
-
-/// A grid whose line spot is blocked, a user whose way from the centre (3, -1) has the dot -1/sqrt(10) with the facing
-/// +y, the centre, and the side spots' distance from it for [`plain_ring`]: PersonalSpace 0.5 + InteractRadius 0 + 0.5
-/// + |facing . direction|.
-fn side_spot_case() -> (WalkGrid, Vec2, Vec2, f32) {
-    let mut g = open_of(20);
-    let centre = Vec2::new(5.25, 5.25);
-    let user = Vec2::new(8.25, 4.25);
-    let way = (user - centre).normalized();
-    let line = Vec2::new(5.75, 5.25 + way.y / way.x * 0.5) + way * 0.5;
-    let (row, column) = g.cell_of(line);
-    g.set_kind(row, column, BLOCKED_KIND);
-    (g, user, centre, 0.5 + 0.0 + 0.5 + way.y.abs())
 }
 
 /// When the line spot is refused, the placeable shall offer side spots along the facing, turned to the line's side,
@@ -163,22 +141,16 @@ fn side_spot_case() -> (WalkGrid, Vec2, Vec2, f32) {
 /// |facing . direction| from the centre]
 #[test]
 fn the_side_spots_lie_along_the_facing_turned_to_the_lines_side() {
-    let (g, user, centre, along) = side_spot_case();
-    let near_side = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, plain_ring(), &|_| true);
-    assert!(near(near_side, centre - Vec2::Y * along), "{near_side:?}");
-    let far_side = spot_of(
-        &g,
-        &one_cell_patch(),
-        Vec2::Y,
-        user,
-        0.0,
-        UseRing {
-            retry: true,
-            ..plain_ring()
-        },
-        &|_| true,
-    );
-    assert!(near(far_side, centre + Vec2::Y * along), "{far_side:?}");
+    // A user three metres east and one south of the centre gives a side
+    // offset of 1 + 1/sqrt(10) m. The line spot (6.224, 4.925) is blocked.
+    let mut g = open_of(20);
+    g.set_kind(9, 12, BLOCKED_KIND);
+    let user = Vec2::new(8.25, 4.25);
+    for (retry, y) in [(false, 3.933_772), (true, 6.566_228)] {
+        let ring = UseRing { retry, ..plain_ring() };
+        let spot = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, ring, &|_| true);
+        assert!(near(spot, Vec2::new(5.25, y)), "retry {retry}, {spot:?}");
+    }
 }
 
 /// `MeleeRingSpot` for a placeable at [`PLACE`] facing +y, a user on its floor.
@@ -193,13 +165,36 @@ fn ring_spot(
     g.melee_ring_spot(
         patch,
         PLACE.extend(0.0),
-        Vec2::Y,
+        Vec3::Y,
         user.extend(0.0),
         ring,
         sees,
         None,
         probe,
     )
+    .map(Vec3::xy)
+}
+
+/// The door sight test uses the grid height, but the successful GetSafeLocation returns the actual
+/// floor. A patch that says to stay returns the user's full position. [MeleeRingSpot 0x0074F240]
+#[test]
+fn door_spot_retains_the_floor_or_the_users_height() {
+    let grid = open_of(20);
+    let spot = |user| {
+        grid.melee_ring_spot(
+            Some(&one_cell_patch()),
+            PLACE.extend(2.0),
+            Vec3::Y,
+            user,
+            door_ring(),
+            &|_| true,
+            Some(&Ground::flat(2.75)),
+            &SafeProbe::default(),
+        )
+    };
+    assert_eq!(spot(Vec3::new(9.5, 5.25, 2.0)), Some(Vec3::new(6.5, 5.25, 2.75)));
+    let inside = Vec3::new(5.4, 5.3, 3.0);
+    assert_eq!(spot(inside), Some(inside));
 }
 
 /// A door that is an area transition (its extra 0.25), for [`plain_ring`]'s user.
@@ -376,44 +371,44 @@ fn an_accepted_spot_is_made_safe_within_its_reach_else_about_the_placeable() {
         .expect("the ring at 2.25 m");
     let off = found - PLACE;
     assert_eq!(off.x.abs().max(off.y.abs()), 2.25, "{found:?}");
-    // IsLocationSafe for the user: a creature on the line spot refuses it, a ring point within the reach is taken.
+    // MeleeRingSpot passes creatureCheck=0 to GetSafeLocation (0x0074F240).
+    // The footprint ray still collides with a creature's controller (0x0073DE70).
     let line = Vec2::new(6.25, 5.25);
-    let clear = SafeProbe {
+    let mut probe = SafeProbe {
         half: 0.3,
         ..Default::default()
     };
-    assert!(near(
-        ring_spot(&open, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &clear),
-        line
-    ));
-    let crowded = SafeProbe {
-        discs: vec![Disc {
-            id: 1,
-            centre: line,
-            radius: 0.3,
-        }],
-        ..clear
+    let spot = |probe: &SafeProbe| {
+        open.melee_ring_spot(
+            Some(&one_cell_patch()),
+            PLACE.extend(0.0),
+            Vec3::Y,
+            user.extend(0.0),
+            plain_ring(),
+            &|_| true,
+            Some(&Ground::flat(0.0)),
+            probe,
+        )
+        .expect("a safe spot")
+        .xy()
     };
-    let found =
-        ring_spot(&open, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &crowded).expect("a ring point");
+    assert_eq!(spot(&probe), line);
+    probe.others.push(Placed {
+        controller: Controller::new(1.7, 0.5),
+        feet: line.extend(0.0),
+    });
+    let found = spot(&probe);
     let off = found - line;
     assert!(
-        found.distance(line) > 1e-3 && off.x.abs().max(off.y.abs()) <= SPOT_REACH,
+        found.distance(line) > 1e-3 && off.x.abs().max(off.y.abs()) <= 3.0,
         "{found:?}"
     );
 }
 
-/// The cells a 2 by 1 patch at [`TRAP_AT`] faced +x covers (its points (0.25, 0.25) and (0.75, 0.25) turned to +x), and
-/// the one it would cover unturned.
-fn turned_cells(g: &WalkGrid) -> ([(i32, i32); 2], (i32, i32)) {
-    let turned = [
-        g.point_cell(TRAP_AT + Vec2::new(0.25, -0.25)),
-        g.point_cell(TRAP_AT + Vec2::new(0.25, -0.75)),
-    ];
-    let unturned = g.point_cell(TRAP_AT + Vec2::new(0.75, 0.25));
-    assert!(!turned.contains(&unturned));
-    (turned, unturned)
-}
+/// A 2 by 1 patch at (2, 2) turned toward +x covers rows 3 and 2 in column 4.
+/// Its second cell before turning was in row 4, column 5.
+const TURNED: [(i32, i32); 2] = [(3, 4), (2, 4)];
+const UNTURNED: (i32, i32) = (4, 5);
 
 /// Two quarter-metre patch cells in one half-metre grid cell.
 fn fine_pair() -> WalkPatch {
@@ -439,8 +434,7 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
         cells: vec![0],
         ..one_cell_patch()
     };
-    let cells =
-        [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(x, y)| g.point_cell(TRAP_AT + Vec2::new(x, y)));
+    let cells = [(4, 4), (4, 5), (5, 4), (5, 5)];
     let kinds = [0u8, 6, 8, OFF_GRID];
     for ((r, c), kind) in cells.into_iter().zip(kinds) {
         g.set_kind(r, c, kind);
@@ -451,7 +445,7 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
     }
     // Turned to its facing: a 2 by 1 patch faced +x counts along -y, and where it now stands.
     let mut g = open_of(TRAP_GRID_COLUMNS);
-    let (turned, unturned) = turned_cells(&g);
+    let (turned, unturned) = (TURNED, UNTURNED);
     let pair = WalkPatch {
         columns: 2,
         ..one_cell_patch()
@@ -461,13 +455,11 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
         turned.iter().all(|&(r, c)| g.placeable_count(r, c) == 1) && g.placeable_count(unturned.0, unturned.1) == 0
     );
     let elsewhere = Vec2::new(3.5, 3.5);
-    let away = g.point_cell(elsewhere + Vec2::new(0.25, -0.25));
     g.count_patch(&pair, elsewhere, Vec3::X);
-    assert_eq!(g.placeable_count(away.0, away.1), 1);
+    assert_eq!(g.placeable_count(6, 7), 1);
     // Each patch cell adds one, and the count stops at 3.
     let mut g = open_of(TRAP_GRID_COLUMNS);
-    let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
-    assert_eq!(g.point_cell(TRAP_AT + Vec2::new(0.375, 0.125)), cell);
+    let cell = TRAP_CELL;
     g.count_patch(&fine_pair(), TRAP_AT, Vec3::Y);
     assert_eq!(g.placeable_count(cell.0, cell.1), 2);
     let mut g = open_of(TRAP_GRID_COLUMNS);
@@ -484,17 +476,12 @@ fn a_detected_traps_patch_counts_every_cell_under_it() {
     // A cell past the grid changes nothing; the others are counted.
     let mut g = open_of(TRAP_GRID_COLUMNS);
     let at = Vec2::new(4.5, 4.5);
-    let (inside, past) = (
-        g.point_cell(at + Vec2::new(0.25, 0.25)),
-        g.point_cell(at + Vec2::new(0.75, 0.25)),
-    );
-    assert!(past.1 >= TRAP_GRID_COLUMNS);
     g.count_patch(&pair, at, Vec3::Y);
     let counted = (0..TRAP_GRID_COLUMNS)
         .flat_map(|r| (0..TRAP_GRID_COLUMNS).map(move |c| (r, c)))
         .filter(|&(r, c)| g.placeable_count(r, c) > 0)
         .count();
-    assert_eq!((g.placeable_count(inside.0, inside.1), counted), (1, 1));
+    assert_eq!((g.placeable_count(9, 9), counted), (1, 1));
     // A grid of no cells is left alone either way.
     let mut empty = make(Vec::new(), 0);
     empty.count_patch(&one_cell_patch(), TRAP_AT, Vec3::Y);
@@ -522,8 +509,7 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
         cells: Vec::new(),
         ..one_cell_patch()
     };
-    let cells =
-        [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(x, y)| g.point_cell(TRAP_AT + Vec2::new(x, y)));
+    let cells = [(4, 4), (4, 5), (5, 4), (5, 5)];
     let kinds = [0u8, 6, 8, OFF_GRID];
     for ((r, c), kind) in cells.into_iter().zip(kinds) {
         g.set_kind(r, c, kind);
@@ -535,7 +521,7 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
         assert_eq!((g.placeable_count(r, c), g.kind(r, c)), (1, kind), "({r}, {c})");
     }
     let mut g = open_of(TRAP_GRID_COLUMNS);
-    let (turned, unturned) = turned_cells(&g);
+    let (turned, unturned) = (TURNED, UNTURNED);
     for (r, c) in turned.into_iter().chain([unturned]) {
         g.add_counter(r, c);
     }
@@ -554,7 +540,7 @@ fn a_traps_patch_taken_off_uncounts_every_cell_under_it() {
         "the unturned cell keeps its count"
     );
     let mut g = open_of(TRAP_GRID_COLUMNS);
-    let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
+    let cell = TRAP_CELL;
     g.count_patch(&fine_pair(), TRAP_AT, Vec3::Y);
     g.add_counter(cell.0, cell.1);
     g.uncount_patch(&fine_pair(), TRAP_AT, Vec3::Y);

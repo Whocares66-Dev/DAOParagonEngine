@@ -1,6 +1,6 @@
 use super::orders::move_end_drops_walk;
 use crate::ai::movement;
-use crate::animation::sync_align;
+use crate::animation::{play, sync_align};
 use crate::game::combat::melee_ring;
 use crate::game::commands::interact;
 use crate::game::commands::{
@@ -10,9 +10,8 @@ use crate::game::commands::{
 use crate::game::effects::animation;
 use crate::game::effects::death;
 use crate::game::items::can_use;
-use crate::game::party::membership;
+use crate::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use crate::scripting::event_types::command_complete;
-use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::setters;
@@ -48,7 +47,7 @@ impl World {
         self.finish_command_owned(tables, object, done.clone(), status, immediate);
     }
 
-    /// [`Self::command_ended`] taking an owned `CommandData` so the hot path moves `done` into
+    /// Finish an owned [`CommandData`] so the hot path moves `done` into
     /// `Orders::previous` without cloning its data arrays.
     pub(crate) fn finish_command_owned(
         &mut self,
@@ -90,26 +89,15 @@ impl World {
         if !pending {
             return;
         }
-        if self.placeable(object).is_some() {
-            // Use the placeable's SetActive so its walk patch is lifted with the physical shapes.
-            crate::world::objects::script_commands::set_active(
-                &mut crate::game::Game::new(self, tables, None),
-                object,
-                false,
-            );
-            return;
-        }
-        let member = membership::in_party(self, object);
-        let Some(a) = self.activity_mut(object) else { return };
-        a.deactivating = false;
-        if member {
-            return;
-        }
-        crate::world::state::object::set_object_active(self, object, false); // CCObject::SetActive 0x00698CD0
-        let Some(o) = self.orders_mut(object) else { return };
-        // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
-        // (0x0073C985), a static one kept.
-        o.commands.retain(|c| c.is_static);
+        // The object's own `SetActive(0)` (the virtual at slot 0x140, 0x00746DA9 and 0x00746EEF): a creature's
+        // (`CCCreature::SetActive` 0x006B5D90: a member of the active party only loses the mark; else its scene, its
+        // effects' visuals, its pair, its triggers, its pool reference made available and its waiting commands not
+        // static dropped, `ClearAllCommands(1, 1)` 0x0073C930), a placeable's (its walk patch lifted with its shapes).
+        crate::world::objects::script_commands::set_active(
+            &mut crate::game::Game::new(self, tables, None),
+            object,
+            false,
+        );
     }
 
     /// What the shared end does to a creature once COMMAND_COMPLETE is sent (`Commands::EndShared` 0x00746900,
@@ -283,6 +271,17 @@ impl World {
         if kind == INTERACT {
             interact::interact_end(self, tables, object);
         }
+        // AttackEnd's (0x00746B30), for an object that is a creature: a status not 1 (0x00746B4C) with a ranged weapon
+        // now (`HasRangedWeapon` 0x006A2AD0 at 0x00746B50) plays the pause, `Play(1, 1.0, -2.0, 1)`, before the shared
+        // end, whatever command follows.
+        if kind == ATTACK
+            && crate::game::combat::attack::swing::attack_end(
+                status,
+                crate::game::items::equipment::has_ranged_weapon(self, tables, object),
+            )
+        {
+            play::played(self, tables, object, PAUSE_ROW, 1.0, BLEND_CODE_FIFTH, true);
+        }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::game::effects::death::death_command_ended`).
         if kind == EXECUTE_EFFECT && status != SUCCESSFUL {
@@ -291,8 +290,11 @@ impl World {
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the
         // jump at 0x00746BE0 straight to EndShared).
         if kind == USE_ABILITY {
-            // Pending can reserve the item before SetAbilityResult has populated the cast
-            // record. Use the resolved command slot, falling back to the record for older uses.
+            // Improvement over the exe (35ec58cc2): `UseAbilityEnd` (0x00746BA0, CSCommandHandler.cpp:2002-2010) lets
+            // go only of the item an item cast record names, but `UseAbilityPending` (0x007A83F0) reserves the item
+            // before its script answers, so a use refused there kept its reservation and the stack stayed held from
+            // the rest of the party. The end lets go of the command's resolved item, else the record's. Pinned by
+            // `refused_item_pending_releases_actual_reserved_item`.
             if let Some(o) = self.creature_mut(object) {
                 o.combat.ability_ended(o.timers.party_byte);
                 let item = match done.object(1) {
@@ -300,12 +302,14 @@ impl World {
                     item => item,
                 };
                 if status != SUCCESSFUL {
-                    // The ability's ConjureVFX is removed past the failure test (0x00746BEC, 0x00746C29).
-                    self.tell(crate::game::cast::use_ability::FailedUse {
-                        creature: object,
-                        ability: third_int,
-                    });
+                    // The ability's ConjureVFX is removed at once past the failure test (0x00746BEC, 0x00746C29),
+                    // before the reservation and the shared end.
+                    let game = &mut crate::game::Game::new(self, tables, None);
+                    crate::game::cast::use_ability::remove_conjure_visual(game, object, third_int);
                     can_use::release_for_use(self, object, item);
+                    // Then the pause (`Play(1, 1.0, -2.0, 1)` at 0x00746D07), whatever command follows; the form
+                    // package's release after it (0x00706EB0) is the resource manager's (ledger).
+                    play::played(self, tables, object, PAUSE_ROW, 1.0, BLEND_CODE_FIFTH, true);
                 }
             }
         }
@@ -322,7 +326,6 @@ impl World {
         self.reset_twitch(object);
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if silent {
-            crate::ai::tactics::controlled::on_silent_command_finished(self, object);
             return;
         }
         let third_object = if status == PATH_ACTION_REQUIRED {
@@ -334,12 +337,7 @@ impl World {
         if immediate {
             self.deliver_now(object, event, None); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
         } else {
-            let queued = Queued {
-                at: self.world_ms(),
-                event,
-                script: None,
-            };
-            self.queue(queued); // CALL 0x0064ACE0 at 0x00743F2C
+            self.add_event_now(object, event); // CALL 0x0064ACE0 at 0x00743F2C
         }
     }
 }

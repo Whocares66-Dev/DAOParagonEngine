@@ -12,8 +12,8 @@ use crate::scripting::commands::names::{
 
 /// FeetToMeters' factor, the double at 0x00B07D98, and YardsToMeters', the double at 0x00B07DA0, as the exe's bytes
 /// hold them: the floats 0.3048 and 0.9114 widened (0.9114 where a yard is 0.9144 m: the exe's own).
-const FEET: f64 = 0.304_800_003_767_013_55;
-const YARDS: f64 = 0.911_400_020_122_528_1;
+const FEET: f32 = 0.3048;
+const YARDS: f32 = 0.9114;
 /// The x87's default NaN, the "indefinite" (0xFFC00000), and FloatToString's widest field and most decimals
 /// (0x006691B4..0x006691C6, 0x006691CE..0x006691E0).
 const INDEFINITE: u32 = 0xFFC0_0000;
@@ -152,6 +152,21 @@ fn string_to_int_reads_as_wcstol_with_base_0() {
         Read { text: "-2147483649", int: i32::MIN },
         Read { text: "-99999999999", int: i32::MIN },
         Read { text: "0xFFFFFFFF", int: i32::MAX },
+        Read { text: "   \t\n\u{b}\u{c}\r", int: 0 },
+        Read { text: "0x", int: 0 },
+        Read { text: "0xz", int: 0 },
+        Read { text: " \t\n\u{b}\u{c}\r-42rest", int: -42 },
+        Read { text: "+077", int: 63 },
+        Read { text: "08", int: 0 },
+        Read { text: "-010", int: -8 },
+        Read { text: "0x1Fg", int: 31 },
+        Read { text: "-0X10", int: -16 },
+        Read { text: "12.9", int: 12 },
+        Read { text: "0x7fffffff", int: i32::MAX },
+        Read { text: "0x80000000", int: i32::MAX },
+        Read { text: "-0x80000000", int: i32::MIN },
+        Read { text: "-0x80000001", int: i32::MIN },
+        Read { text: "1", int: 1 },
     ];
     for command in [STRING_TO_INT, HEX_STRING_TO_INT] {
         for Read { text, int } in &cases {
@@ -210,14 +225,40 @@ fn string_to_float_reads_as_wcstod() {
         ReadFloat { text: "+2", float: 2.0 },
         ReadFloat { text: "  -3.25", float: -3.25 },
         ReadFloat { text: "\t+2", float: 2.0 },
-        ReadFloat { text: "0.1", float: 0.1_f64 as f32 },
+        ReadFloat { text: "0.1", float: 0.1 },
         ReadFloat { text: "16777217", float: 16_777_216.0 },
         ReadFloat { text: "1e999", float: f32::INFINITY },
         ReadFloat { text: "-1e999", float: f32::NEG_INFINITY },
+        ReadFloat { text: " \t\n\u{b}\u{c}\r", float: 0.0 },
+        ReadFloat { text: "+.", float: 0.0 },
+        ReadFloat { text: "-.", float: 0.0 },
+        ReadFloat { text: ".e5", float: 0.0 },
+        ReadFloat { text: " \t\n\u{b}\u{c}\r+3.5abc", float: 3.5 },
+        ReadFloat { text: ".5", float: 0.5 },
+        ReadFloat { text: "5.", float: 5.0 },
+        ReadFloat { text: "-12.25", float: -12.25 },
+        ReadFloat { text: "1.5e2", float: 150.0 },
+        ReadFloat { text: "1.5E-2", float: 0.015 },
+        ReadFloat { text: "1.5d2", float: 150.0 },
+        ReadFloat { text: "-2.5D-1", float: -0.25 },
+        ReadFloat { text: ".5d+2", float: 50.0 },
+        ReadFloat { text: "1.5e", float: 1.5 },
+        ReadFloat { text: "1.5e+", float: 1.5 },
+        ReadFloat { text: "1.5d-x", float: 1.5 },
+        ReadFloat { text: "1.2.3", float: 1.2 },
+        ReadFloat { text: "1e40", float: f32::INFINITY },
+        ReadFloat { text: "-1e40", float: f32::NEG_INFINITY },
     ];
     for ReadFloat { text, float } in cases {
         assert_eq!(one_pushed(STRING_TO_FLOAT, &[st(text)]), F(float), "{text:?}");
     }
+
+    let F(zero) = one_pushed(STRING_TO_FLOAT, &[st("-0.0")]) else {
+        panic!("expected float")
+    };
+    assert_eq!(zero.to_bits(), (-0.0f32).to_bits());
+    let long = format!("0.{}1d152", "0".repeat(150));
+    assert_eq!(one_pushed(STRING_TO_FLOAT, &[st(&long)]), F(10.0));
 }
 
 /// A FloatToString case: the float, the width, the decimals, and the text.
@@ -382,6 +423,7 @@ fn char_to_int_answers_the_first_unit() {
 /// float` at 0x0064FDA1; YARDSTOMETERS 0x0064FDD0, its factor 0x00B07DA0]
 #[test]
 fn feet_and_yards_to_meters_round_the_double_product_once() {
+    // Both factors are exact binary32 values, so a single float multiply gives the required rounding.
     for (command, factor) in [(FEET_TO_METERS, FEET), (YARDS_TO_METERS, YARDS)] {
         let samples = [
             1.0f32, 3.3, 7.77, 10.0, 100.0, 12345.678, 0.1, 1e-3, 99.99, 0.0, -0.0, -10.0,
@@ -391,7 +433,7 @@ fn feet_and_yards_to_meters_round_the_double_product_once() {
             .map(|&x| Converted {
                 case: "a sample",
                 given: vec![F(x)],
-                pushed: F((f64::from(x) * factor) as f32),
+                pushed: F(x * factor),
             })
             .collect();
         rows.extend((1..=1000).map(|n| {
@@ -399,7 +441,7 @@ fn feet_and_yards_to_meters_round_the_double_product_once() {
             Converted {
                 case: "a multiple of 1.37",
                 given: vec![F(x)],
-                pushed: F((f64::from(x) * factor) as f32),
+                pushed: F(x * factor),
             }
         }));
         rows.push(Converted {

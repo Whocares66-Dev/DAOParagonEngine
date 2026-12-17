@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use paragon_assets::{Collision, Index};
 use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::placeable::Placeable;
-use paragon_core::world::objects::placeables::Shapes;
+use paragon_core::world::objects::placeables::{Shapes, collision_for};
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -110,8 +110,8 @@ pub(super) enum PropShapeKind {
 
 /// One shape of a placeable's `.phy` as its actor holds it.
 pub(super) struct PropShape {
-    /// The model node it hangs under, lower case, where that node's actor is kinematic (a door's leaf) and follows it
-    /// ([`Ground::set_node_pose`]).
+    /// The model node it hangs under, as the file names it, where that node's actor is kinematic (a door's leaf) and
+    /// follows it ([`Ground::set_node_pose`]).
     pub(super) follows: Option<String>,
     /// Its node's pose in the model: the `.mmh`'s rest pose, or where a kinematic node now is.
     pub(super) node: Pose,
@@ -216,11 +216,10 @@ fn shape_world_aabb(kind: &PropShapeKind, pose: Pose) -> Aabb {
 
 /// A node a placeable's kinematic shapes hang under: its name as the `.phy` gives it, the actor's name
 /// `PhysicsObject::FindActorByLooseName` (0x008398F0) compares a model node's with, and the collision scene's key for
-/// it, lower case (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
+/// it (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KinematicNode {
     pub(crate) actor: String,
-    pub(crate) key: String,
 }
 
 /// Shared by native queries and the trigger report, cached per `(appearance, corpse_model)`.
@@ -235,8 +234,9 @@ impl ParsedModel {
     fn parse(phy: &[u8], mmh: &[u8], is_corpse_bag: bool) -> Option<Self> {
         let (mut shapes, model) = Collision::parse_prop(phy, mmh)?;
         if is_corpse_bag {
-            // Shipped decayed bone piles have 3..7 mm thin boxes that sink beneath sloped terrain.
-            // Lift and thicken them in node space before either consumer composes the model pose.
+            // Improvement over the exe: shipped decayed bone piles have 3..7 mm thin boxes that sink beneath sloped
+            // terrain, so the game's own pick can miss them. Lift and thicken them in node space before either
+            // consumer composes the model pose.
             for shape in &mut shapes {
                 if shape.kind == Kind::Box && shape.dimensions[2] < 0.15 {
                     shape.dimensions[2] = 0.20;
@@ -277,7 +277,7 @@ impl ParsedModel {
                 },
                 Kind::Mesh | Kind::Convex | Kind::Unknown => continue,
             };
-            let follows = keys.iter().find(|key| key.eq_ignore_ascii_case(&s.node)).cloned();
+            let follows = keys.iter().find(|&key| *key == s.node).cloned();
             shapes.push(PropShape::new(
                 placed,
                 follows,
@@ -324,21 +324,9 @@ fn model_mask(nodes: &[paragon_formats::model::Node], actors: &[u32], at: usize)
         .or_else(|| (actors[at] != 0).then_some(actors[at]))
 }
 
-/// The kinematic nodes of a placeable's `.phy` for the collision scene's keys `keys` (lower case): each key with the
-/// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
-/// name.
-fn kinematic_nodes_of(shapes: &[Shape], keys: Vec<String>) -> Arc<[KinematicNode]> {
-    keys.into_iter()
-        .map(|key| KinematicNode {
-            actor: shapes
-                .iter()
-                .map(|s| &s.node)
-                .find(|name| name.eq_ignore_ascii_case(&key))
-                .cloned()
-                .unwrap_or_else(|| key.clone()),
-            key,
-        })
-        .collect()
+/// The kinematic nodes of a placeable for the collision scene's keys `keys`, the `.phy`'s own names.
+fn kinematic_nodes_of(keys: Vec<String>) -> Arc<[KinematicNode]> {
+    keys.into_iter().map(|actor| KinematicNode { actor }).collect()
 }
 
 impl Ground {
@@ -382,7 +370,7 @@ impl Ground {
             world_aabb: Aabb::EMPTY,
             written: None,
             on,
-            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(&parsed.shapes, keys)),
+            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(keys)),
         };
         entry.refresh_bounds();
         if let Ok(mut props) = self.0.props.lock() {
@@ -409,8 +397,7 @@ impl Ground {
     fn write_prop_shapes(&self, prop: u32, in_scene: bool, written: Option<u32>) {
         if let Ok(mut c) = self.0.collision.write() {
             c.set_prop_enabled(prop, in_scene);
-            // The collision scene's 0 is "each shape its own".
-            c.set_prop_mask(prop, written.unwrap_or(0));
+            c.set_prop_mask(prop, written);
         }
         if let Ok(mut props) = self.0.props.lock()
             && let Some(p) = props.get_mut(&prop)
@@ -468,7 +455,7 @@ impl Ground {
             .unwrap_or_default()
     }
 
-    /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
+    /// A placeable's kinematic shapes under `node` put where the node now is in the model
     /// (`Collision::set_prop_node_pose`), its boxes' trigger twins with them: a twin is a shape of its box's actor
     /// (`CreateTriggerShapes` 0x00820120), which `PhysicsActor::SetGlobalPose` (0x0081E860) moves whole.
     pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
@@ -709,10 +696,7 @@ pub(crate) fn placeable_shapes(
         let Some(activity) = activity else { return };
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once per instance (not gated
         // on the shared `physics` model cache, which is already populated after the first decayed corpse).
-        let corpse = placeable.filter(|placeable| {
-            let bag = &placeable.container;
-            bag.is_body_bag == 0 && bag.body_bag_appearance != 0
-        });
+        let corpse = placeable.filter(|placeable| placeable.container.decayed_appearance().is_some());
         let corpse = if let Some(placeable) = corpse {
             corpse_names
                 .entry(placeable.container.body_bag_appearance)
@@ -731,7 +715,7 @@ pub(crate) fn placeable_shapes(
             }
             entry => entry,
         };
-        let shapes = shapes_for_placeable(activity, placeable, model, &data, &install.0);
+        let (shapes, blocks_sight) = collision_for(activity, placeable, model, &data);
         let position = place.position.to_array();
         // Full 3-D model orientation (`CCPlaceable::OnModelReady` 0x00751FB0) so tipped props
         // (such as Redcliffe's overturned barricades) collide in their posed orientation.
@@ -797,7 +781,6 @@ pub(crate) fn placeable_shapes(
             });
             return;
         };
-        let blocks_sight = super::blocks_sight(&install.0, appearance);
         match ground.add_placeable_parsed(id.0, parsed, position, turn, shapes.in_scene(), blocks_sight) {
             Some(prop) => {
                 ground.apply_shapes_mask(prop, shapes, parsed.groups_mask);
@@ -830,25 +813,6 @@ pub(crate) fn placeable_shapes(
     }
 }
 
-fn shapes_for_placeable(
-    activity: &Activity,
-    placeable: Option<&Placeable>,
-    model: &ModelState,
-    data: &InstallData<'_>,
-    install: &Index,
-) -> Shapes {
-    let base_type = placeable
-        .and_then(|p| p.base_type)
-        .unwrap_or_else(|| paragon_core::tables::placeable_types::base_type(data, model.appearance))
-        & 0xFF;
-    let door = activity.active && base_type == paragon_core::world::objects::door::DOOR_BASE_TYPE;
-    let blocks =
-        door && paragon_core::world::objects::door::door_blocks_sight(placeable, Some(activity), Some(model), data);
-    paragon_core::world::objects::placeables::placeable_shapes(placeable, activity, door, blocks, || {
-        paragon_data::placeable_types::removed_when_dead(install, model.appearance)
-    })
-}
-
 /// A placeable's shapes in the scene as its state has them now (core's
 /// [`placeable_shapes`](paragon_core::world::objects::placeables::placeable_shapes)); none for an object with no
 /// activity.
@@ -856,7 +820,6 @@ fn shapes_for_placeable(
 pub(crate) fn shapes_now(
     w: &paragon_core::world::World,
     data: &InstallData<'_>,
-    install: &Index,
     id: u32,
     appearance: i32,
 ) -> Option<Shapes> {
@@ -865,7 +828,7 @@ pub(crate) fn shapes_now(
         appearance,
         ..w.model_state(id).cloned().unwrap_or_default()
     };
-    Some(shapes_for_placeable(activity, w.placeable(id), &model, data, install))
+    Some(collision_for(activity, w.placeable(id), &model, data).0)
 }
 
 struct KinematicProp {
@@ -973,13 +936,13 @@ pub(crate) fn kinematic_shapes(
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
             if sent[actor].is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4) {
                 if moving[actor] {
-                    ground.clear_node_velocity(prop, &actors[actor].key);
+                    ground.clear_node_velocity(prop, &actors[actor].actor);
                     moving[actor] = false;
                 }
                 continue;
             }
             let step_dt = if sent[actor].is_some() { dt } else { 0.0 };
-            ground.set_node_pose_with_dt(prop, &actors[actor].key, turn, offset, step_dt);
+            ground.set_node_pose_with_dt(prop, &actors[actor].actor, turn, offset, step_dt);
             moving[actor] = step_dt > 0.0;
             sent[actor] = Some((turn, offset));
         }
@@ -989,8 +952,8 @@ pub(crate) fn kinematic_shapes(
 /// The scene key of the kinematic actor a drawn model node named `node` moves: the first of `actors` whose `.phy` name
 /// the node's answers to (`PhysicsObject::FindActorByLooseName` 0x008398F0,
 /// [`loose_name_match`](paragon_core::physics::physics_actor::loose_name_match)). Both names are the files' own, the
-/// `.mmh`'s node and the `.phy`'s, as the exe compares them: the scene's lower-case key is no name to compare (#580: no
-/// node with a capital, "DoorLow" among them, was bound by it, and no leaf moved).
+/// `.mmh`'s node and the `.phy`'s, as the exe compares them (#580: a lower-case key bound no node with a capital,
+/// "DoorLow" among them, and no leaf moved).
 fn actor_index(node: &str, actors: &[KinematicNode]) -> Option<usize> {
     actors
         .iter()
@@ -999,7 +962,7 @@ fn actor_index(node: &str, actors: &[KinematicNode]) -> Option<usize> {
 
 #[cfg(test)]
 pub(super) fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option<&'a str> {
-    actor_index(node, actors).map(|i| actors[i].key.as_str())
+    actor_index(node, actors).map(|i| actors[i].actor.as_str())
 }
 
 /// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).
@@ -1015,12 +978,4 @@ pub fn has_collision_event(install: &Index, appearance: i32) -> bool {
     paragon_data::placeable_types::cell(install, appearance, "EnableCollisionEvent")
         .and_then(|c| c.number())
         .is_some_and(|n| n != 0.0)
-}
-
-/// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte
-/// +0x638) a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
-pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
-    paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(paragon_data::placeable_types::base_type(
-        install, appearance,
-    ))
 }

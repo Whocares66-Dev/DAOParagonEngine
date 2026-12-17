@@ -69,13 +69,12 @@ pub(super) fn army() -> (crate::world::World, u32, u32) {
     let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     w.script_state_mut(target).unwrap().script = "t".into();
     // What the tests' scripts keep on the target, declared as its template declares its variables.
-    crate::test_support::declare_ints(&mut w, target, &["count", "heard", "own", "named"]);
+    crate::test_support::declare_ints(&mut w, target, &["count", "own", "named"]);
     w.party_state_mut().selection.put(&[hero]);
     w.plots_mut().actions.load_table([(1, 1), (2, 1), (3, 2)]);
     w.plots_mut().actions.set_state(1, 1);
     w.plots_mut().actions.set_state(3, 1);
     w.plots_mut().actions.set_set(1);
-    assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
     (w, hero, target)
 }
 

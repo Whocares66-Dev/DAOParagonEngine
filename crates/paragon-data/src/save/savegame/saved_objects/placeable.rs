@@ -3,7 +3,7 @@
 use super::{PlaceableLists, PlaceableRecord, apply_effects, apply_script_state, restore_item};
 use paragon_core::game::items::saved::Holding;
 use paragon_core::scripting::commands::Functions;
-use paragon_formats::save::{NO_OBJECT, NO_STRREF, SavedPlaceable};
+use paragon_formats::save::{NO_STRREF, SavedPlaceable};
 
 /// A placeable's saved struct over the object its template and its instance made: its class's load
 /// (`CCPlaceable::LoadFromStruct` 0x0074FE30, core's `placeable::saved::load_from_struct`) over the struct the record
@@ -70,9 +70,9 @@ impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
             l::OBJECT_DC_DETECT_CHECK => p.detect_check,
             l::OBJECT_DC_DISARM_CHECK => p.disarm_check,
             l::IS_BODYBAG => p.body_bag.map(i32::from),
-            l::LOOTABLE_OBJECT_ID => p
-                .lootable_object
-                .map(|o| if o == 0 { NO_OBJECT as i32 } else { o as i32 }),
+            // The DWORD as saved (`CCPlaceable::LoadFromStruct` 0x0074FE30), the record's object store making 0 and
+            // OBJECT_INVALID no object alike, as for a raw struct.
+            l::LOOTABLE_OBJECT_ID => p.lootable_object.map(|o| o as i32),
             l::OBJECT_LOOTABLE_CREATURE_APPEARANCE_TYPE => p.lootable_appearance.map(i32::from),
             l::IS_PLOT_GIVER => p.plot_giver.map(i32::from),
             _ => None,

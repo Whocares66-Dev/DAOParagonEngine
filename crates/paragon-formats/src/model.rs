@@ -62,7 +62,7 @@ mod tests;
 pub use reader::read;
 
 use crate::gff4;
-use crate::mesh::{Chunk, number};
+use crate::mesh::Chunk;
 
 const MATERIAL_OBJECT: u32 = 6001;
 const NODE_ID: u32 = 6004;
@@ -367,7 +367,8 @@ impl Hierarchy {
     }
 }
 
-/// A whole-number field read as a flag: set where not 0.
+/// A mesh flag as `ModelHierarchyReader::ReadMeshBlueprint` (0x00594D40) reads it, by `ReadByte`: set where the slot's
+/// first byte is not 0 whatever the field's type.
 fn flag(s: &gff4::Struct<'_>, label: u32) -> bool {
-    number(s, label).unwrap_or(0) != 0
+    s.read_byte(label).unwrap_or(0) != 0
 }

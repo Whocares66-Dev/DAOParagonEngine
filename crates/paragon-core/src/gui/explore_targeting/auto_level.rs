@@ -1,19 +1,5 @@
 use crate::world::World;
 
-/// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter
-/// sends the auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's,
-/// `GetAutoLevelUp`) is not 0.
-pub fn auto_level_up_party(world: &World) -> Vec<u32> {
-    world
-        .party_state()
-        .membership
-        .active()
-        .iter()
-        .copied()
-        .filter(|&o| auto_levels_up(world, o))
-        .collect()
-}
-
 /// The walk's test of one member (0x0070D760's loop body): it can level up (+0xB84) and its auto level-up setting (the
 /// party data's, `GetAutoLevelUp`) is not 0.
 fn auto_levels_up(world: &World, o: u32) -> bool {

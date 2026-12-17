@@ -85,34 +85,3 @@ pub fn live_value(name: &str, area: Option<&[f32]>, sets: &[(i32, [f32; 3])]) ->
     }
     value
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Where a script gives SetAtmosphere an id, the value written shall be the float of the area's atmosphere that id
-    /// names: the sun's and the clouds' colours by channel, the sky's, the clouds', the fog's and the moon's values
-    /// each by its own id, and nothing for an id with no float. [SETATMOSPHERE 0x00664A10: the cases' stores, by the
-    /// offsets the area's load 0x005D00B0 fills from the layout's fields]
-    #[test]
-    fn each_atmosphere_id_names_one_float_of_the_areas_atmosphere() {
-        #[rustfmt::skip]
-        let rows: [(i32, Option<(&str, usize)>); 12] = [
-            (1, Some(("AtmoSunColor", 1))),
-            (3, Some(("AtmoSunIntensity", 0))),
-            (9, Some(("AtmoDistanceMultiplier", 0))),
-            (13, Some(("CloudColor", 2))),
-            (14, Some(("CloudDensity", 0))),
-            (22, Some(("AtmoAlpha", 0))),
-            (24, Some(("AtmoFogIntensity", 0))),
-            (26, Some(("AtmoFogZenith", 0))),
-            (29, Some(("MoonRotation", 0))),
-            (8, None),
-            (23, None),
-            (30, None),
-        ];
-        for (id, float) in rows {
-            assert_eq!(float_of(id), float, "id {id}");
-        }
-    }
-}

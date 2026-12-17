@@ -11,20 +11,32 @@
 //! entropy.
 
 mod lcg;
+pub use lcg::lcg_draw;
 mod tausworthe;
 
 #[cfg(test)]
 mod tests;
 
-/// A 15-bit draw's scale to [0, 1]: the double at 0x00AF7EB0, which holds 1/32767 as a float, widened (a little under
-/// the double 1/32767). `RandomUnitFloat` (`FMUL` at 0x0053DF14), `RandomFloat` (0x0064EB4C), the look-at's own stream
-/// (0x006CB21B) and the emitters' and physics actors' draws multiply by it.
-pub const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
+/// A 15-bit draw's scale to [0, 1]: the double at 0x00AF7EB0, which holds 1/32767 as a float, widened.
+/// `RandomUnitFloat` (`FMUL` at 0x0053DF14), `RandomFloat` (0x0064EB4C), the look-at's own stream (0x006CB21B) and the
+/// emitters' and physics actors' draws multiply by it.
+pub const UNIT_SCALE: f32 = 1.0 / 32767.0;
 
-/// A 15-bit draw's scale to [0, 2]: the double at 0x00AF7EB8, which holds 2/32767 as a float, widened (a little under
-/// the double 2/32767). `RandomSignedUnitFloat` (`FMUL` at 0x0053DF54) and the emitters', the cloth wind's and the
-/// random wave's signed draws multiply by it, then take 1 off.
-pub const SIGNED_UNIT_SCALE: f64 = 6.103_701_889_514_923e-5;
+/// A 15-bit draw's scale to [0, 2]: the double at 0x00AF7EB8, which holds 2/32767 as a float, widened.
+/// `RandomSignedUnitFloat` (`FMUL` at 0x0053DF54) and the emitters', the cloth wind's and the random wave's signed draws
+/// multiply by it, then take 1 off.
+pub const SIGNED_UNIT_SCALE: f32 = 2.0 / 32767.0;
+
+/// The unit draw of 15 random bits, 0 to 1: the bits times [`UNIT_SCALE`], as every unit draw scales them.
+pub fn random_unit_float(bits: u32) -> f32 {
+    bits as f32 * UNIT_SCALE
+}
+
+/// The signed draw of 15 random bits, -1 to 1: the bits times [`SIGNED_UNIT_SCALE`], less 1
+/// (`RandomSignedUnitFloat` 0x0053DF30).
+pub fn random_signed_unit_float(bits: u32) -> f32 {
+    bits as f32 * SIGNED_UNIT_SCALE - 1.0
+}
 
 /// `RandomFloat`'s state at launch (`0x00C349AC`, written by nothing but `RandomFloat` itself): 0. The address is past
 /// the end of `.data`'s bytes in the file (the section's file size is 0x2E000 from 0x00BF0000, so 0x00C1E000 and up is

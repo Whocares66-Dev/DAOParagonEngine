@@ -18,7 +18,6 @@ struct RayHit
     float distance;
     Point point;
     Point normal;
-    bool back;
 };
 
 using WorldBounds = std::array<Point, 2>;
@@ -95,23 +94,29 @@ class Mesh
     // Each query takes the mesh's pose: a cooked mesh is kept in its own frame and shared by every placement.
     std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Pose &pose = {}) const;
     bool Overlaps(const Capsule &capsule, const Pose &pose = {}) const;
-    // Whether a triangle of the mesh meets an axis-aligned box of the level, given by its centre and half sizes
-    // (NxTriangleMeshShape::overlapAABBTriangles with world space and first contact, the second test of
-    // PhysicsScene::OverlapCapsule 0x0082EC20; DAOLib #345).
-    bool MeetsBox(const Point &centre, const Point &halfExtents, const Pose &pose = {}) const;
-    std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most,
+    // Whether one of the mesh's shapes meets both the capsule and an axis-aligned box of the level, given by its centre
+    // and half sizes: PhysicsScene::OverlapCapsule (0x0082EC20) asks each mesh shape the capsule overlaps whether a
+    // triangle of its own meets the box (NxTriangleMeshShape::overlapAABBTriangles with world space and first contact,
+    // 0x0082EDE5-0x0082EF3C; DAOLib #345). `shapeOf` gives each triangle's shape, in the order the mesh was made from;
+    // empty, the mesh is one shape.
+    bool MeetsCapsuleAndBox(const Capsule &capsule, const Point &centre, const Point &halfExtents,
+                            std::span<const std::uint32_t> shapeOf, const Pose &pose = {}) const;
+    // A ray's answer for this mesh as a shape, its back faces culled unless the shape is double-sided
+    // (NX_MESH_DOUBLE_SIDED; TriangleMeshShape::raycast, PhysXCore.dll 2.8.1.21 0x100F7CF0): the nearest triangle, or
+    // every one.
+    std::optional<RayHit> Ray(const Point &from, const Point &unit, float most, bool doubleSided,
                               const Pose &pose = {}) const;
-    void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly,
+    void RayAll(const Point &from, const Point &unit, float most, bool doubleSided,
                 void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx,
                 const Pose &pose = {}) const;
 
     template <class F>
-    void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, F &&visit,
+    void RayAll(const Point &from, const Point &unit, float most, bool doubleSided, F &&visit,
                 const Pose &pose = {}) const
     {
         auto *fn = &visit;
         RayAll(
-            from, unit, least, most, frontOnly,
+            from, unit, most, doubleSided,
             [](const RayHit &hit, std::uint32_t sub, void *ctx) {
                 (*static_cast<std::remove_reference_t<F> *>(ctx))(hit, sub);
             },
@@ -160,22 +165,6 @@ std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, Kind 
                               float radius, float height, const Pose &pose);
 std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Capsule &other);
 bool Overlaps(const Capsule &capsule, Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
-std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most, Kind kind,
+std::optional<RayHit> Ray(const Point &from, const Point &unit, float most, Kind kind,
                           const Point &dimensions, float radius, float height, const Pose &pose);
-void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, Kind kind,
-            const Point &dimensions, float radius, float height, const Pose &pose,
-            void (*visit)(const RayHit &hit, std::uint32_t sub, void *ctx), void *ctx);
-
-template <class F>
-void RayAll(const Point &from, const Point &unit, float least, float most, bool frontOnly, Kind kind,
-            const Point &dimensions, float radius, float height, const Pose &pose, F &&visit)
-{
-    auto *fn = &visit;
-    RayAll(
-        from, unit, least, most, frontOnly, kind, dimensions, radius, height, pose,
-        [](const RayHit &hit, std::uint32_t sub, void *ctx) {
-            (*static_cast<std::remove_reference_t<F> *>(ctx))(hit, sub);
-        },
-        fn);
-}
 } // namespace paragon::physics

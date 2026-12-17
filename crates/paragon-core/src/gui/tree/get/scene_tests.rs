@@ -179,7 +179,7 @@ fn the_journals_content_page_reads_the_content_manager() {
     assert_eq!(tree.get("ContentManager.WalletBalance").as_deref(), Some("-2"));
     assert_eq!(tree.count("ContentManager.PRCInstalledContentList"), 0);
     tree.content
-        .update_installed_content_list(&[crate::app::add_ins::AddInRecord {
+        .update_installed_content_list(&[paragon_formats::addins::AddInRecord {
             uid: "DAO_PRC_CP_1".into(),
             title: "The King's Armor".into(),
             enabled: true,
@@ -310,7 +310,7 @@ fn the_options_are_read_by_the_movies_paths() {
 /// `RemappingError`; the ini's `Shift + ` form of a key reads as keymap.gda's does.
 #[test]
 fn the_controls_tab_reads_the_remap() {
-    use crate::input::bindings::{RemapMessage, Remapping};
+    use crate::input::bindings::{ActionKeys, RemapMessage, Remapping};
     use crate::input::tables::Action;
     let mut t = tree();
     t.key_descriptions
@@ -323,10 +323,13 @@ fn the_controls_tab_reads_the_remap() {
     let secondary = "InputMappings.Mappings.ToggleJournal.RemappingSecondary";
     assert_eq!(t.get(secondary).as_deref(), Some("0"));
     let mut remap = Remapping::default();
-    remap.handle(RemapMessage::Enable {
-        action: Action::ToggleJournal,
-        slot: 1,
-    });
+    remap.handle(
+        RemapMessage::Enable {
+            action: Action::ToggleJournal,
+            slot: 1,
+        },
+        &mut ActionKeys::default(),
+    );
     t.remapping = remap;
     assert_eq!(t.get(secondary).as_deref(), Some("1"));
     assert_eq!(t.get(primary).as_deref(), Some("0"));
@@ -519,19 +522,19 @@ fn client_paused_and_user_paused_tokens_follow_set_paused() {
     assert!(!w.paused());
     assert!(!w.user_paused());
 
-    assert!(w.set_paused_by(true, true));
+    assert!(w.set_paused(true, true));
     t.paused = w.paused();
     t.user_paused = w.user_paused();
     assert_eq!(t.get("Client.Paused").as_deref(), Some("1"));
     assert_eq!(t.get("Client.UserPaused").as_deref(), Some("1"));
 
-    assert!(w.set_paused_by(false, true));
+    assert!(w.set_paused(false, true));
     t.paused = w.paused();
     t.user_paused = w.user_paused();
     assert_eq!(t.get("Client.Paused").as_deref(), Some("0"));
     assert_eq!(t.get("Client.UserPaused").as_deref(), Some("1"));
 
-    assert!(w.set_paused(true));
+    assert!(w.set_paused(true, false));
     t.paused = w.paused();
     t.user_paused = w.user_paused();
     assert_eq!(t.get("Client.Paused").as_deref(), Some("1"));

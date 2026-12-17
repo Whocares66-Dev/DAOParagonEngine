@@ -33,7 +33,7 @@ fn turning_clip(seconds: f32, end_yaw: f32) -> TurnFixture {
 fn enter_turn_in_place_0x00a6aff0_row() {
     #[rustfmt::skip]
     let cases = [
-        ("30 degrees", TURN_CLIP_ANGLE, None, None),
+        ("30 degrees", 30.0, None, None),
         ("10 degrees", 10.0, None, None),
         ("a NaN angle", f32::NAN, None, None),
         ("just over 30", 30.01, Some(0x3D), Some(0x3B)),
@@ -47,48 +47,23 @@ fn enter_turn_in_place_0x00a6aff0_row() {
     }
 }
 
-/// 0x00A6B09B..0x00A6B0AD: a 0.8 s clip is made to last angle / 120 seconds: 90 degrees at 0.8 / 0.75, 180 at 0.8 /
-/// 1.5.
+/// EnterTurnInPlace (0x00A6AFF0) plays at 120 degrees/s capped at 1.3, or 240 capped
+/// at 3 in combat. GetLengthMs (0x00A38ED0) truncates the clip length before scaling.
 #[test]
-fn enter_turn_in_place_0x00a6aff0_rate_makes_the_clip_last_angle_over_120() {
-    let clip = turning_clip(0.8, 90.0);
-    let turn = enter_turn_in_place(&clip, 90.0, false);
-    assert!((turn.rate - 0.8 / 0.75).abs() < 1e-5, "{turn:?}");
-    let turn = enter_turn_in_place(&clip, 180.0, false);
-    assert!((turn.rate - 0.8 / 1.5).abs() < 1e-5, "{turn:?}");
-    assert!((turn_rate(800, 170.0, false) - 0.8 * TURN_DEGREES_PER_SECOND / 170.0).abs() < 1e-5);
-}
-
-/// 0x00A6B0AF..0x00A6B0C2: out of combat the rate is at most 1.3: a 0.8 s clip turned 45 degrees would be 2.13.
-#[test]
-fn enter_turn_in_place_0x00a6aff0_rate_is_at_most_1_3() {
-    assert_eq!(
-        enter_turn_in_place(&turning_clip(0.8, 90.0), 45.0, false).rate,
-        TURN_MOST_RATE
-    );
-    assert_eq!(turn_rate(5000, 90.0, false), TURN_MOST_RATE);
-}
-
-/// 0x00A6B068..0x00A6B097: with the combat byte the base is 240 and the cap 3.0.
-#[test]
-fn enter_turn_in_place_0x00a6aff0_combat_takes_240_and_3() {
-    let clip = turning_clip(0.8, 90.0);
-    let turn = enter_turn_in_place(&clip, 180.0, true);
-    assert!(
-        (turn.rate - 0.8 * COMBAT_TURN_DEGREES_PER_SECOND / 180.0).abs() < 1e-5,
-        "{turn:?}"
-    );
-    assert_eq!(enter_turn_in_place(&clip, 45.0, true).rate, COMBAT_TURN_MOST_RATE);
-    // Out of combat the same turn is capped at 1.3.
-    assert_eq!(enter_turn_in_place(&clip, 45.0, false).rate, TURN_MOST_RATE);
-}
-
-/// `GetLengthMs` (0x00A38ED0): the length is whole milliseconds, the fraction dropped: 0.9005 s is 900 ms.
-#[test]
-fn enter_turn_in_place_0x00a6aff0_takes_the_clips_whole_milliseconds() {
-    let turn = enter_turn_in_place(&turning_clip(0.9005, 90.0), 90.0, false);
-    assert!((turn.rate - 900.0 * 0.001 * 120.0 / 90.0).abs() < 1e-6, "{turn:?}");
-    assert_eq!(turn.rate, turn_rate(900, 90.0, false));
+fn enter_turn_in_place_rate_by_length_angle_and_combat() {
+    for (seconds, angle, combat, expected) in [
+        (0.8, 90.0, false, 1.066_666_7),
+        (0.8, 180.0, false, 0.533_333_36),
+        (0.8, 170.0, false, 0.564_705_9),
+        (0.8, 45.0, false, 1.3),
+        (5.0, 90.0, false, 1.3),
+        (0.8, 180.0, true, 1.066_666_7),
+        (0.8, 45.0, true, 3.0),
+        (0.9005, 90.0, false, 1.2),
+    ] {
+        let turn = enter_turn_in_place(&turning_clip(seconds, 90.0), angle, combat);
+        assert_eq!(turn.rate, expected, "{seconds}s {angle} degrees combat={combat}");
+    }
 }
 
 /// 0x00A6B0F2..0x00A6B13F: the yaw scale is |angle / end yaw|, either side's yaw.
@@ -98,7 +73,7 @@ fn enter_turn_in_place_0x00a6aff0_yaw_scale_makes_the_clips_turn_the_angle() {
     assert!((turn.yaw_scale - 0.5).abs() < 1e-4, "{turn:?}");
     let turn = enter_turn_in_place(&turning_clip(0.8, -90.0), 135.0, false);
     assert!((turn.yaw_scale - 1.5).abs() < 1e-4, "{turn:?}");
-    assert!((turn_yaw_scale(170.0, 90.0) - 170.0 / 90.0).abs() < 1e-6);
+    assert!((turn_yaw_scale(170.0, 90.0) - 1.888_888_8).abs() < 1e-6);
     assert!((turn_yaw_scale(45.0, -90.0) - 0.5).abs() < 1e-6);
 }
 
@@ -107,8 +82,8 @@ fn enter_turn_in_place_0x00a6aff0_yaw_scale_makes_the_clips_turn_the_angle() {
 fn enter_turn_in_place_0x00a6aff0_no_end_yaw_scales_by_zero() {
     assert_eq!(enter_turn_in_place(&turning_clip(0.8, 0.0), 90.0, false).yaw_scale, 0.0);
     assert_eq!(turn_yaw_scale(90.0, 0.0), 0.0);
-    assert_eq!(turn_yaw_scale(90.0, TOLERANCE as f32), 0.0);
-    assert_eq!(turn_yaw_scale(90.0, -(TOLERANCE as f32)), 0.0);
+    assert_eq!(turn_yaw_scale(90.0, 1e-6), 0.0);
+    assert_eq!(turn_yaw_scale(90.0, -1e-6), 0.0);
     assert!(turn_yaw_scale(90.0, 0.001) > 0.0);
     assert!(turn_yaw_scale(90.0, -0.001) > 0.0);
 }
@@ -123,7 +98,7 @@ fn enter_turn_in_place_0x00a6aff0_no_rotation_track_scales_by_zero() {
     };
     let turn = enter_turn_in_place(&flat, 90.0, false);
     assert_eq!(turn.yaw_scale, 0.0);
-    assert_eq!(turn.rate, turn_rate(800, 90.0, false));
+    assert_eq!(turn.rate, 1.066_666_7);
 }
 
 /// A clip whose gob yaw grows by 100 degrees a second.
@@ -151,18 +126,14 @@ fn enter_turn_in_place_0x00a6aff0_end_yaw_is_sampled_at_the_clips_whole_millisec
     assert!((turn.yaw_scale - 1.8).abs() < 1e-3, "{turn:?}");
 }
 
+/// MovementController::TurnTowardMovement (0x00A63B20) converges and holds the target.
 #[test]
-fn the_fast_turn_never_overshoots() {
-    // A 60 Hz frame as the controller takes it: 16 whole milliseconds.
-    let ms = FIXTURE_FRAME_MS;
-    // 90 degrees to the left: 692 degrees a second at first (0x00A63C04..0x00A63C81).
-    let after = fast_turn(Vec3::Y, Vec3::from_angle(90.0), ms);
-    let dt = crate::ai::movement::ms_seconds(ms);
-    assert!((after.to_angle() - 692.3 * dt).abs() < 0.1, "{}", after.to_angle());
+fn the_fast_turn_reaches_the_target_and_stays_there() {
     let target = Vec3::from_angle(57.0);
     let mut o = Vec3::Y;
     for _ in 0..60 {
-        o = fast_turn(o, target, ms);
+        o = fast_turn(o, target, 16);
+        assert!(o.to_angle() <= 57.001, "{o:?}");
     }
     assert!(o.angle_between(target) < 1e-3, "{o:?}");
 }
@@ -171,7 +142,7 @@ fn the_fast_turn_never_overshoots() {
 /// the ground and unit, whichever way it turns.
 #[test]
 fn turn_toward_movement_0x00a63b20_keeps_the_orientation_unit_on_the_ground() {
-    let ms = 2 * FIXTURE_FRAME_MS;
+    let ms = 32;
     for (from, to) in [(0.0, 170.0), (10.0, -150.0), (-179.0, 179.0)] {
         let o = fast_turn(Vec3::from_angle(from), Vec3::from_angle(to), ms);
         assert!((o.length() - 1.0).abs() < 1e-6, "{from} to {to}: {o:?}");
@@ -182,60 +153,24 @@ fn turn_toward_movement_0x00a63b20_keeps_the_orientation_unit_on_the_ground() {
     assert!(wrap_degrees(o.to_angle() + 179.0, -HALF_TURN, HALF_TURN) < 0.0);
 }
 
-/// 0x00A63B6A..0x00A63B9C: a desired facing of zero turns nothing; 0x00A63C17: within 1e-6 degrees, nothing either.
+/// TurnTowardMovement (0x00A63B20) leaves zero and aligned targets alone. A 90-degree
+/// turn takes 0.26 s per half-turn, so 16 ms gives 11.076923 degrees in either direction.
+/// Smaller angles end at the target, even for a hundredth of a degree.
 #[test]
-fn turn_toward_movement_0x00a63b20_turns_nothing_toward_zero_or_along_the_facing() {
+fn turn_toward_movement_stops_at_the_target_or_the_frames_limit() {
     let o = Vec3::from_angle(33.0);
-    assert_eq!(fast_turn(o, Vec3::ZERO, FIXTURE_SECOND_MS), o);
-    assert_eq!(fast_turn(o, o, FIXTURE_SECOND_MS), o);
+    assert_eq!(fast_turn(o, Vec3::ZERO, 1000), o);
+    assert_eq!(fast_turn(o, o, 1000), o);
+    assert_eq!(fast_turn(Vec3::Y, Vec3::Y, 16), Vec3::Y);
+    for (angle, ms, expected) in [
+        (90.0, 16, 11.076_923),
+        (-90.0, 16, -11.076_923),
+        (2.0, 16, 2.0),
+        (-2.0, 16, -2.0),
+        (0.01, 16, 0.01),
+    ] {
+        let turned = fast_turn(Vec3::Y, Vec3::from_angle(angle), ms).to_angle();
+        assert!((turned - expected).abs() < 1e-4, "{angle} in {ms} ms: {turned}");
+    }
+    assert!(fast_turn(Vec3::Y, Vec3::from_angle(90.0), 0).to_angle().abs() < 1e-6);
 }
-
-/// 0x00A63C2A..0x00A63C81: the most a frame turns is dt x 180 / (0.4 - 0.28 |angle| / 180) degrees, in the angle's
-/// sign, and an angle under that is turned whole: a quarter turn over 16 ms is 0.016 x 180 / 0.26 degrees, either
-/// way.
-#[test]
-fn turn_toward_movement_0x00a63b20_turns_at_most_the_frames_step_in_the_angles_sign() {
-    let dt = crate::ai::movement::ms_seconds(FIXTURE_FRAME_MS);
-    let most = dt * 180.0 / (0.4 - 0.28 * 90.0 / 180.0);
-    let left = fast_turn(Vec3::Y, Vec3::from_angle(90.0), FIXTURE_FRAME_MS);
-    assert!((left.to_angle() - most).abs() < 1e-3, "{}", left.to_angle());
-    let right = fast_turn(Vec3::Y, Vec3::from_angle(-90.0), FIXTURE_FRAME_MS);
-    assert!((right.to_angle() + most).abs() < 1e-3, "{}", right.to_angle());
-    // Two degrees is under the frame's most: turned whole, not past.
-    let near = fast_turn(Vec3::Y, Vec3::from_angle(2.0), FIXTURE_FRAME_MS);
-    assert!((near.to_angle() - 2.0).abs() < 1e-3, "{}", near.to_angle());
-    let near = fast_turn(Vec3::Y, Vec3::from_angle(-2.0), FIXTURE_FRAME_MS);
-    assert!((near.to_angle() + 2.0).abs() < 1e-3, "{}", near.to_angle());
-}
-
-/// 0x00A63C17: only an angle at or under 1e-6 degrees ([`TOLERANCE`] as the float at 0x00B596B8) is not turned; a
-/// hundredth of a degree is turned whole.
-#[test]
-fn turn_toward_movement_0x00a63b20_turns_any_angle_over_the_epsilon() {
-    let o = Vec3::from_angle(0.0);
-    assert_eq!(fast_turn(o, o, FIXTURE_FRAME_MS), o);
-    let turned = fast_turn(o, Vec3::from_angle(0.01), FIXTURE_FRAME_MS);
-    assert!(turned.to_angle() > TOLERANCE as f32, "{}", turned.to_angle());
-    assert!((turned.to_angle() - 0.01).abs() < 1e-4, "{}", turned.to_angle());
-}
-
-/// 0x00A63C1D..0x00A63C26: the frame's time is its whole milliseconds times 0.001, so a turn over 16 ms is the turn
-/// of `ms_seconds(16)` seconds, and none at all over 0 ms.
-#[test]
-fn turn_toward_movement_0x00a63b20_takes_the_frames_whole_milliseconds() {
-    let target = Vec3::from_angle(90.0);
-    let turned = fast_turn(Vec3::Y, target, FIXTURE_FRAME_MS);
-    let step = crate::game_modes::staging::turn_step(90.0, crate::ai::movement::ms_seconds(FIXTURE_FRAME_MS));
-    assert!(
-        (turned.to_angle() - step).abs() < 1e-3,
-        "{} against {step}",
-        turned.to_angle()
-    );
-    assert!(fast_turn(Vec3::Y, target, 0).to_angle().abs() < 1e-6);
-}
-
-/// Fixture: a 60 Hz frame as the controller takes it, whole milliseconds.
-const FIXTURE_FRAME_MS: i32 = 16;
-
-/// Fixture: a second in whole milliseconds.
-const FIXTURE_SECOND_MS: i32 = 1000;

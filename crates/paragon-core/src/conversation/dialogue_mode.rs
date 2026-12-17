@@ -37,7 +37,7 @@ pub(super) use screen::{begin_conversation, show_line};
 
 use super::ambient::AmbientDialogs;
 use super::file::ConversationFile;
-use super::walk::{Conversation, Played, Talk};
+use super::walk::{Conversation, Played, StartAt, Talk};
 use super::{Files, Scripts};
 use crate::game_modes::staging::{CancelFade, EntryStep, LineTimer, Lockout};
 use crate::gui::ConversationRequest;
@@ -70,8 +70,11 @@ pub struct Screen {
     /// of them, whose replies are the ones on offer.
     npc_line: Option<u32>,
     speaker: u32,
-    /// A line shown that the host has not yet voiced: it plays the voice, the gesture and the revert of the last one.
+    /// A line shown that the host has not yet voiced: it plays the voice and the gesture.
     unvoiced: bool,
+    /// The line shown with no cut puts its speaker back in its pause once a reply is taken (+0x2C8, `ShowLine`'s
+    /// `GetRevertAnim` 0x0068E973 area).
+    revert: bool,
     /// The replies offered, in the order shown (+0x1A4).
     replies: Vec<Reply>,
     /// The line's timer (+0x2C4).
@@ -160,10 +163,7 @@ impl DialogueMode {
             return false;
         };
         let mut conversation = Conversation::open(file, request.owner, request.other);
-        let accepted = match open_at {
-            Some(line) => conversation.start_at(line),
-            None => conversation.start(talk, barks),
-        };
+        let accepted = conversation.start(talk, barks, open_at.map_or(StartAt::FirstAvailable, StartAt::Line));
         if !accepted && !request.forced {
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {
                 barks.start_ambient(talk, conversation, line);
@@ -175,10 +175,10 @@ impl DialogueMode {
         true
     }
 
-    /// `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the active
-    /// one, its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start line
-    /// that does not play resets the mode's state (`ResetConversationState` at 0x0068FE8D: its owner none) and finishes
-    /// the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
+    /// Part of `Enter` (0x0068FE40), the conversation's part, the mode already 4: the accepted conversation made the
+    /// active one, its participants from now frozen, and its start line played (`PlayStartLine` at 0x0068FE81); a start
+    /// line that does not play resets the mode's state (`ResetConversationState` at 0x0068FE8D: its owner none) and
+    /// finishes the mode (0x0068FEB2), and the leave at the next update deletes the conversation.
     pub fn enter(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) {
         let Some((mut conversation, forced)) = self.accepted.take() else {
             return;
@@ -248,9 +248,10 @@ impl DialogueMode {
         }
     }
 
-    /// The dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0: whatever +0x1C8 holds,
-    /// tested at 0x006912A6 and deleted by `~Conversation` 0x007F0F50 at 0x006912D0), as the controller's switch calls
-    /// it ([`FrameHost::delete_conversation`](crate::game_modes::game_mode_controller::FrameHost::delete_conversation)),
+    /// Part of the dialogue mode's leave deleting its conversation (`GameModeDialog::Leave` 0x006910D0: whatever +0x1C8
+    /// holds, tested at 0x006912A6 and deleted by `~Conversation` 0x007F0F50 at 0x006912D0), as the controller's switch
+    /// calls it
+    /// ([`FrameHost::delete_conversation`](crate::game_modes::game_mode_controller::FrameHost::delete_conversation)),
     /// its end action run: the conversation that ended, or one still on screen that a bark's abort finished
     /// ([`super::walk::abort_conversation`]); nothing where the mode holds none (a conversation handed to the barks).
     pub fn leave(&mut self, talk: &mut Talk<'_>) {

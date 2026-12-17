@@ -1,6 +1,6 @@
 //! The mixer's settings, an event's orders and the options' volumes.
 
-use crate::categories::parent_category;
+use crate::categories::{CategoryTree, category_key};
 use crate::event_properties::decibels_to_gain;
 
 // --- The mixer's settings, orders and options
@@ -18,6 +18,8 @@ pub struct SoundSettings {
     /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691)
     /// applies it only when it is 0 or more.
     pub ambient_vo_limit: Option<usize>,
+    /// `internal_soundsettings.gda` row 0, "Real Channels", passed to setSoftwareChannels.
+    pub real_channels: Option<usize>,
     /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event
     /// system's maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
     pub virtual_channels: Option<usize>,
@@ -27,23 +29,63 @@ pub struct SoundSettings {
     /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
     /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
     pub listener_blend: Option<f32>,
+    /// Row 20, "force 7.1 to 5.1" (+0x3C, set when the value is above 0, 0x005B5F20): a 7.1 driver is set to 5.1
+    /// (`CContentRenderer_FMOD::Init` 0x005C5636, [`speaker_mode`](crate::voice::speaker_mode)).
+    pub limit_surround_51: bool,
+}
+
+/// A playing wave. Gain includes the category and fade, audibility also includes 3D attenuation and occlusion.
+#[derive(Debug)]
+pub struct Channel {
+    pub id: u64,
+    pub priority: u32,
+    pub gain: f32,
+    pub audibility: f32,
 }
 
 impl SoundSettings {
+    /// The channel budgets set in `CContentRenderer_FMOD::Init` (0x005C54B0). FMOD's scheduler is closed.
+    /// Keep the best priorities first, breaking ties by audibility and then age. Of those, mix only the
+    /// loudest audible channels (VOL0_BECOMES_VIRTUAL). The rest advance silently until promoted or ended.
+    pub fn channels<'a>(&self, channels: &'a mut [Channel]) -> (&'a [Channel], &'a [Channel], &'a [Channel]) {
+        let loudest = |a: &Channel, b: &Channel| b.audibility.total_cmp(&a.audibility).then(a.id.cmp(&b.id));
+        let keep = self.virtual_channels.unwrap_or(channels.len()).min(channels.len());
+        if keep < channels.len() {
+            channels.select_nth_unstable_by(keep, |a, b| a.priority.cmp(&b.priority).then_with(|| loudest(a, b)));
+        }
+        let (alive, stolen) = channels.split_at_mut(keep);
+        let real = self.real_channels.unwrap_or(keep).min(keep);
+        if real < keep {
+            alive.select_nth_unstable_by(real, loudest);
+        }
+        let mut audible = 0;
+        for i in 0..real {
+            if alive[i].audibility > 0.0 {
+                alive.swap(audible, i);
+                audible += 1;
+            }
+        }
+        let (mixed, silent) = alive.split_at(audible);
+        (mixed, silent, stolen)
+    }
+
     /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
     pub fn from_values(
-        stealth_row: Option<f64>,
-        vo_row: Option<f64>,
-        virtual_channels_row: Option<f64>,
-        conversation_row: Option<f64>,
-        listener_row: Option<f64>,
+        stealth_row: Option<f32>,
+        vo_row: Option<f32>,
+        real_channels_row: Option<f32>,
+        virtual_channels_row: Option<f32>,
+        conversation_row: Option<f32>,
+        listener_row: Option<f32>,
     ) -> Self {
         Self {
-            listener_blend: listener_row.map(|v| v as f32),
-            conversation_scale: conversation_row.map(|v| v as f32),
+            listener_blend: listener_row,
+            conversation_scale: conversation_row,
+            real_channels: real_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
-            stealth_db: stealth_row.map(|v| v as f32),
+            stealth_db: stealth_row,
             ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
+            limit_surround_51: false,
         }
     }
 }
@@ -105,7 +147,7 @@ pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String>
 /// named after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that
 /// sits directly under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient,
 /// unducked, cutscene, amb_oneshots and dog_main, and the music's through the music controller; the file holds no
-/// other), and the three categories beneath those ([`parent_category`]) take the volume of the one they sit under, as
+/// other), and the categories beneath those (the project's [`CategoryTree`]) take the volume of the one they sit under, as
 /// FMOD's category volumes multiply down the tree.
 pub const VOICE_CATEGORIES: [&str; 6] = [
     "voconversation",
@@ -132,10 +174,18 @@ pub fn slider_gain(x: f32) -> f32 {
 
 /// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's
 /// the dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
-pub fn voice_category_gain(music: bool, category: &str, music_gain: f32, dialog_gain: f32, effects_gain: f32) -> f32 {
+pub fn voice_category_gain(
+    music: bool,
+    category: &str,
+    tree: &CategoryTree,
+    music_gain: f32,
+    dialog_gain: f32,
+    effects_gain: f32,
+) -> f32 {
+    let named = |c: &str| VOICE_CATEGORIES.iter().any(|v| v.eq_ignore_ascii_case(c));
     if music {
         music_gain
-    } else if VOICE_CATEGORIES.contains(&parent_category(category).unwrap_or(category)) {
+    } else if named(category) || tree.parent(&category_key(category)).is_some_and(named) {
         dialog_gain
     } else {
         effects_gain
@@ -155,110 +205,58 @@ pub fn voice_position_ms(age: f32, start: f32, lead: f32, seconds: f32) -> u32 {
 mod mixer_tests {
     use super::*;
 
-    /// The settings loader's rows 0, 1, 14 and 17: the stealth volume, the conversation scale and the listener's share
-    /// as read; the ambient VO limit as an int, applied only from 0 up; no row, no setting (so no limit).
+    // Settings::Load 0x005B5F20 converts the limits to integers. Init 0x005C5841
+    // takes maxchannels from the internal table, independently of the ambient limit.
     #[test]
-    fn the_sound_settings_are_the_tables_rows() {
-        /// Fixture: row 0's stealth volume, dB.
-        const STEALTH_DB: f32 = -12.0;
-        /// Fixture: row 1's ambient VO limit.
-        const VO_LIMIT: usize = 5;
-        /// Fixture: internal row 1's virtual channels.
-        const CHANNELS: usize = 384;
-        /// Fixture: row 14's conversation scale.
-        const CONVERSATION: f32 = 1.8;
-        /// Fixture: row 17's listener share.
-        const LISTENER: f32 = 0.17;
-        /// Fixture: a negative ambient VO limit, which sets none.
-        const NO_LIMIT: f64 = -1.0;
-        /// Fixture: a fractional ambient VO limit, and the int it is cut to.
-        const FRACTIONAL: (f64, usize) = (4.9, 4);
-        let s = SoundSettings::from_values(
-            Some(f64::from(STEALTH_DB)),
-            Some(VO_LIMIT as f64),
-            Some(CHANNELS as f64),
-            Some(f64::from(CONVERSATION)),
-            Some(f64::from(LISTENER)),
-        );
-        assert_eq!(s.conversation_scale, Some(CONVERSATION));
-        assert_eq!(s.listener_blend, Some(LISTENER));
-        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(STEALTH_DB), Some(VO_LIMIT)));
-        assert_eq!(s.virtual_channels, Some(CHANNELS));
+    fn sound_settings_keep_the_two_limits_independent() {
+        for (ambient, channels, expected_ambient, expected_channels) in [
+            (Some(5.0), Some(384.0), Some(5), Some(384)),
+            (Some(-1.0), None, None, None),
+            (Some(4.9), None, Some(4), None),
+            (None, Some(64.0), None, Some(64)),
+            (None, Some(1.0), None, Some(1)),
+            (None, None, None, None),
+            (Some(3.0), None, Some(3), None),
+        ] {
+            let settings =
+                SoundSettings::from_values(Some(-12.0), ambient, Some(64.0), channels, Some(1.8), Some(0.17));
+            assert_eq!(settings.real_channels, Some(64));
+            assert_eq!(
+                (settings.ambient_vo_limit, settings.virtual_channels),
+                (expected_ambient, expected_channels)
+            );
+            assert_eq!(
+                (
+                    settings.stealth_db,
+                    settings.conversation_scale,
+                    settings.listener_blend
+                ),
+                (Some(-12.0), Some(1.8), Some(0.17))
+            );
+        }
         assert_eq!(
-            SoundSettings::from_values(None, Some(NO_LIMIT), None, None, None),
+            SoundSettings::from_values(None, Some(-1.0), None, None, None, None),
             SoundSettings::default()
         );
-        assert_eq!(
-            SoundSettings::from_values(None, Some(FRACTIONAL.0), None, None, None).ambient_vo_limit,
-            Some(FRACTIONAL.1)
-        );
     }
 
+    // VolumeSliderToDecibels 0x005B61B0 and DecibelsToGain 0x005B6110.
     #[test]
     fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {
-        assert_eq!(slider_gain(10.0), 1.0);
-        assert_eq!(slider_gain(9.995), 1.0);
-        assert!((slider_gain(5.0) - 10f32.powf(-0.75)).abs() < 1e-6);
-        assert_eq!(slider_gain(0.0), 0.0);
-        assert!((slider_gain(1.0) - 10f32.powf(-27.0 / 20.0)).abs() < 1e-6);
-        // 0x005B61E3..0x005B61EA: only a slider above 0.01 takes the line; at it, -60 dB.
-        assert_eq!(slider_gain(0.01), 0.0);
-        assert!((slider_gain(0.02) - 10f32.powf(-29.94 / 20.0)).abs() < 1e-6);
-    }
-
-    // 0x005BC735: the music's gain goes to the music controller alone, so a music voice takes it whatever its category.
-    #[test]
-    fn apply_volume_options_gives_the_music_gain_to_the_music_alone() {
-        for c in ["voconversation", "footsteps", "music"] {
-            assert_eq!(voice_category_gain(true, c, 0.2, 0.3, 0.1), 0.2, "{c}");
-            assert_ne!(voice_category_gain(false, c, 0.2, 0.3, 0.1), 0.2, "{c}");
+        for slider in [0.0, 0.01] {
+            assert_eq!(slider_gain(slider), 0.0, "{slider}");
         }
-    }
-
-    #[test]
-    fn a_voice_takes_the_volume_of_its_category() {
-        let of = |music, category| voice_category_gain(music, category, 0.2, 0.3, 0.1);
-        assert_eq!(of(true, "music"), 0.2);
-        assert_eq!(of(false, "voambient"), 0.3);
-        assert_eq!(of(false, "hespith_duck"), 0.3);
-        assert_eq!(of(false, "footsteps"), 0.1);
-    }
-
-    // ApplyVolumeOptions 0x005BC373..0x005BC40B: the voice gain goes to the table at 0x00BF9820's four and to
-    // CRambient_ss and hespith_duck; 0x005BC46B..0x005BC6C9: the effects gain to the twelve named after; neither
-    // crosses to the other.
-    #[test]
-    fn apply_volume_options_gives_the_voice_and_the_effects_gains_their_own_categories() {
-        /// Fixture: the music option's gain.
-        const MUSIC: f32 = 0.2;
-        /// Fixture: the voice option's gain.
-        const DIALOG: f32 = 0.3;
-        /// Fixture: the effects option's gain.
-        const EFFECTS: f32 = 0.1;
-        let of = |category: &str| voice_category_gain(false, category, MUSIC, DIALOG, EFFECTS);
-        for c in VOICE_CATEGORIES {
-            assert_eq!(of(c), DIALOG, "{c}");
+        for slider in [9.995, 10.0] {
+            assert_eq!(slider_gain(slider), 1.0, "{slider}");
         }
-        for c in [
-            "footsteps",
-            "movement",
-            "gui",
-            "combat",
-            "vfx",
-            "placeables",
-            "ambient",
-            "vfxambient",
-            "unducked",
-            "cutscene",
-            "amb_oneshots",
-            "dog_main",
+        for (slider, gain) in [
+            (0.02, 0.031_841_99),
+            (1.0, 0.044_668_358),
+            (5.0, 0.177_827_94),
+            (9.99, 0.996_552_1),
         ] {
-            assert_eq!(of(c), EFFECTS, "{c}");
+            assert!((slider_gain(slider) - gain).abs() < 1e-6, "{slider}");
         }
-        assert_eq!(
-            voice_category_gain(true, "voconversation", MUSIC, DIALOG, EFFECTS),
-            MUSIC
-        );
     }
 
     // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or
@@ -308,20 +306,54 @@ mod mixer_tests {
         assert_eq!(voice_position_ms(0.0, 0.0, 1.0, 0.0), 0);
         assert_eq!(voice_position_ms(2.0, 0.0, 0.5, 0.0), 1500);
     }
-}
 
-#[cfg(test)]
-mod tests {
-
-    // Init starts the event system with the settings' +0x1C as maxchannels (0x005C5841; the retries read it again,
-    // 0x005C5876 and 0x005C58A8): the "Virtual Channels" value whole, and no bound where the table lacks the row.
+    /// `ApplyVolumeOptions` 0x005BC2F0: the music's gain goes to the music controller alone (0x005BC735), so a music
+    /// voice takes it whatever its category; the voice gain goes to the table at 0x00BF9820's four and to CRambient_ss
+    /// and hespith_duck (0x005BC373..0x005BC40B), the effects gain to the twelve named after (0x005BC46B..0x005BC6C9),
+    /// neither crossing to the other; a category beneath one named takes its parent's (`rat_ambient` under
+    /// CRambient_ss, `vfxamb_combat` and `dog_ambient` under effects categories).
     #[test]
-    fn init_takes_maxchannels_from_the_virtual_channels_row() {
-        let with = |row| crate::mixer::SoundSettings::from_values(None, None, row, None, None).virtual_channels;
-        assert_eq!(with(Some(64.0)), Some(64));
-        assert_eq!(with(Some(1.0)), Some(1));
-        assert_eq!(with(None), None, "no row, no bound");
-        let others = crate::mixer::SoundSettings::from_values(Some(-6.0), Some(3.0), None, Some(2.0), Some(0.5));
-        assert_eq!(others.virtual_channels, None, "no other row gives the bound");
+    fn apply_volume_options_gives_each_gain_its_own_categories() {
+        const MUSIC: f32 = 0.2;
+        const DIALOG: f32 = 0.3;
+        const EFFECTS: f32 = 0.1;
+        let of = |music, category: &str| {
+            voice_category_gain(
+                music,
+                category,
+                &crate::tests_support::categories(),
+                MUSIC,
+                DIALOG,
+                EFFECTS,
+            )
+        };
+        for c in ["voconversation", "footsteps", "music"] {
+            assert_eq!(of(true, c), MUSIC, "{c}");
+            assert_ne!(of(false, c), MUSIC, "{c}");
+        }
+        for c in VOICE_CATEGORIES
+            .into_iter()
+            .chain(["voambient", "hespith_duck", "rat_ambient", "Rat_Ambient"])
+        {
+            assert_eq!(of(false, c), DIALOG, "{c}");
+        }
+        for c in [
+            "footsteps",
+            "movement",
+            "gui",
+            "combat",
+            "vfx",
+            "placeables",
+            "ambient",
+            "vfxambient",
+            "unducked",
+            "cutscene",
+            "amb_oneshots",
+            "dog_main",
+            "vfxamb_combat",
+            "dog_ambient",
+        ] {
+            assert_eq!(of(false, c), EFFECTS, "{c}");
+        }
     }
 }

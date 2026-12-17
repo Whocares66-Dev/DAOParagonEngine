@@ -4,7 +4,7 @@
 use crate::game::combat;
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::Value;
 use crate::tables::{abi_base, persistent};
 use crate::world::World;
 use crate::world::area::creature_tree;
@@ -38,19 +38,11 @@ fn ability_radius(tables: &dyn Data, ability: i32) -> f32 {
     }
 }
 
-/// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the
-/// double [`crate::math::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`)
-/// each rounded to a float, as (sin, cos, 0): (-sin a, cos a, 0).
-pub(crate) fn direction(facing: f32) -> Vec3 {
-    let radians = f64::from((-f64::from(facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32);
-    Vec3::new(radians.sin() as f32, radians.cos() as f32, 0.0)
-}
-
 /// The widest cone `Geometry::InCone2D` takes, in degrees: the float at 0x00AF14D0.
 const CONE_WIDEST: f32 = 180.0;
 
 /// The double at 0x00AE70F8 `Geometry::InCone2D` halves a cone's width by (0x004EB41A).
-const CONE_HALF: f64 = 0.5;
+const CONE_HALF: f32 = 0.5;
 
 /// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
 fn facing_along(x: f32, y: f32) -> f32 {
@@ -131,7 +123,7 @@ fn within(at: Vec3, space: f32, centre: Vec3, reach: f32) -> bool {
 /// [`CONE_WIDEST`] or NaN (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex
 /// (`crate::math::angle::within_radius_2d`, 0x004EB3F9). The bearing is `crate::math::angle::to_angle` of `orientation`
 /// as given (0x004EB40A), the half width the width times [`CONE_HALF`] rounded to a float; the edges run `length` from
-/// the apex ([`direction`], each product with `length` rounded to a float, added to the apex in single precision:
+/// the apex ([`Vec3::from_angle`], each product with `length` rounded to a float, added to the apex in single precision:
 /// `ADDPS`), the left at the half plus the bearing, the right at the bearing less the half, each angle rounded to a
 /// float. In when the centre lies strictly on the inner side of both edges, each cross product worked on the x87 stack
 /// (the right edge's first, 0x004EB4B6 to 0x004EB4F1; the left's at 0x004EB4F3 to 0x004EB517; a NaN is not in), else
@@ -142,13 +134,12 @@ pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32
     }
     let p = apex;
     let heading = orientation.to_angle();
-    let half = (f64::from(angle) * CONE_HALF) as f32;
-    let edge = |a: f32| p + direction(a) * length;
+    let half = angle * CONE_HALF;
+    let edge = |a: f32| p + Vec3::from_angle(a) * length;
     // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
     let (left, right) = (edge(half + heading), edge(heading - half));
-    let w = f64::from;
-    let inside_right = (w(p.y) - w(right.y)) * (w(q.x) - w(right.x)) - (w(p.x) - w(right.x)) * (w(q.y) - w(right.y));
-    let inside_left = (w(q.x) - w(p.x)) * (w(left.y) - w(p.y)) - (w(left.x) - w(p.x)) * (w(q.y) - w(p.y));
+    let inside_right = (q - right).xy().cross((p - right).xy());
+    let inside_left = (q - p).xy().cross((left - p).xy());
     if inside_right > 0.0 && inside_left > 0.0 {
         return true;
     }
@@ -157,26 +148,21 @@ pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32
 
 /// `Geometry::SegmentMeetsCircle` (0x004EB240): whether a circle of `radius` at `q` touches the segment from `p` to
 /// `end`, on the ground: either end strictly inside it, or the foot of `q` on the segment ([`foot_on_segment`]) at most
-/// `radius` from it. Each end's squared distance from `q` is taken on the x87 stack, the products exact, and stored as
-/// a float (0x004EB28C, 0x004EB2AF), against the square of `radius` stored as a float (0x004EB2A1); the foot's squared
-/// distance is held against that square kept as a double (0x004EB29D, `FCOMP double` 0x004EB30A). A NaN meets nothing.
+/// `radius` from it. All products round to 24 bits (0x00865D67), even the squared radius held as a double
+/// at 0x004EB29D for the inclusive compare at 0x004EB30A. A NaN meets nothing.
 pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
-    let wide = f64::from(radius) * f64::from(radius);
-    let r2 = wide as f32;
-    let squared = |e: Vec3| {
-        let [x, y] = [e.x - q.x, e.y - q.y].map(f64::from);
-        (y * y + x * x) as f32
-    };
+    let r2 = radius * radius;
+    let squared = |e: Vec3| (e - q).xy().length_squared();
     if squared(p) < r2 || squared(end) < r2 {
         return true;
     }
     let (within, squared) = foot_on_segment(q, p, end);
-    within && f64::from(squared) <= wide
+    within && squared <= r2
 }
 
 /// `Geometry::FootOnSegment` (0x004EAF10): the foot of `q` on the line from `p` to `end`, as whether it lies on the
 /// segment (ends included) and its squared distance from `q` on the ground. The differences `end - p` and `q - p` are
-/// taken in single precision (`SUBPS`, 0x004EAF28 and 0x004EAF39). On the x87 stack, where the products are exact: the
+/// taken in single precision (`SUBPS`, 0x004EAF28 and 0x004EAF39). On the 24-bit x87 stack (0x00865D67): the
 /// whole, dy² + dx² plus 0² (`FLDZ`, 0x004EAF48), stored as a float (0x004EAF5F); the dot product, y·y' + x·x' summed
 /// first, then z·z', stored as a float (0x004EAF7F); their quotient stored as a float (0x004EAF93), and each of its
 /// products with `end - p` stored as a float (0x004EAFA1 to 0x004EAFB5), less `q - p` in single precision (`SUBPS`,
@@ -184,15 +170,11 @@ pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
 /// at most the dot product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to
 /// 0x004EAFEE): a NaN is off it.
 fn foot_on_segment(q: Vec3, p: Vec3, end: Vec3) -> (bool, f32) {
-    let (Vec3 { x: px, y: py, z: pz }, Vec3 { x: ex, y: ey, z: ez }, Vec3 { x: qx, y: qy, z: qz }) = (p, end, q);
-    let [dx, dy, dz] = [ex - px, ey - py, ez - pz];
-    let [wx, wy, wz] = [qx - px, qy - py, qz - pz];
-    let wide = |a: f32, b: f32| f64::from(a) * f64::from(b);
-    let whole = (wide(dy, dy) + wide(dx, dx)) as f32;
-    let along = (wide(wy, dy) + wide(wx, dx) + wide(dz, wz)) as f32;
-    let share = along / whole;
-    let (fx, fy) = (share * dx - wx, share * dy - wy);
-    let squared = (wide(fy, fy) + wide(fx, fx)) as f32;
+    let edge = end - p;
+    let offset = q - p;
+    let whole = edge.xy().length_squared();
+    let along = offset.dot(edge);
+    let squared = (edge.xy() * (along / whole) - offset.xy()).length_squared();
     (along >= 0.0 && along <= whole, squared)
 }
 
@@ -264,7 +246,7 @@ pub(crate) fn filter_or_get_objects_in_shape(
 /// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
 /// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
 /// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
-/// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
+/// the orientation the zero vector of the location as made, in the creator's area; the default (area none) where there is none, or when the best was seeded by
 /// the first candidate (`cmp [best],0; jle` 0x00672043).
 pub(crate) fn cluster_center(
     world: &mut World,
@@ -274,10 +256,9 @@ pub(crate) fn cluster_center(
     size: i32,
     ally_fail: i32,
 ) -> Location {
-    let none = Location {
-        area: OBJECT_INVALID,
-        ..Location::default()
-    };
+    // The result is a `CScriptLocation` as made (0x007ABD00): area none, both vectors zero; a found cluster writes its
+    // area and position alone.
+    let none = Location::empty();
     let (Some(_), Some(me_place)) = (world.get(creator), world.place(creator)) else {
         return none;
     };
@@ -378,8 +359,7 @@ pub(crate) fn cluster_center(
             Location {
                 area,
                 position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
-                facing: 0.0,
-                orientation: None,
+                ..none
             }
         }
         _ => none,

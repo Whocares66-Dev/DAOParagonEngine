@@ -3,7 +3,18 @@
 use super::with_tail;
 use crate::gui::tree::{NO_BOOK_PAGE, Tree, version_string};
 
+/// The members of the `Scaleform` token object, in the order `ScaleformManager::ScaleformManager` (0x00517790) names
+/// them (`AddNamedMember` of `EnableDebugMovie` +0x190, then `Platform` +0x1A0): all it has.
+const SCALEFORM_MEMBERS: [&str; 2] = ["EnableDebugMovie", "Platform"];
+
 impl Tree {
+    /// The names of the members of the object at `path` (`MemberIterator` over `TokenManager::Find` 0x005C6E80's
+    /// attribute), where the tree models that object's members: the `Scaleform` object's. None for any other path;
+    /// the tree models its other roots' attributes one path at a time, and their lists by count ([`Tree::count`]).
+    pub fn member_names(&self, path: &str) -> Option<&'static [&'static str]> {
+        (path == "Scaleform").then_some(&SCALEFORM_MEMBERS[..])
+    }
+
     pub(super) fn system_path(&self, root: &str, tail: Option<&str>) -> Option<String> {
         match root {
             "GUICharacterRecord" if tail == Some("GameCompletionPercentage") => Some(self.completion.to_string()),
@@ -37,9 +48,8 @@ impl Tree {
                 _ => None,
             },
             "GameMode" => match tail {
-                // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under
-                // it), and its module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
-                Some("CloseSceneCompletely" | "ShowStartMenuContents") => Some("1".into()),
+                Some("CloseSceneCompletely") => Some(u8::from(self.gui_finished).to_string()),
+                Some("ShowStartMenuContents") => Some(u8::from(self.show_start_menu_contents).to_string()),
                 _ => None,
             },
             // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes
@@ -82,6 +92,8 @@ impl Tree {
             // true in a SWF 7 or later movie, and hid the options' Full Screen box, #497).
             "Scaleform" => match tail {
                 Some("Platform") => Some("PC".into()),
+                // Made set (`enableDebugMovie(true)` in the constructor 0x00517790).
+                Some("EnableDebugMovie") => Some("1".into()),
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),

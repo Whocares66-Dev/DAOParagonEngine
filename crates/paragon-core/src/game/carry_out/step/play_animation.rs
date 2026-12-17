@@ -8,13 +8,12 @@
 //! clip's), the runner counts the owner's steps against it, and the rule is asked again once nothing is left.
 //!
 //! In order, each time the step runs ([`run`]):
-//! 1. a step a load put back on a loop has the loop played, as the loader plays it;
-//! 2. while its time is not out, it goes on and nothing else is done;
-//! 3. the rule is asked what comes now, with the creature's clip lengths as its body gives them;
-//! 4. on the first run only: a play made to take its creature out of the others' way counts its movement controller
+//! 1. while its time is not out, it goes on and nothing else is done;
+//! 2. the rule is asked what comes now, with the creature's clip lengths as its body gives them;
+//! 3. on the first run only: a play made to take its creature out of the others' way counts its movement controller
 //!    out, and the creature's walk is dropped;
-//! 5. the controller is counted in again once the play's time has run out;
-//! 6. the rule's answer is carried out: the next clip played (the first with its placement, where it has one) and the
+//! 4. the controller is counted in again once the play's time has run out;
+//! 5. the rule's answer is carried out: the next clip played (the first with its placement, where it has one) and the
 //!    step's length set, or the step answers how it ended, its clip left as the exe leaves it.
 //!
 //! Beside it, the tree change a PlayAnimation carries is a step of its own (sub-action 5, [`apply_tree`]): before the
@@ -41,7 +40,6 @@ use crate::game::commands::animation::PlayRows;
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::effects::animation::object_animation_loops;
 use crate::game::performing::PAUSE_ROW;
-use crate::math::Vec3;
 use crate::world::properties::TreeOrder;
 
 /// What added a play to its command's list, which says how its clip is left when the play is over.
@@ -56,41 +54,22 @@ pub enum PlayAddedBy {
     /// A flight's step, for its clip (`CSSubActionHandler::Fly` 0x007A2B60, `AddSubAction(0x25, .., 0, 1, 0)` at
     /// 0x007A3053): its end asks the body for nothing, the clip going on to what its clip set hands it to.
     Flight,
+    /// An ability's already started clip, restored with the time it had left.
+    Ability(i32),
 }
 
-/// Sub-action 37 on the list: the play under way, what added it, and whether a load put it back on a loop the loader
-/// plays (`CCObject::LoadFromStruct` 0x00698ED0 plays the object's looping animation from its start, at 0x00698F9D to
-/// 0x00699045; the handler makes no play call for a step set up, 0x007A4390).
+/// Sub-action 37 on the list. A load restores the phase, but only the object's loader replays its looping row
+/// (0x00698ED0). The handler skips setup when flag 0 is set (0x007A4390).
 #[derive(Clone, Debug)]
 pub struct PlayAnimationStep {
     pub playing: PlayingAnimation,
     pub added_by: PlayAddedBy,
-    replay_loop: bool,
 }
-
-/// The loop phase of a play (its int 3 of 1), the one a load's loader shows again.
-const LOOP_PHASE: u8 = 1;
 
 impl PlayAnimationStep {
     /// A play as a start adds it.
     pub fn new(playing: PlayingAnimation, added_by: PlayAddedBy) -> Self {
-        Self {
-            playing,
-            added_by,
-            replay_loop: false,
-        }
-    }
-
-    /// The play a save's record holds (`CurrentActionQueue::Read` 0x00747100), for a command of `added_by`'s kind: set
-    /// up on a loop, the loop is played at its first run.
-    pub fn read(record: &crate::game::commands::Subaction, added_by: PlayAddedBy) -> Self {
-        let playing = PlayingAnimation::read(record);
-        let replay_loop = playing.phase() == Some(LOOP_PHASE);
-        Self {
-            playing,
-            added_by,
-            replay_loop,
-        }
+        Self { playing, added_by }
     }
 }
 
@@ -144,9 +123,6 @@ pub(super) fn run<N>(
     spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
-    if std::mem::take(&mut step.replay_loop) {
-        host.play_looping(cx.game.world, step.playing.animation);
-    }
     // `SubAction::RemainingMs` (0x007A1AE0) against the lead the rule has already taken off the length.
     let left = if *length_ms > 0 { *length_ms - spent_ms } else { 0 };
     if step.playing.phase().is_some() && left > 0 {
@@ -166,18 +142,35 @@ pub(super) fn run<N>(
         adjust_controller_interaction_count(cx.game.world, object, true);
         step.playing.count_in();
     }
+    // The set-up's clip is played at the play's speed (float 3, 0x007A4390), any clip after it at 1.0.
+    let speed = step.playing.speed();
     match next {
-        AnimationStep::Run { play, seconds, blend } => {
-            if let Some(row) = play {
-                host.play_row(
+        AnimationStep::Run {
+            first,
+            play,
+            seconds,
+            blend,
+        } => {
+            // The set-up's play and its placement come first (0x007A45B3, 0x007A460D), and the next clip after it where
+            // this same run takes it up: each `CCCreature::Play(anim, speed, rate, 1)`.
+            if let Some((row, first_blend)) = first {
+                crate::animation::play::played(
                     cx.game.world,
+                    cx.game.tables,
+                    object,
                     row,
-                    blend,
-                    object_animation_loops(cx.game.world, cx.game.tables, object, row),
+                    speed,
+                    first_blend.code(),
+                    true,
                 );
+                place(cx, host, &step.playing, row);
             }
-            if setting_up {
-                place(cx, host, &step.playing);
+            if let Some(row) = play {
+                let speed = if setting_up && first.is_none() { speed } else { 1.0 };
+                crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
+            }
+            if setting_up && first.is_none() {
+                place(cx, host, &step.playing, step.playing.animation);
                 if step.added_by == PlayAddedBy::Deathblow {
                     // The cast's clip hands on by itself when it is done, along its row's TransitionTo (the animation
                     // player's Done handler, `CCObject::OnAnimEventAnimationDone` 0x00696C50).
@@ -188,7 +181,10 @@ pub(super) fn run<N>(
             *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
             Answer::GoingOn
         }
-        AnimationStep::End { status, play, blend } => end(cx, host, step.added_by, status, play, blend),
+        AnimationStep::End { status, play, blend } => {
+            let speed = if setting_up { speed } else { 1.0 };
+            end(cx, host, step.added_by, status, play, (speed, blend))
+        }
     }
 }
 
@@ -223,19 +219,15 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
     host.controller_mut().drop_walk();
 }
 
-/// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play): the clip's
-/// root motion eased to the placement's target over the step's length; a placement that turns the creature clears the
-/// movement controller's desired facing (`SetDesiredFacing` of the zero vector at 0x007A33CB), so the controller does
-/// not turn it back.
-fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation) {
+/// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play of `row`, the
+/// set-up's). The play has already started the root motion at its speed. Place that record without restarting it.
+fn place<N>(cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &PlayingAnimation, row: i32) {
     let Some(placement) = playing.placement() else {
         return;
     };
-    if placement.facing.is_some() {
-        host.controller_mut().desired_facing = Vec3::ZERO;
-    }
-    let seconds = host.step_seconds(cx.game.world, cx.object, playing.animation);
-    host.clip_placed(cx.game.world, playing.animation, seconds, placement);
+    let seconds = host.step_seconds(cx.game.world, cx.object, row);
+    let ms = (crate::ai::ai_slice::ms_of(seconds) / playing.speed()) as i32;
+    crate::game::sync::apply_animation_placement(cx.game.world, cx.object, ms, &placement);
 }
 
 /// The play's end: the step's answer for its status (1 done, any other the command's result), and its clip left as the
@@ -247,7 +239,7 @@ fn end<N>(
     added_by: PlayAddedBy,
     status: i32,
     play: Option<i32>,
-    blend: Blend,
+    (speed, blend): (f32, Blend),
 ) -> Answer {
     let (object, now) = (cx.object, cx.now);
     announce(
@@ -256,7 +248,9 @@ fn end<N>(
     );
     match play {
         // A loop reached with nLoops below 0 ends the command at once and goes on looping on the creature.
-        Some(row) if status == LOOPING => host.play_row(cx.game.world, row, blend, true),
+        Some(row) if status == LOOPING => {
+            crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
+        }
         _ if status == LOOPING || added_by == PlayAddedBy::Flight => {}
         _ => host.let_clip_run_out(cx.game.world, Some(play.unwrap_or(PAUSE_ROW))),
     }
@@ -305,7 +299,6 @@ mod tests {
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
-                safe_spot: &crate::game::carry_out::tests::nowhere,
             },
             object,
             now: 0.0,
@@ -328,19 +321,17 @@ mod tests {
             kind: 1,
             name: "t".into(),
         };
-        // (case, the owner, the answer, the creature's tree orders after)
-        let cases = [
-            ("a creature applies", c, Answer::Done, vec![order.clone()]),
-            ("no creature fails", p, Answer::Failed(-1), vec![order.clone()]),
-        ];
-        for (case, owner, answer, orders) in cases {
-            assert_eq!(run_apply_tree(&mut w, owner, &order), answer, "{case}");
-            assert_eq!(
-                w.creature(c).map(|d| d.tree_orders.clone()),
-                Some(orders),
-                "{case}: the creature's trees"
-            );
-        }
+        assert_eq!(run_apply_tree(&mut w, c, &order), Answer::Done);
+        assert_eq!(
+            w.creature(c).unwrap().tree_orders.as_slice(),
+            std::slice::from_ref(&order)
+        );
+        assert_eq!(run_apply_tree(&mut w, p, &order), Answer::Failed(-1));
+        assert_eq!(
+            w.creature(c).unwrap().tree_orders,
+            [order],
+            "a failed step leaves the creature alone"
+        );
         assert!(w.creature(p).is_none(), "the placeable has no trees to change");
     }
 }

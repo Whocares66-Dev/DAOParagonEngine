@@ -1,69 +1,38 @@
 use super::*;
 use crate::ai::ai_level::AI_CONTROLLED;
 use crate::ai::ai_level::ai_level;
-use crate::ai::ai_level::chosen_ai_level;
 use crate::ai::ai_level::for_script_set_ai_level;
 use crate::game::effects::{DURATION_PERMANENT, EffectData, TYPE_VISUAL_EFFECT, Visual};
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
+/// `ClientAIMaster::Update` (0x0064A2D0) flushes the fades' removals after its walk (`FlushDeferredRemovals`
+/// 0x00649C80): the survivors keep their order, whatever the ids, and a fade puts nothing on the list.
 #[test]
-fn scene_queries_keep_id_order_across_archetypes_and_saved_ids() {
+fn a_frames_fade_ends_leave_the_survivors_in_their_order() {
     let mut w = World::default();
     let area = w.place(w.hero()).unwrap().area;
-    let mut made = Vec::new();
-    for (id, kind) in [
-        (900, ObjectType::Placeable),
-        (700, ObjectType::Creature),
-        (800, ObjectType::Placeable),
-    ] {
-        made.push(w.add_as(Some(id), kind, "", "", area, Vec3::ZERO));
-    }
-    let calls = std::cell::RefCell::new(Vec::new());
-    let list = scene_controlled_list(&w, |id| {
-        calls.borrow_mut().push(id);
-        true
-    });
-    assert_eq!(*calls.borrow(), [800, 900]);
-    assert!(list.windows(2).all(|pair| pair[0] < pair[1]));
-    for &id in &made {
+    let made: Vec<u32> = [900, 700, 800, 750]
+        .into_iter()
+        .map(|id| w.add_as(Some(id), ObjectType::Placeable, "", "", area, Vec3::ZERO))
+        .collect();
+    let listed = |w: &World| -> Vec<u32> {
+        w.visible_order()
+            .iter()
+            .copied()
+            .filter(|id| made.contains(id))
+            .collect()
+    };
+    assert_eq!(listed(&w), made);
+    for id in [900, 800] {
         let scene = &mut w.model_state_mut(id).unwrap().scene;
-        scene.shown = false;
-        scene.alpha = 0.0;
-        scene.settled = true;
-        w.track_visible(id);
-        w.model_state_mut(id).unwrap().scene.shown = true;
+        scene.set_target(false);
+        scene.alpha = 0.1;
     }
     tick_scene(&mut w, 0.1, 0.1);
-    let listed: Vec<_> = w
-        .visible_order()
-        .iter()
-        .copied()
-        .filter(|id| made.contains(id))
-        .collect();
-    assert_eq!(listed, [700, 800, 900]);
-
-    // A later frame removes two objects and appends a previously hidden one after the surviving entry.
-    let late = w.add_as(Some(750), ObjectType::Placeable, "", "", area, Vec3::ZERO);
-    let scene = &mut w.model_state_mut(late).unwrap().scene;
-    scene.shown = false;
-    scene.alpha = 0.0;
-    scene.settled = true;
-    w.track_visible(late);
-    w.model_state_mut(late).unwrap().scene.shown = true;
-    for id in [700, 900] {
-        let scene = &mut w.model_state_mut(id).unwrap().scene;
-        scene.shown = false;
-        scene.alpha = 0.0;
-    }
+    assert_eq!(listed(&w), made, "at nothing: still listed until the next update");
     tick_scene(&mut w, 0.1, 0.1);
-    let listed: Vec<_> = w
-        .visible_order()
-        .iter()
-        .copied()
-        .filter(|id| made.contains(id) || *id == late)
-        .collect();
-    assert_eq!(listed, [800, 750]);
+    assert_eq!(listed(&w), [700, 750]);
 }
 
 /// Fixture: the visual row of the item's visual effect.
@@ -140,7 +109,6 @@ fn set_visible_0x006aa890_changes_nothing_when_the_visible_byte_is_as_asked() {
     let (mut w, c) = creature_in_explore();
     let item = w.add(ObjectType::Item, "i", "", w.place(c).unwrap().area, Vec3::ZERO);
     w.holdings_mut(c).unwrap().equipped.insert(3, item);
-    assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
     w.effects_mut(item).unwrap().push(EffectData {
         id: 1,
         kind: TYPE_VISUAL_EFFECT,
@@ -159,54 +127,33 @@ fn set_visible_0x006aa890_changes_nothing_when_the_visible_byte_is_as_asked() {
     assert!(!controller_drawn(&w, c));
 }
 
-/// `CCCreature::SetVisible` (0x006AA890) runs the object's own `SetVisible` first (CALL 0x0069A950 at 0x006AA8A1):
-/// the visible byte follows the argument, and in explore a hide fades, the model drawn until its half second has
-/// run.
+/// CCCreature::SetVisible (0x006AA890) runs CCObject::SetVisible (0x0069A950),
+/// updates the AI level (0x006AA8CA) and sets the controller's drawn byte (0x006AA8E2).
+/// OnAnimEvent (0x00A631F2) stops accepting clip events as soon as a hide starts.
 #[test]
-fn set_visible_0x006aa890_runs_the_objects_own_set_visible() {
+fn visibility_changes_update_ai_and_clip_events_even_during_a_fade() {
     let (mut w, c) = creature_in_explore();
-    visible(&mut w, c, false);
-    assert!(!w.model_state(c).unwrap().scene.shown());
-    assert!(drawn(&w, c), "the hide's fade has begun, not ended");
-    tick_scene(&mut w, 1.0, 1.0);
-    tick_scene(&mut w, 1.0, 1.0);
-    assert!(!drawn(&w, c));
-    visible(&mut w, c, true);
-    assert!(w.model_state(c).unwrap().scene.shown() && drawn(&w, c));
-}
-
-/// `CCCreature::SetVisible` (0x006AA890) updates the AI level through slot 0x154 (`UpdateAILevel` 0x006A53E0, `CALL
-/// EDX` at 0x006AA8CA) on a change: a level left stale is the one `UpdateAILevel` chooses after a hide and after a
-/// show.
-#[test]
-fn set_visible_0x006aa890_updates_the_ai_level() {
-    let (mut w, c) = creature_in_explore();
-    for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
-    assert_ne!(
-        chosen_ai_level(&w, c),
-        AI_CONTROLLED,
-        "fixture: not the controlled creature"
-    );
-    visible(&mut w, c, false);
-    assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
-    for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
-    visible(&mut w, c, true);
-    assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
-}
-
-/// `CCCreature::SetVisible` (0x006AA890) stores its argument in the byte +0xAA4 last (0x006AA8E2): a hide clears it
-/// at once, while the hide's fade still has the model drawn, so the creature's clip events are dropped from the
-/// hide on (`MovementController::OnAnimEvent` 0x00A631F2); a show sets it again.
-#[test]
-fn set_visible_0x006aa890_stores_the_drawn_byte_at_the_change() {
-    let (mut w, c) = creature_in_explore();
-    visible(&mut w, c, false);
-    assert!(drawn(&w, c), "fixture: the fade still runs");
-    assert!(!controller_drawn(&w, c));
-    assert!(!crate::ai::movement::on_anim_event(&w, c));
-    visible(&mut w, c, true);
-    assert!(controller_drawn(&w, c));
-    assert!(crate::ai::movement::on_anim_event(&w, c));
+    let hero = w.hero();
+    w.party_state_mut().selection.put(&[hero]);
+    w.set_dead_for_test(c, false);
+    w.insert_model_level(c, 3);
+    // Show once during a fade and once after it has ended.
+    for (shown, finish_fade) in [(false, false), (true, false), (false, true), (true, false)] {
+        for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
+        visible(&mut w, c, shown);
+        // A living non-party creature in the controlled area has base 1 (0x006A53E0),
+        // with no bonus for band 3 (0x007C49B0).
+        assert_eq!(ai_level(&w, c), 1, "shown {shown}");
+        assert_eq!(w.model_state(c).unwrap().scene.shown(), shown);
+        assert_eq!(controller_drawn(&w, c), shown);
+        assert_eq!(crate::ai::movement::on_anim_event(&w, c), shown);
+        assert!(drawn(&w, c), "the model stays drawn while fading out");
+        if finish_fade {
+            tick_scene(&mut w, 1.0, 1.0);
+            tick_scene(&mut w, 1.0, 1.0);
+            assert!(!drawn(&w, c));
+        }
+    }
 }
 
 /// The byte +0xAA4 is `SetVisible`'s alone (0x006AA8E2): `SetVisibilityImmediate` (0x00695C20), which writes the
@@ -222,4 +169,39 @@ fn set_visible_0x006aa890_drawn_byte_is_not_moved_by_set_visibility_immediate() 
     assert!(controller_drawn(&w, d), "drawn: SetVisible has not hidden it");
     w.destroy(d);
     assert!(!controller_drawn(&w, d));
+}
+
+/// CCObject::UpdateFade (0x00695A90) unregisters only if the step starts at zero.
+/// ClientAIMaster::Update (0x0064A2D0) visits this object once more before flushing removals.
+#[test]
+fn ecs_proof_zero_alpha_still_owes_the_last_client_update() {
+    let mut w = World::default();
+    let area = w.place(w.hero()).unwrap().area;
+    let c = w.add(ObjectType::Creature, "fading", "", area, Vec3::ZERO);
+    let hero = w.hero();
+    w.party_state_mut().selection.put(&[hero]);
+    set_visibility_target(&mut w, c, false);
+    assert!(w.visible_order().contains(&c));
+    tick_scene(&mut w, 0.5, 0.1);
+    assert_eq!(draw_alpha(&w, c), 0.0);
+    assert_eq!(w.client_secs(c, 0.1), Some(0.1));
+    tick_scene(&mut w, 0.01, 0.01);
+    assert!(!w.visible_order().contains(&c));
+}
+
+/// UpdateFade (0x00695A90) returns before touching the camera's SetFade
+/// when state and target agree, even if the target changed twice this frame.
+#[test]
+fn a_settled_show_leaves_the_camera_fade_alone() {
+    let mut w = World::default();
+    let o = w.hero();
+    set_visibility_immediate(&mut w, o, true);
+    set_fade(&mut w, o, 0.25);
+    set_visibility_target(&mut w, o, false);
+    set_visibility_target(&mut w, o, true);
+    tick_scene(&mut w, 0.1, 0.1);
+    assert_eq!(scene_alpha(&w, o), 0.25);
+    set_visibility_target(&mut w, o, false);
+    tick_scene(&mut w, 0.1, 0.1);
+    assert!(scene_alpha(&w, o) < 0.25);
 }

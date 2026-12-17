@@ -27,13 +27,11 @@ mod approach_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use path::{
-    LOOK_AHEAD_BUDGET, decides_run_or_walk, goal_far_from_camera_focus, goal_moved, look_ahead_approach, search_limit,
-};
+pub(crate) use path::{LOOK_AHEAD_BUDGET, goal_far_from_camera_focus, goal_moved, look_ahead_approach, search_limit};
 pub(crate) use state::approach_timeout;
-pub use state::{Approach, Band, Ranged, TIMEOUT, clamp_range};
+pub use state::{Approach, Band, TIMEOUT, clamp_range};
+pub(crate) use target::asks_away_goal;
 pub use target::target_gone;
-pub(crate) use target::{asks_away_goal, elsewhere_or_itself};
 pub use use_spot::in_melee_reach;
 pub(crate) use use_spot::{USE_SPOT_RENEW_MS, use_arrived, use_spot_due, use_spot_moved};
 
@@ -65,9 +63,10 @@ pub(crate) fn quick_stall(world: &World, object: u32) -> bool {
     fighting(world, object) && world.slice().is_flagged(object)
 }
 
-/// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
-/// `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part, `IsInCombat` at
-/// 0x006A2580) ask.
+/// Part of `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`)
+/// ([`crate::game::combat::combat_data::CombatState::is_in_combat`] of a creature by its id): the combat state equal to
+/// 1, not merely set. What `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part,
+/// `IsInCombat` at 0x006A2580) ask.
 pub fn is_in_combat(world: &World, object: u32) -> bool {
-    world.creature(object).is_some_and(|o| o.combat.is_in_combat())
+    world.creature(object).is_some_and(|o| o.combat.state().is_in_combat())
 }

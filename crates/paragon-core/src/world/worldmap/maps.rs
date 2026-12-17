@@ -149,6 +149,8 @@ impl World {
             trails: def.trails,
             ..Map::default()
         };
-        self.world_map_mut().maps.insert(map, record);
+        let wm = self.world_map_mut();
+        wm.map_order.push(map);
+        wm.maps.insert(map, record);
     }
 }

@@ -51,6 +51,17 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
     worth::recalculate_cost(game.world, game.tables, item);
 }
 
+/// `CCItem::SetDamaged` (0x00753250) leaves a worn item alone. Otherwise the full integer is stored
+/// and the location re-adds the item, even for a repeated value. The final vf64 is a no-op (0x005BDCF0).
+pub(crate) fn set_damaged(game: &mut Game<'_>, item: u32, value: i32) {
+    if item_props::wearer(game.world, item).is_none()
+        && let Some(data) = game.world.item_mut(item)
+    {
+        data.damaged = value;
+        notify_holder(game, item);
+    }
+}
+
 /// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0),
 /// `ForScript_SetItemIndestructible` (0x00752C30) and `ForScript_SetItemAbilityId` (0x00752D80): the holder's slot 0x28
 /// with the item, called where the holder (+0x4E8) is non-null: `ListItemLocation::ReAddItem` (0x007CA770) for a list

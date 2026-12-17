@@ -47,7 +47,7 @@
 use crate::bytes::ReadError;
 use crate::gff4;
 use crate::plot::struct_list::StructList;
-use crate::plot::{LocalisedString, slot_byte, slot_word};
+use crate::plot::{LocalisedString, slot_word};
 
 const STARTING_LIST: u32 = 12000;
 const LINE_LIST: u32 = 12002;
@@ -135,40 +135,13 @@ pub enum Cut {
     Other,
 }
 
-/// When a line switches an object and which way (ConversationValueTag), as lib-agent-2 read the engine (DAOLib's
-/// `LineSwitch`, 2026-10-18; `Conversation::ApplyLineActiveSwitches` 0x007F0620).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Switch {
-    /// Activated as the line starts.
-    ActivateAtStart,
-    /// Activated once the line has played.
-    ActivateAfter,
-    /// Deactivated as the line starts.
-    DeactivateAtStart,
-    /// Deactivated once the line has played.
-    DeactivateAfter,
-}
-
-impl Switch {
-    /// The switch a value names; none for 0, which leaves the object as it is, and for a value the game does not use.
-    pub fn of(value: i32) -> Option<Self> {
-        Some(match value {
-            1 => Self::ActivateAtStart,
-            2 => Self::ActivateAfter,
-            3 => Self::DeactivateAtStart,
-            4 => Self::DeactivateAfter,
-            _ => return None,
-        })
-    }
-}
-
 /// An object a line may switch (an entry of ConversationLineActive). The exe takes "" for a tag the entry lacks
 /// (`GetLineActiveKeyTag` 0x007EFEF0) and 0 for a value (`GetLineActiveValueTag` 0x007EFF80).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LineSwitch {
     /// ConversationKeyTag: the object's tag; may be empty.
     pub tag: Option<String>,
-    /// ConversationValueTag, as the file has it ([`Switch::of`] names it).
+    /// ConversationValueTag, as the file has it (core's `conversation::file::Switch::of` names it).
     pub value: Option<i32>,
 }
 
@@ -289,7 +262,7 @@ fn check_of(bytes: &[u8], s: &gff4::Struct<'_>) -> PlotCheck {
     PlotCheck {
         plot: s.string(PLOT_GUID),
         flag: slot_word(bytes, s, PLOT_FLAG).map(|w| w as i32),
-        test: slot_byte(bytes, s, PLOT_TEST),
+        test: s.read_byte(PLOT_TEST),
         script: s.string(SCRIPT),
         parameter: slot_word(bytes, s, SCRIPT_PARAMETER).map(|w| w as i32),
     }
@@ -303,7 +276,7 @@ fn line_of(file: &gff4::File<'_>, s: &gff4::Struct<'_>) -> Option<Line> {
     };
     let bytes = file.bytes();
     let word = |label| slot_word(bytes, s, label);
-    let byte = |label| slot_byte(bytes, s, label);
+    let byte = |label| s.read_byte(label);
     Some(Line {
         kind,
         text: LocalisedString::of(s, LINE_TEXT),

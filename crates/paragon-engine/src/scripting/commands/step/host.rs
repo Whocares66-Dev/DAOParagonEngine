@@ -2,14 +2,13 @@
 
 mod carrier;
 use super::StepClips;
-use crate::creature::clipset::{ClipSet, PAUSE_ROW};
+use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer};
+use crate::scripting::performer::Performer;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::ecs::system::SystemState;
-use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
@@ -31,14 +30,13 @@ pub(super) struct CommandBody<'a> {
     /// reads of where it stands and faces.
     pub(super) at: Transform,
     pub(super) walker: Walker,
-    /// What the step queues of the app's world, applied once the rules let it go.
-    pub(super) commands: &'a mut CommandQueue,
+    /// Root motion for the side turn attack, queued until its carrier releases the body.
+    pub(super) motions: &'a mut Vec<crate::scripting::attack::MotionAsk>,
     pub(super) entity: Entity,
     pub(super) clip_tree: Option<&'a crate::world::level::ClipTree>,
     pub(super) install: &'a paragon_assets::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
-    pub(super) focus: Option<paragon_core::math::Vec3>,
     pub(super) lines: &'a mut Vec<String>,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     pub(super) log: bool,
@@ -46,13 +44,6 @@ pub(super) struct CommandBody<'a> {
     pub(super) figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     pub(super) blow_target: Option<TargetFigure>,
-    /// What the step asks of another creature's body, done once the turn's own components are let go: an interaction's
-    /// clip on its partner.
-    pub(super) motions: &'a mut Vec<crate::scripting::attack::MotionAsk>,
-    /// The projectiles' sounds of the frame (an attack's shot), written once the creatures are done.
-    pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    /// The projectiles the uses launched, heard once the turn's components are let go.
-    pub(super) launched: &'a mut Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
 /// Borrow the animation components from their drawing and the rows from their holder.
@@ -125,11 +116,12 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn has_clip(&self, world: &RulesWorld, row: i32) -> bool {
         self.performer(world)
-            .is_some_and(|performer| performer.clips.contains_key(&row))
+            .and_then(|p| crate::scripting::performer::stepping::node_file(self.install, p, row))
+            .is_some()
     }
 
     fn fly_clip(&self, world: &RulesWorld, row: i32) -> Option<carry_out::FlyClip> {
-        fly_clip(self.install, self.clip_tree, self.performer(world)?, row)
+        crate::scripting::performer::stepping::fly_clip(self.install, self.performer(world)?, row)
     }
 
     fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {
@@ -139,11 +131,9 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
-        crate::scripting::performer::stepping::own_clip_seconds(self.install, self.performer(world)?, row)
-    }
-
-    fn played_clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
-        self.performer(world)?.clips.get(&row).map(|&(_, seconds)| seconds)
+        let performer = self.performer(world)?;
+        let node = |r| crate::scripting::performer::stepping::node_file(self.install, performer, r);
+        crate::scripting::performer::stepping::own_clip_seconds(self.install, &node, row)
     }
 
     fn playing_row(&self, world: &RulesWorld) -> i32 {
@@ -158,10 +148,9 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             self.install,
             world,
             object,
-            None,
+            self.clip_tree.copied(),
             &self.walker,
             self.performer(world),
-            world.ecs().get::<AnimationPlayer>(self.entity),
         )
     }
 
@@ -175,14 +164,13 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         eye: f32,
         retry: bool,
         probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<paragon_core::math::Vec2> {
-        let ground = crate::movement::ground::walk_scene();
+    ) -> Option<CoreVec3> {
         crate::world::doors::use_spot(
             self.install,
             grid,
             world,
             target,
-            ground.as_ref(),
+            self.ground,
             user.glam(),
             personal_space,
             eye,
@@ -192,56 +180,12 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         .map(ToCore::core)
     }
 
-    fn jump_spot(
-        &self,
-        grid: &WalkGrid,
-        at: CoreVec3,
-        reach: f32,
-        reachable: bool,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<CoreVec3> {
-        crate::movement::walk::safe_location::safe_spot(grid, at.to_array(), reach, reachable, None, probe)
-            .map(CoreVec3::from_array)
-    }
-
-    fn row_root_clip(
-        &self,
-        world: &paragon_core::world::World,
-        row: i32,
-    ) -> Option<paragon_core::ai::movement::root_motion::Clip> {
-        // The row's clip as the creature plays it (its own tree, or one lent), kept where its `.gad` holds a gob track
-        // (field 4008, `AnimClip::HasGobAnim` 0x00A38F20), as an effect's clip is (`effects::start_motion`).
-        let performer = world.ecs().get::<Performer>(self.entity)?;
-        let (file, _) = crate::scripting::performer::clips::row_file(self.install, *self.clip_tree?, performer, row)?;
-        crate::creature::root_motion::gad(self.install, &file)
-            .filter(|g| g.has_gob_anim())
-            .map(crate::creature::root_motion::record_clip)
-    }
-
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
-        let ground = crate::movement::ground::walk_scene();
-        crate::scripting::attack::shot_sight(ground.as_ref(), ray, target)
+        crate::scripting::attack::shot_sight(self.ground, ray, target)
     }
 
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
-    }
-
-    fn play_pause(&mut self, world: &mut RulesWorld) {
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world) {
-            transitions
-                .play(&mut rows, &mut player, PAUSE_ROW, performer.pause, BLEND)
-                .repeat();
-        }
-    }
-
-    fn enter_idle(&mut self, world: &mut RulesWorld) {
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && paragon_core::ai::movement::transition::enter_idle(rows.current()).is_some()
-            && let Some(pause) = transitions.enter_idle(&mut rows, &mut player, performer.pause, MOVE_BLEND)
-        {
-            pause.repeat();
-        }
     }
 
     fn begin_move(&mut self, world: &mut RulesWorld) {
@@ -278,81 +222,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn play_looping(&mut self, world: &mut RulesWorld, row: i32) {
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && let Some(&(node, _)) = performer.clips.get(&row)
-        {
-            transitions.play(&mut rows, &mut player, row, node, BLEND).repeat();
-        }
-    }
-
-    fn play_row(
-        &mut self,
-        world: &mut RulesWorld,
-        row: i32,
-        blend: paragon_core::game::commands::animation::Blend,
-        looping: bool,
-    ) {
-        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && performer.clip(row).is_some()
-        {
-            let stance = performer.stance_wanted;
-            crate::scripting::performer::stepping::play_row(
-                performer.bypass_change_detection(),
-                &mut transitions,
-                &mut rows,
-                &mut player,
-                row,
-                blend,
-                looping,
-            );
-            if stance != performer.stance_wanted {
-                performer.set_changed();
-            }
-        }
-    }
-
-    fn clip_placed(
-        &mut self,
-        world: &RulesWorld,
-        row: i32,
-        seconds: f32,
-        placement: paragon_core::game::sync::Placement,
-    ) {
-        if let (Some(tree), Some(performer)) = (self.clip_tree, world.ecs().get::<Performer>(self.entity)) {
-            self.commands.push(crate::scripting::performer::effects::start_motion(
-                self.entity,
-                self.install,
-                tree,
-                performer,
-                row,
-                seconds,
-                self.at.translation,
-                self.walker.orientation,
-                Some(placement),
-            ));
-        }
-    }
-
-    fn play_on_partner(
-        &mut self,
-        partner: u32,
-        row: i32,
-        blend: paragon_core::game::commands::animation::Blend,
-        looping: bool,
-        placement: Option<paragon_core::game::sync::Placement>,
-    ) {
-        self.motions.push(crate::scripting::attack::MotionAsk::PartnerClip {
-            object: partner,
-            row,
-            blend,
-            looping,
-            placement,
-        });
-    }
-
     fn fetch_clips(&mut self, world: &mut RulesWorld, row: i32) {
-        /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths`
+        /// The most rows of a chain made ready: a clip and what it hands on to, as far as the effects' `load_chain`
         /// walks.
         const CHAIN_ROWS: usize = 6;
         let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {
@@ -429,33 +300,10 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.sheathe(world, object, command, now)
     }
 
-    fn controller_off_at(&mut self, at: f32) {
-        let entity = self.entity;
-        self.commands.push(move |world: &mut World| {
-            if let Ok(mut drawing) = world.get_entity_mut(entity) {
-                drawing.insert(crate::scripting::death::ControllerOffAt(at));
-            }
-        });
-    }
-
     fn end_commands(&mut self, world: &mut RulesWorld, object: u32) {
         if !world.command_ends(object).is_empty() {
             self.walker_changed = true;
             crate::movement::command_end::apply_ends_of(world, object, &mut self.walker);
-        }
-    }
-
-    fn pause_at_end(&mut self, world: &mut RulesWorld) {
-        self.walker_changed = true;
-        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world) {
-            crate::scripting::attack::Body {
-                performer: performer.bypass_change_detection(),
-                player: &mut player,
-                transitions: &mut transitions,
-                rows: &mut rows,
-                walker: &mut self.walker,
-            }
-            .stand_blended(crate::scripting::attack::PAUSE_ROW);
         }
     }
 
@@ -482,10 +330,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.use_ability(game, now, ms, run);
     }
 
-    fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {
-        self.launched.push((projectile, launched.clone()));
-    }
-
     fn say(&mut self, line: String) {
         self.lines.push(line);
     }
@@ -505,33 +349,103 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 }
 
-/// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them: the creature's node for the row
-/// (`AnimBase::FindNodeByAnimationId`), none where it has none; its first event 0x23 (collision off) and 0x24 (impact)
-/// in milliseconds, -1 for none (`AnimBase::ClipEventsEntry::GetEventTimeMs` 0x00A38780, CALLs at 0x007A2F7A and
-/// 0x007A2F9D), and its length (`CCCreature::AnimationLength`).
-fn fly_clip(
-    install: &paragon_assets::Index,
-    clip_tree: Option<&crate::world::level::ClipTree>,
-    performer: &Performer,
-    row: i32,
-) -> Option<carry_out::FlyClip> {
-    /// `GetEventTimeMs`'s answer for a clip with no such event.
-    const NO_EVENT: i32 = -1;
-    /// `OnAnimationEvent`'s case 0x23 (0x006C0BF0): the controller turned off.
-    const COLLISION_OFF_EVENT: u32 = 0x23;
-    /// The flight's impact, whose share of the clip ends the placement's ease (0x007A2F9D).
-    const IMPACT_EVENT: u32 = 0x24;
-    let &(_, seconds) = performer.clips.get(&row)?;
-    let file = clip_tree
-        .and_then(|tree| crate::scripting::performer::clips::row_file(install, *tree, performer, row).map(|(f, _)| f));
-    let event = |id: u32| {
-        file.as_deref()
-            .and_then(|f| crate::scripting::performer::clips::clip_event_ms(install, f, id))
-            .unwrap_or(NO_EVENT)
-    };
-    Some(carry_out::FlyClip {
-        collision_ms: event(COLLISION_OFF_EVENT),
-        impact_ms: event(IMPACT_EVENT),
-        length_ms: (seconds * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32,
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body<'a>(
+        world: &mut RulesWorld,
+        install: &'a paragon_assets::Index,
+        performer: Performer,
+        motions: &'a mut Vec<crate::scripting::attack::MotionAsk>,
+        lines: &'a mut Vec<String>,
+        clips: &'a mut SystemState<StepClips<'static, 'static>>,
+    ) -> CommandBody<'a> {
+        CommandBody {
+            holder: world.entity_of(world.hero()).unwrap(),
+            entity: world.ecs_mut().spawn(performer).id(),
+            walker: default(),
+            at: default(),
+            clip_tree: None,
+            install,
+            clips,
+            motions,
+            lines,
+            carrying: default(),
+            carrying_changed: false,
+            walker_changed: false,
+            talks: None,
+            ground: None,
+            log: false,
+            figure: None,
+            blow_target: None,
+        }
+    }
+
+    #[test]
+    fn the_first_high_dragon_turn_uses_its_directional_node_and_both_flight_marks() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = RulesWorld::default();
+        let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+        let mut trees = paragon_core::animation::trees::TreeSet::default();
+        trees.add("c_highdraga_exp");
+        performer.clips.follow(&trees, |_, _| None);
+        assert!(!performer.clips.contains_key(&288));
+        let mut clips = SystemState::new(world.ecs_mut());
+        let (mut motions, mut lines) = (Vec::new(), Vec::new());
+        let host = body(&mut world, &install, performer, &mut motions, &mut lines, &mut clips);
+        let flight = carry_out::fly(
+            0.5,
+            90.0,
+            0.0,
+            1.0,
+            false,
+            true,
+            &|row| host.has_clip(&world, row),
+            &|row| host.fly_clip(&world, row),
+        );
+        let marks = host.fly_clip(&world, 288).unwrap();
+        // c_highdrag.tn90r.evt from anims.erf.
+        assert_eq!((marks.collision_ms, marks.impact_ms), (530, 1330));
+        assert_eq!(
+            flight,
+            carry_out::Fly::Play {
+                clip: 288,
+                facing: 90.0,
+                fraction: 1330.0 / marks.length_ms as f32,
+                no_collision: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_command_measures_the_drawn_stop_even_if_the_world_appearance_changed() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = RulesWorld::default();
+        let object = world.hero();
+        world.model_state_mut(object).unwrap().appearance = -1;
+        let node = AnimationNodeIndex::new(1);
+        let performer = Performer::new(AnimationNodeIndex::new(0), [(74, (node, 2.267))].into_iter().collect());
+        let mut clips = SystemState::new(world.ecs_mut());
+        let (mut motions, mut lines) = (Vec::new(), Vec::new());
+        let mut host = body(&mut world, &install, performer, &mut motions, &mut lines, &mut clips);
+        host.walker.speed = 3.0;
+        host.walker.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+            "",
+            |row| row == 0,
+            |_| 74,
+        );
+        assert_eq!(host.stop_left(&world, object), 0.0);
+        host.clip_tree = Some(&crate::world::level::ClipTree {
+            appearance: 1,
+            gender: 1,
+        });
+        let travel = host.stop_left(&world, object);
+        assert!((travel - 0.0958).abs() < 0.005, "{travel}");
+    }
 }

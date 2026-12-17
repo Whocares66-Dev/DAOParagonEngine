@@ -1,4 +1,4 @@
-use super::{ClothNode, ClothRandom, LevelClothWind, MAX_TIMESTEP, Sheet, compute, sheet, sheet_bounds};
+use super::{ClothNode, ClothRandom, LevelClothWind, MAX_TIMESTEP, Sheet, compute, sheet_bounds};
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::render_path::PathCamera;
 use crate::vector::{ToCore, ToGlam};
@@ -94,8 +94,7 @@ fn simulate_cloth(
             };
             rest.clear();
             rest.extend(cloth.rest.iter().map(|p| world_from_node.transform_point3(*p)));
-            let held = sheet::held_vertices_with_shapes(rest, &cloth.attachments, &cloth.shape_held);
-            let sheet = Sheet::new(rest, &cloth.indices, &held);
+            let sheet = Sheet::new(rest, &cloth.indices, &cloth.held);
             if let Some(mesh) = mesh {
                 cloth.gpu_sheet = Some(compute::ClothState::new(&sheet, &cloth.solver, &cloth.rest, mesh));
             } else {
@@ -134,6 +133,11 @@ fn simulate_cloth(
                     cloth.in_view = in_view;
                 }
             }
+        }
+        // A cloth with no indices returns here, its wind not updated nor stepped (`ObjectNodeCloth::Update`
+        // 0x00563950: the `numIndices` test before `ClothWind::Update`), so it draws nothing from the shared gusts.
+        if cloth.indices.is_empty() {
+            continue;
         }
         let runs = cloth_runs(cloth.simulating, shown.get(), cloth.in_view, cloth.far);
         let mut blow = Vec3::ZERO;

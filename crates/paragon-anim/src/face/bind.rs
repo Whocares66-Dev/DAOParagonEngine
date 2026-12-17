@@ -150,7 +150,7 @@ mod tests {
     /// subtree's (BindBone 0x0084EA30, ApplyPose 0x0084F550).
     #[test]
     fn the_three_bind_passes_give_the_levels() {
-        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        let [neck, head_base, mouth_base] = ["Neck", "headBase", "mouthBase"];
         // 0 root, 1 spine, 2 Neck, 3 head, 4 headBase, 5 jaw, 6 mouthBase, 7 lip, 8 arm, 9 twist.
         let names = [
             "root", "spine", neck, "head", head_base, "jaw", mouth_base, "lip", "arm", "twist",
@@ -211,40 +211,37 @@ mod tests {
         );
     }
 
-    /// Neck is found without case (0x0055E280's EqualsNoCase) and is not bound itself; its descendants are, at 0.
+    /// SetFacialAnimationPlayer (0x0054BCC0) starts at Neck's children. Neck
+    /// is found without case (0x0055E280), then headBase must match exactly
+    /// on a child discovered during the first pass.
     #[test]
-    fn neck_is_found_without_case_and_not_bound() {
-        let levels = bind_levels(&["root", "nEcK", "x", "y"], &[None, Some(0), Some(1), Some(2)]).expect("neck");
-        assert_eq!(levels, [None, None, Some(0), Some(0)]);
-    }
-
-    /// Pass 0 queues Neck's children unlooked-at (0x0054BDB0): a headBase that is Neck's own child is not found, and it
-    /// and everything under it take level 0.
-    #[test]
-    fn a_head_base_right_under_neck_is_not_found() {
-        let [neck, head_base, mouth_base] = BIND_ROOTS;
-        let levels = bind_levels(&[neck, head_base, mouth_base], &[None, Some(0), Some(1)]).expect("neck");
-        assert_eq!(levels, [None, Some(0), Some(0)]);
-    }
-
-    /// headBase is compared exactly (`std::operator==` 0x004C0DE0): one in another case is not found, so nothing takes
-    /// 1 or 2.
-    #[test]
-    fn a_head_base_in_another_case_is_not_found() {
-        let [neck, _, mouth_base] = BIND_ROOTS;
-        let levels =
-            bind_levels(&[neck, "a", "headbase", mouth_base], &[None, Some(0), Some(1), Some(2)]).expect("neck");
-        assert_eq!(levels, [None, Some(0), Some(0), Some(0)]);
-    }
-
-    /// headBase is looked for under Neck alone: one elsewhere binds nothing, nor does a mouthBase under it
-    /// (0x0054BF25).
-    #[test]
-    fn a_head_base_outside_neck_binds_nothing() {
-        let [neck, head_base, mouth_base] = BIND_ROOTS;
-        let names = ["root", neck, "a", head_base, "b", mouth_base];
-        let levels = bind_levels(&names, &[None, Some(0), Some(1), Some(0), Some(3), Some(3)]).expect("neck");
-        assert_eq!(levels, [None, None, Some(0), None, None, None]);
+    fn head_base_must_be_found_below_a_child_of_neck() {
+        let cases: &[(&[&str], &[Option<usize>], &[Option<i32>])] = &[
+            (
+                &["root", "nEcK", "x", "y"],
+                &[None, Some(0), Some(1), Some(2)],
+                &[None, None, Some(0), Some(0)],
+            ),
+            (
+                &["Neck", "headBase", "mouthBase"],
+                &[None, Some(0), Some(1)],
+                &[None, Some(0), Some(0)],
+            ),
+            (
+                &["Neck", "a", "headbase", "mouthBase"],
+                &[None, Some(0), Some(1), Some(2)],
+                &[None, Some(0), Some(0), Some(0)],
+            ),
+            (
+                &["root", "Neck", "a", "headBase", "b", "mouthBase"],
+                &[None, Some(0), Some(1), Some(0), Some(3), Some(3)],
+                &[None, None, Some(0), None, None, None],
+            ),
+        ];
+        for &(names, parents, expected) in cases {
+            let levels = bind_levels(names, parents).expect("neck");
+            assert_eq!(levels, expected, "{names:?}");
+        }
     }
 
     /// mouthBase is looked for under the headBase found alone, by its exact name: one under Neck but not under

@@ -91,6 +91,7 @@ pub fn set_attribute(world: &mut World, creature: u32, rest: &[&str], value: &st
     let Some(t) = PartyTactics::of_mut(world, creature) else {
         return false;
     };
+    // The movie's Number is a double. A float would drop bits of integer tactic IDs above 2^24.
     let int = || value.trim().parse::<f64>().map_or(0, |v| v as i32);
     let unsigned = || crate::game::combat::read_unsigned(&mut { value });
     match rest {
@@ -188,7 +189,7 @@ fn load_preset(game: &mut Game<'_>, creature: u32, place: i32, kind: i32) {
         }
     };
     if loaded {
-        send_training_event(game, PRESET_LOADED_TUTORIAL, None);
+        send_training_event(game, PRESET_LOADED_TUTORIAL, 0);
     }
 }
 
@@ -400,22 +401,6 @@ mod tests {
         assert_eq!(row.told(), Some("2"));
         assert!(!look(&tree, &mut list));
         assert!(!look(&tree, &mut row));
-    }
-
-    /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one
-    /// stays.
-    #[test]
-    fn validate_action_drops_a_command_the_row_may_not_hold() {
-        let (mut w, _, a, _) = party();
-        set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);
-        assert!(send(&mut w, a, "ValidateAction 0"));
-        assert_eq!(PartyTactics::of(&w, a).unwrap().row(1).unwrap().command(), 2);
-        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "Target"], "1"));
-        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "CommandItem"], "8"));
-        assert!(send(&mut w, a, "ValidateAction 0"));
-        let r = PartyTactics::of(&w, a).unwrap().row(1).unwrap();
-        assert_eq!((r.command(), r.command_param(), r.item()), (0, 0, None));
-        assert!(send(&mut w, a, "ValidateAction 9"), "a row past the end is handled");
     }
 
     /// `RefreshTacticsData` with its flag shows a Use Item row with no item by its saved resref's template

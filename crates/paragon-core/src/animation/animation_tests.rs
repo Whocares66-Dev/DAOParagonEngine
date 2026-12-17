@@ -237,3 +237,17 @@ fn skip_to_state_loop_0x00696060_takes_a_missing_state_as_minus_one() {
     };
     assert_eq!(skip_to_state_loop(&rows, 20, 10), 12);
 }
+
+/// AnimationStepLength 0x006957A0 tests the integer returned by GetEventTimeMs 0x00A38780 against -1.
+#[test]
+fn geometry_proof_minus_one_ms_does_not_select_a_deathblow() {
+    let rows = StepRows {
+        length_ms: &length_of,
+        has_node: &|_| true,
+        loops: &|r| r == 12,
+        transition_to: &|r| r + 1,
+        event_ms: &|_, id| event_time_ms([(0x1f, -0.0015)], id as u32),
+        killer: Some((0x152, 0x16d)),
+    };
+    assert_eq!(animation_step_length(&rows, 10), 1000 + 300);
+}

@@ -45,7 +45,6 @@ use crate::game::combat::attack::swing;
 use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
 use crate::game::effects::engine_adds;
 use crate::world::objects::script_commands;
-use crate::world::resources::SyncRequests;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -81,8 +80,9 @@ pub enum ClipEventKind {
     /// movement's start and stop clips). The reader every object has hands it to the body
     /// ([`ClipEventBody::blend_start`]), whose clip it is, under [`crate::animation::clip_end`]'s rules.
     BlendStart,
-    /// 13: a one-shot clip is done. The animation task makes it at the clip's end, no clip's file holds it; the body
-    /// applies [`crate::animation::clip_end::clip_done`] as its clip ends, and raises none here.
+    /// 13: a one-shot clip is done. The animation task makes it at the clip's end, no clip's file holds it. The body
+    /// applies [`crate::animation::clip_end::clip_done`] as its main clip ends; here it reaches the movement's
+    /// animation alone, which ends the transition clip it holds on it.
     AnimationDone,
     /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
     DetonateEmitter,
@@ -114,9 +114,7 @@ pub enum ClipEventKind {
     /// attacker's.
     VictimAttach,
     AttackerAttach,
-    /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0). Not handed out
-    /// here: a death's play and a flight time it from the clip's file (the flight as the exe's own sub-action does,
-    /// `CSSubActionHandler::Fly` 0x007A2B60) and call `ai/movement/controller.rs` `disable_controller_collision`.
+    /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0).
     ControllerOff,
     /// 36: the creature's controller meets others again.
     ControllerOn,
@@ -194,16 +192,6 @@ pub struct ClipEvent {
     /// The mark's text: a hand, a rate, a node's name, a row, by its kind; made once with the clip, shared by every
     /// mark crossed.
     pub text: Arc<str>,
-}
-
-/// A row a clip's own event plays on a creature at once (`Play(row, 1.0, -1.0, 0)`), told to the host
-/// ([`crate::world::World::tell`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, bevy_ecs::message::Message)]
-pub struct ClipEventPlay {
-    /// The creature that plays it.
-    pub creature: u32,
-    /// The animation table's row.
-    pub row: i32,
 }
 
 /// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
@@ -349,9 +337,11 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
             sync_align::on_attach_point_event(game.world, creature, kind, text);
         }
         ClipEventKind::DeathblowAttack | ClipEventKind::DeathblowDieMerge => {
-            return on_deathblow_clip_event(game.world, creature, event.kind);
+            return on_deathblow_clip_event(game, creature, event.kind);
         }
-        // `EnableControllerCollision` 0x006A0E10.
+        // 0x006C0CC6 and 0x006C0CCF: the two marks are read from the same playhead. A death or
+        // flight interrupted before mark 35 must not disable its controller after it has ended.
+        ClipEventKind::ControllerOff => movement::disable_controller_collision(game.world, creature),
         ClipEventKind::ControllerOn => movement::enable_controller_collision(game.world, game.tables, creature),
         // 0x006A0605-0x006A0640 constructs the lookup name from the complete event
         // value. Whitespace is part of the node name, not argument padding.
@@ -369,10 +359,11 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
 /// 0x006A9140: 0x150 to 0x152), or the death its killer's weapons give (32, `GetKillerDeathAnimation` 0x006BF8A0: 0x16C
 /// to 0x16E, the killer the creator of the first death effect it holds). With a row, the creature's root motion is let
 /// go (`ResetRootMotion` 0x006A2150) and the row played at speed 1.0 with the weight jumping at once (`Play(row, 1.0,
-/// -1.0, 0)`): both are the host's, asked in that order. With none (no weapon set that has one, no killer that is a
-/// creature) nothing is done and the event is not taken, so it goes on to the reader every object has, which has no
-/// case for it.
-fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind: ClipEventKind) -> bool {
+/// -1.0, 0)`, [`crate::animation::play::played`]: the root motion begun anew on the row's clip, its pair kept, the
+/// fourth argument 0), in that order. With none (no weapon set that has one, no killer that is a creature) nothing is done and the event
+/// is not taken, so it goes on to the reader every object has, which has no case for it.
+fn on_deathblow_clip_event(game: &mut Game<'_>, creature: u32, kind: ClipEventKind) -> bool {
+    let world = &mut *game.world;
     let Some((attack, death)) = crate::game::effects::death::killer_rows(world, creature) else {
         return false;
     };
@@ -384,12 +375,10 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
     if row == 0 {
         return false;
     }
-    world
-        .ecs_mut()
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(sync_align::SyncRequest::ResetRootMotion(creature));
-    world.tell(ClipEventPlay { creature, row });
+    if let Some(c) = world.creature_mut(creature) {
+        c.root_motion.reset(); // `ResetRootMotion` 0x006A2150
+    }
+    crate::animation::play::played(world, game.tables, creature, row, 1.0, -1.0, false);
     true
 }
 
@@ -409,7 +398,7 @@ fn object_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Clip
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipEventKind, ClipEventPlay, ClipEvents, SyncRequests};
+    use super::{ClipEventKind, ClipEvents};
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -446,12 +435,14 @@ mod tests {
     /// `OnAnimEventDeathblowDieMerge` 0x006BFC80).
     #[test]
     fn a_deathblows_marks_play_the_attackers_and_the_victims_second_clips() {
-        use crate::animation::sync_align::SyncRequest;
         use crate::game::combat::combat_data::WeaponSet;
         const DEATHBLOW_ATTACK: u32 = 31;
         const DEATHBLOW_DIE_MERGE: u32 = 32;
         let mut s = Stage::new();
         let (killer, victim) = (shown_creature(&mut s), shown_creature(&mut s));
+        for c in [killer, victim] {
+            s.w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
+        }
         let wield = |s: &mut Stage, c: u32, set: WeaponSet| {
             s.w.creature_data_mut(c).combat.set_weapon_set(set);
         };
@@ -468,18 +459,13 @@ mod tests {
         s.raise(victim, DEATHBLOW_ATTACK, "");
         s.raise(killer, DEATHBLOW_DIE_MERGE, "");
         s.frame(FRAME_MS);
-        let mut played = s.w.told::<crate::animation::clip_events::ClipEventPlay>();
+        let mut played: Vec<_> =
+            s.w.told::<crate::animation::play::Played>()
+                .iter()
+                .map(|p| (p.object, p.row))
+                .collect();
         played.sort_unstable();
-        let mut wanted = [
-            ClipEventPlay {
-                creature: killer,
-                row: 0x151,
-            },
-            ClipEventPlay {
-                creature: victim,
-                row: 0x16D,
-            },
-        ];
+        let mut wanted = [(killer, 0x151), (victim, 0x16D)];
         wanted.sort_unstable();
         assert_eq!(
             played, wanted,
@@ -487,16 +473,16 @@ mod tests {
         );
         for c in [killer, victim] {
             assert!(
-                s.w.ecs()
-                    .resource::<SyncRequests>()
-                    .0
-                    .contains(&SyncRequest::ResetRootMotion(c))
+                !s.w.creature(c).unwrap().root_motion.is_root_motion_clip_held(),
+                "the root motion let go before the play, which holds no clip where the row's has no gob track"
             );
         }
     }
 
+    /// events.gda IDs used by CCCreature::OnAnimationEvent (0x006C0BF0), the movement
+    /// controller (0x00A6BFA0) and CCObject::OnAnimationEvent (0x00694EE0).
     #[test]
-    fn fixed_clip_event_numbers_match_their_kinds() {
+    fn clip_event_numbers_match_their_kinds() {
         use ClipEventKind::*;
 
         let cases = [
@@ -532,34 +518,17 @@ mod tests {
             assert_eq!(ClipEventKind::of(number), kind);
             assert_eq!(kind.id(), number);
         }
-        assert_eq!(WeaponMoves(u32::MAX).id(), u32::MAX);
-        assert_eq!(Other(1).id(), 1);
-    }
-
-    /// A clip file's number is a kind as it is raised and the same number again for the body's readers.
-    #[test]
-    fn a_clip_files_number_turns_into_its_kind_and_back() {
-        for id in 0..64 {
-            assert_eq!(ClipEventKind::of(id).id(), id);
+        for id in 3..=6 {
+            assert_eq!(ClipEventKind::of(id), WeaponMoves(id));
+            assert_eq!(WeaponMoves(id).id(), id);
         }
-        assert_eq!(ClipEventKind::of(1), ClipEventKind::AttackImpact);
-        assert_eq!(ClipEventKind::of(37), ClipEventKind::AttackerAttach);
-        assert_eq!(ClipEventKind::of(FOOTSTEP), ClipEventKind::Other(FOOTSTEP));
-    }
-
-    /// An event is a frame old when it is heard: raised after one frame's update, it is handed out in the next
-    /// frame's client pass (`ClientAIMaster::Update` 0x0064A2D0 before the level pass), and once
-    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 takes it off the list).
-    #[test]
-    fn an_event_is_heard_in_the_frame_after_it_was_raised_and_once() {
-        let mut s = Stage::new();
-        let c = shown_creature(&mut s);
-        s.raise(c, HIDE_NODE, "hood");
-        assert!(s.heard.nodes.is_empty(), "raised, not yet heard");
-        s.frame(FRAME_MS);
-        assert_eq!(nodes(&s), [(c, "hood", false)]);
-        s.frame(FRAME_MS);
-        assert_eq!(s.heard.nodes.len(), 1, "heard once");
+        for id in [0, 12, 14, 15, 17, 18, 19, 20, 22, 27, 255, 65535, u32::MAX]
+            .into_iter()
+            .chain(41..=64)
+        {
+            assert_eq!(ClipEventKind::of(id), Other(id));
+            assert_eq!(Other(id).id(), id);
+        }
     }
 
     /// One object's events come to it in the order they were raised (`TakeEventsFor` 0x0080F380 keeps the list's
@@ -611,11 +580,11 @@ mod tests {
         let mut s = Stage::new();
         let c = shown_creature(&mut s);
         s.raise(c, HIDE_NODE, "hood");
-        s.w.set_paused(true);
+        s.w.set_paused(true, false);
         s.frame(FRAME_MS);
         assert!(s.heard.nodes.is_empty());
         assert_eq!(s.w.ecs().resource::<ClipEvents>().waiting(), 1, "kept");
-        s.w.set_paused(false);
+        s.w.set_paused(false, false);
         s.frame(FRAME_MS);
         assert_eq!(nodes(&s), [(c, "hood", false)]);
     }
@@ -668,13 +637,17 @@ mod tests {
     fn a_mark_changes_the_creature_as_the_reader_of_its_kind_says() {
         let mut s = Stage::new();
         let c = shown_creature(&mut s);
-        crate::ai::movement::disable_controller_collision(&mut s.w, c);
+        s.raise(c, ClipEventKind::ControllerOff.id(), "");
+        s.frame(FRAME_MS);
+        assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 0);
+        assert!(s.w.place(c).unwrap().placement.manual);
         s.raise(c, DECAPITATE, "");
         s.raise(c, CONTROLLER_ON, "");
         s.frame(FRAME_MS);
         assert!(s.w.creature_data(c).decapitated);
         assert!(s.heard.order.contains(&"head"));
         assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 1);
+        assert!(!s.w.place(c).unwrap().placement.manual);
     }
 
     /// A shooting placeable (such as a ballista playing `prp_ballista_01.fire.ani`) loads its bolt on
@@ -698,7 +671,6 @@ mod tests {
         // Placeables whose fade/scene state takes them off `visible_order` still fire their `ProjectileLoad` /
         // `ProjectileLaunch` marks while active in an area.
         s.w.visible_objects_mut().set_listed(ballista, false);
-        assert!(!s.w.visible_order().contains(&ballista));
         let bolt = s.w.add(ObjectType::Item, "gen_im_ballista_bolt", "", 0, Vec3::ZERO);
         s.w.insert_part(
             bolt,

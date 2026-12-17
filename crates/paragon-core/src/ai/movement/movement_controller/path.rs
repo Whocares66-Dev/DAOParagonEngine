@@ -1,13 +1,13 @@
 //! Path clearing, waypoint progress, and distance queries.
 
 use super::MovementController;
-use crate::ai::movement::advance_waypoint;
+use crate::ai::movement::{Motion, advance_waypoint};
 use crate::math::Vec3;
 
 impl<N> MovementController<N> {
-    /// Whether it has a way to go: a path left, or a drive.
+    /// Only states 1 and 2 follow the path or drive (`MovementController::Update`, 0x00A644E0).
     pub fn is_walking(&self) -> bool {
-        self.next < self.path.len() || self.driving().is_some()
+        self.motion == Motion::Moving && (self.next < self.path.len() || self.driving().is_some())
     }
 
     /// `MovementPath::Clear` (0x00A62F30): the waypoints dropped and the search's record zeroed with them; the state,

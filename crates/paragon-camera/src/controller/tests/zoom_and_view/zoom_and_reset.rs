@@ -354,8 +354,7 @@ fn update_target_height_0x007eea70_eases_by_the_gap_over_its_time() {
         c.update_target_height(tall, dt);
         c.height
     };
-    let step = CREATURE / TARGET_HEIGHT_EASE_SECONDS * FRAME;
-    assert_eq!(TARGET_HEIGHT_EASE_SECONDS, 0.15);
+    let step = 0.194_444_45;
     for (row, (height, tall, dt, want)) in [
         // A gap under the epsilon from below snaps.
         (CREATURE - TARGET_HEIGHT_SNAP / 2.0, CREATURE, 0.001, CREATURE),
@@ -416,7 +415,7 @@ fn set_pitch_lock_for_view_0x0076ea90_locks_the_tactical_view_and_frees_the_clos
             ..zoomed(setting, flag, false, false)
         };
         c.update_view_switch(&mut rig_zoomed(z), STEP);
-        assert_eq!((c.tactical, c.pitch_lock), want, "row {row}");
+        assert_eq!((c.is_tactical_view(), c.pitch_lock), want, "row {row}");
     }
 }
 
@@ -449,21 +448,20 @@ fn update_field_of_view_0x0076f120_blends_close_to_tactical_at_once() {
         CameraController::default().update_view_switch(&mut rig, STEP);
         rig.fov
     };
-    for z in [0.0, -0.5, 0.25, 0.49] {
-        let t = get_view_blend(CameraController::default().zoom(&rig_zoomed(z)));
-        assert_eq!(fov_at(z), (1.0 - t) * FOV_CLOSE + t * FOV_TACTICAL, "zoom {z}");
+    for (z, expected) in [
+        (0.0, 54.166_664),
+        (-0.5, 48.333_336),
+        (0.25, 57.083_336),
+        (0.49, 59.883_33),
+        (-0.25, 51.25),
+    ] {
+        assert_eq!(fov_at(z), expected, "zoom {z}");
     }
-    assert!(
-        (fov_at(0.0) - (60.0 * 2.0 / 3.0 + 42.5 / 3.0)).abs() < 1e-4,
-        "{}",
-        fov_at(0.0)
-    );
-    assert!((fov_at(-0.25) - 51.25).abs() < 1e-4, "{}", fov_at(-0.25));
     // At once: a blend toward another field of view is dropped and the value is on the rig the same update.
     let mut rig = CameraRig::default();
     rig.set_fov(30.0, 1.0, 0);
     assert!(!rig.behaviours().is_empty());
-    for (z, want) in [(-1.0, FOV_TACTICAL), (1.0, FOV_CLOSE), (-1.0, FOV_TACTICAL)] {
+    for (z, want) in [(-1.0, 42.5), (1.0, 60.0), (-1.0, 42.5)] {
         rig.set_zoom((z + 1.0) / 2.0);
         CameraController::default().update_view_switch(&mut rig, STEP);
         assert_eq!(rig.fov, want, "zoom {z}");
@@ -525,7 +523,7 @@ fn set_pitch_from_zoom_0x0076f550_sets_both_the_pitch_and_the_far_pitch() {
     rig.start_orbit(NO_OBJECT, Vec3::ZERO, CLOSE_RADIUS, FAR_RADIUS, 1.0, Some(Vec3::ZERO));
     let stage = Stage::default();
     c.reset_behind(&mut rig, &stage.frame());
-    let want = degrees_to_radians(0.25 * TACTICAL_PITCH + 0.75 * CLOSE);
+    let want = 1.112_646_6;
     assert_eq!(rig.measured_pitch(), want);
     assert_eq!(rig.orbit().expect("the orbit started").pitch, want);
     assert_eq!(

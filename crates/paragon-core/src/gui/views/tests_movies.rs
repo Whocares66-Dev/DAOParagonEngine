@@ -1,173 +1,103 @@
 use super::super::{
-    CHARGEN_GO_BACK_METHOD, CHARGEN_GO_BACK_OBJECT, CHARGEN_MOVIE, CONVERSATION_MOVIE, Invoke,
-    NPC_LINE_FINISHED_METHOD, NPC_LINE_FINISHED_OBJECT, PLAY_OUTRO_METHOD, PLAY_OUTRO_OBJECT, PLAY_OUTRO_SCENE,
-    handle_message_char_gen_go_back_message, handle_message_stop_movie_message,
+    Invoke, handle_message_char_gen_go_back_message, handle_message_stop_movie_message,
     invoke_conversation_on_npc_line_finished, play_outro,
 };
 
-/// InvokeCallback 0x0060ED40: the call is `object.method` of the path on the movie named, its argument the rest of
-/// the line trimmed of spaces and tabs (0x0060ED69), always one string (0x0060EDC1).
+/// InvokeCallback 0x0060ED40 passes the trimmed argument as one string, even if empty.
+/// The host normalizes the movie name and roots a bare function at _root.
 #[test]
-fn invoke_callback_0x0060ed40_calls_the_path_with_the_trimmed_rest() {
-    let call = Invoke::invoke_callback("PopupLayer.swf _root.DialogBoxCallback0 \t yes no \t").unwrap();
-    assert_eq!(call.movie, "popuplayer");
-    assert_eq!(
-        (call.object.as_str(), call.method.as_str()),
-        ("_root", "DialogBoxCallback0")
-    );
-    assert_eq!(call.argument.as_deref(), Some("yes no"), "only the ends are cut");
-}
-
-/// InvokeCallback 0x0060ED40: with no argument, or one of only spaces and tabs, the call still passes one string,
-/// empty; a path with no dot is `_root`'s; a text with no path is no call.
-#[test]
-fn invoke_callback_0x0060ed40_passes_an_empty_string_and_roots_a_bare_name() {
-    let call = Invoke::invoke_callback("quickbar Quickbar.SwitchWeaponSet").unwrap();
-    assert_eq!(
-        (call.object.as_str(), call.method.as_str()),
-        ("Quickbar", "SwitchWeaponSet")
-    );
-    assert_eq!(call.argument.as_deref(), Some(""));
-    let call = Invoke::invoke_callback("map Refresh  \t ").unwrap();
-    assert_eq!((call.object.as_str(), call.method.as_str()), ("_root", "Refresh"));
-    assert_eq!(call.argument.as_deref(), Some(""));
+fn invoke_callback_preserves_the_path_and_trims_the_argument() {
+    for (text, movie, object, method, argument) in [
+        (
+            "PopupLayer.swf _root.DialogBoxCallback0 \t yes no \t",
+            "popuplayer",
+            "_root",
+            "DialogBoxCallback0",
+            "yes no",
+        ),
+        (
+            "quickbar Quickbar.SwitchWeaponSet",
+            "quickbar",
+            "Quickbar",
+            "SwitchWeaponSet",
+            "",
+        ),
+        ("map Refresh  \t ", "map", "_root", "Refresh", ""),
+    ] {
+        let call = Invoke::invoke_callback(text).unwrap();
+        assert_eq!(call.movie, movie);
+        assert_eq!(call.object, object);
+        assert_eq!(call.method, method);
+        assert_eq!(call.argument.as_deref(), Some(argument));
+    }
     assert_eq!(Invoke::invoke_callback("map"), None);
 }
 
-/// PlayOutro 0x005119F0 with no movie of the name (FindMovie 0x00511730 gives null, the JZ at 0x00511A02): no call
-/// is made, and there is no outro byte to set.
+/// PlayOutro 0x005119F0 calls _root.PlayScene("Outro") and sets the flag each time a movie is found.
 #[test]
-fn play_outro_0x005119f0_does_nothing_with_no_movie_of_the_name() {
+fn play_outro_calls_a_loaded_movie_even_if_already_played() {
     assert_eq!(play_outro("load_town", None), None);
+    for name in ["savescreen", "load_light"] {
+        let mut played = false;
+        for _ in 0..2 {
+            let call = play_outro(name, Some(&mut played)).expect("a movie found is called");
+            assert!(played);
+            assert_eq!(call.movie, name);
+            assert_eq!(call.object, "_root");
+            assert_eq!(call.method, "PlayScene");
+            assert_eq!(call.argument.as_deref(), Some("Outro"));
+        }
+    }
 }
 
-/// For a movie found, the one call is `_root.PlayScene` (0x00AF5510) into that movie with the one string argument
-/// "Outro" (0x00AF5504, the count 1 pushed at 0x00511A04).
+/// InvokeConversationOnNPCLineFinished 0x0068CC60 uses FindMovie 0x00511730 and passes no arguments.
 #[test]
-fn play_outro_0x005119f0_calls_root_play_scene_with_outro_on_the_movie_found() {
-    let mut played = false;
-    let call = play_outro("savescreen", Some(&mut played)).expect("a movie found is called");
-    assert_eq!(call.movie, "savescreen");
-    assert_eq!(call.object, PLAY_OUTRO_OBJECT);
-    assert_eq!(call.method, PLAY_OUTRO_METHOD);
-    assert_eq!(call.argument.as_deref(), Some(PLAY_OUTRO_SCENE));
-    // The strings themselves, as the exe holds them.
-    assert_eq!(format!("{}.{}", call.object, call.method), "_root.PlayScene");
-    assert_eq!(call.argument.as_deref(), Some("Outro"));
-}
-
-/// The movie's outro byte (+0x101) is set to 1 (0x00511A34) with no test of what it was: a movie whose outro was
-/// played is called again and its byte stays set.
-#[test]
-fn play_outro_0x005119f0_sets_the_outro_byte_whatever_it_was() {
-    let mut played = false;
-    assert!(play_outro("load_light", Some(&mut played)).is_some());
-    assert!(played);
-    let again = play_outro("load_light", Some(&mut played));
-    assert!(played);
-    assert_eq!(again, play_outro("load_light", Some(&mut false)));
-    assert!(again.is_some());
-}
-
-/// InvokeConversationOnNPCLineFinished 0x0068CC60 with the conversation movie loaded: the one call is
-/// `Conversation.OnNPCLineFinished` (0x00B0E070) into it, with no arguments (0x0068CCC1, 0x0068CCC3).
-#[test]
-fn invoke_conversation_on_npc_line_finished_0x0068cc60_tells_the_movie_found() {
-    let call =
-        invoke_conversation_on_npc_line_finished(&["minimap", CONVERSATION_MOVIE]).expect("the movie found is called");
-    assert_eq!(call.movie, CONVERSATION_MOVIE);
-    assert_eq!(call.object, NPC_LINE_FINISHED_OBJECT);
-    assert_eq!(call.method, NPC_LINE_FINISHED_METHOD);
-    assert_eq!(call.argument, None, "no arguments");
-    // The strings themselves, as the exe holds them.
-    assert_eq!(call.movie, "conversation");
-    assert_eq!(
-        format!("{}.{}", call.object, call.method),
-        "Conversation.OnNPCLineFinished"
-    );
-    // An engine call, not a posted stop or a callback with its string.
-    assert!(!call.is_stop_movie());
-}
-
-/// With no movie named "conversation" (FindMovie 0x00511730 null, the JZ at 0x0068CCBF) nothing is called: with no
-/// movies at all, and with only other movies.
-#[test]
-fn invoke_conversation_on_npc_line_finished_0x0068cc60_does_nothing_without_the_movie() {
-    assert_eq!(invoke_conversation_on_npc_line_finished(&[]), None);
-    assert_eq!(
-        invoke_conversation_on_npc_line_finished(&["minimap", "floatylayer"]),
-        None
-    );
-}
-
-/// The movie is found by its exact name (the string at 0x00B0E090, FindMovie's equality at 0x00511785): another
-/// case, an extension or a longer or shorter name is not it, and it is found wherever it stands among the others.
-#[test]
-fn invoke_conversation_on_npc_line_finished_0x0068cc60_finds_the_movie_by_its_exact_name() {
-    assert_eq!(CONVERSATION_MOVIE, "conversation");
-    for near in [
-        "Conversation",
-        "CONVERSATION",
-        "conversation.gfx",
-        "conversations",
-        "conversatio",
-        "",
+fn npc_line_finished_calls_only_the_exact_conversation_movie() {
+    for loaded in [
+        &[][..],
+        &["minimap", "floatylayer"],
+        &["Conversation"],
+        &["CONVERSATION"],
+        &["conversation.gfx"],
+        &["conversations"],
+        &["conversatio"],
+        &[""],
     ] {
-        assert_eq!(invoke_conversation_on_npc_line_finished(&[near]), None, "{near:?}");
+        assert_eq!(invoke_conversation_on_npc_line_finished(loaded), None, "{loaded:?}");
     }
     for loaded in [
-        &["conversation", "minimap"][..],
-        &["minimap", "conversation"][..],
-        &["minimap", "conversation", "tooltips"][..],
+        &["conversation"][..],
+        &["conversation", "minimap"],
+        &["minimap", "conversation"],
+        &["minimap", "conversation", "tooltips"],
     ] {
-        let call = invoke_conversation_on_npc_line_finished(loaded).expect("found among the others");
-        assert_eq!(call.movie, "conversation");
+        for _ in 0..3 {
+            let call = invoke_conversation_on_npc_line_finished(loaded).expect("movie found");
+            assert_eq!(call.movie, "conversation");
+            assert_eq!(call.object, "Conversation");
+            assert_eq!(call.method, "OnNPCLineFinished");
+            assert_eq!(call.argument, None);
+            assert!(!call.is_stop_movie());
+        }
     }
 }
 
-/// The function keeps no state: each call that finds the movie makes the same call again.
+/// CharGenGoBackMessage 0x007192A0 always returns handled, calling CharGen.GoBack only if loaded.
 #[test]
-fn invoke_conversation_on_npc_line_finished_0x0068cc60_calls_again_each_time() {
-    let loaded = [CONVERSATION_MOVIE];
-    let first = invoke_conversation_on_npc_line_finished(&loaded);
-    assert!(first.is_some());
-    assert_eq!(invoke_conversation_on_npc_line_finished(&loaded), first);
-    assert_eq!(invoke_conversation_on_npc_line_finished(&loaded), first);
-}
-
-/// `HandleMessage_CharGenGoBackMessage` 0x007192A0 with creation's movie loaded: the one call is `CharGen.GoBack`
-/// (0x00B1744C) into it, with no arguments (the count 0 and null array at 0x007192B7, 0x007192B9).
-#[test]
-fn handle_message_char_gen_go_back_message_0x007192a0_tells_the_movie_found() {
-    let (call, _) = handle_message_char_gen_go_back_message(true);
-    let call = call.expect("the movie found is called");
-    assert_eq!(call.movie, CHARGEN_MOVIE);
-    assert_eq!(call.object, CHARGEN_GO_BACK_OBJECT);
-    assert_eq!(call.method, CHARGEN_GO_BACK_METHOD);
-    assert_eq!(call.argument, None, "no arguments");
-    assert_eq!(format!("{}.{}", call.object, call.method), "CharGen.GoBack");
-}
-
-/// With creation's movie not loaded (FindMovie 0x00511730 null, the JZ at 0x007192B5) nothing is called.
-#[test]
-fn handle_message_char_gen_go_back_message_0x007192a0_does_nothing_without_the_movie() {
-    assert_eq!(handle_message_char_gen_go_back_message(false).0, None);
-}
-
-/// The handler answers handled either way (AL 1 at 0x007192D4).
-#[test]
-fn handle_message_char_gen_go_back_message_0x007192a0_is_always_handled() {
-    assert!(handle_message_char_gen_go_back_message(true).1);
-    assert!(handle_message_char_gen_go_back_message(false).1);
-}
-
-/// The handler keeps no state: each message that finds the movie makes the same call again.
-#[test]
-fn handle_message_char_gen_go_back_message_0x007192a0_calls_again_each_time() {
-    let first = handle_message_char_gen_go_back_message(true);
-    assert!(first.0.is_some());
-    assert_eq!(handle_message_char_gen_go_back_message(true), first);
-    assert_eq!(handle_message_char_gen_go_back_message(true), first);
+fn chargen_go_back_is_handled_with_or_without_the_movie() {
+    for loaded in [false, true, true, true] {
+        let (call, handled) = handle_message_char_gen_go_back_message(loaded);
+        assert!(handled);
+        if loaded {
+            let call = call.expect("movie found");
+            assert_eq!(call.movie, "chargen");
+            assert_eq!(call.object, "CharGen");
+            assert_eq!(call.method, "GoBack");
+            assert_eq!(call.argument, None);
+        } else {
+            assert_eq!(call, None);
+        }
+    }
 }
 
 /// `HandleMessage_StopMovieMessage` 0x00511A50 gives the message's name to `StopMovie` (0x00511A54-0x00511A58): the

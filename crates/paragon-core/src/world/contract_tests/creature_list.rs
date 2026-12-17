@@ -25,12 +25,11 @@ struct Read {
     area_min: i32,
 }
 
-/// When an area's creatures are read, the area shall immediately hold, in this order, the save's creatures its filter
-/// keeps, then the file's creatures its filter makes. [`CCArea::ReadCreatureList` 0x00683820: the minimum at
+/// The loader filters the save and area file separately. [`CCArea::ReadCreatureList` 0x00683820: the minimum at
 /// 0x0068389C-0x006838B2, the save's marker 0x00683938-0x00683989, the saved loop 0x006839B0 and 0x00683A24, the file's
 /// loop 0x00683B30 and 0x00683B7F, 0x00683B9A-0x00683BA1]
 #[test]
-fn an_area_holds_the_saves_kept_creatures_then_the_files_made_ones() {
+fn area_detail_and_saved_importance_select_which_creatures_to_keep_and_make() {
     #[rustfmt::skip]
     let rows = [
         Read { name: "new, detail 0", detail: 0, saved: None, holds: &["f0"], area_min: 0 },
@@ -48,15 +47,20 @@ fn an_area_holds_the_saves_kept_creatures_then_the_files_made_ones() {
     ];
     for row in rows {
         let selection = CreatureSelection::of(row.detail, row.saved);
-        let saved: &[(&str, Option<i32>)] = if row.saved.is_some() { &SAVED } else { &[] };
-        let holds: Vec<&str> = selection
-            .choose(saved.iter().copied(), FILE, |c| c.1)
-            .into_iter()
-            .map(|c| c.0)
-            .collect();
+        let saved = SAVED.into_iter().filter(|c| selection.keeps_saved(c.1));
+        let file = FILE.into_iter().filter(|c| selection.makes_from_file(c.1));
+        let holds: Vec<_> = saved.chain(file).map(|c| c.0).collect();
         assert_eq!(holds, row.holds, "{}", row.name);
         assert_eq!(selection.area_min, row.area_min, "{}", row.name);
     }
+}
+
+/// ReadCreatureList (0x00683820) skips the filter for -1, the default used for a missing
+/// saved field. The save overlay passes that default to keeps_saved as Some(-1).
+#[test]
+fn a_saved_creature_with_importance_minus_one_bypasses_the_filter() {
+    let selection = CreatureSelection::of(1, Some(Some(0)));
+    assert!(selection.keeps_saved(Some(-1)));
 }
 
 /// When an importance is filtered, the area shall immediately pass only 0 or 1 under minimum 1 mode 0, 1 under minimum

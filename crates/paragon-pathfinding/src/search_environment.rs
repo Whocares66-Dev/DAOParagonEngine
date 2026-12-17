@@ -9,7 +9,7 @@ use std::collections::HashMap;
 /// The coarse levels' diagonal step, in cells: the double at 0x00B55040 (`FMUL` at 0x00A45723 in
 /// `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, at 0x00A4588C in the first level's 0x00A457E0), whose bits
 /// 0x3FF6A09E60000000 are the float square root of two widened (1.4142135381698608), not the double's.
-const COARSE_DIAGONAL: f64 = std::f32::consts::SQRT_2 as f64;
+const COARSE_DIAGONAL: f32 = std::f32::consts::SQRT_2;
 
 impl WalkGrid {
     /// `Pathfinding::MapSearchEnvironment::IsDoorCell` (0x00A45570): whether a cell's kind ([`Self::kind`], `CellKind`
@@ -123,11 +123,11 @@ impl WalkGrid {
     }
 
     /// The octile distance in cells the coarse levels share, a diagonal costing [`COARSE_DIAGONAL`]: the diagonal steps
-    /// times the double, plus the straight steps, rounded to a float once (0x00A45723-0x00A4572B,
+    /// times the diagonal cost, plus the straight steps, each at 24-bit precision (0x00A45723-0x00A4572B,
     /// 0x00A4588C-0x00A4589C).
     pub(super) fn octile(a: (i32, i32), b: (i32, i32)) -> f32 {
         let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
-        (f64::from(dr.min(dc)) * COARSE_DIAGONAL + f64::from(dr.max(dc) - dr.min(dc))) as f32
+        dr.min(dc) as f32 * COARSE_DIAGONAL + (dr.max(dc) - dr.min(dc)) as f32
     }
 
     /// A coarse step's cost onto a node (not the goal, at a distance), `cost` its octile cost so far: `side` added for

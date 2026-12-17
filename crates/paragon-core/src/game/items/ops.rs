@@ -292,20 +292,20 @@ pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
 /// same way.
 pub fn destroy_item(game: &mut Game<'_>, item: u32) {
     inventory::with_flags(game, DELIVER_NOW, |game| {
-        inventory::remove_and_destroy(game, item);
+        inventory::take_item(game, item);
+        // The handler's own `delete` (0x006A7391): the one removal that does not queue the item's destroy.
+        _ = game.world.destroy(item);
     });
 }
 
 #[test]
-fn snapshot_preserves_order_and_duplicates_across_the_inline_limit() {
+fn item_property_walks_keep_the_insertion_order_and_duplicates_after_growth() {
     let mut ids = Snapshot::new([0; 4]);
     assert_eq!(ids.iter().next(), None);
     for id in [7, 3, 7, 2] {
         ids.push(id);
     }
     assert!(ids.iter().eq([7, 3, 7, 2]));
-    assert_eq!(ids.overflow.capacity(), 0);
     ids.push(3);
-    assert_eq!(ids.overflow, [3]);
     assert!(ids.iter().eq([7, 3, 7, 2, 3]));
 }

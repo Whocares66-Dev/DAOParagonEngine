@@ -25,31 +25,44 @@ fn the_follower_would_be_location() {
     let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
     call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
     // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
-    let spot = would_be_of(&mut w, a, hero, None).unwrap();
+    let spot = would_be_of(&mut w, a, hero, &crate::game::NoTables).unwrap();
     assert!(near(spot, Vec3::new(-1.5, -1.0, 0.0)), "{spot:?}");
-    let spot = would_be_of(&mut w, b, hero, None).unwrap();
+    let spot = would_be_of(&mut w, b, hero, &crate::game::NoTables).unwrap();
     assert!(near(spot, Vec3::new(1.5, -1.0, 0.0)), "{spot:?}");
     // One in neither list: -1 (0x00631DE4), past the table; with no host to search, the leader's own place.
     let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
-    let spot = would_be_of(&mut w, stranger, hero, None).unwrap();
+    let spot = would_be_of(&mut w, stranger, hero, &crate::game::NoTables).unwrap();
     assert!(near(spot, Vec3::new(0.0, 0.0, 0.0)), "{spot:?}");
     // The controlled creature itself: the exe answers false (0x00632640 `param_1 != param_2`).
     w.place_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
-    assert_eq!(would_be_of(&mut w, hero, hero, None), None);
-    // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
+    assert_eq!(would_be_of(&mut w, hero, hero, &crate::game::NoTables), None);
+    // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`, its NearestFree): the area has
+    // no walk grid loaded, so the slot is not free.
     let free = w.place(hero).unwrap().position;
-    let ground = |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, _: Vec3, _: Vec3| Some(free);
-    assert_eq!(would_be_of(&mut w, a, hero, Some(&ground)), Some(free));
+    assert_eq!(would_be_of(&mut w, a, hero, &FreeAt(free)), Some(free));
 }
 
-/// `get_follower_would_be_location` with a host-less `Functions` over `w`.
-fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<crate::game::party::follow::Ground>) -> Option<Vec3> {
-    crate::game::party::follow::get_follower_would_be_location(
-        &mut crate::scripting::delivery::functions(w).game,
-        o,
-        leader,
-        ground,
-    )
+/// A host whose NearestFree finds `.0`.
+struct FreeAt(Vec3);
+
+impl crate::world::game::Data for FreeAt {
+    fn nearest_free(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Vec3,
+        _: crate::math::Vec2,
+        _: f32,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        Some(crate::world::placement::SafeSearch::Found(self.0))
+    }
+}
+
+/// `get_follower_would_be_location` with `Functions` over `w` reading `tables`.
+fn would_be_of(w: &mut World, o: u32, leader: u32, tables: &dyn crate::world::game::Data) -> Option<Vec3> {
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = tables;
+    crate::game::party::follow::get_follower_would_be_location(&mut f.game, o, leader)
 }
 
 /// A hero in an area with one ACTIVE follower `a` in it, for the tests of 0x00666650.
@@ -84,7 +97,7 @@ fn would_be_location(w: &mut World, o: u32) -> Location {
 fn get_follower_would_be_location_0x00666650_positions_at_the_slots_spot() {
     let (mut w, hero, _, a) = hero_and_follower_in_area();
     let l = would_be_location(&mut w, a);
-    assert_eq!(Some(l.position), would_be_of(&mut w, a, hero, None));
+    assert_eq!(Some(l.position), would_be_of(&mut w, a, hero, &crate::game::NoTables));
     assert!(near(l.position, Vec3::new(-1.5, -1.0, 0.0)), "{:?}", l.position);
     w.place_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
     let before = (members(&w), pool(&w), controlled(w.party_state()));
@@ -144,11 +157,11 @@ fn get_follower_formation_position_for_controlled_0x00632bb0_is_about_the_contro
     w.place_mut(a).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
     let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
     call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
-    let about_hero = would_be_of(&mut w, b, hero, None).unwrap();
+    let about_hero = would_be_of(&mut w, b, hero, &crate::game::NoTables).unwrap();
     set_selection(&mut w, a, false);
     assert_eq!(controlled(w.party_state()), a);
     let l = would_be_location(&mut w, b);
-    let about_a = would_be_of(&mut w, b, a, None).unwrap();
+    let about_a = would_be_of(&mut w, b, a, &crate::game::NoTables).unwrap();
     assert_eq!((l.area, l.position), (area, about_a));
     assert_ne!(l.position, about_hero);
     // The controlled creature itself now answers false (0x00632640's `param_1 != param_2`), the hero does not.

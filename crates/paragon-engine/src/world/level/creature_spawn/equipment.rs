@@ -37,13 +37,12 @@ impl Wielded {
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
 fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i32) -> Option<i32> {
     let item = equipment.iter().find(|i| i.slot == slot)?;
-    let bytes = install
-        .read_with_campaign_fallback(&format!("{}.uti", item.template))
-        .ok()?;
-    paragon_formats::template::Template::parse(&bytes)
-        .ok()?
-        .item()
-        .base_item()
+    install
+        .with_item_file(&item.template, |file| match file {
+            paragon_assets::ItemFile::Template(template) => template.item().base_item(),
+            paragon_assets::ItemFile::Placement { base_item, .. } => Some(base_item),
+        })
+        .ok()??
 }
 
 /// The weapon set record a figure's equipment makes, the creature's own rule (core's `WeaponSet::of_hands`,
@@ -102,7 +101,7 @@ fn built_arrangements(
 /// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti` (its TemplateResRef, else its
 /// InventoryRes, as `CCItem::LoadFromListEntry` 0x00753800 takes it).
 fn template_equipment(install: &Index, utc: &str) -> Vec<paragon_assets::LookItem> {
-    let Ok(file) = install.read(&format!("{utc}.utc")) else {
+    let Ok(file) = install.read(&paragon_core::world::area::creature_file(utc)) else {
         return Vec::new();
     };
     let Ok(template) = paragon_formats::template::Template::parse(&file) else {
@@ -326,4 +325,71 @@ pub(super) fn draw_weapons(
     }
 
     (record, arrangements, drawn)
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+    use paragon_core::game::combat::combat_data::{WeaponSet, WeaponStyle};
+
+    /// #429: Daveth (`pre100cr_daveth`), made from his template with his bow in set 0 and his daggers in set 1, switched
+    /// by the swap's handler (`HandleMessage_SwitchWeaponSetMessage` 0x006AB380 → `ForScript_SwitchWeaponSet`
+    /// 0x006A8FA0 → `Equipment::SwitchToSet` 0x007977D0, which equips the daggers), shall then fight as a dual wielder:
+    /// his weapon style is two weapons (`GetWeaponStyle` 0x006A3C30), so a swing's rows are keyed by the hands that struck
+    /// (`GetSwingResults` 0x006A40D0); the figure drawn again in what he wears (`redraw_worn`) is built for that record
+    /// (`RefreshWeaponStyleTrees` 0x006B8D40), its trees not the bow's, and its swing row's clip is found in them.
+    #[test]
+    fn a_bow_wielder_switched_to_daggers_is_built_and_swings_as_a_dual_wielder() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut rules = paragon_core::world::World::default();
+        let hero = rules.hero();
+        // CreateObject makes it in the controlled creature's area (0x00669550): the hero's.
+        let module = rules.module();
+        let area = rules.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "a",
+            "a",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        rules.place_mut(hero).unwrap().area = area;
+        let daveth = crate::scripting::install_data::with_install_data(&mut rules, &install, |f| {
+            let l = paragon_core::game::commands::Location {
+                area,
+                position: paragon_core::math::Vec3::ZERO,
+                facing: 0.0,
+                orientation: None,
+            };
+            paragon_core::world::objects::create::create_object(&mut f.game, 32, "pre100cr_daveth", l, "", true, 0)
+        });
+        assert_ne!(daveth, paragon_core::scripting::value::OBJECT_INVALID, "Daveth is made");
+        let appearance = rules.model_state(daveth).map(|m| m.appearance);
+        let figure = |rules: &paragon_core::world::World| {
+            let worn = crate::creature::character::worn_items(rules, daveth);
+            let main = base_item_of(&install, &worn, 0);
+            let off = base_item_of(&install, &worn, 1);
+            let record = weapon_record(&install, appearance, main, off);
+            (record, built_arrangements(&install, appearance, 1, main, record))
+        };
+        let (bow, bow_trees) = figure(&rules);
+        assert_ne!(bow, WeaponSet::DualWield, "drawn with his bow");
+        crate::scripting::install_data::with_install_data(&mut rules, &install, |f| {
+            paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, daveth);
+        });
+        let style = rules.creature(daveth).unwrap().combat.weapon_style();
+        assert_eq!(style, WeaponStyle::DualWield, "his swings are keyed by hand");
+        let (daggers, dagger_trees) = figure(&rules);
+        assert_eq!(daggers, WeaponSet::DualWield, "drawn again with his daggers");
+        // Fighting: the combat trees on, the weapons drawn.
+        let fighting = &dagger_trees[1];
+        assert_ne!(fighting, &bow_trees[1], "his fighting trees are the daggers'");
+        let tree = daggers.trees().0.trim_end_matches(".anb");
+        assert!(
+            fighting.names().any(|n| n.eq_ignore_ascii_case(tree)),
+            "the dual wield tree {tree} is in {:?}",
+            fighting.names().collect::<Vec<_>>()
+        );
+    }
 }

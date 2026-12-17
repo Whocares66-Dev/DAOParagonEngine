@@ -35,7 +35,7 @@ const OUTSIDE: Vec3 = Vec3::new(3.0, 0.0, 0.0);
 /// A walk grid that finds the one safe place [`SAFE`].
 fn safe_place() -> crate::test_support::Collision {
     crate::test_support::Collision {
-        snap: Some(Some(SAFE)),
+        safe: Some(Some(SAFE)),
         ..crate::test_support::Collision::default()
     }
 }

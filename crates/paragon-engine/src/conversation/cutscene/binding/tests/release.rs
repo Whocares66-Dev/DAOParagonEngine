@@ -1,6 +1,64 @@
 use super::super::bind::suspend_area;
 use super::*;
 
+/// An interrupted line cut stops the face and its attached voice. A played-through cut
+/// releases the face but allows that same voice to finish (0x007D9760).
+#[test]
+fn line_cut_teardown_stops_its_own_face_even_in_the_conversation_slot() {
+    use crate::audio::{Hush, VoiceSlot};
+    use crate::creature::face::{FacePlay, attach_line_face};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    for played_through in [false, true] {
+        let mut ecs = World::new();
+        ecs.init_resource::<Messages<Hush>>();
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], Some(a_line()));
+        let actor = bound[0].0;
+        attach_line_face(&mut ecs, actor, &install);
+        playing.cut.actors[0]
+            .actions
+            .push(action_of(crate::conversation::cutscene::SPEAK_LINE));
+        if played_through {
+            playing.player.skip(); // The fixture's runtime is zero.
+        }
+        assert_eq!(playing.player.played_through(), played_through);
+        release_now(&mut ecs, playing, &mut world, None);
+        assert!(ecs.get::<FacePlay>(actor).is_none());
+        let stopped = ecs
+            .resource::<Messages<Hush>>()
+            .iter_current_update_messages()
+            .any(|h| h.0 == VoiceSlot::Conversation);
+        assert_eq!(stopped, !played_through);
+    }
+}
+
+#[test]
+fn skipping_a_line_to_the_end_releases_its_voice_even_without_a_face() {
+    use crate::audio::{Hush, VoiceSlot};
+    for voiced in [None, Some(36454)] {
+        let mut ecs = World::new();
+        ecs.init_resource::<Messages<Hush>>();
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let (mut playing, _) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], Some(a_line()));
+        playing.cut.actors[0]
+            .actions
+            .push(action_of(crate::conversation::cutscene::SPEAK_LINE));
+        playing.voiced = voiced;
+        playing.player.skip_to_end();
+        release_now(&mut ecs, playing, &mut world, None);
+        let stops: Vec<_> = ecs
+            .resource::<Messages<Hush>>()
+            .iter_current_update_messages()
+            .map(|h| h.0)
+            .collect();
+        assert_eq!(stops, voiced.map(|_| VoiceSlot::Conversation).as_slice());
+    }
+}
+
 /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
 /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
 /// stays where the script put it (#218, Teagan's jump to the mill). A script cut's go back to their bind place
@@ -216,7 +274,7 @@ fn teardown_0x007e10a0_unbinds_a_line_cuts_creatures() {
     let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO.core());
     let mut participants = Participants::default();
     for o in [bound[0].1, bound[1].1, other] {
-        participants.add_participant(o);
+        participants.add_participant(o, None);
     }
     release_now(&mut ecs, playing, &mut world, Some(&mut participants));
     assert_eq!(participants.remove_marked().1, vec![bound[0].1, bound[1].1]);
@@ -353,7 +411,7 @@ fn the_teardown_resets_each_actor_and_lets_its_light_subset_go() {
         playing.actors[i].entity = Some(entity);
         playing.actors[i].object = Some(object);
         if i == 0 {
-            participants.add_participant(object);
+            participants.add_participant(object, None);
         }
         entities.push(entity);
     }

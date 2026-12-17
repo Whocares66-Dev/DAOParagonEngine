@@ -22,8 +22,8 @@
 //! | 4030 | its parent's index, an S32: -1 for the root (every tree's last node); -1 where absent |
 //!
 //! apr_base names a creature's trees, and an animation's row of the animation tables names its node by AnimName; which
-//! of a creature's trees is looked in first, and the replacement rows, are the engine's rules and are not here. So is
-//! the female tree's name (`movement.anb` becoming `movement_fem.anb`, 0x006A1470).
+//! of a creature's trees is looked in first, and the replacement rows, are the engine's rules and are not here. The
+//! female tree's name is ([`female_tree`]).
 //!
 //! # A room's tree
 //!
@@ -183,6 +183,13 @@ pub fn read_room(bytes: &[u8]) -> Result<RoomTree, ReadError> {
     })
 }
 
+/// The tree a female creature takes in place of `tree` where the install has it (`AnimBase::LoadAppearanceTree`
+/// 0x006A1470): the name up to its first dot, then `_fem.anb` (`movement.anb` becoming `movement_fem.anb`). A name
+/// without a dot has none, and the creature keeps the name.
+pub fn female_tree(tree: &str) -> Option<String> {
+    tree.split_once('.').map(|(stem, _)| format!("{stem}_fem.anb"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +302,13 @@ mod tests {
         assert!(read_room(b"<AnimationNode Name='a' Animation='a.ani'/>").is_err());
         let tree = read_room(b"<AnimationNode Name='a' Animation='a.ani'/><ModelAnimationTree Name='r'/>").unwrap();
         assert!(tree.nodes.is_empty());
+    }
+
+    /// 0x006A1470 cuts the name at its first dot (`find(L'.', 0)`) and tries no female tree for a name without one.
+    #[test]
+    fn a_female_tree_cuts_the_name_at_its_first_dot_and_a_name_without_one_has_none() {
+        assert_eq!(female_tree("movement.anb").as_deref(), Some("movement_fem.anb"));
+        assert_eq!(female_tree("a.b.anb").as_deref(), Some("a_fem.anb"));
+        assert_eq!(female_tree("plain"), None);
     }
 }

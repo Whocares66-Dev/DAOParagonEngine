@@ -29,6 +29,30 @@ use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 
+/// A seeded character's file as the reader gives it: its name, race and file name, with two attributes, two abilities
+/// and two portrait floats.
+fn seeded_file(name: &str, race: u32) -> CharFields {
+    CharFields {
+        gender: 1,
+        race,
+        class: 2,
+        background: 3,
+        name: name.into(),
+        attributes: vec![(1, 4), (2, 5)],
+        abilities: vec![10, 11],
+        portrait: vec![0.5, 1.0],
+        filename: format!("{name}.chr"),
+    }
+}
+
+/// The seeded characters' load, each listed file's read giving the entry of `files` in the list's order.
+fn load_seeded(seeded: &mut Vec<CharData>, screen_paperdoll: bool, files: Vec<Option<CharFields>>) -> bool {
+    let names: Vec<String> = (0..files.len()).map(|i| i.to_string()).collect();
+    handle_message_load_seeded_characters(seeded, screen_paperdoll, &names, |name| {
+        files[name.parse::<usize>().unwrap()].clone()
+    })
+}
+
 mod appearance;
 mod character_file;
 mod choices;

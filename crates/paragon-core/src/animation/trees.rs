@@ -24,8 +24,7 @@ pub use set::{
     model_animation_tree_get_clip_length,
 };
 pub use weapons::{
-    WieldApplied, WieldModel, WieldTrees, add_weapon_animation_trees, apply_wield_model_trees,
-    refresh_weapon_style_trees, wield_trees_of,
+    WieldApplied, WieldModel, WieldTrees, apply_wield_model_trees, refresh_weapon_style_trees, wield_trees_of,
 };
 
 #[cfg(test)]

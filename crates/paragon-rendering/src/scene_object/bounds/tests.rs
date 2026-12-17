@@ -31,6 +31,12 @@ fn bounds_from_mesh_nodes_0x00549140() {
             &[node(v(-1.0, -2.0, -3.0), v(1.0, 2.0, 3.0), v(10.0, 20.0, 30.0))],
             (v(5.0, 13.0, 21.0), v(7.0, 17.0, 27.0)),
         ),
+        // A sub-pixel corner at this distance rounds away before subtracting the object's position.
+        (
+            v(1024.0, 0.0, 0.0),
+            &[node(zero, v(0.00005, 1.0, 1.0), v(1024.0, 0.0, 0.0))],
+            (zero, v(0.0, 1.0, 1.0)),
+        ),
         // The bounds are the per-axis union of the moved boxes: least min, greatest max, each axis on its own.
         (
             v(10.0, 0.0, 0.0),

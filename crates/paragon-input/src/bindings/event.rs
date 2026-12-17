@@ -50,7 +50,7 @@ pub(super) fn mapping_state(action: Action, trigger: Trigger) -> InputWord {
 }
 
 /// `InputCode::IsMouseButton` (0x00880630).
-fn is_mouse_button(code: u16) -> bool {
+pub(super) fn is_mouse_button(code: u16) -> bool {
     (mouse::LEFT..=LAST_MOUSE_BUTTON).contains(&code)
 }
 

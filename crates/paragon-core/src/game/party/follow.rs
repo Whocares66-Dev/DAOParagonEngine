@@ -22,19 +22,16 @@
 //!   their slots (0x006326C0).
 //!
 //! The leader is the controlled creature (party.rs's `controlled`), not `GetPartyLeader`'s. The host
-//! gives the creatures' movement (`Motion`) and where the ground is free (`Ground`), and carries out
-//! the commands as any others.
+//! gives the creatures' movement (`Motion`) and its walk grid's NearestFree (`Data::nearest_free`, which a slot's
+//! free ground asks for the follower's own mover), and carries out the commands as any others.
 //!
 //! The player's orders to the selection (DAOLib dev/PARTY.md, "Orders to the selected"): a move
 //! (`group_move`, 0x006389F0) sends the controlled creature to the point and each other selected
 //! creature to its walking slot about it, each start put off 300 ms more than the last's; an attack
 //! (0x00712830's case 4) is gui/explore_actions.rs's `perform_action_on_target`.
 //!
-//! Departures, each the host's to give later: the walk's free-cell cleanup is the host's walk
-//! grid (`Ground`, the spot stepped back toward the leader to walkable ground with a straight
-//! line to it), not the follower's own MovementController's IsFree and its search within 2 m;
-//! a slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the
-//! host has no walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
+//! A slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the host has no
+//! walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
 
 mod eligibility;
 mod formation;
@@ -49,11 +46,13 @@ use crate::scripting::delivery;
 
 pub use eligibility::reset_catch_up;
 pub(crate) use eligibility::{leader_perceives, set_catch_up, should_move};
+#[cfg(test)]
+pub(crate) use formation::slot_offset_location;
 pub use formation::{
-    arrival_reach, forward, get_follower_would_be_location, jump_spot, place_in_party_formation,
-    place_near_controlled_in_formation, slot_of, slot_offset,
+    forward, get_follower_would_be_location, jump_spot, place_in_party_formation, place_near_controlled_in_formation,
+    slot_of, slot_offset,
 };
-pub(crate) use formation::{slot_length, slot_offset_location, slot_raw, would_be, would_be_location};
+pub(crate) use formation::{slot_length, slot_location, slot_raw, would_be_location};
 pub use movement::{MOVE_DELAY, QueuedMove, issue_move, queue_move_to_location};
 pub use player_orders::{CLICK_SOUND, CLICK_SOUND_INDEX, MovePressed, group_move, move_click, move_destination};
 use update::PERIOD;
@@ -90,11 +89,6 @@ pub struct Motion {
     pub destination: Vec3,
     pub direction: Vec2,
 }
-
-/// Where the ground is free nearest a spot (the first argument) back toward the leader (the
-/// second), the host's walk grid's: the engine's IsFree and its search for a free cell within 2 m
-/// back toward the leader (0x0073E7F0); `None` keeps the spot as it is.
-pub type Ground<'a> = &'a dyn Fn(Option<&crate::ai::pathfinding::grid::WalkGrid>, Vec3, Vec3) -> Option<Vec3>;
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
 /// and y ahead.
@@ -137,7 +131,7 @@ pub const SLOTS: usize = 11;
 /// the statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the
 /// creature's turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and
 /// the heartbeat.
-pub fn party_follow(game: &mut Game<'_>, seconds: f32, ground: Option<Ground>) {
+pub fn party_follow(game: &mut Game<'_>, seconds: f32) {
     // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
     let leader = controlled(game.world.party_state());
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8,
@@ -157,7 +151,7 @@ pub fn party_follow(game: &mut Game<'_>, seconds: f32, ground: Option<Ground>) {
     // or a gone creature still plans the follow, which then finds no one to move.
     let membership = &game.world.party_state().membership;
     if membership.active().len() > 1 || !membership.non_party().is_empty() {
-        follow_update(game, ground);
+        follow_update(game);
     }
     inventory_full(game);
 }

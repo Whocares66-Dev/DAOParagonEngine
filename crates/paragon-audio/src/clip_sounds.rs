@@ -57,7 +57,7 @@ pub fn release_clip_attachments<V>(
     length_seconds: f32,
 ) -> Vec<V> {
     let gone = release_named(attached, name);
-    let length_ms = (f64::from(length_seconds) * f64::from(paragon_math::time::MS_PER_SECOND)) as i32;
+    let length_ms = paragon_math::time::ms_of(length_seconds) as i32;
     if length_ms > 0 { gone } else { Vec::new() }
 }
 
@@ -94,15 +94,18 @@ mod clip_sound_tests {
     /// 0x00A6042D: a clip with nothing kept under its name does nothing.
     #[test]
     fn release_clip_attachments_0x00a603c0_erases_the_clips_sounds_and_stops_them_if_it_has_length() {
-        let one_ms = 1.0 / paragon_math::time::MS_PER_SECOND;
         for (length, stopped) in [
             (1.0, &[1, 3][..]),
             (1.5, &[1, 3][..]),
             (0.0, &[][..]),
             (-1.0, &[][..]),
-            (0.9 * one_ms, &[][..]),
-            (one_ms, &[1, 3][..]),
-            (-0.9 * one_ms, &[][..]),
+            (-0.0005, &[][..]),
+            (-0.0009, &[][..]),
+            (0.0009, &[][..]),
+            (0.000_999, &[][..]),
+            (0.001_f32.next_down(), &[][..]),
+            (0.001, &[1, 3][..]),
+            (2.0, &[1, 3][..]),
         ] {
             let mut attached = kept();
             assert_eq!(
@@ -111,6 +114,7 @@ mod clip_sound_tests {
                 "{length}"
             );
             assert_eq!(attached, vec![(clip_name("mh_idle"), 2)], "length {length}");
+            assert!(release_clip_attachments(&mut attached, "mh_walk", 1.0).is_empty());
         }
         let mut attached = kept();
         assert!(release_clip_attachments(&mut attached, "mh_run", 1.0).is_empty());
@@ -154,40 +158,6 @@ mod clip_sound_tests {
             release_clip_attachments(&mut attached, "mh_walk", length);
             keep_clip_event_handle(&mut attached, &walk, 7);
             assert_eq!(attached, vec![(walk.clone(), 7)], "length {length}");
-        }
-    }
-
-    /// Fixture: sounds kept under the clip "walk" and one under "idle".
-    fn kept_sounds() -> Vec<(std::sync::Arc<str>, u32)> {
-        let (walk, idle): (std::sync::Arc<str>, std::sync::Arc<str>) = ("walk".into(), "idle".into());
-        vec![(walk.clone(), 1), (idle, 2), (walk, 3)]
-    }
-
-    /// `GetNodeLengthByName` (0x00A5EE50), read by `ReleaseClipAttachments` (0x00A603C0, JLE at 0x00A6043F): the
-    /// seconds times 1000.0 (0x00AEBC00, FMUL at 0x00A5EEA0), exact in double, truncated (0x00A5EEA6), not rounded up:
-    /// 0 ms or less (0.9 ms, a length one float step under 1 ms, a negative one) drops the clip's sounds unstopped, the
-    /// others' kept; 1 ms or more stops them in the order kept.
-    #[test]
-    fn get_node_length_by_name_0x00a5ee50_through_release_clip_attachments() {
-        let under_one_ms = f32::from_bits(0.001f32.to_bits() - 1);
-        assert!(f64::from(under_one_ms) * 1000.0 < 1.0);
-        for (seconds, stopped) in [
-            (0.0, vec![]),
-            (-0.0005, vec![]),
-            (-1.0, vec![]),
-            (0.0009, vec![]),
-            (under_one_ms, vec![]),
-            (0.001, vec![1, 3]),
-            (1.5, vec![1, 3]),
-            (2.0, vec![1, 3]),
-        ] {
-            let mut attached = kept_sounds();
-            assert_eq!(
-                crate::clip_sounds::release_clip_attachments(&mut attached, "walk", seconds),
-                stopped,
-                "{seconds}"
-            );
-            assert_eq!(attached, kept_sounds()[1..2]);
         }
     }
 }

@@ -10,7 +10,7 @@ use paragon_core::game::party::selection;
 use paragon_core::game_modes::game_mode_loading::{ArrivalPoint, LoadingRequest};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::views::CHARGEN_MOVIE;
-use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::gui::{GameMode, Interface, ModeData, mode_effects::game_mode_char_gen_entered};
 use paragon_core::scripting::event_types::module_load;
 use paragon_core::world::area::DEFAULT_CHAR_STAGE_NAME;
 
@@ -177,8 +177,8 @@ fn refresh_pregame_saves(world: &World, tree: Res<SharedTree>, install: Res<Inst
 /// enter (`World::finish_chargen`), and the controller's next update leaves it.
 pub(super) fn chargen_entered(tree: &SharedTree, controlled: u32, interface: &mut Interface) {
     let mut tree = tree.lock();
-    tree.set_selected_char(Some(controlled));
-    if interface.chargen.entered().screen == Screen::LevelUp.id() {
+    let entered = game_mode_char_gen_entered(controlled, &interface.chargen, &mut tree);
+    if entered.screen == Screen::LevelUp.id() {
         tree.full_screens.show_only(Screen::LevelUp);
         interface.open_container = None;
     } else if !tree.screen_open(CHARGEN_MOVIE) {
@@ -186,7 +186,7 @@ pub(super) fn chargen_entered(tree: &SharedTree, controlled: u32, interface: &mu
     }
 }
 
-/// `GameModeCharGen::Leave` (0x00719690) closes scene 1. Its close (0x007355D0) clears the creature token and
+/// Part of `GameModeCharGen::Leave` (0x00719690): scene 1 closed. Its close (0x007355D0) clears the creature token and
 /// shuts down the paperdoll. The movie and the stage both follow the scene's visibility.
 pub(in crate::ui::gui) fn chargen_left(tree: Res<SharedTree>) {
     let mut tree = tree.lock();

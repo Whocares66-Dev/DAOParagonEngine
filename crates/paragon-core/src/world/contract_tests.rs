@@ -54,18 +54,13 @@
 //! # Open list
 //!
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
-//! none of them is a test until it is settled.
+//! with known differences tested separately where the exe provides a definite answer.
 //!
 //! The clock, the queue and the passes:
-//! 1. Due times are seconds, not the exe's (day, whole millisecond). The exe files an event at `WorldTime` plus the
-//!    delay, a (day, ms) pair compared by `CompareTimes` 0x00A35BE0; `Queued::at` is an `f64` of `WorldClock::now`,
-//!    which is not quantised (world/state/ai_master.rs `add_event_delta_time_by`, `insert_now`, `insert_later`). Two
-//!    events queued in different frames for the same millisecond tie in the exe and are decided by the insert rule;
-//!    here they need not tie. queue.rs puts every event at whole milliseconds, where both agree; a sub-millisecond
-//!    pair's order is not asked.
-//! 2. The update lists are rebuilt each frame in id order: `ai_slice::sync_lists` appends the objects that joined a
-//!    level in id order; the exe changes a level's list only in `AIMaster::SetAILevel` 0x0064B400 and `ClearAILevel`,
-//!    in call order. object_pass.rs's round robin asks two objects listed in id order, where both agree.
+//! 1. Event times now use whole milliseconds. queue.rs checks insertion and delivery for ties at the same
+//!    millisecond (CompareTimes 0x00A35BE0).
+//! 2. SetAILevel 0x0064B400 changes the list in call order. ai/ai_slice/tests.rs covers that order and removal
+//!    by ClearAILevel 0x0064B240. object_pass.rs covers the round robin.
 //! 3. An object's told time in the level pass is not its `ObjectTimer`: the exe's class `Update` steps the object's own
 //!    timer (`ObjectTimer::Update` 0x006FA1D0); the pass here keeps its own `last_ms` and `dt_ms` by id (ai/ai_slice.rs
 //!    `SliceState`) beside the object's timer that the effects' ageing and `SetActive` step. object_pass.rs asserts the
@@ -87,8 +82,8 @@
 //! 8. A hidden object whose fade brings its alpha to 0 is off the client master's shown list and out of the scene by
 //!    that same client update here (`step_fade`, `Scene::relist`, world/objects/scene.rs); in the exe the step that
 //!    brings it to 0 leaves it registered, and the next update's end branch unregisters it (`CCObject::UpdateFade`
-//!    0x00695A90: 0x00695B52-0x00695B85): one frame sooner here. Paragon's side:
-//!    visibility::open_8_a_faded_out_object_leaves_the_shown_list_after_the_walk.
+//!    0x00695A90: 0x00695B52-0x00695B85): one frame sooner here. See
+//!    visibility::a_fade_unregisters_on_the_update_after_reaching_zero.
 //! 9. Every object `World::add` makes is shown and on the shown list from its making (world/state/object_table.rs
 //!    `add_as`); the exe's constructor leaves it unshown and unregistered (`CCObject::CCObject` 0x00699670: +0x1AC
 //!    cleared at 0x00699841, +0x431 at 0x006999CE) and lists it at its first `SetVisible(1)` (0x0069A950 ->
@@ -105,7 +100,7 @@
 //! 12. The module's load events are sent by the app with the first area shown and not while the start menu holds the
 //!     module (`world::area::module_events_due`, the app's gate); the exe sends them from `CCModule::Load` 0x00605430
 //!     when New Game's `LoadModule` runs. Paragon's side:
-//!     module::open_12_the_module_events_are_sent_with_the_first_area_alone.
+//!     module::the_host_sends_module_events_once_after_the_menu_releases_the_module.
 //! 13. Settled at family 1's visit: with nobody controlled, or the controlled creature in no area, the area load's
 //!     steps raise neither AREALOAD_SPECIAL, PRELOADEXIT nor POSTLOADEXIT, as `GameModeLoading::AreaLoadSteps`
 //!     0x006C8EF0 asks at steps 3, 4 and 8 (area_load.rs).

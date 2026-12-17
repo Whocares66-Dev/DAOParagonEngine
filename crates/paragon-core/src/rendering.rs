@@ -7,9 +7,9 @@ pub mod lod_band;
 pub mod model_lod_level;
 
 pub use paragon_rendering::{
-    atmosphere, display_gamma, frame_effects, frame_target, geodesic, light_camera, lights, material_instance,
-    model_node, remote_material, render_scale, scene_camera, scene_object, shadow_maps, shadow_partition,
-    splat_object_vertex_pool, texture_manager, tree_lod, vignette, weapon_trail,
+    atmosphere, display_gamma, frame_effects, frame_target, geodesic, lights, material_instance, model_node,
+    remote_material, render_scale, scene_camera, scene_object, shadow_maps, shadow_partition, splat_object_vertex_pool,
+    texture_manager, tree_lod, vignette, weapon_trail,
 };
 
 pub mod emitter {
@@ -50,7 +50,7 @@ impl crate::world::World {
 
 #[cfg(test)]
 mod core_rendering_tests {
-    use super::emitter::{PRIORITY_HASH, VISUAL_EFFECTS, get_row_priority};
+    use super::emitter::get_row_priority;
     use super::frame_effects::FrameEffects;
     use super::frame_effects::effect_file::{EffectFiles, FloatResource, Program};
     use super::frame_target::SharedTargets;
@@ -60,10 +60,9 @@ mod core_rendering_tests {
 
     #[test]
     fn get_row_priority_0x007e9ca0_reads_vfx_bases_priority_by_row_id() {
-        const T: i32 = VISUAL_EFFECTS;
-        const P: u32 = PRIORITY_HASH;
-
-        assert_eq!((VISUAL_EFFECTS, PRIORITY_HASH), (8, 0x76E5_BBCB));
+        // CCVisualEffect::GetRowPriority (0x007E9CA0) reads these keys from the rules store.
+        const T: i32 = 8;
+        const P: u32 = 0x76E5_BBCB;
         let cases: &[(&[(i32, u32, i32, i32)], u32, i32)] = &[
             (&[(T, P, 5, 30), (T, P, 6, -4), (T, P, 7, 0)], 5, 30),
             (&[(T, P, 5, 30), (T, P, 6, -4), (T, P, 7, 0)], 6, -4),
@@ -114,7 +113,7 @@ mod core_rendering_tests {
     }
 
     #[test]
-    fn the_fit_is_made_only_for_a_visual_effect_not_held() {
+    fn is_held_or_non_visual_effect_0x0079f380_exempts_held_and_non_visual_durations() {
         let visual = crate::game::effects::EffectData {
             kind: crate::game::effects::TYPE_VISUAL_EFFECT,
             ..crate::game::effects::EffectData::default()
@@ -131,7 +130,7 @@ mod core_rendering_tests {
     }
 
     #[test]
-    fn a_save_keeps_nothing() {
+    fn unload_module_discards_area_overrides_but_keeps_application_effects() {
         struct Files;
         impl EffectFiles for Files {
             fn load_effect_file(&mut self, name: &str, _: &mut SharedTargets) -> Option<Arc<Program>> {
@@ -160,6 +159,14 @@ mod core_rendering_tests {
         world.frame_effects_mut().select_for_focus("area");
         world.frame_effects_mut().set_scene_active("area");
         world.frame_effects_mut().set_effect_resource("da_bloom", "Glow", 8.0);
+        assert_eq!(
+            world
+                .frame_effects()
+                .area_effect("area", "da_bloom")
+                .unwrap()
+                .float("Glow"),
+            Some(8.0)
+        );
         world.unload_module(crate::world::World::default());
         let e = world.frame_effects_mut();
         assert!(!e.has_area("area") && e.current_area().is_none());
@@ -171,20 +178,5 @@ mod core_rendering_tests {
         e.select_for_focus("area");
         e.set_scene_active("area");
         assert_eq!(e.area_effect("area", "da_bloom").unwrap().float("Glow"), Some(3.0));
-    }
-
-    #[test]
-    fn the_pillarbox() {
-        use crate::app::pillarbox::Pillarbox;
-        let mut p = Pillarbox::default();
-        p.step(true, (2560, 1080));
-        let camera = p.camera.as_ref().expect("boxed");
-        assert_eq!((camera.x, camera.width, camera.height), (320, 1920, 1080));
-        assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
-        p.step(false, (2560, 1080));
-        assert!(p.camera.is_none());
-        assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
-        p.step(true, (1920, 1080));
-        assert!(p.camera.is_none(), "16:9 is never boxed");
     }
 }

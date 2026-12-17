@@ -53,7 +53,8 @@ fn controlled_driver(w: &mut World) -> u32 {
 
 /// One run of `c`'s drive with the controller in `mover`'s state.
 fn run(w: &mut World, c: u32, mover: Driven) -> Option<Step> {
-    on_game(w, None, |f| drive(&mut f.game, c, mover))
+    let at = w.place(c).map_or(Vec3::ZERO, |p| p.position);
+    on_game(w, None, |f| drive(&mut f.game, c, mover, at, &|_, _, _| true))
 }
 
 /// A drive steered, begun and run once (its first run) with the controller idle.
@@ -75,12 +76,8 @@ fn wait() -> CommandData {
     }
 }
 
-/// The follow timer `ForceReplan` (0x0062EB90) leaves.
-fn replanned_timer() -> f32 {
-    let mut w = World::default();
-    crate::game::party::follow::replan(&mut w);
-    w.party_state().follow.timer
-}
+/// CCParty::ForceReplan (0x0062EB90) loads s_replanSeconds.
+const REPLAN_SECONDS: f32 = 0.5;
 
 /// When the steering asks a drive, the drive shall immediately flip the formation's side if the creature's facing,
 /// wrapped into 0..360, is more than 90 degrees from the heading. [CCCreature::SteerDrive 0x006ADCF0:
@@ -387,7 +384,7 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
         );
         assert_eq!(first.weapon_mode, Some(case.weapon_mode), "{}", case.name);
         assert!(current(&w, c).flag(FLAG_STARTED), "{}", case.name);
-        assert_eq!(w.party_state().follow.timer, replanned_timer(), "{}", case.name);
+        assert_eq!(w.party_state().follow.timer, REPLAN_SECONDS, "{}", case.name);
         w.party_state_mut().follow.timer = -1.0;
         let later = run(&mut w, c, Driven::Moving).unwrap();
         assert_eq!(
@@ -517,8 +514,9 @@ fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     let stranger = creature(&mut w, Vec3::new(0.05, 0.3, 0.0));
     rebuild_trees(&mut w);
     let tables = PushTables::even();
+    steered(&mut w, walker, steer(0.0, false));
     on_game(&mut w, Some(&tables), |f| {
-        crate::ai::in_way::drive(&mut f.game, walker, at, Vec3::Y, &|_, _| false, &|_, _, _| true);
+        drive(&mut f.game, walker, Driven::Idle, at, &|_, _, _| true).unwrap();
     });
     assert_eq!(queued_kinds(&w, one), [MOVE_TO_LOCATION]);
     assert!(
@@ -545,7 +543,7 @@ fn an_idle_controller_given_nothing_ends_the_drive() {
     let last = run(&mut w, c, Driven::Idle).unwrap();
     assert!(last.apply.is_none() && last.ended);
     assert!(w.finished(c), "a success: finished, ended at the next step");
-    assert_eq!(w.party_state().follow.timer, replanned_timer());
+    assert_eq!(w.party_state().follow.timer, REPLAN_SECONDS);
     assert!(run(&mut w, c, Driven::Idle).is_none(), "a finished drive runs no more");
 }
 
@@ -702,26 +700,21 @@ fn the_camera_latch_turns_the_leader_once_a_camera_turn_ends_with_it_standing() 
 /// each rounded to a float, z 0]
 #[test]
 fn a_queued_turn_is_aimed_at_the_angles_way() {
-    for angle in [0.0f32, 30.0, 90.0, -135.0, 180.0] {
+    // 0x006A2330 uses the game's conversion factor (0x00AF14C0). Its quarter turn has a small y component.
+    for (angle, direction) in [
+        (0.0, Vec3::Y),
+        (30.0, Vec3::new(-0.499_999_64, 0.866_025_6, 0.0)),
+        (90.0, Vec3::new(-1.0, 1.148_381_6e-6, 0.0)),
+        (-135.0, Vec3::new(0.707_107_96, -0.707_105_6, 0.0)),
+        (180.0, Vec3::new(-2.296_763_1e-6, -1.0, 0.0)),
+    ] {
         let mut w = World::default();
         let c = driver(&mut w);
         assert!(on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, angle)));
-        let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
-        let (s, co) = f64::from(radians).sin_cos();
         let turn = &w.orders(c).unwrap().commands[0];
-        assert_eq!(turn.vectors, [Vec3::new(s as f32, co as f32, 0.0)], "angle {angle}");
-        assert_eq!(turn.vectors, [Vec3::from_angle(angle)], "angle {angle}");
-        assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty() && turn.location.is_none());
+        assert_eq!(turn.vectors, [direction], "angle {angle}");
+        assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty());
     }
-    let west = Vec3::from_angle(90.0);
-    assert!(
-        (west.x + 1.0).abs() < 1e-5 && west.y.abs() < 1e-5 && west.z == 0.0,
-        "90 degrees is (-1, 0, 0)"
-    );
-    let mut w = World::default();
-    let c = driver(&mut w);
-    on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, 0.0));
-    assert_eq!(w.orders(c).unwrap().commands[0].vectors, [Vec3::Y]);
 }
 
 /// When a turn command is asked, the drive shall immediately queue one engine turn (not static, not the player's) and

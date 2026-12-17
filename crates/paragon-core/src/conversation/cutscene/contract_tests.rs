@@ -430,7 +430,7 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
     let mut p = cut(Holder::Script, 10.0, vec![4.0]);
     p.update(0.1, &mut w);
     p.update(0.1, &mut w);
-    assert_eq!(CutsceneMode::skip(&mut p), CutsceneSkip::ToMarker);
+    assert_eq!(CutsceneMode::skip(&mut p, &mut w), CutsceneSkip::ToMarker);
     let PlayerUpdate::Step { step, over } = p.update(0.1, &mut w) else {
         panic!("a step")
     };
@@ -441,7 +441,13 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
         ..actor(1, NO_STAGE, Vec::new())
     };
     assert!(starts(&[line], &[0], &[4.0], 4.0, step.play_all, &mut HashSet::new()).is_empty());
-    assert_eq!(CutsceneMode::skip(&mut p), CutsceneSkip::ToEnd);
+    assert!(w.take_told::<crate::gui::sound::SoundRequest>().is_empty());
+    assert_eq!(CutsceneMode::skip(&mut p, &mut w), CutsceneSkip::ToEnd);
+    // With none left the music hands back to `main` inside the seek (`ReturnToMainIfFlagged` 0x005B73F0).
+    assert_eq!(
+        w.take_told::<crate::gui::sound::SoundRequest>(),
+        [crate::gui::sound::SoundRequest::MusicReturnToMain]
+    );
     assert!(p.skipped_to_end());
     assert_eq!(p.update(0.1, &mut w), PlayerUpdate::Over, "over, no step");
     assert_eq!(p.time(), 4.0);
@@ -453,21 +459,22 @@ fn a_skip_jumps_to_the_next_marker_and_with_none_left_ends_the_cut() {
 /// CutscenePlayer::Load 0x007E1910 reads the run time before the actors are made]
 #[test]
 fn a_skip_marker_at_or_past_the_run_time_is_not_the_players() {
+    let mut w = World::default();
     let mut late = cut(Holder::Script, 10.0, vec![10.0, 12.0]);
     assert_eq!(
-        CutsceneMode::skip(&mut late),
+        CutsceneMode::skip(&mut late, &mut w),
         CutsceneSkip::ToEnd,
         "neither marker is before the run time"
     );
     let mut before = cut(Holder::Script, 10.0, vec![12.0, 9.5]);
     assert_eq!(
-        CutsceneMode::skip(&mut before),
+        CutsceneMode::skip(&mut before, &mut w),
         CutsceneSkip::ToMarker,
         "the one before the run time is kept"
     );
     let mut unset = cut(Holder::Script, 0.0, vec![12.0]);
     assert_eq!(
-        CutsceneMode::skip(&mut unset),
+        CutsceneMode::skip(&mut unset, &mut w),
         CutsceneSkip::ToMarker,
         "a run time of 0 keeps every marker"
     );

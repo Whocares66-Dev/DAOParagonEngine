@@ -16,7 +16,6 @@ use crate::audio::mixer::Mixer;
 use crate::audio::music::MusicCommand;
 use crate::audio::soundbank::SoundBank;
 use bevy::prelude::*;
-use paragon_core::audio::sound_set::ProjectStep;
 use paragon_core::gui::sound::SoundRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,14 +46,24 @@ impl Plugin for GameSoundPlugin {
         crate::audio::register_sound(app);
         let off = crate::settings::Settings::in_world(app.world()).sound_off;
         let mixer = Mixer::with_sound_off(Arc::new(SoundBank::new(&self.0)), off);
-        let off = mixer.off;
+        // The UI and scripts still write requests while muted. Only their playback systems are optional.
         app.insert_resource(mixer)
-            .add_message::<crate::audio::creature_sound::ClipSound>()
+            .add_message::<MusicCommand>()
+            .add_message::<SoundRequest>()
             .init_resource::<InterfaceSounds>()
             .add_systems(First, read_sound_settings);
         crate::audio::mixer::register(app);
         if off {
             info!("sound: PARAGON_SOUND=off");
+            crate::audio::creature_sound::register_inputs(app);
+            // Movie requests use a shared queue instead of Bevy's self-expiring messages.
+            app.add_systems(Last, |sounds: Res<InterfaceSounds>| {
+                sounds
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear();
+            });
             return;
         }
         crate::audio::music::register(app);
@@ -63,8 +72,6 @@ impl Plugin for GameSoundPlugin {
         crate::audio::occlusion::register(app);
         app.add_plugins(crate::audio::creature_sound::CreatureSoundPlugin)
             .init_resource::<cutscene::CutsceneVoices>()
-            .add_message::<ProjectStep>()
-            .add_message::<SoundRequest>()
             .add_systems(
                 Update,
                 // What the scripts asked of the sound in the world pass and what the movies asked in the interface's

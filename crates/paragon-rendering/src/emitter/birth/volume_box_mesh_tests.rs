@@ -2,8 +2,8 @@
 
 use super::super::blueprint::SpawnVolume;
 use super::super::sim::Lcg;
-use super::super::test_frames::{Components, assert_close, state_before};
-use super::test_support::{TENT, TENT_INDICES, draw_of, flag_sets, rewound};
+use super::super::test_frames::{Components, assert_close};
+use super::test_support::{TENT, TENT_INDICES, flag_sets, rewound};
 use super::volume::sample_volume;
 use paragon_math::math::Vec3;
 
@@ -19,29 +19,19 @@ fn boxed(within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
     }
 }
 
-/// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float
-/// (0x0053E7CF-0x0053E866).
-fn box_point(v: &SpawnVolume, random: &mut Lcg) -> Vec3 {
-    Vec3::from_array(std::array::from_fn(|axis| {
-        let u = (f64::from(random.raw()) * paragon_math::random::UNIT_SCALE) as f32;
-        let (lo, hi) = (f64::from(v.box_min[axis]), f64::from(v.box_max[axis]));
-        ((hi - lo) * f64::from(u) + lo) as f32
-    }))
-}
-
 /// 0x0053E799-0x0053E83A, 0x0053E9B4: five draws, whatever the flags.
 #[test]
 fn the_box_always_draws_five_times() {
-    for seed in [1u32, 321, 0xFEED_BEEF] {
-        let mut expected = Lcg(seed);
-        (0..5).for_each(|_| {
-            expected.raw();
-        });
+    for (seed, end) in [
+        (0x0000_0001, 0xCAE1_DF84),
+        (0x0000_0141, 0x2819_AFC4),
+        (0xFEED_BEEF, 0xA263_3B9A),
+    ] {
         for (within, as_direction, invert) in flag_sets() {
             let mut random = Lcg(seed);
             sample_volume(&boxed(within, as_direction, invert), &mut random);
             assert_eq!(
-                random.0, expected.0,
+                random.0, end,
                 "within {within}, as direction {as_direction}, invert {invert}"
             );
         }
@@ -52,8 +42,11 @@ fn the_box_always_draws_five_times() {
 #[test]
 fn the_boxs_three_draws_place_the_point_between_its_corners() {
     let v = boxed(true, true, false);
-    for seed in [2u32, 4000, 0x0ACE_0FBA] {
-        let want = box_point(&v, &mut Lcg(seed));
+    for (seed, want) in [
+        (0x0000_0002, Vec3::new(-0.99725336, 3.3497725, 1.4309213)),
+        (0x0000_0FA0, Vec3::new(-0.20041507, -0.21851254, -1.0011597)),
+        (0x0ACE_0FBA, Vec3::new(0.17331457, 3.7601247, -2.7542648)),
+    ] {
         let (p, _) = sample_volume(&v, &mut Lcg(seed));
         assert_close!(p, want);
         for axis in 0..3 {
@@ -91,7 +84,7 @@ fn on_the_boxs_surface_the_fourth_draw_picks_the_face_in_order() {
         let (axis, bound, normal) = faces[(draw % 6) as usize];
         let state = (draw << 16) | 0x0000_9876;
         let mut drawn = rewound(state, 4);
-        let inside = box_point(&v, &mut Lcg(drawn.0));
+        let (inside, _) = sample_volume(&boxed(true, true, false), &mut Lcg(drawn.0));
         let (p, n) = sample_volume(&v, &mut drawn);
         assert_eq!(n, normal, "draw {draw}");
         for k in 0..3 {
@@ -118,10 +111,15 @@ fn on_the_boxs_surface_the_invert_is_ignored() {
 #[test]
 fn within_the_box_the_face_draw_moves_nothing() {
     let v = boxed(true, true, false);
-    for draw in 0u32..6 {
-        let mut drawn = rewound((draw << 16) | 0x0000_4321, 4);
-        let inside = box_point(&v, &mut Lcg(drawn.0));
-        let (p, _) = sample_volume(&v, &mut drawn);
+    for (draw, inside) in [
+        (0, Vec3::new(-0.2584002, 3.642201, 2.599353)),
+        (1, Vec3::new(0.14670253, -0.56624043, -1.0883206)),
+        (2, Vec3::new(0.55180514, 1.2255012, 1.2241888)),
+        (3, Vec3::new(0.95690787, 3.017243, -2.4634845)),
+        (4, Vec3::new(-0.63805044, -1.1911985, -0.15097511)),
+        (5, Vec3::new(-0.23294777, 0.60054326, 2.1615343)),
+    ] {
+        let (p, _) = sample_volume(&v, &mut rewound((draw << 16) | 0x4321, 4));
         assert_close!(p, inside, "face draw {draw}");
     }
 }
@@ -131,18 +129,18 @@ fn within_the_box_the_face_draw_moves_nothing() {
 #[test]
 fn within_the_box_the_fifth_draw_picks_the_axis_toward_the_nearer_face() {
     let v = boxed(true, true, false);
-    for draw in [0u32, 1, 2, 3, 4, 5, 32767] {
-        for low in [0x0000_0000u32, 0x0000_ABCD, 0x0000_FFFF] {
-            let axis = (draw % 3) as usize;
-            let (p, n) = sample_volume(&v, &mut rewound((draw << 16) | low, 5));
-            let mut want = [0.0f32; 3];
-            want[axis] = if v.box_max[axis] - p.to_array()[axis] <= p.to_array()[axis] - v.box_min[axis] {
-                1.0
-            } else {
-                -1.0
-            };
-            let want = Vec3::from_array(want);
-            assert_eq!(n, want, "draw {draw}, point {p:?}");
+    for (draw, normals) in [
+        (0, [-Vec3::X, Vec3::X, -Vec3::X]),
+        (1, [-Vec3::Y, -Vec3::Y, Vec3::Y]),
+        (2, [Vec3::Z, Vec3::Z, -Vec3::Z]),
+        (3, [-Vec3::X, Vec3::X, -Vec3::X]),
+        (4, [Vec3::Y, Vec3::Y, -Vec3::Y]),
+        (5, [Vec3::Z, Vec3::Z, -Vec3::Z]),
+        (32767, [Vec3::Y, Vec3::Y, -Vec3::Y]),
+    ] {
+        for (low, want) in [0, 0xabcd, 0xffff].into_iter().zip(normals) {
+            let (_, n) = sample_volume(&v, &mut rewound((draw << 16) | low, 5));
+            assert_eq!(n, want, "draw {draw}, low {low}");
         }
     }
     let mut v_low = boxed(true, true, false);
@@ -206,59 +204,67 @@ const SPREAD: [[f32; 3]; 4] = [
     [100.0, 100.0, 100.0],
 ];
 
-/// A draw as the mesh scales it: rand / 32767, rounded to a float.
-fn mesh_unit(random: &mut Lcg) -> f32 {
-    (f64::from(random.raw()) * paragon_math::random::UNIT_SCALE) as f32
-}
-
-/// The surface's three weights after the triangle draw: each draw times the float 1 / (w2 + w1 + w3)
-/// (0x0053F6E6-0x0053F79F).
-fn mesh_weights(random: &mut Lcg) -> (f32, f32, f32) {
-    let (a, b, c) = (mesh_unit(random), mesh_unit(random), mesh_unit(random));
-    let inverse = (1.0 / (f64::from(b) + f64::from(a) + f64::from(c))) as f32;
-    (a * inverse, b * inverse, c * inverse)
-}
-
-/// 0x0053F466-0x0053F54F: within, i and j are rand % (count - 1) and t a third draw; the point is t * p[i] + (1 -
-/// t) * p[j].
+/// 0x0053F466 and 0x0053F558 choose two of the first three points and
+/// interpolate on their segment. The normal points from the first to the second.
 #[test]
-fn within_the_mesh_three_draws_blend_two_points_short_of_the_last() {
+fn mesh_interior_uses_three_draws_and_excludes_the_last_vertex() {
     let v = mesh(&SPREAD, &[], true, true, false);
-    for seed in [1u32, 13, 777, 0xABCD_0123, 0x7FFF_FFFF] {
-        let mut expected = Lcg(seed);
-        let i = expected.raw() as usize % 3;
-        let j = expected.raw() as usize % 3;
-        let t = mesh_unit(&mut expected);
-        let mut random = Lcg(seed);
-        let (p, _) = sample_volume(&v, &mut random);
-        assert_eq!(random.0, expected.0, "three draws");
-        let want = Vec3::from_array(SPREAD[i]) * t + Vec3::from_array(SPREAD[j]) * (1.0 - t);
-        assert!((p - want).length() < 1e-5, "{p:?} against {want:?}");
-        assert!(p.max_element() <= 10.0, "the last point is never picked");
+    let inverted = mesh(&SPREAD, &[], true, true, true);
+    for (seed, point, normal, end) in [
+        (0x0000_0001, Vec3::new(0.0, 10.0, 0.0), Vec3::X, 0x18BE_873A),
+        (
+            0x0000_000D,
+            Vec3::new(0.0, 2.6462603, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0x5E20_95F6,
+        ),
+        (0x0000_0309, Vec3::new(10.0, 0.0, 0.0), Vec3::X, 0x9F83_9562),
+        (
+            0xABCD_0123,
+            Vec3::new(4.7749257, 5.2250743, 0.0),
+            Vec3::new(0.70710677, -0.70710677, 0.0),
+            0x42E1_40A4,
+        ),
+        (
+            0x7FFF_FFFF,
+            Vec3::new(0.0, 1.0296946, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            0x0D2E_2F70,
+        ),
+        (
+            0x0000_0002,
+            Vec3::new(0.0, 2.6151311, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0x5E86_B31F,
+        ),
+        (
+            0x0000_0016,
+            Vec3::new(0.0, 6.4192634, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            0xD22A_2103,
+        ),
+        (0x1111_2222, Vec3::new(0.0, 10.0, 0.0), Vec3::X, 0xCC95_99BF),
+        (
+            0x0F00_000F,
+            Vec3::new(0.0, 6.616413, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            0x54B0_EDC0,
+        ),
+        (
+            0xA9C1_2AD6,
+            Vec3::new(4.6766562, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0x4423_9EC3,
+        ),
+    ] {
+        let mut rng = Lcg(seed);
+        let (p, n) = sample_volume(&v, &mut rng);
+        assert_eq!(rng.0, end);
+        assert!((p - point).length() < 1e-5, "{seed:x} {p:?}");
+        assert!(p.max_element() <= 10.0);
+        assert!((n - normal).length() < 1e-6, "{seed:x} {n:?}");
+        assert_eq!(sample_volume(&inverted, &mut Lcg(seed)), (p, -n));
     }
-}
-
-/// 0x0053F558-0x0053F5AB with 0x00451A30: within, the normal is p[j] - p[i] normalised, (1, 0, 0) for coincident
-/// points; inverted, negated.
-#[test]
-fn within_the_mesh_the_normal_runs_from_the_first_point_to_the_second() {
-    let v = mesh(&SPREAD, &[], true, true, false);
-    for seed in [2u32, 22, 0x1111_2222, 0x0F00_000F] {
-        let mut expected = Lcg(seed);
-        let i = expected.raw() as usize % 3;
-        let j = expected.raw() as usize % 3;
-        let d = Vec3::from_array(SPREAD[j]) - Vec3::from_array(SPREAD[i]);
-        let want = if d == Vec3::ZERO { Vec3::X } else { d.normalized() };
-        let (_, n) = sample_volume(&v, &mut Lcg(seed));
-        assert!((n - want).length() < 1e-6, "{n:?} against {want:?}");
-        let (_, m) = sample_volume(&mesh(&SPREAD, &[], true, true, true), &mut Lcg(seed));
-        assert_eq!(m, -n);
-    }
-    // Points 0 and 1 drawn (j is the second draw, 1): the normal is +x.
-    let (_, n) = sample_volume(&v, &mut rewound(1 << 16, 2));
-    let first = draw_of(state_before(1 << 16)) as usize % 3;
-    let want = (Vec3::from_array(SPREAD[1]) - Vec3::from_array(SPREAD[first])).normalized();
-    assert!((n - want).length() < 1e-6, "{n:?}");
     // Coincident points have no direction: (1, 0, 0).
     let same = [[1.0, 2.0, 3.0]; 3];
     for seed in [3u32, 33] {
@@ -288,17 +294,18 @@ fn a_mesh_without_a_triangle_gives_the_origin_and_unit_z_with_no_draw() {
 #[test]
 fn on_the_mesh_the_first_draw_picks_a_whole_triangle() {
     let v = mesh(&TENT, &TENT_INDICES, false, true, false);
-    for draw in [0u32, 1, 2, 3, 32767] {
-        let tri = (draw % 2) as usize;
-        let mut drawn = rewound((draw << 16) | 0x0000_0BAD, 1);
-        let mut expected = Lcg(drawn.0);
-        expected.raw();
-        let (w1, w2, w3) = mesh_weights(&mut expected);
-        let corner = |k: usize| Vec3::from_array(TENT[usize::from(TENT_INDICES[tri * 3 + k])]);
+    for (draw, want, end) in [
+        (0, Vec3::new(0.5920421, 0.14504574, 0.0), 0x951E_DC16),
+        (1, Vec3::new(0.27841347, 0.0, 0.26650274), 0xC103_DC16),
+        (2, Vec3::new(0.19783105, 0.56303895, 0.0), 0xECE8_DC16),
+        (3, Vec3::new(0.16173324, 0.0, 0.09325963), 0x18CD_DC16),
+        (32767, Vec3::new(0.33545455, 0.0, 0.3511955), 0xE939_DC16),
+    ] {
+        let mut drawn = rewound((draw << 16) | 0x0bad, 1);
         let (p, _) = sample_volume(&v, &mut drawn);
-        assert_eq!(drawn.0, expected.0, "four draws");
-        let want = corner(0) * w1 + corner(1) * w2 + corner(2) * w3;
-        assert!((p - want).length() < 1e-6, "draw {draw:?}: {p:?} against {want:?}");
+        assert_eq!(drawn.0, end);
+        assert!((p - want).length() < 1e-6, "draw {draw}: {p:?}");
+        let tri = draw % 2;
         if tri == 0 {
             assert_eq!(p.z, 0.0, "the first triangle lies in z = 0");
         } else {
@@ -313,14 +320,13 @@ fn on_the_mesh_the_first_draw_picks_a_whole_triangle() {
 fn the_meshs_weights_are_the_draws_over_their_sum() {
     let points = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 8.0, 0.0]];
     let v = mesh(&points, &[0, 1, 2], false, false, false);
-    for seed in [5u32, 55, 0x5050_5050, 0xFFFF_0000] {
-        let mut expected = Lcg(seed);
-        expected.raw();
-        let (w1, w2, w3) = mesh_weights(&mut expected);
-        assert!((w1 + w2 + w3 - 1.0).abs() < 1e-5);
+    for (seed, want) in [
+        (0x0000_0005, Vec3::new(0.7495757, 2.9908407, 0.0)),
+        (0x0000_0037, Vec3::new(1.8430963, 2.7030656, 0.0)),
+        (0x5050_5050, Vec3::new(1.8356371, 0.856522, 0.0)),
+        (0xFFFF_0000, Vec3::new(1.039092, 3.042988, 0.0)),
+    ] {
         let (p, _) = sample_volume(&v, &mut Lcg(seed));
-        let want =
-            Vec3::from_array(points[0]) * w1 + Vec3::from_array(points[1]) * w2 + Vec3::from_array(points[2]) * w3;
         assert_close!(p, want);
         assert!(p.x >= 0.0 && p.y >= 0.0 && p.x / 4.0 + p.y / 8.0 <= 1.0 + 1e-5, "{p:?}");
     }
@@ -332,20 +338,14 @@ fn the_meshs_weights_are_the_draws_over_their_sum() {
 fn on_the_mesh_the_normal_is_the_weighed_vertex_normals_unnormalised() {
     // The first triangle's corners: 0 and 1 are shared with the +y face, so their normals are (0, 1, 1) / sqrt 2;
     // 2's is +z.
-    let shared = Vec3::new(0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
     let mut shorter = false;
-    // The first start's triangle draw is 0; the others' as they come.
-    for start in [rewound(0x0000_5A5A, 1).0, 60, 600, 0x6000_0006, 0x0123_4567] {
-        let mut expected = Lcg(start);
-        let tri = expected.raw() as usize % 2;
-        let (w1, w2, w3) = mesh_weights(&mut expected);
-        let normals = if tri == 0 {
-            [shared, shared, Vec3::Z]
-        } else {
-            // The second triangle (0, 3, 1): 3's normal is +y.
-            [shared, Vec3::Y, shared]
-        };
-        let want = normals[0] * w1 + normals[1] * w2 + normals[2] * w3;
+    for (start, want) in [
+        (0xE9C8_3023, Vec3::new(0.0, 0.38101658, 0.84217775)),
+        (0x0000_003C, Vec3::new(0.0, 0.6391316, 0.735263)),
+        (0x0000_0258, Vec3::new(0.0, 0.8554617, 0.34894627)),
+        (0x6000_0006, Vec3::new(0.0, 0.6191623, 0.74353456)),
+        (0x0123_4567, Vec3::new(0.0, 0.77863526, 0.5344217)),
+    ] {
         let (_, n) = sample_volume(&mesh(&TENT, &TENT_INDICES, false, true, false), &mut Lcg(start));
         assert!((n - want).length() < 1e-5, "{n:?} against {want:?}");
         shorter |= n.length() < 0.99;

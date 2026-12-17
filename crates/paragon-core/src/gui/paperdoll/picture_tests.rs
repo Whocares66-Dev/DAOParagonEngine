@@ -89,51 +89,41 @@ fn update_character_portrait_0x007b2af0_keeps_a_folder_the_game_has() {
     );
 }
 
-/// SavePortraitImage 0x007F3AB0 from 0x007B2B76: the paper creature's portrait renderer queues
-/// `<players><folder>\<folder>_portrait.png` (the suffix 0x00B21CA4) in format 3, PNG (0x007F3C5E).
+/// UpdateCharacterPortrait (0x007B2AF0) asks each renderer independently.
+/// SavePortraitImage (0x007F3AB0) queues the portrait PNG and 0x007B2CB7 queues the figure JPG.
 #[test]
-fn update_character_portrait_0x007b2af0_asks_the_portrait_as_a_png() {
-    let (answer, ..) = portrait(Some("Tabris"), true, true, false, true);
-    assert_eq!(
-        answer.portrait,
-        Some(Request {
-            path: file("Tabris", &format!("Tabris{PORTRAIT_FILE_SUFFIX}.png")),
-            format: ImageFormat::Png,
-        })
-    );
-    assert_eq!(PORTRAIT_FILE_SUFFIX, "_portrait");
-}
-
-/// 0x007B2B63 taken: a paper creature with no portrait renderer has no portrait asked for, and the figure's picture
-/// is asked for all the same.
-#[test]
-fn update_character_portrait_0x007b2af0_no_portrait_renderer_asks_no_portrait() {
-    let (answer, ..) = portrait(Some("Tabris"), true, false, true, true);
-    assert_eq!(answer.portrait, None);
-    assert!(answer.screenshot.is_some());
-}
-
-/// 0x007B2C94 to 0x007B2D22: the screenshot paperdoll's renderer queues `<players><folder>\<folder>.jpg`
-/// (0x00B06A64) in format 4, JPG (0x007B2CB7).
-#[test]
-fn update_character_portrait_0x007b2af0_asks_the_figure_as_a_jpg() {
-    let (answer, ..) = portrait(Some("Mahariel"), true, false, true, true);
-    assert_eq!(
-        answer.screenshot,
-        Some(Request {
-            path: file("Mahariel", "Mahariel.jpg"),
-            format: ImageFormat::Jpg,
-        })
-    );
-}
-
-/// 0x007B2C9B taken: with no screenshot paperdoll (+0x30C null) no `.jpg` is asked for, with a portrait or without.
-#[test]
-fn update_character_portrait_0x007b2af0_no_screenshot_paperdoll_asks_no_jpg() {
-    for portrait_renderer in [false, true] {
-        let (answer, ..) = portrait(Some("Mahariel"), true, portrait_renderer, false, true);
-        assert_eq!(answer.screenshot, None);
-        assert_eq!(answer.portrait.is_some(), portrait_renderer);
+fn character_picture_requests_follow_the_available_renderers() {
+    for (folder, portrait_renderer, screenshot_paperdoll, png, jpg) in [
+        ("Tabris", true, false, Some("Tabris_portrait.png"), None),
+        ("Tabris", false, true, None, Some("Tabris.jpg")),
+        ("Mahariel", false, true, None, Some("Mahariel.jpg")),
+        ("Mahariel", false, false, None, None),
+        ("Mahariel", true, false, Some("Mahariel_portrait.png"), None),
+        (
+            "Mahariel",
+            true,
+            true,
+            Some("Mahariel_portrait.png"),
+            Some("Mahariel.jpg"),
+        ),
+    ] {
+        let (answer, ..) = portrait(Some(folder), true, portrait_renderer, screenshot_paperdoll, true);
+        assert_eq!(
+            answer.portrait,
+            png.map(|name| Request {
+                path: file(folder, name),
+                format: ImageFormat::Png,
+            }),
+            "{folder} {portrait_renderer} {screenshot_paperdoll}"
+        );
+        assert_eq!(
+            answer.screenshot,
+            jpg.map(|name| Request {
+                path: file(folder, name),
+                format: ImageFormat::Jpg,
+            }),
+            "{folder} {portrait_renderer} {screenshot_paperdoll}"
+        );
     }
 }
 
@@ -156,7 +146,7 @@ fn update_char_gen_screenshot_0x007c0190_does_nothing_with_no_paper_creature() {
         draws += 1;
         0
     });
-    assert!(!asked);
+    assert!(asked.is_none());
     assert!(doll.screenshot.is_none());
     assert_eq!((index, draws), (7, 0));
 }
@@ -171,19 +161,20 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
     let mut doll = Paperdoll::new(|| 0);
     assert!(doll.screenshot.is_none(), "0x007C0141: none as constructed");
     let mut index = 12;
-    assert!(doll.update_char_gen_screenshot(true, &mut index, || 0));
-    let screenshot = doll.screenshot.as_ref().expect("made");
+    let screenshot = doll.update_char_gen_screenshot(true, &mut index, || 0).expect("made");
     assert_eq!(screenshot.target, "CharGenScreenshot12");
-    assert_eq!(screenshot.target, format!("{CHAR_GEN_SCREENSHOT_NAME}12"));
     assert_eq!(index, 13);
 
     let mut doll = Paperdoll::new(|| 0);
     let (mut index, mut draws) = (0, 0);
     for _ in 0..3 {
-        assert!(doll.update_char_gen_screenshot(true, &mut index, || {
-            draws += 1;
-            0
-        }));
+        assert!(
+            doll.update_char_gen_screenshot(true, &mut index, || {
+                draws += 1;
+                0
+            })
+            .is_some()
+        );
     }
     assert_eq!(doll.screenshot.as_ref().expect("made").target, "CharGenScreenshot0");
     assert_eq!((index, draws), (1, 1), "later calls keep the one paperdoll");
@@ -192,7 +183,7 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
     let names: Vec<String> = (0..3)
         .map(|_| {
             let mut doll = Paperdoll::new(|| 0);
-            doll.update_char_gen_screenshot(true, &mut index, || 0);
+            doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
             doll.screenshot.expect("made").target
         })
         .collect();
@@ -209,11 +200,13 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
 fn update_char_gen_screenshot_0x007c0190_constructs_the_second_paperdoll() {
     let mut doll = Paperdoll::new(|| 0);
     let (mut index, mut draws) = (0, 0);
-    doll.update_char_gen_screenshot(true, &mut index, || {
-        draws += 1;
-        45
-    });
-    let second = &doll.screenshot.as_ref().expect("made").doll;
+    let second = &doll
+        .update_char_gen_screenshot(true, &mut index, || {
+            draws += 1;
+            45
+        })
+        .expect("made")
+        .doll;
     assert_eq!(draws, 1);
     assert_eq!(second.position, Vec3::ZERO);
     assert_eq!(second.orientation, Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
@@ -228,16 +221,15 @@ fn update_char_gen_screenshot_0x007c0190_constructs_the_second_paperdoll() {
 fn update_char_gen_screenshot_0x007c0190_draws_the_scene_once_a_call() {
     let mut doll = Paperdoll::new(|| 0);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
-    let screenshot = doll.screenshot.as_mut().expect("made");
+    let screenshot = doll.update_char_gen_screenshot(true, &mut index, || 0).expect("made");
     assert!(screenshot.is_active());
     screenshot.clear_draw_flag();
     assert!(!screenshot.is_active(), "+0x10 is clear: drawn once, not each frame");
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
+    doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
     assert!(doll.screenshot.as_ref().expect("kept").is_active());
     // A call with no paper creature leaves the flag as it is.
     doll.screenshot.as_mut().expect("kept").clear_draw_flag();
-    doll.update_char_gen_screenshot(false, &mut index, || 0);
+    assert!(doll.update_char_gen_screenshot(false, &mut index, || 0).is_none());
     assert!(!doll.screenshot.as_ref().expect("kept").is_active());
 }
 
@@ -257,8 +249,10 @@ fn update_char_gen_screenshot_0x007c0190_target_is_256_by_512_cleared_transparen
 fn update_char_gen_screenshot_0x007c0190_frames_the_figure_in_the_middle() {
     let mut doll = Paperdoll::new(|| 0);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
-    let camera = doll.screenshot.as_ref().expect("made").camera();
+    let camera = doll
+        .update_char_gen_screenshot(true, &mut index, || 0)
+        .expect("made")
+        .camera();
     let stage = target_of(Vec3::ZERO, 0, None).expect("preset 0 has a target");
     assert_eq!(camera.orientation, stage.orientation);
     assert_eq!(camera.pivot, stage.pivot);
@@ -278,7 +272,7 @@ fn update_char_gen_screenshot_0x007c0190_gives_update_character_portrait_its_jpg
     let (before, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
     assert_eq!(before.screenshot, None);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
+    doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
     let (after, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
     assert_eq!(after.screenshot.expect("asked").format, ImageFormat::Jpg);
 }

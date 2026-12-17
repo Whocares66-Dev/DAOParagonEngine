@@ -39,7 +39,7 @@ pub const ALLPASS: [usize; 2] = [142, 107];
 pub const REFRESH_EVERY: usize = 256;
 
 fn shelf_coeff(hf_reference: f32) -> f32 {
-    1.0 - (-2.0 * std::f32::consts::PI * hf_reference / RATE).exp()
+    1.0 - f64::from(-std::f32::consts::TAU * hf_reference / RATE).exp() as f32
 }
 
 fn normalized_tap_gains() -> [f32; TAPS.len()] {

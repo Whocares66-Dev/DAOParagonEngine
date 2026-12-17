@@ -12,45 +12,40 @@ pub(super) const GUI_INVENTORY: i32 = 8;
 pub(super) const GUI_LEVEL_UP: i32 = 46;
 pub(super) const GUI_TACTICS: i32 = 23;
 
-/// The training event a scene raises after EVENT_TYPE_GUI_OPENED, to the player's object
-/// (`ShowScene`, 0x0060AEB0, DAOLib dev/GUI.md): the inventory's unless it is a container view, the level-up's,
-/// the tactics'.
-pub(in crate::gui) fn training_event(scene: i32, container: bool) -> Option<i32> {
-    match scene {
-        GUI_INVENTORY if !container => Some(TRAINING_GUI_INVENTORY_OPENED),
-        GUI_LEVEL_UP => Some(TRAINING_GUI_LEVELUP_OPENED),
-        GUI_TACTICS => Some(TRAINING_GUI_TACTICS_OPENED),
-        _ => None,
-    }
-}
-
-/// The int 0 of EVENT_TYPE_GUI_OPENED: the scene's id, except the inventory (8) as a container's view, which sends 2
-/// (`ShowScene` 0x0060AEB0, GUI.md).
-pub(in crate::gui) fn gui_opened_int(scene: i32, container: bool) -> i32 {
-    if scene == GUI_INVENTORY && container { 2 } else { scene }
-}
-
-/// A GUI scene has been shown: the one place a screen opening is told to the scripts. The host calls this where its
+/// `GUI::DragonAgeGUISystem::ShowScene` (0x0060AEB0). The host handles the movie's OnShow
+/// ([`crate::gui::full_screen::FullScreenStack::show`] for a full-screen scene) and calls this when the
 /// screen goes up (the engine's `ShowScene(id)`, 0x0060AEB0, which every opening goes through: a script's
 /// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already
 /// shown; otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's
 /// board), delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the
 /// event's field +4 the module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial
 /// control ([`send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8
-/// ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
+/// (0x0060B042). The event payload comes from `gui_opened_event::show_scene`. Returns whether it was raised.
 pub fn gui_opened(game: &mut Game<'_>, scene: i32, container: bool) -> bool {
     if scene < 0 || !game.world.interface_mut().gui_shown.insert(scene) {
         return false;
     }
     let module = game.world.module();
-    let e = gui_opened_event::show_scene(module, super::gui_opened_int(scene, container));
+    if game.world.get(module).is_none() {
+        return false;
+    }
+    let (id, training) = match scene {
+        GUI_INVENTORY if container => (2, None),
+        GUI_INVENTORY => (scene, Some(TRAINING_GUI_INVENTORY_OPENED)),
+        GUI_LEVEL_UP => (scene, Some(TRAINING_GUI_LEVELUP_OPENED)),
+        GUI_TACTICS => (scene, Some(TRAINING_GUI_TACTICS_OPENED)),
+        _ => (scene, None),
+    };
+    let e = gui_opened_event::show_scene(module, id);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
         game.print(format!("GUI_OPENED {scene}: {error}"));
     }
     // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at
     // 0x0060AEB0's tail), so only a training step waiting for it hears it, on the controlled creature.
-    if let Some(kind) = super::training_event(scene, container) {
-        send_training_event(game, kind, None);
+    if let Some(kind) = training
+        && game.world.get(game.world.module()).is_some()
+    {
+        send_training_event(game, kind, 0);
     }
     true
 }
@@ -91,6 +86,7 @@ pub fn changes_hero(message: &str) -> bool {
     matches!(
         message.split_once(' ').map_or(message, |(name, _)| name),
         "GUICharGen.CharGenStart"
+            | "Paperdoll.UpdatePaperDollFromSeededCharacter"
             | "GUICharGen.CharGenSelectGender"
             | "GUICharGen.CharGenSelectRace"
             | "GUICharGen.CharGenSelectClass"

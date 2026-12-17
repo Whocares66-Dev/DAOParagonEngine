@@ -88,10 +88,6 @@ const COLLISION_DATA: u32 = 3745;
 pub const MIN_CELL_SIZE: f32 = 0.01;
 /// Metres a height step: a sixteenth, as 0x00A492D0 converts a cell's height.
 pub const HEIGHT_UNIT: f32 = 1.0 / 16.0;
-/// The squared length at or under which `Vector3::Normalized` (0x00451A30) gives [`UNIT_X`] (0x00AE7094).
-const SHORT_SQUARED: f32 = 1e-6;
-/// What a normal written too short to turn into one is kept as.
-const UNIT_X: Point = [1.0, 0.0, 0.0];
 /// The block a direction leads to, as 0x00A4AB80 steps: a column and a row.
 pub const STEPS: [[i64; 2]; 8] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
@@ -143,7 +139,8 @@ pub struct Grid {
     /// NaN.
     pub padding: f32,
     pub base: Point,
-    /// Of unit length; (1, 0, 0) for one written too short to turn into one.
+    /// As written; `Grid::SetNormal` (0x00A48F70) makes it a unit with `Vector3::Normalized` (0x00451A30), the math
+    /// crate's, where a grid is built from it.
     pub normal: Point,
     /// A byte a cell, row by row.
     pub cells: Vec<u8>,
@@ -178,7 +175,7 @@ impl Grid {
             clearance: area.f32(CLEARANCE).unwrap_or(0.0),
             padding: area.f32(PADDING).filter(|p| !p.is_nan()).unwrap_or(written_cell * 0.5),
             base: point(area, BASE),
-            normal: normalized(point(area, NORMAL)),
+            normal: point(area, NORMAL),
             cells: area.list_bytes(CELLS, Type::U8).unwrap_or_default().to_vec(),
             heights: area
                 .list_bytes(HEIGHTS, Type::S16)
@@ -260,17 +257,6 @@ pub fn patches(pwk: &[u8]) -> Result<Vec<Grid>, ReadError> {
                 .map(|state| state.child(GRID_AREA).map_or_else(Grid::default, |a| Grid::of(&a)))
                 .collect()
         }))
-}
-
-/// `Vector3::Normalized` (0x00451A30): [`UNIT_X`] where the squared length is at most [`SHORT_SQUARED`], else the
-/// vector over its length.
-fn normalized(v: Point) -> Point {
-    let squared = (v[0] * v[0]) + (v[1] * v[1]) + (v[2] * v[2]);
-    if squared <= SHORT_SQUARED {
-        return UNIT_X;
-    }
-    let inverse = 1.0 / squared.sqrt();
-    [v[0] * inverse, v[1] * inverse, v[2] * inverse]
 }
 
 #[cfg(test)]

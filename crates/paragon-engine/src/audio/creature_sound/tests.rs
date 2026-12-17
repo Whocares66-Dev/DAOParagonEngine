@@ -14,68 +14,32 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::rules;
 use crate::world::level::Install;
 
-/// `ForScript_PlaySound` 0x005BC7F0 returns at once on a path of length 0 (0x005BC819): no instance, nothing
-/// played.
+/// ForScript_PlaySound (0x005BC7F0) rejects an empty path and destroys an unresolved instance (0x005BC90F).
 #[test]
-fn for_script_play_sound_plays_nothing_for_an_empty_path() {
-    let mut m = test_mixer();
+fn invalid_script_sounds_start_nothing() {
     let listener = Listener::default();
-    assert!(
-        start_event(
-            &mut m,
-            &listener,
-            "",
-            Vec3::ZERO,
-            true,
-            false,
-            crate::audio::mixer::EventOwner::Manager,
-            false,
-            &[],
-            "test"
-        )
-        .is_empty()
-    );
-    assert!(m.take_music_orders().is_empty());
-}
-
-/// An event the bank does not hold fails `Resolve` (0x005BA530, the JZ at 0x005BC874): the instance is destroyed
-/// (0x005BC90F) and nothing plays, with a position or without one.
-#[test]
-fn for_script_play_sound_plays_nothing_for_an_event_that_does_not_resolve() {
-    let mut m = test_mixer();
-    let listener = Listener::default();
-    let path = "no_project/no_group/no_event";
-    assert!(
-        start_event(
+    let missing = "no_project/no_group/no_event";
+    for (path, position, spatial) in [
+        ("", Vec3::ZERO, true),
+        (missing, Vec3::new(1.0, 2.0, 3.0), true),
+        (missing, listener.at, false),
+    ] {
+        let mut m = test_mixer();
+        let voices = start_event(
             &mut m,
             &listener,
             path,
-            Vec3::new(1.0, 2.0, 3.0),
-            true,
+            position,
+            spatial,
             false,
             crate::audio::mixer::EventOwner::Manager,
             false,
             &[],
-            "test"
-        )
-        .is_empty()
-    );
-    assert!(
-        start_event(
-            &mut m,
-            &listener,
-            path,
-            listener.at,
-            false,
-            false,
-            crate::audio::mixer::EventOwner::Manager,
-            false,
-            &[],
-            "test"
-        )
-        .is_empty()
-    );
-    assert!(m.take_music_orders().is_empty());
+            "test",
+        );
+        assert!(voices.is_empty(), "{path:?}, spatial={spatial}");
+        assert!(m.take_music_orders().is_empty());
+    }
 }
 
 /// `ActionSound::ActionSound` (0x007DA670): a cut's sound action whose event the bank does not resolve (`Resolve`
@@ -271,8 +235,8 @@ fn hold_four(mixer: &mut Mixer, voice: &mut CreatureEmitter) -> [VoiceId; 5] {
     let voices = std::array::from_fn(|_| test_voice(mixer, Vec3::ZERO));
     voice.body.push(voices[0]);
     voice.weapon.push(voices[1]);
-    voice.feet[0].push(voices[2]);
-    voice.foley[1].push(voices[3]);
+    voice.feet[0] = Some(voices[2]);
+    voice.foley[1] = Some(voices[3]);
     voices
 }
 
@@ -478,7 +442,7 @@ fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_re
     let mut state = emitter(&mut app, entity);
     state.body.push(body);
     state.weapon.push(weapon);
-    state.feet[1].push(foot);
+    state.feet[1] = Some(foot);
     turn(&mut app, entity);
     step(&mut app);
     let expected = Vec3::new(10.0, 20.0, height * 0.5);
@@ -617,10 +581,10 @@ fn flush_transform_to_instances_0x005b7710_moves_a_3d_sound_and_no_other() {
     let held = test_voice(&mut mixer, Vec3::ZERO);
     let flat = mixer.play(test_spec());
     let to = Vec3::new(1.0, 2.0, 3.0);
-    mixer.set_at(held, to);
-    mixer.set_at(flat, to);
+    mixer.place_event(held, to, None);
+    mixer.place_event(flat, to, None);
     let ended: VoiceId = 9999;
-    mixer.set_at(ended, to);
+    mixer.place_event(ended, to, None);
     assert_eq!(mixer.place_and_preset(held).expect("alive").0, Some(to));
     assert_eq!(mixer.place_and_preset(flat).expect("alive").0, None);
     assert!(mixer.place_and_preset(ended).is_none());
@@ -639,10 +603,10 @@ fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_
     let mut mixer = app.world_mut().resource_mut::<Mixer>();
     let [left, right, foley_a, foley_b, body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
     let mut state = emitter(&mut app, entity);
-    state.feet[0].push(left);
-    state.feet[1].push(right);
-    state.foley[0].push(foley_a);
-    state.foley[1].push(foley_b);
+    state.feet[0] = Some(left);
+    state.feet[1] = Some(right);
+    state.foley[0] = Some(foley_a);
+    state.foley[1] = Some(foley_b);
     state.body.push(body);
     state.weapon.push(weapon);
     step(&mut app);
@@ -827,7 +791,7 @@ fn emitter(app: &mut App, entity: Entity) -> Mut<'_, CreatureEmitter> {
 #[test]
 fn first_clip_events_share_state_and_stop_all_sees_them_in_the_same_frame() {
     let (mut app, entity) = emitter_app(empty_install(), false);
-    crate::audio::effect_sounds::cache_test_sound(app.world().resource::<Mixer>());
+    crate::audio::mixer::tests::cache_test_sound(app.world().resource::<Mixer>());
     app.init_resource::<Time<Real>>()
         .init_resource::<Listener>()
         .add_message::<ClipSound>()
@@ -864,12 +828,11 @@ fn lost_drawing_and_replacement_drop_only_emitter_bookkeeping() {
     let voice = held_on_body(&mut app, drawing);
     app.world_mut()
         .entity_mut(drawing)
-        .insert((BodyReverb("hall".into()), super::emitters::HeardAt(default())))
+        .insert(BodyReverb("hall".into()))
         .remove::<crate::scripting::Draws>();
     step(&mut app);
     assert!(app.world().get::<CreatureEmitter>(drawing).is_none());
     assert!(app.world().get::<BodyReverb>(drawing).is_none());
-    assert!(app.world().get::<super::emitters::HeardAt>(drawing).is_none());
     let replacement = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, Transform::IDENTITY);
     assert!(app.world().get::<CreatureEmitter>(replacement).is_none());
     let next = held_on_body(&mut app, replacement);
@@ -878,5 +841,69 @@ fn lost_drawing_and_replacement_drop_only_emitter_bookkeeping() {
     let mixer = app.world().resource::<Mixer>();
     for id in [voice, next] {
         assert!(mixer.alive(id) && !mixer.is_stopping(id));
+    }
+}
+
+/// InitMembers (0x006B4070) attaches the movement instances before any foot falls.
+/// SetReverbPresetName (0x005B76B0) reaches them even when idle, and the next
+/// PlayMovementSoundInstance (0x006AA940) starts the foot's sound on that instance.
+#[test]
+fn idle_movement_slot_keeps_reverb() {
+    use paragon_core::ai::pathfinding::grid::{Grid, WalkGrid};
+    use paragon_data::placeable_types::InstallPlaceableTypes;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, entity) = emitter_app(install.clone(), false);
+    let creature = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let area = rules::rules(app.world()).place(creature).unwrap().area;
+    let stone = WalkGrid::new(Grid {
+        columns: 1,
+        rows: 1,
+        cell_size: 50.0,
+        cells: vec![0],
+        heights: vec![0],
+        sounds: vec![5],
+        ..default()
+    });
+    rules::rules_mut(app.world_mut()).set_walk_grid(area, stone, Arc::new(InstallPlaceableTypes::new(install.clone())));
+    app.world_mut().resource_mut::<Mixer>().bank = Arc::new(crate::audio::soundbank::SoundBank::from_install(install));
+    app.insert_resource(crate::world::level::ShownArea(Some(area)))
+        .init_resource::<Time<Real>>()
+        .init_resource::<Listener>()
+        .add_message::<ClipSound>()
+        .add_systems(Update, clip_sounds.after(update_sound_emitters));
+    turn(&mut app, entity);
+    step(&mut app);
+    assert_eq!(app.world().get::<BodyReverb>(entity).unwrap().0, "cave");
+    app.world_mut().write_message(ClipSound {
+        entity,
+        id: 14,
+        clip: "walk".into(),
+        text: "Right|Scuff".into(),
+        weight: 1.0,
+    });
+    step(&mut app);
+    let emitter = app.world().get::<CreatureEmitter>(entity).expect("foot down");
+    let foot = *emitter.feet.iter().flatten().next().expect("stone scuff");
+    assert_eq!(
+        app.world().resource::<Mixer>().place_and_preset(foot).unwrap().1,
+        "cave"
+    );
+}
+
+#[test]
+fn voice_playback_obeys_the_same_music_group_rule_as_other_instances() {
+    use crate::audio::mixer::tests::event_named;
+
+    for (path, allowed) in [("music/theme/main", false), ("music/cutscene/switch", true)] {
+        let mut mixer = test_mixer();
+        let mut event = event_named(path, &["#duck:movement,1,0,1,-6"]);
+        Arc::make_mut(&mut event.fev).events[0].event.category = "music".into();
+        mixer.bank.cache_test_project("music", event.fev);
+        let event = mixer.bank.event(path).expect("the theme can load both events");
+        let voice = start_voice(&mut mixer, &Listener::default(), Some(&event), Vec3::ZERO, "");
+        assert_eq!(voice.is_some(), allowed, "{path}");
     }
 }

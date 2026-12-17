@@ -63,10 +63,10 @@ impl PoseTimer {
         }
     }
 
-    /// `ApplyFollowerAniHack` (0x007E33C0) for an actor it strips: no pose and none before (0x007E360C, 0x007E3612),
-    /// the entering and transition clips' names emptied (0x007E366B, 0x007E367B), the length and start 0 (0x007E3682,
-    /// 0x007E3690) and the rate [`HACKED_POSE_RATE`]; its loop is the entry's idle. It also sets +0x4DF (0x007E345C),
-    /// which leaves the bind's transition out ([`Self::update_pose_transition`]).
+    /// Part of `ApplyFollowerAniHack` (0x007E33C0) for an actor it strips: no pose and none before (0x007E360C,
+    /// 0x007E3612), the entering and transition clips' names emptied (0x007E366B, 0x007E367B), the length and start 0
+    /// (0x007E3682, 0x007E3690) and the rate [`HACKED_POSE_RATE`]; its loop is the entry's idle. It also sets +0x4DF
+    /// (0x007E345C), which leaves the bind's transition out ([`Self::update_pose_transition`]).
     pub fn strip(&mut self) {
         *self = Self {
             rate: HACKED_POSE_RATE,

@@ -40,61 +40,62 @@ impl Vec2 {
         Vec3::new(self.x, self.y, z)
     }
 
-    /// `Vector3::Dot3` (0x008D8B60) with both z 0: y*y' + x*x'.
+    /// Ground-plane operations use the same three-component arithmetic as the exe.
+    #[inline]
+    fn on_ground(self) -> Vec3 {
+        self.extend(0.0)
+    }
+
+    /// The ground-plane projection of [`Vec3::dot`].
+    #[inline]
     pub fn dot(self, o: Self) -> f32 {
-        self.extend(0.0).dot(o.extend(0.0))
+        self.on_ground().dot(o.on_ground())
     }
 
-    /// The z of `Vector3::Cross` (0x00451AF0) of the two with z 0: o.y*x - o.x*y, as
-    /// `Vector3::SignedAngleBetweenRadians` takes it for the side one vector is on of another (0x004D4CD5 to
-    /// 0x004D4CE4). Over 0 where `o` is counterclockwise.
+    /// The z component of [`Vec3::cross`], positive for a counterclockwise turn (0x004D4CD5).
+    #[inline]
     pub fn cross(self, o: Self) -> f32 {
-        self.extend(0.0).cross(o.extend(0.0)).z
+        self.on_ground().cross(o.on_ground()).z
     }
 
-    /// `Vector3::Normalized` (0x00451A30) of the vector with z 0, as `Vector3::AngleBetweenRadians` normalises its
-    /// copies (0x004D4C5B): the unit vector, (1, 0) for one whose squared length is 1e-6 or less.
+    /// [`Vec3::normalized`] on the ground, including its X-axis fallback.
+    #[inline]
     pub fn normalized(self) -> Self {
-        self.extend(0.0).normalized().xy()
+        self.on_ground().normalized().xy()
     }
 
-    /// `Vector3::LengthSquared2D` (0x004EADB0): y*y + x*x (`FADDP` at 0x004EADD7), plus the square of a zero z
-    /// (0x004EADD9), stored as a float.
+    /// `Vector3::LengthSquared2D` (0x004EADB0) takes the squared length with z zero.
+    #[inline]
     pub fn length_squared(self) -> f32 {
-        let (x, y) = (f64::from(self.x), f64::from(self.y));
-        (y * y + x * x) as f32
+        self.on_ground().length_squared()
     }
 
-    /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the
-    /// length on the ground (0x004EE5A0).
+    /// The horizontal [`Vec3::length`].
+    #[inline]
     pub fn length(self) -> f32 {
-        self.extend(0.0).length()
+        self.on_ground().length()
     }
 
-    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0): the difference in single precision (`SUBPS` at 0x004EAE05),
-    /// then dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
+    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0) squares the difference with z zero.
+    #[inline]
     pub fn distance_squared(self, o: Self) -> f32 {
-        let d = self - o;
-        let (x, y) = (f64::from(d.x), f64::from(d.y));
-        (x * x + y * y) as f32
+        self.on_ground().distance_squared(o.on_ground())
     }
 
-    /// `Math::Vector4f::Distance` (0x004519D0) with both z equal: the square root of [`Self::distance_squared`]'s sum.
+    /// The horizontal [`Vec3::distance`].
+    #[inline]
     pub fn distance(self, o: Self) -> f32 {
-        self.extend(0.0).distance(o.extend(0.0))
+        self.on_ground().distance(o.on_ground())
     }
 
     /// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `self` and one of `rb` about `b`
     /// meet on the ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355);
-    /// dy² + dx² is summed on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a
-    /// float (0x004EB37F); the radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389).
-    /// In when the stored sum is at most that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a
-    /// NaN is out.
+    /// dy² + dx² is summed on the x87 stack plus 0² (`FLDZ`, 0x004EB377) and stored (0x004EB37F), against the square of
+    /// the radii's sum (0x004EB365 to 0x004EB389). In when the sum is at most that square (`FCOMPP`, `TEST AH, 0x41`,
+    /// `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
     pub fn within_radius(self, ra: f32, b: Self, rb: f32) -> bool {
-        let (dx, dy) = (f64::from(self.x - b.x), f64::from(self.y - b.y));
-        let squared = (dy * dy + dx * dx) as f32;
-        let reach = f64::from(ra) + f64::from(rb);
-        f64::from(squared) <= reach * reach
+        let reach = ra + rb;
+        self.distance_squared(b) <= reach * reach
     }
 }
 
@@ -152,19 +153,18 @@ impl MulAssign<f32> for Vec2 {
 mod tests {
     use super::*;
 
-    /// Each operation is the exe's three-component one with z 0: the same bits.
+    /// Ground operations drop z (0x004EADF0), including the dot (0x008D8B60).
     #[test]
-    fn each_operation_is_vector3s_with_z_zero() {
-        let (a, b) = (Vec2::new(3.0e-1, 1.0e4), Vec2::new(-7.5, 2.25));
-        let (a3, b3) = (a.extend(0.0), b.extend(0.0));
-        assert_eq!(a.dot(b).to_bits(), a3.dot(b3).to_bits());
-        assert_eq!(a.length().to_bits(), a3.length().to_bits());
-        assert_eq!(a.distance(b).to_bits(), a3.distance(b3).to_bits());
-        assert_eq!(a.distance_squared(b).to_bits(), a3.distance_squared(b3).to_bits());
-        assert_eq!((a + b).extend(0.0), a3 + b3);
-        assert_eq!((a - b).extend(0.0), a3 - b3);
-        assert_eq!((a * 3.0).extend(0.0), a3 * 3.0);
-        assert_eq!((-a).extend(0.0), -a3);
+    fn ground_operations_use_both_coordinates() {
+        let (a, b) = (Vec2::new(0.3, 1.0e4), Vec2::new(-7.5, 2.25));
+        assert_eq!(a.dot(b), 22_497.75);
+        assert_eq!(a.length(), 10_000.0);
+        assert_eq!(a.distance(b).to_bits(), 0x461C_3703);
+        assert_eq!(a.distance_squared(b).to_bits(), 0x4CBE_A630);
+        assert_eq!((a + b).extend(0.0), Vec3::new(-7.2, 10_002.25, 0.0));
+        assert_eq!(a - b, Vec2::new(7.8, 9997.75));
+        assert_eq!(a * 3.0, Vec2::new(0.900_000_04, 30_000.0));
+        assert_eq!(-a, Vec2::new(-0.3, -10_000.0));
     }
 
     /// 0x00451A30 and 0x00451AF0 on the ground: no direction is (1, 0), and the cross is over 0 counterclockwise.

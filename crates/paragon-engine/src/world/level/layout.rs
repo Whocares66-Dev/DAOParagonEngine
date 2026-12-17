@@ -8,7 +8,7 @@ use crate::world::level::lights::{
     LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets, room_lights,
     scene_layout,
 };
-use crate::world::level::loader::{ascii_lowercase, read_rooms_with, room_id, room_ids};
+use crate::world::level::loader::{read_rooms_with, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::prepared::{ModelChunkFlags, PreparedBatch, prepare_model_batch};
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
@@ -16,6 +16,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
+use paragon_formats::ascii_lowercase;
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 

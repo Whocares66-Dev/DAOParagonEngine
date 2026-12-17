@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::fixture::{F, gff3};
 use paragon_core::world::state::object::ObjectType;
 
 /// The estate of #580, whose kitchen door (`genip_door_fer_lrg2`, a `genip_door_fer_lrg` of appearance 7) a
@@ -322,6 +323,14 @@ fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() 
     };
     let models = placeable_models(&install, &restored);
     let (_, finish) = make_area_contents(&mut world, &env, &restored, &looks, &models, Some(&drawn));
+    // LoadTemplate (0x006A27B0) read Anora's .utc once, even though the saved resref carries its suffix.
+    let object = world.get(SAVED_ANORA_ID).unwrap();
+    assert_eq!(object.resref, format!("{}.utc", anora.template));
+    let row = looks[0].as_ref().unwrap().appearance;
+    assert_eq!(world.creature(SAVED_ANORA_ID).unwrap().first_appearance, Some(row));
+    let look = crate::world::level::creature_spawn::creature_look(&install, &world, SAVED_ANORA_ID).unwrap();
+    assert_eq!(look.appearance, row);
+    assert!(look.equipment.iter().any(|item| item.template == GOWN));
     let worn = finish
         .iter()
         .find_map(|f| match f {
@@ -336,4 +345,205 @@ fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() 
         "her gown, as saved"
     );
     assert_eq!(worn, crate::creature::character::worn_items(&world, SAVED_ANORA_ID));
+}
+
+/// When an area's placeable has no model, its load shall make it all the same: it is in the area under its tag, its
+/// state applied at once (its state's idle asked), and it hears SPAWN at its first entry. [CCPlaceable::LoadFromAreaInstance
+/// 0x0074EFE0; CCPlaceable::FinishLoad 0x007528D0: `ForScript_SetPlaceableState(state, 1)` where no model is loading;
+/// CCArea::ReadPlaceableList]
+#[test]
+fn an_areas_placeable_with_no_model_is_made_and_takes_its_state_at_once() {
+    use paragon_core::world::objects::placeable::Look;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut gate = Area::read(&install, ESTATE)
+        .unwrap()
+        .placeables
+        .into_iter()
+        .find(|p| p.tag == KITCHEN_DOOR)
+        .unwrap();
+    // The body bag's template, whose appearance names no model.
+    gate.template = "gen_ip_bodybag".into();
+    gate.tag = "gate".into();
+    let mut world = RulesWorld::default();
+    let area_object = make_area_object(
+        &mut world,
+        &Area {
+            tag: "yard".into(),
+            ..default()
+        },
+    );
+    let cache = ScriptCache::default();
+    let env = ContentsEnv {
+        install: &install,
+        script_cache: &cache,
+        area_object,
+    };
+    let models = placeable_models(
+        &install,
+        &Area {
+            placeables: vec![gate.clone()],
+            ..default()
+        },
+    );
+    assert_eq!(models, [None]);
+    placeables::make_placeables(&mut world, &env, &[gate], &models, None, None, &mut Vec::new());
+    world.enter_waiting_objects(&[area_object], &InstallData::new(&install, None));
+    let gate = world.by_tag("gate", 0).expect("the placeable is made");
+    let placeable = world.placeable(gate).unwrap();
+    assert!(placeable.no_model);
+    assert!(
+        matches!(placeable.look(), Some((_, Look::Idle { .. }))),
+        "{:?}",
+        placeable.look()
+    );
+    let spawn = paragon_core::scripting::event_types::spawn::KIND;
+    assert!(std::iter::from_fn(|| world.next_due_to()).any(|(to, q)| to == gate && q.event.kind == spawn));
+}
+
+/// An area of the fixtures' own install: its `.are` of `fields` (its Layout and Tag added) and the files given.
+fn fixture_area(files: Vec<(&str, Vec<u8>)>, mut fields: Vec<(&'static str, F)>) -> (Arc<Index>, Area) {
+    let dir = std::env::temp_dir().join(format!("paragon-area-fixtures-{}", std::process::id()));
+    let install = Arc::new(Index::build(&dir, None, None).unwrap());
+    fields.extend([("Layout", F::Str("yard")), ("Tag", F::Str("yard"))]);
+    install.add_virtual_file("fixtures", "yard.are", gff3(*b"ARE ", fields));
+    for (name, bytes) in files {
+        install.add_virtual_file("fixtures", name, bytes);
+    }
+    let area = Area::read(&install, "yard").unwrap();
+    (install, area)
+}
+
+/// An area's own sound object shall be made under the id its SoundList entry carries as a DWORD, and one whose id is
+/// none or not a DWORD under a new one. [CCArea::ReadSoundList 0x0067DA40: `ReadFieldDWORD` 0x00A36FE0 with the
+/// default 0xFFFFFFFF, the id `CCSoundObject`'s constructor takes]
+#[test]
+fn an_areas_sound_objects_take_the_dword_ids_their_entries_carry() {
+    const ID: u32 = 0x0004_0009;
+    const INT_ID: i32 = 0x0005_0000;
+    let sound = |tag, id| {
+        let mut fields = vec![("Tag", F::Str(tag)), ("Sound", F::Str("amb_wind"))];
+        fields.extend(id);
+        fields
+    };
+    let list = F::List(vec![
+        sound("wind", Some(("ObjectId", F::Dword(ID)))),
+        sound("rain", Some(("ObjectId", F::Int(INT_ID)))),
+        sound("hail", None),
+    ]);
+    let (install, area) = fixture_area(Vec::new(), vec![("SoundList", list)]);
+    let world = area_world(&install, &area);
+    assert_eq!(world.by_tag("wind", 0), Some(ID));
+    for tag in ["rain", "hail"] {
+        let made = world.by_tag(tag, 0).expect("made under a new id");
+        assert!(made != ID && made != INT_ID as u32, "{tag}: {made:#x}");
+    }
+}
+
+/// When an area is made, fresh or from a save's struct, its object shall take its file's EventScripts: each
+/// EnabledEvents' EventId switched off on it, each EventListeners' record listening to it. [CCArea::ReadFromSave
+/// 0x006882C0: EnabledEvents into the switched-off set, EventListeners pushed, before ReadWaypointList]
+#[test]
+fn an_area_takes_its_files_switched_off_events_and_listeners() {
+    const ENTER: i32 = 8;
+    const HEARD: i32 = 9;
+    const LISTENER: u32 = 77;
+    let listener = vec![
+        ("EventType", F::Int(HEARD)),
+        ("OjbectList", F::List(vec![vec![("ObjectId", F::Int(LISTENER as i32))]])),
+    ];
+    let scripts = F::Struct(vec![
+        ("EnabledEvents", F::List(vec![vec![("EventId", F::Int(ENTER))]])),
+        ("EventListeners", F::List(vec![listener])),
+    ]);
+    let (_, mut area) = fixture_area(Vec::new(), vec![("EventScripts", scripts)]);
+    for saved in [None, Some(0x0007_0004)] {
+        area.saved_id = saved;
+        let mut world = RulesWorld::default();
+        let id = make_area_object(&mut world, &area);
+        assert!(
+            world.script_state(id).unwrap().disabled_events.contains(&ENTER),
+            "{saved:?}"
+        );
+        assert_eq!(world.listeners_of(id, HEARD), [LISTENER], "{saved:?}");
+    }
+}
+
+/// When an area's waypoint is made, its instance's VarTable shall be set over its variables, as any object's.
+/// [CCWayPoint::Load 0x007C4520: `CCObject::ReadFields` 0x0069AAD0 with flags 2, `ScriptVariableTable::ReadFromGff3`
+/// 0x00704240]
+#[test]
+fn a_waypoint_takes_its_instances_variables() {
+    let route = vec![("Name", F::Str("ROUTE")), ("Type", F::Byte(1)), ("Value", F::Int(7))];
+    let waypoint = vec![
+        ("Tag", F::Str("fork")),
+        ("XPosition", F::Float(1.0)),
+        ("VarTable", F::List(vec![route])),
+    ];
+    let (install, area) = fixture_area(Vec::new(), vec![("WaypointList", F::List(vec![waypoint]))]);
+    let world = area_world(&install, &area);
+    let fork = world.by_tag("fork", 0).expect("the waypoint is made");
+    assert_eq!(world.script_state(fork).unwrap().locals.ints.get("ROUTE"), Some(&7));
+}
+
+/// When an area's trigger has a Type and a template, it shall be made of its Type's class and take its template's
+/// script. [CCTrigger::Create 0x0067A690: case 2 a CCTriggerTrap; CCTrigger::Load 0x0079A1D0: the TemplateResRef
+/// loaded whatever the class]
+#[test]
+fn a_typed_trigger_is_its_types_class_and_takes_its_template() {
+    const TRAP: i32 = 2;
+    let template = gff3(*b"UTT ", vec![("EventScript", F::ResRef("alarm"))]);
+    let wire = vec![
+        ("Type", F::Int(TRAP)),
+        ("Tag", F::Str("tripwire")),
+        ("TemplateResRef", F::ResRef("wire")),
+    ];
+    let (install, area) = fixture_area(vec![("wire.utt", template)], vec![("TriggerList", F::List(vec![wire]))]);
+    let world = area_world(&install, &area);
+    let id = world.by_tag("tripwire", 0).expect("the trigger is made");
+    assert_eq!(world.trigger(id).unwrap().class.kind(), TRAP);
+    assert_eq!(world.script_state(id).unwrap().script, "alarm");
+}
+
+/// When an area's store is made, its StoreList struct shall be read over its template's by the same reader: each
+/// number it has replaces the template's, each row it lists is appended. [Store::LoadFromAreaStruct 0x007EB7F0:
+/// ReadFields with flags 2; Store::ReadFields 0x007EBDD0: MarkDown, MarkUp, StoreGold, MaxBuyPrice, WillNotBuy,
+/// WillOnlyBuy, StoreList]
+#[test]
+fn an_areas_store_reads_its_own_fields_over_its_templates() {
+    let base_item = |n| vec![vec![("BaseItem", F::Int(n))]];
+    let template = gff3(
+        *b"UTM ",
+        vec![
+            ("MarkUp", F::Int(100)),
+            ("MarkDown", F::Int(25)),
+            ("WillNotBuy", F::List(base_item(1))),
+        ],
+    );
+    let merchant = vec![
+        ("Tag", F::Str("seller")),
+        ("TemplateResRef", F::ResRef("merchant")),
+        ("MarkUp", F::Int(150)),
+        ("StoreGold", F::Int(250)),
+        ("MaxBuyPrice", F::Int(75)),
+        ("WillNotBuy", F::List(base_item(3))),
+    ];
+    let (install, area) = fixture_area(
+        vec![("merchant.utm", template)],
+        vec![("StoreList", F::List(vec![merchant]))],
+    );
+    let world = area_world(&install, &area);
+    let store = world
+        .store(world.by_tag("seller", 0).expect("the store is made"))
+        .unwrap();
+    let want = paragon_core::game::store::StoreFields {
+        markup: Some(150),
+        markdown: Some(25),
+        money: Some(250),
+        max_buy_price: Some(75),
+        will_not_buy: vec![1, 3],
+        will_only_buy: Vec::new(),
+    };
+    assert_eq!(store.fields(), want);
 }

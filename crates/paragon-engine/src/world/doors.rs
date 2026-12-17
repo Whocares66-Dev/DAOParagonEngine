@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use appearance::placeable_looks;
 pub use interaction::use_spot;
-pub(crate) use visibility::{FadePlaceables, fade_placeables, show_doors_for_scene};
+pub(crate) use visibility::{FadePlaceables, doors_on_show_roofs_for_scene, fade_placeables};
 
 pub(crate) fn register(app: &mut App) {
     app.add_observer(visibility::material_attached);
@@ -36,7 +36,7 @@ pub(crate) fn register(app: &mut App) {
     // are propagated.
     .add_systems(
         PostUpdate,
-        (show_doors_for_scene, fade_placeables)
+        (doors_on_show_roofs_for_scene, fade_placeables)
             .chain()
             .in_set(crate::camera::CameraFadeSystems)
             .after(TransformSystems::Propagate),

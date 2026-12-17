@@ -30,7 +30,15 @@ mod figure_tests {
 
         let [shown_look, hidden_look] = figures.map(|figure| app.world().get::<LookAt>(figure).unwrap().look.mode());
         assert_ne!(shown_look, Mode::Automatic);
-        assert_eq!(hidden_look, Mode::Automatic);
+        // Disable (0x006C9E60) changes the state immediately. The hidden creature has
+        // no turn step to finish returning to neutral, but still hears the next Enable.
+        assert_eq!(hidden_look, Mode::Returning);
+        rules::rules_mut(app.world_mut()).look_at(hidden).unwrap().enable();
+        app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
+        assert_eq!(
+            app.world().get::<LookAt>(figures[1]).unwrap().look.mode(),
+            Mode::Automatic
+        );
         for id in [shown, hidden] {
             assert!(rules::rules(app.world()).look_at_written(id).is_none());
         }

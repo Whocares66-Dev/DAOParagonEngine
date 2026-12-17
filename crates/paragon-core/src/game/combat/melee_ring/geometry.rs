@@ -2,6 +2,7 @@ use crate::game::combat::attack::reach::MELEE_REACH;
 use crate::math::{Quat, Vec2, Vec3};
 use crate::world::objects::shapes::touches_edge;
 use crate::world::state::object::place::Place as ObjectPlace;
+use paragon_math::polygon::point_in_triangle;
 
 /// The places of a ring and the degrees of each (the table at `0x00B230F8`).
 pub(super) const PLACES: usize = 40;
@@ -77,19 +78,12 @@ fn place_direction(centre: Vec3, radius: f32, place: usize) -> Vec2 {
 /// `MeleeRing::PlaceFacesAway` (0x007CB700): whether `place`'s direction ([`place_direction`] 0x007CB6B0, with the
 /// ring's stored `radius`) points away from `point`: the point less the ring's `centre` (`SUBPS` 0x007CB72D) made unit
 /// by `Vector3::Normalized` (0x007CB736; (1, 0, 0) within a millimetre of the centre), and the two's dot product below
-/// 0. The products are summed on the x87 stack unrounded, y*y' and x*x' first (0x007CB73B to 0x007CB74E), then z*z'
-/// (0x007CB750 to 0x007CB758; the decompile lists them in another order), and the sum stored as a float (0x007CB75A),
-/// so it is kept in `f64` here: a negative sum stays negative where float products could round it to 0. The place's
+/// 0. The dot sums y and x before z (0x007CB73B to 0x007CB75A). The place's
 /// direction has no z (its middle is at the centre's height, 0x007CB620), so its z product is a zero. The compare
 /// (`TEST AH, 0x5` then `JP` at 0x007CB76D) is true on less only; a NaN is false.
 fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> bool {
-    let [px, py, pz] = place_direction(centre, radius, place)
-        .extend(0.0)
-        .to_array()
-        .map(f64::from);
-    let [tx, ty, tz] = (point - centre).normalized().to_array().map(f64::from);
-    let dot = ((py * ty + px * tx) + pz * tz) as f32;
-    dot < 0.0
+    let dir = place_direction(centre, radius, place).extend(0.0);
+    dir.dot((point - centre).normalized()) < 0.0
 }
 
 /// A full turn in degrees, the `MeleeRing::WrapAngle` range's top (the 360 passed to `Angle::Wrap`, CALL 0x007CAD3D).
@@ -139,12 +133,12 @@ pub(super) fn ceil_to_place(degrees: f32) -> u32 {
 }
 
 /// `MeleeRing::ArcLength` (0x007CAD50): the degrees clockwise from `start` to `end`. Where the end is below the start
-/// (0x007CAD64..0x007CAD6B) it is `(360 - start) + end`, summed wider than a float and rounded to one once
+/// (0x007CAD64..0x007CAD6B) it is `(360 - start) + end`, rounding each operation to 24 bits
 /// (0x007CAD6D..0x007CAD75); else, equal ends, an end above, or either not a number (the unordered compare jumps too),
 /// it is `end - start` as a float (0x007CAD60), so equal ends are no arc and 0 to 360 is a whole turn.
 pub(super) fn arc_length(start: f32, end: f32) -> f32 {
     if end < start {
-        ((f64::from(FULL_TURN) - f64::from(start)) + f64::from(end)) as f32
+        FULL_TURN - start + end
     } else {
         end - start
     }
@@ -174,7 +168,7 @@ pub fn ring_facing(o: &ObjectPlace) -> f32 {
 /// [0x00AE7D70]` at 0x007CC2FE, the double [`RADIUS_PAD`] widens to), plus the attacker's personal space, plus its ring
 /// offset, summed on the x87 stack and stored as a float once (0x007CC313).
 pub(super) fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
-    ((f64::from(radius) - f64::from(RADIUS_PAD)) + f64::from(space) + f64::from(offset)) as f32
+    radius - RADIUS_PAD + space + offset
 }
 
 /// The places each side of the one under a creature of width `space` that its run takes on a ring whose stand radius is
@@ -182,8 +176,8 @@ pub(super) fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
 /// (`MeleeRing::RunFree` `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
 pub(super) fn run_half(centre: Vec3, radius: f32, space: f32, den: f32) -> i32 {
     // The width `MeleeRing::Claim` passes (0x007CC317..0x007CC320): the ring's radius over the stored stand radius,
-    // times the personal space, unrounded on the x87 stack and stored as a float.
-    let width = (f64::from(radius) / f64::from(den) * f64::from(space)) as f32;
+    // times the personal space.
+    let width = radius / den * space;
     // The run is 1 + 2m places (`uVar3 - 1 >> 1` of the claim's marking loop).
     (width_in_places(centre, radius, width) as i32 - RUN_CENTRE) / RUN_PER_COVERED
 }
@@ -260,12 +254,10 @@ pub(super) fn stand_point(
     if !near_ok {
         return None;
     }
-    // The share is taken on the x87 stack, the difference and product unrounded (0x007CBB3A, 0x007CBB42), and compared
-    // with the floor before it is stored as a float (0x007CBB4A, 0x007CBB5B): the floor unless it is below the share,
-    // so a share that is not a number gives the floor.
-    let share = f64::from(STAND_POINT_STEP_FRACTION) * (f64::from(far) - f64::from(near));
-    let step = if f64::from(STAND_POINT_MIN_STEP) < share {
-        share as f32
+    // A NaN share falls back to the minimum step (0x007CBB4A, 0x007CBB5B).
+    let share = STAND_POINT_STEP_FRACTION * (far - near);
+    let step = if STAND_POINT_MIN_STEP < share {
+        share
     } else {
         STAND_POINT_MIN_STEP
     };
@@ -293,20 +285,6 @@ fn point_fits(centre: Vec3, p: Vec2, fits: &dyn Fn(Vec2) -> Option<f32>) -> Opti
     (slope.abs() <= SLOPE_DEGREES).then_some(Vec3::new(p.x, p.y, z))
 }
 
-/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when
-/// `(p - a).cross(b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
-/// inside; only one winding can hold a point). The ring's places run clockwise from +Y, so centre, vertex, next vertex
-/// is the winding that does. Only a product below 0 is outside: a product that is not a number passes each test
-/// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). The products stay on
-/// the x87 stack unrounded: f64 here. Also `WalkGrid::triangle_clear`'s test (`Pathfinding::Grid::TriangleClear`
-/// 0x00A471E0, 0x00A47353).
-pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let d = |x: f32, y: f32| f64::from(x) - f64::from(y);
-    let cross = |o: Vec2, u: Vec2, v: Vec2| d(p.x, o.x) * d(v.y, u.y) - d(v.x, u.x) * d(p.y, o.y);
-    let holds = |x: f64| x >= 0.0 || x.is_nan();
-    holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
-}
-
 /// `MeleeRing::PlaceOfPoint` (0x007CAF60): the place under a point's [`bearing`] from the ring's centre, the point at
 /// the ring's height (every caller levels it first, `PointAtRingHeight` 0x007CAF30), floored to its place
 /// (`FloorToPlace` 0x007CAE30). `WrapAngle` is closed at 360, but no bearing gets there: the least angle below 0 that
@@ -318,7 +296,8 @@ pub(super) fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
 }
 
 /// The places a body at `point` covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`), `point` as `MarkPerceivedBody`
-/// (0x007CC870, [`Ring::mark_perceived_body`]) hands it, already put on the radius where it lay inside: none unless the
+/// (0x007CC870, [`super::Ring::mark_perceived_body`]) hands it, already put on the radius where it lay inside: none
+/// unless the
 /// point is, in x and y, within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre, the
 /// bound included (`0x004EB340`); else the place under its bearing and the ones up and down from it, each way until a
 /// place is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices)

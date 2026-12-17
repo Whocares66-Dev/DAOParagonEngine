@@ -159,8 +159,14 @@ fn a_rate_not_above_zero_bears_nothing() {
 #[test]
 fn a_burst_event_arms_the_named_burst_emitters_which_bear_once() {
     let emitters = [(1, "Sparks"), (0, "sparks"), (1, "smoke")];
-    assert_eq!(trigger_emitter_burst(emitters, "SPARKS").collect::<Vec<_>>(), [0]);
-    assert_eq!(trigger_emitter_burst(emitters, "").collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(
+        trigger_emitter_burst(emitters.into_iter().enumerate(), "SPARKS").collect::<Vec<_>>(),
+        [0]
+    );
+    assert_eq!(
+        trigger_emitter_burst(emitters.into_iter().enumerate(), "").collect::<Vec<_>>(),
+        [0, 2]
+    );
     let mut running = Running::new(burst(5.7, 10.0));
     assert_eq!(running.update(frame(0.1)), 0, "unarmed");
     running.sim.arm_burst();
@@ -386,9 +392,11 @@ fn a_target_pulls_and_one_that_kills_takes_a_particle_that_reaches_it() {
 fn births_lie_on_the_nodes_path_but_never_along_a_teleport() {
     let mut running = Running::new(continuous(100.0));
     running.update(at_x(0.1, 0.0));
-    running.update(at_x(0.1, 1.0));
-    assert!(!running.particles().is_empty());
-    for p in running.particles().iter().filter(|p| p.age == 0.0) {
+    assert_eq!(running.update(at_x(0.1, 1.0)), 10);
+    let young: Vec<_> = running.particles().iter().filter(|p| p.age == 0.0).collect();
+    assert_eq!(young.len(), 10);
+    assert!(young.iter().any(|p| 0.0 < p.position.x && p.position.x < 1.0));
+    for p in young {
         assert!((0.0..=1.0).contains(&p.position.x) && p.position.y == 0.0 && p.position.z == 0.0);
     }
     let mut running = Running::new(continuous(100.0));
@@ -398,7 +406,8 @@ fn births_lie_on_the_nodes_path_but_never_along_a_teleport() {
         ..at_x(0.1, 5.0)
     });
     let young: Vec<&Particle> = running.particles().iter().filter(|p| p.age == 0.0).collect();
-    assert!(!young.is_empty() && young.iter().all(|p| p.position.x == 5.0));
+    assert_eq!(young.len(), 10);
+    assert!(young.iter().all(|p| p.position == Vec3::new(5.0, 0.0, 0.0)));
 }
 
 /// Property 7 (0x0057BF30, 0x0053F980): an emitter inheriting its node keeps its live particles in place relative to

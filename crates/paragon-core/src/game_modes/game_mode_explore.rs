@@ -4,8 +4,8 @@ use crate::gui::GameMode;
 use crate::world::World;
 
 impl World {
-    /// The world's share of `GameModeExplore::Enter` (0x0070E820), which `GameModeCombat::Enter` (0x0076E5B0) runs
-    /// first, once the switch has made `mode` (explore or combat) the current one: the party's members are auto
+    /// `GameModeExplore::Enter` (0x0070E820), which `GameModeCombat::Enter` (0x0076E5B0) runs first, once the switch
+    /// has made `mode` (explore or combat) the current one, the world's share: the party's members are auto
     /// levelled (`AutoLevelUpParty`, 0x0070E966) in explore only (the combat mode's +0x5C is 1, 0x0070E95E), and last,
     /// with a training under way (the tutorial control's +0x88, 0x0070EA35), the game is paused (`SetPaused(1, 0)`,
     /// 0x0070EA46). Between them the mode's count of the colour fade is zeroed (+0xC0, +0xC4, 0x0070E8DF): each of the
@@ -16,7 +16,11 @@ impl World {
     /// switch's (`Self::switch_taken`, `Tutorials::mode_changed_by`); the input groups (0x0070E8C8, 0x0070E9B4,
     /// 0x0070EA6D) and the pre-move byte (0x0070E943) are the input's (`crate::input::explore`); the host's are the
     /// pending target (+0xBC, 0x0070E92F), the default character (0x0070E959, `Tree::select_default_character`), the
-    /// glow of a key held (0x0070EA03) and the camera's retarget (0x0070E863).
+    /// glow of a key held (0x0070EA03) and the camera's retarget (0x0070E863, `RetargetCamera` 0x0070BDF0) but for its
+    /// `FlagSteeringReset` (0x0070AB00), which is the world's
+    /// ([`crate::game_modes::game_mode_controller::GameModeController::steering_reset`]). Its parts: the colour fade's
+    /// count (`FrameEffects::explore_enter_colour_fade`, called here), the input's (`InputState::explore_enter`, from the
+    /// switch's input layers), the GUI's default character and the key's glow (the host's, on the switch's message).
     ///
     /// Left: the stores to +0x90 and +0x94 (0x0070E857), which only the mode's copy constructor (0x0070C5A0) reads;
     /// `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host works the controlled creature's room
@@ -24,14 +28,17 @@ impl World {
     /// combat having cleared it (0x00711560) and no other mode setting it; the tests for no module and no tutorial
     /// control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.
     pub(super) fn game_mode_explore_enter(&mut self, mode: GameMode) {
+        self.game_mode_controller_mut().steering_reset = true; // RetargetCamera 0x0070BDF0 -> 0x0070AB00
         if mode == GameMode::Explore {
-            let members = crate::gui::explore_targeting::auto_level_up_party(self);
-            self.interface_mut().auto_level_requests.extend(members);
+            let count = self.party_state().membership.active().len();
+            if crate::gui::explore_targeting::auto_level_up_next(self, 0, count).is_some() {
+                self.interface_mut().auto_level_count = Some(count);
+            }
         }
         self.frame_effects_mut().explore_enter_colour_fade();
         // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the input's (`crate::input::explore`).
         if self.interface().training_mode != 0 {
-            self.set_paused(true);
+            self.set_paused(true, false);
         }
     }
 }

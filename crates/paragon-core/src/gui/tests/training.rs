@@ -68,14 +68,14 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
     let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
-        event: None,
+        event: 0,
     };
-    world.interface_mut().tutorials.waiting = Some(waiting);
-    assert!(world.set_paused(true));
+    world.interface_mut().tutorials.waiting = waiting;
+    assert!(world.set_paused(true, false));
     set_training(&mut world, 3, None);
     assert_eq!(world.interface().completed_training, 0);
     assert_eq!(world.interface().gui_highlights[3], Some(7));
-    assert_eq!(world.interface().tutorials.waiting, Some(waiting));
+    assert_eq!(world.interface().tutorials.waiting, waiting);
     // Nothing asked while none runs is the same: 0 again ends nothing.
     let mut idle = training_world();
     idle.interface_mut().gui_highlights[1] = Some(4);
@@ -92,14 +92,20 @@ fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
-        event: Some(5),
+        event: 5,
     };
-    world.interface_mut().tutorials.waiting = Some(waiting);
+    world.interface_mut().tutorials.waiting = waiting;
     set_training(&mut world, 1, None);
-    assert_eq!(world.interface().tutorials.waiting, None);
-    world.interface_mut().tutorials.waiting = Some(waiting);
+    assert_eq!(
+        world.interface().tutorials.waiting,
+        crate::gui::tutorials::Waiting::default()
+    );
+    world.interface_mut().tutorials.waiting = waiting;
     set_training(&mut world, 0, None);
-    assert_eq!(world.interface().tutorials.waiting, None);
+    assert_eq!(
+        world.interface().tutorials.waiting,
+        crate::gui::tutorials::Waiting::default()
+    );
 }
 
 /// Each change ends with the GUI system's `OnGameModeChanged` (0x0060BC60, called at 0x0069316A), the HUD set for the
@@ -158,6 +164,23 @@ fn set_training_mode_0x00692e90_a_session_begun_pauses_in_explore_or_combat() {
     set_training(&mut world, 3, None);
     assert_eq!(world.interface().training_mode, 3);
     assert_eq!(world.paused(), before, "the GUI mode's pause is not touched");
+}
+
+/// The VM call changes the input gate before returning, even if the session ends in the same frame.
+#[test]
+fn training_input_follows_each_script_call() {
+    use crate::input::tables::Group::TrainingTutorialMode;
+    for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui] {
+        let mut world = training_world();
+        world.ask_and_take(mode, true);
+        set_training(&mut world, 3, None);
+        assert_eq!(
+            world.input().modes.is_pushed(TrainingTutorialMode),
+            mode.is_explore_or_combat()
+        );
+        set_training(&mut world, 0, None);
+        assert!(!world.input().modes.is_pushed(TrainingTutorialMode));
+    }
 }
 
 /// Scripts that answer genev_tutorial with one that prints its event's type and int 0.
@@ -229,74 +252,51 @@ fn set_training_mode_0x00692e90_the_ending_unpauses_in_explore_or_combat() {
         let mut world = training_world();
         world.ask_and_take(mode, true);
         set_training(&mut world, 3, None);
-        assert!(!world.set_paused(false), "the training refuses another's unpause");
+        assert!(
+            !world.set_paused(false, false),
+            "the training refuses another's unpause"
+        );
         assert!(world.paused());
         set_training(&mut world, 0, None);
         assert!(!world.paused(), "{mode:?}");
     }
 }
 
-/// The ending in the full-screen GUI mode (3) forgets the pause the mode kept (+0x94, 0x006930E6) and touches neither
-/// the pause itself nor character creation's kept pause; in explore the GUI mode's stays.
+/// Ending training (0x00692E90) clears the current screen's saved pause only (GUI
+/// 0x006930E6, character creation 0x00693109, party picker 0x0069312F). The game itself
+/// only unpauses in explore or combat (0x00693140).
 #[test]
-fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_kept_pause() {
-    let mut world = training_world();
-    world.ask_and_take(GameMode::Gui, true);
-    set_training(&mut world, 3, None);
-    world.interface_mut().gui_was_paused = true;
-    world.interface_mut().chargen.was_paused = true;
-    let before = world.paused();
-    set_training(&mut world, 0, None);
-    assert!(!world.interface().gui_was_paused);
-    assert!(world.interface().chargen.was_paused, "only the mode current is touched");
-    assert_eq!(world.paused(), before);
-    // In explore neither is touched.
-    let mut world = training_world();
-    set_training(&mut world, 3, None);
-    world.interface_mut().gui_was_paused = true;
-    set_training(&mut world, 0, None);
-    assert!(world.interface().gui_was_paused);
-}
-
-/// The ending in character creation (0xB) forgets the pause that mode kept (+0x85, 0x00693109) and touches neither the
-/// pause itself nor the GUI mode's kept pause.
-#[test]
-fn set_training_mode_0x00692e90_the_ending_forgets_the_chargen_kept_pause() {
-    let mut world = training_world();
-    world.ask_and_take(GameMode::CharGen, true);
-    set_training(&mut world, 3, None);
-    world.interface_mut().gui_was_paused = true;
-    world.interface_mut().chargen.was_paused = true;
-    let before = world.paused();
-    set_training(&mut world, 0, None);
-    assert!(!world.interface().chargen.was_paused);
-    assert!(world.interface().gui_was_paused, "only the mode current is touched");
-    assert_eq!(world.paused(), before);
-}
-
-/// The ending in the party picker's mode (0xC) clears the pause the picker's scene kept as it was shown
-/// (`GUIPartyPicker` +0xC0, 0x0069312F); in another mode it stays.
-#[test]
-fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
-    let ended_in = |mode: GameMode| {
+fn set_training_mode_0x00692e90_the_ending_forgets_only_the_current_screens_pause() {
+    for (mode, saved) in [
+        (GameMode::Gui, (false, true, true)),
+        (GameMode::CharGen, (true, false, true)),
+        (GameMode::PartyPicker, (true, true, false)),
+        (GameMode::Cutscene, (true, true, true)),
+        (GameMode::Explore, (true, true, true)),
+    ] {
         let mut world = training_world();
-        world.game_mode_controller_mut().set_mode_for_test(mode);
+        match mode {
+            GameMode::PartyPicker | GameMode::Cutscene => world.game_mode_controller_mut().set_mode_for_test(mode),
+            _ => world.ask_and_take(mode, true),
+        }
         set_training(&mut world, 3, None);
         world.interface_mut().gui_was_paused = true;
         world.interface_mut().chargen.was_paused = true;
         world.interface_mut().picker_was_paused = true;
         let before = world.paused();
         set_training(&mut world, 0, None);
-        assert_eq!(world.interface().training_mode, 0);
-        assert_eq!(world.paused(), before, "{mode:?}: the pause itself is not touched");
-        world
-    };
-    let world = ended_in(GameMode::PartyPicker);
-    assert!(!world.interface().picker_was_paused);
-    assert!(world.interface().gui_was_paused, "only the mode current is touched");
-    assert!(world.interface().chargen.was_paused);
-    for mode in [GameMode::Gui, GameMode::CharGen, GameMode::Cutscene] {
-        assert!(ended_in(mode).interface().picker_was_paused, "{mode:?}");
+        let ui = world.interface();
+        assert_eq!(ui.training_mode, 0);
+        assert_eq!(
+            (ui.gui_was_paused, ui.chargen.was_paused, ui.picker_was_paused),
+            saved,
+            "{mode:?}"
+        );
+        if mode == GameMode::Explore {
+            assert!(!world.paused());
+        } else {
+            assert_eq!(world.paused(), before, "{mode:?}");
+        }
     }
 }
 
@@ -325,38 +325,24 @@ fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
     assert!(!world.paused());
 }
 
-/// SETTRAININGMODE (0x006636F0): with a module the int goes as given to `ForScript_SetTrainingMode` (CALL 0x00692E90 at
-/// 0x00663751), which begins that session and pauses in explore; the command leaves nothing on the stack.
+/// SETTRAININGMODE (0x006636F0) pops the session id even without a module. Only with
+/// a module does it call the tutorial control (0x00663751) and pause exploration.
 #[test]
-fn set_training_mode_0x006636f0_hands_the_int_to_the_tutorial_control_with_a_module() {
-    let mut world = World::default();
-    world.interface_mut().tutorials.show = true;
-    world.enter_mode(GameMode::Explore);
-    let (_, stack) = run(&mut world, vec![int(3), action(SET_TRAINING_MODE, 1), Op::Retn]);
-    assert!(stack.is_empty());
-    assert_eq!(world.interface().training_mode, 3);
-    assert!(world.paused());
-}
-
-/// SETTRAININGMODE (0x006636F0): with no module (`GetModule` null, the jump at 0x00663726) the int is popped and
-/// nothing else is done: no session, no pause, no completed bit.
-#[test]
-fn set_training_mode_0x006636f0_does_nothing_without_a_module() {
-    let mut world = World::default();
-    world.interface_mut().tutorials.show = true;
-    world.enter_mode(GameMode::Explore);
-    let module = world.module();
-    world.destroy(module);
-    let (_, stack) = run(&mut world, vec![int(3), action(SET_TRAINING_MODE, 1), Op::Retn]);
-    assert!(stack.is_empty());
-    assert_eq!(
-        (
-            world.interface().training_mode,
-            world.interface().completed_training,
-            world.paused()
-        ),
-        (0, 0, false)
-    );
+fn set_training_mode_0x006636f0_needs_a_module_to_begin_training() {
+    for (with_module, session, paused) in [(true, 3, true), (false, 0, false)] {
+        let mut world = World::default();
+        world.interface_mut().tutorials.show = true;
+        world.enter_mode(GameMode::Explore);
+        if !with_module {
+            let module = world.module();
+            world.destroy(module);
+        }
+        let stack = call(&mut world, vec![int(3)], SET_TRAINING_MODE, 1).unwrap();
+        assert!(stack.is_empty());
+        assert_eq!(world.interface().training_mode, session);
+        assert_eq!(world.interface().completed_training, 0);
+        assert_eq!(world.paused(), paused);
+    }
 }
 
 /// SETTRAININGMODE (0x006636F0) answers 0 (0x00663756) whatever the session's fate: a session refused (`ShowTutorials`
@@ -393,10 +379,9 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
     assert!(w.interface().tournament_scoreboard.iter().all(|e| e.name.is_empty()));
     run(&mut w, vec![int(7), int(3), action(HIGHLIGHT_GUI_ELEMENT, 2), Op::Retn]);
     // Past the array's 0x20 slots (0x00613B40), the setter (0x0060EA60) writes nothing.
-    let past = i32::try_from(crate::gui::GUI_HIGHLIGHTS).expect("a small count");
     run(
         &mut w,
-        vec![int(1), int(past), action(HIGHLIGHT_GUI_ELEMENT, 2), Op::Retn],
+        vec![int(1), int(32), action(HIGHLIGHT_GUI_ELEMENT, 2), Op::Retn],
     );
     assert_eq!(w.interface().gui_highlights[3], Some(7));
     assert_eq!(w.interface().gui_highlights.iter().filter(|h| h.is_some()).count(), 1);
@@ -405,7 +390,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
         vec![int(0), int(1050), int(2), action(BEGIN_TRAINING_STEP, 3), Op::Retn],
     );
     assert!(w.interface().gui_highlights.iter().all(Option::is_none));
-    assert_eq!(w.interface().tutorials.send_event(2, 1050, None), Some(2));
+    assert_eq!(w.interface().tutorials.send_event(2, 1050, 0), Some(2));
 }
 
 /// With the controlled creature in no area (its area id names an object that is not an area, so `GetControlledArea`
@@ -496,7 +481,12 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
     };
     world.enter_mode(GameMode::Explore);
     run(&mut world, ops());
-    let asked = world.interface_mut().target_request.take().expect("a request");
+    let asked = world
+        .input()
+        .aim
+        .aim()
+        .and_then(|a| a.script.clone())
+        .expect("a request");
     assert_eq!(
         (
             asked.target_type,
@@ -507,7 +497,53 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
         ),
         (4, 6.0, 1001, receiver, "tag")
     );
+    world.input_mut().aim.end();
     world.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
     run(&mut world, ops());
-    assert!(world.interface().target_request.is_none());
+    assert!(!world.input().aim.is_in_targeting_mode());
+}
+
+/// RequestTarget 0x00664840 calls BeginScriptTargeting 0x0070BB70 before returning to the VM.
+#[test]
+fn proof_camera_script_target_mask_is_live_when_request_target_returns() {
+    let mut world = World::default();
+    world.enter_mode(GameMode::Explore);
+    let receiver = world.module();
+    run(
+        &mut world,
+        vec![
+            s("tag"),
+            Op::Const(Value::Object(receiver)),
+            int(1001),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(6.0)),
+            int(4),
+            action(REQUEST_TARGET, 6),
+            Op::Retn,
+        ],
+    );
+    assert_eq!(world.input().aim.aim_target_type(), 4);
+}
+
+/// 0x00664840 begins targeting immediately. Explore::Leave 0x00711480 ends it on entry to GUI.
+#[test]
+fn proof_camera_leaving_explore_before_the_host_update_cancels_a_script_aim() {
+    let mut world = World::default();
+    world.enter_mode(GameMode::Explore);
+    let receiver = world.module();
+    run(
+        &mut world,
+        vec![
+            s("tag"),
+            Op::Const(Value::Object(receiver)),
+            int(1001),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(6.0)),
+            int(4),
+            action(REQUEST_TARGET, 6),
+            Op::Retn,
+        ],
+    );
+    world.enter_mode(GameMode::Gui);
+    assert!(!world.input().aim.is_in_targeting_mode());
 }

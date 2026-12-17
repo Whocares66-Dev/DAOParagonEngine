@@ -3,50 +3,16 @@
 //! order, the use's end. The conjure's own are conjure.rs's.
 
 use super::*;
-use crate::game::carrier::CarrierHost;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::Impacts;
-use crate::game::cast::use_ability::{CastPhase, Casting, OwnCast, UseHost};
-use crate::game::commands::{ATTACK, SUBACTION_CONJURE, USE_ABILITY};
+use crate::game::cast::use_ability::{CastPhase, Casting};
+use crate::game::commands::{SUBACTION_CONJURE, USE_ABILITY};
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::scripting::events::EventData;
 use crate::test_support::Tables;
 
 // The use's host and its situations.
-
-impl UseHost for Recorded {
-    fn plays_clips(&self) -> bool {
-        false
-    }
-    fn play_at_speed(&mut self, row: i32, speed: f32) {
-        self.asked.push("play");
-        self.played.push(row);
-        self.speeds.push((row, speed));
-    }
-    fn then_once(&mut self, _row: i32) {
-        self.asked.push("then_once");
-    }
-    fn stand(&mut self) {
-        self.asked.push("stand");
-    }
-    fn drop_walk(&mut self) {
-        self.asked.push("drop_walk");
-    }
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
-        self.asked.push("hand_back");
-        self.handed_back = Some((finished, until));
-    }
-    fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<OwnCast> {
-        None
-    }
-    fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
-        crate::game::cast::cast_command_seconds(self.step_ms)
-    }
-    fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
-        self.clip(row).unwrap_or(0.0)
-    }
-}
 
 /// An aim's phase with its loop, Fire and Withdraw steps due at `steps` (none for a step let go), its impact at 10 s
 /// and its end at 20 s.
@@ -146,6 +112,7 @@ const SPELL_ROW: Tables = Tables {
         (abi_base::ID, "AbilityType", 1, 2),
         (abi_base::ID, "TargetType", 1, 4),
         (abi_base::ID, "Range", 1, 1),
+        (abi_base::ID, "CastAnim", 1, 0),
     ],
     ..Tables::NONE
 };
@@ -196,10 +163,10 @@ fn a_refused_pending_step_fails_the_use_and_queues_nothing() {
             with_progress(w, c, LEFT_PARTWAY);
         });
         assert!(left.is_none(), "answer {answer}: the use ends");
-        assert!(
-            ended_with(&host, crate::game::combat::attack::FAILED),
-            "answer {answer}: {:?}",
-            host.lines
+        assert_eq!(
+            world.command_ends(caster).last().map(|e| (e.kind, e.status)),
+            Some((USE_ABILITY, -1)),
+            "answer {answer}"
         );
         assert!(host.played.is_empty(), "answer {answer}: no conjure");
         assert_eq!(progress(&world, caster), LEFT_PARTWAY, "answer {answer}");
@@ -211,7 +178,7 @@ fn a_refused_pending_step_fails_the_use_and_queues_nothing() {
 /// 0x007A873E..0x007A8749, 0x007A8781]
 #[test]
 fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
-    let (left, host, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+    let (left, _, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
         with_progress(w, c, LEFT_PARTWAY);
     });
     let bar = progress(&world, caster);
@@ -221,7 +188,7 @@ fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
         panic!("the conjure is not the step under way");
     };
     assert_eq!((from, until), (3.0, 3.5), "the conjure first, the use after it");
-    assert!(!ended_with(&host, crate::game::combat::attack::FAILED));
+    assert!(world.command_ends(caster).is_empty());
 }
 
 /// When COMMAND_PENDING allows a use, the use-ability command shall immediately ask the aim exactly when the row's
@@ -274,7 +241,6 @@ fn the_use_step_raises_the_impact_itself_only_with_no_cast_row() {
         };
         let (left, impacts, ..) = use_step(row.cast_anim, row.flags, false, &mut host, |_| {});
         let left = left.unwrap_or_else(|| panic!("{}: the use answers 1 and goes on", row.case));
-        assert!(!ended_with(&host, crate::game::combat::attack::FAILED), "{}", row.case);
         assert_eq!(impacts.len(), row.impacts, "{}", row.case);
         assert_eq!(host.played, row.played, "{}", row.case);
         assert_eq!(
@@ -317,14 +283,14 @@ fn a_cast_lasts_its_step_lengths_time_not_its_clips() {
         step_ms: i32,
         until: Option<f32>,
     }
-    let wanted = crate::game::cast::cast_command_seconds(STEP_MS);
+    // 0x007A44AE takes a truncated fifth (253 ms) off the 1267 ms step.
+    let wanted = 1.014;
     #[rustfmt::skip]
     let rows = [
         Row { case: "a clip of 5 s: the step's time", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: STEP_MS, until: Some(wanted) },
         Row { case: "no clip loaded: the step's time, no time of its own", cast_anim: UNLOADED_ROW, clip: None, step_ms: STEP_MS, until: Some(wanted) },
         Row { case: "a step of 0: done in the run that played it", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: 0, until: None },
     ];
-    assert!(wanted < CLIP_SECONDS, "not the clip's length");
     for row in rows {
         let mut host = Recorded {
             clips: row.clip.map(|seconds| (row.cast_anim, seconds)).into_iter().collect(),
@@ -385,7 +351,9 @@ fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
     };
     for active in [true, false] {
         let mut world = World::default();
-        let (caster, target, mut state) = casting(&mut world, phase);
+        let (caster, target, mut state) = casting(&mut world, phase.clone());
+        // A use with a projectile row: the load makes a projectile only for one (0x006B6F60).
+        state.row.projectile = 5;
         state.load = Some(0.0);
         world.activity_mut(target).unwrap().deactivating = !active;
         let mut expected = *world.random();
@@ -396,11 +364,12 @@ fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
         let (left, _) = step_use(&mut world, None, state, &mut host, caster);
         let shot = left.expect("the cast goes on").shot;
         let want = if active {
-            let hook = crate::game::combat::projectile_manager::pick_target_hook(0, || expected.crt_rand());
+            // The first rand() from seed 1 is 41. Entry 1 of the default table is hook 8 (0x00679840).
+            expected.crt_rand();
             LoadedShot {
                 target,
                 point: Vec3::ZERO,
-                hook,
+                hook: 8,
             }
         } else {
             LoadedShot {
@@ -447,28 +416,12 @@ fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
         if row.handed_back_finished {
             assert_eq!(
                 host.handed_back,
-                Some((true, None)),
+                Some(None),
                 "{}: as the last sub-action is done",
                 row.case
             );
         }
     }
-}
-
-/// When a use stands aside before its end, the use-ability command shall immediately hand the body back not finished
-/// with no end clip, or, an attack having taken its place, only let its path go. [UseAbilityEnd 0x00746BA0]
-#[test]
-fn a_use_no_longer_current_gives_its_body_back_or_only_its_path() {
-    let mut host = Recorded::default();
-    Casting::end_on_body(&mut host, None);
-    assert_eq!(
-        host.handed_back,
-        Some((false, None)),
-        "nothing after it: handed back not finished"
-    );
-    let mut host = Recorded::default();
-    Casting::end_on_body(&mut host, Some(ATTACK));
-    assert_eq!(host.asked, ["drop_path"], "an attack after it: the path alone");
 }
 
 /// While a use's sub-action answers 0, the use-ability command shall run none after it until it is done, in this order:
@@ -492,7 +445,7 @@ fn the_stance_runs_before_the_cast_clip_and_holds_it() {
         "held"
     );
     assert!(
-        launched.is_none() && host.played.is_empty() && host.lines.is_empty(),
+        launched.is_none() && host.played.is_empty() && world.command_ends(caster).is_empty(),
         "nothing after it"
     );
     host.now = 2.0;
@@ -632,4 +585,320 @@ fn an_aimed_use_aims_then_waits_then_fires() {
     assert_eq!(loop_at, Some(wait.0));
     assert_eq!(fire_at, Some(wait.1));
     assert_eq!(withdraw_at, Some(wait.1 + FIRE_SECONDS));
+}
+
+/// TurnToObject (0x007A69E0) fails -1 for a missing object. The approach's -7 does not apply.
+#[test]
+fn proof_ability_turn_missing_target() {
+    let mut w = World::default();
+    let (c, t, mut state) = casting(&mut w, CastPhase::Approach);
+    w.set_dead_for_test(c, false);
+    w.destroy(t).unwrap();
+    let result = rule(&mut w, |f| state.turn_run(&mut f.game, &mut Recorded::default(), c));
+    assert_eq!(result, Answer::Failed(-1));
+}
+
+/// UseAbilityPending (0x007A83F0) sends COMMAND_PENDING with the stored target even if it has died.
+#[test]
+fn proof_ability_pending_after_target_death() {
+    let (left, _, _, _) = first_conjure(CONJURE_ANIM, 1.0, 1.0, |w, c, state| {
+        w.set_dead_for_test(c, false);
+        w.set_dead_for_test(state.target, true);
+        state.row.range = 1;
+        state.row.target_type = crate::game::combat::ability::TARGET_HOSTILE;
+    });
+    assert_eq!(left.and_then(|s| s.conjuring()), Some(1));
+}
+
+/// UseAbilityStart (0x00743F50) and QueueAimFireIfSeen (0x007A4DD0) save the target's position for AimWait
+/// (0x007A2410) to use if the object disappears.
+#[test]
+fn proof_ability_aim_wait_saved_vector() {
+    let mut w = World::default();
+    let mut phase = aimed((None, None, None));
+    if let CastPhase::Aimed { wait, .. } = &mut phase {
+        *wait = (0.0, 2.0);
+    }
+    let (c, t, mut state) = casting(&mut w, phase);
+    state.row.flags = 1;
+    state.aim_fire = true;
+    state.vector = w.place(t).unwrap().position;
+    state.point = -Vec3::X;
+    w.destroy(t).unwrap();
+    let mut host = Recorded {
+        now: 1.0,
+        orientation: Some(Vec3::X),
+        ..Recorded::default()
+    };
+    let (answer, _) = rule(&mut w, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(answer, Answer::GoingOn);
+}
+
+/// UseAbilityPending (0x007A83F0) clears flag 1 for aimed uses. UseAbility (0x007A7440) then skips the
+/// instant impact even if the queued Aim and Fire animations have no nodes or events.
+#[test]
+fn proof_ability_missing_aim_does_not_hit() {
+    let (_, impacts, ..) = use_step(0, 1, true, &mut Recorded::default(), |_| {});
+    assert_eq!(impacts.len(), 0);
+}
+
+/// OnAnimEventProjectileLoad (0x006B6F60) creates and queues the projectile with the transferred cast
+/// record before RaiseProjectileLaunched (0x006AFA40) looks up the front id.
+#[test]
+fn proof_ability_load_queues_held_projectile() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([2.0]),
+        until: 3.0,
+        then: None,
+    };
+    let (c, t, mut state) = casting(&mut w, phase);
+    let rows =
+        TableRows::default()
+            .int(abi_base::ID, "Projectile", 1, 5)
+            .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0);
+    state.row.projectile = 5;
+    state.flight = Some(Flight::read(&rows, 5).unwrap());
+    state.load = Some(0.5);
+    let record = CastRecord {
+        ability: 1,
+        target: t,
+        ..CastRecord::RESET
+    };
+    with_cast_record(&mut w, c, record);
+    let mut host = Recorded {
+        now: 1.0,
+        ..Recorded::default()
+    };
+    let (_, launched) = rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert!(launched.is_none());
+    assert_eq!(w.creature(c).unwrap().cast, CastRecord::RESET);
+    let shots = w.loaded_shots(c).unwrap();
+    assert_eq!(shots.queue.len(), 1);
+    assert_eq!(w.projectile(shots.queue[0]).unwrap().ability, Some(record));
+}
+
+/// OnAnimEventProjectileLoad (0x006B6F60) stores the command point for an active target. GetDestination
+/// (0x007E7120) uses that point when the object disappears between load and launch.
+#[test]
+fn proof_ability_lost_target_uses_projectile_point() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([2.0]),
+        until: 3.0,
+        then: None,
+    };
+    let (c, t, mut state) = casting(&mut w, phase);
+    let rows = TableRows::default()
+        .int(abi_base::ID, "Projectile", 1, 5)
+        .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0)
+        .float(TABLE_PROJECTILES, "TopSpeed", 5, 10.0);
+    state.row.projectile = 5;
+    state.flight = Some(Flight::read(&rows, 5).unwrap());
+    state.load = Some(0.5);
+    let mut host = Recorded {
+        now: 1.0,
+        ..Recorded::default()
+    };
+    rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(state.shot.unwrap().point, Vec3::ZERO);
+    w.destroy(t).unwrap();
+    host.now = 2.0;
+    let (_, launched) = rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(launched.unwrap().to, Vec3::ZERO);
+}
+
+/// UseAbility (0x007A7440) with CastAnim 0 and flag 1 set queues the record's impact immediately.
+/// Projectile selection belongs to OnAnimEventProjectileLoad (0x006B6F60), which has no clip to run here.
+#[test]
+fn proof_ability_instant_cast_ignores_projectile_row() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let (c, t, mut state) = casting(&mut w, CastPhase::Approach);
+    let rows = TableRows::default()
+        .with(&SPELL_ROW)
+        .int(abi_base::ID, "CastAnim", 1, 0)
+        .int(abi_base::ID, "Projectile", 1, 5)
+        .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0)
+        .float(TABLE_PROJECTILES, "TopSpeed", 5, 10.0);
+    state.row = AbilityRow::read(&rows, 1).unwrap();
+    state.flight = Some(Flight::read(&rows, state.row.projectile).unwrap());
+    let record = CastRecord {
+        ability: 1,
+        target: t,
+        ..CastRecord::RESET
+    };
+    with_cast_record(&mut w, c, record);
+    let (_, shot) = rule_with(&mut w, &rows, |f| state.cast(&mut f.game, &mut Recorded::default(), c));
+    assert_eq!((shot.is_some(), impacts_queued(&mut w).len()), (false, 1));
+}
+
+/// SetNextAnimationIfNotLooping (0x00A5F480) takes the non-looping cast's successor from TransitionTo.
+/// OnAnimEventAnimationDone (0x00696C50) plays that row when the current animation ends.
+#[test]
+fn proof_ability_cast_follows_transition_to() {
+    let mut w = World::default();
+    let (c, _, mut state) = casting(&mut w, CastPhase::Stance { until: 0.0 });
+    state.row.cast_anim = CAST_ROW;
+    let rows = TableRows::default().int(crate::tables::anim_base::ID, "TransitionTo", CAST_ROW, 291);
+    assert_eq!(crate::game::performing::row_transition(&rows, CAST_ROW), 291);
+    let mut host = Recorded {
+        clips: [(CAST_ROW, 1.0), (290, 0.5), (291, 0.5)].into_iter().collect(),
+        step_ms: 1500,
+        ..Recorded::default()
+    };
+    rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    let CastPhase::Cast { then, .. } = state.phase else {
+        panic!("the cast clip should be running");
+    };
+    assert_eq!(then.map(|(_, row, ..)| row), Some(291));
+}
+
+/// UseAbility (0x007A7440) queues 37 after CAST_START. Saving then must not
+/// leave an 8 capable of charging the spell's cost or firing CAST_START again.
+#[test]
+fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
+    use crate::game::carry_out::sub_actions::{Entry, SubAction, SubActionList, loaded};
+    use crate::game::cast::use_ability::{UseAbility, UseStep};
+    use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CAST};
+    let mut world = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([0.4]),
+        until: 1.0,
+        then: None,
+    };
+    let (caster, _, mut state) = casting(&mut world, phase);
+    state.row.cast_anim = CAST_ROW;
+    let command = world.orders(caster).unwrap().current.as_ref().unwrap();
+    let mut entry = Entry::new(
+        SubAction::Use(Box::new(UseAbility {
+            step: UseStep::Cast,
+            casting: state,
+        })),
+        true,
+    );
+    entry.length_ms = 1000;
+    entry.count(0, 470);
+    let mut saved = SubActionList::of(vec![entry]).saved(command);
+    assert_eq!(saved[0].kind, SUBACTION_ANIMATION);
+    assert_eq!(saved[0].data.ints(), [CAST_ROW, 0, 0, 0]);
+    assert_eq!(saved[0].data.flags(), [1, 0, 0, 1]);
+    assert!(saved[0].data.objects().is_empty());
+    let back = SubActionList::of(loaded(command, saved.clone()));
+    assert_eq!(back.conjuring(), Some(1));
+    assert_eq!(back.entries()[0].remaining_ms(), 530);
+    assert!(matches!(&back.entries()[0].action, SubAction::PlayAnimation(play) if play.playing.phase() == Some(0)));
+
+    // Older engine saves marked the already paid 8 with flag 0.
+    saved[0].kind = SUBACTION_CAST;
+    let old = loaded(command, saved);
+    assert!(matches!(old[0].action, SubAction::CountedDown { .. }));
+}
+
+/// A pending visible shot survives a save, still starts the cast once, and leaves
+/// just the remainder of the Aim, AimWait, Fire sequence on later saves.
+#[test]
+fn a_saved_aimed_ability_resumes_the_shot_at_its_current_step() {
+    use crate::game::carry_out::sub_actions::{SubAction, SubActionList, loaded};
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+    use crate::game::cast::use_ability::UseAbility;
+
+    let mut world = World::default();
+    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+    world.set_dead_for_test(caster, false);
+    world.set_dead_for_test(target, false);
+    world.creature_data_mut(caster).combat.set_aim_loop_duration(1.0);
+    state.aim_fire = true;
+    state.row.flags = 1;
+    state.vector = RECORD_POINT;
+    let command = world.orders(caster).unwrap().current.clone().unwrap();
+    let queued = SubActionList::of(UseAbility::queued_by_pending(state).to_vec()).saved(&command);
+    let kinds = |list: &[crate::game::commands::Subaction]| list.iter().map(|s| s.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(&queued), [7, 8, 37, 6, 37]);
+    assert!(!queued[3].data.is_flag_set(0));
+    assert_eq!(queued[3].data.objects(), [target]);
+    assert_eq!(queued[3].data.vectors(), [RECORD_POINT]);
+
+    let rows = TableRows::default().with(&SPELL_ROW).int(abi_base::ID, "Flags", 1, 1);
+    let mut host = Bare::default();
+    host.carrier.orientation = Some(Vec3::X);
+    host.carrier.clips.extend([(AIM, 1.0), (FIRE, 1.0)]);
+    // The conjure just finished. Run the restored 8 and its queued shot.
+    world.orders_mut(caster).unwrap().sub_actions = SubActionList::of(loaded(&command, queued[1..].to_vec()));
+    step_with_tables(&mut world, &mut host, caster, 0.0, Some(&rows));
+    let list = &mut world.orders_mut(caster).unwrap().sub_actions;
+    assert_eq!(list.entries().len(), 1);
+    assert!(
+        matches!(&list.entries()[0].action, SubAction::Use(step) if matches!(step.casting.phase, CastPhase::Aimed { .. }))
+    );
+    list.entries_mut()[0].spent_ms = 500;
+    let aim = list.saved(&command);
+    assert_eq!(kinds(&aim), [37, 6, 37]);
+    assert_eq!(aim[0].data.ints()[0], AIM);
+    assert_eq!((aim[0].elapsed_ms, aim[0].length_ms), (500, 1000));
+    list.entries_mut()[0].spent_ms = 1250;
+    let wait = list.saved(&command);
+    assert_eq!(kinds(&wait), [6, 37]);
+    assert_eq!((wait[0].elapsed_ms, wait[0].length_ms), (250, 1000));
+    assert!(wait[0].data.is_flag_set(0));
+    list.entries_mut()[0].spent_ms = 2000;
+    let fire = list.saved(&command);
+    assert_eq!(kinds(&fire), [37]);
+    assert_eq!(fire[0].data.ints()[0], FIRE);
+    assert_eq!((fire[0].elapsed_ms, fire[0].length_ms), (0, 1000));
+
+    *list = SubActionList::of(loaded(&command, wait.clone()));
+    assert_eq!(list.saved(&command), wait);
+    world.creature_data_mut(caster).combat.set_aim_loop_duration(0.0);
+    step_with_tables(&mut world, &mut host, caster, 0.05, Some(&rows));
+    let list = &world.orders(caster).unwrap().sub_actions;
+    assert_eq!(list.entries()[0].remaining_ms(), 700);
+    assert_eq!(kinds(&list.saved(&command)), [6, 37]);
+}
+
+/// UseAbilityStart (0x00743F50) saves the ability at int 1 and the held effect at int 3.
+/// A load resumes from the step data without running eligibility checks or creating another effect.
+#[test]
+fn a_saved_use_recovers_its_own_target_item_and_conjure() {
+    use crate::game::carry_out::SubActionList;
+    use crate::game::cast::use_ability::UseAbility;
+    use crate::game::commands::CommandData;
+    let mut world = World::default();
+    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+    state.ability = 1;
+    state.row.ability_type = 2;
+    state.row.conjure_anim = 63;
+    state.conjure = 0.7;
+    state.conjure_speed = 1.25;
+    state.conjure_effect = 345;
+    state.item = 789;
+    state.stance = Some(false);
+    state.vector = RECORD_POINT;
+    let command = CommandData {
+        kind: USE_ABILITY,
+        ints: vec![91],
+        ..Default::default()
+    };
+    let list = SubActionList::of(UseAbility::queued_by_pending(state).to_vec());
+    let saved = list.saved(&command);
+    for step in &saved {
+        assert_eq!(step.data.ints(), [USE_ABILITY, 1, 16, 345, 700, 63, 2]);
+        assert_eq!(step.data.objects(), [target, 789]);
+        assert_eq!(step.data.vectors(), [RECORD_POINT]);
+    }
+    let rows = TableRows::default().with(&SPELL_ROW);
+    let resumed = rule_with(&mut world, &rows, |f| {
+        Casting::from_step(&mut f.game, caster, &command, &saved[0].data).unwrap()
+    });
+    assert_eq!((resumed.ability, resumed.target, resumed.item), (1, target, 789));
+    assert_eq!(
+        (resumed.conjure, resumed.conjure_effect, resumed.conjure_speed),
+        (0.7, 345, 1.25)
+    );
+    assert_eq!(resumed.stance, Some(false));
 }

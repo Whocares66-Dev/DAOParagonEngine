@@ -42,10 +42,17 @@ pub(crate) fn numeric_args(args: &str) -> impl Iterator<Item = i64> {
 /// (`actions`). What needs the Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is
 /// queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
-    // The paperdoll's, which `actions` takes with the stage.
-    if message.starts_with("Paperdoll.") {
+    // The movie counts the seeded characters on the very next line. Only the stage's
+    // paperdoll messages need to wait for `actions`.
+    if message.starts_with("Paperdoll.")
+        && !message.starts_with("Paperdoll.LoadSeededCharacters")
+        && !message.starts_with("Paperdoll.UpdatePaperDollFromSeededCharacter")
+    {
         return false;
     }
+    // A selection's change an earlier message made has set the screens' creature before this one is handled
+    // (`CCParty::OnSelectionChanged` 0x00637220 calls `SetSelectedChar` 0x0060C830 inside that message).
+    cx.tree.lock().take_selection_changes(cx.world);
     let options_file = crate::settings::Settings::in_world(cx.world.ecs()).options_file.clone();
     let game_dir = cx
         .world
@@ -147,24 +154,17 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 paragon_core::game::items::loot::container_acquire_item(&mut f.game, container, id)
             });
         }
-    } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
-        // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
-        if let Some(container) = world.interface_mut().open_container.take() {
+    } else if message == "Container.InventoryClosedMessage" {
+        // The inventory movie's Container.Close sends this to the placeable (0x0074E8D0)
+        // before PerformUseObject 2 and HideFullScreenGUI. GUIInventory::Close (0x007315E0)
+        // releases the token separately. Popping the screen alone sends no container message.
+        if let Some(container) = world.interface().open_container {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::game::items::loot::close_container(&mut f.game, container);
             });
         }
-        let mut tree = tree.lock();
-        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's
-        // `handle_message_hide_full_screen_gui_message`) finishes the GUI mode or character creation's (the hero's
-        // folder stands made, as the save writer makes it as it first saves, savewrite.rs), then pops every full-screen
-        // screen, each movie told its `FinishScene` (where a level-up sends its end). The loot panel's own close takes
-        // the screen on top down with it.
-        if message == "GUI.HideFullScreenGUI" {
-            tree.handle_message_hide_full_screen_gui_message(world, true);
-        } else {
-            tree.full_screens.pop();
-        }
+    } else if message == "GUI.HideFullScreenGUI" {
+        tree.lock().handle_message_hide_full_screen_gui_message(world, true);
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
         // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore
         // mode's SetQuickslotMessage (0x0070BE30), to the creature's handler (0x006A74B0) where the id is a creature.

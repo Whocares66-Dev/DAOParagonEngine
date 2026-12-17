@@ -1,24 +1,14 @@
 use super::markers::{CAMERA_RANGE, PLACEABLE_RANGE};
 use super::messages::{AMBIENT_DURATION, HIT_SECONDS, MESSAGE_EXTRA, MESSAGES_PER_OWNER, WHITE};
-use super::scene::{ABOVE, SIGHT_MASK, creature_arrow};
+use super::scene::{ABOVE, SIGHT_MASK};
 use super::*;
 use crate::game::cast::SubActionProgress;
-use crate::gui::floaty_stats::{ARROW_OTHER, ARROW_PARTY, arrow_kind_and_shows, distance_scale, near_alpha};
+use crate::gui::floaty_stats::{ARROW_OTHER, ARROW_PARTY, distance_scale, near_alpha};
 use crate::gui::tree::Tree;
 use crate::gui::{FloatyRequest, GameMode};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
-
-const MODES: [GameMode; 7] = [
-    GameMode::Invalid,
-    GameMode::Explore,
-    GameMode::Combat,
-    GameMode::Dead,
-    GameMode::Gui,
-    GameMode::Dialog,
-    GameMode::Cutscene,
-];
 
 /// A scene: every owner at its id's x on a 1000-pixel line, 10 m away, on screen, alive.
 struct Still {
@@ -41,7 +31,7 @@ impl Scene for Still {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, _owner: u32) -> Stats {
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
         Stats {
             flags: 3,
             name: "Genlock".into(),
@@ -49,6 +39,7 @@ impl Scene for Still {
             total: 50,
             rank: 2,
         }
+        .if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         Some((1, true, (-5, 300)))
@@ -77,7 +68,7 @@ impl Scripted {
         let still = Still { shows };
         Self {
             camera: true,
-            stats: std::cell::RefCell::new(still.stats(0)),
+            stats: std::cell::RefCell::new(still.stats_if_changed(0, [0; 4]).unwrap()),
             arrow: std::cell::Cell::new(still.arrow(0)),
             progress: std::cell::Cell::new(still.progress(0)),
             still,
@@ -143,8 +134,8 @@ impl Scene for Scripted {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, _owner: u32) -> Stats {
-        self.stats.borrow().clone()
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        self.stats.borrow().clone().if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         self.arrow.get()
@@ -1206,7 +1197,7 @@ fn offscreen_indicator_floaty_update_0x00765210_an_arrow_running_out_does_nothin
     layer.pass(0.1, &scene);
     layer.pass(0.1, &scene);
     scene.set_arrow(Some((ARROW_OTHER, true, (3, 4))));
-    let gone = layer.pass(SIGNAL_SECONDS, &scene);
+    let gone = layer.pass(2.0, &scene);
     assert!(gone.offscreen_ids.is_empty());
     assert!(gone.show_ids.is_empty());
     assert_eq!(gone.destroy_ids, [id]);
@@ -1232,7 +1223,7 @@ fn offscreen_indicator_floaty_update_0x00765210_an_untimed_arrow_is_not_counted(
     layer.signal_damage(9, true);
     let id = layer.find(9, Kind::Offscreen).unwrap();
     layer.pass(0.1, &scene);
-    let b = layer.pass(SIGNAL_SECONDS, &scene);
+    let b = layer.pass(2.0, &scene);
     assert_eq!(layer.floaties[&id].lifetime, 0.0);
     assert_eq!(b.offscreen_ids, [id]);
     layer.pass(1.0e6, &scene);
@@ -1244,39 +1235,16 @@ fn offscreen_indicator_floaty_update_0x00765210_an_untimed_arrow_is_not_counted(
 /// which the exe would not have, does not show.
 #[test]
 fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
-    let mut w = crate::world::World::default();
-    let c = area_creatures(&mut w, 1)[0];
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.1,
-        0.1,
-    );
-    assert!(!w.model_state(c).unwrap().scene.shown());
-    for party in [false, true] {
-        for mode in MODES {
-            for tactical in [false, true] {
-                assert_eq!(
-                    creature_arrow(w.place(c).unwrap(), Some(1), party, mode, tactical),
-                    arrow_kind_and_shows(party, mode, tactical),
-                    "{party} {mode:?} {tactical}"
-                );
-            }
-        }
-    }
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(1), false, GameMode::Combat, false),
-        (ARROW_OTHER, true)
-    );
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(1), true, GameMode::Combat, true),
-        (ARROW_PARTY, true)
-    );
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(2), false, GameMode::Combat, false),
-        (ARROW_OTHER, false)
-    );
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    h.w.ask_and_take(GameMode::Combat, true);
+    show(&mut h.w, c, false);
+    assert!(!h.w.model_state(c).unwrap().scene.shown());
+    let (kind, shows, _) = FrameScene(&h).arrow(c).unwrap();
+    assert_eq!((kind, shows), (ARROW_OTHER, true));
+    h.w.place_mut(c).unwrap().area = 2;
+    let (kind, shows, _) = FrameScene(&h).arrow(c).unwrap();
+    assert_eq!((kind, shows), (ARROW_OTHER, false));
 }
 
 /// 0x00765259: an owner that is not a creature gets nothing: a shown arrow is not hidden and nothing is sent.
@@ -1447,44 +1415,32 @@ fn signal_damage_0x0063fb80_finds_or_makes_the_damagers_own_arrow() {
     }
 }
 
-/// 0x00764776-0x0076477C: the lifetime is set, not added to: whatever was left (a little, more than 2 s, or none at
-/// -1, a party member's arrow) becomes exactly SIGNAL_SECONDS, and the untimed arrow then runs out.
+/// SignalDamage (0x0063FB80) creates an arrow if needed. OnSignalDamage
+/// (0x00764760) replaces the lifetime only for hostile damagers.
 #[test]
-fn offscreen_indicator_floaty_on_signal_damage_0x00764760_each_signal_sets_exactly_two_seconds() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    layer.signal_damage(9, true);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS, "a new arrow");
-    for left in [0.3, 1.0, 7.0] {
-        layer.floaties.get_mut(&id).unwrap().lifetime = left;
-        layer.signal_damage(9, true);
-        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS, "{left}");
+fn damage_resets_only_hostile_arrow_lifetimes() {
+    for (hostile, before, after) in [
+        (true, None, 2.0),
+        (false, None, -1.0),
+        (true, Some(0.3), 2.0),
+        (true, Some(1.0), 2.0),
+        (true, Some(7.0), 2.0),
+        (false, Some(0.5), 0.5),
+        (false, Some(0.75), 0.75),
+    ] {
+        let mut layer = FloatyLayer::default();
+        if let Some(left) = before {
+            layer.signal_damage(9, true);
+            let id = layer.find(9, Kind::Offscreen).unwrap();
+            layer.floaties.get_mut(&id).unwrap().lifetime = left;
+        }
+        layer.signal_damage(9, hostile);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, after, "{hostile} {before:?}");
     }
-    layer.set_offscreen_indicator_floaty(5, true);
-    let member = layer.arrows[&5];
-    assert_eq!(layer.floaties[&member].lifetime, -1.0);
-    layer.signal_damage(5, true);
-    assert_eq!(layer.floaties[&member].lifetime, SIGNAL_SECONDS);
-    layer.pass(0.0, &scene);
-    let gone = layer.pass(SIGNAL_SECONDS + 0.5, &scene);
-    assert!(gone.destroy_ids.contains(&member));
 }
 
-/// 0x00764774: a damager not hostile still gets its arrow found or made, its lifetime left as it was (-1 for a new
-/// one, never running out).
-#[test]
-fn signal_damage_0x0063fb80_a_non_hostiles_arrow_keeps_its_lifetime() {
-    let mut layer = FloatyLayer::default();
-    layer.signal_damage(9, false);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, -1.0);
-    layer.floaties.get_mut(&id).unwrap().lifetime = 0.5;
-    layer.signal_damage(9, false);
-    assert_eq!(layer.floaties[&id].lifetime, 0.5);
-}
-
-/// 0x0076476D-0x0076477C: a hostile damager's arrow is given SIGNAL_SECONDS of life, so it lasts that long from the
+/// 0x0076476D-0x0076477C: a hostile damager's arrow is given 2.0 of life, so it lasts that long from the
 /// signal and is then removed.
 #[test]
 fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts_two_seconds() {
@@ -1492,34 +1448,32 @@ fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts
     let scene = Still { shows: true };
     layer.signal_damage(9, true);
     let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
+    assert_eq!(layer.floaties[&id].lifetime, 2.0);
     layer.pass(0.0, &scene);
-    layer.pass(SIGNAL_SECONDS - 0.25, &scene);
+    layer.pass(1.75, &scene);
     assert!(layer.floaties.contains_key(&id), "still within its 2 s");
     let gone = layer.pass(0.5, &scene);
     assert_eq!(gone.destroy_ids, [id]);
     assert!(!layer.floaties.contains_key(&id));
 }
 
-/// 0x00764774: a damager whose IsHostile byte is clear leaves its arrow's lifetime alone: an untimed one stays
-/// untimed and outlives any wait, and a timed one keeps what it had left.
+/// OnSignalDamage (0x00764760) changes an untimed party arrow into a
+/// two-second arrow only if the owner is hostile.
 #[test]
-fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_non_hostile_leaves_the_lifetime() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    layer.set_offscreen_indicator_floaty(5, true);
-    let member = layer.arrows[&5];
-    layer.signal_damage(5, false);
-    assert_eq!(layer.floaties[&member].lifetime, -1.0);
-    layer.pass(0.0, &scene);
-    layer.pass(SIGNAL_SECONDS * 10.0, &scene);
-    assert!(layer.floaties.contains_key(&member), "never runs out");
-
-    layer.signal_damage(9, true);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    layer.floaties.get_mut(&id).unwrap().lifetime = 0.75;
-    layer.signal_damage(9, false);
-    assert_eq!(layer.floaties[&id].lifetime, 0.75);
+fn party_arrows_expire_after_hostile_damage_only() {
+    for hostile in [false, true] {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.set_offscreen_indicator_floaty(5, true);
+        let member = layer.arrows[&5];
+        assert_eq!(layer.floaties[&member].lifetime, -1.0);
+        layer.signal_damage(5, hostile);
+        assert_eq!(layer.floaties[&member].lifetime, if hostile { 2.0 } else { -1.0 });
+        layer.pass(0.0, &scene);
+        let batch = layer.pass(if hostile { 2.5 } else { 20.0 }, &scene);
+        assert_eq!(batch.destroy_ids.contains(&member), hostile);
+        assert_eq!(layer.floaties.contains_key(&member), !hostile);
+    }
 }
 
 /// 0x007647D0-0x007647D9: a destroyed floaty files its own id, the one its create was queued with, in the destroy
@@ -1576,8 +1530,8 @@ fn ccobject_destructor_0x0069a140_erases_the_destroyed_objects_floaties() {
     let (gone, kept) = (ids[0], ids[1]);
     let mut layer = FloatyLayer::default();
     let options = Choices::default();
-    layer.play_line(&h, 1, 0, false, 0, gone, "Hm.");
-    layer.play_line(&h, 2, 0, false, 0, kept, "Well.");
+    layer.play_line(&h, 1, false, 0, gone, "Hm.");
+    layer.play_line(&h, 2, false, 0, kept, "Well.");
     let owned = |layer: &FloatyLayer, owner: u32| -> Vec<u32> {
         layer
             .floaties
@@ -1704,10 +1658,12 @@ fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
 }
 
 /// 0x006A52C0: a plate the creature has goes when it becomes inactive or has a deactivation pending (0x006A52F0),
-/// dies (0x006A530D) or is no longer seen by the party (slot 0x1A0, 0x006A5355), though it is still hovered.
+/// dies (0x006A530D), loses pickability or glow, or is no longer seen by the party (slot 0x1A0, 0x006A5355).
 #[test]
 fn update_interaction_marker_0x006a52c0_a_failed_test_destroys_the_plate() {
-    let fails: [fn(&mut Host, u32); 4] = [
+    let fails: [fn(&mut Host, u32); 6] = [
+        |h, c| h.w.creature_data_mut(c).concealment.stealth_mode = 1,
+        |h, c| h.w.model_state_mut(c).unwrap().shown_in_room = false,
         |h, c| h.w.activity_mut(c).unwrap().active = false,
         |h, c| h.w.activity_mut(c).unwrap().deactivating = true,
         |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
@@ -2259,8 +2215,6 @@ struct Host {
     rooms: HashMap<u32, i32>,
     heights: HashMap<i32, f32>,
     name_reads: std::cell::Cell<usize>,
-    /// The objects whose slot 0x19C (`CanGlow`) answers false; every other answers true.
-    unlit: Vec<u32>,
     /// The places `IsObjectOnScreen` refuses; every other is on the screen.
     off_screen: Vec<Vec3>,
     /// The rooms' states (+0x100) the test gives; a room without one has none.
@@ -2287,12 +2241,12 @@ impl Frame for Host {
     fn tactical(&self) -> bool {
         false
     }
-    fn name(&self, owner: u32) -> String {
+    fn name(&self, owner: &crate::world::state::object::Object) -> String {
         self.name_reads.set(self.name_reads.get() + 1);
-        format!("name {owner}")
+        format!("name {}", owner.id)
     }
-    fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
-        Some((at.x, at.y, true))
+    fn project(&self, at: Vec3, indicator: bool) -> Option<(f32, f32, bool)> {
+        Some((at.x, if indicator { at.z } else { at.y }, true))
     }
     fn distance(&self, _at: Vec3) -> f32 {
         10.0
@@ -2300,14 +2254,8 @@ impl Frame for Host {
     fn on_screen(&self, at: Vec3) -> bool {
         !self.off_screen.contains(&at)
     }
-    fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32) {
-        (at.x as i32, at.z as i32)
-    }
     fn eye(&self) -> Vec3 {
         Vec3::ZERO
-    }
-    fn can_glow(&self, id: u32) -> bool {
-        !self.unlit.contains(&id)
     }
     fn room_level(&self) -> bool {
         self.room_level
@@ -2333,6 +2281,7 @@ fn host(n: usize) -> (Host, Vec<u32>) {
     let ids = area_creatures(&mut h.w, n);
     for &id in &ids {
         show(&mut h.w, id, true);
+        h.w.model_state_mut(id).unwrap().shown_in_room = true;
     }
     (h, ids)
 }
@@ -2430,6 +2379,7 @@ fn near_focus_placeable() -> (Host, u32) {
     let area = h.w.place(hero).unwrap().area;
     let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
     show(&mut h.w, p, true);
+    h.w.model_state_mut(p).unwrap().shown_in_room = true;
     (h, p)
 }
 
@@ -2638,6 +2588,7 @@ fn placeable_host() -> (Host, u32, u32, u32) {
     let (mut h, ids) = host(2);
     let p = h.w.add(ObjectType::Placeable, "chest", "", 1, Vec3::ZERO);
     show(&mut h.w, p, true);
+    h.w.model_state_mut(p).unwrap().shown_in_room = true;
     (h, p, ids[0], ids[1])
 }
 
@@ -2815,7 +2766,9 @@ fn update_interaction_marker_0x0074ca80_reads_the_byte_update_highlighted_object
 fn update_interaction_marker_0x0074ca80_a_placeable_failing_a_test_has_none() {
     // (case, the highlight key, what makes the test fail)
     let fails: [(&str, bool, fn(&mut Host, u32)); 7] = [
-        ("cannot glow", true, |h, p| h.unlit = vec![p]),
+        ("cannot glow", true, |h, p| {
+            h.w.model_state_mut(p).unwrap().shown_in_room = false;
+        }),
         ("out of camera range", false, |h, _| h.room_level = true),
         ("not interactive", false, |h, p| {
             h.w.standing_mut(p).unwrap().interaction.interactive = false;
@@ -2943,8 +2896,8 @@ impl Scene for Sight {
         self.asked.borrow_mut().push(owner);
         self.sight.get()
     }
-    fn stats(&self, _owner: u32) -> Stats {
-        Stats::default()
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        Stats::default().if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         None
@@ -3204,27 +3157,28 @@ fn play_line_0x006fe4a0_replaces_the_entrys_line_and_end_entry_removes_it() {
             .map(|(id, _)| *id)
             .collect()
     };
-    layer.play_line(&h, ENTRY, 0, false, 0, speaker, "Hm.");
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Hm.");
     let first = lines(&layer);
     assert_eq!(first.len(), 1);
     assert_eq!(layer.floaties[&first[0]].style, STYLE_AMBIENT);
-    // The same line again: left as it is.
-    layer.play_line(&h, ENTRY, 0, false, 0, speaker, "Hm.");
-    assert_eq!(lines(&layer), first);
+    // The same line again (`PlayLine` 0x006FE4A0 removes and adds on every play): a new floaty.
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Hm.");
+    assert_eq!(lines(&layer).len(), 1);
+    assert_ne!(lines(&layer), first);
     // The next line: the one before it goes.
-    layer.play_line(&h, ENTRY, 1, false, 0, speaker, "Well.");
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Well.");
     let second = lines(&layer);
     assert_eq!(second.len(), 1);
     assert_ne!(second, first);
-    // A voiced line with the subtitles at 1: the old line goes and none is shown.
-    layer.play_line(&h, ENTRY, 2, true, 1, speaker, "Spoken.");
+    // A voiced line with the subtitles at 1: nothing is done, the line before it (removed at its end) left.
+    layer.play_line(&h, ENTRY, true, 1, speaker, "Spoken.");
+    assert_eq!(lines(&layer), second);
+    layer.end_line(ENTRY);
     assert!(lines(&layer).is_empty());
-    layer.play_line(&h, ENTRY, 3, true, 2, speaker, "Spoken and shown.");
+    layer.play_line(&h, ENTRY, true, 2, speaker, "Spoken and shown.");
     assert_eq!(lines(&layer).len(), 1);
-    // Still playing: kept. Ended: removed.
-    layer.end_entries(|e| e == ENTRY);
-    assert_eq!(lines(&layer).len(), 1);
-    layer.end_entries(|_| false);
+    // The line over, or the entry ended: removed.
+    layer.end_line(ENTRY);
     assert!(lines(&layer).is_empty());
     assert!(layer.barks.is_empty());
 }
@@ -3240,8 +3194,8 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
     {
         let (h, ids) = host(2);
         let mut layer = FloatyLayer::default();
-        layer.play_line(&h, 1, 0, false, 0, ids[0], "One.");
-        layer.play_line(&h, 2, 0, false, 0, ids[1], "Two.");
+        layer.play_line(&h, 1, false, 0, ids[0], "One.");
+        layer.play_line(&h, 2, false, 0, ids[1], "Two.");
         let shown_of = |layer: &FloatyLayer, speaker: u32| {
             layer
                 .floaties
@@ -3251,7 +3205,7 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
         };
         assert_eq!(shown_of(&layer, ids[0]), 1);
         assert_eq!(shown_of(&layer, ids[1]), 1);
-        layer.end_entries(|e| e == 2);
+        layer.end_line(1);
         assert_eq!(shown_of(&layer, ids[0]), 0);
         assert_eq!(shown_of(&layer, ids[1]), 1);
         assert!(!layer.barks.contains_key(&1));
@@ -3260,15 +3214,12 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
     {
         let (h, ids) = host(2);
         let mut layer = FloatyLayer::default();
-        layer.play_line(&h, 1, 0, false, 0, ids[0], "Shown.");
-        layer.play_line(&h, 2, 0, true, 1, ids[1], "Voiced, not shown.");
+        layer.play_line(&h, 1, false, 0, ids[0], "Shown.");
+        layer.play_line(&h, 2, true, 1, ids[1], "Voiced, not shown.");
         let before: Vec<u32> = layer.floaties.keys().copied().collect();
-        // Nothing ended.
-        layer.end_entries(|_| true);
-        assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
-        assert_eq!(layer.barks.len(), 2);
+        assert_eq!(layer.barks.len(), 1, "the voiced line's entry has no floaty (+0x20 -1)");
         // The entry with no floaty ended: no floaty goes.
-        layer.end_entries(|e| e == 1);
+        layer.end_line(2);
         assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
         assert!(!layer.barks.contains_key(&2));
     }
@@ -3286,7 +3237,10 @@ fn update_0x00765210_the_arrow_points_at_the_creatures_height() {
     assert_eq!(kind, ARROW_PARTY);
     assert_eq!(z, 2);
     assert_eq!(scene.arrow(u32::MAX), None, "no such owner");
-    assert_eq!(scene.stats(ids[0]).name, format!("name {}", ids[0]));
+    assert_eq!(
+        scene.stats_if_changed(ids[0], [0; 4]).unwrap().name,
+        format!("name {}", ids[0])
+    );
 }
 
 #[test]
@@ -3347,7 +3301,7 @@ fn get_0x00523880_the_one_layer_starts_empty_and_is_shared() {
     }
     {
         let mut layer = FloatyLayer::default();
-        assert_eq!(layer.stats_owners().count(), 0);
+        assert!(layer.stats.is_empty());
         assert!(layer.pass(0.1, &Scripted::plate(true)).is_empty(), "nothing queued");
         assert_eq!(layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None), Some(1));
     }
@@ -3527,8 +3481,8 @@ impl Scene for Origin {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, owner: u32) -> Stats {
-        Still { shows: true }.stats(owner)
+    fn stats_if_changed(&self, owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        Still { shows: true }.stats_if_changed(owner, sent)
     }
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
         Still { shows: true }.arrow(owner)

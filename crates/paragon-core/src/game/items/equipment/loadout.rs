@@ -13,7 +13,7 @@ use crate::game::Game;
 use crate::game::abilities::passives;
 use crate::game::combat::is_creature;
 use crate::game::items::{
-    inventory,
+    inventory, owner_told,
     stacking::{self, Merge},
 };
 use crate::game::party::membership;
@@ -121,7 +121,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
                 unequip(game, creature, ammo);
             }
             if membership::in_party(game.world, creature) {
-                send_training_event(game, TRAINING_EQUIP, Some(u64::from(slot as u8)));
+                send_training_event(game, TRAINING_EQUIP, i32::from(slot as u8));
             }
         }
         quickbar::update_quickbar_usable(game, creature);
@@ -129,9 +129,22 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
     })
 }
 
-/// The move of [`equip`] (`ItemLocation::MoveItemTo` 0x00762990, or `MoveItemToSlot` 0x00762C40 for slot 255): the
-/// slot the item went to, none where the move was refused.
-fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
+/// Part of `ItemLocation::MoveItemTo` (0x00762990): the move whose destination is a creature's equipment
+/// (`MoveItemToSlot` 0x00762C40 for slot 255), the move of [`equip`] and of the script's RestoreFollowerInventory; an
+/// inventory destination is [`inventory::move_into`]'s. The slot the item went to, none where the move was refused. The item leaves its place as any item does ([`inventory::take_item`], `RemoveItemFromItsLocation`
+/// 0x00762100 at 0x00762AC5: its location's remove callback, then its possessor's `OnItemRemoved`, so a placeable it
+/// was the last item of is dealt with as emptied) and is added to the slot (`TryAddItem` 0x00762010 to
+/// `ItemLocation::Add` 0x00762240): merged onto an occupant that stacks with it, else the occupant put out, the
+/// equipment's add callback (`Equipment::OnItemAdded` 0x00797D10) and the creature told as the equipment's possessor
+/// ([`owner_told::creature_item_added`]). The events are raised as the global flags say: `Equip` holds 0x2, so its
+/// move is silent; the restore holds 0x100 alone, so the chest and the follower hear of the item. What the add puts
+/// out (the occupant, the rest of an item merged in part) goes into the wearer's backpack, made ammunition asked its
+/// destroy, as `Equip` moves the move's displaced list (`MoveItemsTo(backpack)` at 0x006BCA5D, under 0x10).
+///
+/// Improvement over the exe: `CCParty::ForScript_RestoreFollowerInventory` (0x00639290) drops the `ItemMove` its
+/// `MoveItemTo` answers unread, whose destructor (`~ItemMove` 0x007616C0) is empty, so an item the restore puts out of an
+/// occupied slot is left in no place, lost; here it goes into the follower's backpack as `Equip`'s does.
+pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
     // [`equip`] has found the item.
     let mask = bitm_base::equippable_slots(game.tables, game.world.item(item)?.base_item);
     let active = active_set(game.world, creature);
@@ -164,79 +177,83 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
     {
         return None;
     }
-    let (from, was, was_set) = inventory::detach(game, item);
-    equipment_on_item_removed(game, from, item, was, was_set);
-    // Out of the party's pack: its OnItemRemoved takes the item's ability from the members.
-    inventory::forget_party_item_ability(game, from, item); // CALL 0x006314C4
-    if no_slot {
-        // Nothing holds the item; the add's callback still runs its ammunition step for the set (0x00797D7E).
-        equipment_on_item_added_ammunition(game, creature, item, set);
-        return Some(slot);
-    }
-    if let Some(occupant) = in_slot(game.world, creature, slot, set) {
-        if merged_into_occupant(game, creature, item, occupant, set) {
-            return Some(slot);
+    inventory::take_item(game, item); // RemoveItemFromItsLocation, CALL at 0x00762AC5
+    // The item the add ends with: nothing holds it where there is no slot, a stack it merged into, or the item placed.
+    let added = 'add: {
+        if no_slot {
+            break 'add item;
         }
-        displace(game, occupant);
-    }
-    let in_active = set == active;
-    let o = game.world.holdings_mut(creature)?;
-    if in_active {
-        o.equipped.insert(slot, item);
-    } else {
-        o.weapon_sets.insert((set, slot), item);
-    }
-    if !inventory::place_at_owner(game.world, item, creature) {
-        return None;
-    }
-    if in_active {
-        // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone
-        // (0x00797D10), the item already in its slot: a two-handed item has whatever the active set's off hand holds
-        // unequipped (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put
-        // in the off hand has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read
-        // after the first. A stowed set's item runs no on-equip, so nothing in that set is unequipped.
-        if two_handed(game.world, game.tables, item)
-            && let Some(off) = in_slot(game.world, creature, SLOT_OFFHAND, active)
-        {
-            unequip(game, creature, off); // CALL 0x006C174E
+        if let Some(occupant) = in_slot(game.world, creature, slot, set) {
+            if merged_into_occupant(game, creature, item, occupant) {
+                break 'add occupant;
+            }
+            // The occupant taken out whole and put out (`Remove(occupant, -1)`, 0x007624EB..0x00762539).
+            inventory::take_item(game, occupant);
+            if is_made(game.world, occupant) {
+                inventory::for_script_destroy_object(game, occupant, 0);
+            } else {
+                inventory::add_to_location(game, occupant, creature);
+            }
         }
-        if slot == SLOT_OFFHAND
-            && let Some(main) =
-                in_slot(game.world, creature, SLOT_MAIN, active).filter(|m| two_handed(game.world, game.tables, *m))
-        {
-            unequip(game, creature, main); // CALL 0x006C1798
+        let in_active = set == active;
+        let o = game.world.holdings_mut(creature)?;
+        if in_active {
+            o.equipped.insert(slot, item);
+        } else {
+            o.weapon_sets.insert((set, slot), item);
         }
-        // The item's stats and properties, outside a load (+0xC58 is 0: 0x006C17E4, 0x006C17ED); the rest of the
-        // on-equip, from the appearance's slot (0x006C1801) to EQUIP, is `equip_event`'s.
-        add_stats(game, creature, item);
-        equip_event(game, EVENT_EQUIP, creature, item, slot);
-    }
-    // The end of `Equipment::OnItemAdded` (0x00797D7E), for the active set and a stowed one alike.
-    equipment_on_item_added_ammunition(game, creature, item, set);
+        if !inventory::place_at_owner(game.world, item, creature) {
+            return None;
+        }
+        if in_active {
+            // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone
+            // (0x00797D10), the item already in its slot: a two-handed item has whatever the active set's off hand holds
+            // unequipped (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put
+            // in the off hand has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read
+            // after the first. A stowed set's item runs no on-equip, so nothing in that set is unequipped.
+            if two_handed(game.world, game.tables, item)
+                && let Some(off) = in_slot(game.world, creature, SLOT_OFFHAND, active)
+            {
+                unequip(game, creature, off); // CALL 0x006C174E
+            }
+            if slot == SLOT_OFFHAND
+                && let Some(main) =
+                    in_slot(game.world, creature, SLOT_MAIN, active).filter(|m| two_handed(game.world, game.tables, *m))
+            {
+                unequip(game, creature, main); // CALL 0x006C1798
+            }
+            // The item's stats and properties, outside a load (+0xC58 is 0: 0x006C17E4, 0x006C17ED); the rest of the
+            // on-equip, from the appearance's slot (0x006C1801) to EQUIP, is `equip_event`'s.
+            add_stats(game, creature, item);
+            equip_event(game, EVENT_EQUIP, creature, item, slot);
+        }
+        item
+    };
+    // The end of `Equipment::OnItemAdded` (0x00797D7E), for the active set and a stowed one alike, then the possessor's
+    // slot 7 (0x00762589).
+    equipment_on_item_added_ammunition(game, creature, added, set);
+    owner_told::creature_item_added(game, creature, added);
     Some(slot)
 }
 
 /// The occupant's merge of `ItemLocation::Add` (0x00762240), which an equip is: unless the flags hold 0x1 (0x0076231D),
 /// an arriving item that stacks onto what the slot holds (`CanStack` 0x0076232E, `MergeStack` 0x0076233E), arrows
-/// equipped onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is destroyed
-/// (its slot 0x198 at 0x00762354); merged in part, the rest goes on the move's list of items put out (0x007623E1),
-/// which `Equip` moves into the backpack (0x006BCA5D, under the call's 0x10). Either way the equipment's hook is told
-/// of the stack with the record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the
-/// stack is worn already) and only its ammunition step. Whether the item merged.
-fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant: u32, set: i32) -> bool {
+/// equipped onto the same arrows, merges into it, and the move is done. Merged whole, the arriving item is asked its
+/// destroy (its slot 0x198 with 0 at 0x00762354); merged in part, the rest goes on the move's list of items put out
+/// (0x007623E1), which goes into the wearer's backpack. Either way the equipment's hook is told of the stack with the
+/// record's merged byte set (0x0076235D, 0x007623D9), so it runs no on-equip (0x00797D4A: the stack is worn already)
+/// and only its ammunition step. Whether the item merged.
+fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant: u32) -> bool {
     if game.world.inventory_flags().0 & NO_MERGE != 0 {
         return false;
     }
     match stacking::merge_stack(game.world, game.tables, occupant, item) {
         Merge::Refused => return false,
         Merge::Whole => {
-            game.world.destroy(item);
+            inventory::for_script_destroy_object(game, item, 0); // 0x00762354
         }
-        Merge::Part => {
-            inventory::move_into(game, item, creature);
-        }
+        Merge::Part => _ = inventory::move_into(game, item, creature),
     }
-    equipment_on_item_added_ammunition(game, creature, occupant, set);
     true
 }
 
@@ -280,26 +297,12 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
                 make_ammo_for_main_hand(game, creature, set);
             }
             if membership::in_party(game.world, creature) {
-                send_training_event(game, TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
+                send_training_event(game, TRAINING_UNEQUIP, i32::from(slot as u8));
             }
         }
         quickbar::update_quickbar_usable(game, creature);
         done
     })
-}
-
-/// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D): out of its slot
-/// into its wearer's backpack via `Backpack::Add` (so it merges onto stacks, sits adjacent to identical items, and
-/// receives its `StackingGroupID`), its stats off and UNEQUIP at once; made ammunition is destroyed. Not
-/// `CCCreature::Unequip`: no ammunition made, no tutorial event.
-fn displace(game: &mut Game<'_>, item: u32) {
-    if is_made(game.world, item) {
-        inventory::remove_and_destroy(game, item);
-        return;
-    }
-    let (owner, slot, set) = inventory::detach(game, item);
-    equipment_on_item_removed(game, owner, item, slot, set);
-    inventory::add_to_location(game, item, owner);
 }
 
 /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for

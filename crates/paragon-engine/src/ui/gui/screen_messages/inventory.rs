@@ -52,20 +52,13 @@ pub(super) fn inventory_message(
         // its handler (0x006AB380). The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as
         // `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage` (0x00524E30) cuts the text at its last dot, finds
         // the object `GUI.SelectedChar` in the data tree and sends the message to its receiver (slot +0x4C, the
-        // creature the attribute holds).
-        "SelectedChar.SwitchWeaponSet" => {
+        // creature the attribute holds). `SwitchWeaponSetNow`'s handler (0x006AB3C0) builds a SwitchWeaponSetMessage and
+        // calls the same one; neither reads the set the message names.
+        "SelectedChar.SwitchWeaponSet" | "SelectedChar.SwitchWeaponSetNow" => {
             let who = selected();
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, who);
             });
-        }
-        "SelectedChar.SwitchWeaponSetNow" => {
-            if let Some(&set) = n.first() {
-                let who = selected();
-                crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                    paragon_core::game::items::switch_weapon_set(&mut f.game, who, set);
-                });
-            }
         }
 
         // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower>
@@ -86,14 +79,10 @@ pub(super) fn inventory_message(
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.lock().category = n.first().copied().unwrap_or(0),
-        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets
-        // the backpack location's sort, the party's (saved as 16299), then the views are refreshed.
+        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60), the store's code.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);
-            if world.party_state().backpack_sort != sort {
-                world.party_state_mut().backpack_sort = sort;
-            }
-            tree.lock().sort = sort;
+            tree.lock().handle_message_set_backpack_sort_message(world, sort);
         }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {

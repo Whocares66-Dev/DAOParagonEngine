@@ -12,34 +12,10 @@ pub struct Sound {
 /// A model a row takes at a size.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SizedModel {
-    /// `ModelNameN` trimmed of spaces and tabs, as the engine loads it, without `.mmh`.
+    /// `ModelNameN` without `.mmh`. The loader trims the chosen slot only.
     pub model: String,
     /// `SizeN`.
     pub size: f32,
-}
-
-impl SizedModel {
-    /// Returns the model's file, e.g. `"fxc_wisp_c.mmh"`; empty if [`SizedModel::model`] is empty.
-    pub fn file(&self) -> String {
-        with_extension(&self.model, ".mmh")
-    }
-}
-
-/// The model an effect is drawn with and how much it is scaled.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chosen {
-    pub model: SizedModel,
-    /// The owner's size over the model's: 1 where either is 0.
-    pub scale: f32,
-}
-
-impl Default for Chosen {
-    fn default() -> Self {
-        Self {
-            model: SizedModel::default(),
-            scale: 1.0,
-        }
-    }
 }
 
 /// An effect's row of the visual effects table (`vfx_base.gda`).
@@ -68,52 +44,21 @@ pub struct Row {
     pub show_in_paper_doll: bool,
 }
 
-impl Row {
-    /// Returns the model the engine takes for an owner of a size (0x007EA550): with a size and `Size1` above 0 and
-    /// several models, the one whose size is nearest the owner's (a tie the smaller, one past the last size the last),
-    /// else the first; scaled by owner size over its size. `None` for a row with no model.
-    pub fn model_for(&self, owner_size: f32) -> Option<Chosen> {
-        if self.sizes.is_empty() {
-            return None;
-        }
-        let mut at = 0;
-        if owner_size > 0.0 && self.sizes[0].size > 0.0 && self.sizes.len() > 1 && owner_size > self.sizes[0].size {
-            at = self.sizes.len() - 1;
-            for i in 1..self.sizes.len() {
-                if owner_size <= self.sizes[i].size {
-                    let upper = self.sizes[i].size - owner_size < owner_size - self.sizes[i - 1].size;
-                    at = if upper { i } else { i - 1 };
-                    break;
-                }
-            }
-        }
-        let taken = self.sizes[at].clone();
-        let scale = if owner_size > 0.0 && taken.size > 0.0 {
-            owner_size / taken.size
-        } else {
-            1.0
-        };
-        Some(Chosen { model: taken, scale })
-    }
-
-    /// Returns the tree's file, e.g. `"fxc_wisp_c.anb"`; empty for a row with no tree.
-    pub fn tree_file(&self) -> String {
-        with_extension(&self.tree, ".anb")
-    }
-}
-
 /// Returns an effect's row from the merged visual effects table (`vfx_`), or `None` if `id` is absent.
 pub fn row_of(effects: &m2da::Merged, id: i32) -> Option<Row> {
     let row = effects.find_row(id)?;
     let number = |column: &str| cell_number(effects, row, column);
     let text = |column: &str| cell_text(effects, row, column);
-    let mut out = Row {
+    Some(Row {
         id,
         label: text("Label"),
         kind: text("Type"),
         fixed_orientation: number("FixedOrientation") != 0.0,
         align_to_ground: number("AlignToGround") != 0.0,
-        sizes: Vec::new(),
+        sizes: model_slots(|model, size| (text(model), number(size) as f32))
+            .into_iter()
+            .map(|(model, size)| SizedModel { model, size })
+            .collect(),
         tree: text("BlendTreeName"),
         crust: number("CrustEffect") != 0.0,
         impact: sound_of(effects, row, ["SoundImpact", "SoundImpactVolume", "SoundImpactPitch"]),
@@ -132,26 +77,29 @@ pub fn row_of(effects: &m2da::Merged, id: i32) -> Option<Row> {
         pause_animate: number("PauseAnimate") != 0.0,
         priority: number("Priority") as i64,
         show_in_paper_doll: number("ShowInPaperDoll") != 0.0,
-    };
-    for (model_col, size_col) in [
+    })
+}
+
+/// VisualEffectEntry::LoadRow (0x007E9E00) only loads more slots when Size1 is positive.
+/// LoadFromRow (0x007EA550) counts nonempty slots before trimming the chosen name, so a name
+/// made only of spaces and tabs can still be followed by a valid larger model.
+pub fn model_slots(mut read: impl FnMut(&str, &str) -> (String, f32)) -> Vec<(String, f32)> {
+    let mut slots = Vec::new();
+    for (model, size) in [
         ("ModelName1", "Size1"),
         ("ModelName2", "Size2"),
         ("ModelName3", "Size3"),
     ] {
-        let mut name = text(model_col);
-        let start = name.len() - name.trim_start_matches([' ', '\t']).len();
-        let end = name.trim_end_matches([' ', '\t']).len();
-        if start >= end || out.sizes.first().is_some_and(|model| model.size <= 0.0) {
+        let slot = read(model, size);
+        if slot.0.is_empty() {
             break;
         }
-        name.truncate(end);
-        name.drain(..start);
-        out.sizes.push(SizedModel {
-            model: name,
-            size: number(size_col) as f32,
-        });
+        slots.push(slot);
+        if slots.len() == 1 && slots[0].1 <= 0.0 {
+            break;
+        }
     }
-    Some(out)
+    slots
 }
 
 fn cell_text(table: &m2da::Merged, row: usize, column: &str) -> String {
@@ -180,13 +128,5 @@ fn sound_of(table: &m2da::Merged, row: usize, [name, volume, pitch]: [&str; 3]) 
         name: cell_text(table, row, name),
         volume: cell_number(table, row, volume) as f32,
         pitch: cell_number(table, row, pitch) as f32,
-    }
-}
-
-fn with_extension(stem: &str, extension: &str) -> String {
-    if stem.is_empty() {
-        String::new()
-    } else {
-        format!("{stem}{extension}")
     }
 }

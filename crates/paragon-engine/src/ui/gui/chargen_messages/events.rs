@@ -92,6 +92,7 @@ fn load_head_preset(
         .as_ref()
         .is_some_and(|(l, p, m)| *l == looks && *p == 0.0 && m.is_empty());
     if has_head
+        && !state.seeded_head
         && !tree.appearance.sliders.is_empty()
         && no_slider_writes
         && state.sliders_for == Some((looks, 0.0))
@@ -100,6 +101,58 @@ fn load_head_preset(
         return;
     }
     appearance_sliders(state, looks, tree, install, talks);
+}
+
+/// Apply the character chosen by OtherImportScene (0x007BB3A0). Reopen the listed file
+/// once for both the selections and the embedded head, then release the tree before running scripts.
+pub(super) fn update_seeded(
+    index: u32,
+    folder: Option<&std::path::Path>,
+    state: &mut CharGenState,
+    shared: &SharedTree,
+    world: &mut paragon_core::world::World,
+    install: &paragon_assets::Index,
+    cache: &crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
+    use paragon_core::game_modes::chargen::gui_paperdoll as paper;
+    use paragon_data::seeded_characters;
+    let hero = world.hero();
+    let mut character = (Vec::new(), String::new());
+    let update = {
+        let tree = shared.lock();
+        let creature = (tree.front_end == 1 && world.creature(hero).is_some()).then_some(hero);
+        paper::handle_message_update_paper_doll_from_seeded_character(&tree.paperdoll.seeded, index, creature, |name| {
+            let bytes = seeded_characters::bytes(folder, name)?;
+            let (fields, preset) = seeded_characters::read(&bytes, name)?;
+            character = (bytes, preset);
+            Some(fields)
+        })
+    };
+    let Some(update) = update else { return false };
+    for choice in update.selects {
+        select(choice, state, shared, world, install, cache, talks);
+    }
+    let looks = Looks::of_hero(world);
+    let mut tree = shared.lock();
+    super::appearance::build_sliders(state, looks, &mut tree, install, talks, Some(character));
+    if let Some(portrait) = update.portrait {
+        tree.set_seeded_portrait(portrait);
+        paper::set_portrait_background(world, portrait.background);
+        if let Some(mut loaded) = world.ecs_mut().get_resource_mut::<crate::save::savegame::LoadedGame>()
+            && let Some(saved) = std::sync::Arc::make_mut(&mut loaded.save)
+                .hero
+                .as_mut()
+                .and_then(|h| h.portrait.as_mut())
+        {
+            portrait.save_portrait_settings_to_player_char(Some(saved));
+        }
+    }
+    let mut morphs = world
+        .ecs_mut()
+        .get_resource_or_init::<crate::creature::character::HeroMorphs>();
+    make_appearance_head(state, looks, &mut tree, install, talks, &mut morphs);
+    true
 }
 
 pub(super) fn event_message(
@@ -187,8 +240,8 @@ pub(super) fn event_message(
             for step in steps {
                 match step {
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::DeliverNow(event) => {
-                        let (kind, target) = (event.kind, event.target);
-                        if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), target, *event, None) {
+                        let (kind, module) = (event.kind, event.creator);
+                        if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None) {
                             warn!("character creation: event {kind}: {e}");
                         }
                     }
@@ -202,14 +255,19 @@ pub(super) fn event_message(
                             .remove_resource::<crate::creature::character::HeroMorphs>()
                             .unwrap_or_default();
                         crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                            morphs.commit_head_morph(
-                                f,
+                            let mut saved = Vec::new();
+                            if paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph(
+                                &mut f.game,
                                 hero.is_some(),
-                                |morphs| {
-                                    make_appearance_head(state, looks, &mut shared.lock(), install, talks, morphs);
+                                || {
+                                    make_appearance_head(state, looks, &mut shared.lock(), install, talks, &mut morphs);
+                                    morphs.made_head_file()
                                 },
+                                Some(&mut saved),
                                 hero,
-                            );
+                            ) {
+                                morphs.set_saved_morph(saved);
+                            }
                         });
                         world.ecs_mut().insert_resource(morphs);
                     }
@@ -290,6 +348,100 @@ pub(super) fn event_message(
 mod tests {
     use super::*;
     use paragon_core::gui::panels::appearance::Slider;
+
+    #[test]
+    fn seeded_character_runs_the_campaign_selects_and_keeps_the_embedded_head_and_portrait() {
+        use crate::creature::character::HeroMorphs;
+        use crate::scripting::{ScriptCache, chargen, refresh_script_host_now, world_of_campaign};
+        use paragon_core::world::properties::PropertyValue;
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = world_of_campaign(&crate::test_support::game().unwrap(), &install);
+        let cache = ScriptCache::default();
+        world
+            .ecs_mut()
+            .insert_resource(crate::world::level::Install(install.clone()));
+        world.ecs_mut().insert_resource(cache.clone());
+        refresh_script_host_now(world.ecs_mut());
+        let talks = Talks::default();
+        let mut state = CharGenState::default();
+        let shared = SharedTree::default();
+        shared.lock().front_end = 1;
+        let hero = world.hero();
+        chargen::chargen_event(
+            &mut world,
+            &install,
+            &cache,
+            Some(&talks),
+            paragon_core::game_modes::chargen::CHARGEN_START,
+            vec![0],
+            vec![],
+        )
+        .unwrap();
+
+        let mut w = Writer::new("CHAR", "V0.1");
+        let head = w.add_template("MOP ", &[F::typed(23000, Type::String, LIST)]);
+        let appearance = w.add_template(
+            "APPR",
+            &[
+                F::scalar(0x3D0F6, Type::U8),
+                F::scalar(0x3D0F7, Type::S32),
+                F::scalar(0x3D0F8, Type::S32),
+                F::scalar(0x3D0F9, Type::S32),
+                F::typed(0x3D100, Type::F32, LIST),
+            ],
+        );
+        let top = w.root(
+            "TOP ",
+            &[F::of_struct(0x3D0F4, head, 0), F::of_struct(0x3D0F5, appearance, 0)],
+        );
+        let app = w.child(top, 0x3D0F5);
+        w.u8(app, 0x3D0F6, 2);
+        w.i32(app, 0x3D0F7, 2);
+        w.i32(app, 0x3D0F8, 2);
+        w.i32(app, 0x3D0F9, 4);
+        w.floats(app, 0x3D100, &[-2.0, 8.0, 0.55, -0.01, 0.04, 3.0, 0.1]);
+        w.strings(w.child(top, 0x3D0F4), 23000, &["custom_face"]);
+        let dir = std::env::temp_dir().join(format!("paragon-seeded-select-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hero.chr"), w.save()).unwrap();
+        paragon_data::seeded_characters::load(&mut shared.lock(), Some(&dir));
+        assert!(update_seeded(
+            0,
+            Some(&dir),
+            &mut state,
+            &shared,
+            &mut world,
+            &install,
+            &cache,
+            &talks
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+        let hero_data = world.creature(hero).unwrap();
+        assert_eq!((hero_data.identity.gender, hero_data.identity.race), (2, 2));
+        assert_eq!(world.property(hero, 27, PropertyValue::Base), 2.0);
+        assert_eq!(world.property(hero, 37, PropertyValue::Base), 4.0);
+        assert_eq!(hero_data.portrait_background, Some(3.0));
+        let morphs = world.ecs().resource::<HeroMorphs>();
+        let head = morphs.made_head_morph(&morphs.made_head().unwrap()).unwrap();
+        assert_eq!(head.parts[0], "custom_face");
+        assert!(super::super::chargen_message(
+            "GUICharGen.CharGenStartAppearanceScene 1 1",
+            &mut state,
+            &shared,
+            &mut world,
+            &install,
+            &cache,
+            &talks
+        ));
+        assert!(state.seeded_head);
+        assert!(world.ecs().resource::<HeroMorphs>().made_head().is_some());
+        assert!(paragon_core::gui::portrait::paper_moves(&shared.lock()).contains(&(0x35, -0.01)));
+    }
 
     #[test]
     fn load_head_preset_skips_noop_and_rebuilds_on_slider_write_or_look_change() {

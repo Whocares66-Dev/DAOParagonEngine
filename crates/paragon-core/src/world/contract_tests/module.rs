@@ -1,42 +1,31 @@
 //! The module: its id across a save, what it holds when made, and the events its load queues and runs.
 
 use super::*;
-use crate::world::area::{
-    DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME, MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START,
-};
+
+// script.ldf event ids used by CCModule::Load (0x00605430).
+const MODULE_START: i32 = 19;
+const MODULE_LOAD: i32 = 20;
+const MODULE_GETCHARSTAGE: i32 = 63;
 
 /// When a saved game's module is made, the module shall immediately take the save's campaign ObjectID as its id, which
 /// no object made later is given; made with no save, it keeps the id the table gave it. [`CCModule::CCModule`
 /// 0x00604410: the id set at 0x0060478C before `AddObject` at 0x0060477E; with no campaign struct 0x0060475A]
 #[test]
 fn a_saved_games_module_takes_the_saves_campaign_id() {
-    let mut w = bare_world();
-    let own = w.module();
-    assert!(
-        game_object(&w, own).is_some_and(|(_, kind)| kind == ObjectType::Module),
-        "made with no save"
-    );
-    let probe = object(
-        &mut w,
-        crate::scripting::value::OBJECT_INVALID,
-        ObjectType::Placeable,
-        "probe",
-        Vec3::ZERO,
-    );
-    let saved = probe + 1;
-    w.restore_module_id(saved);
-    assert_eq!(w.module(), saved);
-    assert!(game_object(&w, saved).is_some_and(|(_, kind)| kind == ObjectType::Module));
-    assert!(!exists(&w, own));
-    for _ in 0..4 {
-        let later = object(
-            &mut w,
-            crate::scripting::value::OBJECT_INVALID,
-            ObjectType::Placeable,
-            "later",
-            Vec3::ZERO,
-        );
-        assert_ne!(later, saved);
+    for gap in [1, 5_000] {
+        let mut w = bare_world();
+        let own = w.module();
+        assert_eq!(game_object(&w, own), Some((own, ObjectType::Module)));
+        let saved = waypoint(&mut w, None) + gap;
+        w.restore_module_id(saved);
+        assert_eq!(w.module(), saved);
+        assert_eq!(game_object(&w, saved), Some((saved, ObjectType::Module)));
+        assert!(!exists(&w, own));
+        assert_eq!(w.ids().last(), Some(&saved));
+        for _ in 0..4 {
+            assert_ne!(waypoint(&mut w, None), saved);
+        }
+        assert_ne!(waypoint(&mut w, Some(saved)), saved, "the saved id is held");
     }
 }
 
@@ -52,7 +41,10 @@ fn the_module_is_made_empty() {
     assert_eq!(w.module_lists().stage_area, None);
     let tutorials = &w.interface().tutorials;
     assert!(tutorials.entries.is_empty() && !tutorials.enabled);
-    assert_eq!((tutorials.waiting, tutorials.training_step()), (None, 0));
+    assert_eq!(
+        (tutorials.waiting, tutorials.training_step()),
+        (crate::gui::tutorials::Waiting::default(), 0)
+    );
 }
 
 /// A row of the module's load: a saved game's or not, the events switched off on the module, and what is queued.
@@ -98,8 +90,8 @@ fn the_modules_load_queues_load_then_start_and_runs_getcharstage_at_once() {
 
 /// When the module's load finds its stage area name empty after GETCHARSTAGE, the module shall immediately give the
 /// stage area and the party picker's table their defaults; a name given keeps both. [`CCModule::Load` 0x00605430:
-/// +0x364 tested at 0x006057DF, the defaults 0x006057F3, 0x00605803; `Load::s_defaultCharStageName` 0x00C35E00,
-/// `g_partyPickerName` 0x00C35E1C]
+/// +0x364 tested at 0x006057DF, the defaults 0x006057F3, 0x00605803; initializers of `s_defaultCharStageName`
+/// 0x00AD1B10 and `g_partyPickerName` 0x00AD1B30]
 #[test]
 fn an_empty_stage_area_takes_both_defaults() {
     struct Stage {
@@ -108,8 +100,8 @@ fn an_empty_stage_area_takes_both_defaults() {
     }
     #[rustfmt::skip]
     let rows = [
-        Stage { given: ("", "my_table"), named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME) },
-        Stage { given: ("", ""), named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME) },
+        Stage { given: ("", "my_table"), named: ("char_stage", "partypicker") },
+        Stage { given: ("", ""), named: ("char_stage", "partypicker") },
         Stage { given: ("my_stage", "my_table"), named: ("my_stage", "my_table") },
         Stage { given: ("my_stage", ""), named: ("my_stage", "") },
     ];
@@ -119,26 +111,21 @@ fn an_empty_stage_area_takes_both_defaults() {
     }
 }
 
-/// Open item 12 (Paragon's side): when an area is shown, the module shall send its load events only with the first area
-/// shown and not while the start menu holds the module unloaded. [the app's gate; `CCModule::Load` 0x00605430 sends
-/// them]
+/// The host's prepare_module_events (paragon-engine/world/level/area_contents.rs)
+/// must defer while the menu holds the module and send CCModule::Load's events
+/// (0x00605430) only once, even when several areas are shown.
 #[test]
-fn open_12_the_module_events_are_sent_with_the_first_area_alone() {
-    struct Shown {
-        sent_before: bool,
-        held: bool,
-        due: bool,
-    }
-    #[rustfmt::skip]
-    let rows = [
-        Shown { sent_before: false, held: false, due: true },
-        Shown { sent_before: true, held: false, due: false },
-        Shown { sent_before: false, held: true, due: false },
-    ];
-    for row in rows {
+fn the_host_sends_module_events_once_after_the_menu_releases_the_module() {
+    for (sent, held, due) in [
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+    ] {
         assert_eq!(
-            crate::world::area::module_events_due(row.sent_before, row.held),
-            row.due
+            crate::world::area::module_events_due(sent, held),
+            due,
+            "sent {sent}, held {held}"
         );
     }
 }

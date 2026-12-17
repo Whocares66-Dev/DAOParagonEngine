@@ -37,7 +37,7 @@
 //! peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates (the jaw, the
 //! lips) does not gather it up.
 
-use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot, VoiceSpeaker};
+use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speaking, StartVoice, VoiceAnswered, VoiceSlot};
 use crate::creature::figure::{FigureOf, HasFigure};
 use crate::vector::ToGlam;
 use bevy::app::AnimationSystems;
@@ -48,7 +48,7 @@ use bevy::transform::TransformSystems;
 use paragon_assets::{FaceActor, FaceSet, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
-    face_duration, face_time, head_base_subtree, line_of, step,
+    face_duration, head_base_subtree, step,
 };
 use paragon_formats::gff4;
 use std::sync::{Arc, Mutex};
@@ -60,7 +60,10 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
         (
-            (begin, clock).chain().before(crate::audio::SpeakSet),
+            (begin, clock)
+                .chain()
+                .after(crate::audio::VoiceDecideSet)
+                .before(crate::audio::SpeakSet),
             restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
             apply
                 .after(crate::creature::lookat::look_at)
@@ -124,9 +127,9 @@ impl FacePlay {
         self.slot == Some(VoiceSlot::Conversation) && self.instance.is_playing()
     }
 
-    /// Whether it is a conversation's voice, playing or run to its end.
-    pub fn is_conversation_voice(&self) -> bool {
-        self.slot == Some(VoiceSlot::Conversation)
+    /// Whether it plays a voice's face, what `AnimBase::IsVoiceFinished` (0x00A5D440) asks of the face player.
+    pub fn plays_voice(&self) -> bool {
+        self.slot.is_some() && self.instance.is_playing()
     }
 
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9),
@@ -151,14 +154,15 @@ fn instance_playing(creature: &EntityWorldMut) -> bool {
     creature.get::<FacePlay>().is_some_and(|p| p.instance.is_playing())
 }
 
-/// `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0) on a creature: the player stopped first (`StopAnimation(0, 1)`,
-/// which snapshots a face still playing and leaves a fade running), then `face` played at the player's bone level
-/// `level` (+0x80: `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second
-/// argument is set, so the voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at
-/// 0x0084EE21): a cut's face, or another slot's voice, played over a voice's face silences that voice. A face of the
-/// same slot was stopped by its new line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has
-/// no such animation: `PlayAnim` fails, 0x0084F02D, which leaves the instance in state 2) the stop and the level still
-/// stand, and the player's face is left stopped: so for a cut's face ([`named`]) and for a line's (`begin`).
+/// Part of `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0): the pose's half (core's `FacePose::play_animation`) on
+/// a creature, and the voice and face the host holds: the player stopped first (`StopAnimation(0, 1)`, which snapshots
+/// a face still playing and leaves a fade running), then `face` played at the player's bone level `level` (+0x80:
+/// `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second argument is set, so
+/// the voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at 0x0084EE21): a cut's
+/// face, or another slot's voice, played over a voice's face silences that voice. A face of the same slot was stopped
+/// by its new line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has no such animation:
+/// `PlayAnim` fails, 0x0084F02D, which leaves the instance in state 2) the stop and the level still stand, and the
+/// player's face is left stopped: so for a cut's face ([`named`]) and for a line's (`begin`).
 ///
 /// Left: the empty names (0x0084EF2C, 0x0084EF39), which no caller passes (`PlayVoice` tests both at 0x00A5DC5B and
 /// 0x00A5DC69, `ActionAnimateFace::Update` at 0x007CE9E6 and 0x007CE9F0); a player with no actor instance (0x0084EF72),
@@ -183,10 +187,11 @@ pub fn play_animation(creature: &mut EntityWorldMut, face: Option<FacePlay>, lev
     }
 }
 
-/// `FacialAnimationPlayer::StopAnimation` (0x0084EC40) on a creature, `rest` its first argument (+0x7D), then
-/// `CancelFadeOut` (0x0084E790) where `cancel_fade`: a face still playing is snapshotted to ease out from the last
-/// update; one that has run its length keeps the fade it began. With `stop_voice` (its second argument) the voice of a
-/// face still playing is stopped (`SoundEventInstance::Stop` at 0x0084EE21). The face is taken away.
+/// Part of `FacialAnimationPlayer::StopAnimation` (0x0084EC40): the pose's stop (core's `FacePose::stop_animation`) on
+/// a creature, and the voice and instance the host holds; `rest` its first argument (+0x7D), then `CancelFadeOut`
+/// (0x0084E790) where `cancel_fade`: a face still playing is snapshotted to ease out from the last update; one that has
+/// run its length keeps the fade it began. With `stop_voice` (its second argument) the voice of a face still playing is
+/// stopped (`SoundEventInstance::Stop` at 0x0084EE21). The face is taken away.
 pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, stop_voice: bool, cancel_fade: bool) {
     let playing = instance_playing(creature);
     let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
@@ -205,7 +210,8 @@ pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, stop_voice: boo
     creature.remove::<FacePlay>();
 }
 
-/// `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410) on a creature's model: the FaceFX turn and move
+/// Part of `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410): the creature's figure's face rig handed
+/// to the pose's reset: the FaceFX turn and move
 /// of its `headBase` node and of every node under it made none (core's `FacePose::reset_head_base_node_to_rest`), so
 /// those bones are as their animation has them until a face is handed to them again. Nothing for a figure with no
 /// [`FaceRig`].
@@ -252,13 +258,6 @@ fn cached<T: Clone>(
     value
 }
 
-fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
-}
-
 /// An actor of the install by its file name.
 fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
     let cache = install.kept(|| FaceActorsCache(new_lru(64)));
@@ -283,8 +282,10 @@ fn blueprint(install: &Index, model: &str) -> Option<String> {
     })
 }
 
-/// The face rig of a creature drawn with these models and bones (by name in lower case), where one of its head's models
-/// names an actor.
+/// The face rig of a creature drawn with these models and bones (by name in lower case), where one of its models names
+/// an actor: the first model whose blueprint has one (`ModelHierarchyReader::ReadObjectBlueprint` 0x00595E90 reads
+/// `MMHFacialAnimationBlueprintName` of every model; `ObjectBlueprint::Instantiate` 0x00568590 makes the face player
+/// for the first that has an actor, whatever the model's name).
 pub fn rig(
     install: &Index,
     models: &[String],
@@ -292,10 +293,7 @@ pub fn rig(
     parent_of: &HashMap<String, String>,
     written: &HashMap<String, String>,
 ) -> Option<FaceRig> {
-    let name = models
-        .iter()
-        .filter(|m| contains_ignore_ascii_case(m, b"_hed_") || contains_ignore_ascii_case(m, b"_uhm_"))
-        .find_map(|m| blueprint(install, m))?;
+    let name = models.iter().find_map(|m| blueprint(install, m))?;
     let actor = actor(install, &name)?;
     // The skeleton's nodes (lower case) and their parents, for the three bind passes, which take the names as written.
     let names: Vec<&String> = bones.keys().collect();
@@ -370,12 +368,11 @@ pub struct FaceLookup<'w, 's> {
 impl FaceLookup<'_, '_> {
     /// The face a voice clip of this speaker gets, as `begin` would start it: none for a speaker with no face rig or a
     /// line with no `.fxe` animation of its exact name (the voice then sounds at once and is the line's length).
-    pub fn timing(&self, speaker: u32, clip_name: &str) -> Option<FaceTiming> {
+    pub fn timing(&self, speaker: u32, line: &str) -> Option<FaceTiming> {
         let figure = self.speakers.get(self.objects.entity(speaker)?).ok()?;
         if !self.rigs.contains(figure.entity()) {
             return None;
         }
-        let line = line_of(clip_name);
         let set = set_of(&self.install.0, line)?;
         let anim = set.find(line)?;
         Some(FaceTiming {
@@ -409,33 +406,27 @@ pub fn named(install: &Index, name: &str) -> Option<Option<FacePlay>> {
 /// The level `PlayVO` (0x00A5DA60) plays a line's face at: 0, every bound bone.
 const VOICE_LEVEL: i32 = 0;
 
-/// A voice begun starts its speaker's face; a voice stopped stops it (PlayVO and StopVO).
+/// Part of `AnimBase::PlayVoice` (0x00A5DA60) and `StopVoice` (0x00A5D360): a voice `PlayVoice` let through
+/// (`audio::speak`'s answer, [`VoiceAnswered`]) starts its speaker's face; a voice stopped stops it.
 #[allow(clippy::too_many_arguments)]
 fn begin(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    mut speaks: MessageReader<Speak>,
+    mut answered: MessageReader<VoiceAnswered>,
     mut hushes: MessageReader<Hush>,
+    mut stops: MessageReader<paragon_core::animation::play::StopVoice>,
     mut cancels: MessageReader<CancelFadeOut>,
     mut cancelled: Local<Vec<VoiceSlot>>,
     mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &HasFigure)>,
-    objects: crate::scripting::ObjectDrawings,
-    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
+    entities: crate::audio::SpeakerEntities,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
-    active_voices: Query<(&Speaking, Option<&VoiceSpeaker>)>,
 ) {
-    if cancels.is_empty() && hushes.is_empty() && speaks.is_empty() {
+    if cancels.is_empty() && hushes.is_empty() && answered.is_empty() && stops.is_empty() {
         return;
     }
-    let resolve_speaker = |who: u32| -> Option<Entity> {
-        #[cfg(feature = "gui")]
-        if let Some((e, _)) = stage.iter().find(|(_, c)| c.0 == who) {
-            return Some(e);
-        }
-        objects.entity(who)
-    };
+    let resolve_speaker = |who: u32| entities.entity(who);
     // StopVO: `StopAnimation(0, 1)` (slot 0x1C, CALL EAX at 0x00A5D396), then `CancelFadeOut` (slot 0x20) where its
     // resetFace is set (0x00A5D39D to 0x00A5D3AB), which ends the fade: the face is left as it was last put on.
     cancelled.clear();
@@ -448,24 +439,22 @@ fn begin(
             stop_animation(&mut creature, false, false, cancel_fade);
         });
     };
-    let mut hushed_slots = Vec::new();
     for Hush(slot) in hushes.read() {
-        hushed_slots.push(*slot);
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
                 stop(&mut commands, e, p);
             }
         }
     }
-    for s in speaks.read() {
-        if s.keep_previous == Some(true)
-            && active_voices.iter().any(|(slot, speaker)| {
-                !hushed_slots.contains(&slot.0)
-                    && (slot.0 == s.slot || s.speaker.is_some_and(|who| speaker == Some(&VoiceSpeaker(who))))
-            })
-        {
-            continue;
+    // `AnimBase::StopVoice` (0x00A5D360) asked of an object: its face stopped, reset at once where its cancelFade is set.
+    for &paragon_core::animation::play::StopVoice { object, cancel_fade } in stops.read() {
+        if let Some(e) = resolve_speaker(object).filter(|&e| playing.contains(e)) {
+            commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
+                stop_animation(&mut creature, false, false, cancel_fade);
+            });
         }
+    }
+    for s in answered.read().filter(|a| a.started).map(|a| &a.speak) {
         let speaker_entity = s.speaker.and_then(resolve_speaker);
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
@@ -476,7 +465,7 @@ fn begin(
         // face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine`
         // still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
         let Some(speaker) = s.speaker else { continue };
-        let line = line_of(&s.clip.name);
+        let line = s.clip.line.as_str();
         let face = speaker_entity
             .and_then(|e| speakers.get(e).ok())
             .filter(|(_, figure)| rigs.contains(figure.entity()))
@@ -552,8 +541,8 @@ fn clock(
     #[cfg(feature = "gui")]
     let real_now = real_time.as_ref().map_or(virtual_now, |t| t.elapsed_secs_f64());
     for (of, mut rig) in &mut rigs {
-        // Party picker clones run on the real clock while `ClockHolds.picker` freezes the virtual clock
-        // (matching `PickerPose::tick` and `PartyPickerEntry::Update` 0x00765880).
+        // Party picker clones run on the real clock (matching `PickerPose::tick` and `PartyPickerEntry::Update`
+        // 0x00765880).
         #[cfg(feature = "gui")]
         let now = if clones.contains(of.0) { real_now } else { virtual_now };
         #[cfg(not(feature = "gui"))]
@@ -577,10 +566,7 @@ fn clock(
             PlayerUpdate::Nothing => {}
             PlayerUpdate::Face => {
                 let Some(play) = play.as_mut() else { continue };
-                // This clock runs before audio::speak replaces the previous sound in the slot.
-                // Until this face starts its own voice, the old cursor can run a shorter
-                // animation straight to Finished, so it never emits StartVoice.
-                let heard = play.slot.filter(|_| !play.voice_pending).and_then(|slot| {
+                let heard = play.slot.and_then(|slot| {
                     let (entity, _, mv) = voices.iter().find(|(_, s, _)| s.0 == slot)?;
                     if let Some(mv) = mv {
                         let mixer = mixer.as_deref()?;
@@ -608,11 +594,11 @@ fn clock(
                     play.voice_pending = false;
                     starts.write(StartVoice { slot });
                 }
-                // The pose at the tick's time, with the snapshot; a face that ran its length takes the snapshot and
-                // begins its fade (`ApplyPose`'s last argument, `tick == 2` at 0x0085119B). An animation the set has
-                // always evaluates.
-                let t = face_time(play.instance.local_time(), play.end);
-                if let Some(face) = rig.actor.evaluate(&play.set, play.anim, t) {
+                // The pose at the tick's time, the finishing tick's included (`Tick` 0x00A0BAF0 evaluates before it
+                // checks the end), with the snapshot; a face that ran its length takes the snapshot and begins its
+                // fade (`ApplyPose`'s last argument, `tick == 2` at 0x0085119B). An animation the set has always
+                // evaluates.
+                if let Some(face) = rig.actor.evaluate(&play.set, play.anim, play.instance.local_time()) {
                     bones_scratch.clear();
                     bones_scratch.extend(face.bones.iter().map(handed));
                     let frame = FaceFrame {
@@ -703,8 +689,59 @@ pub(crate) fn apply(
 }
 
 #[cfg(test)]
+pub(crate) fn attach_line_face(world: &mut World, creature: Entity, install: &Index) {
+    let actor = actor(install, "humanmale.fxa").expect("actor");
+    let set = set_of(install, "36454_m").expect("line");
+    let anim = set.find("36454_m").expect("animation");
+    let bone_count = actor.bone_names().len();
+    world.spawn((
+        FigureOf(creature),
+        FaceRig {
+            actor,
+            bones: vec![None; bone_count],
+            pose: FacePose::new(vec![Some(0); bone_count]),
+            head_base: vec![false; bone_count],
+            applied: Vec::new(),
+        },
+    ));
+    world.entity_mut(creature).insert(FacePlay {
+        instance: Instance::play(-0.15, set.anim_end(anim)),
+        end: set.anim_end(anim),
+        voice_pending: true,
+        set,
+        anim,
+        slot: Some(VoiceSlot::Conversation),
+        looping: false,
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ReadObjectBlueprint 0x00595E90 and Instantiate 0x00568590 take the actor from
+    /// field 6248 regardless of the resource name. Both models carry the same MMH.
+    #[test]
+    fn clip_sites_actor_does_not_require_a_head_filename() {
+        let Some(game) = crate::test_support::install() else {
+            return;
+        };
+        let index = Index::build(&std::env::temp_dir().join("paragon-clip-sites-face"), None, None).unwrap();
+        let mmh = game.read("hm_uhm_basa_0.mmh").unwrap();
+        index.add_virtual_file("test", "a_uhm_actor.mmh", mmh.clone());
+        index.add_virtual_file("test", "actor.mmh", mmh);
+        index.add_virtual_file("test", "humanmale.fxa", game.read("humanmale.fxa").unwrap());
+        let mut bones = HashMap::default();
+        bones.insert("neck".to_owned(), Entity::PLACEHOLDER);
+        bones.insert("jawbone".to_owned(), Entity::PLACEHOLDER);
+        let mut parents = HashMap::default();
+        parents.insert("jawbone".to_owned(), "neck".to_owned());
+        let mut written = HashMap::default();
+        written.insert("neck".to_owned(), "Neck".to_owned());
+        let make = |model: &str| rig(&index, &[model.to_owned()], &bones, &parents, &written);
+        assert!(make("a_uhm_actor").is_some());
+        assert!(make("actor").is_some());
+    }
 
     /// The install's own files, where this machine has them: Jowan's line moves the face of the head's actor, and its
     /// jaw goes down (a turn about the jaw bone's own axis, not a swing).
@@ -728,14 +765,6 @@ mod tests {
             .filter_map(|i| actor.evaluate(&set, anim, i as f32 * 0.1))
             .any(|f| f.bones[jaw].node_rotation[..3].iter().any(|v| v.abs() > 0.01));
         assert!(moved, "the jaw never turned");
-    }
-
-    #[test]
-    fn contains_ignore_ascii_case_matches_mixed_case_substrings() {
-        assert!(contains_ignore_ascii_case("HM_HED_basa_0", b"_hed_"));
-        assert!(contains_ignore_ascii_case("hm_UhM_basa_0", b"_uhm_"));
-        assert!(!contains_ignore_ascii_case("hm_arm_basa_0", b"_hed_"));
-        assert!(!contains_ignore_ascii_case("hed", b"_hed_"));
     }
 
     /// Idle face rigs must not be spuriously marked changed by `clock`, `restore`, or `apply`.
@@ -784,72 +813,8 @@ mod tests {
         );
     }
 
-    /// At the war council, the previous speaker's sound still occupies the conversation
-    /// slot when Duncan starts his shorter line. The face clock runs before audio::speak.
-    #[test]
-    fn a_new_face_starts_its_voice_even_when_the_previous_line_is_still_playing() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let actor = actor(&install, "humanmale.fxa").unwrap();
-        let set = set_of(&install, "61143_m").unwrap();
-        let anim = set.find("61143_m").unwrap();
-        let count = actor.bone_names().len();
-        let slot = VoiceSlot::Conversation;
-        let mut app = App::new();
-        app.init_resource::<Time<Virtual>>()
-            .add_message::<StartVoice>()
-            .add_message::<RestartVoice>()
-            .add_systems(Update, clock);
-        let (previous, samples) = rodio::Player::new();
-        previous.append(rodio::source::SineWave::new(440.0));
-        samples.take(192_000).for_each(drop);
-        let sink = AudioSink::new(previous);
-        assert!(sink.position().as_secs_f32() > set.anim_end(anim));
-        let old = app.world_mut().spawn((Speaking(slot), sink)).id();
-        let speaker = app
-            .world_mut()
-            .spawn(FacePlay {
-                instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
-                end: set.anim_end(anim),
-                voice_pending: true,
-                set,
-                anim,
-                slot: Some(slot),
-                looping: false,
-            })
-            .id();
-        app.world_mut().spawn((
-            FigureOf(speaker),
-            FaceRig {
-                actor,
-                bones: vec![None; count],
-                pose: FacePose::new(vec![Some(0); count]),
-                head_base: vec![false; count],
-                applied: Vec::new(),
-            },
-        ));
-        let mut starts = Vec::new();
-        for frame in 0..90 {
-            app.update();
-            starts.extend(
-                app.world()
-                    .resource::<Messages<StartVoice>>()
-                    .iter_current_update_messages()
-                    .map(|m| m.slot),
-            );
-            if frame == 0 {
-                app.world_mut().despawn(old);
-            }
-            app.world_mut()
-                .resource_mut::<Time<Virtual>>()
-                .advance_by(std::time::Duration::from_millis(16));
-        }
-        assert_eq!(starts, [slot]);
-    }
-
     /// Party picker clones must tick their face player on `Time<Real>` and emit `StartVoice` even while
-    /// `Time<Virtual>` is frozen by `ClockHolds.picker`.
+    /// `Time<Virtual>` is frozen.
     #[cfg(feature = "gui")]
     #[test]
     fn picker_clone_face_starts_voice_while_virtual_clock_is_frozen() {
@@ -915,10 +880,6 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let actor = actor(&install, "humanmale.fxa").expect("actor");
-        let set = set_of(&install, "36454_m").expect("line");
-        let anim = set.find("36454_m").expect("animation");
-        let bone_count = actor.bone_names().len();
         let mut app = App::new();
         app.init_resource::<Time<Virtual>>()
             .init_resource::<Time<Real>>()
@@ -930,25 +891,7 @@ mod tests {
         // The line before, still sounding in the slot: a sink gives it a position (0 s, which is not none).
         let (player, _queue) = rodio::Player::new();
         app.world_mut().spawn((Speaking(slot), AudioSink::new(player)));
-        app.world_mut().spawn((
-            FigureOf(creature),
-            FaceRig {
-                actor,
-                bones: vec![None; bone_count],
-                pose: FacePose::new(vec![Some(0); bone_count]),
-                head_base: vec![false; bone_count],
-                applied: Vec::new(),
-            },
-        ));
-        app.world_mut().entity_mut(creature).insert(FacePlay {
-            instance: Instance::play(-0.15, set.anim_end(anim)),
-            end: set.anim_end(anim),
-            voice_pending: true,
-            set,
-            anim,
-            slot: Some(slot),
-            looping: false,
-        });
+        attach_line_face(app.world_mut(), creature, &install);
         app.update();
         assert!(
             app.world().resource::<Messages<StartVoice>>().is_empty(),

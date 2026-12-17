@@ -47,6 +47,10 @@ fn the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps() {
     ]);
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     let other = template_creature(&mut w, area, 0, Vec3::ZERO);
+    // RefreshCreatureAttributes (0x0071E300) visits heroic and party-wide stats only with CreatureAbilities.
+    for it in [c, other] {
+        crate::gui::quickbar::ensure_party_data(&mut w, it);
+    }
     for p in [STR, HEALTH, SIMPLE_LINKED, DERIVED, HEROIC_DEPLETABLE] {
         set(&mut w, c, p, BASE, 20.0);
         set(&mut w, c, p, MODIFIER, 3.0);
@@ -59,6 +63,6 @@ fn the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps() {
     assert_eq!(
         refresh_creature_attribute(&w, other, PARTY_WIDE),
         mirror(7.0, 0.0, 7.0, 0.0),
-        "the party-wide set in any creature's mirror"
+        "the party-wide set in another member's mirror"
     );
 }

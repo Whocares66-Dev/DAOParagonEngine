@@ -1,9 +1,8 @@
 /// A float as C's `%.9g` writes it (the shim's `snprintf`): nine significant digits, which give a float back whole,
 /// the trailing zeros dropped, the exponent's form below 1e-4 and from 1e9.
-pub(super) fn g9(value: f32) -> String {
+pub(super) fn g9(v: f32) -> String {
     /// `%.9g`'s precision.
     const DIGITS: i32 = 9;
-    let v = f64::from(value);
     if v.is_nan() {
         return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
     }

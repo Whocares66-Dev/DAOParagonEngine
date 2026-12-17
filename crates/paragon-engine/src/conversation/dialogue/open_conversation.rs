@@ -123,7 +123,10 @@ impl Dialogue {
     /// `DialogueMode::skip`), its replies offered over the app's rules' world (`OfferReplies` 0x007F1A40 asks each
     /// reply's `IsLineAvailable`, whose conditions run scripts and read plots). None without a conversation, or without
     /// the parts a conversation's rule runs with.
-    pub(crate) fn cut_skipped(world: &mut World, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
+    pub(crate) fn cut_skipped(
+        world: &mut World,
+        seek: &mut dyn FnMut(&mut paragon_core::world::World) -> bool,
+    ) -> Option<SkipDialog> {
         let mut dialogue = world.resource_mut::<Self>();
         if !dialogue.mode.is_playing() {
             return None;
@@ -197,20 +200,16 @@ impl Dialogue {
         self.mode.is_playing() && self.mode.stages_line()
     }
 
-    /// Whether the line shown sets its speaker's and the camera partner's look-ats.
-    pub fn sets_look_ats(&self) -> bool {
-        self.mode.sets_look_ats()
-    }
-
-    /// A single cut can cover several NPC lines. Keep staging the cut's opening line, but
-    /// report the line the conversation reached when offering its replies.
+    /// A single cut can stage several NPC lines. When the player can reply,
+    /// use the line offering those replies without changing the cut's staging.
     #[cfg(any(feature = "gui", feature = "remote"))]
     pub(crate) fn prompt_line(&self) -> Option<u32> {
         let shown = self.mode.shown_line()?;
         if self.mode.offered()
             && let Some(current) = self.mode.conversation()?.current_line()
             && current != shown
-            && self.mode.file()?.text(current) != u32::MAX
+            && let Some(line) = self.mode.file()?.line(current)
+            && (line.text != u32::MAX || line.inline_text.as_deref().is_some_and(|text| !text.is_empty()))
         {
             return Some(current);
         }
@@ -229,31 +228,30 @@ impl Dialogue {
         cut_runs_on: bool,
         _now: f32,
     ) -> Option<paragon_core::gui::tree::ConversationView> {
-        let line = self.prompt_line()?;
+        let line = if held {
+            self.mode.shown_line()?
+        } else {
+            self.prompt_line()?
+        };
         let file = self.mode.file()?;
         let npc = file.line(line)?;
         let offered = self.mode.offered() && !held;
         let waits = self.mode.continue_waits_for_click(cut_runs_on);
-        let responses: Vec<_> = self
-            .mode
-            .replies()
-            .iter()
-            .filter(|_| offered)
-            .filter_map(|r| match r {
-                Reply::Continue => Some(talks.empty_reply(waits)),
-                Reply::Line(i) => file
-                    .line(*i)
-                    .map(|l| talks.reply(l.text, l.inline_text.as_deref(), l.icon, waits)),
-            })
-            .collect();
-        // Conversation.HasResponses excludes a lone blank automatic continue. The movie
-        // calls ShowResponses when ResponsesReady changes, so publishing true for that
-        // intermediate list loses the notification when real choices immediately follow.
-        let ready = !responses.is_empty() && !matches!(responses.as_slice(), [(text, _)] if text.is_empty());
         Some(paragon_core::gui::tree::ConversationView {
             line: talks.line_text(npc.text, npc.inline_text.as_deref()),
-            responses,
-            ready,
+            responses: self
+                .mode
+                .replies()
+                .iter()
+                .filter(|_| offered)
+                .filter_map(|r| match r {
+                    Reply::Continue => Some(talks.empty_reply(waits)),
+                    Reply::Line(i) => file
+                        .line(*i)
+                        .map(|l| talks.reply(l.text, l.inline_text.as_deref(), l.icon, waits)),
+                })
+                .collect(),
+            ready: offered,
             has_voice: self.mode.has_voice(),
             voice_over: self.mode.voice_over(),
             picture: if self.mode.slideshow() {

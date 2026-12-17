@@ -44,12 +44,11 @@ mod tests {
     /// 0x0088028F: a second press 199 ms after the first is a double click; 200 ms after it is a press.
     #[test]
     fn a_second_press_within_200_ms_is_a_double_click() {
-        let mut clicks = ClickTimes::default();
-        assert_eq!(clicks.press(mouse::LEFT, T), Trigger::Press);
-        assert_eq!(clicks.press(mouse::LEFT, T + 199), Trigger::DoubleClick);
-        let mut clicks = ClickTimes::default();
-        clicks.press(mouse::LEFT, T);
-        assert_eq!(clicks.press(mouse::LEFT, T + DOUBLE_CLICK_MS), Trigger::Press);
+        for (delay, want) in [(199, Trigger::DoubleClick), (200, Trigger::Press)] {
+            let mut clicks = ClickTimes::default();
+            assert_eq!(clicks.press(mouse::LEFT, T), Trigger::Press);
+            assert_eq!(clicks.press(mouse::LEFT, T + delay), want, "{delay} ms");
+        }
     }
 
     /// 0x0088029E: the double click zeroes the stored time, so a third quick press is a press again, and a fourth after

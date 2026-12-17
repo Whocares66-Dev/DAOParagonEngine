@@ -3,6 +3,7 @@
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::input::tables::NumberedInput;
 
 /// Which button acts and which selects.
 #[derive(Resource, Clone, Copy)]
@@ -80,24 +81,24 @@ pub struct Orbit {
     pub look: paragon_core::camera::look_latch::LookLatch,
 }
 
-/// The camera's read of the mouse buttons (`CameraControllerBase::ReadInput` 0x007EDC60): the latch moved by the act
-/// button, the middle button and both together, with the frame's motion. This is the base update's read; the tactical
+/// Part of `CameraControllerBase::ReadInput` (0x007EDC60): the latch moved by the mapped inputs `CameraControlMode`
+/// (14), `CameraPanMode` (16) and `LookAndRunForward` (6), as the player bound them, with the frame's motion. This is the base update's read; the tactical
 /// view's second, `TacticalStep`'s (0x00771060), is the camera's frame's (camera/explore.rs). The camera's buttons
 /// (`CameraControlMode` 14, `CameraPanMode` 16, `LookAndRunForward` 6) are allowed by the explore and combat modes'
 /// groups alone (input/tables.rs): in a conversation or over a screen they latch nothing.
 pub(crate) fn read_look(
-    buttons: Res<MouseButtons>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    inputs: Res<crate::input::Inputs>,
     motion: Res<AccumulatedMouseMotion>,
     mut orbit: ResMut<Orbit>,
     mode: Res<State<paragon_core::gui::GameMode>>,
     camera: Option<Res<crate::camera::GameCamera>>,
 ) {
     let camera_mode = mode.get().is_explore_or_combat();
-    let look = camera_mode && mouse.pressed(buttons.act);
-    let pan = camera_mode && mouse.pressed(MouseButton::Middle);
-    let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
-    let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
+    let down = |input| camera_mode && inputs.is_down(input);
+    let look = down(NumberedInput::CameraControlMode);
+    let pan = down(NumberedInput::CameraPanMode);
+    let both = down(NumberedInput::LookAndRunForward);
+    let tactical = camera.as_ref().is_some_and(|c| c.controller.is_tactical_view());
     orbit.look.read_input(look, pan, both, tactical, motion.delta.into());
 }
 
@@ -111,6 +112,11 @@ pub struct Pointer<'w, 's> {
 }
 
 impl Pointer<'_, '_> {
+    /// Unlike keyboard and mouse input, gamepad events also arrive while another app has focus.
+    pub(crate) fn focused(&self) -> bool {
+        self.window.single().is_ok_and(|window| window.focused)
+    }
+
     pub fn position(&self) -> Option<Vec2> {
         let window = self.window.single().ok()?;
         #[cfg(feature = "gui")]

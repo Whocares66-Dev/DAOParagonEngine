@@ -84,7 +84,7 @@ impl WorldMapView {
 pub fn pin_view(p: &Pin, text: &dyn Fn(u32) -> String) -> PinView {
     let (x, y) = p.place();
     PinView {
-        name: text(p.name()),
+        name: p.display_name(text),
         tooltip: text(p.tooltip()),
         tag: p.tag().to_owned(),
         area: p.area().to_owned(),
@@ -117,9 +117,14 @@ pub struct TravelPoll {
 /// The area load's events, `AREALOAD_PRELOADEXIT` 38 to `AREALOADSAVE_POSTLOADEXIT` 43: one queued is a load under way.
 const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> = 38..=43;
 
-/// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins: `WorldMap.as` sets
-/// `Behaviour.DisplayTooltip.Enabled = false` in `AnimatePathStart` without calling `HideTooltip()`, so a hovered pin
-/// tooltip would otherwise remain stuck if the cursor stays on the pin or while `tooltips` is frozen during loading.
+/// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins.
+///
+/// Improvement over the exe: `WorldMap.as` sets `Behaviour.DisplayTooltip.Enabled = false` in `AnimatePathStart`
+/// without calling `HideTooltip()`, so in the game the pin's tooltip stays over the route as it animates where the
+/// cursor stays on the pin, and over the load that follows, whose task draws every movie as it stands
+/// (`UpdateAndRenderLoadingGUITask::Execute` 0x00528940: `DrawGuiMovies`) while only the loading scenes are stepped.
+/// The tooltip is cleared at the travel click and at the route's start instead (no exe handler writes it there:
+/// `WorldMap.cpp`'s travel and pre-transition handlers).
 fn clear_active_tooltips(t: &mut Tree) {
     for key in ["GUITooltips.TooltipText", "GUI.TooltipText"] {
         if let Some(value) = t.written.get_mut(key)
@@ -157,7 +162,6 @@ pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut 
             game.world.set_world_map_movie_travelling(true);
             t.map_leg = Leg::Sent;
             t.map_motion = None;
-            t.map_notified = false;
         }
         // The toggle button (enabled while `WorldMap.SecondaryMap` is set): the movie then draws the other map.
         "WorldMap.WorldMapSwapMaps" => {
@@ -190,8 +194,9 @@ pub fn travel_with(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPoll, log
 /// party's area has changed). When the load is over, the loading mode's leave takes the map down
 /// (`GameModeLoading::Leave` 0x006C5A00 closes the scene it kept, 0x006C5A3E). While the leg is under way the movie's
 /// answer to `GetTravelling` holds the load (`GUIWorldMap::PollTravelDone` 0x0072EDC0); travelling and no longer
-/// animating, it is told the area is loaded, once a leg (the exe tells it at every poll; here the call reaches the
-/// movie a frame later, and a second one made before the first has run would stop the movie short).
+/// animating, it is told the area is loaded, at every poll that finds it so (the movie's answers are asked after the
+/// engine's last call has reached it, so a poll after a notify sees the route's final point animating; each answer is
+/// polled once, as each of the exe's polls asks afresh).
 fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<String>) {
     let here = world.place(world.hero()).map_or(0, |h| h.area);
     let moved = std::mem::replace(area, here) != here;
@@ -213,7 +218,7 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
     if t.map_leg == Leg::None {
         return;
     }
-    let Some((travelling, animating)) = t.map_motion else {
+    let Some((travelling, animating)) = t.map_motion.take() else {
         return;
     };
     if world.world_map().movie_travelling() != travelling {
@@ -222,8 +227,7 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
         ));
     }
     world.set_world_map_movie_travelling(travelling);
-    if travelling && !animating && !t.map_notified && world.world_map_load_waits() {
-        t.map_notified = true;
+    if travelling && !animating && world.world_map_load_waits() {
         log.push("world map: the route is drawn and the load waits: AreaLoadedNotify".to_owned());
         t.invokes.push(Invoke::new("worldmap", "WorldMap", "AreaLoadedNotify"));
     }
@@ -407,6 +411,8 @@ mod tests {
         assert_eq!(tree.written, [(other, "1".into())].into());
     }
 
+    /// Pins the improvement over the exe of [`clear_active_tooltips`]: the travel click clears a hovered pin's
+    /// tooltip, which `WorldMap.as`'s `AnimatePathStart` leaves up.
     #[test]
     fn world_map_travel_clears_active_hover_tooltip_text() {
         let (mut w, _) = campaign();

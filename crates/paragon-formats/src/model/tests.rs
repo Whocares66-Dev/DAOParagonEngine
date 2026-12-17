@@ -145,6 +145,36 @@ fn the_tree_reads_with_transforms_bones_and_meshes() {
     assert_eq!(h.sound_material(), 7);
 }
 
+#[test]
+fn proof_mesh_cut_away_reads_only_the_first_byte() {
+    // ModelHierarchyReader::ReadMeshBlueprint (0x00594D40) uses ReadByte on the field
+    // offset. The first byte of little-endian 256 is zero.
+    let mut g = Gff::new(*b"MMH ");
+    let t = templates(&mut g);
+    let mesh = g.template(
+        *b"mshh",
+        &[
+            (MMH_NAME, STRING, 0),
+            (MESH_GROUP_NAME, STRING, 0),
+            (MESH_CUT_AWAY, U32, 0),
+            (CHILDREN, GENERIC, GENERIC_REFS),
+        ],
+    );
+    let root = g.add(t.root);
+    g.string(root, MMH_NAME, "room");
+    g.string(root, MODEL_MESH_FILE, "room.msh");
+    let wall = g.add(mesh);
+    g.string(wall, MMH_NAME, "wall");
+    g.string(wall, MESH_GROUP_NAME, "wall_chunk");
+    g.u32(wall, MESH_CUT_AWAY, 256);
+    g.generic_refs(wall, CHILDREN, &[]);
+    g.generic_refs(root, CHILDREN, &[wall]);
+    let hierarchy = read(&g.bytes()).unwrap();
+    assert!(!hierarchy.nodes[0].mesh.as_ref().unwrap().cut_away);
+    g.u32(wall, MESH_CUT_AWAY, 257);
+    assert!(read(&g.bytes()).unwrap().nodes[0].mesh.as_ref().unwrap().cut_away);
+}
+
 /// A model whose top node holds a `bbox` of corners at -1 and 1 and a mesh node holding one at -2 and 2, and,
 /// where `last`, one at -3 and 3 after the mesh node; the model's box as read.
 fn boxed(last: bool) -> [[f32; 4]; 2] {
@@ -280,7 +310,7 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
             (CLOTH_ATTACHMENT_VERTEX, U32, 0),
         ],
     );
-    let parts = chunk_templates(&mut g, &[]);
+    let parts = chunk_templates(&mut g, *b"chnk", &[]);
     let msgr = g.template(
         *b"msgr",
         &[
@@ -350,57 +380,55 @@ fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
     assert_eq!(rest.indices(), vec![0]);
 }
 
-/// A mesh group whose vertex count is the file's null is none, and the cloth then has no mesh at rest.
+/// A cloth reads a rest mesh only from a populated msgr child, as in prp_bannerred_04_0.mmh.
+/// Include a valid group so a broken fixture cannot make the negative cases pass.
 #[test]
-fn an_unused_mesh_group_is_no_mesh_at_rest() {
-    let mut g = Gff::new(*b"MMH ");
-    let t = templates(&mut g);
-    let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
-    let msgr = g.template(*b"msgr", &[(mesh::CHUNK_VERTEX_COUNT, U32, 0)]);
-    let root = g.add(t.root);
-    g.string(root, MODEL_MESH_FILE, "banner.msh");
-    let cloth = g.add(cloth_template);
-    g.string(cloth, MMH_NAME, "banner");
-    let group = g.add(msgr);
-    g.u32(group, mesh::CHUNK_VERTEX_COUNT, gff4::NULL);
-    g.generic_refs(cloth, CHILDREN, &[group]);
-    g.generic_refs(root, CHILDREN, &[cloth]);
-    let h = read(&g.bytes()).unwrap();
-    assert_eq!(h.nodes[0].cloth.as_ref().map(|c| c.rest.is_none()), Some(true));
-}
-
-/// A cloth's child that is no `msgr` shall give no mesh at rest, though it hold a chunk's fields and lists.
-#[test]
-fn a_child_that_is_no_mesh_group_is_no_mesh_at_rest() {
-    let mut g = Gff::new(*b"MMH ");
-    let t = templates(&mut g);
-    let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
-    let parts = chunk_templates(
-        &mut g,
-        &[
-            (mesh::MESH_VERTICES, U8, gff4::LIST),
-            (mesh::MESH_INDICES, U8, gff4::LIST),
-        ],
-    );
-    let root = g.add(t.root);
-    g.string(root, MODEL_MESH_FILE, "banner.msh");
-    let cloth = g.add(cloth_template);
-    g.string(cloth, MMH_NAME, "banner");
-    let position = declarator(
-        &mut g,
-        parts.0,
-        mesh::Format::Float1 as u32,
-        mesh::Usage::Position as u32,
-        0,
-        0,
-    );
-    let group = chunk(&mut g, parts, "rest", [4, 1, 0, 0, 0, 0, 0, 0, 1, 0], &[position]);
-    g.list(group, mesh::MESH_VERTICES, 4, &1.0f32.to_le_bytes());
-    g.list(group, mesh::MESH_INDICES, 0, &[]);
-    g.generic_refs(cloth, CHILDREN, &[group]);
-    g.generic_refs(root, CHILDREN, &[cloth]);
-    let h = read(&g.bytes()).unwrap();
-    assert_eq!(h.nodes[0].cloth.as_ref().map(|c| c.rest.is_none()), Some(true));
+fn cloth_rest_mesh_needs_a_mesh_group_with_vertices() {
+    for (label, stride, vertices, expected) in [
+        (*b"msgr", 4, 1, true),
+        // A null group with no stride must fail even when its byte count would fit.
+        (*b"msgr", 0, u32::MAX, false),
+        (*b"msgr", 4, 0, false),
+        (*b"chnk", 4, 1, false),
+    ] {
+        let mut g = Gff::new(*b"MMH ");
+        let t = templates(&mut g);
+        let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let parts = chunk_templates(
+            &mut g,
+            label,
+            &[
+                (mesh::MESH_VERTICES, U8, gff4::LIST),
+                (mesh::MESH_INDICES, U8, gff4::LIST),
+            ],
+        );
+        let root = g.add(t.root);
+        g.string(root, MODEL_MESH_FILE, "banner.msh");
+        let cloth = g.add(cloth_template);
+        g.string(cloth, MMH_NAME, "banner");
+        let position = declarator(
+            &mut g,
+            parts.0,
+            mesh::Format::Float1 as u32,
+            mesh::Usage::Position as u32,
+            0,
+            0,
+        );
+        let group = chunk(
+            &mut g,
+            parts,
+            "rest",
+            [stride, vertices, 0, 0, 0, 0, 0, 0, 1, 0],
+            &[position],
+        );
+        g.list(group, mesh::MESH_VERTICES, 4, &1.0f32.to_le_bytes());
+        g.list(group, mesh::MESH_INDICES, 0, &[]);
+        g.generic_refs(cloth, CHILDREN, &[group]);
+        g.generic_refs(root, CHILDREN, &[cloth]);
+        let h = read(&g.bytes()).unwrap();
+        let cloth = h.nodes[0].cloth.as_ref().unwrap();
+        assert_eq!(cloth.rest.is_some(), expected, "{label:?}, {vertices} vertices");
+    }
 }
 
 #[test]

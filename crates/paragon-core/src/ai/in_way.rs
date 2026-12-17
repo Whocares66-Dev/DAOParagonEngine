@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use crate::ai::movement::creature_stamps::is_ghost;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
@@ -33,9 +34,9 @@ use crate::world::placement;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
 pub const PROBE_REACH: f32 = 0.25;
-/// A walker this wide or narrower tests its stretch's centre line alone (the double 0x00AF7608, `FCOMP double` at
-/// 0x0073F415): the float radius is compared with the double 0.2, which the float nearest 0.2 is above.
-const NARROW: f64 = 0.2;
+/// FCOMP against the double 0.2 at 0x0073F415. The nearest float is just above it, so that float
+/// is the first radius that tests the sides.
+const FIRST_WIDE: f32 = 0.2;
 /// The near creatures asked for: within the walker's personal space and this (the double 0x00ADE218, 0x0073F2D7).
 const NEAR_PAD: f32 = 1.0;
 /// The re-path roll: at most this out of 100 for one creature in the way (0x00C0F6A0), this less for each more
@@ -56,7 +57,7 @@ pub(crate) const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
 pub const FLAG_FOLLOW: usize = 12;
 /// The discriminant's 4 in b² - 4ac (the double 0x00AF0C88, 0x004EE809).
-const DISCRIMINANT_FOUR: f64 = 4.0;
+const DISCRIMINANT_FOUR: f32 = 4.0;
 /// commands.gda's add behaviour 2, a hard clear: the push's override (0x006AC1F2).
 const HARD_CLEAR: i32 = 2;
 
@@ -113,13 +114,13 @@ impl Blocked {
         }
     }
 
-    /// `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
+    /// Part of `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
     pub fn keep(&mut self) {
         *self = Self::Waiting(crate::conversation::keep_out::KEPT_TIMER);
     }
 
-    /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever
-    /// the state has become; a state with no timer (nothing, search again) has nothing to set.
+    /// Part of `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4),
+    /// whatever the state has become; a state with no timer (nothing, search again) has nothing to set.
     pub fn release(&mut self) {
         match self {
             Self::Settling(t) | Self::Waiting(t) => *t = 0,
@@ -149,34 +150,15 @@ pub enum Verdict {
 /// `a` + t * (`b` - `a`) with t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|², 0 where that length is 0 (the `FUCOM` at
 /// 0x004EE6AE; a NaN divides).
 pub fn project_on_line(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
-    let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: bx, y: by, z: bz }, Vec3 { x: px, y: py, z: pz }) = (a, b, p);
-    // b - a by SUBPS (0x004EE654).
-    let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
-    let wide = |v: f32| f64::from(v);
-    // Each square stored as a float (0x004EE67C, 0x004EE68A, 0x004EE69A), summed y² + x² then + z² on the x87 stack and
-    // stored (0x004EE6A6): the sums wider than a float, done in f64 here.
-    let square = |v: f32| wide(v * v);
-    let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
-    let t = if len2 == 0.0 {
-        len2
-    } else {
-        // p - a by SUBPS (0x004EE6BF).
-        let (apx, apy, apz) = (px - ax, py - ay, pz - az);
-        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EE6DD), then divided
-        // (0x004EE6E5) and stored (0x004EE6E9).
-        let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
-        dot / len2
-    };
-    // Each t * (b - a) stored as a float (0x004EE700-0x004EE710), added to `a` by ADDPS (0x004EE719).
-    Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)
+    let ab = b - a;
+    let len2 = ab.dot(ab);
+    let t = if len2 == 0.0 { 0.0 } else { (p - a).dot(ab) / len2 };
+    a + ab * t
 }
 
-/// `v`'s length in x and y, z ignored: `Vector3::Length2D` (0x00679FB0). The squares and their sum kept on the x87
-/// stack (wider than a float, done in f64 here), the sum stored as a float (0x00679FDF), so one past a float's range is
-/// infinite, then its root stored as a float (0x00679FEC). A NaN in x or y gives NaN.
+/// `Vector3::Length2D` (0x00679FB0): the length in x and y alone.
 pub fn length_2d(v: Vec3) -> f32 {
-    let wide = |c: f32| f64::from(c);
-    ((wide(v.y) * wide(v.y) + wide(v.x) * wide(v.x)) as f32).sqrt()
+    v.xy().length()
 }
 
 /// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
@@ -194,31 +176,22 @@ pub fn probe(at: Vec3, delta: Vec3) -> Vec3 {
 /// discriminant of exactly 0 counts its one root once; one under 0, or NaN, none. The points it writes are not kept:
 /// its one caller (`CCArea::CreaturesInTheWay` 0x0073F230) reads only the count.
 pub fn segment_meets_sphere(centre: Vec3, r: f32, a: Vec3, b: Vec3) -> usize {
-    let wide = |v: f32| f64::from(v);
-    // b - a and a - centre by SUBPS (0x004EE74D, 0x004EE762).
-    let Vec3 { x: dx, y: dy, z: dz } = b - a;
-    let Vec3 { x: mx, y: my, z: mz } = a - centre;
-    // Each product and sum kept on the x87 stack (the sums wider than a float, done in f64 here), each dot stored as a
-    // float: d.d (0x004EE796), m.d (0x004EE7BA), m.m (0x004EE7E7).
-    let qa = ((wide(dy) * wide(dy) + wide(dx) * wide(dx)) + wide(dz) * wide(dz)) as f32;
-    let md = ((wide(my) * wide(dy) + wide(mx) * wide(dx)) + wide(mz) * wide(dz)) as f32;
+    let d = b - a;
+    let m = a - centre;
+    let qa = d.dot(d);
+    let md = m.dot(d);
     let qb = md + md;
-    let mm = ((wide(my) * wide(my) + wide(mx) * wide(mx)) + wide(mz) * wide(mz)) as f32;
-    // m.m - r², r² unrounded (0x004EE7F3), stored (0x004EE7F7).
-    let qc = (wide(mm) - wide(r) * wide(r)) as f32;
-    // b² - (a c) 4, b² unrounded, stored (0x004EE813).
-    let disc = (wide(qb) * wide(qb) - wide(qa) * wide(qc) * DISCRIMINANT_FOUR) as f32;
-    let two_qa = wide(qa) + wide(qa);
+    let qc = m.dot(m) - r * r;
+    let disc = qb * qb - qa * qc * DISCRIMINANT_FOUR;
+    let two_qa = qa + qa;
     let within = |t: f32| (0.0..=1.0).contains(&t);
     if disc == 0.0 {
         // -b / 2a stored (0x004EE83A).
-        usize::from(within((-wide(qb) / two_qa) as f32))
+        usize::from(within(-qb / two_qa))
     } else if disc > 0.0 {
-        // _CIsqrt's root stored as a float (0x004EE8B1); each root's numerator unrounded, the root stored (0x004EE8CD,
-        // 0x004EE930).
-        let s = wide(disc.sqrt());
-        let far = ((s - wide(qb)) / two_qa) as f32;
-        let near = ((-wide(qb) - s) / two_qa) as f32;
+        let s = disc.sqrt();
+        let far = (s - qb) / two_qa;
+        let near = (-qb - s) / two_qa;
         usize::from(within(far)) + usize::from(within(near))
     } else {
         0
@@ -301,7 +274,7 @@ impl ProbeStretch {
             probe,
             dir,
             end,
-            is_wide: f64::from(r) > NARROW,
+            is_wide: r >= FIRST_WIDE,
             left_at: at + side,
             left_end: end + side,
             right_at: at - side,
@@ -310,12 +283,7 @@ impl ProbeStretch {
     }
 
     fn blocks(&self, blocker_at: Vec3, blocker_radius: f32) -> bool {
-        let wide = f64::from;
-        // The offset by SUBPS (0x0073F37E); the dot's products and sums kept on the x87 stack, y first, stored as a
-        // float (0x0073F398-0x0073F3BD).
-        let m = blocker_at - self.at;
-        let ahead =
-            ((wide(m.y) * wide(self.dir.y) + wide(m.x) * wide(self.dir.x)) + wide(m.z) * wide(self.dir.z)) as f32;
+        let ahead = (blocker_at - self.at).dot(self.dir);
         // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
         // wider than 0.2 m (a NaN radius is narrow: the JNZ at 0x0073F425), its sides.
         if ahead >= 0.0
@@ -329,10 +297,7 @@ impl ProbeStretch {
         // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by
         // SUBPS, its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the
         // radius squared stored as a float (0x0073F504).
-        let flat = |p: Vec3| {
-            let d = blocker_at - p;
-            (wide(d.y) * wide(d.y) + wide(d.x) * wide(d.x)) as f32
-        };
+        let flat = |p: Vec3| blocker_at.xy().distance_squared(p.xy());
         let r2 = blocker_radius * blocker_radius;
         !(r2 < flat(self.at) && r2 < flat(self.probe))
     }
@@ -484,7 +449,15 @@ fn push(
     let reach = PUSH_REACH * b_space;
     let probe_b = placement::safe_probe(game.world, game.tables, b, false);
     let grid = game.world.area_grids().get(area);
-    let Some(Some(found)) = game.tables.snap_location(grid, spot, reach, None, &probe_b) else {
+    // GetSafeLocation for the pushed creature's mover within five of its personal spaces, reachable 0, snap 1, no
+    // creature check, from radius 0; only its answer 1 moves it.
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: reach,
+        reachable: false,
+        snap: true,
+    };
+    let Some(placement::SafeSearch::Found(found)) = game.tables.get_safe_location(grid, spot, ask, &probe_b) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6
@@ -600,6 +573,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
 /// 0x007A3810 (a ghost walker minds no one) then, on 1, 0x007A3A20; in combat 0x007A8FF0, with no ghost test of its
 /// own, the list straight to the reaction (whose own tests leave a ghost alone). `in_combat` is 0x006A2580 of any
 /// creature; `view` whether a creature's room is seen from another's (and, of itself, that it is in a room).
+/// A key drive passes no blocked state (0x007A8F3A). It pushes allies aside but never waits or replans.
 pub fn step(
     game: &mut Game<'_>,
     mover: u32,
@@ -607,7 +581,7 @@ pub fn step(
     delta: Vec3,
     follow: bool,
     fighting: bool,
-    blocked: &mut Blocked,
+    blocked: Option<&mut Blocked>,
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Verdict {
@@ -616,40 +590,21 @@ pub fn step(
     }
     let mut list = ScratchIds::take();
     let probe = ahead_into(game, mover, at, delta, view, &mut list);
-    if fighting {
-        react(game.world, blocked, mover, &list);
-        return if list.is_empty() {
+    let verdict = if fighting {
+        if list.is_empty() {
             Verdict::Clear
         } else {
             Verdict::Blocked
-        };
-    }
-    let verdict = judge(game, mover, at, probe, &list, follow, in_combat);
-    if verdict == Verdict::Blocked {
+        }
+    } else {
+        judge(game, mover, at, probe, &list, follow, in_combat)
+    };
+    if (fighting || verdict == Verdict::Blocked)
+        && let Some(blocked) = blocked
+    {
         react(game.world, blocked, mover, &list);
     }
     verdict
-}
-
-/// The keys' drive's call (`CSSubActionHandler::Drive` 0x007A8C20 at 0x007A8F3A): 0x007A3810 over the creatures in the
-/// way of the drive's direction (its probe a quarter metre ahead, the unit direction having a 2-D length of 1), every
-/// frame the drive runs, so a party member in the way is pushed aside as it is for a move's walk. The drive ignores the
-/// answer: it neither waits nor searches (the reaction 0x007A3A20 is the move update's, 0x007A95DF), a creature that
-/// cannot be pushed aside is left to the controller's capsule.
-pub fn drive(
-    game: &mut Game<'_>,
-    mover: u32,
-    at: Vec3,
-    direction: Vec3,
-    in_combat: &dyn Fn(&World, u32) -> bool,
-    view: &dyn Fn(&World, u32, u32) -> bool,
-) {
-    if is_ghost(game.world, mover) {
-        return;
-    }
-    let mut list = ScratchIds::take();
-    let probe = ahead_into(game, mover, at, direction, view, &mut list);
-    judge(game, mover, at, probe, &list, false, in_combat);
 }
 
 /// The probe toward `delta` and the creatures in the way of it filled in place into `out` (0x007A3810's head, then

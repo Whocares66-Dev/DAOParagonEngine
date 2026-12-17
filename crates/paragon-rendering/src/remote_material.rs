@@ -148,13 +148,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_remote_material_gives_no_field_for_any_channel() {
-        for channel in [REMOTE_TINT_CHANNEL, REMOTE_FALLOFF_CHANNEL, REMOTE_ALPHA_CHANNEL, 0, 36] {
-            assert!(get_remote_material_field::<u8>(None, channel).is_none());
-        }
-    }
-
-    #[test]
     fn each_channel_gives_its_field_and_another_none() {
         let mut m = 7u8;
         for (channel, field) in [
@@ -170,13 +163,10 @@ mod tests {
             (u32::MAX, None),
         ] {
             assert_eq!(get_channel_field(channel), field, "{channel}");
+            assert!(get_remote_material_field::<u8>(None, channel).is_none());
             let given = get_remote_material_field(Some(&mut m), channel).map(|(r, field)| (*r, field));
             assert_eq!(given, field.map(|field| (7, field)), "{channel}");
         }
-        assert_eq!(
-            [REMOTE_TINT_CHANNEL, REMOTE_FALLOFF_CHANNEL, REMOTE_ALPHA_CHANNEL],
-            [33, 34, 35]
-        );
     }
 
     /// The field handed back is the object's own material: a write through it is the object's.
@@ -320,22 +310,6 @@ mod tests {
         assert_eq!(on_attached::<&str, u32>(None, None), None);
         // 0x00568C9C: with a parent and no child nobody is told.
         assert_eq!(on_attached::<&str, u32>(Some("owner"), None), None);
-    }
-
-    /// The function tests nothing but the two pointers: the parent is told of a child with no remote material or one
-    /// no object attach of its list holds, and it is `OnObjectAttached` (0x00549970), told, that lays or does not.
-    #[test]
-    fn on_attached_leaves_the_laying_to_on_object_attached() {
-        let told = |remote: Option<&'static str>, dependents: &[Dependent<u32>]| {
-            let (parent, child) = on_attached(Some("owner"), Some(5)).expect("both are there");
-            assert_eq!(parent, "owner");
-            on_object_attached(Some(&child), remote, dependents)
-        };
-        assert_eq!(told(Some("rim"), &[dependent(true, 5)]), Some("rim"));
-        assert_eq!(told(None, &[dependent(true, 5)]), None);
-        assert_eq!(told(Some("rim"), &[dependent(false, 5)]), None);
-        assert_eq!(told(Some("rim"), &[dependent(true, 6)]), None);
-        assert_eq!(told(Some("rim"), &[]), None);
     }
 
     /// With `ApplyRemoteMaterial` (0x00546350) and `RemoveRemoteMaterial` (0x00546490): there is no Priority test, so

@@ -16,6 +16,7 @@ pub(crate) static NO_TARGET: fn(Vec3) -> Option<Vec3> = |_| None;
 pub(crate) fn on_path(points: &[Vec3]) -> MovementController {
     MovementController {
         path: points.to_vec(),
+        motion: Motion::Moving,
         next: 1,
         ..MovementController::default()
     }
@@ -186,12 +187,16 @@ pub(crate) struct Clips {
     pub(crate) cleared: usize,
 }
 
-impl crate::ai::movement::frame_step::StopClip<u8> for Clips {
-    fn stop_trigger_guard(&self, _: &MovementController<u8>) -> f32 {
-        if self.stop_clip { STOP_TRAVEL / 4.0 } else { 0.0 }
+impl crate::ai::movement::frame_step::StopClip for Clips {
+    /// The stop clip of [`STOP_ROW`], [`STOP_TRAVEL`] long, where the creature has one.
+    fn row_clip(&self, row: i32) -> Option<(crate::math::Vec3, Option<crate::math::Vec3>)> {
+        (self.stop_clip && row == STOP_ROW).then_some((
+            crate::math::Vec3::new(STOP_TRAVEL, 0.0, 0.0),
+            Some(crate::math::Vec3::ZERO),
+        ))
     }
-    fn stop_clip_travel_left(&self, _: &MovementController<u8>) -> f32 {
-        if self.stop_clip { STOP_TRAVEL } else { 0.0 }
+    fn root_clip(&self) -> Option<(crate::math::Vec3, Option<crate::math::Vec3>)> {
+        None
     }
 }
 
@@ -204,9 +209,6 @@ impl crate::ai::movement::frame_update::MovementAnimation<u8> for Clips {
     }
     fn combat_tree(&self) -> bool {
         false
-    }
-    fn transition_carried(&self) -> bool {
-        self.carried
     }
     fn root_motion_clip_held(&self) -> bool {
         self.carried

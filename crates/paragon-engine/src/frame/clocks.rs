@@ -57,22 +57,6 @@ impl Animation {
     }
 }
 
-/// Holds of the world's clock that are not the game's pause: the app's own, for what the exe gates otherwise.
-#[derive(Resource, Default, Debug, Clone, Copy)]
-pub struct ClockHolds {
-    /// The party picker is up: its mode has no world pass (slot 18, the false stub 0x005C5E80), which the app's systems
-    /// outside core's frame do not ask (`ui::party::hold`).
-    pub picker: bool,
-}
-
-/// Whether the world's clock stands this frame: the game is paused (`CClientExoApp::SetPaused` 0x005D6740, which stops
-/// the world timer through `SetWorldClocksStopped` 0x005D5540), or the app holds it ([`ClockHolds`]). A cutscene's
-/// hold, which also stops the exe's clocks (`GameModeCutscene` 0x00692B17), is the world's `held`: the clock goes on
-/// under it so the cut's figures move, and the world's time stands by itself (core's `World::advance_clock`).
-pub fn clock_stands(game_paused: bool, holds: ClockHolds) -> bool {
-    game_paused || holds.picker
-}
-
 /// The longest frame the world timer steps: the float at 0x00AE7BD8 (0.1 s) that `EC::WorldTimer::Update` (0x00A358F0)
 /// takes in the frame's place when the frame is not below the double at 0x00AE7D70 (0.1).
 pub const WORLD_FRAME_MAX_SECONDS: f64 = 0.1;
@@ -99,7 +83,9 @@ pub fn step_frame_clock(clock: &mut Time<Frame>, now: std::time::Instant) {
 /// zero, is left as it was.
 pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
     time.set_relative_speed(speed);
-    let cap = world_frame_max().mul_f64(f64::from(speed));
+    // Match Time<Virtual>::advance_with_raw_delta's f64 clock arithmetic so a frame exactly
+    // at the cap takes the same Duration as one clamped to it. Gameplay reads delta_secs() as f32.
+    let cap = world_frame_max().mul_f64(time.relative_speed_f64());
     if !cap.is_zero() {
         time.set_max_delta(cap);
     }

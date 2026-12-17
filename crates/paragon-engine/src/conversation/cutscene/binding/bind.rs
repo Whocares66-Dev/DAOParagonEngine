@@ -46,17 +46,19 @@ pub(in super::super) fn bind(
         {
             rules::player::bind_object_to_actor(world, found, &mut pair);
         }
-        let object = pair.object();
-        if let Some(object) = object
-            && let Some((entity, at)) = drawn.get(&object)
-        {
-            let entity = *entity;
+        if let Some(object) = pair.object() {
+            // BindObjectToActor (0x007E30B0) keeps a record even without a model. Actor::Bind
+            // (0x007E36B0) calls BindObject on that record independently of GetEntity.
+            let drawing = drawn.get(&object).copied();
             let mut henchman_bound = false;
-            acted.bind_drawing(entity, object, *at);
-            // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor
-            // 0x007E30B0, +0x130): a turn the owner began at the conversation's entry is kept to the release.
-            if let Some(o) = world.place_mut(object) {
-                o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+            if let Some((entity, at)) = drawing {
+                acted.bind_drawing(entity, object, at);
+                // Keep a standing turn begun at conversation entry through release (+0x130).
+                if let Some(o) = world.place_mut(object) {
+                    o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+                }
+            } else {
+                acted.object = Some(object);
             }
             record_bind(&mut playing.player, actor, object, world);
             // The mapped creature (+0x1C0), which alone has a model holder (`GetEntity` 0x007CF410) and a look: a
@@ -89,12 +91,13 @@ pub(in super::super) fn bind(
                 playing.froze.push(object);
             }
             // `ForceModelLevel` (0x007CD160) on the model `GetEntity` gives (0x007CF410: a mapped creature's;
-            // `GetEntity` answers none for a placeable's actor, 0x007E39C1). Applied after `bind_object` — fixing a
-            // vanilla ordering bug in `Actor::Bind` (0x007E36B0), which called `ForceModelLevel` (0x007E39C6) before
-            // `BindObject` (0x007E3A00) — so `SaveLodState` (0x006952A0) captures the creature's pre-cut LOD state and
-            // `RestoreLodState` (0x006952C0) restores it on release instead of leaking the forced levels (#467).
+            // `GetEntity` answers none for a placeable's actor, 0x007E39C1). Improvement over the exe: `Actor::Bind`
+            // (0x007E36B0) calls `ForceModelLevel` (0x007E39C6) before `BindObject` (0x007E3A00), so `SaveLodState`
+            // (0x006952A0) saves the forced levels and the release's `RestoreLodState` (0x006952C0) leaks them (#467).
+            // Applied after `bind_object`, the pre-cut state is saved and restored (pinned by
+            // `actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release`).
             if mapped && let Some(m) = world.model_state_mut(object) {
-                m.force_model_level(actor.lod);
+                m.unavailable_levels = paragon_core::rendering::model_node::force_model_level(actor.lod).unavailable;
             }
             // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL
             // at 0x007D4358, 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose
@@ -114,21 +117,18 @@ pub(in super::super) fn bind(
                 acted.record_found = record.as_deref().copied();
                 acted.bind_pose(record);
             }
-            // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
-            let scaled = rules::player::bind_model_scale(actor.scale).map(|scale| at.with_scale(Vec3::splat(scale)));
-            on_entity(queue, entity, move |mut e| {
-                // Re-binding a creature in the same frame a previous line cut let it go supersedes `Released` so
-                // `settle` does not overwrite the new cut's clips with `PAUSE_ROW` after the first step.
-                e.remove::<Released>().insert(Acting);
-                if let Some(scaled) = scaled {
-                    e.insert(scaled);
-                }
-            });
-            if henchman_bound {
-                apply_henchman_actions(&mut playing.cut, i);
-                playing.plain = None;
+            if let Some((entity, at)) = drawing {
+                on_entity(queue, entity, take_drawing(at, actor.scale, !mapped));
             }
-            continue;
+            // A mapped creature never gets the actor's substitute model (0x007E3862).
+            // A placeable with no model can still use the actor's own.
+            if mapped || drawing.is_some() {
+                if henchman_bound {
+                    apply_henchman_actions(&mut playing.cut, i);
+                    playing.plain = None;
+                }
+                continue;
+            }
         }
         // An actor with no creature of the area's ends its bind the same way, with no participant record.
         if !acted.pose_bound {
@@ -137,14 +137,13 @@ pub(in super::super) fn bind(
         // `Actor::Bind` (0x007E36B0, daodecomp CutscenePlayer.cpp:1220-1306) makes the model of any actor that names
         // one (including effect models `fx*`, `vfx_height_fog_p`, and `base_light`), or the figure of its template,
         // and adds it to the scene, tracks or not: one placed by a JumpToPlace alone, or standing at its origin, is
-        // drawn. The null model draws nothing.
-        let null = actor.model.eq_ignore_ascii_case("tools_null");
+        // drawn. A camera's and the master's model, `tools_null`, is made like any other, so a crust can ride it.
         // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw:
         // `Actor::Bind` makes the model its name gives before it looks at the template (0x007E3862 on, core's rule).
         let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
             continue;
         };
-        if actor.master || pair.null_model || null {
+        if pair.null_model {
             continue;
         }
         let template = match own {
@@ -183,7 +182,7 @@ pub(in super::super) fn bind(
                 // `ForceModelLevel` (0x007CD160 at 0x007E39C6) on the model `GetEntity` gives: the template's figure,
                 // not a bare model.
                 level: (own == rules::player::OwnModel::Figure)
-                    .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod)),
+                    .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod).level),
                 scale: rules::player::bind_model_scale(actor.scale),
                 bare_model: own == rules::player::OwnModel::Model,
             },
@@ -197,18 +196,14 @@ pub(in super::super) fn bind(
         acted.entity = Some(entity);
         acted.figure = true;
     }
-    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7): attached over their parent actor's model handle,
-    // and omitted where the cutscene has no bound actor of that id (`JZ` at 0x007E38CE).
+    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7): made over their parent actor's model handle, which is
+    // none where the parent has no model; omitted only where the cutscene has no actor of that id (`FindActorById`,
+    // `JZ` at 0x007E38CE).
     for (i, template, scale, target_id) in pending_crusts {
-        let Some(target) = playing
-            .cut
-            .actors
-            .iter()
-            .position(|a| a.id == target_id)
-            .and_then(|ti| playing.actors[ti].entity)
-        else {
+        let Some(parent) = playing.cut.actors.iter().position(|a| a.id == target_id) else {
             continue;
         };
+        let target = playing.actors[parent].entity;
         let entity = ids.alloc();
         let name = format!("cutscene crust {}", playing.cut.actors[i].name);
         queue.push(move |world: &mut World| {
@@ -220,7 +215,7 @@ pub(in super::super) fn bind(
                 crate::render::vfx::CutsceneEffect {
                     model: template,
                     scale,
-                    crust_target: Some(target),
+                    crust_target: target,
                 },
                 crate::render::vfx::CutsceneVfxDrive::default(),
             );
@@ -264,6 +259,20 @@ pub(in super::super) fn bind(
     );
 }
 
+/// Take the drawing as soon as it exists, including one built after BindLookAt activated the object.
+pub(in super::super) fn take_drawing(at: Transform, scale: f32, placeable: bool) -> impl FnOnce(EntityWorldMut) {
+    move |mut e| {
+        // A rebind supersedes Released before settle can replace the new pose with the pause.
+        e.remove::<Released>().insert(Acting);
+        if let Some(scale) = rules::player::bind_model_scale(scale) {
+            e.insert(at.with_scale(Vec3::splat(scale)));
+        }
+        if placeable {
+            hold_trees(&mut e);
+        }
+    }
+}
+
 /// The bind record of an actor's world object (`BindObjectToActor` 0x007E30B0): the object's place and facing as the
 /// world holds them now, the actor's `FinalPos` and `FinalOri`, and whether the end puts it back (`Actor::Bind`
 /// 0x007E36B0).
@@ -286,6 +295,48 @@ pub(in super::super) fn record_bind(
     player.bind(record);
 }
 
+/// A bound placeable's own animation trees, kept while a cut acts it: the graph its drawing had and what its player
+/// played.
+#[derive(Component)]
+pub(crate) struct HeldTrees {
+    graph: Handle<AnimationGraph>,
+    player: AnimationPlayer,
+}
+
+/// Part of `CutscenePlayer::BindObjectToActor` (0x007E30B0) and `Conversation::BindLookAt` (0x007F2460) for a
+/// placeable: its model's tree names kept in its bind record and its trees taken off its model
+/// (`RemoveAllAnimationTrees` 0x0054D4A0): the drawing's graph kept with what its player plays ([`HeldTrees`]), the cut
+/// given a copy of the graph to add its own clips to, and the player stopped.
+fn hold_trees(e: &mut EntityWorldMut) {
+    if e.contains::<HeldTrees>() {
+        return;
+    }
+    let (Some(graph), Some(player)) = (e.get::<AnimationGraphHandle>(), e.get::<AnimationPlayer>()) else {
+        return;
+    };
+    let (graph, player) = (graph.0.clone(), player.clone());
+    let copy = e.world_scope(|w| {
+        let mut graphs = w.get_resource_mut::<Assets<AnimationGraph>>()?;
+        let copy = graphs.get(&graph)?.clone();
+        Some(graphs.add(copy))
+    });
+    if let Some(copy) = copy {
+        e.insert(AnimationGraphHandle(copy));
+    }
+    e.insert(HeldTrees { graph, player });
+    if let Some(mut player) = e.get_mut::<AnimationPlayer>() {
+        player.stop_all();
+    }
+}
+
+/// The `if (placeable)` block of `CutscenePlayer::~CutscenePlayer` (0x007E10A0): the cut's trees taken off the
+/// placeable's model (`RemoveAllAnimationTrees`) and the kept ones put back ([`HeldTrees`]).
+pub(super) fn give_back_trees(e: &mut EntityWorldMut) {
+    if let Some(HeldTrees { graph, player }) = e.take::<HeldTrees>() {
+        e.insert((AnimationGraphHandle(graph), player));
+    }
+}
+
 /// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start`
 /// 0x007CD0D0 sets it, the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980:
 /// [`paragon_core::world::creature::room_visibility::suspend_for_cutscene`]; its rooms are world/rooms.rs'), then, with
@@ -295,7 +346,9 @@ pub(in super::super) fn record_bind(
 /// at +0x99) and no method sets it (the setters read are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is
 /// always this one. The area is the player's own (+0x0), which `CutscenePlayer::Load` (0x007E1A00-0x007E1A5E) takes
 /// from `CCModule::CurrentArea` (0x005FE470, [`paragon_core::game::party::selection::current_area`]) when the cut is
-/// made; the same area stands when it starts.
+/// made; the same area stands when it starts. Then, for a script's cut (state 2's `if (!conversation)`), each bound
+/// placeable's `AIUpdate(0)` (`CCPlaceable::AIUpdate` 0x0074D8C0), which hides it again where its rooms are unseen:
+/// asked of the rooms' pass at once ([`crate::world::rooms::AiUpdateNow`]).
 pub(super) fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
     if let Some(area) = paragon_core::game::party::selection::current_area(world) {
         paragon_core::world::creature::room_visibility::suspend_for_cutscene(world, area, true);
@@ -303,5 +356,21 @@ pub(super) fn suspend_area(world: &mut paragon_core::world::World, playing: &Pla
     paragon_core::game::combat::projectile_manager::clear_projectiles(world);
     for object in playing.actors.iter().filter_map(|a| a.object) {
         paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true);
+    }
+    if playing.line.is_none() {
+        let placeable = |o: &u32| {
+            world
+                .get(*o)
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
+        };
+        let bound: Vec<u32> = playing
+            .actors
+            .iter()
+            .filter_map(|a| a.object)
+            .filter(placeable)
+            .collect();
+        for object in bound {
+            world.ecs_mut().write_message(crate::world::rooms::AiUpdateNow(object));
+        }
     }
 }

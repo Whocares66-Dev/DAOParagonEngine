@@ -1,8 +1,5 @@
 use super::quickbar::Quickbar;
-use super::{
-    FloatyRequest, GameMode, MovieMode, Popup, PregameData, explore_targeting, mode_effects, panels, script_commands,
-    views,
-};
+use super::{FloatyRequest, GameMode, MovieMode, Popup, PregameData, mode_effects, panels, script_commands, views};
 use std::collections::{HashMap, HashSet};
 
 /// A row of the general scoreboard (`AddGeneralScoreboardEntry` 0x00663210, scene 0x18's entry of 0xD0 bytes).
@@ -77,13 +74,9 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
-    /// The members `GameModeExplore::Enter` (0x0070E820) found to auto level up (`AutoLevelUpParty` 0x0070D760): where
-    /// there is one, the host walks the party and sends the level-up event 56, each member tested at its turn
-    /// ([`explore_targeting::auto_level_up_next`]).
-    pub auto_level_requests: Vec<u32>,
-    /// A script's request for a target (`RequestTarget`), for the host to begin the aim from:
-    /// [`explore_targeting::ScriptTarget`].
-    pub target_request: Option<explore_targeting::ScriptTarget>,
+    /// The active party size at the start of the pending auto-level walk.
+    /// Each member is tested in turn because event 56 can change the next member.
+    pub auto_level_count: Option<usize>,
     /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's
     /// map rectangle (the exe's grid at `CCArea+0x4F8`, saved as SavegameAreaMap 16016; paragon's fog.rs says how it is
     /// laid).
@@ -221,7 +214,8 @@ pub struct Interface {
     pub tutorials: crate::gui::tutorials::TutorialControl,
     /// The movie mode's data (`GameModeMovie`): its not-finished byte (+0x84, [`MovieMode::active`]) is set by
     /// `ForScript_PlayMovie` after it files the mode (0x006DC713), clear from the constructor (0x006DC602) and cleared
-    /// by `Finish` (0x006DC0F9, [`MovieMode::finish`]); `IsFinished` (0x006DC3A0, slot 11) reads it clear as finished.
+    /// by `Finish` (0x006DC0F9, [`crate::world::World::finish_movie`]); `IsFinished` (0x006DC3A0, slot 11) reads it
+    /// clear as finished.
     pub movie: MovieMode,
     /// The party picker mode's finished byte (`GameModePartyPicker` +0x98): clear as the mode is entered, set when its
     /// closing step ends (`PartyPickerPhase::update`), which `IsFinished` (0x0076AAB0, slot 11) answers by; the picker
@@ -366,7 +360,7 @@ impl Interface {
         self.hud_closed = views::hud_closed_on_mode(mode, self.hud);
     }
 
-    /// `GUIMainMenu::OnShow` (0x0072E130) → `HideHud` (0x00606D50): the Escape menu's show hides the HUD whatever the
+    /// `DragonAgeGUISystem::HideHud` (0x00606D50): the Escape menu's show hides the HUD whatever the
     /// last switch left, the movies kept; nothing undoes that until the next switch.
     pub fn hide_hud(&mut self) {
         self.hud = views::Hud::Down;
@@ -458,8 +452,7 @@ impl Default for Interface {
             camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
-            auto_level_requests: Vec::new(),
-            target_request: None,
+            auto_level_count: None,
             explored: HashMap::new(),
             minimap_links: Vec::new(),
             quickbars: HashMap::new(),
@@ -534,26 +527,28 @@ impl Default for Interface {
 mod load_kind_tests {
     use super::{Interface, mode_effects::LoadKind};
 
+    /// GetLoadKind (0x006C58D0) supplies the numbers consumed by the save gate
+    /// (0x006CB740) and the loading mode's Update (0x006C9680).
     #[test]
-    fn typed_kind_tracks_public_field_writes_and_unknown_values() {
+    fn load_kind_decodes_the_loading_modes_numbers() {
         let mut ui = Interface::default();
         assert_eq!(ui.load_kind(), None);
-        for kind in [
-            LoadKind::GameLoad,
-            LoadKind::Save,
-            LoadKind::AreaListSwap,
-            LoadKind::LightLoading,
-            LoadKind::AreaLoadSteps,
-            LoadKind::AreaTransition,
-            LoadKind::NewGame,
+        for (raw, kind) in [
+            (2, LoadKind::GameLoad),
+            (3, LoadKind::Save),
+            (4, LoadKind::AreaListSwap),
+            (5, LoadKind::LightLoading),
+            (6, LoadKind::AreaLoadSteps),
+            (7, LoadKind::AreaTransition),
+            (8, LoadKind::NewGame),
         ] {
-            ui.loading_kind = kind as i32;
+            ui.loading_kind = raw;
             assert_eq!(ui.load_kind(), Some(kind));
+            assert_eq!(kind as i32, raw);
         }
         for raw in [0, 1, -1, 9, i32::MIN, i32::MAX] {
             ui.loading_kind = raw;
             assert_eq!(ui.load_kind(), None);
-            assert_eq!(ui.loading_kind, raw);
         }
     }
 }

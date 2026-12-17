@@ -178,10 +178,17 @@ pub const TRACKABLE: u32 = 16457;
 pub const CONTROLLABLE: u32 = 16458;
 pub const INTERACTIVE: u32 = 16459;
 pub const RACE: u32 = 16460;
+pub const CAN_CHANGE_EQUIPMENT: u32 = 16463;
 pub const CLASS_RANK_LIST: u32 = 16464;
 pub const CLASS_ID: u32 = 16465;
 pub const CLASS_RANK: u32 = 16466;
+pub const IS_GHOST: u32 = 16467;
 pub const MODAL_ABILITIES: u32 = 16468;
+pub const SHOW_AS_ALLY_ON_MAP: u32 = 16469;
+pub const IS_STATUE: u32 = 16470;
+pub const MINIMIZED_SKILL_HEADERS: u32 = 16471;
+pub const MINIMIZED_TALENT_HEADERS: u32 = 16472;
+pub const ABILITY_HEADER_ID: u32 = 16473;
 pub const ITEMS_SCALED: u32 = 16474;
 pub const HEARTBEAT_INTERVAL: u32 = 16475;
 pub const ROAM_RADIUS: u32 = 16476;
@@ -196,6 +203,7 @@ pub const TACTICS_HAS_TABLE: u32 = 16821;
 pub const TACTICS_TABLE: u32 = 16822;
 pub const PLAYER_MORPH: u32 = 16950;
 pub const PLAYER_SOUND_SET: u32 = 16951;
+pub const DEFAULT_SOUND_SET: u32 = 16952;
 
 // Tactics
 pub const TE_TARGET_OBJECT: u32 = 16818;

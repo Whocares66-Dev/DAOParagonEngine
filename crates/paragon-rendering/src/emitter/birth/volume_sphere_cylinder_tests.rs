@@ -2,11 +2,11 @@
 
 use super::super::blueprint::{ShapeKind, SpawnVolume};
 use super::super::sim::{Lcg, WorldShape};
-use super::super::test_frames::{assert_close, state_before};
+use super::super::test_frames::assert_close;
 use super::sample_shape;
-use super::test_support::{CYLINDER_PI, draw_of, rewound, s_of};
-use super::volume::{CYLINDER_HALF, SPHERE_PITCH_SPAN, SPHERE_YAW_SPAN, sample_volume};
-use paragon_math::math::{Quat, Vec2, Vec3};
+use super::test_support::rewound;
+use super::volume::sample_volume;
+use paragon_math::math::{Vec2, Vec3};
 
 #[test]
 fn a_capsules_surface_points_lie_on_it() {
@@ -39,47 +39,73 @@ fn sphere(within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
     }
 }
 
-/// Unit z turned by a yaw of `yaw` degrees about z after a pitch of `pitch` degrees about x.
-fn turned_z(yaw: f32, pitch: f32) -> Vec3 {
-    let (sy, cy) = yaw.to_radians().sin_cos();
-    let (sp, cp) = pitch.to_radians().sin_cos();
-    Vec3::new(sy * sp, -cy * sp, cp)
-}
-
-/// 0x0053E3D1-0x0053E43C: on the surface, two draws, a yaw of u * 360 and a pitch of u * 180 degrees turning unit
-/// z; the point is that direction times the radius.
+/// 0x0053E380 uses a yaw and pitch draw, preceded by a radius draw only inside.
 #[test]
-fn the_spheres_surface_point_is_unit_z_turned_by_two_draws_times_the_radius() {
-    let v = sphere(false, true, false);
-    for seed in [1u32, 7, 12345, 0xDEAD_BEEF, 0x8000_0001] {
-        let mut random = Lcg(seed);
-        let mut expected = Lcg(seed);
-        let yaw = (f64::from(expected.unit()) * f64::from(SPHERE_YAW_SPAN)) as f32;
-        let pitch = (f64::from(expected.unit()) * f64::from(SPHERE_PITCH_SPAN)) as f32;
-        let (p, n) = sample_volume(&v, &mut random);
-        assert_eq!(random.0, expected.0, "two draws, no more");
-        let d = turned_z(yaw, pitch);
-        assert!((n - d).length() < 1e-5, "{n:?} against {d:?}");
-        assert!((p - d * 2.5).length() < 1e-4, "{p:?}");
-        assert!((p.length() - 2.5).abs() < 1e-4);
-    }
-}
-
-/// 0x0053E3A1-0x0053E3CD: within, a first draw scales the radius, and the angles take the next two.
-#[test]
-fn within_the_sphere_a_first_draw_scales_the_radius() {
-    let v = sphere(true, true, false);
-    for seed in [1u32, 99, 0x1234_5678] {
-        let mut random = Lcg(seed);
-        let mut expected = Lcg(seed);
-        let r = 2.5 * expected.unit();
-        let yaw = (f64::from(expected.unit()) * f64::from(SPHERE_YAW_SPAN)) as f32;
-        let pitch = (f64::from(expected.unit()) * f64::from(SPHERE_PITCH_SPAN)) as f32;
-        let (p, n) = sample_volume(&v, &mut random);
-        assert_eq!(random.0, expected.0, "three draws");
-        let d = turned_z(yaw, pitch);
-        assert!((n - d).length() < 1e-5);
-        assert!((p - d * r).length() < 1e-4, "{p:?} against {:?}", d * r);
+fn sphere_samples_use_the_radius_before_the_two_angles() {
+    for (seed, within, radius, direction, end) in [
+        (
+            0x0000_0001,
+            false,
+            2.5,
+            Vec3::new(0.0077054696, -0.98008436, -0.19843206),
+            0xC823_F683,
+        ),
+        (
+            0x0000_0007,
+            false,
+            2.5,
+            Vec3::new(0.011638755, -0.99497926, -0.09940225),
+            0xC40E_66B9,
+        ),
+        (
+            0x0000_3039,
+            false,
+            2.5,
+            Vec3::new(0.95813304, -0.11216838, -0.26343742),
+            0x4ADC_687B,
+        ),
+        (
+            0xDEAD_BEEF,
+            false,
+            2.5,
+            Vec3::new(-0.3654051, 0.9294276, -0.05141389),
+            0x4218_5CE1,
+        ),
+        (
+            0x8000_0001,
+            false,
+            2.5,
+            Vec3::new(0.0077054696, -0.98008436, -0.19843206),
+            0x4823_F683,
+        ),
+        (
+            0x0000_0001,
+            true,
+            0.0031281472,
+            Vec3::new(-0.22196244, 0.5257001, 0.8212016),
+            0x18BE_873A,
+        ),
+        (
+            0x0000_0063,
+            true,
+            0.027542954,
+            Vec3::new(-0.8991219, 0.23630075, -0.3684315),
+            0xCF5F_54E4,
+        ),
+        (
+            0x1234_5678,
+            true,
+            1.0139011,
+            Vec3::new(-0.93066406, 0.2210757, -0.29153025),
+            0xCC0D_DCAD,
+        ),
+    ] {
+        let mut rng = Lcg(seed);
+        let (p, n) = sample_volume(&sphere(within, true, false), &mut rng);
+        assert_eq!(rng.0, end);
+        assert!((n - direction).length() < 1e-5, "{seed:x} {n:?}");
+        assert!((p - direction * radius).length() < 1e-4, "{seed:x} {p:?}");
+        assert!((p.length() - radius).abs() < 1e-4);
     }
 }
 
@@ -128,14 +154,11 @@ fn the_spheres_pitch_draw_tilts_unit_z_and_the_yaw_only_turns_about_it() {
     let (_, n) = sample_volume(&v, &mut random);
     assert!((n - (-Vec3::Z)).length() < 1e-5, "{n:?}");
     // A pitch draw of 16383 (about 90 degrees): the yaw turns the tipped direction about z, leaving its height.
-    let pitch_state = 0x3FFF_0000u32;
-    let yaw_state = state_before(pitch_state);
-    let mut random = rewound(yaw_state, 1);
-    let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * f64::from(SPHERE_YAW_SPAN)) as f32;
-    let (_, n) = sample_volume(&v, &mut random);
-    let pitch = (f64::from(16383.0f32 / 32767.0) * f64::from(SPHERE_PITCH_SPAN)) as f32;
-    assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n:?}");
-    assert!((n.z - pitch.to_radians().cos()).abs() < 1e-5, "the yaw leaves z alone");
+    let (_, n) = sample_volume(&v, &mut rewound(0x3FFF_0000, 2));
+    assert!(
+        (n - Vec3::new(0.70338655, 0.71080756, 4.912_25e-5)).length() < 1e-5,
+        "{n:?}"
+    );
 }
 
 fn cylinder(axis: [f32; 3], within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
@@ -151,76 +174,47 @@ fn cylinder(axis: [f32; 3], within: bool, as_direction: bool, invert: bool) -> S
     }
 }
 
-/// The cylinder's angle for a draw: (u + u) * pi, u = the draw scaled and rounded to a float
-/// (0x0053E5D9-0x0053E610).
-fn cylinder_angle(raw: u32) -> f32 {
-    let u = (f64::from(raw) * paragon_math::random::UNIT_SCALE) as f32;
-    (f64::from(u + u) * CYLINDER_PI) as f32
-}
-
-/// 0x0053E5FC-0x0053E610: the angle is the last draw's u, doubled, times the double at 0x00AF14C8, which holds pi's
-/// float; about a unit z axis the normal is (cos, sin, 0) of it, and within the radius's draw comes before it.
+/// 0x0053E540 draws height, optional radius and finally the angle around the axis.
 #[test]
-fn the_cylinders_angle_is_the_last_draw_doubled_times_pis_float() {
-    assert_eq!(CYLINDER_PI, f64::from(std::f32::consts::PI), "pi's float, widened");
+fn cylinder_draws_the_angle_last() {
     let z = [0.0, 0.0, 1.0];
-    for seed in [13u32, 2024, 0x5A5A_1234] {
-        let mut expected = Lcg(seed);
-        expected.raw();
-        let theta = cylinder_angle(expected.raw());
-        let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(seed));
-        assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
-        let theta = cylinder_angle(expected.raw());
-        let (_, n) = sample_volume(&cylinder(z, true, true, false), &mut Lcg(seed));
-        assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
+    for (seed, within, want, end) in [
+        (0x0000_000D, false, Vec3::new(-0.999999, 0.001438053, 0.0), 0xBFF8_D6EF),
+        (0x0000_000D, true, Vec3::new(-0.09176866, -0.99578035, 0.0), 0x5E20_95F6),
+        (0x0000_07E8, false, Vec3::new(0.6441046, 0.76493746, 0.0), 0x11BE_15A2),
+        (0x0000_07E8, true, Vec3::new(0.8917475, 0.45253336, 0.0), 0x8991_65DD),
+        (0x5A5A_1234, false, Vec3::new(-0.093296, 0.99563843, 0.0), 0x21E7_524E),
+        (0x5A5A_1234, true, Vec3::new(0.9875733, 0.15715887, 0.0), 0x0337_5FD9),
+        (0x0000_0001, false, Vec3::new(-0.9212484, -0.38897488, 0.0), 0xC823_F683),
+        (0x0000_0001, true, Vec3::new(0.34874338, 0.93721825, 0.0), 0x18BE_873A),
+        (0x0000_004D, false, Vec3::new(-0.9989632, 0.045525458, 0.0), 0x3F12_D92F),
+        (0x0000_004D, true, Vec3::new(-0.70116675, -0.7129973, 0.0), 0xD02B_8F36),
+        (0xCAFE_F00D, false, Vec3::new(-0.84314746, 0.5376824, 0.0), 0xB46F_46EF),
+        (0xCAFE_F00D, true, Vec3::new(-0.9496754, -0.31323576, 0.0), 0x467D_45F6),
+    ] {
+        let mut rng = Lcg(seed);
+        let (_, n) = sample_volume(&cylinder(z, within, true, false), &mut rng);
+        assert_eq!(rng.0, end);
+        assert!((n - want).length() < 1e-5, "{seed:x} {n:?}");
     }
-    // The greatest draw is a whole turn of pi's float, back at the start.
-    assert_eq!(cylinder_angle(32767), std::f32::consts::TAU);
     let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut rewound(0x7FFF_0000, 2));
     assert!((n - Vec3::X).length() < 1e-5, "{n:?}");
-}
-
-/// 0x0053E549-0x0053E5E4: the height and the angle are two draws; within, the radius's draw comes between them.
-#[test]
-fn the_cylinder_draws_twice_and_once_more_within() {
-    for seed in [1u32, 77, 0xCAFE_F00D] {
-        let mut random = Lcg(seed);
-        let mut expected = Lcg(seed);
-        expected.raw();
-        expected.raw();
-        sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut random);
-        assert_eq!(random.0, expected.0, "two draws on the side");
-        let mut random = Lcg(seed);
-        expected.raw();
-        sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut random);
-        assert_eq!(random.0, expected.0, "three draws within");
-    }
 }
 
 /// 0x0053E577-0x0053E59D: the height is (rand * the double at 0x00AF7EB8 - 1) * length * 0.5, from -length/2 to
 /// +length/2; that double holds 2/32767 as a float.
 #[test]
 fn the_cylinders_first_draw_is_its_height_across_the_length() {
-    assert_eq!(
-        paragon_math::random::SIGNED_UNIT_SCALE,
-        f64::from((2.0f64 / 32767.0) as f32),
-        "the float, widened"
-    );
-    const {
-        assert!(
-            paragon_math::random::SIGNED_UNIT_SCALE < 2.0 / 32767.0,
-            "under the double 2/32767"
-        );
-    };
     let v = cylinder([0.0, 0.0, 1.0], false, true, false);
     let (p, _) = sample_volume(&v, &mut rewound(0x0000_1234, 1));
     assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
     let (p, _) = sample_volume(&v, &mut rewound(0x7FFF_0000, 1));
     assert_eq!(p.z, 2.0, "a draw of 32767 is the top");
-    for seed in [3u32, 4096, 0x0BAD_CAFE] {
-        let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
-        let s = s_of(raw) as f32;
-        let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
+    for (seed, h) in [
+        (0x0000_0003, -1.9941404),
+        (0x0000_1000, -0.36249885),
+        (0x0BAD_CAFE, 1.2503433),
+    ] {
         let (p, _) = sample_volume(&v, &mut Lcg(seed));
         assert_close!(p.z, h);
         assert!(p.z.abs() <= 2.0);
@@ -231,23 +225,13 @@ fn the_cylinders_first_draw_is_its_height_across_the_length() {
 /// draw times the double at 0x00AF7EB0, which holds 1/32767 as a float.
 #[test]
 fn within_the_cylinder_a_second_draw_scales_the_radius() {
-    assert_eq!(
-        paragon_math::random::UNIT_SCALE,
-        f64::from((1.0f64 / 32767.0) as f32),
-        "the float, widened"
-    );
-    const {
-        assert!(
-            paragon_math::random::UNIT_SCALE < 1.0 / 32767.0,
-            "under the double 1/32767"
-        );
-    };
-    for seed in [5u32, 600, 0x1357_9BDF] {
+    for (seed, r) in [
+        (0x0000_0005, 1.7513351),
+        (0x0000_0258, 0.08954131),
+        (0x1357_9BDF, 0.15735343),
+    ] {
         let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
         assert!((p.xy().length() - 2.0).abs() < 1e-5, "{p:?}");
-        let mut expected = Lcg(seed);
-        expected.raw();
-        let r = 2.0 * (f64::from(expected.raw()) * paragon_math::random::UNIT_SCALE) as f32;
         let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut Lcg(seed));
         assert!((p.xy().length() - r).abs() < 1e-5, "{p:?} against {r}");
     }
@@ -283,33 +267,27 @@ fn the_cylinders_unturned_normal_is_unit_z_across_the_axis() {
 fn the_cylinder_turns_about_its_unnormalised_axis() {
     // An angle draw of 8192: about a quarter turn.
     let raw = 8192;
-    let theta = cylinder_angle(raw);
-    let (s, c) = (theta * 0.5).sin_cos();
-    // About (0, 0, 2) the quaternion is (0, 0, 2s, c): (1, 0, 0) goes to (1 - 8s^2, 4sc, 0), then normalised.
-    let long = Vec3::new(1.0 - 8.0 * s * s, 4.0 * s * c, 0.0).normalized();
+    let long = Vec3::new(-0.83206666, 0.55467564, 0.0);
+    let unit = Vec3::new(-4.796585e-05, 1.0, 0.0);
     let (_, n) = sample_volume(
         &cylinder([0.0, 0.0, 2.0], false, true, false),
         &mut rewound(raw << 16, 2),
     );
     assert!((n - long).length() < 1e-5, "{n:?} against {long:?}");
-    assert!(
-        (n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() > 0.5,
-        "not the unit axis's turn"
-    );
+    assert!((n - unit).length() > 0.5, "not the unit axis's turn");
     // About the unit axis it is the plain turn.
     let (_, n) = sample_volume(
         &cylinder([0.0, 0.0, 1.0], false, true, false),
         &mut rewound(raw << 16, 2),
     );
-    assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
+    assert!((n - unit).length() < 1e-5, "{n:?}");
     // A slanted unit axis: the turned across, unit and square to the axis.
     let axis = Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0);
-    for seed in [9u32, 1000, 0x2468_ACE0] {
-        let mut expected = Lcg(seed);
-        expected.raw();
-        let theta = cylinder_angle(expected.raw());
-        let across = Vec3::Z.cross(axis).normalized();
-        let turned = Quat::from_axis_angle(axis, theta).rotate(across);
+    for (seed, turned) in [
+        (0x0000_0009, Vec3::new(-0.6167479, -0.38063765, 0.6890116)),
+        (0x0000_03E8, Vec3::new(-0.29312104, -0.59878373, 0.7453443)),
+        (0x2468_ACE0, Vec3::new(-0.7291398, 0.63055915, -0.26598927)),
+    ] {
         let (_, n) = sample_volume(&cylinder(axis.to_array(), false, true, false), &mut Lcg(seed));
         assert!((n - turned).length() < 1e-5, "{n:?} against {turned:?}");
         assert!((n.length() - 1.0).abs() < 1e-5 && n.dot(axis).abs() < 1e-5);
@@ -326,16 +304,12 @@ fn the_cylinders_point_is_the_axis_times_the_height_plus_the_normal_times_the_ra
     );
     assert!((p.z - 6.0).abs() < 1e-6, "{p:?}");
     let axis = [0.5, -1.0, 2.0];
-    for seed in [11u32, 222, 0x0F0F_F0F0] {
-        for within in [false, true] {
-            let mut expected = Lcg(seed);
-            let s = s_of(expected.raw()) as f32;
-            let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
-            let r = if within {
-                2.0 * (f64::from(expected.raw()) * paragon_math::random::UNIT_SCALE) as f32
-            } else {
-                2.0
-            };
+    for (seed, h, inner) in [
+        (0x0000_000B, -1.9909666, 1.6875515),
+        (0x0000_00DE, -1.9068575, 0.10992767),
+        (0x0F0F_F0F0, 1.0555131, 0.93508714),
+    ] {
+        for (within, r) in [(false, 2.0), (true, inner)] {
             let (p, n) = sample_volume(&cylinder(axis, within, true, false), &mut Lcg(seed));
             let want = Vec3::from_array(axis) * h + n * r;
             assert!((p - want).length() < 1e-5, "{p:?} against {want:?}");

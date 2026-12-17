@@ -36,11 +36,9 @@ use paragon_core::world::state::object_table::Objects;
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CameraInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
     inputs: Res<'w, crate::input::Inputs>,
     zooms: MessageReader<'w, 's, KeyMessage>,
     orbit: ResMut<'w, crate::input::controls::Orbit>,
-    buttons: Res<'w, crate::input::controls::MouseButtons>,
     options: Res<'w, crate::input::controls::MouseOptions>,
     motion: Res<'w, AccumulatedMouseMotion>,
     pointer: crate::input::controls::Pointer<'w, 's>,
@@ -137,18 +135,8 @@ pub(super) fn camera_rules(
         .entity(world.active_party.0)
         .and_then(|entity| world.kinds.get(entity).ok())
         .is_some();
-    let collected: Vec<(u32, bool)> = if has_party {
-        let selection = world.party.selection.ids();
-        world
-            .party
-            .membership
-            .active()
-            .iter()
-            .map(|&member| (member, selection.contains(&member)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let collected =
+        paragon_core::game::party::membership::collect_active_party_members(has_party.then_some(&*world.party));
     targets.clear();
     targets.extend(collected.iter().filter_map(|&(member, _)| {
         world
@@ -270,7 +258,7 @@ pub(super) fn update_camera(
         game.written = true;
     }
 
-    let look = explore && input.mouse.pressed(input.buttons.act);
+    let look = explore && input.inputs.is_down(NumberedInput::CameraControlMode);
     let held = input.orbit.latched && look && game.is_on();
     if game.cursor_held != held {
         hold_cursor(&mut game, held, platform.0, &mut cursor);
@@ -326,7 +314,7 @@ pub(super) fn update_camera(
         )
     };
     let mod_pan_input = explore
-        && (input.mouse.pressed(MouseButton::Middle)
+        && (input.inputs.is_down(NumberedInput::CameraPanMode)
             || input.inputs.is_down(NumberedInput::ControlCameraUp)
             || input.inputs.is_down(NumberedInput::ControlCameraDown)
             || input.inputs.is_down(NumberedInput::ControlCameraLeft)
@@ -341,10 +329,9 @@ pub(super) fn update_camera(
         match focus {
             paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
                 let place = place_of(id)?;
-                let rad = place.facing().to_radians();
                 Some(Target {
                     place: place.position,
-                    forward: paragon_core::math::Vec3::new(-rad.sin(), rad.cos(), 0.0),
+                    forward: paragon_core::math::Vec3::from_angle(place.facing()),
                     height: 1.7,
                     space: space_of(id),
                 })
@@ -384,9 +371,10 @@ pub(super) fn update_camera(
                     .map(|head| crate::coords::to_game(head).z - at.translation.z)
             };
             let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            let (sin, cos) = f64::from(facing).sin_cos();
             Target {
                 place: at.translation.core(),
-                forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
+                forward: paragon_core::math::Vec3::new(-sin as f32, cos as f32, 0.0),
                 height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
                 space: space_of(controlled),
             }
@@ -415,7 +403,7 @@ pub(super) fn update_camera(
     let frame = Frame {
         input: Input {
             look,
-            pan: explore && input.mouse.pressed(MouseButton::Middle),
+            pan: explore && input.inputs.is_down(NumberedInput::CameraPanMode),
             latched: input.orbit.latched,
             mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
             wheel,
@@ -484,7 +472,7 @@ pub(super) fn update_camera(
         if told.read_again {
             // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
             // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
-            let both = input.mouse.pressed(MouseButton::Left) && input.mouse.pressed(MouseButton::Right);
+            let both = input.inputs.is_down(NumberedInput::LookAndRunForward);
             let delta = input.motion.delta.into();
             input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
         }
@@ -560,7 +548,7 @@ pub(super) fn switch_mode(
 pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<CameraZoomedIn>) {
     if zoomed.read().count() > 0 {
         commands.queue(|world: &mut World| {
-            rules::with_game(world, |f| send_training_event(&mut f.game, ZOOM_TRAINING_EVENT, None));
+            rules::with_game(world, |f| send_training_event(&mut f.game, ZOOM_TRAINING_EVENT, 0));
         });
     }
 }

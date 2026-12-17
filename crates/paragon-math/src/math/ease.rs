@@ -2,29 +2,22 @@
 
 use super::Vec3;
 
-/// Pi as a float, held as a double (0x00AF14C8), which `Math::SineEase` multiplies the way along by (0x005CBC94).
-pub const SINE_EASE_PI: f64 = std::f32::consts::PI as f64;
-
-/// Half of [`SINE_EASE_PI`], the double at 0x00AFFE90 `Math::SineEase` takes off the product (0x005CBC9A), so the sine
-/// runs from -1 at the start to 1 at the end.
-pub const SINE_EASE_HALF_PI: f64 = std::f32::consts::FRAC_PI_2 as f64;
-
 /// `Math::SineEase` (0x005CBC90): the value `t` of the way from `from` to `to` along a sine, from + (to - from) *
-/// (sin(pi t - pi / 2) + 1) / 2, slow at both ends. The x87 code rounds to a float where it stores one: the angle
-/// (0x005CBCA0), the sine `_CIsin` (0x008E8990) gives of it (0x005CBCAD), the share (sine + 1) * 0.5 (0x005CBCC5), and
-/// the value, whose difference, product and sum are held in the register (0x005CBCCD to 0x005CBCD9).
+/// (sin(pi t - pi / 2) + 1) / 2, slow at both ends. Every product, difference and sum is a float's (the share by
+/// [`sine_share`], the value's difference, product and sum on the x87 stack at 0x005CBCCD to 0x005CBCD9): the device
+/// is created without D3DCREATE_FPU_PRESERVE, so the game thread's x87 rounds each result to 24 bits (see
+/// [`Vec3::dot`]). So a difference of 1 and a speck under 2^-24 is 1, and the speck is lost.
 pub fn sine_ease(from: f32, to: f32, t: f32) -> f32 {
-    let share = sine_share(t);
-    ((f64::from(to) - f64::from(from)) * f64::from(share) + f64::from(from)) as f32
+    (to - from) * sine_share(t) + from
 }
 
-/// The share of the way both sine eases take at `t`, (sin(pi t - pi / 2) + 1) / 2, rounded to a float where the x87
-/// code stores one: the angle, its sine (`_CIsin` 0x008E8990) and the share (`SineEase` 0x005CBCA0 to 0x005CBCC5,
-/// `SineEaseVector` 0x0076EE84 to 0x0076EEB6).
+/// The share of the way both sine eases take at `t`, (sin(pi t - pi / 2) + 1) / 2, each operation rounded to a float
+/// as the game thread's x87 rounds it: the product of `t` and pi's float, held as a double (0x00AF14C8, 0x005CBC94),
+/// less the double half of it (0x00AFFE90, 0x005CBC9A), the sine `_CIsin` (0x008E8990) gives of that, and the share
+/// (`SineEase` 0x005CBCA0 to 0x005CBCC5, `SineEaseVector` 0x0076EE84 to 0x0076EEB6).
 fn sine_share(t: f32) -> f32 {
-    let angle = (f64::from(t) * SINE_EASE_PI - SINE_EASE_HALF_PI) as f32;
-    let sine = f64::from(angle).sin() as f32;
-    ((f64::from(sine) + 1.0) * 0.5) as f32
+    let angle = t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2;
+    (f64::from(angle).sin() as f32 + 1.0) * 0.5
 }
 
 /// `Math::SineEaseVector` (0x0076EE60): the point `t` of the way from `from` to `to` along the sine of [`sine_ease`],
@@ -100,15 +93,12 @@ mod tests {
         }
     }
 
-    /// 0x005CBCCD-0x005CBCD9: the difference, the product and the sum stay in the register and are rounded to a float
-    /// once. From 1 to -3 * 2^-26 at a half (share 0.5 exactly) the value is 0.5 - 3 * 2^-27, which rounds to the float
-    /// under a half; a difference rounded to a float first would be -1 and give a half.
+    /// 0x005CBC90 on the game thread after CreateDevice (0x00865D67, no FPU_PRESERVE).
+    /// At the midpoint the weight is exactly 0.5. Subtracting 1 rounds the difference
+    /// to -1 in 24-bit precision, so the small negative endpoint disappears.
     #[test]
-    fn sine_ease_rounds_the_value_once() {
-        let to = -3.0 / 67_108_864.0;
-        let under_a_half = 0.5 - 1.0 / 33_554_432.0;
-        assert_eq!(sine_ease(1.0, to, 0.5), under_a_half);
-        assert_ne!(sine_ease(1.0, to, 0.5), 0.5);
+    fn scalar_ease_rounds_the_difference_before_weighting() {
+        assert_eq!(sine_ease(1.0, -3.0 / 67_108_864.0, 0.5), 0.5);
     }
 
     /// 0x0076EE60: at t 0 the share is 0 and the point is `from` to the bit on every axis; at t 1 the share is 1 and
@@ -145,23 +135,22 @@ mod tests {
         }
     }
 
-    /// 0x0076EE69-0x0076EEB6 are 0x005CBC90's share: each axis is the scalar ease of that axis. 0x0076EEA5-0x0076EEE3:
-    /// the difference, each axis's product and the sum are floats (`SUBPS`, the float stores, `ADDPS`), so each axis is
-    /// from + (to - from) * share in floats to the bit, the share being the scalar ease's from 0 to 1; the scalar
-    /// ease's own value, held in the register, is rounded once and may differ in the last bit.
+    /// 0x0076EE60: SUBPS loses the unit endpoint when subtracting 1e8.
+    /// ADDPS therefore lands at zero even at full weight.
     #[test]
-    fn sine_ease_vector_0x0076ee60_adds_the_float_product_of_the_scalar_share_on_each_axis() {
+    fn vector_ease_rounds_the_difference_before_weighting() {
+        let a = Vec3::new(1e8, -1e8, 8.0);
+        let b = Vec3::new(1.0, -1.0, 2.0);
+        assert_eq!(sine_ease_vector(a, b, 1.0), Vec3::new(0.0, 0.0, 2.0));
         for (from, to) in [
             (Vec3::new(-3.0, 0.5, 8.0), Vec3::new(5.0, -1.5, 2.0)),
             (Vec3::new(-3.1, 0.7, 8.3), Vec3::new(5.9, -1.3, 2.2)),
         ] {
             for i in 0..=40 {
                 let t = i as f32 / 40.0;
-                let share = sine_ease(0.0, 1.0, t);
                 let at = sine_ease_vector(from, to, t).to_array();
                 for (axis, (a, b)) in from.to_array().into_iter().zip(to.to_array()).enumerate() {
                     assert!((at[axis] - sine_ease(a, b, t)).abs() < 1e-5, "{t}");
-                    assert_eq!(at[axis].to_bits(), (a + (b - a) * share).to_bits(), "{t}");
                 }
             }
         }

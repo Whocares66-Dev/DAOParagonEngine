@@ -463,6 +463,7 @@ fn run(
         advance_outro(
             &mut screen,
             loading,
+            world_map.holds_load(),
             remaining,
             !roots.is_empty() && !meshes.is_empty(),
             Instant::now(),
@@ -476,7 +477,14 @@ fn run(
     }
 }
 
-fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usize, drew_level: bool, now: Instant) {
+fn advance_outro(
+    screen: &mut ResMut<LoadScreen>,
+    loading: bool,
+    travelling: bool,
+    remaining: usize,
+    drew_level: bool,
+    now: Instant,
+) {
     // Worked on a copy, written back only when it changes, so a frame that changes nothing leaves the screen unchanged.
     let mut wait = screen.wait.unwrap_or_else(|| Wait::begin(now));
     let shown = wait.elapsed(now).as_secs_f32();
@@ -484,6 +492,11 @@ fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, remaining: usiz
         // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing pending.
         let ready = !loading && drew_level && remaining == 0;
         wait.note(remaining, now);
+        // Step 7 waits on the route movie (0x006C91F2), even after the last asset arrives.
+        // Dropping the map would release the hold before arrival. A wedged movie still has WAIT_MOST.
+        if travelling {
+            wait.progress(now);
+        }
         let calm = if ready { screen.calm + 1 } else { 0 };
         if screen.calm != calm {
             screen.calm = calm;
@@ -688,6 +701,37 @@ mod tests {
             app.update();
         }
         assert!(!app.world().resource::<LoadScreen>().up);
+    }
+
+    /// Denerim to Haven took over 40 seconds with no assets pending. The load screen must not
+    /// release the travel hold (GameModeLoading::AreaLoadSteps 0x006C91F2) while the route plays.
+    #[test]
+    fn a_long_world_map_leg_does_not_count_as_an_asset_stall() {
+        use super::{WAIT_MOST, WAIT_STALL, Wait, advance_outro};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use std::time::{Duration, Instant};
+
+        let mut world = World::new();
+        let began = Instant::now();
+        let mut wait = Wait::begin(began);
+        wait.note(0, began);
+        world.insert_resource(LoadScreen {
+            kind: Kind::WorldMap,
+            up: true,
+            world_map: true,
+            wait: Some(wait),
+            ..default()
+        });
+        world
+            .run_system_once(move |mut screen: ResMut<LoadScreen>| {
+                let after = |limit| began + limit + Duration::from_secs(1);
+                advance_outro(&mut screen, true, true, 0, true, after(WAIT_STALL));
+                assert!(screen.up);
+                advance_outro(&mut screen, true, true, 0, true, after(WAIT_MOST));
+                assert!(!screen.up);
+            })
+            .unwrap();
     }
 
     /// A wait whose work keeps shrinking is not stalled, but ends at the ceiling all the same; one whose work stops

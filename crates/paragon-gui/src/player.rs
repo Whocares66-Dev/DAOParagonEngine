@@ -21,9 +21,7 @@ mod tests;
 use self::backend::{External, Fs, Log, Navigator, Shared, Ui};
 use crate::bridge::{self, Init};
 use crate::ime::Imm;
-use crate::input::MovieInput;
 use crate::layers::{Layers, MovieTarget};
-use crate::sticky::Sticky;
 use ruffle_core::backend::navigator::NullExecutor;
 use ruffle_core::backend::ui::{FontDefinition, MouseCursor};
 use ruffle_core::external::Value;
@@ -33,7 +31,6 @@ use ruffle_core::{Player, PlayerBuilder, StageAlign, StageScaleMode, ViewportDim
 use ruffle_render::backend::RenderBackend;
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::descriptors::Descriptors;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -117,16 +114,6 @@ pub struct Gui {
     shared: Rc<Shared>,
     scale_mode: MovieScaleMode,
     preloaded: bool,
-    /// What the movie root keeps of the engine's input: the focus flag, the keys down, the toggle keys (`input.rs`).
-    input: MovieInput,
-    /// The key codes sent down to the player and not yet up, kept sorted: what a loss of focus lets go of.
-    sent_down: Vec<u32>,
-    /// The toggle keys as the player has them (Ruffle flips one on each press of its key), each (toggled, held), in the
-    /// order of `LOCKS`.
-    locks: [(bool, bool); 3],
-    /// The variables kept for clips not yet made (`sticky.rs`), and the paths seen made since they were last absent.
-    sticky: Sticky<Value>,
-    appeared: HashSet<String>,
     /// The movie root's IMM32 block (`ime.rs`).
     imm: Imm,
     /// Host-side dirty flag set whenever bridge/input calls mutate the movie outside Ruffle's 30 Hz `run_frame()`,
@@ -284,11 +271,6 @@ impl Gui {
             shared,
             scale_mode,
             preloaded: false,
-            input: MovieInput::default(),
-            sent_down: Vec::new(),
-            locks: [(false, false); 3],
-            sticky: Sticky::default(),
-            appeared: HashSet::new(),
             imm: Imm::present(),
             dirty: true,
             last_mouse: None,
@@ -408,7 +390,6 @@ impl Gui {
         player.tick(ruffle_core::FloatDuration::from_millis(ms));
         drop(player);
         self.executor.run();
-        self.apply_sticky();
         self.sync_mouse_cursor();
     }
 
@@ -471,6 +452,26 @@ impl Gui {
             };
             let handle = backend.register_texture(texture);
             player.set_bitmap_handle(name, handle)
+        });
+        if bound {
+            self.dirty = true;
+        }
+        bound
+    }
+
+    /// Gives the pictures the movie loads from `url` (`img://name`, up to its query) the texture `texture` (Rgba8Unorm,
+    /// on the movie's device) in place of their own, as the engine resolves an image URL to a texture of its own (a
+    /// portrait's render target, `PortraitRenderer::Setup` 0x007F3E20): what is drawn into the texture shows at once,
+    /// with no reload. For the loads after the call; false on a renderer that is not the device's.
+    pub fn bind_url_bitmap(&mut self, url: &str, texture: wgpu::Texture) -> bool {
+        let bound = self.with_player(|player| {
+            let renderer: &mut dyn std::any::Any = player.renderer_mut();
+            let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
+                return false;
+            };
+            let handle = backend.register_texture(texture);
+            player.set_url_bitmap_handle(url, handle);
+            true
         });
         if bound {
             self.dirty = true;

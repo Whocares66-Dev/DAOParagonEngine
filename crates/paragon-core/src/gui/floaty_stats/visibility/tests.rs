@@ -20,8 +20,9 @@ fn is_object_near_camera_focus_measures_from_the_layouts_point() {
         Vec3::ZERO,
     );
     world.put_in_area(hero, area);
-    world.place_mut(hero).unwrap().position = FAR_AT;
+    world.place_mut(hero).unwrap().position = NEAR_AT;
     assert!(!is_object_near_camera_focus(&world, hero), "no layout");
+    world.place_mut(hero).unwrap().position = FAR_AT;
     *world.layout_origin_mut() = Some(Vec3::new(0.0, 0.0, 0.0));
     assert!(
         !is_object_near_camera_focus(&world, hero),
@@ -38,7 +39,7 @@ fn shown() -> StatsInputs {
         target: true,
         active: true,
         alive: true,
-        interactive: true,
+        pickable: true,
         can_glow: true,
         in_world: true,
         camera_range: true,
@@ -47,66 +48,30 @@ fn shown() -> StatsInputs {
     }
 }
 
-#[test]
-fn update_interaction_marker_shows_a_creature_passing_every_test() {
-    assert!(creature_stats_floaty(shown()));
-}
-
-/// 0x006A52CA, 0x006A52D3, 0x006A52DA: any one of the target byte, the hover byte and force starts the test; none
-/// destroys.
+/// UpdateInteractionMarker (0x006A52C0) accepts any one of target, hover or force.
 #[test]
 fn update_interaction_marker_needs_target_hover_or_force() {
-    let none = StatsInputs {
-        target: false,
-        ..shown()
-    };
-    assert!(!creature_stats_floaty(none));
-    assert!(creature_stats_floaty(StatsInputs { hover: true, ..none }));
-    assert!(creature_stats_floaty(StatsInputs { force: true, ..none }));
-}
-
-/// 0x006BA820: interactive (+0x42C) with no stealth (+0x7F0) answers 1 at 0x006BA834, in the party or not.
-///
-/// 0x006BA817: not interactive goes to the in-party byte, which answers 0 outside the party (0x006BA831).
-///
-/// 0x006BA820: stealth (+0x7F0 non-zero) goes to the in-party byte even for an interactive creature.
-///
-/// 0x006BA82F: the in-party byte (+0x4F8) makes a member pickable through stealth and a cleared interactive byte.
-#[test]
-fn is_pickable_0x006ba810_by_interactive_stealth_and_party() {
-    {
-        assert!(is_pickable(true, false, false));
-        assert!(is_pickable(true, false, true));
-    }
-    {
-        assert!(!is_pickable(false, false, false));
-        assert!(!is_pickable(false, true, false));
-    }
-    {
-        assert!(!is_pickable(true, true, false));
-    }
-    {
-        assert!(is_pickable(true, true, true));
-        assert!(is_pickable(false, false, true));
-        assert!(is_pickable(false, true, true));
+    for (target, hover, force, expected) in [
+        (false, false, false, false),
+        (true, false, false, true),
+        (false, true, false, true),
+        (false, false, true, true),
+    ] {
+        let inputs = StatsInputs {
+            target,
+            hover,
+            force,
+            ..shown()
+        };
+        assert_eq!(creature_stats_floaty(inputs), expected, "{inputs:?}");
     }
 }
 
-/// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever
-/// else.
+/// 0x006A5319: a creature that cannot be picked has no plate.
 #[test]
 fn update_interaction_marker_needs_a_pickable_creature() {
-    let not_interactive = StatsInputs {
-        interactive: false,
-        ..shown()
-    };
-    assert!(!creature_stats_floaty(not_interactive));
-    assert!(creature_stats_floaty(StatsInputs {
-        in_party: true,
-        ..not_interactive
-    }));
     assert!(!creature_stats_floaty(StatsInputs {
-        stealthed: true,
+        pickable: false,
         ..shown()
     }));
 }
@@ -125,42 +90,34 @@ fn update_interaction_marker_needs_a_pickable_creature() {
 /// 0x006A5362 (`IsObjectNearCameraFocus` 0x007C4AE0): out of the floaty range, none.
 #[test]
 fn update_interaction_marker_0x006a52c0_refuses_a_creature_failing_one_test() {
-    {
-        assert!(!creature_stats_floaty(StatsInputs {
+    let all = StatsInputs {
+        hover: true,
+        force: true,
+        ..shown()
+    };
+    for inputs in [
+        StatsInputs {
             alive: false,
             ..shown()
-        }));
-    }
-    {
-        assert!(!creature_stats_floaty(StatsInputs {
+        },
+        StatsInputs {
             camera_range: false,
             ..shown()
-        }));
-    }
-    {
-        let all = StatsInputs {
-            hover: true,
-            force: true,
-            ..shown()
-        };
-        assert!(!creature_stats_floaty(StatsInputs { active: false, ..all }));
-    }
-    {
-        assert!(!creature_stats_floaty(StatsInputs {
+        },
+        StatsInputs { active: false, ..all },
+        StatsInputs {
             can_glow: false,
             ..shown()
-        }));
-    }
-    {
-        assert!(!creature_stats_floaty(StatsInputs {
+        },
+        StatsInputs {
             in_world: false,
             ..shown()
-        }));
-    }
-    {
-        assert!(!creature_stats_floaty(StatsInputs {
+        },
+        StatsInputs {
             near_focus: false,
             ..shown()
-        }));
+        },
+    ] {
+        assert!(!creature_stats_floaty(inputs), "{inputs:?}");
     }
 }

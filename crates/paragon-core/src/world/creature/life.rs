@@ -79,6 +79,14 @@ pub(crate) fn property(world: &mut World, tables: &dyn Data, o: u32, p: i32, val
 /// 0x0066994A, `SetCurrent` at 0x00669970, `SetModifier` at 0x00669982): the property's current read, the property
 /// written, the creature told ([`notify_property_changed`]). A party-wide property tells no one.
 pub(crate) fn set_property(game: &mut Game<'_>, o: u32, p: i32, value: PropertyValue, to: f32) {
+    set_property_flagged(game, o, p, value, to, true);
+}
+
+/// `CCCreatureStats::SetBase` (0x0071B230), `SetModifier` (0x0071B280) and `SetCurrent` (0x0071B320) with the caller's
+/// flag: the property's current read, the property written through its own setter (a depletable's current held within
+/// its minimum and its total, `CreaturePropertyDepletable::SetCurrent` 0x0079C8D0), the creature told with the old
+/// current ([`notify_property_changed`]). A party-wide property tells no one.
+pub(crate) fn set_property_flagged(game: &mut Game<'_>, o: u32, p: i32, value: PropertyValue, to: f32, flag: bool) {
     properties::read_property_tables(game.world, game.tables);
     if List::of(p).is_some_and(|(list, _)| list == List::Party) {
         game.world.set_property_value(o, p, value, to);
@@ -86,7 +94,26 @@ pub(crate) fn set_property(game: &mut Game<'_>, o: u32, p: i32, value: PropertyV
     }
     let old = property(game.world, game.tables, o, p, CURRENT).unwrap_or(0.0);
     game.world.set_property_value(o, p, value, to);
-    notify_property_changed(game, o, p, old, true);
+    notify_property_changed(game, o, p, old, flag);
+}
+
+/// `CCCreature::SetCurrentHealth` (0x006A7DD0), the object's slot 0x124, with its callers' flag: a creature's health
+/// written as property 7's current made a float (FILD at 0x006A7DE6) through the stats' `SetCurrent(7, value, flag)`
+/// ([`set_property_flagged`]: held within Health's minimum, so an immortal's stays at 1, and the health handler told),
+/// a placeable's through `CCPlaceable::SetCurrentHealth` (0x0074E8E0, [`set_placeable_current_health`]). Any other
+/// object's slot stores nothing GetHealth reads ([`World::health_of`]). Its callers: the script's SetPlaceableHealth
+/// (flag 1), the death command's write (`ExecuteEffect` 0x007AAC10, flag 0) and the death check of a creature's load
+/// (`LoadFromStruct` 0x006BE980, flag 1).
+///
+/// [`set_placeable_current_health`]: crate::world::objects::placeables::set_placeable_current_health
+pub(crate) fn set_current_health(game: &mut Game<'_>, o: u32, value: i32, flag: bool) {
+    match game.world.get(o).map(|x| x.kind) {
+        Some(ObjectType::Creature) => set_property_flagged(game, o, HEALTH, CURRENT, value as f32, flag),
+        Some(ObjectType::Placeable) => {
+            crate::world::objects::placeables::set_placeable_current_health(game, o, value);
+        }
+        _ => {}
+    }
 }
 
 /// An addition to a current or a modifier as the engine's own callers make it, with no flag: the effects'. (The
@@ -196,7 +223,7 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
     }
     shimmer::remove_markers(game, o);
     if !simulates_death(game.world, o) {
-        crate::game::effects::death::on_revive(game.world, o);
+        crate::game::effects::death::on_revive(game.world, game.tables, o);
     }
 }
 
@@ -261,6 +288,6 @@ pub fn die_if_saved_dead(game: &mut Game<'_>, o: u32) {
             .effects(o)
             .is_some_and(|x| crate::game::effects::death::has_top_death_effect(x, false));
     if dead_on_top && game.world.health_of(o) > 0 {
-        set_property(game, o, HEALTH, CURRENT, 0.0);
+        set_current_health(game, o, 0, true);
     }
 }

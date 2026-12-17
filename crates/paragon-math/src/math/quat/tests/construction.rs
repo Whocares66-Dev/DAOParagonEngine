@@ -1,6 +1,6 @@
 //! Normalization, `FromAxisAngle`, and `FromTo` tests for [`Quat`].
 
-use super::super::{FROM_TO_OPPOSITE_DOT, HALF_ANGLE, Quat, TOLERANCE, Vec3};
+use super::super::{Quat, Vec3};
 use super::near;
 
 /// `Quaternion::Normalize` 0x0068CB00: a squared length under 1e-6 is the identity (0x0068CB63), a zero one
@@ -20,19 +20,16 @@ fn a_tiny_quaternion_normalizes_to_the_identity_and_a_long_one_to_unit_length() 
 /// z, else about y; otherwise the turn takes `from` onto `to`.
 #[test]
 fn from_to_opposite_is_a_half_turn_about_z_from_y_else_about_y() {
-    let xyzw = |q: Quat| [q.x, q.y, q.z, q.w];
-    assert_eq!(
-        xyzw(Quat::from_to(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0))),
-        [0.0, 0.0, 1.0, 0.0]
-    );
-    assert_eq!(
-        xyzw(Quat::from_to(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0))),
-        [0.0, 1.0, 0.0, 0.0]
-    );
-    assert_eq!(
-        xyzw(Quat::from_to(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, -1.0, 0.0))),
-        [0.0, 1.0, 0.0, 0.0]
-    );
+    let z = Quat::from_xyzw(0.0, 0.0, 1.0, 0.0);
+    let y = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
+    for (from, to, expected) in [
+        (Vec3::Y, -Vec3::Y, z),
+        (Vec3::new(-0.0, 1.0, 0.0), -Vec3::Y, z),
+        (Vec3::Z, -Vec3::Z, y),
+        (Vec3::new(0.0, 2.0, 0.0), -Vec3::Y, y),
+    ] {
+        assert_eq!(Quat::from_to(from, to), expected, "{from:?}");
+    }
     let turned = Quat::from_to(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).rotate(Vec3::new(1.0, 0.0, 0.0));
     assert!(
         (turned.x).abs() < 1e-6 && (turned.y - 1.0).abs() < 1e-6 && turned.z.abs() < 1e-6,
@@ -71,12 +68,11 @@ fn from_to_is_the_shortest_arc_taking_from_onto_to() {
         let turned = q.rotate(f);
         assert!((turned - t).length() < 1e-5, "{from:?} {to:?}: {turned:?}");
         assert!((q.dot(q) - 1.0).abs() < 1e-5, "unit: {q:?}");
-        let d = f64::from(f.dot(t));
-        let scale = (2.0 * (d + 1.0)).sqrt();
-        assert!((f64::from(q.w) - scale / 2.0).abs() < 1e-6, "w: {q:?}");
+        let scale = (2.0 * (f.dot(t) + 1.0)).sqrt();
+        assert!((q.w - scale / 2.0).abs() < 1e-6, "w: {q:?}");
         let cross = f.cross(t);
         for (got, c) in [(q.x, cross.x), (q.y, cross.y), (q.z, cross.z)] {
-            assert!((f64::from(got) - f64::from(c) / scale).abs() < 1e-6, "{q:?}");
+            assert!((got - c / scale).abs() < 1e-6, "{q:?}");
         }
     }
 }
@@ -114,8 +110,6 @@ fn from_to_the_same_direction_is_the_identity() {
 /// onto as usual.
 #[test]
 fn from_to_is_opposite_only_within_the_tolerance_of_minus_one() {
-    assert_eq!(FROM_TO_OPPOSITE_DOT, -1.0);
-    assert_eq!(TOLERANCE, f64::from(1e-6_f32));
     // dot about -1 + 5e-9: within the tolerance, so the half turn about +y, not a turn onto `to`.
     assert_eq!(
         Quat::from_to(Vec3::X, Vec3::new(-1.0, 1e-4, 0.0)),
@@ -131,16 +125,6 @@ fn from_to_is_opposite_only_within_the_tolerance_of_minus_one() {
     let q = Quat::from_to(Vec3::X, to);
     assert!(q.z > 0.9 && q.x == 0.0 && q.y == 0.0, "{q:?}");
     assert!((q.rotate(Vec3::X) - to.normalized_or_x_axis()).length() < 1e-4);
-}
-
-/// 0x004EE0CF: `Vector3::Equals` (0x004D4EB0) against `UnitY` compares floats, so a -0 x is still +y: the half turn
-/// about +z.
-#[test]
-fn from_to_opposite_from_minus_zero_y_is_still_unit_y() {
-    assert_eq!(
-        Quat::from_to(Vec3::new(-0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
-        Quat::from_xyzw(0.0, 0.0, 1.0, 0.0)
-    );
 }
 
 /// 0x004CBC40: (axis sin(a/2), cos(a/2)), the axis as given: one of length 2 gives a quaternion that is not unit.
@@ -175,31 +159,28 @@ fn from_axis_angle_vector_part_is_the_axis_times_the_half_sine() {
         (q.x - 0.6 * s).abs() < 1e-6 && q.y == 0.0 && (q.z + 0.8 * s).abs() < 1e-6,
         "{q:?}"
     );
-    let quarter = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2);
-    assert!((quarter.z - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-7 && quarter.x == 0.0 && quarter.y == 0.0);
 }
 
-/// 0x004CBC40: w is the cosine of the angle halved by the double at 0x00AE70F8, in radians.
+/// 0x004CBC40: half-angle cosines stored at 0x004CBC73 and a non-unit axis
+/// multiplied by the stored sine (0x004CBC8C through 0x004CBC99).
 #[test]
-fn from_axis_angle_w_is_the_cosine_of_the_half_angle() {
-    for angle in [0.0f32, 0.5, 1.0, 2.0, -3.0, std::f32::consts::PI] {
+fn from_axis_angle_rounds_the_half_angle_functions_before_scaling() {
+    for (angle, expected) in [
+        (0.0, 0x3F80_0000),
+        (0.5, 0x3F78_0AA5),
+        (1.0, 0x3F60_A940),
+        (2.0, 0x3F0A_5140),
+        (-3.0, 0x3D90_DEAA),
+        (std::f32::consts::PI, 0xB33B_BD2E),
+    ] {
         let q = Quat::from_axis_angle(Vec3::new(0.3, -0.4, 0.5), angle);
-        assert_eq!(q.w, (f64::from(angle) * HALF_ANGLE).cos() as f32, "{angle}");
+        assert_eq!(q.w.to_bits(), expected, "{angle}");
     }
     assert!(Quat::from_axis_angle(Vec3::Z, std::f32::consts::PI).w.abs() < 1e-7);
-}
-
-/// 0x004CBC40: the sine and cosine each stored as a float (0x004CBC6D, 0x004CBC73) and each axis component times
-/// the float sine rounded once (0x004CBC8C, 0x004CBC93, 0x004CBC99), to the bit.
-#[test]
-fn from_axis_angle_rounds_the_sine_before_scaling_the_axis() {
-    let (axis, angle) = (Vec3::new(0.3, -0.7, 1.9), 1.3f32);
-    let (s, c) = (f64::from(angle) * HALF_ANGLE).sin_cos();
-    let (s, c) = (s as f32, c as f32);
-    let q = Quat::from_axis_angle(axis, angle);
+    let q = Quat::from_axis_angle(Vec3::new(0.3, -0.7, 1.9), 1.3);
     assert_eq!(
         q.to_array().map(f32::to_bits),
-        [s * axis.x, s * axis.y, s * axis.z, c].map(f32::to_bits)
+        [0x3E39_E9CC, 0xBED8_E618, 0x3F93_2E6C, 0x3F4B_CC26]
     );
 }
 

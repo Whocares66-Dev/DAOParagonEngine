@@ -7,7 +7,7 @@ use super::Visual;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// The effect of a holder's list whose visual lays its material over the holder, none where none does: step 5 of the
+/// The effect of a holder's list (`effects`) whose visual lays its material over the holder, none where none does: step 5 of the
 /// module's head (`EffectsManager::SelectTopEffectVisual` 0x0079F7A0; the laying itself,
 /// `VfxManager::ApplyRemoteMaterial` 0x0079ECA0, is the host's).
 ///
@@ -19,12 +19,11 @@ use crate::world::state::object::ObjectType;
 /// is not made is answered as none: the manager finds no visual of its handle (0x0079ECB4) and nothing is laid.
 pub fn covering_visual(
     data: &dyn crate::world::game::Data,
-    world: &World,
-    holder: u32,
+    effects: &EffectList,
     effect: Option<&EffectData>,
     applying: bool,
 ) -> Option<i32> {
-    let effects = &world.effects(holder)?.list;
+    let effects = &effects.list;
     let exclude = effect.filter(|_| !applying).map(|e| e.id);
     let priority = |row: i32| crate::rendering::emitter::get_row_priority(data, row as u32);
     let mut best = effect
@@ -90,7 +89,7 @@ pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> b
 /// Left to others: a marker's visual, which its holder's first update makes; an instant effect's, which was played
 /// before the save; the visual of an effect that was never applied (one stored on an item that is not worn), which
 /// its apply makes. A loaded effect is not started (the started byte is not saved), so its holder's first update
-/// after the load fits its duration to its visual again, as the exe's does ([`start`]).
+/// after the load fits its duration to its visual again, as the exe's does ([`super::start`]).
 pub fn make_loaded(effects: &mut EffectList) {
     let dead = has_top_death_effect(effects, false);
     for e in effects.valid_mut().filter(|e| e.duration_type != DURATION_INSTANT) {

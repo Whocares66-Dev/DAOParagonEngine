@@ -1,7 +1,9 @@
 use super::ability::{AimShape, valid_target};
 use crate::{math::Vec3, world::World};
 
-/// What the cursor's pick answered, as the aim's cursor reads it.
+/// What the cursor's pick answered, as the aim's cursor reads it: the cursor object (+0xCC), which has no record, or
+/// the ground record (+0xD0) with its own walkable byte (+0x18), or nothing (`UpdateCursor` 0x0070F270 sets one at
+/// most).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pointed {
     Nothing,
@@ -9,43 +11,27 @@ pub enum Pointed {
     Ground { walkable: bool },
 }
 
-/// `GameModeExplore::AimRecordValid` (0x0070F030): the pick's record (+0xD0) is good for the aim. Ground the cursor may
-/// walk to (record type 1 with +0x18 set) is good when `target_type` has the ground bit; an object (type 2) when
-/// [`valid_target`] takes it; anything else, or no record, is not. A portrait's creature (`portrait`) stands for the
-/// cursor object, not the record, so it is never the record's object.
-pub fn aim_record_valid(w: &World, target_type: i32, pointed: Pointed, portrait: Option<u32>) -> bool {
-    match pointed {
-        Pointed::Ground { walkable: true } => target_type & crate::game::combat::ability::TARGET_GROUND != 0,
-        Pointed::Object(id) if portrait != Some(id) => valid_target(w, id, target_type),
-        _ => false,
-    }
+/// `GameModeExplore::AimRecordValid` (0x0070F030): the pick's record (+0xD0) is good for the aim. Ground whose own
+/// walkable byte (+0x18) is set is good when `target_type` has the ground bit. Its object branch (type 2, `ValidTarget`)
+/// is never reached from the explore mode: `UpdateCursor` (0x0070F270) keeps a record of ground alone, an object being
+/// the cursor object with no record; so an object, and no record, are not good.
+pub fn aim_record_valid(target_type: i32, pointed: Pointed) -> bool {
+    pointed == Pointed::Ground { walkable: true } && target_type & crate::game::combat::ability::TARGET_GROUND != 0
 }
 
 /// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
-/// own where the record is good ([`aim_record_valid`]; a cone's the creature's when there is a cursor object),
-/// `target_creatureLock` where only the cursor object is, else the shape's `_invalid`; `_pressed` put on while the
-/// select button is held (input 0x4A `Pre_PerformAbility`, button 0xC at 0x006E6773).
-pub fn aim_cursor_name(
-    w: &World,
-    shape: AimShape,
-    target_type: i32,
-    pointed: Pointed,
-    portrait: Option<u32>,
-    pressed: bool,
-) -> String {
-    let record = aim_record_valid(w, target_type, pointed, portrait);
-    let object = match pointed {
-        Pointed::Object(id) => Some(id),
-        _ => None,
-    };
-    let base = if record {
+/// own where the record is good ([`aim_record_valid`]; the cone's creature branch over a cursor object is never
+/// reached, the record being ground alone), `target_creatureLock` where only the cursor object is, else the shape's
+/// `_invalid`; `_pressed` put on while the select button is held (input 0x4A `Pre_PerformAbility`, button 0xC at
+/// 0x006E6773).
+pub fn aim_cursor_name(w: &World, shape: AimShape, target_type: i32, pointed: Pointed, pressed: bool) -> String {
+    let base = if aim_record_valid(target_type, pointed) {
         match shape {
             AimShape::Creature => "target_creature",
             AimShape::Circle => "target_circle",
-            AimShape::Cone if object.is_some() => "target_creature",
             AimShape::Cone => "target_cone",
         }
-    } else if object.is_some_and(|id| valid_target(w, id, target_type)) {
+    } else if matches!(pointed, Pointed::Object(id) if valid_target(w, id, target_type)) {
         "target_creatureLock"
     } else {
         match shape {
@@ -64,8 +50,8 @@ pub fn aim_cursor_name(
 /// The aim's judgement of what is under the cursor, as `MarkAimedArea` (0x00710BD7 to 0x00710C1F) makes it: the cursor
 /// object (+0xCC) taken by `AimObjectValid` (0x0070F090, [`valid_target`]), else the pick's record by
 /// [`aim_record_valid`] (0x0070F030), both with the aim's target type (`GetAimTargetType` 0x0070ABE0).
-pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Pointed, portrait: Option<u32>) -> bool {
-    cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(w, target_type, pointed, portrait)
+pub fn aim_good(w: &World, target_type: i32, cursor: Option<u32>, pointed: Pointed) -> bool {
+    cursor.is_some_and(|id| valid_target(w, id, target_type)) || aim_record_valid(target_type, pointed)
 }
 
 /// What the aim's click picks ([`perform_ability_on_target_under_cursor_message`]): an object, which the ability is

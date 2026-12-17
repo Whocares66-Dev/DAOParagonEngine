@@ -7,7 +7,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::records::SummonLink;
 
 /// The type of the effect a summoned creature's link to its summoner is (0x3F1, `CCCreature::GetSummonEffectObject`).
-pub(crate) const SUMMON_LINK: i32 = 0x3F1;
+pub const SUMMON_LINK: i32 = 0x3F1;
 
 /// `CCCreature::GetSummonEffectObject` (0x006BCE50) for a creature that is summoned (the attribute at +0x604, the
 /// caller's to say): the effects of type 0x3F1 on the creature are collected (`EffectMatcher::TypeIs` the one matcher);
@@ -31,8 +31,8 @@ fn link_object(link: &EffectData, index: usize) -> u32 {
     link.script.objects().get(index).copied().unwrap_or(OBJECT_INVALID)
 }
 
-/// `RefreshPoolMemberState` (0x006BBCB0) reads a lone link in either direction. A refreshed
-/// `SummonedCreatureID` always has a value, even when the engine stores -1 (0x006BBED1).
+/// Part of `RefreshPoolMemberState` (0x006BBCB0) (the summon link it reads) reads a lone link in either direction. A
+/// refreshed `SummonedCreatureID` always has a value, even when the engine stores -1 (0x006BBED1).
 pub(crate) fn summon_state(effects: &[EffectData], creature: u32) -> SummonLink {
     match only_link(effects) {
         Some(link) if link_object(link, 0) == creature => SummonLink {

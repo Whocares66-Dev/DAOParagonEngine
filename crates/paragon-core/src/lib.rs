@@ -228,25 +228,26 @@ mod ec_string_tests {
     /// - with the callers' set (0x00ADEE0C, a space and a tab) a newline or carriage return is not cut, and a text with
     ///   no set character at either end comes back whole;
     /// - 0x004C06E0 with a set of length 0 answers the start position (0x004C0736): an empty set cuts nothing;
-    /// - a text of only set characters, or none, leaves both searches at npos, and `substr(npos, 1)` (0x004C3348)
-    ///   throws `std::out_of_range`: `None`.
+    /// - a text of only set characters, or none, leaves both searches at npos, and `CheckedSubstring(npos, 1)`
+    ///   (0x004C3250, called at 0x004C3348) finds the offset past the text's size and gives the empty string, where
+    ///   `substr` would throw.
     #[test]
     fn trim_0x004c3310_cuts_the_sets_characters_at_the_ends() {
         let (tab, xy, none): (&[char], &[char], &[char]) = (&SPACE_AND_TAB, &['x', 'y'], &[]);
         for (text, set, want) in [
-            ("  \tname", tab, Some("name")),
-            ("name\t  ", tab, Some("name")),
-            (" \tn\t ", tab, Some("n")),
-            (" a \t b ", tab, Some("a \t b")),
-            ("xyyxabcyx", xy, Some("abc")),
-            ("\t \t a \t ", tab, Some("a")),
-            ("\n a \r", tab, Some("\n a \r")),
-            (" \r\na\n\t", tab, Some("\r\na\n")),
-            ("a b", tab, Some("a b")),
-            (" a ", none, Some(" a ")),
-            (" \t \t", tab, None),
-            ("", tab, None),
-            ("", none, None),
+            ("  \tname", tab, "name"),
+            ("name\t  ", tab, "name"),
+            (" \tn\t ", tab, "n"),
+            (" a \t b ", tab, "a \t b"),
+            ("xyyxabcyx", xy, "abc"),
+            ("\t \t a \t ", tab, "a"),
+            ("\n a \r", tab, "\n a \r"),
+            (" \r\na\n\t", tab, "\r\na\n"),
+            ("a b", tab, "a b"),
+            (" a ", none, " a "),
+            (" \t \t", tab, ""),
+            ("", tab, ""),
+            ("", none, ""),
         ] {
             assert_eq!(trim(text, set), want, "{text:?} {set:?}");
         }

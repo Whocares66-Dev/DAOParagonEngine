@@ -13,8 +13,6 @@ const ANIMATIONS: i32 = 0;
 const APPEARANCES: i32 = 2;
 const ITEMS: i32 = 6;
 
-/// The most bytes a clip's file name had through the shim's buffer, its NUL included.
-const CLIP_CAPACITY: usize = 256;
 const TREE_SLOTS: usize = 7;
 
 /// The animation trees read of one install, kept on it ([`Index::kept`]): each by its file's name in lower case, none
@@ -52,13 +50,6 @@ fn tree_named(index: &Index, name: &str) -> Option<Arc<anb::Tree>> {
         .entry(name.into_owned())
         .or_insert(slot)
         .clone()
-}
-
-/// The tree a female creature takes in place of one (core's `anb::FemaleTree`, 0x006A1470): its name up to its last dot,
-/// then `"_fem.anb"`.
-fn female_tree(tree: &str) -> String {
-    let stem = tree.rfind('.').map_or(tree, |dot| &tree[..dot]);
-    format!("{stem}_fem.anb")
 }
 
 /// A row of a merged table by its ID (core's `m2da::Taken`).
@@ -154,7 +145,7 @@ fn anim_trees_of(
             return None;
         }
         let female = if gender == 2 {
-            tree_named(index, &female_tree(&name))
+            anb::female_tree(&name).and_then(|fem| tree_named(index, &fem))
         } else {
             None
         };
@@ -162,12 +153,16 @@ fn anim_trees_of(
     })
 }
 
-/// A clip's file as the shim handed it out: none for a node without one, or one too long for its buffer.
 fn clip_file(node: &anb::Node) -> Option<String> {
-    (!node.file.is_empty() && node.file.len() < CLIP_CAPACITY).then(|| node.file.clone())
+    (!node.file.is_empty()).then(|| node.file.clone())
 }
 
 impl Index {
+    /// The cached tree with the original node names, including their case.
+    pub fn animation_tree(&self, name: &str) -> Option<Arc<anb::Tree>> {
+        tree_named(self, name)
+    }
+
     /// An animation's clip file in one named tree (a placeable's BlendTree), without the Replacement fallback.
     pub fn anim_clip_in_tree(&self, tree: &str, animation: i32) -> Option<String> {
         let _phase = profile::phase("core anim_clip_in_tree");
@@ -334,6 +329,8 @@ pub struct Look {
     pub gender: i32,
     /// A .mor with its extension, or empty.
     pub head_morph: String,
+    /// Only the hero in their own form may use the player's saved head if the named morph fails to load.
+    pub player_form: bool,
     pub hair_color: i32,
     pub skin_tint: i32,
     pub eyes_color: i32,
@@ -379,15 +376,61 @@ pub struct Resolved {
     pub tints: [String; 7],
 }
 
+/// The two forms of an item template shared by the inventory and equipment model loaders.
+pub enum ItemFile<'a> {
+    Template(paragon_formats::template::Template<'a>),
+    Placement { base_item: i32, stack: i32, variation: i32 },
+}
+
+impl Index {
+    /// `CCItem::LoadTemplate` (0x00755820) dispatches a GFF4 image to `LoadPlacementFromStruct` (0x007545F0).
+    /// The placement needs a valid bitm_base row and supplies only the item's base, stack and model variation.
+    pub fn with_item_file<T>(&self, name: &str, read: impl FnOnce(ItemFile<'_>) -> T) -> Result<Option<T>> {
+        let name = format!("{name}.uti");
+        let Some(bytes) = self.read_optional_with_campaign_fallback(&name)? else {
+            return Ok(None);
+        };
+        let file = if let Ok(image) = paragon_formats::gff4::File::parse(&bytes) {
+            let Some(root) = image.root() else { return Ok(None) };
+            let base_item = i32::from(root.read_dword(1000).unwrap_or(0) as u16);
+            let tables = super::Tables::of(self);
+            if tables
+                .read_worksheet(self, ITEMS)?
+                .and_then(|t| t.find_row(base_item))
+                .is_none()
+            {
+                return Ok(None);
+            }
+            ItemFile::Placement {
+                base_item,
+                stack: root
+                    .read_dword(paragon_formats::save::labels::ITEM_STACK_SIZE)
+                    .unwrap_or(1) as i32,
+                variation: i32::from(root.read_byte(1007).unwrap_or(0)),
+            }
+        } else {
+            ItemFile::Template(
+                paragon_formats::template::Template::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?,
+            )
+        };
+        Ok(Some(read(file)))
+    }
+}
+
 fn read_item(index: &Index, name: &str) -> Result<Option<Item>> {
-    let name = format!("{name}.uti");
-    let Some(bytes) = index.read_optional_with_campaign_fallback(&name)? else {
-        return Ok(None);
-    };
-    let file = gff3::File::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?;
-    character::item_of(&file)
-        .map(Some)
-        .ok_or_else(|| crate::Error(format!("{name}: expected an item template")))
+    index
+        .with_item_file(name, |file| match file {
+            ItemFile::Template(template) => character::item_of(template.file())
+                .ok_or_else(|| crate::Error(format!("{name}.uti: expected an item template"))),
+            ItemFile::Placement {
+                base_item, variation, ..
+            } => Ok(Item {
+                base_item,
+                variation,
+                ..Item::default()
+            }),
+        })?
+        .transpose()
 }
 
 impl Resolved {
@@ -440,9 +483,8 @@ impl Resolved {
         let has_ammo = slots.any(|slot| slot == character::INVENTORY_AMMO);
         let mut launcher = None;
         for (at, (slot, name, look)) in entries.enumerate() {
-            // Made ammunition has no template (CCItem::CCItem in MakeAmmunition 0x006A0750).
             let mut item = if name.is_empty() {
-                look.filter(|look| look.base_item > 0).map(|_| Item::default())
+                None
             } else {
                 let cached = match templates.entry(name) {
                     Entry::Occupied(entry) => entry.into_mut(),
@@ -451,6 +493,12 @@ impl Resolved {
                 cached.clone()
             };
 
+            // SetSlotFromItem (0x00748DA0) takes the live item's fields even when it
+            // was made without a template (MakeAmmunition) or the template is missing.
+            // A template reference alone supplies no item in that case.
+            if item.is_none() && look.is_some_and(|look| look.base_item > 0) {
+                item = Some(Item::default());
+            }
             if let (Some(item), Some(look)) = (&mut item, look) {
                 if look.base_item > 0 {
                     item.base_item = look.base_item;
@@ -599,13 +647,6 @@ mod tests {
 
         assert!(index.remove_virtual_file("issue-525", &file));
         assert_eq!(Resolved::resolve(&index, &alistair).unwrap().body[0], "hm_arm_medd");
-    }
-
-    #[test]
-    fn female_tree_cuts_at_the_last_dot() {
-        assert_eq!(female_tree("movement.anb"), "movement_fem.anb");
-        assert_eq!(female_tree("a.b.anb"), "a.b_fem.anb");
-        assert_eq!(female_tree("plain"), "plain_fem.anb");
     }
 
     #[test]

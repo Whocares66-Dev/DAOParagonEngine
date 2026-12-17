@@ -2,7 +2,7 @@
 //! table context.
 
 use bevy::prelude::*;
-use paragon_core::game::commands::{self, CommandData, Location};
+use paragon_core::game::commands::{self, CommandData};
 use paragon_core::game::effects::remove_effects_where;
 use paragon_core::game::party::selection;
 use paragon_core::gui::FloatyRequest;
@@ -85,18 +85,13 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
             position,
             conjure_secs,
         } => {
-            let loc = position.map(|pos| Location {
-                area: f.game.world.place(*caster).map_or(0, |p| p.area),
-                position: pos,
-                facing: 0.0,
-                orientation: None,
-            });
             let cmd = CommandData {
                 kind: commands::USE_ABILITY,
                 ints: vec![*ability],
                 floats: vec![*conjure_secs],
                 objects: vec![target.unwrap_or(OBJECT_INVALID)],
-                location: loc,
+                // Vector 0 the point (`COMMANDUSEABILITY` 0x006701B0).
+                vectors: position.iter().copied().collect(),
                 ..CommandData::default()
             };
             commands::queue::queue_new_command(&mut f.game, *caster, cmd, -1, true);
@@ -209,7 +204,7 @@ fn apply_action_world_only(world: &mut RulesWorld, action: &ModAction) {
             set_animation_paused(world, *creature, *frozen);
         }
         ModAction::SetPaused { paused, .. } => {
-            world.set_paused(*paused);
+            world.set_paused(*paused, false);
         }
         ModAction::FaceTarget { creature, target } => {
             face_target_creature(world, *creature, *target);

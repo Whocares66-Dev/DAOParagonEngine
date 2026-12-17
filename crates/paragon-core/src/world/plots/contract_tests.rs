@@ -34,7 +34,7 @@
 //! conversation/contract_tests/journal.rs. GetPlotSummary's cut (0x006640B0) is asked by scripting's
 //! scripting/commands/world/tables.rs.
 //!
-//! # Open list
+//! # Differences and limits
 //!
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled.
@@ -42,26 +42,20 @@
 //! 1. Property 10 of the page: a save whose completed quests hold a part that moved with its quest loads with that part
 //!    back among the quests in progress, Completed and Updated set (`Journal::ReadFromSave` 0x006F7290 replays a
 //!    completed entry through `UpdateEntry` then `CompletePlot`, which only marks an entry with a parent, 0x006F541B).
-//!    Read, not seen in play: it reads as a bug of the game; saves.rs asks it, ignored, until the running game shows
-//!    it.
-//! 2. The save's order of the plots: the exe writes its hash map's order (buckets by the CRC-32 of the GUID's code
-//!    units, 0x00A28B50; `WriteToSave` 0x0075CE00), Paragon the order the plots were entered (manager.rs). No
-//!    requirement states the order; saves.rs compares the plots written as a set.
-//! 3. The resref walk's order: `FindPlot` (0x0075E980) and `ForScript_GetPlotGUID` (0x0075CB30) take the first plot of
-//!    a resref in the hash map's order, Paragon the first entered. They differ only for two plots of one resref; the
-//!    test of that case is named by this item.
-//! 4. The group counter: `g_plotGroupLastId` (0x00C04410) is one per process, Paragon's one per journal
+//!    It is a bug of the game, and Paragon keeps such parts in the completed list as saved (an improvement over the
+//!    exe, saves.rs's `read_journal_from_save`, pinned by `a_completed_quest_and_its_parts_round_trip_in_completed`).
+//! 2. The group counter: `g_plotGroupLastId` (0x00C04410) is one per process, Paragon's one per journal
 //!    (`Journal::plot_group_last_id`). The numbers differ after a second game in one run; their order within a game
 //!    does not, and the requirements state that order.
-//! 5. The object's destination byte (`CCObject` +0x259, `SetPlotDestination` 0x0069F1E0) is not kept, and the shown
+//! 3. The object's destination byte (`CCObject` +0x259, `SetPlotDestination` 0x0069F1E0) is not kept, and the shown
 //!    lists (`RebuildPlotDestinations` 0x006F20E0, `RebuildPlotGivers` 0x006F1FE0) are computed when read rather than
 //!    rebuilt at the exe's causes; the requirements state the destination map only.
-//! 6. Paragon's plot scripts asking one another stop sixteen deep (`DEPTH`, flags.rs), and the parent walks are bounded
+//! 4. Paragon's plot scripts asking one another stop sixteen deep (`DEPTH`, flags.rs), and the parent walks are bounded
 //!    (manager.rs's root walk, journal.rs's root of an entry); the exe has no bound (0x0075BEA0, 0x0075EE60,
-//!    0x006F5380). The root walk's row "a plot that is its own parent still ends" states Paragon's side.
-//! 7. The load's `filed` test in the app (save/savegame.rs) drops saved quests whose plot has no flag with text, where
+//!    0x006F5380). The self-parent row checks the map screen can still finish building its pins.
+//! 5. The load's `filed` test in the app (save/savegame.rs) drops saved quests whose plot has no flag with text, where
 //!    `ReadFromSave` (0x006F7290) replays every saved entry; the core's read states the exe's replay.
-//! 8. Events 98 and 100 are queued with no delay (`AddEventDeltaTime(0, 0, ...)` 0x006F5726); that they go in behind
+//! 6. Events 98 and 100 are queued with no delay (`AddEventDeltaTime(0, 0, ...)` 0x006F5726); that they go in behind
 //!    what is already due is the world-state page's (the queue's order), not stated here.
 
 use crate::world::objects::placeable::contract_support::*;

@@ -30,17 +30,6 @@ fn floats(v: Vec3) -> Vec<Value> {
     vec![I(BENEATH), F(v.x), F(v.y), F(v.z)]
 }
 
-/// 0x0066CADC then 0x0066CB03: the object is the cell on top, the index under it; the creature's ring 0 is
-/// answered.
-#[test]
-fn get_melee_ring_position_0x0066cac0_pops_the_object_then_the_index() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-    // The rings its load builds (`CreateMeleeRings` 0x006AC2A0): the read builds none.
-    crate::game::combat::melee_ring::create_melee_rings(&mut w, &crate::game::NoTables, c);
-    assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
-}
-
 /// `MeleeRings::At` (0x007CCC30, at 0x0066CB4F): ring 0's centre, its position plus its offset (the clamped
 /// `MeleeRingOffset` times the share at 0x00B0F500) along its orientation.
 #[test]
@@ -51,10 +40,9 @@ fn get_melee_ring_position_0x0066cac0_answers_the_rings_centre() {
     let host = RingOffset(0.5);
     // The rings its load builds (`CreateMeleeRings` 0x006AC2A0) over the appearance's offset: the read builds none.
     crate::game::combat::melee_ring::create_melee_rings(&mut w, &host, c);
-    let offset = 0.5 * crate::game::combat::melee_ring::OFFSET_SHARE;
     assert_eq!(
         ring_position(&mut w, c, 0, Some(&host)),
-        floats(Vec3::new(1.0, 2.0 + offset, 3.0))
+        floats(Vec3::new(1.0, 2.3, 3.0))
     );
 }
 

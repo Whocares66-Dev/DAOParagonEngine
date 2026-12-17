@@ -317,6 +317,7 @@ mod tests {
             id = "mod_b"
             name = "Mod B"
             version = "0.2.0"
+            load_after = ["mod_z"]
             "#,
         )
         .unwrap();
@@ -331,10 +332,15 @@ mod tests {
                 root: PathBuf::from("b"),
                 override_path: None,
             },
+            DiscoveredMod {
+                manifest: ModManifest::parse("id = 'mod_z'\nversion = '1'").unwrap(),
+                root: PathBuf::from("z"),
+                override_path: None,
+            },
         ])
         .unwrap();
         let ids: Vec<&str> = ordered.iter().map(|m| m.manifest.id.as_str()).collect();
-        assert_eq!(ids, vec!["mod_b", "mod_a"]);
+        assert_eq!(ids, ["mod_z", "mod_b", "mod_a"]);
     }
 
     #[test]
@@ -378,49 +384,40 @@ mod tests {
     }
 
     #[test]
-    fn discovers_override_folders_from_disk() {
-        let dir = std::env::temp_dir().join(format!("paragon_manifest_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let m1 = dir.join("alpha");
-        std::fs::create_dir_all(m1.join("override")).unwrap();
-        std::fs::write(
-            m1.join("mod.toml"),
-            "[mod]\nid = \"alpha\"\nname = \"Alpha\"\nversion = \"1.0.0\"\n",
-        )
-        .unwrap();
-
-        let found = discover_mod_manifests(&dir).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].manifest.id, "alpha");
-        assert_eq!(found[0].override_path, Some(m1.join("override")));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn discovery_skips_broken_manifest_without_aborting_valid_mods() {
+    fn discovery_keeps_valid_overrides_and_reports_broken_manifests() {
         let dir = std::env::temp_dir().join(format!("paragon_manifest_partial_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let broken = dir.join("aaa_broken");
         let valid = dir.join("bbb_valid");
         std::fs::create_dir_all(&broken).unwrap();
         std::fs::create_dir_all(&valid).unwrap();
-        std::fs::write(broken.join("mod.toml"), "[mod]\nid = [unclosed\n").unwrap();
         std::fs::write(
             valid.join("mod.toml"),
             "[mod]\nid = \"valid\"\nname = \"Valid\"\nversion = \"1.0.0\"\n",
         )
         .unwrap();
 
-        let report = discover_mod_manifests_with_errors(&dir).unwrap();
-        assert_eq!(report.mods.len(), 1);
-        assert_eq!(report.mods[0].manifest.id, "valid");
-        assert_eq!(report.skipped.len(), 1);
-        assert_eq!(report.skipped[0].0, broken.join("mod.toml"));
-        assert!(matches!(report.skipped[0].1, ManifestError::Parse { .. }));
+        for with_override in [false, true] {
+            if with_override {
+                std::fs::create_dir(valid.join("override")).unwrap();
+            }
+            let discovered = discover_mod_manifests(&dir).unwrap();
+            assert_eq!(discovered.len(), 1);
+            assert_eq!(discovered[0].manifest.id, "valid");
+            assert_eq!(
+                discovered[0].override_path,
+                with_override.then(|| valid.join("override"))
+            );
 
-        let discovered = discover_mod_manifests(&dir).unwrap();
-        assert_eq!(discovered.len(), 1);
-        assert_eq!(discovered[0].manifest.id, "valid");
+            std::fs::write(broken.join("mod.toml"), "[mod]\nid = [unclosed\n").unwrap();
+            let report = discover_mod_manifests_with_errors(&dir).unwrap();
+            assert_eq!(report.skipped.len(), 1);
+            assert_eq!(report.skipped[0].0, broken.join("mod.toml"));
+            assert!(matches!(report.skipped[0].1, ManifestError::Parse { .. }));
+            assert_eq!(report.mods, discovered);
+            assert_eq!(discover_mod_manifests(&dir).unwrap(), discovered);
+            std::fs::remove_file(broken.join("mod.toml")).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

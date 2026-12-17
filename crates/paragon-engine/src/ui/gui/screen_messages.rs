@@ -1,5 +1,4 @@
-//! The book screens' messages and keys: the inventory, the character record, the level-up and its chains, a
-//! portrait's talk.
+//! The book screens' messages and keys: the inventory, the character record, the level-up and its chains.
 
 use crate::conversation::dialogue::talks::Talks;
 
@@ -13,17 +12,15 @@ mod inventory;
 mod keys;
 mod levelup;
 mod navigation;
-mod portrait;
 
 pub(super) use chains::{levelup_chains, make_chains};
 pub(super) use keys::screen_keys;
 pub(crate) use levelup::character_record_show;
 pub(super) use navigation::script_screen_asks;
-pub(super) use portrait::{TalkAsked, portrait_talk, talk_to};
 
 use chains::abilities_chains;
 use levelup::run_event;
-use navigation::full_screen_shown;
+pub(in crate::ui::gui) use navigation::full_screen_shown;
 
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the
 /// inventory's equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
@@ -132,9 +129,6 @@ pub(super) fn screen_message_parts(
             let mut tree = tree.lock();
             if let Some(call) = Invoke::invoke_callback(args) {
                 tree.invokes.push(call);
-            }
-            if name == "InvokeCallback" {
-                tree.handle_message_dialog_box_closed_message(world);
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
@@ -300,4 +294,35 @@ pub(super) fn screen_message_parts(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A callback by either spelling only calls the movie's function: a box up stays up, on the stack and in the
+    /// interface's byte. The popup layer's buttons send their callbacks as `GUI.InvokeCallback <movie> <function>`.
+    /// [InvokeCallbackMessage 0x0060ED40: FindMovie and Invoke alone; DialogBoxClosedMessage 0x0060FB50 takes the box
+    /// down]
+    #[test]
+    fn a_callback_closes_no_box() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        world.interface_mut().popup_up = true;
+        tree.lock().full_screens.show_and_push(Screen::PopupLayer);
+        for name in ["InvokeCallbackMessage", "InvokeCallback"] {
+            let message = format!("{name} Quickbar Quickbar.ActivateQuickslot 1");
+            let cache = crate::scripting::ScriptCache::default();
+            assert!(
+                screen_message(&message, &tree, &mut world, &install, &cache, &Talks::default()),
+                "{name}"
+            );
+            assert!(world.interface().popup_up, "{name}");
+            assert!(tree.lock().up(Screen::PopupLayer), "{name}");
+        }
+        assert_eq!(tree.lock().invokes.len(), 2);
+    }
 }

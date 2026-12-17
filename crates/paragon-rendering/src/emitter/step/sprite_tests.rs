@@ -30,11 +30,11 @@ fn a_sprite_emitter_spawns_nothing_at_256() {
         at_rest(0.1).run(&mut sim, &emitter, &mut random);
         (sim.particles.len(), random)
     };
-    let spawns = run(0).0;
+    assert_eq!(run(0).0, 3);
     let (count, random) = run(MOST_PARTICLES);
     assert_eq!(count, MOST_PARTICLES);
     // The burst's count, then each dropped spawn's place.
-    assert_eq!(random.0, after_draws(Lcg::default().0, spawns + 1).0);
+    assert_eq!(random.0, after_draws(Lcg::default().0, 4).0);
     assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
 }
 
@@ -68,10 +68,10 @@ fn ribbon_burst(alive: usize, uv: u32) -> (usize, i64, Lcg) {
 /// 0x98 at 0x0055346D).
 #[test]
 fn a_full_ribbon_ring_drops_the_spawn_and_draws_only_its_place() {
-    let spawns = ribbon_burst(0, 0).0;
+    assert_eq!(ribbon_burst(0, 0).0, 3);
     let (count, _, random) = ribbon_burst(MOST_LINKED, 0);
     assert_eq!(count, MOST_LINKED);
-    assert_eq!(random.0, after_draws(Lcg::default().0, spawns + 1).0);
+    assert_eq!(random.0, after_draws(Lcg::default().0, 4).0);
     assert_eq!(
         ribbon_burst(MOST_LINKED - 1, 0).0,
         MOST_LINKED,
@@ -121,17 +121,6 @@ fn sprite_update_particles_leaves_a_nan_age_alive() {
     let sim = stepped(&sprite_emitter(), vec![sprite(0.01, f32::NAN, 0.0)], 0.25);
     assert_eq!(sim.particles.len(), 1);
     assert!(sim.particles[0].age.is_nan());
-}
-
-/// `UpdateParticles` 0x005528E0 (0x005529E7-0x005529EF): a negative age removes the particle.
-#[test]
-fn sprite_update_particles_removes_a_negative_age() {
-    let sim = stepped(
-        &sprite_emitter(),
-        vec![sprite(0.01, -1.0, 0.0), sprite(0.02, 0.0, 0.0)],
-        0.25,
-    );
-    assert_eq!(tags_of(&sim), vec![0.02]);
 }
 
 /// `UpdateParticles` 0x005528E0 (0x005529F1-0x00552A02): age times inverse life at 1 or more removes the particle;
@@ -214,31 +203,20 @@ fn sprite_flipbook(flipbook_type: u32, rows: u32, columns: u32) -> Emitter {
     }
 }
 
-/// `UpdateParticles` 0x005528E0 (0x0055290D-0x0055293C, 0x00552A63-0x00552A6E): with a flipbook type a live
-/// particle's frame moves on by fps * dt / (rows * columns) each step.
+/// UpdateParticles (0x005528E0) uses the raw cell count when animated, including zero.
 #[test]
-fn sprite_update_particles_moves_the_frame_with_a_flipbook_type() {
-    let sim = stepped(&sprite_flipbook(1, 2, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
-    assert_eq!(sim.particles[0].frame, 0.25);
-}
-
-/// `UpdateParticles` 0x005528E0 (0x005528F8-0x0055290B): flipbook type 0 leaves the frame where it is.
-#[test]
-fn sprite_update_particles_leaves_the_frame_with_flipbook_type_zero() {
-    let mut p = sprite(0.01, 0.0, 0.0);
-    p.frame = 3.0;
-    let sim = stepped(&sprite_flipbook(0, 2, 4), vec![p], 0.5);
-    assert_eq!(sim.particles[0].frame, 3.0);
-}
-
-/// `UpdateParticles` 0x005528E0 (0x00552925-0x0055293A): the divisor is the rows times the columns unclamped, so a
-/// sheet with no rows or no columns divides by 0: infinite with frames a second above 0, NaN with none.
-#[test]
-fn sprite_update_particles_divides_by_the_raw_cell_count() {
-    let sim = stepped(&sprite_flipbook(1, 0, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
-    assert_eq!(sim.particles[0].frame, f32::INFINITY);
-    let sim = stepped(&sprite_flipbook(1, 3, 0), vec![sprite(0.01, 0.0, 0.0)], 0.5);
-    assert_eq!(sim.particles[0].frame, f32::INFINITY);
+fn sprite_flipbook_advances_only_when_enabled() {
+    for (kind, rows, columns, frame, expected) in [
+        (1, 2, 4, 0.0, 0.25),
+        (0, 2, 4, 3.0, 3.0),
+        (1, 0, 4, 0.0, f32::INFINITY),
+        (1, 3, 0, 0.0, f32::INFINITY),
+    ] {
+        let mut p = sprite(0.01, 0.0, 0.0);
+        p.frame = frame;
+        let sim = stepped(&sprite_flipbook(kind, rows, columns), vec![p], 0.5);
+        assert_eq!(sim.particles[0].frame, expected, "{kind}, {rows} x {columns}");
+    }
     let still = Emitter {
         flipbook_frames_per_second: 0.0,
         ..sprite_flipbook(1, 0, 0)

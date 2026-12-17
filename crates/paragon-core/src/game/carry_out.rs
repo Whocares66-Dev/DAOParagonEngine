@@ -14,8 +14,8 @@ mod talk;
 mod use_object;
 mod walk;
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;
 
 pub use carrying::Carrying;
 pub(crate) use fly::fly_at;
@@ -31,6 +31,8 @@ pub use step::move_to_location::MoveToLocation;
 pub use step::move_to_points::PointsWalk;
 pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
+#[cfg(test)]
+pub(crate) use step::use_ability::use_approach;
 pub use step::use_object::ApproachMelee;
 pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
 pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList, queue_temporary_trees_removal};
@@ -44,11 +46,8 @@ pub(crate) use use_object::use_check;
 pub use use_object::use_object;
 pub use walk::{Growing, Search, Searching, Walk};
 
-use crate::game::combat::melee_ring;
-use crate::game::commands::{
-    CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL,
-};
-use crate::math::{Vec2, Vec3};
+use crate::game::commands::{CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUCCESSFUL};
+use crate::math::Vec3;
 
 /// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that
 /// names no object adds no sub-action, and a command with none ends in success (DAOLib
@@ -59,14 +58,6 @@ pub(crate) fn no_target_status(kind: i32) -> i32 {
     } else {
         crate::game::combat::attack::FAILED
     }
-}
-
-/// Whether a move to an object that is no placeable searches for its way at its start: unless the creature is in range
-/// already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action
-/// 15, `MoveToObjectStart` 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update
-/// 0x007A9130 from its first run (0x007AA200).
-pub(crate) fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
-    !flees && !melee_ring::within_band(here, there, range, least)
 }
 
 /// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float
@@ -110,36 +101,11 @@ pub fn parse_move(spec: &str) -> Option<(&str, f32, f32)> {
 }
 
 /// The CommandMoveToLocation PARAGON_MOVE gives the creature, for trying moves where no script asks for one.
-pub(crate) fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
+pub(crate) fn test_move_command(x: f32, y: f32) -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0],
-        location: Some(crate::game::commands::Location {
-            area,
-            position: Vec3::new(x, y, 0.0),
-            facing: 0.0,
-            orientation: Some(Vec3::ZERO),
-        }),
+        vectors: vec![Vec3::new(x, y, 0.0)],
         ..CommandData::default()
     }
-}
-
-/// The types whose flag 0 `SubAction::Write` (0x00743C70) writes cleared (0x00743C9F..0x00743CB9: `iVar1 == 0xE, 0xF, 4
-/// or 0x34`, then `SetFlag(0, 0)` before `WriteToSave` and the old value put back after, 0x00743D6A): a move to an
-/// object (4), the animation (14, 15) and the move through places (52, [`SUBACTION_MOVE_POINTS`]) are set up again on a
-/// load.
-const FLAG_0_CLEARED_ON_SAVE: [u32; 4] = [0xE, 0xF, 4, SUBACTION_MOVE_POINTS];
-
-/// A sub-action's flags as `SubAction::Write` (0x00743C70) writes them, as the save's ints: flag 0 cleared for a type
-/// of [`FLAG_0_CLEARED_ON_SAVE`], the live sub-action keeping it.
-pub fn saved_subaction_flags(kind: u32, flags: &[i32]) -> Vec<i32> {
-    let mut bools: Vec<i32> = flags.to_vec();
-    if FLAG_0_CLEARED_ON_SAVE.contains(&kind) {
-        // `CDataArrays::SetFlag(0, 0)`: the array reaches flag 0 if it did not, as every setter of the arrays does.
-        match bools.first_mut() {
-            Some(flag) => *flag = 0,
-            None => bools.push(0),
-        }
-    }
-    bools
 }

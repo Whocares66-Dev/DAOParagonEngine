@@ -1,46 +1,28 @@
 use super::*;
 use crate::world::level::LevelRoot;
-use paragon_core::physics::cloth_wind::RUN_DISTANCE_SQUARED;
 
 #[test]
-#[ignore = "requires a graphics adapter and GPU cloth enabled"]
 fn gpu_cloth_updates_bevy_slab_across_frames() {
     use crate::movement::ground::PhysicsStep;
     use bevy::render::{
-        RenderApp, RenderPlugin,
+        RenderApp,
         mesh::allocator::MeshAllocator,
-        pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
         renderer::{RenderDevice, RenderQueue},
     };
-    use bevy::window::ExitCondition;
-    use bevy::winit::WinitPlugin;
 
     #[derive(Resource, Default)]
     struct Steps(u32);
 
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::gilrs::GilrsPlugin>(),
-    )
-    .add_plugins(ClothPlugin)
-    .init_resource::<Steps>()
-    .add_systems(Update, |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
-        physics.substeps = steps.0;
-    });
+    let Some(mut app) = crate::render::test_gpu::app() else {
+        return;
+    };
+    app.add_plugins(ClothPlugin).init_resource::<Steps>().add_systems(
+        Update,
+        |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
+            physics.substeps = steps.0;
+        },
+    );
     assert!(app.world().contains_resource::<compute::ClothComputeFrames>());
     app.finish();
     app.cleanup();
@@ -49,12 +31,21 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
     let rest = [Vec3::Z, Vec3::X + Vec3::Z, Vec3::Y];
     let mut cloth = cloth_of(&rest, vec![0, 1, 2]);
     cloth.stretching_stiffness = 0.0;
-    let entity = place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+    // The level loader supplies the vertices held by the attachment shape. Pin the same edge on
+    // both sheets so the bone carries the top two vertices and the third falls under gravity.
+    let held = [0, 1];
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(rest_mesh(&cloth));
     let bone = app.world_mut().spawn(Transform::IDENTITY).id();
-    app.world_mut()
-        .entity_mut(entity)
-        .insert((Transform::IDENTITY, ChildOf(bone)));
-    let mesh = app.world().get::<ClothNode>(entity).unwrap().mesh.id();
+    let entity = app
+        .world_mut()
+        .spawn((
+            ClothNode::with_shape_held(&cloth, mesh.clone(), held.to_vec()),
+            Transform::IDENTITY,
+            ChildOf(bone),
+            InheritedVisibility::VISIBLE,
+        ))
+        .id();
+    let mesh = mesh.id();
     let original = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
     let packed = original.create_packed_vertex_buffer_data();
     let stride = original.get_vertex_size();
@@ -92,7 +83,7 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
         app.update();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let mut expected = Sheet::new(&rest, &cloth.indices, &[0, 1]);
+    let mut expected = Sheet::new(&rest, &cloth.indices, &held);
     app.world_mut().resource_mut::<Steps>().0 = 1;
     let mut translation = Vec3::ZERO;
     for step in 0..3 {
@@ -115,7 +106,11 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
                 .enumerate()
             {
                 let offset = start + j * 4;
-                assert!((f32::from_ne_bytes(gpu[offset..offset + 4].try_into().unwrap()) - value).abs() < 1e-5);
+                let actual = f32::from_ne_bytes(gpu[offset..offset + 4].try_into().unwrap());
+                assert!(
+                    (actual - value).abs() < 1e-5,
+                    "step {step} vertex {i} word {j}: {actual} vs {value}"
+                );
             }
             assert_eq!(
                 gpu[start + 24..start + stride as usize],
@@ -131,7 +126,7 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
         .resource_mut::<Assets<Mesh>>()
         .get_mut(mesh)
         .unwrap()
-        .insert_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions.clone());
+        .insert_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions);
     app.update();
     assert_eq!(read_mesh(&app), before_pause);
     assert!(app.world().get::<ClothNode>(entity).unwrap().sheet.is_none());
@@ -204,28 +199,10 @@ fn solver() -> Solver {
     }
 }
 
-/// A cloth shall be held at the vertices its attachments name; attached to its object's shapes it is held along
-/// its top, which stands for the vertices inside them; with no attachment it is held nowhere. [AttachToShapes
-/// 0x008304F0]
-#[test]
-fn a_cloth_is_held_where_its_attachments_say() {
-    let (places, _) = banner();
-    let vertex = |v| Attachment {
-        kind: paragon_core::physics::cloth::ATTACH_VERTEX,
-        vertex: Some(v),
-    };
-    let pole = [vertex(0), vertex(4), vertex(8), vertex(12)];
-    assert_eq!(held_vertices(&places, &pole), vec![0, 4, 8, 12]);
-    assert_eq!(held_vertices(&places, &to_object()), vec![0, 1, 2, 3]);
-    assert_eq!(held_vertices(&places, &[]), Vec::<usize>::new());
-}
-
-/// The banners' one attachment: to the shapes of their object.
-fn to_object() -> Vec<Attachment> {
-    vec![Attachment {
-        kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
-        vertex: None,
-    }]
+/// The vertices along the top of a sheet in the game's z (within 2 cm): the pins the tests hold a banner by.
+pub(in crate::render::cloth) fn top_row(rest: &[Vec3]) -> Vec<usize> {
+    let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    (0..rest.len()).filter(|&i| rest[i].z >= top - 0.02).collect()
 }
 
 /// The same, as the install's reader gives it.
@@ -388,7 +365,14 @@ fn frame(app: &mut App, seconds: f32) {
 
 /// Whether any cloth's wind has run: its first update always starts a gust, drawing from the generator.
 fn wind_ran(app: &App) -> bool {
-    format!("{:?}", app.world().resource::<ClothRandom>()) != format!("{:?}", ClothRandom::default())
+    next_gust(app.world().resource::<ClothRandom>()) != next_gust(&ClothRandom::default())
+}
+
+/// Probe the next gust on a copy so observing the stream consumes no draws.
+fn next_gust(random: &ClothRandom) -> [f32; 3] {
+    let mut train = GustTrain::new(block());
+    train.update(0.05, &mut random.0.clone());
+    train.get_wind_vector().to_array()
 }
 
 /// The cloth's mesh positions, in its node's frame.
@@ -482,28 +466,18 @@ fn object_node_cloth_0x00563950_a_cloth_switched_off_keeps_its_pose_until_switch
     assert!(moved_from_rest(&app, cloth));
 }
 
-/// 0x00563A1A-0x00563A6C: a cloth whose centre is within the run distance of the camera steps and blows.
+/// ObjectNodeCloth (0x00563A1A..0x00563A6C) gates both wind and simulation by distance.
 #[test]
-fn a_near_cloth_steps() {
-    let mut app = world_with(Some(block()));
-    let cloth = banner_at(&mut app, Vec3::new(50.0, 0.0, 0.0));
-    for _ in 0..5 {
-        frame(&mut app, 0.05);
+fn distance_gates_the_wind_and_the_cloth_pose() {
+    for (distance, runs) in [(50.0, true), (200.0, false)] {
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::new(distance, 0.0, 0.0));
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert_eq!(wind_ran(&app), runs, "{distance}");
+        assert_eq!(moved_from_rest(&app, cloth), runs, "{distance}");
     }
-    assert!(wind_ran(&app));
-    assert!(moved_from_rest(&app, cloth));
-}
-
-/// 0x00563A63, 0x00563B8C -> 0x00563D2E: a cloth farther than the run distance does not step and keeps its pose.
-#[test]
-fn a_far_cloth_keeps_its_pose() {
-    let mut app = world_with(Some(block()));
-    let cloth = banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
-    for _ in 0..5 {
-        frame(&mut app, 0.05);
-    }
-    assert!(!wind_ran(&app));
-    assert!(!moved_from_rest(&app, cloth));
 }
 
 /// Three held vertices in a row at x = `x`: a sheet whose centre is exactly (x, 0, 0).
@@ -520,7 +494,7 @@ fn bar_at(app: &mut App, x: f32) {
 /// 0x00563A5E: `TEST AH, 0x41` takes equal as near: a centre exactly at the limit runs, just past it does not.
 #[test]
 fn a_cloth_at_the_limit_runs() {
-    let limit = RUN_DISTANCE_SQUARED.sqrt();
+    let limit = 100.0;
     let mut app = world_with(Some(block()));
     bar_at(&mut app, limit);
     frame(&mut app, 0.05);
@@ -597,27 +571,18 @@ fn the_wind_runs_once_a_frame_on_the_frames_time() {
     assert_ne!(stepped.get_wind_vector(), once.get_wind_vector());
 }
 
-/// 0x00563C54 is past the gate: a cloth that does not run passes no time on its wind, and draws nothing.
+/// At 0x00563C54 a culled sheet neither advances the wind nor consumes random draws.
 #[test]
 fn a_cloth_that_does_not_run_holds_its_wind() {
     let mut app = world_with(Some(block()));
     let cloth = banner_at(&mut app, Vec3::ZERO);
     frame(&mut app, 0.05);
-    let before = wind(&app, cloth);
-    let drawn_before = format!("{:?}", app.world().resource::<ClothRandom>());
-    // The camera walks away: the sheet stays where it was born.
-    let eye = app
-        .world_mut()
-        .query_filtered::<Entity, With<Camera3d>>()
-        .iter(app.world())
-        .next()
-        .expect("camera");
-    app.world_mut()
-        .entity_mut(eye)
-        .insert(GlobalTransform::from_translation(Vec3::new(500.0, 0.0, 0.0)));
+    let before = wind_state(&app, cloth);
+    let next = next_gust(app.world().resource::<ClothRandom>());
+    put_eye(&mut app, Vec3::new(500.0, 0.0, 0.0));
     frame(&mut app, 0.05);
-    assert_eq!(wind_of(&app, cloth), format!("{before:?}"));
-    assert_eq!(format!("{:?}", app.world().resource::<ClothRandom>()), drawn_before);
+    assert_eq!(wind_state(&app, cloth), before);
+    assert_eq!(next_gust(app.world().resource::<ClothRandom>()), next);
 }
 
 /// Moves the eye to `at` in the game's frame (the root is the identity).
@@ -636,26 +601,30 @@ fn remove_eye(app: &mut App) {
     }
 }
 
-/// The cloth's wind as it stands, every field.
-fn wind_of(app: &App, cloth: Entity) -> String {
+/// The cloth's wind as it stands, every field: its timers and gust as well as its vector.
+fn wind_state(app: &App, cloth: Entity) -> String {
     format!("{:?}", wind(app, cloth))
 }
 
-/// 0x00563A2E-0x00563A56: the squares are summed above float precision and only the sum is rounded to a float.
-/// A square of 0.0175 is under half a float's step at 10000 and is lost alone; two of them together pass it.
+fn wind_of(app: &App, cloth: Entity) -> [f32; 3] {
+    wind(app, cloth).get_wind_vector().to_array()
+}
+
+/// 0x00563A2E-0x00563A56 adds y² to x² before adding z². At 10000 each small square
+/// is under half a float step, but the two together push the distance over the limit.
 #[test]
-fn the_squares_are_summed_before_rounding() {
-    let limit = RUN_DISTANCE_SQUARED.sqrt();
-    let mut app = world_with(Some(block()));
-    bar_at(&mut app, 0.0);
-    put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0));
-    frame(&mut app, 0.05);
-    assert!(wind_ran(&app));
-    let mut app = world_with(Some(block()));
-    bar_at(&mut app, 0.0);
-    put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0175));
-    frame(&mut app, 0.05);
-    assert!(!wind_ran(&app));
+fn cloth_range_rounds_the_horizontal_sum_before_adding_height() {
+    for (eye, near) in [
+        (Vec3::new(100.0, 0.0175, 0.0), true),
+        (Vec3::new(100.0, 0.0175, 0.0175), true),
+        (Vec3::new(0.0175, 0.0175, 100.0), false),
+    ] {
+        let mut app = world_with(Some(block()));
+        bar_at(&mut app, 0.0);
+        put_eye(&mut app, eye);
+        frame(&mut app, 0.05);
+        assert_eq!(wind_ran(&app), near, "{eye:?}");
+    }
 }
 
 /// 0x005639EF, 0x00563A0A: with no camera the far byte is not written and the update goes on as last judged.
@@ -793,8 +762,7 @@ fn a_cloth_with_no_vertices_leaves_its_wind() {
         ))
         .id();
     frame(&mut app, 0.05);
-    let untouched = format!("{:?}", GustTrain::new(block()));
-    assert_eq!(wind_of(&app, cloth), untouched);
+    assert_eq!(wind_state(&app, cloth), format!("{:?}", GustTrain::new(block())));
     assert!(!wind_ran(&app));
 }
 
@@ -1097,4 +1065,36 @@ fn shape_held_vertices_respects_named_shape_attachment() {
     };
     let shapes = cloth_shapes_for_node(&nodes, 0, &phy);
     assert_eq!(shape_held_vertices(&cloth, &shapes), vec![1]);
+}
+
+/// PhysicsCloth::AttachToShapes 0x008304F0 returns at the missing name, before the later pin.
+#[test]
+fn clip_sites_missing_shape_ends_cloth_attachments() {
+    use paragon_core::physics::cloth::{ATTACH_TO_SHAPE, ATTACH_VERTEX};
+    let rest = [Vec3::Z, Vec3::X, Vec3::Y];
+    let mut cloth = cloth_of(&rest, vec![0, 1, 2]);
+    cloth.attachments = vec![
+        paragon_assets::ClothAttachment {
+            kind: ATTACH_TO_SHAPE,
+            shape: "missing".into(),
+            ..default()
+        },
+        paragon_assets::ClothAttachment {
+            kind: ATTACH_VERTEX,
+            vertex: Some(2),
+            ..default()
+        },
+    ];
+    let node = ClothNode::with_shape_held(&cloth, default(), shape_held_vertices(&cloth, &[]));
+    assert_eq!(node.held, Vec::<usize>::new());
+}
+
+/// ObjectNodeCloth::Update 0x00563950 returns before ClothWind::Update when numIndices is zero.
+#[test]
+fn clip_sites_unindexed_cloth_does_not_consume_wind() {
+    let mut app = world_with(Some(block()));
+    let cloth = cloth_of(&[Vec3::Z, Vec3::X, Vec3::Y], Vec::new());
+    place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+    frame(&mut app, 0.02);
+    assert!(!wind_ran(&app));
 }

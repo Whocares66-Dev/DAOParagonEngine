@@ -1,4 +1,3 @@
-use super::trim_label;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
 use crate::audio::movement_sounds::clamp_armour;
 use crate::game::combat::CreatureData;
@@ -10,15 +9,6 @@ use crate::world::state::object::model_state::ModelState;
 /// The worksheet `CAppearance::EquipmentVariationTable` (0x00748550) answers for a slot with no variation or no base
 /// item.
 pub(super) const DEFAULT_VARIATION_SHEET: i32 = 0x50;
-
-/// The footstep type and the size `SetSoundMaterials` (0x006A0910) gives a creature whose apr_base row lacks the cell:
-/// the default its `CRules::GetString` calls are handed ("Unknown", the string at 0x00AFEBC8).
-pub(super) const MISSING_SOUND_LABEL: &str = "Unknown";
-
-/// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at
-/// 0x006A0ABE).
-#[cfg(test)]
-pub(super) const NO_HAND_MATERIAL: i32 = -1;
 
 /// The chest's appearance slot, whose material and variation the armour's sound is read from (`GetSlotMaterialType`
 /// 0x00747DB0 and `GetSlotSoundMatType` 0x007485D0 with slot 0).
@@ -51,6 +41,15 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
     item_variations::sound_mat_type(data, sheet, i32::from(variation))
 }
 
+fn sound_label(text: String) -> String {
+    super::trim_owned(text, |c| crate::SPACE_AND_TAB.contains(&c)).unwrap_or_default()
+}
+
+/// The size label at +0x934. Vegetation needs this one column even for an equipped creature.
+pub(in crate::audio) fn sound_size(data: &dyn Data, appearance: i32) -> String {
+    sound_label(apr_base::sound_monster_size(data, appearance))
+}
+
 /// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the
 /// armour's.
 ///
@@ -58,8 +57,7 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
 /// size are "Unknown" where the row lacks the cell (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00), and are
 /// cut of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A09B0 and 0x006A0A44) before they
 /// are lowercased into the column hash they are kept as ([`Data`]'s columns ignore case). A cell of nothing but spaces
-/// and tabs, or an empty one, makes the exe's trim throw out of the whole function, leaving what was set before;
-/// Paragon keeps no earlier materials to leave, and such a label is "Unknown".
+/// and tabs, or an empty one, is the empty label.
 ///
 /// Both hands start at -1 (0x006A0ABE). With apr_base's Disabled_Weapon_Sounds set, or the hand's appearance slot empty
 /// (`GetSlotBaseItem` 0x00747CF0 answering 0xFFFF), the hand reads Sound_Unarmed (0x7D86F95A), which overwrites it only
@@ -87,10 +85,9 @@ pub fn set_sound_materials(data: &dyn Data, creature: &CreatureData, model: &Mod
         }
         bitm_base::inv_sound_type(data, i32::from(base_item))
     };
-    let label = |text| trim_label(text).unwrap_or_else(|| MISSING_SOUND_LABEL.to_owned());
     Some(Materials {
-        footstep: label(apr_base::sound_footstep_type(data, a)),
-        size: label(apr_base::sound_monster_size(data, a)),
+        footstep: sound_label(apr_base::sound_footstep_type(data, a)),
+        size: sound_size(data, a),
         armour,
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items the rule reads.
         right: hand(slot_of_inventory_slot(SLOT_MAIN)),

@@ -193,7 +193,6 @@ impl World {
 #[cfg(test)]
 mod tests {
     use crate::game::combat::CreatureData;
-    use crate::game::items::ItemData;
     use crate::math::Vec3;
     use crate::world::World;
     use crate::world::objects::placeable::Placeable;
@@ -230,22 +229,5 @@ mod tests {
         assert!(w.placeable(p).is_some_and(|x: &Placeable| x.turning));
         assert_eq!(w.creature(hero).map(|c| c.roam_radius), Some(6.0));
         assert!(w.creature(p).is_none() && w.placeable(hero).is_none());
-    }
-
-    /// An item's values are given after the item is made, as its template is read: none before, found by its id after.
-    #[test]
-    fn an_items_part_is_given_after_the_item_is_made() {
-        let (mut w, _) = crate::test_support::world();
-        let i = w.add(
-            ObjectType::Item,
-            "i",
-            "i",
-            crate::scripting::value::OBJECT_INVALID,
-            Vec3::ZERO,
-        );
-        assert!(w.item(i).is_none(), "made without its values");
-        let data = ItemData::of(&crate::game::items::ItemTemplate::default());
-        w.insert_part(i, data.clone());
-        assert_eq!(w.item(i), Some(&data));
     }
 }

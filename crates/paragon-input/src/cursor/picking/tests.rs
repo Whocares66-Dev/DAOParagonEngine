@@ -7,18 +7,20 @@ use super::*;
 fn game_mode_explore_update_0x00712f90_picks_once_the_countdown_runs_below_zero() {
     let mut countdown = PickCountdown::default();
     let pointer = (10, 20);
+    // The timer is loaded from 0x00B16148.
+    let interval = 0.066_666_67;
     // From 0, any frame takes it below 0: the first frame picks.
     assert!(countdown.explore_update(0.01, false, pointer));
     // Now at the interval: frames adding up to less than it pick nothing.
-    assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS / 2.0, false, pointer));
-    assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS / 4.0, false, pointer));
+    assert!(!countdown.explore_update(interval / 2.0, false, pointer));
+    assert!(!countdown.explore_update(interval / 4.0, false, pointer));
     // Left at exactly 0: not below it (`TEST AH, 0x5` / `JNP`, 0x0071304C), no pick.
     let mut at_zero = PickCountdown::default();
     assert!(!at_zero.explore_update(0.0, false, pointer));
     // The rest of the interval and a little more: below 0, a pick, and the countdown back at the interval.
-    assert!(countdown.explore_update(PICK_INTERVAL_SECONDS / 2.0, false, pointer));
-    assert!(!countdown.explore_update(PICK_INTERVAL_SECONDS * 0.9, false, pointer));
-    assert!(countdown.explore_update(PICK_INTERVAL_SECONDS * 0.2, false, pointer));
+    assert!(countdown.explore_update(interval / 2.0, false, pointer));
+    assert!(!countdown.explore_update(interval * 0.9, false, pointer));
+    assert!(countdown.explore_update(interval * 0.2, false, pointer));
 }
 
 /// 0x0071304E to 0x0071305A: while an ability is aimed (`g_abilityTargeting` not 0) the cursor is picked every
@@ -76,24 +78,22 @@ fn game_mode_explore_update_0x00712f90_explore_and_combat_count_down_apart() {
     );
 }
 
-/// `CastCursorRay` 0x0070B590 (0x0070B5CF..0x0070B5E0): a coordinate at or below -1 casts nothing, either axis
-/// alone.
+/// CastCursorRay (0x0070B590) rejects either negative coordinate but casts from row and column zero.
 #[test]
-fn cast_cursor_ray_0x0070b590_a_negative_coordinate_casts_nothing() {
-    assert!(!cast_cursor_ray(NO_POINTER));
-    assert!(!cast_cursor_ray((-1, 20)));
-    assert!(!cast_cursor_ray((10, -1)));
-    assert!(!cast_cursor_ray((-5, 20)));
-    assert!(!cast_cursor_ray((10, i32::MIN)));
-}
-
-/// `CastCursorRay` 0x0070B590: the test is `<= -1`, not `<= 0`, so the window's first row and column are cast.
-#[test]
-fn cast_cursor_ray_0x0070b590_casts_from_the_first_row_and_column() {
-    assert!(cast_cursor_ray((0, 0)));
-    assert!(cast_cursor_ray((0, 20)));
-    assert!(cast_cursor_ray((10, 0)));
-    assert!(cast_cursor_ray((1919, 1079)));
+fn cursor_ray_includes_the_first_pixel_and_rejects_negative_coordinates() {
+    for (point, cast) in [
+        ((-1, -1), false),
+        ((-1, 20), false),
+        ((10, -1), false),
+        ((-5, 20), false),
+        ((10, i32::MIN), false),
+        ((0, 0), true),
+        ((0, 20), true),
+        ((10, 0), true),
+        ((1919, 1079), true),
+    ] {
+        assert_eq!(cast_cursor_ray(point), cast, "{point:?}");
+    }
 }
 
 /// 0x00713045 to 0x0071304C: the compare with 0 is unordered for a NaN countdown and the parity jump takes it to

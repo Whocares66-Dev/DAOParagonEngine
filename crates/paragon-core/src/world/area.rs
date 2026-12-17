@@ -15,14 +15,15 @@ pub use appearance::{
 };
 pub(crate) use instance::within_tolerance;
 pub use instance::{
-    CreatureTemplateBytes, InstanceReactions, InstanceValues, creature_template_state, instance_state,
+    CreatureTemplateBytes, InstanceReactions, InstanceValues, creature_file, creature_template_state, instance_state,
     load_template_dialog, names, saved_placeable_rooms, template_name,
 };
 pub use load::{
-    AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME,
-    MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START, SAVED_LOAD_STEP, area_load_special_event, area_load_steps, arrive,
-    default_char_stage_names, enter_area, module_events_due, send_module_events,
+    AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, AreaLoadStep, AreaLoadSteps,
+    DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME, MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START,
+    SAVED_LOAD_STEP, area_load_special_event, area_load_steps, enter_area, module_events_due, send_module_events,
 };
+pub(crate) use load::{area_load_drained, area_load_finish};
 pub use placed_objects::{
     MUSIC_REGION, REVERB_REGION, SOUNDS_REGION, SoundObject, TemplateLocals, TriggerObject, add_area_object, add_sound,
     add_store, add_trigger, add_waypoint, on_area_trigger_list, trigger_kind, trigger_save_label, trigger_type_of,
@@ -54,12 +55,11 @@ pub const INSTANCE_VARS_CHANGED: bool = true;
 /// and leaves the byte as it is when 0 (the setters' `CMP byte [ESP + 0x10], 0`, as 0x00703DC5). `texts` are (name,
 /// type, text): type 12 a resource (0x0070473F), any other a string (type 3, 0x0070448A).
 ///
-/// The entries come sorted by the kind of their `Value` field, not by `Type` (the jump table at 0x00704416): in the
-/// shipped files the two agree, every Value an Int for Type 1, a Float for 2 and a String for 3 and 12 (DAOLib's
-/// `core::area::Variables`, all 297 areas surveyed 2026-10-17).
+/// The entries come grouped by the setter their `Type` selects (the jump table at 0x00704416), each `Value` read by that
+/// setter's getter with its default where the field is missing or of another type (paragon-formats' `VarEntry`).
 ///
 /// Left: the other types the switch reads. An object (4, declared as -1 at 0x00704520) is declared for a template
-/// (`paragon_formats::template::Variable::Object`), and no `.are` VarTable holds one (the same survey). A location (5),
+/// (`paragon_formats::template::Variable::Object`), and no `.are` VarTable holds one. A location (5),
 /// an event (8), a command (9), an effect (10) and an item property (11) read a `Value` struct: no template of the
 /// install has a struct under a VarTable entry (DAOLib's dev/gff3_schema_ut{c,i,p,m,t}.csv list `VarTable[]` with Name,
 /// Type and Value alone, where a struct's fields are listed under its own path), and no area has one. A player (6, a

@@ -20,19 +20,19 @@ pub struct Quat {
 }
 
 /// The dot `FromTo` measures the opposite case against: the double at 0x00AF0E48.
-pub const FROM_TO_OPPOSITE_DOT: f64 = -1.0;
+pub const FROM_TO_OPPOSITE_DOT: f32 = -1.0;
 
 /// The 1 `FromTo` adds to the dot before doubling it: the double at 0x00ADE218 (0x004EE105).
-pub const FROM_TO_DOT_OFFSET: f64 = 1.0;
+pub const FROM_TO_DOT_OFFSET: f32 = 1.0;
 
 /// The half `FromTo` takes of sqrt(2(dot + 1)) for w: the double at 0x00AE70F8 (0x004EE1D4).
-pub const FROM_TO_HALF: f64 = 0.5;
+pub const FROM_TO_HALF: f32 = 0.5;
 
 /// The squared length under which `Quaternion::Normalize` (0x0068CB00) gives the identity: the float at 0x00B0E06C.
 pub const QUAT_NORMALIZE_MIN_SQUARED: f32 = 1e-6;
 
 /// The half `Quaternion::FromAxisAngle` (0x004CBC40) takes of its angle.
-const HALF_ANGLE: f64 = 0.5;
+const HALF_ANGLE: f32 = 0.5;
 
 impl Quat {
     /// No turn: (0, 0, 0, 1), what `Quaternion::Slerp` (0x004CBC10) writes before it mixes and `Normalize` (0x0068CB63)
@@ -57,11 +57,10 @@ impl Quat {
     }
 
     /// `Quaternion::FromAxisAngle` (0x004CBC40): w the cosine and (x, y, z) the axis times the sine of half the angle
-    /// (in radians), the two taken on the x87 and each rounded to a float before the axis is scaled. The axis is taken
-    /// as given, not normalised.
+    /// (in radians), the two taken on the x87 before the axis is scaled. The axis is taken as given, not normalised.
     #[inline]
     pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
-        let (s, c) = (f64::from(angle) * HALF_ANGLE).sin_cos();
+        let (s, c) = f64::from(angle * HALF_ANGLE).sin_cos();
         let (s, c) = (s as f32, c as f32);
         Self::from_xyzw(s * axis.x, axis.y * s, s * axis.z, c)
     }
@@ -97,9 +96,8 @@ impl Quat {
     #[inline]
     pub fn from_to(from: Vec3, to: Vec3) -> Self {
         let (f, t) = (from.normalized_or_x_axis(), to.normalized_or_x_axis());
-        let wide = |a: Vec3| a.to_array().map(f64::from);
-        let ([fx, fy, fz], [tx, ty, tz]) = (wide(f), wide(t));
-        let d = f64::from(((ty * fy + tx * fx) + tz * fz) as f32);
+        let ([fx, fy, fz], [tx, ty, tz]) = (f.to_array(), t.to_array());
+        let d = (ty * fy + tx * fx) + tz * fz;
         // Within TOLERANCE of -1 either way (false for NaN, matching the exe's two comparisons).
         if d + TOLERANCE >= FROM_TO_OPPOSITE_DOT && d - TOLERANCE <= FROM_TO_OPPOSITE_DOT {
             return if from == Vec3::Y {
@@ -109,14 +107,10 @@ impl Quat {
             };
         }
         let shifted = d + FROM_TO_DOT_OFFSET;
-        let twice = (shifted + shifted) as f32;
-        let inverse = f64::from(twice).sqrt().recip() as f32;
-        let (cx, cy, cz) = (
-            (fy * tz - ty * fz) as f32,
-            (fz * tx - fx * tz) as f32,
-            (ty * fx - fy * tx) as f32,
-        );
-        let w = (f64::from(inverse).recip() * FROM_TO_HALF) as f32;
+        let twice = shifted + shifted;
+        let inverse = twice.sqrt().recip();
+        let (cx, cy, cz) = (fy * tz - ty * fz, fz * tx - fx * tz, ty * fx - fy * tx);
+        let w = inverse.recip() * FROM_TO_HALF;
         Self::from_xyzw(cx * inverse, cy * inverse, cz * inverse, w)
     }
 }

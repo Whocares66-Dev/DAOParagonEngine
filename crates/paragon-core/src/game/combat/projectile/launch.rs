@@ -6,10 +6,10 @@ use crate::math::{Quat, Vec3};
 
 /// Gravity as the double `ComputeLaunchAngle` multiplies the mass by (0xC0239EB860000000 at 0x00B23A80, -9.81 as a
 /// float widened).
-const LAUNCH_GRAVITY: f64 = -9.810_000_419_616_7;
+const LAUNCH_GRAVITY: f32 = -9.81;
 /// The factor to degrees `ComputeLaunchAngle` ends with (the FMUL at 0x007E7EAB by the double 0x404CA5DDA0000000 at
 /// 0x00AF0E50: the float 57.295826, not exactly 180/pi).
-const LAUNCH_DEGREES: f64 = 57.29582595825195;
+const LAUNCH_DEGREES: f32 = crate::math::angle::DEGREES_PER_RADIAN;
 /// The horizontal distance at or under which `ComputeLaunchAngle` gives up on an arc, tested before the discriminant
 /// (0x007E7D9A; the float 0x358637BD at 0x00B23A64).
 const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
@@ -19,8 +19,7 @@ const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
 /// the aim and `y` its height above the projectile. A horizontal distance of 1e-6 or less is tested first (`JNZ`
 /// 0x007E7D9A to 0x007E7F00) and answers the angle's starting 0 (`FLDZ / FSTP [ESP+0x14]` at 0x007E7CF9) with no
 /// removal, as does a distance not a number (the unordered compare takes the `JNZ`). Then disc = v^4 - g (g x^2 - 2 y
-/// v^2) with g = -9.81 `mass` rounded to a float (0x007E7DB6), worked by the float unit wide: v^4 `pow`'s (0x007E7DCC)
-/// as a float, g x and v^2 kept as doubles (0x007E7DBE, 0x007E7E29), the whole rounded to a float once (0x007E7DF9).
+/// v^2) with g = -9.81 `mass` rounded to a float (0x007E7DB6), with each product and sum rounded to 24 bits (0x00865D67).
 /// None where disc <= 0 or is not a number (`JNZ` 0x007E7E0C: the aim is out of range, the projectile marked for
 /// removal). The two angles are |atan((v^2 + sqrt(disc)) / (g x))| and |atan((v^2 - sqrt(disc)) / (g x))|, each
 /// quotient rounded to a float before its `atan` (0x007E7E35, 0x007E7E64), the divide by 0 of a row of no mass left to
@@ -32,20 +31,19 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
         return Some(0.0);
     }
     // No guard for a mass of 0: the divides by g x below are the float unit's (0x007E7E31).
-    let g = (f64::from(mass) * LAUNCH_GRAVITY) as f32;
-    let gx = f64::from(x) * f64::from(g);
-    let v = f64::from(speed);
-    let v2 = v * v;
-    let v4 = v.powi(4) as f32;
+    let g = mass * LAUNCH_GRAVITY;
+    let gx = x * g;
+    let v2 = speed * speed;
+    let v4 = v2 * v2;
     // The rise is doubled by `FADD ST0, ST0` (0x007E7DE5).
-    let rise = f64::from(y) + f64::from(y);
-    let disc = (f64::from(v4) - (f64::from(x) * gx - rise * v2) * f64::from(g)) as f32;
+    let rise = y + y;
+    let disc = v4 - (x * gx - rise * v2) * g;
     if disc <= 0.0 || disc.is_nan() {
         return None;
     }
-    let root = f64::from(disc.sqrt());
+    let root = disc.sqrt();
     // `_CIatan` works the rounded quotient wide and its answer is rounded to a float (0x007E7E42, 0x007E7E71).
-    let angle = |quotient: f64| (f64::from(quotient as f32).atan() as f32).abs();
+    let angle = |quotient: f32| (f64::from(quotient).atan() as f32).abs();
     let plus = angle((v2 + root) / gx);
     let minus = angle((v2 - root) / gx);
     let chosen = if wide {
@@ -55,7 +53,7 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
     } else {
         plus
     };
-    Some((f64::from(chosen) * LAUNCH_DEGREES) as f32)
+    Some(chosen * LAUNCH_DEGREES)
 }
 
 impl Flying {
@@ -67,9 +65,7 @@ impl Flying {
         let d = aim - self.at;
         let n = d.normalized();
         let pitch = if flight.simulation {
-            // The horizontal distance as `ComputeLaunchAngle` takes it: the squares summed wide and rounded to a float,
-            // then its root (0x007E7D52 to 0x007E7D7B).
-            let x = ((f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32).sqrt();
+            let x = d.xy().length(); // 0x007E7D52..0x007E7D7B
             launch_angle(flight.initial, flight.mass, x, d.z, self.wide_angle)?
         } else {
             n.elevation()

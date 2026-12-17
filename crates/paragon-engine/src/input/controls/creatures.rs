@@ -3,11 +3,9 @@
 use crate::creature::body_shapes::PosedBodyShape;
 use crate::scripting::Draws;
 use bevy::prelude::*;
-use paragon_assets::GdaTables;
-use paragon_formats::gda;
 use std::cell::RefCell;
 use std::ops::Range;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 /// The creatures the pick looks at: entity, the object it draws, place, visibility.
 pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static GlobalTransform, &'static Visibility)>;
@@ -106,7 +104,10 @@ impl HeldShapes {
     }
 
     /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
-    /// with how far along the segment its nearest shape is met, nearest first;
+    /// with how far along the segment its nearest shape is met, nearest first: the same `RaycastAllSegment`
+    /// (0x0082E420) as the level's half, so nothing for a segment too short to cast
+    /// ([`paragon_core::physics::physics_scene::raycast_all_segment_casts`]) and no hit at the segment's end
+    /// (`RaycastReportAll::onHit` 0x00828400 keeps `distance < maxDistance`);
     pub fn object_ids(
         &self,
         w: &paragon_core::world::World,
@@ -122,12 +123,12 @@ impl HeldShapes {
         }
         let bevy = |p: [f32; 3]| crate::coords::to_bevy(Vec3::from_array(p));
         let (origin, end) = (bevy(from), bevy(to));
-        let reach = origin.distance(end);
-        if reach <= 0.0 {
+        if !paragon_core::physics::physics_scene::raycast_all_segment_casts(from, to) {
             return Vec::new();
         }
+        let reach = origin.distance(end);
         let direction = (end - origin) / reach;
-        let meets = |shape: PosedBodyShape| shape.ray_hit(origin, direction, reach);
+        let meets = |shape: PosedBodyShape| shape.ray_hit(origin, direction, reach).filter(|&t| t < reach);
         let mut found: Vec<(f32, u32)> = self
             .0
             .creatures
@@ -148,9 +149,9 @@ impl HeldShapes {
                     .filter(|_| w.activity(id).is_some_and(|a| a.active))?;
                 let model = w.model_state(id)?;
                 // The selection actor is posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
-                let selection = (selection_mask && !w.creature_dead(id)).then(|| {
+                let selection = selection_mask.then(|| {
                     let (ps, height) = body_size(install, w.creature(id), model);
-                    let (a, b, radius) = selection_capsule(creature.feet, ps, height);
+                    let (a, b, radius) = selection_capsule(creature.feet, ps, height, w.creature_dead(id));
                     PosedBodyShape::Capsule { a, b, radius }
                 });
                 let bodies = if body_mask {
@@ -207,46 +208,31 @@ pub(super) fn active_creature(
         })
 }
 
-/// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
+/// CreateCoarseSelectionActor (0x006A1730) uses the appearance radius and GetHeight(false)
+/// (0x006A1A30). The latter reads the stored height, even when a save has since changed gender.
 pub(crate) fn body_size(
     install: &paragon_assets::Index,
     creature: Option<&paragon_core::game::combat::CreatureData>,
     model: &paragon_core::world::state::object::model_state::ModelState,
 ) -> (f32, f32) {
-    static COLUMNS: LazyLock<[u32; 3]> = LazyLock::new(|| ["PerSpace", "Height", "Height_F"].map(gda::hash));
-    let tables = GdaTables::of(install);
-    let Some(appearance) = tables.worksheet(install, 2) else {
-        return (0.4, 1.8);
-    };
-    let Some(row) = appearance.find_row(model.appearance) else {
-        return (0.4, 1.8);
-    };
-    let number = |hash| {
-        let cell = appearance.cell(row, appearance.find_column(hash)?)?;
-        let value = match cell {
-            gda::Cell::Int(n) => n as f64,
-            gda::Cell::Float(n) => n,
-            gda::Cell::Text(_) => return None,
-        } as f32;
-        (value > 0.0).then_some(value)
-    };
-    let female =
-        paragon_core::world::creature::appearance::gender(creature) == paragon_core::gui::portrait::GENDER_FEMALE;
-    let [per_space, height, height_female] = *COLUMNS;
-    let radius = number(per_space).unwrap_or(0.4);
-    let height = number(if female { height_female } else { height }).unwrap_or(1.8);
-    (radius, height)
+    let data = paragon_data::install_data::InstallData::new(install, None);
+    (
+        paragon_core::game::combat::attack::reach::per_space_of(&data, model.appearance),
+        paragon_core::world::creature::appearance::creature_height(creature),
+    )
 }
 
 /// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by
 /// 0x006A6FF0; DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and
 /// cylinder height Height `h`, groups 0x20000, spanning z' to z' + h + 2 ps above the feet at z, with z' = z - 1.8 ps
-/// for a living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0); a dead one's, z -
-/// h, does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
-/// (Bevy is Y up). INFERRED (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the
-/// capsule's matrix is a translation alone.
-pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
+/// for a living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0), and z - h for a
+/// `dead` one (`IsDead`, 0x006A6FF0): the actor stays, lowered, and the ray meets it, though the pick keeps a selection
+/// hit for the living only (0x0070ECDE). As the segment between the hemispheres' centres (Bevy is Y up). INFERRED
+/// (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the capsule's matrix is a
+/// translation alone.
+pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32, dead: bool) -> (Vec3, Vec3, f32) {
     let bottom = feet.y - if 2.0 * ps > h { 1.8 } else { 1.6 } * ps;
+    let bottom = if dead { feet.y - h } else { bottom };
     (
         Vec3::new(feet.x, bottom + ps, feet.z),
         Vec3::new(feet.x, bottom + ps + h, feet.z),
@@ -255,7 +241,7 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 }
 
 /// The creatures' shapes the ray meets, each with the creature's id, how far along the ray, and whether it is the
-/// selection actor's: each creature's selection capsule (the living's only, [`selection_capsule`]; the selection group,
+/// selection actor's: each creature's selection capsule (a dead one's lowered, [`selection_capsule`]; the selection group,
 /// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body shapes (its model's `.phy` bone
 /// capsules, spheres, and oriented boxes under the cursor's mask bit 2, for the living and the dead alike, `body`; a
 /// hit that ends the walk); active and drawn creatures only.
@@ -267,14 +253,12 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
     ) -> (f32, f32)
     + 'a,
     body: impl Fn(Entity) -> B + 'a,
-    faded: impl Fn(Entity) -> bool + 'a,
+    faded: impl Fn(u32) -> bool + 'a,
     ray: Ray3d,
     creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)> + 'a,
 ) -> impl Iterator<Item = (u32, f32, bool)> + 'a {
     creatures
-        // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at
-        // 0x0070EBF4).
-        .filter(move |(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
+        .filter(move |(_, _, _, v)| **v != Visibility::Hidden)
         .filter_map(move |(entity, drawn, at, _)| {
             if !crate::creature::body_shapes::ray_hits_sphere(
                 ray.origin,
@@ -285,18 +269,19 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
             ) {
                 return None;
             }
-            let c = active_creature(w, *drawn)?;
+            // The pick passes over an object the camera rig is fading (`IsFadedObject`, the call at 0x0070EBF4).
+            let c = active_creature(w, *drawn).filter(|c| !faded(c.id))?;
             let model = w
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
             let id = c.id;
             let dead = w.creature_dead(id);
             let met = |shape: PosedBodyShape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX);
-            // Dead creatures lie flat on floors/slopes where thin .phy body capsules (r = 8..17 cm,
-            // some sunk below z = 0 in shipped die loops like Genlocks/dogs/bears) lose to the
-            // walkable floor hit. Pad narrow shapes to at least 22 cm and lift only shapes whose
-            // upper surface sits below `feet_y + 0.30 m` so sunken corpses clear the floor while
-            // shapes already above the ground keep their exact depth.
+            // Improvement over the exe: dead creatures lie flat on floors/slopes where thin .phy body capsules
+            // (r = 8..17 cm, some sunk below z = 0 in shipped die loops like Genlocks/dogs/bears) lose to the
+            // walkable floor hit. Pad narrow shapes to at least 22 cm and lift only shapes whose upper surface sits
+            // below `feet_y + 0.30 m` so sunken corpses clear the floor while shapes already above the ground keep
+            // their exact depth.
             let min_top = at.translation().y + 0.30;
             let pad_dead = |shape: PosedBodyShape| -> PosedBodyShape {
                 if !dead {
@@ -332,14 +317,11 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
                     }
                 }
             };
-            let selection = (!dead)
-                .then(|| {
-                    let (ps, height) = size(c, model);
-                    let (a, b, radius) = selection_capsule(at.translation(), ps, height);
-                    PosedBodyShape::Capsule { a, b, radius }
-                })
-                .and_then(met)
-                .map(|t| (id, t, true));
+            let selection = {
+                let (ps, height) = size(c, model);
+                let (a, b, radius) = selection_capsule(at.translation(), ps, height, dead);
+                met(PosedBodyShape::Capsule { a, b, radius }).map(|t| (id, t, true))
+            };
             let bodies = body(entity)
                 .into_iter()
                 .map(pad_dead)
@@ -358,7 +340,8 @@ pub(crate) fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32>
 }
 
 fn capsule_hit(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    crate::creature::body_shapes::ray_capsule(origin, direction, reach, a, b, radius)
+    use crate::vector::ToCore;
+    paragon_core::world::placement::ray_capsule(origin.core(), direction.core(), reach, a.core(), b.core(), radius)
 }
 #[cfg(test)]
 mod tests {
@@ -367,6 +350,18 @@ mod tests {
     use crate::vector::ToCore;
     use paragon_core::world::World;
     use paragon_core::world::state::object::ObjectType;
+
+    #[test]
+    fn the_pick_uses_the_appearance_height_kept_on_load_and_the_rules_radius() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = paragon_assets::Index::build(&path, None, None).unwrap();
+        let (mut world, hero, _) = with_hero();
+        let creature = world.creature_mut(hero).unwrap();
+        creature.appearance_height = Some(1.55);
+        creature.identity.gender = 1;
+        let (radius, height) = body_size(&install, world.creature(hero), world.model_state(hero).unwrap());
+        assert_eq!((radius, height), (0.6, 1.55));
+    }
 
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {
@@ -404,9 +399,6 @@ mod tests {
         )
     }
 
-    /// Fixture: the entity index of a creature the camera is fading.
-    const FADED_CREATURE: u32 = 99;
-
     /// #253: the pick's creature shapes are the capsules of the active, drawn creatures: a ray passing 0.7 m beside a
     /// follower meets nobody, one through it meets it, a hidden one (its +0x23C clear, 0x0070EC01) never.
     #[test]
@@ -423,13 +415,12 @@ mod tests {
         let size = |_: &paragon_core::world::state::object::Object,
                     _: &paragon_core::world::state::object::model_state::ModelState| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
-        let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, visible: Visibility| {
             creature_bodies(
                 &w,
                 size,
                 |_| Vec::new(),
-                |e| e == faded,
+                |_| false,
                 ray,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
@@ -445,9 +436,9 @@ mod tests {
             &w,
             size,
             none,
-            |e| e == faded,
+            |id| id == friend,
             ray(0.0),
-            std::iter::once((faded, &object, &place, &inherited)),
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &inherited)),
         );
         assert!(faded_one.next().is_none());
     }
@@ -478,7 +469,7 @@ mod tests {
     #[test]
     fn the_selection_capsule_reaches_the_games_top() {
         let top = |ps: f32, h: f32| {
-            let (_, b, r) = selection_capsule(Vec3::ZERO, ps, h);
+            let (_, b, r) = selection_capsule(Vec3::ZERO, ps, h, false);
             b.y + r
         };
         assert!((top(0.35, 1.75) - 1.89).abs() < 1e-4);
@@ -492,7 +483,7 @@ mod tests {
     #[test]
     fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space_and_the_cylinder_the_height() {
         for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
-            let (a, b, r) = selection_capsule(Vec3::ZERO, ps, h);
+            let (a, b, r) = selection_capsule(Vec3::ZERO, ps, h, false);
             assert_eq!(r, ps);
             assert!(((b - a).length() - h).abs() < 1e-5);
             assert_eq!((b - a).normalize(), Vec3::Y);
@@ -598,6 +589,9 @@ mod tests {
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         )
         .collect();
+        // The dead creature's selection actor, lowered by its height (0x006A6FF0), is met too; the body's hit is the
+        // pick's (0x0070ECDE keeps a selection hit for the living only).
+        let met: Vec<_> = met.into_iter().filter(|m| !m.2).collect();
         assert_eq!(met.len(), 1);
         assert_eq!((met[0].0, met[0].2), (bereskarn, false));
         assert!(
@@ -638,6 +632,9 @@ mod tests {
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         )
         .collect();
+        // The dead creature's selection actor, lowered by its height (0x006A6FF0), is met too; the body's hit is the
+        // pick's (0x0070ECDE keeps a selection hit for the living only).
+        let met: Vec<_> = met.into_iter().filter(|m| !m.2).collect();
         assert_eq!(met.len(), 1);
         assert_eq!((met[0].0, met[0].2), (genlock, false));
         // Floor at y = 0.0 is at t = 5.0; lifted top at y = 0.30 hits at t = 4.70.
@@ -654,9 +651,69 @@ mod tests {
     fn create_coarse_selection_actor_0x006a1730_it_is_posed_over_the_feet() {
         let feet = Vec3::new(3.0, 2.0, -4.0);
         let (ps, h) = (0.5, 0.8);
-        let (a, b, r) = selection_capsule(feet, ps, h);
+        let (a, b, r) = selection_capsule(feet, ps, h, false);
         assert_eq!((a.x, a.z), (feet.x, feet.z));
         assert_eq!((b.x, b.z), (feet.x, feet.z));
         assert!(((a.y - r) - (feet.y - 1.8 * ps)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn proof_projectile_body_ray_obeys_segment_bounds() {
+        // World::RaycastObjectIds 0x00648FC0 uses RaycastAllSegment 0x0082E420 for every group.
+        // RaycastReportAll::onHit 0x00828400 also excludes an entry exactly at the end.
+        let (mut w, _, area) = with_hero();
+        let id = w.add(ObjectType::Creature, "body", "", area, Vec3::ZERO.core());
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("empty-body"), None, None).unwrap();
+        let held = HeldShapes(Arc::new(ShapeBuffers {
+            creatures: vec![HeldCreature {
+                id,
+                feet: Vec3::ZERO,
+                shapes: 0..1,
+            }],
+            shapes: vec![PosedBodyShape::Box {
+                center: Vec3::X,
+                rotation: Quat::IDENTITY,
+                half_extents: Vec3::splat(0.5),
+            }],
+        }));
+        let hits = |x, end| held.object_ids(&w, &index, [x, 0.0, 0.0], [end, 0.0, 0.0], 0x2).len();
+        assert_eq!(hits(0.0, 1.0), 1);
+        assert_eq!((hits(0.4998, 0.5002), hits(0.0, 0.5)), (0, 0));
+    }
+
+    /// Improvement over the exe (A48): `PickUnderCursor` 0x0070EAA0 casts a corpse's posed body shapes as authored, a
+    /// thin capsule (8 to 17 cm) easily missed beside it or lost under the floor; Paragon pads a dead creature's narrow
+    /// shapes to 22 cm, so a click 18 cm beside a 10 cm capsule lying on the floor still meets the corpse.
+    #[test]
+    fn a_click_beside_a_thin_corpse_meets_its_padded_body() {
+        let (mut w, _, area) = with_hero();
+        let id = w.add(ObjectType::Creature, "body", "", area, Vec3::ZERO.core());
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut w).game,
+            id,
+            0,
+        );
+        let object = drawing(&w, id);
+        let place = GlobalTransform::IDENTITY;
+        let shape = PosedBodyShape::Capsule {
+            a: Vec3::ZERO,
+            b: Vec3::X,
+            radius: 0.1,
+        };
+        let ray = Ray3d::new(Vec3::new(0.5, 2.0, 0.18), Dir3::NEG_Y);
+        let hits: Vec<_> = creature_bodies(
+            &w,
+            |_, _| (0.4, 1.8),
+            |_| [shape],
+            |_| false,
+            ray,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &Visibility::Inherited)),
+        )
+        .collect();
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.2)).collect::<Vec<_>>(),
+            [(id, false)],
+            "{hits:?}"
+        );
     }
 }

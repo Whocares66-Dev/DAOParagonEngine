@@ -70,20 +70,13 @@ impl ShadowReach {
         self.reset_matrices();
     }
 
-    /// One `ShadowMaps::Update` (0x00453900): `UpdateSplits` (0x00453740, the square root of the far reach squared at
-    /// 0x00453761, held to the near reach: a far no more than it is the near, the compare at its end) answers the far
-    /// reach the frame's far map goes to, then `ResetMatrices` (0x00453A45) takes the override into the far reach
-    /// squared, so an override shows from the next frame.
-    pub fn update(&mut self, near: f32) -> f32 {
-        self.drawn = true;
-        let far = self.far_reach_squared.sqrt();
-        self.reset_matrices();
-        if far > near { far } else { near }
-    }
-
-    /// `Renderer::ShadowMaps::Update` (0x00453900) for a frame: with the maps on (bit 2 of `s_flags`, the test at
-    /// 0x0045393D) it is [`Self::update`] and answers the far map's reach. With them off it answers none. The first
-    /// such frame after drawn ones runs `ResetMatrices` (0x00453A94) and clears the drawn bit (0x00453A99), so a cut's
+    /// `Renderer::ShadowMaps::Update` (0x00453900) for a frame, `near` the maps' near reach, `blend` the camera's float
+    /// +0x138 and `camera` its near and far clips (`SetCamera` 0x00452960). With the maps on (bit 2 of `s_flags`, the
+    /// test at 0x0045393D) it sets the drawn bit (0x00453945), then `UpdateSplits` (0x00453740: the square root of the
+    /// far reach squared at 0x00453761, widened by [`update_splits_widened`] and cut into [`update_splits_slices`])
+    /// answers the two maps' slices of the view, and `ResetMatrices` (0x00453A45) takes the override into the far reach
+    /// squared after them, so an override shows from the next frame. With them off it answers none. The first such
+    /// frame after drawn ones runs `ResetMatrices` (0x00453A94) and clears the drawn bit (0x00453A99), so a cut's
     /// override is taken into the far reach then. Later frames that are off do nothing (the test at 0x00453A90).
     ///
     /// Left, as play does not reach them: the `SetEnabled(1)` on bit 0x10 (0x0045390E, a bit nothing sets), the frame
@@ -91,9 +84,18 @@ impl ShadowReach {
     /// has set bit 1) and the SpeedTree light override (0x004539C3, a switch nothing writes). The frame stamp
     /// (0x00453948), the sun's way (0x00453997 to 0x00453A37) and the blur width (0x00453A60) are the app's:
     /// render/shadow.rs.
-    pub fn update_frame(&mut self, near: f32, enabled: bool) -> Option<f32> {
+    pub fn update_frame(
+        &mut self,
+        near: f32,
+        enabled: bool,
+        blend: f32,
+        camera: (f32, f32),
+    ) -> Option<[(f32, f32); 2]> {
         if enabled {
-            return Some(self.update(near));
+            self.drawn = true;
+            let (near, far) = update_splits_widened(near, self.far_reach_squared.sqrt(), blend);
+            self.reset_matrices();
+            return Some(update_splits_slices(camera.0, camera.1, near, far));
         }
         if self.drawn {
             self.reset_matrices();
@@ -103,10 +105,10 @@ impl ShadowReach {
     }
 }
 
-/// The camera's blend above which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, which the camera's
+/// The lowest float blend at which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, which the camera's
 /// float is compared with at 0x0045377C (`FCOM double ptr`). It is a double: the float nearest 0.4 is a little above
 /// it, and so widens.
-pub const SPLIT_BLEND_FROM: f64 = 0.4;
+pub const SPLIT_BLEND_FROM: f32 = 0.4;
 
 /// The reach the near map's far end goes toward as the camera's blend goes to 1 (`s_splitBlendReach`, the float 20.0 at
 /// 0x00BF20D0, loaded at 0x00453789).
@@ -115,11 +117,11 @@ pub const SPLIT_BLEND_REACH: f32 = 20.0;
 /// The part of `Renderer::ShadowMaps::UpdateSplits` (0x00453740) at 0x00453778 to 0x004537B1: the camera's float +0x138
 /// (its slot 0x98, `ICameraInternal::GetFloat138` 0x004656A0), which `CClientExoApp::FrameUpdate` (0x005D7560) sets
 /// from the explore camera's zoom (`rendering::scene_camera::frame_update_split_blend`), moves both reaches out by the
-/// same length once it is above [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d.
-/// At or under it the reaches stand (the float is widened to the double for the compare, as the x87 does). Both reaches
-/// take the same d, so holding the far to the near ([`ShadowReach::update`]) before or after it gives the same pair.
+/// same length once it reaches [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d.
+/// Below it the reaches stand. Both reaches
+/// take the same d, so holding the far to the near ([`update_splits_slices`]) before or after it gives the same pair.
 pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
-    if f64::from(blend) > SPLIT_BLEND_FROM {
+    if blend >= SPLIT_BLEND_FROM {
         let d = (SPLIT_BLEND_REACH - near) * blend;
         (near + d, far + d)
     } else {

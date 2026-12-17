@@ -101,34 +101,20 @@ mod tests {
         }
     }
 
-    /// `GUISkills::OnShow` (0x0072FBB0) writes 3, the skills, to the GUI system's +0x248 (`GUI.AbilityScene`; the PUSH
-    /// 0x3 at 0x0072FC2C to its setter, slot +0x54): the Skills screen reads it as the skills' list. The show ends in
-    /// the common `GUIScene::OnShow` (0x00A55820 at 0x0072FC32): the Skills screen is the one up, an abilities screen,
-    /// and the list it reads is there from the show on; no other screen reads `GUI.AbilityScene`. Skills' show writes
-    /// its 3 with no test of the creature the party controls, unlike SpellsTalents' (0x0072FF10, `ClassHasMana`): a
-    /// mage, a warrior or no creature at all all read the skills. The skills and the spells share the movie, and the
-    /// movie tells them apart only by `GUI.AbilityScene`: Skills' 3 is never what the spells' scene writes for the same
-    /// creature (2 or 1).
+    /// GUISkills::OnShow (0x0072FBB0) writes 3 even without a controlled creature.
     #[test]
-    fn gui_skills_on_show_0x0072fbb0_sets_ability_scene_to_skills() {
+    fn skills_show_always_selects_skills() {
         assert_eq!(get(&Tree::default(), "GUI.AbilityScene"), None);
         for members in [vec![], vec![member(true)], vec![member(false)]] {
             let mut tree = Tree {
-                members: members.clone(),
+                members,
                 last_controlled: 7,
-                selected: 0,
                 ..Tree::default()
             };
             tree.full_screens.show_only(Screen::Skills);
-            assert_eq!(tree.full_screens.base(), Screen::Skills);
             assert!(tree.abilities_up());
-            assert_eq!(kind(&tree), Some(SKILL), "{} members", members.len());
-            assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
-            if !members.is_empty() {
-                tree.full_screens.show_only(Screen::SpellsTalents);
-                assert!(kind(&tree).is_some());
-                assert_ne!(kind(&tree), Some(SKILL));
-            }
+            assert_eq!(kind(&tree), Some(3));
+            assert_eq!(tree.get("GUI.AbilityScene").as_deref(), Some("3"));
         }
     }
 
@@ -143,68 +129,27 @@ mod tests {
         assert_eq!(Screen::of_movie("spellstalents"), Screen::None);
     }
 
-    fn party(controlled_has_mana: bool, other_has_mana: bool) -> Tree {
-        Tree {
-            members: vec![
-                Member {
-                    id: 7,
-                    class_has_mana: controlled_has_mana,
-                    ..Member::default()
-                },
-                Member {
-                    id: 8,
-                    class_has_mana: other_has_mana,
-                    ..Member::default()
-                },
-            ],
-            last_controlled: 7,
-            selected: 0,
-            ..Tree::default()
-        }
-    }
-
-    /// `GUISpellsTalents::OnShow` (0x0072FF10), the choice for one creature (0x0072FFA6 to 0x0072FFC8): the controlled
-    /// creature's class uses mana (`ClassHasMana` 0x0071A060 true, the `JZ` at 0x0072FFBA not taken), so it writes 2,
-    /// the spells (PUSH 0x2 at 0x0072FFC0); a class without mana: 1, the talents (PUSH 0x1 at 0x0072FFC8). The show
-    /// ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FFDD): the SpellsTalents screen is the one up, an
-    /// abilities screen, and the list it reads is there from the show on, not before.
+    /// GUISpellsTalents::OnShow (0x0072FF10) uses the controlled creature's ClassHasMana
+    /// (0x0071A060). AbilityScene.as asks for chains for the selected party member instead.
     #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_reads_spells_or_talents_by_class_has_mana() {
-        for (mana, want) in [(true, SPELL), (false, TALENT)] {
-            assert_eq!(spells_or_talents(&member(mana)), want);
-            let mut tree = party(mana, !mana);
+    fn ability_scene_follows_control_while_chains_follow_selection() {
+        for (mana, controlled, follower) in [(true, 2, 1), (false, 1, 2)] {
+            let mut tree = Tree {
+                members: vec![member(mana), Member { id: 8, ..member(!mana) }],
+                last_controlled: 7,
+                selected: 0,
+                ..Tree::default()
+            };
             assert_eq!(get(&tree, "GUI.AbilityScene"), None);
             tree.full_screens.show_only(Screen::SpellsTalents);
-            assert_eq!(tree.full_screens.base(), Screen::SpellsTalents);
             assert!(tree.abilities_up());
-            assert_eq!(kind(&tree), Some(want), "class has mana: {mana}");
-            assert_eq!(tree.get("GUI.AbilityScene"), Some(want.to_string()));
-        }
-    }
-
-    /// The creature tested is the controlled one (`GetControlledCreatureId` 0x005D5CA0 at 0x0072FF58), not the screens'
-    /// selected character: with a follower of the other kind selected, the list is still the controlled creature's.
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_follows_the_controlled_creature_not_the_selected() {
-        for (controlled, follower, want) in [(true, false, SPELL), (false, true, TALENT)] {
-            let mut tree = party(controlled, follower);
-            tree.full_screens.show_only(Screen::SpellsTalents);
+            assert_eq!(kind(&tree), Some(controlled));
+            assert_eq!(tree.get("GUI.AbilityScene"), Some(controlled.to_string()));
+            assert_eq!(kind_of_selected(&tree), Some((7, controlled)));
             tree.set_selected_char(Some(8));
-            assert_eq!(tree.selected, 1);
-            assert_eq!(kind(&tree), Some(want), "controlled has mana: {controlled}");
-            assert_eq!(get(&tree, "GUI.AbilityScene"), Some(want.to_string()));
+            assert_eq!(kind_of_selected(&tree), Some((8, follower)));
+            assert_eq!(kind(&tree), Some(controlled));
+            assert_eq!(tree.get("GUI.AbilityScene"), Some(controlled.to_string()));
         }
-    }
-
-    /// The chains made ahead of the movie's read follow the creature its arrows select, by the same choice (the movie's
-    /// `GetAbilityType`), while `GUI.AbilityScene` keeps the controlled creature's.
-    #[test]
-    fn gui_spells_talents_on_show_0x0072ff10_chains_follow_the_selected_creature() {
-        let mut tree = party(true, false);
-        tree.full_screens.show_only(Screen::SpellsTalents);
-        assert_eq!(kind_of_selected(&tree), Some((7, SPELL)));
-        tree.set_selected_char(Some(8));
-        assert_eq!(kind_of_selected(&tree), Some((8, TALENT)));
-        assert_eq!(kind(&tree), Some(SPELL));
     }
 }

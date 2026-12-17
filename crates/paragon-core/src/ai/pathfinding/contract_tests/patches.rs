@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::world::objects::placeable::set_placeable_state;
-use crate::world::objects::placeable::set_trap_detected;
 
 /// The patch requirements' grid side, 10 cells of 0.5 m.
 const PATCH_SIDE: i32 = 10;
@@ -258,9 +257,9 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     let mut f = crate::scripting::delivery::functions(&mut world);
     set_placeable_state(&mut f.game, door, 1);
     assert!(walks(f.game.world), "opened: open before the call returns");
-    set_trap_detected(&mut f.game, door, 1);
+    f.game.world.for_script_set_trap_detected(door, 1, false);
     assert!(!walks(f.game.world), "a detected trap there: no straight walk");
-    set_trap_detected(&mut f.game, door, 0);
+    f.game.world.for_script_set_trap_detected(door, 0, false);
     set_placeable_state(&mut f.game, door, 0);
     assert!(!walks(f.game.world), "shut again");
 }

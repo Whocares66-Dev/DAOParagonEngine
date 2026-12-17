@@ -7,51 +7,27 @@ use crate::math::Vec3;
 #[test]
 fn update_0x0076c720_an_entry_under_the_cursor_gives_its_name_and_description() {
     let description = crate::gui::mode_effects::PartyPickerPhase::mouse_over_description("Level", 9, "Rogue");
-    let view = PickerView {
+    let mut view = PickerView {
         over: Some((40, "Leliana".to_owned(), description)),
         ..PickerView::default()
     };
     assert_eq!(view.get(&["MouseOverName"]).as_deref(), Some("Leliana"));
     assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some("Level 9 Rogue"));
-}
-
-/// The cursor off every entry: both texts are the empty string (0x00ADEF14 assigned at 0x0076C94B and 0x0076C96D),
-/// not absent.
-#[test]
-fn update_0x0076c720_no_entry_under_the_cursor_empties_both_texts() {
-    let mut view = PickerView {
-        over: Some((40, "Leliana".to_owned(), "Level 9 Rogue".to_owned())),
-        ..PickerView::default()
-    };
+    // Off the entry both movie paths return empty text (0x0076C94B, 0x0076C96D).
     view.over = None;
     assert_eq!(view.get(&["MouseOverName"]).as_deref(), Some(""));
     assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some(""));
 }
 
-/// `GameModePartyPicker::Leave` (0x0076BEC0) calls `CCArea::RestorePreviousActive` (0x00707020, CALL at
-/// 0x0076C064): the area kept when the stage was made current is current again and no longer kept; a second close
-/// changes nothing.
+/// GUIPartyPicker::OnShow 0x0072B5B0 leaves the old pause for Close and lifts it.
 #[test]
-fn game_mode_party_picker_leave_0x0076bec0_makes_the_area_played_current_again() {
-    let (mut previous, mut current) = (None, "camp");
-    make_stage_current(true, Some(&"stage"), &mut previous, &mut current);
-    assert_eq!((previous, current), (Some("camp"), "stage"));
-    make_stage_current(false, Some(&"stage"), &mut previous, &mut current);
-    assert_eq!((previous, current), (None, "camp"));
-    make_stage_current(false, Some(&"stage"), &mut previous, &mut current);
-    assert_eq!((previous, current), (None, "camp"));
-}
-
-/// `GUIPartyPicker::OnShow` 0x0072B5B0 keeps the pause and lifts it; `Close` 0x0072B550 puts it back.
-#[test]
-fn the_pickers_scene_lifts_the_pause_and_gives_it_back() {
-    let mut world = World::default();
-    world.set_paused(true);
-    let kept = kept_pause_lifted(&mut world);
-    assert!(kept);
-    assert!(!world.paused());
-    world.set_paused(kept);
-    assert!(world.paused());
+fn the_picker_lifts_the_pause_and_returns_the_previous_state() {
+    for paused in [true, false] {
+        let mut world = World::default();
+        world.set_paused(paused, false);
+        assert_eq!(kept_pause_lifted(&mut world), paused);
+        assert!(!world.paused());
+    }
 }
 
 /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene shown and its byte cleared, the closing
@@ -67,7 +43,8 @@ fn exit_party_picker_0x00765960_shows_the_cover_and_begins_the_close() {
     assert!(t.up(Screen::FadeToBlackLoading));
     assert!(!t.fade_complete);
     assert!(t.picker_phase.closing && !t.picker_phase.opening);
-    t.fade_complete = true;
+    assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
+    assert!(t.fade_complete);
     handle_message_exit_party_picker_message(&mut t);
     assert!(t.fade_complete, "the cover is up: its OnShow is not run again");
     assert!(t.picker_phase.closing);
@@ -79,17 +56,17 @@ fn exit_party_picker_0x00765960_shows_the_cover_and_begins_the_close() {
 }
 
 /// 0x0076597B: the exit sets the cover wait (+0xD4) back to 0, so time already waited, as on a second exit, is
-/// dropped: the close waits a full `PICKER_COVER_WAIT` from the exit.
+/// dropped: the close waits a full two seconds (0x0076C720) from the exit.
 #[test]
 fn the_exit_begins_the_cover_wait_again() {
-    use crate::gui::mode_effects::{PICKER_COVER_WAIT, PickerStep};
+    use crate::gui::mode_effects::PickerStep;
     let mut t = Tree::default();
     handle_message_exit_party_picker_message(&mut t);
-    assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.75, false), PickerStep::Wait);
+    assert_eq!(t.picker_phase.update(1.5, false), PickerStep::Wait);
     handle_message_exit_party_picker_message(&mut t);
     assert_eq!(t.picker_phase.waited, 0.0);
-    assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.5, false), PickerStep::Wait);
-    assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.5, false), PickerStep::Close);
+    assert_eq!(t.picker_phase.update(1.0, false), PickerStep::Wait);
+    assert_eq!(t.picker_phase.update(1.0, false), PickerStep::Close);
 }
 
 /// 0x00765977-0x00765981: the exit writes only the wait (+0xD4) and the closing flag (+0xA1); the opening (+0xA0)
@@ -219,8 +196,9 @@ fn game_mode_party_picker_enter_0x0076cf40_puts_the_cover_up_and_waits_on_it() {
 #[test]
 fn game_mode_party_picker_enter_0x0076cf40_starts_with_no_choice_and_nothing_under_the_pointer() {
     let view = PickerView::default();
-    assert!(view.chosen.is_empty());
-    assert!(view.over.is_none());
+    assert_eq!(view.get(&["SelectedPartyMember"]).as_deref(), Some(""));
+    assert_eq!(view.get(&["MouseOverName"]).as_deref(), Some(""));
+    assert_eq!(view.get(&["MouseOverDescription"]).as_deref(), Some(""));
 }
 
 /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not
@@ -237,20 +215,6 @@ fn fade_complete_0x007281b0_sets_the_covers_byte_and_nothing_else() {
     assert!(t.fade_complete);
     assert!(t.picker_phase.closing && !t.picker_phase.opening);
     assert!(t.full_screens.is_empty());
-}
-
-/// The exit (0x00765960) shows the cover, whose OnShow 0x007281C0 clears the byte; only the cover's FadeComplete
-/// after it (0x007281B0) sets it again, which is what the close waits for.
-#[test]
-fn the_byte_the_exit_clears_is_set_again_by_the_covers_fade_complete() {
-    let mut t = Tree {
-        fade_complete: true,
-        ..Default::default()
-    };
-    handle_message_exit_party_picker_message(&mut t);
-    assert!(!t.fade_complete);
-    assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
-    assert!(t.fade_complete);
 }
 
 /// `SubmitPartyChanges` is ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1, 0x00767060): the
@@ -294,24 +258,11 @@ fn submit_applies_the_changes_then_exits() {
     };
     assert!(submit(&mut t, &mut world));
     let events: Vec<i32> = world.take_due_for_test().iter().map(|(_, e)| e.kind).collect();
-    assert!(events.contains(&crate::game_modes::screens::PARTYPICKER_CLOSED));
+    assert!(events.contains(&71));
     assert!(t.up(Screen::FadeToBlackLoading));
     assert!(t.picker_phase.closing);
     assert_eq!(t.picker_phase.waited, 0.0);
-}
-
-/// Submit's exit is Escape's (0x00765960): the closing it sets makes a second Submit ignored (0x00767095), so the
-/// changes are applied once.
-#[test]
-fn a_second_submit_after_the_exit_applies_nothing() {
-    let mut world = World::default();
-    let mut t = Tree {
-        picker: Some(PickerView::default()),
-        ..Default::default()
-    };
-    assert!(submit(&mut t, &mut world));
-    let first = world.take_due_for_test().len();
-    assert!(first > 0);
+    // 0x00767095 ignores a second submit while the cover is up.
     assert!(submit(&mut t, &mut world));
     assert!(world.take_due_for_test().is_empty());
     assert!(t.up(Screen::FadeToBlackLoading));
@@ -354,28 +305,21 @@ fn unselect(t: &mut Tree, world: &mut World, slot: usize) -> bool {
     )
 }
 
-/// 0x007671D0 then 0x00767214: a deselect plays no Click, and the message is handled.
+/// UnselectPartyMember 0x00767100 accepts every message. Only an active follower in
+/// status 2 can be removed. Otherwise the picker plays Click (sound_gui row 0x40).
 #[test]
-fn unselect_party_member_0x00767100_deselect_plays_no_click() {
-    let (mut world, mut t, _) = unselect_scene(crate::game_modes::screens::PP_GUI_STATUS_USE);
-    assert!(unselect(&mut t, &mut world, 1));
-    assert!(t.gui_sounds.is_empty());
-    assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero()]);
-}
-
-/// 0x007671DA to 0x007671FE: where nothing is deselected (the status not USE, a free slot, the leader's) the Click
-/// (`PlayGUISound(0x40, "Click")`) plays, and the message is still handled (`MOV AL, 0x1` at 0x00767214).
-#[test]
-fn unselect_party_member_0x00767100_clicks_where_nothing_is_deselected_and_is_handled() {
-    for (status, slot) in [
-        (1, 1),
-        (crate::game_modes::screens::PP_GUI_STATUS_USE, 2),
-        (crate::game_modes::screens::PP_GUI_STATUS_USE, 0),
-    ] {
+fn unselect_clicks_only_when_it_leaves_the_party_unchanged() {
+    for (status, slot, removed) in [(2, 1, true), (1, 1, false), (2, 2, false), (2, 0, false)] {
         let (mut world, mut t, follower) = unselect_scene(status);
         assert!(unselect(&mut t, &mut world, slot));
-        assert_eq!(t.gui_sounds, [crate::game_modes::screens::PICKER_CLICK]);
-        assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero(), follower]);
+        let chosen = &t.picker.as_ref().unwrap().chosen;
+        if removed {
+            assert!(t.gui_sounds.is_empty());
+            assert_eq!(chosen.as_slice(), [world.hero()]);
+        } else {
+            assert_eq!(t.gui_sounds, [0x40]);
+            assert_eq!(chosen.as_slice(), [world.hero(), follower]);
+        }
     }
 }
 
@@ -383,7 +327,7 @@ fn unselect_party_member_0x00767100_clicks_where_nothing_is_deselected_and_is_ha
 /// while the status is not USE all four, while it is USE the three slots but the follower's.
 #[test]
 fn clear_party_picker_0x00767230_is_handled_and_clicks_per_slot_left_alone() {
-    for (status, clicks, left) in [(1, 4, 2), (crate::game_modes::screens::PP_GUI_STATUS_USE, 3, 1)] {
+    for (status, clicks, left) in [(1, 4, 2), (2, 3, 1)] {
         let (mut world, mut t, _) = unselect_scene(status);
         assert!(message(
             "GameModeController.ClearPartyPickerMessage",
@@ -391,7 +335,7 @@ fn clear_party_picker_0x00767230_is_handled_and_clicks_per_slot_left_alone() {
             &mut world,
             &mut Vec::new()
         ));
-        assert_eq!(t.gui_sounds, vec![crate::game_modes::screens::PICKER_CLICK; clicks]);
+        assert_eq!(t.gui_sounds, vec![0x40; clicks]);
         assert_eq!(t.picker.as_ref().unwrap().chosen.len(), left);
     }
 }
@@ -421,80 +365,34 @@ fn show_party_picker_0x007183a0_is_taken_with_no_picker_up() {
 /// default's.
 type Frame = (Vec<&'static str>, Option<&'static str>);
 
-/// `CCArea::ActivateSavingPrevious` 0x00707040 makes the stage current through `SetSceneActive` 0x0067C3B0, whose
-/// `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's own list (+0x5F4) and curve in force, the default curve
-/// where the stage has none (+0x6CC 0); `RestorePreviousActive` 0x00707020 makes the area kept at +0x6E8 current
-/// again, its list and curve with it.
+/// ActivateSavingPrevious 0x00707040 replaces the whole effects list and curve (0x0067B1B0)
+/// once. Leave 0x0076BEC0 restores the played area through RestorePreviousActive 0x00707020.
 #[test]
-fn the_stage_is_current_while_the_picker_is_up_and_the_area_played_again_at_its_close() {
-    let stage: Frame = (vec!["da_bloom", "da_hsvmatrix"], None);
-    let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
-    let mut previous = None;
+fn the_picker_uses_its_stage_effects_until_close_and_restores_the_area_once() {
+    use crate::rendering::frame_effects::areas::curve_in_force;
 
-    make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(frame.0, ["da_bloom", "da_hsvmatrix"]);
-    assert_eq!(frame.1, None, "the stage has no curve: the default's");
-
-    // Every frame the picker stays up: the area kept is still the one played, not the stage.
-    make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(previous.as_ref().and_then(|p| p.1), Some("cc_camp"));
-
-    make_stage_current(false, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(frame.0, ["da_bloom"]);
-    assert_eq!(frame.1, Some("cc_camp"));
-    assert!(previous.is_none());
-}
-
-/// 0x0067B1CB: a stage with an empty curve name, made current over an area with one, clears the area's slot
-/// (ClearAreaColorCurve 0x00458A10): the default is drawn, not the curve of the area played.
-#[test]
-fn a_stage_without_a_curve_leaves_none_of_the_area_played_s() {
-    let stage: Frame = (vec!["da_bloom"], Some(""));
-    let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
-    let mut previous = None;
-    make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(crate::rendering::frame_effects::areas::curve_in_force(frame.1), None);
-    make_stage_current(false, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(
-        crate::rendering::frame_effects::areas::curve_in_force(frame.1),
-        Some("cc_camp")
-    );
-}
-
-/// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list
-/// (+0x5F4), put in force in place of the list in force before, not merged with it (0x0067B1B7-0x0067B1BD), and,
-/// where the stage has a curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area
-/// played's.
-#[test]
-fn activate_saving_previous_0x00707040_puts_the_stages_list_and_its_own_curve_in_force() {
-    let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
-    let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
-    let mut previous = None;
-    make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(frame, stage);
-}
-
-/// The area kept at +0x6E8 is the one played, and what is kept at the opening is what the frame had in force, whole
-/// (the store at 0x0070705C, before `SetSceneActive`): while the stage stays current, frame after frame, it is not
-/// replaced by the stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still
-/// gives the area played back.
-#[test]
-fn activate_saving_previous_0x00707040_never_keeps_the_stage_itself() {
-    let stage: Frame = (vec!["da_hsvmatrix"], None);
-    let played: Frame = (vec!["da_bloom"], Some("cc_camp"));
-    let mut frame = played.clone();
-    let mut previous = None;
-    for _ in 0..3 {
-        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-        assert_eq!(previous.as_ref(), Some(&played));
-        assert_eq!(frame, stage);
+    for (stage, curve) in [
+        ((vec!["da_bloom", "da_hsvmatrix"], None), None),
+        ((vec!["da_bloom"], Some("")), None),
+        ((vec!["da_hsvmatrix"], Some("cc_stage")), Some("cc_stage")),
+        ((vec!["da_hsvmatrix"], None), None),
+    ] {
+        let played: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut frame = played.clone();
+        let mut previous = None;
+        for _ in 0..3 {
+            make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+            assert_eq!(previous.as_ref(), Some(&played));
+            assert_eq!(frame, stage);
+            assert_eq!(curve_in_force(frame.1), curve);
+        }
+        for _ in 0..2 {
+            make_stage_current(false, Some(&stage), &mut previous, &mut frame);
+            assert_eq!(frame, played);
+            assert_eq!(curve_in_force(frame.1), Some("cc_camp"));
+            assert!(previous.is_none());
+        }
     }
-    make_stage_current(false, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(frame, played);
-    // A close with nothing kept (the stage never made current) leaves the frame alone.
-    make_stage_current(false, Some(&stage), &mut previous, &mut frame);
-    assert_eq!(frame, played);
-    assert!(previous.is_none());
 }
 
 /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is

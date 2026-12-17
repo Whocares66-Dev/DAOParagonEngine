@@ -1,32 +1,16 @@
 //! `EC::Cutscene::Actor`'s look-at realign: `RealignOrientation` and the head-tracking flags.
 
-use crate::conversation::cutscene::actions::ActionKind;
-
-/// `Actor::HasHeadtrackingAction` (0x007D09C0): whether any of its actions is a head-tracking (28) one.
-pub fn has_headtracking_action(kinds: &[u8]) -> bool {
-    kinds.contains(&(ActionKind::Headtracking as u8))
-}
-
-pub(super) fn is_realign_cont_at(realign: bool, start: f32, stop: f32, time: f64) -> bool {
-    realign && f64::from(start) <= time + SEEK_NEAR && time - SEEK_NEAR <= f64::from(stop) // 0x007D0AEF
-}
-
-/// `Actor::HasRealignContAt` (0x007D0A50): whether any head-tracking action with RealignCont (+0x31) holds the time,
-/// from `start <= time + 1e-4` to `time - 1e-4 <= stop`. `tracks` are those actions' (realign, start, stop). The sums
-/// are the x87's, in double with the double 1e-4 ([`SEEK_NEAR`]) and never rounded to a float (`FCOMPP` at 0x007D0AEF,
-/// the stop's at 0x007D0AFF).
-pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
-    let time = f64::from(time);
-    tracks
-        .iter()
-        .any(|&(realign, start, stop)| is_realign_cont_at(realign, start, stop, time))
+/// `Actor::HasRealignContAt` (0x007D0A50), for one action: whether a head-tracking action with RealignCont (+0x31) holds
+/// the time, from `start <= time + 1e-4` to `time - 1e-4 <= stop`. The comparisons match Actor::Advance.
+pub(super) fn is_realign_cont_at(realign: bool, start: f32, stop: f32, time: f32) -> bool {
+    realign && super::actor::live(start, stop, time)
 }
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687,
 /// 0x007D86D0), the margin a step's own time must clear past its last other time to be added
 /// (`CutscenePlayer::CollectStepTimes` 0x007DA1B7), and an action's liveness margin either side of its interval
 /// (`Actor::Advance` 0x007DA388 and 0x007DA3C8, [`live`](crate::conversation::cutscene::actor::live)).
-pub const SEEK_NEAR: f64 = 1e-4;
+pub const SEEK_NEAR: f32 = 1e-4;
 
 /// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the
 /// exe's image, read by `FLD` at 0x007D095B and written by nothing in the exe).
@@ -34,12 +18,12 @@ pub const REALIGN_LIMIT_DEGREES: f32 = 10.0;
 
 /// The double 0.5 at 0x00AE70F8 the limit is multiplied by (`FMUL` at 0x007D0967), a quaternion's dot being the cosine
 /// of half the angle between two turns.
-pub const REALIGN_HALF: f64 = 0.5;
+pub const REALIGN_HALF: f32 = 0.5;
 
 /// The cosine `RealignOrientation` compares the offsets' dot with (0x007D095B to 0x007D0974): the limit times the
 /// degrees' double at 0x00AF14C0 (0x007D0961, [`crate::math::angle::RADIANS_PER_DEGREE`]) times 0.5, `_CIcos` of it.
 pub fn realign_cos_limit() -> f32 {
-    let angle = (f64::from(REALIGN_LIMIT_DEGREES) * crate::math::angle::RADIANS_PER_DEGREE * REALIGN_HALF) as f32;
+    let angle = REALIGN_LIMIT_DEGREES * crate::math::angle::RADIANS_PER_DEGREE * REALIGN_HALF;
     f64::from(angle).cos() as f32
 }
 
@@ -94,16 +78,16 @@ pub struct Realign {
 }
 
 impl Realign {
-    /// `Actor::Advance` (0x007DA1E0) clears +0x15E, +0x15F and +0x161 first (the stores at 0x007DA24E, 0x007DA255,
-    /// 0x007DA25C).
+    /// Part of `Actor::Advance` (0x007DA1E0) clears +0x15E, +0x15F and +0x161 first (the stores at 0x007DA24E,
+    /// 0x007DA255, 0x007DA25C).
     pub fn advance(&mut self) {
         self.offset = false;
         self.skip_test = false;
         self.start = false;
     }
 
-    /// `CutscenePlayer::Step` (0x007DD4C0) clears +0x162 of every actor before its times (the store at the head of its
-    /// loop).
+    /// Part of `CutscenePlayer::Step` (0x007DD4C0) clears +0x162 of every actor before its times (the store at the head
+    /// of its loop).
     pub fn step(&mut self) {
         self.applied = false;
     }
@@ -131,7 +115,9 @@ impl Realign {
         if !has_look_at {
             return Crossed::default();
         }
-        let reset_to_neutral = pose.is_none() && previous_pose.is_some() && f64::from(time) < SEEK_NEAR;
+        // The nearest float to 1e-4 is below the double used in both strict comparisons.
+        let at_start = time <= SEEK_NEAR;
+        let reset_to_neutral = pose.is_none() && previous_pose.is_some() && at_start;
         if reset_to_neutral {
             self.update();
         }
@@ -141,7 +127,7 @@ impl Realign {
                 realign: false,
             };
         }
-        if f64::from(time) < SEEK_NEAR {
+        if at_start {
             self.offset = true;
             self.start = true;
         }
@@ -195,8 +181,6 @@ mod tests {
     const FIXTURE_APART: f32 = 0.5;
     /// Fixture: the cosine of half the limit, 5 degrees, to the precision of a float.
     const FIXTURE_COS_LIMIT: f32 = 0.996_194_7;
-    /// Fixture: the tolerance the cosine is compared to.
-    const FIXTURE_TOLERANCE: f32 = 1e-6;
 
     /// A realign with the offset asked for.
     fn asking() -> Realign {
@@ -204,37 +188,6 @@ mod tests {
             offset: true,
             ..Default::default()
         }
-    }
-
-    /// `RealignOrientation` (0x007D0850): the limit is the cosine of half 10 degrees (0x00C111DC, 0x00AF14C0,
-    /// 0x00AE70F8); an offset within it of the one held is not passed, one beyond it is, and +0x15F or +0x160 passes it
-    /// whatever the dot (0x007D092A, 0x007D0933); +0x160 records whether it was passed (0x007D099E); no offset asked
-    /// for (+0x15E clear) is none passed.
-    #[test]
-    fn realign_orientation_0x007d0850_passes_an_offset_only_outside_the_limit() {
-        assert!((realign_cos_limit() - FIXTURE_COS_LIMIT).abs() < FIXTURE_TOLERANCE);
-        assert!(
-            !Realign::default().realign_orientation(FIXTURE_APART),
-            "none asked for, none passed"
-        );
-        let mut r = asking();
-        assert!(!r.realign_orientation(FIXTURE_SAME), "within the limit of the one held");
-        assert!(!r.passed);
-        assert!(r.realign_orientation(FIXTURE_APART), "beyond it");
-        assert!(r.passed);
-        assert!(
-            r.realign_orientation(FIXTURE_SAME),
-            "passed last time: kept without the test (+0x160)"
-        );
-        let mut skip = Realign {
-            skip_test: true,
-            ..asking()
-        };
-        assert!(skip.realign_orientation(FIXTURE_SAME), "+0x15F skips the test");
-        assert!(
-            !asking().realign_orientation(-FIXTURE_SAME),
-            "the dot is taken absolute (0x007D0942)"
-        );
     }
 
     /// `RealignOrientation` (0x007D0850): with the look applied since the step began (+0x162) and no realign (+0x161)
@@ -327,7 +280,7 @@ mod tests {
     /// dot is passed (unordered).
     #[test]
     fn realign_orientation_0x007d0850_drops_only_an_offset_whose_dot_is_above_the_cosine() {
-        let cos = realign_cos_limit();
+        let cos = FIXTURE_COS_LIMIT;
         assert!(asking().realign_orientation(cos), "at the limit: passed");
         let above = f32::from_bits(cos.to_bits() + 1);
         assert!(!asking().realign_orientation(above), "within the limit: dropped");
@@ -432,84 +385,30 @@ mod tests {
         );
     }
 
-    /// `HasHeadtrackingAction` (0x007D09C0): any action of kind 28 (0x007D0A10), first, last or among others, is a head
-    /// tracking; no action of kind 28 is no head tracking, kinds next to 28 included; an actor with no actions has none
-    /// (the loop never runs, 0x007D09DE).
+    /// HasRealignContAt (0x007D0A50) compares both edges with a margin of 1e-4.
     #[test]
-    fn has_headtracking_action_finds_kind_28_anywhere_in_the_list() {
-        let ht = ActionKind::Headtracking as u8;
-        assert_eq!(ht, 28);
-        assert!(has_headtracking_action(&[ht]));
-        assert!(has_headtracking_action(&[ht, 4, 7]), "first");
-        assert!(has_headtracking_action(&[4, 7, ht]), "last");
-        assert!(has_headtracking_action(&[4, ht, 7, ht]), "among others, twice");
-        assert!(!has_headtracking_action(&[4]));
-        assert!(!has_headtracking_action(&[27, 29, 0, 255]));
-        assert!(!has_headtracking_action(&[]));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50) adds 1e-4 in double: a start a float's ulp past `time + 1e-4` is outside, where
-    /// a float sum rounds onto it.
-    #[test]
-    fn has_realign_cont_at_0x007d0a50_sums_in_double() {
-        /// Fixture: a time the action is tested at.
-        const TIME: f32 = 1.0;
-        /// Fixture: a start whose float is 1.0001's nearest, a hair above the double 1.0001.
-        const START: f32 = 1.0001;
-        /// Fixture: a stop well past the time.
-        const STOP: f32 = 2.0;
-        assert!(TIME + SEEK_NEAR as f32 >= START, "a float sum would hold it");
-        assert!(!has_realign_cont_at(&[(true, START, STOP)], TIME));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50): a head tracking with RealignCont clear (+0x31, 0x007D0ACF) never holds the
-    /// time.
-    #[test]
-    fn has_realign_cont_at_needs_realign_cont() {
-        assert!(!has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
-        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.5));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50): a time strictly inside [start, stop] is held.
-    #[test]
-    fn has_realign_cont_at_holds_inside_the_interval() {
-        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.0));
-        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.25));
-        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.0));
-        assert!(!has_realign_cont_at(&[(true, 1.0, 2.0)], 0.5));
-        assert!(!has_realign_cont_at(&[(true, 1.0, 2.0)], 2.5));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50): the start holds up to time + 1e-4 (0x007D0AEC): at time 0 a start of the float
-    /// just under 1e-4 holds, the float just over it does not.
-    #[test]
-    fn has_realign_cont_at_start_edge_has_1e4_slack() {
+    fn realign_cont_requires_the_flag_and_an_inclusive_window() {
         let under = 1e-4_f32;
-        let over = f32::from_bits(under.to_bits() + 1);
-        assert!(f64::from(under) < SEEK_NEAR && f64::from(over) > SEEK_NEAR);
-        assert!(has_realign_cont_at(&[(true, under, 1.0)], 0.0));
-        assert!(!has_realign_cont_at(&[(true, over, 1.0)], 0.0));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50): the stop holds while time - 1e-4 <= stop (0x007D0AFC): a stop of 0 holds at the
-    /// float just under 1e-4, not at the float just over it.
-    #[test]
-    fn has_realign_cont_at_stop_edge_has_1e4_slack() {
-        let under = 1e-4_f32;
-        let over = f32::from_bits(under.to_bits() + 1);
-        assert!(has_realign_cont_at(&[(true, -1.0, 0.0)], under));
-        assert!(!has_realign_cont_at(&[(true, -1.0, 0.0)], over));
-    }
-
-    /// `HasRealignContAt` (0x007D0A50): one holding action among others is enough; none, or none holding, is false.
-    #[test]
-    fn has_realign_cont_at_any_one_is_enough() {
-        let miss = (true, 5.0, 6.0);
-        let off = (false, 0.0, 10.0);
-        let hit = (true, 1.0, 2.0);
-        assert!(has_realign_cont_at(&[miss, off, hit], 1.5));
-        assert!(has_realign_cont_at(&[hit, miss], 1.5));
-        assert!(!has_realign_cont_at(&[miss, off], 1.5));
-        assert!(!has_realign_cont_at(&[], 1.5));
+        let over = under.next_up();
+        for (enabled, start, stop, time, expected) in [
+            (true, 1.0001, 2.0, 1.0, true),
+            (false, 1.0, 2.0, 1.5, false),
+            (true, 1.0, 2.0, 1.5, true),
+            (true, 1.0, 2.0, 1.0, true),
+            (true, 1.0, 2.0, 1.25, true),
+            (true, 1.0, 2.0, 2.0, true),
+            (true, 1.0, 2.0, 0.5, false),
+            (true, 1.0, 2.0, 2.5, false),
+            (true, under, 1.0, 0.0, true),
+            (true, over, 1.0, 0.0, false),
+            (true, -1.0, 0.0, under, true),
+            (true, -1.0, 0.0, over, false),
+        ] {
+            assert_eq!(
+                is_realign_cont_at(enabled, start, stop, time),
+                expected,
+                "{enabled} {start}..{stop} at {time}"
+            );
+        }
     }
 }

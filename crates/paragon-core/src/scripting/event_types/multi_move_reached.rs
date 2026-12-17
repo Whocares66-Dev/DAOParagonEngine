@@ -11,10 +11,10 @@ pub const INDEX: Int = Int::at(0);
 /// The total count of places (`SetInteger(1, ..)`).
 pub const COUNT: Int = Int::at(1);
 
-/// `CSSubActionHandler::MoveToMultiLocations` (0x007A9BD0): creator and target the creature, int 0 the reached place's
+/// `CSSubActionHandler::MoveToMultiLocations` (0x007A9BD0): creator the creature, int 0 the reached place's
 /// index, int 1 the count of places.
 pub fn reached(object: u32, index: usize, count: usize) -> EventData {
-    let mut e = EventData::for_self(KIND, object);
+    let mut e = EventData::from_creator(KIND, object);
     e.data.set(INDEX, index as i32);
     e.data.set(COUNT, count as i32);
     e

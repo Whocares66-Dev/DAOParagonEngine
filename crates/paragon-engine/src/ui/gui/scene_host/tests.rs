@@ -1,5 +1,5 @@
 use super::*;
-use super::{front_end::chargen_entered, mode::SUMMON_LINK, scenes::scene_snapshot};
+use super::{front_end::chargen_entered, scenes::scene_snapshot};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
@@ -147,7 +147,7 @@ fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, pa
     world.update_game_mode(&mut NoHost);
     world.interface_mut().chargen.level_up = level_up;
     if paused {
-        assert!(world.set_paused(true));
+        assert!(world.set_paused(true, false));
     }
     world.set_game_mode(GameMode::CharGen, false);
     world.tick(0.0);
@@ -289,7 +289,10 @@ fn gui_mode_app(tree: &SharedTree) -> App {
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
     app.insert_resource(tree.clone())
         .init_resource::<Time<Virtual>>()
-        .add_systems(Update, (screen_pause, frame_head).chain());
+        .add_systems(
+            Update,
+            (screen_pause, frame_head, mode::pop_full_screens_on_leave).chain(),
+        );
     app
 }
 
@@ -301,37 +304,45 @@ fn mode(app: &App) -> GameMode {
     rules::rules(app.world()).game_mode_controller().mode()
 }
 
-/// `GameModeGUI::Enter` (0x007187D0) pauses the game (`SetPaused(1, 0)` at 0x0071887E) after keeping that it was
-/// not paused (+0x94, 0x00718870), so the leave unpauses it (0x007189A4).
+/// GameModeGUI::Enter (0x007187D0) saves the previous pause at +0x94 for the leave (0x007189A4).
 #[test]
-fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
-    let tree = tree_with(Screen::Inventory);
-    let mut app = gui_mode_app(&tree);
-    app.update();
-    assert_eq!(mode(&app), GameMode::Gui);
-    assert!(paused(&app));
-    assert!(!rules::rules(app.world()).interface().gui_was_paused);
-    tree.lock().full_screens.pop_all();
-    app.update();
-    assert_ne!(mode(&app), GameMode::Gui);
-    assert!(!paused(&app), "the leave unpauses");
+fn inventory_pauses_the_game_then_restores_the_previous_pause() {
+    for was_paused in [false, true] {
+        let tree = tree_with(Screen::Inventory);
+        let mut app = gui_mode_app(&tree);
+        if was_paused {
+            paragon_core::world::World::from_ecs_mut(app.world_mut()).set_paused(true, false);
+        }
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
+        assert!(paused(&app));
+        assert_eq!(rules::rules(app.world()).interface().gui_was_paused, was_paused);
+        tree.lock().full_screens.pop_all();
+        app.update();
+        assert_ne!(mode(&app), GameMode::Gui);
+        assert_eq!(paused(&app), was_paused);
+    }
 }
 
-/// Entered with the game paused already, the enter's pause changes nothing and +0x94 is set (0x00718870), so the
-/// leave leaves the game paused (0x007189A4).
+/// A mode that takes the GUI mode's place (here a conversation's, at the frame's head) has the leave pop every screen,
+/// the store's let go with its scene, in the frame of the switch. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens;
+/// GUIStore::Close 0x00729820]
 #[test]
-fn game_mode_gui_enter_0x007187d0_keeps_a_pause_already_there() {
-    let tree = tree_with(Screen::Inventory);
+fn game_mode_gui_leave_0x007188c0_pops_the_screens_in_the_frame_it_is_left() {
+    let tree = tree_with(Screen::Store);
     let mut app = gui_mode_app(&tree);
-    paragon_core::world::World::from_ecs_mut(app.world_mut()).set_paused(true);
     app.update();
     assert_eq!(mode(&app), GameMode::Gui);
-    assert!(paused(&app));
-    assert!(rules::rules(app.world()).interface().gui_was_paused);
-    tree.lock().full_screens.pop_all();
+    tree.lock().store = Some(Default::default());
+    let w = rules::rules_mut(app.world_mut());
+    w.set_game_mode(GameMode::Fixed, true);
+    w.finish_gui_mode();
+    // The switch at the frame's head, then the frame's screens: the leave's pop is carried out before they are read.
+    w.update_game_mode(&mut NoHost);
+    assert_eq!(mode(&app), GameMode::Fixed);
     app.update();
-    assert_ne!(mode(&app), GameMode::Gui);
-    assert!(paused(&app), "the pause stays");
+    assert!(!tree.lock().any_screen());
+    assert!(tree.lock().store.is_none());
 }
 
 /// The enter's `SelectDefaultCharacter` (0x0060C890 at 0x00718895): the follower asked for is selected and the
@@ -364,6 +375,7 @@ fn game_mode_gui_enter_0x007187d0_selects_the_default_character() {
 fn gui_mode_uses_the_controlled_summons_single_link_including_invalid_effects() {
     use paragon_core::game::data_arrays::{DataArrays, Lists};
     use paragon_core::game::effects::EffectData;
+    use paragon_core::game::effects::holder::SUMMON_LINK;
     use paragon_core::game::party::membership::{ACTIVE, set_follower_state};
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;
@@ -481,24 +493,57 @@ fn register_handler_show_book_contents_message_0x007172a0_routes_the_message_to_
     }
 }
 
-/// 0x007172A0 registers the message to GUIBookback's class (0x00C082CC): the book backing takes it, and its handler
-/// (0x00716A40) sets ShowContents alone, leaving the scenes shown and ShowBlack as they were.
+/// The four GUIBookback handlers (0x007172A0, 0x00717320, 0x007173A0, 0x00717420) consume
+/// their messages. Hiding the back also hides the contents (0x00717120).
 #[test]
-fn register_handler_show_book_contents_message_0x007172a0_is_taken_by_the_book_and_touches_nothing_else() {
-    for (front_up, back_up, show_black) in others() {
-        let before = BookBack {
+fn book_messages_change_only_the_requested_layers() {
+    for (a, b, c) in others() {
+        let contents = BookBack {
             show_contents: false,
-            show_black,
-            front_up,
-            back_up,
+            front_up: a,
+            back_up: b,
+            show_black: c,
         };
-        let (taken, after) = book_after("ShowBookContentsMessage", before);
-        assert!(taken, "the book backing takes the message");
-        let expected = BookBack {
-            show_contents: true,
-            ..before
+        let front = BookBack {
+            show_contents: a,
+            show_black: b,
+            back_up: c,
+            front_up: false,
         };
-        assert_eq!(after, expected);
+        let shown = BookBack {
+            front_up: true,
+            ..front
+        };
+        let back = BookBack {
+            show_contents: a,
+            show_black: b,
+            front_up: c,
+            back_up: true,
+        };
+        for (message, before, expected) in [
+            (
+                "ShowBookContentsMessage",
+                contents,
+                BookBack {
+                    show_contents: true,
+                    ..contents
+                },
+            ),
+            ("ShowBookFrontMessage", front, shown),
+            ("HideBookFrontMessage", shown, front),
+            ("HideBookFrontMessage", front, front),
+            (
+                "HideBookBackMessage",
+                back,
+                BookBack {
+                    show_contents: false,
+                    back_up: false,
+                    ..back
+                },
+            ),
+        ] {
+            assert_eq!(book_after(message, before), (true, expected), "{message} on {before:?}");
+        }
     }
 }
 
@@ -552,29 +597,6 @@ fn register_handler_show_book_front_message_0x00717320_is_taken_but_shows_nothin
     }
 }
 
-/// 0x00717320 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, and its handler
-/// (0x007170C0) touches the front scene alone, leaving the contents, ShowBlack and the back scene as they were.
-#[test]
-fn register_handler_show_book_front_message_0x00717320_is_taken_by_the_book_and_touches_nothing_else() {
-    for (show_contents, show_black, back_up) in others() {
-        let before = BookBack {
-            show_contents,
-            show_black,
-            front_up: false,
-            back_up,
-        };
-        let (taken, after) = book_after("ShowBookFrontMessage", before);
-        assert!(taken, "the book backing takes the message");
-        assert_eq!(
-            after,
-            BookBack {
-                front_up: true,
-                ..before
-            }
-        );
-    }
-}
-
 /// `RegisterHandler_HideBookFrontMessage` (0x007173A0) binds the class `HideBookFrontMessage` to GUIBookback's
 /// `HandleMessage` (0x00717100, stored at 0x007173BF), which hides scene 0x3C. Unlike the show handler
 /// (0x007170C0), it does not check the world map's travel state.
@@ -592,39 +614,6 @@ fn register_handler_hide_book_front_message_0x007173a0_routes_the_message_to_hid
                 "{message}, travel state {state}: 0x00717100 hides scene 0x3C"
             );
         }
-    }
-}
-
-/// 0x007173A0 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, and the handler
-/// returns 1 (0x00717114), whether or not the front scene was up.
-#[test]
-fn register_handler_hide_book_front_message_0x007173a0_is_taken_by_the_book() {
-    for front_up in [false, true] {
-        let (taken, after) = book_after("HideBookFrontMessage", BookBack { front_up, ..default() });
-        assert!(taken, "front_up {front_up}: the book backing takes the message");
-        assert!(!after.front_up);
-    }
-}
-
-/// The handler 0x00717100 hides only scene 0x3C: the contents, ShowBlack and the back scene (0x3B) stay as they
-/// were.
-#[test]
-fn register_handler_hide_book_front_message_0x007173a0_touches_nothing_else() {
-    for (show_contents, show_black, back_up) in others() {
-        let before = BookBack {
-            show_contents,
-            show_black,
-            front_up: true,
-            back_up,
-        };
-        let (_, after) = book_after("HideBookFrontMessage", before);
-        assert_eq!(
-            after,
-            BookBack {
-                front_up: false,
-                ..before
-            }
-        );
     }
 }
 
@@ -667,29 +656,6 @@ fn register_handler_hide_book_back_message_0x00717420_keeps_the_back_while_a_boo
             tree.lock().bookback.back_up,
             "{screen:?}: GetShowBookBack is true, so 0x3B stays up"
         );
-    }
-}
-
-/// 0x00717420 registers the message to GUIBookback's class (0x00C082EC): the book backing takes it, since the
-/// handler returns 1 (0x0071714B). The handler 0x00717120 closes only scene 0x3B, whose close (`GUIBookback::Close`
-/// 0x00717090) puts ShowContents to 0 (0x007170BB): ShowBlack and the front scene (0x3C) stay as they were.
-#[test]
-fn register_handler_hide_book_back_message_0x00717420_is_taken_and_touches_nothing_else() {
-    for (show_contents, show_black, front_up) in others() {
-        let before = BookBack {
-            show_contents,
-            show_black,
-            front_up,
-            back_up: true,
-        };
-        let (taken, after) = book_after("HideBookBackMessage", before);
-        assert!(taken, "the book backing takes the message");
-        let expected = BookBack {
-            show_contents: false,
-            back_up: false,
-            ..before
-        };
-        assert_eq!(after, expected);
     }
 }
 

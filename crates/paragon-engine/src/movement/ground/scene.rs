@@ -48,14 +48,11 @@ static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
 /// rays that meet what is there are cast through it whatever it holds: the eye-to-eye ray and the line of sight
 /// (`CCArea::IsSegmentClear` 0x0067C530, `CCArea::LineOfSight` 0x0067C3F0, mask 0x24), the camera's pull-in
 /// (`CameraRig` 0x006C3710), the cursor's pick (`CastCursorRay` 0x0070B590) and a sound's occlusion
-/// (`SoundOcclusionCache::Query` 0x00A2C700); a placeable alone blocks them on a level with no static physics.
+/// (`SoundOcclusionCache::Query` 0x00A2C700), and every other query of the game: the walk, the ground's height, the
+/// creatures' controllers and their snap (`World::CurrentScene` 0x00648B30 has no other). On a level with no static
+/// physics a placeable alone blocks them, and nothing is under a creature: GroundHeight keeps the height asked at.
 pub fn current() -> Option<Ground> {
     CURRENT.read().ok().and_then(|g| g.clone())
-}
-
-/// [`current`] where the level's static physics is in it ([`Ground::walk`]).
-pub fn walk_scene() -> Option<Ground> {
-    CURRENT.read().ok()?.as_ref()?.walk().cloned()
 }
 
 /// Clears [`current`], dropping the active scene on area teardown so a torn-down area's collision scene does not stay
@@ -92,7 +89,7 @@ pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[TreeActor]) -> b
     true
 }
 impl Ground {
-    /// The scene of a level: its static physics (its `.opf`, or its `.arl`'s) where it has readable shapes, else none
+    /// The scene of a level: its static physics (its `.arl`'s, else its `.opf`) where it has readable shapes, else none
     /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
     /// ([`super::placeable_shapes`]). Replaces [`current`].
     pub fn read(install: &Arc<Index>, level: &str) -> Self {
@@ -144,19 +141,6 @@ impl Ground {
         new
     }
 
-    /// The scene itself where the level's static physics is in it, none otherwise
-    /// (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the walk, the ground's height, the creatures' controllers
-    /// and their snap ask it there alone, and keep the walk grid's heights on a level with none (Paragon's: the exe's
-    /// would meet the placeables' shapes alone there, and nothing under them).
-    pub fn walk(&self) -> Option<&Self> {
-        self.is_static_physics_loaded().then_some(self)
-    }
-
-    /// The area's scene in the world where its static physics is in it ([`Ground::walk`]).
-    pub fn walk_of(world: &World) -> Option<&Self> {
-        world.get_resource::<Self>().and_then(Self::walk)
-    }
-
     #[cfg(test)]
     pub(super) fn scene(install: &Arc<Index>, level: &str) -> Self {
         Self::scene_with_collision_arl(
@@ -176,8 +160,6 @@ impl Ground {
         grid: Option<&paragon_assets::Grid>,
     ) -> Self {
         let _phase = paragon_assets::profile::phase("Ground::read");
-        // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
-        // NXU's binary form (core reads both into the same shapes, DAOLib #197).
         let owned_arl;
         let arl = if let Some(bytes) = arl_bytes {
             Some(bytes)
@@ -192,34 +174,34 @@ impl Ground {
         } else {
             grid
         };
-        let opf = install.read(&format!("{level}.opf")).ok();
-        let physics = opf
-            .as_deref()
-            .or_else(|| grid.map(|g| g.collision.as_slice()).filter(|c| !c.is_empty()))
-            .ok_or_else(|| "no static physics in its .opf or .arl".to_string());
-        let ground = physics.and_then(|bytes| {
-            if !collision_enabled {
-                return Err("PARAGON_NO_GROUND".to_string());
-            }
+        // `CCArea::LoadLevelPhysics` (0x0067D850): the `.arl`'s EnvStatPhysData first (`LoadEnvStatPhys` 0x00822B10,
+        // UseOptimizedPhysics on by default), the `.opf` only where the static physics is still not loaded.
+        let load = |bytes: &[u8]| {
             let mut collision = Collision::new();
-            let shapes = collision.add_level(bytes).map_err(|e| e.to_string())?;
+            let shapes = collision.add_level(bytes).ok()?;
             info!(
                 "{level}: collision of {shapes} shapes, {} triangles",
                 collision.triangle_count()
             );
-            Ok(collision)
-        });
+            Some(collision)
+        };
+        let embedded = grid.map(|g| g.collision.as_slice()).filter(|c| !c.is_empty());
+        let ground = collision_enabled
+            .then(|| {
+                embedded
+                    .and_then(load)
+                    .or_else(|| load(&install.read(&format!("{level}.opf")).ok()?))
+            })
+            .flatten();
         let layout = arl.and_then(|bytes| paragon_assets::LevelLayout::parse(bytes).ok());
         let (sees, connects) = layout.as_ref().map_or_default(|l| room_visibility(install, l));
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
         let chunked = layout.as_ref().is_some_and(|l| l.chunked);
-        let (collision, static_physics) = match ground {
-            Ok(collision) => (collision, true),
-            Err(e) => {
-                warn!("{level}: no static physics: {e}");
-                (Collision::new(), false)
-            }
-        };
+        let static_physics = ground.is_some();
+        if !static_physics {
+            warn!("{level}: no static physics (none loads from its .arl or .opf, or PARAGON_NO_GROUND)");
+        }
+        let collision = ground.unwrap_or_else(Collision::new);
         Self::of(
             collision,
             static_physics,
@@ -261,7 +243,7 @@ impl Ground {
         Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
     }
 
-    /// An empty scene marked as having static physics loaded so `Ground::walk` returns `Some(self)` in tests.
+    /// An empty scene marked as having static physics loaded, for a test of what that flag decides.
     #[cfg(test)]
     pub(crate) fn empty_static() -> Self {
         Self::of(Collision::new(), true, false, &[], RoomLists::default(), None)

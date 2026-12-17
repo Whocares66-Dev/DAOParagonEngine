@@ -92,8 +92,8 @@ fn an_engine_link_adds_its_formula_of_the_attributes() {
         share("mind: an odd sum keeps its half", 8, [10.0, 10.0, 9.0, 11.0, 9.0, 10.0], none, 0, -0.5),
         share("mind: MAG's total, its modifier in it", 8, [10.0, 10.0, 10.0, 8.0, 10.0, 10.0], (MAG, 4.0), 0, 1.0),
         share("mind: a missing CUN counts 0, not 10", 8, [10.0, 10.0, 10.0, 10.0, 31.0, 10.0], none, CUN, -5.0),
-        // The three are summed before the sum is made a float: summed float by float this is a step under 11.55.
-        share("mind: the sum is rounded once", 8, [10.0, 10.0, 10.0, 16.0, 27.1, 10.0], none, 0, 11.55),
+        // The game thread's 24-bit results (0x00865D67) leave the sum one float step under 11.55.
+        share("mind: round each addition", 8, [10.0, 10.0, 10.0, 16.0, 27.1, 10.0], none, 0, 11.549_999),
         // Physical resistance: half of (STR - 10) + (CON - 10) + (DEX - 10), neither floored nor kept above 0.
         share("physical: all at 10", 9, TEN, none, 0, 0.0),
         share("physical: STR 12", 9, [12.0, 10.0, 10.0, 10.0, 10.0, 10.0], none, 0, 1.0),
@@ -105,7 +105,7 @@ fn an_engine_link_adds_its_formula_of_the_attributes() {
         share("physical: STR's total, its modifier in it", 9, [8.0, 10.0, 10.0, 10.0, 10.0, 10.0], (STR, 4.0), 0, 1.0),
         share("physical: a missing DEX counts 0, not 10", 9, [10.0, 31.0, 10.0, 10.0, 10.0, 10.0], none, DEX, -5.0),
         // Summed float by float this is a step over 8.4.
-        share("physical: the sum is rounded once", 9, [25.9, 10.6, 10.0, 10.0, 10.0, 10.3], none, 0, 8.4),
+        share("physical: round each addition", 9, [25.9, 10.6, 10.0, 10.0, 10.0, 10.3], none, 0, 8.400_001),
     ];
     for case in cases {
         let mut changed = vec![(LINKED, Some(row(Kind::Attribute, -1000.0, 1000.0, case.link)))];

@@ -55,6 +55,9 @@ pub struct PlayingRows {
     /// The base's trees, in their order (`AnimBase` +0x64): what the body's clips are found in, and what
     /// `IsAnimationLooping` (0x00A5E940) asks of a row before the table.
     trees: TreeSet,
+    /// The arrangement of the trees the current row was played in ([`TreeSet::stamp`]), standing for its root tree
+    /// (+0x150, `FindTreeNameForClip` 0x00A5E730 at the play).
+    root: u64,
 }
 
 impl Default for PlayingRows {
@@ -65,6 +68,7 @@ impl Default for PlayingRows {
             next: PAUSE,
             plays: 0,
             trees: TreeSet::default(),
+            root: 0,
         }
     }
 }
@@ -112,19 +116,39 @@ impl PlayingRows {
     /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
     /// Animations table in `data` and the body's trees (`IsAnimationLooping` 0x00A5E940 asks them before the table:
     /// [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it was.
-    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) {
+    /// Whether the row's clip is started again (`AnimBase::PlayCurrentAnimation` 0x00A5F9C0): always, but for a looping
+    /// row that was already the current one in the same root tree (the return at 0x00A5FA21), which goes on as it was;
+    /// a row with no table to read is taken as a one-shot.
+    ///
+    /// Not ported: the root tree's own name (+0x150, compared without case at 0x00A5F9F6). It is taken as the same
+    /// where the trees' arrangement is ([`TreeSet::stamp`]), so a looping row played again after a change of the trees
+    /// that leaves the row in the same tree is started again here.
+    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) -> bool {
         let loops = data.map(|data| body_animation_loops(data, Some(&self.trees), row));
-        self.record(row, data, loops);
+        self.record(row, data, loops)
     }
 
-    /// The play recorded, `loops` whether the row loops where there is a table to read.
-    fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) {
+    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0) as the rows answer it, after the play is recorded (`loops`
+    /// whether the row loops where there is a table to read): whether its clip starts again, which is all but a looping
+    /// row already current in the same root tree (the return at 0x00A5FA21). The clip's start and the weights' blend are
+    /// the host's (the engine's clip set carries it out), the root motion's start
+    /// core's play ([`crate::animation::play::play`]).
+    fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) -> bool {
         self.previous = self.current;
         self.current = row;
         self.plays = self.plays.wrapping_add(1);
         if let (Some(data), Some(loops)) = (data, loops) {
             self.next = next_after(self.next, row, loops, data);
         }
+        let root = std::mem::replace(&mut self.root, self.trees.stamp());
+        !(loops == Some(true) && self.previous == row && root == self.root)
+    }
+
+    /// `AnimBase::ReapplyCurrentAnimation` (0x00A5FDA0): passing through row zero makes even a
+    /// looping clip start again on the model just released by a scene.
+    pub fn reapply(&mut self, current: i32, data: Option<&dyn Data>) {
+        self.play(MOVEMENT_TREE, data);
+        self.play(current, data);
     }
 
     /// The next row set outright, as the movement controller sets the pause when it comes to rest
@@ -143,10 +167,39 @@ impl PlayingRows {
     /// 0x006ABDC0 holds the build off around its `LoadFromStruct`: +0x7B4 cleared at 0x006ABE2B, given back at
     /// 0x006AC03B), and a base with no model loaded answers `IsAnimationLooping` (0x00A5E940) by the `Type` bit
     /// (0x00A5E947).
-    pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
+    pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) -> bool {
         self.set_next(row);
         let loops = data.map(|data| body_animation_loops(data, None, row));
-        self.record(row, data, loops);
+        self.record(row, data, loops)
+    }
+}
+
+/// Part of `CCCreature::BuildModel` (0x006BDC70): where the equipment change did not preserve the
+/// clip, the new model plays the next row. In either case reapply the top effect, if any.
+pub fn model_rebuilt(game: &mut crate::game::Game<'_>, object: u32, preserve: bool) {
+    if !preserve && let Some(rows) = game.world.playing_rows(object) {
+        let next = rows.next();
+        super::play::played(
+            game.world,
+            game.tables,
+            object,
+            next,
+            1.0,
+            super::play::BLEND_AT_ONCE,
+            true,
+        );
+    }
+    if let Some(row) = crate::game::effects::animation::replay_effect_animation(game.world, game.tables, object, false)
+    {
+        super::play::played(
+            game.world,
+            game.tables,
+            object,
+            row,
+            1.0,
+            super::play::BLEND_AT_ONCE,
+            true,
+        );
     }
 }
 
@@ -247,11 +300,16 @@ mod tests {
     fn a_play_records_the_row_and_works_out_the_next() {
         let mut rows = PlayingRows::default();
         for (row, current, previous, next) in [
-            (LOOP, LOOP, MOVEMENT_TREE, LOOP),
+            (LOOP, LOOP, 0, LOOP),
+            (LOOP, LOOP, LOOP, LOOP),
             (GESTURE, GESTURE, LOOP, LOOP),
             (ENTER, ENTER, GESTURE, LOOP),
             (WIDE, WIDE, ENTER, LOOP),
         ] {
+            // Both transitions must replace a different next row (0x00A5F480).
+            if matches!(row, ENTER | WIDE) {
+                rows.set_next(GESTURE);
+            }
             rows.play(row, Some(&ROWS));
             assert_eq!(
                 (rows.current(), rows.previous(), rows.next()),
@@ -259,7 +317,7 @@ mod tests {
                 "row {row}"
             );
         }
-        assert_eq!(rows.plays(), 4);
+        assert_eq!(rows.plays(), 5);
     }
 
     /// A body whose object is restored from a save plays the row it was saved looping and hands on to it
@@ -318,19 +376,11 @@ mod tests {
         let mut rows = PlayingRows::default();
         rows.play(GESTURE, Some(&ROWS));
         let entity = w.entity_of(drawn).expect("the creature's entity");
-        w.ecs_mut().entity_mut(entity).insert(rows.clone());
+        w.ecs_mut().entity_mut(entity).insert(rows);
         assert_eq!(w.playing(drawn), Some(GESTURE));
-        assert_eq!(w.playing_rows(drawn), Some(&rows));
+        w.part_mut::<PlayingRows>(drawn).unwrap().play(ENTER, Some(&ROWS));
+        assert_eq!(w.playing(drawn), Some(ENTER));
         assert_eq!(w.playing(undrawn), None);
-    }
-
-    /// A looping row asked for again is still recorded: the previous row becomes that same row.
-    #[test]
-    fn a_loop_asked_again_is_its_own_previous() {
-        let mut rows = PlayingRows::default();
-        rows.play(LOOP, Some(&ROWS));
-        rows.play(LOOP, Some(&ROWS));
-        assert_eq!((rows.current(), rows.previous(), rows.plays()), (LOOP, LOOP, 2));
     }
 
     /// Whether a played row loops is the body's (`SetCurrentAnimation` 0x00A5FCC0 and `SetNextAnimationIfNotLooping`

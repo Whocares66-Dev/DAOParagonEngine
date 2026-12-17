@@ -28,12 +28,16 @@ mod tests;
 
 pub(crate) use archive::{read_erf_directory_from_file, read_exact_at};
 pub(crate) use locales::settled_languages;
-#[cfg(any(test, windows))]
-pub(crate) use locales::setup_language_code;
 
-use addins::AddInEntry;
+use addins::OfferEntry;
+pub(crate) use addins::title_in;
+pub use addins::{
+    AddInFolder, CONTENT_ADD_IN, EXECUTABLE_VERSION, add_in_items, add_in_records, check_game_version,
+    collect_enabled_add_in_names, find_add_in_folder, load_add_ins, resolve_content_image,
+};
 use archive::OpenArchive;
 use order::compare_copies;
+use paragon_formats::addins::AddInRecord;
 use paths::{campaign_file_name, find_ci, path_to_slash};
 
 /// Sentinel archive index for a loose file on disk.
@@ -80,14 +84,6 @@ pub(crate) enum ReadFailure {
     NotFound(String),
     /// File exists on disk but could not be opened or read whole (matches DAOLib's `ReadError`).
     ReadError(String),
-}
-
-#[cfg(test)]
-impl ReadFailure {
-    /// Returns `true` when the failure is an I/O read error on an existing file.
-    pub(crate) fn is_read_error(&self) -> bool {
-        matches!(self, Self::ReadError(_))
-    }
 }
 
 impl fmt::Display for ReadFailure {
@@ -145,6 +141,7 @@ enum Unused {
     No,
     Campaign,
     Level,
+    Unmounted,
     Language,
     Textures,
     Disabled,
@@ -199,8 +196,8 @@ pub(crate) struct InstallIndex {
     plugins: PathBuf,
     options: Options,
     keys: Arc<erf::KeyRing>,
-    addins: Vec<AddInEntry>,
-    offers: Vec<AddInEntry>,
+    addins: Vec<AddInRecord>,
+    offers: Vec<OfferEntry>,
     sources: Vec<Source>,
     archives: Vec<ArchiveRecord>,
     loose: Vec<String>,
@@ -221,6 +218,10 @@ impl InstallIndex {
         header.readable() || self.keys.cipher_for(header).is_some()
     }
 
+    pub(crate) fn add_in_context(&self) -> (&Path, Option<&Path>, &str) {
+        (&self.game, self.documents.as_deref(), &self.options.campaign)
+    }
+
     /// Returns the package names mounted for the active campaign (e.g. `["core_ep1"]` for Awakening).
     pub(crate) fn packages(&self) -> &[String] {
         &self.packages
@@ -228,23 +229,16 @@ impl InstallIndex {
 
     /// Returns whether an add-in is installed, enabled in `AddIns.xml`, and has every copy readable.
     pub(crate) fn whole(&self, uid: &str) -> bool {
-        self.addins
-            .iter()
-            .rev()
-            .find(|item| item.uid.eq_ignore_ascii_case(uid))
-            .filter(|item| item.active())
-            .and_then(|item| item.source)
-            .is_some_and(|id| self.sources[id as usize].unreadable == 0)
+        let Some(item) = self.addins.iter().rposition(|item| item.uid.eq_ignore_ascii_case(uid)) else {
+            return false;
+        };
+        let mut folders = self.sources.iter().filter(|s| s.addin == Some(item)).peekable();
+        self.addins[item].enabled && folders.peek().is_some() && folders.all(|s| s.unreadable == 0)
     }
 
-    /// Returns all add-ins listed in `AddIns.xml`, in file order.
-    pub(crate) fn addins(&self) -> &[AddInEntry] {
+    /// The add-in manager's records, in its order (by priority).
+    pub(crate) fn addins(&self) -> &[AddInRecord] {
         &self.addins
-    }
-
-    /// Returns the number of add-ins listed in `AddIns.xml`.
-    pub(crate) fn addin_count(&self) -> u32 {
-        self.addins.len() as u32
     }
 
     /// Iterates every resource name in the index, in ASCII lower case, sorted.
@@ -304,13 +298,25 @@ impl InstallIndex {
     }
 
     /// The names whose first copy is the game's own, sorted as core's `SortFiles` sorts them (`GameOrder` with names).
-    pub(super) fn files_where(&self, wanted: impl Fn(&str) -> bool) -> Vec<&str> {
+    pub(super) fn files_where(&self, exclude_env: bool, wanted: impl Fn(&str) -> bool) -> Vec<&str> {
         let mut files: Vec<_> = self
             .resources
             .iter()
             .filter(|(name, _)| wanted(name))
             .filter_map(|(name, copies)| {
-                let copy = copies.first().filter(|copy| copy.unused == Unused::No)?;
+                let copy = copies.iter().find(|copy| {
+                    // `ResMan::ListNames` (0x004C56B0) passes over an excluded source (`ENV:`, the core's env
+                    // folder) before it takes a name.
+                    let source = &self.sources[copy.source as usize];
+                    let env = exclude_env
+                        && source.kind == SourceKind::Core
+                        && self
+                            .where_is(copy)
+                            .get(source.folder.len()..)
+                            .and_then(|tail| tail.get(..5))
+                            .is_some_and(|folder| folder.eq_ignore_ascii_case("/env/"));
+                    copy.unused == Unused::No && !env
+                })?;
                 Some((name, copy))
             })
             .collect();

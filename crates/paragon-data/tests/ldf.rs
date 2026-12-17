@@ -36,6 +36,10 @@ const UNDECLARED: &[u16] = &[
     REQUEST_TARGET,
 ];
 
+/// Registered by the exe as `IgnoreCommand` (0x00A21F90) and not declared in script.ldf: IsItemIdentified (226)
+/// through IsCreatureSkillSuccessful (232), `InitializeCommands` (0x00675210).
+const IGNORED: std::ops::RangeInclusive<u16> = 226..=232;
+
 /// Declared in script.ldf, with no handler in the exe: GetPlayerMapPatch (651) and GetPlayerMapPin (654),
 /// whose numbers `CVirtualMachineCommands::InitializeCommands` (0x00675210) never registers, so `ExecuteCommand`
 /// (0x0064DD60) ends a script calling either with -642.
@@ -56,7 +60,8 @@ fn every_function_here_is_declared_and_every_declared_one_is_here() {
             continue;
         }
         here += 1;
-        if !UNDECLARED.contains(&command) && !declared.contains_key(&i32::from(command)) {
+        if !UNDECLARED.contains(&command) && !IGNORED.contains(&command) && !declared.contains_key(&i32::from(command))
+        {
             wrong.push(format!("{command}: not in script.ldf"));
         }
     }

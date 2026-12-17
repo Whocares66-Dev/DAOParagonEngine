@@ -161,7 +161,9 @@ fn a_members_action_is_blank_not_missing() {
 #[test]
 fn the_selected_creature_has_two_names_and_the_quickbar() {
     let t = tree();
-    assert_eq!(t.get("GUI.SelectedChar.ID"), t.get("SelectedChar.ID"));
+    for path in ["GUI.SelectedChar.ID", "SelectedChar.ID"] {
+        assert_eq!(t.get(path).as_deref(), Some("4"), "{path}");
+    }
     assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.0").as_deref(), Some("11106"));
     assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.1").as_deref(), Some("0"));
     assert_eq!(
@@ -184,6 +186,15 @@ fn with_second_member(mut t: Tree) -> Tree {
         ..Member::default()
     });
     t
+}
+
+/// GetAbilityAttributes 0x00714570 resolves the requested token path (0x005C6C80).
+/// The three named lists registered at 0x0071AB10 do not supply a fallback for unknown names.
+#[test]
+fn unknown_ability_chain_has_no_entry() {
+    let mut t = tree();
+    t.chains.insert(3, vec![ChainView::default()]);
+    assert!(t.chain("Unknown", 0).is_none());
 }
 
 /// 0x0071AB10 files the party data's +0 (the bar's lock) under each creature's Stats as `QuickbarLocked`
@@ -240,7 +251,7 @@ fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name
     t.chains.insert(1, vec![chain(10, 1)]);
     t.chains.insert(2, vec![chain(20, 2)]);
     t.chains.insert(3, vec![chain(30, 3)]);
-    assert_eq!(t.chain("Unknown", 0).unwrap().name, "a30");
+    assert!(t.chain("Unknown", 0).is_none());
     assert_eq!(t.get("GUI.SelectedChar.Stats.Unknown.0.DisplayState"), None);
     let lists = [
         ("TalentChains", "a10", "1"),
@@ -248,6 +259,7 @@ fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name
         ("SkillChains", "a30", "3"),
     ];
     for (list, name, state) in lists {
+        assert_eq!(t.chain(list, 0).unwrap().name, name);
         let at = format!("GUI.SelectedChar.Stats.{list}.0");
         assert_eq!(
             t.get(&format!("{at}.AbilityTemplate.Name")).as_deref(),

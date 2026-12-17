@@ -70,7 +70,7 @@ pub(crate) struct SelectionRing {
     located: bool,
 }
 
-/// `CCCreature::SetLocation` (0x006B6BC0) told on a creature ([`Located`]): the rings of its drawings marked for
+/// Part of `CCCreature::SetLocation` (0x006B6BC0), told on a creature ([`Located`]): the rings of its drawings marked for
 /// [`selection_rings`] to place the held row again (0x006B6DE3) at the rings' point of the frame. A drawing with no
 /// ring state yet is passed over, as the rings pass over a creature they meet first.
 pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut rings: Query<&mut SelectionRing>) {
@@ -263,7 +263,7 @@ pub(crate) fn ring_creatures(
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
         && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,
-            camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
+            camera.is_some_and(|c| c.is_on() && c.controller.is_tactical_view()),
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
@@ -308,7 +308,7 @@ pub(crate) fn ring_creatures(
             // (0x0064B900) is not part of it. A group not given is the constructor's -1 (0x00699670). Core keeps the
             // byte (`cache_hostility`).
             hostile: c.hostility.is_hostile,
-            in_combat: c.combat.is_in_combat(),
+            in_combat: c.combat.state().is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on
             // the one before.
@@ -358,10 +358,9 @@ pub(crate) fn aim_ring(
         *placed = None;
     }
     let Some(mark) = wanted else { return };
-    let rotation = mark
-        .direction
-        .filter(|d| *d != Vec2::ZERO)
-        .map_or(Quat::IDENTITY, |d| Quat::from_rotation_z((-d.x).atan2(d.y)));
+    let rotation = mark.direction.filter(|d| *d != Vec2::ZERO).map_or(Quat::IDENTITY, |d| {
+        Quat::from_rotation_z(f64::from(-d.x).atan2(f64::from(d.y)) as f32)
+    });
     if let Some((_, anchor, _, _)) = *placed {
         if let Ok(mut place) = anchors.get_mut(anchor)
             && (place.translation != mark.at || place.rotation != rotation)

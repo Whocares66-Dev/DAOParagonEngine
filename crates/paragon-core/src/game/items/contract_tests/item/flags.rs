@@ -400,7 +400,7 @@ impl Change {
                 let p = &mut t.data(b).props;
                 (p.properties, p.powers, p.property_effects) = (vec![PROPERTY], vec![POWER], vec![-1]);
             }
-            Self::Repair => t.data(b).damaged = true,
+            Self::Repair => t.data(b).damaged = 1,
             Self::PropertyAdded | Self::Damaged => {}
         }
     }
@@ -498,7 +498,7 @@ fn a_worn_item_set_damaged_by_a_script_is_left_as_it_is() {
     let sword = b.create("sword", c, 1);
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.call(c, SET_ITEM_DAMAGED, &[O(sword), I(1)]);
-    assert!(!b.data(sword).damaged);
+    assert_eq!(b.data(sword).damaged, 0);
 }
 
 /// A case of a repair message: whether the item was damaged.
@@ -525,9 +525,9 @@ fn a_repair_message_mends_the_item_and_clicks() {
     for Repair { case, damaged } in cases {
         let mut b = bench();
         let sword = b.loose("sword");
-        b.data(sword).damaged = damaged;
+        b.data(sword).damaged = damaged.into();
         let moved = b.with(|f| crate::game::items::repair_item_gui(f.game.world, sword));
-        assert!(!b.data(sword).damaged, "{case}");
+        assert_eq!(b.data(sword).damaged, 0, "{case}");
         assert_eq!(
             (moved.done, moved.sound_row, moved.flash_full),
             (true, Some(crate::game::items::REPAIR_SOUND_ROW), false),
@@ -901,7 +901,7 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
         crate::game::items::inventory::put_in(&mut f.game, other, theirs);
     });
     for c in [hero, other] {
-        crate::world::creature::restore_state::restore_state(&mut b.w, c);
+        crate::world::creature::restore_state::restore_state(&mut b.w, &crate::test_support::Tables::NONE, c);
     }
     assert!(b.data(worn).droppable && b.data(packed).droppable);
     assert!(!b.data(theirs).droppable);

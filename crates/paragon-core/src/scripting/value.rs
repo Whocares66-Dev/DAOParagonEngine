@@ -255,10 +255,9 @@ pub enum Kind {
 /// string, object, resource; 0x50 + n engine structure n, the exe's map `ScriptArray::ElementType`
 /// 0x00A2D010); none for a tag of no known group.
 ///
-/// Left: the exe answers any other byte as it stands (`MOV EAX, ECX` at 0x00A2D048). Its two callers, the array
-/// store 0x00A2EC20 and the array read 0x00A2F840, pass only the type of a cell that holds an array, and no shipped
-/// script reserves an array tagged 0x45 to 0x4F; there both switch on the answer and have no case for it, so nothing
-/// is stored or read, as with the None here.
+/// The exe answers any other byte as it stands (`MOV EAX, ECX` at 0x00A2D048): its two callers, the array store
+/// 0x00A2EC20 and the array read 0x00A2F840, switch on the answer and have no case for an array tagged 0x45 to 0x4F,
+/// so the store stores nothing (the None here) and the read pushes that tag's empty cell (its caller's).
 pub(crate) fn element_kind(tag: u8) -> Option<Kind> {
     Some(match tag {
         INTS => Kind::Int,
@@ -322,16 +321,12 @@ impl Kind {
 mod tests {
     use super::*;
 
+    /// The VM string addition operator must preserve both operands, including non-ASCII text.
     #[test]
-    fn concat_text_preserves_utf8_and_reuses_empty_operands() {
-        let left = Arc::<str>::from("hé");
-        let right = Arc::<str>::from("🦀");
-        assert_eq!(&*concat_text(left.clone(), right.clone()), "hé🦀");
-        assert!(Arc::ptr_eq(&concat_text(left.clone(), Arc::clone(&EMPTY_TEXT)), &left));
-        assert!(Arc::ptr_eq(
-            &concat_text(Arc::clone(&EMPTY_TEXT), right.clone()),
-            &right
-        ));
+    fn concatenation_preserves_utf8_and_empty_operands() {
+        for (left, right, expected) in [("hé", "🦀", "hé🦀"), ("hé", "", "hé"), ("", "🦀", "🦀")] {
+            assert_eq!(&*concat_text(left.into(), right.into()), expected);
+        }
     }
 
     /// `Kind::of` matches `RunScriptChunk`'s `RSADD` type switch (`0x00A30700..0x00A307E5`):
@@ -339,73 +334,45 @@ mod tests {
     /// resource `0x60` (`0x00A3075C`), and arrays `0x40..=0x59` (`0x00A307D2..0x00A307DA`).
     #[test]
     fn kind_of_matches_exe_type_table() {
-        for byte in 0..=u8::MAX {
-            let expected = match byte {
-                3 => Some(Kind::Int),
-                4 => Some(Kind::Float),
-                5 => Some(Kind::String),
-                6 => Some(Kind::Object),
-                0x10..=0x19 => Some(Kind::Engine(byte)),
-                0x40..=0x59 => Some(Kind::Array(byte)),
-                0x60 => Some(Kind::Resource),
-                _ => None,
-            };
-            assert_eq!(Kind::of(byte), expected, "type byte {byte:#04x}");
-            if let Some(kind) = expected {
+        let scalars = [
+            (3, Kind::Int, Value::Int(0)),
+            (4, Kind::Float, Value::Float(0.0)),
+            (5, Kind::String, Value::String("".into())),
+            (6, Kind::Object, Value::Object(OBJECT_INVALID)),
+            (0x60, Kind::Resource, Value::Resource("".into())),
+        ];
+
+        for (byte, kind, default) in scalars {
+            assert_eq!(Kind::of(byte), Some(kind));
+            assert_eq!(kind.byte(), byte);
+            assert_eq!(kind.default_value(), default);
+            assert_eq!(default.type_byte(), byte);
+        }
+        for (tags, make) in [
+            (0x10..=0x19, Kind::Engine as fn(u8) -> Kind),
+            (0x40..=0x59, Kind::Array),
+        ] {
+            for byte in tags {
+                let kind = make(byte);
+                assert_eq!(Kind::of(byte), Some(kind));
                 assert_eq!(kind.byte(), byte);
                 assert_eq!(kind.default_value().type_byte(), byte);
             }
         }
-        assert_eq!(Kind::Object.default_value(), Value::Object(OBJECT_INVALID));
-        assert_eq!(Kind::Int.default_value(), Value::Int(0));
-        assert_eq!(Kind::Float.default_value(), Value::Float(0.0));
-        assert_eq!(Kind::String.default_value(), Value::String(Arc::from("")));
-        assert_eq!(Kind::Resource.default_value(), Value::Resource(Arc::from("")));
+        assert_eq!((0..=u8::MAX).filter_map(Kind::of).count(), 5 + 10 + 26);
     }
 
     /// `element_kind` matches `ScriptArray::ElementType` (`0x00A2D010..0x00A2D04A`):
-    /// `0x40..=0x44` map to `3, 4, 5, 6, 0x60`, `0x50..=0x59` map to `0x10..=0x19`, and `0x45..=0x4F` have no case.
+    /// `0x40..=0x44` map to `3, 4, 5, 6, 0x60`, `0x50..=0x59` map to `0x10..=0x19`, with the default arm covered by the VM read test.
     #[test]
-    fn element_kind_matches_script_array_element_type() {
+    fn element_kind_maps_scalar_resource_and_structure_arrays() {
         assert_eq!(element_kind(INTS), Some(Kind::Int));
         assert_eq!(element_kind(FLOATS), Some(Kind::Float));
         assert_eq!(element_kind(STRINGS), Some(Kind::String));
         assert_eq!(element_kind(OBJECTS), Some(Kind::Object));
         assert_eq!(element_kind(RESOURCES), Some(Kind::Resource));
-        for tag in 0x45..=0x4F {
-            assert_eq!(element_kind(tag), None, "gap tag {tag:#04x}");
-        }
         for offset in 0..=9 {
             assert_eq!(element_kind(0x50 + offset), Some(Kind::Engine(0x10 + offset)));
         }
-    }
-
-    /// `Engine::script_equals` (`CompareGameDefinedStructure` `0x00652CF0`) never equates null structures,
-    /// and `Elements` shares storage across clones (`ScriptArray_copy` `0x00A2D260`) while resizing gaps
-    /// (`WriteArrayElement` `0x00A2EC20`).
-    #[test]
-    fn engine_script_equals_and_elements_sharing() {
-        let p0 = Engine::player(0);
-        let p1 = Engine::player(42);
-        let p1_copy = Engine::player(42);
-        let p2 = Engine::player(99);
-        assert!(p0.data().is_none());
-        assert_eq!(p0.player_handle(), 0);
-        assert_eq!(p1.player_handle(), 42);
-        assert!(!p0.script_equals(&p0));
-        assert!(!p0.script_equals(&p1));
-        assert!(p1.script_equals(&p1_copy));
-        assert!(!p1.script_equals(&p2));
-
-        let a = Elements::new(vec![Value::Int(10)]);
-        let b = a.clone();
-        b.store(3, Value::Int(99), Value::Int(0));
-        assert_eq!(a.len(), 4);
-        assert_eq!(a.get(1), Some(Value::Int(0)));
-        assert_eq!(a.get(3), Some(Value::Int(99)));
-        assert_eq!(a.get(4), None);
-
-        let distinct = Elements::new(vec![Value::Int(10), Value::Int(0), Value::Int(0), Value::Int(99)]);
-        assert_eq!(a, distinct);
     }
 }

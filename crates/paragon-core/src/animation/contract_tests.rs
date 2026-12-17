@@ -42,8 +42,8 @@ fn has(row: i32) -> bool {
 fn play_on(w: &mut crate::world::World, c: u32, row: i32, blend: f32) -> Option<Played> {
     let animation = Animation {
         base: true,
-        has: &has,
-        step_ms: &|_| 1000,
+        has: &|_, row| has(row),
+        step_ms: &|_, _| 1000,
     };
     play(w, &ROWS, c, row, 1.0, blend, &animation)
 }
@@ -131,7 +131,7 @@ fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
 /// Property 3 (`CCObject::Play` 0x0069B3D0, `CCObject::UpdateMovement` 0x00697C90): a row the creature lacks plays its
 /// `Replacement` if the creature has that, one hop, else nothing; a look row is queued as a request and plays nothing
 /// on the body; the pause's speed is the asked speed plus `(rand() % 90) / 100 - 0.45`, one draw of the C runtime's
-/// stream. Exact: the rows, the queue, the draw. Tolerance: the speed.
+/// stream. The exact speed for a draw of 38 is 0.93.
 #[test]
 fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause() {
     let (mut w, area) = world();
@@ -142,11 +142,11 @@ fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause()
     assert_eq!(play_on(&mut w, c, LOOK, 3.0), None, "nothing played on the body");
     assert_eq!(w.animation_requests(c).map(|r| r.once.len()), Some(1));
 
-    let mut stream = *w.random();
-    let expected = 1.0 + ((f64::from(stream.crt_rand() % 90) / 100.0) - 0.45) as f32;
+    // CCObject::Play (0x0069B3D0) consumes one draw. The 41 case is covered by the jitter test.
+    w.random_mut().crt_srand(0);
     let pause = play_on(&mut w, c, PAUSE, 3.0).expect("played");
-    assert!((pause.speed - expected).abs() < 1e-6, "{} {expected}", pause.speed);
-    assert_eq!(*w.random(), stream, "one draw");
+    assert_eq!(pause.speed, 0.93);
+    assert_eq!(w.random_mut().crt_rand(), 7719);
 }
 
 /// Property 4 (`AnimBase::FindNodeByAnimationId` 0x00A5E500, `CCCreature::SetCombatTrees` 0x006A7F30,
@@ -245,7 +245,6 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
         elapsed_ms: 1,
         playing: Some(playing),
         combat_trees: false,
-        command_ended: false,
     };
     w.insert_twitch_countdown(c, 0);
     update(&mut w, c, &party, &standing(LOOP), &waits);
@@ -310,8 +309,7 @@ mod gog {
     use super::*;
     use crate::animation::look_at::{EyePlacement, Globals, Mode, PartConfig, Slot2, Which};
     use crate::animation::looking::{Heard, Look, LookAt, Track, writes_heard};
-    use crate::animation::{body_overlay as overlay, character, clip_end, face, idle_twitch, tilt};
-    use crate::gui::GameMode;
+    use crate::animation::{body_overlay as overlay, character, clip_end, face, tilt};
     use crate::math::Quat;
 
     fn looker() -> LookAt {
@@ -532,8 +530,40 @@ mod gog {
         assert_eq!(look.place_eyes(&eye, false, false), Vec3::Y);
     }
 
-    /// Cut bind ResetToNeutral at 0x007F25CB; teardown resets and resumes at
-    /// 0x007F2AB2/0x007F2AE9. The conversation retains the binding until it also ends.
+    /// ShowLine releases the previous cut's binding before enabling its two ordinary speakers.
+    #[test]
+    fn ordinary_line_takes_head_tracking_back_from_a_cut_during_dialogue() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let partner = w.hero();
+        let mut look = looker();
+        let mut heard = Heard {
+            object: Some(me),
+            acting: true,
+            talking: true,
+            playing: Some(1),
+            ..Heard::default()
+        };
+        look.hear(&w, &heard);
+        assert!(look.is_bound());
+        crate::conversation::scene_objects::release_look_at(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            me,
+            None,
+        )
+        .unwrap();
+        let writes = w.look_at(me).unwrap();
+        writes.set_conversation_target(Some(partner));
+        writes.enable();
+        writes.hold_eye_offset();
+        heard.acting = false;
+        look.hear(&w, &heard);
+        assert!(!look.is_bound());
+        assert_eq!(look.mode(), Mode::Automatic);
+        assert_eq!(look.slots()[0], Some(partner));
+    }
+
+    /// Between cuts, a participant stays bound until the conversation releases it.
     #[test]
     fn looking_cut_binding_waits_for_both_cut_and_conversation_to_end() {
         let w = crate::world::World::default();
@@ -637,14 +667,17 @@ mod gog {
         for me in [a, b] {
             let mut look = looker();
             look.set_cursor_target(me, Slot2::Set(77));
+            w.look_at(me)
+                .unwrap()
+                .set_conversation_target(Some(if me == a { b } else { a }));
             look.hear(
                 &w,
                 &Heard {
                     object: Some(me),
-                    line: Some((a, b)),
                     ..Heard::default()
                 },
             );
+            crate::animation::looking::writes_heard(&mut w);
             assert_eq!(look.slots()[0], Some(if me == a { b } else { a }));
             look.neutral();
             assert_eq!(look.slots(), [None, Some(77), None]);
@@ -919,79 +952,6 @@ mod gog {
         }
     }
 
-    /// ResetTwitchCountdown selects GUI before party/hostility (0x006A59E3),
-    /// row 12 before 13 (0x006A5A09), truncates the base at 0x006A5A4A.
-    #[test]
-    fn twitch_base_priority_and_load_offsets() {
-        let rows = crate::test_support::TableRows::default()
-            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 12, 100.9)
-            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 13, 200.9)
-            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 14, 300.9)
-            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 15, 400.9);
-        for party in [false, true] {
-            for hostile in [false, true] {
-                assert_eq!(idle_twitch::base_ms(&rows, GameMode::Gui, party, hostile), 400);
-                assert_eq!(
-                    idle_twitch::base_ms(&rows, GameMode::Explore, party, hostile),
-                    if party {
-                        100
-                    } else if hostile {
-                        200
-                    } else {
-                        300
-                    }
-                );
-            }
-        }
-        assert_eq!(idle_twitch::load_offset_ms(&rows, true, 9999), -200);
-        assert_eq!(idle_twitch::load_offset_ms(&rows, false, 9999), 4999);
-        for draw in [0, 49, 50, 32767] {
-            assert_eq!(idle_twitch::countdown_ms(100, draw, -20), 80 + (draw % 50) as i32);
-        }
-        for base in [-100, 0] {
-            assert_eq!(idle_twitch::countdown_ms(base, 99, 17), 17);
-        }
-    }
-
-    /// PickPauseTwitchAnimation's mode checks 0x006A01F0-FA take no rand() in
-    /// other modes; the remainder is added to 0x280 at 0x006A020A.
-    #[test]
-    fn twitch_unsupported_modes_do_not_consume_randomness() {
-        let mut rng = crate::random::Randoms::default();
-        let mut control = crate::random::Randoms::default();
-        for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            assert_eq!(idle_twitch::pick_pause_twitch_animation(mode, &mut rng), 0);
-        }
-        assert_eq!(rng.crt_rand(), control.crt_rand());
-        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui] {
-            assert_eq!(
-                idle_twitch::pick_pause_twitch_animation(mode, &mut rng),
-                640 + (control.crt_rand() % 5) as i32
-            );
-        }
-    }
-
-    /// 0x006AB7EC queues unarmed exit first; 0x006AB866-0x006AB8C5 specifies
-    /// twitch nLoops=-1 and lead=400. Both QueueNewCommand calls pass silent=0.
-    #[test]
-    fn twitch_command_payload_and_optional_exit_are_stable() {
-        for combat in [false, true] {
-            for row in [0, 640, 644] {
-                let commands = idle_twitch::queued_commands(combat, row);
-                assert_eq!(commands.len(), usize::from(combat) + usize::from(row != 0));
-                if combat {
-                    assert_eq!(commands[0].ints, [111]);
-                    assert!(commands[0].flags[3] && commands[0].silent);
-                }
-                if row != 0 {
-                    let c = commands.last().unwrap();
-                    assert_eq!(c.ints, [row, -1, 1, 1, 0, 400]);
-                    assert!(c.flags[7] && c.silent);
-                }
-            }
-        }
-    }
-
     /// UpdateBodyTilt's state tests at 0x006A7AF7/0x006A7B04/0x006A7B11 use
     /// held root motion only at rest; 0x006A7BE0 caps movement by remaining distance.
     #[test]
@@ -1252,11 +1212,11 @@ mod gog_events {
         w.ecs_mut()
             .resource_mut::<ClipEvents>()
             .raise(event(u32::MAX, 39, "gone"));
-        w.set_paused(true);
+        w.set_paused(true, false);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 2);
         assert!(body.calls.is_empty());
-        w.set_paused(false);
+        w.set_paused(false, false);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 0);
     }

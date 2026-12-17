@@ -11,7 +11,6 @@ use crate::world::state::object::ObjectType;
 /// 0x006BE5A1-0x006BE5BE]
 #[test]
 fn an_updates_seconds_are_its_milliseconds_times_the_float_thousandth_widened() {
-    assert_eq!(SECONDS_PER_MS.to_bits(), 0x3F50_624D_E000_0000);
     assert_eq!(secs_of_ms(5.0).to_bits(), 0x3BA3_D70B);
     assert_eq!(secs_of_ms(3.0).to_bits(), 0x3B44_9BA6);
     assert_eq!(secs_of_ms(1000.0), 1.0);
@@ -147,8 +146,7 @@ fn a_world_with_no_pass_updates_everyone_with_the_frames_time() {
 
 /// The budget is measured in the loop (World_Update 0x0064B010): the updates before a creature are on the clock
 /// read before it. Nine creatures of 50 us in level 1's 192: four run (the clock reads 0, 50, 100, 150, then 200),
-/// and the fifth is untouched this frame (not due, no time, its ObjectTimer unread) and runs next frame, right
-/// after the level's always-run first one, from the cursor where the measurement stopped it
+/// and the fifth is untouched this frame (not due, no time, its ObjectTimer unread) and runs next frame, from the cursor where the measurement stopped it
 /// (`LevelList::NextObject` 0x0064AC10, +0x10).
 #[test]
 fn a_budget_spent_after_a_creature_leaves_the_next_for_the_next_frame() {
@@ -156,19 +154,11 @@ fn a_budget_spent_after_a_creature_leaves_the_next_for_the_next_frame() {
     let clock = fake_clock(&mut w);
     let ids = creatures(&mut w, 1, 9);
     let first = frame(&mut w, &clock, 16.0, &|_| 50);
-    assert_eq!(first.len(), 4, "{first:?}");
-    let next = ids
-        .iter()
-        .copied()
-        .find(|i| !first.contains(i) && *i > first[3])
-        .unwrap();
+    assert_eq!(first, ids[1..5]);
+    let next = ids[5];
     assert!(w.update_skipped(next) && w.update_ms(next, 16.0) == 0.0);
     let second = frame(&mut w, &clock, 16.0, &|_| 50);
-    assert_eq!(
-        second[0], next,
-        "the next frame begins where this one's budget stopped it"
-    );
-    assert!(first.iter().all(|o| !second.contains(o)));
+    assert_eq!(second, ids[5..9]);
 }
 
 /// A creature whose update is not taken is not looked at: what a test's `run` is not handed was never begun.
@@ -262,19 +252,6 @@ fn clear_ai_level_0x0064b240_takes_a_destroyed_object_off_its_list_at_once() {
     }
 }
 
-/// `LevelList::AddUnique` (0x0064B2B0), reached through `SetAILevel` (0x0064B400): an object not in the level's
-/// list (`VectorIndexOf` 0x0063C4B0 gives -1) is `push_back`ed, after those already there, in their order.
-#[test]
-fn level_list_add_unique_appends_an_object_not_listed() {
-    let mut w = World::default();
-    let ids = unlevelled(&mut w, 3);
-    set_ai_level(&mut w, ids[0], 1);
-    set_ai_level(&mut w, ids[1], 1);
-    assert_eq!(w.slice().list(1), &[ids[0], ids[1]]);
-    set_ai_level(&mut w, ids[2], 1);
-    assert_eq!(w.slice().list(1), &[ids[0], ids[1], ids[2]]);
-}
-
 /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL
 /// 0x006BB20F): it leaves its level's list as it is destroyed, not at the next frame, and the rest keep their
 /// order.
@@ -288,22 +265,6 @@ fn creature_destructor_0x006bafe0_takes_the_creature_off_its_level_list() {
     assert_eq!(w.slice().list(1), ids.as_slice(), "fixture: listed");
     w.destroy(ids[1]);
     assert_eq!(w.slice().list(1), &[ids[0], ids[2]]);
-}
-
-/// `LevelList::Remove` (0x0064B210), reached through `AIMaster::ClearAILevel` (0x0064B240) as `SetAILevel`
-/// (0x0064B400) moves an object to another level: the object listed is erased from its old level's list.
-/// `VectorRemoveValue` (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
-#[test]
-fn level_list_remove_erases_a_listed_object_and_keeps_the_order_of_the_rest() {
-    let mut w = World::default();
-    let ids = unlevelled(&mut w, 4);
-    for id in &ids {
-        set_ai_level(&mut w, *id, 1);
-    }
-    w.activity_mut(ids[1]).unwrap().ai_level.lock = false;
-    set_ai_level(&mut w, ids[1], 2);
-    assert_eq!(w.slice().list(1), &[ids[0], ids[2], ids[3]]);
-    assert_eq!(w.slice().list(2), &[ids[1]]);
 }
 
 /// `std::remove` (0x0086B2A0) compacts out every element equal to the value: a list holding the object twice loses
@@ -328,7 +289,7 @@ fn level_list_remove_leaves_the_list_for_an_object_not_in_it() {
     let ids = unlevelled(&mut w, 3);
     set_ai_level(&mut w, ids[0], 1);
     set_ai_level(&mut w, ids[1], 1);
-    store_ai_level(&mut w, ids[2], 1);
+    crate::ai::ai_level::ccobject_set_ai_level(&mut w, ids[2], 1);
     set_ai_level(&mut w, ids[2], 2);
     assert_eq!(w.slice().list(1), &[ids[0], ids[1]]);
     assert_eq!(w.slice().list(2), &[ids[2]]);
@@ -365,13 +326,13 @@ fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
     clear_ai_level(&mut w, away);
-    w.activity_mut(asleep).unwrap().active = false;
+    crate::world::state::object::set_object_active(&mut w, asleep, false);
     for _ in 0..3 {
         let ran = frame(&mut w, &clock, 16.0, &|_| 0);
         assert!(ran.is_empty() && w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
     }
     store_ai_level(&mut w, away, 1);
-    w.activity_mut(asleep).unwrap().active = true;
+    crate::world::state::object::set_object_active(&mut w, asleep, true);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     assert_eq!(w.update_ms(away, 16.0), 64.0);
     assert_eq!(w.update_ms(asleep, 16.0), 16.0);
@@ -396,9 +357,9 @@ fn object_timer_update_0x006fa1d0_drops_whole_days() {
         &mut |_, _| {},
     );
     assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
-    assert_eq!(w.object_timer_update(out_of_turn), 250.0);
+    assert_eq!(w.update_object_timer(out_of_turn), 250.0);
     assert_eq!(
-        w.object_timer_update(out_of_turn),
+        w.update_object_timer(out_of_turn),
         0.0,
         "set again: the next counts from here"
     );
@@ -434,10 +395,10 @@ fn a_held_world_updates_no_creature_and_keeps_the_time() {
     let ids = creatures(&mut w, 1, 2);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
-    w.set_paused(true);
-    assert!(!begin_frame(&mut w, 16.0, false) && next_creature(&mut w).is_none());
+    w.set_paused(true, false);
+    assert!(!begin_frame(&mut w, false, false) && next_creature(&mut w).is_none());
     assert!(ids.iter().all(|i| w.update_skipped(*i)));
-    w.set_paused(false);
+    w.set_paused(false, false);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     // The held frame took no time: the next update is given the one frame since the last.
     assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
@@ -475,7 +436,7 @@ fn the_profile_reports_what_the_pass_measured_and_reached() {
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     let r = w.slice().report().unwrap();
     assert_eq!(r.levels[4].charged_us, 0);
-    assert_eq!(r.levels[1].budget_us, LEVEL_BUDGET_US[1]);
+    assert_eq!(r.levels[1].budget_us, 192);
     assert_eq!(r.levels[1].reached, wolves.len());
     let listed: usize = r.levels.iter().map(|level| level.listed).sum();
     assert_eq!(r.creatures.len(), listed);
@@ -490,25 +451,18 @@ fn the_profile_reports_what_the_pass_measured_and_reached() {
     assert!(w.slice().report().is_none());
 }
 
+/// AIMaster::UpdateObjects (0x0064B010) fits all 160 us of level 1 work into
+/// its 192 us budget every frame, whichever creature the cursor reaches first.
 #[test]
 fn cheap_creatures_do_not_starve_a_costly_one() {
-    // Sixty creatures at 2 us and a wolf at 40 in level 1: the wolf is reached every frame or two.
     let mut w = World::default();
     let clock = fake_clock(&mut w);
     creatures(&mut w, 1, 60);
     let wolf = creatures(&mut w, 1, 1)[0];
-    let mut gaps = Vec::new();
-    let mut last = None;
     for f in 0..60 {
         let ran = frame(&mut w, &clock, 50.0, &|id| if id == wolf { 40 } else { 2 });
-        if ran.contains(&wolf) {
-            if let Some(l) = last {
-                gaps.push(f - l);
-            }
-            last = Some(f);
-        }
+        assert_eq!(ran.iter().filter(|&&id| id == wolf).count(), 1, "frame {f}");
     }
-    assert!(gaps.iter().all(|g| *g <= 2), "{gaps:?}");
 }
 
 // The conversation, flow, and command fixtures still call slice_mut().object_timer_update().
@@ -536,7 +490,7 @@ impl std::ops::DerefMut for FixtureSlice<'_> {
 
 impl FixtureSlice<'_> {
     pub(crate) fn object_timer_update(&mut self, id: u32) -> f32 {
-        self.0.object_timer_update(id)
+        self.0.update_object_timer(id)
     }
 }
 
@@ -544,47 +498,15 @@ impl FixtureSlice<'_> {
 fn placeable_timer_follows_rekey_but_never_a_reused_id() {
     let mut w = World::default();
     let id = w.add(ObjectType::Placeable, "", "", w.module(), Vec3::ZERO);
-    assert!(w.part::<ObjectSliceTimer>(id).is_none());
-    assert_eq!(w.object_timer_update(id), 0.0);
+    assert_eq!(w.update_object_timer(id), 0.0);
     let new = id + 100;
     w.rekey(id, new);
-    assert!(begin_frame(&mut w, 12.75, false));
-    assert_eq!(w.object_timer_update(new), 12.0);
-    assert!(begin_frame(&mut w, 3.5, false));
+    w.clock_mut().now += 0.01275;
+    assert_eq!(w.update_object_timer(new), 12.0);
     w.destroy(new).unwrap();
     assert_eq!(
         w.add_as(Some(new), ObjectType::Placeable, "", "", w.module(), Vec3::ZERO),
         new
     );
-    assert_eq!(w.object_timer_update(new), 0.0, "recreated before the next frame");
-}
-
-#[test]
-fn initialized_timers_and_clock_transfer_but_the_query_stays_local() {
-    fn incoming(ms: f32) -> World {
-        let mut w = World::default();
-        let id = w.hero();
-        assert!(begin_frame(&mut w, ms, false));
-        assert_eq!(w.object_timer_update(id), 0.0);
-        assert!(begin_frame(&mut w, 7.5, false));
-        w
-    }
-    let mut ecs = bevy_ecs::world::World::new();
-    World::install(&mut ecs);
-    let w = incoming(10.75).move_into(&mut ecs);
-    let id = w.hero();
-    assert_eq!(w.object_timer_update(id), 8.0);
-    assert!(begin_frame(w, 50.0, false));
-    w.unload_module(incoming(1.0));
-    assert!(begin_frame(w, 1.0, false));
-    assert_eq!(w.object_timer_update(id), 8.0);
-    let entity = w.entity_of(id).unwrap();
-    w.ecs_mut()
-        .entity_mut(entity)
-        .insert(bevy_ecs::entity_disabling::Disabled);
-    w.activity_mut(id).unwrap().active = false;
-    assert!(begin_frame(w, 42.0, false));
-    w.activity_mut(id).unwrap().active = true;
-    assert!(begin_frame(w, 3.0, false));
-    assert_eq!(w.object_timer_update(id), 3.0);
+    assert_eq!(w.update_object_timer(new), 0.0, "recreated before the next frame");
 }

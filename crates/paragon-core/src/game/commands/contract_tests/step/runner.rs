@@ -148,6 +148,50 @@ fn the_runner_calls_the_lists_front_for_the_steps_time() {
     }
 }
 
+/// RunCurrentCommand (0x0073CB60) spends start delay independently of elapsed time.
+#[test]
+fn a_loaded_delay_ages_before_its_handler_runs_and_survives_a_resave() {
+    use crate::game::carry_out::sub_actions::loaded;
+    use crate::game::commands::{SUBACTION_WAIT, Subaction};
+    let command = CommandData {
+        kind: WAIT,
+        ..Default::default()
+    };
+    let record = Subaction {
+        kind: SUBACTION_WAIT,
+        delay_ms: 150,
+        elapsed_ms: 25,
+        length_ms: 500,
+        last_ms: 15,
+        ..Default::default()
+    };
+    let mut s = scripted(loaded(&command, vec![record]), vec![Answer::GoingOn]);
+    let object = s.object;
+    run_current_command(&mut s, object, 50);
+    assert!(s.ran.is_empty());
+    let saved = s.world.orders(object).unwrap().sub_actions.saved(&command);
+    assert_eq!(
+        (saved[0].delay_ms, saved[0].elapsed_ms, saved[0].last_ms),
+        (100, 25, 15)
+    );
+    run_current_command(&mut s, object, 125);
+    assert_eq!(s.ran, [(SUBACTION_WAIT, 50)]);
+}
+
+#[test]
+fn queued_delays_age_while_the_front_step_is_running() {
+    let mut later = wait_step(500, 500);
+    later.record.delay_ms = 120;
+    let mut s = scripted(
+        vec![nearly_out(350), later],
+        vec![Answer::GoingOn, Answer::Done, Answer::GoingOn],
+    );
+    let object = s.object;
+    run_current_command(&mut s, object, 100);
+    run_current_command(&mut s, object, 100);
+    assert_eq!(s.ran, [(36, 450), (36, 500), (36, 50)]);
+}
+
 /// If a command is cleared while one of its sub-actions runs, then the runner shall immediately stop, the command ended
 /// once by the clear, and call nothing more of its list. [RunCurrentCommand 0x0073CB60 at 0x0073CC4B..0x0073CC5A;
 /// ReleaseSubActions 0x00745B10]
@@ -181,7 +225,7 @@ fn a_command_cleared_under_a_run_ends_once_and_the_runner_stops() {
 fn a_soft_clear_reads_the_running_sub_action_or_else_the_front() {
     let mut running = SubActionList::of(vec![draw_step(), wait_step(0, 0)]);
     assert!(
-        running.take_front().is_some_and(|e| e.uninterruptible),
+        running.take_ready(&mut 0, 1).is_some_and(|(_, e)| e.uninterruptible),
         "the draw is running"
     );
     #[rustfmt::skip]
@@ -273,12 +317,11 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         ability: 3,
         target: 7,
         point: Vec3::ZERO,
-        seen: Vec3::ZERO,
         vector: Vec3::ZERO,
         item: OBJECT_INVALID,
         row: crate::game::combat::ability::AbilityRow::default(),
         reach: Some(1.0),
-        melee: false,
+        melee: true,
         loop_anim: None,
         flight: None,
         stance: None,
@@ -289,39 +332,42 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: crate::game::approach::Approach::default(),
+        timeout: None,
         phase: crate::game::cast::use_ability::CastPhase::Approach,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
     };
     let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {
         steps.iter().map(|e| (e.action.number(), e.uninterruptible)).collect()
     };
+    let start = |casting: Casting| -> Vec<Entry> {
+        crate::game::carry_out::use_approach(&casting)
+            .map(Entry::giving_way)
+            .into_iter()
+            .chain(UseAbility::started(casting))
+            .collect()
+    };
     assert_eq!(
-        bytes(&UseAbility::started(casting)),
+        bytes(&start(casting.clone())),
         [(4, false), (39, false), (50, false)],
         "the start's"
     );
     assert_eq!(
-        bytes(&UseAbility::queued_by_pending(casting)),
+        bytes(&UseAbility::queued_by_pending(casting.clone())),
         [(7, true), (8, true)],
         "the pending step's"
     );
-    let mut unread = casting;
+    let mut unread = casting.clone();
     unread.row.conjure_unread = true;
     assert_eq!(
-        bytes(&UseAbility::started(unread)),
+        bytes(&start(unread)),
         [(4, false), (39, false)],
         "no pending step without a conjure column"
     );
-    assert!(SubActionList::of(UseAbility::started(casting)).front_gives_way());
+    assert!(SubActionList::of(start(casting.clone())).front_gives_way());
     assert!(!SubActionList::of(UseAbility::queued_by_pending(casting).to_vec()).front_gives_way());
 }
 

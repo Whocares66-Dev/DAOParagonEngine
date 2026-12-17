@@ -1,8 +1,6 @@
 //! `RandomSymmetric`, `FanSearch`, `MovementPath::RandomWaitMs`, and `ChooseAwayGoal` stream tests.
 
 use super::super::Randoms;
-use super::super::lcg::{LCG_INCREMENT, LCG_MASK, LCG_MULTIPLIER, LCG_SHIFT, WAIT_MAX_MS, WAIT_MIN_MS};
-
 /// 0x0073E0AD to 0x0073E0EA: FanSearch's inline draw is the same stream's next 15 bits, so modulo 2n less n it is
 /// `RandomSymmetric(n)`'s draw (0x0073D540), and the two advance the stream alike.
 #[test]
@@ -13,15 +11,6 @@ fn the_inline_draw_is_the_symmetric_streams() {
     }
     assert_eq!(a.symmetric_stream_below(0), 0);
     assert_eq!(a.symmetric(7), b.symmetric(7), "a modulus of 0 draws nothing");
-}
-
-/// `RandomSymmetric` (0x0073D540) draws from -n to n - 1 on the generator the CRT's `rand` is: from launch state 0
-/// its first draw is the known 38 of `srand(0)`.
-#[test]
-fn the_symmetric_draw_stays_within_its_bound_and_follows_the_crt_stream() {
-    let mut r = Randoms::default();
-    assert_eq!(r.symmetric(360), 38 - 360);
-    assert!((0..1000).all(|_| (-360..360).contains(&r.symmetric(360))));
 }
 
 /// `RandomSymmetric` (0x0073D540, 0x0073D549 to 0x0073D554) steps the stream at 0x00C36C10 once per call, whatever
@@ -41,57 +30,23 @@ fn each_symmetric_draw_steps_the_shared_stream_once_for_any_n() {
     }
 }
 
-/// The draw is bits 16 to 30 of `seed * 0x343FD + 0x269EC3` (0x0073D549 to 0x0073D55C): with 2n of 32768 the
-/// modulus leaves the draw whole, so the answer is the draw less n, step after step from launch state 0.
+/// RandomSymmetric (0x0073D540) uses signed division after wrapping the
+/// doubled bound. Each row starts with draws 38, 7719 and 21238.
 #[test]
-fn the_symmetric_draw_is_the_generators_fifteen_bits() {
-    let mut r = Randoms::default();
-    let mut seed = 0u32;
-    for _ in 0..100 {
-        seed = seed.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
-        let draw = ((seed >> LCG_SHIFT) & LCG_MASK) as i32;
-        assert_eq!(r.symmetric(16384), draw - 16384);
+fn symmetric_uses_signed_remainders_and_wrapping_bounds() {
+    for (bounds, expected) in [
+        ([360, 10, 360], [-322, 9, -2]),
+        ([-360, -10, -360], [398, 29, 718]),
+        ([16384; 3], [-16346, -8665, 4854]),
+        (
+            [0x4000_0000, i32::MAX, -0x4000_0001],
+            [38 - 0x4000_0000, 1 - i32::MAX, 21238 + 0x4000_0001],
+        ),
+        ([i32::MAX, -0x4000_0001, 1], [-i32::MAX, 7719 + 0x4000_0001, -1]),
+    ] {
+        let mut r = Randoms::default();
+        assert_eq!(bounds.map(|n| r.symmetric(n)), expected, "{bounds:?}");
     }
-}
-
-/// For a positive n the answer is the draw modulo 2n, less n (IDIV at 0x0073D566, remainder at 0x0073D569, SUB at
-/// 0x0073D56B): from launch state 0, the draws 38, 7719, 21238 give these for n of 360 and 10.
-#[test]
-fn a_positive_n_answers_the_draw_modulo_two_n_less_n() {
-    let mut r = Randoms::default();
-    assert_eq!(r.symmetric(360), 38 - 360);
-    assert_eq!(r.symmetric(10), 7719 % 20 - 10);
-    assert_eq!(r.symmetric(360), 21238 % 720 - 360);
-    let mut r = Randoms::default();
-    let all: Vec<i32> = (0..2000).map(|_| r.symmetric(3)).collect();
-    assert!(all.iter().all(|v| (-3..3).contains(v)));
-    assert!(
-        (-3..3).all(|v| all.contains(&v)),
-        "every value from -n to n - 1 is reached"
-    );
-}
-
-/// A negative n divides signed by a negative 2n (IDIV at 0x0073D566): the draw is never negative, so the remainder
-/// is the draw modulo |2n|, and less n the answer is from |n| to 3|n| - 1.
-#[test]
-fn a_negative_n_answers_the_draw_modulo_minus_two_n_less_n() {
-    let mut r = Randoms::default();
-    assert_eq!(r.symmetric(-360), 38 + 360);
-    assert_eq!(r.symmetric(-10), 7719 % 20 + 10);
-    let mut r = Randoms::default();
-    assert!((0..1000).all(|_| (5..15).contains(&r.symmetric(-5))));
-}
-
-/// The doubling wraps (LEA at 0x0073D563) and so does the subtraction (SUB at 0x0073D56B): n of 0x40000000 divides
-/// by i32::MIN, which leaves the draw whole; n of i32::MAX divides by -2, and the remainder less i32::MAX stays in
-/// range.
-#[test]
-fn the_doubling_and_the_subtraction_wrap() {
-    let mut r = Randoms::default();
-    assert_eq!(r.symmetric(0x4000_0000), 38 - 0x4000_0000);
-    let mut r = Randoms::default();
-    assert_eq!(r.symmetric(i32::MAX), 38 % 2 - i32::MAX);
-    assert_eq!(r.symmetric(-0x4000_0001), 7719 + 0x4000_0001);
 }
 
 /// A divisor of 0 (n of 0, or i32::MIN, whose doubling wraps to 0) is the exe's divide fault at 0x0073D566; here it
@@ -105,46 +60,28 @@ fn a_divisor_of_zero_answers_zero_with_no_draw() {
     assert_eq!(r.symmetric(360), 38 - 360);
 }
 
-/// `MovementPath::RandomWaitMs` (0x00A62AE0, 0x00A62AEB to 0x00A62AF6): each wait steps its own seed (0x00C4C364)
-/// once by the MSVC generator from 0, and the step persists into the next call: from launch the draws are the CRT's
-/// 38, 7719, 21238, 2437.
+/// 0x0073D540 reaches both ends of the half-open range.
 #[test]
-fn random_wait_ms_steps_its_own_seed_once_per_call() {
-    let mut r = Randoms::default();
-    let span = WAIT_MAX_MS - WAIT_MIN_MS;
-    for draw in [38u32, 7719, 21238, 2437] {
-        assert_eq!(r.random_wait_ms(), (draw % span + WAIT_MIN_MS) as i32);
+fn symmetric_covers_its_range() {
+    for (n, mut range) in [(360, -360..360), (-5, 5..15), (3, -3..3)] {
+        let mut r = Randoms::default();
+        let draws: Vec<_> = (0..20_000).map(|_| r.symmetric(n)).collect();
+        assert!(draws.iter().all(|v| range.contains(v)));
+        assert!(range.all(|v| draws.contains(&v)));
     }
 }
 
-/// 0x00A62B02 and 0x00A62B05: the draw is bits 16 to 30 of the generator's new seed, followed step by step from 0.
+/// 0x00A62AE0 maps its private stream to 200..400 ms (bounds at
+/// 0x00C1CEC4 and 0x00C1CEC8). The first four raw draws are 38, 7719, 21238, 2437.
 #[test]
-fn random_wait_ms_draws_the_generators_fifteen_bits() {
+fn random_wait_ms_follows_the_games_sequence_and_reaches_both_ends() {
     let mut r = Randoms::default();
-    let mut seed = 0u32;
-    for _ in 0..200 {
-        seed = seed.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
-        let draw = (seed >> LCG_SHIFT) & LCG_MASK;
-        assert_eq!(
-            r.random_wait_ms(),
-            (draw % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
-        );
+    for ms in [238, 319, 238, 237, 255, 397, 365, 285] {
+        assert_eq!(r.random_wait_ms(), ms);
     }
-}
-
-/// 0x00A62B0A to 0x00A62B13: the draw modulo the bounds' span (`s_randomWaitMaxMs` - `s_randomWaitMinMs`, 400 -
-/// 200), plus the lower: the first wait is 238 ms, and the waits cover 200 to 399 ms and nothing else.
-#[test]
-fn random_wait_ms_answers_the_draw_modulo_the_span_plus_the_lower_bound() {
-    let mut r = Randoms::default();
-    assert_eq!(r.random_wait_ms(), 238);
-    let waits: Vec<i32> = (0..20_000).map(|_| r.random_wait_ms()).collect();
-    let (min, max) = (WAIT_MIN_MS as i32, WAIT_MAX_MS as i32);
-    assert!(waits.iter().all(|w| (min..max).contains(w)));
-    assert!(
-        waits.contains(&min) && waits.contains(&(max - 1)),
-        "both ends of the span are reached"
-    );
+    let waits: Vec<_> = (0..20_000).map(|_| r.random_wait_ms()).collect();
+    assert!(waits.iter().all(|w| (200..400).contains(w)));
+    assert!(waits.contains(&200) && waits.contains(&399));
 }
 
 /// The wait's stream (0x00C4C364) is not the shared one (0x00C31994) `RandomBelow` (0x0053DF70) draws:

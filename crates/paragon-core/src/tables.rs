@@ -35,14 +35,9 @@
 //! evidence, and what the read answers where the cell is absent. The line's doc is the requirement sentence and its
 //! evidence. A column whose name is a Rust keyword takes a trailing underscore: bitm_base's `Type` is `type_`.
 //!
-//! ```ignore
-//! table! { bitm_base = 6 {
-//!     /// Where the row or the column is absent, `inv_slot_width` shall answer -1: `CItem::GetInventorySize` 0x00A66570
-//!     /// stores -1 before its read (0x00A66579).
-//!     inv_slot_width: Int "InvSlotWidth" 0xABC4B477, absent -1;
-//!     armour_penetration: Float "ArmourPenetration" 0x16731BCD, absent 0.0, not shipped;
-//! } }
-//! ```
+//! See [the base item table](bitm_base) for the declaration that generates
+//! [`bitm_base::inv_slot_width`]. It returns -1 for a missing cell, matching
+//! `CItem::GetInventorySize` (0x00A66570).
 //!
 //! A line expands to:
 //! - the getter, `pub fn inv_slot_width(tables: &dyn Data, row: i32) -> i32` (`-> Option<i32>` for `absent by reader`),
@@ -365,33 +360,19 @@ pub struct Column {
     pub read: fn(&dyn Data, i32, i32) -> Cell,
 }
 
-/// `Crc32Wide` (0x004CA9A0) of a column's name lowered, as the exe hashes a column: each ASCII character lowered and
-/// widened to two bytes, low first (`CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before hashing it, and the
-/// scripts' `GetM2DA*` lower the column they pop). The names of the game's tables are ASCII; any other byte fails the
-/// build where it is asked at compile time.
+/// A column's hash made at compile time, `crc32_byte` a byte: `Crc32Wide` (0x004CA9A0) of the name lowered, as the exe
+/// hashes a column: each ASCII character lowered and widened to two bytes, low first (`CCItem::GetStatColumnHash`
+/// 0x007530A0 lowers a Label before hashing it, and the scripts' `GetM2DA*` lower the column they pop). The names of the
+/// game's tables are ASCII; any other byte fails the build where it is asked at compile time.
 pub const fn column_hash(name: &str) -> u32 {
     let bytes = name.as_bytes();
-    let mut crc = crate::world::pool::CRC_START;
+    let mut crc = !0;
     let mut i = 0;
     while i < bytes.len() {
         assert!(bytes[i].is_ascii(), "a column's name is ASCII");
         // The character's low byte, then its high byte (0 for ASCII).
-        let mut unit = [bytes[i].to_ascii_lowercase(), 0];
-        let mut b = 0;
-        while b < unit.len() {
-            crc ^= unit[b] as u32;
-            let mut bit = 0;
-            while bit < 8 {
-                crc = if crc & 1 != 0 {
-                    (crc >> 1) ^ crate::world::pool::CRC_POLYNOMIAL
-                } else {
-                    crc >> 1
-                };
-                bit += 1;
-            }
-            unit[b] = 0;
-            b += 1;
-        }
+        crc = paragon_formats::gda::crc32_byte(crc, bytes[i].to_ascii_lowercase());
+        crc = paragon_formats::gda::crc32_byte(crc, 0);
         i += 1;
     }
     !crc
@@ -486,7 +467,7 @@ macro_rules! table {
     (@type Text) => { String };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "") };
     (@read Float $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_float(ID, $name, $row, "") };
-    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };
+    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_bool(ID, $name, $row) };
     (@read Text $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_string(ID, $name, $row, "") };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, HashedInt) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
@@ -524,8 +505,26 @@ mod tests {
             "",
         ] {
             let wide: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
-            assert_eq!(column_hash(name), crate::world::pool::crc_32_wide(&wide), "{name}");
+            assert_eq!(
+                column_hash(name),
+                paragon_formats::gda::crc32_wide(wide.iter().copied()),
+                "{name}"
+            );
         }
+    }
+
+    /// 0x004EC4D0 reads one byte. The following bytes can be padding or other columns.
+    #[test]
+    fn boolean_getters_ignore_the_other_three_bytes_of_a_word() {
+        let tables = Tables {
+            ints: &[
+                (effects::ID, "CameraFollow", 7, -256),
+                (effects::ID, "CameraFollow", 8, 0x0102),
+            ],
+            ..Tables::NONE
+        };
+        assert!(!effects::camera_follow(&tables, 7));
+        assert!(effects::camera_follow(&tables, 8));
     }
 
     /// Where the row or the column is absent, each column's getter shall answer the absent value its line declares, and

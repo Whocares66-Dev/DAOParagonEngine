@@ -48,43 +48,39 @@ pub fn load_rml<R, O>(
 mod tests {
     use super::{is_room_file, load_rml};
 
+    /// LoadRml (0x005CEA80) visits named models in file order, skips failed creations and continues.
+    /// CreateObject (0x005CC5D0) skips empty names before attempting to create a model.
     #[test]
-    fn every_record_of_the_model_list_is_placed_in_the_lists_order_whatever_its_kind() {
-        let records = vec!["fxe_candle", "prp_table", "plc_statue"];
-        let mut asked = Vec::new();
-        let made = load_rml(
-            records,
-            |r| *r,
-            |r| {
-                asked.push(*r);
-                Some(r.len())
-            },
-        );
-        assert_eq!(asked, ["fxe_candle", "prp_table", "plc_statue"]);
-        assert_eq!(made, [("fxe_candle", 10), ("prp_table", 9), ("plc_statue", 10)]);
+    fn load_rml_places_only_created_models_in_list_order() {
+        let cases: [(&[&str], &[&str], &[(&str, usize)]); 3] = [
+            (
+                &["fxe_candle", "prp_table", "plc_statue"],
+                &["fxe_candle", "prp_table", "plc_statue"],
+                &[("fxe_candle", 1), ("prp_table", 2), ("plc_statue", 3)],
+            ),
+            (
+                &["", "missing", "prp_table"],
+                &["missing", "prp_table"],
+                &[("prp_table", 2)],
+            ),
+            (&[], &[], &[]),
+        ];
+        for (records, requests, placed) in cases {
+            let mut asked = Vec::new();
+            let made = load_rml(
+                records.to_vec(),
+                |r| *r,
+                |r| {
+                    asked.push(*r);
+                    (*r != "missing").then_some(asked.len())
+                },
+            );
+            assert_eq!(asked, requests, "{records:?}");
+            assert_eq!(made, placed, "{records:?}");
+        }
     }
 
-    #[test]
-    fn a_record_with_no_name_or_no_object_places_nothing_and_the_loop_goes_on() {
-        let mut asked = Vec::new();
-        let made = load_rml(
-            vec!["", "missing", "prp_table"],
-            |r| *r,
-            |r| {
-                asked.push(*r);
-                (*r != "missing").then_some(1)
-            },
-        );
-        assert_eq!(asked, ["missing", "prp_table"], "an empty name asks for no object");
-        assert_eq!(made, [("prp_table", 1)]);
-    }
-
-    #[test]
-    fn a_file_with_no_model_list_places_nothing() {
-        let made = load_rml(Vec::<&str>::new(), |r| *r, |_| Some(1));
-        assert!(made.is_empty());
-    }
-
+    /// The host level loader filters the install’s RML resources before placing room models.
     #[test]
     fn a_levels_rooms_are_its_own_file_and_its_rooms_without_a_tiles_far_detail() {
         assert!(is_room_file("cir220d", "cir220d.rml"));

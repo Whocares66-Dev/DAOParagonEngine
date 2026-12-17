@@ -130,7 +130,12 @@ mod tests {
         ];
         for (classes, weight) in classes {
             for &class in classes {
-                assert_eq!(slot0_weight(&female_in(class)), weight, "class {class}");
+                // 0x006A6EC8 skips the overlay-tree lookup for this branch.
+                for has_overlay_tree in [false, true] {
+                    let mut female = female_in(class);
+                    female.chest.as_mut().unwrap().has_overlay_tree = has_overlay_tree;
+                    assert_eq!(slot0_weight(&female), weight, "class {class}, named {has_overlay_tree}");
+                }
                 let mut combat = female_in(class);
                 combat.combat_speed = true;
                 assert_eq!(slot0_weight(&combat), 0.0, "class {class} in combat");
@@ -159,20 +164,6 @@ mod tests {
         assert_eq!(slot0_weight(&bare), 0.0);
     }
 
-    /// A human female's weight is the class's alone: a named row neither adds the global nor changes it (the branch at
-    /// 0x006A6EC8 never asks GetString).
-    #[test]
-    fn a_human_female_ignores_the_named_row() {
-        for class in [5, 10, 12, 13] {
-            let mut named = female_in(class);
-            named.chest = Some(ChestItem {
-                base_item: class,
-                has_overlay_tree: true,
-            });
-            assert_eq!(slot0_weight(&named), slot0_weight(&female_in(class)), "class {class}");
-        }
-    }
-
     /// Only a human (apr_base row 3) of gender 2 takes the class rule; a human male or a female of another race with a
     /// named row takes the global, and a human of gender 0 does too (0x006A6DDA, 0x006A6DEA).
     #[test]
@@ -181,11 +172,11 @@ mod tests {
             base_item: 12,
             has_overlay_tree: true,
         });
-        assert_eq!(weights(HUMAN, 2, named, false, 0.7, 0.2).0, 0.2);
-        assert_eq!(weights(HUMAN, 1, named, false, 0.7, 0.2).0, 0.7);
-        assert_eq!(weights(HUMAN, 0, named, false, 0.7, 0.2).0, 0.7);
+        assert_eq!(weights(3, 2, named, false, 0.7, 0.2).0, 0.2);
+        assert_eq!(weights(3, 1, named, false, 0.7, 0.2).0, 0.7);
+        assert_eq!(weights(3, 0, named, false, 0.7, 0.2).0, 0.7);
         assert_eq!(weights(1, 2, named, false, 0.7, 0.2).0, 0.7);
-        assert_eq!(weights(HUMAN, 2, named, true, 0.7, 0.2).0, 0.0);
+        assert_eq!(weights(3, 2, named, true, 0.7, 0.2).0, 0.0);
     }
 
     /// Slot 1: a human male (gender 1) with +0xB29 clear gets the global 0x14 as the table gives it
@@ -194,29 +185,15 @@ mod tests {
     /// (0x006A6F7A -> 0x006A6FBC).
     #[test]
     fn slot1_is_a_human_males_global_or_a_tenth() {
-        assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
-        for (human, male, combat, weight) in [
-            (true, true, false, 0.45),
-            (true, false, false, 0.1),
-            (false, true, false, 0.0),
-            (false, false, false, 0.0),
-            (true, true, true, 0.0),
-            (true, false, true, 0.0),
-        ] {
-            assert_eq!(
-                slot1_weight(human, male, combat, 0.45),
-                weight,
-                "{human} {male} {combat}"
-            );
-        }
+        assert_eq!(weights(3, 1, None, false, 0.7, 0.2).1, 0.2);
         for (appearance, gender, combat, weight) in [
-            (HUMAN, 1, false, 0.45),
-            (HUMAN, 2, false, 0.1),
-            (HUMAN, 0, false, 0.1),
+            (3, 1, false, 0.45),
+            (3, 2, false, 0.1),
+            (3, 0, false, 0.1),
             (1, 1, false, 0.0),
             (1, 2, false, 0.0),
-            (HUMAN, 1, true, 0.0),
-            (HUMAN, 2, true, 0.0),
+            (3, 1, true, 0.0),
+            (3, 2, true, 0.0),
         ] {
             assert_eq!(
                 weights(appearance, gender, None, combat, 0.7, 0.45).1,

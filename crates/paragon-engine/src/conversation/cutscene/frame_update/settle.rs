@@ -13,7 +13,7 @@ use paragon_core::game::performing::PAUSE_ROW;
 /// creature released (a [`ReleasePlay`](paragon_core::conversation::scene_objects::ReleasePlay) told, each release made
 /// inside the call that let it go: a script cut's end, a conversation's participants) gets its current row applied
 /// again at once (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0:
-/// `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set at once; looping, its last argument 1),
+/// `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set at once, root motion enabled),
 /// then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
 ///
 /// The system runs at the three places of the frame that make releases (the plugin's registrations), and each release
@@ -51,6 +51,7 @@ pub(crate) fn settle(
     if told.is_empty() && released_drawings.is_empty() {
         return;
     }
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     shown.clear();
     if !told.is_empty() {
         shown.extend(
@@ -68,26 +69,22 @@ pub(crate) fn settle(
         }
         if let Some(mut walker) = walker {
             let orientation = crate::vector::orientation_of(at.rotation);
-            if walker.orientation != orientation || !walker.path.is_empty() || walker.next != 0 || walker.speed != 0.0 {
+            if walker.orientation != orientation {
                 walker.orientation = orientation;
-                walker.path.clear();
-                walker.next = 0;
-                walker.speed = 0.0;
             }
         }
         if let (Some(mut player), Some(mut transitions), Some(mut performer), Some(mut recorded)) =
             (player, transitions, performer, bodies.of_mut(entity))
         {
             player.stop_all();
-            let rows = release.map_or([Some(PAUSE_ROW), None], |(shown, before)| {
-                let row = if shown.pause {
-                    PAUSE_ROW
-                } else {
-                    before.unwrap_or_else(|| recorded.current())
-                };
-                [Some(row), shown.replay]
-            });
-            for row in rows.into_iter().flatten() {
+            let rows = if let Some((shown, before)) = release {
+                paragon_core::conversation::cutscene::follower_ani_hack::release_rows(shown, before, recorded.current())
+            } else {
+                // A line cut with no participant release still puts the actor back in pause.
+                recorded.reapply(PAUSE_ROW, Some(&data));
+                vec![PAUSE_ROW]
+            };
+            for row in rows {
                 let node = match figure {
                     Some((graph, rest, tree)) => assets
                         .load_row(&install.0, graph, rest, *tree, &mut performer, row)
@@ -95,10 +92,13 @@ pub(crate) fn settle(
                     None => performer.clips.get(&row).map(|c| c.0),
                 }
                 .or((row == PAUSE_ROW).then_some(performer.pause));
+                // A release's rows are core's record already (the pause made current, the replay played,
+                // `release_look_at`): the clips are shown. A cut's actor let go plays its pause.
                 if let Some(node) = node {
-                    transitions
-                        .play(&mut recorded, &mut player, row, node, std::time::Duration::ZERO)
-                        .repeat();
+                    let active = transitions.show(&mut player, row, node, std::time::Duration::ZERO, true);
+                    if paragon_core::animation::body_animation_loops(&data, Some(recorded.trees()), row) {
+                        active.repeat();
+                    }
                 }
             }
         }

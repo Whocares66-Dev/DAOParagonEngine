@@ -32,13 +32,14 @@ const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
 /// plays nothing (`JL` at 0x00522C6A). The column is trimmed of spaces and tabs at both ends (`ECString::Trim`
 /// 0x004C3310 with 0x00ADEE0C, at 0x00522CB9), its A to Z lowered (`String::ToLowerAscii` 0x004C3970) and hashed
 /// (0x004C1150) into the column the table's string getter (its slot +0x20, `CALL EDX` at 0x00522CF0) is asked for; a
-/// column of only spaces and tabs, the empty one among them, makes the trim's `substr` throw: nothing plays. Where the
+/// column of only spaces and tabs, the empty one among them, is the empty column (`CheckedSubstring` 0x004C3250). Where the
 /// cell is empty (its length 0, `CMP` at 0x00522D0E: the getter leaves the empty string for a row or cell the table
 /// lacks) the same column of [`PLAY_GUI_SOUND_FALLBACK_ROW`] is asked for (0x00522D15 to 0x00522D52), and nothing plays
 /// where that is empty too (0x00522D70). The text found is the path as the table holds it, not trimmed, which the
 /// backend's `ForScript_PlaySound` (0x005BC7F0, on `SoundManager::Get` 0x005B9020's manager at 0x00522D89) plays with
 /// no position and no settings (2-D). `cell`: the table's text at a row ID and a lowered column, none where it has no
-/// such row or cell.
+/// such row or cell. `GUIManager::StopGUISound` (0x00522DC0) finds its path the same way and hands it to `StopByPath`
+/// (0x005BA100).
 ///
 /// Left: the table store's global and its +4 (0x00C1D090, tested at 0x00522C70 to 0x00522C82) and `FindTable` finding
 /// `sound_gui` are the install's, which always has it. The SEH frame, the security cookie and the strings' constructor
@@ -47,7 +48,7 @@ pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option
     if row < 0 {
         return None;
     }
-    let column = crate::trim(column, &crate::SPACE_AND_TAB)?;
+    let column = crate::trim(column, &crate::SPACE_AND_TAB);
     let column = if column.as_bytes().iter().any(u8::is_ascii_uppercase) {
         Cow::Owned(column.to_ascii_lowercase())
     } else {

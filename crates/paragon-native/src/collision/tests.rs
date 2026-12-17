@@ -179,11 +179,14 @@ fn phy(parts: &[Part]) -> Vec<u8> {
     let mut fields_at = 28 + 16 * templates.len();
     let mut fields = Vec::new();
     for (label, size, list) in templates {
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        let mut list = list.to_vec();
+        list.sort_by_key(|f| f.0);
         b.extend_from_slice(label);
         b.extend_from_slice(&(list.len() as u32).to_le_bytes());
         b.extend_from_slice(&(fields_at as u32).to_le_bytes());
         b.extend_from_slice(&size.to_le_bytes());
-        for (id, kind, offset) in list {
+        for (id, kind, offset) in &list {
             for v in [id, kind, offset] {
                 fields.extend_from_slice(&v.to_le_bytes());
             }
@@ -230,11 +233,14 @@ fn gff4(kind: [u8; 4], templates: &[Template], data: &[u8]) -> Vec<u8> {
     let mut fields_at = 28 + 16 * templates.len();
     let mut fields = Vec::new();
     for (label, list, size) in templates {
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        let mut list = list.clone();
+        list.sort_by_key(|f| f.0);
         file.extend_from_slice(*label);
         file.extend_from_slice(&(list.len() as u32).to_le_bytes());
         file.extend_from_slice(&(fields_at as u32).to_le_bytes());
         file.extend_from_slice(&size.to_le_bytes());
-        for (id, kind, offset) in list {
+        for (id, kind, offset) in &list {
             for v in [id, kind, offset] {
                 fields.extend_from_slice(&v.to_le_bytes());
             }
@@ -283,7 +289,7 @@ fn box_level(record: Option<[i32; 4]>, centres: &[i32]) -> Collision {
         .iter()
         .map(|x| {
             format!(
-                r#"<NxActorDesc hasBody="false" userProperties="0">
+                r#"<NxActorDesc hasBody="false" userProperties="0,0">
             <globalPose>1 0 0 0 1 0 0 0 1 {x} 0 0</globalPose>
             <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
             </NxActorDesc>"#

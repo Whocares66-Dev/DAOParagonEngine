@@ -24,16 +24,13 @@ use crate::ui::gui::frame::{
 use crate::ui::gui::lend::Lend;
 use crate::ui::gui::movies::{Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
-pub(crate) use crate::ui::gui::scene_host::main_menu_on_show;
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
-    quit_asked, saving_scene, scene_events, screen_pause, screens,
+    pop_full_screens_on_leave, quit_asked, saving_scene, scene_events, screen_pause, screens,
 };
-use crate::ui::gui::screen_messages::{
-    TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks, talk_to,
-};
+use crate::ui::gui::screen_messages::{levelup_chains, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{
-    SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, refreshed, write_back_newly_acquired,
+    quickbars_update, refresh_tree, refreshed, selection_changed, write_back_newly_acquired,
 };
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -183,7 +180,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::creature::character::HeroMorphs>()
             .insert_resource(MovieNames(names.clone()))
             .init_resource::<GuiCalls>()
-            .add_message::<SelectionChanged>()
             .init_resource::<Messages>()
             .init_resource::<QuickSaveKey>()
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
@@ -224,10 +220,16 @@ impl Plugin for GuiPlugin {
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
                     quickbars_update,
-                    announce_selection_change,
                 )
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Views),
+            )
+            // The selection's changes the world's frame made, before any screen sets its creature.
+            .add_systems(
+                Update,
+                selection_changed
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .before(crate::frame::InterfacePhase::LoadScreen),
             )
             .add_systems(
                 Update,
@@ -251,8 +253,14 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Present),
             )
+            // The GUI mode's leave told at the frame's switch, carried out before the interface's update.
+            .add_systems(
+                Update,
+                pop_full_screens_on_leave
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::InterfaceUpdateSet),
+            )
             .add_message::<crate::ui::scenes::SceneChange>()
-            .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::ui::death::DeathScreenUp>()
             .init_resource::<crate::ui::stage::Stage>()
@@ -261,10 +269,6 @@ impl Plugin for GuiPlugin {
                 Update,
                 (
                     crate::ui::journal::journal_view,
-                    crate::ui::requirements::ask_item_property_conditions.run_if(|tree: Res<SharedTree>| {
-                        let t = tree.lock();
-                        t.any_screen() || t.container.is_some() || !t.item_conditions.is_empty()
-                    }),
                     crate::ui::map::map_view
                         .pipe(crate::ui::map::world_map_view)
                         .after(script_screen_asks),
@@ -314,17 +318,9 @@ impl Plugin for GuiPlugin {
                         .chain(),
                     (
                         crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
-                        (
-                            crate::ui::party::keys,
-                            crate::ui::party::hold,
-                            crate::ui::party::close_step,
-                        )
+                        (crate::ui::party::keys, crate::ui::party::close_step)
                             .chain()
-                            .run_if(
-                                |tree: Res<SharedTree>, holds: Option<Res<crate::frame::ClockHolds>>| {
-                                    holds.is_some_and(|h| h.picker) || tree.lock().picker.is_some()
-                                },
-                            ),
+                            .run_if(|tree: Res<SharedTree>| tree.lock().picker.is_some()),
                     )
                         .chain(),
                     (
@@ -341,10 +337,10 @@ impl Plugin for GuiPlugin {
                 (
                     actions,
                     appearance_head,
-                    portrait_talk.pipe(talk_to),
                     screens,
                     scene_events.after(write_back_newly_acquired),
                     (book_scene, book_blur).chain(),
+                    selection_changed,
                     screen_pause,
                     saving_scene,
                     quit_asked,
@@ -463,9 +459,14 @@ mod tests {
     #[test]
     fn fade_map_opens_with_the_primary_map_player_marker() {
         use crate::ui::map::{map_view, world_map_view};
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
         use paragon_core::world::worldmap::maps::{MapDef, PinDef};
 
         let (mut app, tree, _) = script_app();
+        // Outside GUI mode a screen request waits for the mode switch.
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(paragon_core::gui::GameMode::Gui);
         let mut world = paragon_core::world::World::default();
         world.add_world_maps(vec![MapDef {
             name: "fade_map.map".into(),
@@ -516,43 +517,6 @@ mod tests {
     }
 
     #[test]
-    fn deferred_inventory_keeps_the_kind_of_the_last_request() {
-        use paragon_core::game_modes::game_mode_controller::GameModeController;
-        use paragon_core::gui::GameMode;
-
-        let equipment = ScreenAsk::FullScreen(Screen::Inventory);
-        for (scene, first, last) in [
-            (GameMode::Dialog, equipment, ScreenAsk::Container),
-            (GameMode::Cutscene, equipment, ScreenAsk::Container),
-            (GameMode::Dialog, ScreenAsk::Container, equipment),
-        ] {
-            let (mut app, tree, _) = script_app();
-            app.add_systems(Update, script_screen_asks);
-            app.world_mut()
-                .resource_mut::<GameModeController>()
-                .set_mode_for_test(scene);
-            let mut ui = app.world_mut().resource_mut::<Interface>();
-            ui.open_container = Some(1875);
-            ui.screen_asks.extend([first, last]);
-            app.update();
-            app.update();
-            assert!(!tree.lock().any_screen());
-            assert_eq!(app.world().resource::<Interface>().open_container, Some(1875));
-
-            app.world_mut()
-                .resource_mut::<GameModeController>()
-                .set_mode_for_test(GameMode::Explore);
-            app.update();
-            assert_eq!(tree.lock().top(), Screen::Inventory);
-            let expected = (last == ScreenAsk::Container).then_some(1875);
-            assert_eq!(app.world().resource::<Interface>().open_container, expected);
-            tree.lock().full_screens.pop_all();
-            app.update();
-            assert!(!tree.lock().any_screen());
-        }
-    }
-
-    #[test]
     fn pending_screen_and_selection_requests_wait_for_script_resources() {
         let (mut app, tree, hero) = script_app();
         app.add_systems(Update, (script_screen_asks, quickbars_update).chain());
@@ -587,7 +551,9 @@ mod tests {
         app.update();
         let interface = app.world().resource::<Interface>();
         assert!(interface.screen_asks.is_empty() && tree.lock().selected_asks.is_empty());
-        assert_eq!(tree.lock().top(), Screen::Store);
+        // Outside the GUI mode the last screen asked is kept as the mode's, for its enter to show
+        // (`GameModeGUI::SetScreen` 0x007183C0).
+        assert_eq!(tree.lock().full_screens.take_waiting(), Some(Screen::Store));
         assert_eq!(interface.selected_char, Some(hero));
     }
 

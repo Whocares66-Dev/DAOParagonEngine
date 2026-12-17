@@ -50,9 +50,8 @@ pub struct Setup {
 /// 0x007F4132), the clone in it (its slot +0x104 at 0x007F414C) drawing its level 0 alone
 /// ([`crate::rendering::model_node::CLONE_UNAVAILABLE_LEVELS`], 0x007F4009).
 ///
-/// Left: the run-once flag (+0xD44, 0x007F3E4F-0x007F3E5B). The exe sets a creature's renderer up once and renders into
-/// the one target after, which the movie shows live under the one name; the app's picture is a copy of the target the
-/// movie loads by name, so each picture is set up anew and takes a new name, or the movie would keep the old copy. The
+/// The run-once flag (+0xD44, 0x007F3E4F-0x007F3E5B) is the host's studio's: a creature whose target stands is rendered
+/// again into it under its name, which the movies show live (the host binds `img://<name>` to the target). The
 /// clone's animation base (`CCObject::CreateAnimBase` 0x00694DB0 with kind 8, 0x007F4000) is the engine's player of the
 /// expression clip: the app's figure plays nothing, its bones are put where the clip has them. The clone kept from the
 /// AI (slot +0x144 with 0 at 0x007F401A, `AIMaster::ClearAILevel` 0x0064B240) and its fade reset (`ResetFade`
@@ -120,7 +119,8 @@ pub struct RefreshClone<T> {
 /// - The clone is posed only where the creature's appearance type (+0x58, `appearance`) is its original one (+0x5A,
 ///   `original`; `CMP CX, AX` at 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF,
 ///   `humanoid`); the clip is then [`expression_clip`] of its `gender` (0x007F4612-0x007F4623), played from its start
-///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681, [`Pose::expression`];
+///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681,
+///   [`super::Pose::expression`];
 ///   `AnimBase::SetAnimationTimeById` 0x00A5C980). A creature changed into another shape, or no humanoid, is given no
 ///   clip.
 ///

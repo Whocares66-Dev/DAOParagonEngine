@@ -1,9 +1,8 @@
 use super::order_received;
 use crate::game::Game;
 use crate::game::combat::is_creature;
-use crate::game::commands::{CommandData, Location, USE_ABILITY};
+use crate::game::commands::{CommandData, USE_ABILITY};
 use crate::scripting::event_types::process_with_event;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::abi_base;
 use crate::world::state::object::ObjectType;
 
@@ -59,20 +58,15 @@ pub fn use_ability(
     }
     let process = abi_base::process_with_event(f.tables, ability);
     if process != 0 {
-        let event = process_with_event::use_ability(process, creature, ability, item);
+        let event = process_with_event::use_ability(process, ability, item);
         crate::scripting::delivery::run_event_script(f, creature, event);
         return AbilityOrder::Event;
     }
-    let area = f.world.place(creature).map_or(OBJECT_INVALID, |o| o.area);
     let order = CommandData {
         kind: USE_ABILITY,
         ints: vec![ability],
         objects: vec![target, item],
-        location: point.map(|position| Location {
-            area,
-            position,
-            ..Location::default()
-        }),
+        vectors: point.into_iter().collect(),
         ..CommandData::default()
     };
     crate::game::commands::queue::queue_player_command(f, creature, order, false);
@@ -81,19 +75,17 @@ pub fn use_ability(
 
 /// `GameModeExplore::UseAbility` (0x00711680): the player's order given as [`use_ability`] (`Orders::UseAbility`
 /// 0x007F6690, the five arguments passed through as they came, 0x00711689..0x007116AE), then the aim ended
-/// (`EndTargeting` 0x007113F0 at 0x007116B5,
-/// [`crate::interface::explore_targeting::end_targeting`](crate::gui::explore_targeting::end_targeting)) whatever the
-/// order did. `aim` is the host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end
-/// sets, for the GUI system.
-pub fn game_mode_explore_use_ability<A>(
+/// (`EndTargeting` 0x007113F0 at 0x007116B5, the world's aim's [`crate::input::aim::CursorTarget::end`], whose
+/// "standard" cursor the host takes) whatever the order did. Answers what the order did.
+pub fn game_mode_explore_use_ability(
     game: &mut Game<'_>,
-    aim: &mut Option<A>,
     ability: i32,
     caster: u32,
     item: u32,
     target: u32,
     point: Option<crate::math::Vec3>,
-) -> (AbilityOrder, &'static str) {
+) -> AbilityOrder {
     let order = use_ability(game, ability, caster, item, target, point);
-    (order, crate::gui::explore_targeting::end_targeting(aim))
+    game.world.input_mut().aim.end();
+    order
 }

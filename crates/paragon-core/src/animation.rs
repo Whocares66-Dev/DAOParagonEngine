@@ -32,6 +32,7 @@ pub mod idle_twitch;
 pub mod look_at;
 pub mod looking;
 mod looping;
+pub(crate) use looping::next_animation;
 pub mod play;
 pub mod playing;
 pub mod rows;

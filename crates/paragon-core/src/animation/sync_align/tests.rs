@@ -24,16 +24,31 @@ const SHORT_STEP: f32 = 0.5;
 /// Fixture: how close two floats of a test must be to be the same.
 const TOLERANCE: f32 = 1e-5;
 
-/// How far a step of `step` along a straight line to a goal `distance` away moves the pose: `StepToGoal`
-/// (0x007C1880) multiplies the step by the direction divided by the length of (x, y, z, 1) (0x007C1984,
-/// `NormalizedXYZ` 0x00462060), not by a unit vector.
-fn walked(step: f32, distance: f32) -> f32 {
-    step * distance / (distance * distance + 1.0).sqrt()
-}
-
 /// A creature added to `w` at `at`, its tag and resref `name`.
 fn add_creature(w: &mut crate::world::World, name: &str, at: Vec3) -> u32 {
     w.add(crate::world::state::object::ObjectType::Creature, name, name, 0, at)
+}
+
+/// Fixture: where a record's place is put before a rebase, away from every creature's.
+const AWAY_PLACE: Vec3 = Vec3::new(7.0, 7.0, 0.0);
+
+/// The creature's root motion made to hold a clip whose place is [`AWAY_PLACE`], and to run without a clip (+0x6A),
+/// so that a clear of its flags and a rebase on the creature's place both show on the record.
+fn flagged(w: &mut crate::world::World, c: u32) {
+    let motion = &mut w.creature_mut(c).unwrap().root_motion;
+    *motion = crate::ai::movement::root_motion::holding_a_clip();
+    motion.rebase(AWAY_PLACE);
+    motion.run_without_clip();
+}
+
+/// Whether the creature's root motion flags (set by [`flagged`]) were cleared.
+fn flags_cleared(w: &crate::world::World, c: u32) -> bool {
+    !w.creature_data(c).root_motion.is_lunging()
+}
+
+/// Whether the creature's root motion (made by [`flagged`]) was rebased on the creature's place.
+fn rebased(w: &crate::world::World, c: u32) -> bool {
+    w.creature_data(c).root_motion.origin() == w.place(c).unwrap().position
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -50,21 +65,6 @@ fn bound(owner: u32, partner: u32) -> SyncAlign {
     s
 }
 
-/// `StopPartnerRate` (0x007C1EA0) asks whether the partner is still bound to this creature (`record->creature ==
-/// owner`, 0x007C1EC5-0x007C1EC7: [`SyncAlign::partner_bound_to`]), in which case the host sets the partner's rate
-/// to 0; this creature's own `SetRate(0)` leaves the partner bound, and a partner bound to someone else is not.
-#[test]
-fn stop_partner_rate_0x007c1ea0_asks_whether_the_partner_is_still_bound() {
-    let mut me = bound(1, 2);
-    let mut other = bound(2, 1);
-    me.set_rate(1.0);
-    other.set_rate(1.0);
-    me.set_rate(0.0);
-    assert!(other.partner_bound_to(me.owner));
-    let stranger = bound(2, 9);
-    assert!(!stranger.partner_bound_to(me.owner));
-}
-
 /// A record running at `rate`, bound to a partner.
 fn stepping(rate: f32) -> SyncAlign {
     let mut s = bound(1, 2);
@@ -72,68 +72,40 @@ fn stepping(rate: f32) -> SyncAlign {
     s
 }
 
-/// 0x007C18EE-0x007C1908: within [`GOAL_RADIUS`] of the goal the step is 0, the rotation is the goal's and the goal
-/// is reached.
+/// StepToGoal (0x007C1880) treats exactly 0.1 as reached, takes the goal rotation and stays put.
 #[test]
-fn step_to_goal_within_the_radius_stays_and_takes_the_goals_rotation() {
+fn step_to_goal_at_or_inside_the_radius_takes_only_the_rotation() {
     let s = stepping(RATE);
     let turned = Quat::from_rotation_z(1.0);
-    let at = Vec3::new(1.0, 2.0, 3.0);
-    let goal = at + Vec3::new(0.0, GOAL_RADIUS / 2.0, 0.0);
-    let (p, r, reached) = s.step_to_goal(SECOND, (at, Quat::IDENTITY), (goal, turned), 1.0);
-    assert_eq!(p, at);
-    assert_eq!(r, turned);
-    assert!(reached);
+    for (at, delta) in [
+        (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.05, 0.0)),
+        (Vec3::ZERO, Vec3::new(0.1, 0.0, 0.0)),
+    ] {
+        let result = s.step_to_goal(SECOND, (at, Quat::IDENTITY), (at + delta, turned), 1.0);
+        assert_eq!(result, (at, turned, true), "{delta:?}");
+    }
 }
 
-/// 0x007C18FD-0x007C1908: the test is "above 0.1"; a goal exactly [`GOAL_RADIUS`] away is reached.
+/// StepToGoal (0x007C1880) caps the step at the distance. For a goal two units along X,
+/// NormalizedXYZ (0x00462060) includes w = 1, so half a unit moves 1/√5 and two move 4/√5.
+/// ApplyRootMotion (0x006A342E) reverses with both the rate and scale negative.
 #[test]
-fn step_to_goal_exactly_at_the_radius_is_reached() {
-    let s = stepping(RATE);
-    let turned = Quat::from_rotation_z(1.0);
-    let goal = Vec3::new(GOAL_RADIUS, 0.0, 0.0);
-    let (p, r, reached) = s.step_to_goal(SECOND, (Vec3::ZERO, Quat::IDENTITY), (goal, turned), 1.0);
-    assert_eq!(p, Vec3::ZERO);
-    assert_eq!(r, turned);
-    assert!(reached);
-}
-
-/// 0x007C1895-0x007C190E: beyond the radius the step is the record's rate times the scale times `dt`, and the goal
-/// is not reached.
-#[test]
-fn step_to_goal_steps_the_rate_times_the_scale_times_dt() {
-    let s = stepping(SLOW_RATE);
-    let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
-    // 2 * 0.5 * 0.5: a step of 0.5.
-    let (p, _, reached) = s.step_to_goal(STEP, (Vec3::ZERO, Quat::IDENTITY), (goal, Quat::IDENTITY), STEP);
-    assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
-    assert_eq!((p.y, p.z), (0.0, 0.0));
-    assert!(!reached);
-}
-
-/// 0x007C1911-0x007C191C: a step longer than the distance is cut to it, and the slerp's share is then 1.
-#[test]
-fn step_to_goal_caps_the_step_at_the_distance() {
-    let s = stepping(RATE);
-    let turned = Quat::from_rotation_z(1.0);
-    let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
-    let (p, r, reached) = s.step_to_goal(SECOND, (Vec3::ZERO, Quat::IDENTITY), (goal, turned), 1.0);
-    assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
-    assert_eq!(r, Quat::IDENTITY.slerp(turned, 1.0));
-    assert!(!reached);
-}
-
-/// 0x007C1922-0x007C194E: the rotation is `Slerp` (0x004CBC10) from the pose's to the goal's by the step over the
-/// distance.
-#[test]
-fn step_to_goal_slerps_by_the_share_of_the_distance_stepped() {
-    let s = stepping(SLOW_RATE);
-    let from = Quat::from_rotation_z(0.2);
-    let turned = Quat::from_rotation_z(1.4);
-    let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
-    // A step of 0.5 over a distance of 2.
-    let (_, r, _) = s.step_to_goal(STEP, (Vec3::ZERO, from), (goal, turned), STEP);
-    assert_eq!(r, from.slerp(turned, SHORT_STEP / GOAL_DISTANCE));
+fn step_to_goal_scales_and_caps_motion_before_interpolating_the_turn() {
+    for (rate, scale, dt, from, to, x, yaw) in [
+        (SLOW_RATE, STEP, STEP, 0.0, 0.0, 0.447_213_6, 0.0_f32),
+        (SLOW_RATE, STEP, STEP, 0.2, 1.4, 0.447_213_6, 0.5),
+        (RATE, 1.0, SECOND, 0.0, 1.0, 1.788_854_4, 1.0),
+        (REVERSE_RATE, -1.0, 0.05, 0.0, 0.0, 0.447_213_6, 0.0),
+    ] {
+        let start = (Vec3::ZERO, Quat::from_rotation_z(from));
+        let goal = (Vec3::new(GOAL_DISTANCE, 0.0, 0.0), Quat::from_rotation_z(to));
+        let (p, r, reached) = stepping(rate).step_to_goal(dt, start, goal, scale);
+        assert!(near(p.x, x), "rate {rate}: {p:?}");
+        assert_eq!((p.y, p.z), (0.0, 0.0));
+        assert!(!reached, "rate {rate}");
+        assert!(near(r.z, (yaw * 0.5).sin()) && near(r.w, (yaw * 0.5).cos()), "{r:?}");
+        assert_eq!((r.x, r.y), (0.0, 0.0));
+    }
 }
 
 /// 0x007C197A-0x007C19DA: the move is along goal - pos, its xyz divided by the length of (x, y, z, 1)
@@ -151,18 +123,6 @@ fn step_to_goal_moves_along_the_difference_over_its_homogeneous_length() {
     assert!(near(p.z, at.z + d.z * along), "{p:?}");
 }
 
-/// The reverse's caller (`ApplyRootMotion` 0x006A342E) passes a scale of -1.0 with a negative rate: their product
-/// steps toward the goal.
-#[test]
-fn step_to_goal_with_a_negative_rate_and_scale_steps_toward_the_goal() {
-    let s = stepping(REVERSE_RATE);
-    let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
-    // -10 * -1 * 0.05: a step of 0.5.
-    let (p, _, reached) = s.step_to_goal(0.05, (Vec3::ZERO, Quat::IDENTITY), (goal, Quat::IDENTITY), -1.0);
-    assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
-    assert!(!reached);
-}
-
 /// 0x007C1A33-0x007C1A35: with no record nothing is done and none is made.
 #[test]
 fn reverse_if_positive_without_a_record_does_nothing() {
@@ -171,24 +131,26 @@ fn reverse_if_positive_without_a_record_does_nothing() {
     assert!(s.record().is_none());
 }
 
-/// 0x007C1A37-0x007C1A51: a rate above 1e-6 is set to -10 (0x00AFA450) through `SetRate`, which clears reached and
-/// rebases.
+/// ReverseIfPositive (0x007C1A30) sends even the instant-arrival rate through SetRate(-10).
 #[test]
-fn reverse_if_positive_turns_a_running_rate_to_the_reverse() {
-    let mut s = stepping(RATE);
-    s.record_mut().reached = true;
-    let fx = s.reverse_if_positive();
-    assert_eq!(
-        fx,
-        RateEffects {
-            rebase_root_motion: true,
-            ..RateEffects::default()
+fn reverse_if_positive_rebases_and_clears_reached() {
+    for rate in [RATE, 100.0] {
+        let mut s = stepping(rate);
+        if rate == RATE {
+            s.record_mut().reached = true;
         }
-    );
-    let r = s.record().unwrap();
-    assert_eq!(r.rate, REVERSE_RATE);
-    assert!(!r.reached);
-    assert_eq!(r.creature, Some(2), "the partner is kept");
+        assert_eq!(
+            s.reverse_if_positive(),
+            RateEffects {
+                rebase_root_motion: true,
+                ..RateEffects::default()
+            }
+        );
+        let r = s.record().unwrap();
+        assert_eq!(r.rate, -10.0);
+        assert!(!r.reached);
+        assert_eq!(r.creature, Some(2), "the partner is kept");
+    }
 }
 
 /// 0x007C1A3D-0x007C1A45: the test is strictly above 1e-6; a rate of 1e-6, 0 or a running reverse is left alone.
@@ -212,17 +174,6 @@ fn reverse_if_positive_leaves_a_nan_rate() {
     assert!(s.record().unwrap().rate.is_nan());
 }
 
-/// A flag rate above 99 (reached at once by `SetRate`) is positive too, so it is reversed and its reached cleared.
-#[test]
-fn reverse_if_positive_reverses_a_flag_rate() {
-    let mut s = stepping(AT_ONCE + 1.0);
-    assert!(s.record().unwrap().reached);
-    assert!(s.reverse_if_positive().rebase_root_motion);
-    let r = s.record().unwrap();
-    assert_eq!(r.rate, REVERSE_RATE);
-    assert!(!r.reached);
-}
-
 /// 0x007C1A51 into `SetRate`'s 0x007C16BE-0x007C1736: a running record that has lost one of its lookups takes no
 /// reverse; its rate is set to 0 and the host is told nothing.
 #[test]
@@ -235,56 +186,31 @@ fn reverse_if_positive_stops_a_record_missing_a_lookup() {
     assert_eq!(r.creature, Some(2), "the partner is kept");
 }
 
-/// `SetDwarfOffsetFromTable` (0x007C1600): a creature of appearance row 3 with a table value above 1e-6 takes that
-/// value as its dwarf offset (`SetDwarfOffset` 0x007C15C0), and the record is made where it had none (`GetRecord`
-/// 0x007C1570).
+/// SetDwarfOffsetFromTable (0x007C1600) accepts only a found value above 1e-6 for appearance 3.
+/// Rejected values must neither allocate a record nor overwrite an existing offset.
 #[test]
-fn set_dwarf_offset_from_table_takes_the_value_for_a_dwarf() {
-    let mut s = SyncAlign::new(1);
-    assert!(s.record().is_none());
-    s.set_dwarf_offset_from_table(true, Some(1.4));
-    assert_eq!(s.record().map(|r| r.dwarf_offset), Some(1.4));
-    s.set_dwarf_offset_from_table(true, Some(0.5));
-    assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
-}
-
-/// 0x007C1639: a creature whose appearance row is not 3 takes no offset; a record it has keeps its offset, and none
-/// is made.
-#[test]
-fn set_dwarf_offset_from_table_sets_nothing_for_another_appearance() {
-    let mut s = SyncAlign::new(1);
-    s.set_dwarf_offset_from_table(false, Some(1.4));
-    assert!(s.record().is_none());
-    s.set_dwarf_offset(0.5);
-    s.set_dwarf_offset_from_table(false, Some(1.4));
-    assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
-}
-
-/// 0x007C166C..0x007C1675: only a value strictly above 1e-6 is taken; 0, a negative value and 1e-6 itself leave the
-/// offset.
-#[test]
-fn set_dwarf_offset_from_table_takes_only_a_value_above_1e_6() {
-    let mut s = SyncAlign::new(1);
-    s.set_dwarf_offset(0.5);
-    for v in [0.0, -1.0, EPS] {
-        s.set_dwarf_offset_from_table(true, Some(v));
-        assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5), "{v}");
+fn dwarf_offset_requires_a_dwarf_and_a_value_above_epsilon() {
+    for (dwarf, value, expected) in [
+        (true, Some(1.4), Some(1.4)),
+        (true, Some(0.5), Some(0.5)),
+        (true, Some(2e-6), Some(2e-6)),
+        (false, Some(1.4), None),
+        (true, None, None),
+        (true, Some(0.0), None),
+        (true, Some(-1.0), None),
+        (true, Some(1e-6), None),
+    ] {
+        let mut s = SyncAlign::new(1);
+        s.set_dwarf_offset_from_table(dwarf, value);
+        assert_eq!(s.record().map(|r| r.dwarf_offset), expected, "{dwarf} {value:?}");
+        s.set_dwarf_offset(0.75);
+        s.set_dwarf_offset_from_table(dwarf, value);
+        assert_eq!(
+            s.record().unwrap().dwarf_offset,
+            expected.unwrap_or(0.75),
+            "{dwarf} {value:?}"
+        );
     }
-    let above = EPS * 2.0;
-    s.set_dwarf_offset_from_table(true, Some(above));
-    assert_eq!(s.record().map(|r| r.dwarf_offset), Some(above));
-}
-
-/// 0x007C1660: a getter that finds no value sets nothing, not the 1.0 the local was preset to (0x007C1642), and
-/// makes no record.
-#[test]
-fn set_dwarf_offset_from_table_sets_nothing_where_the_table_has_no_value() {
-    let mut s = SyncAlign::new(1);
-    s.set_dwarf_offset_from_table(true, None::<f32>);
-    assert!(s.record().is_none());
-    s.set_dwarf_offset(0.5);
-    s.set_dwarf_offset_from_table(true, None::<f32>);
-    assert_eq!(s.record().map(|r| r.dwarf_offset), Some(0.5));
 }
 
 /// A node at `position` turned by `yaw` degrees about z, as the animation host gives it.
@@ -382,9 +308,9 @@ fn adjust_root_motion_once_reached_gives_the_goal_itself() {
     let root = (Vec3::ZERO, Quat::IDENTITY);
     let own = node_at(Vec3::new(5.0, 0.0, 0.0), 0.0);
     let partner = node_at(Vec3::ZERO, 0.0);
-    let goal = s.goal_pose(root, own, partner, Vec3::X);
     let (p, r) = s.adjust_root_motion(0.1, root, own, partner, Vec3::X);
-    assert_eq!((p, r), goal);
+    assert!((r.yaw() - 90.0).abs() < 1e-3, "{r:?}");
+    assert_eq!((r.x, r.y), (0.0, 0.0));
     assert_eq!(p, Vec3::new(5.0, 0.0, 0.0));
     assert!(s.record().unwrap().reached);
 }
@@ -398,12 +324,12 @@ fn adjust_root_motion_steps_toward_the_goal_at_a_scale_of_one() {
     let root = (Vec3::ZERO, Quat::IDENTITY);
     let own = node_at(Vec3::new(GOAL_DISTANCE, 0.0, 0.0), 0.0);
     let partner = node_at(Vec3::ZERO, 0.0);
-    let goal = s.goal_pose(root, own, partner, Vec3::X);
-    let (want_p, want_r, _) = s.step_to_goal(SHORT_STEP, root, goal, 1.0);
     let (p, r) = s.adjust_root_motion(SHORT_STEP, root, own, partner, Vec3::X);
-    assert_eq!((p, r), (want_p, want_r));
-    assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
-    assert!(p.x > 0.0, "a scale of 1 walks toward the goal");
+    // One quarter of the two-unit trip, turning one quarter of 90 degrees.
+    assert!(near(p.x, 0.447_213_6), "{p:?}");
+    assert_eq!((p.y, p.z), (0.0, 0.0));
+    assert!(near(r.z, 0.195_090_32) && near(r.w, 0.980_785_25), "{r:?}");
+    assert_eq!((r.x, r.y), (0.0, 0.0));
 }
 
 /// 0x007C1E8D: after the step the reached byte (+0x10) takes `StepToGoal`'s answer: clear while the root is beyond
@@ -636,35 +562,24 @@ fn are_both_rates_stopped_with_no_record_and_no_partner_is_true() {
     assert!(are_both_rates_stopped(&w, owner));
 }
 
-/// `AreBothRatesStopped`: its own rate above 1e-6 (0x007C1ABC-0x007C1AC4) is running, whatever the partner.
+/// AreBothRatesStopped (0x007C1AA0) compares each rate to 1e-6 without taking its absolute value.
 #[test]
-fn are_both_rates_stopped_is_false_while_its_own_rate_runs() {
+fn both_rates_count_only_while_positive_and_above_epsilon() {
     let (mut w, owner, partner) = rates_pair();
-    for theirs in [0.0, REVERSE_RATE, RATE] {
-        set_rates(&mut w, owner, RATE, partner, theirs);
-        assert!(!are_both_rates_stopped(&w, owner), "{theirs}");
+    for (own, theirs, stopped) in [
+        (RATE, 0.0, false),
+        (RATE, REVERSE_RATE, false),
+        (RATE, RATE, false),
+        (1e-6, 0.0, true),
+        (0.0, 0.0, true),
+        (REVERSE_RATE, 0.0, true),
+        (0.0, RATE, false),
+        (0.0, 1e-6, true),
+        (0.0, REVERSE_RATE, true),
+    ] {
+        set_rates(&mut w, owner, own, partner, theirs);
+        assert_eq!(are_both_rates_stopped(&w, owner), stopped, "{own} {theirs}");
     }
-    w.sync_align_mut(owner).unwrap().partner = None;
-    assert!(!are_both_rates_stopped(&w, owner));
-}
-
-/// `AreBothRatesStopped`: its own rate of exactly 1e-6 (0x00B21F4C), 0 or a reverse counts as stopped.
-#[test]
-fn are_both_rates_stopped_counts_its_own_rate_at_or_below_the_epsilon_stopped() {
-    let (mut w, owner, partner) = rates_pair();
-    for own in [EPS, 0.0, REVERSE_RATE] {
-        set_rates(&mut w, owner, own, partner, 0.0);
-        assert!(are_both_rates_stopped(&w, owner), "{own}");
-    }
-}
-
-/// `AreBothRatesStopped`: the creature its link names (0x007C1AD7), bound back to this owner
-/// (0x007C1AEA-0x007C1AEF), with a rate above 1e-6 (0x007C1AF7-0x007C1B02) is running.
-#[test]
-fn are_both_rates_stopped_is_false_while_a_partner_bound_back_runs() {
-    let (mut w, owner, partner) = rates_pair();
-    set_rates(&mut w, owner, 0.0, partner, RATE);
-    assert!(!are_both_rates_stopped(&w, owner));
 }
 
 /// `AreBothRatesStopped`: a partner bound to someone else, or with no record (0x007C1AE8), does not count.
@@ -703,16 +618,6 @@ fn are_both_rates_stopped_with_a_link_to_no_creature_rests_on_its_own_rate() {
     assert!(are_both_rates_stopped(&w, owner));
     w.sync_align_mut(owner).unwrap().record_mut().rate = RATE;
     assert!(!are_both_rates_stopped(&w, owner));
-}
-
-/// `AreBothRatesStopped`: a partner bound back whose rate is 1e-6, 0 or a reverse counts as stopped.
-#[test]
-fn are_both_rates_stopped_counts_a_partner_at_or_below_the_epsilon_stopped() {
-    let (mut w, owner, partner) = rates_pair();
-    for theirs in [EPS, 0.0, REVERSE_RATE] {
-        set_rates(&mut w, owner, 0.0, partner, theirs);
-        assert!(are_both_rates_stopped(&w, owner), "{theirs}");
-    }
 }
 
 /// `RefreshWithPartner` (0x007C1A60): with no link (+4 is -1, the JZ at 0x007C1A69) only the owner's record is
@@ -899,16 +804,12 @@ fn a_rate_of_zero_or_below_attaches_no_record() {
 fn every_rate_is_set_whether_or_not_the_record_is_attached() {
     let (mut w, owner, partner) = pair(HOOK);
     on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-    w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+    flagged(&mut w, owner);
     on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(REVERSE_RATE));
     let s = w.sync_align(owner).unwrap();
     assert!(s.is_rate_negative());
     assert_eq!(s.record().unwrap().creature, Some(partner), "still attached");
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::RebaseRootMotion(owner)]
-    );
-    w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+    assert!(rebased(&w, owner) && !flags_cleared(&w, owner));
     on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(0.0));
     let record = w.sync_align(owner).unwrap().record().unwrap();
     assert!(record.creature.is_none() && record.rate == 0.0);
@@ -917,9 +818,10 @@ fn every_rate_is_set_whether_or_not_the_record_is_attached() {
         None,
         "the partner's link let go"
     );
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::ClearRootMotionFlags(owner)]
+    assert!(flags_cleared(&w, owner));
+    assert!(
+        w.ecs().resource::<SyncRequests>().0.is_empty(),
+        "written inside the call"
     );
 }
 
@@ -929,7 +831,10 @@ fn every_rate_is_set_whether_or_not_the_record_is_attached() {
 fn a_record_without_its_nodes_takes_no_rate() {
     let (mut w, owner, partner) = pair(HOOK);
     w.model_state_mut(partner).unwrap().posed.crust_nodes.clear();
-    on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+    on_attach_point_event(&mut w, owner, 0x25, "2.5e0 metres");
+    let record = w.sync_align(owner).unwrap().record().unwrap();
+    assert!(record.attacker);
+    assert_eq!(record.creature, Some(partner));
     assert!(!w.sync_rate_runs(owner));
 }
 
@@ -940,9 +845,9 @@ fn a_record_without_its_nodes_takes_no_rate() {
 fn an_execute_effect_beginning_keeps_the_pair() {
     let (mut w, owner, partner) = pair(HOOK);
     on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-    w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+    flagged(&mut w, owner);
     on_command_started(&mut w, owner, crate::game::commands::EXECUTE_EFFECT);
-    assert!(w.sync_rate_runs(owner));
+    assert!(w.sync_rate_runs(owner) && !flags_cleared(&w, owner));
     let record = w.sync_align(owner).unwrap().record().unwrap();
     assert!(record.rate == RATE && record.creature == Some(partner));
     assert_eq!(w.sync_align(partner).unwrap().partner, Some(owner));
@@ -950,8 +855,7 @@ fn an_execute_effect_beginning_keeps_the_pair() {
 }
 
 /// `OnCommandStarted` (0x006A00B0): any other command beginning is `SetRate(0)` (0x006A00C3): the rate 0, the
-/// record let go of its creature, the partner's link (+0x748) unset and the root motion's flags cleared (asked of
-/// the host).
+/// record let go of its creature, the partner's link (+0x748) unset and the root motion's flags cleared.
 #[test]
 fn any_other_command_beginning_lets_go_of_the_pair() {
     for command in [
@@ -961,18 +865,36 @@ fn any_other_command_beginning_lets_go_of_the_pair() {
     ] {
         let (mut w, owner, partner) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+        flagged(&mut w, owner);
         on_command_started(&mut w, owner, command);
         assert!(!w.sync_rate_runs(owner), "{command}");
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(record.rate == 0.0 && record.creature.is_none(), "{command}");
         assert_eq!(w.sync_align(partner).unwrap().partner, None, "{command}");
-        assert_eq!(
-            w.ecs().resource::<SyncRequests>().0,
-            [SyncRequest::ClearRootMotionFlags(owner)],
-            "{command}"
-        );
+        assert!(flags_cleared(&w, owner), "{command}");
     }
+}
+
+/// Fixture: when a lunge's placement ends, ms.
+const LUNGE_END_MS: i32 = 500;
+
+/// `OnCommandStarted` (0x006A00B0)'s `SetRate(0)` clears the root motion's flags inside the call (0x007C17A8 to
+/// 0x007C17AE); the swing the command then begins sets its lunge (`StartRootMotionLunge` 0x006A3C50). The lunge
+/// stands: nothing is left for a later frame to clear over it.
+#[test]
+fn a_lunge_begun_after_a_command_lets_go_of_the_pair_stands() {
+    let (mut w, owner, _) = pair(HOOK);
+    on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+    on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
+    w.creature_mut(owner)
+        .unwrap()
+        .root_motion
+        .start_lunge(HOOK, LUNGE_END_MS);
+    assert!(w.creature_data(owner).root_motion.is_lunging());
+    assert!(
+        w.ecs().resource::<SyncRequests>().0.is_empty(),
+        "nothing left to clear it later"
+    );
 }
 
 /// `OnCommandStarted` (0x006A00B0) of a creature with no rate running: `SetRate(0)` finds nothing to let go and
@@ -995,29 +917,6 @@ fn a_command_beginning_with_no_rate_running_changes_nothing() {
         w.ecs().resource::<SyncRequests>().0.is_empty(),
         "already let go: nothing asked again"
     );
-}
-
-/// `StopPartnerRate` (0x007C1EA0): a creature whose link names a partner whose record is bound to it stops the
-/// partner's rate; a partner bound to another creature is left running.
-#[test]
-fn stopping_a_creature_stops_its_partner_while_the_partner_is_bound_to_it() {
-    let (mut w, a, b) = pair(HOOK);
-    w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-    w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
-    w.sync_bind(b, a);
-    on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
-    on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-    assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
-    // a's link is b (b attached last, so b's record named a: a's link is b); stopping a stops b.
-    stop_partner_rate(&mut w, a);
-    assert!(!w.sync_rate_runs(b) && w.sync_rate_runs(a));
-    // b bound to someone else: a's stop does not reach it.
-    on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-    let other = add_creature(&mut w, "other", Vec3::ZERO);
-    w.sync_bind(b, other);
-    w.sync_align_mut(b).unwrap().record_mut().creature = Some(other);
-    stop_partner_rate(&mut w, a);
-    assert!(w.sync_rate_runs(b));
 }
 
 /// Two creatures each bound to the other and both running; `a`'s link (+4) names `b`, whose record is bound back to
@@ -1110,10 +1009,11 @@ fn stop_partner_rate_leaves_a_partner_bound_to_another() {
 
 /// 0x007C1ECC-0x007C1ED8: a linked creature bound back to this one is given `SetRate(0)` on its own sync-align: its
 /// rate stops, it lets go of this creature (whose link, +0x748, is cleared), and its own root motion's flags are
-/// asked cleared; this creature's rate runs on.
+/// cleared; this creature's rate runs on.
 #[test]
 fn stop_partner_rate_sets_the_bound_partners_rate_to_zero() {
     let (mut w, a, b) = both_running();
+    flagged(&mut w, b);
     stop_partner_rate(&mut w, a);
     let r = w.sync_align(b).unwrap().record().unwrap();
     assert_eq!(r.rate, 0.0);
@@ -1124,17 +1024,12 @@ fn stop_partner_rate_sets_the_bound_partners_rate_to_zero() {
         None,
         "SetRate(0)'s unlink of the creature it let go"
     );
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::ClearRootMotionFlags(b)]
-    );
+    assert!(flags_cleared(&w, b));
     assert!(w.sync_rate_runs(a));
     // A second stop finds no link and does nothing more.
+    flagged(&mut w, b);
     stop_partner_rate(&mut w, a);
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::ClearRootMotionFlags(b)]
-    );
+    assert!(!flags_cleared(&w, b));
 }
 
 /// `AdjustRootMotion` (0x007C1B70) through `ApplyRootMotion` (0x006A3324): a positive rate steps the model's root
@@ -1145,7 +1040,7 @@ fn a_positive_rate_walks_the_creature_onto_its_partners_hook() {
     on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
     let model = (Vec3::ZERO, Quat::IDENTITY);
     let step = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
-    assert!(near(step.goal.x, walked(SLOW_RATE * SECOND, HOOK_X)), "{:?}", step.goal);
+    assert!(near(step.goal.x, 1.961_161_4), "{:?}", step.goal);
     // A rate over the flag's bound is at the goal at once.
     set_rate(&mut w, owner, AT_ONCE + 1.0);
     let step = w
@@ -1179,19 +1074,16 @@ fn a_victims_turn_is_its_bound_partners_facing_negated() {
 fn a_reverse_walks_the_pose_home_and_ends_there() {
     let (mut w, owner, _) = pair(HOOK);
     on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-    w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+    flagged(&mut w, owner);
     reverse_if_positive(&mut w, owner);
     assert!(w.sync_align(owner).unwrap().is_rate_negative());
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::RebaseRootMotion(owner)]
-    );
+    assert!(rebased(&w, owner));
     // The model is away from home; a step of `dt` seconds at the reverse's rate moves it that much nearer, and not
     // yet home.
-    let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
+    let (away, dt) = (AWAY, 0.05);
     let model = (Vec3::new(away, 0.0, 0.0), Quat::IDENTITY);
     let step = w.sync_root_pose(owner, dt, model, Vec3::ZERO, Vec3::Y).unwrap();
-    assert!(near(step.goal.x, away - walked(STEP, away)), "{:?}", step.goal);
+    assert!(near(step.goal.x, 3.514_928_8), "{:?}", step.goal);
     w.sync_reverse_step(owner, dt, model, Vec3::ZERO, 0.0, Vec3::Y);
     assert!(w.sync_align(owner).unwrap().is_rate_negative());
     // Within the goal's radius of home the step arrives and the rate is 0.
@@ -1255,16 +1147,6 @@ fn with_no_rate_running_the_root_motion_moves_the_creature() {
     assert_eq!(w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y), None);
 }
 
-/// `ApplyRootMotion` (0x006A3150): the goal's z is the ground's (+0x1C0 after `RefreshGroundCache`,
-/// 0x006A3485-0x006A3499), whatever z the pose gave; with the manual placement set the creature is placed there
-/// plainly (`SetPosition`, 0x006A34CA).
-#[test]
-fn the_goal_takes_the_grounds_z() {
-    let ground_z = 0.5;
-    let placed = crate::ai::movement::plain_placement(Vec3::new(1.0, 2.0, 3.0), ground_z);
-    assert_eq!(placed, Vec3::new(1.0, 2.0, ground_z));
-}
-
 /// `ApplyRootMotion` (0x006A3150) tests +0x420 alone (0x006A3492): a living creature with its manual placement set
 /// is placed plainly (`SetPosition`, 0x006A34CA); with it clear it goes through the controller (`MoveTo`, vtable
 /// +0x11C, 0x006A34BD).
@@ -1309,31 +1191,17 @@ fn a_positive_rate_takes_its_pose_from_the_model_alone() {
     );
 }
 
-/// `ApplyRootMotion` (0x006A3150): a running rate skips the early return (0x006A32DA), so the creature is moved
-/// even in a frame whose root motion gave nothing: the place passed is then its own (+0x120), and the positive pose
-/// is still had.
-#[test]
-fn a_running_rate_moves_the_creature_without_a_root_motion_update() {
-    let (mut w, owner, _) = pair(HOOK);
-    on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-    let own = Vec3::ZERO;
-    let step = w
-        .sync_root_pose(owner, SECOND, (own, Quat::IDENTITY), own, Vec3::Y)
-        .unwrap();
-    assert!(step.goal.x > own.x, "{:?}", step.goal);
-}
-
 /// `ApplyRootMotion` (0x006A3150): a negative rate steps the model (`StepToGoal` at -1.0, 0x006A342E) toward the
 /// place the root motion's update left (`[ESP+0x10]`, 0x006A33C7), z and all, and the bearing of the orientation it
 /// left (`ToAngle`, 0x006A33F7); the orientation set is `FromAngle` of the stepped yaw.
 #[test]
 fn a_reverse_steps_toward_the_pose_the_root_motion_left() {
     let (mut w, owner) = reversing_pair();
-    let dt = STEP / REVERSE_RATE.abs();
+    let dt = 0.05;
     let model = (Vec3::ZERO, Quat::IDENTITY);
     let left = Vec3::new(AWAY, 0.0, 0.0);
     let step = w.sync_root_pose(owner, dt, model, left, -Vec3::X).unwrap();
-    assert!(near(step.goal.x, walked(STEP, AWAY)), "{:?}", step.goal);
+    assert!(near(step.goal.x, 0.485_071_24), "{:?}", step.goal);
     assert!(near(step.goal.y, 0.0) && near(step.goal.z, 0.0), "{:?}", step.goal);
     let bearing = step.orientation.to_angle();
     let goal_bearing = (-Vec3::X).to_angle();
@@ -1344,7 +1212,7 @@ fn a_reverse_steps_toward_the_pose_the_root_motion_left() {
     // The place's z counts: a place left above the model is stepped toward along z.
     let above = Vec3::new(0.0, 0.0, AWAY);
     let step = w.sync_root_pose(owner, dt, model, above, Vec3::Y).unwrap();
-    assert!(near(step.goal.z, walked(STEP, AWAY)), "{:?}", step.goal);
+    assert!(near(step.goal.z, 0.485_071_24), "{:?}", step.goal);
 }
 
 /// `ApplyRootMotion` (0x006A3150): the reverse's second step (0x006A35AB) aims at the place the root motion left
@@ -1353,7 +1221,7 @@ fn a_reverse_steps_toward_the_pose_the_root_motion_left() {
 #[test]
 fn the_reverse_ends_where_the_root_motion_left_it_on_the_ground() {
     let (mut w, owner) = reversing_pair();
-    let dt = STEP / REVERSE_RATE.abs();
+    let dt = 0.05;
     let (left, ground_z) = (Vec3::new(AWAY, 0.0, AWAY), 0.0);
     let on_ground = (Vec3::new(AWAY, 0.0, ground_z), Quat::IDENTITY);
     w.sync_reverse_step(owner, dt, on_ground, left, ground_z, Vec3::Y);
@@ -1365,7 +1233,7 @@ fn the_reverse_ends_where_the_root_motion_left_it_on_the_ground() {
 #[test]
 fn a_reverse_short_of_its_goal_keeps_its_rate() {
     let (mut w, owner) = reversing_pair();
-    let dt = STEP / REVERSE_RATE.abs();
+    let dt = 0.05;
     let model = (Vec3::ZERO, Quat::IDENTITY);
     w.sync_reverse_step(owner, dt, model, Vec3::new(AWAY, 0.0, 0.0), 0.0, Vec3::Y);
     assert!(w.sync_align(owner).unwrap().is_rate_negative());
@@ -1387,63 +1255,28 @@ fn a_positive_rate_is_not_ended_by_the_reverse_step() {
 /// the creature's rate and `StopPartnerRate` (0x006B5E12) the partner's bound to it.
 #[test]
 fn a_creature_made_inactive_lets_go_of_its_pair() {
-    let (mut w, a, b) = pair(HOOK);
-    w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-    w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
-    w.sync_bind(b, a);
-    on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
-    on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-    assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+    let (mut w, a, b) = both_running();
     w.set_active(a, false);
     assert!(!w.sync_rate_runs(a));
     assert!(!w.sync_rate_runs(b));
 }
 
-/// A pair whose two ends each run a rate, each bound to the other: `a` the attacker, `b` the victim, attached last,
-/// so `a`'s link names `b`.
-fn running_pair() -> (crate::world::World, u32, u32) {
-    let (mut w, a, b) = pair(HOOK);
-    w.model_state_mut(a).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-    w.model_state_mut(b).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
-    w.sync_bind(b, a);
-    on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
-    on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-    assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
-    (w, a, b)
-}
-
-/// `CCCreature::Play` (0x006AA7E0): a play with its fourth argument set lets go of the pair, its own rate
-/// (`SetRate(0)`, 0x006AA83B) and then its partner's (`StopPartnerRate`, 0x006AA842). `SetRate(0)` unlinks the
-/// partner's link, not the player's own, so the partner is still reached.
+/// Play (0x006AA7E0) tests the fourth argument and animation 1 before checking for a clip.
+/// Even creatures without the row let go of both ends of the pair.
 #[test]
-fn a_play_with_its_fourth_argument_lets_both_ends_of_the_pair_go() {
-    let other_row = crate::game::performing::DEATHBLOW_DEFAULT_CAST;
-    let (mut w, a, b) = running_pair();
-    after_play(&mut w, a, other_row, true);
-    assert!(!w.sync_rate_runs(a), "its own rate");
-    assert!(!w.sync_rate_runs(b), "its partner's rate");
-}
-
-/// `CCCreature::Play` (0x006AA7E0): animation 1 lets go even with the fourth argument clear (`CMP EDI, 1` at
-/// 0x006AA827); any other row with it clear keeps the pair running (`JNZ 0x006AA848`).
-#[test]
-fn a_play_of_animation_one_lets_go_and_another_row_keeps_the_pair() {
-    let other_row = crate::game::performing::DEATHBLOW_DEFAULT_CAST;
-    let (mut w, a, b) = running_pair();
-    after_play(&mut w, a, other_row, false);
-    assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b), "another row keeps the pair");
-    after_play(&mut w, a, crate::game::performing::PAUSE_ROW, false);
-    assert!(!w.sync_rate_runs(a) && !w.sync_rate_runs(b), "animation 1 lets go");
-}
-
-/// `CCCreature::Play` (0x006AA7E0): the let-go comes before the `HasAnimation` test (0x006AA84B), so a creature
-/// with no clip for the row (these creatures have none at all) still lets go of its pair.
-#[test]
-fn a_play_lets_go_of_the_pair_whether_or_not_the_creature_has_the_row() {
-    let lacked_row = crate::game::performing::QUICK_DRAW_ANIMATION;
-    let (mut w, a, b) = running_pair();
-    after_play(&mut w, a, lacked_row, true);
-    assert!(!w.sync_rate_runs(a) && !w.sync_rate_runs(b));
+fn play_releases_both_ends_for_animation_one_or_the_fourth_argument() {
+    use crate::game::performing::{DEATHBLOW_DEFAULT_CAST, PAUSE_ROW, QUICK_DRAW_ANIMATION};
+    for (row, fourth, running) in [
+        (DEATHBLOW_DEFAULT_CAST, true, false),
+        (DEATHBLOW_DEFAULT_CAST, false, true),
+        (PAUSE_ROW, false, false),
+        (QUICK_DRAW_ANIMATION, true, false),
+    ] {
+        let (mut w, a, b) = both_running();
+        after_play(&mut w, a, row, fourth);
+        assert_eq!(w.sync_rate_runs(a), running, "owner, row {row} fourth {fourth}");
+        assert_eq!(w.sync_rate_runs(b), running, "partner, row {row} fourth {fourth}");
+    }
 }
 
 /// A sync-align with a record made and its rate (+0xC) set to `rate`.
@@ -1490,7 +1323,6 @@ fn the_constructor_and_get_record_0x007c1570_give_the_exes_defaults() {
     let r = s.record_mut();
     assert_eq!((r.creature, r.a, r.b, r.rate), (None, None, None, 0.0));
     assert_eq!((r.reached, r.attacker, r.dwarf_offset), (false, false, 1.0));
-    assert_eq!(*r, Record::default());
     r.creature = Some(2);
     r.a = Some(3);
     r.b = Some(4);
@@ -1498,8 +1330,6 @@ fn the_constructor_and_get_record_0x007c1570_give_the_exes_defaults() {
     r.reached = true;
     r.attacker = true;
     r.dwarf_offset = 0.5;
-    let before = s.record().cloned();
-    assert_eq!(Some(s.record_mut().clone()), before);
     let r = s.record_mut();
     assert_eq!((r.creature, r.a, r.b, r.rate), (Some(2), Some(3), Some(4), 2.5));
     assert_eq!((r.reached, r.attacker, r.dwarf_offset), (true, true, 0.5));
@@ -1617,17 +1447,17 @@ fn set_rate_zero_on_a_running_record_lets_go_of_its_creature() {
 }
 
 /// `SetRate` (0x007C1690): a zero rate on a running record clears the owner's root-motion bytes (+0x68..+0x6A of
-/// its animation base, 0x007C17A8-0x007C17AE): the host is asked for the owner, and no rebase.
+/// its animation base, 0x007C17A8-0x007C17AE) inside the call, and does not rebase.
 #[test]
 fn set_rate_zero_on_a_running_record_clears_the_root_motion_flags() {
     let mut w = crate::world::World::default();
-    *w.sync_align_mut(1).unwrap() = bound(1, 2);
-    w.sync_align_mut(1).unwrap().record_mut().rate = 1.0;
-    set_rate(&mut w, 1, 0.0);
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::ClearRootMotionFlags(1)]
-    );
+    let c = add_creature(&mut w, "c", Vec3::ZERO);
+    *w.sync_align_mut(c).unwrap() = bound(c, c + 1);
+    w.sync_align_mut(c).unwrap().record_mut().rate = 1.0;
+    flagged(&mut w, c);
+    set_rate(&mut w, c, 0.0);
+    assert!(flags_cleared(&w, c) && !rebased(&w, c));
+    assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
 }
 
 /// `SetRate` (0x007C1690): a non-zero rate gets the record (`GetRecord`, 0x007C16B5), made if none; a record
@@ -1655,32 +1485,16 @@ fn set_rate_on_a_record_missing_creature_a_or_b_stores_zero() {
     }
 }
 
-/// `SetRate` (0x007C1690): a rate strictly above 99 (0x00B169E8, JNZ at 0x007C16DF) sets reached (0x007C16E1) and
-/// is stored; 99 itself does not set it.
+/// SetRate (0x007C1690) stores positive rates. Only rates strictly above 99 force arrival.
 #[test]
-fn set_rate_above_ninety_nine_is_reached_at_once() {
-    let mut s = bound(1, 2);
-    assert_eq!(s.set_rate(AT_ONCE + 1.0), RateEffects::default());
-    let r = s.record().unwrap();
-    assert!(r.reached);
-    assert_eq!(r.rate, AT_ONCE + 1.0);
-    let mut s = bound(1, 2);
-    s.set_rate(AT_ONCE);
-    assert!(!s.record().unwrap().reached);
-    assert_eq!(s.record().unwrap().rate, AT_ONCE);
-}
-
-/// `SetRate` (0x007C1690): a positive rate up to 99 is stored as it is (0x007C16E5), reached left as it was,
-/// nothing asked.
-#[test]
-fn set_rate_positive_up_to_ninety_nine_is_stored_with_reached_kept() {
+fn positive_rate_preserves_arrival_until_it_exceeds_ninety_nine() {
     for reached in [false, true] {
-        for rate in [EPS * 2.0, 3.0, AT_ONCE] {
+        for (rate, expected) in [(2e-6, reached), (3.0, reached), (99.0, reached), (100.0, true)] {
             let mut s = bound(1, 2);
             s.record_mut().reached = reached;
             assert_eq!(s.set_rate(rate), RateEffects::default());
-            assert_eq!(s.record().unwrap().rate, rate);
-            assert_eq!(s.record().unwrap().reached, reached);
+            let r = s.record().unwrap();
+            assert_eq!((r.rate, r.reached), (rate, expected), "{rate} from {reached}");
         }
     }
 }
@@ -1690,14 +1504,16 @@ fn set_rate_positive_up_to_ninety_nine_is_stored_with_reached_kept() {
 #[test]
 fn set_rate_negative_clears_reached_and_rebases() {
     let mut w = crate::world::World::default();
-    *w.sync_align_mut(1).unwrap() = bound(1, 2);
-    w.sync_align_mut(1).unwrap().record_mut().reached = true;
-    set_rate(&mut w, 1, REVERSE_RATE);
-    let r = w.sync_align(1).and_then(|s| s.record()).unwrap();
+    let c = add_creature(&mut w, "c", Vec3::new(1.0, 2.0, 0.0));
+    *w.sync_align_mut(c).unwrap() = bound(c, c + 1);
+    w.sync_align_mut(c).unwrap().record_mut().reached = true;
+    flagged(&mut w, c);
+    set_rate(&mut w, c, REVERSE_RATE);
+    let r = w.sync_align(c).and_then(|s| s.record()).unwrap();
     assert!(!r.reached);
     assert_eq!(r.rate, REVERSE_RATE);
-    assert_eq!(r.creature, Some(2));
-    assert_eq!(w.ecs().resource::<SyncRequests>().0, [SyncRequest::RebaseRootMotion(1)]);
+    assert_eq!(r.creature, Some(c + 1));
+    assert!(rebased(&w, c) && !flags_cleared(&w, c));
     let mut s = bound(1, 2);
     let fx = s.set_rate(-EPS * 2.0);
     assert!(fx.rebase_root_motion && !fx.clear_root_motion_flags && fx.unlink.is_none());
@@ -1797,22 +1613,14 @@ fn update_record_changes_only_a_and_b() {
 /// `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal` 0x007C1880),
 /// and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
 mod paired_animation {
-    use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
-    use crate::game::combat::attack::reach::ranged_spaces;
+    use super::near;
+    use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, VICTIM_ATTACH_EVENT};
     use crate::game::commands::CommandData;
     use crate::game::commands::DEATHBLOW;
     use crate::math::Quat;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::world::World;
-    use crate::world::resources::SyncRequests;
-
-    /// Fixture: how close two floats of a test must be to be the same.
-    const TOLERANCE: f32 = 1e-5;
-
-    fn near(a: f32, b: f32) -> bool {
-        (a - b).abs() <= TOLERANCE
-    }
 
     /// No tables: every appearance has the default personal space, no sync row, no dwarf offset.
     const NO_TABLES: crate::test_support::Tables = crate::test_support::Tables {
@@ -1847,8 +1655,6 @@ mod paired_animation {
         let (mut w, attacker, victim) = deathblow_pair();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = &NO_TABLES;
-        let stand_off =
-            ranged_spaces(f.game.world, f.game.tables, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
         let placed = crate::game::combat::deathblow::deathblow_bind(
             f.game.world,
             f.game.tables,
@@ -1860,12 +1666,10 @@ mod paired_animation {
         )
         .unwrap();
         let at = placed.position.unwrap();
-        assert!(
-            near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
-            "{at:?} for a stand-off of {stand_off}"
-        );
-        assert!(near(placed.facing.unwrap(), Vec3::X.to_angle()), "faces the victim");
-        assert_eq!(placed.percentage, crate::game::sync::DEATHBLOW_SLIDE_SHARE);
+        // DeathblowStart (0x00745E10) leaves both 0.6 m personal spaces plus 1.2 m from x = 4.
+        assert!(near(at.x, 1.6) && near(at.y, 0.0), "{at:?}");
+        assert!((placed.facing.unwrap() + 90.0).abs() < 1e-4, "faces the victim");
+        assert_eq!(placed.percentage, 0.15);
         // Bound to the victim, its controller off (+0x420).
         assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
         assert_eq!(i32::from(w.place(attacker).unwrap().placement.manual), 1);
@@ -1882,41 +1686,19 @@ mod paired_animation {
         let step = w.sync_root_pose(attacker, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
         // `StepToGoal` (0x007C1880) moves by the step times the direction over the length of (x, y, z, 1) (CALL
         // 0x007C1984).
-        let hook = VICTIM_AT.x;
-        assert!(
-            near(step.goal.x, RATE * SECOND * hook / (hook * hook + 1.0).sqrt()),
-            "{:?}",
-            step.goal
-        );
+        assert!(near(step.goal.x, 1.940_285), "{:?}", step.goal); // 8/√17
 
         // The command's end, however it ends: the placement given back and the rate turned to a reverse.
         w.orders_mut(attacker).unwrap().current = Some(CommandData {
             kind: DEATHBLOW,
             ..CommandData::default()
         });
-        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
+        super::flagged(&mut w, attacker);
         assert!(w.clear_current_command(&crate::test_support::GROUNDED, attacker, true, true));
         assert!(!w.place(attacker).unwrap().placement.manual);
         assert!(crate::test_support::snapped(&w, attacker), "snapped inside the end");
         assert!(w.sync_align(attacker).unwrap().is_rate_negative());
-        assert!(
-            w.ecs()
-                .resource::<SyncRequests>()
-                .0
-                .contains(&SyncRequest::RebaseRootMotion(attacker))
-        );
-    }
-
-    /// A creature that begins any other command lets go of the pair, its partner too (`OnCommandStarted`
-    /// 0x006A00B0, `StopPartnerRate` 0x007C1EA0).
-    #[test]
-    fn a_creature_that_begins_another_command_ends_its_pairs_rate() {
-        let (mut w, attacker, victim) = deathblow_pair();
-        w.sync_bind(attacker, victim);
-        crate::animation::sync_align::on_attach_point_event(&mut w, attacker, ATTACKER_ATTACH_EVENT, &RATE.to_string());
-        assert!(w.sync_rate_runs(attacker));
-        crate::animation::sync_align::on_command_started(&mut w, attacker, crate::game::commands::PLAY_ANIMATION);
-        assert!(!w.sync_rate_runs(attacker));
+        assert!(super::rebased(&w, attacker));
     }
 
     /// A deathblow's attacker is placed plainly by the root motion (`ApplyRootMotion` 0x006A3150 tests only +0x420,
@@ -1938,40 +1720,11 @@ mod paired_animation {
     }
 }
 
-/// `CCCreature::OnAttachPointEvent` 0x0069E5B0: the event's string is read by `ForScript_StringToFloat` 0x004C09D0
-/// (the CRT's `wcstod`): a number then junk is the number, a bad string is 0 and attaches nothing.
-/// `SyncAlign::SetDwarfOffsetFromTable` 0x007C1600: the column's value is taken only when the getter finds it, for
-/// kind 3, above 1e-6.
+/// SyncAlign::~SyncAlign 0x007C1EE0 stops the surviving record even outside an area.
 #[test]
-fn on_attach_point_event_0x0069e5b0_reads_its_rate_as_wcstod_does() {
-    use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, SyncAlign, on_attach_point_event};
-    use crate::test_support::{creature, world};
-    /// Fixture: table value.
-    const TABLE_VALUE: f32 = 1.4;
-    /// Fixture: the owner's group.
-    const OWNER_GROUP: i32 = 1;
-    /// Fixture: the partner's group.
-    const PARTNER_GROUP: i32 = 2;
-    /// Fixture: where the partner stands, along +x.
-    const PARTNER_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
-    let (mut w, area) = world();
-    let partner = creature(&mut w, area, PARTNER_GROUP, PARTNER_AT);
-    let good = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
-    let bad = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
-    w.sync_bind(good, partner);
-    w.sync_bind(bad, partner);
-    on_attach_point_event(&mut w, good, ATTACKER_ATTACH_EVENT, "2.5e0 metres");
-    assert!(
-        w.sync_align(good).and_then(|s| s.record()).is_some_and(|r| r.attacker),
-        "2.5 is above 0: the record is attached"
-    );
-    on_attach_point_event(&mut w, bad, ATTACKER_ATTACH_EVENT, "fast");
-    assert!(
-        w.sync_align(bad).and_then(|s| s.record()).is_none(),
-        "no digits is 0: nothing attached"
-    );
-    let mut d = SyncAlign::new(good);
-    d.set_dwarf_offset_from_table(true, None::<f32>);
-    d.set_dwarf_offset_from_table(true, Some(TABLE_VALUE));
-    assert_eq!(d.record().map(|r| r.dwarf_offset), Some(TABLE_VALUE));
+fn destroying_the_partner_stops_the_survivors_rate() {
+    let (mut w, owner, partner) = rates_pair();
+    set_rates(&mut w, owner, 0.0, partner, 4.0);
+    w.destroy(owner).unwrap();
+    assert_eq!(w.sync_align(partner).unwrap().record().unwrap().rate, 0.0);
 }

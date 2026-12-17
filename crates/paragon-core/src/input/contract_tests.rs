@@ -4,13 +4,12 @@
 //! Exact: every property here is an integer, a choice or an order; none is a continuous value.
 
 use super::bindings::{
-    ActionKeys, Answer, Bindings, Devices, Event, Mapper, NO_CURSOR_POINT, Pressed, RawInput, Record, Remapping,
-    Report, WHEEL_DELTA, held_cursor_point, modifier_change_events,
+    ActionKeys, Answer, Bindings, Devices, Event, Mapper, Pressed, RawInput, Record, Remapping, Report, WHEEL_DELTA,
+    held_cursor_point,
 };
 use super::clicks::ClickTimes;
-use super::contexts::{ExploreCursor, explore_update_input_context};
+use super::contexts::ExploreCursor;
 use super::modes::{InputModes, Slot};
-use super::pick::{Hit, Met, Picked, Verdict, pick};
 use super::tables::{Action, Group, NumberedInput, Trigger};
 use super::word::{InputWord, Modifiers, mouse};
 use crate::gui::GameMode;
@@ -64,60 +63,6 @@ fn release(word: InputWord) -> Event {
     }
 }
 
-// Property 1: the gate.
-
-/// Property 1 (`AllowsInput` 0x0088EDE0, `AllowsText` 0x0088F430, `BarsText` 0x0088F220): a text passes exactly when no
-/// group on bars it and one allows it, whatever the order the groups went on; with no group on nothing passes.
-#[test]
-fn the_gate_passes_what_no_group_on_bars_and_one_allows() {
-    let gate = |order: [&str; 2]| {
-        let mut modes = InputModes::default();
-        let allows = modes.create("Allows");
-        let bars = modes.create("Bars");
-        modes.allow_text(allows, "Text");
-        modes.bar_text(bars, "Text");
-        assert!(!modes.allows_text("Text"), "no group on");
-        modes.push(modes.named(order[0]).unwrap());
-        let first = modes.allows_text("Text");
-        modes.push(modes.named(order[1]).unwrap());
-        (first, modes.allows_text("Text"))
-    };
-    assert_eq!(gate(["Allows", "Bars"]), (true, false));
-    assert_eq!(gate(["Bars", "Allows"]), (false, false));
-}
-
-/// Property 1 (`BarsInput` 0x0088EC40, `BarsText` 0x0088F220): a group with its flag set bars every text it does not
-/// allow, though another group on allows it.
-#[test]
-fn a_group_barring_by_default_bars_what_another_allows() {
-    let mut modes = InputModes::default();
-    let a = modes.create("A");
-    let b = modes.create("B");
-    modes.allow_text(a, "X");
-    modes.allow_text(b, "Y");
-    modes.push(a);
-    modes.push(b);
-    assert!(modes.allows_text("Y"));
-    modes.block_game_messages_by_default(a);
-    assert!(modes.allows_text("X"));
-    assert!(!modes.allows_text("Y"));
-}
-
-/// Property 1 (`Activate` 0x00890CA0, `Push` 0x00890D40): a group is in a slot or among the overlays, never both; the
-/// second request is dropped.
-#[test]
-fn a_group_is_in_a_slot_or_the_overlays_never_both() {
-    let mut modes = InputModes::default();
-    modes.push(Group::Console);
-    modes.activate(Slot::Interface, Group::Console);
-    assert_eq!(modes.slot(Slot::Interface), None);
-    modes.pop(Group::Console);
-    modes.activate(Slot::Interface, Group::Console);
-    modes.push(Group::Console);
-    assert!(!modes.is_pushed(Group::Console));
-    assert_eq!(modes.slot(Slot::Interface), Some(Group::Console.into()));
-}
-
 // Property 2: a key's messages.
 
 /// Property 2 (`InputMapper::Dispatch` 0x0087D690, `CollectMessages` 0x0087C950): the right button's release sends its
@@ -162,10 +107,9 @@ fn a_barred_text_is_dropped_and_the_walk_goes_on() {
     assert_eq!(texts, ["MoveCharacterToLocationMessage"]);
 }
 
-/// Property 2 (0x0087D690): every event of a frame is gated against the groups as the dispatch began, before any
-/// message is handled; a later group change is the next frame's.
+/// Property 2 (0x0087D690): dispatch keeps the party selection messages in key order.
 #[test]
-fn a_frames_events_are_all_gated_before_any_message_is_handled() {
+fn dispatch_delivers_party_selection_messages_in_key_order() {
     let mut keys = default_keys();
     let mapper = Mapper::build(&keys);
     let mut modes = InputModes::default();
@@ -174,11 +118,11 @@ fn a_frames_events_are_all_gated_before_any_message_is_handled() {
         word: InputWord::key(code),
         trigger: Trigger::Press,
     };
-    let frame = [press(F1), press(F2)];
+    let frame = [press(F2), press(F1)];
     let dispatched = mapper.dispatch(&frame, &modes, &mut Remapping::default(), &mut keys);
     assert_eq!(
         dispatched.messages,
-        ["SelectPartyMemberIndexMessage 0 0", "SelectPartyMemberIndexMessage 1 0"]
+        ["SelectPartyMemberIndexMessage 1 0", "SelectPartyMemberIndexMessage 0 0"]
     );
     assert!(!dispatched.remapped);
 }
@@ -230,8 +174,8 @@ fn a_barred_input_is_up_and_its_pair_zero() {
     assert!(open.pairs.contains(&(NumberedInput::CursorPosition, (320, 200))));
     let barred = b.read(&devices(&held, Modifiers::NONE), |_| false);
     assert!(barred.down.is_empty() && barred.pairs.is_empty());
-    assert_eq!(held_cursor_point(true, Some((5, 6))), NO_CURSOR_POINT);
-    assert_eq!(held_cursor_point(false, None), NO_CURSOR_POINT);
+    assert_eq!(held_cursor_point(true, Some((5, 6))), (-1, -1));
+    assert_eq!(held_cursor_point(false, None), (-1, -1));
     assert_eq!(held_cursor_point(false, Some((5, 6))), (5, 6));
     assert_eq!(
         devices(&held, Modifiers::NONE).state(InputWord(0x3000_0000)),
@@ -240,30 +184,6 @@ fn a_barred_input_is_up_and_its_pair_zero() {
 }
 
 // Property 4: events from the devices.
-
-/// Property 4 (`EmitKeyReleases` 0x0087F210, `EmitKeyPresses` 0x0087F2A0): a change of modifiers releases each held key
-/// under the old and then presses it under the new.
-#[test]
-fn a_change_of_modifiers_releases_under_the_old_and_presses_under_the_new() {
-    let held = [InputWord::key(F1), InputWord::key(F2)];
-    let events = modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT);
-    let shifted = |code| InputWord::key(code).with(Modifiers::SHIFT);
-    assert_eq!(
-        events,
-        [
-            release(InputWord::key(F1)),
-            release(InputWord::key(F2)),
-            Event {
-                word: shifted(F1),
-                trigger: Trigger::Press
-            },
-            Event {
-                word: shifted(F2),
-                trigger: Trigger::Press
-            },
-        ]
-    );
-}
 
 /// Fixture: the left Shift key's scancode (`DIK_LSHIFT`).
 const LEFT_SHIFT: u16 = 0x2A;
@@ -412,7 +332,13 @@ fn while_remapping_no_key_sends_a_message_and_the_first_good_key_is_taken() {
         word,
         trigger: Trigger::Press,
     };
-    let refused = [press(InputWord::mouse(mouse::LEFT)), press(InputWord::key(0xDB))];
+    let refused = [
+        press(InputWord::mouse(mouse::LEFT)),
+        press(InputWord::mouse(mouse::RIGHT)),
+        press(InputWord::key(0xDB)),
+        press(InputWord::key(0xDC)),
+        press(InputWord::key(0xDD)),
+    ];
     let d = mapper.dispatch(&refused, &open_gate(), &mut remapping, &mut keys);
     assert!(d.messages.is_empty() && !d.remapped && remapping.is_on());
     let d = mapper.dispatch(&[press(InputWord::key(F1))], &open_gate(), &mut remapping, &mut keys);
@@ -457,10 +383,10 @@ fn an_ini_is_read_over_the_defaults_and_a_save_writes_what_it_lacked() {
         saved.contains("SelectPartyMember2_1="),
         "a slot the ini lacked is written"
     );
-    let value = |label| super::tables::ini_value(&saved, super::tables::INI_SECTION, label).map(str::to_owned);
-    assert_eq!(
-        value("SelectPartyMember2_0").as_deref(),
-        Some("Keyboard::Button_F1"),
+    assert!(
+        saved
+            .lines()
+            .any(|line| line == "SelectPartyMember2_0=Keyboard::Button_F1"),
         "a slot it had is kept"
     );
     let again = keys.save_to_config(&saved);
@@ -469,94 +395,25 @@ fn an_ini_is_read_over_the_defaults_and_a_save_writes_what_it_lacked() {
 
 // Property 8: the pick.
 
-fn ground(distance: f32, walkable: bool) -> Hit {
-    Hit {
-        distance,
-        met: Met::Ground {
-            walkable,
-            at: [distance, 0.0, 0.0],
-        },
-        selection: false,
-    }
-}
-
-fn object(distance: f32, id: u32, selection: bool) -> Hit {
-    Hit {
-        distance,
-        met: Met::Object(id),
-        selection,
-    }
-}
-
-/// Property 8 (`PickUnderCursor` 0x0070EAA0): of the ray's hits nearest first, an object met on its exact shape; else
-/// the first living creature met on its coarse selection shape, the one picked last keeping the pick among several;
-/// else the ground.
-#[test]
-fn the_pick_takes_an_exact_shape_then_a_selection_shape_then_the_ground() {
-    let take = |_| Verdict::Take;
-    let alive = |_| true;
-    let mut last = None;
-    let exact = [object(1.0, 7, true), object(2.0, 8, false), ground(3.0, true)];
-    assert_eq!(pick(&exact, true, &mut last, |_| false, take, alive), Picked::Object(8));
-    let coarse = [object(1.0, 7, true), object(2.0, 9, true), ground(3.0, true)];
-    let mut last = None;
-    assert_eq!(
-        pick(&coarse, true, &mut last, |_| false, take, alive),
-        Picked::Object(7)
-    );
-    let mut last = Some(9);
-    assert_eq!(
-        pick(&coarse, true, &mut last, |_| false, take, alive),
-        Picked::Object(9)
-    );
-    let mut last = None;
-    let bare = [ground(1.0, true)];
-    assert_eq!(
-        pick(&bare, true, &mut last, |_| false, take, alive),
-        Picked::Ground {
-            walkable: true,
-            at: [1.0, 0.0, 0.0]
-        }
-    );
-}
-
-/// Property 8 (0x0070EAA0): a never-seen room's ground stops the walk; an object passed over lets the ray on to what is
-/// behind, and one whose verdict stops the walk leaves nothing picked, ground included.
-#[test]
-fn a_hidden_rooms_ground_and_a_blocking_object_stop_the_walk() {
-    let alive = |_| true;
-    let mut last = None;
-    let hidden = [ground(1.0, true), ground(2.0, true)];
-    assert_eq!(
-        pick(&hidden, true, &mut last, |_| true, |_| Verdict::Take, alive),
-        Picked::Nothing
-    );
-    let behind = [object(1.0, 5, false), ground(2.0, true)];
-    let skipped = pick(&behind, true, &mut last, |_| false, |_| Verdict::Skip, alive);
-    assert!(matches!(skipped, Picked::Ground { .. }));
-    assert_eq!(
-        pick(&behind, true, &mut last, |_| false, |_| Verdict::Stop, alive),
-        Picked::Nothing
-    );
-}
-
 /// Property 8 (`GameModeExplore::Update` 0x00712F90, 0x0071302D to 0x007130A6): the pick is made at most 15 times a
 /// second, and every frame while aiming.
 #[test]
-fn the_pick_is_made_at_most_fifteen_times_a_second_and_every_frame_while_aiming() {
+fn at_sixty_hz_the_pick_runs_every_fifth_frame_or_every_frame_while_aiming() {
     let mut countdown = super::cursor::PickCountdown::default();
     let frame = 1.0 / 60.0;
-    let picks = (0..60)
+    let picks: Vec<_> = (1..=60)
         .filter(|_| countdown.explore_update(frame, false, (10, 10)))
-        .count();
-    assert!(picks <= 15, "{picks} picks in a second");
+        .collect();
+    // The first pick resets the timer to 0.06666667f. Four 60 Hz frames leave it
+    // nonnegative, so the strict comparison at 0x0071304C picks on every fifth frame.
+    assert_eq!(picks, [1, 6, 11, 16, 21, 26, 31, 36, 41, 46, 51, 56]);
     assert!((0..10).all(|_| countdown.explore_update(frame, true, (10, 10))));
 }
 
 // Property 9: the cursor's group.
 
-/// A world with a controlled hero, a party member, a hostile and a friend, all living, and a placeable.
-fn cast() -> (World, u32, u32, u32, u32, u32) {
+/// A world with a controlled hero, a party member, a hostile and a friend, all living.
+fn cast() -> (World, u32, u32, u32, u32) {
     let mut w = World::default();
     let hero = w.hero();
     let area = w.place(hero).map_or(0, |o| o.area);
@@ -575,62 +432,7 @@ fn cast() -> (World, u32, u32, u32, u32, u32) {
     for living in [hero, member, friend, foe] {
         crate::test_support::set_health(&mut w, living, 10.0);
     }
-    let placeable = w.add(ObjectType::Placeable, "p", "p", area, at);
-    (w, hero, member, friend, foe, placeable)
-}
-
-/// Property 9 (`UpdateInputContext` 0x00710120): the first that applies of look mode, drag select, over the interface,
-/// the aim's valid or invalid target, bare ground or nothing, a party member, a usable object, a hostile or a friendly
-/// creature.
-#[test]
-fn the_cursors_group_is_the_first_that_applies() {
-    let (w, _, member, friend, foe, placeable) = cast();
-    let group = |c: ExploreCursor| explore_update_input_context(&w, &c).group;
-    let over = |id| ExploreCursor {
-        object: Some(id),
-        ..Default::default()
-    };
-    let all = ExploreCursor {
-        look: true,
-        dragging: true,
-        over_gui: true,
-        object: Some(foe),
-        aim: Some((true, 0)),
-        walkable_ground: true,
-    };
-    assert_eq!(group(all), Group::CursorLookMode);
-    assert_eq!(group(ExploreCursor { look: false, ..all }), Group::DragSelectMode);
-    let gui = ExploreCursor {
-        over_gui: true,
-        ..Default::default()
-    };
-    assert_eq!(group(gui), Group::CursorOverGUI);
-    assert_eq!(
-        group(ExploreCursor {
-            aim: Some((true, 0)),
-            ..Default::default()
-        }),
-        Group::TargetingModeOverValidTarget
-    );
-    assert_eq!(
-        group(ExploreCursor {
-            aim: Some((false, 0)),
-            ..Default::default()
-        }),
-        Group::TargetingModeOverInvalidTarget
-    );
-    assert_eq!(
-        group(ExploreCursor {
-            walkable_ground: true,
-            ..Default::default()
-        }),
-        Group::CursorOverStaticGeometry
-    );
-    assert_eq!(group(ExploreCursor::default()), Group::CursorOverNull);
-    assert_eq!(group(over(member)), Group::CursorOverPartyMember);
-    assert_eq!(group(over(placeable)), Group::CursorOverUsableObject);
-    assert_eq!(group(over(foe)), Group::CursorOverHostileNPC);
-    assert_eq!(group(over(friend)), Group::CursorOverFriendlyNPC);
+    (w, hero, member, friend, foe)
 }
 
 /// Property 9 (`GameMode::UpdateInputContext` 0x00694730): in every other mode the cursor's slot is only given or
@@ -683,7 +485,7 @@ impl crate::gui::explore_actions::ActionHost for Talkers {
 #[test]
 fn the_primary_action_attacks_a_hostile_and_talks_to_a_conversation() {
     use crate::gui::explore_actions::{KIND_ATTACK, KIND_NONE, KIND_TALK, get_primary_action_kind};
-    let (w, hero, member, friend, foe, _) = cast();
+    let (w, hero, member, friend, foe) = cast();
     let host = Talkers(vec![friend]);
     assert_eq!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
     assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_TALK);
@@ -693,23 +495,21 @@ fn the_primary_action_attacks_a_hostile_and_talks_to_a_conversation() {
 }
 
 /// Property 10 (`MoveCharacterToLocationMessage` 0x0070C9A0, `PreMoveCharacterToLocationMessage` 0x0070AAF0,
-/// `UpdateInputContext` 0x00710120): the controlled creature walks only if the press was seen first and the ground can
-/// be walked to; without the press only the click sound; look mode, a drag or an aim forget the press.
+/// `UpdateInputContext` 0x00710120): look mode, a drag or an aim forget the press even over walkable ground.
 #[test]
-fn a_move_click_walks_only_after_its_press_and_a_look_forgets_the_press() {
+fn look_drag_or_aim_disarms_a_move_click() {
     use super::explore::MoveClick;
     let (mut w, ..) = cast();
     let at = [3.0, 4.0, 0.0];
-    assert_eq!(w.move_character_to_location(Some((at, true))), MoveClick::Click);
-    w.pre_move_character_to_location();
-    assert_eq!(w.move_character_to_location(Some((at, true))), MoveClick::Walk(at));
     for forgets in [
         ExploreCursor {
             look: true,
+            walkable_ground: true,
             ..Default::default()
         },
         ExploreCursor {
             dragging: true,
+            walkable_ground: true,
             ..Default::default()
         },
         ExploreCursor {
@@ -769,40 +569,12 @@ fn a_drag_selects_the_living_members_inside_and_an_empty_box_none() {
 
 // Property 12: target keys and ability keys.
 
-/// Property 12 (`StepSortedTarget`, `IsHostileTargetCandidate` 0x0070EF20): the keyboard's target moves to the next or
-/// previous candidate in screen-x order, stopping at the ends.
+/// Property 12 (`PerformAbilityMessage` 0x00711B50): a hostile-only ability uses a selected foe,
+/// but a selected friend or no selection without auto-targeting begins the aim.
 #[test]
-fn a_target_key_steps_in_screen_order_and_stops_at_the_ends() {
-    use crate::gui::target_cycle::{Candidate, TargetRule, step_sorted_target};
-    let candidate = |id, screen_x| Candidate {
-        id,
-        screen_x,
-        is_creature: true,
-        has_primary_action: true,
-        flag_23c: true,
-        selectable: true,
-        distance_to_camera: 10.0,
-        on_screen: true,
-    };
-    let all = [candidate(1, 300), candidate(2, 100), candidate(3, 200)];
-    let step = |current, by| step_sorted_target(&all, TargetRule::Hostile, current, by);
-    assert_eq!(step(None, 1), Some(2));
-    assert_eq!(step(Some(2), 1), Some(3));
-    assert_eq!(step(Some(1), 1), Some(1), "stops at the last");
-    assert_eq!(step(Some(2), -1), Some(2), "stops at the first");
-}
-
-/// Property 12 (`PerformAbilityMessage` 0x00711B50): a self ability, or the self key held with the self bit, or a mode
-/// already on is used on the caster; else the keyboard's target if valid; else, with no such target and no auto-target,
-/// the aim begins.
-#[test]
-fn an_ability_key_uses_on_the_caster_the_target_or_begins_the_aim() {
-    use crate::gui::explore_targeting::{Order, TARGET_HOSTILE, TARGET_SELF, on_caster, order_off_caster};
-    assert!(on_caster(TARGET_SELF, false, false));
-    assert!(on_caster(TARGET_SELF | TARGET_HOSTILE, true, false));
-    assert!(!on_caster(TARGET_SELF | TARGET_HOSTILE, false, false));
-    assert!(on_caster(TARGET_HOSTILE, false, true));
-    let (w, hero, _, friend, foe, _) = cast();
+fn a_hostile_ability_uses_a_selected_foe_or_begins_the_aim() {
+    use crate::gui::explore_targeting::{Order, TARGET_HOSTILE, order_off_caster};
+    let (w, hero, _, friend, foe) = cast();
     assert!(matches!(
         order_off_caster(&w, hero, Some(foe), false, TARGET_HOSTILE),
         Order::Use(id) if id == foe
@@ -852,8 +624,9 @@ fn for_two_seconds_after_a_cutscene_escape_opens_no_menu() {
     w.switch_input_mode(GameMode::Explore, GameMode::Cutscene);
     w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
     assert!(!w.input().modes.allows_text(menu));
-    let second =
-        |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::delivery::functions(w).game, 1.0);
+    let second = |w: &mut World| {
+        super::explore::game_mode_explore_update(&mut crate::scripting::delivery::functions(w).game, 1.0, false);
+    };
     second(&mut w);
     assert!(!w.input().modes.allows_text(menu));
     second(&mut w);

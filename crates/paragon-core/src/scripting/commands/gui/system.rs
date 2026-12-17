@@ -130,7 +130,7 @@ impl Functions<'_> {
             None => !self.game.world.paused(), // CALL 0x00838210 at 0x0066A7C2
         };
         if !self.game.world.mod_hooks().suppress_script_pause {
-            self.game.world.set_paused(paused); // CALL 0x005D6740
+            self.game.world.set_paused(paused, false); // CALL 0x005D6740
         }
         Ok(())
     }
@@ -154,21 +154,17 @@ impl Functions<'_> {
             GET_GAME_PLOT_ASSIST => ui.plot_assist,
             // GetDebugHelpersEnabled 0x00653C30: always 0.
             GET_DEBUG_HELPERS_ENABLED => 0,
-            // IsPRCAvailable (0x0066D930): 1 where any add-in is listed.
-            _ => (self.game.tables.addin_count() > 0).into(),
+            // IsPRCAvailable (0x0066D930).
+            _ => self.game.tables.prc().is_some_and(|p| p.is_prc_available()).into(),
         };
         m.push(Value::Int(v));
         Ok(())
     }
 
-    // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
-    // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
-    // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
-    // can't be read can't be played. "" or an unknown UID: 0.
     pub(crate) fn get_prc_enabled(&self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
-        let whole = !uid.is_empty() && self.game.tables.addin_whole(&uid);
-        m.push(Value::Int(whole.into()));
+        let enabled = self.game.tables.prc().is_some_and(|p| p.get_prc_enabled(&uid));
+        m.push(Value::Int(enabled.into()));
         Ok(())
     }
 
@@ -371,40 +367,22 @@ mod tests {
     /// whole seconds played since the play time was reset. It pops nothing: the cells beneath stay, one cell is added,
     /// and the script goes on (0 returned once the push succeeds, 0x00666B68..0x00666B71).
     #[test]
-    fn get_time_played_second_0x00666b40_pushes_the_play_time() {
-        let mut w = World::default();
-        w.tick(5.0);
-        w.reset_play_time();
-        w.tick(47.0);
-        let (result, stack) = run_no_arguments_in(&mut w, GET_PLAY_TIME, &[I(9), Value::Float(1.5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(9), Value::Float(1.5), I(42)]);
-    }
-
-    /// The count is of whole seconds crossed since the reset's sample (the truncation at 0x0069D355, the change added
-    /// at 0x0069D368): reset at 10.7 s, 10.9 s answers 0 and 11.1 s answers 1.
-    #[test]
-    fn get_time_played_second_0x00666b40_counts_whole_seconds_crossed() {
-        let mut w = World::default();
-        w.tick(10.7);
-        w.reset_play_time();
-        w.tick(10.9);
-        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(0)]);
-        w.tick(11.1);
-        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(1)]);
-    }
-
-    /// A reading does not reset the count: two readings 3 s apart differ by 3, and the same instant read twice answers
-    /// the same.
-    #[test]
-    fn get_time_played_second_0x00666b40_reading_does_not_reset_the_count() {
-        let mut w = World::default();
-        w.reset_play_time();
-        w.tick(4.0);
-        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(4)]);
-        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(4)]);
-        w.tick(7.0);
-        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(7)]);
+    fn play_time_counts_whole_seconds_since_reset_without_consuming_them() {
+        for (start, reads) in [
+            (5.0, &[(47.0, 42)][..]),
+            (10.7, &[(10.9, 0), (11.1, 1)]),
+            (0.0, &[(4.0, 4), (4.0, 4), (7.0, 7)]),
+        ] {
+            let mut w = World::default();
+            w.tick(start);
+            w.reset_play_time();
+            for &(now, expected) in reads {
+                w.tick(now);
+                let (result, stack) = run_no_arguments_in(&mut w, GET_PLAY_TIME, &[I(9), Value::Float(1.5)]);
+                assert!(result.is_ok());
+                assert_eq!(stack, [I(9), Value::Float(1.5), I(expected)], "{start} to {now}");
+            }
+        }
     }
 
     /// BuyDownload (0x00666B80) with no online store target (OnlineFeatures +0x6D24 null, `JZ` at 0x00666C15): FALSE

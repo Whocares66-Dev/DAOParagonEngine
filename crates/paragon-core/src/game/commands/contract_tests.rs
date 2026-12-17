@@ -25,9 +25,8 @@
 //! 1. `World::add_command`, Paragon's engine path beside `queue_command`, runs a player's command's
 //!    PLAYER_COMMAND_ADDED and applies no add behaviour; the exe has the one path `CCObject::QueueCommand` 0x0073CD10.
 //!    Only the event is asked of it until the two paths are one.
-//! 2. `World::clear_all_commands` (callers in `cast/use_ability.rs`, `combat/ability.rs`) drops static commands where
-//!    the exe's `ForScript_ClearAllCommands(1, 0)` keeps them (0x0073C930: 0x0073C985, 0x0073C9BE); its callers'
-//!    requirements are the abilities' and combat's.
+//! 2. (Settled: `World::clear_all_commands` is `ForScript_ClearAllCommands(1, 1)`, which keeps queued static
+//!    commands, 0x0073C930: 0x0073C985, 0x0073C9BE.)
 //!
 //! The step and the end:
 //! 3. For a step's end, COMMAND_COMPLETE runs before the creature's stop, ring release and record resets (0x00743EFA
@@ -93,7 +92,7 @@ use crate::ai::movement::transition::{Held, Kind};
 use crate::ai::movement::{MoveFlags, MoveInput};
 use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use crate::game::carrier::recorded::Recorded;
-use crate::game::carry_out::tests::{Bare, nowhere};
+use crate::game::carry_out::tests::Bare;
 use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::queue_player_command;
@@ -356,22 +355,20 @@ impl StageClips {
         let carried = stop.played_ms.min(STOP_CARRY_MS) - carried_before;
         Some(from + stop.carry * (carried as f32 / STOP_CARRY_MS as f32))
     }
+
+    /// Whether the stop clip held is still playing (its Done not yet reached).
+    fn plays_stop(&self) -> bool {
+        self.stop.is_some_and(|s| s.played_ms < STOP_LENGTH_MS)
+    }
 }
 
-impl StopClip<()> for StageClips {
-    fn stop_trigger_guard(&self, controller: &MovementController<()>) -> f32 {
-        if controller.anim.stop_row() == STOP_ROW {
-            STOP_TRAVEL / 4.0
-        } else {
-            0.0
-        }
+impl StopClip for StageClips {
+    /// The stop clip of [`STOP_ROW`], [`STOP_TRAVEL`] long.
+    fn row_clip(&self, row: i32) -> Option<(Vec3, Option<Vec3>)> {
+        (row == STOP_ROW).then_some((Vec3::new(STOP_TRAVEL, 0.0, 0.0), Some(Vec3::ZERO)))
     }
-    fn stop_clip_travel_left(&self, controller: &MovementController<()>) -> f32 {
-        if controller.anim.stop_row() == STOP_ROW {
-            STOP_TRAVEL
-        } else {
-            0.0
-        }
+    fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
 }
 
@@ -385,11 +382,8 @@ impl MovementAnimation<()> for StageClips {
     fn combat_tree(&self) -> bool {
         false
     }
-    fn transition_carried(&self) -> bool {
-        self.stop.is_some_and(|s| s.played_ms < STOP_LENGTH_MS)
-    }
     fn root_motion_clip_held(&self) -> bool {
-        self.transition_carried()
+        self.plays_stop()
     }
     fn played_ms(&self, _: &()) -> i32 {
         self.stop.map_or(0, |s| s.played_ms)
@@ -425,7 +419,7 @@ impl MovementAnimation<()> for StageClips {
         None
     }
     fn clear_transition(&mut self, _: &Held<()>) {
-        if self.transition_carried() {
+        if self.plays_stop() {
             self.cleared += 1;
         }
         self.stop = None;
@@ -439,7 +433,12 @@ impl MovementAnimation<()> for StageClips {
         // The stage's loops are no rows of the loop lists: their event 25 names the stop in any mode (0x00A6C1CB).
         const STAGE_LOOP_ROW: i32 = 0;
         if flags.moves() {
-            controller.anim.on_set_transition(STAGE_LOOP_ROW, STOP_ROW);
+            controller.anim.on_anim_event(
+                crate::animation::clip_events::ClipEventKind::MovementSetTransition,
+                "",
+                |row| row == STAGE_LOOP_ROW,
+                |_| STOP_ROW,
+            );
         }
     }
 }
@@ -457,7 +456,15 @@ fn move_drawn(
     clips: &mut HashMap<u32, StageClips>,
     ms: f32,
 ) {
-    let ends = f.world.take_all_command_ends();
+    // The engine's apply_command_ends runs on every walker before the visible pass. An undrawn
+    // creature has a movement controller too, even though the stage gives it no movement clips.
+    for (&o, body) in bodies.iter_mut() {
+        let ended = f.world.take_command_ends(o);
+        if !ended.is_empty() {
+            let (drop_walk, turn_end) = (ended.iter().any(|e| e.drop_walk), ended.iter().any(|e| e.turn_end));
+            crate::game::end_shared::end_controller(&mut body.controller, drop_walk, turn_end);
+        }
+    }
     for o in f.world.visible_order().to_vec() {
         let (Some(body), Some(anim)) = (bodies.get_mut(&o), clips.get_mut(&o)) else {
             continue;
@@ -465,17 +472,20 @@ fn move_drawn(
         if f.world.creature_dead(o) {
             continue;
         }
-        let ended: Vec<_> = ends.iter().filter(|e| e.object == o).collect();
-        if !ended.is_empty() {
-            let (drop_walk, turn_end) = (ended.iter().any(|e| e.drop_walk), ended.iter().any(|e| e.turn_end));
-            crate::game::end_shared::end_controller(&mut body.controller, drop_walk, turn_end);
-        }
         let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
         body.carrying.movement_tick(&mut body.controller, whole_ms);
         let Some(at) = f.world.place(o).map(|c| c.position) else {
             continue;
         };
         let drawn = crate::world::objects::scene::controller_drawn(f.world, o);
+        // The stop clip played out raises its Done, heard before the update (`DispatchAnimationEvents` 0x0069A600) by a
+        // creature drawn (`MovementController::OnAnimEvent` 0x00A631F0).
+        if anim.stop.is_some() && !anim.plays_stop() && crate::ai::movement::on_anim_event(f.world, o) {
+            let done = crate::animation::clip_events::ClipEventKind::AnimationDone;
+            body.controller
+                .anim
+                .on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
+        }
         let combat_speed = body.combat_speed;
         let column = body.controller.speed_column(combat_speed);
         let pace = crate::ai::movement::get_speed(f.world, f.tables, o, column);
@@ -557,7 +567,6 @@ fn step_body(
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
-                safe_spot: &nowhere,
             },
             object: id,
             now,
@@ -566,6 +575,8 @@ fn step_body(
         };
         step_commands(&mut cx, body);
     }
+    body.carrier.now = now;
+    body.carrier.hear_plays(f.world, id);
     fighters.insert(id, std::mem::take(&mut body.carrier));
 }
 
@@ -589,6 +600,8 @@ pub(crate) struct Stage {
     /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
     pub(crate) data: Option<&'static (dyn Data + Sync)>,
+    /// How many of core's plays ([`crate::animation::play::Played`]) the bodies were given.
+    played: usize,
 }
 
 impl Stage {
@@ -605,6 +618,7 @@ impl Stage {
             heard: Heard::default(),
             scripts: None,
             data: None,
+            played: 0,
         }
     }
 
@@ -641,7 +655,6 @@ impl Stage {
 
     /// `o` is shown: on the client pass's list, so it hears its clips' events, and its controller drawn.
     pub(crate) fn show(&mut self, o: u32) {
-        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         crate::world::objects::scene::set_visible(
             &mut crate::scripting::delivery::functions(&mut self.w).game,
             o,
@@ -649,6 +662,7 @@ impl Stage {
             0.0,
             0.0,
         );
+        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
     }
 
@@ -659,7 +673,8 @@ impl Stage {
         self.clips.insert(o, StageClips::default());
     }
 
-    /// `o` is taken out of the scene at once: off the client pass's list, a creature's controller not drawn.
+    /// `o` is taken out of the scene: hidden, its fade run out at once (a half-second step, then the end branch of the
+    /// next update, `UpdateFade` 0x00695A90), off the client pass's list, a creature's controller not drawn.
     pub(crate) fn hide(&mut self, o: u32) {
         crate::world::objects::scene::set_visible(
             &mut crate::scripting::delivery::functions(&mut self.w).game,
@@ -668,7 +683,9 @@ impl Stage {
             0.0,
             0.0,
         );
-        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, false);
+        for dt in [0.5, 0.0] {
+            crate::world::objects::scene::tick_scene(&mut self.w, dt, 0.0);
+        }
         assert!(!self.w.visible_order().contains(&o), "fixture: off the list");
     }
 
@@ -746,13 +763,33 @@ impl Stage {
         f.game.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.game.tables = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
         hand_out_clip_events(&mut f.game, &mut self.heard);
-        if !self.clips.is_empty() {
-            move_drawn(&mut f.game, bodies, &mut self.clips, ms);
-        }
+        move_drawn(&mut f.game, bodies, &mut self.clips, ms);
         crate::frame::update_creatures(&mut f.game, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             step_body(f, bodies, fighters, id, now, ms);
         });
+        self.take_played();
         self.move_playheads(ms / 1000.0);
+    }
+
+    /// The rows core's plays handed the bodies ([`crate::animation::play::Played`]), as each body was asked: its blend
+    /// the call's (-1.0 at once; the code -2.0 a fifth of the step, which the stage's tables give as 0 ms, a rate
+    /// without end), whether it loops.
+    fn take_played(&mut self) {
+        use crate::game::commands::animation::Blend;
+        let data = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
+        let told: Vec<_> = self.w.told_iter::<crate::animation::play::Played>().copied().collect();
+        for p in told.iter().skip(self.played) {
+            let looping = crate::game::effects::animation::object_animation_loops(&self.w, data, p.object, p.row);
+            let blend = match p.blend {
+                b if b == crate::animation::play::BLEND_AT_ONCE => Blend::Instant,
+                b if !b.is_finite() => Blend::ExitClip,
+                b => Blend::Rate(b),
+            };
+            if let Some(body) = self.bodies.get_mut(&p.object) {
+                body.played.push((p.row, blend, looping));
+            }
+        }
+        self.played = told.len();
     }
 
     /// One frame of the game, `ms` long, walked through core's frame ([`crate::frame::walk_frame`]: the clock advanced
@@ -790,9 +827,7 @@ impl Stage {
                 match part {
                     crate::frame::HostPart::Client => {
                         hand_out_clip_events(f, heard);
-                        if !clips.is_empty() {
-                            move_drawn(f, bodies, clips, ms);
-                        }
+                        move_drawn(f, bodies, clips, ms);
                     }
                     crate::frame::HostPart::Step(turn) => step_body(f, bodies, fighters, turn.id, now, ms),
                     _ => {}
@@ -800,6 +835,7 @@ impl Stage {
                 at(f.world, part, true);
             },
         );
+        self.take_played();
         self.move_playheads(ms / 1000.0);
     }
 

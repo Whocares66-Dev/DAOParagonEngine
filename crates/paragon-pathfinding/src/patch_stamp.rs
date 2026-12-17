@@ -18,6 +18,21 @@ pub struct WalkPatch {
     pub cells: Vec<u8>,
 }
 
+impl WalkPatch {
+    /// The cell centre in the placeable's frame, with the same rounding as the area grid.
+    fn centre_of(&self, row: i32, column: i32) -> Vec2 {
+        crate::grid::cell_xy(row, column, self.cell, self.padding, self.base)
+    }
+
+    /// Opposite corners in the patch frame. Coverage grows the cells by half a cell,
+    /// while an interaction extends the same centres by a fixed half metre.
+    pub fn bounds(&self, margin: f32) -> (Vec2, Vec2) {
+        let grow = Vec2::new(margin, margin);
+        let last = self.centre_of(self.rows.saturating_sub(1), self.columns.saturating_sub(1));
+        (self.centre_of(0, 0) - grow, last + grow)
+    }
+}
+
 impl WalkGrid {
     /// A placeable's patch stamped in as it enters a state (`Pathfinding::World::StampPatch` 0x00A46CC0, mode 0): the
     /// patch cell's kind written (`SetCellKind` 0x00A49550, the low four bits) where the level's cell is of a kind
@@ -47,7 +62,7 @@ impl WalkGrid {
     /// The level's cell under each of a placeable's patch's cells, with the patch cell's kind, as
     /// `Pathfinding::World::StampPatch` (0x00A46CC0) and `StampPlaceablePatch` (0x00A46E60) visit them: column by
     /// column (+0x20, the outer loop), row by row within (+0x24), each cell's point (`Grid::CellPosition` 0x00A49B70 on
-    /// the patch: the index times the cell plus the padding plus the base, rounded once to a float; its height the
+    /// the patch: the index times the cell plus the padding plus the base; its height the
     /// patch's, which `WalkPatch` has none of, so 0) turned by `Quaternion::FromTo` (0x004EDF80) from `UnitY`
     /// (0x004EDE20) to the facing (`RotateVector` 0x004CB6D0) and moved to the place (`ADDPS` at 0x00A46DB3). A facing
     /// of no length is turned as +x is (`FromTo` makes it unit by [`Vec3::normalized_or_x_axis`]), one opposite +y a
@@ -58,14 +73,10 @@ impl WalkGrid {
         // model's long local Y axis points almost straight up. Taking its yaw
         // first would lay the entire trunk across the path.
         let turn = Quat::from_to(Vec3::Y, facing);
-        // `CellPosition` (0x00A49BA9-0x00A49BC2): on the x87 stack, one rounding to a float.
-        let cell_point = |i: i32, base: f32| {
-            (f64::from(i) * f64::from(patch.cell) + f64::from(patch.padding) + f64::from(base)) as f32
-        };
         let mut out = Vec::new();
         for column in 0..patch.columns {
             for row in 0..patch.rows {
-                let local = Vec3::new(cell_point(column, patch.base.x), cell_point(row, patch.base.y), 0.0);
+                let local = patch.centre_of(row, column).extend(0.0);
                 let turned = turn.rotate(local);
                 let point = Vec2::new(at.x + turned.x, at.y + turned.y);
                 let kind = patch

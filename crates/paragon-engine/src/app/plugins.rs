@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::render::settings::Backends;
 use std::path::PathBuf;
 
-/// The engine's plugins and the window's: Bevy's (its audio and gamepads left out, the log, the renderer on Vulkan, the
+/// The engine's plugins and the window's: Bevy's (its audio left out, the log, the renderer on Vulkan, the
 /// main window), the diagnostics asked for, Bevy's picking switched off, and the platform's systems over the window.
 pub(super) fn add_engine_plugins(app: &mut App) {
     // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and
@@ -33,9 +33,6 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             .build()
             // audio_device.rs plays in its place and survives the output going (#221).
             .disable::<bevy::audio::AudioPlugin>()
-            // The game's devices are the keyboard and the mouse (`RawInputWin32::Poll` 0x008804F0): no gamepad is
-            // polled.
-            .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
                 filter: format!("{},ruffle_core=warn", bevy::log::DEFAULT_FILTER),
                 // PARAGON_LOG_JSON=<file> and PARAGON_TRACE_SPANS=1 custom tracing layers.

@@ -5,7 +5,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::script_variables::Locals;
 
 /// An item template (`.uti`) as an item is made from it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ItemTemplate {
     /// Its BaseItem, a row of bitm_base.
     pub base_item: i32,
@@ -19,21 +19,21 @@ pub struct ItemTemplate {
     pub tag: String,
     /// Its Cost, the field the template load reads into the item's +0x5B8 (0x007572D0).
     pub cost: i32,
+    pub droppable: bool,
+    pub stealable: bool,
     pub plot: bool,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     pub heraldry: i32,
     /// Its AbilityID, -1 for none.
     pub ability: i32,
-    /// Its Script, empty for none.
+    /// Its EventScript, empty for none.
     pub script: String,
     /// Its VarTable.
     pub locals: Locals,
     /// Its PropertiesList: (PropertyID, PropertyPower), a row of itemprps and its power.
     pub properties: Vec<(i32, i32)>,
-    /// Its OnHitEffectID and OnHitPower, the two ints the template load reads after CraftingRecipeID (0x00757638 with
-    /// the default 200000, 0x00757652 with the default 0) and adds as one more property after the list's
-    /// (`ItemData::of`). The two defaults apply independently when a field is absent.
+    /// OnHitEffectID and OnHitPower, appended after PropertiesList (0x0075768E) only if that list exists.
     pub on_hit: (i32, i32),
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
     /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has
@@ -42,6 +42,34 @@ pub struct ItemTemplate {
     /// Its InvSubgroup (the template load reads it into the item's +0x5BC, 0x007572D0 at 0x0075741A; the inventory
     /// and store lists' "sort by type" orders by it, 0x007F8410): 0 where the template has none.
     pub sub_group: i32,
+}
+
+impl Default for ItemTemplate {
+    fn default() -> Self {
+        // A missing StackSize keeps the one set by CCItem's constructor (0x00756A40).
+        Self {
+            base_item: 0,
+            variation: 0,
+            material: 0,
+            material_progress: 0,
+            stack: 1,
+            tag: String::new(),
+            cost: 0,
+            droppable: false,
+            stealable: false,
+            plot: false,
+            unique: false,
+            damaged: 0,
+            heraldry: 0,
+            ability: -1,
+            script: String::new(),
+            locals: Locals::default(),
+            properties: Vec::new(),
+            on_hit: (NO_ON_HIT_PROPERTY, 0),
+            crafting_recipe: 0,
+            sub_group: 0,
+        }
+    }
 }
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an `INVENTORY_SLOT_*`; 255 in
@@ -86,17 +114,10 @@ pub struct ItemData {
     pub irremovable: bool,
     pub plot: bool,
     pub unique: bool,
-    pub damaged: bool,
+    pub damaged: i32,
     /// The engine's made ammunition (item +0x5D0, DAOLib dev/COMBAT.md "A shot's projectile"): raises no inventory
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
-    /// The item's template could not be read, so its base item, variation and the rest of what the template gives are
-    /// unknown: an add-in's items without the player's plain copy of the add-in (they are enciphered). The engine has
-    /// no such item (an item is made from its template, and the save's item struct holds neither base item nor
-    /// variation: `CCItem::LoadFromStruct` 0x00758340 reads the struct over an item `CreateFromTemplate` made); this
-    /// reader keeps it in its slot or pack all the same, and a creature's looks leave it out
-    /// (`creature::character::worn_items`).
-    pub no_template: bool,
     pub heraldry: i32,
     /// The item's NewlyAcquired (+0x620): set when it is added to the party's inventory unless the global flags hold
     /// 0x40 (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
@@ -176,8 +197,7 @@ impl ItemData {
         // filter (an id and a power above 0) is not the load's. After the list's entries the load adds one more
         // property, the template's on-hit id and power, where the id is not 200000 and the power is above 0
         // (0x00757657, 0x0075766D), through the same appender (0x007577D3), with no -1 test of its own. It does so
-        // inside the PropertiesList's branch (0x0075768E): every item template of the install has the list, so a
-        // template without one is not told apart here.
+        // inside the PropertiesList's branch (0x0075768E), so the reader supplies no pair when the list is absent.
         let on_hit = (t.on_hit.0 != NO_ON_HIT_PROPERTY && t.on_hit.1 > 0).then_some(t.on_hit);
         let max_props = t.properties.len() + usize::from(on_hit.is_some());
         let mut properties = Vec::with_capacity(max_props);
@@ -193,19 +213,16 @@ impl ItemData {
             variation: t.variation,
             material: t.material,
             material_progress: t.material_progress,
-            stack: t.stack.max(1),
+            stack: t.stack, // SetStackSize (0x00752BA0) stores the value as read.
             owner: OBJECT_INVALID,
-            // The template load reads Droppable with the default 0 (`CCItem::ReadFields` 0x007572D0 at its `Droppable`
-            // read, no `.uti` of the install holds the field): whatever makes an item says whether it is droppable.
-            droppable: false,
-            stealable: false,
+            droppable: t.droppable,
+            stealable: t.stealable,
             indestructible: false,
             irremovable: false,
             plot: t.plot,
             unique: t.unique,
             damaged: t.damaged,
             made: false,
-            no_template: false,
             heraldry: t.heraldry,
             newly_acquired: false,
             store_mark: crate::game::store::StoreMark::Unmarked,

@@ -34,7 +34,7 @@ pub struct Spatial {
 }
 
 impl Spatial {
-    /// The distance the rolloff runs out at ([`voice::rolloff_reach`], `ApplyMaxDistanceScale` 0x005B6AF0).
+    /// The maximum distance for attenuation ([`voice::rolloff_reach`], `ApplyMaxDistanceScale` 0x005B6AF0).
     pub fn reach(&self) -> f32 {
         voice::rolloff_reach(self.max, self.scale, self.custom_rolloff)
     }
@@ -44,11 +44,12 @@ impl Spatial {
         voice::listener_offset(self.at.core(), listener.at.core(), self.relative).glam()
     }
 }
-/// The listener in the game's space: where FMOD's is, and which way is right.
+/// The listener in the game's space: where FMOD's is, and its right and forward axes.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Listener {
     pub at: Vec3,
     pub right: Vec3,
+    pub forward: Vec3,
     /// Whether something has placed it yet.
     pub placed: bool,
 }
@@ -58,6 +59,7 @@ impl Default for Listener {
         Self {
             at: Vec3::ZERO,
             right: Vec3::X,
+            forward: Vec3::Y,
             placed: false,
         }
     }
@@ -66,7 +68,13 @@ impl Default for Listener {
 /// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
 fn rolloff(s: &Spatial, d: f32) -> f32 {
     let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
-    voice::rolloff(s.reach(), s.min, curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32), d)
+    voice::rolloff(
+        s.reach(),
+        s.min,
+        s.custom_rolloff,
+        curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32),
+        d,
+    )
 }
 
 /// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9, [`voice::audibility`]).
@@ -76,15 +84,33 @@ pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -
     voice::audibility(gain, level, occlusion)
 }
 
-/// The left and right gains of a voice heard from `at`, and its distance ([`voice::pan_gains`] at its rolloff and
-/// directional cone attenuation).
-pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
-    let to = s.offset(listener);
+/// Speaker gains, stereo reverb send and distance. Both paths share the distance and cone attenuation.
+/// Occlusion is applied to the dry speakers alone by the mixer.
+pub fn spatial_gains(
+    listener: &Listener,
+    s: &Spatial,
+    speakers: voice::SpeakerMode,
+    pan: voice::Pan,
+) -> ([f32; voice::MAX_SPEAKERS], [f32; 2], f32) {
+    let to = s.offset(listener).core();
+    let (right, forward) = if s.relative {
+        // FMOD head-relative coordinates are already in listener space (+X right, +Z forward).
+        (to.x, to.z)
+    } else {
+        (to.dot(listener.right.core()), to.dot(listener.forward.core()))
+    };
     let d = to.length();
-    let level = rolloff(s, d) * voice::cone_gain(&s.cone, to.core());
-    let (l, r) = voice::pan_gains(to.core(), listener.right.core());
-    (level * l, level * r, d)
+    let level = rolloff(s, d) * voice::cone_gain(&s.cone, to);
+    let dry = pan.gains(speakers, right, forward).map(|g| g * level);
+    let wet = if speakers == voice::SpeakerMode::Stereo {
+        [dry[0], dry[1]]
+    } else {
+        let [l, r, ..] = pan.gains(voice::SpeakerMode::Stereo, right, forward);
+        [l * level, r * level]
+    };
+    (dry, wet, d)
 }
+
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
 /// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way
 /// (sound_settings row 17) from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its
@@ -104,13 +130,12 @@ pub(super) fn place_listener(
     let _phase = paragon_assets::profile::phase("sys mixer::place_listener");
     let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
-        let right = (turn * Vec3::X)
-            .truncate()
-            .try_normalize()
-            .map_or(Vec3::X, |r| r.extend(0.0));
+        // SoundManager::SetListenerOrientationFromQuat (0x005B64C0) rotates +Y and -Z
+        // into FMOD's forward and up, giving +X as the listener's right.
         listener.set_if_neq(Listener {
             at: eye,
-            right,
+            right: turn * Vec3::X,
+            forward: turn * Vec3::Y,
             placed: true,
         });
         return;
@@ -129,15 +154,15 @@ pub(super) fn place_listener(
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
-    let right = cam
+    let (right, forward) = cam
         .filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid))
-        .map_or(listener.right, |cam| {
-            let right = to_game(cam.right().as_vec3());
-            Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X)
+        .map_or((listener.right, listener.forward), |cam| {
+            (to_game(cam.right().as_vec3()), to_game(cam.forward().as_vec3()))
         });
     listener.set_if_neq(Listener {
         at: at.glam(),
         right,
+        forward,
         placed: true,
     });
 }

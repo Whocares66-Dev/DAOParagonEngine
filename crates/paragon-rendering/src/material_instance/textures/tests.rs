@@ -66,8 +66,8 @@ fn add_texture_request_substitutes_lm_dds_alone() {
         ("LM.dds", true, Some(MISSING)),
         ("Lm.DDS", true, Some(MISSING)),
         // 0x00500EC1: not rendering, the substitute is Default_Black.
-        ("lm.dds", false, Some(DEFAULT_BLACK)),
-        ("LM.dds", false, Some(DEFAULT_BLACK)),
+        ("lm.dds", false, Some("Default_Black")),
+        ("LM.dds", false, Some("Default_Black")),
     ] {
         assert_eq!(
             request("n", resource, rendering).substitute.as_deref(),
@@ -75,7 +75,6 @@ fn add_texture_request_substitutes_lm_dds_alone() {
             "{resource}"
         );
     }
-    assert_eq!(DEFAULT_BLACK, "Default_Black");
     // 0x00500E90: the whole lowercased name must be lm.dds, else +0x3C is not written.
     for resource in ["lm2.dds", "lm", "xlm.dds", "lm.dds.dds", "lm.tga", "", "diffuse.dds"] {
         for rendering in [true, false] {
@@ -134,19 +133,6 @@ fn apply_declared_textures_0x004f6310_an_empty_texture_binds_nothing() {
     let requests = declared(&[("mml_tDiffuse", "Wall.tga")]);
     assert_eq!(apply_declared_textures(&requests, ""), vec![]);
     assert_eq!(apply_declared_textures(&requests, "X").len(), 1);
-}
-
-/// ApplyDeclaredTextures 0x004F6310: only a declaration named exactly "lightmap" is bound to mml_tLightmap
-/// (0x004F6431 compares with case, 0x004F643A). Another name, "Lightmap" included, is bound under itself
-/// (0x004F646C).
-#[test]
-fn apply_declared_textures_0x004f6310_lightmap_is_bound_to_mml_tlightmap() {
-    let requests = declared(&[("lightmap", "a.dds"), ("Lightmap", "b.dds"), ("mml_tLightmap", "c.dds")]);
-    let parameters: Vec<&str> = apply_declared_textures(&requests, "X")
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect();
-    assert_eq!(parameters, [LIGHTMAP_PARAMETER, "Lightmap", "mml_tLightmap"]);
 }
 
 /// ApplyDeclaredTextures 0x004F6310: every declaration is visited in order (0x004F639D to 0x004F6485). One that

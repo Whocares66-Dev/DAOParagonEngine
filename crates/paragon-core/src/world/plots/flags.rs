@@ -23,8 +23,8 @@
 use std::sync::Arc;
 
 use crate::game::Game;
+use crate::scripting::event_types::plot_flag as slots;
 use crate::scripting::events::EventData;
-use crate::scripting::machine::Machine;
 use crate::world::plots::plot::{FlagKind, PlotData};
 use crate::world::plots::told;
 
@@ -134,21 +134,18 @@ fn run_plot_script(
     if game.world.get(caller).is_none() {
         return true;
     }
-    let defined = FlagKind::of(flag) == FlagKind::Defined;
-    let event = crate::scripting::event_types::plot_flag::plot_script(
-        crate::scripting::event_types::plot_flag::PlotScriptArgs {
-            kind,
-            caller,
-            guid: &plot.guid,
-            resref: &plot.resref,
-            flag,
-            value,
-            old,
-            defined,
-            entry_type: plot.entry_type,
-            owner,
-        },
-    );
+    let mut event = EventData::from_creator(kind, caller);
+    event.data.set(slots::GUID, plot.guid.clone());
+    event.data.set(slots::RESREF, plot.resref.clone());
+    event.data.set(slots::RESERVED, 0);
+    event.data.set(slots::FLAG, flag);
+    event.data.set(slots::VALUE, i32::from(value));
+    event.data.set(slots::OLD, i32::from(old));
+    event
+        .data
+        .set(slots::DEFINED, i32::from(FlagKind::of(flag) == FlagKind::Defined));
+    event.data.set(slots::ENTRY_TYPE, plot.entry_type);
+    event.data.set(slots::OWNER, owner);
     game.world.plot_depth_mut().0 += 1;
     let answer = run_for_answer(game, &plot.script, caller, event);
     game.world.plot_depth_mut().0 -= 1;
@@ -170,21 +167,9 @@ fn run_for_answer(game: &mut Game<'_>, name: &str, caller: u32, event: EventData
     let scripts = game.scripts.as_deref_mut().ok_or("no scripts to run")?;
     let stem = crate::scripting::commands::script_stem(name);
     let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
-    let (result, answer) = crate::scripting::delivery::nested(game, Some(event.clone()), |inner| {
-        let held = inner
-            .game
-            .world
-            .script_state_mut(caller)
-            .map(|o| o.replace_current_event(event));
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        let result = machine.run(&script, inner);
-        if let (Some(held), Some(o)) = (held, inner.game.world.script_state_mut(caller)) {
-            o.current_event = held;
-        }
-        let answer = machine.return_integer().unwrap_or(NO_ANSWER); // GetReturnInteger 0x00A2D1B0
-        (result, answer)
-    });
-    result.map_err(|e| e.to_string())?;
-    Ok(answer)
+    crate::scripting::delivery::nested(game, Some(event.clone()), |inner| {
+        crate::scripting::events::run_event_for_answer(inner, &script, caller, event)
+    })
+    .map(|answer| answer.unwrap_or(NO_ANSWER))
+    .map_err(|error| error.to_string())
 }

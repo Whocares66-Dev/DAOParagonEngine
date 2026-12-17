@@ -5,10 +5,9 @@
 //!
 //! What happens to one, in order:
 //! 1. It is made. A script's flies at once ([`fire_projectile`]). A shooter's is made at its clip's "Projectile Load"
-//!    and held at its hand ([`load_attack_projectile`]), as a shooting placeable's is
-//!    ([`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load));
-//!    either is queued on its maker until the launch. An ability's is made flying at its launch
-//!    ([`launch_ability_projectile`]).
+//!    and held at its hand ([`load_projectile`], an attack's and an ability's use's alike), as a shooting placeable's
+//!    is ([`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load));
+//!    either is queued on its maker until the launch.
 //! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`]): it leaves the hand, the
 //!    ammunition is spent, and a miss is turned to a point past its target.
 //! 3. The projectile manager's update flies every flying projectile each frame of game time
@@ -26,10 +25,7 @@ mod launch;
 #[cfg(test)]
 pub(crate) use flight::fly_projectiles;
 pub use flight::{Arrived, NoLevel, ProjectileHost, arrive, update_projectile};
-pub(crate) use launch::{
-    CONSTRUCTED_SOURCE, add_projectile, fire_projectile, launch_ability_projectile, launch_projectile,
-    load_attack_projectile, load_target,
-};
+pub(crate) use launch::{CONSTRUCTED_SOURCE, add_projectile, fire_projectile, launch_projectile, load_projectile};
 
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::Flight;
@@ -42,7 +38,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::prj_base;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// The mask of the dynamic sweep's `RaycastObjectIds` (the push at 0x007E8D5A and 0x007E8E14).
 pub(crate) const DYNAMIC_MASK: u32 = 0x20002;
@@ -55,7 +50,7 @@ pub(crate) const CONSTRUCTED_CASTER_HOOK: i32 = 2;
 
 /// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at
 /// 0x007E84C4..0x007E84D0.
-const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
+pub(crate) const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
 
 /// Where a projectile is in its life (`CProjectile`'s state +0x448 and its removal mark +0x444). Its arrival ends it:
 /// the stay (+0x448 3) and the cessation (4) are its drawing's.
@@ -171,7 +166,7 @@ pub struct Projectile {
     pub flying: Flying,
     /// The objects it has struck on its way (the hit list, +0x498): each is struck once.
     pub hits: Vec<u32>,
-    /// The game time of its last update.
+    /// The last update on the world clock, retaining sub-frame precision in long sessions.
     pub last: f64,
 }
 
@@ -218,21 +213,16 @@ impl Projectile {
     }
 }
 
-/// The projectile of `o` whose model is drawn on its own while the area `shown` is: one in flight
+/// Whether a projectile's model is drawn on its own while the area `shown` is: one in flight
 /// ([`Projectile::in_flight`]: its model is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in
-/// the area shown, with no creature owning it (a creature's are drawn from its hand, the host's arrows): its start puts
-/// the model in the scene (+0x62C) of the area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731:
-/// a placeable's own, else the controlled creature's, which is a script's). One in no area is drawn too, for a host
-/// with no areas: the exe puts that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script
-/// firing only while a creature is controlled in an area. None for any other object.
-pub fn drawn_projectile(world: &World, o: u32, shown: Option<u32>) -> Option<&Projectile> {
-    let shown = shown.unwrap_or(OBJECT_INVALID);
-    let area = world.place(o).map_or(OBJECT_INVALID, |at| at.area);
-    world.projectile(o).filter(|p| {
-        p.in_flight()
-            && (area == OBJECT_INVALID || area == shown)
-            && !world.get(p.owner).is_some_and(|w| w.kind == ObjectType::Creature)
-    })
+/// the area shown (`area`, its object's), with no creature owning it (`owner_is_creature`: a creature's are drawn from
+/// its hand, the host's arrows): its start puts the model in the scene (+0x62C) of the area it takes
+/// (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own, else the controlled creature's,
+/// which is a script's). One in no area is drawn too, for a host with no areas: the exe puts that model in no scene
+/// (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is controlled in an
+/// area.
+pub fn drawn_projectile(projectile: &Projectile, area: u32, shown: Option<u32>, owner_is_creature: bool) -> bool {
+    projectile.in_flight() && (area == OBJECT_INVALID || area == shown.unwrap_or(OBJECT_INVALID)) && !owner_is_creature
 }
 
 /// What `CProjectile::Arrive` (0x007E90B0) does with the object a projectile ends on ([`arrival_on`]).

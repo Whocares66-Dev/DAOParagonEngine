@@ -20,7 +20,7 @@ impl WalkGrid {
             return;
         }
         let (row, column) = self.point_cell(at.xy());
-        let reach = (f64::from(radius) + f64::from(AOE_MARK_PAD)) as i32 + 1;
+        let reach = (radius + AOE_MARK_PAD) as i32 + 1;
         let mut cells = Vec::new();
         for c in column - reach..=column + reach {
             for r in row - reach..=row + reach {

@@ -448,3 +448,33 @@ fn the_gate_carries_the_line_the_conditions_wrote() {
         assert_eq!(gate(&mut w, c, row.ability, ""), row.answer, "{}", row.case);
     }
 }
+
+/// CanUseAbility (0x0071CE90) checks front types 7 and 37. UseAbility (0x007A7440) appends 37 for CastAnim.
+#[test]
+fn proof_ability_gate_during_cast_clip() {
+    use crate::game::carry_out::sub_actions::{Entry, SubAction};
+    use crate::game::cast::Impacts;
+    use crate::game::cast::use_ability::{UseAbility, UseStep};
+
+    let (mut w, c) = alone();
+    using(&mut w, c, USE_SPELL, OBJECT_INVALID);
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([0.5]),
+        until: 1.0,
+        then: None,
+    };
+    let mut state = use_state(
+        w.orders(c).unwrap().current.as_ref().unwrap().id,
+        USE_SPELL,
+        OBJECT_INVALID,
+        phase,
+    );
+    state.row.cast_anim = 246;
+    let step = UseAbility {
+        step: UseStep::Cast,
+        casting: state,
+    };
+    let entry = Entry::new(SubAction::Use(Box::new(step)), true);
+    w.orders_mut(c).unwrap().sub_actions.push(entry);
+    assert_eq!(gate(&mut w, c, USE_SPELL, ""), Err(Some(REASON_CASTING)));
+}

@@ -394,7 +394,8 @@ fn a_local_event_is_answered_as_a_copy() {
         call_declared(&mut w, SET_LOCAL_EVENT, &[O(o), text("E"), event]);
         let got = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
         assert_eq!(event_held(&got[0]), given, "{holder}");
-        event_set_int(&mut w, got[0].clone(), 99);
+        let edited = event_set_int(&mut w, got[0].clone(), 99);
+        assert_eq!(event_int(&mut w, edited), I(99), "{holder}");
         let again = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
         assert_eq!(event_held(&again[0]), given, "{holder}: the one held unchanged");
     }
@@ -411,7 +412,8 @@ fn a_local_event_set_holds_a_copy() {
     let first = event_holding(&mut w, 7, 1);
     let given = event_held(&first);
     call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("E"), first.clone()]);
-    event_set_int(&mut w, first, 99);
+    let edited = event_set_int(&mut w, first, 99);
+    assert_eq!(event_int(&mut w, edited), I(99));
     let held = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
     assert_eq!(event_held(&held[0]), given, "the script's change leaves the one held");
     let second = event_holding(&mut w, 8, 2);
@@ -573,25 +575,19 @@ fn a_save_writes_the_five_types_as_held() {
     assert!(saved_vars(&w, c).is_empty());
 }
 
-/// When the engine writes an object's local, the variable table shall mark it changed as a script's set does, so a save
-/// writes it. [`ScriptBackend::ForScript_SetLocalInt` 0x00703DB0 with the flag 1; the conversation's end restoring the
-/// ambient pattern]
+/// ScriptVariableTable::WriteToSave (0x00705A70) includes both changes made by the engine
+/// (ForScript_SetLocalInt 0x00703DB0) and values restored by ReadFromSave (0x00705E90).
 #[test]
-fn an_engine_written_local_is_saved() {
-    let (mut w, c) = declared_creature();
-    ambient_restored(&mut w, c);
-    let names: Vec<String> = saved_vars(&w, c).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["AMBIENT_SYSTEM_STATE", "AMBIENT_ANIM_PATTERN"]);
-}
-
-/// When a load stores a saved variable, the variable table shall mark it changed, so the next save writes it again.
-/// [`ScriptVariableTable::ReadFromSave` 0x00705E90, 0x007053D0]
-#[test]
-fn a_loaded_variable_is_written_again() {
+fn engine_and_loaded_locals_survive_the_next_save() {
     let (mut w, c) = declared_creature();
     local_loaded(&mut w, c, "LOADED", SavedVar::Int(2));
-    let names: Vec<String> = saved_vars(&w, c).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["LOADED"]);
+    ambient_restored(&mut w, c);
+    // In the order made (`ScriptVariableTable::WriteToSave` 0x00705A70), the ambient pair as the restore writes it
+    // (0x007F0790).
+    let want: Vec<(String, SavedVar)> = [("LOADED", 2), ("AMBIENT_SYSTEM_STATE", 1), ("AMBIENT_ANIM_PATTERN", 4)]
+        .map(|(name, value)| (name.to_owned(), SavedVar::Int(value)))
+        .into();
+    assert_eq!(saved_vars(&w, c), want);
 }
 
 /// When a script asks a local by its name, the variable table shall immediately answer the one set under exactly that

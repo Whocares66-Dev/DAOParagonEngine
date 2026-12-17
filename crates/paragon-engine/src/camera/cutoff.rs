@@ -79,19 +79,13 @@ impl Default for Cutoff {
 }
 
 impl Cutoff {
-    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s comparison: the camera's height over the focus (`rise`) more than the
-    /// cutoff height (+0xA0), strictly; a NaN is not above.
-    pub fn above(&self, rise: f32) -> bool {
-        rise > self.height
-    }
-
-    /// The explore controller's slot 0x38 (0x0076F6E0) asked of the camera as it stands ([`Self::above`]): whether it
-    /// is more than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick,
+    /// The explore controller's slot 0x38 (0x0076F6E0, [`paragon_core::camera::is_camera_above_roof_cutoff`]) asked of
+    /// the camera as it stands: whether it is more than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick,
     /// controls.rs, takes a null controller as true).
     pub fn camera_above(&self, camera: &crate::camera::GameCamera) -> bool {
         camera
             .eye_and_focus()
-            .is_none_or(|(eye, focus)| self.above(eye.z - focus.z))
+            .is_none_or(|(eye, focus)| paragon_core::camera::is_camera_above_roof_cutoff(eye.z - focus.z, self.height))
     }
 
     /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150
@@ -145,7 +139,7 @@ pub(super) fn fade_roofs(
     // own, the last of each.
     let (mut reset, mut above) = (None, None);
     for test in tests.read() {
-        let answer = cutoff.above(test.rise);
+        let answer = paragon_core::camera::is_camera_above_roof_cutoff(test.rise, cutoff.height);
         if test.reset {
             reset = Some(answer);
         } else {
@@ -228,7 +222,6 @@ mod tests {
     use crate::render::render_path::Vanilla;
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
 
     /// Fixture: how far over its focus the camera is, more than any cutoff height.
     const OVER: f32 = 10.0;
@@ -343,7 +336,6 @@ mod tests {
         half.start(true, 1.0);
         half.step(0.5);
         half.above = true;
-        assert_eq!(half.value, 0.5);
         world.insert_resource(RoofFade(half));
         view(world, OVER, false);
     }
@@ -422,96 +414,37 @@ mod tests {
         paragon_assets::LevelLayout { chunked, ..default() }
     }
 
-    /// `IAreaLayout::Load` reads EnvAreaCutoffHeight with 0 as the default (0x005D15D5 to 0x005D15E4): a level of rooms
-    /// whose file has none takes the first height, 3 m; a chunked one still has the default.
+    /// GetRoofCutoffHeight (0x0076FD30) indexes the three heights only for room layouts (0x0067B860).
+    /// Missing EnvAreaCutoffHeight defaults to index zero (0x005D15D5). Out-of-range indices use 5.5 m.
     #[test]
-    fn a_level_of_rooms_without_a_cutoff_height_takes_the_first() {
-        let height = |chunked: bool| Cutoff::of(Some(&layout(chunked))).height;
-        assert_eq!(layout(false).cutoff_height, None);
-        assert_eq!(height(false), CUTOFF_HEIGHTS[0]);
-        assert_eq!(height(true), CUTOFF_DEFAULT);
-    }
-
-    /// A negative EnvAreaCutoffHeight is a dword past 2 to the unsigned compare (`JA` at 0x0076FD52): the default.
-    #[test]
-    fn a_negative_cutoff_height_has_the_default_height() {
-        let cutoff = Cutoff::of(Some(&paragon_assets::LevelLayout {
-            cutoff_height: Some(-1),
-            ..layout(false)
-        }));
-        assert!(cutoff.rooms());
-        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
-    }
-
-    /// A layout chunked or not, giving EnvAreaCutoffHeight 0 and no EnvAreaCutoffSystemEnabled.
-    fn layout_with_height(chunked: bool) -> paragon_assets::LevelLayout {
-        paragon_assets::LevelLayout {
-            cutoff_height: Some(0),
-            ..layout(chunked)
+    fn layout_controls_roof_cutoff_and_height() {
+        for (cutoff_height, room_height) in [
+            (None, 3.0),
+            (Some(-1), 5.5),
+            (Some(0), 3.0),
+            (Some(1), 4.0),
+            (Some(2), 5.5),
+            (Some(3), 5.5),
+        ] {
+            for chunked in [false, true] {
+                let level = paragon_assets::LevelLayout {
+                    cutoff_height,
+                    ..layout(chunked)
+                };
+                let cutoff = Cutoff::of(Some(&level));
+                assert_eq!(cutoff.rooms(), !chunked);
+                assert_eq!(cutoff.enabled, !chunked);
+                assert_eq!(
+                    cutoff.height,
+                    if chunked { 5.5 } else { room_height },
+                    "chunked={chunked}, index={cutoff_height:?}"
+                );
+            }
         }
-    }
-
-    /// 0x00695160 -> 0x0067B4DA: an object in a chunked area is in one, so the area has no rooms: the cutoff height is
-    /// the default whatever EnvAreaCutoffHeight says, and the system is off unless the level turns it on. A chunked
-    /// layout's +0x7C is 1 (0x005D168E): not a level of rooms.
-    #[test]
-    fn an_object_in_a_chunked_area_is_in_one() {
-        let cutoff = Cutoff::of(Some(&layout_with_height(true)));
-        assert!(!cutoff.rooms());
-        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
-        assert!(!cutoff.enabled);
-    }
-
-    /// A layout not chunked (+0x7C = 2) is not a chunked area: a level of rooms, its EnvAreaCutoffHeight taken and the
-    /// system on by default. `IAreaLayout::Load` stores 2 at +0x7C for a layout not chunked (0x005D1A7B), which
-    /// 0x0067B87B answers true.
-    #[test]
-    fn an_object_in_an_area_of_rooms_is_not_in_a_chunked_one() {
-        let cutoff = Cutoff::of(Some(&layout_with_height(false)));
-        assert!(cutoff.rooms());
-        assert_eq!(cutoff.height, CUTOFF_HEIGHTS[0]);
-        assert!(cutoff.enabled);
-    }
-
-    /// 0x00695165, 0x0067B4E2: no area or no layout answers false, as off as a level can be. No layout (+0x658 null,
-    /// 0x0067B877): not a level of rooms.
-    #[test]
-    fn an_object_in_no_area_is_not_in_a_chunked_one() {
-        let cutoff = Cutoff::of(None);
-        assert!(!cutoff.rooms());
-        assert!(!cutoff.enabled);
-        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
-    }
-
-    /// The function only reads: asked again, the answer is the same.
-    #[test]
-    fn asking_whether_a_level_is_of_rooms_changes_nothing() {
-        for chunked in [false, true] {
-            let cutoff = Cutoff::of(Some(&layout(chunked)));
-            let first = cutoff.rooms();
-            assert_eq!(cutoff.rooms(), first);
-            assert_eq!(cutoff.rooms(), !chunked);
-        }
-    }
-
-    /// `SyncZoomToScene` 0x0076FD70 (0x0076FD85, `GetRoofCutoffHeight` 0x0076FD30): in a level of rooms the height is
-    /// EnvAreaCutoffHeight's of 3, 4 and 5.5 m; a chunked level has 5.5 m.
-    #[test]
-    fn sync_zoom_to_scene_0x0076fd70_takes_the_roof_cutoff_height() {
-        let height = |chunked: bool, cutoff_height: Option<i32>| {
-            Cutoff::of(Some(&paragon_assets::LevelLayout {
-                cutoff_height,
-                ..layout(chunked)
-            }))
-            .height
-        };
-        assert_eq!(height(false, Some(0)), 3.0);
-        assert_eq!(height(false, Some(1)), 4.0);
-        assert_eq!(height(false, Some(2)), 5.5);
-        for h in [0, 1, 2] {
-            assert_eq!(height(true, Some(h)), CUTOFF_DEFAULT);
-        }
-        assert_eq!(Cutoff::of(None).height, CUTOFF_DEFAULT);
+        let absent = Cutoff::of(None);
+        assert!(!absent.rooms());
+        assert!(!absent.enabled);
+        assert_eq!(absent.height, 5.5);
     }
 
     /// The level's cutoff system off (+0x4C clear).

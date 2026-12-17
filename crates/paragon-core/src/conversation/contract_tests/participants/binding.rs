@@ -5,7 +5,7 @@ use super::*;
 use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::conversation::ambient::BarkClear;
-use crate::conversation::participants::{admit, bind_effects, bind_object, let_go, release_effects};
+use crate::conversation::participants::{bind_effects, bind_object, let_go, release_effects};
 use crate::game::commands::CommandData;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 
@@ -107,6 +107,65 @@ fn a_bound_creature_is_told_to_the_module_before_its_commands_go() {
         };
         assert_eq!(heard, want, "{case}: the handler sees the command still queued");
     }
+}
+
+/// The production defaults must run the module and its add-ins inside the bind and share stored flags with scripts.
+#[test]
+fn scene_binding_and_plot_actions_use_the_world_rules() {
+    use crate::world::plots::plot::{PlotData, PlotFlagData};
+
+    struct Rules;
+
+    impl Scripts for Rules {
+        fn run(&mut self, _: &mut World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            unreachable!()
+        }
+
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            unreachable!()
+        }
+    }
+
+    impl crate::scripting::events::Scripts for Rules {
+        fn load(&mut self, name: &str) -> Option<Arc<crate::scripting::machine::Script>> {
+            use crate::scripting::machine::{Op, Script};
+            Some(Arc::new(Script::assemble(name, vec![Op::Retn])))
+        }
+    }
+
+    let (mut world, owner) = world_with(ObjectType::Creature, "guard", Vec3::ZERO);
+    let module = world.module();
+    world.script_state_mut(module).unwrap().script = "campaign".into();
+    world.module_lists_mut().add_in_scripts = vec!["addin".into()];
+    crate::test_support::install_scripts(&mut world, Rules, None);
+    bind_effects(&mut world, &mut Rules, owner);
+    let done = world.take_delivered_now();
+    let ran: Vec<_> = done
+        .ran
+        .iter()
+        .map(|(name, receiver, kind, result)| {
+            assert!(result.is_ok());
+            (name.as_str(), *receiver, *kind)
+        })
+        .collect();
+    assert_eq!(ran, [("campaign", module, 86), ("addin", module, 86)]);
+
+    crate::test_support::enter_plots(
+        &mut world,
+        [PlotData {
+            guid: "GUARD".into(),
+            resref: "guard".into(),
+            flags: vec![PlotFlagData {
+                id: 1,
+                journal: u32::MAX,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    );
+    Rules.set_plot_flag(&mut world, "GUARD", 1, true, owner);
+    assert!(world.plots().manager.stored_flag("GUARD", 1));
+    assert!(Rules.plot_flag(&mut world, "guard", 1, owner));
 }
 
 /// When a cut binds a creature or a placeable, the conversation shall immediately clear its commands but the static
@@ -229,6 +288,11 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
             if binds { 2 } else { 1 },
             "{case}: event 86"
         );
+        assert_eq!(
+            w.take_told::<crate::conversation::participants::BoundForScene>().len(),
+            if binds { 2 } else { 1 },
+            "{case}: the body's bind told the host"
+        );
         assert_eq!(w.orders(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
         assert_eq!(w.bark_clears().0.is_empty(), !(binds && through), "{case}: the barks");
         assert_eq!(w.activity(c).unwrap().active, binds || active, "{case}: made active");
@@ -248,7 +312,7 @@ fn an_unbind_without_a_conversation_gives_back_only_the_hold_its_bind_made() {
     let free = queued_creature(&mut w, "free");
     let listed = queued_creature(&mut w, "listed");
     let mut list = Participants::default();
-    admit(&mut w, &mut list, listed);
+    list.add_participant(listed, Some(&mut w));
     // (case, the object, through its conversation, whether the bind reports its hold)
     let cases = [
         ("held by nothing", free, false, true),

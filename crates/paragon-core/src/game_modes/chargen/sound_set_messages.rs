@@ -35,8 +35,12 @@ pub fn handle_message_test_sound_set(
     let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
+    let set = world
+        .creature(creature)
+        .map_or_else(String::new, |c| c.voice.sound_set.clone());
     world.tell(crate::gui::sound::SoundRequest::SoundSet {
         creature,
+        set,
         entry,
         probability: TEST_SOUND_SET_PROBABILITY,
         force: true,

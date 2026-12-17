@@ -39,10 +39,10 @@ impl SoundSetBags {
     /// Left: the empty name (0x005B9629), which `ForScript_SetSoundSet` turns away itself (0x006BD173); `music` while
     /// the manager's music is off (0x005B9650), no creature's set; and the precache (0x005B96F7), which this caller
     /// does not ask (the 0 pushed at 0x006BD179). The manager with no project map (+0x94 null, 0x005BA228): it is made
-    /// with the manager. The callers that are not a creature's (a sound event's instance 0x005BA530 and 0x005BAF30,
-    /// `SyncProjects` 0x005BB040, a conversation's start 0x006913E0, a bark's 0x006FE4A0, a cutscene's 0x007D8140): the
-    /// host plays their events from the whole bank and loads no project for them, as [`Self::unload_project`] counts
-    /// only the creatures' holds.
+    /// with the manager. The host counts the creatures' holds and an instance's pin (0x005BAF30, released as the
+    /// instance is deleted, 0x005BA350); the other callers (an instance's `Resolve` 0x005BA530, `SyncProjects`
+    /// 0x005BB040, a conversation's start 0x006913E0, a bark's 0x006FE4A0, a cutscene's 0x007D8140) are not counted:
+    /// the host plays their events from the whole bank.
     pub fn load_project(&mut self, name: &str, exists: bool) -> bool {
         if let Some(project) = self.projects.get_mut(name) {
             project.count += 1;

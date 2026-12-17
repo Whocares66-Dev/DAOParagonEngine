@@ -20,7 +20,7 @@
 //! - `GetAppliedFade` 0x00695140: party::scene_alpha.
 //! - `GetObjectById` 0x00695C80: World::get.
 //! - `GetArea` 0x00695CD0: Object.area.
-//! - `ApplyCameraShake` 0x00695FE0: camera.rs CameraShake::apply_camera_shake, on the shakes the world tells the host
+//! - `ApplyCameraShake` 0x00695FE0: `CameraShake::apply_camera_shake_params`, on the shakes the world tells the host
 //!   (CameraShakeApplied).
 //! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a
 //!   loop.
@@ -88,7 +88,12 @@ mod tests;
 ///   node's height and the 1.75 after it (0x006A1A82 onward) are not reached from this call;
 /// - a placeable (`CCPlaceable::GetHeight` 0x00750F80): its +0x6C8, `GetModelTopHeight` (0x0074CC80) as its model
 ///   loaded: the placeable_types (table 93, 0x0074CCC6) `Height` where it has a model (0x0074CCA1) and the row gives a
-///   non-zero one, otherwise the top of its placed model box ([`placeable_height`]);
+///   non-zero one ([`placeables::model_top_height`]), else the top of its model's box placed where it stands
+///   (`GetWorldBoundingBoxCorners` 0x00543010 over the bounds `ObjectBlueprint::Instantiate` 0x00568590 gives it,
+///   [`Data::model_box`] of the model it loads, [`crate::world::doors::loaded_model_name`]: a decayed body bag's is
+///   its creature's corpse model). Computed here as asked from what the exe stores at the model's load; a placeable's place and
+///   model do not change after (inferred for one a script moves). The blend tree `OnModelReady` adds first
+///   (`ExpandObjectBounds` 0x00566410 grows the bounds by its box) is not read;
 /// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
 ///
 /// Component-ref form of [`get_height`].
@@ -98,33 +103,42 @@ pub fn object_height(
     place: Option<&Place>,
     model: Option<&crate::world::state::object::model_state::ModelState>,
     creature: Option<&crate::game::combat::CreatureData>,
+    placeable: Option<&crate::world::objects::placeable::Placeable>,
     has_model: bool,
 ) -> f32 {
     let (Some(place), Some(model)) = (place, model) else {
         return 0.0;
     };
     match object.kind {
-        ObjectType::Creature => crate::world::creature::appearance::creature_height(data, creature, Some(model)),
-        ObjectType::Placeable if has_model => placeable_height(data, model.appearance, place),
+        ObjectType::Creature => crate::world::creature::appearance::creature_height(creature),
+        // A decayed bag's corpse model is drawn whatever its type names (`InitBodyBagFromCreature` 0x007526F0).
+        ObjectType::Placeable if has_model || placeable.is_some_and(|p| p.container.decayed_appearance().is_some()) => {
+            // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
+            let table = crate::tables::placeable_types::height(data, model.appearance);
+            // The corners in `GetWorldBoundingBoxCorners`' order (0x00543010): c0 the box's max, c6 its min.
+            let loaded = crate::world::doors::loaded_model_name(data, model.appearance, placeable);
+            let corners = loaded.and_then(|m| data.model_box(&m)).map(|[lo, hi]| {
+                let placed = crate::math::Mat4::from_quaternion_translation(place.rotation, place.position);
+                let corner = |x: bool, y: bool, z: bool| {
+                    let at = |high: bool, l: f32, h: f32| if high { h } else { l };
+                    placed.multiply_vector4([at(x, lo.x, hi.x), at(y, lo.y, hi.y), at(z, lo.z, hi.z), 1.0])[2]
+                };
+                let (t, f) = (true, false);
+                [
+                    corner(t, t, t),
+                    corner(t, f, t),
+                    corner(f, f, t),
+                    corner(f, t, t),
+                    corner(t, t, f),
+                    corner(t, f, f),
+                    corner(f, f, f),
+                    corner(f, t, f),
+                ]
+            });
+            placeables::model_top_height(table, corners, place.position.z)
+        }
         _ => 0.0,
     }
-}
-
-/// GetWorldBoundingBoxCorners (0x00543010) places the model box with the same quaternion as OnModelReady.
-/// A pitched or rolled model can have its highest corner on any of the eight vertices.
-pub fn placeable_height(data: &dyn Data, appearance: i32, place: &Place) -> f32 {
-    let table = crate::tables::placeable_types::height(data, appearance);
-    let z = place.position.z;
-    let corners = match table {
-        Some(h) if h != 0.0 => None,
-        _ => data.placeable_bounds(appearance).map(|b| {
-            std::array::from_fn(|i| {
-                let corner = Vec3::new(b[i & 1].x, b[(i >> 1) & 1].y, b[i >> 2].z);
-                z + place.rotation.rotate(corner).z
-            })
-        }),
-    };
-    placeables::model_top_height(table, corners, z)
 }
 
 /// `has_model` is whether the host built the object's model.
@@ -138,6 +152,7 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
         world.place(id),
         world.model_state(id),
         world.creature(id),
+        world.placeable(id),
         has_model,
     )
 }

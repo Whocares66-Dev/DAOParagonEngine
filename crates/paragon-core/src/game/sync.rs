@@ -27,4 +27,7 @@ pub use effects::{
     TABLE_SYNC_ABILITIES, TYPE_GRABBED, TYPE_GRABBING, TYPE_OVERWHELMED, TYPE_OVERWHELMING, creator_dwarf_offset,
     dont_interpolate, placement, play_effect_one_shot_placed, sync_death_shown, sync_effect_record, sync_effect_shown,
 };
-pub use playback::{PLACED_FADE_SHARE, PlacedPlay, end_ms, placed_clip_fades, play_clip_once};
+pub use playback::{
+    PLACED_FADE_SHARE, PlacedPlay, apply_animation_placement, end_ms, placed_clip_fades, play_clip_once,
+    play_clip_timed,
+};

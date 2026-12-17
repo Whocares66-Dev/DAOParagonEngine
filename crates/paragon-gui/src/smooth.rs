@@ -55,9 +55,96 @@ fn serialize_define_shape_tag(version: u8, shape: Shape) -> Option<Vec<u8>> {
     (body_start < tag_end).then(|| swf_bytes[body_start..tag_end].to_vec())
 }
 
+/// GFx's gradient images: every gradient fill a `DefineShape` reads takes the movie's next gradient id, from 0, in the
+/// order the shape reads its styles, a styles block's fills then its lines' fills (`GFxFillStyle::Read`, its
+/// `GetNextGradientId` call; `GFx_ReadFillStyles` 0x009493F0-on and `GFx_ReadLineStyles` 0x009495E0), and with the
+/// exporter's flag set it draws the external image of that id (tag 1003) in place of its ramp
+/// (`GFxFillStyle::GetFillTexture` 0x009D0350): a linear gradient's square, -16384 to 16384 in its space, over the
+/// picture's texels 0 to 256 across (`AppendScaling(1/128)`, `AppendTranslation(128, 0)`), a radial's over texels 1 to
+/// side - 1 about the picture's middle (`AppendScaling((side - 2) / 32768)`, `AppendTranslation(side / 2, side / 2)`),
+/// clamped at the edges and sampled linearly. Here each such fill becomes a clipped, smoothed bitmap fill of the
+/// picture's character, its matrix the gradient's after the texels' map into the gradient's space. Morph shapes take no
+/// gradient ids (their styles are read without one). `images` are (gradient id, character id, side).
+pub fn gradient_images_as_bitmaps(swf: &[u8], images: &[(u16, u16, u16)]) -> Vec<u8> {
+    let mut next_gradient = 0u16;
+    rewrite_shapes(swf, |shape| {
+        let mut changed = gradient_fills_as_bitmaps(&mut shape.styles, &mut next_gradient, images);
+        for record in &mut shape.shape {
+            if let ShapeRecord::StyleChange(change) = record
+                && let Some(styles) = change.new_styles.as_mut()
+            {
+                changed |= gradient_fills_as_bitmaps(styles, &mut next_gradient, images);
+            }
+        }
+        changed
+    })
+}
+
+/// A styles block's gradient fills, its fills' then its lines', each taking the next gradient id, made bitmap fills
+/// of their pictures where `images` has one.
+fn gradient_fills_as_bitmaps(styles: &mut ShapeStyles, next: &mut u16, images: &[(u16, u16, u16)]) -> bool {
+    let mut changed = false;
+    for fill in &mut styles.fill_styles {
+        changed |= gradient_fill_as_bitmap(fill, next, images);
+    }
+    for line in &mut styles.line_styles {
+        let mut fill = line.fill_style().clone();
+        if gradient_fill_as_bitmap(&mut fill, next, images) {
+            *line = line.clone().with_fill_style(fill);
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn gradient_fill_as_bitmap(fill: &mut FillStyle, next: &mut u16, images: &[(u16, u16, u16)]) -> bool {
+    let (gradient, radial) = match fill {
+        FillStyle::LinearGradient(gradient) => (gradient, false),
+        FillStyle::RadialGradient(gradient) | FillStyle::FocalGradient { gradient, .. } => (gradient, true),
+        _ => return false,
+    };
+    let id = *next;
+    *next = next.wrapping_add(1);
+    let Some(&(_, bitmap, side)) = images.iter().find(|(gradient_id, _, _)| *gradient_id == id) else {
+        return false;
+    };
+    // The texels' map into the gradient's space, the inverse of GetFillTexture's: a scale `k` and an offset.
+    let (k, offset) = if radial {
+        let side = f64::from(side.max(3));
+        let k = 32768.0 / (side - 2.0);
+        (k, (-k * side / 2.0, -k * side / 2.0))
+    } else {
+        (128.0, (-16384.0, 0.0))
+    };
+    let m = gradient.matrix;
+    let (a, b, c, d) = (m.a.to_f64(), m.b.to_f64(), m.c.to_f64(), m.d.to_f64());
+    let tx = f64::from(m.tx.get()) + a * offset.0 + c * offset.1;
+    let ty = f64::from(m.ty.get()) + b * offset.0 + d * offset.1;
+    *fill = FillStyle::Bitmap {
+        id: bitmap,
+        matrix: Matrix {
+            a: Fixed16::from_f64(a * k),
+            b: Fixed16::from_f64(b * k),
+            c: Fixed16::from_f64(c * k),
+            d: Fixed16::from_f64(d * k),
+            tx: Twips::new(tx.round() as i32),
+            ty: Twips::new(ty.round() as i32),
+        },
+        is_smoothed: true,
+        is_repeating: false,
+    };
+    true
+}
+
 /// Returns a copy of `swf` (uncompressed `FWS`) with every unsmoothed bitmap fill inside `DefineShape` 1–4 upgraded to
 /// bilinear smoothing. Non-shape tags and shapes without unsmoothed bitmap fills are preserved verbatim.
 pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
+    rewrite_shapes(swf, smooth_shape)
+}
+
+/// A copy of `swf` (uncompressed `FWS`) with each `DefineShape` 1–4, in the movie's order, given to `change`, and
+/// written again where it changed it; every other tag, and a shape unchanged, kept byte for byte.
+fn rewrite_shapes(swf: &[u8], mut change: impl FnMut(&mut Shape) -> bool) -> Vec<u8> {
     let Some((header, payload)) = swf.split_at_checked(8) else {
         return swf.to_vec();
     };
@@ -94,7 +181,7 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
         };
         if let Some(sv) = shape_version
             && let Ok(mut shape) = swf::read::Reader::new(tag.payload, version).read_define_shape(sv)
-            && smooth_shape(&mut shape)
+            && change(&mut shape)
             && let Some(rewritten) = serialize_define_shape_tag(version, shape)
         {
             out.extend_from_slice(&rewritten);

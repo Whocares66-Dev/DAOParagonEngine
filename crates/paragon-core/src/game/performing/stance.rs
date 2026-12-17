@@ -88,6 +88,40 @@ pub fn draw_or_sheathe_step(
     }
 }
 
+/// `CSSubActionHandler::DrawOrSheathe` (0x007A26E0), after the command's optional in-combat skip and
+/// direction choice. An active overlay of the same direction skips the change. A missing clip changes both hands
+/// immediately, even if an unarmed clip follows. A weapon clip leaves that to its equip events. Both clips
+/// run the first play of sub-action 37 (0x007A4390) with the default blend and the fourth argument set.
+pub fn play_stance(
+    world: &mut crate::world::World,
+    data: &dyn crate::world::game::Data,
+    object: u32,
+    drawn: bool,
+    overlay: Option<i32>,
+    has_row: impl Fn(i32) -> bool,
+) -> Option<StanceStep> {
+    let combat = &world.creature(object)?.combat;
+    if stance_already(drawn, combat.weapons_drawn(), overlay) {
+        return None;
+    }
+    let step = draw_or_sheathe_step(drawn, combat.state(), has_row);
+    crate::game::carry_out::queue_temporary_trees_removal(world, object, step);
+    let row = match step {
+        StanceStep::Clip(row) => row,
+        StanceStep::Hands { unarmed } => {
+            if let Some(o) = world.creature_mut(object) {
+                o.combat
+                    .set_weapons_drawn(drawn, crate::game::combat::combat_data::DrawnHand::Both);
+            }
+            let Some(row) = unarmed else { return Some(step) };
+            row
+        }
+    };
+    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
+    crate::animation::play::played(world, data, object, row, 1.0, blend, true);
+    Some(step)
+}
+
 /// What `CCCreature::Play` (0x006AA7E0) asks 0x006A7F30 for the combat trees with a row: on with the enter rows 100 and
 /// 110, off with the exit rows 101 and 111, nothing for any other.
 pub fn combat_trees_asked_by(row: i32) -> Option<bool> {
@@ -110,14 +144,6 @@ pub fn sheathing_drawn(command: &CommandData, was: bool) -> bool {
 /// The draw or sheathe over the legs (`0x007A4F90` with its overlay set): row 108 or 109 on the upper body.
 pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { EQUIP_ROW } else { UNEQUIP_ROW }
-}
-
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99:
-/// `GetWeightById(row) != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row
-/// and the seconds it has run). The layer starts at weight 0 and rises, so a clip that has run any time has weight.
-pub fn overlay_blocked(drawing: Option<(i32, f32)>, drawn: bool) -> bool {
-    let row = overlay_row(drawn);
-    drawing.is_some_and(|(r, seen)| r == row && seen > 0.0)
 }
 
 /// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired`

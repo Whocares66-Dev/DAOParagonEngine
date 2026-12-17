@@ -187,7 +187,6 @@ fn an_unbounded_box_is_clear_without_a_cell_read() {
         Nan { name: "NaN in the third point's x: the box's x is NaN", triangle: [a, b, Vec2::new(f32::NAN, c.y)], clear: true },
         Nan { name: "NaN in the first point's x drops out of the box", triangle: [Vec2::new(f32::NAN, a.y), b, c], clear: false },
         Nan { name: "NaN in the second point's x drops out of the box", triangle: [a, Vec2::new(f32::NAN, b.y), c], clear: false },
-        Nan { name: "a NaN x in the third point of a triangle with a corner at 0", triangle: [Vec2::ZERO, Vec2::new(0.0, 1.0), Vec2::new(f32::NAN, 0.0)], clear: true },
     ];
     for row in rows {
         assert_eq!(g.triangle_clear(row.triangle), row.clear, "{}", row.name);

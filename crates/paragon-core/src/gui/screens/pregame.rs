@@ -37,16 +37,15 @@ impl Tree {
         true
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the scene the pregame data holds
-    /// (+0x84) is pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and
-    /// taken, so the menu shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other:
-    /// `ReturnToStartMenu` (0x005DD310, [`crate::world::World::return_to_start_menu`]) and a failed load
-    /// ([`crate::world::World::fail_load`]) are all that make the data, and a tree no enter was filed on holds 0, which
-    /// is none too. The credits are shown with the file `ReturnToStartMenu` names (0x005DD403 to 0x005DD4CF,
-    /// [`return_to_start_menu_credits_name`] over the module's name it kept, `pregame_credits_module`, the options'
-    /// `language` and the resource manager's `has_resource`): the base game's `dao` unless the module has its own.
-    /// Answers the theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the
-    /// host's music.
+    /// Part of `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: `ShowStartMenuContents` cleared
+    /// (the bool at +0x8C, slot 0x54 with 0 at 0x0064CB88) until the mode's update
+    /// ([`Self::game_mode_pregame_update`]); the scene the pregame data holds (+0x84) is pushed when it is not -1 (`CMP
+    /// -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), whichever it is, and taken, so the menu shown
+    /// again pushes nothing. A tree no enter was filed on holds none. The credits are shown with the file
+    /// `ReturnToStartMenu` names (0x005DD403 to 0x005DD4CF, [`return_to_start_menu_credits_name`] over the module's
+    /// name it kept, `pregame_credits_module`, the options' `language` and the resource manager's `has_resource`): the
+    /// base game's `dao` unless the module has its own. Answers the theme the enter sets, [`PREGAME_THEME`] (`SetTheme`
+    /// 0x005BB510 with false at 0x0064CC91), for the host's music.
     ///
     /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at
     /// 0x0064CCC4) and the cleared requests in `World::switch_taken`; the input group in
@@ -56,20 +55,25 @@ impl Tree {
     /// at 0x0064CC0F) is the tree's `front_end` 0.
     ///
     /// Left: the module's unload (`UnloadModule` 0x005D6A50 at 0x0064CB9F), the host's start over, which makes the
-    /// script world again from the install's files; `ShowStartMenuContents` cleared (the bool at +0x8C, slot 0x54 with
-    /// 0 at 0x0064CB88), which `GameModePregame::Update` (0x0064CD20) sets again once the core rim files are loaded:
-    /// nothing loads under Paragon's menu, so the tree answers it 1 at once; the movie player stopped (`g_graphics`
+    /// script world again from the install's files; the movie player stopped (`g_graphics`
     /// slot 0xC0, its slot 0x18 at 0x0064CC3C): `GameModeMovie::Finish` (0x006DC040) stops it before the menu's mode is
     /// asked for, and the host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the
     /// leave, 0x0064CFAD), a flag of the exe's movie player that Paragon's video has not.
     pub fn game_mode_pregame_enter(&mut self, language: &str, has_resource: impl Fn(&str) -> bool) -> &'static str {
-        let credits = Screen::Credits.id();
+        self.show_start_menu_contents = false;
         let module = self.pregame_credits_module.take();
-        if std::mem::replace(&mut self.pregame_scene, NO_PREGAME_SCENE) == credits {
+        let scene = std::mem::take(&mut self.pregame_scene);
+        if scene == Screen::Credits {
             // The scene's +0xF8 name, written by `ReturnToStartMenu` (0x005DD4CF).
             self.credits_name = return_to_start_menu_credits_name(module.as_deref(), language, has_resource);
-            self.full_screens.show_and_push(Screen::Credits); // CALL 0x00610CE0 at 0x0064CCD7
         }
+        self.full_screens.show_and_push(scene); // CALL 0x00610CE0 at 0x0064CCD7
         PREGAME_THEME
+    }
+
+    /// `GameModePregame::Update` (0x0064CD20) on the tree: `ShowStartMenuContents` set once the core rim files are
+    /// loaded (`AreCoreRimFilesLoaded`), which they always are under Paragon's menu, the install read before it.
+    pub fn game_mode_pregame_update(&mut self) {
+        self.show_start_menu_contents = true;
     }
 }

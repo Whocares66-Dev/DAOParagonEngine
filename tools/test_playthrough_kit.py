@@ -59,7 +59,7 @@ class KitTests(unittest.TestCase):
                         unwritten=0, duplicateIds=[])
         game.save = Mock(side_effect=save)
         game.screenshot = lambda path: Path(path).write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xaeB`\x82")
-        game.rpc = Mock(return_value={})
+        game.rpc = Mock(side_effect=lambda method: {"source": method})
         game.watchdog = Mock(return_value={"issues": []})
         first = {"time": "start", "level": "WARN"}
         game.log = Mock(side_effect=[{"lines": [first]}, {"lines": [first], "next": 40},
@@ -69,10 +69,16 @@ class KitTests(unittest.TestCase):
         entries = json.loads((self.root / "checkpoints.json").read_text())
         self.assertEqual([e["warnings"] for e in entries], [1, 0])
         self.assertEqual(game.log.call_args.kwargs["since"], 40)
-        self.assertEqual(len({e["save"]["load"] for e in entries}), 2)
+        self.assertEqual([e["save"]["load"] for e in entries], ["AgyWarden/Slot_1", "AgyWarden/Slot_2"])
         for entry in entries:
             folder = self.root / entry["folder"]
-            self.assertEqual(set(json.loads((folder / "state.json").read_text())), set(kit.STATE))
+            self.assertEqual(json.loads((folder / "save.json").read_text()), entry["save"])
+            state = json.loads((folder / "state.json").read_text())
+            self.assertEqual(state, {
+                "status": {"source": "status"}, "snapshot": {"source": "snapshot"},
+                "area_objects": {"source": "area_objects"}, "journal": {"source": "journal"},
+                "watchdog": {"issues": []}, "perf": {"source": "perf"}, "party": {"source": "party"},
+            })
             self.assertTrue((folder / "screen.png").exists())
 
     @patch.object(kit.time, "sleep")
@@ -173,8 +179,10 @@ class KitTests(unittest.TestCase):
         game.immortal = Mock()
         actor = dict(id=1, active=True, is_party_member=True, immortal=False, hostile_to_hero=False)
         enemy = dict(id=2, active=True, is_party_member=False, alive=True, hostile_to_hero=True, position=[0, 1, 0])
-        game.area_objects = Mock(return_value=dict(hero=dict(position=[0, 0, 0]), creatures=[actor, enemy]))
+        protected = dict(actor, id=3, immortal=True)
+        game.area_objects = Mock(return_value=dict(hero=dict(position=[0, 0, 0]), creatures=[actor, protected, enemy]))
         self.assertTrue(game.fight_nearby()["retried"])
+        game.load.assert_called_once_with(save="own:AgyWarden/Slot_1")
         game.wait_settle.assert_called_once_with(request_id=7)
         self.assertEqual(game.immortal.call_args_list, [call(tag="#1", value=True), call(tag="#1", value=False)])
 
@@ -309,35 +317,31 @@ class KitTests(unittest.TestCase):
         game.command = Mock()
         game.quickbar = Mock(return_value={"slots": []})
         game.loot = Mock(return_value={"failed": False})
+        # script.ldf COMMAND_TYPE_WAIT is 13 in the current_command reply.
         hero = dict(id=1, active=True, position=[0, 0, 0], is_party_member=True, is_controlled=True, dead=False,
-                    hostile_to_hero=False, alive=True, current_command=kit.COMMAND_WAIT, queued_commands=0)
+                    hostile_to_hero=False, alive=True, current_command=13, queued_commands=0)
         enemy = dict(hero, id=3, position=[20, 0, 0], is_party_member=False, hostile_to_hero=True,
-                     is_controlled=False, current_command=kit.COMMAND_WAIT)
-        fight = dict(hero=hero, creatures=[hero, enemy])
-        won = dict(hero=hero, creatures=[hero, dict(enemy, dead=True, alive=False, lootable=False)], placeables=[])
+                     is_controlled=False, current_command=13)
+        queued = dict(hero, id=2, queued_commands=1)
+        fight = dict(hero=hero, creatures=[hero, queued, enemy])
+        won = dict(hero=hero, creatures=[hero, queued, dict(enemy, dead=True, alive=False, lootable=False)], placeables=[])
         game.area_objects = Mock(side_effect=[fight, fight, won, won])
         game.fight_nearby(allow_immortal_fallback=False)
         game.command.assert_called_once_with(kind="attack", tag="#1", targetId=3)
 
-    def test_loot_skips_inactive_combat_actor_and_its_hidden_bag(self):
-        game = self.game
-        game.loot = Mock(return_value={"failed": False})
+    def test_loot_takes_only_accessible_drops_after_corpse_decay(self):
         actor = dict(id=2, active=False, dead=True, lootable=True, is_party_member=False, body_bag=4)
-        bag = dict(id=4, template="gen_ip_bodybag", body_bag=True, active=True, usable=True, has_items=1)
-        game.area_objects = Mock(return_value=dict(creatures=[actor], placeables=[bag]))
-        game._loot()
-        game.loot.assert_not_called()
-
-    def test_loot_includes_exposed_bag_after_corpse_decay(self):
-        game = self.game
-        game.loot = Mock(return_value={"failed": False})
         exposed = dict(id=4, template="gen_ip_bodybag", body_bag=False, active=True, usable=True, has_items=2)
-        game.area_objects = Mock(return_value=dict(creatures=[], placeables=[
-            exposed, dict(exposed, id=5, template="gen_ip_chest"), dict(exposed, id=6, active=False),
-            dict(exposed, id=7, usable=False), dict(exposed, id=8, has_items=0),
-        ]))
-        game._loot()
-        game.loot.assert_called_once_with(container=4)
+        for creatures, drops, expected in [
+            ([actor], [dict(exposed, body_bag=True, has_items=1)], []),
+            ([], [exposed, dict(exposed, id=5, template="gen_ip_chest"), dict(exposed, id=6, active=False),
+                  dict(exposed, id=7, usable=False), dict(exposed, id=8, has_items=0)], [call(container=4)]),
+        ]:
+            with self.subTest(creatures=creatures):
+                self.game.loot = Mock(return_value={"failed": False})
+                self.game.area_objects = Mock(return_value=dict(creatures=creatures, placeables=drops))
+                self.game._loot()
+                self.assertEqual(self.game.loot.call_args_list, expected)
 
     def test_nearby_fight_leaves_distant_quest_corpses_and_bags(self):
         game = self.game

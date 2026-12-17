@@ -51,9 +51,10 @@ pub const PRIORITY_HASH: u32 = 0x76E5_BBCB;
 /// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
 /// one larger than all the last), scaled by size over its Size. ModelName2 and 3 count only with
 /// Size1 above 0 (the row loader, 0x007E9E00). The name is cut of spaces and tabs at its ends, nothing else; a name of
-/// only those is none (`ECString::Trim` 0x004C3310 throws there, [`crate::trim`]). Only the names before the
-/// first empty one count (the length test at 0x007EA73B ends the count), and with none there is no model.
-pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32)> {
+/// only those is the empty one (`ECString::Trim` 0x004C3310), which `LoadModel` (the call at 0x007EA986) finds no model
+/// for. Only the names before the first empty one count (the length test at 0x007EA73B ends the count), and with none
+/// there is no model.
+pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(&str, f32)> {
     let named = sizes.iter().take_while(|(name, _)| !name.is_empty()).count();
     let sizes = &sizes[..named];
     let first = sizes.first()?;
@@ -77,8 +78,10 @@ pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32
         1.0
     };
     // The name cut of spaces and tabs at its ends only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x007EA817).
-    let name = paragon_math::parse::trim(name, &paragon_math::parse::SPACE_AND_TAB)?;
-    Some((name.to_owned(), ratio))
+    Some((
+        paragon_math::parse::trim(name, &paragon_math::parse::SPACE_AND_TAB),
+        ratio,
+    ))
 }
 
 /// The cutoff opacity (+0x4E0) of an effect's emitters, the emitters of its emitter groups among them
@@ -123,11 +126,11 @@ mod tests {
         ];
         // lib-agent-2's worked cases: at 0.70 the small ring at twice; at 1.0 the medium at 0.77.
         let (m, r) = model_for_size(&rings, 0.7).unwrap();
-        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY", 200.0));
+        assert_eq!((m, (r * 100.0).round()), ("SR_PTY", 200.0));
         let (m, r) = model_for_size(&rings, 1.0).unwrap();
-        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY_M", 77.0));
+        assert_eq!((m, (r * 100.0).round()), ("SR_PTY_M", 77.0));
         assert_eq!(model_for_size(&rings, 9.0).unwrap().0, "SR_PTY_L");
-        assert_eq!(model_for_size(&rings, 0.0).unwrap(), ("SR_PTY".to_owned(), 1.0));
+        assert_eq!(model_for_size(&rings, 0.0).unwrap(), ("SR_PTY", 1.0));
         // One model, scaled all the same (the berserk crust on a giant spider).
         assert_eq!(
             model_for_size(&[("fxa_berserk_c".to_owned(), 0.35)], 0.7).unwrap().1,
@@ -136,7 +139,7 @@ mod tests {
         // Size1 0: the first alone, unscaled.
         assert_eq!(
             model_for_size(&[(" fxe_x".to_owned(), 0.0), ("b".to_owned(), 1.0)], 3.0).unwrap(),
-            ("fxe_x".to_owned(), 1.0)
+            ("fxe_x", 1.0)
         );
     }
 
@@ -157,6 +160,7 @@ mod tests {
             // 0x007EA8BF: between two Sizes the nearer is taken; a tie takes the smaller (JNZ 0x007EA91B only where the
             // larger is strictly nearer).
             (THREE, 1.25, Some(("a", 1.25))),
+            (THREE, 1.6, Some(("b", 0.8))),
             (THREE, 1.75, Some(("b", 0.875))),
             (THREE, 1.5, Some(("a", 1.5))),
             (THREE, 3.0, Some(("b", 1.5))),
@@ -174,20 +178,16 @@ mod tests {
             (THREE, 1.75, Some(("b", 1.75 / 2.0))),
             (THREE, 3.5, Some(("c", 3.5 / 4.0))),
             // 0x007EA817: the name is cut of spaces and tabs at its ends only (the set at 0x00ADEE0C); inner spaces,
-            // newlines and carriage returns are kept, and a name of only spaces and tabs is none (Trim throws).
+            // newlines and carriage returns are kept, and a name of only spaces and tabs is the empty one
+            // (`CheckedSubstring` 0x004C3250 gives it for Trim's offset past the end).
             (&[(" \tfx a\t ", 0.0)], 1.0, Some(("fx a", 1.0))),
             (&[("fx\r\n", 0.0)], 1.0, Some(("fx\r\n", 1.0))),
             (&[("\nfx", 0.0)], 1.0, Some(("\nfx", 1.0))),
-            (&[(" \t ", 0.0)], 1.0, None),
+            (&[(" \t ", 0.0)], 1.0, Some(("", 1.0))),
         ];
         for &(sizes, size, want) in cases {
             let sizes: Vec<(String, f32)> = sizes.iter().map(|&(name, s)| (name.to_owned(), s)).collect();
-            let got = model_for_size(&sizes, size);
-            assert_eq!(
-                got.as_ref().map(|(name, s)| (name.as_str(), *s)),
-                want,
-                "{sizes:?} at {size}"
-            );
+            assert_eq!(model_for_size(&sizes, size), want, "{sizes:?} at {size}");
         }
     }
 

@@ -104,6 +104,17 @@ impl Plugin for LookAtPlugin {
                 crate::scripting::world_pass::ClientPass,
                 update_look_at.after(crate::creature::root_motion::RootMotionSet),
             )
+            // A script cut's mode runs no client pass (0x00641F90): the cut's update moves its actors' looks itself.
+            .add_systems(
+                Update,
+                update_look_at
+                    .after(crate::conversation::cutscene::CutsceneStepSet)
+                    .run_if(
+                        |mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>| {
+                            mode.is_some_and(|m| !m.runs_world())
+                        },
+                    ),
+            )
             .add_systems(
                 PostUpdate,
                 look_at.after(AnimationSystems).before(TransformSystems::Propagate),

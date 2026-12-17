@@ -17,8 +17,7 @@ use paragon_core::gui::Interface;
 use paragon_core::world::state::object_table::Objects;
 
 pub(super) use front_end::{chargen_left, front_end};
-pub(crate) use mode::main_menu_on_show;
-pub(super) use mode::{explore_select_default, hud_on_mode_change, screen_pause};
+pub(super) use mode::{explore_select_default, hud_on_mode_change, pop_full_screens_on_leave, screen_pause};
 pub(super) use scenes::{book_blur, book_message, book_scene, quit_asked, saving_scene, scene_events, screens};
 
 /// `QuickSave`'s `SaveGameMessage -1 2` (F5), which only the explore mode's group lets through
@@ -42,12 +41,4 @@ pub(super) struct FrontEndState<'w, 's> {
     lists: Option<Res<'w, paragon_core::world::area_list::ModuleLists>>,
     shown_area: Option<Res<'w, crate::world::level::ShownArea>>,
     active_module: Option<Res<'w, paragon_core::world::ActiveModule>>,
-}
-
-/// What the screens asked of the GUI mode, and whether that mode has entered since the request.
-#[derive(Default)]
-pub(super) struct GuiModeFollow {
-    asked: bool,
-    entered: bool,
-    over_death: bool,
 }

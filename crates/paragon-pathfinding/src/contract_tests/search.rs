@@ -158,7 +158,7 @@ fn a_follower_given_during_the_setup_is_forgotten() {
 /// PushOpenNode 0x00A552E0; RunLeg 0x00A4D1F0]
 #[test]
 fn a_walled_off_goal_ends_the_search_short_of_it() {
-    let mut g = open_of(20);
+    let mut g = single_region(open_of(20));
     for r in 8..=12 {
         for c in 13..=17 {
             if r == 8 || r == 12 || c == 13 || c == 17 {
@@ -187,7 +187,7 @@ fn a_walled_off_goal_ends_the_search_short_of_it() {
 /// MapSearchEnvironment::IsDoorCell 0x00A45570; RunLeg 0x00A4D1F0; RequestPath 0x0073EA80]
 #[test]
 fn a_shut_door_on_a_leg_bars_the_walk_at_its_cell_and_the_next_call_starts_again() {
-    let mut g = open();
+    let mut g = single_region(open());
     for r in 0..10 {
         g.set_kind(r, 5, DOOR);
     }
@@ -252,7 +252,7 @@ fn after_a_door_the_search_sets_up_the_first_level_again_and_starts_the_legs_ove
 /// RunLeg 0x00A4D1F0]
 #[test]
 fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
-    let mut g = open_of(20);
+    let mut g = single_region(open_of(20));
     for r in 3..20 {
         g.set_kind(r, 10, WALL);
     }
@@ -282,4 +282,33 @@ fn the_look_aheads_timer_reads_the_grids_clock_from_its_restart() {
     assert_eq!(timer(), 0.0);
     *now.lock().expect("the clock") = 5.25;
     assert_eq!(timer(), 0.25);
+}
+
+/// FineSearch::BuildPath 0x00A54EF0 scans the predecessor chain from the goal. RunLeg 0x00A4D1F0
+/// reports the first door cell in that order. The whole corridor belongs to one region and one leg.
+#[test]
+fn geometry_proof_one_leg_reports_the_door_nearest_the_goal() {
+    let mut g = open_of(24);
+    g.levels = Arc::new(vec![coarse_level(24, 1, 1, vec![vec![entrance((11, 2), vec![])]])]);
+    for row in 0..24 {
+        for col in [6, 7, 16] {
+            g.set_kind(row, col, if (9..=13).contains(&row) { DOOR } else { WALL });
+        }
+    }
+    let found = g.search_route((11, 2), (11, 21), Mover::default()).unwrap();
+    assert_eq!(found.barred.map(|(_, col)| col), Some(16));
+}
+
+/// Pathfinder::Setup 0x00A4D8E0 returns 5 for a missing abstraction. Step 0x00A4E1B0 propagates it.
+#[test]
+fn geometry_proof_no_abstraction_cannot_start_a_fine_detour() {
+    use crate::pathfinder::{Driver, Slice};
+    let mut g = open();
+    g.levels = Arc::new(Vec::new());
+    g.set_kind(4, 5, WALL);
+    let mover = Mover::default();
+    let ends = (centre(&g, 4, 2), centre(&g, 4, 7));
+    assert!(!g.direct(ends.0, ends.1, mover));
+    let mut driver = Driver::new((4, 2), (4, 7), Some(ends), mover, true);
+    assert_eq!(driver.step(&g, mover, Some(0), false), Slice::NoPath);
 }

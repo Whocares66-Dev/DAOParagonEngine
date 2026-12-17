@@ -285,26 +285,19 @@ fn entities(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    /// An element's text has its white space condensed: none at the ends, each run inside made one space.
+    /// The AddIns.xml reader (0x005FA760) uses TinyXML. LoadFile normalizes line endings even inside
+    /// CDATA, while ReadText only condenses whitespace and expands entities in plain text.
     #[test]
-    fn an_elements_text_has_its_white_space_condensed() {
-        let root = read(b"<a>\n  one   two\n three  </a>").unwrap();
-        assert_eq!(root.text(), Some("one two three"));
-    }
-
-    /// A CDATA section is the element's text as it stands, its line ends and spaces kept and no entity read, though
-    /// white space stands between it and the element's tags.
-    #[test]
-    fn a_cdata_section_is_kept_as_it_stands() {
-        let root = read(b"<a>\n   <![CDATA[ x &amp;\n  y ]]>\n</a>").unwrap();
-        assert_eq!(root.text(), Some(" x &amp;\n  y "));
-    }
-
-    /// The file's CR LF line ends are read as LF, inside a CDATA section too.
-    #[test]
-    fn cr_lf_is_read_as_lf() {
-        let root = read(b"<a><![CDATA[x\r\ny]]></a>").unwrap();
-        assert_eq!(root.text(), Some("x\ny"));
+    fn text_and_cdata_keep_different_whitespace_and_entity_rules() {
+        for (xml, expected) in [
+            ("<a>\n  one   two\n three  </a>", "one two three"),
+            ("<a>  x &amp;\n  y  </a>", "x & y"),
+            ("<a>\n   <![CDATA[ x &amp;\n  y ]]>\n</a>", " x &amp;\n  y "),
+            ("<a><![CDATA[x\r\ny]]></a>", "x\ny"),
+        ] {
+            let root = read(xml.as_bytes()).unwrap();
+            assert_eq!(root.text(), Some(expected), "{xml:?}");
+        }
     }
 
     /// An attribute's value is kept as it stands but for its entities, the five named and the numeric ones; another `&`

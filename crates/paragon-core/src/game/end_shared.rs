@@ -101,15 +101,15 @@ impl Default for LoadedShots {
 }
 
 impl LoadedShots {
-    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's
+    /// Part of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60,
+    /// [`crate::game::effects::projectiles::load_projectile`]) once a projectile was made: queued, and the look-at's
     /// loaded set on.
     pub fn on_anim_event_projectile_load(&mut self, projectile: u32) {
         self.queue.push(projectile);
         self.load_look_at();
     }
 
-    /// The look-at's half of the load alone, for a projectile the host keeps apart from this queue (an ability's: the
-    /// stores at 0x006B72DD come after either kind of projectile is made).
+    /// The look-at's half of the load alone (the stores at 0x006B72DD, after the projectile is made).
     pub fn load_look_at(&mut self) {
         // The look-at's loaded set from 0x006B72DD: +0x0B..+0x0D := 0, 0, 1 ([`LOADED_LOOK_PARTS`]), then +0x0E := 1
         // ([`LoadedShots::look_loaded`]).
@@ -117,8 +117,9 @@ impl LoadedShots {
         self.look_loaded = true;
     }
 
-    /// `RaiseProjectileLaunched` (0x006AFA40): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops
-    /// the oldest and answers it (the host marks it flying and spends the ammunition).
+    /// Part of `RaiseProjectileLaunched` (0x006AFA40) (the creature's byte and `CCObject::RaiseProjectileLaunched`
+    /// 0x006985A0's pop): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops the oldest and answers
+    /// it (the host marks it flying and spends the ammunition).
     pub fn launched(&mut self) -> Option<u32> {
         self.look_loaded = false;
         (!self.queue.is_empty()).then(|| self.queue.remove(0))
@@ -154,19 +155,16 @@ pub struct CommandEnd {
     /// 0x006A2A20) before `EndShared`, whose stop then finds the state 0
     /// ([`crate::ai::movement::movement_controller::MovementController::drop_walk`]).
     pub drop_walk: bool,
-    /// The command's kind and its result, which an attack's end (`Commands::AttackEnd` 0x00746B30: the pause for a
-    /// ranged weapon's attacker whose status is not 1) and a use's (`Commands::UseAbilityEnd` 0x00746BA0) read on the
-    /// body (`crate::game::carry_out::step`).
+    /// The command's kind and its result.
     pub kind: i32,
     pub status: i32,
 }
 
 /// The ends of a creature's commands that its walker has yet to be given, in the order they ended (each
-/// `Commands::EndShared` 0x00746900's movement half, [`CommandEnd`]): the creature's step reads them (an attack's and a
-/// use's end on the body, `crate::game::carry_out::step`) and its host gives them to the walker right after
-/// (`CommandHost::end_commands`); those no step took, the host gives in the client pass, before the walk, and lets go
-/// the rest. A component of the creature's entity while any waits ([`World::command_ends`]); the exe makes each call on
-/// the controller inside the end, which the rules cannot reach here (the walker is the host's).
+/// `Commands::EndShared` 0x00746900's movement half, [`CommandEnd`]): the creature's step has its host give them to the
+/// walker (`CommandHost::end_commands`); those no step took, the host gives in the client pass, before the walk, and
+/// lets go the rest. A component of the creature's entity while any waits ([`World::command_ends`]); the exe makes each
+/// call on the controller inside the end, which the rules cannot reach here (the walker is the host's).
 #[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct CommandEnds(pub Vec<CommandEnd>);
 

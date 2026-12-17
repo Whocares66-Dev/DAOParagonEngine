@@ -205,7 +205,7 @@ pub(super) fn drive_render_state(
     mut lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut kept: Local<Option<f32>>,
 ) {
-    let new = cutscenes.playing.as_ref().is_some_and(|p| !p.render_loaded);
+    let new = cutscenes.playing.as_ref().is_some_and(|p| p.player.render_pending());
     if (cutscenes.playing.is_none() || new)
         && let Some(old) = kept.take()
     {
@@ -218,9 +218,7 @@ pub(super) fn drive_render_state(
         }
     }
     if new && let Some(playing) = cutscenes.playing.as_mut() {
-        playing.render_loaded = true;
-        *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
-        effects.set_level_effects(playing.cut.enable_level_fbes);
+        *kept = playing.player.apply_render_load(&mut reach.0, &mut effects);
         // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's
         // +0x28 from field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout
         // (`CutscenePlayer::Update`, CALL 0x00461F60 at 0x007E429C).
@@ -365,6 +363,26 @@ mod tests {
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
         assert!(
             !app.world()
+                .resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+                .level_effects_on()
+        );
+        app.update();
+        assert_eq!(layout(&app), stamp, "a later frame does not reapply the load");
+        // A replacement without an empty frame restores the original override before the new load.
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(Cutscene {
+            shadow_radius: 0.0,
+            enable_level_fbes: true,
+            ..blank_cut()
+        }));
+        app.update();
+        stamp += 2;
+        assert_eq!(layout(&app), stamp);
+        assert_eq!(
+            app.world().resource::<crate::render::shadow::Reach>().0,
+            paragon_core::rendering::shadow_maps::ShadowReach::default()
+        );
+        assert!(
+            app.world()
                 .resource::<paragon_core::rendering::frame_effects::FrameEffects>()
                 .level_effects_on()
         );

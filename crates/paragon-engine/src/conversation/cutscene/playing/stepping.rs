@@ -92,7 +92,7 @@ impl step::Host for StepHost<'_> {
     fn trace_ground_height(&self, place: paragon_core::math::Vec3, range: f32) -> Option<f32> {
         self.ground
             .as_ref()
-            .and_then(|ground| ground.trace_ground_height(place.to_array(), range))
+            .and_then(|ground| ground.cut_ground_height(place.to_array(), range))
     }
 
     fn room_at(&self, place: paragon_core::math::Vec3) -> Option<i32> {
@@ -245,7 +245,7 @@ impl Playing {
             henchman: self.henchman,
             heights: &buffers.heights,
             order: &self.step_order,
-            ground: crate::movement::ground::walk_scene(),
+            ground: crate::movement::ground::current(),
             overlays: &buffers.overlays,
             gad: RefCell::new(std::mem::take(&mut buffers.gad)),
             random,

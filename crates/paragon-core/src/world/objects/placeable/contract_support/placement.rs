@@ -54,6 +54,7 @@ pub(crate) fn under(w: &World, p: u32) -> (u8, u8) {
 
 /// The patches of the cover's requirements, by appearance, for state 0 alone: 1 a row of 9 one-metre cells along x,
 /// based at (5, 0) with a padding of 0.25; 2 the same as a column; 3 a patch of no rows; 4 one of no columns.
+/// Appearance 5 has two one-metre cells starting at the origin without padding.
 pub(crate) struct Patches;
 
 impl Data for Patches {
@@ -66,14 +67,19 @@ impl Data for Patches {
             2 => (1, 9),
             3 => (9, 0),
             4 => (0, 9),
+            5 => (2, 1),
             _ => return None,
         };
         Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
             columns,
             rows,
             cell: 1.0,
-            base: Vec2::new(5.0, 0.0),
-            padding: 0.25,
+            base: if appearance == 5 {
+                Vec2::ZERO
+            } else {
+                Vec2::new(5.0, 0.0)
+            },
+            padding: if appearance == 5 { 0.0 } else { 0.25 },
             cells: vec![0; (columns * rows).max(0) as usize],
         })
     }

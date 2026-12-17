@@ -127,7 +127,7 @@ fn a_creature_entering_is_appended_to_the_areas_creatures_unless_listed() {
 /// 0x00687A50]
 #[test]
 fn an_object_that_leaves_is_in_none_of_the_areas_lists_nor_its_team() {
-    let (mut w, a) = two_areas_hero_away();
+    let (mut w, _, a, _) = two_areas();
     let c = joined(&mut w, a, ObjectType::Creature, 1.0);
     set_team(&mut w, c, 4);
     assert_eq!(team(&mut w, 4, ObjectType::Creature), [c]);
@@ -137,12 +137,6 @@ fn an_object_that_leaves_is_in_none_of_the_areas_lists_nor_its_team() {
     assert!(team(&mut w, 4, ObjectType::Creature).is_empty());
 }
 
-/// The hero's area with the hero away from x 0: (world, area).
-fn two_areas_hero_away() -> (World, u32) {
-    let (w, _, a, _) = two_areas();
-    (w, a)
-}
-
 /// A row of team joins: (object index, team) in order, and GetTeam(7)'s answer for creatures.
 struct Joins {
     name: &'static str,
@@ -150,6 +144,7 @@ struct Joins {
     /// Objects 0 to 2 are creatures of the current area, 3 a creature of the other area, 4 a placeable of the current
     /// one.
     team_7: &'static [usize],
+    placeables: &'static [usize],
 }
 
 /// When GetTeam(team, type) is asked, the area shall immediately answer the current area's objects of that type in the
@@ -159,12 +154,12 @@ struct Joins {
 fn get_team_answers_the_current_areas_members_of_the_type_in_join_order() {
     #[rustfmt::skip]
     let rows = [
-        Joins { name: "the join order, the other area's left out", joins: &[(2, 7), (3, 7), (0, 7), (1, 7)], team_7: &[2, 0, 1] },
-        Joins { name: "one that joined team -1 leaves the team", joins: &[(2, 7), (0, 7), (1, 7), (0, -1)], team_7: &[2, 1] },
-        Joins { name: "one moved to another team leaves this one", joins: &[(0, 7), (1, 7), (0, 8)], team_7: &[1] },
-        Joins { name: "a placeable of the team is not a creature", joins: &[(4, 7), (0, 7)], team_7: &[0] },
-        Joins { name: "a team left empty answers none", joins: &[(0, 7), (0, 8)], team_7: &[] },
-        Joins { name: "one that left and came back is last", joins: &[(0, 7), (1, 7), (2, 7), (0, -1), (0, 7)], team_7: &[1, 2, 0] },
+        Joins { name: "the join order, the other area's left out", joins: &[(2, 7), (3, 7), (0, 7), (1, 7)], team_7: &[2, 0, 1], placeables: &[] },
+        Joins { name: "one that joined team -1 leaves the team", joins: &[(2, 7), (0, 7), (1, 7), (0, -1)], team_7: &[2, 1], placeables: &[] },
+        Joins { name: "one moved to another team leaves this one", joins: &[(0, 7), (1, 7), (0, 8)], team_7: &[1], placeables: &[] },
+        Joins { name: "a placeable of the team is not a creature", joins: &[(4, 7), (0, 7)], team_7: &[0], placeables: &[4] },
+        Joins { name: "a team left empty answers none", joins: &[(0, 7), (0, 8)], team_7: &[], placeables: &[] },
+        Joins { name: "one that left and came back is last", joins: &[(0, 7), (1, 7), (2, 7), (0, -1), (0, 7)], team_7: &[1, 2, 0], placeables: &[] },
     ];
     for row in rows {
         let (mut w, _, a, b) = two_areas();
@@ -179,12 +174,7 @@ fn get_team_answers_the_current_areas_members_of_the_type_in_join_order() {
         let want: Vec<u32> = row.team_7.iter().map(|&i| os[i]).collect();
         assert_eq!(team(&mut w, 7, ObjectType::Creature), want, "{}", row.name);
         assert!(team(&mut w, -1, ObjectType::Creature).is_empty(), "{}", row.name);
-        let placeables: Vec<u32> = row
-            .joins
-            .iter()
-            .filter(|j| j.0 == 4 && j.1 == 7)
-            .map(|_| os[4])
-            .collect();
+        let placeables: Vec<u32> = row.placeables.iter().map(|&i| os[i]).collect();
         assert_eq!(
             team(&mut w, 7, ObjectType::Placeable),
             placeables,
@@ -330,14 +320,13 @@ fn the_nearest_search_passes_over_the_kinds_not_asked_for() {
 /// 0x00672CC0's branch at 0x00672D1E, `CCModule::GetObjectsInAreaByTag` 0x00601860, `FindTagIndex` 0x005FF370]
 #[test]
 fn get_objects_in_area_answers_the_x_list_or_the_tags_objects_in_it() {
-    let (mut w, _, area, other) = two_areas();
-    let a = object(&mut w, area, ObjectType::Placeable, "tag", Vec3::new(3.0, 0.0, 0.0));
+    let (mut w, hero, area, other) = two_areas();
+    let a = object(&mut w, area, ObjectType::Placeable, "tag", Vec3::new(0.5, 0.0, 0.0));
     let b = object(&mut w, area, ObjectType::Placeable, "x", Vec3::new(1.0, 0.0, 0.0));
     let c = object(&mut w, area, ObjectType::Placeable, "tag", Vec3::new(1.0, 0.0, 0.0));
     object(&mut w, other, ObjectType::Placeable, "tag", Vec3::ZERO);
-    let listed = by_x(&w, area, &[]);
+    let listed = [hero, a, c, b];
     assert_eq!(objects_in_area(&mut w, a, area, None), listed);
-    assert_eq!(by_x(&w, area, &[a, b, c]), [c, b, a]);
     assert_eq!(objects_in_area(&mut w, a, area, Some("")), listed, "an empty tag: all");
     assert_eq!(objects_in_area(&mut w, a, area, Some("tag")), [c, a]);
     assert!(

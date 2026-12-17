@@ -54,8 +54,8 @@ pub struct Shot<'a> {
     pub heading: Vec3,
 }
 
-/// `CProjectile::RaiseAttackImpact` (0x007E87C0): a shot's, creator the projectile and target its receiver; object 0
-/// the receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from object 1.
+/// Part of `CProjectile::RaiseAttackImpact` (0x007E87C0) (the event it raises): a shot's, creator the projectile and
+/// target its receiver; object 0 the receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from object 1.
 pub fn projectile(shot: Shot<'_>) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = shot.projectile;

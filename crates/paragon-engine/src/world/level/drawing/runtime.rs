@@ -18,7 +18,6 @@ use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::on_model_ready;
 use paragon_core::world::state::object::{Object, ObjectType, place::Place};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use paragon_data::tables::{Cell, Tables};
 use std::collections::{HashMap, HashSet};
 
 /// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads
@@ -33,15 +32,12 @@ pub fn corpse_model_of(
 }
 
 fn corpse_model(install: &paragon_assets::Index, appearance: i32) -> String {
-    match install.worksheet_cell(2, appearance, "CorpseModel") {
-        Ok(Cell::Text(model)) if !model.is_empty() => model,
-        _ => paragon_core::world::doors::BONE_PILE_MODEL.to_owned(),
-    }
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    paragon_core::world::doors::body_bag_model_name(&data, appearance)
 }
 
 fn corpse_appearance(placeable: Option<&paragon_core::world::objects::placeable::Placeable>) -> Option<i32> {
-    let container = &placeable?.container;
-    (container.is_body_bag == 0 && container.body_bag_appearance != 0).then_some(container.body_bag_appearance)
+    placeable?.container.decayed_appearance()
 }
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
@@ -202,6 +198,7 @@ pub fn draw_made(
     }
     // OnModelReady can deliver scripts. Queue it after all of this pass's drawings and their bindings.
     let mut modelled = Vec::new();
+    let creatures_made = made.iter().any(|o| o.creature);
     {
         let fills_from = lighting.refresh(batch.figures.level_lights.as_deref());
         let (lamps, probes) = lighting.take();
@@ -236,7 +233,13 @@ pub fn draw_made(
             let entity = d.commands.spawn_empty().id();
             if creature {
                 let (_, built) = d.draw_figure(entity, &template, transform, look.as_ref());
-                d.animate_figure(entity, transform.translation, transform.rotation, &built);
+                d.animate_body(
+                    entity,
+                    transform.translation,
+                    transform.rotation,
+                    &built,
+                    Some(crate::creature::clipset::PAUSE_ROW),
+                );
             } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
                 d.draw_placeable_into(entity, &template, transform, &model, rooms);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
@@ -259,6 +262,11 @@ pub fn draw_made(
         }
         drop(d);
         lighting.reclaim(&mut loader);
+    }
+    if creatures_made {
+        batch
+            .commands
+            .queue(crate::scripting::performer::play_rows::start_drawn_bodies);
     }
     if !modelled.is_empty() {
         let install = install.clone();

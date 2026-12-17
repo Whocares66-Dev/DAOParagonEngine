@@ -18,6 +18,16 @@ pub fn run_event(
     target: u32,
     event: EventData,
 ) -> Result<(), Error> {
+    run_event_for_answer(functions, script, target, event).map(|_| ())
+}
+
+/// Plot checks read the script's integer result. Ordinary events ignore it but use the same current-event scope.
+pub(crate) fn run_event_for_answer(
+    functions: &mut Functions<'_>,
+    script: &Arc<Script>,
+    target: u32,
+    event: EventData,
+) -> Result<Option<i32>, Error> {
     // `DeliverEventScript` (0x006985F0) keeps the event on the object for its script (`MOV [EBP+0x2A8], ECX`,
     // 0x00698669) and puts back the one it had after (0x00698828); `GetCurrentEvent` reads the running object's own
     // (0x0065825F).
@@ -32,7 +42,7 @@ pub fn run_event(
     if let (Some(held), Some(o)) = (held, functions.game.world.script_state_mut(target)) {
         o.current_event = held;
     }
-    result
+    result.map(|()| machine.return_integer())
 }
 
 /// Whether an object has switched an event type off (`EnablevEvent`: the gate 0x00698490 over its disabled set, DAOLib
@@ -104,7 +114,7 @@ pub(crate) fn run_event_now(
 
 /// `AIMaster::ProcessEvent` (0x0064A8C0) for a script event: one event delivered to `target`, through its gate to its
 /// script, then to its listeners. The drain's delivery and a delivery at once ([`World::deliver_now`]) alike.
-pub(crate) fn deliver(
+pub fn deliver(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: &dyn Data,
@@ -125,7 +135,7 @@ pub(crate) fn deliver(
         return;
     }
     if queued.event.plain == Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT) {
-        super::event_handler_runs_named_script(world, scripts, data, done, target, queued.event);
+        run_named_script(world, scripts, data, done, target, queued.event);
         return;
     }
     // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away
@@ -181,13 +191,14 @@ pub(crate) fn deliver(
 /// `AIMaster::AddEventDeltaTime` 0x0064ACE0's callers, the exe's own pass 10, 0xB and 0x1D alone, but the two below):
 /// - 1 and 0x1C (0x00698A54, 0x00698A84), a stored script situation run (`RunScriptSituation` 0x00A320B0): queued by
 ///   AssignFunction and DelayFunction (0x00653C90, 0x00653D20), commands no script of the game calls and this VM does
-///   not have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host fails;
+///   not have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host refuses
+///   as the game machine's does (the frame dropped, the run going on);
 /// - 3, 4, 5, 0xE and 2 (`Play`, `OnAnimationEvent`, `AddEffect`, `RemoveEffectById`, `RemoveFromArea`) and 8 and 0x13
 ///   (the script of string 0 where object 0 is the caller, 0x00698BB5): no caller queues them.
 ///
 /// Left too: the exe does not put the object's earlier current event back (+0x2A8 keeps the pointer to an event
 /// `AIMaster::ProcessEvent` 0x0064A8C0 then frees); here it is put back as after any script ([`run_event`]).
-pub(super) fn run_named_script(
+fn run_named_script(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: &dyn Data,

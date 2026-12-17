@@ -68,14 +68,13 @@ pub struct Refusal {
 
 /// The double at 0x00AE7FF0 the fatigue's modifier is multiplied by (`FMUL qword` at 0x0071D055): the float 0.01,
 /// widened.
-const FATIGUE_PER_CENT: f64 = 0.009_999_999_776_482_582;
+const FATIGUE_PER_CENT: f32 = 0.01;
 
 /// The cost the gate compares with mana or stamina: abi_base's `Cost` × (1 + fatigue's modifier / 100), whole, with no
 /// difficulty term (0x0071D032..0x0071D06D; the scripts' own `Ability_GetAbilityCost` rounds and is the scripts'). The
-/// factor is made on the x87 stack in double (`FMUL qword [0x00AE7FF0]`, `FADD qword` 1.0) and rounded to a float once
-/// (`FSTP float` at 0x0071D061), then times the cost and rounded again (0x0071D069..0x0071D06D).
+/// product at 0x0071D055 and the following sum both round to 24 bits (0x00865D67).
 fn engine_cost(cost: f32, fatigue: f32) -> f32 {
-    let factor = (f64::from(fatigue) * FATIGUE_PER_CENT + 1.0) as f32;
+    let factor = fatigue * FATIGUE_PER_CENT + 1.0;
     factor * cost
 }
 
@@ -172,7 +171,8 @@ pub(crate) fn can_use_ability(
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
-    // The creature's current command is a use of this ability in its conjure (0x0071D12F..0x0071D162).
+    // The creature's current command is a use of this ability in its conjure or its cast's animation
+    // (0x0071D12F..0x0071D162).
     if world
         .orders(caster)
         .is_some_and(|q| q.sub_actions.conjuring() == Some(ability))
@@ -283,14 +283,9 @@ fn class_refusal(class: i32, mask: i32) -> Option<i32> {
 
 #[cfg(test)]
 mod cost_tests {
-    /// When a caster with fatigue 19 and 47.6 mana or stamina asks for an ability whose table cost is 40, the gate
-    /// shall let the cost be paid: the factor is made in double from the fatigue and the float 0.01 and rounded to a
-    /// float once, which gives 47.599998 and not single precision's 47.600002. [CCCreatureStats::CanUseAbility
-    /// 0x0071CE90: FMUL qword [0x00AE7FF0], FADD qword 1.0, FSTP float at 0x0071D055..0x0071D061, then FMUL float, FSTP
-    /// float]
+    /// At fatigue 19 the single-precision cost slightly exceeds a balance of 47.6.
     #[test]
-    fn a_caster_pays_a_cost_whose_fatigue_factor_is_made_in_double() {
-        let held = 47.6_f32;
-        assert!(super::engine_cost(40.0, 19.0) <= held);
+    fn the_gate_rounds_the_fatigue_product_before_adding_one() {
+        assert_eq!(super::engine_cost(40.0, 19.0), 47.600_002_f32);
     }
 }

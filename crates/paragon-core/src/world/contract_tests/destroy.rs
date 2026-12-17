@@ -27,57 +27,42 @@ fn destroy_object_leaves_the_object_until_its_event() {
     assert!(!exists(&w, p));
 }
 
-#[derive(Debug)]
-struct Decided {
-    name: &'static str,
-    destroyable_when_asked: bool,
-    destroyable_at_delivery: bool,
-    destroyed: bool,
-}
-
-/// When an object's destroy event is delivered, the object shall be destroyed if it is destroyable then, whatever it
-/// was when asked, and else kept with its request standing. [`CCObject::EventHandler` 0x00698A50: 0xB at 0x00698B41,
-/// +0x2BC at 0x00698B46, `JZ` at 0x00698B4D, slot +0xFC at 0x00698B5B, slot 0 at 0x00698B65]
+/// The destroy event checks Destroyable at delivery (CCObject::EventHandler 0x00698A50, event 0xB).
+/// Even a refusal leaves the request flag set, so ForScript_DestroyObject (0x00696A60) cannot queue another.
 #[test]
 fn a_destroy_is_decided_by_destroyable_at_delivery() {
-    #[rustfmt::skip]
-    let rows = [
-        Decided { name: "destroyable throughout", destroyable_when_asked: true, destroyable_at_delivery: true, destroyed: true },
-        Decided { name: "destroyable when asked, not when it comes", destroyable_when_asked: true, destroyable_at_delivery: false, destroyed: false },
-        Decided { name: "not destroyable when asked, destroyable when it comes", destroyable_when_asked: false, destroyable_at_delivery: true, destroyed: true },
-        Decided { name: "not destroyable throughout", destroyable_when_asked: false, destroyable_at_delivery: false, destroyed: false },
-    ];
-    for row in rows {
+    for (when_asked, at_delivery, delay, destroyed) in [
+        (true, true, DELAY_MS, true),
+        (true, false, DELAY_MS, false),
+        (false, true, DELAY_MS, true),
+        (false, false, DELAY_MS, false),
+        (false, false, 0, false),
+    ] {
         let (mut w, area) = world();
         due(&mut w);
         let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
-        set_destroyable(&mut w, p, row.destroyable_when_asked);
-        destroy_object(&mut w, p, DELAY_MS);
-        set_destroyable(&mut w, p, row.destroyable_at_delivery);
-        frame(&mut w, DELAY_S);
-        assert!(due(&mut w).is_empty(), "{}: the destroy runs no script", row.name);
-        assert_eq!(!is_valid(&mut w, p), row.destroyed, "{}", row.name);
-        assert_eq!(queued(&w), 0, "{}: the event spent", row.name);
+        set_destroyable(&mut w, p, when_asked);
+        destroy_object(&mut w, p, delay);
+        assert_eq!(queued(&w), 1, "destroyable when asked = {when_asked}, delay = {delay}");
+        set_destroyable(&mut w, p, at_delivery);
+        if delay > 0 {
+            frame(&mut w, DELAY_S);
+        }
+        assert!(due(&mut w).is_empty(), "the destroy runs no script");
+        assert_eq!(
+            !is_valid(&mut w, p),
+            destroyed,
+            "{when_asked} -> {at_delivery}, delay = {delay}"
+        );
+        assert_eq!(queued(&w), 0, "the event spent");
+        if !destroyed {
+            set_destroyable(&mut w, p, true);
+            destroy_object(&mut w, p, 0);
+            assert_eq!(queued(&w), 0, "the request stands from the refused destroy");
+            due(&mut w);
+            assert!(is_valid(&mut w, p));
+        }
     }
-}
-
-/// If a destroy was refused at its delivery, then a later DestroyObject on that object shall never queue a destroy,
-/// though it is made destroyable since. [`CCObject::ForScript_DestroyObject` 0x00696A60 tests +0x2BD, which 0x00698A50
-/// leaves set]
-#[test]
-fn a_refused_destroy_is_final() {
-    let (mut w, area) = world();
-    due(&mut w);
-    let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
-    set_destroyable(&mut w, p, false);
-    destroy_object(&mut w, p, 0);
-    due(&mut w);
-    assert!(is_valid(&mut w, p), "refused at delivery");
-    set_destroyable(&mut w, p, true);
-    destroy_object(&mut w, p, 0);
-    assert_eq!(queued(&w), 0, "the request stands from the refused destroy: no event");
-    due(&mut w);
-    assert!(is_valid(&mut w, p));
 }
 
 /// When the hero's destroy event is delivered, the creature shall never be destroyed. [`CCCreature::EventHandler`
@@ -156,9 +141,7 @@ fn a_destroyed_object_is_gone_from_every_list_when_its_event_returns() {
             exists(w, p),
             w.by_tag("doomed", 0) == Some(p),
             by_x(w, area, &[p]) == [p],
-            w.slice()
-                .list(crate::world::objects::placeables::INITIAL_AI_LEVEL as usize)
-                .contains(&p),
+            w.slice().list(0).contains(&p),
         ]
     };
     assert_eq!(held(&w), [true; 4], "listed everywhere once made");

@@ -38,6 +38,7 @@ use paragon_core::world::resources::PendingGameLoad;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::transition::PartyPlacing;
 use paragon_core::world::{World as RulesWorld, area as core_area};
 use std::sync::Arc;
 
@@ -57,7 +58,6 @@ pub(crate) struct PreparsedAreaAssets {
 pub(crate) fn prepare_area_assets_off_thread(
     install: &Index,
     definitions: &paragon_assets::Materials,
-    morphs: Option<&crate::creature::character::HeroMorphs>,
     area: &Area,
 ) -> PreparsedAreaAssets {
     let creature_looks = creature_looks_of(install, area);
@@ -74,7 +74,6 @@ pub(crate) fn prepare_area_assets_off_thread(
     let creatures_batch = prepare_creatures_batch(
         install,
         Some(definitions),
-        morphs,
         area.creatures
             .iter()
             .zip(&creature_looks)
@@ -210,7 +209,8 @@ fn load_area(
 ) {
     let _phase = paragon_assets::profile::phase("spawn_area (self)");
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430), before any area of the list is made (the
-    // game load's step 8, ahead of its step 0x11): MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the
+    // game load's step 8, ahead of its step 0x11), where no save's restore or new game sent it: a level started
+    // directly. MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the
     // module (world::area::send_module_events queues them with the module as the target and no script of their own, so
     // the queue's drain runs the target's event script). That script is the campaign's (singleplayer.cif through core's
     // CampaignOf, scripting::world_of_campaign: sp_module), so they reach it. The hero's event script is
@@ -225,14 +225,11 @@ fn load_area(
             .get_resource::<crate::conversation::dialogue::talks::Talks>()
             .cloned();
         send_module_events(world, from_save, install, cache, talks.as_ref()); // CALL 0x00605430 at 0x006C7B83
-        // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
+        // A direct area start goes straight to AreaLoadSteps after this build. It owes the same hero
+        // ENTER as the menu's New Game and save restoration (UpdateGameLoad 0x006C76F0, step 0xB).
         if !paragon_core::game::party::player::load_from_savegame(world) {
-            // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
-            let failure = world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
-            warn!(
-                "game load: the party's hero is not made ({})",
-                failure.reason.unwrap_or_default()
-            );
+            world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+            return;
         }
     }
     // An area in the list already in memory keeps its objects, including its script triggers.
@@ -316,11 +313,8 @@ fn load_area(
         .ecs_mut()
         .run_system_cached_with(show_area, area_object)
         .expect("set shown area");
-    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
+    // Its area list the current one, which GetObjectByTag searches (World::by_tag); the party enters by its placement.
     core_area::enter_area(world, area_object);
-    if pending_load {
-        paragon_core::game::party::membership::adopt_party(world, area_object);
-    }
     let mut grid = world
         .ecs_mut()
         .run_system_cached_with(take_arrival_grid, pending_load)
@@ -340,7 +334,7 @@ fn load_area(
 fn recover_buried_enemies(world: &mut RulesWorld, area: u32, data: &InstallData<'_>) {
     use paragon_core::world::placement;
 
-    let Some(ground) = crate::movement::ground::Ground::walk_of(world.ecs()) else {
+    let Some(ground) = world.ecs().get_resource::<crate::movement::ground::Ground>() else {
         return;
     };
     let Some(grid) = world.walk_grid(area) else { return };
@@ -367,27 +361,40 @@ fn recover_buried_enemies(world: &mut RulesWorld, area: u32, data: &InstallData<
     }
 }
 
-/// Shared arrival for travel, startup and restored games. SPECIAL runs synchronously
-/// and can move the party or issue commands that placement must leave intact.
+/// The arrival of a load that keeps each creature of the party where it stands: a saved game's, a new game's and a
+/// standalone area's (the host has put the hero at its start). Travel places the party about its waypoint itself
+/// ([`party_arrives`]) before the steps.
 pub(crate) fn finish_arrival(world: &mut World, area_object: u32) {
+    party_arrives(world, area_object, PartyPlacing::Loaded);
+    begin_load_steps(world);
+}
+
+/// The party placed in the area arrived in (core's `place_party`, `GameModeLoading::PlaceParty` 0x006C73C0), with what
+/// a save's load or a list swap does round it (core's `save::game_load`): a saved game's events taken back first, its
+/// selection after. Every creature's placement queues its own events, the controlled creature's ENTER and each
+/// trigger's among them, for the area's load steps to deliver. Answers the members to play row 1 on.
+pub(crate) fn party_arrives(world: &mut World, area_object: u32, placing: PartyPlacing<'_>) -> Vec<u32> {
     let world = RulesWorld::from_ecs_mut(world);
-    if world.begin_area_load_steps() && world.ecs().contains_resource::<Messages<CameraTarget>>() {
-        world.ecs_mut().write_message(CameraTarget::Entered);
-    }
-    // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject`
-    // 0x0068BF90), after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a
-    // saved game's events taken back first, its selection after.
+    let mut played = Vec::new();
     let restored = world.place_party_after_load(area_object, |w| {
-        core_area::arrive(w, area_object);
+        played = paragon_core::world::transition::place_party(w, area_object, placing);
     });
     if restored > 0 {
         info!("load: {restored} events queued again from the save");
     }
-    // The area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C9705): the world map's pins
-    // and POSTTRANSITION, then the area's SPECIAL, PRELOADEXIT and POSTLOADEXIT (40, 38 and 39; 41, 42 and 43 after a
-    // saved game's load). Paragon has its rooms in at once.
-    // Step 3's AREALOAD_SPECIAL runs at once on the area's script, before the drain that delivers ENTER and
-    // PRELOADEXIT.
+    played
+}
+
+/// Part of `GameModeLoading::AreaLoadSteps` (0x006C8EF0), the CALL at 0x006C9705: the host begins core's steps
+/// (`area_load_steps`): the world map's pins and POSTTRANSITION, the area's SPECIAL run at once on its script, and
+/// PRELOADEXIT queued; the frame carries the steps on from there (the drain, one world update, POSTLOADEXIT).
+/// Paragon has its rooms in at once. SPECIAL can move the party or issue commands, which the placement before it
+/// leaves intact.
+pub(crate) fn begin_load_steps(world: &mut World) {
+    let world = RulesWorld::from_ecs_mut(world);
+    if world.begin_area_load_steps() && world.ecs().contains_resource::<Messages<CameraTarget>>() {
+        world.ecs_mut().write_message(CameraTarget::Entered);
+    }
     let saved = world.save_marks().loaded_from_save();
     core_area::area_load_steps(world, saved, &mut |w, area, special| {
         crate::scripting::rules::with_scripts(w.ecs_mut(), |w, install, cache, talks| {

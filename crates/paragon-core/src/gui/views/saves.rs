@@ -455,7 +455,7 @@ pub fn read_meta_background(
             name(
                 BACKGROUND_NAMES_TABLE,
                 background,
-                crate::world::pool::crc_32_wide(&lowered),
+                paragon_formats::gda::crc32_wide(lowered.iter().copied()),
             )
         })
         .and_then(string)

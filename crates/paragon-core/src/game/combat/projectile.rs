@@ -31,7 +31,8 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 /// position by it x dt (to the aim where that is nearer than the step), sweeps the step against the level and ends the
 /// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight
 /// (`Simulation`
-/// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
+/// 0) re-reads its aim each update and runs at the row's speed ([`super::ability::Flight::step`]), a homing polyline; a
+/// ballistic one
 ///    (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its
 ///    aim or swept. One flown over 1000 m the host removes before its next update ([`Flying::flown_too_far`],
 ///    0x007E9630). The host supplies the aim and the ray.

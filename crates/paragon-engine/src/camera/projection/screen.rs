@@ -1,6 +1,6 @@
 use super::clip::SceneClip;
 use bevy::prelude::*;
-use paragon_core::camera::NDC_HALF;
+use paragon_core::camera::viewport_pixel;
 use paragon_core::rendering::scene_camera::plane;
 
 /// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode
@@ -72,11 +72,7 @@ pub fn cursor_segment(
 /// not for a point behind the camera, whose pixel is still given.
 pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
     let ndc = camera.world_to_ndc(eye, at)?;
-    // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (the viewport's slots 0x14 and 0x18).
-    let px = Vec2::new(
-        (ndc.x * NDC_HALF + NDC_HALF) * size.x,
-        (NDC_HALF - ndc.y * NDC_HALF) * size.y,
-    );
+    let px = Vec2::from_array(viewport_pixel([ndc.x, ndc.y], size.to_array()));
     // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past the far
     // plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at
     // 0x00465C79), so a point behind the camera is never in front. Bevy's depth is reversed and infinite, near /
@@ -84,14 +80,9 @@ pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Ve
     Some((px, ndc.z > 0.0 && ndc.z <= 1.0))
 }
 
-/// `World::IsObjectOnScreen` (0x007C4D20) for the host's own camera: the point `at` in Bevy's space (the object's place
-/// +0x120, with the caller's offset added where it gives one, 0x007C4D61) is in front ([`project_to_screen`], the flag
-/// tested at 0x007C4DD2) and its whole pixel (`ProjectToScreenInt` 0x00465700 truncates each axis toward zero) inside
-/// the client rectangle of `size` from (0, 0), `margin` pixels in from each side (`Rect::ContainsPointWithMargin`
-/// 0x0070A9B0 at 0x007C4E04). The explore camera's own asks go through core's `View::on_screen`, the same rule on its
-/// own frame.
-///
-/// Left: the null-object check (0x007C4D31), since every caller here holds the place it asks about.
+/// [`paragon_core::camera::is_object_on_screen`] by the host's own drawn camera ([`project_to_screen`]): the point `at`
+/// in Bevy's space (the object's place +0x120, with the caller's offset added where it gives one, 0x007C4D61), the
+/// client `size`, `margin` pixels in from each side.
 pub(crate) fn is_object_on_screen(
     camera: &Camera,
     eye: &GlobalTransform,
@@ -99,13 +90,6 @@ pub(crate) fn is_object_on_screen(
     at: Vec3,
     margin: [f32; 2],
 ) -> bool {
-    project_to_screen(camera, eye, size, at).is_some_and(|(pixel, front)| {
-        front
-            && paragon_core::camera::contains_point_with_margin(
-                [0.0; 2],
-                size.trunc().into(),
-                pixel.trunc().into(),
-                margin,
-            )
-    })
+    let projected = project_to_screen(camera, eye, size, at).map(|(pixel, front)| (pixel.to_array(), front));
+    paragon_core::camera::is_object_on_screen(projected, size.trunc().into(), margin)
 }

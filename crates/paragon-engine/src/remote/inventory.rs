@@ -205,14 +205,15 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             .map(|(b, n)| {
                 let s = &bar.slots[&(b, n)];
                 let copies = s.is_item().then_some(s);
+                let item = s.item(w, o);
                 let mut v = json!({
                     "bar": b,
                     "slot": n,
                     "ability": s.ability,
                     "hostile": paragon_core::tables::abi_base::target_type(&data,s.ability)
                         .is_some_and(|mask|mask & paragon_core::game::combat::ability::TARGET_HOSTILE != 0),
-                    "item": s.item,
-                    "item_exists": w.get(s.item).is_some(),
+                    "item": item,
+                    "item_exists": w.get(item).is_some(),
                     "item_tag": copies.map(|c| &c.tag),
                     "template": copies.map(|c| &c.template),
                 });

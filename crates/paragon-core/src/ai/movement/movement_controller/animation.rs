@@ -1,11 +1,50 @@
 //! Pace, clip selection, and per-frame animation inputs.
 
 use super::MovementController;
-use crate::ai::movement::transition::turns_left;
+use crate::ai::movement::frame_step::StopClip;
+use crate::ai::movement::transition::{self, Kind, turns_left};
 use crate::ai::movement::{self, Motion};
 use crate::math::Vec3;
 
 impl<N> MovementController<N> {
+    /// The clip `StopClipTravelLeft` and `StopTriggerGuard` measure (`GetTransitionClipId` 0x00A69BA0 with argument 0,
+    /// called at 0x00A636E5 and 0x00A6ACFE): while a stop clip is held (mode 8) its row (+0x5C), else the stop the clips
+    /// last named (+0x60); none for none or the pause. The start-stop global is on and the strafing byte off.
+    fn travel_query_row(&self) -> Option<i32> {
+        let (mode, playing) = match self.anim.held() {
+            Some(held) if held.kind == Kind::Stop => (transition::ANIM_MODE_STOP, held.row),
+            _ => (0, 0),
+        };
+        let id = transition::get_transition_clip_id(true, false, false, mode, playing, self.anim.stop_row());
+        (id != 0).then_some(id)
+    }
+
+    /// `MovementController::StopClipTravelLeft` (0x00A636B0) of a drawn creature whose animation holds `clips`: the clip
+    /// the chooser names ([`Self::travel_query_row`]) on its node of the active tree, from its start (0x00A636E5, the
+    /// time 0); with none named, while stopping (state 3, 0x00A636FD) the root motion's clip at its own time
+    /// (0x00A63704..0x00A6370C); else none. A named row with no node in the tree is no clip (0x00A63714): the root
+    /// motion's is not asked then. The distance is [`transition::stop_clip_travel_left`]'s, 0 unless the speed is above
+    /// 0. The byte +0x74 is the caller's: only a drawn creature's update asks (`FollowPath` 0x00A64350 at 0x00A64371).
+    pub fn stop_clip_travel_left(&self, clips: &dyn StopClip) -> f32 {
+        let clip = match self.travel_query_row() {
+            Some(row) => clips.row_clip(row),
+            None if self.motion == Motion::Stopping => clips.root_clip(),
+            None => None,
+        };
+        transition::stop_clip_travel_left(true, self.speed, clip)
+    }
+
+    /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) of a creature whose animation holds `clips`: a quarter of
+    /// the end translation's length ([`transition::stop_trigger_guard`]) of the clip the chooser names
+    /// ([`Self::travel_query_row`]) on its node of the active tree (`GetNodeById` 0x00A5E390), 0 with none.
+    pub fn stop_trigger_guard(&self, clips: &dyn StopClip) -> f32 {
+        let end = self
+            .travel_query_row()
+            .and_then(|row| clips.row_clip(row))
+            .map(|(end, _)| end);
+        transition::stop_trigger_guard(end)
+    }
+
     /// `MovementController::SlopeFactor` (0x00A63450): the slope factor (+0xD8) set to 1 (0x00A63459), then, in state 2
     /// (a run: moving and running) with the combat flag (+0xF9, `combat_speed`, `SetCombatSpeed` 0x00A631D0) clear, to
     /// [`movement::slope_factor`] of the ground's `normal` and the `heading`; answers `step` times it, as a float
@@ -28,12 +67,12 @@ impl<N> MovementController<N> {
 
     /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's
     /// `SetState(1)`): the stop clip named is forgotten, the standing ask dropped, the loops' phase zeroed before the
-    /// start clip's event 26 may set it (0x00A6B710) and the start unlocked.
+    /// start clip's event 26 may set it (0x00A6B710); the start's lock is left to the clips' events
+    /// (`OnEnterStartMode` 0x00A6B710 never clears +0x6E).
     pub fn set_off(&mut self) {
         self.set_state(Motion::Moving);
         self.anim.enter_start_mode();
         self.turning = None;
-        self.anim.start_locked = false;
     }
 
     /// The start clip a creature sets off with (`EnterStart` 0x00A6AE30): its row and yaw scale
@@ -82,11 +121,8 @@ impl<N> MovementController<N> {
             self.speed = 0.0;
         } else if moving {
             self.target_speed = pace;
-            // 0x00A63639: y x y + x x x (+ z x z, 0 for a move direction on the ground), each product and the sum in
-            // the FPU's wider registers, rounded once to a float (0x00A63661); only its sign is tested, which
-            // per-product rounding could lose where the two products nearly cancel.
-            let alignment = (f64::from(self.move_dir.y) * f64::from(self.desired_facing.y)
-                + f64::from(self.move_dir.x) * f64::from(self.desired_facing.x)) as f32;
+            // 0x00A63639..0x00A63661: test the sign after rounding the horizontal dot's products.
+            let alignment = self.move_dir.dot(self.desired_facing.xy());
             self.speed = movement::update_speed(self.speed, pace, ms, starting, alignment);
         }
     }
@@ -148,9 +184,9 @@ impl<N> MovementController<N> {
         Some(input)
     }
 
-    /// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`movement::transition::update_no_motion`]) for this
-    /// controller, by its anim controller's mode, its state, the start's lock (+0x6E), the combat byte (+0x6C) and the
-    /// turn bits of the frame's `flags` (+0x40).
+    /// Part of `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`movement::transition::update_no_motion`]) (the
+    /// controller's inputs) for this controller, by its anim controller's mode, its state, the start's lock (+0x6E),
+    /// the combat byte (+0x6C) and the turn bits of the frame's `flags` (+0x40).
     pub fn update_no_motion(&self, flags: &movement::MoveFlags) -> movement::transition::NoMotion {
         movement::transition::update_no_motion(
             self.anim.mode().kind(),

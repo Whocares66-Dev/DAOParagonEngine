@@ -9,8 +9,8 @@ use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
 use paragon_core::animation::{playing::PlayingRows, trees::TreeSet};
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::items::ItemData;
 use paragon_core::game::items::list_item_location::Holdings;
+use paragon_core::game::items::{ItemData, preserves_animation};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -48,22 +48,6 @@ pub struct DrawnWorn(Option<i32>);
 #[derive(Component, PartialEq, Eq, Debug)]
 pub struct DrawnEquipped(Vec<(i32, u32, Option<u8>)>);
 
-impl DrawnEquipped {
-    pub(super) fn capture<'a>(worn: &Holdings, item_of: impl Fn(u32) -> Option<&'a ItemData>) -> Self {
-        let mut equipped: Vec<_> = worn
-            .equipped
-            .iter()
-            .map(|(&slot, &id)| {
-                let heraldry = item_of(id)
-                    .and_then(|item| (!item.no_template && item.heraldry >= 0).then_some(item.heraldry as u8));
-                (slot, id, heraldry)
-            })
-            .collect();
-        equipped.sort_unstable();
-        Self(equipped)
-    }
-}
-
 /// What an area's creature wore when its template's read had equipped it, for a figure drawn from that template alone
 /// before the creature was made, or when a save (or the save tree of an area left before) restored it, for a figure
 /// drawn as saved (`area_contents::creatures::make_creatures`): the figure's clothes. A script that runs between that
@@ -76,7 +60,80 @@ pub struct DrawnIn(pub(super) Vec<paragon_assets::LookItem>);
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
 #[derive(Component)]
-pub struct Redress(pub(super) paragon_assets::Look);
+pub struct Redress(pub(super) paragon_assets::Look, pub(super) Option<KeptBody>);
+
+/// A rebuilt graph has different node indices. Keep the animation base and, for a hand change,
+/// the playhead of its current clip, never the node index of the old graph.
+pub(super) struct KeptBody {
+    rows: PlayingRows,
+    preserve: bool,
+    active: Option<bevy::animation::ActiveAnimation>,
+}
+
+impl KeptBody {
+    fn capture(world: &World, entity: Entity, preserve: bool) -> Option<Self> {
+        let rows = crate::creature::clipset::rows_in(world, entity)?.clone();
+        let active = world
+            .get::<ClipSet>(entity)?
+            .main()
+            .and_then(|node| world.get::<AnimationPlayer>(entity)?.animation(node).copied());
+        Some(Self { rows, preserve, active })
+    }
+
+    pub(super) fn restore(mut self, world: &mut World, entity: Entity) {
+        let Some(&Draws(holder)) = world.get::<Draws>(entity) else {
+            return;
+        };
+        let Some(&ObjectId(object)) = world.get::<ObjectId>(holder) else {
+            return;
+        };
+        let Some(performer) = world.get::<Performer>(entity) else {
+            return;
+        };
+        *self.rows.trees_mut() = performer.clips.trees().clone();
+        let row = self.rows.current();
+        world.entity_mut(holder).insert(self.rows);
+        if self.preserve
+            && let Some(active) = self.active
+        {
+            world
+                .run_system_cached_with(resume_clip, (entity, row, active))
+                .expect("restore a rebuilt figure");
+        }
+        crate::scripting::rules::with_tables(world, |game| {
+            paragon_core::animation::playing::model_rebuilt(game, object, self.preserve);
+        });
+        world
+            .run_system_cached(crate::scripting::performer::play_rows::show_played)
+            .expect("show a rebuilt figure");
+    }
+}
+
+fn resume_clip(
+    In((entity, row, active)): In<(Entity, i32, bevy::animation::ActiveAnimation)>,
+    install: Res<Install>,
+    mut assets: crate::scripting::performer::clips::RowAssets,
+    mut figures: Query<(
+        &mut Performer,
+        &mut ClipSet,
+        &mut AnimationPlayer,
+        &AnimationGraphHandle,
+        &crate::world::level::ClipRest,
+        &ClipTree,
+    )>,
+) {
+    let Ok((mut performer, mut set, mut player, graph, rest, tree)) = figures.get_mut(entity) else {
+        return;
+    };
+    let node = if row == PAUSE_ROW {
+        performer.pause
+    } else if let Some((node, _)) = assets.load_row(&install.0, graph, rest, *tree, &mut performer, row) {
+        node
+    } else {
+        return; // The movement tree has no row clip. The walker supplies its cycles.
+    };
+    *set.show(&mut player, row, node, std::time::Duration::ZERO, true) = active;
+}
 
 /// A creature other than the hero whose cut or equipment changed what it wears, drawn again in place where that
 /// changes its looks (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; `OnItemEquipped` 0x006C16E0 for
@@ -135,9 +192,24 @@ pub fn redraw_worn(
         }
         let now = creature.as_deref().and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
+        let mut preserve = false;
         let equipment_changed = if needs_snapshot || holdings_changed {
-            let snapshot = DrawnEquipped::capture(&worn, |id| Some(items.get(table.entity(id)?).ok()?.1));
+            let mut equipped_now: Vec<_> = worn
+                .equipped
+                .iter()
+                .map(|(&slot, &id)| {
+                    let heraldry = table
+                        .entity(id)
+                        .and_then(|entity| items.get(entity).ok())
+                        .and_then(|(_, item)| (item.heraldry >= 0).then_some(item.heraldry as u8));
+                    (slot, id, heraldry)
+                })
+                .collect();
+            equipped_now.sort_unstable();
+            let snapshot = DrawnEquipped(equipped_now);
             let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
+            preserve = now == was
+                && prev_equipped.is_some_and(|prev| preserves_animation(&prev.0, &snapshot.0, |item| item.0));
             if needs_snapshot || diff {
                 commands.entity(entity).insert(snapshot);
             }
@@ -182,9 +254,10 @@ pub fn redraw_worn(
             .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
         info!("{} wears otherwise (cut or equipment changed): drawn again", o.tag);
         commands.queue(move |world: &mut World| {
+            let body = KeptBody::capture(world, entity, preserve);
             crate::creature::figure::take_away(world, entity);
             if let Ok(mut e) = world.get_entity_mut(entity) {
-                e.insert(Redress(look));
+                e.insert(Redress(look, body));
             }
         });
     }
@@ -223,7 +296,6 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     let Ok(mut e) = world.get_entity_mut(entity) else {
         return;
     };
-    let tree = e.get::<ClipTree>().copied();
     let Some(mut performer) = e.get_mut::<Performer>() else {
         return;
     };
@@ -232,8 +304,7 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     let shape_changed = performer.refigure(new, |set, row| {
         install
             .as_ref()
-            .zip(tree.as_ref())
-            .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, *t, set, row))
+            .and_then(|i| crate::scripting::performer::clips::tree_file(&i.0, set, row))
     });
     let stance = restore_stance(&mut performer);
     let pause = performer.pause;
@@ -259,17 +330,12 @@ pub(super) fn keep_through_redress(world: &mut World, entity: Entity, old: Perfo
     }
     // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0);
     // a cut's clothes or other weapons keep the row, and the walk goes on.
-    if shape_changed {
-        if let Ok((_, mut walker)) = e.get_components_mut::<(&mut Performer, &mut Walker)>() {
-            crate::scripting::performer::stops::stop_controller_hard(&mut walker);
-        }
+    if shape_changed && let Some(mut walker) = e.take::<Walker>() {
         let entity = e.id();
         e.world_scope(|world| {
-            crate::creature::root_motion::write_record(
-                world,
-                entity,
-                paragon_core::ai::movement::root_motion::Record::reset,
-            );
+            crate::scripting::performer::stops::hard_stop(&mut world.commands(), entity, &mut walker);
+            world.entity_mut(entity).insert(walker);
+            world.flush();
         });
     }
     let transitions = install
@@ -324,15 +390,27 @@ pub fn redraw_hero(
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
         return;
     }
+    let preserve = drawn
+        .and_then(|d| d.0.as_ref())
+        .zip(look.as_ref())
+        .is_some_and(|(old, new)| {
+            old.appearance == new.appearance
+                && old.gender == new.gender
+                && preserves_animation(&old.equipment, &new.equipment, |item| item.slot)
+        });
     info!("the hero's looks change: drawn again");
     // Remove the figure after rebinding the drawing. Its own entity keeps its commands, walk and pose.
     commands.queue(move |world: &mut World| {
+        let body = KeptBody::capture(world, entity, preserve);
         crate::creature::figure::take_away(world, entity);
         world.insert_resource(Redraw(entity));
         if let Err(e) = world.run_system_cached(spawn_character) {
             warn!("the hero drawn again: {e}");
         }
         world.remove_resource::<Redraw>();
+        if let Some(body) = body {
+            body.restore(world, entity);
+        }
     });
 }
 
@@ -362,6 +440,7 @@ mod hero_redraw_tests {
             appearance,
             gender: 1,
             head_morph: String::new(),
+            player_form: false,
             hair_color: 0,
             skin_tint: 0,
             eyes_color: 0,
@@ -466,55 +545,6 @@ mod redraw_worn_tests {
     }
 
     #[test]
-    fn area_entry_change_before_first_update_replaces_the_drawn_outfit_once() {
-        use paragon_core::game::items::{ItemData, ItemTemplate};
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let mut app = App::new();
-        app.insert_resource(crate::world::level::Install(install.clone()));
-        let mut rules = paragon_core::world::World::default();
-        let area = rules.place(rules.hero()).unwrap().area;
-        let utc = "bec110cr_shianni";
-        let npc = rules.add(ObjectType::Creature, utc, utc, area, default());
-        let [initial, changed] = [("gen_im_cth_nob_e00", 19), ("gen_im_cth_com_e02", 11)].map(|(name, variation)| {
-            let id = rules.add(ObjectType::Item, name, name, area, default());
-            rules.insert_part(
-                id,
-                ItemData::of(&ItemTemplate {
-                    base_item: 38,
-                    variation,
-                    ..default()
-                }),
-            );
-            id
-        });
-        let template = crate::creature::character::template_look(&install, utc, None).unwrap();
-        assert!(
-            template
-                .equipment
-                .iter()
-                .any(|item| item.template == "gen_im_cth_nob_e00")
-        );
-        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_CHEST, initial);
-        let drawn = DrawnEquipped::capture(rules.holdings(npc).unwrap(), |id| rules.item(id));
-        rules.holdings_mut(npc).unwrap().equipped.insert(SLOT_CHEST, changed);
-        rules.move_into(app.world_mut());
-        app.add_systems(Update, redraw_worn);
-        let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), npc, (DrawnAs(2), drawn));
-        app.update();
-        let look = &app
-            .world()
-            .get::<Redress>(entity)
-            .expect("changed before first frame")
-            .0;
-        assert_eq!(look.equipment[0].template, "gen_im_cth_com_e02");
-        app.world_mut().entity_mut(entity).remove::<Redress>();
-        app.update();
-        assert!(app.world().get::<Redress>(entity).is_none());
-    }
-
-    #[test]
     fn same_item_heraldry_redresses_npc_once() {
         use crate::scripting::{install_data::with_install_data, rules::rules_mut};
         use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_OFFHAND};
@@ -573,6 +603,86 @@ mod redraw_worn_tests {
         app.world_mut().entity_mut(entity).remove::<Redress>();
         app.update();
         assert!(app.world().get::<Redress>(entity).is_none());
+    }
+
+    /// The old graph may have a different numbering. A switched weapon keeps the animation
+    /// clock on the new node, armour plays the next animation (0x006BDC70).
+    #[test]
+    fn equipment_rebuild_keeps_the_hand_playhead_but_armour_plays_next() {
+        use super::{ClipSet, ClipTree, Install, KeptBody, Performer, PlayingRows};
+        use crate::scripting::performer::play_rows::{Shown, show_played};
+        use crate::world::level::ClipRest;
+        use paragon_core::game::items::{SLOT_OFFHAND, SLOT_RANGEDAMMO, preserves_animation};
+
+        // The pose tree has a one-second rise (152) that hands on to a two-second death clip (364).
+        let install = std::sync::Arc::new(crate::scripting::performer::tests_support::pose_install());
+        for slot in [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, SLOT_CHEST] {
+            let mut app = App::new();
+            let rules = paragon_core::world::World::default();
+            let id = rules.hero();
+            rules.move_into(app.world_mut());
+            app.insert_resource(Install(install.clone()))
+                .init_resource::<Assets<AnimationGraph>>()
+                .init_resource::<Assets<AnimationClip>>()
+                .init_resource::<crate::audio::creature_sound::ClipNames>()
+                .init_resource::<crate::creature::anim::ClipCache>()
+                .init_resource::<Shown>()
+                .add_systems(Update, show_played);
+            let node = AnimationNodeIndex::new;
+            let mut rows = PlayingRows::default();
+            rows.trees_mut().add("pose");
+            let mut player = AnimationPlayer::default();
+            let mut set = ClipSet::new();
+            set.play(&mut rows, &mut player, 152, node(9), std::time::Duration::ZERO)
+                .set_seek_time(0.75)
+                .set_speed(1.2);
+            rows.set_next(364);
+            let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), id, (set, rows, player));
+            let preserve = preserves_animation(&[], &[slot], |slot| *slot);
+            let body = KeptBody::capture(app.world(), entity, preserve).unwrap();
+            crate::creature::figure::take_away(app.world_mut(), entity);
+            let mut performer = Performer::new(node(1), default());
+            performer.clips.follow(body.rows.trees(), |_, _| None);
+            performer.clips.insert(152, (node(2), 1.0));
+            performer.clips.insert(364, (node(3), 2.0));
+            app.world_mut().entity_mut(entity).insert((
+                performer,
+                ClipSet::new(),
+                AnimationPlayer::default(),
+                AnimationGraphHandle::default(),
+                ClipRest(default(), Vec3::ONE, default()),
+                ClipTree {
+                    appearance: 0,
+                    gender: 0,
+                },
+            ));
+            app.world_mut().flush();
+            body.restore(app.world_mut(), entity);
+            let rows = crate::creature::clipset::rows_in(app.world(), entity).unwrap();
+            let node = if slot == SLOT_CHEST {
+                assert_eq!((rows.previous(), rows.current(), rows.plays()), (152, 364, 2));
+                node(3)
+            } else {
+                assert_eq!((rows.current(), rows.next(), rows.plays()), (152, 364, 1));
+                node(2)
+            };
+            let mut player = app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap();
+            let active = player.animation_mut(node).unwrap();
+            if slot != SLOT_CHEST {
+                assert_eq!((active.seek_time(), active.speed()), (0.75, 1.2));
+            }
+            active.set_seek_time(0.85);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<AnimationPlayer>(entity)
+                    .unwrap()
+                    .animation(node)
+                    .unwrap()
+                    .seek_time(),
+                0.85
+            );
+        }
     }
 
     /// When a creature is given another item in its weapon hands or has chest armor unequipped in a frame in which

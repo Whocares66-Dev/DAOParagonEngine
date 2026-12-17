@@ -333,7 +333,6 @@ fn a_shared_tree_is_applied_with_the_first_and_removed_with_the_last() {
 /// 0x0071C9CE; `BuildModel` 0x006BDC70; an empty name 0x006B5B3E]
 #[test]
 fn a_new_model_asks_each_held_tree_again() {
-    use crate::game::abilities::held::reapply_animation_trees;
     use crate::world::properties::TreeOrder::Apply;
     let apply = |name: &str| Apply {
         kind: crate::animation::trees::APPLY,
@@ -343,22 +342,15 @@ fn a_new_model_asks_each_held_tree_again() {
         .int(abi_base::ID, "GUIType", SKILL, 6)
         .text(111, "BlendTree", 6, "tree_0");
     let (mut w, c) = scene();
+    let orders = |w: &World| w.abilities(c).unwrap().reapply_tree_orders().collect::<Vec<_>>();
     for ability in [TOUGH, SPELL, SKILL, PLAIN_TALENT] {
         run_with(&mut w, &rows, OBJECT_INVALID, ADD_ABILITY, &[O(c), I(ability)]);
     }
-    assert_eq!(reapply_animation_trees(&w, c), [apply("tree_0"), apply("tree_a")]);
+    assert_eq!(orders(&w), [apply("tree_0"), apply("tree_a")]);
     run_with(&mut w, &rows, OBJECT_INVALID, REMOVE_ABILITY, &[O(c), I(TOUGH)]);
-    assert_eq!(
-        reapply_animation_trees(&w, c),
-        [apply("tree_0"), apply("tree_a")],
-        "one still wants tree_a"
-    );
+    assert_eq!(orders(&w), [apply("tree_0"), apply("tree_a")], "one still wants tree_a");
     run_with(&mut w, &rows, OBJECT_INVALID, REMOVE_ABILITY, &[O(c), I(SPELL)]);
-    assert_eq!(
-        reapply_animation_trees(&w, c),
-        [apply("tree_0")],
-        "the last holder took it off"
-    );
+    assert_eq!(orders(&w), [apply("tree_0")], "the last holder took it off");
 }
 
 /// When character creation clears a kind of list (1 to 3, or 0 for all three), the abilities shall immediately take
@@ -405,6 +397,12 @@ fn an_items_ability_is_held_and_told_once() {
     let (mut w, c) = scene();
     let potion = item(&mut w, "pot", 0);
     give_with_item(&mut w, c, POTION, potion);
+    let (to, queued) = w
+        .pending_events()
+        .into_iter()
+        .find(|(_, q)| q.event.kind == ABILITY_ACQUIRED)
+        .unwrap();
+    assert_eq!((to, queued.event.creator, queued.event.target), (c, c, OBJECT_INVALID));
     let first = told_of(&mut w, ABILITY_ACQUIRED);
     give_with_item(&mut w, c, POTION, potion);
     let second = told_of(&mut w, ABILITY_ACQUIRED);

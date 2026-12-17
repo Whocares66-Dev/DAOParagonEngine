@@ -36,15 +36,11 @@ impl World {
         }
     }
 
-    /// Clears an object's queue and the command under way, which completes as cleared, as the
-    /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
-    /// control).
+    /// `ForScript_ClearAllCommands(1, 1)` ([`World::clear_all_commands_with`]), as `CCCreature::BeginConversation`
+    /// (0x006913E0) runs it on a conversation's owner (`GameModes/GameModeDialog.cpp:1575`): the queued commands not
+    /// static freed, a static one kept, and the command under way ended as cleared, static or not.
     pub fn clear_all_commands(&mut self, tables: &dyn Data, object: u32) {
-        let Some(o) = self.orders_mut(object) else { return };
-        o.commands.clear();
-        if let Some(c) = o.current.take() {
-            self.finish_command_owned(tables, object, c, CLEARED, false);
-        }
+        self.clear_all_commands_with(tables, object, true, true);
     }
 
     /// `ClearAllCommands(1, 0)`, the hard clear, as the engine runs it on a creature taken out of its area

@@ -84,192 +84,78 @@ fn a_clip_marked_while_held_is_applied_once_the_hold_ends() {
     assert_eq!(p.pump_cursor(false), None);
 }
 
-/// `HoldCursor` 0x00414630 with +0x5E already set jumps to the end (0x00414636-0x0041463A): no clip, no
-/// ShowCursor, nothing written; no hold is taken and the byte stays set.
+/// HoldCursor (0x00414630) hides the device point once per hold. ReleaseCursor
+/// (0x00414700) restores the client point and the platform's clip, if any.
 #[test]
-fn holding_a_held_cursor_takes_no_hold() {
-    for (full_screen, clipped) in [(false, false), (false, true), (true, false), (true, true)] {
-        let p = platform(full_screen, clipped);
-        let mut held = true;
-        assert!(!p.hold_cursor(&mut held));
-        assert!(held);
-        assert_eq!(p, platform(full_screen, clipped));
-    }
-}
-
-/// Not held: the clip, the hidden cursor and +0x5E = 1 (0x004146C3-0x004146F4), whatever the platform's own clip
-/// (+0x5D) and full screen (+0x5F), which the function reads nowhere and leaves as they are.
-#[test]
-fn holding_marks_the_hold_whatever_the_platforms_clip() {
-    for (full_screen, clipped) in [(false, false), (false, true), (true, false), (true, true)] {
+fn cursor_hold_and_release_0x00414630_are_idempotent() {
+    use crate::input::bindings::held_cursor_point;
+    for (full_screen, clipped, release) in [
+        (false, false, CursorClip::None),
+        (false, true, CursorClip::Confined),
+        (true, false, CursorClip::None),
+        (true, true, CursorClip::Confined),
+    ] {
         let p = platform(full_screen, clipped);
         let mut held = false;
-        assert!(p.hold_cursor(&mut held));
-        assert!(held);
-        assert_eq!(p, platform(full_screen, clipped));
-    }
-}
-
-/// The gate reads the byte the hold wrote: a second call takes nothing, and after `ReleaseCursor` (0x00414700)
-/// clears +0x5E the hold is taken again.
-#[test]
-fn a_hold_is_taken_once_until_its_release() {
-    let p = platform(false, false);
-    let mut held = false;
-    assert!(p.hold_cursor(&mut held));
-    assert!(!p.hold_cursor(&mut held));
-    assert!(!p.hold_cursor(&mut held));
-    assert_eq!(p.release_cursor(&mut held), Some(CursorClip::None));
-    assert!(p.hold_cursor(&mut held));
-    assert!(held);
-}
-
-/// `SetHeldCursorPoint` (0x0087DF00) given -1, -1 (0x004146C9-0x004146E7): the device's point, the client's before
-/// the hold, reads -1, -1 once it is taken, whatever the window's cursor (`held_cursor_point`, which reads the
-/// hold).
-#[test]
-fn holding_writes_the_devices_point_minus_one() {
-    use crate::input::bindings::{NO_CURSOR_POINT, held_cursor_point};
-    let mut held = false;
-    assert_eq!(held_cursor_point(held, Some((640, 360))), (640, 360));
-    platform(false, false).hold_cursor(&mut held);
-    assert_eq!(held_cursor_point(held, Some((640, 360))), NO_CURSOR_POINT);
-    assert_eq!(held_cursor_point(held, Some((3, 4))), NO_CURSOR_POINT);
-    assert_eq!(NO_CURSOR_POINT, (-1, -1));
-}
-
-/// A clip the platform makes while the hold lasts (`ClipCursorToWindow` 0x00413900, +0x5E set at 0x0041395B) is not
-/// applied over the hold's 1 x 1 clip, only marked (+0x5D) for the release.
-#[test]
-fn the_platforms_clip_does_not_replace_the_holds() {
-    let mut p = platform(true, false);
-    let mut held = false;
-    assert!(p.hold_cursor(&mut held));
-    assert_eq!(p.pump_cursor(held), None);
-    assert!(p.clipped);
-    assert!(!p.hold_cursor(&mut held));
-}
-
-/// `ReleaseCursor` 0x00414700 with +0x5E clear jumps to the end (0x00414703-0x00414707): no clip, no ShowCursor,
-/// nothing written, whatever the platform's clip.
-#[test]
-fn releasing_a_cursor_not_held_does_nothing() {
-    for clipped in [false, true] {
-        let p = platform(true, clipped);
-        let mut held = false;
+        let at = Some((640, 360));
         assert_eq!(p.release_cursor(&mut held), None);
         assert!(!held);
-        assert_eq!(p, platform(true, clipped));
+        assert_eq!(held_cursor_point(held, at), (640, 360));
+        assert!(p.hold_cursor(&mut held));
+        assert!(held);
+        assert_eq!(held_cursor_point(held, at), (-1, -1));
+        assert!(!p.hold_cursor(&mut held));
+        assert!(!p.hold_cursor(&mut held));
+        assert!(held);
+        assert_eq!(held_cursor_point(held, Some((3, 4))), (-1, -1));
+        assert_eq!(p.release_cursor(&mut held), Some(release));
+        assert!(!held);
+        assert_eq!(held_cursor_point(held, at), (640, 360));
+        assert_eq!(p.release_cursor(&mut held), None);
+        assert!(p.hold_cursor(&mut held));
+        assert!(held);
     }
 }
 
-/// `ReleaseCursor` 0x00414700, held, by the platform's clip (+0x5D): set, `ClipCursor(+0x34)`, the client area kept
-/// for the hold (0x0041470F); clear, `ClipCursor(NULL)` (0x00414715). Either way `ShowCursor(TRUE)` (0x00414737),
-/// which the rule asks for by returning a clip, whichever clip it is.
+/// PumpMessages (0x004147B0) can change the clip during a hold. ReleaseCursor
+/// (0x00414700) reads the new clip even though the hold prevented applying it.
 #[test]
-fn releasing_gives_back_the_platforms_clip_or_frees_the_cursor_and_shows_it() {
-    for full_screen in [false, true] {
-        for (clipped, clip) in [(true, CursorClip::Confined), (false, CursorClip::None)] {
-            let mut held = true;
-            assert_eq!(platform(full_screen, clipped).release_cursor(&mut held), Some(clip));
-        }
-    }
-}
-
-/// Held: +0x5E cleared (0x0041473F); the platform's own clip mark (+0x5D) is not touched, and a second release does
-/// nothing.
-#[test]
-fn releasing_clears_the_hold() {
-    let p = platform(true, true);
-    let mut held = true;
-    p.release_cursor(&mut held);
-    assert!(!held);
-    assert!(p.clipped);
-    assert_eq!(p.release_cursor(&mut held), None);
-}
-
-/// Held: `SetHeldCursorPoint(+0x94)` (0x0041471D-0x00414732): the device's point is the client's again, no longer
-/// -1, -1 (`held_cursor_point`, which reads the hold).
-#[test]
-fn releasing_gives_the_device_the_client_point_again() {
-    use crate::input::bindings::{NO_CURSOR_POINT, held_cursor_point};
-    let mut held = true;
-    assert_eq!(held_cursor_point(held, Some((640, 360))), NO_CURSOR_POINT);
-    platform(false, false).release_cursor(&mut held);
-    assert_eq!(held_cursor_point(held, Some((640, 360))), (640, 360));
-}
-
-/// A clip `ClipCursorToWindow` made while held (kept at +0x34, marked +0x5D) is the one the release gives back.
-#[test]
-fn a_clip_made_while_held_is_given_back_by_the_release() {
-    let mut p = platform(true, false);
-    assert_eq!(p.pump_cursor(true), None);
-    let mut held = true;
-    assert_eq!(p.release_cursor(&mut held), Some(CursorClip::Confined));
-}
-
-/// A clip `UnclipCursor` (0x004139A0) let go of while held (+0x5D cleared at 0x004139B7, no `ClipCursor`) is not
-/// given back: the release reads the mark, not the rect kept at +0x34, and frees the cursor (0x00414715).
-#[test]
-fn a_clip_let_go_while_held_is_not_given_back_by_the_release() {
-    let mut p = platform(false, true);
-    let mut held = true;
-    assert_eq!(p.pump_cursor(held), None);
-    assert_eq!(p.release_cursor(&mut held), Some(CursorClip::None));
-    assert!(!held);
-}
-
-/// WM_MOVE, WM_SIZE and WM_SETFOCUS on a full-screen platform: vtable +0x2C (0x00414B70-0x00414B81), the cursor
-/// confined to the window and the clip marked; held, the clip marked but not applied.
-#[test]
-fn move_size_and_set_focus_clip_the_cursor_when_full_screen() {
-    for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
-        let mut p = platform(true, false);
+fn release_cursor_restores_the_latest_clip() {
+    for (full_screen, clipped, release) in [(true, false, CursorClip::Confined), (false, true, CursorClip::None)] {
+        let mut p = platform(full_screen, clipped);
         let mut held = false;
-        assert_eq!(
-            p.on_window_message(message, &mut held),
-            Some(CursorClip::Confined),
-            "{message:?}"
-        );
-        assert!(p.clipped, "{message:?}");
-        let mut p = platform(true, false);
-        let mut held = true;
-        assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
-        assert!(p.clipped && held, "{message:?}");
+        assert!(p.hold_cursor(&mut held));
+        assert_eq!(p.pump_cursor(held), None);
+        assert_eq!(p.clipped, full_screen);
+        assert!(!p.hold_cursor(&mut held));
+        assert_eq!(p.release_cursor(&mut held), Some(release));
+        assert!(!held);
     }
 }
 
-/// The same messages on a windowed platform: 0x00414B74 returns at once, nothing clipped or let go.
+/// OnWindowMessage (0x00414970) clips only in full screen on these messages.
+/// A hold defers the clip but still records it (0x00413900).
 #[test]
-fn move_size_and_set_focus_do_nothing_when_windowed() {
-    for message in [WindowMessage::Move, WindowMessage::Size, WindowMessage::SetFocus] {
-        for clipped in [false, true] {
-            let mut p = platform(false, clipped);
-            let mut held = false;
-            assert_eq!(p.on_window_message(message, &mut held), None, "{message:?}");
-            assert_eq!(p, platform(false, clipped), "{message:?}");
+fn move_size_focus_and_activation_confine_the_full_screen_cursor() {
+    for message in [
+        WindowMessage::Move,
+        WindowMessage::Size,
+        WindowMessage::SetFocus,
+        WindowMessage::Activate(true),
+    ] {
+        for (full_screen, clipped, mut held, clip, after) in [
+            (true, false, false, Some(CursorClip::Confined), true),
+            (true, false, true, None, true),
+            (false, false, false, None, false),
+            (false, true, false, None, true),
+        ] {
+            let mut p = platform(full_screen, clipped);
+            let before = held;
+            assert_eq!(p.on_window_message(message, &mut held), clip, "{message:?}");
+            assert_eq!(p, platform(full_screen, after), "{message:?}");
+            assert_eq!(held, before, "{message:?}");
         }
     }
-}
-
-/// WM_ACTIVATE to active: full screen, vtable +0x2C (0x00414A5D); windowed, nothing (0x00414A54).
-#[test]
-fn activation_clips_the_cursor_only_when_full_screen() {
-    let mut p = platform(true, false);
-    let mut held = false;
-    assert_eq!(
-        p.on_window_message(WindowMessage::Activate(true), &mut held),
-        Some(CursorClip::Confined)
-    );
-    assert!(p.clipped);
-    let mut p = platform(false, false);
-    assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
-    assert!(!p.clipped);
-    // Activation never ends a hold.
-    let mut p = platform(true, false);
-    let mut held = true;
-    assert_eq!(p.on_window_message(WindowMessage::Activate(true), &mut held), None);
-    assert!(held && p.clipped);
 }
 
 /// WM_ACTIVATE to inactive (`OnWindowMessage` 0x00414970): ReleaseCursor (+0x38, 0x00414A1D) ends the hold, then

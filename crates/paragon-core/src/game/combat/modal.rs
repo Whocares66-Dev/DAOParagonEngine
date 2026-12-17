@@ -111,13 +111,13 @@ pub struct AbilityGuiAttribute {
 
 impl crate::game::combat::CreatureData {
     /// An ability's Status as its AbilityInstance holds it: what `SetAbilityGuiAttribute` last put there
-    /// (`Engine_SetModalAbilityGUI` 0x0071DA90), else 1 for a mode in the stats' list, which the creature's model load
-    /// puts there for each of them (`CCCreature::OnModelLoaded` 0x006C0560, a loaded save's modes), else 0.
+    /// (`Engine_SetModalAbilityGUI` 0x0071DA90, and `CCCreature::OnModelLoaded` 0x006C04C0 for each mode in the stats'
+    /// list, a loaded save's modes), else 0.
     pub fn ability_status(&self, ability: i32) -> i32 {
         self.ability_gui
             .iter()
             .find(|g| g.ability == ability)
-            .map_or_else(|| i32::from(self.modal.contains(&ability)), |g| g.value)
+            .map_or(0, |g| g.value)
     }
 
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities`
@@ -152,7 +152,8 @@ pub const MODE_NO_INSTANCE: i32 = -1;
 /// them or without the instance. The order (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1
 /// (0x00711CD3).
 pub fn is_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> i32 {
-    if !quickbar::has_party_data(world, who) || !crate::game::combat::ability::find_instance(world, data, who, ability)
+    if !quickbar::has_party_data(world, who)
+        || crate::game::combat::ability::find_instance(world, data, who, ability, "").is_none()
     {
         return MODE_NO_INSTANCE;
     }
@@ -237,7 +238,8 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
 /// its stats hold party data and an instance of `ability`.
 pub(crate) fn set_ability_gui_status(world: &mut World, data: &dyn Data, creature: u32, ability: i32, value: i32) {
     let has_party_data = quickbar::has_party_data(world, creature);
-    let found = has_party_data && crate::game::combat::ability::find_instance(world, data, creature, ability);
+    let found =
+        has_party_data && crate::game::combat::ability::find_instance(world, data, creature, ability, "").is_some();
     if let Some(c) = world.creature_mut(creature) {
         c.set_ability_gui_attribute(has_party_data, found, ability, value);
     }
@@ -286,8 +288,8 @@ fn shapechange_ability(world: &World, creature: u32) -> i32 {
 
 /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
 ///
-/// The modal abilities are walked in the order they were switched on, the list read again after each event (a switch-off
-/// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
+/// The modal abilities are walked in the order they were switched on, the list read again after each event (a
+/// switch-off during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
 pub(crate) fn check_modal_abilities(
     game: &mut Game<'_>,
     creature: u32,

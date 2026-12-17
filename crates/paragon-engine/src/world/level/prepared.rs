@@ -123,7 +123,6 @@ pub(crate) struct PreparedCreaturesBatch {
 pub(super) fn prepare_creatures_batch(
     install: &Index,
     definitions: Option<&Materials>,
-    morphs: Option<&crate::creature::character::HeroMorphs>,
     creatures: impl IntoIterator<Item = CreatureKey>,
     sync: bool,
 ) -> PreparedCreaturesBatch {
@@ -137,7 +136,8 @@ pub(super) fn prepare_creatures_batch(
     if unique.is_empty() {
         return PreparedCreaturesBatch::default();
     }
-    assemble_unique_creatures(install, definitions, morphs, unique, sync)
+    // The area list contains placed creatures only. The hero is drawn separately after the swap.
+    assemble_unique_creatures(install, definitions, None, unique, sync)
 }
 
 fn assemble_unique_creatures(
@@ -540,7 +540,7 @@ mod tests {
         let first = (format!("{base}_0"), None);
         let second = ("other_model_0".to_owned(), None);
         let keys = [first.clone(), second.clone(), first.clone()];
-        let background = prepare_creatures_batch(&install, None, None, keys.clone(), false);
+        let background = prepare_creatures_batch(&install, None, keys.clone(), false);
         loader.prepare_creatures_with(None, true, keys.clone());
         loader.prepare_creatures_with(None, true, keys);
         assert_eq!(loader.cache.prepared.creature_batches.len(), 1);

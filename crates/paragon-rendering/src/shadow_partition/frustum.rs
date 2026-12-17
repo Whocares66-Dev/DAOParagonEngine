@@ -21,8 +21,8 @@ pub fn focus_place(creature: Vec3, cutscene_camera: Option<Vec3>) -> Vec3 {
 /// `Normalized`.
 pub fn set_light_direction(going: Vec3) -> [Vec3; 3] {
     let mut d = going.normalized();
-    if STEEPEST < d.z.acos() {
-        d.z = -STEEPEST.cos();
+    if STEEPEST < f64::from(d.z).acos() as f32 {
+        d.z = -f64::from(STEEPEST).cos() as f32;
         d = d.normalized();
     }
     let a = Vec3::X.cross(d).normalized();
@@ -65,7 +65,7 @@ pub fn build_frustum(camera: &ViewCamera, near: f32, far: f32) -> SliceFrustum {
         fov,
         aspect,
     } = *camera;
-    let tangent = (fov * 0.5).tan();
+    let tangent = f64::from(fov * 0.5).tan() as f32;
     let up = right.cross(forward);
     let plane = |distance: f32| {
         let half_height = tangent * distance;

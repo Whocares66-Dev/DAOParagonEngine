@@ -1,5 +1,5 @@
+use super::super::door;
 use super::super::placeable::{for_script_set_placeable_state, state_of};
-use super::super::{door, walk_patch};
 use super::collect_node_points;
 use crate::game::Game;
 use crate::game::effects::projectiles;
@@ -8,6 +8,43 @@ use crate::tables::bitm_base;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::script_commands;
+
+/// `CCPlaceable::FinishLoad` (0x007528D0), the end of every load of a placeable (its template's,
+/// `InitFromTemplate` 0x0074BB30; an area instance's or a save's, `LoadFromAreaInstance` 0x0074EFE0): its action
+/// labels made again (`RefreshActionLabels(true)` at 0x0075298B, [`super::refresh_action_labels`]), then its model asked
+/// for. A placeable that is a body bag (+0x600) asks for none; one holding a corpse's loot (+0x664 not -1) asks for
+/// the corpse's (`GetBodyBagModelName` 0x0074CB80, never empty); any other for its appearance's `ModelName`
+/// (placeable_types, hash 0xFD8403D5). Where no model is loading (none asked for, an empty name), what its model's
+/// readiness would do is done at once ([`on_model_ready`]'s first acts): the state applied at once
+/// (`ForScript_SetPlaceableState(state, 1)`) and the activity set to what `IsActive` answers (`SetActive`).
+///
+/// INFERRED (#169): a model named is loaded (`LoadModel` failing, which also takes the at-once branch, is not
+/// modelled). Done elsewhere: the occlusion factor (placeable_types `OcclusionFactor`) and the name copied to the
+/// placeable's name attribute are the host's drawing and labels; the tag's named slot (`SetNamedSlot`) is the
+/// module's tag lookup; the top height (+0x6C8) is [`super::super::get_height`]'s, answered from the model; the
+/// interactive effect is asked of [`super::placeable_should_show_interactive_effect`] where it is drawn.
+pub fn finish_load(game: &mut Game<'_>, o: u32) {
+    super::refresh_action_labels(game, o, true);
+    let Some(p) = game.world.placeable(o) else {
+        return;
+    };
+    let appearance = game.world.model_state(o).map_or(0, |m| m.appearance);
+    let loading = p.container.is_body_bag == 0
+        && (p.container.lootable_object.is_some()
+            || !crate::tables::placeable_types::model_name(game.tables, appearance).is_empty());
+    if loading {
+        return;
+    }
+    let state = p.state();
+    for_script_set_placeable_state(game, o, state, true);
+    if let Some(active) = game
+        .world
+        .activity(o)
+        .map(crate::world::state::activity::Activity::is_active)
+    {
+        script_commands::set_active(game, o, active);
+    }
+}
 
 /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)
 /// with whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120,
@@ -23,16 +60,23 @@ use crate::world::objects::script_commands;
 /// sets is read by nothing but the copy (0x007525A4).
 ///
 /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
-/// stamped the first time ([`walk_patch::add_to_scene_walk_patch`]) before the state is applied and the activity
+/// stamped the first time ([`World::add_to_scene_walk_patch`]) before the state is applied and the activity
 /// set, so an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
 pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
     if failed {
         return;
     }
-    walk_patch::add_to_scene_walk_patch(game, o);
+    game.world.add_to_scene_walk_patch(game.tables, o);
     let Some(state) = game.world.get(o).map(|_| state_of(game.world.placeable(o))) else {
         return;
     };
+    let appearance = game.world.model_state(o).map_or(0, |m| m.appearance);
+    let tree = crate::tables::placeable_types::blend_tree(game.tables, appearance);
+    if !tree.is_empty()
+        && let Some(rows) = game.world.made_part(o, crate::animation::playing::PlayingRows::default)
+    {
+        rows.trees_mut().apply(crate::animation::trees::APPLY, &tree, None);
+    }
     // 0x00752071 `PUSH 0x1`: at once.
     for_script_set_placeable_state(game, o, state, true);
     collect_node_points(game, o); // 0x0075207D
@@ -184,7 +228,11 @@ pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3
 /// highest starts at the first corner and a later one replaces it only where it is greater (0x0074CD59-0x0074CE07), so
 /// a first corner that is not a number stays.
 ///
-/// [`super::super::placeable_height`] places the blueprint box by the model's transform.
+/// Left: [`super::super::get_height`] gives no box. The corners are the model object's cached box (+0x13C to +0x154) placed by
+/// its transform, and the code does not settle what the cache holds when `OnModelReady` (0x00751FB0) and `FinishLoad`
+/// (0x007528D0) call this: the constructor's flat box (0x0054FB5F, z 0 to 0, so 0 for an upright placeable, as no box
+/// gives here) until `Object::GetBounds` (0x00549B80, its only writer, 0x00549C0C) has run for the model, the mesh's
+/// real box after.
 pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) -> f32 {
     match (table, corner_z) {
         (Some(t), _) if t != 0.0 => t,

@@ -21,7 +21,6 @@
 //! A creature's destruction runs the two leaving steps with their refusals skipped (`~CCCreature` 0x006BAFE0).
 
 use crate::ai::ai_level::update_ai_level;
-use crate::ai::ai_level::update_all_ai_levels;
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::combat::perception;
@@ -168,30 +167,19 @@ pub fn travelling(world: &World) -> Vec<u32> {
     pool(world)
 }
 
-/// The party in the area entered: each member's area becomes it (each added to the area's object lists, the call at
-/// 0x00682483 of 0x00682420), and the AI levels are worked out again.
-pub fn adopt_party(world: &mut World, area: u32) {
-    // Placement updates area lists without changing membership, so each id can be read just before it moves.
-    for index in 0..world.party_state().membership.pool.len() {
-        let member = world.party_state().membership.pool[index];
-        world.put_in_area(member, area); // CALL 0x00682420 at 0x00682483
-    }
-    update_all_ai_levels(world);
-}
-
 /// `CameraControllerExplore::CollectActivePartyMembers` (0x00770E80): the active party (+0x234) in its order, each with
 /// whether the selection (+0x184) holds it (`VectorContains` 0x008663A0, 0x00770F62); none with no party (`GetParty`
-/// 0x005D57C0, 0x00770EC6). The exe passes over an id that names no creature (0x00770F1C), which the list never holds
-/// here. The camera's watched members and hostile targets are made of it.
-pub fn collect_active_party_members(world: &World) -> Vec<(u32, bool)> {
-    if get_party(world).is_none() {
+/// 0x005D57C0, 0x00770EC6: `party` is `None` where the party object is not there). The exe passes over an id that
+/// names no creature (0x00770F1C), which the list never holds here. The camera's watched members and hostile targets
+/// are made of it.
+pub fn collect_active_party_members(party: Option<&super::PartyData>) -> Vec<(u32, bool)> {
+    let Some(party) = party else {
         return Vec::new();
-    }
-    let selection = world.party_state().selection.ids();
-    world
-        .party_state()
+    };
+    let selection = party.selection.ids();
+    party
         .membership
-        .active
+        .active()
         .iter()
         .map(|&m| (m, selection.contains(&m)))
         .collect()

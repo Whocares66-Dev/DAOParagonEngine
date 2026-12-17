@@ -5,11 +5,13 @@ use crate::world::World;
 use crate::world::game::Data;
 
 impl TreeSet {
-    /// The trees' part of `CCCreature::UpdateWeaponTrees` (0x006A56B0), made at a draw (`equip`: the events EquipR and
-    /// EquipL) or a sheathe (UnequipR and UnequipL, and the refresh `RefreshWieldedWeapons` makes after an item
-    /// changes): the wield trees are moved in front of the appearance's CombatModelTree and OverlayTree, and at a
-    /// sheathe those in front of the wield trees (`AnimBase::MoveTreeBefore` 0x00A60980, the tree first and the one it
-    /// goes before second: 0x006A592B, 0x006A5969 and 0x006A5959). The moves are made whichever hand the event is of.
+    /// Part of `CCCreature::UpdateWeaponTrees` (0x006A56B0): the trees' moves
+    /// ([`crate::world::creature::drawn_weapons::update_weapon_trees`] records them), made at a draw (`equip`: the
+    /// events EquipR and EquipL) or a sheathe (UnequipR and UnequipL, and the refresh `RefreshWieldedWeapons` makes
+    /// after an item changes): the wield trees are moved in front of the appearance's CombatModelTree and OverlayTree,
+    /// and at a sheathe those in front of the wield trees (`AnimBase::MoveTreeBefore` 0x00A60980, the tree first and
+    /// the one it goes before second: 0x006A592B, 0x006A5969 and 0x006A5959). The moves are made whichever hand the
+    /// event is of.
     pub fn update_weapon_trees(&mut self, equip: bool, a: &AppearanceTrees, wield: &WieldTrees) {
         if equip {
             self.move_tree_before(&wield.tree, &a.combat_model);
@@ -112,12 +114,11 @@ pub fn refresh_weapon_style_trees(humanoid: bool, stored: WeaponSet, chosen: Wea
 
 /// `CCCreature::AddWeaponAnimationTrees(kind)` (0x006B8E70): the main hand item's WieldModel and WieldModelOverlay
 /// (where it has names), then the weapon set record's tree and overlay tree, each as `ApplyAnimationTree(kind, tree,
-/// 0)`.
-pub fn add_weapon_animation_trees(record: WeaponSet, main_hand: Option<&WieldModel>) -> Vec<String> {
-    weapon_tree_names(record, main_hand).map(str::to_owned).collect()
-}
-
-pub(super) fn weapon_tree_names(record: WeaponSet, main_hand: Option<&WieldModel>) -> impl Iterator<Item = &str> {
+/// 0)`: the trees, in that order, for the caller to apply.
+pub(super) fn add_weapon_animation_trees(
+    record: WeaponSet,
+    main_hand: Option<&WieldModel>,
+) -> impl Iterator<Item = &str> {
     let (tree, overlay) = record.trees();
     main_hand
         .into_iter()

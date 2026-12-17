@@ -3,7 +3,7 @@
 //! and closed.
 
 use crate::gui::GameMode;
-use crate::gui::full_screen::Screen;
+use crate::gui::full_screen::{GuiModeFollow, Screen};
 use crate::gui::panels::openers::{ScreenAsk, take_screen_asks};
 use crate::gui::tree::{IN_GAME, Tree};
 use crate::scripting::commands::names::{
@@ -35,17 +35,30 @@ fn in_game() -> Tree {
     }
 }
 
-/// Every message the scripts filed, handled in order: the scenes shown.
+/// Every message the scripts filed, handled in order, then the GUI mode they asked for entered: the scenes shown.
 fn deliver(t: &mut Tree, w: &mut World) -> Vec<Screen> {
-    take_screen_asks(w)
+    let mut shown: Vec<Screen> = take_screen_asks(w)
         .into_iter()
         .filter_map(|ask| t.handle_screen_ask(w, ask))
-        .collect()
+        .collect();
+    shown.extend(enter_gui(t, w));
+    shown
+}
+
+/// The GUI mode as the host's frames make it: asked for by the screen kept as its own (`SetFullScreenGUIMessage`
+/// 0x0060B260), entered where the current mode gives way, and that screen shown by its enter (`GameModeGUI::Enter`
+/// 0x007187D0): the scene shown.
+fn enter_gui(t: &mut Tree, w: &mut World) -> Option<Screen> {
+    let mut follow = GuiModeFollow::default();
+    t.follow_gui_mode(w, &mut follow);
+    w.update_game_mode(&mut NoHost);
+    t.follow_gui_mode(w, &mut follow)
 }
 
 /// Each panel's command sends its scene's message once (OpenStore through OpenStoreMessage 0x007EB9D0, ShowChantersGUI
 /// 0x00662F40, ShowCraftingGUI 0x00663AB0 through 0x0060B300, OpenItemUpgradeGUI 0x0065AC40, OpenFadeMap through
-/// 0x007000A0): handled, the scene is up alone (`SetFullScreenGUIMessage` 0x0060B260, `ShowOnlyFullScreen` 0x00611740);
+/// 0x007000A0): handled, the GUI mode's enter puts the scene up alone (`SetFullScreenGUIMessage` 0x0060B260,
+/// `ShowOnlyFullScreen` 0x00611740);
 /// closed by the player, it stays closed, as the message was handled once.
 #[test]
 fn each_panels_command_opens_its_scene_once() {
@@ -113,10 +126,7 @@ fn a_panel_asked_in_a_conversation_shows_when_it_ends() {
         "nothing shown under the conversation"
     );
     assert!(!t.up(Screen::Store));
-    assert_eq!(
-        t.full_screens.take_waiting(),
-        Some(ScreenAsk::FullScreen(Screen::Store))
-    );
+    assert_eq!(t.full_screens.take_waiting(), Some(Screen::Store));
 }
 
 /// A container opened from a conversation's line (the Aeducan shield's sarcophagus: a reply's plot action calls
@@ -140,22 +150,17 @@ fn a_container_opened_in_a_conversation_is_the_loot_panel_when_it_ends() {
         "nothing shown under the conversation"
     );
     assert_eq!(w.interface().open_container, Some(chest));
-    // The conversation over, the kept screen is shown: the inventory was not up, so no loot panel is closed.
-    w.ask_and_take(GameMode::Explore, true);
-    let waiting = t.full_screens.take_waiting();
-    assert_eq!(waiting, Some(ScreenAsk::Container));
-    let inventory_was_up = t.up(Screen::Inventory);
-    let status = w.world_map().gui_status();
-    let shown = t.show_screen_ask(waiting.unwrap(), status, GameMode::Explore);
-    assert_eq!(shown, Some(Screen::Inventory));
-    assert!(!Tree::shown_alone_lets_container_go(
-        Screen::Inventory,
-        inventory_was_up
-    ));
+    // The conversation over, the GUI mode it held enters and shows the kept screen: the inventory was not up, so no
+    // loot panel is closed.
+    w.leave_dialogue();
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
+    assert_eq!(enter_gui(&mut t, &mut w), Some(Screen::Inventory));
+    assert_eq!(w.interface().open_container, Some(chest));
     assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
     // Another screen shown alone pops the panel that is now up: its container is let go.
     let inventory_was_up = t.up(Screen::Inventory);
-    let shown = t.handle_message_set_full_screen_gui_message(Screen::Journal.name(), status, GameMode::Explore);
+    let status = w.world_map().gui_status();
+    let shown = t.handle_message_set_full_screen_gui_message(Screen::Journal.name(), status, GameMode::Gui);
     assert_eq!(shown, Some(Screen::Journal));
     assert!(Tree::shown_alone_lets_container_go(Screen::Journal, inventory_was_up));
     // The inventory shown again over itself as the panel closes the panel first.

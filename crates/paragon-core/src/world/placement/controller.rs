@@ -27,13 +27,13 @@ pub fn get_controller_height(height: f32) -> f32 {
 pub const LEAST_RADIUS: f32 = 0.1;
 /// The double at 0x00B0F500, by which `CreatePhysicsController` makes s of the personal space (0x006B2028): the float
 /// 0.6 widened (0x3FE3333340000000), not the double 0.6.
-const SPACE_SHARE: f64 = 0.600_000_023_841_857_9;
+const SPACE_SHARE: f32 = 0.6;
 /// The double at 0x00AE7D70 (0x3FB99999A0000000), the float 0.1 widened: what `CreatePhysicsController` adds to the
 /// radius for the least cylinder and to the centre's height, and the step of `UpdateControllerExtents` (0x006B12FD,
 /// 0x006B147B).
-const TENTH: f64 = 0.100_000_001_490_116_12;
+const TENTH: f32 = 0.1;
 /// The double at 0x00AF7608 (0x3FC99999A0000000), the float 0.2 widened: what the cylinder is shortened by.
-const CYLINDER_TRIM: f64 = 0.200_000_002_980_232_24;
+const CYLINDER_TRIM: f32 = 0.2;
 /// The radius and the height `CreatePhysicsController` (0x006B1ED0) gives the capsule it makes, before
 /// `UpdateControllerExtents` grows it.
 pub const EXTENTS_AS_MADE: f32 = 1e-6;
@@ -57,26 +57,23 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `CreatePhysicsController` (0x006B1ED0) from the creature's controller height (`GetControllerHeight` 0x0069EE10,
+    /// Part of `CCCreature::CreatePhysicsController` (0x006B1ED0), the capsule's size from the creature's controller height (`GetControllerHeight` 0x0069EE10,
     /// capped once by the caller, [`controller_wanted`]; an active party member's then floored) and personal space: s =
     /// 0.6 PerSpace (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the
     /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder /
     /// 2 + 0.1 over the feet (+0x784, 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor
-    /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's
-    /// constants are doubles (0.6 at 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8; the first
-    /// three are floats widened: [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the
-    /// centre is rounded to a float where it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in
-    /// f64 here.
+    /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099).
+    /// The game thread rounds each x87 operation to 24 bits (0x00865D67).
     pub fn new(height: f32, personal_space: f32) -> Self {
-        let s = (f64::from(personal_space) * SPACE_SHARE) as f32;
+        let s = personal_space * SPACE_SHARE;
         let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
-        let least = f64::from(radius) + TENTH;
-        let cylinder = f64::from(height) - (f64::from(s) + f64::from(s)) - CYLINDER_TRIM;
-        let cylinder = (if cylinder < least { least } else { cylinder }) as f32;
+        let least = radius + TENTH;
+        let cylinder = height - (s + s) - CYLINDER_TRIM;
+        let cylinder = if cylinder < least { least } else { cylinder };
         Self {
             radius,
             height: cylinder,
-            above: (f64::from(s) + f64::from(cylinder) * 0.5 + TENTH) as f32,
+            above: s + cylinder * 0.5 + TENTH,
         }
     }
 
@@ -126,52 +123,111 @@ pub struct Placed {
 }
 
 impl Placed {
-    /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical
-    /// segment within the radius.
-    pub fn meets_segment(&self, from: Vec3, to: Vec3) -> bool {
+    /// How far along the ray from `origin` (`direction`, any length, up to `reach`) it enters the capsule: none where it
+    /// does not within `reach`, 0 where it starts inside. Standalone geometry for the controller PhysX casts against.
+    pub fn ray_entry(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
         let (base, top) = self.controller.span(self.feet.z);
-        let base = Vec3::new(self.feet.x, self.feet.y, base);
-        let top = Vec3::new(self.feet.x, self.feet.y, top);
-        segment_distance(from, to, base, top) <= self.controller.radius
+        let (a, b) = (
+            Vec3::new(self.feet.x, self.feet.y, base),
+            Vec3::new(self.feet.x, self.feet.y, top),
+        );
+        ray_capsule(origin, direction, reach, a, b, self.controller.radius)
     }
 }
 
-/// The least distance between two segments (Ericson, Real-Time Collision Detection, 5.1.9).
-fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
-    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
-    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
-    let eps = 1e-9;
-    let (s, t);
-    if a <= eps && e <= eps {
-        (s, t) = (0.0, 0.0);
-    } else if a <= eps {
-        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
-    } else {
-        let c = d1.dot(r);
-        if e <= eps {
-            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
-        } else {
-            let b = d1.dot(d2);
-            let denom = a * e - b * b;
-            let mut sv = if denom > eps {
-                ((b * f - c * e) / denom).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let mut tv = (b * sv + f) / e;
-            if tv < 0.0 {
-                tv = 0.0;
-                sv = (-c / a).clamp(0.0, 1.0);
-            } else if tv > 1.0 {
-                tv = 1.0;
-                sv = ((b - c) / a).clamp(0.0, 1.0);
+/// Squared Euclidean distance from `point` to the closed line segment `[a, b]`.
+#[inline]
+pub fn point_segment_dist_sq(point: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let ab = b - a;
+    let ab_len_sq = ab.length_squared();
+    if ab_len_sq <= 1e-12 {
+        return point.distance_squared(a);
+    }
+    let t = ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0);
+    point.distance_squared(a + ab * t)
+}
+
+#[inline]
+fn ray_sphere_entry(origin: Vec3, unit_dir: Vec3, center: Vec3, radius: f32) -> Option<f32> {
+    let m = origin - center;
+    let c = m.length_squared() - radius * radius;
+    if c <= 0.0 {
+        return Some(0.0);
+    }
+    let b = m.dot(unit_dir);
+    if b > 0.0 {
+        return None;
+    }
+    let discr = b * b - c;
+    if discr < 0.0 {
+        return None;
+    }
+    Some((-b - discr.sqrt()).max(0.0))
+}
+
+/// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against the
+/// capsule with segment `[a, b]` and `radius`. `direction` need not be unit length. Returns `Some(0.0)` when `origin`
+/// starts inside or on the capsule (even for zero-length probes with `reach == 0.0`), and `None` for non-finite inputs
+/// or non-positive radii.
+pub fn ray_capsule(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
+    let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    if !finite(origin)
+        || !finite(direction)
+        || !finite(a)
+        || !finite(b)
+        || !reach.is_finite()
+        || !radius.is_finite()
+        || reach < 0.0
+        || radius <= 0.0
+    {
+        return None;
+    }
+    if point_segment_dist_sq(origin, a, b) <= radius * radius {
+        return Some(0.0);
+    }
+    let dir_len_sq = direction.length_squared();
+    if reach <= 0.0 || dir_len_sq <= 1e-12 {
+        return None;
+    }
+    let d = direction.divide_scalar(dir_len_sq.sqrt());
+    let ab = b - a;
+    let ab_len_sq = ab.length_squared();
+    if ab_len_sq <= 1e-12 {
+        return ray_sphere_entry(origin, d, a, radius).filter(|&t| t <= reach);
+    }
+    let mut best: Option<f32> = None;
+    let mut consider = |t: f32| {
+        if t <= reach {
+            best = Some(best.map_or(t, |cur| cur.min(t)));
+        }
+    };
+    if let Some(t) = ray_sphere_entry(origin, d, a, radius) {
+        consider(t);
+    }
+    if let Some(t) = ray_sphere_entry(origin, d, b, radius) {
+        consider(t);
+    }
+    // Infinite cylinder wall around axis `u`, clamped to the finite segment `[a, b]`.
+    let u = ab.divide_scalar(ab_len_sq.sqrt());
+    let ao = origin - a;
+    let d_perp = d - u * d.dot(u);
+    let m_perp = ao - u * ao.dot(u);
+    let qa = d_perp.length_squared();
+    if qa > 1e-12 {
+        let qb = m_perp.dot(d_perp);
+        let qc = m_perp.length_squared() - radius * radius;
+        let discr = qb * qb - qa * qc;
+        if discr >= 0.0 {
+            let t_cyl = (-qb - discr.sqrt()) / qa;
+            if t_cyl >= 0.0 && t_cyl <= reach {
+                let h = (ao + d * t_cyl).dot(ab);
+                if h >= 0.0 && h <= ab_len_sq {
+                    consider(t_cyl);
+                }
             }
-            (s, t) = (sv, tv);
         }
     }
-    let c1 = p1 + d1 * s;
-    let c2 = p2 + d2 * t;
-    (c1 - c2).dot(c1 - c2).sqrt()
+    best
 }
 
 /// Component-ref view of a creature for querying its physics controller without borrowing `&World`.
@@ -211,8 +267,14 @@ impl<'a> ControllerState<'a> {
 
     /// Component-ref form of [`controller_wanted`].
     pub fn controller_wanted(&self, tables: &dyn Data) -> Controller {
+        self.creature
+            .and_then(|c| c.controller.built)
+            .unwrap_or_else(|| self.size_for_creation(tables))
+    }
+
+    fn size_for_creation(&self, tables: &dyn Data) -> Controller {
         let height = self.object.map_or(0.0, |object| {
-            objects::object_height(tables, object, self.place, self.model, self.creature, true)
+            objects::object_height(tables, object, self.place, self.model, self.creature, None, true)
         });
         Controller::for_appearance(
             tables,
@@ -230,44 +292,54 @@ impl<'a> ControllerState<'a> {
             .map_or(wanted, |extents| wanted.with_extents(extents))
     }
 
+    /// CreatePhysicsController's gates and dimensions, independent of any capsule it is replacing.
+    pub(crate) fn for_creation(world: &World, tables: &dyn Data, creature: u32) -> Option<Controller> {
+        let state = ControllerState::from_world(world, creature);
+        (state.can_stand() && state.alive_or_preserved(tables) && state.creation_allowed())
+            .then(|| state.size_for_creation(tables))
+    }
+
+    fn alive_or_preserved(&self, tables: &dyn Data) -> bool {
+        !self.object.is_some_and(|o| is_dead_creature(o, self.properties))
+            || decay::behaviour_of(tables, self.model) == 2
+    }
+
     /// Component-ref form of [`has_controller`].
     pub fn has_controller(&self, tables: &dyn Data) -> bool {
-        if self.object.is_some_and(|o| is_dead_creature(o, self.properties))
-            && decay::behaviour_of(tables, self.model) != 2
-        {
-            return false;
-        }
-        self.has_controller_but_for_death()
+        self.has_controller_but_for_death() && self.alive_or_preserved(tables)
     }
 
     /// Component-ref form of [`controller_stands`].
     pub fn controller_stands(&self, tables: &dyn Data) -> bool {
-        if self.dying {
-            return self.has_controller_but_for_death();
-        }
-        self.has_controller(tables)
+        self.has_controller_but_for_death() && (self.dying || self.alive_or_preserved(tables))
+    }
+
+    fn can_stand(&self) -> bool {
+        self.in_area
+            && self.movement_enabled
+            && self.object.is_some_and(|o| o.kind == ObjectType::Creature)
+            && self.activity.is_some_and(|a| a.active)
+            && self.creature.is_some_and(|c| !c.controller.is_ghost())
     }
 
     fn has_controller_but_for_death(&self) -> bool {
-        let Some(o) = self.object else {
-            return false;
-        };
-        if o.kind != ObjectType::Creature
-            || !self.movement_enabled
-            || !self.activity.is_some_and(Activity::is_active)
-            || self.effects.is_some_and(death::has_simulate_death)
-        {
-            return false;
-        }
+        // A pending deactivation (+0x421) prevents creation but only SetActive(false) destroys the
+        // existing controller (0x006B5ED7). A held SimulateDeath likewise blocks creation only.
+        self.can_stand()
+            && self
+                .creature
+                .is_some_and(|c| !c.controller.released && (c.controller.built.is_some() || self.creation_allowed()))
+    }
+
+    fn creation_allowed(&self) -> bool {
         // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at
         // 0x006B1F5F, called at 0x006B1F67).
         let disabled = self
             .script_state
             .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
-        if disabled.unwrap_or(0) != 0 {
-            return false;
-        }
-        self.in_area && self.creature.is_some_and(|c| !c.controller.is_ghost())
+        disabled.unwrap_or(0) == 0
+            && self.activity.is_some_and(Activity::is_active)
+            && !self.effects.is_some_and(death::has_simulate_death)
     }
 }
 
@@ -279,16 +351,13 @@ pub fn controller_of(world: &World, tables: &dyn Data, object: u32) -> Controlle
 }
 
 /// One extent stepped toward the creature's own as `UpdateControllerExtents` steps it (0x006B1334..0x006B1379 the
-/// radius, 0x006B1396..0x006B13EA the height): by [`TENTH`] up or down, not past its own; the sum is the FPU's, in
-/// double, and rounded to a float as it is kept. `None` where it is its own already, or either is a NaN (both compares
-/// are false).
+/// radius, 0x006B1396..0x006B13EA the height): by [`TENTH`] up or down, not past its own. `None` where it is its own already,
+/// or either is a NaN (both compares are false).
 fn extent_stepped(now: f32, own: f32) -> Option<f32> {
     if own > now {
-        let next = f64::from(now) + TENTH;
-        Some((if f64::from(own) < next { f64::from(own) } else { next }) as f32)
+        Some((now + TENTH).min(own))
     } else if own < now {
-        let next = f64::from(now) - TENTH;
-        Some((if f64::from(own) > next { f64::from(own) } else { next }) as f32)
+        Some((now - TENTH).max(own))
     } else {
         None
     }
@@ -307,13 +376,10 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
 /// keeps a smaller capsule until it stands clear.
 ///
 /// A creature with no controller ([`has_controller`]) has no extents kept, so the next controller starts as made. The
-/// controller made again while it has one (a conversation's release, a revival, an appearance set) starts as made in
-/// the exe too; here the last accepted size goes on toward the creature's own, which differs only where a size it had
-/// passed is blocked now. Before a creature's first update here its controller is taken at its own extents
-/// ([`controller_of`]): the exe grows it inside the creation.
+/// creation call itself grows a fresh capsule immediately, including on a revival between two client updates.
 pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32) {
     let (world, tables) = (&*game.world, game.tables);
-    if !has_controller(world, tables, creature) {
+    if !controller_stands(world, tables, creature) {
         if let Some(c) = game.world.creature_mut(creature) {
             c.controller.extents = None;
         }
@@ -327,6 +393,8 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
     if let Some(accepted) = grow_controller_extents(tables, own, was)
         && let Some(c) = game.world.creature_mut(creature)
     {
+        // A loaded creature may reach its first client update before any scripted placement.
+        c.controller.built = Some(own.controller);
         c.controller.extents = Some(accepted);
     }
 }

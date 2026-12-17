@@ -4,8 +4,8 @@ use crate::grid::WalkGrid;
 use crate::path_search::Mover;
 use crate::pathfinder::Driver;
 use crate::pathfinder::Slice;
-use crate::placement::SafeProbe;
 use crate::placement::Scene;
+use crate::placement::{Probe, SafeSearch};
 use paragon_math::math::Vec2;
 use paragon_math::math::Vec3;
 use paragon_math::random::Randoms;
@@ -63,35 +63,35 @@ impl WalkGrid {
     /// free, and the one diagonal ray over the footprint clear of the level's shapes and the placeables' (a shut
     /// door's) and of the `probe`'s creatures; the fan search's candidate also needs the segment from the start to it
     /// clear ([`Scene::segment_clear_except_creatures`], FanSearch 0x0073DF70), so a start against a shut door is not
-    /// given a spot across it. With no scene the rays pass.
-    fn request_ends(
+    /// given a spot across it. Without a scene only a probe carrying collision data can certify a spot.
+    fn request_ends<P: Probe>(
         &self,
-        from: Vec2,
-        to: Vec2,
+        from: Vec3,
+        to: Vec3,
         m: Mover,
         rng: &mut Randoms,
-        scene: Option<&dyn Scene>,
-        probe: &SafeProbe,
-    ) -> (Vec2, Vec2, Option<Vec2>, bool) {
+        scene: Option<&dyn Scene<P>>,
+        probe: &P,
+    ) -> (Vec3, Vec3, Option<Vec3>, bool) {
         let (mut start, mut goal) = (from, to);
         // The way from the start to the goal, made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073EC32): (1, 0)
         // where the two are one point.
-        let dir = (goal - start).normalized();
-        // NearestFree about an end (0x0073E7F0, [`WalkGrid::nearest_free`]): the exe's ends carry the creature's z and
-        // the command's; these are on the grid (x and y), so each is asked at the grid's height there.
-        let nearest = |p: Vec2, dir: Vec2, reach: f32| {
-            self.nearest_free(scene, p.extend(self.cell_height(p)), dir, reach, probe)
-                .map(Vec3::xy)
+        let dir = (goal.xy() - start.xy()).normalized();
+        // NearestFree about an end (0x0073E7F0, [`WalkGrid::nearest_free`]) writes the end with its height (0x0073ECB3,
+        // 0x0073ED20); RequestPath ignores what a search that found nothing wrote.
+        let nearest = |p: Vec3, dir: Vec2, reach: f32| match self.nearest_free(scene, p, dir, reach, probe) {
+            SafeSearch::Found(found) => Some(found),
+            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
         };
-        if !self.is_free(goal, m.stamp_radius()) {
+        if !self.is_free(goal.xy(), m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
             if let Some(g) = nearest(goal, -dir, GOAL_REACH) {
                 goal = g;
             }
         }
         let (mut moved_start, mut starts_away) = (None, false);
-        if !self.is_free(start, m.stamp_radius()) {
-            let from_start = start;
+        if !self.is_free(start.xy(), m.stamp_radius()) {
+            let from_start = start.xy();
             let line = |p: Vec2| {
                 scene.is_none_or(|g| {
                     g.segment_clear_except_creatures(
@@ -104,10 +104,10 @@ impl WalkGrid {
             let fan_safe = |p: Vec2| {
                 self.is_location_safe_in(scene, p.extend(self.cell_height(from_start)), probe) // CALL 0x0073E022
             };
-            if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
+            if let Some(s) = self.fan_search_with(from_start, dir, START_REACH, m, rng, &fan_safe, &line) {
                 // `path->startsAwayFromMover = true` (the path's byte +8, 0x0073ECFE): the creature is not moved, the
-                // path starts at the spot the fan found.
-                start = s;
+                // path starts at the spot the fan found, turned about the start in the plane, at the start's height.
+                start = s.extend(start.z);
                 starts_away = true;
             } else if let Some(s) = nearest(start, dir, START_REACH) {
                 start = s;
@@ -142,19 +142,18 @@ impl WalkGrid {
     /// - a 5 or 8 with the ends within 0.5 m of a height (0x0073EEA2, the float at 0x00B1B7B4) takes the physics line
     ///   ([`WalkGrid::walk_line`]): 1 if clear, the path cleared and made the two ends (0x0073EF0E-0x0073EF57), else 5.
     ///
-    /// A start within 0.01 m of the goal answers a path of one point, which Paragon's callers read as the sub-actions'
-    /// own answer 1 for a creature in reach before they call the move update (sub-actions 4, 14 and 15: slot 33 or the
-    /// band 0x007A3090, DAOLib dev/PATHFINDING.md "Every walk's search").
-    pub fn request(
+    /// Ends however near each other are the direct walk's two points; a creature already in reach is the sub-actions'
+    /// own answer 1 before they call the move update (sub-actions 4, 14 and 15: slot 33 or the band 0x007A3090).
+    pub fn request<P: Probe>(
         &self,
         search: &mut Option<PathSearch>,
-        from: Vec2,
-        to: Vec2,
+        from: Vec3,
+        to: Vec3,
         m: Mover,
         follower: Option<usize>,
         far: &dyn Fn(Vec2) -> bool,
-        scene: Option<&dyn Scene>,
-        probe: Option<&SafeProbe>,
+        scene: Option<&dyn Scene<P>>,
+        probe: Option<&P>,
         rng: &mut Randoms,
     ) -> Request {
         self.request_with(search, from, to, m, follower, far, true, scene, probe, rng)
@@ -162,17 +161,17 @@ impl WalkGrid {
 
     /// [`WalkGrid::request`], with the engine's smoothing or, off, the search's cells as they are (the survey's raw
     /// measure in doors.rs).
-    fn request_with(
+    fn request_with<P: Probe>(
         &self,
         search: &mut Option<PathSearch>,
-        from: Vec2,
-        to: Vec2,
+        from: Vec3,
+        to: Vec3,
         m: Mover,
         follower: Option<usize>,
         far: &dyn Fn(Vec2) -> bool,
         smooth: bool,
-        scene: Option<&dyn Scene>,
-        probe: Option<&SafeProbe>,
+        scene: Option<&dyn Scene<P>>,
+        probe: Option<&P>,
         rng: &mut Randoms,
     ) -> Request {
         if search.as_ref().is_some_and(PathSearch::found) {
@@ -187,11 +186,11 @@ impl WalkGrid {
             // The mover's own radius when the caller has no probe (no other creature's controller in the ray):
             // IsLocationSafe's s is the controller's +4 (0x0073DEA1), the stamp radius (0x00A62730). The ends are
             // settled where no search is under way (0x0073EB91); FanSearch is called at 0x0073ECF5.
-            let own = crate::placement::SafeProbe {
-                half: m.stamp_radius(), // the controller's +4 (0x0073DEA1: [[+0x10]+4])
-                ..Default::default()
+            let ends = match (scene, probe) {
+                (_, Some(probe)) => self.request_ends(from, to, m, rng, scene, probe),
+                (Some(_), None) => self.request_ends(from, to, m, rng, scene, &P::empty(m.stamp_radius())),
+                (None, None) => self.request_ends(from, to, m, rng, None, &m.stamp_radius()),
             };
-            let ends = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own)); // 0x0073ECF5 FanSearch
             let (start, goal, moved, starts_away) = ends;
             moved_start = moved;
             *search = Some(PathSearch {
@@ -207,23 +206,18 @@ impl WalkGrid {
             };
         };
         let (start, goal) = (s.start, s.goal);
-        let on_ground = |p: Vec2| p.extend(self.cell_height(p));
+        // The path cleared and its two ends added as waypoints, each as settled, its height its own (0x0073ED99-0x0073EDDB,
+        // `MovementPath::AddWaypoint` 0x00A62B90).
         let straight = || Answer::Path {
-            points: vec![on_ground(start), on_ground(goal)],
+            points: vec![start, goal],
             done: true,
         };
         let mut stepped = false;
-        let answer = if start.distance(goal) < 0.01 {
-            // Already there: a path of one point.
-            Answer::Path {
-                points: vec![on_ground(start)],
-                done: true,
-            }
-        } else if self.direct(start, goal, m) {
+        let answer = if self.straight_walk(start, goal, m.size, m.class, false, false) {
             straight()
         } else {
             stepped = true;
-            match s.driver.step(self, m, follower, far(goal)) {
+            match s.driver.step(self, m, follower, far(goal.xy())) {
                 Slice::Searching => Answer::Searching,
                 Slice::Partial => Answer::Path {
                     points: s.driver.smoother.points.clone(),
@@ -262,7 +256,13 @@ impl WalkGrid {
     /// A path from one point of the level to another, each point on the ground; None where nothing
     /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
     /// the last fallback: see [`WalkGrid::find_route_with`].
-    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&dyn Scene>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
+    pub fn find_path<P: Probe>(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        scene: Option<&dyn Scene<P>>,
+        rng: &mut Randoms,
+    ) -> Option<Vec<Vec3>> {
         // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
         self.find_route_with(from, to, Mover::default(), true, scene, rng)
             .filter(|r| r.barred.is_none())
@@ -272,7 +272,7 @@ impl WalkGrid {
     /// [`WalkGrid::find_route_with`] smoothed, with no level collision and a fresh random stream (the tests, the grid's
     /// own and the host's).
     pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
-        self.find_route_with(from, to, m, true, None, &mut Randoms::default())
+        self.find_route_with::<f32>(from, to, m, true, None, &mut Randoms::default())
     }
 
     /// RequestPath's calls (CCObject::RequestPath 0x0073EA80, [`WalkGrid::request`]) made one after another until the
@@ -285,21 +285,22 @@ impl WalkGrid {
     /// search's cells as they are (the survey's raw measure in doors.rs). `scene` is the level's collision, which the
     /// last fallback's physics line is cast through; none, the line is clear, as the engine's is with no physics world
     /// (0x006851D0 answers 1 when area +0x62C is null).
-    pub fn find_route_with(
+    pub fn find_route_with<P: Probe>(
         &self,
         from: Vec2,
         to: Vec2,
         m: Mover,
         smooth: bool,
-        scene: Option<&dyn Scene>,
+        scene: Option<&dyn Scene<P>>,
         rng: &mut Randoms,
     ) -> Option<Route> {
         let mut search = None;
         let (mut moved_start, mut first) = (None, None);
         let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
         for call in 1.. {
+            let (from, to) = (from.extend(self.cell_height(from)), to.extend(self.cell_height(to)));
             let request = self.request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, None, rng);
-            moved_start = moved_start.or(request.moved_start);
+            moved_start = moved_start.or(request.moved_start.map(Vec3::xy));
             match request.answer {
                 Answer::Searching => {}
                 Answer::Path { points, done } => {
@@ -341,8 +342,8 @@ impl WalkGrid {
 #[derive(Clone, Debug)]
 pub struct PathSearch {
     /// MovementPath +0x60 and +0x30: the ends settled by the call that found no search under way.
-    pub(super) start: Vec2,
-    pub(super) goal: Vec2,
+    pub(super) start: Vec3,
+    pub(super) goal: Vec3,
     /// +0x9D: the answer 1 was given (`SetFound` 0x00A62810); every later call answers 1 at once (0x0073EAFD).
     found: bool,
     /// +8, `startsAwayFromMover`: the start was not free and `FanSearch` (0x0073DF70) found the path another start
@@ -354,7 +355,7 @@ pub struct PathSearch {
 }
 
 impl PathSearch {
-    fn new(grid: &WalkGrid, start: Vec2, goal: Vec2, m: Mover, smooth: bool) -> Self {
+    fn new(grid: &WalkGrid, start: Vec3, goal: Vec3, m: Mover, smooth: bool) -> Self {
         Self {
             start,
             goal,
@@ -364,9 +365,9 @@ impl PathSearch {
             // `ColumnOfPoint` (0x00A49440) of each, the grid's padding off and a point below its base read as its first
             // row or column.
             driver: Driver::new(
-                grid.point_cell(start),
-                grid.point_cell(goal),
-                Some((start, goal)),
+                grid.point_cell(start.xy()),
+                grid.point_cell(goal.xy()),
+                Some((start.xy(), goal.xy())),
                 m,
                 smooth,
             ),
@@ -410,7 +411,7 @@ impl PathSearch {
 pub enum Answer {
     /// 4: still searching. The move update returns 0 with nothing walked or counted, and asks again on the next update.
     Searching,
-    /// 1 (`done`) or 2, 3 and 7: the path as this call leaves it, the start first (one point: already there). The move
+    /// 1 (`done`) or 2, 3 and 7: the path as this call leaves it, the start first. The move
     /// update walks it; while it is not done the search is asked again each update and the path grows.
     Path { points: Vec<Vec3>, done: bool },
     /// 1 at the head (0x0073EAFD): found by an earlier call; the path given then stands.
@@ -428,6 +429,6 @@ pub enum Answer {
 #[derive(Clone, Debug)]
 pub struct Request {
     pub answer: Answer,
-    pub moved_start: Option<Vec2>,
+    pub moved_start: Option<Vec3>,
     pub stepped: bool,
 }

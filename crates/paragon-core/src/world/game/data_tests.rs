@@ -1,10 +1,9 @@
 use super::Data;
-use super::HUMAN_SPACES;
+use super::script_test_support::assert_pop_failure;
 use super::script_test_support::resource;
 use super::script_test_support::script_run;
 use super::script_test_support::text;
 use crate::game::party::tests_support::run_with;
-use crate::math::Vec3;
 use crate::scripting::commands::names::GET_M2DA_COLUMNS;
 use crate::scripting::commands::names::GET_M2DA_FLOAT;
 use crate::scripting::commands::names::GET_M2DA_INT;
@@ -16,47 +15,6 @@ use crate::scripting::commands::names::GET_PLOT_RES_REF;
 use crate::scripting::value::Value;
 use crate::world::World;
 
-/// A host whose placeable type 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other type
-/// has any.
-struct TwoUsePoints;
-
-impl Data for TwoUsePoints {
-    fn use_points(&self, appearance: i32) -> Vec<Vec3> {
-        if appearance == 7 {
-            vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
-        } else {
-            Vec::new()
-        }
-    }
-}
-
-/// `GraphicsStructures::Object::GetUsePointNode` (0x00547FA0): an index below the count gives the node at that
-/// index, in the order the model lists them (begin + index * 4).
-#[test]
-fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
-    let points = TwoUsePoints.use_points(7);
-    assert_eq!(points.first(), Some(&Vec3::new(1.0, 2.0, 3.0)));
-    assert_eq!(points.get(1), Some(&Vec3::new(4.0, 5.0, 6.0)));
-}
-
-/// 0x00547FA0: an index at or past the count gives no node; the compare is unsigned, so no index wraps onto one.
-#[test]
-fn get_use_point_node_gives_none_at_or_past_the_count() {
-    let points = TwoUsePoints.use_points(7);
-    assert_eq!(points.get(2), None);
-    assert_eq!(points.get(3), None);
-    assert_eq!(points.get(usize::MAX), None);
-}
-
-/// 0x00547FA0: a model with no use-point list gives no node for any index, 0 included.
-#[test]
-fn get_use_point_node_gives_none_where_the_model_has_no_list() {
-    let points = TwoUsePoints.use_points(8);
-    assert_eq!(points.first(), None);
-    assert_eq!(points.get(1), None);
-    assert!(HUMAN_SPACES.use_points(7).is_empty());
-}
-
 /// GetM2DAColumns run straight on a stack holding `stack`, with table 98 of 7 columns and table 99 of none for
 /// tables where `tables`: the command's answer and the stack it leaves.
 fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
@@ -65,23 +23,23 @@ fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<V
     run_with(&mut World::default(), tables, GET_M2DA_COLUMNS, stack, 0)
 }
 
-/// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it
-/// answers (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays. 0x00654B38-0x00654B41: once
-/// the count is pushed the command answers success.
+/// GetM2DAColumns 0x00654AE0 replaces the table id with the count, or zero for a missing table.
+/// A host with no tables is the same as a host missing that id.
 #[test]
-fn get_m2da_columns_0x00654ae0_pushes_the_tables_column_count() {
-    let answer = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
-    assert_eq!(answer, (Ok(()), vec![Value::Int(5), Value::Int(7)]));
-    assert_eq!(get_m2da_columns(true, &[Value::Int(99)]).1, [Value::Int(0)]);
-}
-
-/// 0x00654B1F: no table by that id leaves the answer at 0 (0x00654AF5), which is pushed; no tables at all is the
-/// same.
-#[test]
-fn get_m2da_columns_0x00654ae0_pushes_0_where_no_table_has_the_id() {
-    for (tables, id) in [(true, 97), (true, -1), (false, 98)] {
-        let answer = get_m2da_columns(tables, &[Value::Int(id)]);
-        assert_eq!(answer, (Ok(()), vec![Value::Int(0)]), "{tables} {id}");
+fn get_m2da_columns_pushes_the_column_count_or_zero() {
+    for (tables, id, count) in [
+        (true, 98, 7),
+        (true, 99, 0),
+        (true, 97, 0),
+        (true, -1, 0),
+        (false, 98, 0),
+    ] {
+        let answer = get_m2da_columns(tables, &[Value::Int(5), Value::Int(id)]);
+        assert_eq!(
+            answer,
+            (Ok(()), vec![Value::Int(5), Value::Int(count)]),
+            "{tables} {id}"
+        );
     }
 }
 
@@ -94,7 +52,7 @@ fn get_m2da_columns_0x00654ae0_fails_and_pushes_nothing_where_the_pop_fails() {
     assert!(stack.is_empty(), "{stack:?}");
     let (answer, stack) = get_m2da_columns(true, &[Value::Int(5), Value::Float(98.0)]);
     assert!(answer.is_err());
-    assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
+    assert_eq!(stack, [Value::Int(5), Value::Float(98.0)]);
 }
 
 /// A host whose table 5 holds a cell at row 2, column `Label`, and whose table named "named" (number -1) holds
@@ -110,9 +68,12 @@ impl OneCell {
         self.asked
             .borrow_mut()
             .push((table, column.to_owned(), row, file.to_owned()));
-        match (table, column, row, file) {
-            (5, "Label", 2, _) => Some(at_5),
-            (-1, "Label", 2, "named") => Some(named),
+        if !column.eq_ignore_ascii_case("Label") {
+            return None;
+        }
+        match (table, row, file) {
+            (5, 2, _) => Some(at_5),
+            (-1, 2, "named") => Some(named),
             _ => None,
         }
     }
@@ -209,7 +170,10 @@ fn get_m2da_getters_pop_the_file_name_only_for_more_than_three() {
         let three = get_m2da(g.command, Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
         assert_eq!(three, [Value::Int(9), g.at_5.clone()], "{}", g.command);
         let args = [Value::Int(5), text("Label"), Value::Int(2), text("file")];
-        assert_eq!(get_m2da(g.command, Some(&host), &args), [Value::Int(9), g.at_5]);
+        assert_eq!(get_m2da(g.command, Some(&host), &args), [Value::Int(9), g.at_5.clone()]);
+        // Even when argc counts an extra cell, only the four defined parameters are popped.
+        let extra = [Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)];
+        assert_eq!(get_m2da_raw(g.command, &extra), (Ok(()), vec![Value::Int(1), g.at_5]));
         assert_eq!(
             *host.asked.borrow(),
             [
@@ -223,9 +187,8 @@ fn get_m2da_getters_pop_the_file_name_only_for_more_than_three() {
 }
 
 /// A pop that fails (an empty stack, an argument of the wrong type) ends the command with an error and pushes
-/// nothing. [GETM2DAINT 0x0065456D; GETM2DAFLOAT 0x00654860; GETM2DARESOURCE 0x006541DB, 0x00654230, 0x00654244,
-/// 0x00654262, the error -641 at 0x00654211; GETM2DASTRING 0x00653F7B, 0x00653FD0, 0x00653FE4, 0x00654002, the
-/// error -639 (0xFFFFFD81) at 0x00653FB1]
+/// nothing. [GETM2DAINT 0x006544F0, GETM2DAFLOAT 0x006547C0, GETM2DARESOURCE 0x00654150,
+/// GETM2DASTRING 0x00653EF0]
 #[test]
 fn get_m2da_getters_fail_and_push_nothing_where_a_pop_fails() {
     for g in getters() {
@@ -233,19 +196,16 @@ fn get_m2da_getters_fail_and_push_nothing_where_a_pop_fails() {
         assert!(answer.is_err());
         assert!(stack.is_empty(), "{stack:?}");
         // The stack holds the file first (popped last), the table last (popped first).
-        for bad in [
-            // A table that is no int.
-            [text(""), Value::Int(2), text("Label"), text("5")],
-            // A column that is no string (4, not an answer any getter's cell gives).
-            [text(""), Value::Int(2), Value::Int(4), Value::Int(5)],
-            // A row that is no int.
-            [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
-            // A file name that is no string.
-            [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
+        // Failed typed pops leave the mismatched cell in place (0x00A2F3C0 and 0x00A2F4C0).
+        for (left, bad) in [
+            (4, [text(""), Value::Int(2), text("Label"), text("5")]),
+            (3, [text(""), Value::Int(2), Value::Int(4), Value::Int(5)]),
+            (2, [text(""), Value::Float(2.0), text("Label"), Value::Int(5)]),
+            (1, [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)]),
         ] {
             let (answer, stack) = get_m2da_raw(g.command, &bad);
             assert!(answer.is_err(), "{}: {bad:?}", g.command);
-            assert!(!stack.contains(&g.at_5), "{stack:?}");
+            assert_eq!(stack, &bad[..left], "{}: {bad:?}", g.command);
         }
     }
 }
@@ -292,7 +252,7 @@ fn get_m2da_getters_trim_the_column_and_leave_its_case_to_the_hash() {
             assert_eq!(ask(kept), [Value::Int(9), g.none.clone()], "{}: {kept:?}", g.command);
         }
         for cased in ["LaBeL\t", " LABEL", "LABEL\t", "LABEL "] {
-            ask(cased);
+            assert_eq!(ask(cased), [Value::Int(9), g.at_5.clone()], "{}: {cased:?}", g.command);
         }
         assert_eq!(
             host.columns_asked(),
@@ -305,51 +265,28 @@ fn get_m2da_getters_trim_the_column_and_leave_its_case_to_the_hash() {
     }
 }
 
-/// The row popped is handed to the table's getter as it is, the row's ID. [GETM2DAINT 0x00654658, the getter's slot
-/// +0x28; GETM2DAFLOAT 0x0065492A, slot +0x24; GETM2DASTRING 0x00654088, slot +0x20]
-#[test]
-fn get_m2da_getters_hand_the_row_on_as_popped() {
-    for g in getters() {
-        let host = OneCell::default();
-        get_m2da(g.command, Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
-        assert_eq!(host.asked.borrow()[0].2, 40, "{}", g.command);
-    }
-}
-
-/// The cell is pushed as the getter's type (a resource is no string: StackPushResource 0x00A2D890, cell type 0x60),
-/// one value, the four arguments gone and the cell beneath kept, and the command answers success (0), a cell found
-/// or not. [GETM2DAINT 0x00654687; GETM2DAFLOAT 0x0065495C, 0x006549A2; GETM2DARESOURCE 0x00654309, 0x00654316,
-/// 0x00654382; GETM2DASTRING 0x006540B7, 0x00654123]
-#[test]
-fn get_m2da_getters_push_the_cell_as_their_type_and_succeed() {
-    for g in getters() {
-        let found = get_m2da_raw(
-            g.command,
-            &[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)],
-        );
-        assert_eq!(found, (Ok(()), vec![Value::Int(1), g.at_5]));
-        let none = get_m2da_raw(g.command, &[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
-        assert_eq!(none, (Ok(()), vec![g.none]));
-    }
-}
-
-/// The answer starts empty (0, 0.0, ""), so no table, no row or no column pushes it; with no rules loaded the
-/// lookup is skipped, not the push. [GETM2DAINT 0x00654548, 0x0065460E; GETM2DAFLOAT 0x00654807, 0x006548E0;
-/// GETM2DARESOURCE 0x00654298, the result constructed empty at 0x006541A4; GETM2DASTRING 0x0065403B, the result
-/// constructed empty at 0x00653F44, no rules loaded the `JZ` at 0x0065400F]
+/// GETM2DAINT 0x006544F0, GETM2DAFLOAT 0x006547C0, GETM2DARESOURCE 0x00654150 and
+/// GETM2DASTRING 0x00653EF0 pass the row ID through, and return one typed default on a miss.
+/// The no-table host models an empty store.
 #[test]
 fn get_m2da_getters_push_the_empty_answer_for_no_table_or_cell() {
     for g in getters() {
-        let host = OneCell::default();
-        for args in [
-            [Value::Int(6), text("Label"), Value::Int(2), text("")],
-            [Value::Int(-1), text("Label"), Value::Int(2), text("other")],
-            [Value::Int(5), text("Label"), Value::Int(3), text("")],
-            [Value::Int(5), text("Name"), Value::Int(2), text("")],
+        for (table, column, row, file) in [
+            (6, "Label", 2, ""),
+            (-1, "Label", 2, "other"),
+            (5, "Label", 3, ""),
+            (5, "Name", 2, ""),
         ] {
+            let host = OneCell::default();
+            let args = [Value::Int(table), text(column), Value::Int(row), text(file)];
             let answer = get_m2da(g.command, Some(&host), &args);
             assert_eq!(answer, [Value::Int(9), g.none.clone()], "{}: {args:?}", g.command);
+            assert_eq!(*host.asked.borrow(), [(table, column.to_owned(), row, file.to_owned())]);
         }
+        let host = OneCell::default();
+        let missing = get_m2da(g.command, Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
+        assert_eq!(missing, [Value::Int(9), g.none.clone()]);
+        assert_eq!(host.asked.borrow()[0].2, 40, "{}", g.command);
         let no_tables = get_m2da(g.command, None, &[Value::Int(5), text("Label"), Value::Int(2)]);
         assert_eq!(no_tables, [Value::Int(9), g.none]);
     }
@@ -387,133 +324,90 @@ fn plot_command(command: u16, args: &[Value], plots: bool) -> (bool, Vec<Value>)
     script_run(&mut world, None, command, &cells, args.len() as u8)
 }
 
-fn get_plot_res_ref(plot: &str) -> (bool, Vec<Value>) {
-    plot_command(GET_PLOT_RES_REF, &[text(plot)], true)
+/// GetPlotResRef 0x0065FD30 and GetPlotName 0x00660390 each pop a key for FindPlot
+/// (0x0075E850, exact GUID or resref). Their defaults are an empty string and strref -1.
+#[test]
+fn plot_getters_resolve_exact_guids_and_resrefs() {
+    for (key, plots, resref, id) in [
+        ("plt_bears", true, "plt_bears", 500),
+        ("0123ABCD", true, "plt_bears", 500),
+        ("plt_wolves", true, "", -1),
+        ("PLT_BEARS", true, "", -1),
+        ("0123abcd", true, "", -1),
+        ("plt_bears", false, "", -1),
+    ] {
+        for (command, expected) in [(GET_PLOT_RES_REF, text(resref)), (GET_PLOT_ENTRY_NAME, Value::Int(id))] {
+            assert_eq!(
+                plot_command(command, &[text(key)], plots),
+                (true, vec![Value::Int(7), expected]),
+                "{command} {key} plots={plots}"
+            );
+        }
+    }
 }
 
-/// GetPlotResRef 0x0065FD30: 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
-/// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0);
-/// 0x0075E850 takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
+/// GetPlotFlagName 0x0065FFB0 pops the plot key and then the flag id. FindFlagStruct
+/// (0x0075C250) matches by id even for a defined flag (128 and up).
 #[test]
-fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_resref_or_guid() {
-    for name in ["plt_bears", "0123ABCD"] {
+fn get_plot_flag_name_finds_the_flag_by_id_or_returns_empty() {
+    for (plot, flag, expected) in [
+        ("plt_bears", 3, "BEARS_MET"),
+        ("plt_bears", 130, "BEARS_DEAD"),
+        ("plt_bears", 7, "BEARS_FLED"),
+        ("0123ABCD", 3, "BEARS_MET"),
+        ("0123ABCD", 130, "BEARS_DEAD"),
+        ("0123ABCD", 7, "BEARS_FLED"),
+        ("plt_bears", 4, ""),
+        ("plt_bears", 0, ""),
+        ("plt_bears", -1, ""),
+        ("plt_wolves", 3, ""),
+        ("PLT_BEARS", 3, ""),
+    ] {
         assert_eq!(
-            get_plot_res_ref(name),
-            (true, vec![Value::Int(7), text("plt_bears")]),
-            "{name}"
+            plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(flag), text(plot)], true),
+            (true, vec![Value::Int(7), text(expected)]),
+            "{plot} {flag}"
         );
-    }
-}
-
-/// 0x0065FDA2: a name no plot has (FindPlot's compares are exact, case included) leaves the empty string, pushed.
-/// 0x0065FDB9/0x0065FDC3: with no plot manager the lookup is skipped, not the push: the empty string.
-#[test]
-fn get_plot_res_ref_0x0065fd30_answers_empty_for_a_plot_not_found_or_no_plots() {
-    for name in ["plt_wolves", "PLT_BEARS", "0123abcd"] {
-        assert_eq!(get_plot_res_ref(name), (true, vec![Value::Int(7), text("")]), "{name}");
-    }
-    let no_plots = plot_command(GET_PLOT_RES_REF, &[text("plt_bears")], false);
-    assert_eq!(no_plots, (true, vec![Value::Int(7), text("")]));
-}
-
-/// 0x0065FD94: an argument that is not a string fails the pop, and the command fails with nothing pushed.
-#[test]
-fn get_plot_res_ref_0x0065fd30_fails_without_a_string() {
-    let (run, stack) = plot_command(GET_PLOT_RES_REF, &[Value::Int(3)], true);
-    assert!(!run);
-    assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
-}
-
-/// GetPlotFlagName(strPlot, nFlag) as a script calls it: the flag pushed first, the plot last.
-fn get_plot_flag_name(plot: &str, flag: i32) -> Value {
-    let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(flag), text(plot)], true);
-    assert!(run);
-    let [Value::Int(7), name] = stack.as_slice() else {
-        panic!("{stack:?}");
-    };
-    name.clone()
-}
-
-/// GetPlotFlagName 0x0065FFB0: 0x0065FFFA pops the plot string first, 0x00660029 the flag int second; one string is
-/// pushed over the cell beneath. 0x0075C600 over FindFlagStruct 0x0075C250: the name of the flag whose id is asked,
-/// wherever it is in the list, a defined flag (128 and up) as well as a stored one; FindPlot 0x0075E850: the plot
-/// named by its GUID answers as when named by its resref.
-#[test]
-fn get_plot_flag_name_0x0065ffb0_answers_the_name_of_the_flag_with_that_id() {
-    for plot in ["plt_bears", "0123ABCD"] {
-        assert_eq!(get_plot_flag_name(plot, 3), text("BEARS_MET"));
-        assert_eq!(get_plot_flag_name(plot, 130), text("BEARS_DEAD"));
-        assert_eq!(get_plot_flag_name(plot, 7), text("BEARS_FLED"));
-    }
-}
-
-/// 0x0075C655: a flag id the plot does not list answers "". 0x0075F47E: a plot not found (FindPlot's compares
-/// exact, case included) leaves the empty string. 0x0066004D/0x00660057: with no plot manager the lookup is
-/// skipped, not the push.
-#[test]
-fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_flag_or_plot_not_found() {
-    for flag in [4, 0, -1] {
-        assert_eq!(get_plot_flag_name("plt_bears", flag), text(""), "{flag}");
-    }
-    for plot in ["plt_wolves", "PLT_BEARS"] {
-        assert_eq!(get_plot_flag_name(plot, 3), text(""), "{plot}");
     }
     let no_plots = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(3), text("plt_bears")], false);
     assert_eq!(no_plots, (true, vec![Value::Int(7), text("")]));
 }
 
-/// 0x00660014 (and 0x00660030 to it): a plot that is not a string or a flag that is not an int fails the command
-/// with nothing pushed.
+/// GetPlotResRef (0x0065FD30), GetPlotName (0x00660390) and GetPlotFlagName (0x0065FFB0)
+/// each require a party before looking in its plot manager. Loaded data alone is insufficient.
 #[test]
-fn get_plot_flag_name_0x0065ffb0_fails_without_a_string_and_an_int() {
-    let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[Value::Int(3), Value::Int(5)], true);
-    assert!(!run);
-    assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
-    let (run, stack) = plot_command(GET_PLOT_FLAG_NAME, &[text("x"), text("plt_bears")], true);
-    assert!(!run);
-    assert!(
-        !stack.iter().any(|v| *v == text("") || *v == text("BEARS_MET")),
-        "{stack:?}"
+fn plot_getters_require_a_party_even_with_loaded_plots() {
+    let mut world = World::default();
+    one_plot().enter(&mut world);
+    world.destroy(world.party());
+    let key = text("plt_bears");
+    let names = [
+        script_run(&mut world, None, GET_PLOT_RES_REF, std::slice::from_ref(&key), 1),
+        script_run(&mut world, None, GET_PLOT_ENTRY_NAME, std::slice::from_ref(&key), 1),
+        script_run(&mut world, None, GET_PLOT_FLAG_NAME, &[Value::Int(3), key], 2),
+    ];
+    assert_eq!(
+        names,
+        [
+            (true, vec![text("")]),
+            (true, vec![Value::Int(-1)]),
+            (true, vec![text("")])
+        ]
     );
 }
 
-fn get_plot_name(plot: &str) -> (bool, Vec<Value>) {
-    plot_command(GET_PLOT_ENTRY_NAME, &[text(plot)], true)
-}
-
-/// GetPlotName (GET_PLOT_ENTRY_NAME) 0x00660390: 0x006603DD pops the one string, 0x00660462 pushes one int; the
-/// cell beneath stays. 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430),
-/// the plot named by resref; FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same
-/// id.
+/// GetPlotResRef 0x0065FD30, GetPlotName 0x00660390 and GetPlotFlagName 0x0065FFB0
+/// fail before pushing an answer if the plot key or flag has the wrong type.
 #[test]
-fn get_plot_name_0x00660390_answers_the_plot_names_id_by_resref_or_guid() {
-    for name in ["plt_bears", "0123ABCD"] {
-        assert_eq!(
-            get_plot_name(name),
-            (true, vec![Value::Int(7), Value::Int(500)]),
-            "{name}"
-        );
+fn plot_getters_abort_on_bad_argument_types() {
+    let mut world = World::default();
+    one_plot().enter(&mut world);
+    for (command, args, remaining) in [
+        (GET_PLOT_RES_REF, vec![Value::Int(3)], 1),
+        (GET_PLOT_ENTRY_NAME, vec![Value::Float(1.0)], 1),
+        (GET_PLOT_FLAG_NAME, vec![Value::Int(3), Value::Int(5)], 2),
+        (GET_PLOT_FLAG_NAME, vec![text("x"), text("plt_bears")], 1),
+    ] {
+        assert_pop_failure(&mut world, None, command, &args, remaining);
     }
-}
-
-/// 0x0075EDAE: a plot not found (the compares exact, case included) leaves the default LocString, id -1.
-/// 0x0066041C/0x00660426: with no plot manager the lookup is skipped, not the push: -1.
-#[test]
-fn get_plot_name_0x00660390_answers_minus_one_for_a_plot_not_found_or_no_plots() {
-    for name in ["plt_wolves", "PLT_BEARS", "0123abcd"] {
-        assert_eq!(get_plot_name(name).1[1], Value::Int(-1), "{name}");
-    }
-    let no_plots = plot_command(GET_PLOT_ENTRY_NAME, &[text("plt_bears")], false);
-    assert_eq!(no_plots, (true, vec![Value::Int(7), Value::Int(-1)]));
-}
-
-/// 0x006603F7: an argument that is not a string fails the command, nothing pushed.
-#[test]
-fn get_plot_name_0x00660390_fails_without_a_string() {
-    let (run, stack) = plot_command(GET_PLOT_ENTRY_NAME, &[Value::Float(1.0)], true);
-    assert!(!run);
-    assert!(
-        !stack.contains(&Value::Int(500)) && !stack.contains(&Value::Int(-1)),
-        "{stack:?}"
-    );
 }

@@ -38,8 +38,9 @@ pub use constants::{
 };
 pub use controller::{CameraController, Told};
 pub use projection::{
-    contains_point_with_margin, edge_pan, from_spherical, get_roof_cutoff_height, get_view_blend, on_screen,
-    party_height, substeps, to_spherical, turn_behind, wheel_notch,
+    contains_point_with_margin, edge_pan, from_spherical, get_roof_cutoff_height, get_view_blend,
+    is_camera_above_roof_cutoff, is_object_on_screen, on_screen, party_height, substeps, to_spherical, turn_behind,
+    viewport_pixel, wheel_notch,
 };
 pub use types::{Frame, Input, Member, Options, Party, Sweeps, Target};
 
@@ -55,12 +56,9 @@ pub(crate) use paragon_math::math::Vec2;
 pub(crate) use paragon_math::math::Vec3;
 pub(crate) use projection::ScreenProjector;
 
-#[cfg(test)]
-pub(crate) use constants::PARTY_MARGIN;
-
-/// A frame of the explore and combat modes' camera (`GameModeExplore::UpdateCamera` 0x0070B6C0, which combat inherits):
-/// `CameraControllerExplore::Update` (0x007714B0), then `CameraRig::Update` (0x006C4C60), whose tactical sphere test
-/// flags the controller. So the rig eases the zoom and runs the lag after the controller's whole update, on the rates
+/// `GameModeExplore::UpdateCamera` (0x0070B6C0, which combat inherits), a frame of the explore and combat modes'
+/// camera: `CameraControllerExplore::Update` (0x007714B0), then `CameraRig::Update` (0x006C4C60), whose tactical sphere
+/// test flags the controller. So the rig eases the zoom and runs the lag after the controller's whole update, on the rates
 /// and the records the controller just handed it.
 pub fn update(controller: &mut CameraController, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
     let told = controller.update(rig, frame, dt);

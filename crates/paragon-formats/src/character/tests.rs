@@ -90,15 +90,21 @@ fn push_list(lists: &mut Vec<u8>, items: &[u32]) -> u32 {
 
 #[test]
 fn slot_mapping_and_model_kind_helpers() {
-    assert_eq!(slot_of(INVENTORY_MAIN), Some(Slot::Main));
-    assert_eq!(slot_of(INVENTORY_OFFHAND), Some(Slot::Offhand));
-    assert_eq!(slot_of(INVENTORY_AMMO), Some(Slot::Offhand));
-    assert_eq!(slot_of(INVENTORY_CHEST), Some(Slot::Chest));
-    assert_eq!(slot_of(INVENTORY_HEAD), Some(Slot::Helmet));
-    assert_eq!(slot_of(INVENTORY_BOOTS), Some(Slot::Boots));
-    assert_eq!(slot_of(INVENTORY_GLOVES), Some(Slot::Gloves));
-    assert_eq!(slot_of(INVENTORY_CLOAK), Some(Slot::Cloak));
-    assert_eq!(slot_of(9), None);
+    // CAppearance::SlotOfInventorySlot (0x007480D0), indexed by the actual Equip_ItemList struct ID.
+    for (id, slot) in [
+        (0, Some(Slot::Main)),
+        (1, Some(Slot::Offhand)),
+        (2, Some(Slot::Offhand)), // ranged ammo
+        (3, None),
+        (4, Some(Slot::Chest)),
+        (5, Some(Slot::Helmet)),
+        (6, Some(Slot::Boots)),
+        (7, Some(Slot::Gloves)),
+        (8, Some(Slot::Cloak)),
+        (9, None),
+    ] {
+        assert_eq!(slot_of(id), slot, "inventory slot {id}");
+    }
 
     assert_eq!(model_kind("S"), 1);
     assert_eq!(model_kind("w"), 2);
@@ -210,7 +216,7 @@ fn reads_utc_template_and_uti_item() {
     assert_eq!(tmpl.head_morph, "hm_hero.mor");
     assert_eq!(tmpl.eyes_color, 3);
     assert_eq!(tmpl.skin_tint, 1);
-    assert_eq!(tmpl.head_rows, [4, NO_ROW, 7, NO_ROW, NO_ROW, NO_ROW]);
+    assert_eq!(tmpl.head_rows, [4, 0xff, 7, 0xff, 0xff, 0xff]);
     assert_eq!(
         tmpl.equipment,
         vec![Equipped {

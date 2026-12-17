@@ -21,23 +21,28 @@ def diff(path, lines):
 
 
 class Rules(unittest.TestCase):
-    def test_plain_code_passes(self):
-        self.assertEqual(found(diff("crates/core/src/a.rs", ["+fn f() {}", "-fn g() {}"])), [])
-
     def test_touching_the_checks_fails(self):
-        for path in ("tools/chain/lint.py", "tools/chain/gate.sh", "tools/chain/rules.py", "crates/core/clippy.toml"):
-            self.assertEqual(len(found(diff(path, ["+x"]))), 1, path)
+        for path in ("tools/chain/lint.py", "tools/chain/gate.sh", "tools/chain/rules.py",
+                     "tools/chain/train_pick.py", "crates/core/clippy.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(found(diff(path, ["+x"])), ["touches " + path])
 
-    def test_adding_a_suppression_fails_and_moving_one_does_not(self):
-        added = diff("crates/core/src/a.rs", ["+#[allow(clippy::needless_range_loop)]", "+fn f() {}"])
-        self.assertEqual(len(found(added)), 1)
-        self.assertEqual(len(found(diff("crates/core/src/a.rs", ['+#[expect(dead_code, reason = "x")]']))), 1)
-        self.assertEqual(len(found(diff("crates/core/src/a.rs", ['+#[cfg_attr(test, allow(dead_code))]']))), 1)
-        moved = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "-fn f() {}"]) + \
+    def test_only_new_or_widened_suppressions_fail(self):
+        path = "crates/core/src/a.rs"
+        cases = [
+            (["+fn f() {}", "-fn g() {}"], None),
+            (["+#[allow(clippy::needless_range_loop)]", "+fn f() {}"], "#[allow(clippy::needless_range_loop)]"),
+            (['+#[expect(dead_code, reason = "x")]'], '#[expect(dead_code, reason = "x")]'),
+            (["+#[cfg_attr(test, allow(dead_code))]"], "#[cfg_attr(test, allow(dead_code))]"),
+            (["-#[allow(dead_code)]", "+#[allow(dead_code, unused)]"], "#[allow(dead_code, unused)]"),
+        ]
+        for lines, added in cases:
+            with self.subTest(lines=lines):
+                expected = [f"adds {added} in {path}"] if added else []
+                self.assertEqual(found(diff(path, lines)), expected)
+        moved = diff(path, ["-#[allow(dead_code)]", "-fn f() {}"]) + \
             diff("crates/core/src/b.rs", ["+#[allow(dead_code)]", "+fn f() {}"])
         self.assertEqual(found(moved), [])
-        widened = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "+#[allow(dead_code, unused)]"])
-        self.assertEqual(len(found(widened)), 1)
 
     def test_a_suppressions_reason_names_its_file_so_a_trains_blame_finds_the_batch(self):
         import train_pick

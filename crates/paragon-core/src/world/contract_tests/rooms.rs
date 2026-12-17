@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::world::rooms::RoomSeen::{InView, NeverSeen, SeenBefore};
-use crate::world::rooms::{DARK_HIDDEN, DARK_SEEN_BEFORE};
+// CRoom::StartDarknessFade (0x005D2150), darkness targets and duration at 0x00B58750 and 0x00AFFFAC.
+const DARK_SEEN_BEFORE: f32 = 0.7;
+const DARK_HIDDEN: f32 = 1.0;
+const FADE_SECONDS: f32 = 0.7;
 
 /// When the area's rooms are worked out, the area shall immediately show a room the party sees through no blocking door
 /// at darkness 0, one seen before at 0.7, and hide one never seen. [`CCArea::RoomsSeen` 0x006886F0, the pair test
@@ -171,8 +174,8 @@ fn the_rooms_ever_seen_grow_by_the_rooms_in_view_once_each() {
         "an object in a room never seen is not drawn"
     );
     assert!(
-        !rooms.unseen(Some((1, 3)), || None),
-        "a door between a seen room and another is"
+        !rooms.unseen(Some((1, 3)), || Some(3)),
+        "a door visible from room 1 stays drawn even if the floor hit is in unseen room 3"
     );
 }
 
@@ -221,10 +224,9 @@ struct Fade {
 
 /// When the area's rooms are worked out after the load, the area shall immediately restart each room's fade toward 1
 /// never seen, 0.7 seen before or 0 in view, reached 0.7 s on by a sine ease. [`CRoom::SetSeen` 0x005D2210 at
-/// 0x00688944, 0x0068897D; `StartDarknessFade` 0x005D2150; `UpdateDarkness` 0x005D2DF0; 0x00B03AA8]
+/// 0x00688944, 0x0068897D; `StartDarknessFade` 0x005D2150; `UpdateDarkness` 0x005D2DF0; 0x00AFFFAC]
 #[test]
 fn every_rooms_fade_restarts_toward_its_states_darkness_over_0_7_seconds() {
-    use crate::world::rooms::FADE_SECONDS;
     #[rustfmt::skip]
     let rows = [
         Fade { name: "into view from black", party: &[2], room: 2, to: 0.0 },
@@ -270,38 +272,27 @@ fn every_rooms_fade_restarts_toward_its_states_darkness_over_0_7_seconds() {
     );
 }
 
-/// When the area's rooms are first worked out, as it loads, the area shall immediately set each room at its state's
-/// darkness, and fade at the later ones. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0 runs the first `RoomsSeen` in
-/// game mode 9; `StartDarknessFade` 0x005D2150]
+/// The first `RoomsSeen` runs during `AreaLoadSteps` (0x006C8EF0). `StartDarknessFade`
+/// (0x005D2150) applies targets immediately during loading, even on a later update.
 #[test]
-fn the_first_working_out_sets_the_darkness_at_once_and_the_later_ones_fade() {
-    let (mut w, _, a, _) = two_areas();
-    let mut rooms = layout(&[(1, &[]), (2, &[])], &[]);
-    rooms_update(&mut w, a, &mut rooms, &[1], false);
-    assert_eq!((fade_of(&rooms, 1).3, fade_of(&rooms, 2).3), (0.0, DARK_HIDDEN));
-    fades(&mut rooms, 0.0);
-    rooms_update(&mut w, a, &mut rooms, &[2], false);
-    assert_eq!(
-        (fade_of(&rooms, 1), fade_of(&rooms, 2)),
-        ((0.0, DARK_SEEN_BEFORE, 0.0, 0.0), (DARK_HIDDEN, 0.0, 0.0, DARK_HIDDEN))
-    );
-}
-
-/// While the game mode is loading (9), the area shall immediately set each room it works out at its state's darkness,
-/// whichever working-out it is. [`CRoom::StartDarknessFade` 0x005D2150: no fade where `GetGameMode() == 9`]
-#[test]
-fn a_working_out_while_loading_sets_the_darkness_at_once() {
-    let (mut w, _, a, _) = two_areas();
-    let mut rooms = layout(&[(1, &[]), (2, &[])], &[]);
-    rooms_update(&mut w, a, &mut rooms, &[1], false);
-    fades(&mut rooms, 0.0);
-    in_mode(&mut w, crate::gui::GameMode::Loading);
-    rooms_update(&mut w, a, &mut rooms, &[2], false);
-    assert_eq!(
-        (fade_of(&rooms, 1).3, fade_of(&rooms, 2).3),
-        (DARK_SEEN_BEFORE, 0.0),
-        "the second working-out, in mode 9"
-    );
+fn room_darkness_is_immediate_during_loading_and_fades_in_play() {
+    use crate::gui::GameMode;
+    for (mode, levels) in [(GameMode::Explore, (0.0, 1.0)), (GameMode::Loading, (0.7, 0.0))] {
+        let (mut w, _, a, _) = two_areas();
+        let mut rooms = layout(&[(1, &[]), (2, &[])], &[]);
+        rooms_update(&mut w, a, &mut rooms, &[1], false);
+        assert_eq!((fade_of(&rooms, 1).3, fade_of(&rooms, 2).3), (0.0, 1.0));
+        fades(&mut rooms, 0.0);
+        in_mode(&mut w, mode);
+        rooms_update(&mut w, a, &mut rooms, &[2], false);
+        assert_eq!((darkness(&rooms, 1), darkness(&rooms, 2)), levels, "{mode:?}");
+        if mode == GameMode::Explore {
+            assert_eq!(
+                (fade_of(&rooms, 1), fade_of(&rooms, 2)),
+                ((0.0, 0.7, 0.0, 0.0), (1.0, 0.0, 0.0, 1.0))
+            );
+        }
+    }
 }
 
 /// A row of a room shown: its darkness, and whether the host shows it.
@@ -315,8 +306,6 @@ struct ShownRow {
 /// 0x005D2360; `CRoom::UpdateDarkness` 0x005D2DF0]
 #[test]
 fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
-    use crate::world::rooms::FADE_SECONDS;
-
     #[rustfmt::skip]
     let rows = [
         ShownRow { name: "in view", darkness: 0.0, shown: true },
@@ -345,13 +334,13 @@ fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
     rooms_update(&mut w, a, &mut rooms, &[2], false);
     fades(&mut rooms, 0.0);
     rooms_update(&mut w, a, &mut rooms, &[1], false);
-    fades(&mut rooms, 0.0);
+    fades(&mut rooms, FADE_SECONDS);
     assert_eq!(
         rooms.darkness_of_room(Some(crate::world::rooms::LAYOUT_CHUNK)),
         Some(0.0),
         "the layout chunk is never dark"
     );
-    assert_eq!(rooms.darkness_of_room(Some(2)), Some(darkness(&rooms, 2)));
+    assert_eq!(rooms.darkness_of_room(Some(2)), Some(0.7));
     assert_eq!(rooms.darkness_of_room(None), None, "no room");
     assert_eq!(rooms.state_of(1).map(crate::world::rooms::is_room_in_view), Some(true));
     assert_eq!(
@@ -395,7 +384,6 @@ fn a_cut_shows_every_room_once_and_keeps_the_rooms_ever_seen() {
 /// 0x0067C980]
 #[test]
 fn after_a_cut_the_rooms_are_worked_out_again_fading_from_zero() {
-    use crate::world::rooms::FADE_SECONDS;
     let (mut w, _, a, _) = two_areas();
     let mut rooms = layout(&[(1, &[]), (2, &[])], &[]);
     rooms_update(&mut w, a, &mut rooms, &[1], false);

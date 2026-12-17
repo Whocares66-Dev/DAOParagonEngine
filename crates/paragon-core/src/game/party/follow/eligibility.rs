@@ -137,12 +137,7 @@ pub(crate) fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     if !world.creature(follower).is_some_and(|c| c.combat.state().is_out()) {
         return;
     }
-    // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²
-    // then + z² (0x007604A5-0x007604B3), the sum stored as a float (0x007604B5) before its root (`_CIsqrt` 0x008E6240),
-    // itself stored as a float (0x007604C2), as `distance_2d` takes its two.
-    let [dx, dy, dz] = (l.position - o_place.position).to_array().map(f64::from);
-    let sum = (dx * dx + dy * dy + dz * dz) as f32;
-    let d = f64::from(sum).sqrt() as f32;
+    let d = l.position.distance(o_place.position); // 0x00760491..0x007604C2
     if d > CATCH_UP_FROM && !world.party_state().on_screen.contains(&follower) {
         world
             .party_state_mut()

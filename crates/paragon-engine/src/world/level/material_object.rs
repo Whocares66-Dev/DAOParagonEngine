@@ -7,7 +7,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_assets::{Index, Mao, Materials};
+use paragon_assets::{Index, Materials};
 use paragon_core::rendering::material_instance::{TextureRequest, add_texture_request};
 use paragon_core::rendering::texture_manager::MISSING_TEXTURE;
 use std::sync::Arc;
@@ -203,21 +203,13 @@ fn load_material_object(install: &Index, definitions: &Materials, key: &str) -> 
 
 fn build_material_object(install: &Index, definitions: &Materials, key: &str) -> CachedMaterial {
     let mut missing = Vec::new();
-    // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
-    // `material_object_resource`).
-    let Some(resource) = paragon_core::rendering::material_instance::material_object_resource(key, |n| install.has(n))
-    else {
+    let Some(parsed) = crate::render::material::read_mao(install, key) else {
         missing.push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
         return CachedMaterial {
             resolution: MaterialResolution::Missing,
             missing,
         };
     };
-    let bytes = install.read(&resource);
-    let parsed = bytes
-        .as_ref()
-        .map_err(ToString::to_string)
-        .and_then(|bytes| Mao::parse(bytes).map_err(|e| e.to_string()));
     match parsed {
         Ok(mao) => {
             let definition = mao.material().to_ascii_lowercase();

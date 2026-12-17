@@ -32,7 +32,7 @@
 //! # Open list
 //!
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
-//! none of them is a test until it is settled.
+//! confirmed differences have ignored tests.
 //!
 //! 1. The interface's mirror of a creature's properties: the exe copies a property's base, current, total and modifier
 //!    into its `CCreatureAttribute` only in `CCCreature::AIUpdate` (0x006BD4D0, `RefreshCreatureAttributes` 0x0071E300
@@ -41,9 +41,8 @@
 //!    values as of the last refresh, one client update behind a write. Paragon reads the properties at once, and
 //!    refreshes the shown level in the per-frame update (`refresh_shown_level`, game/creature_update.rs, from
 //!    `client_update`), which `frame::update_creatures` does not run.
-//!    properties::the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps states which fields, and
-//!    tracking::the_leader_tracks_a_trackable_creature_by_its_shown_level both readings (shown, never shown); the lag
-//!    is no requirement until it is measured in the running game.
+//!    mirror::the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps checks the fields. The tracking tests
+//!    distinguish the quarry's shown level from the party's. The latter still needs a fix in UpdateSurvival.
 //! 2. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
 //!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
 //!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
@@ -336,9 +335,7 @@ pub(super) fn carried(w: &mut World, holder: u32, plot: bool) -> u32 {
     let data = w.item_mut(item).unwrap();
     data.plot = plot;
     data.droppable = false;
-    data.owner = holder;
-    let pack = w.pack_of(holder);
-    w.holdings_mut(pack).unwrap().inventory.push(item);
+    crate::game::items::inventory::put_in(&mut crate::scripting::delivery::functions(w).game, holder, item);
     item
 }
 
@@ -375,24 +372,12 @@ pub(super) fn locked_quickbar(w: &mut World, c: u32) {
     w.interface_mut().quickbars.insert(c, bar);
 }
 
-/// A creature at the origin of `area`, as [`creature`] makes it: whether it is a humanoid is its appearance's
-/// (`CAppearance::IsCombatHumanoid` 0x0069F030), which nothing stores on the creature.
-pub(super) fn humanoid(w: &mut World, area: u32) -> u32 {
-    creature(w, area, 0, Vec3::ZERO)
-}
-
 /// An item in `c`'s main hand (equipment slot 0), as its equip leaves it.
 pub(super) fn in_hand(w: &mut World, c: u32) -> u32 {
     let area = w.place(c).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     w.holdings_mut(c).unwrap().equipped.insert(0, item);
     item
-}
-
-/// An area as its `.are` loads it, tagged `tag`, its `Name` the strref `name` or none.
-pub(super) fn named_area(w: &mut World, tag: &str, name: Option<i32>) -> u32 {
-    use crate::world::state::script_variables::Locals;
-    crate::world::area::add_area_object(w, None, tag, "", Locals::default(), name)
 }
 
 /// `GetCreatureProperty(c, p, kind)`.
@@ -527,7 +512,7 @@ pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::T
     /// globals.gda's row of STEALTH_CHECK_INTERVAL_MS.
     const STEALTH_INTERVAL_ROW: i32 = 11;
     let mut t = crate::test_support::TableRows::default()
-        .int(1, "AbilityType", 100_052, 1)
+        .int(1, "AbilityType", 100_052, 3)
         .float(134, "PrimaryRange", 16, 71.0);
     for (row, range, detect, stealth) in [(1, 60, -2, 0), (2, 72, 0, 0), (3, 85, 2, 0), (4, 100, 10_000, 1)] {
         t = t
@@ -546,9 +531,12 @@ pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::T
 pub(super) fn learn(w: &mut World, c: u32, level: f32, abilities: &[i32]) {
     set(w, c, LEVEL, BASE, level);
     let o = w.abilities_mut(c).unwrap();
+    // UpdateSurvival passes an explicit type 3 to HasAbility (0x0071BEC0) for both skills.
     for a in abilities.iter().copied() {
-        o.give(crate::game::abilities::held::AbilityType::Talent, a);
+        o.give(crate::game::abilities::held::AbilityType::Skill, a);
     }
+    // UpdateSurvival (0x00631F30) reads Attributes[15] as of RefreshCreatureAttributes (0x0071E300).
+    crate::game::creature_update::refresh_shown_level(w, c);
     crate::game::combat::perception::refresh_survival(w, &tables(None));
 }
 
@@ -948,13 +936,6 @@ pub(super) fn places() -> Places {
     }
 }
 
-impl Places {
-    /// One script command run by `c`: what it left on the stack.
-    pub(super) fn cmd(&mut self, command: u16, args: &[Value]) -> Vec<Value> {
-        call(&mut self.w, self.c, command, args)
-    }
-}
-
 /// A world with a plate trigger over (-1..1, -1..1) in its area and a living, active creature at `at`, its trigger set
 /// empty: (world, area, trigger, creature).
 pub(super) fn plate(at: Vec3) -> (World, u32, u32, u32) {
@@ -1054,17 +1035,6 @@ pub(super) fn creature_in_two_areas() -> (World, u32, u32, u32) {
     let c = w.add(ObjectType::Creature, "c", "c", here, Vec3::ZERO);
     w.set_dead_for_test(c, false);
     (w, c, here, there)
-}
-
-/// A creature of `places` with a PlayAnimation under way: a command only a hard clear ends.
-pub(super) fn playing(p: &mut Places) -> u32 {
-    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_PLAY_ANIMATION};
-    let c = p.c;
-    let play = p.cmd(COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
-    p.cmd(ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
-    p.w.start_next(c, &crate::game::NoTables);
-    assert!(p.w.orders(c).unwrap().current.is_some());
-    c
 }
 
 mod body_bag;

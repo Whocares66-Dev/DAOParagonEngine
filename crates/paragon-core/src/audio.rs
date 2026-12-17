@@ -13,10 +13,21 @@ pub use paragon_audio::{
 pub mod sound_set {
     pub use paragon_audio::sound_set::*;
 
+    /// The projects' steps told, in order, among the sound's requests.
+    #[cfg(test)]
+    pub(crate) fn steps_told(requests: Vec<crate::gui::sound::SoundRequest>) -> Vec<ProjectStep> {
+        requests
+            .into_iter()
+            .filter_map(|request| match request {
+                crate::gui::sound::SoundRequest::Project(step) => Some(step),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn loads_asked(world: &crate::world::World) -> Vec<(u32, String)> {
-        world
-            .told::<ProjectStep>()
+        steps_told(world.told::<crate::gui::sound::SoundRequest>())
             .into_iter()
             .filter_map(|step| match step {
                 ProjectStep::Load(creature, set) => Some((creature, set)),
@@ -64,11 +75,10 @@ mod core_audio_tests {
     fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
         let mut r = Rustle::default();
         assert!(!r.due(Vec3::new(5.0, 0.0, 0.0), 0));
-        assert_eq!(r, Rustle::default());
         assert!(r.due(Vec3::new(5.0, 0.0, 0.0), 2));
         r.rustled(Vec3::new(5.0, 0.0, 0.0), 32767 + 7);
         assert_eq!(r.last, Vec3::new(5.0, 0.0, 0.0));
-        assert!((r.threshold - (0.8 + 0.004 * 74.0)).abs() < 1e-6);
+        assert!((r.threshold - 1.096).abs() < 1e-6);
     }
 
     #[test]

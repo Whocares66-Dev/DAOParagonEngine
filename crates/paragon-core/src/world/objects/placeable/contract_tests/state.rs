@@ -35,11 +35,7 @@ fn set_placeable_state_takes_the_object_then_the_state_and_sets_a_placeable_alon
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(set(&mut w, o, 1), [], "object {o}: the script runs on");
     }
-    assert_eq!(
-        [c, area, module].map(|o| stored(&w, o)),
-        [0; 3],
-        "nothing but a placeable holds a state"
-    );
+    assert!([c, area, module].iter().all(|&o| w.placeable(o).is_none()));
     set(&mut w, b, 2);
     assert_eq!(
         (stored(&w, a), stored(&w, b)),
@@ -108,31 +104,65 @@ fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
     assert_eq!(look(&w, p), Some(Look::Transition { from: 1, to: 3 }));
 }
 
-/// When SetPlaceableState is given a state, the placeable shall take its low 16 bits as the state: one that differs
-/// from the held state only above them names the held state and changes nothing. [ForScript_SetPlaceableState
-/// 0x0074F9D0: `CMP AX, BP` at 0x0074F9ED]
+/// ForScript_SetPlaceableState (0x0074F9D0) can change the next row without
+/// playing anything. Only an immediate change plays a non-looping destination.
 #[test]
-fn a_state_is_asked_by_its_low_sixteen_bits() {
+fn a_clipless_change_only_files_a_looping_destination() {
+    use crate::animation::play::Played;
+    use crate::animation::playing::PlayingRows;
+    use crate::world::game::PlaceableTransition;
+
+    struct States;
+    impl Data for States {
+        fn placeable_state_count(&self, _: i32) -> Option<i32> {
+            Some(3)
+        }
+        fn placeable_transition(&self, _: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+            (from == to).then_some(PlaceableTransition {
+                animation: 30 + to,
+                tree_loops: None,
+            })
+        }
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 0 && column == "Type" && row == 31).then_some(1)
+        }
+        fn animation_step_length(&self, _: &World, _: u32, _: i32) -> i32 {
+            1000
+        }
+    }
+
     let mut w = World::default();
-    let p = standing(&mut w, 1, 2);
-    for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, 0x1_0002, false);
-    assert_eq!(look(&w, p), None);
-    assert_eq!(state(&mut w, p), Value::Int(2));
+    let p = standing(&mut w, 1, 0);
+    let rows = w.insert_part(p, PlayingRows::default()).unwrap();
+    rows.play(30, None);
+    words(&mut w, p).set_transition_playing(true);
+    for state in [1, 2] {
+        for_script_set_placeable_state(&mut functions(&mut w, &States, None).game, p, state, false);
+        let rows = w.playing_rows(p).unwrap();
+        assert_eq!((rows.current(), rows.next()), (30, 31));
+        assert!(transition_playing(&w, p));
+        assert!(w.take_told::<Played>().is_empty());
+    }
+    for_script_set_placeable_state(&mut functions(&mut w, &States, None).game, p, 2, true);
+    let plays = w.take_told::<Played>();
+    assert_eq!(plays.len(), 1);
+    assert_eq!((plays[0].row, plays[0].blend), (32, 5.0));
 }
 
-/// If SetPlaceableState names the state the placeable holds, then the placeable shall never change anything: no
+/// SetPlaceableState compares the low 16 bits at 0x0074F9ED. Naming the current state produces no
 /// transition, no labels, no interactive byte. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074F9F0, 0x0074F9F7;
 /// SETPLACEABLESTATE 0x0065EEAC]
 #[test]
 fn the_same_state_set_by_a_script_changes_nothing() {
-    for held in [0, 2] {
+    for (held, requested) in [(0, 0), (2, 2), (2, 0x1_0002)] {
         let mut w = World::default();
         let p = standing(&mut w, 1, held);
-        for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, held, false);
+        for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, requested, false);
+        assert_eq!(state(&mut w, p), Value::Int(held));
         assert_eq!(
-            (look(&w, p), labels(&w, p), Some(interactive_byte(&w, p))),
-            (None, (None, None), Some(1)),
-            "state {held}"
+            (look(&w, p), labels(&w, p), interactive_byte(&w, p)),
+            (None, (None, None), 1),
+            "state {held}, requested {requested}"
         );
     }
     let (mut w, p, _) = stage(DOOR, OPENED);
@@ -199,13 +229,17 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     let p = standing(&mut w, 1, 0);
     let set =
         |w: &mut World, s: i32| for_script_set_placeable_state(&mut functions(w, &FourStates, None).game, p, s, false);
-    set(&mut w, 1);
-    assert_eq!(interactive_byte(&w, p), 1, "Action1 alone");
-    set(&mut w, 2);
-    assert_eq!(interactive_byte(&w, p), 0, "no action");
-    assert!(!usable_now(&w, p));
-    set(&mut w, 0);
-    assert_eq!(interactive_byte(&w, p), 0, "Action0 does not make it interactive again");
+    for (state, interactive, case) in [
+        (1, 1, "Action1 alone"),
+        (2, 0, "no action"),
+        (0, 0, "Action0 does not make it interactive again"),
+    ] {
+        set(&mut w, state);
+        assert_eq!(interactive_byte(&w, p), interactive, "{case}");
+        if interactive == 0 {
+            assert!(!usable_now(&w, p), "{case}");
+        }
+    }
     // The raw row is read, not GetAction's plot rule: a plot placeable offering only Destroy stays interactive.
     let mut w = World::default();
     let plot = standing(&mut w, 1, 0);
@@ -213,25 +247,17 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, &FourStates, plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), 1);
-    // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item
-    // added does (`OnItemAdded` 0x0074BE00).
-    let (mut w, p, _) = stage(CHEST, CLOSED);
-    set_state(&mut w, p, DESTROYED);
-    assert!(!interactive(&w, p));
-    set_state(&mut w, p, CLOSED);
-    assert!(!interactive(&w, p), "a later state with actions");
-    placeable_on_item_added(&mut doors(&mut w).game, p);
-    assert!(interactive(&w, p));
-}
-
-/// When a placeable's state changes to one that offers no action, the placeable shall immediately end its interactive
-/// marker. [ForScript_SetPlaceableState 0x0074F9D0: CALL at 0x0074FBA1; CCObject::SetObjectInteractive 0x0069BA70]
-#[test]
-fn a_state_with_no_action_ends_the_interactive_marker() {
+    // SetObjectInteractive (0x0069BA70) ends the marker too. An item added restores
+    // interactivity (OnItemAdded 0x0074BE00), while changing back to CLOSED cannot.
     let (mut w, p, _) = stage(CHEST, CLOSED);
     stale_marker(&mut w, p);
-    set_state(&mut w, p, DESTROYED);
-    assert_eq!(markers(&w, p), 0);
+    for state in [DESTROYED, CLOSED] {
+        set_state(&mut w, p, state);
+        assert!(!interactive(&w, p));
+        assert_eq!(markers(&w, p), 0);
+    }
+    placeable_on_item_added(&mut doors(&mut w).game, p);
+    assert!(interactive(&w, p));
 }
 
 /// When a placeable's state changes, the placeable shall immediately make its two action labels again from the new
@@ -348,8 +374,8 @@ fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
     assert_eq!(scene_objects::release_look_at(&mut f.game, p, None), None);
     assert_eq!(scene_objects::release_look_at(&mut f.game, doomed, None), None);
     assert_eq!(
-        (stored(&w, p), Some(interactive_byte(&w, p)), transition_playing(&w, p)),
-        (2, Some(0), false)
+        (stored(&w, p), interactive_byte(&w, p), transition_playing(&w, p)),
+        (2, 0, false)
     );
     assert!(!destroy_pending(&w, p));
     assert_eq!(
@@ -377,7 +403,7 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
     /// What the arrival leaves: the state, its look, the interactive byte, the activity, the activity handed to the
     /// host.
     #[derive(Debug, PartialEq)]
-    struct Arrived(i32, Option<Look>, Option<i32>, bool, usize);
+    struct Arrived(i32, Option<Look>, i32, bool, usize);
     const fn row(
         name: &'static str,
         appearance: i32,
@@ -398,15 +424,15 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
     const IDLE: fn(i32) -> Option<Look> = |state| Some(Look::Idle { state });
     #[rustfmt::skip]
     let cases = [
-        row("its state again, its idle", 1, 1, true, false, Arrived(1, IDLE(1), Some(1), true, 0)),
-        row("past the rows: the idle asked of it, 0 stored after", 1, 3, true, false, Arrived(0, IDLE(3), Some(1), true, 0)),
-        row("far past the rows", 1, 7, true, false, Arrived(0, IDLE(7), Some(1), true, 0)),
-        row("a state with no action", 1, 2, true, false, Arrived(2, IDLE(2), Some(0), true, 0)),
-        row("inactive stays inactive", 1, 0, false, false, Arrived(0, IDLE(0), Some(1), false, 0)),
-        row("a state with no action, inactive", 1, 2, false, false, Arrived(2, IDLE(2), Some(0), false, 0)),
-        row("a pending deactivation", 1, 0, true, true, Arrived(0, IDLE(0), Some(1), false, 1)),
-        row("no state table keeps the state", 9, 7, true, false, Arrived(7, None, Some(1), true, 0)),
-        row("no state table, the activity step runs", 9, 7, true, true, Arrived(7, None, Some(1), false, 1)),
+        row("its state again, its idle", 1, 1, true, false, Arrived(1, IDLE(1), 1, true, 0)),
+        row("past the rows: the idle asked of it, 0 stored after", 1, 3, true, false, Arrived(0, IDLE(3), 1, true, 0)),
+        row("far past the rows", 1, 7, true, false, Arrived(0, IDLE(7), 1, true, 0)),
+        row("a state with no action", 1, 2, true, false, Arrived(2, IDLE(2), 0, true, 0)),
+        row("inactive stays inactive", 1, 0, false, false, Arrived(0, IDLE(0), 1, false, 0)),
+        row("a state with no action, inactive", 1, 2, false, false, Arrived(2, IDLE(2), 0, false, 0)),
+        row("a pending deactivation", 1, 0, true, true, Arrived(0, IDLE(0), 1, false, 1)),
+        row("no state table keeps the state", 9, 7, true, false, Arrived(7, None, 1, true, 0)),
+        row("no state table, the activity step runs", 9, 7, true, true, Arrived(7, None, 1, false, 1)),
     ];
     for case in cases {
         let mut w = World::default();
@@ -418,7 +444,7 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
         let after = Arrived(
             stored(&w, p),
             look(&w, p),
-            Some(interactive_byte(&w, p)),
+            interactive_byte(&w, p),
             o.active,
             w.visuals().activity().len(),
         );
@@ -429,23 +455,15 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
             case.name
         );
     }
-    // The labels are the enabled ones, "?" and the Label where the row has no StrRef.
-    let mut w = World::default();
-    let p = standing(&mut w, 1, 0);
-    arrive(&mut w, p, false);
-    assert_eq!(labels(&w, p), (Some("?Use".into()), Some(String::new())));
-}
-
-/// When a placeable's model arrives, the placeable shall immediately leave its transition byte as it was.
-/// [OnModelReady 0x00751FB0; ForScript_SetPlaceableState 0x0074FA2C]
-#[test]
-fn a_models_arrival_leaves_the_transition_byte() {
-    for held in [false, true] {
+    // Immediate application (0x0074FA2C) leaves the transition byte alone and refreshes
+    // labels with the enabled texts, including the "?" fallback when no StrRef exists.
+    for (state, playing) in [(1, false), (0, true)] {
         let mut w = World::default();
-        let p = standing(&mut w, 1, if held { 0 } else { 1 });
-        words(&mut w, p).set_transition_playing(held);
+        let p = standing(&mut w, 1, state);
+        words(&mut w, p).set_transition_playing(playing);
         arrive(&mut w, p, false);
-        assert_eq!(transition_playing(&w, p), held);
+        assert_eq!(transition_playing(&w, p), playing);
+        assert_eq!(labels(&w, p), (Some("?Use".into()), Some(String::new())));
     }
 }
 
@@ -457,10 +475,7 @@ fn a_failed_model_applies_nothing() {
     let p = standing(&mut w, 5, 2);
     words(&mut w, p).durability.health = 0;
     arrive(&mut w, p, true);
-    assert_eq!(
-        (Some(interactive_byte(&w, p)), labels(&w, p).0, look(&w, p)),
-        (Some(1), None, None)
-    );
+    assert_eq!((interactive_byte(&w, p), labels(&w, p).0, look(&w, p)), (1, None, None));
     assert!(!destroy_pending(&w, p));
 }
 
@@ -496,10 +511,8 @@ fn a_dead_placeable_of_a_removed_type_is_destroyed_as_its_model_arrives() {
 /// 0x0074D211, 0x0074D21A, 0x0074D220, 0x0074D22D; DestroyObject 0x00696A60]
 #[test]
 fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on() {
-    /// The world time (seconds) the animation ends at, and the destroy's delay the end asks for (0x0074D200).
     const ENDED_AT: f64 = 10.0;
-    const REMOVAL_DELAY_MS: f64 = 3000.0;
-    let due = Some(ENDED_AT + REMOVAL_DELAY_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND));
+    let due = Some(13.0); // 0x0074D22D schedules removal 3000 ms after animation end.
     #[rustfmt::skip]
     let cases = [("dead at 0, removed type", 5, 0, due), ("dead below 0, removed type", 5, -5, due), ("alive, removed type", 5, 4, None), ("dead, kept type", 6, 0, None), ("alive, kept type", 6, 4, None)];
     for (case, appearance, health, due) in cases {
@@ -511,7 +524,11 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
         super::super::placeable_animation_done(&mut w, &Looping, p);
         assert!(!transition_playing(&w, p), "{case}");
         assert_eq!(destroy_due(&w, p), due, "{case}");
-        assert_eq!(w.model_state(p).unwrap().scene.shown(), due.is_none(), "{case}: faded");
+        assert_eq!(
+            w.model_state(p).unwrap().scene.fade_target(),
+            due.is_none(),
+            "{case}: faded"
+        );
         if due.is_some() {
             w.clock_mut().now = ENDED_AT + 1.0;
             super::super::placeable_animation_done(&mut w, &Looping, p);

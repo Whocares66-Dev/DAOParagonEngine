@@ -288,8 +288,8 @@ impl CameraController {
         told
     }
 
-    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s difference: the rig's final place (+0x70) less the focus, its z alone,
-    /// which the roof fade compares with the area's cutoff height.
+    /// Part of `IsCameraAboveRoofCutoff` (0x0076F6E0): the rise it compares ([`crate::is_camera_above_roof_cutoff`]),
+    /// the rig's final place (+0x70) less the focus, its z alone, as the roof fade samples it.
     fn roof_rise(&self, rig: &CameraRig) -> f32 {
         rig.place[2] - self.focus.z
     }

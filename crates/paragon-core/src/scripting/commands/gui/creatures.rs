@@ -7,29 +7,14 @@ use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::objects::create;
 use crate::world::placement;
 
 impl Functions<'_> {
-    // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
+    /// `ScriptCommand::ENABLEWEAPONTRAIL` (0x0065E420): pass the VM arguments to the creature's switch.
     pub(crate) fn enable_weapon_trail(&mut self, m: &mut Machine) -> Result<(), String> {
-        // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has
-        // an animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a
-        // first appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads
-        // it: `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons'
-        // trails by it.
-        let o = m.pop_object()?;
-        let on = m.pop_int()?;
-        let data = self.game.tables;
-        if let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance)
-            && let Some(cd) = self.game.world.creature_mut(o)
-        {
-            let first = cd.first_appearance.unwrap_or(appearance);
-            let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
-            if has_base {
-                cd.weapon_trail = on != 0;
-            }
-        }
+        let creature = m.pop_object()?;
+        let on = m.pop_int()? != 0;
+        crate::world::creature::appearance::enable_weapon_trail(self.game.world, self.game.tables, creature, on);
         Ok(())
     }
 
@@ -42,13 +27,8 @@ impl Functions<'_> {
         // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
         // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
         // 0x007F457A create it), and builds or removes the controller either way.
-        // The controller is computed from the creature's state (`has_controller`), so for a creature that has the
-        // variable the destroy (0x0069EDC0 at 0x0066C088) is the variable's write; the build
-        // (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x0066C06D) is asked only of a creature that had none
-        // before the write (`CMP [ESI+0x770], 0` at 0x0066C052), its snap where its gates now let it build one.
-        // Left: the destroy for a creature with no PHYSICS_DISABLED to write. The exe frees its capsule (+0x770) all
-        // the same, until the next build; `has_controller` keeps no capsule of its own to free and goes on answering
-        // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
+        // DestroyPhysicsController (0x0069EDC0 at 0x0066C088) releases the actual capsule independently
+        // of that write. Enabling only builds one when there was none before the write (0x0066C052).
         let (o, enable) = Self::pop_object_property_value(m, args)?;
         let enable = enable != 0;
         if !self.is_creature(o) {
@@ -63,7 +43,9 @@ impl Functions<'_> {
         {
             c.locals.ints.insert(PHYSICS_DISABLED.into(), i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
         }
-        if enable && !had {
+        if !enable {
+            self.game.world.destroy_physics_controller(o);
+        } else if !had {
             self.game.world.create_physics_controller(self.game.tables, o); // CALL 0x006B1ED0 at 0x0066C06D
         }
         // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).
@@ -96,7 +78,8 @@ impl Functions<'_> {
     }
 
     // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
-    // creature (`create::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
+    // creature (`World::create_pool`; its creatures come at the load's step 5, `create::create_pool_creatures`). A
+    // failed pop fails the command (-639, 0x00659937); with no controlled
     // creature, or one whose area is no area, `CCArea::CreatePool` is not called and the script gets FALSE
     // (`JZ` at 0x00659965).
     pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -104,7 +87,8 @@ impl Functions<'_> {
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
         // CALL 0x00687410 at 0x00659981
-        let made = area.is_some_and(|area| create::create_pool(self.game.world, area, &template, size));
+        let world = &mut *self.game.world;
+        let made = area.is_some_and(|area| world.get(area).is_some() && world.create_pool(area, &template, size));
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
     }
@@ -203,7 +187,7 @@ mod create_pool_tests {
 
 #[cfg(test)]
 mod tests {
-    use crate::audio::sound_set::{ProjectStep, loads_asked};
+    use crate::audio::sound_set::loads_asked;
     use crate::scripting::commands::names::{ENABLE_WEAPON_TRAIL, SET_SOUND_SET};
     use crate::scripting::contract_tests::{Given, Ran, action, calling, run, run_given, st};
     use crate::scripting::machine::Op;
@@ -215,7 +199,7 @@ mod tests {
     /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`.
     /// The steps asked before are cleared first, so the steps told are this call's alone.
     fn set_sound_set(w: &mut World, cells: &[Value], after: &[Value]) -> Ran {
-        w.forget_told::<ProjectStep>();
+        w.forget_told::<crate::gui::sound::SoundRequest>();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(action(SET_SOUND_SET, 2));
         ops.extend(after.iter().cloned().map(Op::Const));
@@ -336,17 +320,23 @@ mod tests {
 
     /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
     /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off. The two arguments are popped and nothing
-    /// pushed: the cell beneath them stays.
+    /// pushed: the cell beneath them stays. Each run switches the weapons held (0x006A01B0 calls 0x00A676F0 with no
+    /// test of the byte +0xB6D), so a run that repeats the creature's setting is told the host too.
     #[test]
     fn enable_weapon_trail_0x0065e420_gives_a_creature_the_flag_as_a_bool() {
+        use crate::rendering::weapon_trail::TrailsEnabled;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        for (flag, on) in [(7, true), (0, false), (-1, true)] {
+        let runs = [(7, true), (0, false), (-1, true), (1, true)];
+        for (flag, on) in runs {
             let ran = enable_weapon_trail(&mut w, &[Value::Object(hero), I(flag), I(5)]);
             assert!(ran.ok());
             assert_eq!(ran.stack, [I(5)]);
             assert_eq!(w.creature_data(hero).weapon_trail, on, "{flag}");
         }
+        let told: Vec<_> = w.told_iter::<TrailsEnabled>().copied().collect();
+        let asked: Vec<_> = runs.map(|(_, on)| TrailsEnabled { creature: hero, on }).into();
+        assert_eq!(told, asked);
     }
 
     /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes

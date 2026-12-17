@@ -358,12 +358,6 @@ pub fn turn_attack_wanted(world: &World, tables: &dyn Data, attacker: u32, targe
     (angle - 90.0).abs() <= 45.0
 }
 
-/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed
-/// ([`crate::math::angle::elevation`](crate::game::combat::attack::swing::elevation)).
-fn elevation(from: Vec3, to: Vec3) -> f32 {
-    (to - from).elevation()
-}
-
 /// The swing's first-run tests after the target is found: striking reach, then the elevation, then
 /// `Combat::LineOfSight` (0x0067C750,
 /// [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray) through
@@ -378,7 +372,7 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(t)) = (game.world.place(attacker), game.world.place(target)) else {
         return false;
     };
-    if elevation(a.position, t.position).abs() > MOST_ELEVATION {
+    if (t.position - a.position).normalized().elevation().abs() > MOST_ELEVATION {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
@@ -407,36 +401,30 @@ pub struct SwingTiming {
     pub fade: Option<f32>,
 }
 
-/// `Animation::BlendLength` (0x00694FE0) of a time in milliseconds with the blend code -2.0, the one the swing's play
-/// passes (0x006A41A0): a fifth, in integer arithmetic as the exe divides (0x00694FE4 `MOV ECX, 0x14`, 0x00695015 `IMUL
-/// ECX`, 0x0069501A `MOV EAX, 0x51eb851f` / `IMUL ECX` / `SAR EDX, 0x5` / `SHR EAX, 0x1f` / `ADD EAX, EDX`: ms x 20 /
-/// 100, truncated toward 0).
-pub fn blend_length_ms(ms: i32) -> i32 {
-    performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH)
-}
-
 /// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' attack time in
 /// whole milliseconds (not above 0: not set; `SetAttackDuration` stores `trunc(seconds x 1000.0)`, 0x00659D30, kept by
 /// [`crate::game::combat::combat_data::CombatData`]). The clip's length is its node's in milliseconds
 /// (`AnimationLength`, `ftol`, [`crate::ai::ai_slice::ms_of`]). `PlayAttackAnimationRow` (0x006A41A0, read 2026-11-06)
 /// gates the scripts' time by its value alone (`[+0xC60]+0x64 > 0`), whatever the creature: with it the fade is
 /// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is
-/// `BlendLength(L)`, the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]).
-pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32) -> SwingTiming {
+/// `BlendLength(L)`, the speed 1 and the swing lasts `L - BlendLength(L)` ([`performing::blend_length`] with the
+/// blend code -2.0 the swing's play passes). With neither, the clip's length is `AnimationLength`'s 0 for a row the
+/// creature has no node for (0x00694E50) and `BlendLength(0, -2)` 0: the swing lasts nothing.
+pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>) -> SwingTiming {
     let secs = crate::ai::movement::ms_seconds;
     let asked = (attack_duration_ms > 0).then_some(attack_duration_ms);
     let clip = length.map(|seconds| ai_slice::ms_of(seconds) as i32);
     let (seconds, speed, fade) = match (asked, clip) {
         (Some(d), Some(l)) => {
-            let blend = blend_length_ms(d);
+            let blend = performing::blend_length(d, performing::BLEND_CODE_FIFTH);
             (secs(d), (l - blend) as f32 / d as f32, Some(secs(blend)))
         }
         (None, Some(l)) => {
-            let blend = blend_length_ms(l);
+            let blend = performing::blend_length(l, performing::BLEND_CODE_FIFTH);
             (secs(l - blend), 1.0, Some(secs(blend)))
         }
         (Some(d), None) => (secs(d), 1.0, None),
-        (None, None) => (fallback, 1.0, None),
+        (None, None) => (0.0, 1.0, None),
     };
     SwingTiming { seconds, speed, fade }
 }

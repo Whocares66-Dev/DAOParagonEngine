@@ -1,10 +1,10 @@
-use crate::save::savegame::saved_objects::{apply_creature, item_of, restore_quickbars};
-use paragon_core::game::{combat::CreatureData, items::ItemData, party::PartyData};
+use crate::save::savegame::saved_objects::{CreatureLoad, apply_creature, load_inventory, read_creature};
+use paragon_core::game::{items::ItemData, party::PartyData};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::plots::saves::load_plots_from_save;
-use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::Objects;
 use paragon_formats::save::{NO_STRREF, Save, SavedCreature, SavedParty};
 
@@ -29,18 +29,25 @@ pub(super) fn make_party(world: &mut World, save: &Save) {
 /// Step 0x10, `CCParty::Load` (0x00637D50): the lines seen, the pool's creatures, the leader with the selection kept
 /// aside, the plots (with the codex unlocked from them), the inventory and the quick bars, the approvals, the party's
 /// settings and names.
-pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index, save: &Save) {
+pub(super) fn read_party(f: &mut Functions<'_>, save: &Save) {
     let hero = f.game.world.hero();
-    let default_hero = SavedCreature::default();
-    let h = save.hero.as_ref().unwrap_or(&default_hero);
     let default_party = SavedParty::default();
     let saved_party = save.party.as_ref().unwrap_or(&default_party);
     // The pool: each member where it was, in the party or out of it.
-    let mut barred = Vec::with_capacity(saved_party.pool.len());
     for m in &saved_party.pool {
+        // `CCParty::Load` (0x00637D50) makes a member only under an id no creature has (`GetCreatureById` at
+        // 0x00637E3A), and deletes it when `CCCreature::Load` (0x006ABDC0) fails, which its template's read
+        // (`LoadTemplate` 0x006A27B0, the file not loaded) makes it do: no creature is left for either.
+        if m.id.is_some_and(|id| f.game.world.get(id).is_some()) {
+            continue;
+        }
         let m_template = m.template.as_deref().unwrap_or("");
         let m_tag = m.tag.as_deref().unwrap_or("");
         let tag = if m_tag.is_empty() { m_template } else { m_tag };
+        let utc = paragon_core::world::area::creature_file(m_template);
+        let Some(template) = f.game.tables.object_template(&utc) else {
+            continue;
+        };
         let id = f.game.world.add_as(
             Some(m.id.unwrap_or(0)),
             ObjectType::Creature,
@@ -49,62 +56,28 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
             paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::from_array(m.position.unwrap_or_default()),
         );
-        let utc = format!("{m_template}.utc");
-        let template = crate::templates::template_script(install, &utc);
-        // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, from `CCCreature::ReadFields`
-        // 0x006C06F0 in the template's load before the save's struct): GroupId, TeamId, Plot, Immortal, the name.
-        crate::fields::with_template_fields(install, &utc, &mut |s| {
-            paragon_core::world::state::object::saved::read_fields(f.game.world, id, s);
-        });
-        // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
-        if let Some(template) = &template {
-            paragon_core::world::creature::set_sound_set::load_sound_set(f.game.world, id, &template.sound_set);
-            // CCCreature::Load (0x006ABDC0) reads the template before the saved
-            // stats, also for pool members. Both lists load quietly, since the
-            // save restores the effects of passives separately.
-            paragon_core::game::abilities::lists::give_template_abilities(
-                &mut f.game,
+        // The template's read (core's one port of `CCCreature::LoadTemplate`), its abilities quiet: the save's record
+        // is read after it (`CCCreature::Load` 0x006ABDC0 holds its loading word over both).
+        paragon_core::world::objects::create::load_creature_template(
+            &mut f.game,
+            id,
+            &utc,
+            template,
+            paragon_core::game::abilities::giving::Acquisition::FromSave,
+        );
+        // A record without a follower state is the camp's, AVAILABLE; a saved one is the creature read's
+        // (`apply_creature`, SetFollowerState at 0x006BEAA1), before its items, so that they go where a pool member's go.
+        if m.follower_state.unwrap_or(0) == 0 {
+            paragon_core::game::party::membership::set_follower_state(
+                f.game.world,
                 id,
-                &template.abilities,
-                paragon_core::game::abilities::giving::Acquisition::FromSave,
+                paragon_core::game::party::membership::AVAILABLE,
             );
         }
-        if let Some(template) = template
-            && let Some(s) = f.game.world.script_state_mut(id)
-        {
-            s.script = template.script;
-            s.locals = template.locals;
-            for (key, v) in template.state {
-                f.game
-                    .world
-                    .set_object_field(id, key, paragon_core::world::state::record::Value::Int(v));
-            }
-            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
-            // 0x00748CB9), the save's laid over it by `apply_creature`, and its perception range
-            // (`CCCreatureStats::LoadFromTemplate` 0x0071F520), which no save holds.
-            let ecs = f.game.world.ecs_mut();
-            if let Some(entity) = ecs.resource::<Objects>().entity(id) {
-                if let Some(mut c) = ecs.get_mut::<CreatureData>(entity) {
-                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
-                    if let Some(range) = template.perception_range {
-                        c.perception.set_range(range);
-                    }
-                }
-                if let Some(mut o) = ecs.get_mut::<Object>(entity) {
-                    paragon_core::world::area::load_template_dialog(&mut o, &template.dialog);
-                }
-            }
-        }
-        // Joining the pool first, so that its items go where a pool member's go.
-        // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
-        let fs = m.follower_state.unwrap_or(0);
-        let state = if fs == 0 { 2 } else { fs };
-        paragon_core::game::party::membership::set_follower_state(f.game.world, id, state);
         apply_creature(f, id, m);
         // The end of the member's `CCCreature::Load` (0x006ABDC0, from `CCParty::Load` at 0x00637E8E): `OnCreated`
         // (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built among the rest (#589).
         paragon_core::world::creature::model_loaded::on_created(&mut f.game, id);
-        barred.push((id, m));
     }
     // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world
     // lacks is no change, the field's default being the current leader, 0x00637ED3). The selection
@@ -122,10 +95,10 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         leader,
     );
     restore_plots(f, saved_party);
-    restore_hero_inventory(f, saved_party, h);
-    // The quick bars, once the backpack their items are used from is back.
-    for (id, c) in barred {
-        restore_quickbars(f.game.world, id, c);
+    restore_inventory(f, f.game.world.party(), saved_party);
+    // The lines seen, after the inventory (`CCParty::Load` 0x00637D50): a list the save has replaces the party's.
+    if let Some(seen) = &saved_party.seen_lines {
+        f.game.world.conversation_state_mut().lines_spoken.clone_from(seen);
     }
     // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one
     // copy.
@@ -164,28 +137,24 @@ pub fn restore_plots(f: &mut Functions<'_>, party: &SavedParty) {
     load_plots_from_save(&mut f.game, &plots, &party.unread_codex);
 }
 
-/// The hero's saved creature laid over the hero: its follower state, its record, its event script.
-pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
-    // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
-    // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
-    // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState`
-    // (0x006A8AC0) then joins ACTIVE.
-    let state = match h.follower_state.unwrap_or(0) {
-        0 => paragon_core::game::party::membership::ACTIVE,
-        saved => saved,
-    };
-    paragon_core::game::party::membership::set_follower_state(f.game.world, hero, state);
+/// The hero's saved creature laid over the hero: its follower state and its record.
+pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature, load: CreatureLoad) {
+    // A hero saved with no follower state is outside the pool, which its `RestoreState` (0x006A8AC0) joins ACTIVE; a
+    // saved one is the creature read's (`apply_creature`, SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of
+    // the active party, as Fort Drakon's rescue and the Fade leave it (#240).
+    if h.follower_state.unwrap_or(0) == 0 {
+        paragon_core::game::party::membership::set_follower_state(
+            f.game.world,
+            hero,
+            paragon_core::game::party::membership::ACTIVE,
+        );
+    }
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
     // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was
     // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
     // 0x006BEA6D).
-    apply_creature(f, hero, h);
-    if let Some(script) = h.event_script.as_deref().filter(|s| !s.is_empty())
-        && let Some(o) = f.game.world.script_state_mut(hero)
-    {
-        o.script = script.to_owned();
-    }
+    read_creature(f, hero, h, load);
     // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
     // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
     // record gave it, its drawn weapons and statue byte given again, a dead hero's marker (#589).
@@ -195,27 +164,15 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
 pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) {
-    let backpack: Vec<_> = saved.backpack.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
-    let plot_items: Vec<_> = saved.plot_items.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
-    paragon_core::game::items::saved::inventory_load(
+    load_inventory(
         &mut f.game,
         party,
-        &paragon_core::game::items::saved::SavedInventory {
-            money: saved.money.unwrap_or(0),
-            max_items: saved.max_items,
-            recipes: saved.recipes.as_deref(),
-            backpack: &backpack,
-            plot_items: &plot_items,
-        },
+        saved.backpack.as_deref(),
+        saved.plot_items.as_deref(),
+        saved.money,
+        saved.max_items,
+        saved.recipes.as_deref(),
     );
-}
-
-/// Both a whole hero import and a regular load need the backpack before resolving item shortcuts.
-/// The destination campaign assigns its own hero id and does not import the source party's pool.
-pub fn restore_hero_inventory(f: &mut Functions<'_>, saved: &SavedParty, hero: &SavedCreature) {
-    restore_inventory(f, f.game.world.party(), saved);
-    let id = f.game.world.hero();
-    restore_quickbars(f.game.world, id, hero);
 }
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them

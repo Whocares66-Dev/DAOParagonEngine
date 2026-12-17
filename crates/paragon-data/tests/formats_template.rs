@@ -70,6 +70,7 @@ fn the_installs_templates_read() {
         &wrong[..wrong.len().min(10)]
     );
     assert!(files > 0, "the install has templates");
+    assert!(variables > 0, "no template variables were read");
 }
 
 /// #52: CharType, which IsHero reads (DAOLib dev/script_commands/players.md): aluviandarkstar.utc has it, 1;
@@ -96,11 +97,8 @@ fn alistairs_template_has_its_known_values() {
     assert_eq!(alistair.tag().as_deref(), Some("gen00fl_alistair"));
     assert!(alistair.loc_name().is_some_and(|l| l.strref != NO_STRREF));
     assert!(!alistair.var_table().is_empty());
-    assert!(
-        alistair
-            .equip_item_list()
-            .iter()
-            .all(|e| e.template_res_ref().is_some())
-    );
+    let equipment = alistair.equip_item_list();
+    assert!(!equipment.is_empty(), "gen00fl_alistair.utc has equipped items");
+    assert!(equipment.iter().all(|e| e.template_res_ref().is_some()));
     assert!(alistair.appearance_data().and_then(|l| l.appearance_type()).is_some());
 }

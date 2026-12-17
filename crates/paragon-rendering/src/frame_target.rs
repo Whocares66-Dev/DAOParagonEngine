@@ -112,96 +112,33 @@ mod tests {
         }
     }
 
-    /// What `Create` makes of a target of that name, sharing and texture of its own.
-    fn create(targets: &mut SharedTargets, name: &str, shared: bool, own_texture: bool) -> Created {
-        targets.fb_render_target_resource_create(&target(name, shared, own_texture))
-    }
-
-    /// The name of the texture `Create` makes for a target `name` at the count `count`.
-    fn texture(name: &str, count: u32) -> Created {
-        Created::Made(format!("{name}{ANONYMOUS_SUFFIX}{count}"))
-    }
-
-    /// Create 0x00461C00: a shared target (0x00461C34) whose name is registered (0x00461C3C) adopts the registered
-    /// target (AdoptShared at 0x00461C54) and makes no texture, so the count is not raised. The lookup comes before the
-    /// test at 0x00461C5E, so one with neither format nor depth is created too.
+    /// Create 0x00461C00 looks up a shared name before checking the target's own texture flags.
+    /// Only a newly made texture consumes the next _FBE number (0x00461C98).
     #[test]
-    fn create_0x00461c00_adopts_a_registered_shared_target() {
+    fn creation_counts_only_new_textures_and_registers_only_shared_targets() {
+        use Created::{Adopted, Made, Refused};
         let mut targets = SharedTargets::default();
-        assert_eq!(create(&mut targets, "S", true, true), texture("S", 0));
-        assert_eq!(create(&mut targets, "S", true, true), Created::Adopted);
-        assert_eq!(create(&mut targets, "S", true, false), Created::Adopted);
-        // No texture was made by adopting: the next one made has the next count.
-        assert_eq!(create(&mut targets, "U", false, true), texture("U", 1));
-    }
-
-    /// Create 0x00461C00: a target adopting nothing is made only with a format or a depth of its own (the mask of 3 at
-    /// 0x00461C5E); otherwise it is refused (0x00461C64) before anything is made, counted or registered.
-    #[test]
-    fn create_0x00461c00_refuses_a_target_with_nothing_to_make() {
-        let mut targets = SharedTargets::default();
-        assert_eq!(create(&mut targets, "U", false, false), Created::Refused);
-        assert_eq!(create(&mut targets, "S", true, false), Created::Refused);
-        assert!(!targets.is_registered("S"));
-        // Refused again: the refusal registered nothing to adopt.
-        assert_eq!(create(&mut targets, "S", true, false), Created::Refused);
-        assert_eq!(create(&mut targets, "U", false, true), texture("U", 0));
-    }
-
-    /// Create 0x00461C00: a shared target made is registered under its name (0x00461DC2, RegisterSharedTarget at
-    /// 0x00461DCD), and a later shared one of that name adopts it.
-    #[test]
-    fn create_0x00461c00_registers_a_shared_target_made() {
-        let mut targets = SharedTargets::default();
-        assert!(!targets.is_registered("S"));
-        assert_eq!(create(&mut targets, "S", true, true), texture("S", 0));
-        assert!(targets.is_registered("S"));
-        assert_eq!(create(&mut targets, "S", true, false), Created::Adopted);
-    }
-
-    /// Create 0x00461C00: the registry is a map of names found exactly (IsRegistered 0x00457150 on 0x00C1EA80), so a
-    /// shared target named in another case does not adopt, and once made is registered as its own.
-    #[test]
-    fn create_0x00461c00_matches_registered_names_exactly() {
-        let mut targets = SharedTargets::default();
-        create(&mut targets, "Shared", true, true);
-        assert_eq!(create(&mut targets, "shared", true, false), Created::Refused);
-        assert_eq!(create(&mut targets, "shared", true, true), texture("shared", 1));
-        assert!(targets.is_registered("Shared") && targets.is_registered("shared"));
-    }
-
-    /// Create 0x00461C00: an unshared target is not looked up (JZ at 0x00461C36), so a registered name does not let it
-    /// adopt, and is not registered (JZ at 0x00461DC6), so a later shared target cannot adopt it.
-    #[test]
-    fn create_0x00461c00_neither_looks_up_nor_registers_an_unshared_target() {
-        let mut targets = SharedTargets::default();
-        create(&mut targets, "S", true, true);
-        assert_eq!(create(&mut targets, "S", false, false), Created::Refused);
-        assert_eq!(create(&mut targets, "S", false, true), texture("S", 1));
-        assert_eq!(create(&mut targets, "U", false, true), texture("U", 2));
-        assert!(!targets.is_registered("U"));
-        assert_eq!(create(&mut targets, "U", true, false), Created::Refused);
-    }
-
-    /// Create 0x00461C00: each texture made is named the target's name, "_FBE" (0x00AE7BC4) and the count 0x00C1EDAC,
-    /// which every making raises (0x00461C98 to 0x00461CB6), a shared target's too: an unshared target created twice is
-    /// two textures.
-    #[test]
-    fn create_0x00461c00_names_each_texture_made_by_the_count() {
-        assert_eq!(ANONYMOUS_SUFFIX, "_FBE");
-        let mut targets = SharedTargets::default();
-        assert_eq!(
-            create(&mut targets, "U", false, true),
-            Created::Made("U_FBE0".to_owned())
-        );
-        assert_eq!(
-            create(&mut targets, "S", true, true),
-            Created::Made("S_FBE1".to_owned())
-        );
-        assert_eq!(
-            create(&mut targets, "U", false, true),
-            Created::Made("U_FBE2".to_owned())
-        );
+        for (name, shared, own, expected, registered) in [
+            ("U", false, false, Refused, false),
+            ("S", true, false, Refused, false),
+            ("S", true, false, Refused, false),
+            ("U", false, true, Made("U_FBE0".into()), false),
+            ("S", true, true, Made("S_FBE1".into()), true),
+            ("S", true, true, Adopted, true),
+            ("S", true, false, Adopted, true),
+            ("U", false, true, Made("U_FBE2".into()), false),
+            ("U", true, false, Refused, false),
+            ("S", false, false, Refused, true),
+            ("S", false, true, Made("S_FBE3".into()), true),
+            ("s", true, false, Refused, false),
+            ("s", true, true, Made("s_FBE4".into()), true),
+            ("S", true, false, Adopted, true),
+        ] {
+            let result = targets.fb_render_target_resource_create(&target(name, shared, own));
+            assert_eq!(result, expected, "{name} shared={shared} own={own}");
+            assert_eq!(targets.is_registered(name), registered, "{name}");
+        }
+        assert!(targets.is_registered("s"));
     }
 
     /// Create 0x00461C00 returns the created byte (0x00461DEA), which OnEndElement 0x00469CC0 tests (0x00469E22): a

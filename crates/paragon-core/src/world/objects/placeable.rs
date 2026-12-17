@@ -9,7 +9,8 @@
 //! 1. A user's use (the command's `UseObject` 0x007A78F0, the chain's) asks [`placeable_action`] for the two actions
 //!    the current state offers, refuses any other, and stores the one asked as the action in use
 //!    ([`Placeable::begin_use`]); the placeable's script hears USE.
-//! 2. The script answers with SetPlaceableActionResult ([`Functions::set_placeable_action_result`], 0x0074FC10): on
+//! 2. The script answers with SetPlaceableActionResult
+//!    ([`crate::scripting::commands::Functions::set_placeable_action_result`], 0x0074FC10): on
 //!    success the row's result for that action becomes the state; the action in use is cleared either way.
 //! 3. A state change ([`for_script_set_placeable_state`], 0x0074F9D0) makes all its effects before it returns: the
 //!    transition asked of the model ([`Look`]), the state stored, a door's collision and fade
@@ -22,7 +23,9 @@
 //! The at-once change (the model's arrival, a conversation letting it go, a load) plays the state's idle with no
 //! transition and destroys a dead placeable of a type removed when dead at once.
 
+use super::walk_patch::PatchWrite;
 use crate::world::World;
+use crate::world::game::Data;
 
 #[cfg(test)]
 pub(crate) mod contract_support;
@@ -36,11 +39,12 @@ mod contract_tests;
 
 pub use records::{Container, Durability, Key, Labels, Lock, NO_ROOM, Rooms, Trap, TrapChecks};
 pub use state_machine::{Look, StateRow};
+pub use transitions::removed_when_dead;
 pub use transitions::{
-    action_unless_plot, base_type, is_usable_now, placeable_action, placeable_animation_done, state_of,
+    action_unless_plot, base_type, base_type_of, is_usable_now, placeable_action, placeable_animation_done, state_of,
 };
-pub(crate) use transitions::{for_script_set_placeable_state, removed_when_dead, state_row};
-pub(crate) use transitions::{placeable_action_result, set_placeable_state, set_trap_detected, snap_to_current_state};
+pub(crate) use transitions::{for_script_set_placeable_state, state_row};
+pub(crate) use transitions::{placeable_action_result, set_placeable_state, snap_to_current_state};
 
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one (a
 /// component of its entity, [`World::placeable`]), with its template's fields as its records (its lock, trap,
@@ -53,6 +57,9 @@ pub struct Placeable {
     action_in_use: i32,
     /// A transition that does not loop is playing (+0x6CC): while it plays the placeable cannot be used.
     transition_playing: bool,
+    /// Its collision event is raised (+0x6CD): set by `RaisePlaceableCollisionEvent` (0x0074DAA0), cleared by each
+    /// `AIUpdate` (0x0074D8C0 at 0x0074D9D0), so the placeable raises once between two of its updates.
+    pub(crate) collision_event_raised: bool,
     /// A door's state change is under way (+0x6B0, a dword): set by `ForScript_SetPlaceableState` (0x0074F9D0) for a
     /// placeable whose BaseType is a door's (`CMP byte [ESI+0x638], 1` at 0x0074F9FD, the store at 0x0074FA06),
     /// whatever the change plays and at once or not, and cleared where its animation ends (`OnAnimationEvent`
@@ -69,6 +76,10 @@ pub struct Placeable {
     /// (`AddToScene` 0x0074F7A0); none is the constructor's -1, which keeps a placeable that is not a door off the walk
     /// grid.
     collision_mask: Option<u32>,
+    /// Its collision written open by its death: `SetCurrentHealth` (0x0074E8E0) calls `SetCollisionBlocking(0)`
+    /// (0x0074E92A) for a type removed when dead, door or not, and a door keeps that mask until `UpdateDoorCollision`
+    /// (0x0074E850) writes its state's again. Off as made.
+    pub(crate) collision_opened_by_death: bool,
     /// The angle it is turning to (+0x6DC, a float, the engine's degrees; `SetFacingAngle` 0x0074BB10): 0.0 as made
     /// (`InitFields` 0x0074EA90, FLDZ stored at 0x0074EF8C).
     pub(crate) turn_target: f32,
@@ -173,22 +184,6 @@ impl Placeable {
         self.action_in_use = action;
     }
 
-    /// `ForScript_SetTrapDetected` (0x0074FBD0), the word's side: stored; whether it changed. The glow is drawn from
-    /// the word; the walk grid's count is [`World::for_script_set_trap_detected`]'s.
-    pub(crate) fn set_trap_detected(&mut self, detected: i32) -> bool {
-        std::mem::replace(&mut self.trap_detected, detected) != detected
-    }
-
-    /// `AddToScene` (0x0074F7A0): the model's groups mask taken where the mask is still the constructor's; whether it
-    /// was.
-    pub(crate) fn take_collision_mask(&mut self, groups_mask: u32) -> bool {
-        let first = self.collision_mask.is_none();
-        if first {
-            self.collision_mask = Some(groups_mask);
-        }
-        first
-    }
-
     /// The state change's own words, in the exe's order (0x0074F9D0): the model asked to play `look`; for a transition,
     /// the transition byte set when it does not loop and cleared when it does (`loops`: none where there is no
     /// transition clip, which leaves the byte); the state stored.
@@ -212,5 +207,41 @@ impl World {
     /// [`World::placeable`], to change it: the part is marked changed, not the object.
     pub fn placeable_mut(&mut self, id: u32) -> Option<&mut Placeable> {
         self.part_mut(id)
+    }
+
+    /// `CCPlaceable::ForScript_SetTrapDetected(detected, force)` (0x0074FBD0): nothing for the flag the trap has unless
+    /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off.
+    /// The glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
+    pub(crate) fn for_script_set_trap_detected(&mut self, placeable: u32, detected: i32, force: bool) {
+        let Some(p) = self.placeable_mut(placeable) else {
+            return;
+        };
+        if !force && p.trap_detected == detected {
+            return;
+        }
+        p.trap_detected = detected;
+        let write = if detected != 0 {
+            PatchWrite::Stamp
+        } else {
+            PatchWrite::Lift
+        };
+        self.count_trap_patch(placeable, write);
+    }
+
+    /// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
+    /// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
+    /// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
+    pub(crate) fn add_to_scene_walk_patch(&mut self, tables: &dyn Data, o: u32) {
+        let Some(appearance) = self.model_state(o).map(|m| m.appearance) else {
+            return;
+        };
+        let Some(p) = self.placeable_mut(o).filter(|p| p.collision_mask.is_none()) else {
+            return;
+        };
+        let Some(mask) = tables.placeable_groups_mask(appearance) else {
+            return;
+        };
+        p.collision_mask = Some(mask);
+        self.apply_current_walk_patch(o, PatchWrite::Stamp);
     }
 }

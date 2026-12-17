@@ -3,20 +3,16 @@
 //! the creature's command step); what it asks of the attacker's body and of the scene is answered here, over the
 //! carriers' shared host (abilities.rs's `Host`), built by the command step's host (commands.rs,
 //! `CommandHost::attacking`): the swing's clip picked from table 104 and played, the root motions a lunge and a side
-//! turn attack ask for, the arrow heard as it leaves. A shot's arrow is its own world object from its load (core's
+//! turn attack ask for. A shot's arrow is its own world object from its load (core's
 //! `game::effects::projectiles`), flown with every other projectile (abilities.rs's `abilities_frame`) and drawn by
 //! render/arrows.rs. A swing whose clip file cannot be opened has no event 1 to land at, so its impact comes at
 //! `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's animation event 1, which every shipped swing clip
 //! has).
 
 use super::abilities::Host;
-use super::performer::{BLEND, Performer};
-use crate::creature::clipset::ClipSet;
-use crate::vector::ToGlam;
-use bevy::prelude::*;
+use super::performer::Performer;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
-use std::time::Duration;
 
 #[derive(Default)]
 struct SwingRows(std::sync::OnceLock<std::sync::Arc<[i32]>>);
@@ -59,37 +55,15 @@ pub(super) fn shot_sight(
 }
 
 /// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
-pub(super) enum MotionAsk {
-    /// A clip played with an animation placement (`ApplyAnimationPlacement` 0x007A3370): the side turn attack's yaw.
-    Placed {
-        object: u32,
-        row: i32,
-        seconds: f32,
-        placement: paragon_core::game::sync::Placement,
-    },
-    /// The partner's opposite-side clip an interaction's step plays on it (`InteractWithObject` 0x007A6EA0 through
-    /// `PlayClipWithPlacement` 0x007A6C10, placed only for a non-initiator in phase 0), at the blend core chose.
-    PartnerClip {
-        object: u32,
-        row: i32,
-        blend: paragon_core::game::commands::animation::Blend,
-        looping: bool,
-        placement: Option<paragon_core::game::sync::Placement>,
-    },
+pub(super) struct MotionAsk {
+    pub(super) object: u32,
+    pub(super) row: i32,
+    pub(super) seconds: f32,
+    pub(super) placement: paragon_core::game::sync::Placement,
 }
 
-impl MotionAsk {
-    pub(super) fn object(&self) -> u32 {
-        match self {
-            Self::Placed { object, .. } | Self::PartnerClip { object, .. } => *object,
-        }
-    }
-}
-
-/// What an attack's own questions need of the frame beside the carriers' host: where its arrows are heard, and where
-/// its root motions are asked.
+/// A side turn attack's root motion, applied after the carrier releases the body.
 pub(super) struct Shown<'a> {
-    pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
     pub(super) motions: &'a mut Vec<MotionAsk>,
 }
 
@@ -102,60 +76,9 @@ impl Host<'_, '_, Shown<'_>> {
             None => unreachable!("an attacker has a performer"),
         }
     }
-
-    /// The attacker's own components, as the other commands' steps take them.
-    fn attacker(&mut self) -> Body<'_> {
-        let body = &mut *self.body;
-        match (
-            body.performer.as_deref_mut(),
-            body.player.as_deref_mut(),
-            body.transitions.as_deref_mut(),
-            body.rows.as_deref_mut(),
-        ) {
-            (Some(performer), Some(player), Some(transitions), Some(rows)) => Body {
-                performer,
-                player,
-                transitions,
-                rows,
-                walker: &mut *body.walker,
-            },
-            _ => unreachable!("an attacker has a performer"),
-        }
-    }
 }
 
 impl AttackHost for Host<'_, '_, Shown<'_>> {
-    fn stop_movement(&mut self) {
-        self.body.walker.stop_movement(true);
-    }
-
-    fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>) {
-        let Body {
-            performer,
-            player,
-            transitions,
-            rows,
-            ..
-        } = self.attacker();
-        if let Some(&(node, _)) = performer.clips.get(&row) {
-            let fade = fade.map_or(BLEND, Duration::from_secs_f32);
-            transitions.play(rows, player, row, node, fade).set_speed(speed);
-        }
-    }
-
-    fn play_pause(&mut self) {
-        let Body {
-            performer,
-            player,
-            transitions,
-            rows,
-            ..
-        } = self.attacker();
-        transitions
-            .play(rows, player, PAUSE_ROW, performer.pause, BLEND)
-            .repeat();
-    }
-
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }
@@ -165,65 +88,11 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
     }
 
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
-        self.own.motions.push(MotionAsk::Placed {
+        self.own.motions.push(MotionAsk {
             object,
             row,
             seconds,
             placement,
         });
     }
-
-    fn arrow_launched(
-        &mut self,
-        shooter: u32,
-        target: u32,
-        row: i32,
-        from: paragon_core::math::Vec3,
-        to: paragon_core::math::Vec3,
-        seconds: f32,
-    ) {
-        self.own.shots.push(crate::audio::creature_sound::ProjectileSound {
-            shooter,
-            target,
-            row,
-            phase: crate::audio::creature_sound::ProjectilePhase::Launched {
-                from: from.glam(),
-                to: to.glam(),
-                seconds,
-            },
-        });
-    }
 }
-
-/// An attacker's own components for the frame.
-pub(super) struct Body<'a> {
-    pub(super) performer: &'a mut Performer,
-    pub(super) player: &'a mut AnimationPlayer,
-    pub(super) transitions: &'a mut ClipSet,
-    /// The rows its plays record (core's `PlayingRows`, on its object).
-    pub(super) rows: &'a mut paragon_core::animation::playing::PlayingRows,
-    pub(super) walker: &'a mut crate::world::level::Walker,
-}
-
-impl Body<'_> {
-    /// Stopped where it is, the clip of row `row` played with the blend code -2.0: a fade over a fifth of the clip's
-    /// length (CCCreature::Play 0x006AA7E0 through slot 44); the usual blend where the creature has no such clip.
-    pub(super) fn stand_blended(&mut self, row: i32) {
-        let driven = self.walker.driven;
-        self.walker.stop_movement(!driven);
-        let (row, (node, length)) = self
-            .performer
-            .clips
-            .get(&row)
-            .map_or((PAUSE_ROW, (self.performer.pause, 0.0)), |&clip| (row, clip));
-        let blend = if length > 0.0 {
-            Duration::from_secs_f32(length * 0.2)
-        } else {
-            BLEND
-        };
-        self.transitions.play(self.rows, self.player, row, node, blend).repeat();
-    }
-}
-
-/// The animation row of a creature's pause (anim_base row 1).
-pub(super) const PAUSE_ROW: i32 = 1;

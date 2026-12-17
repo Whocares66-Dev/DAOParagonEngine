@@ -12,8 +12,6 @@ mod tests;
 
 pub(crate) use channels::{CutsceneClipSample, CutsceneVfxDrive, VfxMeshNode, advance_effects};
 pub(crate) use lifetime::{Leaving, clip_of_phase, fitted_duration, kept_life_of, life_of, object_delta, stop};
-#[cfg(any(feature = "gui", test))]
-pub(crate) use lifetime::{advance_phase, start_held_effect};
 pub(crate) use placement::{end, follow_owners, node_of, spawn_visual};
 
 use super::lights::EffectLightHandles;
@@ -69,9 +67,8 @@ pub struct VisualEffect {
     /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though
     /// an impact-only one plays on.
     pub(crate) removed: bool,
-    /// Whether `remote_materials` has seen it attached, and removed.
+    /// Whether `remote_materials` has seen it attached.
     pub(crate) remote_attached: bool,
-    pub(crate) remote_removed: bool,
     /// The holder and the effect's id on it in the script world; None for a placement without a rules effect.
     pub(crate) key: Option<(u32, i32)>,
     /// Whether it follows its owner each update (`SyncEffectToOwner` 0x0079D580: an effect on an object that is not
@@ -131,6 +128,10 @@ pub struct VisualEffect {
     pub(crate) cutscene_actor: Option<Entity>,
     /// Cutscene `PlayAnimation` clips parsed and bound against `self.asset.effect`, keyed by `.ani` filename.
     pub(crate) cutscene_clips: HashMap<String, Option<Arc<PhaseClip>>>,
+    /// The previous playhead of each active cutscene action with burst events.
+    pub(crate) cutscene_times: Vec<(usize, f32)>,
+    /// Physics particles owned by a cut advance with its animation while the world is held.
+    pub(super) cutscene_physics: paragon_core::physics::physics_scene::SceneClock,
 }
 
 // Required components survive replacement of VisualEffect. Take their old handles here, too.
@@ -141,6 +142,14 @@ fn discard_effect(mut world: DeferredWorld, context: HookContext) {
 }
 
 impl VisualEffect {
+    pub(crate) fn particle_physics_seconds(&mut self, world_seconds: f32) -> f32 {
+        if self.cutscene_actor.is_none() {
+            return world_seconds;
+        }
+        let steps = self.cutscene_physics.simulate(self.step, self.step <= 0.0);
+        steps as f32 * paragon_core::physics::physics_scene::MAX_TIMESTEP
+    }
+
     /// Constructs a [`VisualEffect`] with default runtime state for `asset`, `life`, `root`, and `owner`.
     pub(crate) fn new(asset: Arc<EffectAsset>, life: EffectLife, root: Entity, owner: Entity) -> Self {
         let presimulate = asset.effect.presimulate_time;
@@ -158,7 +167,6 @@ impl VisualEffect {
             stop_after: None,
             removed: false,
             remote_attached: false,
-            remote_removed: false,
             key: None,
             follows: None,
             nodes: Vec::new(),
@@ -182,6 +190,8 @@ impl VisualEffect {
             remote,
             cutscene_actor: None,
             cutscene_clips: HashMap::default(),
+            cutscene_times: Vec::new(),
+            cutscene_physics: Default::default(),
         }
     }
 }

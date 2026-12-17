@@ -156,13 +156,9 @@ impl AreaMap {
     /// fractions (+0x54C, +0x55C: `width` and `height`) times the map texture's width and height (0x00688273,
     /// 0x00688282).
     ///
-    /// The two differences and their quotient are worked unrounded (x87, 0x0060CAA9-0x0060CAAF) and the quotient
-    /// rounded to a float (0x0060CAB1) before the float product with the size.
+    /// The two differences and their quotient use x87 single precision (0x0060CAA9-0x0060CAB1).
     pub fn world_to_map_position(&self, x: f32, y: f32) -> (f32, f32) {
-        let fraction = |v: f32, from: f32, to: f32| {
-            let from = f64::from(from);
-            ((f64::from(v) - from) / (f64::from(to) - from)) as f32
-        };
+        let fraction = |v: f32, from: f32, to: f32| (v - from) / (to - from);
         (
             fraction(x, self.left, self.right) * self.pixels.0,
             fraction(y, self.top, self.bottom) * self.pixels.1,

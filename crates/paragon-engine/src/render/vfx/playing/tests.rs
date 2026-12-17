@@ -9,6 +9,36 @@ use paragon_core::rendering::visual_effect::phases::Phase;
 #[path = "channel_tests.rs"]
 mod channel_tests;
 
+/// SyncEffectToOwner (0x0079D580) takes the item model's translation and the item's own orientation.
+#[test]
+fn weapon_swing_preserves_item_effect_facing() {
+    use paragon_core::rendering::visual_effect::ending::EffectObjects;
+    use paragon_core::world::state::object::ObjectType;
+    let mut app = App::new();
+    let rules = paragon_core::world::World::install(app.world_mut());
+    let item = rules.add(ObjectType::Item, "blade", "", rules.module(), default());
+    app.add_systems(Update, follow_owners);
+    let level = app
+        .world_mut()
+        .spawn((crate::world::level::LevelRoot, Transform::IDENTITY))
+        .id();
+    let model = app.world_mut().spawn((ChildOf(level), Transform::IDENTITY)).id();
+    let root = app.world_mut().spawn((ChildOf(model), Transform::IDENTITY)).id();
+    let mut fx = VisualEffect::bare(default(), model);
+    fx.root = root;
+    fx.objects = EffectObjects::create(item, false, None);
+    fx.follows = Some(false);
+    app.world_mut().spawn(fx);
+    for turn in [Quat::IDENTITY, Quat::from_xyzw(0., 0., 1., 0.)] {
+        let swing = Transform::from_xyz(2., 3., 4.).with_rotation(turn);
+        app.world_mut().entity_mut(model).insert(swing);
+        app.update();
+        let placed = swing * *app.world().get::<Transform>(root).unwrap();
+        assert_eq!(placed.translation, swing.translation);
+        assert_eq!(placed.rotation * Vec3::Y, Vec3::Y);
+    }
+}
+
 const CAST: Phase = Phase::Cast;
 const IMPACT: Phase = Phase::Impact;
 const DURATION: Phase = Phase::Duration;
@@ -81,6 +111,61 @@ fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>)
     };
     queue.apply(&mut ecs);
     (ecs, entity)
+}
+
+/// A cutscene actor drives burst events even on an effect without animation channels.
+#[test]
+fn cutscene_bursts_follow_each_action_once_and_skip_seeks() {
+    let (mut ecs, entity) = placed([None, None, None, None], true);
+    let actor = effect(&mut ecs, entity).owner;
+    let file = "test.impa.ani".to_owned();
+    {
+        let mut state = effect(&mut ecs, entity);
+        state.cutscene_actor = Some(actor);
+        state.cutscene_clips.insert(file.clone(), Some(Arc::new(bursting(1.0))));
+    }
+    let mut sample = |action, time, sought| {
+        ecs.entity_mut(actor).insert(CutsceneVfxDrive {
+            clips: vec![CutsceneClipSample {
+                action,
+                time,
+                sought,
+                weight: 1.0,
+                file: file.clone(),
+            }],
+        });
+        run(&mut ecs, 0.02, 1);
+        let mut state = effect(&mut ecs, entity);
+        let armed = state.emitters[0].is_armed();
+        state.emitters[0] = EmitterSim::bare(0, &paragon_core::rendering::emitter::blueprint::Emitter::default());
+        armed
+    };
+    assert!(sample(0, 0.0, false));
+    assert!(!sample(0, 0.0, false));
+    assert!(!sample(0, 0.02, false));
+    assert!(!sample(0, 0.02, false));
+    assert!(!sample(0, 0.95, false));
+    assert!(sample(0, 1.01, false));
+    assert!(!sample(0, 1.0, true));
+    assert!(sample(1, 0.03, false));
+    assert!(!sample(2, 0.5, true));
+    assert!(!sample(2, 0.6, false));
+}
+
+#[test]
+fn cutscene_particles_step_on_their_animation_clock_while_the_world_is_held() {
+    use paragon_core::physics::physics_scene::MAX_TIMESTEP;
+    let (mut ecs, entity) = placed([None, None, None, None], true);
+    let mut e = effect(&mut ecs, entity);
+    e.step = MAX_TIMESTEP * 0.5;
+    assert_eq!(e.particle_physics_seconds(0.0), 0.0);
+    e.cutscene_actor = Some(e.owner);
+    assert_eq!(e.particle_physics_seconds(0.0), 0.0);
+    assert_eq!(e.particle_physics_seconds(0.0), MAX_TIMESTEP);
+    e.step = 0.0;
+    assert_eq!(e.particle_physics_seconds(MAX_TIMESTEP), 0.0);
+    e.cutscene_actor = None;
+    assert_eq!(e.particle_physics_seconds(MAX_TIMESTEP), MAX_TIMESTEP);
 }
 
 /// A clip of `seconds` with a burst event for every burst emitter at its start.
@@ -198,7 +283,7 @@ fn finish_placement_leaves_a_held_effect_in_no_phase() {
 fn start_held_effect_enters_the_first_phase_from_its_start() {
     let (mut ecs, entity) = placed([Some(bursting(0.35)), Some(clip(1.0)), None, None], true);
     run(&mut ecs, 0.1, 10);
-    start_held_effect(&mut effect(&mut ecs, entity));
+    effect(&mut ecs, entity).release_held(false);
     {
         let made = effect(&mut ecs, entity);
         assert_ne!(made.life.phase(), Phase::Unstarted);
@@ -223,7 +308,7 @@ fn start_held_effect_leaves_a_playing_effect_as_it_is() {
         let made = effect(&mut ecs, entity);
         (made.life.phase(), made.time)
     };
-    start_held_effect(&mut effect(&mut ecs, entity));
+    effect(&mut ecs, entity).release_held(false);
     let made = effect(&mut ecs, entity);
     assert_eq!((made.life.phase(), made.time), (phase, time));
     assert_eq!(phase, CAST);
@@ -237,8 +322,7 @@ fn a_held_effect_started_and_advanced_at_once_skips_its_first_phase() {
     let (mut ecs, entity) = placed([Some(bursting(1.0)), None, Some(clip(1.0)), None], true);
     {
         let mut made = effect(&mut ecs, entity);
-        start_held_effect(&mut made);
-        advance_phase(&mut made);
+        made.release_held(true);
         assert_eq!(made.life.phase(), DURATION);
         assert_eq!(made.time, 0.0);
     }
@@ -289,7 +373,7 @@ fn an_unstarted_effect_starts_at_its_cast() {
         CAST,
         true,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.0, 0.0));
     assert_ne!(e.life.phase(), Phase::Unstarted, "started");
 }
@@ -302,17 +386,17 @@ fn a_started_effect_is_left_alone() {
         DURATION,
         false,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (DURATION, 0.7, 0.5));
     let mut e = playing(
         [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
         CAST,
         true,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     e.time = 0.3;
     e.weight = 0.9;
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.3, 0.9));
 }
 
@@ -325,19 +409,17 @@ fn an_advance_after_the_start_leaves_the_cast() {
         CAST,
         true,
     );
-    start_held_effect(&mut e);
-    advance_phase(&mut e);
+    e.release_held(true);
     assert_eq!((e.life.phase(), e.time), (IMPACT, 0.0));
     let mut e = playing([Some(clip(1.0)), None, Some(clip(2.0)), Some(clip(0.5))], CAST, true);
-    start_held_effect(&mut e);
-    advance_phase(&mut e);
+    e.release_held(true);
     assert_eq!(e.life.phase(), DURATION);
 }
 
 /// A started effect of `phases` in `from` (at 0.7 s, weight 0.5), advanced once: the phase it enters.
 fn advanced(phases: [Option<PhaseClip>; 4], from: Phase) -> VisualEffect {
     let mut e = playing(phases, from, false);
-    advance_phase(&mut e);
+    e.advance_playback();
     e
 }
 
@@ -349,7 +431,7 @@ fn advance_phase_starts_an_unstarted_effect_at_its_cast() {
         DURATION,
         true,
     );
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_eq!(e.life.phase(), CAST);
 }
 
@@ -390,7 +472,7 @@ fn advance_phase_fades_the_duration_into_the_cessation() {
 #[test]
 fn the_duration_left_by_advance_phase_fades_at_the_blend_rate() {
     let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
-    advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+    world.get_mut::<VisualEffect>(entity).unwrap().advance_playback();
     step_clocks(&mut world);
     frame(&mut world);
     let e = effect_of(&world, entity);
@@ -421,9 +503,9 @@ fn advance_phase_leaves_the_effect_started_in_the_phase_entered() {
         CAST,
         true,
     );
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_ne!(e.life.phase(), Phase::Unstarted);
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_eq!(e.life.phase(), IMPACT);
 }
 
@@ -670,7 +752,7 @@ fn step_clocks(world: &mut World) {
 /// AdvancePhase 0x007EAC30), then `frames` frames of [`STEP`].
 fn entered_duration(frames: usize) -> VisualEffect {
     let (mut world, entity) = world_playing([None, Some(clip(1.0)), Some(clip(5.0)), None], IMPACT, 0.5);
-    advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+    world.get_mut::<VisualEffect>(entity).unwrap().advance_playback();
     step_clocks(&mut world);
     for _ in 0..frames {
         frame(&mut world);
@@ -681,33 +763,15 @@ fn entered_duration(frames: usize) -> VisualEffect {
     e
 }
 
-/// PlayPhaseAnimation 0x007E9950: the phase's clip plays from its start (offset 0.0, 0x007E9980) and from no
-/// weight, whatever the clip before had.
+/// PlayPhaseAnimation (0x007E9950) starts at zero, plays at speed one and fades in at 3/s.
+/// Each frame in this fixture is 1/16 s.
 #[test]
-fn a_phase_clip_plays_from_its_start() {
-    let e = entered_duration(0);
-    assert_eq!((e.time, e.weight), (0.0, 0.0));
-}
-
-/// 0x007E995F: the clip fades in at the blend rate (the float 3.0 at 0x00AE7130), by the rate times each step.
-#[test]
-fn a_phase_clip_fades_in_at_the_blend_rate() {
-    assert_eq!(entered_duration(1).weight, BLEND_RATE * STEP);
-    assert_eq!(entered_duration(2).weight, 2.0 * BLEND_RATE * STEP);
-}
-
-/// 0x007E997A: the fade-in's target weight is 1, reached and kept.
-#[test]
-fn a_phase_clip_fades_in_to_full_weight() {
-    assert_eq!(entered_duration(6).weight, 1.0);
-    assert_eq!(entered_duration(20).weight, 1.0);
-}
-
-/// 0x007E997C: the clip's speed is 1, its time the steps taken.
-#[test]
-fn a_phase_clip_plays_at_speed_one() {
-    assert_eq!(entered_duration(1).time, STEP);
-    assert_eq!(entered_duration(10).time, 10.0 * STEP);
+fn phase_clip_advances_at_unit_speed_and_fades_to_full_weight() {
+    for (frames, weight) in [(0, 0.0), (1, 0.1875), (2, 0.375), (6, 1.0), (10, 1.0), (20, 1.0)] {
+        let effect = entered_duration(frames);
+        assert_eq!(effect.time, frames as f32 / 16.0, "{frames} frames");
+        assert_eq!(effect.weight, weight, "{frames} frames");
+    }
 }
 
 /// FadeOutPhaseAnimation 0x007E99D0 under StopEffect (0x0079E436): the duration's weight falls by the blend rate

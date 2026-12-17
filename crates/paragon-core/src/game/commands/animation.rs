@@ -25,6 +25,15 @@ impl Blend {
     /// A clip's TransitionTo taken up on its end (the Done handler, 0x00696C50), 3.0.
     pub(crate) const TRANSITION: Self = Self::Rate(3.0);
 
+    /// The blend argument the play call passes (`CCCreature::Play`'s, 0x006AA7E0): the rate, -1.0, or the code -2.0.
+    pub fn code(self) -> f32 {
+        match self {
+            Self::Rate(rate) => rate,
+            Self::Instant => crate::animation::play::BLEND_AT_ONCE,
+            Self::ExitClip => crate::game::performing::BLEND_CODE_FIFTH,
+        }
+    }
+
     /// The fade's seconds for a clip whose step is `step_length` seconds long.
     pub fn seconds(self, step_length: f32) -> f32 {
         match self {
@@ -38,10 +47,12 @@ impl Blend {
 /// What a PlayAnimation's step asks of the host: to go on, showing an animation from now (none:
 /// what shows goes on) at a blend and stepping it again in so many seconds (0: the next frame); or to
 /// end the command with a status, having asked for an animation first where its first step was untimed
-/// (a loop with nLoops -1 is played and ended in one step).
+/// (a loop with nLoops -1 is played and ended in one step). `first` is the set-up's own play where the same run went
+/// on to the next clip (its time already within the lead): both are played, the set-up's first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnimationStep {
     Run {
+        first: Option<(i32, Blend)>,
         play: Option<i32>,
         seconds: f32,
         blend: Blend,
@@ -91,7 +102,7 @@ pub struct PlayRows<'a> {
 /// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it
 /// at the player's 3.0. A play another command's start adds ([`PlayingAnimation::added_by_start`], a deathblow's cast)
 /// carries its clip's placement (flags 1 and 2, floats 1 and 2, vector 1) and flag 5, the controller interaction count,
-/// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: the speed (float 3), flag
+/// which the step's driver carries out (`carry_out/step/play_animation.rs`). Not modelled: flag
 /// 3's cut, flag 6 (the play skipped for the clip already playing) and int 6, which neither
 /// `Commands::PlayAnimationStart` (0x00744870) nor the deathblow's start sets. For a command's own play the set-up
 /// still calls `ApplyAnimationPlacement` (0x007A3370, at 0x007A460D) with an empty placement: no target is set, and
@@ -118,6 +129,10 @@ pub struct PlayingAnimation {
     counted_out: bool,
     /// The first clip's placement (the sub-action's flags 1 and 2, floats 1 and 2 and vector 1, read at 0x007A4590).
     placement: Option<crate::game::sync::Placement>,
+    /// Float 3, the first clip's speed, taken only above 0 (else 1.0), which divides the set-up's length
+    /// (0x007A4390): a block's speed (`QueuePlayAnimation` 0x0073D150), a ranged aim's clip length over the attack's
+    /// duration (`QueueAimFireIfSeen` 0x007A4DD0).
+    speed: f32,
 }
 
 /// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play
@@ -176,6 +191,7 @@ impl PlayingAnimation {
             phase: None,
             counted_out: false,
             placement: None,
+            speed: c.floats.get(3).copied().unwrap_or(0.0),
         }
     }
 
@@ -199,6 +215,7 @@ impl PlayingAnimation {
             phase: None,
             counted_out,
             placement,
+            speed: 0.0,
         }
     }
 
@@ -269,45 +286,38 @@ impl PlayingAnimation {
         ]
     }
 
-    /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
-    /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
-    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2) and place
-    /// (vector 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5
-    /// the controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them
-    /// from and `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
-    pub fn write(&self, record: &mut crate::game::commands::Subaction) {
-        record.data.set_ints(self.saved_ints(0).to_vec());
+    /// The first clip's speed (float 3 where it is above 0, else 1.0: 0x007A4390), which its play is made at.
+    pub fn speed(&self) -> f32 {
+        if self.speed > 0.0 { self.speed } else { 1.0 }
+    }
+
+    /// Part of `SubAction::Write` (0x00743C70). Update only the slots read by PlayAnimation (0x007A4390).
+    pub(crate) fn encode_play(&self, data: &mut crate::game::data_arrays::DataArrays) {
+        let ints = self.saved_ints(0);
+        for i in [0, 2, 3, 4, 5, 7] {
+            data.set_int(i, ints[i]);
+        }
         let placement = self.placement.unwrap_or(crate::game::sync::Placement {
             position: None,
             facing: None,
             percentage: 0.0,
         });
-        record
-            .data
-            .set_floats(vec![0.0, placement.percentage, placement.facing.unwrap_or(0.0), 0.0]);
-        record.data.set_flags(
-            [
-                self.phase.is_some(),
-                placement.position.is_some(),
-                placement.facing.is_some(),
-                false,
-                self.next,
-                self.counted_out,
-            ]
-            .map(i32::from)
-            .to_vec(),
-        );
-        record
-            .data
-            .set_vectors(vec![crate::math::Vec3::ZERO, placement.position.unwrap_or_default()]);
+        data.set_float(1, placement.percentage);
+        data.set_float(2, placement.facing.unwrap_or(0.0));
+        data.set_float(3, self.speed);
+        data.set_flag(0, i32::from(self.phase.is_some()));
+        data.set_flag(1, i32::from(placement.position.is_some()));
+        data.set_flag(2, i32::from(placement.facing.is_some()));
+        data.set_flag(4, i32::from(self.next));
+        data.set_flag(5, i32::from(self.counted_out));
+        data.set_vector(1, placement.position.unwrap_or_default());
     }
 
-    /// The play a save's record holds ([`Self::write`]'s indices; `CurrentActionQueue::Read` 0x00747100 puts it back as
-    /// written): set up where its flag 0 is, at the animation and the phase the record names.
-    pub fn read(record: &crate::game::commands::Subaction) -> Self {
-        let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
-        let flag = |i: usize| record.data.is_flag_set(i);
-        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
+    /// Part of `SubAction::Read` (0x00744FC0). Resume the saved phase without playing the opening clip again.
+    pub(crate) fn decode_play(data: &crate::game::data_arrays::DataArrays) -> Self {
+        let int = |i: usize| data.ints().get(i).copied().unwrap_or(0);
+        let flag = |i: usize| data.is_flag_set(i);
+        let float = |i: usize| data.floats().get(i).copied().unwrap_or(0.0);
         let placed = flag(1) || flag(2);
         Self {
             animation: int(0),
@@ -320,10 +330,11 @@ impl PlayingAnimation {
             phase: flag(0).then(|| int(3).clamp(0, 2) as u8),
             counted_out: flag(5),
             placement: placed.then(|| crate::game::sync::Placement {
-                position: flag(1).then(|| record.data.vectors().get(1).copied().unwrap_or_default()),
+                position: flag(1).then(|| data.vectors().get(1).copied().unwrap_or_default()),
                 facing: flag(2).then(|| float(2)),
                 percentage: float(1),
             }),
+            speed: float(3),
         }
     }
 
@@ -336,13 +347,7 @@ impl PlayingAnimation {
     /// (0x007A4723).
     pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
-        let has_row = |a: i32| {
-            a != 0
-                && anim_base::anim_name(data, a).is_some_and(|name| {
-                    name.chars()
-                        .any(|c| !crate::animation::rows::ANIM_NAME_TRIM.contains(&c))
-                })
-        };
+        let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
         let looping = rows.loops;
         let length = rows.length;
         let transition = |a: i32| anim_base::transition_to(data, a);
@@ -370,6 +375,7 @@ impl PlayingAnimation {
             } else {
                 (rows.step_length)(self.animation)
             };
+            let own = own / self.speed();
             let (phase, seconds) = if looping(self.animation) {
                 (1, own * self.loops as f32)
             } else {
@@ -386,6 +392,7 @@ impl PlayingAnimation {
             let wake = self.wake(seconds);
             if wake > 0.0 {
                 return AnimationStep::Run {
+                    first: None,
                     play,
                     seconds: wake,
                     blend: first,
@@ -441,6 +448,9 @@ impl PlayingAnimation {
         };
         self.phase = Some(phase);
         AnimationStep::Run {
+            // The set-up's play made in this same run, before the time left is tested against the lead (0x007A462F,
+            // then 0x007A4690): the next clip follows it at once.
+            first: play.map(|row| (row, first)),
             play: (self.animation != 0).then_some(self.animation),
             seconds: self.wake(seconds),
             blend,

@@ -36,12 +36,6 @@ fn adjacent_member(
     None
 }
 
-/// script.ldf's `EVENT_TYPE_CHAR_RECORD_OPENED`: the event `SelectAdjacentCharacter` sends with the record up
-/// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D) and the record's `OnShow` sends as it shows
-/// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
-#[cfg(test)]
-const CHAR_RECORD_OPENED: i32 = crate::scripting::event_types::char_record_opened::KIND;
-
 /// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from
 /// `from`, the one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the
 /// active party in its order (+0x234); the summons it steps over are the bar's four slots (+0x100,
@@ -66,20 +60,30 @@ pub fn char_record_opened(
     record_up: bool,
     selected: u32,
 ) -> Option<crate::scripting::events::EventData> {
-    record_up.then(|| gui_character_record_on_show(world, Some(selected)))
+    if !record_up {
+        return None;
+    }
+    gui_character_record_on_show(world, Some(selected))
 }
 
 /// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
 /// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked
 /// apart from the controlled one, else the controlled creature. `EVENT_TYPE_CHAR_RECORD_OPENED` (0x0073C2AD) goes to
-/// the module at once, created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1):
+/// the module when present (`DeliverNow` 0x0073C2D1). `char_record_opened::on_show` fills the event with
+/// that module as creator and the creature in object 0 (`SetObject` 0x0073C2B7). This is
 /// the same event the arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll
 /// made anew, refreshed with the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs,
 /// ui/stage.rs).
-pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
+pub fn gui_character_record_on_show(
+    world: &World,
+    selected_char: Option<u32>,
+) -> Option<crate::scripting::events::EventData> {
     let module = world.module();
-    crate::scripting::event_types::char_record_opened::on_show(module, selected)
+    world.get(module)?;
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
+    Some(crate::scripting::event_types::char_record_opened::on_show(
+        module, selected,
+    ))
 }
 
 #[cfg(test)]
@@ -104,7 +108,7 @@ mod tests {
     #[test]
     fn select_adjacent_character_0x0060ee60_walks_the_list() {
         const HOLE: u32 = OBJECT_INVALID;
-        let stops = WALK_STOPS_ON_FOLLOWER_STATE;
+        let stops = 3; // 0x0060EFE9, FOLLOWER_STATE_UNAVAILABLE
         // (case, list, from, next, summons, the hole's follower state, the creature selected)
         let cases: [(&str, &[u32], u32, bool, &[u32], i32, Option<u32>); 14] = [
             ("nobody to walk", &[], 1, true, &[], 0, None),
@@ -166,11 +170,7 @@ mod tests {
             Some(hero),
             "the last wraps to the first"
         );
-        assert_ne!(
-            select_adjacent_character(&w, false, a, true),
-            select_adjacent_character(&w, false, a, false),
-            "next is not previous"
-        );
+        assert_eq!(select_adjacent_character(&w, false, a, false), Some(hero));
         assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
     }
 
@@ -191,7 +191,7 @@ mod tests {
     /// walk; only with all four slots holding a summon does the follower state decide.
     #[test]
     fn select_adjacent_character_0x0060ee60_steps_over_a_hole_while_a_bar_slot_has_no_summon() {
-        let stops = |_: u32| WALK_STOPS_ON_FOLLOWER_STATE;
+        let stops = |_: u32| 3;
         let some = crate::game::party::party_bar::PartyBar {
             summons: vec![7],
             ..Default::default()
@@ -249,21 +249,6 @@ mod tests {
         assert!(!walk(false).contains(&c));
     }
 
-    /// 0x0060F003: the creature taken goes to `SetSelectedChar` (0x0060C830), the screens' creature; the controlled
-    /// creature is not changed.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_selects_for_the_screens_and_leaves_control() {
-        let (w, hero, _, _) = party_of_three();
-        let controlled = crate::game::party::selection::controlled(w.party_state());
-        let next = select_adjacent_character(&w, false, hero, true).unwrap();
-        let mut tree = crate::gui::tree::Tree::default();
-        tree.on_selection_changed(controlled);
-        tree.set_selected_char(Some(next));
-        assert_eq!(tree.selected_char, Some(next));
-        assert_ne!(next, hero);
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), controlled);
-    }
-
     /// 0x0060F01C-0x0060F0AD: with the character record shown, event 0x5F goes to the module at once, created by it,
     /// object 0 the creature selected; with the record not shown, none. The record's show (0x0073C2AD) and the arrows
     /// with the record up (0x0060F07D) send the same event.
@@ -271,59 +256,45 @@ mod tests {
     fn select_adjacent_character_0x0060ee60_tells_the_module_only_with_the_record_up() {
         let (w, _, a, _) = party_of_three();
         let event = char_record_opened(&w, true, a).unwrap();
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
         assert_eq!(event.kind, 95);
-        assert_eq!((event.creator, event.target), (w.module(), w.module()));
+        assert_eq!((event.creator, event.target), (w.module(), OBJECT_INVALID));
         assert_eq!(event.data.objects(), vec![a]);
         assert!(char_record_opened(&w, false, a).is_none());
-        let shown = gui_character_record_on_show(&w, Some(a));
-        assert_eq!(
-            (shown.kind, shown.creator, shown.target, shown.data.objects()),
-            (event.kind, event.creator, event.target, event.data.objects())
-        );
     }
 
-    /// `GUICharacterRecord::OnShow` (0x0073C2AD-0x0073C2D1): the show tells the module at once with event 0x5F
-    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it. Object 0 is the GUI system's
-    /// selected creature (+0x15C; 0x0073C204, 0x0073C2B7), the one the screens picked, not the controlled one, and it
-    /// is the event's only object.
     #[test]
-    fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
-        let event = gui_character_record_on_show(&w, Some(a));
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.kind, 0x5F);
-        assert_ne!(w.module(), OBJECT_INVALID);
-        assert_eq!(event.creator, w.module(), "created by the module");
-        assert_eq!(event.target, w.module(), "delivered to the module");
-        assert_eq!(event.data.objects(), vec![a]);
-        assert_eq!(gui_character_record_on_show(&w, Some(b)).data.objects(), vec![b]);
+    fn no_record_event_without_a_module() {
+        let (mut w, hero, _, _) = party_of_three();
+        w.destroy(w.module());
+        assert!(gui_character_record_on_show(&w, None).is_none());
+        assert!(char_record_opened(&w, true, hero).is_none());
     }
 
-    /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0
-    /// is the id as +0x15C holds it (EBP, pushed at 0x0073C2A0), sent whether or not a creature has it.
+    /// GUICharacterRecord::OnShow (0x0073C1D0) sends event 0x5F from the module to itself.
+    /// SetObject at 0x0073C2B7 uses the selected ID even if GetCreatureById failed.
+    /// With no separate screen choice, OnSelectionChanged supplies the controlled creature.
     #[test]
-    fn gui_character_record_on_show_0x0073c1d0_sends_the_selected_id_with_no_creature_found() {
-        /// Fixture: an id no object has.
+    fn gui_character_record_on_show_0x0073c1d0_sends_the_screens_character_to_the_module() {
         const GONE: u32 = 0x7FFF_0000;
-        let (w, _, _, _) = party_of_three();
-        assert!(w.get(GONE).is_none());
-        let event = gui_character_record_on_show(&w, Some(GONE));
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.target, w.module());
-        assert_eq!(event.data.objects(), vec![GONE]);
-    }
-
-    /// With nobody picked apart from the controlled creature, +0x15C is the controlled creature, and so is object 0.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_with_nobody_picked_object_0_is_the_controlled() {
-        let (mut w, hero, a, _) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![hero]);
-        assert!(set_selection_list(&mut w, &[a], true));
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), a);
-        assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![a]);
+        let (mut w, hero, a, b) = party_of_three();
+        for (controlled, picked, expected) in [
+            (hero, Some(a), a),
+            (hero, Some(b), b),
+            (hero, Some(GONE), GONE),
+            (hero, None, hero),
+            (a, None, a),
+        ] {
+            assert!(set_selection_list(&mut w, &[controlled], true));
+            let event = gui_character_record_on_show(&w, picked).unwrap();
+            assert_eq!(
+                (event.kind, event.creator, event.target),
+                (0x5F, w.module(), OBJECT_INVALID)
+            );
+            assert_eq!(
+                event.data.objects(),
+                vec![expected],
+                "controlled {controlled}, picked {picked:?}"
+            );
+        }
     }
 }

@@ -1,7 +1,7 @@
 use super::Builder;
+use crate::frame_effect::{Event, event_named};
 use crate::submission_program::{
     Directive, DirectiveKind, Gate, Operation, OperationType, OperationWhen, RenderMode, attribute_bit, category_mask,
-    trigger_event,
 };
 use crate::tags;
 
@@ -349,17 +349,18 @@ impl Builder {
 
     fn trigger(&mut self, mut words: Words<'_>) {
         self.last = Continuation::Ignore;
-        let event = words.next().map_or(-1, trigger_event);
-        if event < 0 {
+        // A name ParseFBEffectEvent does not know, or none, is 11, which fails the program (0x00473360).
+        let event = words.next().map_or(Event::Other, event_named);
+        if event == Event::Other {
             self.failed = true;
             return;
         }
-        let when = if matches!(event, 3 | 6 | 8) {
+        let when = if matches!(event, Event::EndFrame | Event::StaticGeomEnd | Event::MotionGeometryEnd) {
             OperationWhen::After
         } else {
             OperationWhen::Before
         };
-        self.add_op(OperationType::EventTrigger, when, event, "", "");
+        self.add_op(OperationType::EventTrigger, when, event as i32, "", "");
     }
 
     fn effect(&mut self, mut words: Words<'_>) {

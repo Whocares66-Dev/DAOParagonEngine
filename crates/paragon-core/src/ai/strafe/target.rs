@@ -80,9 +80,8 @@ pub fn within_approach_range(
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
-    // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
-    let reach =
-        (f64::from(extra) + f64::from(radius) + f64::from(reach::per_space_of(tables, mover_appearance))) as f32;
+    // 0x006A8494..0x006A84AA: each sum rounds before the next operation.
+    let reach = extra + radius + reach::per_space_of(tables, mover_appearance);
     let limit = reach * reach;
     // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
     let within = |p: Vec3| place.distance_squared(p) < limit;

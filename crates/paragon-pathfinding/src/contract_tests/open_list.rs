@@ -7,8 +7,7 @@
 
 use super::*;
 use crate::path_search::{
-    DEFAULT_CELL_SIZE, EngineHeap, HeapItem, HeapState, RADIUS_FACTOR, corner_is_obtuse, get_cell_size,
-    get_stamp_record_size, pushed_g2, relaxed_g2,
+    EngineHeap, HeapItem, HeapState, corner_is_obtuse, get_cell_size, get_stamp_record_size, pushed_g2, relaxed_g2,
 };
 
 /// An open node of f and g, keyed.
@@ -36,7 +35,7 @@ fn heap_of(pushed: &[HeapItem]) -> EngineHeap {
 }
 
 /// When two open nodes are compared, the pathfinder shall take the first as worse when its f is over by more than the
-/// float 0.001 widened (the double at 0x00AE7118), or within it its g is under by more than it, in double; NaN never.
+/// float 0.001 widened (the double at 0x00AE7118), or within it its g is under by more than it. NaN never wins.
 /// [internal; IsWorse 0x00A52350: 0x00A52368, 0x00A52383, 0x00A523A1; HeapNodeWorse 0x00A53700: 0x00A537BC-0x00A53845]
 #[test]
 fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
@@ -59,6 +58,8 @@ fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
         Compare { name: "the next float over the tolerance is worse, whatever the g", first: (0.001_000_000_2, 10.0), second: (0.0, 0.0), worse: true },
         Compare { name: "within the tolerance: the higher g is not worse", first: (0.0005, 10.0), second: (0.0, 0.0), worse: false },
         Compare { name: "within the tolerance: the lower g is worse", first: (0.0005, 0.0), second: (0.0, 10.0), worse: true },
+        Compare { name: "1.001 at the rounded upper bound", first: (1.001, 0.0), second: (1.0, 1.0), worse: false },
+        Compare { name: "equal f with both bounds rounded to f", first: (60000.0, 0.0), second: (60000.0, 60000.0), worse: false },
         Compare { name: "a higher f, a far higher g", first: (2.0, 100.0), second: (1.0, 0.0), worse: true },
         Compare { name: "f 0.002 over", first: (1.002, 100.0), second: (1.0, 0.0), worse: true },
         Compare { name: "f 0.0005 over: g decides", first: (1.0005, 100.0), second: (1.0, 0.0), worse: false },
@@ -223,7 +224,7 @@ fn a_node_is_unseen_until_pushed_open_until_popped_and_then_closed() {
         (HeapState::Closed, HeapState::Closed, HeapState::Unseen)
     );
     assert_eq!(heap.pop().map(|i| i.key), Some(0));
-    assert!(heap.pop().is_some() && heap.pop().is_some() && heap.pop().is_some() && heap.pop().is_some());
+    assert_eq!(pops(&mut heap), [1, 2, 3, 4]);
     assert!(heap.pop().is_none(), "then empty");
 }
 
@@ -335,12 +336,11 @@ fn a_mover_is_wide_when_its_stamp_radius_is_over_the_areas_cell() {
         let g = row.grid.map(|(columns, rows, cell)| sized_grid(columns, rows, cell));
         assert_eq!(get_cell_size(g.as_ref()), row.cell, "{}", row.name);
     }
-    assert_eq!(DEFAULT_CELL_SIZE, 0.5);
     let m = Mover {
         size: 1.0,
         ..Mover::default()
     };
-    let radius = RADIUS_FACTOR * m.size;
+    let radius = 0.6;
     assert!(!m.is_wide(radius), "a radius equal to the cell is not wide");
     assert!(!m.is_wide(radius + 0.01));
     assert!(m.is_wide(radius - 0.01));
@@ -365,7 +365,7 @@ fn a_mover_is_wide_when_its_stamp_radius_is_over_the_areas_cell() {
             size: row.personal_space,
             ..Mover::default()
         };
-        assert_eq!(m.is_wide(DEFAULT_CELL_SIZE), row.wide, "{}: against 0.5 m", row.name);
+        assert_eq!(m.is_wide(0.5), row.wide, "{}: against 0.5 m", row.name);
     }
 }
 

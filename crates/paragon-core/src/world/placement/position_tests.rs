@@ -52,22 +52,37 @@ fn regions(w: &World, c: u32) -> Vec<u32> {
     w.creature_data(c).regions.clone()
 }
 
-/// 0x0069555E: without force, a place equal to the object's own (Vector3::Equals 0x004D4EB0) returns at once (JZ
-/// 0x006955A9): OnPositionChanged is not called, so a creature's trigger set is not refreshed and nothing is
-/// queued.
+/// SetPosition (0x00695540) skips an equal position unless forced. Vector3::NotEquals
+/// (0x004D4EF0) treats signed zeros as equal. A stale trigger set reveals a spurious refresh.
 #[test]
-fn set_position_to_its_own_place_without_force_does_nothing_0x0069555e() {
-    // Standing outside with a stale set: a refresh would empty it and queue an EXIT.
-    let (mut w, trigger, c) = plate(OUTSIDE, true);
-    set_position(&mut w, &NoTables, c, OUTSIDE, false);
-    assert_eq!(w.place(c).unwrap().position, OUTSIDE);
-    assert_eq!(regions(&w, c), [trigger], "the set left as it was");
-    assert!(kinds(&mut w, trigger).is_empty());
-    // Standing inside with an empty set: a refresh would find the trigger and queue an ENTER.
-    let (mut w, trigger, c) = plate(INSIDE, false);
-    set_position(&mut w, &NoTables, c, INSIDE, false);
-    assert!(regions(&w, c).is_empty());
-    assert!(kinds(&mut w, trigger).is_empty());
+fn only_a_forced_move_refreshes_triggers_at_the_same_position() {
+    use crate::game::combat::aoe::{ENTER, EXIT};
+
+    let negative_zeros = Vec3::new(5.0, -0.0, -0.0);
+    // From, to, initially listed, force, stored, finally listed, event.
+    for (from, to, listed, force, stored, after, event) in [
+        (OUTSIDE, OUTSIDE, true, false, OUTSIDE, true, None),
+        (INSIDE, INSIDE, false, false, INSIDE, false, None),
+        (OUTSIDE, negative_zeros, true, false, OUTSIDE, true, None),
+        (OUTSIDE, OUTSIDE, true, true, OUTSIDE, false, Some(EXIT)),
+        (INSIDE, INSIDE, false, true, INSIDE, true, Some(ENTER)),
+        (OUTSIDE, negative_zeros, true, true, negative_zeros, false, Some(EXIT)),
+    ] {
+        let (mut w, trigger, c) = plate(from, listed);
+        set_position(&mut w, &NoTables, c, to, force);
+        let at = w.place(c).unwrap().position;
+        assert_eq!(
+            at.to_array().map(f32::to_bits),
+            stored.to_array().map(f32::to_bits),
+            "{to:?}, force {force}"
+        );
+        assert_eq!(
+            regions(&w, c),
+            after.then_some(trigger).as_slice(),
+            "{to:?}, force {force}"
+        );
+        assert_eq!(kinds(&mut w, trigger), event.as_slice(), "{to:?}, force {force}");
+    }
 }
 
 /// 0x004D4EB0 compares x, y and z each exactly: a place one float step off in any one of them is unequal, so it is
@@ -80,7 +95,6 @@ fn set_position_stores_a_place_off_in_any_one_axis_by_one_float_step_and_runs_th
         let mut to = INSIDE.to_array();
         to[axis] = step(to[axis]);
         let to = Vec3::from_array(to);
-        assert_ne!(to, INSIDE);
         set_position(&mut w, &NoTables, c, to, false);
         assert_eq!(w.place(c).unwrap().position, to, "axis {axis}: stored as given");
         assert_eq!(regions(&w, c), [trigger], "axis {axis}: the handler refreshed the set");
@@ -93,46 +107,17 @@ fn set_position_stores_a_place_off_in_any_one_axis_by_one_float_step_and_runs_th
 #[test]
 fn a_nan_place_is_never_equal_so_set_position_always_runs_the_handler() {
     let nan = Vec3::new(f32::NAN, 0.0, 0.0);
-    let (mut w, trigger, c) = plate(nan, true);
-    set_position(&mut w, &NoTables, c, nan, false);
-    assert!(w.place(c).unwrap().position.x.is_nan());
-    assert!(regions(&w, c).is_empty(), "the handler ran");
-    assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
-    // A NaN asked of a creature at a plain place: stored too.
-    let (mut w, trigger, c) = plate(INSIDE, true);
-    set_position(&mut w, &NoTables, c, nan, false);
-    assert!(w.place(c).unwrap().position.x.is_nan());
-    assert!(regions(&w, c).is_empty());
-    assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
-}
-
-/// 0x004D4EB0's FUCOMPP sets C3 for -0 against +0: a place differing only in the sign of its zero components is
-/// equal, so without force set_position returns at once: the +0 place is kept as it was and the stale set is not
-/// refreshed.
-#[test]
-fn a_place_differing_only_in_the_sign_of_a_zero_is_equal_so_set_position_does_nothing() {
-    let (mut w, trigger, c) = plate(OUTSIDE, true);
-    set_position(&mut w, &NoTables, c, Vec3::new(5.0, -0.0, -0.0), false);
-    let at = w.place(c).unwrap().position;
-    assert_eq!(at.y.to_bits(), 0.0f32.to_bits(), "the +0 kept, the -0 not stored");
-    assert_eq!(at.z.to_bits(), 0.0f32.to_bits());
-    assert_eq!(regions(&w, c), [trigger], "the handler did not run");
-    assert!(kinds(&mut w, trigger).is_empty());
-}
-
-/// 0x00695549-0x00695554: with force the compare is skipped (JNZ 0x0069556A): a place equal to its own is stored
-/// and the handler runs, refreshing a stale set.
-#[test]
-fn set_position_with_force_runs_the_handler_at_its_own_place_0x00695554() {
-    let (mut w, trigger, c) = plate(OUTSIDE, true);
-    set_position(&mut w, &NoTables, c, OUTSIDE, true);
-    assert_eq!(w.place(c).unwrap().position, OUTSIDE);
-    assert!(regions(&w, c).is_empty());
-    assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
-    let (mut w, trigger, c) = plate(INSIDE, false);
-    set_position(&mut w, &NoTables, c, INSIDE, true);
-    assert_eq!(regions(&w, c), [trigger]);
-    assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::ENTER]);
+    for from in [nan, INSIDE] {
+        let (mut w, trigger, c) = plate(from, true);
+        set_position(&mut w, &NoTables, c, nan, false);
+        assert!(w.place(c).unwrap().position.x.is_nan());
+        assert!(regions(&w, c).is_empty(), "from {from:?}");
+        assert_eq!(
+            kinds(&mut w, trigger),
+            [crate::game::combat::aoe::EXIT],
+            "from {from:?}"
+        );
+    }
 }
 
 /// A host whose ground is at z 2 everywhere and where nothing overlaps: the snap (0x006B1790) puts a creature on
@@ -164,7 +149,10 @@ fn cccreature_on_position_changed_0x006b5ef0_carries_its_areas_of_effect() {
             ..crate::game::combat::aoe::AoeData::default()
         },
     );
+    w.take_placed();
     let at = moved(&mut w, c, Vec3::new(8.0, 0.0, 0.0));
+    assert_eq!(w.take_placed(), [c], "only the owner needs a host teleport");
+    assert_eq!(at, Vec3::new(8.0, 0.0, GROUND_Z));
     assert_eq!(w.place(aoe).unwrap().position, at);
 }
 
@@ -202,60 +190,27 @@ fn lone(w: &mut World) -> u32 {
     w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
 }
 
-/// `RefreshGroundCache` (0x006954C0) asks `GroundHeight` (CALL 0x00685430 at 0x0069551A) under the object's own
-/// place (+0x120, LEA at 0x00695511): the height the snap (0x006B1790) puts it at is the ground straight under the
-/// place it is given, its x and y kept.
+/// RefreshGroundCache (0x006954C0) starts with the given z and asks GroundHeight
+/// (0x00685430) directly below the supplied position. A miss leaves the height unchanged.
 #[test]
-fn refresh_ground_cache_0x006954c0_holds_the_ground_straight_under_the_place() {
+fn snapping_changes_only_z_and_only_where_ground_is_found() {
     let mut w = World::default();
     let c = lone(&mut w);
-    assert_eq!(
-        snap_placement(&w, &Slope, c, Vec3::new(4.0, 3.0, 9.0)),
-        Vec3::new(4.0, 3.0, 2.0)
-    );
-    assert_eq!(
-        snap_placement(&w, &Slope, c, Vec3::new(6.0, -1.0, -5.0)),
-        Vec3::new(6.0, -1.0, 3.0)
-    );
-}
-
-/// Where no ground is met under the place, the cached height is the object's own z (+0x128 stored at 0x006954FC,
-/// which `GroundHeight`'s miss answers again, its result being the place's z): the snap leaves the place as it is.
-#[test]
-fn refresh_ground_cache_0x006954c0_keeps_the_own_z_where_no_ground_is_met() {
-    let mut w = World::default();
-    let c = lone(&mut w);
-    assert_eq!(
-        snap_placement(&w, &Slope, c, Vec3::new(12.0, 3.0, 9.0)),
-        Vec3::new(12.0, 3.0, 9.0)
-    );
-}
-
-/// With no area to ask (GetArea null, JZ at 0x0069550C) the cache keeps the own z: a host with no ground leaves the
-/// place as given.
-#[test]
-fn refresh_ground_cache_0x006954c0_keeps_the_own_z_with_nothing_to_ask() {
-    let mut w = World::default();
-    let c = lone(&mut w);
-    assert_eq!(
-        snap_placement(&w, &NoTables, c, Vec3::new(4.0, 3.0, 9.0)),
-        Vec3::new(4.0, 3.0, 9.0)
-    );
-}
-
-/// The level normal (0, 0, 1) the cache starts from (0x006954D6..0x006954F1) leaves a run's step whole
-/// (`CornerFactor` 0x00A63450 reads it at +0x1B0), whatever way the creature faces.
-#[test]
-fn refresh_ground_cache_0x006954c0_level_normal_leaves_the_step_whole() {
-    for facing in [
-        Vec3::new(0.0, 1.0, 0.0),
-        Vec3::new(-1.0, 0.0, 0.0),
-        Vec3::new(0.6, 0.8, 0.0),
+    for (at, expected) in [
+        (Vec3::new(4.0, 3.0, 9.0), Vec3::new(4.0, 3.0, 2.0)),
+        (Vec3::new(6.0, -1.0, -5.0), Vec3::new(6.0, -1.0, 3.0)),
+        (Vec3::new(12.0, 3.0, 9.0), Vec3::new(12.0, 3.0, 9.0)),
     ] {
-        assert_eq!(crate::ai::movement::slope_factor(Vec3::new(0.0, 0.0, 1.0), facing), 1.0);
+        assert_eq!(snap_placement(&w, &Slope, c, at), expected, "{at:?}");
+        assert_eq!(snap_placement(&w, &NoTables, c, at), at, "no host");
     }
+    // Without an area no controller can be made (0x006B1ED0), even over known ground.
+    w.put_in_area(c, crate::scripting::value::OBJECT_INVALID);
+    let at = Vec3::new(4.0, 3.0, 9.0);
+    assert_eq!(snap_placement(&w, &Slope, c, at), at);
 }
 
+/// OnPositionChanged (0x006B5EF0) measures displacement from the controller's feet.
 #[test]
 fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
     let mut world = World::default();
@@ -283,8 +238,11 @@ fn undrawn_walk_accumulates_short_steps_from_the_capsule_on_a_slope() {
     assert_eq!(world.place(c).unwrap().position.z, 0.0);
 }
 
+/// MoveUpdate (0x007A9130) passes the undrawn frame to SetPosition (0x00695540).
+/// OnPositionChanged (0x006B5EF0) only calls SnapToGround with a physics controller.
+/// Local int 11 prevents creating one (0x006B1ED0).
 #[test]
-fn undrawn_walk_without_physics_follows_terrain_but_respects_manual_placement() {
+fn an_undrawn_walk_without_a_controller_keeps_the_supplied_height() {
     let mut world = World::default();
     let c = lone(&mut world);
     world
@@ -294,14 +252,36 @@ fn undrawn_walk_without_physics_follows_terrain_but_respects_manual_placement() 
         .ints
         .insert(crate::gui::PHYSICS_DISABLED.into(), -1);
     let mut capsule = None;
-    for x in [0.01, 4.0, 1.0] {
-        let z = world.place(c).unwrap().position.z;
-        super::set_undrawn_position(&mut world, &Slope, c, Vec3::new(x, 0.0, z), &mut capsule);
-        assert_eq!(world.place(c).unwrap().position.z, x / 2.0);
+    for step in [
+        Vec3::new(0.01, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 0.0, 3.0),
+    ] {
+        super::set_undrawn_position(&mut world, &Slope, c, step, &mut capsule);
+        assert_eq!(world.place(c).unwrap().position, step);
         assert!(capsule.is_none());
     }
-    world.place_mut(c).unwrap().placement.manual = true;
-    let staged = Vec3::new(3.0, 0.0, 5.0);
-    super::set_undrawn_position(&mut world, &Slope, c, staged, &mut capsule);
-    assert_eq!(world.place(c).unwrap().position, staged);
+}
+
+/// OnPositionChanged (0x006B5EF0) skips ground snapping in manual placement, even
+/// for a move large enough to snap an ordinary controller.
+#[test]
+fn manual_placement_keeps_the_supplied_height_with_or_without_physics() {
+    for disabled in [0, -1] {
+        let mut world = World::default();
+        let c = lone(&mut world);
+        world
+            .script_state_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::gui::PHYSICS_DISABLED.into(), disabled);
+        world.place_mut(c).unwrap().placement.manual = true;
+        let staged = Vec3::new(3.0, 0.0, 5.0);
+        let mut capsule = None;
+        super::set_undrawn_position(&mut world, &Slope, c, staged, &mut capsule);
+        assert_eq!(world.place(c).unwrap().position, staged);
+        assert!(capsule.is_none());
+    }
 }

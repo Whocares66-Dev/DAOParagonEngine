@@ -1,16 +1,37 @@
-use super::fields::{flag, resref, strref, text, variables};
+use super::fields::{flag, text, variables};
 use super::{Creature, EventListener, NO_OBJECT_ID, NO_ROOM, Placeable, Placed, Sound, Trigger, Waypoint};
 use crate::gff3;
+use crate::template::resref;
 
 /// The w of a turn the struct lacks: no turn.
 const NO_TURN_W: f32 = 1.0;
 
+/// A struct's EventScripts block: its EventListeners and its EnabledEvents' EventIds (0 for one without), empty where
+/// it has none.
+pub(super) fn event_scripts(s: &gff3::Struct<'_>) -> (Vec<EventListener>, Vec<i32>) {
+    let Some(scripts) = s.child("EventScripts") else {
+        return Default::default();
+    };
+    let listeners = scripts
+        .map_list("EventListeners", |listener| EventListener {
+            event_type: listener.i32("EventType").unwrap_or(0),
+            object_ids: listener
+                .map_list("OjbectList", |object| object.i32("ObjectId").unwrap_or(0))
+                .collect(),
+        })
+        .collect();
+    let enabled = scripts
+        .map_list("EnabledEvents", |event| event.i32("EventId").unwrap_or(0))
+        .collect();
+    (listeners, enabled)
+}
+
 pub(super) fn placed(s: &gff3::Struct<'_>) -> Placed {
     let float = |label| s.f32(label).unwrap_or(0.0);
-    let scripts = s.child("EventScripts");
+    let (event_listeners, enabled_events) = event_scripts(s);
     Placed {
         tag: text(s, "Tag"),
-        template_res_ref: text(s, "TemplateResRef"),
+        template_res_ref: resref(s, "TemplateResRef").unwrap_or_default(),
         at: [float("XPosition"), float("YPosition"), float("ZPosition")],
         turn: [
             float("XOrientation"),
@@ -24,25 +45,12 @@ pub(super) fn placed(s: &gff3::Struct<'_>) -> Placed {
         last_hostile_actor: s.u32("LastHostileActor"),
         group_overridden: s.u8("GroupOverridden"),
         group_force_hostile: s.u8("GroupForceHsti"),
-        event_listeners: scripts.as_ref().map_or_else(Vec::new, |scripts| {
-            scripts
-                .map_list("EventListeners", |listener| EventListener {
-                    event_type: listener.i32("EventType").unwrap_or(0),
-                    object_ids: listener
-                        .map_list("OjbectList", |object| object.i32("ObjectId").unwrap_or(0))
-                        .collect(),
-                })
-                .collect()
-        }),
+        event_listeners,
         event_script: resref(s, "EventScript").filter(|script| !script.is_empty()),
         is_destroyable: flag(s, "IsDestroyable"),
         plot: flag(s, "Plot"),
         immortal: s.u8("Immortal"),
-        enabled_events: scripts.as_ref().map_or_else(Vec::new, |scripts| {
-            scripts
-                .map_list("EnabledEvents", |event| event.i32("EventId").unwrap_or(0))
-                .collect()
-        }),
+        enabled_events,
         group_id: s.u32("GroupId"),
         ai_level: s.i32("AILevel"),
         conversation: resref(s, "Conversation"),
@@ -91,8 +99,9 @@ pub(super) fn sound(s: &gff3::Struct<'_>) -> Sound {
         cone_outside: s.f32("ConeOutside"),
         cone_volume: s.f32("ConeVolume"),
         priority: s.i32("Priority").unwrap_or(0),
-        occludable: flag(s, "Occludable").unwrap_or(false),
-        object_id: s.i32("ObjectId").unwrap_or(NO_OBJECT_ID),
+        occludable: s.i32("Occludable").unwrap_or(0) != 0,
+        // CCArea::ReadSoundList (0x0067DA40) and CCTriggerAudioVolume::ReadSoundList (0x0079A000) read a DWORD.
+        object_id: s.u32("ObjectId").map_or(NO_OBJECT_ID, |id| id as i32),
     }
 }
 
@@ -110,7 +119,7 @@ pub(super) fn trigger(s: &gff3::Struct<'_>) -> Trigger {
         reverb_preset: text(s, "ReverbPreset"),
         priority: s.i32("Priority"),
         sounds: s.map_list("SoundList", |entry| sound(&entry)).collect(),
-        script: text(s, "ScriptResRefID"),
+        script: s.text("ScriptResRefID").unwrap_or_default(),
         script_delay: int("ScriptDelay"),
         enter_state: int("EnterState"),
         enter_state_delay: int("EnterStateDelay"),
@@ -123,9 +132,14 @@ pub(super) fn waypoint(s: &gff3::Struct<'_>) -> Waypoint {
     Waypoint {
         placed: placed(s),
         group: s.i32("Group").unwrap_or(0),
-        has_map_note: flag(s, "HasMapNote").unwrap_or(false),
-        map_note: strref(s, "MapNote"),
-        map_note_type: s.i32("MapNoteType").unwrap_or(0),
-        map_note_enabled: flag(s, "MapNoteEnabled").unwrap_or(false),
+        // CCWayPoint::Load (0x007C4520) keeps the note only after its LocString reads.
+        map_note: flag(s, "HasMapNote")
+            .filter(|&has| has)
+            .and_then(|_| s.loc_strref("MapNote"))
+            .map(|text| super::MapNote {
+                enabled: flag(s, "MapNoteEnabled").unwrap_or(false),
+                kind: s.i32("MapNoteType").unwrap_or(0),
+                text,
+            }),
     }
 }

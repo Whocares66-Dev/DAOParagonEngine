@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::gui::GameMode;
-use crate::world::state::timer::DAY_MS;
+
+/// WorldTimer's constructor (0x00A35F30) sets five real minutes per game hour (0x00A35E50).
+const DAY_MS: i64 = 7_200_000;
 
 /// A day of the world timer in milliseconds, as an `i32` reading holds it.
 const DAY: i32 = DAY_MS as i32;
@@ -112,6 +114,7 @@ struct Loaded {
     host_s: f64,
     saved: (i32, i32),
     reads: (i32, i32),
+    two_seconds_after: (i32, i32),
 }
 
 /// When a save's load sets the world timer, the world timer shall immediately read the saved day and milliseconds,
@@ -121,15 +124,14 @@ struct Loaded {
 fn a_loaded_world_timer_reads_the_saved_pair_at_once() {
     #[rustfmt::skip]
     let rows = [
-        Loaded { name: "at a host clock of zero", host_s: 0.0, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030) },
-        Loaded { name: "at a host clock run on", host_s: 120.0, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030) },
-        Loaded { name: "at a host clock between milliseconds", host_s: 987.654_3, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030) },
-        Loaded { name: "at a fraction of a millisecond", host_s: SET_AT + 2f64.powi(-10), saved: (450_300, 5), reads: (450_300, 5) },
-        Loaded { name: "a day's milliseconds and seven carry a day", host_s: 50.0, saved: (450_280, DAY + 7), reads: (450_281, 7) },
-        Loaded { name: "a whole day's milliseconds is the next day at zero", host_s: 50.0, saved: (450_400, DAY), reads: (450_401, 0) },
-        Loaded { name: "three days of milliseconds and nine", host_s: 50.0, saved: (450_400, 3 * DAY + 9), reads: (450_403, 9) },
-        Loaded { name: "five below zero borrows a day", host_s: 50.0, saved: (450_280, -5), reads: (450_279, DAY - 5) },
-        Loaded { name: "two days and five below zero", host_s: 50.0, saved: (450_400, -2 * DAY - 5), reads: (450_397, DAY - 5) },
+        Loaded { name: "at a host clock of zero", host_s: 0.0, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030), two_seconds_after: (450_280, 5_612_030) },
+        Loaded { name: "at a host clock run on", host_s: 120.0, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030), two_seconds_after: (450_280, 5_612_030) },
+        Loaded { name: "at a host clock between milliseconds", host_s: 987.654_3, saved: (450_280, 5_610_030), reads: (450_280, 5_610_030), two_seconds_after: (450_280, 5_612_030) },
+        Loaded { name: "at a fraction of a millisecond", host_s: SET_AT + 2f64.powi(-10), saved: (450_300, 5), reads: (450_300, 5), two_seconds_after: (450_300, 2_005) },
+        Loaded { name: "a day's milliseconds and seven carry a day", host_s: 50.0, saved: (450_280, DAY + 7), reads: (450_281, 7), two_seconds_after: (450_281, 2_007) },
+        Loaded { name: "a whole day's milliseconds is the next day at zero", host_s: 50.0, saved: (450_400, DAY), reads: (450_401, 0), two_seconds_after: (450_401, 2_000) },
+        Loaded { name: "three days of milliseconds and nine", host_s: 50.0, saved: (450_400, 3 * DAY + 9), reads: (450_403, 9), two_seconds_after: (450_403, 2_009) },
+        Loaded { name: "five below zero borrows a day", host_s: 50.0, saved: (450_280, -5), reads: (450_279, DAY - 5), two_seconds_after: (450_280, 1_995) },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -137,11 +139,20 @@ fn a_loaded_world_timer_reads_the_saved_pair_at_once() {
         loaded_clock(&mut w, row.saved.0, row.saved.1, 0.0);
         assert_eq!(clock(&w), row.reads, "{}", row.name);
         frame(&mut w, row.host_s + 2.0);
-        let (day, ms) = row.reads;
-        let on = (day as i64 * DAY_MS + ms as i64 + 2_000).div_euclid(DAY_MS);
-        let on_ms = (day as i64 * DAY_MS + ms as i64 + 2_000).rem_euclid(DAY_MS);
-        assert_eq!(clock(&w), (on as i32, on_ms as i32), "{}: two seconds on", row.name);
+        assert_eq!(clock(&w), row.two_seconds_after, "{}: two seconds on", row.name);
     }
+}
+
+/// WorldTime (0x00A35AF0) borrows only when the unsigned millisecond count is within one day
+/// of wrapping. -14,400,005 reads as 4,280,567,291 ms, carrying 594 days.
+#[test]
+fn a_saved_time_more_than_a_day_below_zero_wraps_before_the_carry() {
+    let mut w = bare_world();
+    frame(&mut w, 50.0);
+    loaded_clock(&mut w, 450_400, -2 * DAY - 5, 0.0);
+    assert_eq!(clock(&w), (450_994, 3_767_291));
+    frame(&mut w, 52.0);
+    assert_eq!(clock(&w), (450_994, 3_769_291));
 }
 
 /// What stops the clocks in a row.
@@ -221,7 +232,7 @@ struct Started {
 fn the_world_timer_goes_on_from_its_stop_when_the_clocks_start() {
     #[rustfmt::skip]
     let rows = [
-        Started { name: "a cut's hold of ten minutes", stop: Some(Stop::Hold), stopped_at_s: 1.0, started_at_s: 501.0, reads: (450_300, 1_001_000) },
+        Started { name: "a cut's hold of 500 seconds", stop: Some(Stop::Hold), stopped_at_s: 1.0, started_at_s: 501.0, reads: (450_300, 1_001_000) },
         Started { name: "a cut's hold of an hour", stop: Some(Stop::Hold), stopped_at_s: 2.0, started_at_s: 3_602.0, reads: (450_300, 1_002_000) },
         Started { name: "the pause", stop: Some(Stop::Pause), stopped_at_s: 1.0, started_at_s: 60.0, reads: (450_300, 1_001_000) },
         Started { name: "the stop asked directly", stop: Some(Stop::Direct), stopped_at_s: 1.0, started_at_s: 501.0, reads: (450_300, 1_001_000) },
@@ -442,6 +453,7 @@ struct Step {
 fn an_objects_timer_steps_by_the_milliseconds_since_its_last_step() {
     #[rustfmt::skip]
     let rows = [
+        Step { name: "both stamp words zero are still unset", readings: &[(0, 0), (0, 200), (0, 250)], steps: &[0, 0, 50] },
         Step { name: "the first only stamps", readings: &[(10, 1_000), (10, 1_300)], steps: &[0, 300] },
         Step { name: "since the stamp, stamped again", readings: &[(10, 1_000), (10, 1_250), (10, 1_250), (10, 2_000)], steps: &[0, 250, 0, 750] },
         Step { name: "whole days drop out", readings: &[(10, 1_000), (12, 1_500), (13, 1_500)], steps: &[0, 500, 0] },
@@ -482,29 +494,32 @@ struct PauseAsk {
     ask: bool,
     answer: bool,
     paused_after: bool,
+    tutorial_paused: bool,
 }
 
-/// If an unpause is asked while a training mode is set, then the world timer shall immediately refuse it: SetPaused
-/// answers 0 and the game stays paused; every other ask is made and answers 1. [`CClientExoApp::SetPaused` 0x005D6740:
-/// 0x005D6757, 0x005D6780..0x005D67AF]
+/// SetPaused (0x005D6740) refuses a non-player unpause in training. Only a change to unpaused
+/// clears the tutorial pause (0x006946E0). The Rust return value tells callers whether the request succeeded.
 #[test]
-fn a_training_mode_refuses_an_unpause() {
+fn only_a_successful_change_to_unpaused_clears_the_tutorial_pause() {
     #[rustfmt::skip]
     let rows = [
-        PauseAsk { name: "an unpause in a training mode", training: 1, paused_before: true, ask: false, answer: false, paused_after: true },
-        PauseAsk { name: "a pause in a training mode", training: 2, paused_before: false, ask: true, answer: true, paused_after: true },
-        PauseAsk { name: "an unpause outside training", training: 0, paused_before: true, ask: false, answer: true, paused_after: false },
-        PauseAsk { name: "a pause outside training", training: 0, paused_before: false, ask: true, answer: true, paused_after: true },
-        PauseAsk { name: "an unpause of a running game", training: 1, paused_before: false, ask: false, answer: true, paused_after: false },
+        PauseAsk { name: "an unpause in a training mode", training: 1, paused_before: true, ask: false, answer: false, paused_after: true, tutorial_paused: true },
+        PauseAsk { name: "a pause in a training mode", training: 2, paused_before: false, ask: true, answer: true, paused_after: true, tutorial_paused: true },
+        PauseAsk { name: "an unpause outside training", training: 0, paused_before: true, ask: false, answer: true, paused_after: false, tutorial_paused: false },
+        PauseAsk { name: "a pause outside training", training: 0, paused_before: false, ask: true, answer: true, paused_after: true, tutorial_paused: true },
+        PauseAsk { name: "an unpause of a running game", training: 1, paused_before: false, ask: false, answer: true, paused_after: false, tutorial_paused: true },
+        PauseAsk { name: "an unpause of a running game outside training", training: 0, paused_before: false, ask: false, answer: true, paused_after: false, tutorial_paused: true },
     ];
     for row in rows {
         let mut w = bare_world();
         if row.paused_before {
             assert!(pause(&mut w, true));
         }
+        set_tutorial_paused(&mut w, true);
         training(&mut w, row.training);
         assert_eq!(pause(&mut w, row.ask), row.answer, "{}", row.name);
         assert_eq!(paused(&w), row.paused_after, "{}", row.name);
+        assert_eq!(tutorial_paused(&w), row.tutorial_paused, "{}", row.name);
     }
 }
 
@@ -539,54 +554,11 @@ fn an_unpause_clears_the_tutorial_controls_pause_in_every_mode() {
         assert!(!tutorial_paused(&w), "{mode:?}");
         let t = tutorial_control(&w);
         assert!(
-            !t.enabled && !t.show && t.waiting.is_none(),
+            !t.enabled && !t.show && t.waiting == crate::gui::tutorials::Waiting::default(),
             "{mode:?}: the rest as it was"
         );
         assert_eq!(t.entries.len(), entries, "{mode:?}");
     }
-}
-
-#[derive(Debug)]
-struct Kept {
-    name: &'static str,
-    paused_before: bool,
-    training: i32,
-    ask: bool,
-}
-
-/// If SetPaused is a pause, a refused unpause or no change, then the world timer shall leave the tutorial control's
-/// pause byte set. [`SetPaused` 0x005D6740: 0x005D6757, 0x005D6780; `GameMode::OnPausedChanged` 0x006946E0 clears it on
-/// an unpause alone]
-#[test]
-fn only_an_unpause_made_clears_the_tutorial_controls_pause() {
-    #[rustfmt::skip]
-    let rows = [
-        Kept { name: "a pause", paused_before: false, training: 0, ask: true },
-        Kept { name: "an unpause a training mode refuses", paused_before: true, training: 1, ask: false },
-        Kept { name: "an unpause of a running game", paused_before: false, training: 0, ask: false },
-    ];
-    for row in rows {
-        let mut w = bare_world();
-        if row.paused_before {
-            assert!(pause(&mut w, true));
-        }
-        set_tutorial_paused(&mut w, true);
-        training(&mut w, row.training);
-        pause(&mut w, row.ask);
-        assert!(tutorial_paused(&w), "{}", row.name);
-    }
-}
-
-/// When the controller switches into the cutscene mode, the world timer shall immediately stop the clocks, which
-/// explore does not. [`GameModeCutscene::Enter` 0x00692980, `SetWorldClocksStopped(1)` at 0x00692B17]
-#[test]
-fn the_cutscene_modes_enter_stops_the_clocks() {
-    let mut w = bare_world();
-    switch_mode(&mut w, GameMode::Explore);
-    assert!(!world_held(&w), "explore");
-    switch_mode(&mut w, GameMode::Cutscene);
-    assert!(world_held(&w), "the cut");
-    assert_eq!(mode(&w), GameMode::Cutscene);
 }
 
 #[derive(Debug)]
@@ -596,11 +568,10 @@ struct Leave {
     after: GameMode,
 }
 
-/// When the cutscene mode is left, the world timer shall start the clocks after the cut's end script, which runs in
-/// mode 5 with the clocks stopped, whatever mode follows. [`GameModeCutscene::Leave` 0x00692450: the end script at
-/// 0x006925E9, then `SetWorldClocksStopped(0)` at 0x006925F5]
+/// GameModeCutscene::Enter (0x00692980) stops the clocks. Leave (0x00692450) starts them
+/// whether the next mode is exploration or a waiting conversation.
 #[test]
-fn the_cutscene_modes_leave_starts_the_clocks_after_its_end_script() {
+fn cutscene_mode_holds_the_clocks_until_the_next_mode() {
     #[rustfmt::skip]
     let rows = [
         Leave { name: "to explore", conversation_waits: false, after: GameMode::Explore },
@@ -609,15 +580,16 @@ fn the_cutscene_modes_leave_starts_the_clocks_after_its_end_script() {
     for row in rows {
         let mut w = bare_world();
         switch_mode(&mut w, GameMode::Explore);
+        assert!(!world_held(&w), "explore");
         switch_mode(&mut w, GameMode::Cutscene);
         if row.conversation_waits {
             ask_conversation(&mut w);
         }
-        assert!(world_held(&w), "{}: the end script's mode is held", row.name);
+        assert!(world_held(&w), "{}: cutscene holds the world", row.name);
         assert_eq!(
             mode(&w),
             GameMode::Cutscene,
-            "{}: the end script runs in mode 5",
+            "{}: before leaving the cutscene",
             row.name
         );
         end_cutscene(&mut w);

@@ -46,8 +46,9 @@ pub fn set_placeable_current_health(game: &mut Game<'_>, o: u32, health: i32) {
     if p.kind == ObjectType::Placeable && health < 1 && game.world.holdings(o).is_none_or(is_inventory_empty) {
         shimmer::set_object_interactive(game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     }
-    walk_patch::lift_walk_patch_at_death(game, o, health); // CALL 0x0074DBA0 at 0x0074E91D
+    let opened = walk_patch::lift_walk_patch_at_death(game, o, health); // CALL 0x0074DBA0 at 0x0074E91D
     if let Some(h) = game.world.placeable_mut(o) {
+        h.collision_opened_by_death |= opened; // SetCollisionBlocking(0) at 0x0074E92A
         h.durability.health = health;
     }
 }

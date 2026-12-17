@@ -3,7 +3,7 @@ use crate::game::commands::script_commands::location_value;
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_CURRENT_COMMAND, COMMAND_DEATH_BLOW, COMMAND_MOVE_TO_LOCATION, COMMAND_WAIT,
-    DISPLAY_PORTRAIT_MESSAGE, EFFECT_AREA_OF_EFFECT, GET_ATTACK_TARGET, GET_COMMAND_OBJECT, GET_ITEMS_IN_INVENTORY,
+    DISPLAY_PORTRAIT_MESSAGE, GET_ATTACK_TARGET, GET_COMMAND_OBJECT, GET_ITEMS_IN_INVENTORY,
     GET_NEAREST_OBJECT_TO_LOCATION, GET_OBJECT_ACTIVE, LOCATION as LOCATION_COMMAND, READ_INI_ENTRY,
     SAVE_GAME_POST_CAMPAIGN, SET_COMBAT_STATE, SET_COMMAND_OBJECT, SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE,
     VECTOR,
@@ -295,9 +295,9 @@ fn a_move_that_deactivates_spares_the_party_and_other_objects() {
         world.orders(chest).unwrap().previous.as_ref().map(|p| p.kind),
         Some(crate::game::commands::MOVE_TO_LOCATION)
     );
-    let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given())
-        .filter(|q| q.event.kind == crate::game::commands::COMMAND_COMPLETE && q.event.target == chest)
-        .map(|q| q.event.data.ints().to_vec())
+    let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given_to())
+        .filter(|(to, q)| q.event.kind == crate::game::commands::COMMAND_COMPLETE && *to == chest)
+        .map(|(_, q)| q.event.data.ints().to_vec())
         .collect();
     assert_eq!(
         completions,
@@ -498,29 +498,6 @@ fn set_active_0x006618b0_queues_the_animated_deactivation() {
     w.activity_mut(d).unwrap().active = true;
     call(&mut w, hero, SET_OBJECT_ACTIVE, &[O(d), I(0), I(0), I(0)]);
     assert!(!w.activity(d).unwrap().active);
-}
-
-/// ScriptCommand::EFFECTAREAOFEFFECT 0x00662610: the script's name is lower-cased before its ".ncs" is cut
-/// (0x0066271C); the third argument is popped for more than two arguments alone (0x006626CC); the creator is the
-/// caller where it is an object (0x006627B9).
-#[test]
-fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_arguments() {
-    let (mut w, _) = crate::test_support::world();
-    let hero = w.hero();
-    let stack = call(
-        &mut w,
-        hero,
-        EFFECT_AREA_OF_EFFECT,
-        &[I(3), Value::Resource("My_Script.NCS".into())],
-    );
-    let Some(Value::Engine(e)) = stack.first() else {
-        panic!("{stack:?}")
-    };
-    let Some(EngineData::Effect(effect)) = e.data.as_deref() else {
-        panic!("no effect")
-    };
-    assert_eq!(effect.script.strings(), ["my_script"]);
-    assert_eq!(effect.creator, hero);
 }
 
 /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.

@@ -6,7 +6,7 @@
 //! events (a position change, a stop, a death, a revive, activation, the ghost flag) come to the same two calls here,
 //! [`WalkGrid::place_creature`] and [`WalkGrid::lift_creature`].
 
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use crate::ai::movement::path_search::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
 use std::collections::HashMap;
@@ -50,7 +50,11 @@ pub struct CreatureStamp {
 impl CreatureStamp {
     /// The radius of the footprint: max(0.6 x PersonalSpace, 0.1) (`SetupMovementPath` 0x006A2A40).
     pub fn radius(&self) -> f32 {
-        (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
+        Mover {
+            size: self.personal_space,
+            ..Mover::default()
+        }
+        .stamp_radius()
     }
 
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`,
@@ -120,7 +124,8 @@ impl WalkGrid {
 
     /// The cells the stamper visits for a stamp (0x00A469C0), each with what it writes there: the cells of the box
     /// about the point to the radius plus the ring's width, its corners and the point's own cell by `RowOfPoint` and
-    /// `ColumnOfPoint` ([`Self::point_cell`]). The point's own cell is the core whatever its distance (0x00A46B15);
+    /// `ColumnOfPoint` ([`paragon_pathfinding::grid::WalkGrid::point_cell`]). The point's own cell is the core whatever
+    /// its distance (0x00A46B15);
     /// another is the core where its middle is within r of the point or less than cell^2/2 past r^2 (0x00A46B7B,
     /// strict), given the kind for a hard stamp and a counter step for a soft one; one past it and within r + band is
     /// the ring, for a creature that is not a ghost. Placing and lifting walk the same cells. The box's cells off the

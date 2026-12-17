@@ -63,11 +63,6 @@ fn route(grid: &WalkGrid, from: Vec2, to: Vec2) -> Option<paragon_core::ai::path
     grid.find_route(from.core(), to.core(), Mover::default())
 }
 
-/// Reads an environment variable parsed as `T`, falling back to `default`.
-fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
-}
-
 /// Adds a world placeable's collision shapes to `ground` when its model has shapes.
 fn add_placeable_shapes(
     install: &paragon_assets::Index,
@@ -128,6 +123,7 @@ fn walker_spot(
         retry,
         &probe,
     )
+    .map(Vec3::truncate)
 }
 
 /// Steps the hero's controller one frame toward `target` over `ground`.
@@ -198,7 +194,19 @@ fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
     let mut world = paragon_core::world::World::default();
     let id = add_placed(&mut world, stairs, appearance, 0);
     let from = Vec2::new(16.0, -8.0);
-    let spot = walker_spot(&install, &grid, &world, id, None, from.extend(stairs.at.z), false).expect("a spot");
+    // IsLocationSafe casts through the area's scene even for an otherwise free grid cell.
+    // Prepare Ishal's scene locally so the test never installs it into another world's queries.
+    let ground = Ground::prepare_with_collision(&install, &area.layout, true);
+    let spot = walker_spot(
+        &install,
+        &grid,
+        &world,
+        id,
+        Some(&ground),
+        from.extend(stairs.at.z),
+        false,
+    )
+    .expect("a spot");
     assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
     let barred = route(&grid, from, spot).expect("an answer").barred.expect("answer 6");
     let (r, c) = grid.cell_of(barred);
@@ -220,7 +228,7 @@ fn shuts(install: &paragon_assets::Index, p: &Placed, bare: &WalkGrid, (r, c): (
     stamp_placed(install, &mut alone, p, p.state) && bare.kind(r, c) < 7 && alone.kind(r, c) >= 7
 }
 
-/// An area's walk grid with every placeable stamped as at the area's load (the survey below).
+/// An area's walk grid with every placeable stamped as at the area's load.
 fn stamped_grid(area_name: &str) -> Option<WalkGrid> {
     let install = crate::test_support::install()?;
     let area = Area::read(&install, area_name).expect("area");
@@ -280,7 +288,7 @@ fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
     };
     let area = Area::read(&install, "pre430ar_tower_level_3").expect("area");
     let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
-    let ground = Ground::read(&install, &area.layout).walk().cloned();
+    let ground = Some(Ground::read(&install, &area.layout));
     let from = Vec2::new(7.9, -7.9);
     let bare = bare_grid(&install, &area.layout);
     let p = area
@@ -302,45 +310,6 @@ fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
     let far_route = route(&grid, from, far).expect("a route to the far side");
     assert!(far_route.barred.is_none() && far_route.points.len() >= 2, "{far:?}");
     assert!(near.distance(far) > 1.0, "{near:?} {far:?}");
-}
-
-/// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
-/// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
-/// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells,
-/// `PARAGON_SURVEY_STRIDE` cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the
-/// search's cells, not the smoothed path (the engine's passes, walksmooth.rs); `PARAGON_SURVEY_SIZE` gives the
-/// walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
-/// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level
-/// alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of `to`, `from`,
-/// `result`, `length`, `reached`) and prints each beside this search's route.
-/// `PARAGON_RING_DUMP=<area>,<out.json>,x0,y0,x1,y1`: the walk grid's kinds over a window (the area's placeables
-/// stamped as [`stamped_grid`] does), for rebuilding a melee ring offline at a recorded fight's positions (#213):
-/// the cell size, the base, and each cell's (row, column, middle, kind) whose middle is in the window.
-#[test]
-#[ignore = "reads the install and writes"]
-fn ring_grid_dump() {
-    let Ok(spec) = std::env::var("PARAGON_RING_DUMP") else {
-        return;
-    };
-    let parts: Vec<&str> = spec.split(',').collect();
-    let Some(grid) = stamped_grid(parts[0]) else {
-        return;
-    };
-    let v: Vec<f32> = parts[2..].iter().filter_map(|t| t.parse().ok()).collect();
-    let (low, high) = (
-        grid.cell_of(Vec2::new(v[0], v[1]).core()),
-        grid.cell_of(Vec2::new(v[2], v[3]).core()),
-    );
-    let mut cells = Vec::new();
-    for row in low.0..=high.0 {
-        for column in low.1..=high.1 {
-            let m = grid.centre(row, column).xy();
-            cells.push(serde_json::json!([row, column, m.x, m.y, grid.kind(row, column)]));
-        }
-    }
-    let out = serde_json::json!({ "cell": grid.cell, "base": [grid.base.x, grid.base.y], "cells": cells });
-    std::fs::write(parts[1], out.to_string()).expect("write");
-    println!("{} cells", cells.len());
 }
 
 /// #266: Redcliffe castle's dungeon is two parts, no walkable cell between y 12 and 41. A move from Jowan's cells
@@ -382,155 +351,6 @@ fn the_last_fallback_line_is_stopped_by_the_dungeon_walls() {
     ));
     let bare = route(&grid, from, to).expect("the line");
     assert_eq!(bare.points.len(), 2);
-}
-
-#[test]
-#[ignore = "reads the install and prints"]
-fn path_survey() {
-    let Ok(name) = std::env::var("PARAGON_SURVEY") else {
-        return;
-    };
-    let Some(grid) = stamped_grid(&name) else {
-        return;
-    };
-    // The level's own shapes for the last fallback's physics line (no placeable's shapes added).
-    let scene = {
-        let install = crate::test_support::install().expect("the install");
-        let layout = Area::read(&install, &name).expect("area").layout;
-        Ground::read(&install, &layout).walk().cloned()
-    };
-    if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
-        let stride: i32 = env_parse("PARAGON_SURVEY_STRIDE", 40);
-        let mut goals = Vec::new();
-        for r in (0..grid.rows).step_by(stride as usize) {
-            for c in (0..grid.columns).step_by(stride as usize) {
-                if grid.kind(r, c) < 5 {
-                    let at = grid.centre(r, c);
-                    goals.push([at.x, at.y, at.z]);
-                }
-            }
-        }
-        std::fs::write(out, serde_json::to_string(&goals).expect("json")).expect("write");
-        println!("{} goals", goals.len());
-        return;
-    }
-    let rows: Vec<serde_json::Value> = serde_json::from_str(
-        &std::fs::read_to_string(std::env::var("PARAGON_SURVEY_IN").expect("input")).expect("read"),
-    )
-    .expect("json");
-    let xy = |v: &serde_json::Value| {
-        Vec2::new(
-            v["x"].as_f64().unwrap_or(0.0) as f32,
-            v["y"].as_f64().unwrap_or(0.0) as f32,
-        )
-    };
-    // The same grid with no coarse level: the search as one fine A* over the whole grid, for the comparison.
-    let mut flat = grid.clone();
-    std::sync::Arc::make_mut(&mut flat.levels).clear();
-    // And with the first coarse level only, as the search was before the second level (#96).
-    let mut first = grid.clone();
-    std::sync::Arc::make_mut(&mut first.levels).truncate(1);
-    // The length a found path may differ from the engine's by, as a fraction (`PARAGON_SURVEY_TOL`, 0.1).
-    let tolerance: f32 = env_parse("PARAGON_SURVEY_TOL", 0.1);
-    println!("levels: {} cell {} base {:?}", grid.levels.len(), grid.cell, grid.base);
-    // PARAGON_SURVEY_ALL also runs the first level alone and the one flat search, for the comparison.
-    let all = std::env::var("PARAGON_SURVEY_ALL").is_ok();
-    // PARAGON_SURVEY_MAP="x0,y0,x1,y1" prints the kinds of the cells in that window, north first.
-    if let Ok(w) = std::env::var("PARAGON_SURVEY_MAP") {
-        let v: Vec<f32> = w.split(',').filter_map(|t| t.parse().ok()).collect();
-        let mut y = v[3];
-        while y >= v[1] {
-            let line: String = (0..)
-                .map(|i| v[0] + i as f32 * 0.5)
-                .take_while(|&x| x <= v[2])
-                .map(|x| {
-                    let (r, c) = grid.cell_of(Vec2::new(x, y).core());
-                    char::from_digit(u32::from(grid.kind(r, c)), 16).unwrap_or('?')
-                })
-                .collect();
-            println!("{y:7.2} {line}");
-            y -= 0.5;
-        }
-    }
-    // The sampled walker's personal space (`PARAGON_SURVEY_SIZE`), the stand-in's 0.5 by default.
-    let mover = Mover {
-        size: env_parse("PARAGON_SURVEY_SIZE", Mover::default().size),
-        ..Mover::default()
-    };
-    for (label, grid) in [
-        ("coarse to fine", &grid),
-        ("first coarse level only", &first),
-        ("one fine search", &flat),
-    ]
-    .into_iter()
-    .filter(|(label, _)| all || *label == "coarse to fine")
-    {
-        let mut tally = std::collections::BTreeMap::<String, u32>::new();
-        for row in &rows {
-            if row["to"].is_null() || row["result"].is_null() {
-                continue;
-            }
-            let (from, to) = (xy(&row["from"]), xy(&row["to"]));
-            let vanilla = row["result"].as_str().unwrap_or("?");
-            let route = grid.find_route_with(
-                from.core(),
-                to.core(),
-                mover,
-                std::env::var("PARAGON_SURVEY_RAW").is_err(),
-                Some(&crate::movement::walkgrid::SceneOf(scene.as_ref())),
-                &mut Default::default(),
-            );
-            let (class, end, length) = match &route {
-                None => ("none".to_owned(), None, 0.0),
-                Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred.glam(), 0.0),
-                Some(r) => {
-                    let length: f32 = r.points.windows(2).map(|w| w[0].distance(w[1])).sum();
-                    let end = r.points.last().map(|p| Vec2::new(p.x, p.y));
-                    let near = end.is_some_and(|e| e.distance(to) < 2.5);
-                    (if near { "found" } else { "gave up" }.to_owned(), end, length)
-                }
-            };
-            let v_class = match vanilla {
-                "found" => "found",
-                "something is in the way" => "barred",
-                "gave up part way" => "gave up",
-                "none" => "none",
-                _ => "no ground",
-            };
-            let reached = row.get("reached").filter(|r| !r.is_null()).map(xy);
-            let agree = class == v_class
-                && match v_class {
-                    "found" => {
-                        let v = row["length"].as_f64().unwrap_or(0.0) as f32;
-                        (length - v).abs() <= tolerance * v.max(1.0)
-                    }
-                    "barred" | "gave up" => reached.zip(end).is_none_or(|(a, b)| a.distance(b) < 1.5),
-                    _ => true,
-                }
-                || (v_class == "no ground" && class == "none");
-            *tally
-                .entry(format!("{v_class} -> {class}{}", if agree { " ok" } else { " DIFF" }))
-                .or_default() += 1;
-            if !agree && label != "one fine search" {
-                println!(
-                    "{label} {} {:?} to ({:.2},{:.2}): vanilla {vanilla} len {:?} reached {:?}; ours {class} end {:?} len {length:.1}",
-                    row["tag"].as_str().unwrap_or(""),
-                    (from.x, from.y),
-                    to.x,
-                    to.y,
-                    row["length"].as_f64().map(|l| (l * 10.0).round() / 10.0),
-                    reached.map(|r| (r.x, r.y)),
-                    end.map(|e| (e.x, e.y)),
-                );
-                if std::env::var("PARAGON_SURVEY_POINTS").is_ok()
-                    && let Some(r) = &route
-                {
-                    println!("  points {:?}", r.points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
-                }
-            }
-        }
-        println!("{label}: {tally:#?}");
-    }
 }
 
 /// An area's placeables in a script world, in an area whose walk grid is the bare grid of its layout, each with its
@@ -714,7 +534,7 @@ fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
     let install = crate::test_support::install()?;
     let area = Area::read(&install, "pre100ar_kings_camp_night").expect("area");
     let mut grid = bare_grid(&install, &area.layout);
-    let ground = Ground::read(&install, &area.layout).walk().cloned();
+    let ground = Some(Ground::read(&install, &area.layout));
     let mut world = paragon_core::world::World::default();
     let mut door = None;
     for p in &area.placeables {
@@ -726,7 +546,9 @@ fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
         stamp_placed(&install, &mut grid, p, p.state);
         // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
         if let Some(ground) = &ground
-            && crate::movement::ground::blocks_sight(&install, appearance)
+            && paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(
+                paragon_data::placeable_types::base_type(&install, appearance),
+            )
         {
             add_placeable_shapes(&install, &world, ground, id, appearance, true);
         }
@@ -943,15 +765,15 @@ fn the_opened_doorways_wall_slides_aside_and_the_hero_walks_through() {
     let path: Vec<Vec2> = route.points[1..].iter().map(|p| p.xy().glam()).collect();
     let walk = |shift: f32| {
         let (ground, prop) = bdoor_ground(&install, &area.layout, placed, turn);
-        let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.key).collect();
-        assert_eq!(keys, ["plc_bdoor01_m"], "the wall's box is kinematic");
+        let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.actor).collect();
+        assert_eq!(keys, ["PLC_BDoor01_M"], "the wall's box is kinematic");
         let mut slide = Slide(0.0);
         // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
         // in it, as the node's update does in the game, not a scene built again.
         step_feet(&ground, [from.x, from.y, 0.0], from, &mut slide);
         // The node slid along the placeable's x, as the Open idle holds it.
         let node = Transform::from_translation(Vec3::X * shift).mul_transform(rest);
-        ground.set_node_pose(prop, "plc_bdoor01_m", node.rotation, node.translation);
+        ground.set_node_pose(prop, "PLC_BDoor01_M", node.rotation, node.translation);
         run_along(&ground, [from.x, from.y, 0.0], &path, &mut slide, 600)
     };
     let through = walk(2.85);
@@ -1074,8 +896,8 @@ fn the_hero_walks_from_the_prisoners_cage_up_the_ramp_to_alistair() {
             let here = Vec2::new(feet[0], feet[1]);
             let request = grid.request(
                 &mut search,
-                here.core(),
-                to.core(),
+                paragon_core::math::Vec3::from_array(feet),
+                to.core().extend(grid.cell_height(to.core())),
                 mover,
                 Some(next),
                 &|_| false,
@@ -1159,10 +981,7 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
     };
     let area = Area::read(&install, "arl300ar_fade").expect("area");
     let mut grid = bare_grid(&install, &area.layout);
-    let ground = Ground::read(&install, &area.layout)
-        .walk()
-        .cloned()
-        .expect("the Fade's collision");
+    let ground = Ground::read(&install, &area.layout);
     let mut world = paragon_core::world::World::default();
     let mut door = None;
     for p in &area.placeables {
@@ -1234,6 +1053,7 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
             &probe,
         )
         .expect("a spot")
+        .truncate()
     };
     let sees = |from: Vec2, head: f32| {
         let feet = ground.height([from.x, from.y, origin.z + 3.0]);
@@ -1278,4 +1098,65 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
     assert!(near.distance(origin.truncate() + Vec2::new(0.5, 0.5)) < 0.01, "{near}");
     let far = spot(starts[0], DEFAULT_HEAD);
     assert!((before(far) - 1.056).abs() < 0.01, "{far}");
+}
+
+/// RequestPath's time limit for each A* call of a creature's search at AI level 3 or below (0.003 s, the double at
+/// 0x00B1B7E0, `paragon_core::game::approach::search_limit`).
+const SEARCH_LIMIT: f32 = 0.003;
+
+/// Issues #300 and #315: Fort Drakon's second floor, its doors as on arrival. The walks vanilla gives up on are given
+/// up on: east past the locked `cli210ip_door_blocked` the hero stops at its face, with no door named; from the east
+/// hall to the west rooms the search is barred at the near `genip_door_tev_lrg` (30.8, -100.1), as vanilla's is, not at
+/// the west door round the far side (-4.5, -95.3), whose own patch bars both its use spots, so that its use looped. The
+/// near door's use spot is then reached. All this however fast the host runs the search. [`AbstractSearch::Search`
+/// 0x00A53440's limit, `RequestPath` 0x0073EA80 at
+/// 0x0073EDEA; `FineSearch::BuildPath` 0x00A54EF0]
+#[test]
+fn fort_drakons_second_floor_walks_give_up_and_bar_where_vanillas_do() {
+    let Some((app, bare, area, _)) = area_on_grid("cli210ar_fort_second_floor") else {
+        return;
+    };
+    let install = app.world().resource::<crate::world::level::Install>().0.clone();
+    let ground = Some(Ground::read(&install, &area.layout));
+    let world = rules::rules(app.world());
+    // However fast the host searches: a clock that stands still, as a release build's search all but does (#300: the
+    // whole long leg in about 2.6 ms).
+    let g = &grid(&app)
+        .clone()
+        .with_clock(paragon_core::ai::pathfinding::stopwatch::Clock::default());
+    let walker = Mover {
+        budget: Some(SEARCH_LIMIT),
+        ..Default::default()
+    };
+    let walk = |from: Vec2, to: Vec2| g.find_route(from.core(), to.core(), walker).expect("an answer");
+    let near = area
+        .placeables
+        .iter()
+        .find(|p| p.template == "genip_door_tev_lrg" && p.at.truncate().distance(Vec2::new(30.77, -100.11)) < 0.1)
+        .expect("the near door");
+    // East past the locked door: given up at its face.
+    let past = walk(Vec2::new(20.0, -105.0), Vec2::new(45.0, -104.7));
+    let end = past.points.last().expect("as far as it goes").xy().glam();
+    assert!(past.barred.is_none() && end.x < 27.6, "{end:?}");
+    for to in [Vec2::new(5.0, -100.0), Vec2::new(25.0, -100.0)] {
+        let from = Vec2::new(39.09, -118.94);
+        let barred = walk(from, to).barred.expect("barred by a door");
+        assert!(
+            shuts(&install, near, &bare, g.cell_of(barred)),
+            "to {to:?}: barred at {barred:?}, not in the near door"
+        );
+        let id = world
+            .ids()
+            .into_iter()
+            .find(|&id| {
+                world
+                    .place(id)
+                    .is_some_and(|p| p.position.xy().glam().distance(near.at.truncate()) < 0.01)
+            })
+            .expect("the near door's object");
+        let spot = walker_spot(&install, g, world, id, ground.as_ref(), from.extend(0.0), false).expect("a spot");
+        let there = walk(from, spot);
+        assert!(there.barred.is_none(), "the near door's spot {spot:?} is barred");
+        assert!(there.points.last().expect("a path").xy().glam().distance(spot) < 0.5);
+    }
 }

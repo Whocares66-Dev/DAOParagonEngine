@@ -64,25 +64,6 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
     })
 }
 
-/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0
-/// where the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
-/// `paragon_core::ai::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its
-/// time in seconds: 0 for the clip the anim controller names by id (the stop chosen, `GetTransitionClipId` 0x00A69BA0),
-/// the held clip's own time when the controller is stopping (state 3, `AnimBase` +0xBC ms of the clip at +0xC0), none
-/// (`clip` None) otherwise. A `.gad` with no gob track gives 0.
-pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32)>) -> f32 {
-    paragon_core::ai::movement::stop_clip_travel_left(
-        has_anim,
-        speed,
-        clip.map(|(gad, playhead)| {
-            (
-                CoreVec3::from_array(gad.travel()),
-                gad.position_at(playhead).map(CoreVec3::from_array),
-            )
-        }),
-    )
-}
-
 /// A clip's `.gad` as core's root motion reads it ([`GobClip`]): its length and its root's gob translation and
 /// rotation.
 #[derive(Clone)]

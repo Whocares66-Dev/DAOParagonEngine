@@ -42,9 +42,6 @@ pub struct Selection {
     /// The controlled creature (`CCPlayer` +0x5C, `GetMainControlled`): the selection's first as the observer last
     /// found it; OBJECT_INVALID (the constructor's -1, 0x0069D668) until anyone is selected, and never cleared after.
     controlled: u32,
-    /// The selection changed since the host last asked: it sends the interface its `SelectionChanged` message (the
-    /// observer ends by resetting the screens' selected character, 0x00637430).
-    changed: bool,
     /// The creatures `CCCreature::RefreshInputEffectGroups` (0x0069F200) is to be run on, in order, until the host
     /// takes them: `SetSelection`'s for the creature it selected (after 0x00636B05) and `RefreshPoolMemberState`'s for
     /// a pool member that is the controlled one (0x006BBDCB).
@@ -56,7 +53,6 @@ impl Default for Selection {
         Self {
             ids: Vec::new(),
             controlled: OBJECT_INVALID,
-            changed: false,
             input_group_refreshes: Vec::new(),
         }
     }
@@ -66,11 +62,6 @@ impl Selection {
     /// The selected ids in the order selected.
     pub fn ids(&self) -> &[u32] {
         &self.ids
-    }
-
-    /// Whether the selection changed since the host last asked; asking clears it.
-    pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
     }
 
     /// `RefreshInputEffectGroups` asked for a creature (`RefreshPoolMemberState` 0x006BBDCB).
@@ -133,20 +124,31 @@ pub fn controlled(party: &crate::game::party::PartyData) -> u32 {
 }
 
 /// `CCParty::OnSelectionChanged` (0x00637220), the selection's observer, which every change of the selection runs: the
-/// host is told (the interface's selected character, the bar it rebuilds), and the first selected, or none, is handed
-/// to `CCPlayer::SetControlled` ([`set_controlled`]). The selected flags (+0xB70) it writes are read from the
-/// selection.
-fn on_selection_changed(world: &mut World, previous: &[u32]) {
-    world.party_state_mut().selection.changed = true;
+/// first selected, or none, is handed to `CCPlayer::SetControlled` ([`set_controlled`]); then its last call,
+/// `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), the GUI system's, is told the host
+/// ([`SelectionChanged`]), which carries it out on the screens' creature in the order told. The selected flags (+0xB70)
+/// it writes are read from the selection; the `SelectedChar` token (0x00637420) is the controlled creature, read live.
+fn on_selection_changed(world: &mut World) {
     let current = selection(world);
     let first = current.first().copied().unwrap_or(OBJECT_INVALID);
     set_controlled(world, first);
-    crate::ai::tactics::controlled::on_selection_changed(world, previous, &current);
+    let controlled = controlled(world.party_state());
+    world.tell(SelectionChanged { controlled });
+}
+
+/// The end of a selection's observer (`CCParty::OnSelectionChanged` 0x00637220) told the host: its
+/// `SetSelectedChar(GetControlledCreatureId())` (0x0063743A), `controlled` the creature controlled then
+/// ([`crate::gui::tree::Tree::on_selection_changed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct SelectionChanged {
+    pub controlled: u32,
 }
 
 /// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. In order:
-/// - the old first creature's music regions are left (its triggers told, 0x00636A1B) and the new one's entered
-///   (0x00636B05): the host is told ([`SelectionSet`]);
+/// - the old first creature's triggers are left (`OnExit(1)` of each in its set, 0x00636A1B) and, once the list holds
+///   the new one, its triggers entered (`OnEnter(1)`, 0x00636B05): the music regions each stands in are crossed again
+///   for the creature now controlled ([`crate::game::combat::aoe::trigger_entered_or_exited`]); between them the host
+///   is told ([`SelectionSet`]) for the old creature's steering;
 /// - the list is emptied and, for a creature, holds the id; its triggers told and its input groups refreshed
 ///   (`RefreshInputEffectGroups` 0x0069F200); the training mode hears of a selection other than the leader's
 ///   (`TutorialControl::SendEvent(0x424, 0)` 0x00636B73);
@@ -162,9 +164,22 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         return false;
     }
     let previous = selection(world);
+    let crossed = |world: &mut World, creature: Option<&u32>, enter: bool| {
+        let regions = creature
+            .and_then(|&c| world.creature(c))
+            .map_or_default(|c| c.regions.clone());
+        for trigger in regions {
+            crate::game::combat::aoe::trigger_entered_or_exited(world, trigger, enter, true);
+        }
+    };
+    crossed(world, previous.first(), false); // 0x00636A1B
     let found = is_creature(world, o);
     world.party_state_mut().selection.ids = if found { vec![o] } else { Vec::new() };
-    world.tell(SelectionSet);
+    world.tell(SelectionSet {
+        from: previous.first().copied().unwrap_or(OBJECT_INVALID),
+        to: if found { o } else { OBJECT_INVALID },
+    });
+    crossed(world, found.then_some(&o), true); // 0x00636B05
     let s = &mut world.party_state_mut().selection;
     // A change of control requests the refresh in store_controlled, including box selection.
     // Single selection also refreshes when narrowing a group to its existing controller.
@@ -172,9 +187,9 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         s.ask_input_group_refresh(o);
     }
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
-        world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, None));
+        world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, 0));
     }
-    on_selection_changed(world, &previous);
+    on_selection_changed(world);
     follow::reset_catch_up(world);
     if found && click {
         world.tell(crate::gui::sound::SoundRequest::Gui {
@@ -185,11 +200,15 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     found
 }
 
-/// A `SetSelection` (0x006368F0) that changed the selection, told the host: the old first creature's triggers are
-/// left (`OnExit` of each, 0x00636A1B) and the new one's entered (0x00636B05), so the music regions it stands in are
-/// crossed again for the creature now controlled.
+/// A `SetSelection` (0x006368F0) that changed the selection, told the host at each call: where `from` is not `to`, its
+/// steering reset (`PlayerSteering::Reset` 0x00763830) and its look-at offset zeroed (0x00636A61); the triggers each
+/// stands in are left and entered by [`set_selection`] itself. Either is OBJECT_INVALID for none (an empty selection
+/// before, no creature found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
-pub struct SelectionSet;
+pub struct SelectionSet {
+    pub from: u32,
+    pub to: u32,
+}
 
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
 pub(crate) const SELECTION_CLICK: i32 = 0x2B;
@@ -225,7 +244,6 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
     if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
         return false;
     }
-    let previous = selection(world);
     let s = &mut world.party_state_mut().selection;
     if clear_first {
         s.ids.clear();
@@ -235,7 +253,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
             s.ids.push(o);
         }
     }
-    on_selection_changed(world, &previous);
+    on_selection_changed(world);
     true
 }
 
@@ -249,11 +267,10 @@ pub(crate) fn append_to_selection(world: &mut World, o: u32) -> bool {
 /// A creature taken out of the selection where it is in it, as a member leaving the active party is (`CCParty::Remove`
 /// 0x006377E0 at 0x00637980), the observer told (slot +0x24): where it was the first, control passes to the next first.
 pub(in crate::game::party) fn take_out(world: &mut World, o: u32) {
-    let previous = selection(world);
     let ids = &mut world.party_state_mut().selection.ids;
     if let Some(at) = ids.iter().position(|&s| s == o) {
         ids.remove(at);
-        on_selection_changed(world, &previous);
+        on_selection_changed(world);
     }
 }
 
@@ -389,7 +406,7 @@ pub fn deselect(world: &mut World, o: u32) {
     }
     if s.len() > 1 {
         world.party_state_mut().selection.ids = s.iter().copied().filter(|&c| c != o).collect();
-        on_selection_changed(world, &s);
+        on_selection_changed(world);
     } else {
         select_next(world, CYCLE_NEXT);
     }

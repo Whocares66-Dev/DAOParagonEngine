@@ -5,7 +5,7 @@ use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
-use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::game::effects::projectiles::{Projectile, drawn_projectile};
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -42,7 +42,7 @@ pub(super) struct FiredFrame<'w, 's> {
 }
 
 /// One frame of the script world's projectiles drawn from what the object table, `model` and `landed` reading
-/// prj_base. Each `CProjectile` drawn in the area shown (core's `drawn_projectile`: flying, in no area or the one
+/// prj_base. Each `CProjectile` drawn in the area shown (core's [`drawn_projectile`]: flying, in no area or the one
 /// shown) gets its model, as `LoadModel` (0x007E7390) loads row +0x4A4's ModelName (the string at +0xC of its cache
 /// entry) and the launch (0x007E80E0) plays its anim 501 (the ModelEffect), under the level's root at its object's
 /// place (+0x4D0, the source, for a script's: `AttachToHoldNode` 0x007E6F70 sets the position there at 0x007E705D, as
@@ -91,23 +91,17 @@ impl FiredFrame<'_, '_> {
             }
         }
 
-        let invalid = paragon_core::scripting::value::OBJECT_INVALID;
         let mut pending: Vec<(u32, &Projectile, &Place)> = self
             .projectiles
             .iter()
             .filter_map(|(&ObjectId(id), projectile, place)| {
-                if self.ids.contains(&id)
-                    || !projectile.in_flight()
-                    || (place.area != invalid && place.area != shown.unwrap_or(invalid))
-                    || self
-                        .table
-                        .entity(projectile.owner)
-                        .and_then(|e| self.objects.get(e).ok())
-                        .is_some_and(|owner| owner.kind == ObjectType::Creature)
-                {
-                    return None;
-                }
-                Some((id, projectile, place))
+                let owner_is_creature = self
+                    .table
+                    .entity(projectile.owner)
+                    .and_then(|e| self.objects.get(e).ok())
+                    .is_some_and(|owner| owner.kind == ObjectType::Creature);
+                (!self.ids.contains(&id) && drawn_projectile(projectile, place.area, shown, owner_is_creature))
+                    .then_some((id, projectile, place))
             })
             .collect();
         pending.sort_unstable_by_key(|&(id, _, _)| id);

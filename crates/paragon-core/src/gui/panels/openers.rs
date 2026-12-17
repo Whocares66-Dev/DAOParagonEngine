@@ -46,7 +46,7 @@ pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
 
 impl Tree {
     /// One script's message handled by the GUI system: answers the scene it showed, none where nothing was shown (a
-    /// screen refused, kept for the end of a conversation, or crafting up already). A container's is
+    /// screen refused, kept for the GUI mode's enter, or crafting up already). A container's is
     /// `HandleMessage_ShowInventoryGUIMessage` (0x0060C530, through `ShowContainerGUIMessage` 0x0060C670):
     /// `GUIInventory.ShowContainer` set (the movie's own write of it at its last close gives way), then the inventory
     /// set full screen. Any other screen shown alone closes the loot panel with the rest of the stack
@@ -54,26 +54,20 @@ impl Tree {
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
         let status = world.world_map().gui_status();
         let mode = world.game_mode_controller().mode();
-        let shown = self.show_screen_ask(ask, status, mode);
-        if shown.is_some() && ask != ScreenAsk::Container {
-            world.interface_mut().open_container = None;
-        }
-        shown
-    }
-
-    /// Shared by the rules world and the engine's split ECS resources. A deferred
-    /// ShowContainerGUIMessage must still own the container when Inventory opens.
-    pub fn show_screen_ask(&mut self, ask: ScreenAsk, status: i32, mode: GameMode) -> Option<Screen> {
-        match ask {
+        let shown = match ask {
             ScreenAsk::FullScreen(screen) => {
                 self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
             }
             ScreenAsk::Crafting { skill } => self.handle_message_show_crafting_gui_message(skill, status, mode),
             ScreenAsk::Container => {
                 self.written.remove(super::inventory::SHOW_CONTAINER);
-                self.show_or_defer(Screen::Inventory, ask, mode)
+                return self.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode);
             }
+        };
+        if shown.is_some() {
+            world.interface_mut().open_container = None;
         }
+        shown
     }
 
     /// Whether a scene shown alone lets the open container go (`Interface::open_container`), given whether the

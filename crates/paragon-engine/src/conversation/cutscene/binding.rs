@@ -7,9 +7,9 @@ mod release;
 mod tests;
 mod visibility;
 
-pub(super) use bind::bind;
 #[cfg(test)]
 use bind::record_bind;
+pub(super) use bind::{bind, take_drawing};
 pub(crate) use drawings::{Drawings, on_entity};
 pub(super) use release::release;
 pub(super) use visibility::set_visible;

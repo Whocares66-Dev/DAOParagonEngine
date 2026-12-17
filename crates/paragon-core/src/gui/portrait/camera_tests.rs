@@ -19,10 +19,10 @@ fn near(a: Vec3, b: Vec3) -> bool {
 /// (0x007F3393-0x007F33B2): three times the row's distance.
 #[test]
 fn the_camera_stands_thirty_over_the_view_times_the_distance_off_the_head() {
-    let d = ((f64::from(PORTRAIT_DISTANCE_BIAS) + 0.5) * PORTRAIT_DISTANCE_SCALE / f64::from(PORTRAIT_FOV)) as f32;
-    assert_eq!(d, 1.5);
-    let place = place_camera(&camera(0.0, 0.5, 0.0, 0.0), Some(Vec3::ZERO));
-    assert!(near(place.eye, Vec3::new(0.0, d, 0.0)), "{:?}", place.eye);
+    for (distance, y) in [(0.5, 1.5), (1.0, 3.0)] {
+        let place = place_camera(&camera(0.0, distance, 0.0, 0.0), Some(Vec3::ZERO));
+        assert!(near(place.eye, Vec3::new(0.0, y, 0.0)), "{:?}", place.eye);
+    }
 }
 
 /// The offset (0, D, 0) is turned by `FromYawPitchRoll(0, pitch, 0)`, a turn about X (0x007F33C5, 0x007F33D6).
@@ -62,10 +62,10 @@ fn the_camera_looks_back_at_the_head_with_its_up_square_to_the_look() {
 #[test]
 fn the_view_is_the_conjugate_of_the_axes_turned_a_quarter_about_x() {
     let place = place_camera(&camera(0.0, 1.0, 0.0, 0.0), Some(Vec3::ZERO));
-    let axes = Quat::from_yaw_pitch_roll(180.0, 0.0, 0.0);
-    let expected = (axes * Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0)).conjugate();
-    let same = |a: Quat, b: Quat| a.dot(b).abs() > 1.0 - 1e-6;
-    assert!(same(place.view, expected), "{:?}", place.view);
+    // World axes in camera space for a level camera looking down -Y.
+    assert!(near(place.view.rotate(Vec3::X), -Vec3::X));
+    assert!(near(place.view.rotate(Vec3::Y), Vec3::Z));
+    assert!(near(place.view.rotate(Vec3::Z), Vec3::Y));
 }
 
 /// The head's place is added to the eye last (0x007F35F9-0x007F3632): it moves the eye whole and leaves the turn
@@ -115,20 +115,9 @@ fn the_figure_faces_the_rotation_turned_the_other_way() {
     assert!((figure_facing(23.5).to_angle() - 23.5).abs() < 1e-4);
 }
 
-/// The camera's planes are 0.15 and 40 (0x007F36DC-0x007F36F7).
+/// PlaceCamera (0x007F3130, 0x007F36A6–0x007F36F7) gives these projection parameters
+/// to the scene camera. The portrait studio passes them to figure_camera.
 #[test]
-fn the_portrait_camera_has_near_0_15_and_far_40() {
-    assert_eq!((PORTRAIT_NEAR, PORTRAIT_FAR), (0.15, 40.0));
-}
-
-/// The camera's view is s_fovDegrees (0x00C11C4C), 10 degrees (0x007F36A6-0x007F36D7), the view also the divisor of
-/// the distance.
-#[test]
-fn the_portrait_camera_has_ten_degrees_of_view() {
-    assert_eq!(PORTRAIT_FOV, 10.0);
-    let a = place_camera(&camera(0.0, 1.0, 0.0, 0.0), Some(Vec3::ZERO));
-    assert!(near(
-        a.eye,
-        Vec3::new(0.0, (PORTRAIT_DISTANCE_SCALE / f64::from(PORTRAIT_FOV)) as f32, 0.0)
-    ));
+fn the_portrait_camera_has_a_ten_degree_view_and_clips_at_point_fifteen_and_forty_metres() {
+    assert_eq!((PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR), (10.0, 0.15, 40.0));
 }

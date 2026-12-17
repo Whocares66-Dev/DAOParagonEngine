@@ -194,8 +194,9 @@ pub fn ask_for_save(
 /// creature, to the module. The script's name for type 62 is `EVENT_TYPE_MODULE_PRESAVE` (script.ldf).
 pub const MODULE_PRESAVE: i32 = crate::scripting::event_types::module_presave::KIND;
 
-/// [`MODULE_PRESAVE`] as the save's start makes it: creator the controlled creature (the event's +4), target the
-/// module; none without a controlled creature (0x005D6C73) or a module (0x005D6CCA), so a save in no game raises none.
+/// [`MODULE_PRESAVE`] as the save's start makes it: creator the controlled creature (the event's +4), the target left
+/// invalid (the module is the recipient, `DeliverNow`'s own argument); none without a controlled creature (0x005D6C73)
+/// or a module (0x005D6CCA), so a save in no game raises none.
 pub fn module_presave_event(world: &World) -> Option<EventData> {
     let player = crate::game::party::selection::controlled(world.party_state());
     let module = world.module();
@@ -206,9 +207,7 @@ pub fn module_presave_event(world: &World) -> Option<EventData> {
     {
         return None;
     }
-    Some(crate::scripting::event_types::module_presave::begin_save(
-        player, module,
-    ))
+    Some(crate::scripting::event_types::module_presave::begin_save(player))
 }
 
 /// The module told a save begins ([`module_presave_event`]), its script run inside the call (`AIMaster::DeliverNow`
@@ -217,7 +216,7 @@ pub fn raise_module_presave(game: &mut Game<'_>) -> bool {
     let Some(e) = module_presave_event(game.world) else {
         return false;
     };
-    let module = e.target;
+    let module = game.world.module();
     if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
         game.print(format!("MODULE_PRESAVE: {error}"));
     }

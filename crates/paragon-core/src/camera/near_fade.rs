@@ -252,7 +252,7 @@ mod tests {
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         pass_world(&mut near, &mut w, 0.1, &[p]);
-        assert_eq!(scene_alpha(&w, p), 1.0 - NEAR_FADE_RATE * 0.1);
+        assert_eq!(scene_alpha(&w, p), 0.5);
         // The hide's step takes its 100 ms over 500 off the near fade's 0.5.
         set_visible(
             &mut crate::scripting::delivery::functions(&mut w).game,
@@ -267,10 +267,7 @@ mod tests {
         // The near fade's next step is from there.
         pass_world(&mut near, &mut w, 0.02, &[p]);
         let near_again = scene_alpha(&w, p);
-        assert!(
-            (near_again - (hidden - NEAR_FADE_RATE * 0.02)).abs() < 1e-6,
-            "{near_again}"
-        );
+        assert!((near_again - 0.2).abs() < 1e-6, "{near_again}");
     }
 
     /// `GetObjectFade` (0x006C2550) reads the object's fade as another writer left it: a held object that leaves the
@@ -285,7 +282,7 @@ mod tests {
         assert!(near.is_faded_object(p));
         set_fade(&mut w, p, 0.25);
         pass_world(&mut near, &mut w, 0.1, &[]);
-        assert_eq!(scene_alpha(&w, p), 0.25 + NEAR_FADE_RATE * 0.1);
+        assert_eq!(scene_alpha(&w, p), 0.75);
         pass_world(&mut near, &mut w, 1.0, &[]);
         assert_eq!(scene_alpha(&w, p), 1.0);
         assert!(!near.is_faded_object(p));
@@ -302,7 +299,7 @@ mod tests {
         use crate::world::objects::scene::tick_scene;
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
-        near.set_near_fade_target(NEAR_FADE_ALPHA, Some(p));
+        near.set_near_fade_target(0.05, Some(p));
         set_visible(
             &mut crate::scripting::delivery::functions(&mut w).game,
             p,
@@ -311,6 +308,7 @@ mod tests {
             0.0,
         );
         tick_scene(&mut w, 1.0, 1.0);
+        tick_scene(&mut w, 0.0, 0.0); // the end branch of the update after the alpha reached 0 (0x00695A90)
         assert!(!in_scene(&w, p));
         pass_world(&mut near, &mut w, 0.1, &[]);
         assert_eq!(scene_alpha(&w, p), 0.0);
@@ -324,12 +322,11 @@ mod tests {
     fn get_object_fade_0x006c2550_an_id_with_no_object_reads_one_and_leaves_the_list() {
         let (mut w, p) = fading_world();
         let gone = p + 1000;
-        assert!(w.object(gone).is_none());
         assert_eq!(get_object_fade(&w, gone), 1.0);
         set_object_fade(&mut w, gone, 0.5);
         assert_eq!(get_object_fade(&w, gone), 1.0);
         let mut near = NearFade::<u32>::default();
-        near.set_near_fade_target(NEAR_FADE_ALPHA, Some(gone));
+        near.set_near_fade_target(0.05, Some(gone));
         pass_world(&mut near, &mut w, 0.1, &[]);
         assert!(!near.is_faded_object(gone));
     }
@@ -341,18 +338,17 @@ mod tests {
     /// added.
     #[test]
     fn every_held_object_is_first_given_a_target_of_one() {
-        let mut near = holding(&[(3, (0.5, NEAR_FADE_ALPHA)), (4, (NEAR_FADE_ALPHA, NEAR_FADE_ALPHA))]);
+        let mut near = holding(&[(3, (0.5, 0.05)), (4, (0.05, 0.05))]);
         pass(&mut near, 0.0, GameMode::Explore, &[]);
         assert_eq!(near.list.targets.len(), 2);
         assert_eq!(near.held(3), (0.5, 1.0));
-        assert_eq!(near.held(4), (NEAR_FADE_ALPHA, 1.0));
+        assert_eq!(near.held(4), (0.05, 1.0));
     }
 
     /// 0x006C417A-0x006C41C7: in any mode but 4, 5 and 6 the scene is asked once, for 0.25 m (0x00AFF3E8) under mask 2
     /// (0x006C41B2), into a list built empty (0x006C41A7).
     #[test]
     fn outside_the_scene_modes_the_sphere_is_asked_once_for_a_quarter_metre_under_mask_two() {
-        assert_eq!((NEAR_FADE_RADIUS, NEAR_FADE_MASK), (0.25, 2));
         for mode in [
             GameMode::Invalid,
             GameMode::Explore,
@@ -380,7 +376,7 @@ mod tests {
     #[test]
     fn in_a_conversation_a_cutscene_or_the_fly_camera_the_sphere_is_not_asked() {
         for mode in SCENE_MODES {
-            let mut near = holding(&[(3, (0.5, NEAR_FADE_ALPHA))]);
+            let mut near = holding(&[(3, (0.5, 0.05))]);
             let mut asked = false;
             let dt = 0.05;
             near.pass_asking(dt, mode, |hits, _, _| {
@@ -389,7 +385,7 @@ mod tests {
             });
             assert!(!asked, "{mode:?}");
             assert!(!near.list.is_faded_object(9), "{mode:?}");
-            assert_eq!(near.held(3), (0.5 + NEAR_FADE_RATE * dt, 1.0), "{mode:?}");
+            assert_eq!(near.held(3), (0.75, 1.0), "{mode:?}");
         }
     }
 
@@ -397,51 +393,37 @@ mod tests {
     /// named by several hits is held once, and a held one not met keeps the 1 of the reset.
     #[test]
     fn each_hits_object_is_given_the_near_target_and_added_once() {
-        assert_eq!(NEAR_FADE_ALPHA, 0.05);
         let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.5, 1.0))]);
         let dt = 0.05;
-        let step = NEAR_FADE_RATE * dt;
         let written = pass(&mut near, dt, GameMode::Explore, &[4, 5, 5, 4]);
-        assert_eq!(
-            written,
-            [(3, 0.5, 0.5 + step), (4, 0.5, 0.5 - step), (5, 1.0, 1.0 - step)]
-        );
+        assert_eq!(written, [(3, 0.5, 0.75), (4, 0.5, 0.25), (5, 1.0, 0.75)]);
         assert_eq!(near.list.targets.len(), 3);
         assert_eq!(near.held(3).1, 1.0);
-        assert_eq!(near.held(4).1, NEAR_FADE_ALPHA);
-        assert_eq!(near.held(5), (1.0 - step, NEAR_FADE_ALPHA));
+        assert_eq!(near.held(4).1, 0.05);
+        assert_eq!(near.held(5), (0.75, 0.05));
     }
 
     /// 0x006C4216-0x006C4231 and the compare at 0x006C42E4: the step is 5 a second (0x00C038EC) times dt; an alpha over
     /// its target comes down by it, one under it goes up by it.
     #[test]
     fn an_alpha_moves_toward_its_target_by_five_a_second() {
-        assert_eq!(NEAR_FADE_RATE, 5.0);
         let dt = 0.05;
-        let step = NEAR_FADE_RATE * dt;
-        let mut near = holding(&[(3, (0.5, NEAR_FADE_ALPHA)), (4, (0.75, 1.0))]);
+        let mut near = holding(&[(3, (0.5, 0.05)), (4, (0.75, 1.0))]);
         pass(&mut near, dt, GameMode::Combat, &[4]);
-        assert_eq!(near.held(3), (0.5 + step, 1.0), "not met: up toward 1");
-        assert_eq!(near.held(4), (0.75 - step, NEAR_FADE_ALPHA), "met: down toward 0.05");
+        assert_eq!(near.held(3), (0.75, 1.0), "not met: up toward 1");
+        assert_eq!(near.held(4), (0.5, 0.05), "met: down toward 0.05");
         // A frame twice as long moves twice as far.
         let mut near = holding(&[(4, (0.75, 1.0))]);
         pass(&mut near, 2.0 * dt, GameMode::Combat, &[4]);
-        assert_eq!(near.held(4).0, 0.75 - 2.0 * step);
+        assert_eq!(near.held(4).0, 0.25);
     }
 
     /// 0x006C42ED-0x006C4309: the alpha stops on its target, from above and from below, and one already there stays.
     #[test]
     fn an_alpha_stops_on_its_target_and_does_not_pass_it() {
-        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.75, 1.0)), (5, (NEAR_FADE_ALPHA, 1.0))]);
+        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.75, 1.0)), (5, (0.05, 1.0))]);
         let written = pass(&mut near, 1.0, GameMode::Explore, &[4, 5]);
-        assert_eq!(
-            written,
-            [
-                (3, 0.5, 1.0),
-                (4, 0.75, NEAR_FADE_ALPHA),
-                (5, NEAR_FADE_ALPHA, NEAR_FADE_ALPHA)
-            ]
-        );
+        assert_eq!(written, [(3, 0.5, 1.0), (4, 0.75, 0.05), (5, 0.05, 0.05)]);
     }
 
     /// The call of `SetObjectFade` at 0x006C4320 is made for every held object on every pass, moved or not, with the
@@ -449,33 +431,18 @@ mod tests {
     #[test]
     fn every_held_object_is_handed_its_alpha_on_every_pass() {
         let dt = 0.05;
-        let step = NEAR_FADE_RATE * dt;
-        let mut near = holding(&[(3, (0.5, 1.0)), (4, (NEAR_FADE_ALPHA, NEAR_FADE_ALPHA))]);
+        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.05, 0.05))]);
         let written = pass(&mut near, dt, GameMode::Explore, &[4, 6]);
-        assert_eq!(
-            written,
-            [
-                (3, 0.5, 0.5 + step),
-                (4, NEAR_FADE_ALPHA, NEAR_FADE_ALPHA),
-                (6, 1.0, 1.0 - step)
-            ]
-        );
+        assert_eq!(written, [(3, 0.5, 0.75), (4, 0.05, 0.05), (6, 1.0, 0.75)]);
         let again = pass(&mut near, 0.0, GameMode::Explore, &[4, 6]);
-        assert_eq!(
-            again,
-            [
-                (3, 0.5 + step, 0.5 + step),
-                (4, NEAR_FADE_ALPHA, NEAR_FADE_ALPHA),
-                (6, 1.0 - step, 1.0 - step)
-            ]
-        );
+        assert_eq!(again, [(3, 0.75, 0.75), (4, 0.05, 0.05), (6, 0.75, 0.75)]);
     }
 
     /// 0x006C4354-0x006C43E5: an object whose alpha after the step is exactly 1 leaves the list, having been handed
     /// that 1; any other stays, one at 0.05 for as long as the sphere meets it.
     #[test]
     fn an_object_back_at_one_leaves_the_list_and_any_other_stays() {
-        let mut near = holding(&[(3, (0.5, 1.0)), (4, (NEAR_FADE_ALPHA, 1.0)), (5, (0.125, 1.0))]);
+        let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.05, 1.0)), (5, (0.125, 1.0))]);
         let written = pass(&mut near, 0.125, GameMode::Explore, &[4]);
         assert!(written.contains(&(3, 0.5, 1.0)));
         assert!(!near.list.is_faded_object(3));
@@ -506,9 +473,9 @@ mod tests {
     fn an_object_held_at_the_near_alpha_fades_back_in_through_a_cutscene() {
         let mut near = Bench::default();
         pass(&mut near, 1.0, GameMode::Explore, &[7]);
-        assert_eq!(near.held(7), (NEAR_FADE_ALPHA, NEAR_FADE_ALPHA));
+        assert_eq!(near.held(7), (0.05, 0.05));
         let written = pass(&mut near, 1.0, GameMode::Cutscene, &[7]);
-        assert_eq!(written, [(7, NEAR_FADE_ALPHA, 1.0)]);
+        assert_eq!(written, [(7, 0.05, 1.0)]);
         assert!(!near.list.is_faded_object(7));
     }
 

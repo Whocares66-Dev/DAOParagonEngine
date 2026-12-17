@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::input::InputState;
 use paragon_core::input::cursor::{
-    Early, Idle, ModeCursor, Picked, STANDARD, early, explore_pick, set_cursor, update_cursor_shape,
+    Early, ModeCursor, Picked, STANDARD, early, explore_pick, set_cursor, update_cursor_shape,
 };
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -18,7 +18,6 @@ use paragon_core::world::state::object_table::Objects;
 pub(super) struct ChooseFrame<'w, 's> {
     window: CursorWindow<'w, 's>,
     time: Res<'w, Time<crate::frame::Frame>>,
-    idle: Local<'s, Idle>,
     under: Res<'w, UnderCursor>,
     over: ResMut<'w, crate::ui::hud::PointerOverGui>,
     buttons: Res<'w, crate::input::controls::MouseButtons>,
@@ -31,14 +30,12 @@ pub(super) struct ChooseFrame<'w, 's> {
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
     resets: MessageReader<'w, 's, ResetCursor>,
-    switches: MessageReader<'w, 's, StateTransitionEvent<paragon_core::gui::GameMode>>,
 }
 
 /// What the explore and combat modes' choice (0x0070F600) reads of the inputs and the pointer.
 struct PickInputs {
     under: UnderCursor,
     over_gui: bool,
-    portrait: Option<u32>,
     panning: Option<bool>,
     selecting: bool,
     pressed: bool,
@@ -49,10 +46,7 @@ struct PickInputs {
 enum CursorRequest {
     Name(&'static str),
     Object(u32),
-    Aim {
-        aim: paragon_core::input::aim::Aim,
-        portrait: Option<u32>,
-    },
+    Aim(paragon_core::input::aim::Aim),
 }
 
 struct CursorActionHost<'a> {
@@ -76,15 +70,7 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
 
     let Some(mut f) = frame else { return };
     let shape = update_cursor_shape(f.mode.mode());
-    let entered = f
-        .switches
-        .read()
-        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
-        .count();
     let at = f.inputs.axis_pair(NumberedInput::CursorPosition);
-    if entered > 0 {
-        f.idle.enter(at);
-    }
     let in_client = f
         .window
         .windows
@@ -109,7 +95,6 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
     let inputs = PickInputs {
         under: *f.under,
         over_gui: f.over.over,
-        portrait: f.over.targeted_player,
         panning: panning(&f.inputs, f.camera.as_deref()),
         selecting: f.inputs.is_down(NumberedInput::PreSelection),
         pressed: f.inputs.is_down(NumberedInput::PrePerformAbility),
@@ -118,7 +103,12 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
     };
     let request = match shape {
         ModeCursor::Pick => pick_cursor(&f, &inputs, in_client && !held),
-        ModeCursor::Idle => f.idle.step(at, f.time.delta_secs()).map(CursorRequest::Name),
+        ModeCursor::Idle => f
+            .input
+            .bypass_change_detection()
+            .idle_cursor
+            .step(at, f.time.delta_secs())
+            .map(CursorRequest::Name),
         _ => Some(CursorRequest::Name("")),
     };
     match request {
@@ -141,13 +131,12 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
                 let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
             });
         }
-        Some(CursorRequest::Aim { aim, portrait }) => {
+        Some(CursorRequest::Aim(aim)) => {
             f.window.commands.queue(move |world: &mut World| {
                 let name = crate::input::aim::cursor_name(
                     paragon_core::world::World::from_ecs(world),
                     &aim,
                     &inputs.under,
-                    portrait,
                     inputs.pressed,
                 );
                 let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
@@ -171,15 +160,12 @@ fn pick_cursor(f: &ChooseFrame, inputs: &PickInputs, can_apply: bool) -> Option<
         Early::Interface => Some(CursorRequest::Name("")),
         Early::Pick => {
             if let Some(aim) = aim.filter(|_| !inputs.selecting) {
-                return can_apply.then(|| CursorRequest::Aim {
-                    aim: aim.clone(),
-                    portrait: inputs.portrait.filter(|id| object(*id).is_some()),
-                });
+                return can_apply.then(|| CursorRequest::Aim(aim.clone()));
             }
             match explore_pick(
                 inputs.selecting,
                 inputs.under.object().map(|id| (id, object(id).is_some())),
-                inputs.under.walkable_ground(),
+                inputs.under.ground().is_some_and(|(_, can_move)| can_move),
                 f.input.explore.move_armed(),
             ) {
                 Picked::Name(name) => Some(CursorRequest::Name(name)),
@@ -206,6 +192,6 @@ fn apply_resolved_cursor(
 /// taken.
 pub(crate) fn panning(inputs: &crate::input::Inputs, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
     let down = inputs.is_down(paragon_core::input::tables::NumberedInput::CameraPanMode);
-    (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
+    (down && camera.is_some_and(|c| c.is_on() && c.controller.is_tactical_view()))
         .then(|| camera.is_some_and(crate::camera::GameCamera::grabbing))
 }

@@ -300,8 +300,8 @@ fn card_angles_are_degrees_times_the_exes_factor() {
     c.degrees = [30.0, -75.0];
     let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.0, 0.0], &[c]);
     let turns = f32x4(&leaf_mesh(&tree, 0).unwrap(), ATTRIBUTE_TREE_LEAF);
-    let a0 = (30.0f64 * RADIANS_PER_DEGREE) as f32;
-    let a1 = (-75.0f64 * RADIANS_PER_DEGREE) as f32;
+    let a0 = 30.0 * RADIANS_PER_DEGREE;
+    let a1 = -75.0 * RADIANS_PER_DEGREE;
     for t in turns {
         assert_eq!(t[0].to_bits(), a0.to_bits());
         assert_eq!(t[1].to_bits(), a1.to_bits());
@@ -1220,11 +1220,11 @@ fn the_alpha_reference_is_alpha_over_255_as_a_float_times_255_truncated() {
     });
     assert_eq!(
         tree.part(LodSlot::Leaf(0), 0.5).map(|(_, r)| r),
-        Some(126.0 / ALPHA_REF_SCALE as f32)
+        Some(126.0 / ALPHA_REF_SCALE)
     );
     assert_eq!(
         tree.part(LodSlot::Leaf(1), 0.5).map(|(_, r)| r),
-        Some(254.0 / ALPHA_REF_SCALE as f32)
+        Some(254.0 / ALPHA_REF_SCALE)
     );
     let frond = |alpha: f32| {
         let (tree, _assets) = levels(LodValues {
@@ -1234,22 +1234,11 @@ fn the_alpha_reference_is_alpha_over_255_as_a_float_times_255_truncated() {
         });
         tree.part(LodSlot::Frond, 0.5).map(|(_, r)| r)
     };
-    assert_eq!(frond(126.5), Some(126.0 / ALPHA_REF_SCALE as f32));
-    assert_eq!(frond(126.99), Some(126.0 / ALPHA_REF_SCALE as f32));
-    // The frond slot for every byte: a byte whose stored float falls short of it gives the byte below; the
-    // truncation is the rule either way.
+    assert_eq!(frond(126.5), Some(126.0 / ALPHA_REF_SCALE));
+    assert_eq!(frond(126.99), Some(126.0 / ALPHA_REF_SCALE));
+    // Multiplication rounds to a float before truncation, preserving every whole byte.
     for byte in 0..=255u32 {
-        let stored = (f64::from(byte) / ALPHA_REF_SCALE) as f32;
-        let want = if f64::from(stored) * ALPHA_REF_SCALE < f64::from(byte) {
-            byte - 1
-        } else {
-            byte
-        };
-        assert_eq!(
-            frond(byte as f32),
-            Some(want as f32 / ALPHA_REF_SCALE as f32),
-            "alpha {byte}"
-        );
+        assert_eq!(frond(byte as f32), Some(byte as f32 / ALPHA_REF_SCALE), "alpha {byte}");
     }
 }
 

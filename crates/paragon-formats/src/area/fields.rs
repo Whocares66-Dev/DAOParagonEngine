@@ -1,25 +1,17 @@
 use super::Variable;
-use crate::gff3::{self, NO_STRREF, Type};
+use crate::gff3::{self, NO_STRREF};
 use crate::template::VarEntry;
 
-/// A String's or a ResRef's text; "" where the struct has neither.
+/// A String's text, as `CResGFF::ReadFieldCExoString` (0x00A371F0) reads one: "" where the struct has none, or has the
+/// label as another type (a ResRef among them).
 pub(super) fn text(s: &gff3::Struct<'_>, label: &str) -> String {
-    s.text(label).unwrap_or_default()
+    s.string(label)
+        .map_or_else(String::new, |b| String::from_utf8_lossy(b).into_owned())
 }
 
-/// A ResRef's text alone.
-pub(super) fn resref(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
-    s.resref(label).map(|b| String::from_utf8_lossy(b).into_owned())
-}
-
-/// A Byte or an Int tested against 0; none where the struct has neither.
+/// CResGFF::ReadFieldBYTE (0x00A36E90). Keep absence until the object's current value is known.
 pub(super) fn flag(s: &gff3::Struct<'_>, label: &str) -> Option<bool> {
-    let field = s.field(label)?;
-    match Type::of(field.kind)? {
-        Type::Byte => Some(field.data as u8 != 0),
-        Type::Int => Some(field.data != 0),
-        _ => None,
-    }
+    s.u8(label).map(|value| value != 0)
 }
 
 /// A LocString's string reference; [`NO_STRREF`] where the struct has none.

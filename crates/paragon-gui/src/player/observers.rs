@@ -9,8 +9,12 @@ use ruffle_core::external::Value;
 /// ([`paragon_core::gui::tree::observer::TokenObserver`]).
 pub(super) struct Observer {
     pub(super) id: i64,
-    /// The label `AddTokenObserver` was given: the engine keys these observers by it (`ScaleformManager` +0x3C).
+    /// The label `AddTokenObserver` was given: the engine keys these observers by it (`ScaleformManager` +0x3C); none
+    /// once another observer has taken the label's entry.
     pub(super) label: Option<String>,
+    /// The label the observer was made with (`ScaleformTokenObserver` +0x80), kept when another takes its entry:
+    /// `RemoveTokenObserverByID` 0x0051ABC0 erases the label map's entry under it, whichever observer holds it.
+    made_as: Option<String>,
     pub(super) token: TokenObserver,
 }
 
@@ -53,6 +57,7 @@ impl Observers {
         // not.
         self.list.push(Observer {
             id,
+            made_as: label.clone(),
             label,
             token: TokenObserver::new(path, 0.0),
         });
@@ -68,11 +73,20 @@ impl Observers {
         }
     }
 
-    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer held under `id` is dropped, from the label's map
-    /// and the id's (0x0051ABE7, 0x0051ABF3), so it is told nothing more and its id and label are free; an id not held
-    /// does nothing.
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer held under `id` is dropped from the id's map
+    /// (0x0051ABF3), and the label map's entry under the label it was made with is erased (0x0051ABE7), whichever
+    /// observer now holds it (a batch observer that took the label over keeps its id, no longer its label); an id not
+    /// held does nothing.
     pub(super) fn remove_token_observer_by_id(&mut self, id: i64) {
-        self.list.retain(|o| o.id != id);
+        let Some(at) = self.list.iter().position(|o| o.id == id) else {
+            return;
+        };
+        let gone = self.list.remove(at);
+        for other in &mut self.list {
+            if other.label.is_some() && other.label == gone.made_as {
+                other.label = None;
+            }
+        }
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: every observer the id map holds is deleted, in the map's order
@@ -165,9 +179,8 @@ impl Observers {
     /// Not ported: the id returned (0x0051A5A9), which neither caller reads (`ProcessAddTokenObserverBatch` 0x0051A8B0
     /// overwrites EAX after 0x0051AAE4, `GuiExternal::AddTokenObserverWithID` 0x0051CEA0 answers its own copy). The
     /// null observer of a failed `operator new` (0x0051A521) and the null check on a held one (0x0051A597), which only
-    /// that failure could store: Rust aborts there. An observer whose label was taken over still carries the label's
-    /// text in the engine (+0x80), so `RemoveTokenObserverByID` 0x0051ABC0 on it erases the new observer's label entry
-    /// (0x0051ABE7): that is that function's, and no text is kept here for it.
+    /// that failure could store: Rust aborts there. An observer whose label was taken over keeps the label it was made
+    /// with (`made_as`, +0x80), which `RemoveTokenObserverByID` 0x0051ABC0 erases.
     pub(super) fn add(&mut self, id: i64, path: String, delay: f32) {
         if let Some(entry) = self.list.iter_mut().find(|o| o.id == id) {
             entry.token.retarget(path);
@@ -180,6 +193,7 @@ impl Observers {
             }
             self.list.push(Observer {
                 id,
+                made_as: Some(label.clone()),
                 label: Some(label),
                 token: TokenObserver::new(path, delay),
             });

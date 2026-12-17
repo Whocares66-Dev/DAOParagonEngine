@@ -1,20 +1,15 @@
 //! Update a creature’s combat or exploration animation stance.
 
-use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Draws;
 use crate::scripting::performer::{Performer, combat_moves::play_overlay_for_weapons};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::combat::combat_state::{self, PendingCombatBody};
 use paragon_core::game::performing::is_animation_active;
 use paragon_core::world::game::Data;
-use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
-use paragon_core::world::resources::SyncRequests;
-use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::timer::WorldClock;
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
@@ -28,7 +23,7 @@ pub(in crate::scripting) fn stance(
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
     mut frame: super::StanceFrame,
-    mut replays: Option<MessageWriter<crate::scripting::performer::play_rows::ReplayRow>>,
+    mut replays: Option<MessageWriter<paragon_core::animation::play::RowPlay>>,
 ) {
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
@@ -36,25 +31,24 @@ pub(in crate::scripting) fn stance(
     let (Some(clock), Some(entity)) = (clock, pass.and_then(|p| p.entity)) else {
         return;
     };
-    let Ok((draws, mut performer, mut player, mut transitions, mut walker, clip_tree)) = frame.bodies.get_mut(entity)
-    else {
+    let Ok((draws, mut performer, mut player, mut walker, clip_tree)) = frame.bodies.get_mut(entity) else {
         return;
     };
-    let (Ok((obj, properties, creature, pending)), Some(mut rows)) =
-        (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
+    let (Ok((obj, creature, pending)), Some(mut rows)) = (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
     else {
         return;
     };
     let object = obj.id;
     let now = clock.now as f32;
-    // Consume this creature's requests even when it died before its turn.
     let asked = if let Some(mut pending) = pending {
         commands.entity(draws.0).try_remove::<PendingCombatBody>();
         std::mem::take(&mut pending.0)
     } else {
         Vec::new()
     };
-    let Some(o) = creature.filter(|_| !is_dead_creature(obj, properties)) else {
+    // `SetCombatTrees` (0x006A7F30) has no dead test: a creature's trees follow its asks dead or alive, so a
+    // `LeaveCombat` (0x006ABBF0) that reaches them on a corpse is not lost to its revival.
+    let Some(o) = creature else {
         return;
     };
     let install = install.as_ref().map(|i| i.0.as_ref());
@@ -122,7 +116,7 @@ pub(in crate::scripting) fn stance(
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
             rows.trees_mut().set_combat_trees(fighting, &appearance, &frame.modes);
             performer.clips.follow(rows.trees(), |set, row| {
-                crate::scripting::performer::clips::tree_file(i, *tree, set, row)
+                crate::scripting::performer::clips::tree_file(i, set, row)
             });
         }
         performer.clips.set_combat_flag(fighting);
@@ -146,25 +140,16 @@ pub(in crate::scripting) fn stance(
         walker.clip_speed = to.clip_speed;
         walker.run_speed = to.run_speed;
         walker.run_clip_speed = to.run_clip_speed;
-        match replay {
-            Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
-                let blend =
-                    std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
-                transitions
-                    .play(&mut rows, &mut player, PAUSE_ROW, to.pause, blend)
-                    .repeat();
-                // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair
-                // (0x006AA820).
-                if let Some(sync) = &mut frame.sync {
-                    sync.stop_pair(object, draws.0);
-                }
-                None
-            }
-            other => other,
-        }
+        // The replay, the pause's too, is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301): core's play, which lets
+        // go of the pair (0x006AA820); the body shows it in the new stance's clips.
+        replay
     })();
     if let (Some(row), Some(replays)) = (replay, replays.as_mut()) {
-        replays.write(crate::scripting::performer::play_rows::ReplayRow { object, row });
+        replays.write(paragon_core::animation::play::RowPlay {
+            blend: paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
+            object,
+            row,
+        });
     }
 }
 
@@ -177,7 +162,6 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
             &'static Draws,
             &'static mut Performer,
             &'static mut AnimationPlayer,
-            &'static mut ClipSet,
             &'static mut crate::world::level::Walker,
             Option<&'static crate::world::level::ClipTree>,
         ),
@@ -187,55 +171,10 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
         's,
         (
             &'static Object,
-            Option<&'static CreatureProperties>,
             Option<&'static CreatureData>,
             Option<&'static mut PendingCombatBody>,
         ),
     >,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
-    sync: Option<StanceSync<'w, 's>>,
     modes: Local<'s, Vec<String>>,
-}
-
-#[derive(SystemParam)]
-struct StanceSync<'w, 's> {
-    objects: Res<'w, Objects>,
-    kinds: Query<'w, 's, &'static Object>,
-    aligns: Query<'w, 's, &'static mut SyncAlign>,
-    requests: ResMut<'w, SyncRequests>,
-}
-
-impl StanceSync<'_, '_> {
-    fn stop_pair(&mut self, owner: u32, entity: Entity) {
-        self.stop_rate(owner, entity);
-        // Setting the owner's rate may unlink the partner. Resolve the link afterward, as after_play does.
-        if let Some(partner) = self.aligns.get(entity).ok().and_then(|align| align.partner)
-            && let Some(target) = self.objects.entity(partner)
-            && self
-                .kinds
-                .get(target)
-                .is_ok_and(|object| object.kind == ObjectType::Creature)
-            && self.aligns.get(target).is_ok_and(|align| align.partner_bound_to(owner))
-        {
-            self.stop_rate(partner, target);
-        }
-    }
-
-    fn stop_rate(&mut self, owner: u32, entity: Entity) {
-        let Ok(mut align) = self.aligns.get_mut(entity) else {
-            return;
-        };
-        let effects = align.set_rate(0.0);
-        if let Some(unlinked) = effects.unlink.and_then(|id| self.objects.entity(id))
-            && let Ok(mut align) = self.aligns.get_mut(unlinked)
-        {
-            align.partner = None;
-        }
-        if effects.clear_root_motion_flags {
-            self.requests.0.push(SyncRequest::ClearRootMotionFlags(owner));
-        }
-        if effects.rebase_root_motion {
-            self.requests.0.push(SyncRequest::RebaseRootMotion(owner));
-        }
-    }
 }

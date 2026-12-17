@@ -35,19 +35,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::worldmap::WorldMap;
 
-/// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`.
-#[cfg(test)]
-pub(super) const WORLD_MAP_CLOSED: i32 = world_map_events::CLOSED;
-/// script.ldf's `EVENT_TYPE_BEGIN_TRAVEL`.
-#[cfg(test)]
-pub(super) const BEGIN_TRAVEL: i32 = world_map_events::BEGIN_TRAVEL;
-/// script.ldf's `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
-#[cfg(test)]
-pub(super) const PRE_TRANSITION: i32 = world_map_events::PRE_TRANSITION;
-/// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
-#[cfg(test)]
-pub(super) const POST_TRANSITION: i32 = world_map_events::POST_TRANSITION;
-
 /// Where a journey stands (`GUITravelStatus`, `WorldMap` +0xA8), as the movie reads it: 0, 1 or 2. The engine's three
 /// writers set no other value (0x00700990, 0x00700A60, 0x00700610), and a save does not keep it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,13 +146,11 @@ impl World {
         world_map_closed(&mut Game::bare(self), kind);
     }
 
-    /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
-    /// kind asked for it (`UseWorldMapAsScreen` 0x006C6060, called by `SetLoadKind` 0x006C63F0 for the kinds 4, 5 and
-    /// 7) and a journey was under way then (0x006C6092). The scene's being up, its other test, holds wherever this is
-    /// acted on: the journey's transition has begun only under the scene, and every close of the scene ends the
-    /// journey.
+    /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): what
+    /// `UseWorldMapAsScreen` (0x006C6060) answered when `SetLoadKind` (0x006C63F0) chose the screen, for the kinds 4,
+    /// 5 and 7, with the map's scene up and a journey under way then (0x006C6077, 0x006C6092).
     pub fn loading_screen_is_world_map(&self) -> bool {
-        self.interface().loading_world_map_asked && self.world_map().journey.state != TravelState::Idle
+        self.interface().loading_world_map_asked
     }
 
     /// The click's own part (`BeginTravelFromAreaTransition` 0x00700CA0): the destination is the primary map's pin at
@@ -210,9 +195,7 @@ impl World {
             TravelState::ToEncounter => {
                 let arrival = (journey.encounter_area.clone(), journey.encounter_waypoint.clone());
                 let module = self.get(self.module()).is_some();
-                if module && self.module_has_area(&arrival.0) {
-                    self.ask_area_transition(&arrival.0, &arrival.1, OBJECT_INVALID);
-                } else {
+                if !(module && self.for_script_do_area_transition(&arrival.0, &arrival.1, OBJECT_INVALID)) {
                     self.world_map_complete_random_encounter();
                 }
                 false

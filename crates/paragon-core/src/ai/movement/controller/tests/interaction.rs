@@ -174,7 +174,7 @@ fn apply_controller_interaction_0x0069eb60() {
     for (case, hidden, bytes, included) in cases {
         let (mut w, c) = shown_creature();
         if hidden {
-            crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            set_visible(&mut w, c, false);
         }
         for &byte in bytes {
             apply_controller_interaction(&mut w, c, byte);
@@ -183,14 +183,17 @@ fn apply_controller_interaction_0x0069eb60() {
     }
 }
 
-/// The flag is written only when the function runs: a later hide leaves it INCLUDE until the next call.
+/// SetVisibilityTarget (0x00695C00) leaves +0x1AC alone. Reapplying interaction still includes the creature
+/// until SetVisible (0x006AA890) changes that byte and calls RefreshControllerInteraction itself.
 #[test]
-fn apply_controller_interaction_0x0069eb60_flag_stays_until_the_next_call() {
+fn apply_controller_interaction_0x0069eb60_uses_visibility_not_the_fade_target() {
     let (mut w, c) = shown_creature();
     apply_controller_interaction(&mut w, c, 1);
     crate::world::objects::scene::set_visibility_target(&mut w, c, false);
     assert!(controller_included(&w, c));
     apply_controller_interaction(&mut w, c, 1);
+    assert!(controller_included(&w, c));
+    set_visible(&mut w, c, false);
     assert!(!controller_included(&w, c));
 }
 
@@ -218,7 +221,7 @@ fn set_controller_interaction_count_0x0069ebb0() {
         let (mut w, c) = shown_creature();
         apply_controller_interaction(&mut w, c, before);
         if hidden {
-            crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            set_visible(&mut w, c, false);
         }
         set_controller_interaction_count(&mut w, c, count);
         assert_eq!(w.creature_data(c).controller.interaction_count, stored, "{case}");
@@ -252,7 +255,7 @@ fn refresh_controller_interaction_0x0069ebd0() {
         w.creature_data_mut(c).controller.interaction_count = count;
         apply_controller_interaction(&mut w, c, before);
         if hidden {
-            crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            set_visible(&mut w, c, false);
         }
         refresh_controller_interaction(&mut w, c);
         assert_eq!(controller_included(&w, c), included, "{case}");
@@ -299,4 +302,26 @@ fn adjust_controller_interaction_count_0x006a0e30_applies_only_when_the_count_cr
     apply_controller_interaction(&mut w, c, 0);
     adjust_controller_interaction_count(&mut w, c, true);
     assert!(!controller_included(&w, c), "1 to 2 does not cross: nothing applied");
+}
+
+/// EndManualPlacement 0x006BA870 snaps via SetPosition (0x006B1790), moving linked objects inside the call.
+#[test]
+fn ending_manual_placement_takes_the_linked_area_along() {
+    let (mut world, creature) = shown_creature();
+    let area = world.place(creature).unwrap().area;
+    let linked = world.add(ObjectType::AreaOfEffect, "linked", "", area, Vec3::ZERO);
+    world.insert_part(
+        linked,
+        crate::game::combat::aoe::AoeData {
+            owner: creature,
+            ..Default::default()
+        },
+    );
+    world.place_mut(creature).unwrap().placement.manual = true;
+    world.end_manual_placement(&GROUNDED, creature);
+    assert!(snapped(&world, creature));
+    assert_eq!(
+        world.place(linked).unwrap().position,
+        world.place(creature).unwrap().position
+    );
 }

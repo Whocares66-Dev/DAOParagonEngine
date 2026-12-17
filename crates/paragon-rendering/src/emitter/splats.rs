@@ -64,7 +64,8 @@ pub fn spawn_splat(
     if records.len() >= MOST_SPLATS || columns < 2 || rows < 2 {
         return;
     }
-    let (sin, cos) = a.sin_cos();
+    let (sin, cos) = f64::from(a).sin_cos();
+    let (sin, cos) = (sin as f32, cos as f32);
     let (x_axis, y_axis) = (Vec3::new(cos, -sin, 0.0), Vec3::new(-sin, -cos, 0.0));
     let (step_x, step_y) = (splat.width / (columns - 1) as f32, splat.height / (rows - 1) as f32);
     let (across, down) = (x_axis * step_x, y_axis * step_y);
@@ -241,7 +242,7 @@ mod tests {
             splat,
             at,
             floor.map(|f| f as &dyn ParticleScene),
-            &mut Lcg::default(),
+            &mut Lcg(1),
         );
         assert_eq!(records.len(), 1);
         records.remove(0)
@@ -252,27 +253,19 @@ mod tests {
         record.vertices.iter().map(|&(_, s)| s == 1.0).collect()
     }
 
-    /// The height a hit at `z` lays a sample at: `z` plus [`SPLAT_LIFT`] in doubles, rounded once (0x00540B8D).
-    fn lifted(z: f32) -> f32 {
-        (f64::from(z) + f64::from(SPLAT_LIFT)) as f32
-    }
-
     /// SpawnSplat 0x005405E0, 0x00540612-0x0054066F and 0x00540CD0: the turn's draw comes before the slot is asked for,
     /// so a splat dropped by a full pool still takes one draw of the stream.
     #[test]
     fn the_turn_is_drawn_even_when_the_pool_is_full() {
         let splat = small_splat();
-        let mut random = Lcg::default();
+        let mut random = Lcg(1);
         let mut records = Vec::new();
-        for _ in 0..MOST_SPLATS {
+        for _ in 0..5 {
             spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
         }
-        let before = random.0;
         spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
-        let mut once = Lcg(before);
-        once.raw();
-        assert_eq!(random.0, once.0);
-        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(random.raw(), 11478, "seventh MSVC draw from seed 1");
+        assert_eq!(records.len(), 5);
     }
 
     /// SpawnSplat 0x005405E0, 0x00540677-0x005409CA: with no turn, column c lies c steps of width / (columns - 1) along
@@ -299,12 +292,15 @@ mod tests {
             orientation_range: 1.5,
             ..grid(2.0, 4.0, 2, 2)
         };
-        let a = Lcg::default().signed_unit() * 1.5;
-        assert!(a.abs() > 0.1, "the draw turns the grid");
+        // With seed 1 the first MSVC draw is 41, a clockwise angle of -1.4962462 rad.
         let record = laid(&splat, Vec3::ZERO, None);
-        let (x, y) = (Vec3::new(a.cos(), -a.sin(), 0.0), Vec3::new(-a.sin(), -a.cos(), 0.0));
-        let corner = Vec3::ZERO - x * 1.0 - y * 2.0;
-        let expected = [corner, corner + x * 2.0, corner + y * 4.0, corner + x * 2.0 + y * 4.0];
+        let expected = [
+            Vec3::new(-2.068_926, -0.848_260_3, 0.0),
+            Vec3::new(-1.919_963_8, 1.146_184_6, 0.0),
+            Vec3::new(1.919_963_8, -1.146_184_6, 0.0),
+            Vec3::new(2.068_926, 0.848_260_3, 0.0),
+        ];
+        assert_eq!(record.vertices.len(), expected.len());
         for (&(p, _), e) in record.vertices.iter().zip(expected) {
             assert!((p - e).length() < 1e-5, "{p:?} against {e:?}");
         }
@@ -323,11 +319,15 @@ mod tests {
     fn a_sample_with_ground_is_laid_on_it_lifted() {
         let floor = Floor(|_| Some(1.3));
         let record = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(4.0, 6.0, 9.0), Some(&floor));
-        let unlaid = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(4.0, 6.0, 9.0), None);
-        for (&(p, s), &(q, _)) in record.vertices.iter().zip(&unlaid.vertices) {
-            assert_eq!(p, Vec3::new(q.x, q.y, lifted(1.3)));
-            assert_eq!(s, 1.0);
-        }
+        assert_eq!(
+            record.vertices,
+            [
+                (Vec3::new(3.0, 7.0, 1.349_999_9), 1.0),
+                (Vec3::new(5.0, 7.0, 1.349_999_9), 1.0),
+                (Vec3::new(3.0, 5.0, 1.349_999_9), 1.0),
+                (Vec3::new(5.0, 5.0, 1.349_999_9), 1.0),
+            ]
+        );
     }
 
     /// SpawnSplat 0x005405E0, 0x00540C8B-0x00540C9A and 0x00541013-0x0054104F: a sample with no ground under it is laid
@@ -336,11 +336,11 @@ mod tests {
     fn a_sample_with_no_ground_is_at_the_particles_height_unshown() {
         let floor = Floor(|p| (p.x > 0.0).then_some(0.0));
         let record = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(0.0, 0.0, 7.0), Some(&floor));
-        for &(p, s) in &record.vertices {
-            if p.x < 0.0 {
-                assert_eq!((p.z, s), (7.0, 0.0));
-            }
-        }
+        let missed: Vec<_> = record.vertices.iter().filter(|(p, _)| p.x < 0.0).copied().collect();
+        assert_eq!(
+            missed,
+            [(Vec3::new(-1.0, 1.0, 7.0), 0.0), (Vec3::new(-1.0, -1.0, 7.0), 0.0)]
+        );
     }
 
     /// SpawnSplat 0x005405E0, `FCOMPP` at 0x0054103E: a sample is shown while its largest step to its neighbours is at
@@ -349,8 +349,6 @@ mod tests {
     #[test]
     fn a_step_up_to_the_limit_is_shown_and_past_it_hidden() {
         let splat = grid(2.0, 2.0, 3, 3);
-        assert_eq!(MOST_STEP_SHARE * 1.0, 0.75);
-        assert_eq!((lifted(0.75) - lifted(0.0)).abs(), 0.75, "a step of the limit itself");
         let at_limit = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 0.75 } else { 0.0 }));
         assert_eq!(shown(&laid(&splat, Vec3::ZERO, Some(&at_limit))), [true; 9]);
         let past = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 0.8 } else { 0.0 }));
@@ -426,21 +424,17 @@ mod tests {
             flipbook_random_start_frame: true,
             ..grid(1.0, 1.0, 2, 2)
         };
-        let mut expected = Lcg::default();
-        expected.raw();
-        let frame = (f64::from(expected.raw()) * paragon_math::random::UNIT_SCALE) as f32;
-        let mut random = Lcg::default();
+        // The first two draws from seed 1 are 41 and 18467. Only the second sets the frame.
+        let mut random = Lcg(1);
         let mut records = Vec::new();
         spawn_splat(&mut records, &random_start, Vec3::ZERO, None, &mut random);
-        assert_eq!(records[0].frame, frame);
-        assert_eq!(random.0, expected.0);
+        assert_eq!(records[0].frame, 0.563_585_34);
+        assert_eq!(random.raw(), 6334);
 
-        let mut random = Lcg::default();
+        let mut random = Lcg(1);
         let mut records = Vec::new();
         spawn_splat(&mut records, &grid(1.0, 1.0, 2, 2), Vec3::ZERO, None, &mut random);
-        let mut once = Lcg::default();
-        once.raw();
-        assert_eq!((records[0].frame, random.0), (0.0, once.0));
+        assert_eq!((records[0].frame, random.raw()), (0.0, 18467));
     }
 
     /// SpawnSplat 0x005405E0 and UpdateSplats 0x005411B0 run on: at most five live, a sixth dropped; each goes at its
@@ -465,7 +459,7 @@ mod tests {
         for _ in 0..6 {
             spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
         }
-        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(records.len(), 5);
         update_splats(&mut records, &splat, 0.5);
         assert!((records[0].frame - 0.5).abs() < 1e-5);
         update_splats(&mut records, &splat, 0.25);
@@ -522,47 +516,28 @@ mod tests {
         assert_eq!(kept, [1.0, 4.0]);
     }
 
-    /// UpdateSplats 0x005411B0, 0x005411E5-0x0054124B: with a flipbook type a kept splat's frame moves by the frames
-    /// per second times the step over rows times columns; without one it stays.
+    /// UpdateSplats 0x005411B0 advances at 4 fps over the sheet's cells. At 1 and above,
+    /// a held frame stops at cells / (cells + 1), even for an empty sheet.
     #[test]
-    fn a_splats_frame_moves_by_its_flipbooks_rate_over_its_cells() {
-        let mut records = vec![record(0.0, 0.1, 0.25)];
-        update_splats(&mut records, &flipbook(2, 3, false), 0.5);
-        assert_eq!(records[0].frame, 0.25 + 4.0 * 0.5 / 6.0);
+    fn flipbook_advance_depends_on_the_sheet_and_hold_flag() {
         let still = Splat {
             flipbook_type: 0,
             ..flipbook(2, 3, false)
         };
-        let mut records = vec![record(0.0, 0.1, 0.25)];
-        update_splats(&mut records, &still, 0.5);
-        assert_eq!(records[0].frame, 0.25);
-    }
-
-    /// UpdateSplats 0x005411B0, 0x005412D0-0x005412F4: a held flipbook whose frame would reach 1 is put on
-    /// cells / (cells + 1); one under 1 moves on, and without the hold it passes 1.
-    #[test]
-    fn a_held_flipbook_reaching_1_stops_on_its_last_cell() {
-        let step = |frame: f32, hold: bool| {
-            let mut records = vec![record(0.0, 0.1, frame)];
-            update_splats(&mut records, &flipbook(2, 2, hold), 0.5);
-            records[0].frame
-        };
-        assert_eq!(step(0.5, true), 4.0 / 5.0);
-        assert_eq!(step(0.25, true), 0.75);
-        assert_eq!(step(0.5, false), 1.0);
-        assert_eq!(step(0.9, false), 0.9 + 0.5);
-    }
-
-    /// UpdateSplats 0x005411B0, `IMUL` at 0x00541201: the divisor is rows times columns unclamped, so a sheet with no
-    /// rows divides by 0 and its frame goes infinite; held, it is put on 0 / 1.
-    #[test]
-    fn a_flipbook_with_no_cells_divides_by_0() {
-        let mut records = vec![record(0.0, 0.1, 0.0)];
-        update_splats(&mut records, &flipbook(0, 3, false), 0.5);
-        assert_eq!(records[0].frame, f32::INFINITY);
-        let mut records = vec![record(0.0, 0.1, 0.0)];
-        update_splats(&mut records, &flipbook(0, 3, true), 0.5);
-        assert_eq!(records[0].frame, 0.0);
+        for (sheet, before, after) in [
+            (still, 0.25, 0.25),
+            (flipbook(2, 3, false), 0.25, 0.583_333_4),
+            (flipbook(2, 2, true), 0.5, 0.8),
+            (flipbook(2, 2, true), 0.25, 0.75),
+            (flipbook(2, 2, false), 0.5, 1.0),
+            (flipbook(2, 2, false), 0.9, 1.4),
+            (flipbook(0, 3, false), 0.0, f32::INFINITY),
+            (flipbook(0, 3, true), 0.0, 0.0),
+        ] {
+            let mut records = vec![record(0.0, 0.1, before)];
+            update_splats(&mut records, &sheet, 0.5);
+            assert_eq!(records[0].frame, after, "from {before}, {sheet:?}");
+        }
     }
 
     /// UpdateSplats 0x005411B0, 0x005412C8-0x005412CE: after a removal the index and count both drop, so the splat
@@ -602,12 +577,12 @@ mod tests {
     fn a_full_pool_drops_a_further_splat_and_keeps_its_live_ones() {
         let (splat, mut random) = (small_splat(), Lcg::default());
         let mut records = Vec::new();
-        for x in 0..MOST_SPLATS {
+        for x in 0..5 {
             spawn_at(&mut records, &splat, x as f32 * 10.0, &mut random);
         }
         let before = places(&records);
         spawn_at(&mut records, &splat, 100.0, &mut random);
-        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(records.len(), 5);
         assert_eq!(places(&records), before);
     }
 
@@ -623,14 +598,14 @@ mod tests {
         for x in [40.0, 50.0] {
             spawn_at(&mut records, &splat, x, &mut random);
         }
-        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(records.len(), 5);
         // The first three pass their life; the last two live on.
         update_splats(&mut records, &splat, 0.5);
         assert_eq!(places(&records), [39.5, 49.5]);
         for x in [60.0, 70.0, 80.0, 90.0] {
             spawn_at(&mut records, &splat, x, &mut random);
         }
-        assert_eq!(records.len(), MOST_SPLATS);
+        assert_eq!(records.len(), 5);
         assert_eq!(places(&records), [39.5, 49.5, 59.5, 69.5, 79.5]);
     }
 
@@ -666,41 +641,30 @@ mod tests {
         fill_splats(&[aged(age, inv_life, &[1.0])], &ramp(), [1.0; 4]).unwrap()[0]
     }
 
-    /// FillSplats 0x00540090, 0x005401C9: a record whose inverse life is the -1 of 0x00AE2E00 is coloured at share 0
-    /// whatever its age, not at its age times -1.
+    /// FillSplats 0x00540090 samples by age times inverse life, except that -1 stays at birth.
     #[test]
-    fn a_splat_with_no_inverse_life_is_coloured_at_share_0() {
-        // Share 0: (0 + 1) / 4 = 0.25, byte 63; at -0.5 it would be 0.125, byte 31.
-        assert_eq!(ramp_bytes(0.5, NO_INVERSE_LIFE), [63; 4]);
-        assert_eq!(ramp_bytes(0.0, NO_INVERSE_LIFE), [63; 4]);
+    fn a_splat_samples_the_ramp_at_its_share_of_life() {
+        for (age, inverse, byte) in [
+            (0.5, -1.0, 63),
+            (0.0, -1.0, 63),
+            (1.0, 0.5, 95),
+            (3.0, 0.25, 111),
+            (0.0, 0.5, 63),
+        ] {
+            assert_eq!(ramp_bytes(age, inverse), [byte; 4], "age {age}, inverse {inverse}");
+        }
     }
 
-    /// FillSplats 0x005401E5-0x005401E8: the share is the age times the inverse life, not the age alone.
+    /// FillSplats 0x0054023C multiplies each channel before Saturate 0x0053DD70.
     #[test]
-    fn a_splats_share_is_its_age_by_its_inverse_life() {
-        // 1 x 0.5 = 0.5: 0.375, byte 95; the age alone would be 0.5, byte 127.
-        assert_eq!(ramp_bytes(1.0, 0.5), [95; 4]);
-        // 3 x 0.25 = 0.75: 0.4375, byte 111.
-        assert_eq!(ramp_bytes(3.0, 0.25), [111; 4]);
-        // Newly laid: share 0, 0.25, byte 63.
-        assert_eq!(ramp_bytes(0.0, 0.5), [63; 4]);
-    }
-
-    /// FillSplats 0x0054023C: the age map's colour is times the batch's multiplier (EvaluateAgeMap 0x005607C0), channel
-    /// by channel.
-    #[test]
-    fn a_splats_colour_is_its_age_map_by_the_batchs_multiplier() {
-        let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), [1.0, 0.5, 0.25, 2.0]).unwrap();
-        // 0.5 by each: 0.5, 0.25, 0.125, 1.0.
-        assert_eq!(bytes, [[127, 63, 31, 255]]);
-    }
-
-    /// Saturate 0x0053DD70 after the multiplier: each channel is held to 0..1 before it is a byte, so one past 1 is 255
-    /// and one below 0 is 0, not wrapped.
-    #[test]
-    fn a_splats_colour_is_held_to_0_to_1_after_the_multiplier() {
-        let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), [4.0, -1.0, 3.0, 1.0]).unwrap();
-        assert_eq!(bytes, [[255, 0, 255, 127]]);
+    fn a_splats_colour_saturates_after_the_batch_multiplier() {
+        for (multiplier, expected) in [
+            ([1.0, 0.5, 0.25, 2.0], [127, 63, 31, 255]),
+            ([4.0, -1.0, 3.0, 1.0], [255, 0, 255, 127]),
+        ] {
+            let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), multiplier).unwrap();
+            assert_eq!(bytes, [expected]);
+        }
     }
 
     /// FillSplats 0x00540285-0x005402AF: a channel is times 255 and cut toward 0, not rounded.
@@ -756,7 +720,6 @@ mod tests {
     #[test]
     fn an_age_map_with_no_keys_colours_none() {
         let splat = small_splat();
-        assert!(splat.age_map.is_empty());
         assert_eq!(fill_splats(&[aged(0.0, 1.0, &[1.0])], &splat, [1.0; 4]), None);
     }
 }

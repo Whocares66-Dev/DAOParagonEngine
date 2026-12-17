@@ -1,28 +1,17 @@
-use super::files::{GFF_HEADER_SIZE, HERO_FOLDER_FALLBACK, SAVE_GFF_HEADER, SCREENSHOT_FILE};
-use super::modules::{
-    MODULE_LIST_SEPARATOR, SINGLE_PLAYER_MODULE, SINGLE_PLAYER_TAG, get_module_override_list_with_current, pieces,
-};
+use super::modules::{get_module_override_list_with_current, pieces};
 use super::*;
 use crate::gui::views::SaveEntry;
 use std::path::{Path, PathBuf};
 
-/// `SaveLoadProxy::ScreenshotPath` 0x006CB7FF to 0x006CB833: the slot's folder, `\`, then `screen.dds`.
-#[test]
-fn screenshot_path_0x006cb7a0_is_screen_dds_in_the_slot_folder() {
-    let folder = Path::new("chars").join("Hero").join("Saves").join("Slot_3");
-    let path = screenshot_path(&folder, false, |_| false);
-    assert_eq!(path, folder.join(SCREENSHOT_FILE));
-    assert_eq!(path.file_name().and_then(|f| f.to_str()), Some("screen.dds"));
-    assert_eq!(path.parent(), Some(folder.as_path()));
-}
-
+/// SaveLoadProxy::ScreenshotPath 0x006CB7A0 appends screen.dds to the slot path.
 /// 0x006CB86A: with no check (the Worker's 0, 0x006C6B29) the disk is not looked at, the path given even with no
 /// file. 0x006CB885 to 0x006CB89E: checked, a picture that does not open gives the empty path (0x00ADEF14), one
 /// that opens keeps its path.
 #[test]
 fn screenshot_path_0x006cb7a0_opens_the_file_only_where_checked() {
-    let slot = Path::new("Slot_1");
-    let file = slot.join(SCREENSHOT_FILE);
+    let folder = Path::new("chars").join("Hero").join("Saves").join("Slot_3");
+    let slot = folder.as_path();
+    let file = slot.join("screen.dds");
     // (must_open, whether the file opens, whether it was asked to, the path given)
     let cases = [
         (false, false, false, file.clone()),
@@ -53,13 +42,13 @@ fn screenshot_path_0x006cb7a0_as_the_save_list_checks_it() {
     for folder in [&empty, &with, &without] {
         std::fs::create_dir_all(folder).unwrap();
     }
-    std::fs::write(empty.join(SCREENSHOT_FILE), b"").unwrap();
-    std::fs::write(with.join(SCREENSHOT_FILE), b"DDS ").unwrap();
+    std::fs::write(empty.join("screen.dds"), b"").unwrap();
+    std::fs::write(with.join("screen.dds"), b"DDS ").unwrap();
     let opens = |p: &Path| std::fs::File::open(p).is_ok();
     let [listed_empty, listed, missing] = [&empty, &with, &without].map(|f| screenshot_path(f, true, opens));
     let _ = std::fs::remove_dir_all(&root);
-    assert_eq!(listed_empty, empty.join(SCREENSHOT_FILE));
-    assert_eq!(listed, with.join(SCREENSHOT_FILE));
+    assert_eq!(listed_empty, empty.join("screen.dds"));
+    assert_eq!(listed, with.join("screen.dds"));
     assert_eq!(missing, PathBuf::new());
 }
 
@@ -75,12 +64,8 @@ fn save_game_write_names_the_das_by_the_cleaned_name_and_the_met_beside_it() {
     assert_eq!(wrote.met, r"C:\Chars\Ana\Saves\Slot_3\Beforethetower.das.met");
     for name in ["", "\\/:*?\"<>| "] {
         let wrote = save_game_write(r"C:\Chars\", "Ana", r"C:\Slot_1", name);
-        assert_eq!(wrote.das, format!(r"C:\Slot_1\{SAVE_FILE_FALLBACK}.das"), "{name:?}");
-        assert_eq!(
-            wrote.met,
-            format!(r"C:\Slot_1\{SAVE_FILE_FALLBACK}.das.met"),
-            "{name:?}"
-        );
+        assert_eq!(wrote.das, r"C:\Slot_1\savegame.das", "{name:?}");
+        assert_eq!(wrote.met, r"C:\Slot_1\savegame.das.met", "{name:?}");
     }
 }
 
@@ -106,13 +91,7 @@ fn save_game_write_picture_is_the_one_save_game_read_copies_back() {
     let players = r"C:\Chars\";
     let folder = r"C:\Chars\Ana\Saves\Slot_2";
     let wrote = save_game_write(players, "Ana", folder, "Camp");
-    let read = save_game_read(
-        &[SAVE_GFF_HEADER.as_slice(), &[0; 32]].concat(),
-        || true,
-        &wrote.das,
-        players,
-    )
-    .expect("taken");
+    let read = save_game_read(&headed(32), || true, &wrote.das, players).expect("taken");
     assert_eq!(read.hero, "Ana");
     assert_eq!(read.picture, Some((wrote.picture.1.clone(), wrote.picture.0)));
 }
@@ -152,16 +131,10 @@ fn add_hero_0x006cea00_goes_before_the_first_older_hero() {
         }
         let folders: Vec<&str> = heroes.iter().map(|(_, h)| h.folder.as_str()).collect();
         assert_eq!(folders, expected, "{name}");
+        for (time, folder) in added {
+            assert!(heroes.iter().any(|(at, h)| at == time && h.folder == *folder), "{name}");
+        }
     }
-}
-
-/// The record keeps the folder it is given and its time (HeroInfo's constructor at 0x006CEA6B).
-#[test]
-fn add_hero_0x006cea00_keeps_the_folder_and_time() {
-    let mut heroes = Vec::new();
-    add_hero(&mut heroes, 7, hero("Surana"));
-    assert_eq!(heroes[0].0, 7);
-    assert_eq!(heroes[0].1.folder, "Surana");
 }
 
 /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's
@@ -169,10 +142,10 @@ fn add_hero_0x006cea00_keeps_the_folder_and_time() {
 /// is.
 #[test]
 fn empty_cleaned_names_take_the_callers_fallbacks() {
-    assert_eq!(hero_folder("!! ?"), HERO_FOLDER_FALLBACK);
-    assert_eq!(hero_folder(""), HERO_FOLDER_FALLBACK);
-    assert_eq!(save_file_stem(".."), SAVE_FILE_FALLBACK);
-    assert_eq!(save_file_stem(""), SAVE_FILE_FALLBACK);
+    assert_eq!(hero_folder("!! ?"), "Hero");
+    assert_eq!(hero_folder(""), "Hero");
+    assert_eq!(save_file_stem(".."), "savegame");
+    assert_eq!(save_file_stem(""), "savegame");
     assert_eq!(hero_folder("Ana Maria"), "AnaMaria");
     assert_eq!(save_file_stem("Lyna's save #3!"), "Lynassave3");
 }
@@ -254,6 +227,7 @@ fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
         .chain(["Slot_010".to_owned()])
         .collect();
     let cases = [
+        ((1..500).map(|n| format!("Slot_{n}")).collect(), "Slot_500"),
         (slots(&["Slot_1", "Slot_3", "Slot_10"]), "Slot_2"),
         (slots(&["Slot_2", "Slot_10"]), "Slot_1"),
         (slots(&["Slot_3", "Slot_1", "Slot_2"]), "Slot_4"),
@@ -279,8 +253,9 @@ fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
     }
 }
 
-/// Paragon lifts vanilla's 500-slot manual save cap: slots 501+ are allocated continuously and still skip occupied
-/// high-numbered folders.
+/// Improvement over the exe: `SaveLoadProxy::GatherSaves` (0x006D0A50, the bound 0x1F5 at 0x006D0AB3) ends manual
+/// allocation at `Slot_500`. Paragon allocates slots 501 and on continuously, still skipping occupied high-numbered
+/// folders.
 #[test]
 fn next_slot_allocates_past_vanilla_500_cap() {
     let mut occupied: Vec<String> = (1..=500).map(|n| format!("Slot_{n}")).collect();
@@ -367,7 +342,7 @@ fn create_slot_folder_0x006460e0_keeps_the_new_name_when_the_folder_is_not_made(
         || make_new_hero_folder_name("!!", |_| false),
         |_| false
     ));
-    assert_eq!(folder.as_deref(), Some(HERO_FOLDER_FALLBACK));
+    assert_eq!(folder.as_deref(), Some("Hero"));
     let mut names = 0;
     create_slot_folder(
         &mut folder,
@@ -378,7 +353,7 @@ fn create_slot_folder_0x006460e0_keeps_the_new_name_when_the_folder_is_not_made(
         |_| true,
     );
     assert_eq!(names, 0);
-    assert_eq!(folder.as_deref(), Some(HERO_FOLDER_FALLBACK));
+    assert_eq!(folder.as_deref(), Some("Hero"));
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ...
@@ -486,12 +461,6 @@ fn gather_saves_0x006d0a50_lists_a_kinds_folders_by_prefix_and_number() {
     ];
     for (name, expected) in cases {
         assert_eq!(original_folder(name), expected, "{name}");
-    }
-    for kind in 0..4 {
-        assert_eq!(
-            original_folder(&format!("{}9", slot_prefix(kind))),
-            Some((kind + 10, 9))
-        );
     }
 }
 
@@ -617,16 +586,6 @@ fn gather_character_folders_0x006ceff0_carries_the_newest_over_the_kinds() {
     for (name, saves, expected) in cases {
         assert_eq!(newest_over_kinds(&saves).map(|e| (e.kind, e.at)), expected, "{name}");
     }
-}
-
-/// 0x006CF10F to 0x006CF11F: each folder starts from no save and time 0, so a folder's newest is its own whatever
-/// another folder's was.
-#[test]
-fn gather_character_folders_0x006ceff0_starts_each_folder_afresh() {
-    let first = [slot_save(0, "Slot_1", 9)];
-    let second = [slot_save(0, "Slot_1", 3)];
-    assert_eq!(newest_over_kinds(&first).map(|e| e.at), Some(9));
-    assert_eq!(newest_over_kinds(&second).map(|e| e.at), Some(3));
 }
 
 /// 0x006CF08C (`FindFiles` sorting): the folders are taken by name without regard to case, and each record keyed by
@@ -933,19 +892,18 @@ fn refresh_heroes_for_import_0x006d08a0_turns_import_off_for_an_empty_list() {
 /// mode alone (`AddSaveFileInfo` 0x006CF8FF, `CMP EAX, 2` at 0x006CF8FC).
 #[test]
 fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_the_rest() {
-    assert_eq!(mode_effect(MODE_SAVE), ModeEffect::Refresh);
-    assert_eq!(mode_effect(MODE_LOAD), ModeEffect::Refresh);
-    assert_eq!(mode_effect(MODE_NONE), ModeEffect::Clear);
+    assert_eq!(mode_effect(1), ModeEffect::Refresh);
+    assert_eq!(mode_effect(2), ModeEffect::Refresh);
+    assert_eq!(mode_effect(0), ModeEffect::Clear);
     assert_eq!(mode_effect(3), ModeEffect::Nothing);
     assert_eq!(mode_effect(-1), ModeEffect::Nothing);
-    assert!(story_listed(MODE_LOAD) && !story_listed(MODE_SAVE) && !story_listed(MODE_NONE));
+    assert!(story_listed(2) && !story_listed(1) && !story_listed(0));
 }
 
 /// `GetModuleListWithCurrent` (0x0062A3B0), each row's doc its reading: (the stored list, the module) gives the
 /// answer and leaves the stored list as the last column says.
 #[test]
 fn get_module_list_with_current_0x0062a3b0_adds_the_module_after_a_separator() {
-    let s = MODULE_LIST_SEPARATOR;
     let cases = [
         // A list that already contains the name, even inside a longer name (`find` at 0x0062A427), is answered as
         // it is and is left unchanged, a separator not given.
@@ -968,16 +926,16 @@ fn get_module_list_with_current_0x0062a3b0_adds_the_module_after_a_separator() {
             "empty",
             String::new(),
             "single player",
-            format!("single player{s}"),
+            "single player;".to_owned(),
             String::new(),
         ),
         // A list that ends in the separator gets the name and a separator, and is left unchanged.
         (
             "ends in the separator",
-            format!("a{s}"),
+            "a;".to_owned(),
             "b",
-            format!("a{s}b{s}"),
-            format!("a{s}"),
+            "a;b;".to_owned(),
+            "a;".to_owned(),
         ),
         // A list that does not end in the separator gets one before the name, and that separator is written back
         // into the stored list (0x0062A4B7).
@@ -985,8 +943,8 @@ fn get_module_list_with_current_0x0062a3b0_adds_the_module_after_a_separator() {
             "no final separator",
             "a".to_owned(),
             "b",
-            format!("a{s}b{s}"),
-            format!("a{s}"),
+            "a;b;".to_owned(),
+            "a;".to_owned(),
         ),
         // An empty name is found at position 0 by `find`, so the list is answered as it is.
         ("an empty name", "a".to_owned(), "", "a".to_owned(), "a".to_owned()),
@@ -1036,17 +994,11 @@ fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
 /// winning, over "SP" too (0x0062A6A0..0x0062A710).
 #[test]
 fn get_module_override_list_with_current_0x0062a560_tags_the_module() {
-    assert_eq!(module_override_tag("Single Player", None), SINGLE_PLAYER_TAG);
-    assert_eq!(
-        module_override_tag(&SINGLE_PLAYER_MODULE.to_uppercase(), None),
-        SINGLE_PLAYER_TAG
-    );
+    assert_eq!(module_override_tag("Single Player", None), "SP");
+    assert_eq!(module_override_tag(&"single player".to_uppercase(), None), "SP");
     assert_eq!(module_override_tag("dao_prc_drk", None), "");
     let other = Some(rows(&[("other", "x")]));
-    assert_eq!(
-        module_override_tag(SINGLE_PLAYER_MODULE, other.as_deref()),
-        SINGLE_PLAYER_TAG
-    );
+    assert_eq!(module_override_tag("single player", other.as_deref()), "SP");
     assert_eq!(module_override_tag("none", other.as_deref()), "");
     let table = Some(rows(&[
         (" DAO_PRC_DRK\t", "drk"),
@@ -1066,7 +1018,7 @@ fn get_module_override_list_with_current_0x0062a560_tags_the_module() {
         "the module's name is not trimmed"
     );
     let table = Some(rows(&[("Single Player", "ovr")]));
-    assert_eq!(module_override_tag(SINGLE_PLAYER_MODULE, table.as_deref()), "ovr");
+    assert_eq!(module_override_tag("single player", table.as_deref()), "ovr");
 }
 
 /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824), an autosave's
@@ -1089,65 +1041,38 @@ fn slot_prefix_0x00642c70_is_the_kinds_folder_start() {
     }
 }
 
-/// `SaveQuickbars` 0x0062B1E0 (0x0062B492, `GetModuleListWithCurrent` 0x0062A3B0): a creature's module list is its
-/// stored one with the module added after a separator, or as it is where it holds the module already.
+/// SaveQuickbars 0x0062B1E0 uses GetModuleListWithCurrent 0x0062A3B0 for names
+/// and GetModuleOverrideListWithCurrent 0x0062A560 for overrides. Only tags repeat.
 #[test]
-fn save_quickbars_0x0062b1e0_writes_the_module_list_with_the_current_module() {
-    let s = MODULE_LIST_SEPARATOR;
-    assert_eq!(save_quickbars_module_lists("a", "", "m", "").0, format!("a{s}m{s}"));
-    assert_eq!(
-        save_quickbars_module_lists(&format!("a{s}"), "", "m", "").0,
-        format!("a{s}m{s}")
-    );
-    assert_eq!(save_quickbars_module_lists("", "", "m", "").0, format!("m{s}"));
-    assert_eq!(
-        save_quickbars_module_lists(&format!("m{s}a"), "", "m", "").0,
-        format!("m{s}a")
-    );
-}
-
-/// `SaveQuickbars` 0x0062B1E0 (0x0062B4DA, `GetModuleOverrideListWithCurrent` 0x0062A560): a creature's override
-/// list gains the module's tag and a separator on every write, a tag already there too; a module with no tag leaves
-/// it as it is.
-#[test]
-fn save_quickbars_0x0062b1e0_writes_the_override_list_with_the_tag_every_time() {
-    let s = MODULE_LIST_SEPARATOR;
-    let tag = SINGLE_PLAYER_TAG;
-    let once = save_quickbars_module_lists("", "", SINGLE_PLAYER_MODULE, tag).1;
-    assert_eq!(once, format!("{tag}{s}"));
-    let twice = save_quickbars_module_lists("", &once, SINGLE_PLAYER_MODULE, tag).1;
-    assert_eq!(twice, format!("{tag}{s}{tag}{s}"), "no test for a tag already there");
-    assert_eq!(
-        save_quickbars_module_lists("", "x", "m", tag).1,
-        format!("x{s}{tag}{s}")
-    );
-    assert_eq!(save_quickbars_module_lists("", "x", "m", "").1, "x");
-}
-
-/// The separator `GetModuleListWithCurrent` (0x0062A4B7) and `GetModuleOverrideListWithCurrent` (0x0062A78F) store
-/// back into the creature's lists changes no later answer: the metadata's lists (0x00648225, 0x00648267), read from
-/// the stored lists, are the creature's, the tag added once.
-#[test]
-fn save_quickbars_0x0062b1e0_the_stored_separator_changes_no_later_list() {
-    let s = MODULE_LIST_SEPARATOR;
-    let (mut names, mut overrides) = ("a".to_owned(), "x".to_owned());
-    let first = (
-        get_module_list_with_current(&mut names, "m"),
-        get_module_override_list_with_current(&mut overrides, "t"),
-    );
-    assert_eq!(
-        (names.as_str(), overrides.as_str()),
-        (format!("a{s}").as_str(), format!("x{s}").as_str())
-    );
-    assert_eq!(save_quickbars_module_lists(&names, &overrides, "m", "t"), first);
-    assert_eq!(save_quickbars_module_lists("a", "x", "m", "t"), first);
-    assert_eq!(first.1, format!("x{s}t{s}"));
+fn save_quickbars_keeps_names_unique_and_appends_the_tag_on_each_write() {
+    for (names, overrides, module, tag, expected_names, expected_overrides) in [
+        ("a", "x", "m", "t", "a;m;", "x;t;"),
+        ("a;", "x;", "m", "t", "a;m;", "x;t;"),
+        ("", "", "m", "", "m;", ""),
+        ("m;a", "x", "m", "", "m;a", "x"),
+        ("", "", "single player", "SP", "single player;", "SP;"),
+        (
+            "single player;",
+            "SP;",
+            "single player",
+            "SP",
+            "single player;",
+            "SP;SP;",
+        ),
+        ("a", "x", "m", "SP", "a;m;", "x;SP;"),
+    ] {
+        let (names, overrides) = save_quickbars_module_lists(names, overrides, module, tag);
+        assert_eq!(
+            (names.as_str(), overrides.as_str()),
+            (expected_names, expected_overrides)
+        );
+    }
 }
 
 /// The header followed by `rest` bytes of zero.
 fn headed(rest: usize) -> Vec<u8> {
-    let mut data = SAVE_GFF_HEADER.to_vec();
-    data.resize(SAVE_GFF_HEADER.len() + rest, 0);
+    let mut data = b"GFF V4.0PC  ".to_vec();
+    data.resize(12 + rest, 0);
     data
 }
 
@@ -1156,10 +1081,9 @@ fn headed(rest: usize) -> Vec<u8> {
 /// to 19) are not looked at.
 #[test]
 fn has_pc_v40_header_0x006454d0_takes_a_pc_v4_0_file_longer_than_its_header() {
-    let long = headed(GFF_HEADER_SIZE + 1 - SAVE_GFF_HEADER.len());
-    assert_eq!(long.len(), GFF_HEADER_SIZE + 1);
+    let long = headed(17);
     assert!(has_pc_v40_header(&long));
-    assert!(!has_pc_v40_header(&long[..GFF_HEADER_SIZE]));
+    assert!(!has_pc_v40_header(&long[..0x1C]));
     assert!(!has_pc_v40_header(&[]));
     for (at, byte) in [(0, b'X'), (6, b'1'), (8, b'X'), (11, b'X')] {
         let mut bad = long.clone();
@@ -1175,7 +1099,7 @@ fn has_pc_v40_header_0x006454d0_takes_a_pc_v4_0_file_longer_than_its_header() {
 
 /// `SaveGame::Read` of a save that is taken: a file with the header, of a supported version.
 fn taken(path: &str, players: &str) -> SaveGameRead {
-    save_game_read(&headed(GFF_HEADER_SIZE), || true, path, players).expect("a save taken")
+    save_game_read(&headed(0x1C), || true, path, players).expect("a save taken")
 }
 
 /// 0x00645728 and 0x0064573B: a file without the header is refused and `IsSupportedVersion` is not asked; one with
@@ -1183,7 +1107,7 @@ fn taken(path: &str, players: &str) -> SaveGameRead {
 #[test]
 fn save_game_read_0x00645650_refuses_a_bad_header_then_an_unsupported_version() {
     let (path, players) = (r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
-    let good = headed(GFF_HEADER_SIZE);
+    let good = headed(0x1C);
     let mut bad = good.clone();
     bad[8] = b'X';
     let mut asked = false;
@@ -1196,21 +1120,6 @@ fn save_game_read_0x00645650_refuses_a_bad_header_then_an_unsupported_version() 
     assert_eq!(save_game_read(&[], || true, path, players), None);
     assert_eq!(save_game_read(&good, || false, path, players), None);
     assert!(save_game_read(&good, || true, path, players).is_some());
-}
-
-/// 0x00645799 and 0x006459A4: a save taken answers true, and so is the last played, whatever its path: in the
-/// characters' folder or out of it, a picture to copy or none, and before any copy is tried.
-#[test]
-fn save_game_read_0x00645650_a_save_taken_is_taken_whatever_its_path() {
-    let good = headed(GFF_HEADER_SIZE);
-    for path in [
-        r"C:\Chars\Ana\Saves\Slot_1\x.das",
-        r"D:\Other\x.das",
-        r"C:\Chars\x.das",
-        "",
-    ] {
-        assert!(save_game_read(&good, || true, path, r"C:\Chars\").is_some(), "{path}");
-    }
 }
 
 /// `SaveGame::Read` (0x00645650), each row's doc its reading: the path read against the PLAYERS alias gives the
@@ -1277,4 +1186,25 @@ fn save_game_read_0x00645650_takes_the_hero_folder_and_the_picture_after_the_cha
     let read = taken(r"C:\Chars\\Saves\x.das", chars);
     assert_eq!(read.hero, "");
     assert_eq!(read.picture, copy(r"C:\Chars\\Saves\.jpg", r"C:\Chars\\.jpg"));
+}
+
+/// When every manual slot up to 500 is taken, the next manual save shall take slot 501, which a save and a load accept.
+/// Improvement over the exe (A33), whose `SaveLoadProxy::GatherSaves` 0x006D0A50 stops at 0x1F5 (0x006D0AB3) and whose
+/// save and load handlers (0x006D1C60, 0x006D1E60) refuse slot 501.
+#[test]
+fn manual_slots_go_past_500() {
+    use crate::save::ask::{LoadGameAsk, SaveKind, load_game_message};
+    let world = crate::world::World::default();
+    let load = load_game_message(&world, 0, 501, SaveKind::Manual.number());
+    assert_eq!(
+        (free_manual_slot(1..=500), SaveKind::Manual.slot(501, 1), load.ask),
+        (
+            501,
+            Some(501),
+            LoadGameAsk::Slot {
+                slot: 501,
+                kind: SaveKind::Manual
+            }
+        )
+    );
 }

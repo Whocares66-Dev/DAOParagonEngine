@@ -12,7 +12,7 @@
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
 
-use crate::animation::sync_align;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::frame;
 use crate::game::Game;
 use crate::game::effects::{animation, death};
@@ -45,7 +45,7 @@ pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == OBJECT_INVALID {
         return;
     }
-    let event = ambient_continue::released(creature);
+    let event = ambient_continue::event(creature, creature);
     crate::scripting::delivery::run_event_script(game, creature, event);
     frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
@@ -121,7 +121,7 @@ pub struct ReleaseShown {
 ///   0x006B1ED0 at 0x007F2B00), with its snap: forced outside the loading mode, so a creature left where it is not safe
 ///   is moved to the nearest place that is ([`crate::world::placement::snap_placement_forced`]).
 /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-///   [`crate::world::World::object_timer_update`]): the time it was held is not handed to its next update
+///   [`crate::world::World::update_object_timer`]): the time it was held is not handed to its next update
 ///   in the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
 /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
 ///
@@ -131,8 +131,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
     game.world.restore_lod_state(creature);
     if game.world.get(creature)?.kind == ObjectType::Placeable {
-        game.world.object_timer_update(creature); // 0x007F2B50
-        game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+        game.world.update_object_timer(creature); // 0x007F2B50
         snap_to_current_state(game, creature); // 0x007F2B57
         return None;
     }
@@ -153,14 +152,19 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if game.world.get(area).is_some() {
         let to = if pooled {
             let probe = placement::safe_probe(game.world, game.tables, creature, false);
-            game.tables
-                .safe_location(
-                    game.world.area_grids().get(area),
-                    place,
-                    GET_SAFE_LOCATION_RADIUS,
-                    &probe,
-                )
-                .flatten()
+            let ask = SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: GET_SAFE_LOCATION_RADIUS,
+                reachable: true,
+                snap: true,
+            };
+            match game
+                .tables
+                .get_safe_location(game.world.area_grids().get(area), place, ask, &probe)
+            {
+                Some(placement::SafeSearch::Found(spot)) => Some(spot),
+                _ => None,
+            }
         } else if game.world.area(creature).is_some() {
             Some(Vec3::new(x, y, game.tables.ground_height(place).unwrap_or(z)))
         } else {
@@ -176,27 +180,54 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if ambient {
         send_ambient_continue(game, creature);
     }
+    // A cut remembers the row from before binding. For a dialogue participant read it off the body
+    // now, before ReplayEffectAnimation can replace it (0x007F2B22).
+    let current = current.or_else(|| game.world.playing(creature));
+    if let Some(e) = game.world.entity_of(creature)
+        && let Some(mut rows) = game
+            .world
+            .ecs_mut()
+            .get_mut::<crate::animation::playing::PlayingRows>(e)
+    {
+        if !ambient {
+            rows.play(crate::animation::playing::PAUSE, Some(game.tables)); // 0x007F29E0
+        }
+        let row = if ambient {
+            current.unwrap_or_else(|| rows.current())
+        } else {
+            rows.current()
+        };
+        rows.reapply(row, Some(game.tables));
+        // ReapplyCurrentAnimation's final argument starts the row's root motion at the new placement.
+        if row != crate::animation::playing::MOVEMENT_TREE
+            && game.tables.has_animation(game.world, creature, row) != Some(false)
+        {
+            let clip = game.tables.row_root_clip(game.world, creature, row);
+            crate::animation::play::begin_root_motion(game.world, creature, row, clip, 1.0);
+        }
+    }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which
-    // found no physics controller to snap.
+    // found no physics controller to snap, and stopped hard (`MovementController::HardStop` 0x00A63AF0, the host's).
     game.world.set_movement_enabled(creature, true);
+    game.world
+        .tell(crate::world::state::movement_controller::HardStopped { creature });
+    if let Some(look) = game.world.look_at(creature) {
+        look.release_from_scene();
+    }
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x007F2B00), after the
     // look-at's resets the host makes: the bind destroyed it (0x007F25EE).
     let tables = game.tables;
     game.world.create_physics_controller(tables, creature);
     // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
     // counts from the release, not from before it was held.
-    game.world.object_timer_update(creature);
-    game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+    game.world.update_object_timer(creature);
     let play_pause = death::spawn_dead(game, creature);
+    let replay = animation::replay_effect_animation(game.world, game.tables, creature, play_pause)
+        .and_then(|row| crate::animation::play::played(game.world, game.tables, creature, row, 1.0, -1.0, true));
     let shown = ReleaseShown {
         pause: !ambient,
-        replay: animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
+        replay: replay.map(|played| played.row),
     };
-    // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and
-    // 0x00696566), which lets go of the pair; the clip is the host's.
-    if let Some(row) = shown.replay {
-        sync_align::after_play(game.world, creature, row, true);
-    }
     game.world.tell(ReleasePlay {
         creature,
         shown,

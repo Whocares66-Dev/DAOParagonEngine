@@ -25,7 +25,7 @@ pub struct CodexUpdate {
     pub alert: Option<CodexAlert>,
 }
 
-/// `Journal::UpdateCodexEntry` whole (0x006F42D0): the codex updated, and with `notify` the event 100 queued to the
+/// `Journal::UpdateCodexEntry` (0x006F42D0) updates the codex and with `notify` queues event 100 to the
 /// module (`AddEventDeltaTime(0, 0, module, module, 10, event)`, 0x006F4xxx) with the resref, whether the entry was
 /// just unlocked, the entry's name string id and the text's. The alert it asks for is returned for the host to
 /// raise. The exe sends the event only when the client app's +0x1AC is set (unread; here: a module exists).
@@ -38,12 +38,22 @@ pub fn update_codex_entry(
     notify: bool,
     uber: bool,
 ) -> Option<CodexUpdate> {
-    let update = game
+    let (was_locked, name) = game
         .world
         .plots_mut()
         .journal
         .codex
-        .update_entry(resref, flag, text, updated, notify, uber)?;
+        .set_entry_description(resref, flag, text, updated)?;
+    let update = CodexUpdate {
+        resref: resref.to_owned(),
+        was_locked,
+        name,
+        alert: notify.then_some(if was_locked && uber {
+            CodexAlert::Banner
+        } else {
+            CodexAlert::Entry
+        }),
+    };
     // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
     let loading = game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
     if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
@@ -51,7 +61,11 @@ pub fn update_codex_entry(
     }
     if notify {
         let module = game.world.module();
-        let e = codex_updated::update_entry(module, resref.to_owned(), update.was_locked, update.name, text);
+        let mut e = crate::scripting::events::EventData::from_creator(CODEX_UPDATED_EVENT, module);
+        e.data.set(codex_updated::RESREF, update.resref.clone());
+        e.data.set(codex_updated::WAS_LOCKED, i32::from(was_locked));
+        e.data.set(codex_updated::NAME, name as i32);
+        e.data.set(codex_updated::TEXT, text as i32);
         game.world.add_event_now(module, e);
     }
     Some(update)

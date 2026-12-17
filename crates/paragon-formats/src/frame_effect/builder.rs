@@ -1,28 +1,6 @@
 use super::instruction::LineParser;
 use super::xml::XmlAttribute;
-use super::{Attribute, Effect, Event, Filter, Options, Requirement, Resource, ResourceKind, Stage, atoi, same};
-
-fn event_named(name: &str) -> Event {
-    // The names of 0x00455980, without case. There is no 4.
-    const NAMES: [(&str, Event); 12] = [
-        ("start", Event::Start),
-        ("stop", Event::Stop),
-        ("beginframe", Event::BeginFrame),
-        ("endframe", Event::EndFrame),
-        ("staticgeomstart", Event::StaticGeomStart),
-        ("staticgeom_start", Event::StaticGeomStart),
-        ("staticgeomend", Event::StaticGeomEnd),
-        ("staticgeom_end", Event::StaticGeomEnd),
-        ("motiongeometrystart", Event::MotionGeometryStart),
-        ("motiongeometryend", Event::MotionGeometryEnd),
-        ("distortionmaskend", Event::DistortionMaskEnd),
-        ("userdefined", Event::UserDefined),
-    ];
-    NAMES
-        .iter()
-        .find(|(text, _)| same(name, text))
-        .map_or(Event::Other, |(_, event)| *event)
-}
+use super::{Attribute, Effect, Filter, Options, Requirement, Resource, ResourceKind, Stage, atoi, event_named, same};
 
 /// The builder, `FBEffectBuilderXML2` (0x004698E0): a stack of states and the objects being built.
 /// States: 0 the document, 1 in an Effect, 3 Resources, 4 a resource element, 5 implementation,

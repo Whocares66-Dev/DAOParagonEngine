@@ -38,7 +38,7 @@ pub(crate) const SAFE_POSITION_REACH: f32 = 5.0;
 /// 0.05 widened (its bytes 0x3FA99999A0000000, 0.05000000074505806) and which `CCCreature::OnPositionChanged`
 /// (0x006B5F51, `FCOMP qword`) compares `DistanceSquared` (0x0045B080) with: a squared move of exactly the float 0.05
 /// is not above it.
-pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05_f32 as f64;
+pub(crate) const SNAP_MOVE_SQUARED: f32 = 0.05;
 impl World {
     /// `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation (command 10) for an object, queued as
     /// `QueueNewCommand` (0x0073D000) does with its type's add behaviour (`commands::queue`). Its place is `position`
@@ -63,14 +63,9 @@ impl World {
         };
         let mut command = CommandData {
             kind: JUMP_TO_LOCATION,
-            location: Some(
-                Location {
-                    area,
-                    position,
-                    ..Location::default()
-                }
-                .with_vector(orientation),
-            ),
+            // Vector 0 the position, vector 1 the object's orientation, object 0 the area (0x0073D080).
+            vectors: vec![position, orientation],
+            objects: vec![area],
             is_static,
             ..CommandData::default()
         };
@@ -81,26 +76,58 @@ impl World {
         crate::game::commands::queue::queue_new_command(&mut game, object, command, -1, front)
     }
 
-    /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates
-    /// are [`crate::world::placement::has_controller`]'s, which [`crate::world::placement::snap_placement_forced`]
-    /// asks): `SnapToGround(1)` outside the loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL
-    /// 0x006B1790 at 0x006B21C2), the creature placed as it stands in it (0x006B21C9). A snap that moves the creature
-    /// does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
-    pub(crate) fn create_physics_controller(&mut self, data: &dyn Data, o: u32) {
-        if self.game_mode_controller().mode() == crate::gui::GameMode::Loading {
-            return;
+    /// CCCreature::DestroyPhysicsController (0x0069EDC0) releases the capsule, keeping the creature's
+    /// interaction count. If the next build is blocked it still has no controller.
+    pub(crate) fn destroy_physics_controller(&mut self, o: u32) {
+        if let Some(c) = self.creature_mut(o) {
+            c.controller.released = true;
+            c.controller.extents = None;
+            c.controller.built = None;
         }
+    }
+
+    /// `CCCreature::CreatePhysicsController` (0x006B1ED0), which every maker of a creature's capsule calls: its
+    /// revival (`SEffectsHolder_OnRevive` 0x006B3690), its activation (`SetActive` 0x006B5D90), its placement
+    /// (`SetLocation` 0x006B6BC0), its model built for a changed appearance (`RebuildPhysicsAtPosition` 0x006B7530),
+    /// its un-ghosting (`SetGhost` 0x006BBFC0), the script's SetPhysicsController (0x0066BE50, case 0x347) and a
+    /// scene's release (0x007F2800). A newly made capsule starts at epsilon, including on revival. The
+    /// controller's interaction is refreshed at 0x006B21A4, its forced snap skipped only during loading
+    /// (0x006B21B8), and UpdateControllerExtents grows it at its new location before the call returns.
+    pub(crate) fn create_physics_controller(&mut self, data: &dyn Data, o: u32) {
         let Some(at) = self.place(o).map(|x| x.position) else {
             return;
         };
-        let landed = placement::snap_placement_forced(self, data, o, at);
-        if landed == at {
+        let Some(wanted) = placement::ControllerState::for_creation(self, data, o) else {
             return;
+        };
+        if let Some(c) = self.creature_mut(o) {
+            c.controller.released = false;
+            c.controller.built = Some(wanted);
+            c.controller.extents = Some(crate::world::creature::records::Extents {
+                radius: placement::EXTENTS_AS_MADE,
+                height: placement::EXTENTS_AS_MADE,
+            });
         }
-        if let Some(x) = self.place_mut(o) {
-            x.position = landed;
+        crate::ai::movement::refresh_controller_interaction(self, o);
+        if self.game_mode_controller().mode() != crate::gui::GameMode::Loading {
+            let landed = placement::snap_placement_forced(self, data, o, at);
+            placement::apply_snap(self, data, o, landed);
         }
-        self.after_set_location(o);
-        crate::game::combat::aoe::position_set(self, o, at);
+        placement::update_controller_extents(&mut Game::new(self, data, None), o);
+    }
+
+    /// `CCCreature::RebuildPhysicsAtPosition` (0x006B7530), which `BuildModel` (0x006BDC70) runs for a changed
+    /// appearance: the physics controller made again ([`Self::create_physics_controller`]), then the creature put on
+    /// the ground under its own place (`SnapToGround(&p)` 0x006A5DE0, `GroundHeight` asked from its own z, for one in
+    /// an area) by `CCObject::SetPosition(p, 0)`.
+    ///
+    /// Left: `SnapToGround(&p)`'s walk ray where the ground found is further than the creature's height from the
+    /// cached one (0x006A5E5B on), which keeps the cached height.
+    pub(crate) fn rebuild_physics_at_position(&mut self, data: &dyn Data, o: u32) {
+        self.create_physics_controller(data, o);
+        if let Some(at) = self.area(o).and(self.place(o)).map(|x| x.position) {
+            let ground = Vec3::new(at.x, at.y, data.ground_height(at).unwrap_or(at.z));
+            placement::set_position(self, data, o, ground, false);
+        }
     }
 }

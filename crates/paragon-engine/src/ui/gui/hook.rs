@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use paragon_core::gui::tree::Tree;
 use paragon_gui::player::{ExternalValue, Host, Reply};
 use paragon_plugin::gui::{ModScaleform, ScaleformReply, ScaleformValue};
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 pub(super) fn external_to_scaleform(v: &ExternalValue) -> ScaleformValue {
@@ -66,14 +65,24 @@ pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
 }
 
 /// `GuiExternal::SendMessage` 0x0051C800: with a value and the first a string (0x0051C829, 0x0051C832), the message
-/// `BuildSendMessage` makes of them (0x0051C83B; messages.rs `from_values`), if it makes one (0x0051C855, 0x0051C859),
+/// `BuildSendMessage` makes of them (0x0051C83B; core's `messages::from_values`), if it makes one (0x0051C855, 0x0051C859),
 /// is handed to `send` before the call returns (`Messages::Send` 0x004D20C0 at 0x0051C85D, which runs the handler
 /// inside the call); the function is void, so nothing is answered. Left: the release of the exe's message (0x0051C87C;
 /// the text is dropped here), and `BuildSendMessage`'s token for the path before the last dot (0x00524EEB..0x00524F08:
 /// no message without a token and its target), which Paragon's handlers do not have: they take their target from the
 /// text.
 pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnce(&str)) -> ExternalValue {
-    if let Some(message) = crate::ui::messages::from_values(args) {
+    use paragon_core::gui::panels::messages::{Value, from_values};
+    let values: Vec<_> = args
+        .iter()
+        .map(|arg| match arg {
+            ExternalValue::String(s) => Value::String(s.clone()),
+            ExternalValue::Bool(b) => Value::Bool(*b),
+            ExternalValue::Number(n) => Value::Number(*n),
+            _ => Value::Other,
+        })
+        .collect();
+    if let Some(message) = from_values(&values) {
         send(&message);
     }
     ExternalValue::Undefined
@@ -97,9 +106,9 @@ pub(super) struct Hook {
     pub(super) lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
     pub(super) time_scale: Arc<Mutex<f32>>,
-    /// How many `AdvanceFrame`s have stepped the movie (`GuiMovie` +0x104, 0 as it is made: a new player, a new hook).
-    pub(super) advanced: i32,
-    /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them after its step.
+    /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them right after its step: so
+    /// their count is the movie's count of them since its last step (`GuiMovie` +0x104, which `GuiMovie::Step`
+    /// 0x0051ADA0 sets to 0 after each advance).
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
     /// Composable mod Scaleform `ExternalInterface` / `fscommand` handler registry.
     pub(super) scaleform: Option<ModScaleform>,
@@ -127,13 +136,10 @@ impl Hook {
 
     /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80),
     /// none for a path the tree lacks, which is logged the first time it is asked for.
-    fn tree_value<T>(&self, name: &str, path: &str, read: impl FnOnce(Cow<'_, str>) -> T) -> Option<T> {
+    fn tree_value(&self, name: &str, path: &str) -> Option<String> {
         let mut tree = self.tree.lock();
-        if let Some(text) = tree.written.get(path) {
-            return Some(read(Cow::Borrowed(text)));
-        }
         if let Some(text) = tree.get(path) {
-            return Some(read(Cow::Owned(text)));
+            return Some(text);
         }
         if !tree.missing.contains(path) {
             tree.missing.insert(path.to_owned());

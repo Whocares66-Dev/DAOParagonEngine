@@ -128,3 +128,18 @@ fn probe_pops_and_writes_nothing() {
     assert!(ran.stack.is_empty());
     assert!(ran.printed.is_empty(), "{:?}", ran.printed);
 }
+
+/// IgnoreString (0x0064E450) pops one string without printing, independent of the count.
+#[test]
+fn ignored_string_rejects_integer_silently() {
+    use crate::scripting::commands::names::{SEND_TO_RUN_DATABASE, SET_LOAD_IMAGE, WARNING};
+    for command in [SEND_TO_RUN_DATABASE, SET_LOAD_IMAGE, WARNING] {
+        for cells in [&[I(3)][..], &[]] {
+            let ran = call_counted(&mut world(), OBJECT_INVALID, command, 1, cells);
+            assert!(!ran.ok() && ran.printed.is_empty(), "{command}: {ran:?}");
+        }
+        let ran = call_counted(&mut world(), OBJECT_INVALID, command, 0, &[st("ignored"), I(7)]);
+        assert!(ran.ok() && ran.printed.is_empty(), "{command}: {ran:?}");
+        assert_eq!(ran.stack, [I(7)]);
+    }
+}

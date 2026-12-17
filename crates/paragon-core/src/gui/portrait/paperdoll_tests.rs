@@ -1,34 +1,30 @@
 use super::*;
 
-/// `UpdateCamera` (0x007B38A0) makes the view radians by the double at 0x00AF14C0 (0x007B3CB5) and halves it: the
-/// distance is the half height over that tangent, times the fit margin.
+/// UpdateCamera (0x007B38A0, 0x007B3CB5–0x007B3CE5) uses a 1.1 fit margin.
+/// At 90 degrees the half-view is 45 degrees, so the distance is just the half-height plus 10%.
 #[test]
-fn the_fit_distance_is_the_half_height_over_the_half_views_tangent_times_the_margin() {
-    let half_view = (f64::from(FOV) * crate::math::angle::RADIANS_PER_DEGREE * 0.5).tan() as f32;
-    let d = fit_distance(1.0, FOV);
-    assert!((d - FIT_MARGIN / half_view).abs() < 1e-5, "{d}");
-    assert_eq!(framing(2.0, false, false).distance, fit_distance(1.1, FOV));
+fn fit_distance_uses_the_given_view_and_margin() {
+    for (half, fov, expected) in [(1.0, 40.0, 3.022_227_5), (1.1, 40.0, 3.324_450_5), (2.0, 90.0, 2.2)] {
+        let distance = fit_distance(half, fov);
+        assert!((distance - expected).abs() < 1e-5, "{half}, {fov}: {distance}");
+    }
 }
 
-/// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of
-/// view, times the fit.
+/// UpdateCamera (0x007B38A0) outside creation. Half-heights and offsets come from the
+/// subject branches. Distances use the exe's 40 degree view and 0.017453279346 radians per degree.
 #[test]
-fn the_distance_fits_half_the_subject_in_half_the_view() {
-    let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
-    assert_eq!(f.half, DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE * 0.5);
-    // Half the view's angle seen from the distance spans half the subject over the fit.
-    assert!(((FOV.to_radians() * 0.5).tan() * f.distance - f.half * FIT_MARGIN).abs() < TOLERANCE);
-    assert_eq!(f.offset, 0.0);
-}
-
-/// Shale and appearance type 0xE have subject heights of their own, and Shale's look point is lowered.
-#[test]
-fn shale_and_the_tall_type_take_their_own_subjects() {
-    let shale = framing(DEFAULT_APPEARANCE_HEIGHT, true, false);
-    assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT * 0.5, SHALE_OFFSET));
-    let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
-    assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * 0.5, 0.0));
-    assert!(tall.distance > shale.distance);
+fn framing_fits_the_appearance_or_the_special_subject() {
+    for (height, shale, tall, half, offset, distance) in [
+        (DEFAULT_APPEARANCE_HEIGHT, false, false, 0.99, 0.0, 2.992_005_3),
+        (2.0, false, false, 1.1, 0.0, 3.324_450_5),
+        (DEFAULT_APPEARANCE_HEIGHT, true, false, 1.05, -0.1, 3.173_339),
+        (DEFAULT_APPEARANCE_HEIGHT, false, true, 1.9, 0.0, 5.742_232_3),
+        (DEFAULT_APPEARANCE_HEIGHT, true, true, 1.05, -0.1, 3.173_339),
+    ] {
+        let f = framing(height, shale, tall);
+        assert_eq!((f.half, f.offset), (half, offset), "{f:?}");
+        assert!((f.distance - distance).abs() < 1e-6, "{f:?}");
+    }
 }
 
 /// `UpdateCamera` 0x007B38A0 in mode 0 hands the scene's camera 0.1 and 200 as its near and far planes (0x007B41A8:
@@ -39,6 +35,3 @@ fn update_camera_0x007b38a0_gives_the_scene_camera_its_near_and_far_planes() {
     assert_eq!(FAR.to_bits(), 0x4348_0000);
     assert_eq!(FOV, 40.0);
 }
-
-/// Fixture: how far a float round trip may be from its value.
-const TOLERANCE: f32 = f32::EPSILON * 64.0;

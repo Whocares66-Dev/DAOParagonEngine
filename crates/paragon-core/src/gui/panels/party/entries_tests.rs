@@ -8,12 +8,8 @@ type Rows = Vec<(Option<&'static str>, [Option<i32>; 4])>;
 
 /// The entry's values read from the table `name` of `tables`, none where none of them has the name.
 fn read_named(table: &str, tag: Option<&str>, tables: &[(&str, &Rows)]) -> Option<EntryRow> {
-    let columns = [
-        ENTRY_ADD_ANIMATION_COLUMN,
-        ENTRY_REMOVE_ANIMATION_COLUMN,
-        ENTRY_ADD_SOUND_COLUMN,
-        ENTRY_REMOVE_SOUND_COLUMN,
-    ];
+    // ReadEntryRows 0x00767830 requests these hashes in the game table.
+    let columns = [0xA1A4_8550, 0xFCA8_F41D, 0x5085_3E6B, 0xFD74_93A7];
     read_entry_rows(table, tag, |name| {
         let rows: &Rows = tables.iter().find(|t| t.0 == name)?.1;
         let tags: Vec<Option<String>> = rows.iter().map(|r| r.0.map(str::to_owned)).collect();
@@ -114,16 +110,7 @@ fn read_entry_rows_0x00767830_matches_no_creature_with_the_empty_tag() {
 /// read writes nothing, so its field takes the value the read before it left.
 #[test]
 fn read_entry_rows_0x00767830_reads_each_column_into_its_field() {
-    assert_eq!(
-        (
-            ENTRY_TAG_COLUMN,
-            ENTRY_ADD_ANIMATION_COLUMN,
-            ENTRY_REMOVE_ANIMATION_COLUMN,
-            ENTRY_ADD_SOUND_COLUMN,
-            ENTRY_REMOVE_SOUND_COLUMN
-        ),
-        (0x88578372, 0xA1A48550, 0xFCA8F41D, 0x50853E6B, 0xFD7493A7)
-    );
+    assert_eq!(ENTRY_TAG_COLUMN, 0x8857_8372);
     let rows: Rows = vec![(Some("x"), [Some(101), Some(202), Some(303), Some(404)])];
     assert_eq!(read(Some("x"), &rows), entry([101, 202, 303, 404]));
     let rows: Rows = vec![(Some("x"), [Some(673), None, Some(47), None])];
@@ -168,31 +155,6 @@ fn read_entry_rows_0x00767830_a_row_without_a_tag_is_compared_as_the_string_befo
     assert_eq!(read(Some("dog"), &rows), entry([9, 10, 11, 12]));
 }
 
-/// The loop 0x007678F0 to 0x00767A8A: every entry of the list is given its own row's values, each by its own
-/// creature's tag, whatever the entries before it took.
-#[test]
-fn read_entry_rows_0x00767830_gives_each_entry_its_own_row() {
-    let rows = picker_rows();
-    let entries = [
-        Some("morrigan"),
-        Some("player"),
-        None,
-        Some("alistair"),
-        Some("morrigan"),
-    ];
-    let got: Vec<EntryRow> = entries.iter().map(|&tag| read(tag, &rows)).collect();
-    assert_eq!(
-        got,
-        [
-            entry([10, 11, 12, 13]),
-            entry([1, 1, 0, 0]),
-            entry([1, 1, 0, 0]),
-            entry([673, 675, 47, 54]),
-            entry([10, 11, 12, 13]),
-        ]
-    );
-}
-
 /// A stage table of the tests: each row's Tag, its ID, Stature and VFX, and its BlendTree (none for a cell that is
 /// not there).
 type StageRows = Vec<(Option<&'static str>, [Option<i32>; 3], Option<&'static str>)>;
@@ -203,13 +165,14 @@ fn built_from(world: &World, table: &str, tables: &[(&str, &StageRows)]) -> Opti
         let rows: &StageRows = tables.iter().find(|t| t.0 == name)?.1;
         let tags: Vec<Option<String>> = rows.iter().map(|r| r.0.map(str::to_owned)).collect();
         let int = move |row: usize, column: u32| {
-            let at = [STAGE_KEY_COLUMN, STAGE_STATURE_COLUMN, STAGE_VFX_COLUMN]
+            // BuildEntries 0x0076C170 reads ID, Stature, VFX and BlendTree by their hashes.
+            let at = [0x66FB_C936, 0xF495_CE71, 0x9512_145E]
                 .iter()
                 .position(|&c| c == column)?;
             rows.get(row)?.1[at]
         };
         let text = move |row: usize, column: u32| {
-            if column != STAGE_BLEND_TREE_COLUMN {
+            if column != 0x70F4_63FA {
                 return None;
             }
             rows.get(row)?.2.map(str::to_owned)
@@ -284,7 +247,6 @@ fn build_entries_0x0076c170_makes_an_entry_for_each_pool_creature_in_order() {
     let c = member(&mut w, "jowan", crate::game::party::membership::UNAVAILABLE);
     let rows: StageRows = vec![(Some("leliana"), [Some(1), None, None], None)];
     let creatures: Vec<u32> = built(&w, &rows).entries.iter().map(|e| e.creature).collect();
-    assert_eq!(creatures, crate::game::party::membership::pool(&w));
     assert_eq!(creatures, [hero, a, b, c]);
 }
 
@@ -326,8 +288,7 @@ fn entry_from_rows(tag: &str, rows: &StageRows) -> PickerStageEntry {
 /// addresses.
 #[test]
 fn build_entries_0x0076c170_reads_the_row_of_the_creatures_tag() {
-    use crate::game::party::picker_stage::STAGE_NO_ROW_KEY;
-    let none = (STAGE_NO_ROW_KEY, STAGE_DEFAULT_STATURE, "", 0);
+    let none = (i32::MAX, 1, "", 0);
     let cases: [(&str, &str, StageRows, (i32, i32, &str, i32)); 4] = [
         (
             // 0x0076C2EE, 0x0076C2F6, 0x0076C2FE and 0x0076C314: with no row of its tag the entry keeps key
@@ -362,7 +323,7 @@ fn build_entries_0x0076c170_reads_the_row_of_the_creatures_tag() {
             "a failed read keeps the field's default",
             "alistair",
             vec![(Some("alistair"), [Some(4), None, None], None)],
-            (4, STAGE_DEFAULT_STATURE, "", 0),
+            (4, 1, "", 0),
         ),
     ];
     for (case, tag, rows, expected) in cases {
@@ -388,16 +349,17 @@ fn build_entries_0x0076c170_a_row_with_no_tag_is_the_empty_string() {
     assert_eq!(entry_of(&b, untagged).key, 6);
 }
 
-/// The slots and locks `build_entries` leaves are `picker_start`'s (0x0076C479 to 0x0076C5DE) over the same
-/// entries.
+/// BuildEntries 0x0076C479 to 0x0076C5DE selects the leader and active followers in pool order.
+/// Only the leader and state 7 are locked.
 #[test]
-fn build_entries_0x0076c170_leaves_picker_starts_slots_and_locks() {
+fn build_entries_0x0076c170_selects_active_members_and_locks_the_leader_and_state_seven() {
     let mut w = World::default();
-    member(&mut w, "alistair", crate::game::party::membership::LOCKED_ACTIVE);
-    member(&mut w, "morrigan", crate::game::party::membership::ACTIVE);
+    let alistair = member(&mut w, "alistair", crate::game::party::membership::LOCKED_ACTIVE);
+    let morrigan = member(&mut w, "morrigan", crate::game::party::membership::ACTIVE);
     member(&mut w, "leliana", crate::game::party::membership::AVAILABLE);
     let b = built(&w, &Vec::new());
-    assert_eq!((b.chosen, b.locked), crate::game_modes::screens::picker_start(&w));
+    assert_eq!(b.chosen, [w.hero(), alistair, morrigan]);
+    assert_eq!(b.locked, [w.hero(), alistair]);
 }
 
 /// The entries feed the stage's sort and placement (`SortAndPlaceEntries` 0x0076AE90): the row's ID is the key the

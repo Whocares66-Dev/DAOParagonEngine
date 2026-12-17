@@ -65,7 +65,7 @@ pub fn creature_look_from_parts(
 ) -> Option<paragon_assets::Look> {
     if appearance > 0 {
         let template = install
-            .read(&format!("{}.utc", object.resref))
+            .read(&paragon_core::world::area::creature_file(&object.resref))
             .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance);
@@ -74,6 +74,7 @@ pub fn creature_look_from_parts(
                 appearance,
                 gender: paragon_core::world::creature::appearance::gender(creature),
                 head_morph: String::new(),
+                player_form: false,
                 hair_color: 0,
                 skin_tint: 0,
                 eyes_color: 0,

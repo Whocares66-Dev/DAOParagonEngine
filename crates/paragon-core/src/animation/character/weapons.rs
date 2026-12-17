@@ -8,14 +8,14 @@ pub const FEMALE_WEAPON_OFFSET: f32 = 0.2;
 /// value.
 pub const NO_CHEST_WEAPON_OFFSET: f32 = 0.02;
 
-/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the distance it pushes a weapon off the body
-/// (0x00A66C4D-0x00A66D06), each argument a `WeaponOffset` cell (column 0x15A045B8), none where the row has no such
-/// cell. `node` is the boolean of the node's weaponparts row (table 0x5B, `CRules::GetBool` at 0x00A66C6E): unset or
-/// missing, the push is 0 whatever the rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the sum of `appearance`,
-/// apr_base's at the appearance's row (0 without the cell; times [`FEMALE_WEAPON_OFFSET`] for gender
-/// [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at the chest slot's base item ([`NO_CHEST_WEAPON_OFFSET`]
-/// without the cell), and `weapon`, bitm_base's at the weapon slot's base item (0 without the cell), added in the exe's
-/// order (0x00A66CFA-0x00A66D02).
+/// Part of `AnimBaseWield::AttachWeaponToNode` (0x00A66B70) ([`attach_weapon_to_node`]): the distance it pushes a
+/// weapon off the body (0x00A66C4D-0x00A66D06), each argument a `WeaponOffset` cell (column 0x15A045B8), none where the
+/// row has no such cell. `node` is the boolean of the node's weaponparts row (table 0x5B, `CRules::GetBool` at
+/// 0x00A66C6E): unset or missing, the push is 0 whatever the rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the
+/// sum of `appearance`, apr_base's at the appearance's row (0 without the cell; times [`FEMALE_WEAPON_OFFSET`] for
+/// gender [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at the chest slot's base item
+/// ([`NO_CHEST_WEAPON_OFFSET`] without the cell), and `weapon`, bitm_base's at the weapon slot's base item (0 without
+/// the cell), added in the exe's order (0x00A66CFA-0x00A66D02).
 pub fn weapon_offset(
     node: Option<bool>,
     gender: i32,
@@ -51,9 +51,7 @@ pub fn attach_weapon_to_node(
     push: f32,
 ) -> Option<crate::math::Vec3> {
     let node = node?;
-    // Math::IsWithinTolerance(push, 0, tolerance): 0 <= push + tolerance and push - tolerance <= 0, wider than a float.
-    let (p, t) = (f64::from(push), f64::from(WEAPON_PUSH_TOLERANCE));
-    if 0.0 <= p + t && p - t <= 0.0 {
+    if push.abs() <= WEAPON_PUSH_TOLERANCE {
         return Some(crate::math::Vec3::ZERO);
     }
     Some(node.conjugate().rotate(creature.y_axis()) * push)

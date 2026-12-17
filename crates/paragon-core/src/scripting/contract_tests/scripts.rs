@@ -98,30 +98,30 @@ fn execute_script_with_a_cell_of_another_type_ends_the_run() {
     }
 }
 
-/// The int Random pushes for `n` and the stream's next word, as the handler makes it: no draw for 0, else the word
-/// modulo `n` taken unsigned, negated for a negative `n`.
-fn random_of(n: i32, word: u32) -> i32 {
-    let remainder = (word % n as u32) as i32;
-    if n < 0 { remainder.wrapping_neg() } else { remainder }
-}
-
 /// When a script calls Random(n), the script command shall immediately draw the world's next word, unless n is 0, and
 /// push the word modulo n taken unsigned, negated for a negative n, the cell under n kept. [RANDOM 0x0064EAB0: `JZ
 /// 0x0064eaf4` at 0x0064EAD6, `DIV ECX` at 0x0064EAEA, the negation at 0x0064EAF2; RandomGenerator::Next 0x004E7050]
 #[test]
 fn random_draws_the_next_word_modulo_n() {
     let mut w = world();
-    let mut twin = *w.random();
-    for n in [1, 2, 6, 100, 7919, i32::MAX, -10, i32::MIN, 0, 6] {
-        let expected = if n == 0 { 0 } else { random_of(n, twin.next_word()) };
+    // Start at the four fixed words in 0x004E7510, before entropy seeding. The seventh
+    // draw is 2560527508, below the unsigned divisor for -10. Negation wraps to a positive int.
+    for (n, expected) in [
+        (1, 0),
+        (2, 1),
+        (6, 2),
+        (100, 21),
+        (7919, 5923),
+        (i32::MAX, 744_446_999),
+        (-10, 1_734_439_788),
+        (i32::MIN, -1_378_238_571),
+        (0, 0),
+        (6, 1),
+    ] {
         let ran = call(&mut w, OBJECT_INVALID, RANDOM, &[I(n), st("below")]);
         assert_eq!(ran.stack, [st("below"), I(expected)], "Random({n})");
     }
-    assert_eq!(
-        w.random_mut().next_word(),
-        twin.next_word(),
-        "one word drawn a call, none for 0, run after run"
-    );
+    assert_eq!(w.random_mut().next_word(), 1_337_610_616, "zero consumes no draw");
 }
 
 /// When a script calls RandomFloat, the script command shall immediately push the world's RandomFloat stream's next
@@ -129,15 +129,18 @@ fn random_draws_the_next_word_modulo_n() {
 #[test]
 fn random_float_pushes_the_streams_next_float_in_order() {
     let mut w = world();
-    let mut expected = *w.random();
+    let mut streams = *w.random();
     let ran = run(
         &mut w,
         OBJECT_INVALID,
         vec![i(7), action(RANDOM_FLOAT, 0), action(RANDOM_FLOAT, 0), Op::Retn],
     );
-    let (first, second) = (expected.unit(), expected.unit());
-    assert_eq!(ran.stack, [I(7), F(first), F(second)]);
-    assert_eq!(*w.random(), expected, "the stream left where the two draws put it");
+    // 0x0064EB20 starts its own seed at zero. The first three 15-bit draws are 38, 7719 and 21238.
+    assert_eq!(ran.stack, [I(7), F(0.001_159_703_4), F(0.235_572_37)]);
+    streams.unit();
+    streams.unit();
+    assert_eq!(*w.random(), streams, "only the RandomFloat stream advances");
+    assert_eq!(w.random_mut().unit(), 0.648_152_1);
 }
 
 /// A campaign's packages, a name asked, and the answer.

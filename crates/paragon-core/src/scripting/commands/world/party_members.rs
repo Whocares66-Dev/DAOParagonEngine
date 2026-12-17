@@ -16,9 +16,15 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
     reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
 )]
 impl Functions<'_> {
-    // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
+    // GetHero 0x00660AA0: the client party's hero (`CCParty::GetHero`) where there is a party (`GetParty` 0x005D57C0),
+    // else OBJECT_INVALID (the -1 the answer starts at).
     pub(crate) fn get_hero(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Object(self.game.world.hero()));
+        let hero = if self.has_party() {
+            self.game.world.hero()
+        } else {
+            OBJECT_INVALID
+        };
+        m.push(Value::Object(hero));
         Ok(())
     }
 

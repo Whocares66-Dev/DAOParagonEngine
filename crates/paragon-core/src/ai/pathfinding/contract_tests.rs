@@ -17,7 +17,7 @@
 //! - the map abstraction: `Pathfinding::MapAbstraction` (map_abstraction.rs);
 //! - the search environment: `Pathfinding::SearchEnvironment`'s three variants (search_environment.rs);
 //! - the pathfinder: `Pathfinding::Pathfinder`, its searches, its driver and its smoothing (pathfinder.rs,
-//!   ai/movement/walksmooth.rs, ai/movement/path_search.rs);
+//!   paragon-pathfinding's walksmooth.rs, ai/movement/path_search.rs);
 //! - the path request: `CCObject::RequestPath` 0x0073EA80 (request_path.rs);
 //! - the area: `CCArea`'s placement searches (placement.rs; world/placement.rs's probe and line test);
 //! - the placeable: `CCPlaceable`'s patch and use-spot methods on the grid (placeable_patch.rs).
@@ -30,8 +30,8 @@
 //!
 //! # The smoothing
 //!
-//! The smoothing's requirements (ai/movement/walksmooth.rs, `Smoother`: Smooth 0x00A4C790, Collapse 0x00A4C2A0, the
-//! corner pass 0x00A4C930, the driver's choice 0x00A4E1B0) are in that module's test module, as they set the
+//! The smoothing's requirements (paragon-pathfinding's walksmooth.rs, `Smoother`: Smooth 0x00A4C790, Collapse
+//! 0x00A4C2A0, the corner pass 0x00A4C930, the driver's choice 0x00A4E1B0) are in that module's test module, as they set the
 //! smoother's private window (W.30 to W.44): 37, of which 22 are marked internal (the measures, the window's marks
 //! and the driver's choice of a leg or a pass, by which the exe's own arithmetic is matched call by call); the other
 //! 15 ask what a path's points become.
@@ -41,12 +41,9 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled. Items are numbered G, the grid's and searches'.
 //!
-//! - G1. A request whose start is within 0.01 m of its goal answers a path of one point (request_path.rs, `request`'s
-//!   doc), Paragon's own rule for the sub-actions' callers; the exe's straight walk (0x0073ED99-0x0073EDDB) answers the
-//!   two ends. No requirement asks it.
 //! - G2. `NearestFree` and `GetSafeLocation` are core's whole (`WalkGrid::nearest_free`,
-//!   `WalkGrid::get_safe_location`); the app gives them its physics scene alone
-//!   (paragon/src/movement/walk/safe_location.rs `safe_spot`).
+//!   `WalkGrid::get_safe_location`); the app gives them its physics scene alone (`Data::get_safe_location` and
+//!   `Data::nearest_free`, each caller stating the exe's arguments).
 //! - G3. `MapAbstractionBuilder` is not ported (its ledger rows not-needed): a layout without its baked coarse levels
 //!   gets none here, where the exe builds them.
 

@@ -1,6 +1,6 @@
 //! A cutscene read, loaded, prepared to play and finished.
 
-use crate::conversation::cutscene::binding::{Drawings, bind, release};
+use crate::conversation::cutscene::binding::{Drawings, bind, release, take_drawing};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
 use crate::conversation::cutscene::sounds::with_sounds;
 use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
@@ -23,8 +23,7 @@ use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::PartyData;
-use paragon_core::game_modes::game_mode_controller::{FrameHost, GameModeController};
-use paragon_core::gui::GameMode;
+use paragon_core::game_modes::game_mode_controller::FrameHost;
 use paragon_core::world::World as ScriptWorld;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
@@ -69,12 +68,11 @@ pub(crate) fn load(
     install: Option<Res<Install>>,
     cache: Option<Res<ScriptCache>>,
     shown: Option<Res<AreaToShow>>,
-    controller: Option<Res<GameModeController>>,
     conversation: Option<ResMut<ConversationState>>,
     cutscenes: Option<ResMut<Cutscenes>>,
 ) {
-    let (Some(install), Some(_), Some(_), Some(controller), Some(mut conversation), Some(mut cutscenes)) =
-        (install, cache, shown, controller, conversation, cutscenes)
+    let (Some(install), Some(_), Some(_), Some(mut conversation), Some(mut cutscenes)) =
+        (install, cache, shown, conversation, cutscenes)
     else {
         return;
     };
@@ -105,11 +103,11 @@ pub(crate) fn load(
                 commands.queue(move |world: &mut World| {
                     let mut later = CommandQueue::default();
                     release_line(world, &mut later, old, None);
-                    mark_finished(world);
+                    seam::rules_mut(world).mark_cutscene_finished();
                     later.apply(world);
                 });
-            } else if controller.mode() == GameMode::Cutscene && !conversation.cutscene_mode.is_finished() {
-                conversation.cutscene_mode.mark_finished();
+            } else {
+                commands.queue(|world: &mut World| _ = seam::rules_mut(world).mark_cutscene_finished());
             }
         }
     }
@@ -175,7 +173,7 @@ fn enter_drawings(
 /// whose leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there
 /// is no leave to come, and the cut is ended now.
 pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut World) {
-    if mark_finished(world) {
+    if seam::rules_mut(world).mark_cutscene_finished() {
         world.resource_mut::<Cutscenes>().finished = Some(playing);
         return;
     }
@@ -189,17 +187,6 @@ pub(super) fn finish(queue: &mut CommandQueue, playing: Playing, world: &mut Wor
         }
         .end_cutscene(world);
     });
-}
-
-fn mark_finished(world: &mut World) -> bool {
-    if world.resource::<GameModeController>().mode() != GameMode::Cutscene {
-        return false;
-    }
-    // Core owns the finished flag that the mode controller reads.
-    if !world.resource::<ConversationState>().cutscene_mode.is_finished() {
-        world.resource_mut::<ConversationState>().cutscene_mode.mark_finished();
-    }
-    true
 }
 
 /// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch
@@ -327,7 +314,7 @@ pub(super) fn prepare(
         Option<&mut ClipSet>,
         Option<&mut crate::world::level::Walker>,
         Option<&Figure>,
-        Has<Transform>,
+        Option<&Transform>,
         Has<crate::creature::figure::CutPrepared>,
         Option<&crate::world::level::ClipTree>,
         Has<crate::render::vfx::CutsceneVfxDrive>,
@@ -356,6 +343,23 @@ pub(super) fn prepare(
         playing.auto_lift = Some(figure.map_or(0.0, |t| height_of(Some(leader), t) - DEFAULT_HEIGHT));
     }
     for (i, acted) in playing.actors.iter_mut().enumerate() {
+        // BindLookAt can activate an object before the host has built its drawing. Attach that
+        // drawing without binding the participant again or changing its original return position.
+        if acted.entity.is_none()
+            && let Some(object) = acted.object
+            && let Some(entity) = objects.entity(object)
+            && let Some(&at) = actors.get(entity).ok().and_then(|a| a.6)
+        {
+            let placeable = table
+                .entity(object)
+                .and_then(|id| tags.get(id).ok())
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
+            acted.bind_drawing(entity, object, at);
+            acted.prepared = false;
+            commands
+                .entity(entity)
+                .queue(take_drawing(at, playing.cut.actors[i].scale, placeable));
+        }
         if acted.prepared {
             // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the
             // figure is drawn again): an actor that has lost the mark is prepared again, its old nodes naming other
@@ -385,7 +389,7 @@ pub(super) fn prepare(
             continue;
         };
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
-        if figure.is_some_and(|f| !f.drawn) || (figure.is_some() && !placed) {
+        if figure.is_some_and(|f| !f.drawn || placed.is_none()) {
             continue;
         }
         acted.prepared = true;

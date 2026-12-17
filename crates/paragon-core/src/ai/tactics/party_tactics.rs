@@ -450,7 +450,7 @@ fn tactic_entry_allowed(world: &World, data: &dyn Data, creature: u32, written: 
 mod tests {
     use super::super::contract_tests::{party, set_entry};
     use super::super::saved::TacticsRecord;
-    use super::{CUSTOM_SLOTS, PartyTactics, PresetKind, ROWS_AT_FIRST};
+    use super::{PartyTactics, PresetKind};
     use crate::game::Game;
 
     /// A new object (0x007B1120): the AI on, four new rows, no preset ids, three custom slots of four rows, from custom
@@ -459,8 +459,8 @@ mod tests {
     fn a_new_object_is_on_with_four_rows_from_custom_slot_0() {
         let t = PartyTactics::default();
         assert!(t.party_ai() && !t.edited());
-        assert_eq!((t.rows().len(), t.custom_slots().len()), (ROWS_AT_FIRST, CUSTOM_SLOTS));
-        assert!(t.custom_slots().iter().all(|s| s.len() == ROWS_AT_FIRST));
+        assert_eq!((t.rows().len(), t.custom_slots().len()), (4, 3));
+        assert!(t.custom_slots().iter().all(|s| s.len() == 4));
         assert_eq!(
             (t.preset(), t.preset_index(), t.preset_ids()),
             (PresetKind::Custom, 0, &[][..])
@@ -507,7 +507,7 @@ mod tests {
                 rows: PartyTactics::default().record().rows,
                 ..TacticsRecord::default()
             });
-            assert_eq!(t.custom_slots().len(), CUSTOM_SLOTS, "{saved_slots} saved slots");
+            assert_eq!(t.custom_slots().len(), 3, "{saved_slots} saved slots");
         }
         let (mut w, _, a, _) = party();
         set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);

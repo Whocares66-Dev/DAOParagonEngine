@@ -1,4 +1,4 @@
-use super::weapons::weapon_tree_names;
+use super::weapons::add_weapon_animation_trees;
 use super::{APPLY, LAST, TreeSet, WieldModel, WieldTrees};
 use crate::game::combat::combat_data::WeaponSet;
 use crate::tables::{abi_base, apr_base};
@@ -49,9 +49,9 @@ impl TreeSet {
     /// (0x006A1470) for ModelTree (0x500976EC), AmbientOverride (0x367842F0), MovementTree (0xEB48D02A),
     /// CombatModelTree (0xDE80B418), CombatMoveTree (0x75F492EC), OverlayTree (0x4375DAC6) and OverrideTree
     /// (0xD56E6E09), in that order, each added after the last (`AddTree` 0x00A61B10, a tree already in the set not
-    /// twice). A female's (gender 2) tree is the `<stem>_fem.anb` where the install has it (`has_resource`), in the
-    /// column's place. An empty column adds nothing; the first load of a creature has no earlier trees for the call to
-    /// take out.
+    /// twice). A female's (gender 2) tree is its [`female_tree`](paragon_formats::anb::female_tree) where the install
+    /// has it (`has_resource`), in the column's place. An empty column adds nothing; the first load of a creature has
+    /// no earlier trees for the call to take out.
     pub fn for_appearance(a: &AppearanceTrees, female: bool, has_resource: &dyn Fn(&str) -> bool) -> Self {
         let mut set = Self::default();
         for column in [
@@ -67,7 +67,7 @@ impl TreeSet {
                 continue;
             }
             let fem = female
-                .then(|| column.rsplit_once('.').map(|(stem, _)| format!("{stem}_fem.anb")))
+                .then(|| paragon_formats::anb::female_tree(column))
                 .flatten()
                 .filter(|name| has_resource(name));
             set.apply(APPLY, fem.as_deref().unwrap_or(column), None);
@@ -121,7 +121,7 @@ pub fn built_trees(
     let mut set = TreeSet::for_appearance(a, female, has_resource);
     set.set_combat_trees(in_combat, a, modes);
     if a.is_combat_humanoid() {
-        for tree in weapon_tree_names(record, main_hand) {
+        for tree in add_weapon_animation_trees(record, main_hand) {
             set.apply(APPLY, tree, None);
         }
         set.update_weapon_trees(false, a, &WieldTrees::of(record, main_hand));

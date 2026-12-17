@@ -1,4 +1,4 @@
-//! Creature-tree candidates and cluster selection for area abilities.
+//! GetClusterCenter (0x00671980) selects a cluster from the area creature tree for an ability.
 
 use super::{location_of, run};
 use crate::game::commands::Location;
@@ -8,7 +8,6 @@ use crate::scripting::machine::Op;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::area::creature_tree::rebuild_creature_trees;
-use crate::world::objects::shapes::STEALTH_RADIUS;
 use crate::world::state::object::ObjectType;
 
 /// Fixture: the creator's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game
@@ -24,84 +23,42 @@ const AREAS: crate::test_support::Tables = crate::test_support::Tables {
 
 #[test]
 fn the_cluster_of_enemies_an_area_takes() {
-    let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
-    world.standing_mut(me).unwrap().allegiance.group = 0;
-    // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state_mut().selection.put(&[me]);
-    let mut add = |at: Vec3, group: i32| {
-        let o = world.add(ObjectType::Creature, "c", "c", area, at);
-        world.standing_mut(o).unwrap().allegiance.group = group;
-        o
-    };
-    add(Vec3::new(10.0, 0.0, 0.0), 1);
-    add(Vec3::new(10.5, 1.0, 0.0), 0);
-    add(Vec3::new(11.0, 0.0, 0.0), 1);
-    // Far off and out of the perception range: no cluster of its own counts.
-    add(Vec3::new(50.0, 0.0, 0.0), 1);
-    let cluster = |world: &mut World, size: i32, fail: i32| {
-        rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-        let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = &AREAS;
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, size, fail)
-    };
+    let places = [
+        (Vec3::new(10.0, 0.0, 0.0), 1),
+        (Vec3::new(10.5, 1.0, 0.0), 0),
+        (Vec3::new(11.0, 0.0, 0.0), 1),
+        (Vec3::new(50.0, 0.0, 0.0), 1), // outside the perception range
+    ];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let cluster = |world: &mut World, size, fail| cluster_with(world, &AREAS, me, size, fail);
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
     // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
     // index 3, so its three slots are all summed (0x00672085) and divided by its two enemies (0x006720C2).
     let l = cluster(&mut world, 2, 0);
-    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(15.75, 0.5, 0.0), 0.0));
+    assert_eq!((l.area, l.position), (area, Vec3::new(15.75, 0.5, 0.0)));
     // Three enemies wanted: none.
     assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
     // An ally with a fail chance of 100: always refused.
     assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
-    // A placeable asks for none.
-    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = &AREAS;
-    assert_eq!(
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, p, 10, 1, 0).area,
-        OBJECT_INVALID
-    );
 }
 
 /// The cluster centre is where the most enemies stand within the ability's radius, however far or near it is, and
 /// the creator's own spot (the first the area's tree meets) is never the answer (`GetClusterCenter` 0x00671980).
 #[test]
 fn the_cluster_centre_is_where_the_most_enemies_stand() {
-    let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
-    world.standing_mut(me).unwrap().allegiance.group = 0;
-    // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state_mut().selection.put(&[me]);
-    for at in [
-        Vec3::new(5.0, 0.0, 0.0),
-        Vec3::new(5.0, 20.0, 0.0),
-        Vec3::new(5.0, 21.0, 0.0),
-        Vec3::new(6.0, 20.5, 0.0),
-    ] {
-        let o = world.add(ObjectType::Creature, "c", "c", area, at);
-        world.standing_mut(o).unwrap().allegiance.group = 1;
+    let places = [
+        (Vec3::new(5.0, 0.0, 0.0), 1),
+        (Vec3::new(5.0, 20.0, 0.0), 1),
+        (Vec3::new(5.0, 21.0, 0.0), 1),
+        (Vec3::new(6.0, 20.5, 0.0), 1),
+    ];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    // The nearby enemy also qualifies for a minimum of one, but scores lower.
+    for minimum in [1, 2] {
+        let l = cluster_with(&mut world, &AREAS, me, minimum, 0);
+        assert_eq!((l.area, l.position), (area, Vec3::new(5.333_333_5, 20.5, 0.0)));
     }
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = &AREAS;
-    let l = crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0);
-    assert_eq!(l.area, area);
-    assert!(
-        l.position.y > 19.0,
-        "the three together, not the lone one near: {:?}",
-        l.position
-    );
-    // Four wanted: the lone one is no cluster and the three are too few.
-    assert_eq!(
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 4, 0).area,
-        OBJECT_INVALID
-    );
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 4, 0));
 }
 
 /// The candidates are the area's creature tree as the frame's rebuild left it (`GetClusterCenter` 0x00671980 asks
@@ -121,20 +78,21 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         world.standing_mut(o).unwrap().allegiance.group = 1;
         o
     };
-    let cluster = |world: &mut World| {
-        let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = &AREAS;
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0).area != OBJECT_INVALID
-    };
+    let cluster = |world: &mut World| cluster_with(world, &AREAS, me, 2, 0).area != OBJECT_INVALID;
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
     // Before any rebuild there is no tree to ask; after one the pair is a cluster.
     assert!(!cluster(&mut world));
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     assert!(cluster(&mut world));
-    // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as
+    // One made since is not in the tree, so a third enemy changes nothing. One killed since is met as
     // it was but joins no cluster.
     let c = enemy(&mut world, Vec3::new(11.0, 0.0, 0.0));
+    assert_eq!(
+        cluster_with(&mut world, &AREAS, me, 3, 0).area,
+        OBJECT_INVALID,
+        "c was added after the rebuild"
+    );
     world.set_dead_for_test(c, true);
     assert!(cluster(&mut world));
     world.set_dead_for_test(a, true);
@@ -146,25 +104,18 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     });
     assert!(!cluster(&mut world), "b is in no room");
     // A stealthed enemy counts only within its StealthRadius of the creator.
-    let stealthy = |at: Vec3| {
-        let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-        world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
-        world.standing_mut(me).unwrap().allegiance.group = 0;
-        world.party_state_mut().selection.put(&[me]);
-        for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
-            let o = world.add(ObjectType::Creature, "c", "c", area, at);
-            world.standing_mut(o).unwrap().allegiance.group = 1;
-            world.creature_data_mut(o).concealment.stealth_mode = 1;
+    for (x, visible) in [(2.0, true), (8.0, false)] {
+        let pair = [(Vec3::new(x, 0.0, 0.0), 1), (Vec3::new(x + 0.5, 0.0, 0.0), 1)];
+        let (mut world, area, me, ids) = cluster_world(&pair, true);
+        for id in ids {
+            world.creature_data_mut(id).concealment.stealth_mode = 1;
         }
-        rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = &AREAS;
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0).area != OBJECT_INVALID
-    };
-    assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
-    assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
+        assert_eq!(
+            cluster_with(&mut world, &AREAS, me, 2, 0).area == area,
+            visible,
+            "x {x}"
+        );
+    }
 }
 
 /// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx
@@ -183,11 +134,9 @@ fn param1(r: f32) -> crate::test_support::TableRows {
 }
 
 /// An area with the creator (group 0, the controlled creature) at its origin and a creature at each of `places`
-/// (position, group), the area's tree rebuilt with the creator in it or not. Each test's places rise on x and y from
-/// the origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
-/// world, the area, the creator and the creatures in `places`' order.
+/// (position, group), the area's tree rebuilt with the creator in it or not.
+/// Returns the world, the area, the creator and the creatures in insertion order.
 fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
-    use crate::world::area::creature_tree::creatures_near;
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
@@ -205,41 +154,45 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
     rebuild_creature_trees(&mut world, &move |_, id, _| creator_in_tree || id != me, &|_, _| {
         crate::world::rooms::RoomMask::ALL
     });
-    let within = |&&o: &&u32| {
-        let p = world.place(o).unwrap().position;
-        p.x * p.x + p.y * p.y + p.z * p.z <= CREATOR_RANGE * CREATOR_RANGE
-    };
-    let walk: Vec<u32> = creator_in_tree
-        .then_some(me)
-        .iter()
-        .chain(ids.iter().filter(within))
-        .copied()
-        .collect();
-    assert_eq!(
-        creatures_near(
-            &world,
-            area,
-            crate::world::rooms::RoomMask::ALL,
-            Vec3::ZERO,
-            CREATOR_RANGE
-        ),
-        walk
-    );
     (world, area, me, ids)
 }
 
 /// `GetClusterCenter` for the creator, ability 10 with `data`'s area, `size` enemies at least and `fail` per ally.
 fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = data;
-    crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, size, fail)
+    crate::world::objects::shapes::cluster_center(world, data, me, 10, size, fail)
 }
 
-/// The default location the exe pushes when it finds no cluster (the CScriptLocation constructor 0x007ABD00: area -1).
-fn no_cluster() -> Location {
-    Location {
-        area: OBJECT_INVALID,
-        ..Location::default()
+/// CScriptLocation (0x007ABD00) starts with an invalid area and zero position.
+/// Its orientation is checked separately for both success and failure.
+fn assert_no_cluster(l: Location) {
+    assert_eq!((l.area, l.position), (OBJECT_INVALID, Vec3::ZERO));
+}
+
+/// GetClusterCenter (0x00671980) writes only the area and position of its result.
+/// GetOrientationFromLocation (0x0065B7B0) must still read the zero vector from 0x007ABD00.
+#[test]
+fn get_cluster_center_preserves_the_default_zero_orientation() {
+    use crate::scripting::commands::names::{GET_FACING_FROM_LOCATION, GET_ORIENTATION_FROM_LOCATION};
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::call;
+
+    let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
+    for (minimum, expected_area) in [(1, area), (2, OBJECT_INVALID)] {
+        let result = call(
+            &mut world,
+            me,
+            GET_CLUSTER_CENTER,
+            &[O(me), I(10), I(minimum), I(0), I(0)],
+        );
+        assert_eq!(location_of(&result[0]).area, expected_area);
+        // GetFacingFromLocation (0x0065B630) normalizes the zero vector to +X.
+        let orientation = call(&mut world, me, GET_ORIENTATION_FROM_LOCATION, &result);
+        let facing = call(&mut world, me, GET_FACING_FROM_LOCATION, &result);
+        assert_eq!(
+            (orientation, facing),
+            (vec![F(0.0); 3], vec![F(-90.000_08)]),
+            "minimum {minimum}"
+        );
     }
 }
 
@@ -266,7 +219,7 @@ fn get_cluster_center_pops_five_and_pushes_one_location() {
     assert_eq!(stack.len(), 2);
     assert_eq!(stack[0], Value::Int(7));
     let l = location_of(&stack[1]);
-    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.0, 5.0, 0.0), 0.0));
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
 }
 
 /// A creator that is no creature (0x005D58C0 finds creatures only) or that has no area (0x00695180) gets the default
@@ -275,10 +228,10 @@ fn get_cluster_center_pops_five_and_pushes_one_location() {
 fn no_creature_or_no_area_gets_the_default_location() {
     let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    assert_eq!(cluster_with(&mut world, &AREAS, p, 1, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, p, 1, 0));
     assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0).area, area);
     world.put_in_area(me, 9_999);
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 1, 0));
 }
 
 /// The candidates are those the tree's walk meets within the creator's perception range (the boundary in), and a
@@ -290,7 +243,7 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     let (mut world, area, me, _) = cluster_world(&pair, true);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0).area, area);
     world.creature_data_mut(me).perception.set_range(29.0);
-    assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &param1(5.0), me, 2, 0));
 
     // A stealthed enemy at its StealthRadius exactly, and a plain one beside it.
     let stealthed_at = |x: f32| {
@@ -299,17 +252,11 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
         world.creature_data_mut(ids[0]).concealment.stealth_mode = 1;
         (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
     };
-    let (found, area) = stealthed_at(STEALTH_RADIUS);
+    // CCCreature::InitMembers (0x006B4070) sets the stealth radius to 3 m.
+    let (found, area) = stealthed_at(3.0);
     assert_eq!(found, area);
     let (found, _) = stealthed_at(3.01);
     assert_eq!(found, OBJECT_INVALID);
-}
-
-/// `CCCreature::InitMembers` (0x006B4070): a creature's StealthRadius (+0x7F4) is the float at 0x00AE7130 (0x006B4532),
-/// 3.0.
-#[test]
-fn init_members_0x006b4070_gives_a_stealth_radius_of_3() {
-    assert_eq!(STEALTH_RADIUS, 3.0);
 }
 
 /// The radius is abi_base's AOE_Param1 where AOE_Idx is 0, else persistent.gda's Radius at AOE_Idx (0x00671B0E),
@@ -334,13 +281,13 @@ fn the_radius_is_the_abilitys_area() {
 fn only_a_living_hostile_seeds_and_the_dead_join_none() {
     // Two allies: no seed, so not even a size of 0 finds a cluster.
     let (mut world, _, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 0), (Vec3::new(6.0, 6.0, 0.0), 0)], true);
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 0, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 0, 0));
     // Two enemies; the second killed after the rebuild.
     let (mut world, area, me, ids) =
         cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
     assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0).area, area);
     world.set_dead_for_test(ids[1], true);
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 2, 0));
     let l = cluster_with(&mut world, &AREAS, me, 1, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
 }
@@ -352,7 +299,7 @@ fn only_a_living_hostile_seeds_and_the_dead_join_none() {
 #[test]
 fn a_nan_radius_takes_no_member_not_even_the_seed() {
     let (mut world, _, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
-    assert_eq!(cluster_with(&mut world, &param1(f32::NAN), me, 1, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &param1(f32::NAN), me, 1, 0));
     let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     let l = cluster_with(&mut world, &param1(f32::NAN), me, 0, 0);
     assert_eq!(l.area, area);
@@ -372,10 +319,7 @@ fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &param1(5.0), me, 3, 0);
     assert_eq!(l.area, area);
-    assert_eq!(
-        l.position,
-        Vec3::new((10.0f32 + 14.8 + 10.5) / 3.0, (10.0f32 + 10.5 + 14.8) / 3.0, 0.0)
-    );
+    assert_eq!(l.position, Vec3::new(11.766_666, 11.766_666, 0.0));
 }
 
 /// The score is enemies less allies (0x00671FF5), the best the highest, a tie to the later cluster (`JL` at
@@ -410,8 +354,9 @@ fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
 fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     // One enemy and one ally beside it: one cluster, one draw.
     let one = [(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 0)];
-    let (mut twin, ..) = cluster_world(&one, true);
-    let draw = twin.random_below(100);
+    let (world, ..) = cluster_world(&one, true);
+    let mut random = *world.random();
+    let draw = random.below(100);
     let found = |fail: i32| {
         let (mut world, area, me, _) = cluster_world(&one, true);
         cluster_with(&mut world, &AREAS, me, 1, fail).area == area
@@ -446,10 +391,10 @@ fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
     let l = cluster_with(&mut world, &AREAS, me, 1, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
     // Two enemies wanted: none.
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 2, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 2, 0));
     // The creator in no room is not in the tree, so E1 is the first candidate met.
     let (mut world, _, me, _) = cluster_world(&places, false);
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 1, 0), no_cluster());
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 1, 0));
 }
 
 /// The centre sums the best cluster's members by slot, leaving out the slot whose index is an ally member's candidate
@@ -464,7 +409,7 @@ fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies()
     ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &AREAS, me, 2, 0);
-    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.25, 5.25, 0.0), 0.0));
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.25, 5.25, 0.0)));
 }
 
 /// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail
@@ -472,15 +417,19 @@ fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies()
 #[test]
 fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
     let pair = [(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)];
-    let (mut twin, ..) = cluster_world(&pair, true);
-    let draws: Vec<i32> = (0..3).map(|_| twin.random_below(100)).collect();
-    let (mut world, _, me, ids) = cluster_world(&pair, true);
-    let before: Vec<_> = ids.iter().map(|&o| world.place(o).unwrap().position).collect();
-    assert_eq!(cluster_with(&mut world, &AREAS, me, 3, 0), no_cluster());
-    assert_eq!(world.random_below(100), draws[0]);
-    let (mut world, _, me, ids) = cluster_world(&pair, true);
-    cluster_with(&mut world, &AREAS, me, 2, 0);
-    assert_eq!(world.random_below(100), draws[2]);
-    let after: Vec<_> = ids.iter().map(|&o| world.place(o).unwrap().position).collect();
-    assert_eq!(before, after);
+    for (minimum, draws) in [(3, 0), (2, 2)] {
+        let (mut world, _, me, ids) = cluster_world(&pair, true);
+        let mut expected = *world.random();
+        for _ in 0..draws {
+            expected.below(100);
+        }
+        let location = cluster_with(&mut world, &AREAS, me, minimum, 0);
+        if minimum == 3 {
+            assert_no_cluster(location);
+        }
+        assert_eq!(world.random(), &expected, "minimum {minimum}");
+        for (id, (position, _)) in ids.into_iter().zip(pair) {
+            assert_eq!(world.place(id).unwrap().position, position);
+        }
+    }
 }

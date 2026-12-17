@@ -4,14 +4,15 @@
 
 use super::*;
 use crate::game_modes::screens::{
-    PARTYMEMBER_ADDED, PARTYMEMBER_DROPPED, PARTYPICKER_CLOSED, PICKER_CLICK, PP_GUI_STATUS_USE,
-    handle_message_select_party_member_under_cursor_message, handle_message_unselect_party_member_message,
-    picker_clear, picker_offered, picker_start, picker_state, picker_submit,
+    PICKER_CLICK, handle_message_select_party_member_under_cursor_message,
+    handle_message_unselect_party_member_message, picker_clear, picker_offered, picker_start, picker_state,
+    picker_submit,
 };
+use crate::gui::PortraitRelease;
 use crate::gui::mode_effects::PartyPickerPhase;
 
 /// The status the picker may change the party in.
-const USE: i32 = PP_GUI_STATUS_USE;
+const USE: i32 = 2; // script.ldf PP_GUI_STATUS_USE
 /// The choice the picker opens with in the pool of [`POOL`].
 const START: &[&str] = &[HERO, "alistair", "morrigan"];
 /// Four chosen from [`POOL`].
@@ -61,9 +62,9 @@ fn open_cases() -> [Open; 6] {
     [
         open("the hero leads; the locked and the active chosen", None, &POOL, None, None, &[0, 1, 2], &[0, 1]),
         open("a leader in state 7 is locked once", Some(LOCKED_ACTIVE), &POOL[..2], None, None, &[0, 1, 2], &[0, 1]),
-        open("a leader moved takes its active place", None, MOVED, Some(4), None, &[4, 0, 1, 2], &[2, 4]),
+        open("a new leader keeps its pool slot", None, MOVED, Some(4), None, &[0, 1, 2, 4], &[2, 4]),
         open("available, unavailable and suspended are left", None, &POOL[2..], None, None, &[0], &[0]),
-        open("the hero, active from its making, though another leads", None, &POOL[1..2], Some(1), None, &[1, 0], &[1]),
+        open("the hero, active from its making, though another leads", None, &POOL[1..2], Some(1), None, &[0, 1], &[1]),
         open("a summoned creature is no entry", None, &POOL[..1], None, Some(1), &[0], &[0]),
     ]
 }
@@ -88,24 +89,27 @@ fn opened(case: &Open) -> (World, Vec<u32>) {
 /// When the picker opens, the party picker shall immediately choose, in the pool's order and at most four, the leader
 /// and each entry in state ACTIVE or LOCKED_ACTIVE, a summoned creature never. [BuildEntries 0x0076C170: 0x0076C2A9,
 /// 0x0076C55A..0x0076C5CE; ForScript_GetFollowerState 0x00632810 at 0x0076C2C8]
+/// BuildEntries locks each leader and state-7 member once, also in pool order (0x0076C4F6..0x0076C537).
 #[test]
-fn the_picker_opens_with_the_leader_and_the_active_chosen_in_the_pools_order() {
+fn the_picker_opens_with_the_active_chosen_and_the_leader_and_state_seven_locked_once() {
     for case in open_cases() {
         let (w, all) = opened(&case);
-        let chosen: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
-        assert_eq!(picker_start(&w).0, chosen, "{}", case.case);
+        let (chosen, locked) = picker_start(&w);
+        let expected: Vec<u32> = case.locked.iter().map(|&i| all[i]).collect();
+        assert_eq!(locked, expected, "{}", case.case);
+        let expected: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        assert_eq!(chosen, expected, "{}", case.case);
     }
 }
 
-/// When the picker opens, the party picker shall immediately lock, once each and in the pool's order, the leader and
-/// each entry in state LOCKED_ACTIVE. [BuildEntries 0x0076C170: 0x0076C4F6..0x0076C537, IndexOf 0x00768B80 at
-/// 0x0076C530]
+/// SetLeader (0x00636180) moves the leader to the front of activePartyIds only.
+/// BuildEntries (0x0076C170) assigns slots as it walks poolMembers.
 #[test]
-fn the_picker_opens_with_the_leader_and_the_locked_locked_once() {
-    for case in open_cases() {
+fn changing_leader_keeps_picker_slots_in_pool_order() {
+    for case in open_cases().into_iter().filter(|case| case.leader.is_some()) {
         let (w, all) = opened(&case);
-        let locked: Vec<u32> = case.locked.iter().map(|&i| all[i]).collect();
-        assert_eq!(picker_start(&w).1, locked, "{}", case.case);
+        let chosen: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        assert_eq!(picker_start(&w).0, chosen, "{}", case.case);
     }
 }
 
@@ -412,33 +416,13 @@ fn unselect(case: &Unselect) -> (World, Vec<u32>, bool) {
 /// immediately let it go, its slot left free and the later ones unmoved. [HandleMessage_UnselectPartyMemberMessage
 /// 0x00767100: 0x0076713E, 0x007671B1, 0x007671D3]
 #[test]
-fn an_unselect_lets_the_chosen_entry_of_its_slot_go() {
+fn unselect_frees_only_an_unlocked_members_slot_when_the_picker_is_usable() {
+    const GAP: &[&str] = &[HERO, "alistair", FREE, "leliana"];
     #[rustfmt::skip]
     let cases = [
         Unselect { case: "the last slot", status: USE, leader: None, before: START, slot: 2, after: &[HERO, "alistair"] },
         Unselect { case: "a middle slot", status: USE, leader: None, before: FOUR, slot: 2, after: &[HERO, "alistair", FREE, "leliana"] },
         Unselect { case: "the hero's when another leads", status: USE, leader: Some("morrigan"), before: START, slot: 0, after: &[FREE, "alistair", "morrigan"] },
-    ];
-    for case in cases {
-        let (w, chosen, changed) = unselect(&case);
-        assert!(changed, "{}", case.case);
-        assert_eq!(chosen, ids(&w, case.after), "{}", case.case);
-        assert!(
-            crate::gui::interface_queues::portraits_told(&w).is_empty(),
-            "{}",
-            case.case
-        );
-    }
-}
-
-/// If a portrait's unselect names a slot with no chosen entry, the leader's or a locked one, or comes with the status
-/// not USE, then the party picker shall immediately let nobody go. [0x00767100: 0x0076713E, 0x00767150, 0x007671BC,
-/// 0x007671C2]
-#[test]
-fn a_refused_unselect_lets_nobody_go() {
-    const GAP: &[&str] = &[HERO, "alistair", FREE, "leliana"];
-    #[rustfmt::skip]
-    let cases = [
         Unselect { case: "status 0", status: 0, leader: None, before: START, slot: 2, after: START },
         Unselect { case: "status 1", status: 1, leader: None, before: START, slot: 2, after: START },
         Unselect { case: "status 3", status: 3, leader: None, before: START, slot: 2, after: START },
@@ -450,8 +434,13 @@ fn a_refused_unselect_lets_nobody_go() {
     ];
     for case in cases {
         let (w, chosen, changed) = unselect(&case);
-        assert!(!changed, "{}", case.case);
+        assert_eq!(changed, case.before != case.after, "{}", case.case);
         assert_eq!(chosen, ids(&w, case.after), "{}", case.case);
+        assert!(
+            crate::gui::interface_queues::portraits_told(&w).is_empty(),
+            "{}",
+            case.case
+        );
     }
 }
 
@@ -519,9 +508,9 @@ fn accept(
 }
 
 /// Fixture: the event types Accept queues, and no object.
-const ADD: i32 = PARTYMEMBER_ADDED;
-const DROP: i32 = PARTYMEMBER_DROPPED;
-const CLOSE: i32 = PARTYPICKER_CLOSED;
+const ADD: i32 = 66;
+const DROP: i32 = 67;
+const CLOSE: i32 = 71;
 const NONE: &str = "";
 
 #[rustfmt::skip]
@@ -651,6 +640,40 @@ fn accept_queues_the_dropped_then_the_added_in_slot_order_then_closed() {
     }
 }
 
+/// When Accept is pressed away from camp, the party picker shall let each dropped entry's portrait go, in the offered
+/// order; in camp, none. [ApplyPartyChanges 0x00766C10: IsInCamp 0x0062F250, ReleasePortrait 0x0069F470]
+#[test]
+fn accept_away_from_camp_lets_the_dropped_portraits_go() {
+    for case in accept_cases() {
+        let mut w = accepted(&case);
+        let dropped: Vec<u32> = case
+            .events
+            .iter()
+            .filter(|(kind, _)| *kind == DROP)
+            .map(|&(_, who)| id(&w, who))
+            .collect();
+        let released: Vec<u32> = w.take_told::<PortraitRelease>().iter().map(|r| r.creature).collect();
+        assert_eq!(released, dropped, "{}", case.case);
+    }
+    let case = accept_cases()
+        .into_iter()
+        .find(|case| case.events.iter().any(|(kind, _)| *kind == DROP))
+        .expect("a case that drops");
+    let mut w = picker_world(&POOL);
+    camp(&mut w);
+    w.forget_told::<PortraitRelease>();
+    let mut slots = picker_start(&w).0;
+    for clicked in case.clicks {
+        click(&mut w, &mut slots, clicked);
+    }
+    if let Some(chosen) = case.chosen {
+        slots = ids(&w, chosen);
+    }
+    let offered = picker_offered(&w, &table(case.tags));
+    picker_submit(&mut w, &offered, &slots);
+    assert!(w.take_told::<PortraitRelease>().is_empty(), "in camp");
+}
+
 /// When Accept is pressed, the party picker shall immediately set each offered entry left available to AVAILABLE and
 /// change no other follower's state. [ApplyPartyChanges 0x00766C10: 0x00766E20, 0x00766E64]
 #[test]
@@ -669,63 +692,24 @@ fn accept_makes_the_dropped_available_and_sets_no_other_state() {
     }
 }
 
+/// ApplyPartyChanges (0x00766C10) queues ADDED by slot but never reorders active members.
+/// A later SetFollowerState(1) (0x0063B9A0) calls Add (0x00637560), which appends type-zero
+/// followers. BuildEntries (0x0076C170) still reads the pool in its original order.
 #[test]
-fn accept_keeps_active_order_and_joins_new_followers_when_their_events_run() {
-    use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
-    use crate::world::state::object::ObjectType;
-
-    let mut w = World::default();
-    let hero = w.hero();
-    set_follower_state(&mut w, hero, ACTIVE);
-    let alistair = w.add(
-        ObjectType::Creature,
-        "gen00fl_alistair",
-        "",
-        w.module(),
-        Default::default(),
-    );
-    let morrigan = w.add(
-        ObjectType::Creature,
-        "gen00fl_morrigan",
-        "",
-        w.module(),
-        Default::default(),
-    );
-    let leliana = w.add(
-        ObjectType::Creature,
-        "gen00fl_leliana",
-        "",
-        w.module(),
-        Default::default(),
-    );
-    for f in [alistair, morrigan, leliana] {
-        set_follower_state(&mut w, f, ACTIVE);
-    }
-    assert_eq!(
-        w.party_state().membership.active(),
-        &[hero, alistair, morrigan, leliana]
-    );
-
-    // Swapping two occupied picker slots without changing membership leaves the HUD unchanged.
-    let offered = [alistair, morrigan, leliana];
-    picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
-    assert_eq!(
-        w.party_state().membership.active(),
-        &[hero, alistair, morrigan, leliana]
-    );
-
-    // A follower picked into a gap joins through SetFollowerState, after the retained followers.
+fn submitting_slots_does_not_reorder_existing_or_rejoining_followers() {
+    use crate::game::party::membership::{members, set_follower_state};
+    let mut w = picker_world(&[("alistair", ACTIVE), ("morrigan", ACTIVE), ("leliana", ACTIVE)]);
+    let original = ids(&w, FOUR);
+    let offered = &original[1..];
+    let reordered = ids(&w, &[HERO, "alistair", "leliana", "morrigan"]);
+    picker_submit(&mut w, offered, &reordered);
+    let existing = members(&w);
+    let leliana = id(&w, "leliana");
     set_follower_state(&mut w, leliana, AVAILABLE);
-    assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
-    picker_submit(&mut w, &offered, &[hero, alistair, leliana, morrigan]);
-    assert_eq!(w.party_state().membership.active(), &[hero, alistair, morrigan]);
+    assert_eq!(members(&w), ids(&w, START));
+    picker_submit(&mut w, offered, &reordered);
     set_follower_state(&mut w, leliana, ACTIVE);
-    assert_eq!(
-        w.party_state().membership.active(),
-        &[hero, alistair, morrigan, leliana]
-    );
-
-    // Reopening the picker reflects the HUD, even when the submitted slots differed.
-    let (reopened_chosen, _) = picker_start(&w);
-    assert_eq!(reopened_chosen, vec![hero, alistair, morrigan, leliana]);
+    assert_eq!(existing, original, "before the scripts run");
+    assert_eq!(members(&w), original, "after the script activates the follower");
+    assert_eq!(picker_start(&w).0, original, "reopened");
 }

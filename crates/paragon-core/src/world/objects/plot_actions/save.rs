@@ -7,16 +7,11 @@ impl PlotActions {
     /// flag is set to the saved byte only where the struct has the field (0x41CF, HasField at 0x006FD10E, the setter at
     /// 0x006FD144); `None` leaves it.
     pub fn read_from_save(&mut self, id: i32, state: i32, count: i32, updated: Option<bool>) {
-        self.states.insert(id, state);
-        self.counts.insert(id, count);
-        match updated {
-            Some(true) => {
-                self.updated.insert(id);
-            }
-            Some(false) => {
-                self.updated.remove(&id);
-            }
-            None => {}
+        let Some(a) = self.info_mut(id) else { return };
+        a.state = state;
+        a.count = count;
+        if let Some(updated) = updated {
+            a.updated = updated;
         }
     }
 
@@ -27,14 +22,7 @@ impl PlotActions {
     pub fn saved_army_infos(&self) -> Vec<[i32; 4]> {
         self.table
             .iter()
-            .map(|&(id, _)| {
-                [
-                    id,
-                    self.stored_state(id),
-                    self.stored_count(id),
-                    i32::from(self.updated.contains(&id)),
-                ]
-            })
+            .map(|a| [a.id, a.state, a.count, i32::from(a.updated)])
             .collect()
     }
 
@@ -49,9 +37,7 @@ impl PlotActions {
     /// above 255 comes back as its low byte, which no shipped set is.
     pub fn army_control_read_from_save(&mut self, actions: &[[i32; 4]], enabled: bool, set: i32) {
         for &[id, state, count, updated] in actions {
-            if self.find_army_info_by_id(id).is_some() {
-                self.read_from_save(id, state, count, Some(updated != 0));
-            }
+            self.read_from_save(id, state, count, Some(updated != 0));
         }
         self.enabled = enabled;
         self.set_set(i32::from(set as u8));

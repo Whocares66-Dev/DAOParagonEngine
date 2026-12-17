@@ -20,20 +20,20 @@ mod text;
 pub(super) use inventory::write_back_newly_acquired;
 pub(super) use quickbar::quickbars_update;
 
-/// The party's selection changed (`CCParty::OnSelectionChanged` 0x00637220, which ends by resetting the screens'
-/// selected character, 0x00637430): sent by [`announce_selection_change`] from core's flag, read by [`refresh_tree`].
-#[derive(Message)]
-pub(super) struct SelectionChanged;
-
-/// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
-pub(super) fn announce_selection_change(
-    mut party: ResMut<paragon_core::game::party::PartyData>,
-    mut changed: MessageWriter<SelectionChanged>,
-) {
-    // Consuming the notification flag does not change the party's selection.
-    if party.bypass_change_detection().selection.take_changed() {
-        changed.write(SelectionChanged);
+/// Part of `CCParty::OnSelectionChanged` (0x00637220): its last call, `SetSelectedChar(GetControlledCreatureId())`
+/// (0x0063743A), carried out on the screens' creature for each change the party's observer told (a load's restored
+/// selection's included), in the order told ([`paragon_core::gui::tree::Tree::take_selection_changes`]) and before any
+/// later `SetSelectedChar` of the screens': at the head of the interface's update, for the changes the world's frame
+/// made, so the quickbar half (`quickbars_update`) follows in the same frame; before the screen pause's default
+/// character, for a change a movie's message made. A movie's message takes those made before it itself (`dispatch`).
+pub(super) fn selection_changed(world: &mut World) {
+    if !rules::has_rules(world) {
+        return;
     }
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
+    tree.lock().take_selection_changes(rules::rules_mut(world));
 }
 
 /// What [`refresh_tree`], which reads the rules, leaves for [`refreshed`] to write, in the same system (piped: the read
@@ -75,7 +75,6 @@ impl RefreshCache {
 
 /// The data tree made again from the rules, each frame.
 pub(super) fn refresh_tree(
-    mut selection_changes: MessageReader<SelectionChanged>,
     mut responses_shown: MessageReader<paragon_core::gui::ResponsesShown>,
     tree: Res<SharedTree>,
     world: &World,
@@ -150,6 +149,7 @@ pub(super) fn refresh_tree(
         tree.area.clone_from(&area_names.1);
     }
     tree.game_mode = w.game_mode_controller().mode();
+    tree.gui_finished = tree.game_mode == paragon_core::gui::GameMode::Gui && w.mode_finished();
     tree.paused = w.paused();
     let suppress_pause = world
         .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
@@ -213,17 +213,7 @@ pub(super) fn refresh_tree(
         tree.module_name = module_name.map(str::to_owned);
     }
 
-    let selected = party::refresh(
-        &mut tree,
-        w,
-        &install.0,
-        &talks,
-        &portraits,
-        party,
-        text,
-        items,
-        &mut selection_changes,
-    );
+    let selected = party::refresh(&mut tree, w, &install.0, &talks, &portraits, party, text, items);
     tree.gui_highlights = w.interface().gui_highlights;
     quickbar::refresh(&mut tree, w, &install.0, &talks, selected, slots, items);
     Refreshed {

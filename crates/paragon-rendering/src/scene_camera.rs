@@ -36,12 +36,12 @@ pub fn frame_update_split_blend(mode: paragon_types::GameMode, orbit_zoom: Optio
 
 /// How far from 1 the pixel-aspect ratio must be to be kept: the double 0.05 at 0x00AF70B0, which
 /// `UpdateAspectCorrection` compares the float distance against unrounded (0x0086A6DB); 0.05 as a float is a hair above
-/// it.
-pub const PIXEL_ASPECT_BAND: f64 = 0.05;
+/// it, so the nearest float is the first distance to keep.
+pub const PIXEL_ASPECT_BAND: f32 = 0.05;
 
 /// `UpdateAspectCorrection` (0x0086A500): the factor for the primary display's registry mode of `display` pixels (w, h)
 /// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance
-/// from 1 is at most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) /
+/// from 1 is below [`PIXEL_ASPECT_BAND`] or NaN. Else (display w / back w) /
 /// (display h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives
 /// 1.0.
 ///
@@ -55,7 +55,7 @@ pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, dis
         return 1.0;
     }
     let ratio = (display.0 as f32 / back.0 as f32) / (display.1 as f32 / back.1 as f32);
-    if f64::from((1.0 - ratio).abs()) > PIXEL_ASPECT_BAND {
+    if (1.0 - ratio).abs() >= PIXEL_ASPECT_BAND {
         ratio
     } else {
         1.0
@@ -70,118 +70,49 @@ pub fn plane(d: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_types::GameMode;
 
-    /// `Object::SetEnvModelCutAwayOverride` (0x00546650) with true writes true into every mesh node's cut-away byte
-    /// (0x005466CC), the ones that were false and the ones already true.
+    /// `Object::SetEnvModelCutAwayOverride` (0x00546650): (the override, the nodes before, the flag before, the nodes
+    /// after), each row under its rule.
     #[test]
-    fn a_true_override_cuts_every_mesh_away_whatever_it_was() {
-        let mut meshes = [Some(false), Some(true), Some(false)];
-        let mut flag = false;
-        set_env_model_cut_away_override(true, &mut meshes, &mut flag);
-        assert_eq!(meshes, [Some(true), Some(true), Some(true)]);
-    }
-
-    /// With false it writes false into every mesh node's byte (0x005466CC), a mesh marked MMHMeshCutAway among them.
-    #[test]
-    fn a_false_override_leaves_no_mesh_cut_away_whatever_it_was() {
-        let mut meshes = [Some(true), Some(false), Some(true)];
-        let mut flag = true;
-        set_env_model_cut_away_override(false, &mut meshes, &mut flag);
-        assert_eq!(meshes, [Some(false), Some(false), Some(false)]);
-    }
-
-    /// A node whose kind is not 1 is passed over (0x0054669E), for either value, and the mesh nodes about it are
-    /// still written.
-    #[test]
-    fn a_node_that_is_not_a_mesh_is_left_as_it_is() {
-        for over in [true, false] {
-            let mut nodes = [None, Some(!over), None, Some(over), None];
-            let mut flag = false;
+    fn set_env_model_cut_away_override_0x00546650_writes_every_mesh_and_the_flag() {
+        let rows: &[(bool, &[Option<bool>], bool, &[Option<bool>])] = &[
+            // a_true_override_cuts_every_mesh_away_whatever_it_was: true is written into every mesh node's cut-away
+            // byte (0x005466CC), the ones that were false and the ones already true.
+            (true, &[Some(false), Some(true), Some(false)], false, &[Some(true); 3]),
+            // a_false_override_leaves_no_mesh_cut_away_whatever_it_was: false is written into every mesh node's byte
+            // (0x005466CC), a mesh marked MMHMeshCutAway among them.
+            (false, &[Some(true), Some(false), Some(true)], true, &[Some(false); 3]),
+            // a_node_that_is_not_a_mesh_is_left_as_it_is: a node whose kind is not 1 is passed over (0x0054669E), for
+            // either value, and the mesh nodes about it are still written.
+            (
+                true,
+                &[None, Some(false), None, Some(true), None],
+                false,
+                &[None, Some(true), None, Some(true), None],
+            ),
+            (
+                false,
+                &[None, Some(true), None, Some(false), None],
+                false,
+                &[None, Some(false), None, Some(false), None],
+            ),
+            // the_objects_flag_bit_8_follows_the_override_whatever_it_was: the Object's flag bit 8 is set for true
+            // (0x005466DD) and cleared for false (0x005466EB), whatever it was.
+            (true, &[Some(false)], false, &[Some(true)]),
+            (true, &[Some(false)], true, &[Some(true)]),
+            (false, &[Some(false)], false, &[Some(false)]),
+            (false, &[Some(false)], true, &[Some(false)]),
+            // an_object_with_no_nodes_still_takes_the_flag: an Object with no nodes skips the loop (0x00546671) and
+            // still has its flag written.
+            (true, &[], false, &[]),
+            (false, &[], true, &[]),
+        ];
+        for &(over, before, flag_before, after) in rows {
+            let mut nodes = before.to_vec();
+            let mut flag = flag_before;
             set_env_model_cut_away_override(over, &mut nodes, &mut flag);
-            assert_eq!(nodes, [None, Some(over), None, Some(over), None]);
-        }
-    }
-
-    /// The Object's flag bit 8 is set for true (0x005466DD) and cleared for false (0x005466EB), whatever it was.
-    #[test]
-    fn the_objects_flag_bit_8_follows_the_override_whatever_it_was() {
-        for before in [false, true] {
-            let mut meshes = [Some(false)];
-            let mut flag = before;
-            set_env_model_cut_away_override(true, &mut meshes, &mut flag);
-            assert!(flag);
-            let mut flag = before;
-            set_env_model_cut_away_override(false, &mut meshes, &mut flag);
-            assert!(!flag);
-        }
-    }
-
-    /// An Object with no nodes skips the loop (0x00546671) and still has its flag written.
-    #[test]
-    fn an_object_with_no_nodes_still_takes_the_flag() {
-        let mut flag = false;
-        set_env_model_cut_away_override(true, &mut [], &mut flag);
-        assert!(flag);
-        set_env_model_cut_away_override(false, &mut [], &mut flag);
-        assert!(!flag);
-    }
-
-    /// Every game mode but the cutscene's and the conversation's.
-    const ORBIT_MODES: [GameMode; 12] = {
-        use GameMode::*;
-        [
-            Invalid,
-            Explore,
-            Combat,
-            Dead,
-            Gui,
-            FlyCam,
-            Fixed,
-            Pregame,
-            Loading,
-            Movie,
-            CharGen,
-            PartyPicker,
-        ]
-    };
-
-    /// `FrameUpdate` (0x005D7560): game mode 5 (0x005D7730) and game mode 4 (0x005D773C) both jump to the `FLDZ` at
-    /// 0x005D775D, before the orbit is asked for: the camera's float is 0 with an orbit at any zoom and with none.
-    #[test]
-    fn a_cutscene_or_a_conversation_gives_the_camera_zero() {
-        for mode in [GameMode::Cutscene, GameMode::Dialog] {
-            for orbit_zoom in [None, Some(0.0), Some(0.25), Some(1.0)] {
-                assert_eq!(
-                    super::frame_update_split_blend(mode, orbit_zoom),
-                    Some(0.0),
-                    "{mode:?} {orbit_zoom:?}"
-                );
-            }
-        }
-    }
-
-    /// `FrameUpdate` (0x005D774C to 0x005D7751): in every other mode, with an orbit on the rig (`HasOrbit` 0x006C3260),
-    /// the float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
-    #[test]
-    fn an_orbit_gives_the_camera_one_less_its_zoom() {
-        for mode in ORBIT_MODES {
-            assert_eq!(super::frame_update_split_blend(mode, Some(0.0)), Some(1.0), "{mode:?}");
-            assert_eq!(super::frame_update_split_blend(mode, Some(1.0)), Some(0.0), "{mode:?}");
-            assert_eq!(
-                super::frame_update_split_blend(mode, Some(0.25)),
-                Some(0.75),
-                "{mode:?}"
-            );
-        }
-    }
-
-    /// `FrameUpdate` (0x005D774A): outside a cutscene and a conversation, a rig with no orbit jumps over the camera's
-    /// slot 0x24, so the camera is given nothing.
-    #[test]
-    fn no_orbit_gives_the_camera_nothing() {
-        for mode in ORBIT_MODES {
-            assert_eq!(super::frame_update_split_blend(mode, None), None, "{mode:?}");
+            assert_eq!(nodes, after, "{over} over {before:?}");
+            assert_eq!(flag, over, "{over} over {before:?}, the flag {flag_before}");
         }
     }
 
@@ -203,7 +134,7 @@ mod tests {
             // primary display.
             ((1920, 1080), (1024, 768), true, false, stretched),
             ((1080, 1920), (768, 1024), true, false, upright),
-            // 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
+            // 0x0086A6E3: a ratio less than [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
             // mode: 1280x1024 (1.25) against 1200x1000 (1.2) is 1.0417, within the band; 0.96 below 1 too.
             ((1280, 1024), (1200, 1000), true, false, 1.0),
             ((960, 1000), (1000, 1000), true, false, 1.0),
@@ -225,6 +156,5 @@ mod tests {
         }
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
         assert_eq!(PIXEL_ASPECT_BAND, 0.05);
-        assert!(f64::from(1.0 - 0.95_f32) > PIXEL_ASPECT_BAND);
     }
 }

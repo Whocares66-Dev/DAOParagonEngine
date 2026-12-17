@@ -1,4 +1,3 @@
-use super::pose::HACKED_POSE_RATE;
 use super::*;
 use crate::conversation::cutscene::actor_realign::Realign;
 
@@ -174,47 +173,25 @@ fn update_follower_ani_hack_0x007d6140_leaves_the_look_at_flags() {
     assert!(r.offset && !r.start);
 }
 
-/// `ApplyFollowerAniHack` (0x007E33C0): a stripped actor has no pose and none before (+0x454, +0x458 = -1,
-/// 0x007E360C, 0x007E3612), and its entering and transition clips are emptied (0x007E366B, 0x007E367B).
+/// ApplyFollowerAniHack (0x007E33C0) strips the pose and restores unit speed before the next bind.
 #[test]
-fn apply_follower_ani_hack_0x007e33c0_clears_the_poses_and_the_clips() {
+fn stripping_the_pose_keeps_the_loop_offset_and_prevents_a_transition() {
     let mut timer = posed_timer();
     timer.strip();
     assert_eq!((timer.pose, timer.previous), (None, None));
     assert_eq!((timer.entering_clip(), timer.transition_clip()), (None, None));
-}
 
-/// `ApplyFollowerAniHack` (0x007E33C0): the length (+0x4D0) and start (+0x4D8) are 0 and the rate (+0x4D4) 1.0,
-/// whatever the file's PoseSpeed (0x007E3680-0x007E3690).
-#[test]
-fn apply_follower_ani_hack_0x007e33c0_zeroes_the_length_and_start_and_plays_at_rate_one() {
-    let mut timer = posed_timer();
-    timer.strip();
-    assert_eq!((timer.length, timer.start, timer.rate), (0.0, 0.0, HACKED_POSE_RATE));
-}
+    assert_eq!(
+        (timer.length, timer.start, timer.rate, timer.offset),
+        (0.0, 0.0, 1.0, 3.0)
+    );
 
-/// `ApplyFollowerAniHack` (0x007E33C0) sets +0x4DF (0x007E345C), so the bind's `UpdatePoseTransition` (0x007CE490,
-/// the test at 0x007CE4E4) names no entering or transition clip and leaves the length, the start and the record's
-/// time, even where the record's pose differs.
-#[test]
-fn apply_follower_ani_hack_0x007e33c0_marks_the_actor_so_the_bind_names_no_transition() {
-    let mut timer = posed_timer();
-    timer.strip();
     assert!(timer.stripped);
     let mut record = PoseRecord { pose: 7, time: 5.0 };
     timer.update_pose_transition(Some(&mut record));
     assert!(!timer.entering && !timer.transition);
     assert_eq!((timer.length, timer.start), (0.0, 0.0));
     assert_eq!(record, PoseRecord { pose: -1, time: 5.0 });
-}
-
-/// `ApplyFollowerAniHack` (0x007E33C0) does not write the loop's offset (+0x4CC): the participant's last loop time
-/// stands.
-#[test]
-fn apply_follower_ani_hack_0x007e33c0_keeps_the_loop_offset() {
-    let mut timer = posed_timer();
-    timer.strip();
-    assert_eq!(timer.offset, 3.0);
 }
 
 /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that

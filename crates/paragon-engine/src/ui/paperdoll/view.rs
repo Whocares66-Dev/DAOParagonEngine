@@ -320,7 +320,7 @@ pub(super) fn paperdoll(
     // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.
     let pose = Pose {
         pitch: 0.0,
-        rotation: stage.yaw(),
+        rotation: stage.orientation.yaw(),
         distance: 0.0,
         z: 0.0,
         x: 0.0,

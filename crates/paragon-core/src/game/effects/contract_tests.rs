@@ -569,9 +569,16 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
 // 0x007A1800, `age_effects`), or the frame's pass, every holder's update the frame reaches and then every death's step
 // (`expire_effects`).
 
-/// The holder's update: what the scripts printed.
+/// The holder's update, its `ObjectTimer` read at its head (`ObjectTimer::Update` 0x006FA1D0) where it runs: what the
+/// scripts printed.
 fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
-    rule(w, data, |f| crate::game::effects::age::age_effects(&mut f.game, holder)).1
+    rule(w, data, |f| {
+        if crate::game::creature_update::object_updates(f.game.world, holder) {
+            f.game.world.update_object_timer(holder);
+        }
+        crate::game::effects::age::age_effects(&mut f.game, holder);
+    })
+    .1
 }
 
 /// The frame's pass: what the scripts printed.

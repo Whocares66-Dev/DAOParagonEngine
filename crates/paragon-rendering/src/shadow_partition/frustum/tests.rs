@@ -170,31 +170,34 @@ fn the_way_is_made_unit_first() {
 #[test]
 fn a_way_within_the_limit_is_kept() {
     let going = Vec3::new(0.2, -0.3, 1.0).normalized();
-    assert!(going.z.acos() < STEEPEST);
+
     let [_, _, toward] = set_light_direction(going);
     assert!((-toward - going).length() < 1e-6, "{toward:?}");
     // Just inside the limit on the other side of x.
-    let just = Vec3::new((STEEPEST - 0.01).sin(), 0.0, (STEEPEST - 0.01).cos());
+    let just = Vec3::new(0.59_f32.sin(), 0.0, 0.59_f32.cos());
     let [_, _, toward] = set_light_direction(just);
     assert!((-toward - just.normalized()).length() < 1e-6, "{toward:?}");
 }
 
-/// 0x00452B58 to 0x00452B86: the second row is (1, 0, 0) x d made unit, (0, -d.z, d.y) normalised.
+/// 0x00452B58..0x00452BE0 fixes the handedness of both rows, before and after the slope limit.
 #[test]
-fn the_second_row_is_x_cross_the_way() {
-    let [_, a, toward] = set_light_direction(Vec3::new(0.3, -0.2, 0.9));
-    let d = -toward;
-    let expected = Vec3::new(0.0, -d.z, d.y).normalized();
-    assert!((a - expected).length() < 1e-6, "{a:?} against {expected:?}");
-}
-
-/// 0x00452B8B to 0x00452BE0: the first row is d x the second, made unit.
-#[test]
-fn the_first_row_is_the_way_cross_the_second() {
-    let [b, a, toward] = set_light_direction(Vec3::new(-0.4, 0.5, -0.7));
-    let d = -toward;
-    let expected = d.cross(a).normalized();
-    assert!((b - expected).length() < 1e-6, "{b:?} against {expected:?}");
+fn light_frame_has_the_games_handedness() {
+    for (going, first, second) in [
+        (
+            Vec3::new(0.3, -0.2, 0.9),
+            Vec3::new(0.9509234, 0.067124, -0.302058),
+            Vec3::new(0.0, -0.97618705, -0.21693046),
+        ),
+        (
+            Vec3::new(-0.4, 0.5, -0.7),
+            Vec3::new(0.9184806, 0.21284257, -0.33330384),
+            Vec3::new(0.0, 0.8428128, 0.5382069),
+        ),
+    ] {
+        let [b, a, _] = set_light_direction(going);
+        assert!((b - first).length() < 1e-6, "{b:?}");
+        assert!((a - second).length() < 1e-6, "{a:?}");
+    }
 }
 
 /// 0x00452BED to 0x00452C50: the rows are b, a and -d, each unit and each at right angles to the others.
@@ -225,7 +228,7 @@ fn a_low_sun_is_held_steeper() {
     let going = Vec3::new(10f32.to_radians().cos(), 0.0, -10f32.to_radians().sin());
     let [_, _, toward] = set_light_direction(going);
     let d = -toward;
-    let expected = Vec3::new(going.x, 0.0, -0.6f32.cos()).normalized();
+    let expected = Vec3::new(0.7664337, 0.0, -0.6423234);
     assert!((d - expected).length() < 1e-5, "{d:?} against {expected:?}");
     // About 50 degrees from straight down, not 80.
     let from_down = 180.0 - d.z.acos().to_degrees();
@@ -238,7 +241,7 @@ fn a_low_sun_is_held_steeper() {
 #[test]
 fn a_way_with_no_length_is_normalizeds_x_axis_and_straight_down_keeps_its_frame() {
     let [_, _, toward] = set_light_direction(Vec3::ZERO);
-    let held = Vec3::new(1.0, 0.0, -STEEPEST.cos()).normalized();
+    let held = Vec3::new(0.7712462, 0.0, -0.63653696);
     assert!((-toward - held).length() < 1e-6, "{toward:?}");
     // Straight down has no x or y to keep, so held and made unit again it is straight down still; its second row is
     // (1, 0, 0) x (0, 0, -1) = (0, 1, 0).

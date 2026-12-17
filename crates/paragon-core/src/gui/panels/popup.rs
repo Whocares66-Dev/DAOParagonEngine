@@ -11,6 +11,8 @@ pub use callbacks::{
 };
 pub use layer::{ATTRIBUTES, PopupData, reset_popup_layer, show_popup_layer, unset};
 
+use crate::gui::full_screen::Screen;
+use crate::gui::tree::Tree;
 use crate::gui::{GameMode, Interface, Popup};
 
 impl Interface {
@@ -33,14 +35,16 @@ impl Interface {
 
     /// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer
     /// waiting but up (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none,
-    /// nothing (false).
-    pub fn show_pending_dialog_box(&mut self, mode: GameMode) -> Option<PendingShown<Popup>> {
+    /// nothing. The host fills the movie and sends `ShowDialogBoxMessage` with the returned data.
+    pub fn show_pending_dialog_box(&mut self, tree: &mut Tree, mode: GameMode) -> Option<Popup> {
         let shown = self.popup_pending.take()?;
         self.popup_up = true;
-        Some(PendingShown {
-            shown,
-            switch_to_gui: needs_gui_mode(mode),
-        })
+        tree.popup = true;
+        // GameModeGUI::SetScreen(0x1E) at 0x0060BB06. The stack requests GUI mode on the next follow.
+        if needs_gui_mode(mode) {
+            tree.full_screens.show_only(Screen::PopupLayer);
+        }
+        Some(shown)
     }
 }
 
@@ -54,16 +58,6 @@ pub fn shows_pending(mode: GameMode) -> bool {
 fn needs_gui_mode(mode: GameMode) -> bool {
     use GameMode::*;
     !matches!(mode, Gui | Pregame | CharGen | Dead)
-}
-
-/// A waiting box taken to be shown by [`Interface::show_pending_dialog_box`].
-#[derive(Debug, PartialEq, Eq)]
-pub struct PendingShown<T> {
-    /// The box, for the show (`ShowDialogBoxMessage`, sent at 0x0060BB2A).
-    pub shown: T,
-    /// The mode was none of those `needs_gui_mode` spares: the show switches to the GUI mode with PopupLayer its screen
-    /// (`SetGameMode(3)` 0x0060BAEA, `GameModeGUI::SetScreen(0x1E)` 0x0060BB06).
-    pub switch_to_gui: bool,
 }
 
 /// A box's buttons (`PopupData`'s four labels at +0x28 and four callbacks at +0xC8): the count stops at 4

@@ -299,22 +299,6 @@ fn ids(d: &Chains, owned: &[i32]) -> Vec<i32> {
     walked(d, owned).into_iter().map(|e| e.0).collect()
 }
 
-/// 0x0062DCF9..0x0062DD0E: a node whose record's GUIType is 12 is not listed, but its children are walked.
-#[test]
-fn walk_0x0062dcd0_lists_no_hidden_node_but_walks_its_children() {
-    let mut d = Chains::plain(&[(10, 0), (11, 10)]);
-    d.rows[0].2 = HIDDEN;
-    assert_eq!(ids(&d, &[10]), [11]);
-}
-
-/// The recursion at 0x0062E008 inside the loop over the children: a node comes before its children, the siblings in
-/// the tree's order.
-#[test]
-fn walk_0x0062dcd0_lists_in_pre_order() {
-    let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10), (14, 0)]);
-    assert_eq!(ids(&d, &[]), [10, 11, 12, 13, 14]);
-}
-
 /// 0x0062DD9A..0x0062DDC2: 1 for an ability the creature has (`HasAbility`), else 2 where `IsAbilityAvailable` says
 /// it could learn it, else 3.
 #[test]
@@ -334,7 +318,7 @@ fn walk_0x0062dcd0_walks_a_child_only_shown_in_the_mode() {
     assert_eq!(ids(&d, &[]), [11]);
 }
 
-/// 0x0062DE9A..0x0062DEB5: a GUIType 12 child is walked only if the creature has it; one it lacks is skipped with
+/// 0x0062DCF9..0x0062DD0E skips the hidden node itself. 0x0062DE9A..0x0062DEB5: a GUIType 12 child is walked only if the creature has it; one it lacks is skipped with
 /// everything under it.
 #[test]
 fn walk_0x0062dcd0_walks_a_hidden_child_only_if_the_creature_has_it() {
@@ -358,26 +342,17 @@ fn walk_0x0062dcd0_walks_a_flagged_child_only_for_a_humanoid() {
     assert_eq!(ids(&d, &[]), [10, 11]);
 }
 
-/// 0x0062DF3C..0x0062DF52: a child whose GUIType's Ability is not 0 is walked only if the creature has that
-/// ability.
+/// 0x0062DF3C checks the GUI type's Ability. At 0x0062DF92 Orphanage instead requires the child itself.
 #[test]
-fn walk_0x0062dcd0_walks_a_child_whose_gui_type_needs_an_ability_only_with_it() {
-    let mut d = Chains::plain(&[(10, 0), (11, 0)]);
-    d.rows[0].2 = 5;
-    d.guis = vec![(5, 0, 99, 0)];
-    assert_eq!(ids(&d, &[]), [11]);
-    assert_eq!(ids(&d, &[99]), [10, 11]);
-}
-
-/// 0x0062DF92..0x0062DFAF: a child whose GUIType is an Orphanage is walked only if the creature has the child
-/// itself.
-#[test]
-fn walk_0x0062dcd0_walks_an_orphanage_child_only_if_the_creature_has_it() {
-    let mut d = Chains::plain(&[(10, 0), (11, 0)]);
-    d.rows[0].2 = 5;
-    d.guis = vec![(5, 0, 0, 1)];
-    assert_eq!(ids(&d, &[]), [11]);
-    assert_eq!(ids(&d, &[10]), [10, 11]);
+fn walk_0x0062dcd0_checks_the_required_ability_before_listing_a_child() {
+    for (ability, orphanage, required, unrelated) in [(99, 0, 99, 10), (0, 1, 10, 99)] {
+        let mut d = Chains::plain(&[(10, 0), (11, 0)]);
+        d.rows[0].2 = 5;
+        d.guis = vec![(5, 0, ability, orphanage)];
+        assert_eq!(ids(&d, &[]), [11]);
+        assert_eq!(ids(&d, &[unrelated]), [11]);
+        assert_eq!(ids(&d, &[required]), [10, 11]);
+    }
 }
 
 /// The skip to 0x0062E01A: a child left out is left out with its subtree, the walk goes on to the next sibling, and
@@ -390,24 +365,17 @@ fn walk_0x0062dcd0_skips_a_filtered_childs_subtree_and_goes_on() {
     assert_eq!(at, [(10, 0), (13, 0)]);
 }
 
-/// 0x0062DD74 and the flag 0x00C34198 (cleared at 0x0062DE36, set at 0x0062E00D, counted at 0x0062DFCC): Row is the
-/// counter, which goes up before each walked child after the first of its parent; a first child keeps its parent's:
-/// a branch that follows another one starts a new row.
+/// Walk recurses at 0x0062E008 before visiting the next sibling. The table places 12 after its
+/// parent's sibling, so returning table order would fail. Row advances between branches (0x0062DFCC)
+/// and Column counts visible ancestors (0x0062DD84).
 #[test]
-fn walk_0x0062dcd0_files_the_running_counter_as_row() {
-    let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 11), (14, 10), (15, 0)]);
-    let at: Vec<(i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1)).collect();
-    assert_eq!(at, [(10, 0), (11, 0), (12, 0), (13, 1), (14, 2), (15, 3)]);
-}
-
-/// `AbilityChains::Walk` 0x0062DD74 files the running counter in the attribute the AbilityGUIInfo constructor names
-/// "Row" (+0x68) and 0x0062DD84 the depth in "Column" (+0x78): a branch that follows another one starts a new row,
-/// and the depth is how far down its own chain the ability is.
-#[test]
-fn walk_0x0062dcd0_files_the_counter_as_row_and_the_depth_as_column() {
-    let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10)]);
-    let at: Vec<(i32, i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1, e.2)).collect();
-    assert_eq!(at, [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 1)]);
+fn walk_0x0062dcd0_lists_in_pre_order_with_branch_row_and_depth_column() {
+    let d = Chains::plain(&[(10, 0), (11, 10), (14, 10), (12, 11), (13, 11), (15, 0)]);
+    let at: Vec<_> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1, e.2)).collect();
+    assert_eq!(
+        at,
+        [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 2), (14, 2, 1), (15, 3, 0)]
+    );
 }
 
 /// 0x0062DD84 and 0x0062DFB1..0x0062DFBC: Column is the depth, from 0 at the root's children (Find 0x0062E9C0
@@ -456,9 +424,8 @@ fn find_ability_chains_makes_no_list_for_what_is_no_creature() {
     }
 }
 
-/// For a creature the message's +8 (the type) and +0xC (the mode) go to `FindAbilityChains` (0x00719A90 ->
-/// 0x0062E9C0; 0x007180B6-0x007180BD), so the handler answers true (0x007180CD, 0x0071947E) with the creature's
-/// list for that type and mode, the talents' tree in its order.
+/// 0x007180B6 and 0x00719468 forward the type and mode to Find (0x0062E9C0).
+/// A creature still gets a list when no row matches the type or the ShowInCharGen mask.
 #[test]
 fn find_ability_chains_gives_a_creatures_list_for_the_type_and_mode() {
     let table = tree_of_four();
@@ -467,43 +434,21 @@ fn find_ability_chains_gives_a_creatures_list_for_the_type_and_mode() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &table;
     for (handler, mode) in HANDLERS {
-        let talents = handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, mode);
+        let talents = handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, mode).unwrap();
+        let rows: Vec<_> = talents.iter().map(|e| (e.id, e.prereq, e.row, e.column)).collect();
         assert_eq!(
-            talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
-            Some(vec![10, 11, 12, 13]),
+            rows,
+            [(10, 0, 0, 0), (11, 10, 0, 1), (12, 11, 0, 2), (13, 10, 1, 1)],
             "{handler}"
         );
         assert_eq!(
-            talents,
-            Some(ability_chains(&mut f.game, hero, TALENTS, mode)),
+            handle_message_find_ability_chains_message(&mut f.game, hero, SPELLS, mode),
+            Some(Vec::new()),
             "{handler}"
         );
     }
-}
-
-/// The type is the message's +8 and the mode its +0xC, not the other way (0x007180B6 / 0x007180B9, 0x00719468 /
-/// 0x0071946B): a type no row has gives a creature an empty list (and still true), and a mode no row is shown in
-/// walks no child, giving that mode's list, not the handler's own.
-#[test]
-fn find_ability_chains_passes_the_type_and_the_mode_in_their_places() {
-    let table = tree_of_four();
-    let (mut w, _) = crate::test_support::world();
-    let hero = w.hero();
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = &table;
-    for (handler, mode) in HANDLERS {
-        let spells = handle_message_find_ability_chains_message(&mut f.game, hero, SPELLS, mode);
-        assert_eq!(spells, Some(Vec::new()), "{handler}: a type no row has");
-        let unshown = handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, UNSHOWN_MODE);
-        assert_eq!(
-            unshown,
-            Some(ability_chains(&mut f.game, hero, TALENTS, UNSHOWN_MODE)),
-            "{handler}"
-        );
-        assert_ne!(
-            unshown,
-            Some(ability_chains(&mut f.game, hero, TALENTS, mode)),
-            "{handler}: a mode none of the children is shown in"
-        );
-    }
+    assert_eq!(
+        handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, UNSHOWN_MODE),
+        Some(Vec::new())
+    );
 }

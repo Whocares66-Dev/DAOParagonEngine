@@ -115,9 +115,6 @@ pub struct Playing {
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
-    /// The cut's load has been given to the renderer's state (its shadow range and level frame effects;
-    /// `drive_render_state`).
-    pub(super) render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
     pub(super) frame_effects: Vec<paragon_core::rendering::frame_effects::cut_actions::CutEffect>,
     /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from

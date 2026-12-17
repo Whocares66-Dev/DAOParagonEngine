@@ -66,7 +66,6 @@ fn set_local_effect_0x00657800_an_id_not_found_stores_nothing() {
     let (mut w, area) = world();
     w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let unknown = 0x0012_3456;
-    assert!(w.get(unknown).is_none());
     assert_eq!(set(&mut w, unknown, "E", &effect_value(effect())), [I(7)]);
     assert!(w.get(unknown).is_none());
     for id in w.ids() {

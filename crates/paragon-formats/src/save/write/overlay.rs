@@ -78,6 +78,12 @@ impl IdAlloc {
 
     fn new(save: &Save, base: &Save) -> Self {
         let mut last_id = save.last_object_id().max(base.last_object_id());
+        for map in &save.campaign.world_map_maps {
+            Self::bump_opt(&mut last_id, map.id);
+            for &id in &map.pin_ids {
+                Self::bump_opt(&mut last_id, id);
+            }
+        }
         if let Some(h) = &save.hero {
             Self::scan_creature(&mut last_id, h);
         }
@@ -221,7 +227,7 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         subitems: i.subitems.clone(),
         crafting_recipe: overlay_opt(base.map(|b| b.crafting_recipe), i.crafting_recipe, 0),
         droppable: overlay_opt(base.map(|b| b.droppable), i.droppable, false),
-        damaged: overlay_opt(base.map(|b| b.damaged), i.damaged, false),
+        damaged: overlay_opt(base.map(|b| b.damaged), i.damaged, 0),
         irremovable: overlay_opt(base.map(|b| b.irremovable), i.irremovable, false),
         indestructible: overlay_opt(base.map(|b| b.indestructible), i.indestructible, false),
         stealable: overlay_opt(base.map(|b| b.stealable), i.stealable, false),
@@ -334,6 +340,25 @@ fn overlay_creature(
         time_since_death: c.time_since_death,
         body_bag_id: overlay_no_object(hb, base.and_then(|b| b.body_bag_id), c.body_bag_id),
         stealth: overlay_opt(base.map(|b| b.stealth), c.stealth, 0),
+        ghost: c.ghost.or_else(|| base.and_then(|b| b.ghost)),
+        is_statue: c.is_statue.or_else(|| base.and_then(|b| b.is_statue)),
+        treasure_category: c.treasure_category.or_else(|| base.and_then(|b| b.treasure_category)),
+        can_change_equipment: c
+            .can_change_equipment
+            .or_else(|| base.and_then(|b| b.can_change_equipment)),
+        show_as_ally_on_map: c
+            .show_as_ally_on_map
+            .or_else(|| base.and_then(|b| b.show_as_ally_on_map)),
+        minimized_skill_headers: overlay_opt_vec(
+            hb,
+            base.and_then(|b| b.minimized_skill_headers.as_ref()),
+            c.minimized_skill_headers.as_ref(),
+        ),
+        minimized_talent_headers: overlay_opt_vec(
+            hb,
+            base.and_then(|b| b.minimized_talent_headers.as_ref()),
+            c.minimized_talent_headers.as_ref(),
+        ),
         items_scaled: overlay_opt(base.map(|b| b.items_scaled), c.items_scaled, false),
         can_level_up: overlay_opt(base.map(|b| b.can_level_up), c.can_level_up, 0),
         controllable: overlay_opt(base.map(|b| b.controllable), c.controllable, false),
@@ -381,10 +406,17 @@ fn overlay_creature(
             alloc,
         ),
         money: overlay_opt(base.map(|b| b.money), c.money, 0),
+        max_items: c.max_items,
+        recipes: overlay_opt_vec(hb, base.and_then(|b| b.recipes.as_ref()), c.recipes.as_ref()),
         effects: overlay_effects(&c.effects, base.map_or(&[], |b| b.effects.as_slice())),
         vars: c.vars.clone(),
         morph: c.morph.clone(),
         sound_set: overlay_str(hb, base.and_then(|b| b.sound_set.as_ref()), c.sound_set.as_ref()),
+        default_sound_set: overlay_str(
+            hb,
+            base.and_then(|b| b.default_sound_set.as_ref()),
+            c.default_sound_set.as_ref(),
+        ),
         class_ranks: overlay_opt_vec(hb, base.and_then(|b| b.class_ranks.as_ref()), c.class_ranks.as_ref()),
         commands: c.commands.clone(),
         current_command: c.current_command.clone(),
@@ -410,12 +442,12 @@ fn overlay_quests(list: &[SavedQuest], base: &[SavedQuest]) -> Vec<SavedQuest> {
 
 fn overlay_campaign(c: &SavedCampaign, base: &SavedCampaign) -> SavedCampaign {
     let mut world_map_pin_names = c.world_map_pin_names.clone();
-    for (m, t, sr) in &base.world_map_pin_names {
-        if *sr == NO_STRREF
+    for (m, t, name) in &base.world_map_pin_names {
+        if name.strref == NO_STRREF
             && c.world_map_pins.iter().any(|(pm, pt, _)| pm == m && pt == t)
             && !world_map_pin_names.iter().any(|(nm, nt, _)| nm == m && nt == t)
         {
-            world_map_pin_names.push((m.clone(), t.clone(), *sr));
+            world_map_pin_names.push((m.clone(), t.clone(), name.clone()));
         }
     }
     SavedCampaign {
@@ -1133,6 +1165,11 @@ mod tests {
             }],
         );
         let first = linked.write_original(&blank_bytes).expect("linked written");
+        // A writer that always outputs NO_OBJECT would also appear to clear all three links.
+        let original = Save::parse(&first.bytes).unwrap();
+        assert_eq!(original.hero.unwrap().body_bag_id, Some(202));
+        assert_eq!(original.areas[0].creatures[0].body_bag_id, Some(202));
+        assert_eq!(original.areas[0].placeables[0].lootable_object, Some(201));
 
         let mut cleared = linked;
         cleared.hero.as_mut().unwrap().body_bag_id = None;

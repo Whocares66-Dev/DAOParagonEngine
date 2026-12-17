@@ -230,10 +230,10 @@ impl FrameEffects {
         self.detail
     }
 
-    /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370), given the two options as they now
+    /// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370), given the two frame options as they now
     /// stand: a changed `EnableFrameBufferEffects` is stored as the option (0x005E1A23), a changed
     /// `GraphicsDetailLevel` through `SetGraphicsDetailLevel` (0x00458ED3). True where either was stored.
-    pub fn apply_changed_options(&mut self, on: bool, detail: i32) -> bool {
+    pub fn store_settings(&mut self, on: bool, detail: i32) -> bool {
         if on == self.on && detail == self.detail {
             return false;
         }
@@ -291,9 +291,14 @@ impl FrameEffects {
 
     /// `Renderer::CacheFrameParameters` (0x00455D50) with a scene camera: its far plane is `scene_focalplane`; Paragon
     /// keeps its near plane beside it for its depth of field. A frame with no camera leaves both.
-    pub fn cache_camera(&mut self, near: f32, far: f32) {
+    /// Returns whether the host needs to publish changed parameters.
+    pub fn cache_camera(&mut self, near: f32, far: f32) -> bool {
+        if self.engine.near.to_bits() == near.to_bits() && self.engine.focal_plane.to_bits() == far.to_bits() {
+            return false;
+        }
         self.engine.near = near;
         self.engine.focal_plane = far;
+        true
     }
 
     /// The scene's focal plane as last cached.
@@ -452,7 +457,6 @@ mod tests {
                     })
                 };
                 file.steps = vec![
-                    draw(0, vec![Source::Vector(0)]),
                     draw(0, vec![Source::Literal(1.0), Source::Vector(0)]),
                     draw(
                         1,
@@ -466,7 +470,6 @@ mod tests {
                             .map(Source::Runtime)
                             .to_vec(),
                     ),
-                    draw(3, vec![Source::Literal(9.0)]),
                 ];
                 return Some(Arc::new(file));
             }
@@ -534,37 +537,31 @@ mod tests {
             PlannedStep::Copy { .. } => panic!("a draw"),
         };
         let literal = PlannedValue::Literal;
-        assert_eq!(values(&e), [literal(0.0), literal(FOCAL_PLANE_AT_START), literal(0.0)]);
+        assert_eq!(values(&e), [literal(0.0), literal(1000.0), literal(0.0)]);
         e.begin_frame(0.5, false);
         e.begin_frame(0.25, true);
         e.cache_camera(0.1, 300.0);
         assert_eq!(values(&e), [literal(0.75), literal(300.0), literal(0.5)]);
-        assert_eq!(e.active_semantic_literals::<3>(|s| s == 0), Some([0.75, 300.0, 0.5]));
-        assert_eq!(e.active_semantic_literals::<3>(|s| s == 1), None);
     }
 
     #[test]
-    fn literal_prefix_keeps_the_last_complete_match_and_defers_dimensions() {
+    fn frame_plan_expands_vectors_and_defers_dimensions() {
         use PlannedValue::{Height, TargetHeight, TargetWidth, Width};
         let mut e = FrameEffects::default();
         e.load_named_by_material("prefix", &mut Files);
-        assert_eq!(e.active_semantic_literals::<0>(|s| s == 1), Some([]));
-        assert_eq!(e.active_semantic_literals::<0>(|s| s == 4), None);
-        assert_eq!(e.active_semantic_literals::<3>(|_| true), Some([1.0, 2.0, 3.0]));
-        assert_eq!(e.active_semantic_literals::<1>(|_| true), Some([9.0]));
-        assert_eq!(e.active_semantic_literals::<1>(|s| s == 1 || s == 2), None);
-        assert_eq!(e.active_semantic_literals::<2>(|s| s == 3), None);
-        let effect = e.running().next().unwrap();
-        let inputs = [Source::Vector(0), Source::Float(usize::MAX)];
-        assert_eq!(e.literal_prefix::<2>(effect, &inputs), Some([2.0, 3.0]));
         let plan = e.plan();
-        let [PlannedStep::Draw(target), PlannedStep::Draw(back)] = &plan.steps[2..4] else {
+        let PlannedStep::Draw(mixed) = &plan.steps[0] else {
+            panic!("expected a literal and a vector");
+        };
+        assert_eq!(mixed.values, [1.0, 2.0, 3.0, 4.0, 5.0].map(PlannedValue::Literal));
+        let [PlannedStep::Draw(target), PlannedStep::Draw(back)] = &plan.steps[1..3] else {
             panic!("expected dimension draws");
         };
         assert_eq!(target.values, [TargetWidth("half".into()), TargetHeight("half".into())]);
         assert_eq!(back.values, [Width, Height]);
     }
 
+    /// 0x0052AE80 accumulates seconds as a double. ProvideFloatParameter 0x004F88C0 narrows at draw time.
     #[test]
     fn application_time_is_narrowed_only_after_accumulation() {
         let mut e = FrameEffects::default();
@@ -578,9 +575,5 @@ mod tests {
             panic!()
         };
         assert_eq!(draw.values[2], PlannedValue::Literal(expected));
-        assert_eq!(
-            e.active_semantic_literals::<3>(|_| true).unwrap()[2].to_bits(),
-            expected.to_bits()
-        );
     }
 }

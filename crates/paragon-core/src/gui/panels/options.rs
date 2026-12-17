@@ -131,11 +131,6 @@ pub struct Options {
     kept_generation: u64,
 }
 
-/// script.ldf's `EVENT_TYPE_OPTIONS_CHANGED`: `HandleMessage_CommitOptionsMessage` builds it with 0x60 (the store into
-/// the event's type at 0x005E6BFE).
-#[cfg(test)]
-const OPTIONS_CHANGED: i32 = options_changed::KIND;
-
 /// The module is told of an OK on the Options screen (`CClientOptions::HandleMessage_CommitOptionsMessage` 0x005E6B60,
 /// after the save and `ApplyChangedOptions`): with a module (`GetModule` 0x005D4FC0, tested at 0x005E6BA2), an
 /// OPTIONS_CHANGED event of the module's own making is queued to the module with no delay (`AddEventDeltaTime(0, 0,
@@ -147,8 +142,8 @@ pub fn raise_options_changed(world: &mut World) {
     if world.get(module).is_none() {
         return;
     }
-    let event = options_changed::commit_options(module);
-    world.add_event_now(event.target, event);
+    let event = crate::scripting::events::EventData::from_creator(options_changed::KIND, module);
+    world.add_event_now(module, event);
 }
 
 /// The client options a script's getter or a rule reads at its call, each the engine's one options object's attribute
@@ -229,7 +224,8 @@ impl Options {
     /// save (`SaveToDragonAgeIni` 0x005E6280, called at 0x005E6B89, which applies the screen's choices), then
     /// `ApplyChangedOptions` (0x005E1370, called at 0x005E6B90) against the options as last kept, whose display part is
     /// [`Self::changed_display`] (the change it asks for is held for the app, [`Self::take_display_change`]), then
-    /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). Paragon's file's text is answered.
+    /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). The host calls
+    /// [`raise_options_changed`] after applying these values. Paragon's file's text is answered.
     pub fn commit_options_message(&mut self) -> String {
         self.apply_video_selections();
         let text = self.ini_text();
@@ -319,6 +315,19 @@ impl Options {
 
     pub fn difficulty(&self) -> i32 {
         self.number("GameOptions.DifficultyLevel") as i32
+    }
+
+    /// The options the floaties read, the damage numbers and the subtitles live. PlotAssist as last kept: the plot
+    /// markers change only at OK (`ApplyChangedOptions` 0x005E1370 has every object `UpdatePlotMarker` where PlotAssist
+    /// changed against the saved options), so a control moved and cancelled leaves them as they were.
+    pub fn floaty_choices(&self) -> crate::gui::floaty::Choices {
+        let on = |values: &Values, key: &str| option_text(values, &format!("GameOptions.{key}")) != Some("0");
+        crate::gui::floaty::Choices {
+            party_numbers: on(&self.values, "ShowPartyDamageNumbers"),
+            hostile_numbers: on(&self.values, "ShowHostileDamageNumbers"),
+            plot_assist: on(&self.kept, "PlotAssist"),
+            subtitles: self.subtitles(),
+        }
     }
 }
 

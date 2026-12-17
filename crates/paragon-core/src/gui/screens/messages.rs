@@ -20,30 +20,47 @@ impl Tree {
     /// nothing is answered.
     pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
         let (path, value) = system::gui_fs_command_set_value_unicode(args);
-        self.set_attribute(path, &value)
+        self.set_attribute(&path, &value)
     }
 
     /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED
-    /// and `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs of the world is the
+    /// and `SetValueUnicode` 0x0051F6E0 at 0x0051F872), as its type takes text: a float by the CRT's `wcstod`, an int
+    /// by its `wcstol` (inferred: the int attribute's `SetFromText` is not read), so no digits (the NaN a layout not
+    /// yet made writes) is 0, and a string as it is. What a player's or party's attribute needs of the world is the
     /// message returned.
     pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
-        // A number attribute takes NaN (a layout not yet made) as 0.
-        let value = if value == "NaN" { "0" } else { value };
+        let path = &*crate::gui::tree::token_path(path);
+        // `DragonAgeGUISystem`'s int attributes (its constructor 0x00613B40: `SelectedBookPage` +0x138, `QuickbarXMax`
+        // +0x258, which Quickbar.as writes from its layout).
+        let int;
+        let value = if matches!(path, "GUI.SelectedBookPage" | "GUI.QuickbarXMax") {
+            int = paragon_math::parse::wcstol(value).to_string();
+            int.as_str()
+        } else {
+            value
+        };
         match path {
             // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), written by Map.as.
-            "Player.MapZoom" => self.map_zoom = value.parse().unwrap_or(self.map_zoom),
+            "Player.MapZoom" => self.map_zoom = paragon_math::parse::wcstod_f32(value),
             "Player.LegendVisible" => self.legend_visible = matches!(value, "true" | "1"),
             // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), and its hold position flag.
             "Party.QuickbarLocked" => self.quickbar_locked = matches!(value, "true" | "1"),
-            "Party.QuickbarExpandValue" => self.quickbar_expand = value.parse().unwrap_or(0.0),
+            "Party.QuickbarExpandValue" => self.quickbar_expand = paragon_math::parse::wcstod_f32(value),
             "Party.HoldPositions" => self.hold = matches!(value, "true" | "1"),
             _ => {
+                // `GuiFSCommand::SetValue` 0x0051BD40 sets nothing for a path `TokenManager::Find` does not resolve: a
+                // member an object the tree models fully does not have (`Scaleform.IsMac`).
+                if let Some((object, member)) = path.rsplit_once('.')
+                    && self.member_names(object).is_some_and(|names| !names.contains(&member))
+                {
+                    return None;
+                }
                 if let Some(name) = path.strip_prefix("GUIJournal.") {
                     // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
                     self.journal_scene.set(name, value);
                     return None;
                 }
-                if panels::approval::set(&mut self.alerts, path, value) {
+                if panels::approval::set(&mut self.alerts, path, value) || self.clear_item_list(path) {
                     return None;
                 }
                 // The Background slider's setter also writes the party hero (0x007FF450), in the world by the message.

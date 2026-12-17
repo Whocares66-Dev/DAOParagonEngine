@@ -36,6 +36,25 @@ pub(super) fn script_run(
     (run, stack)
 }
 
+/// Failed typed pops keep the mismatched cell (0x00A2F3C0, 0x00A2F410, 0x00A2F4C0, 0x00A2F6D0).
+/// Inspect the handler stack before the script abort unwinds it (0x00A31D00).
+#[track_caller]
+pub(super) fn assert_pop_failure(
+    world: &mut World,
+    tables: Option<&dyn Data>,
+    command: u16,
+    cells: &[Value],
+    remaining: usize,
+) {
+    let args = cells.len() as u8;
+    let mut stack = vec![Value::Int(7)];
+    stack.extend_from_slice(cells);
+    let (result, after) = crate::game::party::tests_support::run_with(world, tables, command, &stack, args);
+    assert!(result.is_err(), "{command} {cells:?}");
+    assert_eq!(after, &stack[..=remaining], "{command} {cells:?}");
+    assert_eq!(script_run(world, tables, command, &stack, args), (false, vec![]));
+}
+
 pub(super) fn text(s: &str) -> Value {
     Value::String(Arc::from(s))
 }

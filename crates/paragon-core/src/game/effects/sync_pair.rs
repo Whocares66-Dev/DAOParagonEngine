@@ -54,7 +54,6 @@
 
 use super::animation::{animation_priority, top_animation_effect};
 use super::{EffectData, TYPE_DEATH};
-use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
 use crate::game::effects::life::Notify;
@@ -62,7 +61,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{apr_base, syncabilityanimations};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::resources::SyncRequests;
 use crate::world::state::object::ObjectType;
 
 /// What the apply allows beyond the ability's `Distance` before it refuses a sync effect: a metre (the double 1.0 at
@@ -254,9 +252,7 @@ pub(crate) fn sync_tree_name(data: &dyn Data, appearance: i32) -> Option<String>
 ///   one (`GetCreatureById` at 0x006B91B5, the ids compared at 0x006B91EE, `ApplyAnimationTree` kind 1 at
 ///   0x006B9209): [`Taken::Tree`]. The host adds the tree as the pose begins;
 /// - the holder's root motion stops easing and clipping (the animation's bytes +0xE8 to +0xEA cleared, 0x006B9229
-///   to 0x006B9237): a lunge under way is over, and the host is asked the same of the root motion it keeps
-///   ([`SyncRequest::ClearRootMotionFlags`]). This comes before the effect's clip is played, so a host that begins
-///   the clip first drops the request ([`World::root_motion_replaced`]);
+///   to 0x006B9237): a lunge under way is over, before the effect's clip is played;
 /// - the clip is played: placed beside the partner, or, for an effect that asks not to be placed (its engine
 ///   integer 3), as it is, the creator's dwarf offset set first where the holder made the effect (0x006B9242 to
 ///   0x006B92BE). The clip is the host's, as the pose begins; the offset is set here;
@@ -281,11 +277,6 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     if let Some(o) = world.creature_mut(holder) {
         o.root_motion.clear_flags();
     }
-    world
-        .ecs_mut()
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(SyncRequest::ClearRootMotionFlags(holder));
     if crate::game::sync::dont_interpolate(e) && e.creator == holder {
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
@@ -299,9 +290,10 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     }
 }
 
-/// What the command that shows a holder's effect of `kind` takes on of what the effect's start took: step 4 of the
-/// module's head (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, on a creature). The effect is left owing nothing
-/// for what the command took, so its removal gives back only the rest:
+/// What the command that shows a creature's effect `e` takes on of what the effect's start took: step 4 of the module's
+/// head (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, on a creature; the caller finds the holder's effect the
+/// sub-action shows). The effect is left owing nothing for what the command took, so its removal gives back only the
+/// rest:
 /// - the lent tree ([`Taken::Tree`], cleared at 0x007AB169): the command finds the tree lent and lends none itself;
 /// - for an animation that does not loop (`IsAnimationLooping` 0x00695390, the jump at 0x007AB19A), the clip
 ///   ([`Taken::Clip`], any value but 0 read at 0x007AB1A5, cleared at 0x007AB252: the command does not play the
@@ -309,16 +301,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
 ///   out of the others' way itself, until its own end gives it back, `Commands::ExecuteEffectEnd` 0x00747250).
 ///
 /// A looping animation leaves the clip and the controller to the removal.
-pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, looping: bool) {
-    if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
-        return;
-    }
-    let Some(e) = world
-        .effects_mut(holder)
-        .and_then(|listed| listed.valid_mut().find(|e| e.kind == kind))
-    else {
-        return;
-    };
+pub fn taken_over_by_its_command(e: &mut EffectData, looping: bool) {
     if e.took(Taken::Tree) {
         e.give_back(Taken::Tree);
     }
@@ -358,7 +341,7 @@ pub struct Released {
 ///   (`SetControllerInteractionCount(1)` at 0x006B9400) and the manual placement ends (the creature's slot 0x178,
 ///   0x006B940F);
 /// - [`Taken::Clip`]: the pause is played (0x006B944C), whose last argument lets go of the pair
-///   ([`sync_align::after_play`]).
+///   and begins the root motion anew ([`crate::animation::play::played`]).
 ///
 /// The tree and the pause are the host's to do: one [`Released`] told to it.
 pub(super) fn release(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectData) {
@@ -386,7 +369,12 @@ pub(super) fn release(world: &mut World, data: &dyn Data, holder: u32, e: &mut E
     if e.took(Taken::Clip) {
         e.give_back(Taken::Clip);
         released.pause = true;
-        sync_align::after_play(world, holder, crate::game::performing::PAUSE_ROW, true);
+        // The play's own half (`Play(1, 1.0, -2.0, 1)`, 0x006B944C): the root motion begun anew, the pair let go.
+        let (pause, fifth) = (
+            crate::game::performing::PAUSE_ROW,
+            crate::game::performing::BLEND_CODE_FIFTH,
+        );
+        crate::animation::play::played(world, data, holder, pause, 1.0, fifth, true);
     }
     if released.tree.is_some() || released.pause {
         world.tell(released);

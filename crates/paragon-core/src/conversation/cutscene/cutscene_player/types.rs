@@ -55,6 +55,10 @@ pub struct CutHeader {
     pub animatic: String,
     /// `CutscenePlayUntilVoCompletes` (5018): a line's cut is finished only once no line still speaks.
     pub play_until_voice: bool,
+    /// CutsceneShadowRadius (5020), in metres.
+    pub shadow_radius: f32,
+    /// CutsceneEnableLevelFBEs (5013).
+    pub enable_level_fbes: bool,
 }
 
 /// What one update of the player answers (`CutscenePlayer::Update` 0x007E3D30).

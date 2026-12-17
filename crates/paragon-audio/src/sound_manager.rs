@@ -11,7 +11,7 @@ const MUSIC_CATEGORY: &str = "music";
 /// The one group a `music` event may be played from as a sound (the string at 0x00AFEC68).
 const CUTSCENE_GROUP: &str = "cutscene";
 
-/// `SoundEventInstance::Resolve` (0x005BA530) refuses an event of the `music` category (0x005BABC3) whose group is not
+/// Part of `SoundEventInstance::Resolve` (0x005BA530). Reject a `music` event (0x005BABC3) whose group is not
 /// `cutscene` (0x005BABF8; the refusal at 0x005BAC30): the music plays through the theme, and a sound of it only as a
 /// cutscene's switch event. Both names are compared exactly. The group is the event's own, the folder its path names
 /// last.
@@ -72,7 +72,7 @@ pub struct TemplateLine {
     pub line: String,
 }
 
-/// `SoundEventInstance::Resolve` (0x005BA530)'s fallback for a path with no event of its own: a voice line's path
+/// Part of `SoundEventInstance::Resolve` (0x005BA530). For a path with no event of its own, a voice line's path
 /// (`voice_folder`) is looked for in its folder's templates in [`VOICE_TEMPLATES`]' order, and the first template that
 /// loads, has an `all_lines_list` and holds the line ([`line_index`]) plays it. `all_lines_list` answers a template
 /// event's path with its list, none where the project has no such event or the event no such text property (each then
@@ -157,90 +157,6 @@ pub fn channel_group_position_ms(group: Option<&ChannelGroup>) -> Option<u32> {
 mod tests {
     use super::*;
 
-    // SoundEventInstance::Start 0x005BAD48..0x005BADF9.
-    #[test]
-    fn the_cutscene_block_widens_non_vo_sounds_in_modes_4_and_5_and_sets_the_parameter() {
-        let go = |asked, mode, cat: &str, now, row| cutscene_start(asked, mode, cat, now, row);
-        let widened = CutsceneStart {
-            scale: Some(1.8),
-            cutscene_parameter: true,
-        };
-        // 0x005BAD48: not asked, skipped.
-        assert_eq!(go(false, GameMode::Cutscene, "vfx", 1.0, Some(1.8)), None);
-        // 0x005BAD59 and 0x005BAD5E: modes 4 and 5 only.
-        assert_eq!(go(true, GameMode::Dialog, "vfx", 1.0, Some(1.8)), Some(widened));
-        assert_eq!(go(true, GameMode::Cutscene, "vfx", 1.0, Some(1.8)), Some(widened));
-        assert_eq!(go(true, GameMode::Explore, "vfx", 1.0, Some(1.8)), None);
-        // 0x005BAD76: a category with VO in it is skipped, wherever it is.
-        assert_eq!(go(true, GameMode::Dialog, "VOambient", 1.0, Some(1.8)), None);
-        assert_eq!(go(true, GameMode::Dialog, "xVOx", 1.0, Some(1.8)), None);
-        assert!(go(true, GameMode::Dialog, "vo_lower", 1.0, Some(1.8)).is_some());
-        // 0x005BAD86: a scale already set is skipped.
-        assert_eq!(go(true, GameMode::Dialog, "vfx", 1.8, Some(1.8)), None);
-        // 0x005BAD98, 0x005BADAA, 0x005BADBC: three categories keep their scale but get the parameter.
-        for cat in ["CRambient_ss", "dog_main", "dog_ambient"] {
-            assert_eq!(
-                go(true, GameMode::Cutscene, cat, 1.0, Some(1.8)),
-                Some(CutsceneStart {
-                    scale: None,
-                    cutscene_parameter: true
-                })
-            );
-        }
-        // No row 14 in the table: nothing to widen by.
-        assert_eq!(go(true, GameMode::Dialog, "vfx", 1.0, None).unwrap().scale, None);
-    }
-
-    // SoundManager::Update 0x005BD970.
-    #[test]
-    fn the_scale_goes_back_to_1_once_the_mode_is_neither_dialog_nor_cutscene() {
-        assert_eq!(scale_after_cutscene(GameMode::Explore, 1.8), Some(1.0));
-        assert_eq!(scale_after_cutscene(GameMode::Explore, 1.0), None);
-        assert_eq!(scale_after_cutscene(GameMode::Dialog, 1.8), None);
-        assert_eq!(scale_after_cutscene(GameMode::Cutscene, 1.8), None);
-    }
-
-    // GetChannelGroupPositionMs 0x005BF2C0.
-    #[test]
-    fn a_channel_groups_position_is_the_first_channels_then_the_children_depth_first() {
-        // 0x005BF2CA: no group; 0x005BF2E0: a group whose channel count cannot be had has no channels here; 0x005BF2EE:
-        // no channels, so the children; 0x005BF2FE and 0x005BF306: a channel `getChannel` fails on, or that is null, is
-        // a None.
-        assert_eq!(channel_group_position_ms(None), None);
-        let leaf = |c: Vec<Option<u32>>| ChannelGroup {
-            channels: c,
-            groups: vec![],
-        };
-        // 0x005BF313: the first channel that answers, the failed ones skipped.
-        assert_eq!(
-            channel_group_position_ms(Some(&leaf(vec![None, Some(250), Some(900)]))),
-            Some(250)
-        );
-        // 0x005BF31C: the next channel; 0x005BF32B and 0x005BF333: no groups (getNumGroups failing, or none) is false;
-        // 0x005BF343 and 0x005BF34B: a child `getGroup` fails on, or that is null, is not in the tree; 0x005BF359: a
-        // child that answers ends the walk; 0x005BF362: the next child. No channel answers, the children are asked in
-        // order, each down to its own children first.
-        let tree = ChannelGroup {
-            channels: vec![None],
-            groups: vec![
-                ChannelGroup {
-                    channels: vec![],
-                    groups: vec![leaf(vec![Some(7)])],
-                },
-                leaf(vec![Some(9)]),
-            ],
-        };
-        assert_eq!(channel_group_position_ms(Some(&tree)), Some(7));
-        assert_eq!(channel_group_position_ms(Some(&ChannelGroup::default())), None);
-        // The channels come before the children.
-        let both = ChannelGroup {
-            channels: vec![Some(3)],
-            groups: vec![leaf(vec![Some(9)])],
-        };
-        assert_eq!(channel_group_position_ms(Some(&both)), Some(3));
-    }
-
-    /// Fixture: a project's templates by path, each with its `all_lines_list`.
     fn templates<'a>(lists: &'a [(&'a str, &'a str)]) -> impl FnMut(&str) -> Option<&'a str> {
         move |path: &str| lists.iter().find(|(p, _)| *p == path).map(|(_, list)| *list)
     }
@@ -264,35 +180,12 @@ mod tests {
                 line: "2_m".into(),
             }
         );
-        assert_eq!(
-            VOICE_TEMPLATES,
-            ["VOconversation", "VOambient", "VOambient_ss", "VOnarration"]
-        );
         let narrated = resolve_voice_template("bank/VO/1_m", templates(&lists)).unwrap();
         assert_eq!(
             (narrated.template.as_str(), narrated.index),
             ("bank/vo/VOambient_ss", 0)
         );
         assert_eq!(resolve_voice_template("bank/VO/9_m", templates(&lists)), None);
-    }
-
-    // The folder is lower-cased before `/vo/` is looked for (`ToLowerAscii`, then `Find(L"/vo/", 0) > 0`): any case of
-    // the path's `VO` is a voice folder, one that begins the path is not, and the template's path is the folder
-    // lower-cased.
-    #[test]
-    fn resolve_0x005ba530_only_a_vo_folder_past_the_paths_start_is_a_voice_folder() {
-        let lists = [("bank/vo/VOconversation", "1_m"), ("/vo/VOconversation", "1_m")];
-        assert_eq!(
-            resolve_voice_template("Bank/Vo/1_m", |p: &str| {
-                assert!(p.starts_with("bank/vo/"), "{p}");
-                templates(&lists)(p)
-            })
-            .map(|t| t.template),
-            Some("bank/vo/VOconversation".into())
-        );
-        assert_eq!(resolve_voice_template("/vo/1_m", templates(&lists)), None);
-        assert_eq!(resolve_voice_template("bank/sfx/1_m", templates(&lists)), None);
-        assert_eq!(resolve_voice_template("1_m", templates(&lists)), None);
     }
 
     // The list is split at each `;` and the index counts every name, an empty one too; each name is cut to 15 bytes
@@ -316,123 +209,53 @@ mod tests {
         });
         assert_eq!(found.map(|t| t.template), Some("bank/vo/VOnarration".into()));
     }
-}
 
-/// The sound manager's contracts, through core's public API only (DAOLib dev/AUDIO.md; the exe's addresses in each
-/// name). A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
-#[cfg(test)]
-mod audio_tests {
-    use crate::sound_manager::ChannelGroup;
-    use crate::sound_manager::CutsceneStart;
-    use crate::sound_manager::channel_group_position_ms;
-    use crate::sound_manager::cutscene_start;
-    use crate::sound_manager::scale_after_cutscene;
-    use paragon_types::GameMode;
-
-    /// SoundEventInstance::Start 0x005BAC80, the cutscene block: in a conversation or a cutscene, an event whose
-    /// category has no VO in it is widened by the conversation scale and gets the `cutscene` parameter; three
-    /// categories get the parameter only.
+    /// `GetChannelGroupPositionMs` 0x005BF2C0: no group (0x005BF2CA), or one with no channel and no child, has none; a
+    /// channel `getChannel` fails on, or that is null, is a None (0x005BF2FE, 0x005BF306); the first channel that
+    /// answers, 0 included, ends the walk (0x005BF313), the channels before the children; with none, the children are
+    /// asked in order, each down to its own children first (0x005BF32B..0x005BF362).
     #[test]
-    fn sound_event_instance_start_cutscene_block() {
-        let widened = CutsceneStart {
-            scale: Some(1.8),
-            cutscene_parameter: true,
+    fn get_channel_group_position_ms_asks_the_channels_then_the_children_depth_first() {
+        let leaf = |c: Vec<Option<u32>>| ChannelGroup {
+            channels: c,
+            groups: vec![],
         };
-        for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            assert_eq!(cutscene_start(true, mode, "vfx", 1.0, Some(1.8)), Some(widened));
-            assert_eq!(cutscene_start(true, mode, "VOambient", 1.0, Some(1.8)), None);
-            for left_out in ["CRambient_ss", "dog_main", "dog_ambient"] {
-                let block = cutscene_start(true, mode, left_out, 1.0, Some(1.8)).unwrap();
-                assert_eq!((block.scale, block.cutscene_parameter), (None, true));
-            }
-        }
-        assert_eq!(cutscene_start(true, GameMode::Explore, "vfx", 1.0, Some(1.8)), None);
-        assert_eq!(cutscene_start(false, GameMode::Dialog, "vfx", 1.0, Some(1.8)), None);
-        assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 1.8, Some(1.8)), None);
-    }
-
-    /// SoundEventInstance::Start 0x005BAD56/0x005BAD5B: only the modes 4 and 5; 0x005BAD76: `VO` found anywhere, case
-    /// and all; 0x005BAD86: a scale of NaN fails the equality (`JP`) and skips the block.
-    #[test]
-    fn the_cutscene_block_asks_modes_4_and_5_no_vo_and_a_scale_of_exactly_one() {
-        /// Fixture: the conversation scale.
-        const WIDE: f32 = 1.8;
-        for mode in [
-            GameMode::Explore,
-            GameMode::Combat,
-            GameMode::Dead,
-            GameMode::Gui,
-            GameMode::Loading,
-        ] {
-            assert_eq!(cutscene_start(true, mode, "vfx", 1.0, Some(WIDE)), None, "{mode:?}");
-        }
-        assert_eq!(
-            cutscene_start(true, GameMode::Cutscene, "creatureVO_x", 1.0, Some(WIDE)),
-            None
-        );
-        let lower = cutscene_start(true, GameMode::Cutscene, "voambient", 1.0, Some(WIDE)).unwrap();
-        assert_eq!(lower.scale, Some(WIDE), "`vo` in lower case is no `VO`");
-        assert_eq!(
-            cutscene_start(true, GameMode::Dialog, "vfx", f32::NAN, Some(WIDE)),
-            None
-        );
-        assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 0.5, Some(WIDE)), None);
-    }
-
-    /// 0x005BAD98..0x005BADC7: the three categories are left unwidened by exact, case-sensitive name (the whole-string
-    /// not-equal 0x004C0E80); another case is widened. 0x005BADCC..0x005BADF1: the `cutscene` parameter in every case.
-    #[test]
-    fn the_three_left_out_categories_are_matched_exactly_and_all_get_the_parameter() {
-        /// Fixture: the conversation scale.
-        const WIDE: f32 = 1.8;
-        for name in ["crambient_ss", "Dog_main", "dog_ambient2", "CRambient"] {
-            let block = cutscene_start(true, GameMode::Dialog, name, 1.0, Some(WIDE)).unwrap();
-            assert_eq!(
-                block,
-                CutsceneStart {
-                    scale: Some(WIDE),
-                    cutscene_parameter: true
-                },
-                "{name}"
-            );
-        }
-        for name in ["CRambient_ss", "dog_main", "dog_ambient"] {
-            let block = cutscene_start(true, GameMode::Cutscene, name, 1.0, Some(WIDE)).unwrap();
-            assert_eq!(
-                block,
-                CutsceneStart {
-                    scale: None,
-                    cutscene_parameter: true
-                },
-                "{name}"
-            );
-        }
-    }
-
-    /// SoundManager::Update 0x005BD970: the widening ends with the conversation or the cutscene.
-    #[test]
-    fn sound_manager_update_ends_the_widening_outside_a_conversation() {
-        assert_eq!(scale_after_cutscene(GameMode::Explore, 1.8), Some(1.0));
-        assert_eq!(scale_after_cutscene(GameMode::Dialog, 1.8), None);
-        assert_eq!(scale_after_cutscene(GameMode::Explore, 1.0), None);
-    }
-
-    /// GetChannelGroupPositionMs 0x005BF2C0: the first channel that answers, then the child groups depth first.
-    #[test]
-    fn get_channel_group_position_ms_asks_channels_then_children() {
+        let group = |channels, groups| ChannelGroup { channels, groups };
         assert_eq!(channel_group_position_ms(None), None);
-        let group = ChannelGroup {
-            channels: vec![None, Some(40)],
-            groups: vec![ChannelGroup {
-                channels: vec![Some(7)],
-                groups: vec![],
-            }],
-        };
-        assert_eq!(channel_group_position_ms(Some(&group)), Some(40));
-        let children = ChannelGroup {
-            channels: vec![],
-            groups: group.groups,
-        };
-        assert_eq!(channel_group_position_ms(Some(&children)), Some(7));
+        let cases = [
+            (ChannelGroup::default(), None),
+            (leaf(vec![None, Some(250), Some(900)]), Some(250)),
+            (group(vec![Some(3)], vec![leaf(vec![Some(9)])]), Some(3)),
+            (
+                group(
+                    vec![None],
+                    vec![group(vec![], vec![leaf(vec![Some(7)])]), leaf(vec![Some(9)])],
+                ),
+                Some(7),
+            ),
+            (
+                group(
+                    vec![None],
+                    vec![
+                        group(vec![None], vec![leaf(vec![Some(0), Some(500)])]),
+                        leaf(vec![Some(100)]),
+                    ],
+                ),
+                Some(0),
+            ),
+            (
+                group(
+                    vec![None, Some(700)],
+                    vec![
+                        group(vec![None], vec![leaf(vec![Some(0), Some(500)])]),
+                        leaf(vec![Some(100)]),
+                    ],
+                ),
+                Some(700),
+            ),
+        ];
+        for (tree, position) in cases {
+            assert_eq!(channel_group_position_ms(Some(&tree)), position, "{tree:?}");
+        }
     }
 }

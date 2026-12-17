@@ -1,7 +1,7 @@
-/// [`crate::trim`] with its callers' set here, a space and a tab (0x00ADEE0C). A text of only those makes
-/// the exe's `substr` throw; it is taken as empty here, which matches no module's name.
+/// [`crate::trim`] with its callers' set here, a space and a tab (0x00ADEE0C). A text of only those is the empty one,
+/// which matches no module's name.
 fn trim(s: &str) -> &str {
-    crate::trim(s, &crate::SPACE_AND_TAB).unwrap_or_default()
+    crate::trim(s, &crate::SPACE_AND_TAB)
 }
 
 /// A list as `ECString::Split` (0x004C4C20) makes one: the pieces between separators, in order, an empty piece left

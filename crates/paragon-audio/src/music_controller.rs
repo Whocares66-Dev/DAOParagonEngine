@@ -121,8 +121,8 @@ impl MusicController {
         self.pending_state = Some(order);
     }
 
-    /// `Update` (0x005BB630), once a frame with the sound manager's mode: nothing without a theme. The module's head
-    /// gives the order.
+    /// `MusicController::Update` (0x005BB630), once a frame with the sound manager's mode. The host supplies
+    /// the frame clock and follows the resulting theme events on its mixer.
     pub fn update(&mut self, mode: GameMode, dt: f32, host: &mut impl MusicHost) {
         let Some(theme) = &mut self.theme else { return };
         if mode != GameMode::Loading
@@ -209,13 +209,26 @@ mod tests {
     fn a_refused_theme_keeps_the_name_and_asks_the_modes_track_again() {
         let mut host = FakeMusicHost::town();
         let mut music = playing_main(&mut host);
+        // The next Explore update should replace this request with main (0x005BB630).
+        music.play_track(&MusicOrder {
+            track: COMBAT.to_owned(),
+            return_to_main: false,
+            delay: 0.0,
+        });
         music.set_theme("camp", &mut host);
         assert_eq!(music.theme_name(), Some("music/town"));
-        assert_eq!(music.last_mode, GameMode::Invalid);
+        music.update(GameMode::Explore, 0.1, &mut host);
+        assert_eq!(music.sounding_track(&host), Some("main"));
         let mut first = MusicController::default();
         first.set_theme("camp", &mut host);
         assert_eq!(first.theme_name(), None);
-        assert!(first.theme().is_some(), "the wrapper is made by the first name asked");
+        // PlayTrack (0x005B70C0) can now queue a request even though the first name was refused.
+        first.play_track(&MusicOrder {
+            track: COMBAT.to_owned(),
+            return_to_main: false,
+            delay: 0.0,
+        });
+        assert_eq!(first.theme().map(Theme::pending_track), Some("combat"));
     }
 
     // PlayTrack 0x005B70D1..0x005B70D9: a NaN delay is unordered against 0, so it is stored; the update's countdown

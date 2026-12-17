@@ -92,8 +92,8 @@ pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
 
 /// The lowest unused positive manual slot (`>= 1`) not present in `taken`.
 ///
-/// Intentionally lifts vanilla's 500-slot cap (`SaveLoadProxy::GatherSaves` 0x006D0AB3) so characters can hold an
-/// unbounded number of manual saves (`1..=i32::MAX`).
+/// Improvement over the exe (A33): lifts vanilla's 500-slot cap (`SaveLoadProxy::GatherSaves` 0x006D0AB3) so characters
+/// can hold an unbounded number of manual saves (`1..=i32::MAX`).
 pub fn free_manual_slot(taken: impl IntoIterator<Item = i32>) -> i32 {
     let occupied: std::collections::HashSet<i32> = taken.into_iter().filter(|&slot| slot > 0).collect();
     (1..=i32::MAX).find(|n| !occupied.contains(n)).unwrap_or(0)

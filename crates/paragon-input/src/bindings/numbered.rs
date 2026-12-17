@@ -1,4 +1,4 @@
-use super::{ActionKeys, Devices, Pressed};
+use super::{ActionKeys, Answer, Devices, Pressed};
 use crate::tables::{NumberedInput, REGISTRATIONS, Registration};
 use crate::word::{Device, InputWord, Modifiers};
 use std::collections::HashMap;
@@ -71,8 +71,10 @@ pub fn bind_pair_with_modifier_variants(
 pub struct Bindings(HashMap<NumberedInput, Vec<Binding>>);
 
 /// The numbered inputs' answers for a frame ([`Bindings::read`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
+    /// Stick axes through the same groups and bindings as the buttons.
+    pub floats: Vec<(NumberedInput, f32)>,
     /// The inputs down (`IsDown` 0x00892340).
     pub down: Vec<NumberedInput>,
     /// Each pair-bound input's `AxisPair` (0x00892670).
@@ -150,16 +152,20 @@ impl Bindings {
             if list.iter().any(|b| b.is_down(devices)) {
                 frame.down.push(*input);
             }
-            if let Some(Binding {
-                first,
-                second: Some(second),
-            }) = list.first()
-                && !first.is_none()
-                && !second.is_none()
+            let Some(&Binding { first, second }) = list.first().filter(|b| !b.first.is_none()) else {
+                continue;
+            };
+            // Input::FloatValue (0x008925B0) reads only the first binding's first key. Stick axes are
+            // the only floating-point device values. An unanswered or barred axis reads as zero.
+            if first.device() == Some(Device::Gamepad)
+                && let Some(Answer::Float(value)) = devices.state(first)
             {
+                frame.floats.push((*input, value));
+            }
+            if let Some(second) = second.filter(|s| !s.is_none()) {
                 frame
                     .pairs
-                    .push((*input, (devices.value(*first), devices.value(*second))));
+                    .push((*input, (devices.value(first), devices.value(second))));
             }
         }
         frame

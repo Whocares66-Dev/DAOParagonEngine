@@ -14,23 +14,33 @@ fn off_with(change: impl FnOnce(&mut ReverbProps)) -> ReverbProps {
 // built in, an unknown name leaves off, a known one is the event system's.
 #[test]
 fn reverb_channel_group_set_preset_resolves_empty_generic_unknown_and_known_names() {
-    let mut presets = ReverbPresets::default();
     let hall = off_with(|q| q.room = -500);
-    presets.by_name.insert("hall".into(), hall);
+    let own = off_with(|q| q.room = -300);
     let long_lower = "a".repeat(80);
     let long_upper = "A".repeat(80);
-    presets.by_name.insert(long_lower.clone(), hall);
-    assert_eq!(presets.resolve(""), ReverbProps::OFF);
-    assert_eq!(presets.resolve("force_generic"), ReverbProps::GENERIC);
-    assert_eq!(presets.resolve("Hall"), hall);
-    assert_eq!(presets.resolve(&long_lower), hall);
-    assert_eq!(presets.resolve(&long_upper), hall);
-    assert_eq!(presets.resolve("nowhere"), ReverbProps::OFF);
-    // The generic preset's values (0x005C2515..0x005C259F): room -1000, room HF -100, decay 1.49 s at 0.83.
-    assert_eq!((ReverbProps::GENERIC.room, ReverbProps::GENERIC.room_hf), (-1000, -100));
-    assert_eq!(ReverbProps::GENERIC.decay_time, 1.49);
-    // The starting properties' diffusion and density are 0 (the stack copy at 0x005C2440 sets neither).
-    assert_eq!((ReverbProps::OFF.diffusion, ReverbProps::OFF.density), (0.0, 0.0));
+    let presets = ReverbPresets::new([("hall".into(), hall), (long_lower.clone(), hall)]);
+    for (name, expected) in [
+        ("", ReverbProps::OFF),
+        ("force_generic", ReverbProps::GENERIC),
+        ("Force_Generic", ReverbProps::OFF),
+        ("FORCE_GENERIC", ReverbProps::OFF),
+        ("Hall", hall),
+        (&long_lower, hall),
+        (&long_upper, hall),
+        ("nowhere", ReverbProps::OFF),
+    ] {
+        assert_eq!(presets.resolve(name), expected, "{name}");
+    }
+    // 0x005C251E compares force_generic exactly before looking up the event system's presets.
+    let presets = ReverbPresets::new([("force_generic".into(), own)]);
+    assert_eq!(presets.resolve("Force_Generic"), own);
+    let generic = presets.resolve("force_generic");
+    assert_eq!(generic, ReverbProps::GENERIC);
+    assert_eq!((generic.room, generic.room_hf), (-1000, -100));
+    assert_eq!((generic.decay_time, generic.decay_hf_ratio), (1.49, 0.83));
+    assert_eq!((generic.diffusion, generic.density), (100.0, 100.0));
+    let off = presets.resolve("");
+    assert_eq!((off.diffusion, off.density), (0.0, 0.0));
 }
 
 // ReverbChannelGroup_ApplyToDSP 0x005BFC70 runs only for a group holding a DSP (ReverbChannelGroup_UpdateFade
@@ -39,26 +49,25 @@ fn reverb_channel_group_set_preset_resolves_empty_generic_unknown_and_known_name
 // global instance `group - 1` (vtable +0x5C, 0x005C0D2A..0x005C0D42), and a preset's values reach it as they are.
 #[test]
 fn reverb_channel_group_apply_to_dsp_never_runs_so_each_group_goes_whole_to_instance_group_minus_one() {
-    let mut presets = ReverbPresets::default();
     let props = |room| off_with(|q| (q.room, q.decay_time) = (room, 2.0));
-    presets.by_name.insert("a".into(), props(-100));
-    presets.by_name.insert("b".into(), props(-200));
-    presets.by_name.insert("c".into(), props(-300));
+    let presets = ReverbPresets::new([
+        ("a".into(), props(-100)),
+        ("b".into(), props(-200)),
+        ("c".into(), props(-300)),
+    ]);
     let mut groups = ReverbGroups::default();
     groups.set_reverb_presets(&["a".to_owned(), "b".to_owned(), "c".to_owned()]);
     groups.update_fade(REVERB_BLEND_S);
     let mut held = GroupProps::default();
     let sent = held.step(&groups, &presets);
-    assert_eq!(sent.len(), INSTANCES);
     assert_eq!(sent, [props(-100), props(-200), props(-300)]);
     assert!(sent.iter().all(|p| p.dry == 0));
 }
 
 #[test]
 fn the_listeners_group_fades_between_presets_and_a_cut_goes_at_once() {
-    let mut presets = ReverbPresets::default();
     let hall = off_with(|q| (q.room, q.decay_time) = (-1000, 4.0));
-    presets.by_name.insert("hall".into(), hall);
+    let presets = ReverbPresets::new([("hall".into(), hall)]);
     let mut groups = ReverbGroups::default();
     let mut props = GroupProps::default();
     // An area's cut: at once.
@@ -75,16 +84,13 @@ fn the_listeners_group_fades_between_presets_and_a_cut_goes_at_once() {
     assert_eq!(props.step(&groups, &presets)[0], ReverbProps::OFF);
 }
 
-// ReverbChannelGroup_UpdateFade 0x005C09A0 mid-fade (0x005C0A16..0x005C0CC6): each field is start + (target -
-// start)
-// * (1 - remaining). A quarter of the fade run is a quarter of the way, and the integers are cut toward zero.
+// ReverbChannelGroup_UpdateFade 0x005C09A0 mid-fade (0x005C0A16..0x005C0CC6). A quarter
+// of the fade run is a quarter of the way through each field, with integers cut toward zero.
 #[test]
 fn update_fade_blends_each_field_at_one_less_the_fade_still_to_run() {
-    let mut presets = ReverbPresets::default();
     let a = off_with(|q| (q.room, q.reverb, q.decay_time) = (0, -5, 1.0));
     let b = off_with(|q| (q.room, q.reverb, q.decay_time) = (-10, 5, 3.0));
-    presets.by_name.insert("a".into(), a);
-    presets.by_name.insert("b".into(), b);
+    let presets = ReverbPresets::new([("a".into(), a), ("b".into(), b)]);
     let mut groups = ReverbGroups::default();
     let mut held = GroupProps::default();
     groups.set_reverb_channel_group_preset(1, "a", 0.0);
@@ -102,12 +108,9 @@ fn update_fade_blends_each_field_at_one_less_the_fade_still_to_run() {
 // not blended at 1: from 1e30 to 1e-30 the blend at 1 is 0, while the group ends on 1e-30.
 #[test]
 fn update_fade_ends_on_the_target_whole_not_a_blend() {
-    let mut presets = ReverbPresets::default();
     let a = off_with(|q| q.reflect_delay = 1.0e30);
     let b = off_with(|q| q.reflect_delay = 1.0e-30);
-    presets.by_name.insert("a".into(), a);
-    presets.by_name.insert("b".into(), b);
-    assert_ne!(ReverbProps::blend(&a, &b, 1.0), b);
+    let presets = ReverbPresets::new([("a".into(), a), ("b".into(), b)]);
     let mut groups = ReverbGroups::default();
     let mut held = GroupProps::default();
     groups.set_reverb_channel_group_preset(3, "a", 0.0);
@@ -143,30 +146,6 @@ fn update_fade_sends_the_group_to_instance_group_minus_one_every_frame_including
     }
     assert_eq!(held.step(&groups, &presets)[1], cave);
     assert!(groups.update_fade(REVERB_BLEND_S / 4.0).is_empty());
-}
-
-// ReverbChannelGroup_SetPreset 0x005C23E0 compares the name with `force_generic` exactly (std::operator== at
-// 0x005C251E): only that name is the built-in generic preset, even over an event-system preset of the same name;
-// another casing goes to the event system like any name, and is "off" when it knows none.
-#[test]
-fn reverb_channel_group_set_preset_matches_force_generic_exactly() {
-    let mut presets = ReverbPresets::default();
-    assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
-    assert_eq!(presets.resolve("Force_Generic"), ReverbProps::OFF);
-    assert_eq!(presets.resolve("FORCE_GENERIC"), ReverbProps::OFF);
-    let own = off_with(|q| q.room = -300);
-    presets.by_name.insert(FORCE_GENERIC.into(), own);
-    assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
-    assert_eq!(presets.resolve("Force_Generic"), own);
-    // Diffusion and density 100 are the generic branch's own (0x005C2656..0x005C2663).
-    assert_eq!(
-        (ReverbProps::GENERIC.diffusion, ReverbProps::GENERIC.density),
-        (100.0, 100.0)
-    );
-    assert_eq!(
-        (ReverbProps::GENERIC.decay_time, ReverbProps::GENERIC.decay_hf_ratio),
-        (1.49, 0.83)
-    );
 }
 
 // Any gate but 0 (a time, the default -1 the caller turns into REVERB_BLEND_S, or NaN, which the FCOMP at
@@ -216,11 +195,9 @@ fn reverb_channel_group_set_preset_addresses_instance_group_minus_one() {
 }
 
 fn hall_and_cave() -> (ReverbPresets, ReverbProps, ReverbProps) {
-    let mut presets = ReverbPresets::default();
     let hall = off_with(|q| (q.room, q.decay_time) = (-1000, 3.0));
     let cave = off_with(|q| (q.room, q.decay_time) = (-2000, 5.0));
-    presets.by_name.insert("hall".into(), hall);
-    presets.by_name.insert("cave".into(), cave);
+    let presets = ReverbPresets::new([("hall".into(), hall), ("cave".into(), cave)]);
     (presets, hall, cave)
 }
 

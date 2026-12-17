@@ -1,6 +1,6 @@
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
-use paragon_core::world::doors::{facing_direction, patch_index};
+use paragon_core::world::doors::patch_index;
 use paragon_core::world::objects::placeable::Placeable;
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over
@@ -21,7 +21,7 @@ pub fn use_spot(
     eye: f32,
     retry: bool,
     probe: &paragon_core::world::placement::SafeProbe,
-) -> Option<Vec2> {
+) -> Option<Vec3> {
     let (target_place, target_model) = (world.place(target)?, world.model_state(target)?);
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has
     // the field), else the constructor's 0.
@@ -36,7 +36,6 @@ pub fn use_spot(
         retry,
         circle: paragon_core::world::doors::use_circle_radius(&data, world.placeable(target), personal_space),
     };
-    let facing = facing_direction(target_place.facing());
     let state = world.placeable(target).map_or(0, Placeable::state);
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the
     // spot's ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)`
@@ -68,7 +67,7 @@ pub fn use_spot(
     grid.melee_ring_spot(
         patch,
         target_place.position,
-        facing,
+        target_place.orientation,
         user.core(),
         ring,
         &sees,

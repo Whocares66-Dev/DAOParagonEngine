@@ -11,7 +11,7 @@ use crate::game::combat::ability::{
 };
 use crate::game::combat::attack::tests_support::Table;
 use crate::game::combat::projectile::Flying;
-use crate::game::commands::{CommandData, Location, USE_ABILITY};
+use crate::game::commands::{CommandData, USE_ABILITY};
 use crate::scripting::commands::names::{GET_CURRENT_EVENT, SET_ABILITY_RESULT, SET_LOCAL_EVENT};
 use crate::scripting::event_types::ability_cast_impact::{
     ABILITY, AT, CASTER, HEADING, HIT, ITEM, NOT_LEFT, RESULT, TARGET,
@@ -75,12 +75,7 @@ fn use_of(ability: i32, target: u32, item: Option<u32>, point: Vec3) -> CommandD
         kind: USE_ABILITY,
         ints: vec![ability],
         objects: std::iter::once(target).chain(item).collect(),
-        location: Some(Location {
-            area: OBJECT_INVALID,
-            position: point,
-            facing: 0.0,
-            orientation: None,
-        }),
+        vectors: vec![point],
         ..CommandData::default()
     }
 }
@@ -474,7 +469,7 @@ fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
     reset_cast_record(&mut w, caster);
     {
         let c = w.orders_mut(caster).unwrap().current.as_mut().unwrap();
-        c.location.as_mut().unwrap().position = Vec3::new(1.0, 2.0, 3.0);
+        c.vectors[0] = Vec3::new(1.0, 2.0, 3.0);
     }
     call(&mut w, caster, SET_ABILITY_RESULT, &[O(caster), I(3), I(0)]);
     assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));

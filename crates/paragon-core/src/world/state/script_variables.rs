@@ -24,6 +24,10 @@ use std::sync::Arc;
 pub struct ScriptState {
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
+    /// Whether the script was set over its template's (`CCObject` +0x288, `eventScriptSet`): by SetEventScript (0x00658AA0)
+    /// or a save's script that differs (`CCObject::LoadFromStruct` 0x00698ED0); a template's read leaves it clear
+    /// (`CCObject::ReadFields` 0x0069AAD0). A save writes the script only where it is set (`SaveToStruct` 0x00697EE0).
+    pub script_set: bool,
     pub locals: Locals,
     /// The event types its script is not sent (EnablevEvent): `CCObject` +0x28C ([`World::set_event_enabled`]).
     pub disabled_events: HashSet<i32>,
@@ -241,13 +245,6 @@ impl<T> Vars<T> {
         entry.2 = true;
         Some(&mut entry.1)
     }
-    /// The variable taken out, those made after it keeping their order.
-    pub fn remove(&mut self, name: &str) -> Option<T> {
-        let at = self.index.remove(name)?;
-        let (_, value, _) = self.entries.remove(at);
-        self.index.values_mut().filter(|i| **i > at).for_each(|i| *i -= 1);
-        Some(value)
-    }
     pub fn clear(&mut self) {
         self.entries.clear();
         self.index.clear();
@@ -370,115 +367,36 @@ mod tests {
     /// Fixture: an event type switched off.
     const OFF: i32 = 7;
 
-    /// Replacing a variable retains its insertion position and never clears a setter's changed flag.
+    /// A campaign loaded into the host carries a placeable's script, locals and event mask separately
+    /// from the area's declarations. Despawning either object drops its own data.
     #[test]
-    fn replacing_variables_keeps_order_and_changed_flags() {
-        let mut vars = Vars::default();
-        assert_eq!(vars.declare("first".into(), 1), None);
-        vars.declare("second".into(), 2);
-        assert_eq!(vars.insert("first".into(), 3), Some(1));
-        assert_eq!(vars.declare("first".into(), 4), Some(3));
-        assert!(vars.is_changed("first"));
-        assert!(!vars.is_changed("second"));
-        assert_eq!(
-            vars.iter()
-                .map(|(name, value)| (name.as_str(), *value))
-                .collect::<Vec<_>>(),
-            [("first", 4), ("second", 2)]
-        );
-        assert_eq!(vars.remove("first"), Some(4));
-        assert_eq!(vars.set_local("second".into(), 5, false), Some(2));
-        assert!(!vars.is_changed("second"));
-        assert_eq!(vars.get("second"), Some(&5));
-    }
-
-    /// A placeable made, given [`SCRIPT`], [`VAR`] at [`VALUE`] and [`OFF`] switched off.
-    fn scripted(w: &mut World) -> u32 {
-        let p = w.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
-        let s = w.script_state_mut(p).unwrap();
-        s.script = SCRIPT.into();
-        s.locals.ints.insert(VAR.into(), VALUE);
-        s.disabled_events.insert(OFF);
-        p
-    }
-
-    /// What the object of id `id` holds of its script state: its script, [`VAR`] and whether [`OFF`] is switched off;
-    /// none for an id naming no object.
-    fn held(w: &World, id: u32) -> Option<(String, Option<i32>, bool)> {
-        w.script_state(id).map(|s| {
-            (
-                s.script.clone(),
-                s.locals.ints.get(VAR).copied(),
-                s.disabled_events.contains(&OFF),
-            )
-        })
-    }
-
-    /// When an object is made it shall have no script, no local and no event switched off; what it is given shall be
-    /// found by the object's id, on the object's own entity; once the object is destroyed its id shall find none.
-    ///
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// script state.
-    #[test]
-    fn an_objects_script_state_is_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let made = w.add(ObjectType::Placeable, "made", "", OBJECT_INVALID, Vec3::ZERO);
-        assert_eq!(held(&w, made), Some((String::new(), None, false)), "made with none");
-        let p = scripted(&mut w);
-        assert_eq!(held(&w, p), Some((SCRIPT.into(), Some(VALUE), true)));
-        let entity = w.entity_of(p).unwrap();
-        assert_eq!(
-            w.ecs().get::<ScriptState>(entity).map(|s| s.script.as_str()),
-            Some(SCRIPT),
-            "on its entity"
-        );
-        w.destroy(p);
-        assert_eq!(held(&w, p), None, "gone with the object");
+    fn script_state_and_declarations_follow_their_owners_into_the_host() {
         let mut made = World::default();
-        let p = scripted(&mut made);
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(held(world, p), Some((SCRIPT.into(), Some(VALUE), true)));
-    }
-
-    /// An area made with [`VAR`] declared at [`VALUE`].
-    fn declaring(w: &mut World) -> u32 {
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
         let mut declared = Locals::default();
-        declared.ints.insert(VAR.to_owned(), VALUE);
-        w.insert_declared_vars(area, declared);
-        area
-    }
+        declared.ints.declare(VAR.into(), 1);
+        made.insert_declared_vars(area, declared);
 
-    /// The value of [`VAR`] the object of id `id` was declared with, none where it has no declaration.
-    fn declared(w: &World, id: u32) -> Option<i32> {
-        w.declared_vars(id)
-            .map(|d| d.ints.get(VAR).copied().unwrap_or_default())
-    }
+        let p = made.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        let script = made.script_state_mut(p).unwrap();
+        assert!(script.script.is_empty() && script.locals.ints.is_empty() && script.disabled_events.is_empty());
+        script.script = SCRIPT.into();
+        script.locals.ints.insert(VAR.into(), VALUE);
+        made.set_event_enabled(p, OFF, false);
 
-    /// When an area is made with variables declared, they shall be found by the area's id, on its own entity, and an
-    /// object made with none shall have none; once the area is gone its id shall find none.
-    ///
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
-    /// variables it was declared with.
-    #[test]
-    fn an_objects_declared_variables_are_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let plain = w.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
-        let area = declaring(&mut w);
-        assert_eq!(declared(&w, plain), None, "made with none");
-        assert_eq!(declared(&w, area), Some(VALUE));
-        let entity = w.entity_of(area).unwrap();
-        assert!(w.ecs().get::<DeclaredVars>(entity).is_some(), "on its entity");
-        w.despawn_object(area);
-        assert_eq!(declared(&w, area), None, "gone with the object");
-        let mut made = World::default();
-        let area = declaring(&mut made);
         let mut ecs = bevy_ecs::world::World::new();
         World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(declared(world, area), Some(VALUE));
+        let w = made.move_into(&mut ecs);
+        assert!(w.declared_vars(p).is_none());
+        let script = w.kept_script_state(p).unwrap();
+        assert_eq!(script.script, SCRIPT);
+        assert_eq!(script.locals.ints.get(VAR), Some(&VALUE));
+        assert!(script.disabled_events.contains(&OFF));
+        w.destroy(p).unwrap();
+        assert!(w.script_state(p).is_none());
+        assert_eq!(w.declared_vars(area).unwrap().ints.get(VAR), Some(&1));
+        w.despawn_object(area);
+        assert!(w.declared_vars(area).is_none());
     }
 
     /// When a table is written to a save, the changed variables shall be written bucket by bucket (ints, floats,
@@ -495,7 +413,12 @@ mod tests {
         l.ints.insert("ALPHA".into(), 1);
         l.strings.insert("S".into(), "s".into());
         l.objects.insert("PARTY_LEADER_STORE".into(), 7);
-        l.ints.insert("ZULU".into(), 2);
+        // ForScript_SetLocalInt (0x00703DB0) with a clear flag preserves a previous
+        // write's change bit, but does not mark an untouched declaration for saving.
+        l.ints.insert("ZULU".into(), 3);
+        l.ints.declare("ZULU".into(), 4);
+        l.ints.set_local("ZULU".into(), 2, false);
+        l.ints.set_local("UNTOUCHED".into(), 5, false);
         l.floats.insert("F".into(), 0.5);
         let written: Vec<(String, SavedVar)> = l.write_to_save();
         assert_eq!(

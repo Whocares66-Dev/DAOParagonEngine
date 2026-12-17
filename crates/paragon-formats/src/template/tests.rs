@@ -433,3 +433,15 @@ fn bytes_that_are_no_gff3_are_refused_and_a_template_cut_short_does_not_panic() 
         }
     }
 }
+
+/// ReadFieldCResRef 0x00A37130 constructs a ResRef via Set 0x00A29E70, which copies at most 32 bytes.
+#[test]
+fn geometry_proof_template_dialog_uses_the_resref_buffer() {
+    let mut b = Builder::new(*b"UTC ");
+    let top = b.add(u32::MAX);
+    let name = "dialog_1234567890123456789012345";
+    b.resref(top, "DialogResRef", &format!("{name}_suffix"));
+    let bytes = b.bytes();
+    let template = Template::parse(&bytes).unwrap();
+    assert_eq!(template.creature().dialog_res_ref().as_deref(), Some(name));
+}

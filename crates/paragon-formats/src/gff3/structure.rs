@@ -43,12 +43,13 @@ impl<'a> Record<'a> {
         let labels = bytes[labels.at..labels.at + labels.count * LABEL_SIZE]
             .as_chunks::<LABEL_SIZE>()
             .0;
-        self.indices.iter().filter_map(move |&index| {
+        // `CResGFF::FindFieldIndex` (0x00A36A90) stops at the first index naming no field or a field of no label.
+        self.indices.iter().map_while(move |&index| {
             let raw = fields.get(u32::from_le_bytes(index) as usize)?;
             let words = raw.as_chunks::<4>().0;
-            let label = labels.get(u32::from_le_bytes(words[1]) as usize);
+            let label = labels.get(u32::from_le_bytes(words[1]) as usize)?;
             Some(Field {
-                label: label.map_or("", |raw| ascii(raw)),
+                label: ascii(label),
                 kind: u32::from_le_bytes(words[0]),
                 data: u32::from_le_bytes(words[2]),
             })
@@ -184,15 +185,18 @@ impl<'a> Struct<'a> {
         self.counted(label, Type::String)
     }
 
-    /// A ResRef field's bytes: a resource's name, up to 255 letters.
+    /// A ResRef field's bytes: a resource's name as `CResGFF::ReadFieldCResRef` (0x00A37130) makes it, the field's up
+    /// to 255 letters kept to the 32 a `ResRef` holds (`ResRef::Set` 0x00A29E70).
     pub fn resref(&self, label: &str) -> Option<&'a [u8]> {
         let offset = self.typed(label, Type::ResRef)?.data as usize;
         self.resref_at(offset)
     }
 
     fn resref_at(&self, offset: usize) -> Option<&'a [u8]> {
+        const RESREF_LENGTH: usize = 32;
         let length = usize::from(*self.data_of(offset, 1)?.first()?);
-        self.data_of(offset, length + 1).map(|all| &all[1..])
+        self.data_of(offset, length + 1)
+            .map(|all| &all[1..][..length.min(RESREF_LENGTH)])
     }
 
     /// A String's or a ResRef's bytes as text, a byte that is not UTF-8 replaced: for the names and tags, which are
@@ -208,14 +212,14 @@ impl<'a> Struct<'a> {
         Some(String::from_utf8_lossy(raw).into_owned())
     }
 
-    /// The LocString data from the field's offset through the end of the section, with a full header.
+    /// The LocString data from the field's offset through the end of the section, where its size word and the size it
+    /// gives lie within the field data (`CResGFF::ReadFieldCExoLocString` 0x00A37300 fails otherwise) and its header
+    /// is whole.
     fn loc_data(&self, label: &str) -> Option<&'a [u8]> {
         let offset = self.typed(label, Type::LocString)?.data as usize;
-        let remaining = self.sections.data.count.checked_sub(offset)?;
-        if remaining < 12 {
-            return None;
-        }
-        self.data_of(offset, remaining)
+        let rest = self.data_of(offset, self.sections.data.count.checked_sub(offset)?)?;
+        let size = bytes::u32_at(rest, 0, "GFF3 LocString").ok()? as usize;
+        (rest.len() >= 12 && size.checked_add(4)? <= rest.len()).then_some(rest)
     }
 
     /// A LocString's string reference, read without collecting its inline strings.

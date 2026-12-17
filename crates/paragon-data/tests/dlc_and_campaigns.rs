@@ -250,42 +250,27 @@ fn awakening_and_leliana_campaigns_mount_packages_and_build_worlds() {
 
     let own_profile = std::env::temp_dir().join(format!("paragon-campaign-verify-{}.dap", std::process::id()));
 
-    // Awakening (`DAO_PRC_EP_1`): mounts `packages/core_ep1` and builds a valid campaign world.
-    assert!(module_cif_path(&game, None, "DAO_PRC_EP_1").is_some());
-    assert!(module_file_opens(&game, "DAO_PRC_EP_1"));
-    let ep1_index = Index::build_for_campaign(&game, None, None, "DAO_PRC_EP_1").expect("build EP1 index");
-    assert!(
-        ep1_index.packages().iter().any(|p| p == "core_ep1"),
-        "expected packages/core_ep1 mounted for Awakening, got {:?}",
-        ep1_index.packages()
-    );
-    let ep1_data = InstallData::new(&ep1_index, None);
-    let ep1_world = world_of_module(&game, &ep1_index, &own_profile, "DAO_PRC_EP_1", &ep1_data, |_| {});
-    assert_eq!(ep1_world.module_lists().module_name, "DAO_PRC_EP_1");
-    let ep1_script = ep1_world
-        .script_state(ep1_world.module())
-        .map_or_default(|s| s.script.as_str());
-    assert!(!ep1_script.is_empty(), "expected Awakening module script");
-    assert!(
-        !ep1_world.module_lists().list_order.0.is_empty(),
-        "expected Awakening area lists"
-    );
-
-    // Leliana's Song (`DAO_PRC_LEL`): builds a valid campaign world.
-    assert!(module_cif_path(&game, None, "DAO_PRC_LEL").is_some());
-    assert!(module_file_opens(&game, "DAO_PRC_LEL"));
-    let lel_index = Index::build_for_campaign(&game, None, None, "DAO_PRC_LEL").expect("build LEL index");
-    let lel_data = InstallData::new(&lel_index, None);
-    let lel_world = world_of_module(&game, &lel_index, &own_profile, "DAO_PRC_LEL", &lel_data, |_| {});
-    assert_eq!(lel_world.module_lists().module_name, "DAO_PRC_LEL");
-    let lel_script = lel_world
-        .script_state(lel_world.module())
-        .map_or_default(|s| s.script.as_str());
-    assert!(!lel_script.is_empty(), "expected Leliana's Song module script");
-    assert!(
-        !lel_world.module_lists().list_order.0.is_empty(),
-        "expected Leliana's Song area lists"
-    );
+    for campaign in ["DAO_PRC_EP_1", "DAO_PRC_LEL"] {
+        assert!(module_cif_path(&game, None, campaign).is_some(), "{campaign}");
+        assert!(module_file_opens(&game, campaign), "{campaign}");
+        let index = Index::build_for_campaign(&game, None, None, campaign).expect("build campaign index");
+        if campaign == "DAO_PRC_EP_1" {
+            assert!(
+                index.packages().iter().any(|p| p == "core_ep1"),
+                "expected packages/core_ep1 mounted for Awakening, got {:?}",
+                index.packages()
+            );
+        }
+        let data = InstallData::new(&index, None);
+        let world = world_of_module(&game, &index, &own_profile, campaign, &data, |_| {});
+        assert_eq!(world.module_lists().module_name, campaign);
+        let script = world.script_state(world.module()).map_or_default(|s| s.script.as_str());
+        assert!(!script.is_empty(), "expected {campaign} module script");
+        assert!(
+            !world.module_lists().list_order.0.is_empty(),
+            "expected {campaign} area lists"
+        );
+    }
 }
 
 #[test]
@@ -310,20 +295,24 @@ fn honnleath_puzzle_uses_the_addin_placeable_types() {
         "shl200ip_barrier_blocker",
     ] {
         let appearance = placeable_appearance(&index, template).expect("placeable appearance");
-        let model = index
-            .worksheet_cell(93, appearance, "ModelName")
-            .expect("merged appearance");
+        // Read the unmerged Stone Prisoner table (dao_prc_cp_2/core/data/2da.erf) directly.
+        // GetPlaceableBaseType (0x0065EFC0) returns the byte on the object.
+        let row = index
+            .file_row("placeable_types_shl.gda", appearance)
+            .expect("Stone Prisoner row");
+        let base = row
+            .get("BaseType")
+            .and_then(paragon_data::tables::Cell::number)
+            .expect("base type");
+        let model = row.get("ModelName").and_then(|cell| cell.text()).expect("model name");
         assert_eq!(
-            paragon_data::placeable_types::base_type(&index, appearance),
-            index
-                .worksheet_cell(93, appearance, "BaseType")
-                .ok()
-                .and_then(|c| c.number())
-                .map(|n| i32::from(n as u8))
+            paragon_data::placeable_types::base_type(&index, appearance).map(f64::from),
+            Some(base),
+            "{template} appearance {appearance}"
         );
         assert_eq!(
             placeable_model(&index, template).as_deref(),
-            model.text(),
+            Some(model),
             "{template} appearance {appearance}"
         );
     }

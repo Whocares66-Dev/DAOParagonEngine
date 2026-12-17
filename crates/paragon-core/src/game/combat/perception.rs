@@ -11,8 +11,9 @@
 //!    = 1 ([`events::announce_hostility_changes`]);
 //! 3. each perceived creature that is gone, in another area or an unseen room, dead, inactive, 60 m or more away on the
 //!    ground, or hostile and in stealth is lost: DISAPPEAR, then off its melee rings and out of the set
-//!    ([`scan::let_go_of_lost`]); range and sight are no tests for staying;
-//! 4. the newcomers, in the area's creature tree's walk order about it ([`scan::find_newcomers`]): a non-hostile within range
+//!    (`scan::let_go_of_lost`); range and sight are no tests for staying;
+//! 4. the newcomers, in the area's creature tree's walk order about it (`scan::find_newcomers`): a non-hostile within
+//!    range
 //!    is added, a hostile only in sight, a hostile in stealth never (it only re-arms the countdown and is announced
 //!    when the countdown is due); the party's leader also takes the creatures the party's Survival tracks, into the
 //!    party's tracked set and with no event;
@@ -176,8 +177,8 @@ impl Perception {
     }
 }
 
-/// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
-/// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
+/// Part of `ForScript_ClearPerceptionList` (0x006B8D20) (the creature found by its id): a creature's perception
+/// forgotten, with no event; by a death (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
 pub(crate) fn clear_perception_list(world: &mut World, o: u32) {
     if let Some(x) = world.creature_mut(o) {
         x.perception.forget_all();

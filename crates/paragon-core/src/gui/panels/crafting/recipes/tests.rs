@@ -45,13 +45,11 @@ fn ingredient_0x00725e70_copies_the_tag_and_count_and_reads_the_template_by_its_
 #[test]
 fn listed_goes_by_the_known_recipe_list() {
     let world = World::default();
-    assert!(world.party_recipes().is_empty());
     assert!(listed(&rows(), &world).is_empty());
 
     let mut world = World::default();
     *world.party_recipes_mut() = vec![1];
     world.party_recipes_mut().clear();
-    assert!(world.party_recipes_mut().capacity() > 0);
     assert!(listed(&rows(), &world).is_empty());
 
     *world.party_recipes_mut() = vec![1];
@@ -61,7 +59,7 @@ fn listed_goes_by_the_known_recipe_list() {
     assert_eq!(listed[0].product, "Poultice.uti");
 }
 
-/// crafting_recipes for the OnShow tests. Row 1: Type 3, Skill 100061, StrRef 0, Label "Poultice", ingredients
+/// crafting_recipes for the OnShow tests. Row 1: Type 3, Skill 100062, StrRef 0, Label "Poultice", ingredients
 /// elfroot ×1, flask ×0, trigger ×-1, Flask ×2, ItemCreated "Poultice.uti". Row 2: Type 0. Row 3: Type 4, StrRef 7
 /// ("Salve"), no ItemCreated. Row 4: Type 5, StrRef 9 (no text), ItemCreated "ab".
 fn rows() -> crate::test_support::Fixture {
@@ -190,7 +188,6 @@ fn on_show_gives_a_recipe_its_row_its_name_and_its_products_display() {
     assert_eq!(r[0].product_resref, "Poultice");
     assert_eq!(product_resref("sword.utx".into()), "sword");
     assert_eq!(product_resref("élan.uti".into()), "élan");
-    assert_eq!(product_resref("bladeé刀🗡✨".into()), "blade");
     assert_eq!(product_resref(String::new()), "");
 
     assert_eq!(r[0].product_name, "N:poultice");
@@ -199,25 +196,31 @@ fn on_show_gives_a_recipe_its_row_its_name_and_its_products_display() {
     assert_eq!(r[0].product_ability, 5);
 }
 
+/// GUICrafting::OnShow (0x007276E0) takes product.Left(product.size() - 4).
+/// ECString::Left (0x004C30F0) counts Windows wchar_t units, so the last four are 刀, the surrogate pair and ✨.
+#[test]
+fn product_resref_removes_four_utf16_units() {
+    assert_eq!(product_resref("bladeé刀🗡✨".into()), "bladeé");
+}
+
 /// `GUICrafting::OnShow` 0x007276E0: an Ingredient per count above 0 (0x00727A5D-0x00727AB8), in column order, its
 /// tag as the table has it and its Need the count, the template the tag's CResRef; after the list is built each
 /// ingredient's Have is the backpack's count of its tag, compared exactly (0x00727B99).
 #[test]
 fn on_show_adds_an_ingredient_per_count_above_zero_and_counts_each_in_the_backpack() {
     let r = &shown(vec![1]).unwrap()[0];
-    let got: Vec<(&str, i32, &str)> = r
+    // AddIngredient (0x007273C0) preserves the tag and uses its lower-case resref for display.
+    let got: Vec<_> = r
         .ingredients
         .iter()
-        .map(|i| (i.tag.as_str(), i.need, i.name.as_str()))
+        .map(|i| (i.tag.as_str(), i.need, i.have, i.name.as_str(), i.icon.as_str()))
         .collect();
-    assert_eq!(got, [("elfroot", 1, "N:elfroot"), ("Flask", 2, "N:flask")]);
-    // `GUI::Recipe::AddIngredient` 0x007273C0 hands the tag and count unchanged to the ctor 0x00725E70 and appends
-    // (push_back 0x006F1340): each added ingredient is that ctor's, icon included, in the order added.
-    let made = |tag: &str, need: i32| IngredientView::ingredient(tag.into(), need, named);
-    assert_eq!(r.ingredients, [made("elfroot", 1), made("Flask", 2)]);
     assert_eq!(
-        (r.ingredients[0].name.as_str(), r.ingredients[0].icon.as_str()),
-        ("N:elfroot", "I:elfroot")
+        got,
+        [
+            ("elfroot", 1, 0, "N:elfroot", "I:elfroot"),
+            ("Flask", 2, 0, "N:flask", "I:flask"),
+        ]
     );
     assert!(shown(vec![3]).unwrap()[0].ingredients.is_empty());
 

@@ -1,4 +1,4 @@
-use super::hooks::{attach_effect_object, copy_counts};
+use super::hooks::{bind_effect_root, copy_counts};
 use super::plan::VisualLook;
 use super::*;
 use crate::render::vfx::asset::EffectAsset;
@@ -20,16 +20,13 @@ use std::sync::Arc;
 /// 0x006AE780]
 #[test]
 fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
     use paragon_core::gui::GameMode;
     let mut world = paragon_core::world::World::default();
     let hero = world.hero();
     let mut order = CommandData {
         kind: MOVE_TO_LOCATION,
-        location: Some(Location {
-            position: paragon_core::math::Vec3::new(1.0, 2.0, 0.0),
-            ..Location::default()
-        }),
+        vectors: vec![paragon_core::math::Vec3::new(1.0, 2.0, 0.0)],
         ..CommandData::default()
     };
     order.set_flag(FLAG_PLAYER, true);
@@ -63,14 +60,14 @@ fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
 
 #[test]
 fn move_slots_follow_entities_and_allocate_in_object_order() {
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
     use paragon_core::game::party::{membership, selection};
     use paragon_core::math::Vec3 as Position;
     use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
     let order = |w: &mut paragon_core::world::World, id, position| {
         let mut order = CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(Location { position, ..default() }),
+            vectors: vec![position],
             ..default()
         };
         order.set_flag(FLAG_PLAYER, true);
@@ -277,7 +274,7 @@ fn spawn_picture(app: &mut App, c: u32, drawing: Entity) -> Entity {
 #[test]
 fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
 
     let (mut app, _, _) = planned_frames();
     let world = rules::rules_mut(app.world_mut());
@@ -285,7 +282,7 @@ fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     let area = world.module();
     let mut order = CommandData {
         kind: MOVE_TO_LOCATION,
-        location: Some(Location::default()),
+        vectors: vec![paragon_core::math::Vec3::ZERO],
         ..Default::default()
     };
     order.set_flag(FLAG_PLAYER, true);
@@ -1098,26 +1095,17 @@ fn bound(crust: bool, items: &[EffectItem], owner: u32, shapes: Vec<BoundShape>)
     .collect()
 }
 
-/// 0x00548A91-0x00548A95: an effect with a crust map binds nothing by this route.
+/// BindEmittersToFollowedActorShapes (0x00548A70) needs a non-crust effect on a type-4 attachment.
 #[test]
-fn bind_emitters_to_followed_actor_shapes_binds_nothing_for_a_crust_effect() {
-    let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
-    assert!(bound(true, &items, HELD, creature_shapes()).is_empty());
-}
-
-/// 0x00548A9B-0x00548AB3: an effect on nothing attached (no dependency) binds nothing.
-#[test]
-fn bind_emitters_to_followed_actor_shapes_binds_nothing_without_a_dependency() {
-    let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
-    assert!(bound(false, &items, CREATURE, creature_shapes()).is_empty());
-}
-
-/// 0x00548AC1-0x00548AC8: the effect follows its owner, so the owner's attachment is the one read: a weapon held at
-/// the hand's node binds the creature's shapes, not the weapon's.
-#[test]
-fn bind_emitters_to_followed_actor_shapes_follows_the_owners_attachment() {
-    let items = emitting(FOLLOWED_ACTOR_ATTACHMENT);
-    assert_eq!(bound(false, &items, HELD, creature_shapes()), [BONE_NAME]);
+fn followed_actor_shapes_require_the_owners_attachment() {
+    for (crust, kind, owner, expected) in [
+        (true, FOLLOWED_ACTOR_ATTACHMENT, HELD, &[][..]),
+        (false, FOLLOWED_ACTOR_ATTACHMENT, CREATURE, &[]),
+        (false, FOLLOWED_ACTOR_ATTACHMENT, HELD, &[BONE_NAME]),
+        (false, 1, HELD, &[]),
+    ] {
+        assert_eq!(bound(crust, &emitting(kind), owner, creature_shapes()), expected);
+    }
 }
 
 /// 0x00548B32-0x00548B43, 0x00548C18: the first attach dependency with a node is the one used; the object followed
@@ -1150,12 +1138,6 @@ fn bind_emitters_to_followed_actor_shapes_binds_only_spawn_shapes() {
     let shapes = vec![shape(BONE_NAME, false), shape(BONE_NAME, true)];
     assert_eq!(bound(false, &items, HELD, shapes).len(), 1);
     assert!(bound(false, &items, HELD, vec![shape(BONE_NAME, false)]).is_empty());
-}
-
-/// 0x00548BD6: only type-4 attachments are bound by this route; an effect with none binds nothing.
-#[test]
-fn bind_emitters_to_followed_actor_shapes_binds_only_type_4() {
-    assert!(bound(false, &emitting(1), HELD, creature_shapes()).is_empty());
 }
 
 /// 0x00548B4F-0x00548B55: a node with no actor (no bone above it to name) binds nothing, and nothing bound is
@@ -1284,7 +1266,7 @@ fn attach_to_owner(ecs: &mut World, made: &VisualEffect, level_root: Entity) {
         bevy::ecs::system::SystemState::<(Commands, Query<&Children>, super::bindings::OwnerNames)>::new(ecs);
     {
         let (mut commands, children, named) = state.get_mut(ecs).expect("the queries");
-        attach_effect_object(&mut commands, made, &children, &named, level_root);
+        bind_effect_root(&mut commands, made, &children, &named, level_root);
     }
     state.apply(ecs);
 }
@@ -1587,22 +1569,14 @@ fn instantiate_makes_one_copy_per_owner_hook_of_the_id() {
     assert_eq!(lit, [(1, 0), (1, 1), (1, 2)]);
 }
 
-/// A count of 0 makes no copy (JBE 0x005B30F5 past the loop): an owner whose hooks are all of other ids gets
-/// nothing drawn from the hook item, its light not made.
+/// Instantiate (0x005B30AB, 0x005B30F5) creates no copies without a matching owner hook.
 #[test]
-fn instantiate_makes_no_copy_where_the_owner_has_no_hook_of_the_id() {
-    let (_, made, _, _) = attach(lit_hook_items(), true, &[OTHER_HOOK]);
-    assert!(made.lights.is_empty());
-    assert!(made.extra_nodes.is_empty());
-}
-
-/// A target with no crust hook map (+0x274 null, JZ 0x005B30AB) gives no crust node and no copy: an owner holding
-/// no hooks at all gets nothing drawn from the hook item.
-#[test]
-fn instantiate_makes_nothing_for_an_owner_without_hooks() {
-    let (_, made, _, _) = attach(lit_hook_items(), true, &[]);
-    assert!(made.lights.is_empty());
-    assert!(made.extra_nodes.is_empty());
+fn an_owner_without_matching_hooks_gets_no_copies() {
+    for hooks in [&[OTHER_HOOK][..], &[]] {
+        let (_, made, _, _) = attach(lit_hook_items(), true, hooks);
+        assert!(made.lights.is_empty());
+        assert!(made.extra_nodes.is_empty());
+    }
 }
 
 /// With no target (JZ 0x005B308A to 0x005B3149) the hook item is made once by `InstantiateHook` (slot +0xa8),

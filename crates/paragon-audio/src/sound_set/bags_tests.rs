@@ -14,21 +14,25 @@ pub(super) fn tables(count: i32) -> EntryTables {
     }
 }
 
-/// Draws the (set, entry)'s bag to its end, asserting it held `expected` in that order: each draw takes the line
-/// at `rand() % size` (0x005B8910) out of what is left, so the order the lines come in pins the bag's.
+/// Expected *draw order* for 0x005B8890 from the CRT launch seed 1. The first draws at 0x008E6A8E are
+/// 41, 18467, 6334, 26500, 19169, 15724, 11478. Check consumption separately from the selected lines.
 pub(super) fn drain_expecting(bags: &mut SoundSetBags, r: &mut Randoms, set: &str, entry: i32, expected: &[i32]) {
-    let mut left = expected.to_vec();
-    let mut model = *r;
-    while !left.is_empty() {
-        let i = model.crt_rand() as usize % left.len();
-        assert_eq!(bags.pick_random_sound_set_entry(r, set, entry), Some(left.remove(i)));
+    let mut stream = *r;
+    for &line in expected {
+        assert_eq!(
+            bags.pick_random_sound_set_entry(r, set, entry),
+            Some(line),
+            "{set} {entry}"
+        );
+        stream.crt_rand();
+        assert_eq!(*r, stream, "one CRT draw per line");
     }
-    assert_eq!(*r, model);
     assert_eq!(
         bags.pick_random_sound_set_entry(r, set, entry),
         None,
         "the bag held no more"
     );
+    assert_eq!(*r, stream, "an empty bag consumes nothing");
 }
 
 /// The manager holding each of `sets`' projects once (`LoadProject` 0x005BA220, its file loading).
@@ -40,20 +44,11 @@ pub(super) fn holding(sets: &[&str]) -> SoundSetBags {
     bags
 }
 
-/// 0x005B88D6: an entry with no bag gives no line, and returns before `rand` (0x005B8909) is drawn.
-#[test]
-fn pick_random_sound_set_entry_0x005b8890_no_bag_gives_nothing_and_draws_nothing() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
-    let before = r;
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
-    assert_eq!(r, before);
-}
-
 /// 0x005B88FB / 0x005B8907: an empty bag gives no line, draws nothing, and is erased (0x005B8948), so the next
 /// `AddSoundSetEntries` fills a new one rather than leaving the entry as it is.
 #[test]
 fn pick_random_sound_set_entry_0x005b8890_an_empty_bag_is_dropped() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
     bags.add_sound_set_entries("ss_x", 1, &[7]);
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(7));
     let before = r;
@@ -63,33 +58,19 @@ fn pick_random_sound_set_entry_0x005b8890_an_empty_bag_is_dropped() {
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(8));
 }
 
-/// 0x005B8909 / 0x005B8910: the line is the bag's at `rand() % size`, one `rand` drawn.
+/// 0x005B8909..0x005B8910 indexes by rand() % size. RemoveAt (0x004A62E0) preserves the remaining order.
+/// AddSoundSetEntries (0x005B8A44..0x005B8A83) retains duplicates, so both copies of 4 can play.
 #[test]
-fn pick_random_sound_set_entry_0x005b8890_draws_rand_mod_size() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
-    let lines = [10, 20, 30, 40, 50];
-    bags.add_sound_set_entries("ss_x", 1, &lines);
-    let mut model = r;
-    let i = model.crt_rand() as usize % lines.len();
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(lines[i]));
-    assert_eq!(r, model);
-}
-
-/// `RemoveAt` 0x004A62E0 (a `vector::erase`): the line drawn leaves the bag and the rest keep their order, so each
-/// later draw indexes what is left; the bag empties after as many draws as it had lines.
-#[test]
-fn pick_random_sound_set_entry_0x005b8890_takes_the_line_out_keeping_order() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
-    let mut left = vec![1, 2, 3, 4, 5, 6, 7];
-    bags.add_sound_set_entries("ss_x", 1, &left);
-    let mut model = r;
-    while !left.is_empty() {
-        let i = model.crt_rand() as usize % left.len();
-        let expected = left.remove(i);
-        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(expected));
+fn draws_take_one_line_at_a_time_in_crt_order() {
+    for (lines, expected) in [
+        (&[10, 20, 30, 40, 50][..], &[20, 50, 30, 10, 40][..]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[7, 6, 5, 1, 4, 2, 3]),
+        (&[4, 4, 5, 6, 3], &[4, 3, 5, 4, 6]),
+    ] {
+        let mut bags = holding(&["ss_x"]);
+        bags.add_sound_set_entries("ss_x", 1, lines);
+        drain_expecting(&mut bags, &mut Randoms::default(), "ss_x", 1, expected);
     }
-    assert_eq!(r, model);
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
 }
 
 /// `RemoveAt` 0x004A62E0 removes nothing for an index at or past the length (0x004A6303); its caller's index is
@@ -98,7 +79,7 @@ fn pick_random_sound_set_entry_0x005b8890_takes_the_line_out_keeping_order() {
 #[test]
 fn pick_random_sound_set_entry_0x005b8890_each_draw_removes_one_line_in_range() {
     for size in 1..=9 {
-        let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
         let lines: Vec<i32> = (1..=size).collect();
         bags.add_sound_set_entries("ss_x", 1, &lines);
         let mut left = lines.clone();
@@ -118,7 +99,7 @@ fn pick_random_sound_set_entry_0x005b8890_each_draw_removes_one_line_in_range() 
 /// (`AddSoundSetEntries` 0x005B8970) leaves out.
 #[test]
 fn pick_random_sound_set_entry_0x005b8890_keeps_the_last_played() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
     bags.add_sound_set_entries("ss_x", 1, &[1, 2]);
     let first = bags.pick_random_sound_set_entry(&mut r, "ss_x", 1).unwrap();
     let second = bags.pick_random_sound_set_entry(&mut r, "ss_x", 1).unwrap();
@@ -132,7 +113,7 @@ fn pick_random_sound_set_entry_0x005b8890_keeps_the_last_played() {
 /// 0x005B88CB: the bag and the last played are the (set, entry)'s own; a draw on one leaves the others whole.
 #[test]
 fn pick_random_sound_set_entry_0x005b8890_bags_are_per_set_and_entry() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_a", "ss_b"]), Randoms::default());
     bags.add_sound_set_entries("ss_a", 1, &[1]);
     bags.add_sound_set_entries("ss_a", 2, &[1, 2]);
     bags.add_sound_set_entries("ss_b", 1, &[1, 2]);
@@ -170,7 +151,7 @@ fn add_sound_set_entries_0x005b8970_a_set_with_no_project_gets_no_bag() {
     // The project loaded after: the entry had no bag made, so this call makes it.
     assert!(bags.load_project("ss_never", true));
     bags.add_sound_set_entries("ss_never", 1, &[7, 8]);
-    drain_expecting(&mut bags, &mut r, "ss_never", 1, &[7, 8]);
+    drain_expecting(&mut bags, &mut r, "ss_never", 1, &[8, 7]);
     drain_expecting(&mut bags, &mut r, "ss_a", 1, &[3, 4]);
 }
 
@@ -194,14 +175,11 @@ fn add_sound_set_entries_0x005b8970_no_project_plays_no_line_of_several_and_draw
 /// empty bag (one of no lines) included.
 #[test]
 fn add_sound_set_entries_0x005b8970_an_entry_with_a_bag_is_left_as_it_is() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
     bags.add_sound_set_entries("ss_x", 1, &[1, 2, 3]);
-    let mut model = r;
-    let mut left = vec![1, 2, 3];
-    let first = left.remove(model.crt_rand() as usize % 3);
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(first));
+    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(3));
     bags.add_sound_set_entries("ss_x", 1, &[7, 8, 9]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &left);
+    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[2, 1]);
 
     bags.add_sound_set_entries("ss_x", 2, &[]);
     bags.add_sound_set_entries("ss_x", 2, &[5]);
@@ -212,52 +190,41 @@ fn add_sound_set_entries_0x005b8970_an_entry_with_a_bag_is_left_as_it_is() {
     );
 }
 
-/// 0x005B8A44..0x005B8A83: a new bag holds the lines given, in their order, a line given twice held twice.
-#[test]
-fn add_sound_set_entries_0x005b8970_a_new_bag_keeps_the_lines_in_order() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
-    bags.add_sound_set_entries("ss_x", 1, &[4, 4, 5, 6, 3]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[4, 4, 5, 6, 3]);
-}
-
 /// 0x005B8A2C / 0x005B8A63: every line equal to the entry's last played is left out of the refill, each of its
 /// copies.
 #[test]
 fn add_sound_set_entries_0x005b8970_leaves_out_every_copy_of_the_last_played() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
     bags.add_sound_set_entries("ss_x", 1, &[1]);
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), Some(1));
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
     bags.add_sound_set_entries("ss_x", 1, &[1, 2, 1, 3, 1]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[2, 3]);
+    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[3, 2]);
 }
 
 /// 0x005B89F9: an entry never played compares its lines against `NO_LAST_PLAYED`, so such a line is left out of the
 /// first bag; once a line has played, a refill keeps it.
 #[test]
 fn add_sound_set_entries_0x005b8970_a_never_played_entry_leaves_out_no_last_played() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
-    bags.add_sound_set_entries("ss_x", 1, &[NO_LAST_PLAYED, 5, NO_LAST_PLAYED, 6]);
-    let mut model = r;
-    let first = [5, 6][model.crt_rand() as usize % 2];
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[5, 6]);
-    // The last played is the second line drawn, the one not drawn first; the refill leaves it out and keeps the
-    // rest.
-    bags.add_sound_set_entries("ss_x", 1, &[NO_LAST_PLAYED, 5, 6]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[NO_LAST_PLAYED, first]);
+    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+    bags.add_sound_set_entries("ss_x", 1, &[-1, 5, -1, 6]);
+    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[6, 5]);
+    // The last played 5 is now excluded in place of the initial sentinel.
+    bags.add_sound_set_entries("ss_x", 1, &[-1, 5, 6]);
+    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[-1, 6]);
 }
 
 /// 0x005B89AF / 0x005B89C9: the bag made and the last played compared are the (set, entry)'s own: a line last
 /// played on one is kept in another's bag, and a bag made for one leaves the others' as they are.
 #[test]
 fn add_sound_set_entries_0x005b8970_is_per_set_and_entry() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_a", "ss_b"]), Randoms::default());
     bags.add_sound_set_entries("ss_a", 1, &[1]);
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(1));
     bags.add_sound_set_entries("ss_b", 2, &[9]);
     bags.add_sound_set_entries("ss_a", 2, &[1, 2]);
     bags.add_sound_set_entries("ss_b", 1, &[1, 3]);
-    drain_expecting(&mut bags, &mut r, "ss_a", 2, &[1, 2]);
+    drain_expecting(&mut bags, &mut r, "ss_a", 2, &[2, 1]);
     drain_expecting(&mut bags, &mut r, "ss_b", 1, &[1, 3]);
     drain_expecting(&mut bags, &mut r, "ss_b", 2, &[9]);
 }
@@ -266,7 +233,7 @@ fn add_sound_set_entries_0x005b8970_is_per_set_and_entry() {
 /// a set whose name is a prefix of another's, or differs only in case, finds nothing of the other's.
 #[test]
 fn w_string_map_find_0x005b8060_a_held_key_gives_its_own_value() {
-    let (mut bags, mut r) = (holding(&["ss_x", "ss_a", "ss_ab", "ss_b"]), Randoms::default());
+    let (mut bags, mut r) = (holding(&["ss_a", "ss_ab"]), Randoms::default());
     bags.add_sound_set_entries("ss_a", 1, &[5]);
     bags.add_sound_set_entries("ss_ab", 1, &[6]);
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_A", 1), None);
@@ -318,44 +285,20 @@ fn w_string_map_find_0x005b8060_a_missing_key_gives_nothing_and_changes_nothing(
     assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(3));
 }
 
-/// `Core::MapTryFind<int,?>` 0x005B7A10 (0x005B7A57..0x005B7A61): an entry the map holds gives that entry's own
-/// value: the bag (+0x24, called at 0x005B88D1 and 0x005B89C9) and the last played (+0x38, 0x005B8A19) of entry 2
-/// are found under 2, not under the entry beside it.
+/// A missing entry consumes no draw and creates no bag (0x005B88D6, 0x005B7A10). A subsequent
+/// AddSoundSetEntries (0x005B8970) omits -1, even if a neighbouring entry has a bag.
 #[test]
-fn map_try_find_0x005b7a10_a_held_key_gives_its_own_entry() {
-    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
-    bags.add_sound_set_entries("ss_x", 1, &[5]);
-    bags.add_sound_set_entries("ss_x", 2, &[6]);
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 2), Some(6));
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 2), None);
-    // Entry 2's last played (6) is found under 2 and left out; entry 1's bag is found whole under 1.
-    bags.add_sound_set_entries("ss_x", 2, &[6, 7]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 2, &[7]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[5]);
-}
-
-/// `Core::MapTryFind<int,?>` 0x005B7A10 (0x005B7A29..0x005B7A36, JZ at 0x005B7A59): an entry the map lacks gives
-/// nothing: no bag gives no line and draws nothing (0x005B88D6), and no last played leaves out `NO_LAST_PLAYED`
-/// (kept at 0x005B8A23).
-#[test]
-fn map_try_find_0x005b7a10_a_missing_key_gives_nothing() {
-    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
-    bags.add_sound_set_entries("ss_x", 1, &[4]);
-    let before = r;
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 3), None);
-    assert_eq!(r, before);
-    bags.add_sound_set_entries("ss_x", 3, &[NO_LAST_PLAYED, 8]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 3, &[8]);
-}
-
-/// `Core::MapTryFind<int,?>` 0x005B7A10 looks up by `find` (0x0062AAF0), which puts nothing in: a draw on an entry
-/// with no bag (0x005B88D1) leaves it with none, so `AddSoundSetEntries` (0x005B89C9) then makes a new bag rather
-/// than keeping an empty one, and a missed last played (0x005B8A19) stays missing for the next refill.
-#[test]
-fn map_try_find_0x005b7a10_a_lookup_does_not_put_the_key_in() {
-    let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
-    assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", 1), None);
-    bags.add_sound_set_entries("ss_x", 1, &[NO_LAST_PLAYED, 2, 3]);
-    drain_expecting(&mut bags, &mut r, "ss_x", 1, &[2, 3]);
+fn missing_entry_leaves_room_for_the_first_refill() {
+    for (entry, lines, expected) in [(1, &[-1, 2, 3][..], &[3, 2][..]), (3, &[-1, 8], &[8])] {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 2, &[4]);
+        let before = r;
+        for _ in 0..2 {
+            assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_x", entry), None);
+        }
+        assert_eq!(r, before);
+        bags.add_sound_set_entries("ss_x", entry, lines);
+        drain_expecting(&mut bags, &mut r, "ss_x", entry, expected);
+        drain_expecting(&mut bags, &mut r, "ss_x", 2, &[4]);
+    }
 }

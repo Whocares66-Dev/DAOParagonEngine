@@ -77,58 +77,24 @@ pub fn resolve_target_node<S: AsRef<str>>(
 mod tests {
     use super::*;
 
-    // A model for the target tests: 0 root, 1 "a" under 0, 2 "Aim" under 1, 3 "aim" under 0. Depth first: 0, 1, 2, 3.
-    const NAMES: [&str; 4] = ["root", "a", "Aim", "aim"];
-    const PARENTS: [Option<usize>; 4] = [None, Some(0), Some(1), Some(0)];
-
-    /// 0x00560377 (flag +0x131 bit 0x40, set only for a name, 0x00593A9B-0x00593AA9): no name, no target.
+    /// ResolveTargetNode (0x00560370) takes the first case-insensitive match in depth-first
+    /// order (0x0055E280), then checks its kind. A wrong kind blocks later matches.
     #[test]
-    fn a_blueprint_with_no_target_name_has_no_target() {
-        assert_eq!(resolve_target_node(&["", "x"], &[None, Some(0)], |_| true, ""), None);
-    }
-
-    /// 0x0055E280's EqualsNoCase, 0x00560399-0x005603A2: a target node of the name, in any case, is the target.
-    #[test]
-    fn the_target_is_the_target_node_named_so_in_any_case() {
-        let kinds = [0, 0, EMITTER_TARGET_KIND, 0];
-        assert_eq!(
-            resolve_target_node(&NAMES, &PARENTS, |i| kinds[i] == EMITTER_TARGET_KIND, "AIM"),
-            Some(2)
-        );
-    }
-
-    /// 0x005426E0, 0x0055E280: depth first from the root, the first of two targets of the name in a child's subtree.
-    #[test]
-    fn of_two_targets_the_first_depth_first_is_taken() {
-        let kinds = [0, 0, EMITTER_TARGET_KIND, EMITTER_TARGET_KIND];
-        assert_eq!(
-            resolve_target_node(&NAMES, &PARENTS, |i| kinds[i] == EMITTER_TARGET_KIND, "aim"),
-            Some(2)
-        );
-        // Tree order, not index order: 3 in the first child's subtree is met before the root's later child 2.
-        let names = ["root", "a", "aim", "AIM"];
-        let parents = [None, Some(0), Some(0), Some(1)];
-        let kinds = [0, 0, EMITTER_TARGET_KIND, EMITTER_TARGET_KIND];
-        assert_eq!(
-            resolve_target_node(&names, &parents, |i| kinds[i] == EMITTER_TARGET_KIND, "aim"),
-            Some(3)
-        );
-    }
-
-    /// 0x0056039C: the first node of the name not a target leaves none, though a target of the name comes later.
-    #[test]
-    fn a_first_node_of_the_name_not_a_target_gives_none() {
-        let kinds = [0, 0, 0, EMITTER_TARGET_KIND];
-        assert_eq!(
-            resolve_target_node(&NAMES, &PARENTS, |i| kinds[i] == EMITTER_TARGET_KIND, "aim"),
-            None
-        );
-    }
-
-    /// 0x0056038E: a name no node has gives no target.
-    #[test]
-    fn a_name_no_node_has_gives_no_target() {
-        assert_eq!(resolve_target_node(&NAMES, &PARENTS, |_| true, "missing"), None);
+    fn the_first_named_node_must_be_a_target() {
+        let names = ["root", "a", "Aim", "aim"];
+        let parents = [None, Some(0), Some(1), Some(0)];
+        let reversed = [None, Some(0), Some(0), Some(1)];
+        for (tree, targets, name, expected) in [
+            (parents, [true, false], "AIM", Some(2)),
+            (parents, [true, true], "aim", Some(2)),
+            (reversed, [true, true], "aim", Some(3)),
+            (parents, [false, true], "aim", None),
+            (parents, [true, true], "missing", None),
+        ] {
+            let found = resolve_target_node(&names, &tree, |i| i >= 2 && targets[i - 2], name);
+            assert_eq!(found, expected, "{tree:?} {targets:?} {name}");
+        }
         assert_eq!(resolve_target_node::<&str>(&[], &[], |_| true, "aim"), None);
+        assert_eq!(resolve_target_node(&["", "x"], &[None, Some(0)], |_| true, ""), None);
     }
 }

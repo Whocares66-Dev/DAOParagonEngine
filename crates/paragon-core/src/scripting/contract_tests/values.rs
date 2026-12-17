@@ -344,6 +344,17 @@ fn an_element_read_is_a_copy_or_the_types_zero() {
     }
 }
 
+/// ElementType (0x00A2D010) returns the input tag in its default arm. ReadArrayElement
+/// (0x00A2F840) pushes that tag via SetCellType (0x00A2D090), even with no matching copy case.
+#[test]
+fn reading_an_unhandled_array_tag_preserves_the_tag() {
+    for tag in 0x45..=0x4f {
+        let (ran, _, read) = array_run(tag, &[], &[0]);
+        assert!(ran.ok(), "tag {tag:#x}: {ran:?}");
+        assert_eq!(read.iter().map(Value::type_byte).collect::<Vec<_>>(), [tag]);
+    }
+}
+
 /// If a script stores or reads an array element at an index above 0x400, or a negative one, then the machine shall
 /// immediately end the run with -649. [WriteArrayElement 0x00A2EC20, 0x00A2EC80; ReadArrayElement 0x00A2F840,
 /// 0x00A2F8D5]

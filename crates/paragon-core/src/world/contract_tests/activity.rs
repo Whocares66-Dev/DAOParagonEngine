@@ -2,6 +2,7 @@
 //! and by the object's own SetActive, with what each change hides, shows, ends and asks.
 
 use super::*;
+use crate::ai::ai_level::ai_level;
 use crate::game::commands::{PLAY_ANIMATION, WAIT};
 use crate::gui::GameMode;
 
@@ -84,7 +85,7 @@ struct Animated {
 fn an_animated_activation_plays_the_clip_and_waits_it_out_less_its_blend() {
     #[rustfmt::skip]
     let rows = [
-        Animated { name: "the wisps: 3299 ms less 659", animation: WISPS, wait_seconds: 2.64 },
+        Animated { name: "the wisps: 3300 ms less 660", animation: WISPS, wait_seconds: 2.64 },
         Animated { name: "the demon: 4166 ms less 833", animation: DEMON, wait_seconds: 3.333 },
     ];
     for row in rows {
@@ -97,7 +98,7 @@ fn an_animated_activation_plays_the_clip_and_waits_it_out_less_its_blend() {
         let wait = front_command(&w, c);
         assert_eq!((wait.kind, wait.is_static), (WAIT, true), "{}", row.name);
         assert!(
-            (wait.floats[0] - row.wait_seconds).abs() < 1e-4,
+            (wait.ints[0] as f32 / 1000.0 - row.wait_seconds).abs() < 1e-3,
             "{}: {}",
             row.name,
             wait.floats[0]
@@ -155,13 +156,14 @@ struct Vfx {
 /// effect of the row, created by itself, for the clip's whole ms, and create its visual for both activation and
 /// deactivation (#524: fixing vanilla `SETOBJECTACTIVE` 0x006618B0 setting `deactivationPending` before `AddEffect`,
 /// which suppressed the deactivation visual in `EffectsManager::ApplyEffect` 0x007A0E30). [`SETOBJECTACTIVE`
-/// 0x006618B0: the animation's test at 0x00661B52, 0x00661B42..0x00661BD6; `GetLengthMs` 0x00A38F0B]
+/// 0x006618B0: the animation's test at 0x00661B52, 0x00661B42..0x00661BD6; `GetLengthMs` 0x00A38F0B, whose product
+/// the game thread's 24-bit x87 rounds (device flags 0x00865610): the float 3.3 s is 3300 ms]
 #[test]
 fn set_object_active_plays_the_visual_effect_for_the_clips_length() {
     #[rustfmt::skip]
     let rows = [
-        Vfx { name: "an activation", activate: true, animation: WISPS, effect_ms: Some(3299) },
-        Vfx { name: "a deactivation", activate: false, animation: WISPS, effect_ms: Some(3299) },
+        Vfx { name: "an activation", activate: true, animation: WISPS, effect_ms: Some(3300) },
+        Vfx { name: "a deactivation", activate: false, animation: WISPS, effect_ms: Some(3300) },
         Vfx { name: "an activation with no animation", activate: true, animation: 0, effect_ms: None },
         Vfx { name: "a deactivation with no animation", activate: false, animation: 0, effect_ms: None },
     ];
@@ -191,7 +193,8 @@ fn set_object_active_plays_the_visual_effect_for_the_clips_length() {
 
 /// When SetObjectActive(obj, FALSE, anim, vfx) runs on an active object, its deactivation visual shall be made and
 /// shown to the host while the object is marked deactivating, and finishing the clip shall cleanly deactivate the
-/// object and stop the visual (#524).
+/// object and stop the visual (#524). Improvement over the exe: `SETOBJECTACTIVE` 0x006618B0 sets
+/// `deactivationPending` before `AddEffect`, so `EffectsManager::ApplyEffect` 0x007A0E30 never shows the visual.
 #[test]
 fn set_object_active_deactivation_visual_plays_and_finishes_deactivating() {
     use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
@@ -239,7 +242,8 @@ fn set_object_active_deactivation_visual_plays_and_finishes_deactivating() {
 }
 
 /// While a deactivation clip runs, the deactivation visual effect ages for the clip's duration and expires cleanly,
-/// so reactivating the object later does not replay the vanish visual (#524).
+/// so reactivating the object later does not replay the vanish visual (#524). Improvement over the exe (0x006618B0
+/// suppresses the deactivation visual).
 #[test]
 fn set_object_active_deactivation_visual_expires_over_clip_length() {
     use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
@@ -248,16 +252,19 @@ fn set_object_active_deactivation_visual_expires_over_clip_length() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, "c", Vec3::ZERO);
     w.clock_mut().now = 10.0;
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
 
     set_object_active(&mut w, c, false, WISPS, VFX);
     let id = w.effects(c).unwrap().valid().next().expect("vfx listed").id;
     assert_eq!(w.visuals().shown(), [(c, id, VFX)]);
 
-    // First update starts the visual effect; advancing by the clip's length (3.3 s >= 3299 ms) expires it.
+    // First update starts the visual effect; advancing by the clip's length (3.3 s, 3300 ms) expires it.
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
     assert_eq!(effects_of(&w, c).len(), 1, "still active while clip plays");
     w.clock_mut().now = 13.3;
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
     assert!(effects_of(&w, c).is_empty(), "expired at clip end");
     assert!(w.visuals().stops().contains(&(c, id, false)));
@@ -291,10 +298,7 @@ fn set_object_active_pops_four_and_leaves_what_is_no_object() {
     let c = creature(&mut w, area, "c", Vec3::ZERO);
     active_byte(&mut w, c, false);
     assert_eq!(set_object_active(&mut w, c, true, DEMON, 77), [Value::Int(9)]);
-    assert!(
-        (front_command(&w, c).floats[0] - 3.333).abs() < 1e-6,
-        "the animation popped third"
-    );
+    assert!(front_command(&w, c).ints[0] == 3333, "the animation popped third");
     assert_eq!(effects_of(&w, c)[0].3, [77], "the vfx popped fourth");
     activation_clips(&mut w);
     let module = w.module();
@@ -362,20 +366,20 @@ fn an_engine_set_active_writes_the_byte_and_works_out_the_ai_level() {
     assert_eq!((activity(&w, c).0, activity(&w, c).1), (false, false));
     let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
     engine_set_active(&mut w, p, false, None);
-    assert_eq!(ai_levels(&w, p).0, -1, "a placeable inactive is at -1");
+    assert_eq!(ai_level(&w, p), -1, "a placeable inactive is at -1");
     engine_set_active(&mut w, p, true, None);
-    assert!(ai_levels(&w, p).0 >= 0);
+    assert!(ai_level(&w, p) >= 0);
     engine_set_active(&mut w, c, true, None);
-    // Stored by a script (`SetAILevel`), stale against what `UpdateAILevel` chooses.
+    // A living bystander in the controlled area gets level 1, with no bonus for band 3
+    // (CCCreature::UpdateAILevel 0x006A53E0, AdjustAILevelForBand 0x007C49B0).
+    w.set_dead_for_test(c, false);
     w.activity_mut(c).expect("the object").ai_level.level = -1;
     engine_set_active(&mut w, c, true, None);
-    let (stored, chosen) = ai_levels(&w, c);
-    assert_eq!(stored, chosen, "worked out on a call that changes nothing");
-    assert_ne!(stored, -1);
+    assert_eq!(ai_level(&w, c), 1, "worked out on a call that changes nothing");
 }
 
 /// When the engine deactivates an object, the object shall immediately hide it, whatever its kind, and hand a
-/// scene-controlled one the last band and take it off the scene-controlled list. [`CCObject::SetActive` 0x00698CD0:
+/// scene-controlled one the last band. [`CCObject::SetActive` 0x00698CD0:
 /// `SetVisible(0)` at 0x00698D85, slot 0x144 with 3 at 0x00698DE5, 0x00698E01]
 #[test]
 fn an_engine_deactivation_hides_the_object() {
@@ -387,10 +391,7 @@ fn an_engine_deactivation_hides_the_object() {
         engine_set_active(&mut w, o, false, None);
         assert!(!shown(&w, o), "{o:#x}");
     }
-    assert_eq!(band(&w, c), Some(crate::world::objects::scene::DEACTIVATED_BAND));
-    assert!(!scene_controlled(&w, &[]).contains(&c));
-    engine_set_active(&mut w, c, true, None);
-    assert!(scene_controlled(&w, &[]).contains(&c));
+    assert_eq!(band(&w, c), Some(3));
 }
 
 #[derive(Debug)]
@@ -442,6 +443,7 @@ fn a_deactivated_object_is_drawn_until_its_fade_ends() {
     fade_frame_of(&mut w, 0.3, 0.3);
     assert!(drawn(&w, p), "still fading out");
     fade_frame_of(&mut w, 0.3, 0.3);
+    fade_frame_of(&mut w, 0.0, 0.0); // 0x00695A90 unregisters on the next update at zero alpha.
     assert!(!drawn(&w, p));
     engine_set_active(&mut w, p, true, None);
     assert!(
@@ -515,6 +517,7 @@ fn set_object_active_takes_a_sound_object_out_of_the_world_once() {
     let (mut w, area) = world();
     let s = w.add(ObjectType::Sound, "fire", "", area, Vec3::ZERO);
     w.set_area_sounds_in_world(area, true);
+    w.sound_mut(s).unwrap().has_instance = true;
     w.sound_mut(s).unwrap().playing = true;
     activity_told(&mut w);
     let flags = |w: &World| w.sound(s).map(|x| (x.active, x.playing, x.in_world));

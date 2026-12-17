@@ -71,7 +71,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     }
     // Through the plan, a follower whose move is done included.
     let (mut w, follower, _) = with_a_finished_move();
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     assert_eq!(
         w.party_state().catch_up.get(&follower),
         Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
@@ -88,7 +88,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
-    follow_update(&mut functions(&mut w).game, None);
+    follow_update(&mut functions(&mut w).game);
     let catch_up = w.party_state().catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
     assert_eq!(
@@ -107,7 +107,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
     let cases: [(&str, fn(&mut World, &[u32])); 2] = [
         ("a plan, in a conversation", |w, _| {
             w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
-            follow_update(&mut functions(w).game, None);
+            follow_update(&mut functions(w).game);
         }),
         ("SetSelection", |w, f| {
             set_selection(w, f[0], false);
@@ -139,9 +139,10 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
 /// 0x006327DA; IsStillPerceived 0x006A8D60]
 #[test]
 fn a_conversations_end_places_the_members_out_of_sight() {
-    // (case, the world and the member asked about, whether a ray reaches it, whether it is placed)
+    // Walking slots 0 and 1 face +Y here (SlotLocation 0x007605B0).
+    // Each case supplies the member, visibility and expected destination, if moved.
     #[rustfmt::skip]
-    let cases: [(&str, fn() -> (World, u32), bool, bool); 8] = [
+    let cases: [(&str, fn() -> (World, u32), bool, Option<Vec3>); 8] = [
         (
             "holding: nobody is placed",
             || {
@@ -150,9 +151,9 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             false,
-            false,
+            None,
         ),
-        ("within its 30 m range, a ray clear", || { let (w, f) = party(1, BEHIND); (w, f[0]) }, true, false),
+        ("within its 30 m range, a ray clear", || { let (w, f) = party(1, BEHIND); (w, f[0]) }, true, None),
         (
             "past its 30 m range, a ray clear",
             || {
@@ -160,9 +161,9 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             true,
-            true,
+            Some(Vec3::new(-1.5, -1.0, 0.0)),
         ),
-        ("every ray blocked", || { let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0)); (w, f[0]) }, false, true),
+        ("every ray blocked", || { let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0)); (w, f[0]) }, false, Some(Vec3::new(-1.5, -1.0, 0.0))),
         (
             "the second of two, every ray blocked",
             || {
@@ -170,7 +171,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[1])
             },
             false,
-            true,
+            Some(Vec3::new(1.5, -1.0, 0.0)),
         ),
         (
             "past the formation: the controlled creature's place",
@@ -179,7 +180,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[SLOTS])
             },
             false,
-            true,
+            Some(Vec3::ZERO),
         ),
         (
             "the controlled creature stays",
@@ -189,7 +190,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             false,
-            false,
+            None,
         ),
         (
             "the hero, about the member controlled",
@@ -200,22 +201,20 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, h)
             },
             false,
-            true,
+            Some(Vec3::new(-1.5, -6.0, 0.0)),
         ),
     ];
-    for (case, make, ray, placed) in cases {
+    for (case, make, ray, destination) in cases {
         let (mut w, o) = make();
-        let leader = controlled(w.party_state());
         let (before, area) = {
             let c = w.place(o).unwrap();
             (c.position, c.area)
         };
-        let want = would_be_of(&mut w, o, leader, None);
         let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
-        party_after_conversation(&mut w, None, &clear, &reaches);
+        party_after_conversation(&mut crate::game::Game::bare(&mut w), &clear, &reaches);
         let after = w.place(o).unwrap();
-        if placed {
-            assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
+        if let Some(want) = destination {
+            assert!(near(after.position, want), "{case}: {:?}", after.position);
             assert_eq!(after.area, area, "{case}");
             assert!(w.is_placed(o), "{case}");
         } else {
@@ -223,4 +222,25 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             assert!(!w.is_placed(o), "{case}");
         }
     }
+}
+
+/// When a conversation ends and a member out of the controlled creature's sight is set on its walking slot, the party
+/// shall move it as `SetPosition` moves an object: the area of effect attached to it (a sustained aura) follows it there.
+/// [`CCParty::CatchUpMembers` 0x006326C0: `CCObject::SetPosition(spot, 0)` at 0x006327DA; `OnPositionChanged`
+/// 0x00697AE0, `MoveLinkedObjects` 0x006969F0]
+#[test]
+fn a_member_caught_up_after_a_conversation_brings_its_aura() {
+    let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+    let member = f[0];
+    let area = w.place(member).unwrap().area;
+    let aura = crate::game::combat::contract_support::sphere_at(&mut w, area, 0.0, 3.0);
+    w.place_mut(aura).unwrap().position = w.place(member).unwrap().position;
+    w.aoe_mut(aura).unwrap().owner = member;
+    crate::game::combat::aoe::carry_attached(&mut crate::game::Game::bare(&mut w), member);
+    let leader = controlled(w.party_state());
+    let want = would_be_of(&mut w, member, leader).expect("a walking slot");
+    party_after_conversation(&mut crate::game::Game::bare(&mut w), &clear, &blocked);
+    let at = w.place(member).unwrap().position;
+    assert!(near(at, want), "{at:?}");
+    assert_eq!(w.place(aura).unwrap().position, at, "the aura follows");
 }

@@ -84,24 +84,21 @@ pub(in super::super) fn release(
     // Each actor's own end: a figure of the cut's gone, a face action's or a spoken line's destructor
     // (~ActionAnimateFace 0x007D98D0, ~ActionSpeakLine 0x007D9760; core's `action_speak_line_destructor`): the actor's
     // face player stopped, whatever face it plays, which eases its last pose out, a voice's face its voice stopped
-    // unless the cut was played through; its fade then ended where the player's +0x1B4 byte is set. A script cut's
-    // spoken line's own voice is freed where +0x1B4 is set (a skip to the end), else left to play out; a line cut's is
-    // the conversation's slot, which the line change has stopped already (below).
-    //
-    // The exe tears a line's cut down inside the next line's `ShowLine`, before that line's voice begins. Here a line's
-    // cut is let go the frame after the conversation moved on (`follow_dialogue` runs before the dialogue's update), by
-    // when the line change has stopped the old line's voice and its face (dialogue.rs `voice_line`: its Hush or Speak)
-    // and a conversation's face on the creature is the next line's, which the destructor never met: it is left alone.
+    // unless the cut was played through. Teardown precedes voice_line even after a choice
+    // (follow_dialogue_after_choice), so a face in the conversation slot is still the old line's.
+    // An event without a face is only freed when the player requested stop on release.
     let speak_line_stop = paragon_core::conversation::cutscene::actions::action_speak_line_destructor(
         playing.player.played_through(),
         playing.shows_continue(),
     );
-    if speak_line_stop.stop_voice
-        && playing.line.is_none()
-        && playing.cut.actors.iter().any(|a| has_action(a, SPEAK_LINE))
-    {
-        queue.push(|w: &mut World| {
-            w.write_message(crate::audio::Hush(crate::audio::VoiceSlot::Cutscene));
+    if speak_line_stop.stop_voice && playing.voiced.is_some() {
+        let slot = if playing.line.is_some() {
+            crate::audio::VoiceSlot::Conversation
+        } else {
+            crate::audio::VoiceSlot::Cutscene
+        };
+        queue.push(move |w: &mut World| {
+            w.write_message(crate::audio::Hush(slot));
         });
     }
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
@@ -116,17 +113,12 @@ pub(in super::super) fn release(
             .any(|x| matches!(x.kind.number(), ANIMATE_FACE | SPEAK_LINE))
         {
             let stop = speak_line_stop.face;
-            let line = playing.line.is_some();
             on_entity(queue, entity, move |mut e| {
-                let next_lines = line
-                    && e.get::<crate::creature::face::FacePlay>()
-                        .is_some_and(crate::creature::face::FacePlay::is_conversation_voice);
-                if !next_lines {
-                    crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
-                }
+                crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
             });
         }
         on_entity(queue, entity, |mut e| {
+            super::bind::give_back_trees(&mut e);
             e.remove::<Acting>()
                 .remove::<CutHidden>()
                 .remove::<crate::render::lights::HeldSubset>()

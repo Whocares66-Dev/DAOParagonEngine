@@ -23,25 +23,6 @@ use crate::world::state::object::ObjectType;
 /// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
 const ABILITY_ACQUIRED: i32 = 73;
 
-/// Whether the event or alert is raised, and whether the mark is set.
-const RAISED: bool = true;
-const NOT_RAISED: bool = false;
-const MARKED: bool = true;
-const NOT_MARKED: bool = false;
-
-/// One row of an arrival under global flags: the flags and whether the effect under test happens.
-struct Under {
-    case: &'static str,
-    bits: u32,
-    result: bool,
-}
-
-impl Under {
-    const fn new(case: &'static str, bits: u32, result: bool) -> Self {
-        Self { case, bits, result }
-    }
-}
-
 /// A move of an item with an ability, as the party sees it.
 #[derive(Debug, Clone, Copy)]
 enum Direction {
@@ -137,69 +118,30 @@ fn the_partys_inventory_events_go_to_the_controlled_creature() {
     assert_eq!(raised(&g, REMOVED), [(hero, hero, sword, 0)]);
 }
 
-/// When an item arrives in the party's inventory, the party shall immediately queue INVENTORY_ADDED to the controlled
-/// creature unless the flag 0x2 is held. [`CCParty::OnItemAdded` 0x006313A0 at 0x006313E8]
+/// CCParty::OnItemAdded (0x006313A0) gates the event and alert together under
+/// 0x02, the alert alone under 0x04 and the newly acquired mark independently under 0x40.
 #[test]
-fn an_arrival_in_the_party_is_told_unless_the_flag_0x2() {
-    for Under {
-        case,
-        bits,
-        result: told,
-    } in [
-        Under::new("no flag", 0, RAISED),
-        Under::new("the flag 0x2", NO_EVENTS, NOT_RAISED),
-        Under::new("the flag 0x4", NO_ALERT, RAISED),
+fn inventory_flags_control_the_event_alert_and_new_item_mark() {
+    for (bits, event, alert, marked) in [
+        (0, true, true, true),
+        (0x02, false, false, true),
+        (0x04, true, false, true),
+        (0x40, true, true, false),
+        (0x46, false, false, false),
     ] {
         let mut g = Bench::new();
         let (party, hero) = (g.w.party(), controlled(&g));
         let sword = g.loose("sword");
-        assert!(moved(&mut g, sword, party, bits));
-        let want = if told { vec![(hero, sword, 0)] } else { vec![] };
-        assert_eq!(queued(&g, ADDED), want, "{case}");
-    }
-}
-
-/// When an item arrives in the party's inventory, the party shall immediately raise the "Items received" alert unless
-/// the flag 0x2 or 0x4 is held. [`CCParty::OnItemAdded` 0x006313A0 at 0x00631421, 0x00631429]
-#[test]
-fn an_arrival_in_the_party_raises_the_alert_unless_the_flag_0x2_or_0x4() {
-    for Under {
-        case,
-        bits,
-        result: alert,
-    } in [
-        Under::new("no flag", 0, RAISED),
-        Under::new("the flag 0x2", NO_EVENTS, NOT_RAISED),
-        Under::new("the flag 0x4", NO_ALERT, NOT_RAISED),
-    ] {
-        let mut g = Bench::new();
-        let party = g.w.party();
-        let sword = g.loose("sword");
         g.w.forget_told::<crate::gui::ItemsReceived>();
         assert!(moved(&mut g, sword, party, bits));
-        assert_eq!(crate::gui::interface_queues::items_alert_told(&g.w), alert, "{case}");
-    }
-}
-
-/// When an item arrives in the party's inventory, the party shall immediately mark it newly acquired unless the flag
-/// 0x40 is held, the flag 0x2 not stopping the mark. [`CCParty::OnItemAdded` 0x006313A0 at 0x00631435, 0x00631448]
-///
-#[test]
-fn an_arrival_in_the_party_marks_the_item_newly_acquired_unless_the_flag_0x40() {
-    for Under {
-        case,
-        bits,
-        result: marked,
-    } in [
-        Under::new("no flag", 0, MARKED),
-        Under::new("the flag 0x40", NO_NEW_MARK, NOT_MARKED),
-        Under::new("the flag 0x2", NO_EVENTS, MARKED),
-    ] {
-        let mut g = Bench::new();
-        let party = g.w.party();
-        let sword = g.loose("sword");
-        assert!(moved(&mut g, sword, party, bits));
-        assert_eq!(g.data(sword).newly_acquired, marked, "{case}");
+        let want = if event { vec![(hero, sword, 0)] } else { vec![] };
+        assert_eq!(queued(&g, ADDED), want, "flags {bits:#x}");
+        assert_eq!(
+            crate::gui::interface_queues::items_alert_told(&g.w),
+            alert,
+            "flags {bits:#x}"
+        );
+        assert_eq!(g.data(sword).newly_acquired, marked, "flags {bits:#x}");
     }
 }
 

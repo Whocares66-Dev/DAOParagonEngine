@@ -1,6 +1,6 @@
 //! Strike dispatch, melee blows, and the progress of a strike already under way.
 
-use super::super::{ATTACK_SWING, AttackOrder, SWING_SECONDS, SwingState, aim_wait_failure};
+use super::super::{ATTACK_SWING, AttackOrder, SwingState, check_aim};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
 use crate::game::Game;
@@ -110,18 +110,7 @@ pub(crate) fn strike_run(
     // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured
     // from the shooter's orientation vector. An attack keeps no point to aim at beside its target.
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
-        let failure = aim_wait_failure(
-            f.world,
-            object,
-            target,
-            None,
-            host.orientation(),
-            // The call at 0x007A24CD (`Combat::LineOfSight` 0x0067C750).
-            || host.shot_sight(ray, target),
-            // The call at 0x007A252D (`Combat::LineOfSightToPoint` 0x0067C700).
-            |r| host.point_sight(r),
-        );
+        let failure = check_aim(f, host, object, target, None);
         if let Some(status) = failure {
             return fail(host, object, status);
         }
@@ -152,7 +141,7 @@ fn swinging(game: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, target:
         host.play(row, repeat, blend);
     }
 
-    advance_projectile(game, host, object, target, s, now);
+    advance_projectile(game, object, target, s, now);
     if now >= s.until {
         host.say(format!("{now:.2} s: object {object}'s blow at {target} is over"));
         return Answer::Done;
@@ -272,24 +261,13 @@ pub(super) fn melee_swing(
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
     let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
-    let timing = crate::game::combat::attack::swing::swing_timing(duration, clip, SWING_SECONDS);
+    let timing = crate::game::combat::attack::swing::swing_timing(duration, clip);
     let (seconds, speed) = (timing.seconds, timing.speed);
-    match clip {
-        Some(_) => host.play_at(row, speed, timing.fade),
-        None => host.play_pause(),
-    }
-    // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById`
-    // 0x00A5E670): no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the
-    // swing's rate; the lunge's target and flags are set beside it after.
-    if let Some(&crate::world::state::object::place::Place {
-        position: place,
-        orientation,
-        ..
-    }) = f.world.place(object)
-        && let Some(c) = f.world.creature_mut(object)
-    {
-        c.root_motion.play(None, place, orientation, speed);
-    }
+    // `Play(row, speed, 1000 / blend, 1)` (0x006A41A0): the fade's rate, at once for a fade of nothing (a clip with no
+    // node, whose length and fade are 0). The play begins the attacker's root motion anew; the lunge's target and flags
+    // are set beside it after.
+    let rate = 1.0 / timing.fade.unwrap_or(0.0);
+    crate::animation::play::played(f.world, f.tables, object, row, speed, rate, true);
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the
     // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
     // 0x006A8F47).

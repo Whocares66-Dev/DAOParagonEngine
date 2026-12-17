@@ -25,7 +25,7 @@ pub fn variables(campaign: &Campaign) -> Vec<(String, CampaignVar)> {
 }
 
 /// The variables of the add-ins' files `CCModule::PreloadCifResources` (0x00602780) finds for `module`: each enabled
-/// add-in of content that extends it ([`paragon_core::app::add_ins::collect_enabled_add_in_names`]), its `<uid>.cif`
+/// add-in of content that extends it ([`paragon_assets::collect_enabled_add_in_names`]), its `<uid>.cif`
 /// as the install's resources find it (`Resources::FindNoWait`; a file not found is no entry), in that order; a file
 /// that is no campaign's info is skipped, as `ReadScriptVariablesFromCifs` (0x005FF010) skips an image that is not
 /// valid. The offer manager's add-ins (`OfferManager::GetAddInUidsForModule`, the function's second loop) are not
@@ -34,10 +34,10 @@ pub fn variables(campaign: &Campaign) -> Vec<(String, CampaignVar)> {
 /// after them then sets.
 pub fn add_in_variables(
     install: &paragon_assets::Index,
-    records: &[paragon_core::app::add_ins::AddInRecord],
+    records: &[paragon_formats::addins::AddInRecord],
     module: &str,
 ) -> Vec<Vec<(String, CampaignVar)>> {
-    paragon_core::app::add_ins::collect_enabled_add_in_names(records, module)
+    paragon_assets::collect_enabled_add_in_names(records, module)
         .iter()
         .filter_map(|uid| install.read(&format!("{uid}.cif")).ok())
         .filter_map(|bytes| Campaign::parse(&bytes).ok())

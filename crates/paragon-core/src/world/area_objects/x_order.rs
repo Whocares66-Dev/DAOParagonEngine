@@ -9,60 +9,21 @@ pub(super) fn x_lookup(ecs: &bevy_ecs::world::World) -> impl Fn(u32) -> Option<f
     move |id| ecs.get::<Place>(objects.entity(id)?).map(|place| place.position.x)
 }
 
-/// The x list carried to the objects' current places: each entry moved past every neighbour whose x is strictly beyond
-/// its own, an equal x never passed (`ResortObjectByX` 0x0067F660, one object's move; a stable sort by x gives the same
-/// order when one object moved). An id no object answers keeps its place.
+/// The x list carried to the objects' current places, as `CCArea::ResortObjectByX` (0x0067F660) carries one moved
+/// object: each entry, in list order, moved toward the front past every neighbour whose x is strictly beyond its own,
+/// stopping at the first that is not (an equal x, the two zeros, a NaN on either side) or that no object answers. An
+/// id no object answers keeps its place. An entry moved toward the back is carried by the entries it should follow
+/// moving past it, which for one object's move is the exe's own carry; with several moved in a frame the exe's order
+/// is that of their moves, which a frame's pass cannot know.
 pub(super) fn carry_by_x(ids: &mut [u32], x_of: impl Fn(u32) -> Option<f32>) {
-    // The owned read usually follows the frame's carry. Skip the sort if the positions still agree with it.
-    if ids.iter().copied().map(&x_of).is_sorted_by(|a, b| match (a, b) {
-        (Some(a), Some(b)) => a.total_cmp(b).is_le(),
-        (_, None) => true,
-        (None, Some(_)) => false,
-    }) {
-        return;
-    }
-    ids.sort_by(|&a, &b| match (x_of(a), x_of(b)) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
-}
-
-#[derive(Default, bevy_ecs::resource::Resource)]
-struct XOrderScratch(Vec<XOrderEntry>);
-
-struct XOrderEntry {
-    id: u32,
-    x: f32,
-    original_index: usize,
-}
-
-impl XOrderScratch {
-    fn carry(&mut self, ids: &mut [u32], x_of: impl Fn(u32) -> Option<f32>) {
-        if ids.len() < 2 {
-            return;
-        }
-        self.0.clear();
-        self.0.reserve(ids.len());
-        for (original_index, &id) in ids.iter().enumerate() {
-            let Some(x) = x_of(id) else {
-                // Keep the existing comparator's behavior when an id has no position.
-                carry_by_x(ids, x_of);
-                return;
-            };
-            self.0.push(XOrderEntry { id, x, original_index });
-        }
-        if self.0.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
-            return;
-        }
-        // The old index breaks ties exactly as a stable sort would.
-        self.0.sort_unstable_by(|a, b| {
-            a.x.total_cmp(&b.x)
-                .then_with(|| a.original_index.cmp(&b.original_index))
-        });
-        for (id, entry) in ids.iter_mut().zip(&self.0) {
-            *id = entry.id;
+    for i in 1..ids.len() {
+        let Some(x) = x_of(ids[i]) else {
+            continue;
+        };
+        let mut at = i;
+        while at > 0 && x_of(ids[at - 1]).is_some_and(|before| before > x) {
+            ids.swap(at - 1, at);
+            at -= 1;
         }
     }
 }
@@ -84,45 +45,62 @@ impl World {
     /// Each area's x list carried to its objects' places as they stand, once a frame (the exe carries one object at
     /// each of its moves), so that an object later moved onto another's x is compared from where it was here.
     pub fn carry_areas_by_x(&mut self) {
-        let mut scratch = std::mem::take(self.ecs_mut().get_resource_or_init::<XOrderScratch>().into_inner());
         // The lists are taken out for the pass, so the objects' places are read where they stand.
         let mut areas = std::mem::take(&mut self.area_objects_mut().0);
         let x_of = x_lookup(self.ecs());
         for a in areas.values_mut() {
-            scratch.carry(&mut a.by_x, x_of);
+            carry_by_x(&mut a.by_x, x_of);
         }
         self.area_objects_mut().0 = areas;
-        *self.ecs_mut().resource_mut::<XOrderScratch>() = scratch;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::XOrderScratch;
+    use super::carry_by_x;
 
+    /// ResortObjectByX (0x0067F660) moves past strictly smaller or larger neighbors only.
     #[test]
     fn the_frame_carry_keeps_equal_x_entries_in_their_previous_order() {
-        let positions = [f32::NAN, 1.0, 0.0, -0.0, 1.0, f32::NAN, -1.0];
-        let mut ids = [0, 4, 2, 3, 1, 5, 6];
-        let mut scratch = XOrderScratch::default();
-        let x_of = |id| Some(positions[id as usize]);
-        scratch.carry(&mut ids, x_of);
-        assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
-        scratch.carry(&mut ids, x_of);
-        assert_eq!(ids, [6, 3, 2, 4, 1, 0, 5]);
+        let positions = [1.0, 0.0, 1.0, -1.0];
+        let mut ids = [1, 2, 0, 3];
+        for _ in 0..2 {
+            carry_by_x(&mut ids, |id| Some(positions[id as usize]));
+            assert_eq!(ids, [3, 1, 2, 0]);
+        }
     }
 
-    /// `carry_by_x` uses a strict total preorder even when missing (`None`) positions are mixed among present ones,
-    /// avoiding driftsort panics and placing missing entries after valid ones in their original relative order.
+    /// ResortObjectByX (0x0067F660) stops at the next neighbor if it cannot be looked up
+    /// or its x is not strictly smaller. In each row the first object moved right.
     #[test]
-    fn carry_by_x_orders_missing_positions_transitively_without_panicking() {
+    fn a_moving_object_stops_at_equal_unordered_or_missing_neighbors() {
+        let cases = [
+            [Some(0.0), Some(-0.0), Some(1.0)],
+            [Some(2.0), Some(f32::NAN), Some(1.0)],
+            [Some(2.0), None, Some(1.0)],
+        ];
+        let orders = cases.map(|positions| {
+            let mut ids = [0, 1, 2];
+            carry_by_x(&mut ids, |id: u32| positions[id as usize]);
+            ids
+        });
+        assert_eq!(orders, [[0, 1, 2]; 3]);
+    }
+
+    /// The area's spatial queries must still see every id exactly once on a sparse frame.
+    /// Within a contiguous run of known positions, ResortObjectByX (0x0067F660) orders by x.
+    #[test]
+    fn carrying_a_sparse_area_keeps_every_id() {
         let mut ids: Vec<u32> = (0..32).collect();
         let x_of = |id: u32| (!id.is_multiple_of(3)).then_some((31 - id) as f32);
-        let mut scratch = XOrderScratch::default();
-        scratch.carry(&mut ids, x_of);
-        let (present, missing): (Vec<u32>, Vec<u32>) = ids.iter().copied().partition(|&id| x_of(id).is_some());
-        assert!(present.windows(2).all(|w| x_of(w[0]).unwrap() <= x_of(w[1]).unwrap()));
-        assert_eq!(missing, (0..32).filter(|id| id % 3 == 0).collect::<Vec<_>>());
+        carry_by_x(&mut ids, x_of);
+        for run in ids.split(|&id| x_of(id).is_none()) {
+            assert!(run.iter().copied().map(x_of).is_sorted(), "unordered run {run:?}");
+        }
+        let missing: Vec<_> = ids.iter().copied().filter(|&id| x_of(id).is_none()).collect();
+        assert_eq!(missing, [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30]);
+        ids.sort_unstable();
+        assert_eq!(ids, (0..32).collect::<Vec<_>>());
     }
 
     /// A failed `add_store` (missing `.utm` template) spends its ID cleanly without leaving dangling entries in
@@ -147,7 +125,6 @@ mod tests {
             Vec3::new(5.0, 0.0, 0.0),
             true,
             None,
-            |_| {},
             |_| {},
         );
         assert!(missing.is_none());

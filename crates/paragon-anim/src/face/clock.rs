@@ -7,13 +7,6 @@ pub const FADE: f32 = 2.0;
 /// 0x0085102C).
 pub const FADE_PER_SECOND: f32 = 0.5;
 
-/// The time a face's curves are evaluated at: its instance's local time ([`Instance::local_time`], which a tick that
-/// finds the animation over leaves at or past its end), held at the end once it has run its length (the pose the
-/// finishing tick made is what the fade then eases out).
-pub fn face_time(local: f32, end: f32) -> f32 {
-    local.min(end)
-}
-
 /// The snapshot's weight at `now`, the fade having begun at `since` on the frame clock (`Update` 0x00850FB0, 0x00851005
 /// to 0x00851042; both doubles there, +0x70 and +0x68, their difference stored as a float at 0x0085100C): w = 1 - 0.5 d
 /// for d, the seconds since, above 0 and under 2.0 ([`FADE`], [`FADE_PER_SECOND`]); 0 at d <= 0 and from 2.0 on (the
@@ -82,7 +75,9 @@ impl Instance {
         self.playing
     }
 
-    /// The local time (+0x28) the last tick evaluated the curves at; negative while the lead runs.
+    /// The local time (+0x28) the last tick (`Tick` 0x00A0BAF0) evaluated the curves and updated the face graph at:
+    /// negative while the lead runs, and at or past the end on the tick that finishes it, which evaluates there before
+    /// it checks the end (each curve holds its last key, `FxAnimCurve::Evaluate` 0x00A16890).
     pub fn local_time(&self) -> f32 {
         self.local
     }
@@ -160,24 +155,11 @@ pub fn clock_position(heard: Option<f32>, sound_started: bool, ignore_voice_posi
     heard.filter(|_| sound_started && !ignore_voice_position)
 }
 
-/// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
-pub fn line_of(clip_name: &str) -> &str {
-    let tail = clip_name.rsplit('/').next().unwrap_or(clip_name);
-    tail.split(['.', ' ']).next().unwrap_or(tail)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_voice_names_its_face() {
-        assert_eq!(line_of("bhm100_jowan/36667_m.wav"), "36667_m");
-        assert_eq!(line_of("36658_m (tone)"), "36658_m");
-        assert_eq!(line_of("179932_f.wav"), "179932_f");
-    }
-
-    /// A face's duration is its end, plus the lead of a first key before 0.
+    /// GetAnimDuration (0x0084E8B0) includes the lead of a first key before zero.
     #[test]
     fn a_faces_duration_counts_a_lead_before_zero() {
         assert_eq!(face_duration(-0.27, 4.0), 4.27);
@@ -185,33 +167,23 @@ mod tests {
         assert_eq!(face_duration(0.5, 4.0), 4.0, "a start after 0 does not shorten it");
     }
 
-    /// FxActorInstance::Tick 0x00A0BAF0: the local time begins at the animation's negative start (the lead) and the
-    /// tick that first reaches 0 says not begun, once (0x00A0BDD2): the face starts the voice at its lead.
+    /// Tick (0x00A0BAF0) starts the voice once when the lead expires, then
+    /// finishes when the animation's local time reaches its end.
     #[test]
-    fn fx_actor_instance_tick_0x00a0baf0_starts_the_voice_at_its_lead() {
+    fn voice_start_and_finish_follow_the_lead() {
         let mut face = Instance::play(-0.25, 2.0);
         assert!(face.is_playing());
-        assert_eq!(face.tick(10.0, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.25, "the lead is |start| (0x00A0BC97)");
-        assert_eq!(face.tick(10.125, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.125);
-        assert_eq!(face.tick(10.25, -1.0), Tick::NotStarted);
-        assert_eq!(face.local_time(), 0.0);
-        assert_eq!(face.tick(10.5, -1.0), Tick::Running, "told once");
-    }
-
-    /// FxActorInstance::Tick 0x00A0BAF0: the animation's end is reached when the local time, lead included, does
-    /// (0x00A0BD73).
-    #[test]
-    fn fx_actor_instance_tick_0x00a0baf0_finishes_at_the_end_plus_the_lead() {
-        let mut face = Instance::play(-0.25, 2.0);
-        face.tick(10.0, -1.0);
-        assert_eq!(face.tick(10.25, -1.0), Tick::NotStarted);
-        assert_eq!(
-            face.tick(12.0, -1.0),
-            Tick::Running,
-            "the clock since the start is 2.0, the local time 1.75"
-        );
+        for (now, expected, local) in [
+            (10.0, Tick::Running, -0.25),
+            (10.125, Tick::Running, -0.125),
+            (10.25, Tick::NotStarted, 0.0),
+            (10.5, Tick::Running, 0.25),
+            (11.75, Tick::Running, 1.5),
+            (12.0, Tick::Running, 1.75),
+        ] {
+            assert_eq!(face.tick(now, -1.0), expected, "{now}");
+            assert_eq!(face.local_time(), local);
+        }
         assert_eq!(face.tick(12.25, -1.0), Tick::Finished);
         assert!(!face.is_playing());
         assert_eq!(face.tick(12.5, -1.0), Tick::Finished);
@@ -252,12 +224,14 @@ mod tests {
         assert!(!step(Tick::Finished, true, false, true).restart);
     }
 
-    /// FxActorInstance::Tick 0x00A0BAF0: the curves are evaluated at the local time, before 0 during the lead, held at
-    /// the end.
+    /// Tick (0x00A0BAF0) evaluates curves and updates the graph at playback.position
+    /// before checking for completion. Individual curves hold their last key (0x00A16890),
+    /// but the graph's time nodes (0x00A19B60) receive the full elapsed time.
     #[test]
-    fn fx_actor_instance_tick_0x00a0baf0_evaluates_curves_at_the_local_time() {
-        assert_eq!(face_time(1.5, 4.0), 1.5, "a time inside the animation passes through");
-        assert_eq!(face_time(-0.25, 4.0), -0.25);
-        assert_eq!(face_time(7.0, 4.0), 4.0);
+    fn finishing_tick_evaluates_the_face_at_the_actual_local_time() {
+        let mut face = Instance::play(0.0, 4.0);
+        assert_eq!(face.tick(10.0, -1.0), Tick::NotStarted);
+        assert_eq!(face.tick(17.0, -1.0), Tick::Finished);
+        assert_eq!(face.local_time(), 7.0);
     }
 }

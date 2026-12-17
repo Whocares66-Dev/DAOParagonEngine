@@ -67,8 +67,8 @@ impl CameraShake {
         }
         let fade = 1.0 - p;
         self.offset = Vec3::new(
-            (self.frequency[0] * p).sin() * (self.amplitude[0] * fade),
-            (self.frequency[1] * p).cos() * (self.amplitude[1] * fade),
+            f64::from(self.frequency[0] * p).sin() as f32 * (self.amplitude[0] * fade),
+            f64::from(self.frequency[1] * p).cos() as f32 * (self.amplitude[1] * fade),
             0.0,
         );
         self.time += dt;

@@ -78,7 +78,7 @@ const LEAST_LISTED_SIZE: (u32, u32) = (800, 600);
 
 /// The distance `FindClosestDisplayResolution` (0x00866250) starts from (0x0086627A): a mode farther than this is never
 /// taken.
-const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
+const CLOSEST_RESOLUTION_LIMIT: i32 = 100_000;
 
 /// The full-screen mode the device is made or changed at (`AcquireGraphicsDriver` 0x00865860 at the start,
 /// `D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 after, both through `FitCreationParametersToMode` 0x00866E00), from
@@ -88,7 +88,8 @@ const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
 ///
 /// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the adapter's modes, the first
 ///   with the least |dw| + |dh| from the wanted size (a later one only where strictly nearer, under
-///   [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). None where the adapter lists no mode (the request
+///   [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). Each unsigned difference is cast to a 32-bit int
+///   before its `abs` and the sum is an int, all wrapping (0x00866250): a width of `u32::MAX` against 0 is -1, 1 away. None where the adapter lists no mode (the request
 ///   handed back, false).
 /// - The refresh rate: `SetDisplayMode` zeroes its match options' refresh rate (+0x34, 0x0086AE57), as
 ///   `AcquireGraphicsDriver` does its own (the fourteenth, 0), so `FitCreationParametersToMode` (0x00866E00) takes
@@ -109,7 +110,8 @@ pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh
         .copied()
         .filter(|m| m.bits == FULL_SCREEN_BITS && m.width >= min_width && m.height >= min_height)
         .filter_map(|m| {
-            let distance = u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
+            let apart = |have: u32, want: u32| (have.wrapping_sub(want) as i32).wrapping_abs();
+            let distance = apart(m.width, want.0).wrapping_add(apart(m.height, want.1));
             (distance < CLOSEST_RESOLUTION_LIMIT).then_some((distance, m))
         })
         .min_by_key(|(distance, m)| {

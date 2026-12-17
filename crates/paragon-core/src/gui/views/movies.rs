@@ -64,7 +64,7 @@ impl Invoke {
         let rest = rest.trim_start();
         let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
         let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-        let argument = crate::trim(argument, &crate::SPACE_AND_TAB).unwrap_or_default();
+        let argument = crate::trim(argument, &crate::SPACE_AND_TAB);
         Some(Self {
             movie,
             object: object.into(),

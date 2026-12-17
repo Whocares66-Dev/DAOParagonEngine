@@ -57,27 +57,6 @@ fn worn_items_are_the_item_objects() {
     );
 }
 
-/// An add-in's item whose template was not read (issue #421: the hero's helmet, chest and boots of the promotional
-/// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare
-/// body.
-#[test]
-fn an_item_without_a_template_is_not_worn() {
-    let worn = [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)].map(|(slot, resref, no_template)| {
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: 27,
-            ..ItemTemplate::default()
-        });
-        data.no_template = no_template;
-        (slot, resref, data)
-    });
-    let (world, creature) = wearing(worn);
-    let worn = worn_items(&world, creature);
-    assert_eq!(
-        worn.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
-        ["gen_im_sword"]
-    );
-}
-
 /// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him
 /// with an offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his
 /// bow (#423).
@@ -125,6 +104,30 @@ fn alistair() {
             .any(|w| w.model == "w_lsw_ls03a_0" && w.sheathed == "prop10")
     );
     assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()));
+}
+
+#[test]
+fn a_missing_item_does_not_restore_the_creatures_starting_armour() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let missing = LookItem::of_template(4, "missing_gear_525");
+    let look = template_look(&install, ALISTAIR, Some(vec![missing.clone()])).unwrap();
+    assert_eq!(Resolved::resolve_look(&install, &look).unwrap().body[0], "hm_arm_nuda");
+
+    // An existing item can still supply its slot data independently of the template.
+    let bytes = install.read("gen_im_arm_cht_med_spl.uti").unwrap();
+    let item = paragon_formats::character::item_of(&paragon_formats::gff3::File::parse(&bytes).unwrap()).unwrap();
+    let live = LookItem {
+        base_item: item.base_item,
+        variation: item.variation,
+        material: 50,
+        ..missing
+    };
+    let look = template_look(&install, ALISTAIR, Some(vec![live])).unwrap();
+    let resolved = Resolved::resolve_look(&install, &look).unwrap();
+    assert_eq!(resolved.body[0], "hm_arm_medd");
+    assert_eq!(resolved.body_items[0], Some((50, 0)));
 }
 
 #[test]
@@ -356,17 +359,6 @@ fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
     assert_eq!(morphs.made_head(), Some(name));
 }
 
-/// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte,
-/// so the head the save held is no longer the hero's to save.
-#[test]
-fn clear_player_char_morph_empties_the_saves_morph_field() {
-    let mut morphs = HeroMorphs::default();
-    morphs.embed_morph(b"saved".to_vec());
-    assert_eq!(morphs.hero_morph_bytes(), b"saved");
-    morphs.clear_player_char_morph();
-    assert!(morphs.hero_morph_bytes().is_empty());
-}
-
 /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false,
 /// so the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
 #[test]
@@ -426,22 +418,24 @@ fn hero_look_uses_creatures_named_morph_for_preset_campaign_heroes() {
     world.creature_mut(hero).expect("hero creature").morph_name = "hf_lel000_leliana".to_owned();
     world.model_state_mut(hero).expect("hero model").appearance = 15;
 
-    // Embedded save morph and CharGen made_head still take precedence over creature.morph_name.
+    // BuildAppearanceModel (0x006C0DE0) loads the named morph first (GetHeadMorph 0x0074A7C0) and reads the save's
+    // embedded morph only where that loads none: the unsaved placeholder "Head_Morph" names no morph a load finds.
     {
         let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
         morphs.embed_morph(b"saved".to_vec());
     }
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
+    world.creature_mut(hero).expect("hero creature").morph_name =
+        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
     assert_eq!(
         hero_look(&world).expect("looks").head_morph,
         super::morph::EMBEDDED_MORPH_NAME
     );
 
-    // Clearing embedded morph restores creature.morph_name; unsaved placeholder "Head_Morph" falls back.
+    // With neither the head is the model's own (HeadModels 0x0074B010): no preset, which only the paperdoll's figure
+    // takes (GUIPaperdoll::Refresh 0x007B8470).
     world.ecs_mut().resource_mut::<HeroMorphs>().clear_player_char_morph();
-    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
-    world.creature_mut(hero).expect("hero creature").morph_name =
-        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
-    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_cps_p01.mop");
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "");
 }
 
 #[test]

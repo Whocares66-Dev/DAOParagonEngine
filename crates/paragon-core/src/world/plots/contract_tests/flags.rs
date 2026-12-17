@@ -4,7 +4,6 @@
 use super::*;
 use crate::world::plots::flags::plot_flag;
 use crate::world::plots::flags::set_plot_flag;
-use crate::world::plots::plot::FIRST_DEFINED;
 
 /// What `plot_script` printed of the event it heard, its first `N` lines: its type, int 1 (the flag), int 2 (the new
 /// value), int 3 (the old) and int 4 (whether the flag is defined).
@@ -56,14 +55,13 @@ fn a_stored_flag_is_its_own_bit_of_the_four_words() {
     }
     const MIXED: [u32; 4] = [0x1234_5678, 0x9ABC_DEF0, 0x0F0F_0F0F, 0xF0F0_F0F0];
     const ALL: [u32; 4] = [u32::MAX; 4];
-    const LAST: i32 = FIRST_DEFINED - 1;
     #[rustfmt::skip]
     let cases = [
         Case { name: "flag 0 is bit 0 of word 0", file: [0; 4], sets: &[(0, true)], after: [1, 0, 0, 0] },
-        Case { name: "flag 37 is bit 5 of word 1", file: [0; 4], sets: &[(37, true)], after: [0, 1 << 5, 0, 0] },
-        Case { name: "flag 127 is bit 31 of word 3", file: [0; 4], sets: &[(LAST, true)], after: [0, 0, 0, 1 << 31] },
-        Case { name: "FALSE clears flag 127 alone", file: ALL, sets: &[(LAST, false)], after: [u32::MAX, u32::MAX, u32::MAX, !(1 << 31)] },
-        Case { name: "FALSE clears flag 64 alone", file: ALL, sets: &[(64, false)], after: [u32::MAX, u32::MAX, !1, u32::MAX] },
+        Case { name: "flag 37 is bit 5 of word 1", file: [0; 4], sets: &[(37, true)], after: [0, 0x20, 0, 0] },
+        Case { name: "flag 127 is bit 31 of word 3", file: [0; 4], sets: &[(127, true)], after: [0, 0, 0, 0x8000_0000] },
+        Case { name: "FALSE clears flag 127 alone", file: ALL, sets: &[(127, false)], after: [u32::MAX, u32::MAX, u32::MAX, 0x7FFF_FFFF] },
+        Case { name: "FALSE clears flag 64 alone", file: ALL, sets: &[(64, false)], after: [u32::MAX, u32::MAX, 0xFFFF_FFFE, u32::MAX] },
         Case { name: "flag 40 set, bit 8 of word 1", file: MIXED, sets: &[(40, true)], after: [0x1234_5678, 0x9ABC_DFF0, 0x0F0F_0F0F, 0xF0F0_F0F0] },
         Case { name: "flag 66 cleared, bit 2 of word 2", file: MIXED, sets: &[(66, false)], after: [0x1234_5678, 0x9ABC_DEF0, 0x0F0F_0F0B, 0xF0F0_F0F0] },
         Case { name: "a set bit set again stays", file: MIXED, sets: &[(3, true), (3, true)], after: MIXED },
@@ -72,7 +70,7 @@ fn a_stored_flag_is_its_own_bit_of_the_four_words() {
     for case in cases {
         let mut w = plot_world([PlotData {
             stored: case.file,
-            ..quest_plot("words", "words", u32::MAX, (0..FIRST_DEFINED).map(bare_flag).collect())
+            ..quest_plot("words", "words", u32::MAX, (0..128).map(bare_flag).collect())
         }]);
         for &(flag, value) in case.sets {
             set_by(&mut w, &Install, "words", flag, value);
@@ -184,7 +182,8 @@ fn a_defined_flag_reads_the_integer_its_script_returns() {
         Case { name: "two cells left, the first 0", key: "ret0twice", flag: 256, asked: false, answer: true },
         Case { name: "a script the install lacks", key: "missing", flag: 256, asked: false, answer: true },
         Case { name: "a plot with no script", key: PLAIN, flag: 200, asked: true, answer: false },
-        Case { name: "the first defined flag", key: "ret0", flag: FIRST_DEFINED, asked: false, answer: false },
+        Case { name: "the first defined flag returns 0", key: "ret0", flag: 128, asked: false, answer: false },
+        Case { name: "the first defined flag returns 5", key: "ret5", flag: 128, asked: false, answer: true },
     ];
     let (mut w, mut scripts) = game();
     let answering = ["ret0", "ret5", "retfloat", "ret0twice", "missing"];

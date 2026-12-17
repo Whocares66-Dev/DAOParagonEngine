@@ -206,6 +206,15 @@ impl<N> MovementController<N> {
         true
     }
 
+    /// `MovementController::SetMoving` (0x00A639C0) enters state 1 or 2 when a drive or a path request
+    /// starts movement. A path can outlive this state, including across a hard stop.
+    pub fn set_moving(&mut self, run: bool) {
+        self.running = run;
+        self.set_state(Motion::Moving);
+        self.stop_pending = false;
+        self.turning = None;
+    }
+
     /// `MovementController::ClearMoveTarget` (0x00742D30): no move target (+0xD0 = -1, +0xF8 = 0), whether or not it
     /// had one; nothing else of the controller changes. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the
     /// target (`SetMoveTarget` 0x007A3400 zeroes it too), and the aim byte (+0xF7) goes with the target.
@@ -251,8 +260,8 @@ impl<N> MovementController<N> {
     pub fn sound_state(&self) -> u8 {
         // The states 0 to 4 of 0x006AD8F0's switch.
         match self.motion {
-            Motion::Idle if !self.is_walking() => 0,
-            Motion::Idle | Motion::Moving => 1 + u8::from(self.running),
+            Motion::Idle => 0,
+            Motion::Moving => 1 + u8::from(self.running),
             // The controller's state 3 (`MovementController::RequestStop` 0x00A63AC0 calls `SetState` 0x00A63800 with
             // it, `PUSH 0x3` at 0x00A63ADD; 0x006AD8F0's case 3 takes the gait to 0).
             Motion::Stopping => 3,
@@ -315,9 +324,9 @@ impl<N> MovementController<N> {
     /// the state: the exe's run is its state 2 (the byte +0xF6, 1 in that state alone, 0x00A63883), which
     /// [`Motion::Moving`] holds with [`Self::running`]. The path is not touched (`MovementPath` is not the
     /// controller's), nor the stop row named (+0x60), the start's lock (+0x6E) or the desired facing (+0x8C). The app
-    /// ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2). Left to the app, not done: `EnterIdle`'s
-    /// pause over the movement tree (0x00A6AC81), which needs the animation player; each caller plays its own animation
-    /// after (the dialogue's pause, the death, the cut's tracks). The leaf clips' byte +0x6D and the animation
+    /// ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2). The pause over the movement tree
+    /// (0x00A6AC81) is requested through the animation controller's mode change.
+    /// The leaf clips' byte +0x6D and the animation
     /// controller's absence (+0x70 null, 0x00A63B06) have nothing here to stand for them.
     pub fn hard_stop(&mut self) {
         self.set_state(Motion::Idle);

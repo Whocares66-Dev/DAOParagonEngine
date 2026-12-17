@@ -225,16 +225,15 @@ fn get_input_state_leaves_a_word_of_no_device_unanswered() {
 /// 0x0087DE70), always an int: -1 on both with the cursor held or gone, not 0.
 #[test]
 fn the_window_gives_the_device_the_client_point_or_minus_one() {
-    assert_eq!(NO_CURSOR_POINT, (-1, -1));
     let held = Held::default();
     let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
     for (cursor_held, at, point) in [
         (false, Some((640, 360)), (640, 360)),
         (false, Some((0, 0)), (0, 0)),
         (false, Some((12, 34)), (12, 34)),
-        (true, Some((640, 360)), NO_CURSOR_POINT),
-        (false, None, NO_CURSOR_POINT),
-        (true, None, NO_CURSOR_POINT),
+        (true, Some((640, 360)), (-1, -1)),
+        (false, None, (-1, -1)),
+        (true, None, (-1, -1)),
     ] {
         assert_eq!(held_cursor_point(cursor_held, at), point);
         let devices = Devices {

@@ -52,7 +52,7 @@ use paragon_core::rendering::frame_effects::effect_file::{
 };
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep};
 use paragon_core::rendering::frame_target::{self, SharedTargets};
-use paragon_core::rendering::shadow_maps::graphics_detail_of;
+use paragon_core::rendering::shadow_maps::{ShadowMaps, graphics_detail_of, shadows_option_of};
 use paragon_core::rendering::texture_manager::texture_manager_load_file;
 use paragon_data::tables::AreaGrade;
 use std::sync::Arc;
@@ -198,14 +198,20 @@ impl FramePlan {
     }
 }
 
-/// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370; core's rule), from the options as they
-/// now stand.
+/// `CClientOptions::ApplyChangedOptions` (0x005E1370) applies the saved rendering switches and
+/// detail level together. Shadow maps keep independent change latches (the level can override
+/// the switch). At startup they are initialized separately by `ShadowMaps::at_start`.
+/// Returns whether the frame plan needs rebuilding. The menu applies display and texture changes.
 pub fn apply_changed_options(
     effects: &mut FrameEffects,
+    shadows: Option<&mut ShadowMaps>,
     options: &paragon_core::gui::panels::options::Options,
 ) -> bool {
-    let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
-    effects.apply_changed_options(on, graphics_detail_of(options))
+    let detail = graphics_detail_of(options);
+    if let Some(maps) = shadows {
+        maps.sync_settings(shadows_option_of(options), detail);
+    }
+    effects.store_settings(options.number("VideoOptions.EnableFrameBufferEffects") != 0.0, detail)
 }
 
 /// The colour curves the frame is drawn through: the default, and the one core's current area names, loaded when it
@@ -328,7 +334,7 @@ fn frame_buffer_effects_startup(
     settings: Option<Res<crate::settings::Settings>>,
 ) {
     let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
-    apply_changed_options(&mut effects, &options);
+    apply_changed_options(&mut effects, None, &options);
     if let Some(curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE) {
         curves.default = curve;
     }
@@ -399,22 +405,16 @@ fn follow_curve(
     curves.area = Some((name.to_owned(), load_curve(&install.0, &mut images, name)));
 }
 
-/// `Renderer::CacheFrameParameters` (0x00455D50), each frame: the scene camera's far plane (its slot +0x40, 0x00455D6F)
-/// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
-/// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
-/// plane, which turns the depth buffer's depth into a distance (dof.rs).
+/// Forward the scene camera's planes to `FrameEffects::cache_camera`. Tick supplies the frame's real time.
 pub(crate) fn cache_frame_parameters(
     cameras: Query<&Projection, With<GameFrameEffects>>,
     mut effects: ResMut<FrameEffects>,
-    mut last: Local<Option<(u32, u32)>>,
 ) {
     for projection in &cameras {
-        if let Projection::Perspective(p) = projection {
-            let planes = (p.near.to_bits(), p.far.to_bits());
-            if effects.is_added() || effects.focal_plane().to_bits() != planes.1 || *last != Some(planes) {
-                effects.cache_camera(p.near, p.far);
-                *last = Some(planes);
-            }
+        if let Projection::Perspective(p) = projection
+            && effects.bypass_change_detection().cache_camera(p.near, p.far)
+        {
+            effects.set_changed();
         }
     }
 }

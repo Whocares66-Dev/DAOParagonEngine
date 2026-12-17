@@ -8,41 +8,12 @@ use crate::world::state::object::Object;
 use crate::world::state::object_table::Objects;
 use bevy_ecs::change_detection::Mut;
 
-/// The hero joins the area made for the load, whose list becomes the current one the scripts' GetObjectByTag searches
-/// (`World::by_tag`). The hero joins the area's lists here, as the area is made, so that what the load does next finds
-/// it there; the arrival's ENTER is the party's placement's ([`arrive`]), after the area's objects are in.
+/// The area made for the load is entered: its list becomes the current one, which the scripts' GetObjectByTag searches
+/// (`World::by_tag`), and a list other than the one before is a new one, whose scripts are to run ([`World::enter`]).
+/// Nobody is put in the area by it: the party enters by its placement ([`crate::world::transition::place_party`]),
+/// after the area's objects are in.
 pub fn enter_area(world: &mut World, area_object: u32) {
-    let hero = world.hero();
-    world.put_in_area(hero, area_object);
     world.enter(area_object);
-}
-
-/// The controlled creature placed in the area arrived in (`GameModeLoading::PlaceParty` 0x006C73C0, each member's
-/// `SetLocation` reaching `CCArea::AddObject` 0x0068BF90): the area hears ENTER from it, queued with no delay unless
-/// the area has ENTER switched off, and becomes the current area. It comes after the objects waiting for their models
-/// have entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which
-/// deliver it.
-pub fn arrive(world: &mut World, area: u32) -> bool {
-    let controlled = crate::game::party::selection::controlled(world.party_state());
-    // Departure has already delivered EXIT. Transfer the controlled member while its old
-    // area is still known, even when someone other than the hero leads the party.
-    if !world
-        .get(area)
-        .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
-    {
-        return false;
-    }
-    world.put_in_area(controlled, area);
-    // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject`
-    // 0x0067F5C0): the area's frame effects become current, eased from the area left where its list still is.
-    world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {
-        if let Some(entity) = ecs.resource::<Objects>().entity(area)
-            && let Some(a) = ecs.get::<Object>(entity)
-        {
-            fx.select_for_focus(&a.tag);
-        }
-    });
-    world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one
@@ -61,8 +32,10 @@ pub const AREALOAD_SPECIAL: i32 = area_load_events::SPECIAL;
 /// the client's player, which the load always has.
 pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    let creator = world.get(controlled).map(|_| controlled);
-    area_load_events::special(saved, creator)
+    let creator = world
+        .get(controlled)
+        .map_or(crate::scripting::value::OBJECT_INVALID, |_| controlled);
+    EventData::from_creator(AREALOAD_SPECIAL + i32::from(saved), creator)
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_PRELOADEXIT`: the area load's step 4, `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA).
@@ -73,16 +46,44 @@ pub const AREALOAD_POSTLOADEXIT: i32 = area_load_events::POSTLOADEXIT;
 /// (`EVENT_TYPE_AREALOADSAVE_PRELOADEXIT`) and 43 (`EVENT_TYPE_AREALOADSAVE_POSTLOADEXIT`) after a saved game's load.
 pub const SAVED_LOAD_STEP: i32 = area_load_events::SAVED_STEP;
 
+/// The step `GameModeLoading::AreaLoadSteps` (0x006C8EF0) is at, the loading state's +0x74, where the steps wait for
+/// the frame: [`area_load_steps`] runs steps 1 to 4's queueing at once, and the frame runs the rest in the exe's order
+/// ([`area_load_drained`], [`area_load_finish`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AreaLoadStep {
+    /// No area load's steps are under way.
+    #[default]
+    Idle,
+    /// Step 4 has queued PRELOADEXIT; its `AIMaster::Update(0)` is the frame's next drain.
+    RaisePreloadExit,
+    /// Step 5: one world update, a drain, the area's pool creatures.
+    UpdateObjects,
+    /// Steps 6 and 7: the waits, for the rooms (in already here) and for the world map's movie.
+    WaitForTravel,
+}
+
+/// What the loading mode keeps of the area's load steps between frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AreaLoadSteps {
+    pub step: AreaLoadStep,
+    /// The loading state's byte +0x68 as the steps began: 1 after a saved game's load.
+    saved: bool,
+}
+
 /// `GameModeLoading::AreaLoadSteps` (0x006C8EF0), the loading mode's routine of the kind 6 (`GameModeLoading::Update`
-/// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame by the state's +0x74 (step 6
-/// falls into 7 and 7 into 8). Steps 3, 4 and 8 each ask for the controlled creature and its area
+/// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame in the exe by the state's
+/// +0x74 (step 6 falls into 7 and 7 into 8). Steps 3, 4 and 8 each ask for the controlled creature and its area
 /// (`CCPlayer::GetControlledCreature` and `CCObject::Area` at 0x006C9008, slot +0xA0 at 0x006C9086 and 0x006C9294): the
 /// area the load's events go to, and with nobody controlled or the creature in no area the step raises nothing. `saved`
-/// is the loading state's byte +0x68, 1 after a saved game's load. The host calls it once, when the load's routine is
-/// over ([`World::begin_area_load_steps`]): step 3's event is run at once through `run_now` (the host runs it on the
-/// area's script, as the area's handler does), steps 4 and 8 queue theirs due now, and the queue's drain stands for the
-/// frames between them. Nothing is drained before step 4, so an area's script hears its SPECIAL first, then, from one
-/// drain, the arrival's ENTER (queued by [`arrive`] before this) and PRELOADEXIT.
+/// is the loading state's byte +0x68, 1 after a saved game's load.
+///
+/// The host calls this once, when the load's routine is over ([`World::begin_area_load_steps`]): steps 1 to 3 run and
+/// step 4's event is queued. The frame then carries the steps on in the loading mode, in its own order: its drain is
+/// step 4's ([`area_load_drained`]), its objects' update and area step are step 5's world update, and
+/// [`area_load_finish`] is step 5's rest and steps 6 to 8. So an area's script hears its SPECIAL first; then, from
+/// step 4's drain, what the party's placement queued (the EXIT of the area left within the list, the arrival's ENTER,
+/// the ENTER of each trigger a creature was placed in) and PRELOADEXIT; then every object is updated once, so a
+/// command those handlers queued takes its first step; and only then POSTLOADEXIT is made.
 /// - **Step 1** (0x006C8F5C): the world map's player pins are found again for the area entered
 ///   (`WorldMap::RefreshPlayerPins` 0x00700A90, CALL 0x006C8F74).
 /// - **Step 2** (0x006C8FBA): with the world map the load's screen (`GameModeLoading` +0x14C == 0x10,
@@ -93,14 +94,19 @@ pub const SAVED_LOAD_STEP: i32 = area_load_events::SAVED_STEP;
 /// - **Step 4** (0x006C9043): AREALOAD_PRELOADEXIT, 0x26, or 0x2A after a saved game's load (0x006C90B8..0x006C90D1),
 ///   its creator the controlled creature (its id stored at the event's +0x24, 0x006C90DC), queued to the creature's
 ///   area (`AIMaster::AddEventDeltaTime(0, 0, .., area, 10, event)` 0x0064ACE0 at 0x006C9110) and delivered in the step
-///   (`AIMaster::Update` 0x0064AF00 at 0x006C9122). Only the type and the creator are written: the event's target field
-///   stays its constructor's -1, the area being the object it is queued to.
-/// - **Step 5** (0x006C9135) is the drain's, as PRELOADEXIT is taken: the world update with a new list's scripts
-///   (`vm::list_scripts`, 0x006C915E) and `CCArea::CreatePoolCreatures` (0x006C9186, `World::pools_due`).
-/// - **Steps 6 and 7** (0x006C9199, 0x006C91F2) are the queue's hold of POSTLOADEXIT (`World::world_map_holds`), the
-///   pause they ask for (`World::load_step_pause`) and the LOD gate ([`World::set_loading_lod`]).
+///   (`AIMaster::Update` 0x0064AF00 at 0x006C9122) with everything else due, what the handlers queue with no delay
+///   included. Only the type and the creator are written: the event's target field stays its constructor's -1, the
+///   area being the object it is queued to.
+/// - **Step 5** (0x006C9135): `AIMaster::UpdateObjects` (0x0064B010 at 0x006C915E: a drain, every active object's
+///   update, the area list's step, which runs a new list's scripts, `crate::scripting::list_scripts`), another drain
+///   (0x006C9170) and `CCArea::CreatePoolCreatures` for the controlled creature's area (0x006C9186).
+/// - **Step 6** (0x006C9199): the LOD gate ([`World::set_loading_lod`]) and, the rooms in, the game unpaused.
+/// - **Step 7** (0x006C91F2): with the world map the load's screen and its movie still travelling, the game paused and
+///   the load held ([`crate::world::worldmap::WorldMap`]'s hold).
 /// - **Step 8** (0x006C9250): AREALOAD_POSTLOADEXIT, 0x27, or 0x2B after a saved game's load (0x006C92C4..0x006C92D9),
-///   made and queued as step 4's (0x006C9320, 0x006C9333).
+///   made, queued and delivered as step 4's (0x006C9320, 0x006C9333); the load ended (the kind 1 through slot +0x38,
+///   0x006C9357); and the current area's scene made active and its effects applied again
+///   (0x006C9375..0x006C9385: `SetSceneActive`, `CCArea::ApplyEffectsAfterLoad` 0x0067AA80).
 ///
 /// Left:
 /// - The tests for no player and no AI master (0x006C900E, 0x006C904E, 0x006C925C): the load's routine before the steps
@@ -109,41 +115,111 @@ pub const SAVED_LOAD_STEP: i32 = area_load_events::SAVED_STEP;
 ///   step 5's same test (0x006C9149) and step 8's play of it (`GameModeCutsceneData::Create` 0x00692150 at 0x006C94B0,
 ///   staged by +0x160): nothing in Paragon holds that name, so it is empty here.
 /// - Step 1's `RegisterAreaToken` (0x006C6FD0: the GUI's "Area" token and the journal's plot givers and destinations,
-///   which the host's map builds as it draws, `panels::map::rebuild_plot_destinations`), its request for the explore
-///   mode (`SetGameMode(0, 1, 0)` 0x006414A0 at 0x006C8F91) and step 8's kind 1 through slot +0x38 (0x006C9357), which
-///   ends the loading state so the request is taken: the host leaves the mode itself once the steps' events have run.
-///   The camera's reset (0x006C8FA7) is [`World::begin_area_load_steps`]'s answer.
+///   which the host's map builds as it draws, `panels::map::rebuild_plot_destinations`). Its request for the explore
+///   mode (`SetGameMode(0, 1, 0)` 0x006414A0 at 0x006C8F91) and the camera's reset (0x006C8FA7) are
+///   [`World::begin_area_load_steps`]'s.
 /// - Step 6's count of the rooms still loading (`IAreaLayout::CountPendingRooms` 0x005C84D0, 0x006C91C5): the host has
 ///   the area's rooms in before it calls this, so the count is 0 and the step falls through.
-/// - Step 8's rest, each the host's or with no port: the module's byte +0x49C (0x006C9347), the area's scene, sounds
-///   and effects turned on (0x006C9375..0x006C9385), the game's startup script run on the controlled creature
+/// - The steps' wait while a cutscene holds the world: the exe's drains in the steps do not ask the stopped byte;
+///   here a held world's queue hands nothing on ([`World::next_due_event`]), so the steps wait with it.
+/// - Step 8's rest, each the host's or with no port: the module's byte +0x49C (0x006C9347), the area's sounds and
+///   music turned on (`SetSoundsAndMusicActive(true)`), the game's startup script run on the controlled creature
 ///   (`EclipseGame` +0x128, 0x006C93D6, with the shutdown where it fails), the rooms the party stands in marked seen
 ///   (`CCArea::RoomsSeen` 0x006886F0 at 0x006C947D), the online telemetry of the area's name (0x006C959D, 0x006C95CE)
 ///   and the two tick counts (+0x144, +0x150).
 pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&mut World, u32, EventData)) {
     world.refresh_player_pins(); // step 1, CALL 0x00700A90 at 0x006C8F74
     world.world_map_post_transition(); // step 2, CALL 0x007008D0 at 0x006C8FE1
-    // The controlled creature's area, asked at each of steps 3, 4 and 8; none of the three raises its event without it.
     if let Some(area) = crate::game::party::selection::get_controlled_creature_area(world) {
         let special = area_load_special_event(world, saved);
         run_now(world, area, special); // step 3, CALL 0x0067F1C0 at 0x006C9030
-        let saved_step = SAVED_LOAD_STEP * i32::from(saved);
-        for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
-            let e = area_load_events::load_step(kind, crate::game::party::selection::controlled(world.party_state()));
-            // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
-            world.add_event_now(area, e); // CALL 0x0064ACE0 at 0x006C9110 (step 4) and 0x006C9320 (step 8)
-        }
     }
-    // The steps end with the module's current area's scene made active (`CCModule::CurrentArea` 0x005FE470, then
-    // `SetSceneActive(true)` 0x0067C3B0): its frame effects current and its colour curve in force.
-    if let Some(current) = crate::game::party::selection::current_area(world) {
-        world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {
+    queue_load_step_event(world, AREALOAD_PRELOADEXIT, saved); // step 4, CALL 0x0064ACE0 at 0x006C9110
+    *world.area_load_steps_mut() = AreaLoadSteps {
+        step: AreaLoadStep::RaisePreloadExit,
+        saved,
+    };
+}
+
+/// Part of `GameModeLoading::AreaLoadSteps` (0x006C8EF0): the event of step 4 or 8, `kind` shifted for a saved game's
+/// load, its creator the controlled creature, queued due now to that creature's area; nothing with nobody controlled
+/// or the creature in no area.
+fn queue_load_step_event(world: &mut World, kind: i32, saved: bool) {
+    let Some(area) = crate::game::party::selection::get_controlled_creature_area(world) else {
+        return;
+    };
+    let kind = kind + SAVED_LOAD_STEP * i32::from(saved);
+    let e = EventData::from_creator(kind, crate::game::party::selection::controlled(world.party_state()));
+    world.add_event_now(area, e);
+}
+
+/// Whether the area's load steps are the loading mode's routine and the world is not held: where the frame carries
+/// them on.
+fn area_load_steps_run(world: &World) -> bool {
+    world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps)
+        && !world.world_held()
+}
+
+/// Part of `GameModeLoading::AreaLoadSteps` (0x006C8EF0), called by the frame after its drain: where that drain was
+/// step 4's (`AIMaster::Update(0)` at 0x006C9122), the steps go on to step 5 and the answer is true: the frame's
+/// objects' update and area step, which the loading mode does not run otherwise, are step 5's `UpdateObjects`
+/// (0x006C915E), and a new list's scripts are due at that area step.
+pub(crate) fn area_load_drained(world: &mut World) -> bool {
+    if !area_load_steps_run(world) || world.area_load_steps().step != AreaLoadStep::RaisePreloadExit {
+        return false;
+    }
+    world.area_load_steps_mut().step = AreaLoadStep::UpdateObjects;
+    world.module_lists_mut().list_scripts.preload_ran();
+    true
+}
+
+/// Part of `GameModeLoading::AreaLoadSteps` (0x006C8EF0), called by the frame after its area step: step 5's rest (its
+/// second drain, 0x006C9170, and the pool creatures, 0x006C9186), then steps 6 to 8, each falling into the next unless
+/// step 7 holds the load for the world map's movie, where a later frame's call goes on from it.
+pub(crate) fn area_load_finish(game: &mut crate::game::Game<'_>, done: &mut crate::scripting::events::Dispatched) {
+    if !area_load_steps_run(game.world) {
+        return;
+    }
+    let AreaLoadSteps { step, saved } = *game.world.area_load_steps();
+    if step == AreaLoadStep::UpdateObjects {
+        crate::frame::drain(game, done); // CALL 0x0064AF00 at 0x006C9170
+        if let Some(area) = crate::game::party::selection::get_controlled_creature_area(game.world) {
+            crate::world::objects::create::create_pool_creatures(game, area); // CALL 0x006C9186
+        }
+        game.world.area_load_steps_mut().step = AreaLoadStep::WaitForTravel;
+    } else if step != AreaLoadStep::WaitForTravel {
+        return;
+    }
+    // Step 6: the LOD gate, and the game unpaused once the rooms are in (0x006C91E5).
+    game.world.set_loading_lod();
+    game.world.set_paused(false, false);
+    // Step 7: the load held, the game paused, while the map is the load's screen and its movie travels (0x006C922E).
+    if game.world.world_map().holds_load() {
+        game.world.set_paused(true, false);
+        return;
+    }
+    // Step 8.
+    queue_load_step_event(game.world, AREALOAD_POSTLOADEXIT, saved); // CALL 0x0064ACE0 at 0x006C9320
+    crate::frame::drain(game, done); // CALL 0x0064AF00 at 0x006C9333
+    *game.world.area_load_steps_mut() = AreaLoadSteps::default();
+    // The kind 1 through slot +0x38 (0x006C9357) finishes the load: the controller's next update takes what was queued
+    // meanwhile, else the explore the steps' first step asked for.
+    game.world.set_load_kind(crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL);
+    if let Some(current) = crate::game::party::selection::current_area(game.world) {
+        // `SetSceneActive(true)` (0x0067C3B0): the area's frame effects current and its colour curve in force.
+        game.world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {
             if let Some(entity) = ecs.resource::<Objects>().entity(current)
                 && let Some(a) = ecs.get::<Object>(entity)
             {
                 fx.set_scene_active(&a.tag);
             }
         });
+        // `CCArea::ApplyEffectsAfterLoad` (0x0067AA80, CALL at 0x006C9385): the area's own effects applied again with
+        // the events off (`ApplyAllEffects(0)`), the other half of the light loading's reset (`reset_world_for_load`:
+        // `RemoveAllEffects` on the area left keeps the effects listed, stops their visuals and destroys their areas of
+        // effect), so an effect put at a place in the area has its visual and its area of effect made again, with no
+        // ENTER, when the party comes back. Its last call, the area's slot 0x64, is not named by the decompile.
+        crate::game::effects::suspend::apply_all_effects(game, current, crate::game::effects::life::Notify::Quiet);
     }
 }
 
@@ -154,58 +230,50 @@ pub const MODULE_START: i32 = module_load_events::START;
 /// script.ldf's `EVENT_TYPE_MODULE_GETCHARSTAGE`: `CCModule::Load` builds it with 0x3F (0x0060576A's block).
 pub const MODULE_GETCHARSTAGE: i32 = module_load_events::GETCHARSTAGE;
 
-/// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for
+/// `CCModule::Load` (0x00605430) raises MODULE_LOAD (20) and, for
 /// a new game (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the
 /// module's switched-off set holds no entry for it (the `equal_range` count on +0x178 at 0x006055FE and 0x006056F8 must
 /// be 0; `EnablevEvent`'s set, the module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but
 /// run at once on the module's script (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and
-/// target: the event is answered for the caller to run at once, after the two are queued.
+/// target. The callback restores any saved module state and runs the event before the stage defaults are applied.
 ///
 /// MODULE_LOAD and MODULE_START carry their type alone: `CCModule::Load` writes no creator and no target into them
 /// (both stay the -1 `CScriptEvent`'s constructor gives), the module being the queue entry's caller and target
 /// (`AddEventDeltaTime(0, 0, module, module, 10, event)`), and the module's handler runs its script with the event as
 /// it came (`CCModule::EventHandler` 0x005FF850). GetEventCreator and GetEventTarget answer OBJECT_INVALID in them;
 /// only MODULE_GETCHARSTAGE has the two set (0x0060576A's block).
-pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
+pub fn send_module_events<R>(
+    world: &mut World,
+    from_save: bool,
+    run_stage: impl FnOnce(&mut World, u32, EventData) -> R,
+) -> R {
     let module = world.module();
     let kinds: &[i32] = if from_save {
         &[MODULE_LOAD]
     } else {
         &[MODULE_LOAD, MODULE_START]
     };
-    let off = |world: &World, kind: i32| {
-        world
-            .script_state(module)
-            .is_some_and(|m| m.disabled_events.contains(&kind))
-    };
     for &kind in kinds {
-        if off(world, kind) {
+        if crate::scripting::events::gated(world, module, kind) {
             continue;
         }
-        let e = module_load_events::queued(kind);
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
-        world.add_event_now_by(module, module, e);
+        world.add_event_now_by(module, module, EventData::new(kind));
     }
-    module_load_events::get_char_stage(module)
+    let result = run_stage(world, module, EventData::for_self(MODULE_GETCHARSTAGE, module));
+    // 0x006057DF checks the area alone. An empty area resets both names, even if the table was given.
+    let ui = world.interface_mut();
+    if ui.party_picker_area.is_empty() {
+        ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
+        ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();
+    }
+    result
 }
 
 /// The shared character stage's default area name, `Load::s_defaultCharStageName` (0x00C35E00).
 pub const DEFAULT_CHAR_STAGE_NAME: &str = "char_stage";
 /// The party picker's default table name, `g_partyPickerName` (0x00C35E1C).
 pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
-
-/// `CCModule::Load` (0x00605430) after its MODULE_GETCHARSTAGE has run (0x006057DF): where the module's stage area name
-/// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the
-/// party picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
-/// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module
-/// +0x388) is then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
-pub fn default_char_stage_names(world: &mut World) {
-    let ui = world.interface_mut();
-    if ui.party_picker_area.is_empty() {
-        ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
-        ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();
-    }
-}
 
 /// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start
 /// menu holds the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).

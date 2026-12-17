@@ -3,7 +3,7 @@ use crate::convert;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::live_material::FigureOverrides;
-use crate::world::level::loader::{Loader, ascii_lowercase};
+use crate::world::level::loader::Loader;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::animation::character::{
@@ -11,6 +11,7 @@ use paragon_core::animation::character::{
     copy_tint_block_to_tint_mask_colors, takes_morph_skin, tint_mask_colour_nodes,
 };
 use paragon_core::rendering::material_instance::ParameterKind;
+use paragon_formats::ascii_lowercase;
 use std::borrow::Cow;
 
 pub(super) struct ModelMaterials<'a> {

@@ -15,7 +15,7 @@ fn party_update(w: &mut World, seconds: f32) {
     let mut scripts = crate::scripting::delivery::NoScripts;
     let mut f = functions(w);
     f.game.scripts = Some(&mut scripts);
-    party_follow(&mut f.game, seconds, None);
+    party_follow(&mut f.game, seconds);
 }
 
 /// A lone hero, controlled, its catch-up set, so a run of the follow update (its `ResetCatchUp`) shows.
@@ -126,10 +126,10 @@ fn a_flip_gives_each_follower_its_neighbours_slot() {
     for (case, since, swaps) in cases {
         let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
-        let [own, neighbours] = [0, 1].map(|slot| would_be(&w, hero, slot, false, None).unwrap());
+        let [own, neighbours] = [0, 1].map(|slot| would_be(&mut w, f[0], hero, slot, false).unwrap());
         w.party_state_mut().follow.since_flip = since;
         flip_sides(&mut w);
-        let spot = |w: &mut World| would_be_of(w, f[0], hero, None).unwrap();
+        let spot = |w: &mut World| would_be_of(w, f[0], hero).unwrap();
         assert!(near(spot(&mut w), if swaps { neighbours } else { own }), "{case}");
         if swaps {
             w.party_state_mut().follow.since_flip = since;
@@ -186,10 +186,10 @@ fn a_replan_plans_at_the_next_update() {
             w.party_state_mut().follow.since_flip = FLIP_EVERY + 0.01;
             flip_sides(&mut w);
         }
-        let before = would_be_of(&mut w, f[0], hero, None);
+        let before = would_be_of(&mut w, f[0], hero);
         let trace = Trace::run(&mut w, |w| tick_seen(w, &f), replan, 1, |w| follow(w, 0.01));
         trace.at_next_update(&Tick::Ordered(f[0]));
-        assert_eq!(would_be_of(&mut w, f[0], hero, None), before, "{case}: the sides kept");
+        assert_eq!(would_be_of(&mut w, f[0], hero), before, "{case}: the sides kept");
     }
 }
 

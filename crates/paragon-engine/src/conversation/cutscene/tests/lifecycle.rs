@@ -164,7 +164,12 @@ fn a_seek_does_not_clear_the_set_fog() {
     let mut playing = play(fog_cut());
     playing.run_to(1.0);
     assert!(playing.fog().is_some());
-    assert!(playing.player.seek_to_next_skip_marker(), "the marker at 5 s is ahead");
+    assert!(
+        playing
+            .player
+            .seek_to_next_skip_marker(&mut paragon_core::world::World::default()),
+        "the marker at 5 s is ahead"
+    );
     let sought = (0..3).any(|_| playing.step(0.1));
     assert!(sought, "an update goes to the marker");
     assert!(playing.player.time() >= 5.0);
@@ -206,7 +211,12 @@ fn stop_on_movie() -> paragon_core::gui::sound::SoundRequest {
 fn a_seek_to_a_marker_stops_the_cuts_movies() {
     let mut playing = play(movie_cut());
     playing.started.insert((0, 0));
-    assert!(playing.player.seek_to_next_skip_marker(), "the marker at 5 s is ahead");
+    assert!(
+        playing
+            .player
+            .seek_to_next_skip_marker(&mut paragon_core::world::World::default()),
+        "the marker at 5 s is ahead"
+    );
     let sought = (0..3).any(|_| playing.step(0.1));
     assert!(sought, "an update goes to the marker");
     assert_eq!(playing.movie_stops, [stop_on_movie(), stop_on_movie()]);
@@ -451,7 +461,11 @@ fn action_animate_face_update_0x007ce9a0_asks_for_the_face_in_its_first_run_wind
 fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
     let mut playing = play(cut_of(10.0, vec![]));
     assert!(!playing.player.played_through(), "Start clears +0x119 (0x007CD0E1)");
-    assert!(!playing.skip_cutscene());
+    let mut world = paragon_core::world::World::default();
+    assert_eq!(
+        paragon_core::conversation::cutscene::cutscene_mode::CutsceneMode::skip(&mut playing.player, &mut world),
+        paragon_core::conversation::cutscene::cutscene_mode::CutsceneSkip::ToEnd
+    );
     assert!(playing.player.is_over() && !playing.player.played_through());
     let stop = paragon_core::conversation::cutscene::actions::action_animate_face_destructor(
         playing.player.played_through(),
@@ -491,4 +505,18 @@ fn a_line_cut_run_to_its_end_leaves_its_skipped_byte_clear() {
         playing.step(0.5);
     }
     assert!(playing.player.clock().has_ended() && !playing.player.played_through());
+}
+
+/// A jump to a skip marker stops the cut's voice inside the player's update (`CutscenePlayer::Update` 0x007E3D30 runs
+/// `Actor::StopActions` 0x007D0B20 at 0x007E4354 before it steps), once.
+#[test]
+fn a_jump_stops_the_cut_voice_inside_the_player_update() {
+    let mut playing = play(movie_cut());
+    let mut world = paragon_core::world::World::default();
+    world.ecs_mut().init_resource::<Messages<crate::audio::Hush>>();
+    assert!(playing.player.seek_to_next_skip_marker(&mut world));
+    for _ in 0..3 {
+        playing.update(0.1, &mut world);
+    }
+    assert_eq!(world.ecs().resource::<Messages<crate::audio::Hush>>().len(), 1);
 }

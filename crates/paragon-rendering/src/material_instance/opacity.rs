@@ -42,7 +42,7 @@ pub fn apply_model_opacity(opacity: f32) -> ModelOpacity {
 
 /// The opacity `ChunkTile::SetModelOpacity` ends a tile model's fade at, within [`TILE_OPACITY_TOLERANCE`] (the double
 /// 1.0 at 0x00ADE218, subtracted at 0x005CC804).
-pub const TILE_OPACITY_FULL: f64 = 1.0;
+pub const TILE_OPACITY_FULL: f32 = 1.0;
 
 /// How near [`TILE_OPACITY_FULL`] `ChunkTile::SetModelOpacity` takes an opacity as full (the float 0.001 at 0x00AE7110,
 /// compared at 0x005CC81E).
@@ -61,7 +61,7 @@ pub const TILE_OPACITY_TOLERANCE: f32 = 0.001;
 /// is never taken. Not drawn here: the nodes' flag 0x20, set while faded and cleared at the end (0x005CC917-0x005CC929,
 /// 0x005CC9B4-0x005CC9C6) for Umbra (`SyncUmbraProperties` 0x0053AD40), which Paragon has no reader of.
 pub fn set_model_opacity(opacity: f32) -> ModelOpacity {
-    if ((f64::from(opacity) - TILE_OPACITY_FULL) as f32).abs() < TILE_OPACITY_TOLERANCE {
+    if (opacity - TILE_OPACITY_FULL).abs() < TILE_OPACITY_TOLERANCE {
         ModelOpacity::Ended
     } else {
         ModelOpacity::Faded(opacity)
@@ -131,9 +131,8 @@ impl TileBounds {
     /// Computes `detailSwitchDistance` (`max(80.0, radius / 0.7770000100135803)`) and `detailSwitchHysteresis`
     /// (`min(10.0, radius * 0.10000000149011612)`) as `EC::ChunkTile::SetBounds` (`0x005CBD00`) does.
     pub fn of(center: [f32; 3], radius: f32) -> Self {
-        let r = f64::from(radius);
-        let switch_distance = (r / 0.777_000_010_013_580_3).max(80.0) as f32;
-        let hysteresis = (r * 0.100_000_001_490_116_12).min(10.0) as f32;
+        let switch_distance = (radius / 0.777).max(80.0);
+        let hysteresis = (radius * 0.1).min(10.0);
         Self {
             center,
             switch_distance,

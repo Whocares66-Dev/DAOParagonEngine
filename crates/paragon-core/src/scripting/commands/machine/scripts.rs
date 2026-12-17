@@ -25,8 +25,8 @@ impl Functions<'_> {
     // twice): pops an int (the target-type mask), two floats (the first the aim's radius; the second unused by
     // `BeginScriptTargeting`), an int (the event number), an object (the event's recipient) and, with more than four
     // arguments, a string. In the explore (0) or combat (1) mode alone (0x00664933; not the conversation mode) it
-    // begins the script aim (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller; the
-    // host begins it from the request. The command pushes nothing.
+    // begins the script aim (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller, before
+    // it returns. The command pushes nothing.
     pub(in crate::scripting::commands) fn request_target(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target_type = m.pop_int()?;
         let radius = m.pop_float()?;
@@ -38,7 +38,8 @@ impl Functions<'_> {
         let mode = self.game.world.game_mode_controller().mode();
         self.game
             .world
-            .interface_mut()
+            .input_mut()
+            .aim
             .request_target(mode, caller, target_type, radius, event, receiver, text);
         Ok(())
     }

@@ -87,7 +87,8 @@ pub fn update_ai_level(world: &mut World, o: u32) {
 /// part the script world holds: each object of the area is asked through slot 0xA4 (`CCObject::RequestAILevelUpdate`
 /// 0x00695170, which runs slot 0x154, `UpdateAILevel`), in the list's order, whichever the flag is, slot 0xA4 taking
 /// and dropping it (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the
-/// controlled creature is in (the explored map made current, the reverb presets, the portraits, the minimap's texture);
+/// controlled creature is in. On activation only, the audio host applies the shown area's presets through
+/// [`crate::audio::reverb_regions::AreaReverb::make_current`]. The explored map, portraits and minimap are also host-side.
 /// the party's byte +0x4AB it clears (0x006880E0) is written there and in the party's constructor and read nowhere (the
 /// stored decompiles name no reader). Called by `CCPlayer::SetControlled` (0x0069D540), by `CCArea::RemoveObject`
 /// (0x0068B050) as the controlled creature leaves the area, and by `CCArea::AddObject` (0x0068BF90, at 0x0068C0CE) as

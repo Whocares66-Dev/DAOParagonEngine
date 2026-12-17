@@ -204,7 +204,8 @@ impl Merged {
         part.int_at_label(row, label)
     }
 
-    fn string_at(&self, row: usize, column: Option<usize>) -> Option<String> {
+    /// GetStringByIndices with an unresolved column represented by None (the executable’s -1).
+    pub fn string_at(&self, row: usize, column: Option<usize>) -> Option<String> {
         let (part, row, label) = self.place(row, column)?;
         part.string_at_label(row, label)
     }
@@ -277,7 +278,7 @@ impl Merged {
 /// A table [`Store::find_table_by_name`] finds: a worksheet's merged table, or a single file's.
 #[derive(Clone, Copy, Debug)]
 pub enum Named<'s> {
-    Worksheet(&'s Merged),
+    Worksheet(i32, &'s Merged),
     File(&'s Table),
 }
 
@@ -406,22 +407,23 @@ impl Store {
     /// A worksheet's `m2da_base` ID by its trimmed, case-insensitive name (`GdaStore::FindTableByName` 0x004E0590):
     /// none for an empty name or one no worksheet names.
     pub fn find_table_id_by_name(&self, name: &str) -> Option<i32> {
-        if name.is_empty() {
-            return None;
+        match self.find_table_by_name(name)? {
+            Named::Worksheet(id, _) => Some(id),
+            Named::File(_) => None,
         }
-        let &slot = self.by_name.get(&key(name))?;
-        self.base.as_ref()?.rows().get(slot).map(|row| row.id)
     }
 
-    /// A table by a name (`GdaStore::FindTableByName` 0x004E0590): a worksheet's first, else a single file's by its
-    /// stem. None for an empty name.
+    /// `GdaStore::FindTableByName` (0x004E0590) tries worksheets first, then standalone stems.
     pub fn find_table_by_name(&self, name: &str) -> Option<Named<'_>> {
         if name.is_empty() {
             return None;
         }
         let key = key(name);
         if let Some(&slot) = self.by_name.get(&key) {
-            return self.slots.get(slot)?.as_ref().map(Named::Worksheet);
+            return Some(Named::Worksheet(
+                self.base.as_ref()?.rows().get(slot)?.id,
+                self.slots.get(slot)?.as_ref()?,
+            ));
         }
         self.files.get(&key).map(|table| Named::File(table.as_ref()))
     }
@@ -584,12 +586,19 @@ mod tests {
     /// An empty prefix shall add nothing and say so; a name shorter than the prefix shall not match it.
     #[test]
     fn an_empty_prefix_adds_nothing_and_a_shorter_name_does_not_match() {
-        let tables = [("ab.gda", table(&["ID"], &[vec![V::I(1)]]))];
-        let mut m = Merged::new("");
-        assert_eq!(m.add_matching_parts(&["ab.gda"], &mut opener(&tables)), None);
-        assert!(!starts_with_no_case("ab", "abc"));
-        assert!(starts_with_no_case("ABC.gda", "abc"));
-        assert!(!starts_with_no_case("abd.gda", "abc"));
+        // M2DA::AddMatchingParts (0x004ECC90) returns -1 only for an empty prefix.
+        let part = table(&["ID"], &[vec![V::I(1)]]);
+        for (prefix, name, expected) in [
+            ("", "ab.gda", None),
+            ("abc", "ab", Some(0)),
+            ("abc", "ABC.gda", Some(1)),
+            ("abc", "abd.gda", Some(0)),
+        ] {
+            let mut m = Merged::new(prefix);
+            let added = m.add_matching_parts(&[name], &mut |_| Some(Arc::clone(&part)));
+            assert_eq!(added, expected, "{prefix:?} in {name:?}");
+            assert_eq!(m.row_count(), expected.unwrap_or(0));
+        }
     }
 
     fn base_rows() -> Vec<Vec<V>> {
@@ -639,10 +648,10 @@ mod tests {
         let mut store = Store::load(&listing, opener(&tables));
         store.load_files(&listing, opener(&tables));
         // ID 50's " abi_ " is keyed as "abi_" and comes after ID 1's "ABI_": its table, with no parts, is found.
-        assert!(matches!(store.find_table_by_name("\tAbi_ "), Some(Named::Worksheet(t)) if t.parts().is_empty()));
+        assert!(matches!(store.find_table_by_name("\tAbi_ "), Some(Named::Worksheet(_, t)) if t.parts().is_empty()));
         assert!(matches!(
             store.find_table_by_name("aip_archer"),
-            Some(Named::Worksheet(_))
+            Some(Named::Worksheet(_, _))
         ));
         assert!(matches!(store.find_table_by_name(" RANKS"), Some(Named::File(t)) if t.find_row(2) == Some(0)));
         assert!(store.find_table_by_name("ranks.gda").is_none());

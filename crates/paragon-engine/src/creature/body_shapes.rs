@@ -2,20 +2,13 @@
 //! camera's near fade tests the sphere about the camera against them (camera/near_fade.rs), and the cursor's ray meets
 //! their capsules (input/controls.rs).
 
+use crate::vector::ToCore;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{PhysicsShape, ShapeKind};
-use std::borrow::Cow;
+use paragon_core::world::placement::ray_capsule;
 use std::sync::Arc;
-
-fn lowercase_ascii(text: &str) -> Cow<'_, str> {
-    if text.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(text.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(text)
-    }
-}
 
 /// The mask the Creatures flag of a .phy shape sets (DAOLib dev/COLLISION.md section 1).
 pub(crate) const BODY_MASK: u32 = 0x2;
@@ -48,7 +41,7 @@ pub(crate) fn body_shapes(
     let mut nodes: HashMap<String, Entity> = HashMap::new();
     let mut own: HashMap<String, Vec<(Entity, Affine3A, PhysicsShape)>> = HashMap::new();
     for part in found {
-        let model = lowercase_ascii(&part.model);
+        let model = paragon_formats::ascii_lowercase(&part.model);
         let shapes: &[PhysicsShape] = if let Some(cached) = read.get(model.as_ref()) {
             cached
         } else {
@@ -65,7 +58,7 @@ pub(crate) fn body_shapes(
         nodes.clear();
         for e in children.iter_descendants(part.scope) {
             if let Ok(name) = names.get(e) {
-                let key = lowercase_ascii(name.as_str());
+                let key = paragon_formats::ascii_lowercase(name.as_str());
                 if !nodes.contains_key(key.as_ref()) {
                     nodes.insert(key.into_owned(), e);
                 }
@@ -76,7 +69,7 @@ pub(crate) fn body_shapes(
             if shape.mask & BODY_MASK == 0 || shape.kind == ShapeKind::Other {
                 continue;
             }
-            let key = lowercase_ascii(&shape.node);
+            let key = paragon_formats::ascii_lowercase(&shape.node);
             let Some(&node) = nodes.get(key.as_ref()) else { continue };
             let list = if let Some(existing) = own.get_mut(key.as_ref()) {
                 existing
@@ -117,7 +110,9 @@ impl PosedBodyShape {
     #[inline]
     pub fn ray_hit(self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
         match self {
-            Self::Capsule { a, b, radius } => ray_capsule(origin, direction, reach, a, b, radius),
+            Self::Capsule { a, b, radius } => {
+                ray_capsule(origin.core(), direction.core(), reach, a.core(), b.core(), radius)
+            }
             Self::Box {
                 center,
                 rotation,
@@ -170,18 +165,6 @@ impl BodyShapes {
     }
 }
 
-/// Squared Euclidean distance from `point` to the closed line segment `[a, b]`.
-#[inline]
-pub(crate) fn point_segment_dist_sq(point: Vec3, a: Vec3, b: Vec3) -> f32 {
-    let ab = b - a;
-    let ab_len_sq = ab.length_squared();
-    if ab_len_sq <= 1e-12 {
-        return point.distance_squared(a);
-    }
-    let t = ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0);
-    point.distance_squared(a + ab * t)
-}
-
 /// Conservative ray-vs-bounding-sphere pre-filter (unit `direction`, non-negative `reach`).
 #[inline]
 pub(crate) fn ray_hits_sphere(origin: Vec3, direction: Vec3, reach: f32, center: Vec3, radius: f32) -> bool {
@@ -201,91 +184,11 @@ pub(crate) fn ray_hits_sphere(origin: Vec3, direction: Vec3, reach: f32, center:
     (-b - discr.sqrt()) <= reach
 }
 
-#[inline]
-fn ray_sphere_entry(origin: Vec3, unit_dir: Vec3, center: Vec3, radius: f32) -> Option<f32> {
-    let m = origin - center;
-    let c = m.length_squared() - radius * radius;
-    if c <= 0.0 {
-        return Some(0.0);
-    }
-    let b = m.dot(unit_dir);
-    if b > 0.0 {
-        return None;
-    }
-    let discr = b * b - c;
-    if discr < 0.0 {
-        return None;
-    }
-    Some((-b - discr.sqrt()).max(0.0))
-}
-
-/// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against the
-/// capsule with segment `[a, b]` and `radius`. `direction` need not be unit length. Returns `Some(0.0)` when `origin`
-/// starts inside or on the capsule (even for zero-length probes with `reach == 0.0`), and `None` for non-finite inputs
-/// or non-positive radii.
-pub(crate) fn ray_capsule(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    if !origin.is_finite()
-        || !direction.is_finite()
-        || !a.is_finite()
-        || !b.is_finite()
-        || !reach.is_finite()
-        || !radius.is_finite()
-        || reach < 0.0
-        || radius <= 0.0
-    {
-        return None;
-    }
-    if point_segment_dist_sq(origin, a, b) <= radius * radius {
-        return Some(0.0);
-    }
-    let dir_len_sq = direction.length_squared();
-    if reach <= 0.0 || dir_len_sq <= 1e-12 {
-        return None;
-    }
-    let d = direction / dir_len_sq.sqrt();
-    let ab = b - a;
-    let ab_len_sq = ab.length_squared();
-    if ab_len_sq <= 1e-12 {
-        return ray_sphere_entry(origin, d, a, radius).filter(|&t| t <= reach);
-    }
-    let mut best: Option<f32> = None;
-    let mut consider = |t: f32| {
-        if t <= reach {
-            best = Some(best.map_or(t, |cur| cur.min(t)));
-        }
-    };
-    if let Some(t) = ray_sphere_entry(origin, d, a, radius) {
-        consider(t);
-    }
-    if let Some(t) = ray_sphere_entry(origin, d, b, radius) {
-        consider(t);
-    }
-    // Infinite cylinder wall around axis `u`, clamped to the finite segment `[a, b]`.
-    let u = ab / ab_len_sq.sqrt();
-    let ao = origin - a;
-    let d_perp = d - u * d.dot(u);
-    let m_perp = ao - u * ao.dot(u);
-    let qa = d_perp.length_squared();
-    if qa > 1e-12 {
-        let qb = m_perp.dot(d_perp);
-        let qc = m_perp.length_squared() - radius * radius;
-        let discr = qb * qb - qa * qc;
-        if discr >= 0.0 {
-            let t_cyl = (-qb - discr.sqrt()) / qa;
-            if t_cyl >= 0.0 && t_cyl <= reach {
-                let h = (ao + d * t_cyl).dot(ab);
-                if h >= 0.0 && h <= ab_len_sq {
-                    consider(t_cyl);
-                }
-            }
-        }
-    }
-    best
-}
-
 /// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against an
-/// oriented box `(center, rotation, half_extents)`. `direction` need not be unit length. Returns `Some(0.0)` when
-/// `origin` starts inside or on the box, and `None` for non-finite inputs or non-positive extents.
+/// oriented box `(center, rotation, half_extents)`. `direction` need not be unit length. `None` where `origin` starts
+/// inside or on the box, as the game's SDK box answers a ray (`BoxShape::raycast`, PhysXCore.dll 2.8.1.21 0x1003A060
+/// over `NxRayAABBIntersect2` 0x1017A440, behind `RaycastAllRay` 0x0082E830 and `RaycastAllSegment` 0x0082E420), and
+/// for non-finite inputs or non-positive extents.
 pub(crate) fn ray_box(
     origin: Vec3,
     direction: Vec3,
@@ -308,7 +211,7 @@ pub(crate) fn ray_box(
     let inv_rot = rotation.inverse();
     let local_o = inv_rot * (origin - center);
     if local_o.abs().cmple(half_extents).all() {
-        return Some(0.0);
+        return None;
     }
     let dir_len_sq = direction.length_squared();
     if reach <= 0.0 || dir_len_sq <= 1e-12 {
@@ -348,6 +251,9 @@ mod tests {
 
     #[test]
     fn analytic_ray_capsule_handles_all_axes_spheres_inside_and_invalid_inputs() {
+        let ray_capsule = |o: Vec3, d: Vec3, reach, a: Vec3, b: Vec3, radius| {
+            paragon_core::world::placement::ray_capsule(o.core(), d.core(), reach, a.core(), b.core(), radius)
+        };
         for axis in 0..3 {
             let a = [2.0f32, 3.0, 4.0];
             let mut b = a;
@@ -417,9 +323,9 @@ mod tests {
         assert!((entry - 4.0).abs() < 1e-4, "axis-aligned front face: {entry}");
         assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::NEG_Z, 3.9, center, Quat::IDENTITY, half).is_none());
         assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::Z, 10.0, center, Quat::IDENTITY, half).is_none());
-        assert_eq!(
-            ray_box(center, Vec3::ZERO, 0.0, center, Quat::IDENTITY, half),
-            Some(0.0)
+        assert!(
+            ray_box(center, Vec3::X, 10.0, center, Quat::IDENTITY, half).is_none(),
+            "from inside"
         );
 
         // 90-degree Y rotation swaps X and Z half-extents (depth along Z becomes 0.5 instead of 1.0).
@@ -429,5 +335,17 @@ mod tests {
 
         assert!(ray_box(Vec3::splat(f32::NAN), Vec3::X, 10.0, center, Quat::IDENTITY, half).is_none());
         assert!(ray_box(Vec3::ZERO, Vec3::X, 10.0, center, Quat::IDENTITY, Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn proof_posed_box_ignores_ray_from_inside() {
+        // World::Raycast 0x006497A0 uses RaycastAllRay 0x0082E830 for the body group too.
+        // BoxShape::raycast 0x1003A060 in PhysX 2.8.1.21 rejects an origin inside the box.
+        let shape = PosedBodyShape::Box {
+            center: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            half_extents: Vec3::ONE,
+        };
+        assert_eq!(shape.ray_hit(Vec3::ZERO, Vec3::X, 3.0), None);
     }
 }

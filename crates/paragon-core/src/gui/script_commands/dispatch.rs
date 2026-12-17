@@ -1,19 +1,17 @@
 use crate::scripting::commands::names::{
     DEBUG_SEND_RAW_INPUT_EVENT, DEBUG_SET_CURSOR_POSITION, DEBUG_SPAWN_SCRIPT_DEBUGGER, OPEN_JOURNAL_PRC_TAB,
-    PLAY_CUTSCENE, PRELOAD_CHAR_GEN, SCREENSHOT, SEND_ONLINE_SCREEN_SHOT, SEND_ONLINE_TELEMETRY, SEND_TO_RUN_DATABASE,
-    SET_LOAD_IMAGE, SHOW_ALL_CODEX_ENTRIES, SHOW_CHAMPIONSHIP_SCOREBOARD_GUI, SHOW_GENERAL_SCOREBOARD_GUI,
+    PLAY_CUTSCENE, PRELOAD_CHAR_GEN, SCREENSHOT, SEND_ONLINE_SCREEN_SHOT, SEND_ONLINE_TELEMETRY,
+    SHOW_ALL_CODEX_ENTRIES, SHOW_CHAMPIONSHIP_SCOREBOARD_GUI, SHOW_GENERAL_SCOREBOARD_GUI,
     SHOW_TOURNAMENT_SCOREBOARD_GUI, TAKE_SCREENSHOT, UPDATE_ONLINE_STATISTIC,
 };
 
 pub(crate) const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a
     // message to the game mode controller; the host writes the file (no game state).
-    (TAKE_SCREENSHOT, 5),      // TakeScreenshot: the achievement screenshots
-    (SCREENSHOT, 3),           // Screenshot (0x0064E7B0): pops its arguments, takes none
-    (SEND_TO_RUN_DATABASE, 1), // SendToRunDatabase: the game's telemetry
+    (TAKE_SCREENSHOT, 5), // TakeScreenshot: the achievement screenshots
+    (SCREENSHOT, 3),      // Screenshot (0x0064E7B0): pops its arguments, takes none
     // PreloadCharGen 0x00651770: calls the backend preload (0x007C0480) and pops nothing; a resource warm-up, no state.
     (PRELOAD_CHAR_GEN, 0), // PreloadCharGen: no character generation yet
-    (SET_LOAD_IMAGE, 1),   // SetLoadImage: no loading screen
     // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its
     // flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no
     // script that calls command 619, so it stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).

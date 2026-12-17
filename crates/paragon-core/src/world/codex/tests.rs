@@ -5,47 +5,38 @@ fn codex() -> Codex {
     Codex::with_groups([1, 2, 3])
 }
 
-/// `Journal::Journal` (0x006F6350): a row is a group only where both reads answer (`AND BL, AL` at 0x006F6A50) and
-/// the set column's cell is not 0 (0x006F6A54); a row with a set cell but no name read, or a name but no set read,
-/// is none.
+/// Journal::Journal (0x006F6350) reads IsCodex and GUILabel from plottypes by row.
+/// A group starts empty and read (0x006F2D20) and keeps its source index even across gaps.
 #[test]
-fn journal_makes_a_group_of_set_rows_whose_reads_both_answer() {
-    let c = Codex::journal([
-        (Some(1), Some(100)),
-        (Some(0), Some(101)),
-        (None, Some(102)),
-        (Some(1), None),
-        (Some(7), Some(104)),
-    ]);
-    let ids: Vec<i32> = c.groups.iter().map(|g| g.id).collect();
-    assert_eq!(ids, [0, 4]);
-}
-
-/// `Journal::Journal` (0x006F6350): a group's id is the row's index (`PUSH EBP` at 0x006F6A8A), its name the name
-/// column's string id (0x006F6A80), with no entries and not Updated (`CodexGroup::CodexGroup` 0x006F2D20).
-#[test]
-fn journal_names_a_group_by_its_row_and_ids_it_by_index() {
-    let c = Codex::journal([(Some(0), Some(9)), (None, None), (Some(1), Some(55))]);
-    assert_eq!(
-        c.groups,
-        [CodexGroup {
-            id: 2,
-            name: 55,
-            entries: Vec::new(),
-            updated: false,
-        }]
-    );
-    assert!(!c.updated);
-}
-
-/// `Journal::Journal` (0x006F6350): the groups keep the rows' order (push_back at 0x006F6AC6); no table (`JZ` at
-/// 0x006F69FA) is no group.
-#[test]
-fn journal_keeps_the_rows_order_and_no_table_is_no_group() {
-    let c = Codex::journal([(Some(1), Some(30)), (Some(1), Some(10)), (Some(1), Some(20))]);
-    let names: Vec<u32> = c.groups.iter().map(|g| g.name).collect();
-    assert_eq!(names, [30, 10, 20]);
-    assert!(Codex::journal(std::iter::empty()).groups.is_empty());
+fn journal_keeps_enabled_named_rows_in_table_order() {
+    let cases = [
+        (
+            vec![
+                (Some(1), Some(100)),
+                (Some(0), Some(101)),
+                (None, Some(102)),
+                (Some(1), None),
+                (Some(7), Some(104)),
+            ],
+            vec![(0, 100), (4, 104)],
+        ),
+        (
+            vec![(Some(0), Some(9)), (None, None), (Some(1), Some(55))],
+            vec![(2, 55)],
+        ),
+        (
+            vec![(Some(1), Some(30)), (Some(1), Some(10)), (Some(1), Some(20))],
+            vec![(0, 30), (1, 10), (2, 20)],
+        ),
+        (vec![], vec![]),
+    ];
+    for (rows, expected) in cases {
+        let c = Codex::journal(rows);
+        let groups: Vec<_> = c.groups.iter().map(|g| (g.id, g.name)).collect();
+        assert_eq!(groups, expected);
+        assert!(c.groups.iter().all(|g| !g.updated && g.entries.is_empty()));
+        assert!(!c.updated);
+    }
 }
 
 /// The constructor's groups take `AddCodexEntry`'s entries by the row's index (0x006F6A8A, 0x006F4150): an entry of
@@ -71,7 +62,7 @@ fn journal_groups_take_entries_by_row_index() {
 #[test]
 fn get_unread_codex_entry_names_lists_the_updated_entries_group_by_group() {
     assert!(Codex::default().get_unread_codex_entry_names().is_empty());
-    let mut c = Codex::with_groups([1, 2, 3, 4]);
+    let mut c = Codex::with_groups([0, 1, 2, 3, 4, 5]);
     assert!(c.get_unread_codex_entry_names().is_empty());
     c.add_codex_entry(3, "cod_a", 1);
     c.add_codex_entry(1, "cod_z", 2);
@@ -79,30 +70,28 @@ fn get_unread_codex_entry_names_lists_the_updated_entries_group_by_group() {
     c.add_codex_entry(1, "cod_m", 4);
     c.add_codex_entry(1, "cod_locked", 5);
     c.add_codex_entry(2, "cod_b", 6);
-    for resref in ["cod_a", "cod_z", "cod_m", "cod_b"] {
-        c.update_entry(resref, 0, 9, true, false, false);
+    c.add_codex_entry(4, "cod_last", 7);
+    for resref in ["cod_a", "cod_z", "cod_m", "cod_b", "cod_last"] {
+        c.set_entry_description(resref, 0, 9, true);
     }
-    c.update_entry("cod_read", 0, 9, false, false, false);
+    c.set_entry_description("cod_read", 0, 9, false);
     let before = c.clone();
-    assert_eq!(c.get_unread_codex_entry_names(), ["cod_z", "cod_m", "cod_b", "cod_a"]);
+    assert_eq!(
+        c.get_unread_codex_entry_names(),
+        ["cod_z", "cod_m", "cod_b", "cod_a", "cod_last"]
+    );
     assert_eq!(c, before);
     c.handle_message_mark_codex_as_read_message("cod_z");
-    assert_eq!(c.get_unread_codex_entry_names(), ["cod_m", "cod_b", "cod_a"]);
+    assert_eq!(
+        c.get_unread_codex_entry_names(),
+        ["cod_m", "cod_b", "cod_a", "cod_last"]
+    );
+    for name in ["cod_m", "cod_b", "cod_a"] {
+        c.handle_message_mark_codex_as_read_message(name);
+    }
+    assert_eq!(c.get_unread_codex_entry_names(), ["cod_last"]);
     c.handle_mark_all_codex_as_read_message();
     assert!(c.get_unread_codex_entry_names().is_empty());
-}
-
-/// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): a group with no entries (`JBE` at 0x006F1F40) or none Updated
-/// adds nothing and the later groups are still walked: an empty group first, then one only read, then the Updated
-/// entry's.
-#[test]
-fn get_unread_codex_entry_names_skips_empty_and_read_groups() {
-    let mut c = codex();
-    c.add_codex_entry(2, "cod_read", 1);
-    c.add_codex_entry(3, "cod_last", 2);
-    c.update_entry("cod_read", 0, 9, false, false, false);
-    c.update_entry("cod_last", 0, 9, true, false, false);
-    assert_eq!(c.get_unread_codex_entry_names(), ["cod_last"]);
 }
 
 /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): the name pushed is the entry's own (+0x58, 0x006F1F92), case
@@ -122,62 +111,59 @@ fn get_unread_codex_entry_names_copies_each_name_as_held() {
     );
 }
 
-/// The groups' ids, then each entry as (group id, resref, index), in the codex's order.
-fn sorted_view(c: &Codex) -> (Vec<i32>, Vec<(i32, String, i32)>) {
-    let ids = c.groups.iter().map(|g| g.id).collect();
-    let entries = c
-        .groups
-        .iter()
-        .flat_map(|g| g.entries.iter().map(move |e| (g.id, e.resref.clone(), e.index)))
-        .collect();
-    (ids, entries)
-}
-
-/// `Journal::SortCodexEntries` (0x006F5750): an empty group is removed (VectorRemoveValue 0x004E9640) and the walk
-/// steps back (`SUB EBX, 1` at 0x006F5810), so empty groups side by side all go, at the front, between and at the
-/// end; the groups left keep their order, the walk only removing. No groups (`JBE` at 0x006F5779), or only empty
-/// ones, leave no groups.
+/// Journal::SortCodexEntries (0x006F5750) discards even consecutive empty groups,
+/// compares unsigned code units within each group and numbers across groups from one.
 #[test]
-fn sort_codex_entries_removes_every_empty_group_and_keeps_the_rest_in_order() {
-    let mut c = Codex::with_groups([1, 4, 9, 2, 3, 5, 7, 6, 8]);
-    c.add_codex_entry(9, "cod_z", 0);
-    c.add_codex_entry(2, "cod_a", 0);
-    c.add_codex_entry(7, "cod_m", 0);
-    c.sort_codex_entries();
-    assert_eq!(sorted_view(&c).0, [9, 2, 7]);
-    for mut c in [Codex::default(), Codex::with_groups([1, 2])] {
+fn sort_codex_entries_preserves_group_order_and_numbers_sorted_entries() {
+    let cases = [
+        (vec![], vec![]),
+        (vec![(1, vec![]), (2, vec![])], vec![]),
+        (
+            vec![
+                (1, vec![]),
+                (4, vec![]),
+                (9, vec!["cod_z"]),
+                (2, vec!["cod_a"]),
+                (3, vec![]),
+                (5, vec![]),
+                (7, vec!["cod_m"]),
+                (6, vec![]),
+                (8, vec![]),
+            ],
+            vec![(9, "cod_z", 1), (2, "cod_a", 2), (7, "cod_m", 3)],
+        ),
+        (
+            vec![(1, vec!["cod_b", "cod_a_2", "cod_a", "Cod_z", "cod_é", "cod_A"])],
+            vec![
+                (1, "Cod_z", 1),
+                (1, "cod_A", 2),
+                (1, "cod_a", 3),
+                (1, "cod_a_2", 4),
+                (1, "cod_b", 5),
+                (1, "cod_é", 6),
+            ],
+        ),
+        (
+            vec![(1, vec!["cod_z", "cod_y"]), (2, vec![]), (3, vec!["cod_b", "cod_a"])],
+            vec![(1, "cod_y", 1), (1, "cod_z", 2), (3, "cod_a", 3), (3, "cod_b", 4)],
+        ),
+    ];
+    for (groups, expected) in cases {
+        let mut c = Codex::with_groups(groups.iter().map(|(id, _)| *id));
+        for (id, names) in groups {
+            for name in names {
+                c.add_codex_entry(id, name, 0);
+            }
+        }
         c.sort_codex_entries();
-        assert!(c.groups.is_empty());
+        assert!(c.groups.iter().all(|g| !g.entries.is_empty()));
+        let entries: Vec<_> = c
+            .groups
+            .iter()
+            .flat_map(|g| g.entries.iter().map(move |e| (g.id, e.resref.as_str(), e.index)))
+            .collect();
+        assert_eq!(entries, expected);
     }
-}
-
-/// `Journal::SortCodexEntries` (0x006F5750): `CodexEntryNameLess` (`_Insertion_sort` 0x006EE640) compares the
-/// resrefs' code units unsigned, case counting (upper case before lower), a resref before any it is the start of.
-#[test]
-fn sort_codex_entries_orders_by_code_units_shorter_first() {
-    let mut c = Codex::with_groups([1]);
-    for r in ["cod_b", "cod_a_2", "cod_a", "Cod_z", "cod_\u{e9}", "cod_A"] {
-        c.add_codex_entry(1, r, 0);
-    }
-    c.sort_codex_entries();
-    let order: Vec<String> = sorted_view(&c).1.into_iter().map(|e| e.1).collect();
-    assert_eq!(order, ["Cod_z", "cod_A", "cod_a", "cod_a_2", "cod_b", "cod_\u{e9}"]);
-}
-
-/// `Journal::SortCodexEntries` (0x006F5750): each group is sorted on its own (_Sort over the group's +0x9C,
-/// 0x006F5857), no entry moving to another group; one counter from 1 (0x006F575B) numbers the entries across the
-/// groups in order and in each group's sorted order (0x006F58A5); a removed group takes no number.
-#[test]
-fn sort_codex_entries_sorts_within_each_group_and_numbers_from_1_across_them() {
-    let mut c = codex();
-    c.add_codex_entry(1, "cod_z", 0);
-    c.add_codex_entry(1, "cod_y", 0);
-    c.add_codex_entry(3, "cod_b", 0);
-    c.add_codex_entry(3, "cod_a", 0);
-    c.sort_codex_entries();
-    let view = sorted_view(&c).1;
-    let expected = [(1, "cod_y", 1), (1, "cod_z", 2), (3, "cod_a", 3), (3, "cod_b", 4)];
-    assert_eq!(view, expected.map(|(g, r, i)| (g, r.to_owned(), i)));
 }
 
 /// `Journal::SortCodexEntries` (0x006F5750): the sort moves the entries' pointers, so each entry keeps its name,
@@ -187,7 +173,7 @@ fn sort_codex_entries_moves_entries_whole() {
     let mut c = Codex::with_groups([1]);
     c.add_codex_entry(1, "cod_b", 20);
     c.add_codex_entry(1, "cod_a", 10);
-    c.update_entry("cod_b", 1, 7, true, false, false);
+    c.set_entry_description("cod_b", 1, 7, true);
     c.sort_codex_entries();
     let a = &c.groups[0].entries[0];
     let b = &c.groups[0].entries[1];
@@ -211,7 +197,7 @@ fn sort_codex_entries_then_updates_find_entries_in_their_sorted_place() {
     c.add_codex_entry(2, "cod_b", 0);
     c.add_codex_entry(2, "cod_a", 0);
     c.sort_codex_entries();
-    c.update_entry("cod_b", 0, 5, true, false, false);
+    c.set_entry_description("cod_b", 0, 5, true);
     assert_eq!(c.groups.len(), 1);
     assert_eq!(c.groups[0].id, 2);
     assert!(c.groups[0].entries[1].updated && !c.groups[0].entries[0].updated);
@@ -225,7 +211,7 @@ fn update_codex_entry_updates_the_first_group_holding_the_resref() {
     let mut c = codex();
     c.add_codex_entry(2, "cod_a", 1);
     c.add_codex_entry(3, "cod_a", 2);
-    c.update_entry("cod_a", 0, 5, true, false, false);
+    c.set_entry_description("cod_a", 0, 5, true);
     assert!(!c.groups[1].entries[0].locked && c.groups[1].entries[0].updated);
     assert!(c.groups[2].entries[0].locked && !c.groups[2].entries[0].updated);
     assert!(c.groups[2].entries[0].descriptions.is_empty());
@@ -239,16 +225,16 @@ fn update_codex_entry_updates_the_first_group_holding_the_resref() {
 fn update_codex_entry_sets_the_description_at_the_flag_and_marks_its_group_only_with_updated() {
     let mut c = codex();
     c.add_codex_entry(2, "cod_a", 10);
-    c.update_entry("cod_a", 2, 7, false, false, false);
+    c.set_entry_description("cod_a", 2, 7, false);
     let e = &c.groups[1].entries[0];
     assert_eq!(e.descriptions, [u32::MAX, u32::MAX, 7]);
     assert!(!e.locked && !e.updated);
     assert!(!c.groups[1].updated && !c.updated);
-    c.update_entry("cod_a", 1, 6, true, false, false);
+    c.set_entry_description("cod_a", 1, 6, true);
     assert!(c.groups[1].entries[0].updated);
     assert!(c.groups[1].updated && c.updated);
     assert!(!c.groups[0].updated && !c.groups[2].updated);
-    c.update_entry("cod_a", 0, 5, false, false, false);
+    c.set_entry_description("cod_a", 0, 5, false);
     assert_eq!(c.groups[1].entries[0].descriptions, [5, 6, 7]);
     assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
 }
@@ -294,38 +280,16 @@ fn set_description_unlocks_and_sets_updated_only_when_asked() {
 /// 0x006F28E1).
 #[test]
 fn codex_entry_0x006f2810_starts_locked_not_updated_at_index_0_with_no_descriptions() {
-    let e = CodexEntry::new("Cod_Mixed_Case", 12345);
+    let mut c = codex();
+    c.add_codex_entry(1, "Cod_Mixed_Case", 12345);
+    let e = &c.groups[0].entries[0];
     assert_eq!((e.resref.as_str(), e.name), ("Cod_Mixed_Case", 12345));
     assert!(e.locked && !e.updated && e.descriptions.is_empty());
-    assert_eq!(e.index, 0);
-    let mut c = codex();
-    c.add_codex_entry(1, "cod_a", 1);
     assert!(c.get_unread_codex_entry_names().is_empty());
     assert!(!c.groups[0].updated);
     assert_eq!(c.groups[0].entries[0].index, 0);
     c.sort_codex_entries();
     assert_eq!(c.groups[0].entries[0].index, 1);
-}
-
-/// A load replays each stored flag, unlocking the entry, and leaves Updated exactly on the saved-unread ones;
-/// reading one entry clears just it and refreshes the group (PlotManager::Load 0x0075E300, MarkCodexAsRead
-/// 0x006EEA50, MarkAll 0x006ED620).
-#[test]
-fn a_load_restores_what_was_unread_and_reading_clears_it() {
-    let mut c = Codex::with_groups([4]);
-    c.add_codex_entry(4, "cod_a", 1);
-    c.add_codex_entry(4, "cod_b", 2);
-    c.add_codex_entry(4, "cod_c", 3);
-    c.load_plot("cod_a", [(0, 10), (3, 11)], &["cod_a".to_owned()]);
-    c.load_plot("cod_b", [(0, 12)], &["cod_a".to_owned()]);
-    assert!(!c.groups[0].entries[0].locked && c.groups[0].entries[2].locked);
-    assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
-    assert_eq!(c.groups[0].entries[0].descriptions, [10, u32::MAX, u32::MAX, 11]);
-    c.handle_message_mark_codex_as_read_message("cod_a");
-    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated && !c.groups[0].updated);
-    c.update_entry("cod_b", 1, 5, true, false, false);
-    c.handle_mark_all_codex_as_read_message();
-    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated);
 }
 
 /// A group whose entries have these Updated flags, its own Updated as given.

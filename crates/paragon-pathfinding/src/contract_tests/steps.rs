@@ -12,15 +12,15 @@ const COST_GOAL: (i32, i32) = (0, 9);
 const COUNTER_ONE: u8 = 0x10;
 /// The charge `MapSuperAbstractionSearchEnvironment::Cost` adds: twice `SuperBlockCells` (0x00A49CB0) on the super-cost
 /// grid, whose first level's blocks are 4 cells.
-const SUPER_SIDE: f32 = (2 * 2 * SUPER_TEST_BLOCK_CELLS) as f32;
+const SUPER_SIDE: f32 = 16.0;
 /// The charge `MapAbstractionSearchEnvironment::Cost` adds: twice the first level's block cells (0x00A458FE,
 /// 0x00A45A43).
-const FIRST_SIDE: f32 = (2 * FIRST_TEST_BLOCK_CELLS) as f32;
+const FIRST_SIDE: f32 = 10.0;
 /// A block past the first-cost grid's level.
 const OFF_LEVEL: u32 = 99;
 /// The octile distance of 3 diagonal and 2 straight steps, the diagonals times the double at 0x00B55040 (bits
-/// 0x3FF6A09E60000000, the float sqrt(2) widened), rounded to a float once (0x00A4572B, 0x00A4589C).
-const OCTILE_3_2: f32 = (3.0 * f64::from_bits(0x3FF6_A09E_6000_0000) + 2.0) as f32;
+/// 0x3FF6A09E60000000, the float sqrt(2) widened), rounded at each operation (0x00A4572B, 0x00A4589C).
+const OCTILE_3_2: f32 = 6.242_640_5;
 
 /// When a cell step's cost is asked, the search environment shall immediately answer 1 orthogonal or 1.5 diagonal, plus
 /// with penalties on each charge of the cell landed on unless it is the goal. [Cost 0x00A45AA0: 0x00A45B28, 0x00A45B32,
@@ -272,12 +272,12 @@ fn a_door_cell_is_kind_7_alone() {
     assert!(!g.is_door_cell(2, 0), "not row 2, column 0");
 }
 
-/// When a first-level node's successors are listed, the search environment shall immediately answer its edges in their
-/// order and, with a route mask on two levels, only those whose parent bit is set. [GetSuccessors 0x00A45F20:
+/// The first-level planner follows the entrance edges in their
+/// stored order. A mask on two levels admits only edges with the parent bit set. [GetSuccessors 0x00A45F20:
 /// 0x00A45FD7, 0x00A4606E, 0x00A46070; Neighbours 0x00A4AB80: 0x00A4AB9A, 0x00A4ABA9, 0x00A4ABD6, 0x00A4AC54,
 /// 0x00A4AC6F]
 #[test]
-fn a_nodes_successors_are_its_edges_in_order_filtered_by_the_route_mask() {
+fn first_level_routes_follow_edge_order_and_the_parent_mask() {
     struct Successors {
         name: &'static str,
         edges: Vec<(u32, u8)>,
@@ -308,26 +308,56 @@ fn a_nodes_successors_are_its_edges_in_order_filtered_by_the_route_mask() {
         Successors { name: "a node with no edges", edges: vec![(1, 0), (4, 0)], parents: [&[], &[0], &[], &[], &[0], &[], &[], &[]], node: (1, 0), mask: None, listed: vec![] },
     ];
     for row in rows {
-        let g = successors_grid(row.edges, row.parents);
+        let g = successors_grid(row.edges.clone(), row.parents);
         let mask = row.mask.map(|m| m.into_iter().collect::<HashMap<u32, u32>>());
-        assert_eq!(g.get_successors(row.node, mask.as_ref()), row.listed, "{}", row.name);
+        // A route to the start succeeds without following an edge.
+        for to in row.edges.into_iter().filter(|&to| to != row.node) {
+            assert_eq!(
+                direct_route(&g, row.node, to, mask.as_ref()),
+                row.listed.contains(&to),
+                "{} to {to:?}",
+                row.name
+            );
+        }
     }
-    // A node's list is its own: asked after another's, it holds none of those.
-    let g = successors_grid(vec![(1, 0), (4, 0)], [&[], &[0], &[], &[], &[0], &[], &[], &[]]);
-    assert_eq!(g.get_successors((0, 0), None), vec![(1, 0), (4, 0)]);
-    assert_eq!(g.get_successors((1, 0), None), Vec::<(u32, u8)>::new());
-    // Entrance 1 of a block of two has its own edges; 2 and 255 are past the count.
-    let mut g = successors_grid(vec![(1, 0)], [&[0], &[0], &[], &[], &[], &[], &[], &[]]);
-    let mut levels = (*g.levels).clone();
-    levels[0].blocks[0][1].edges = vec![(4, 0)];
-    g.levels = Arc::new(levels);
-    assert_eq!(g.get_successors((0, 1), None), vec![(4, 0)]);
-    assert_eq!(g.get_successors((0, 2), None), Vec::<(u32, u8)>::new());
-    assert_eq!(g.get_successors((0, 255), None), Vec::<(u32, u8)>::new());
-    // On one level (no parents) a mask filters nothing.
+
+    // Two equal-cost branches into a common goal. The first retained edge
+    // wins even when an earlier, equally cheap one is masked out (0x00A53200).
+    for (first, second) in [((1, 0), (4, 0)), ((4, 0), (1, 0))] {
+        let mut g = successors_grid(
+            vec![(2, 0), first, second],
+            [&[], &[0], &[0], &[], &[0], &[0], &[], &[]],
+        );
+        let level = &mut Arc::make_mut(&mut g.levels)[0];
+        for block in [1, 2, 4] {
+            level.blocks[block][0].edges.push((5, 0));
+        }
+        let mask = HashMap::from([(0, 1)]);
+        for (filter, via) in [(None, (2, 0)), (Some(&mask), first)] {
+            let route = g.first_level_route((0, 0), (5, 0), (1, 0), (1, 2), filter, Mover::default(), true);
+            assert_eq!(route, Some(vec![(0, 0), via, (5, 0)]));
+        }
+    }
+
+    let mut g = successors_grid(vec![(1, 0)], [&[0], &[0], &[], &[], &[0], &[], &[], &[]]);
+    Arc::make_mut(&mut g.levels)[0].blocks[0][1].edges = vec![(4, 0)];
+    for (entrance, right, down) in [
+        (0, true, false),
+        (1, false, true),
+        (2, false, false),
+        (255, false, false),
+    ] {
+        assert_eq!(direct_route(&g, (0, entrance), (1, 0), None), right);
+        assert_eq!(direct_route(&g, (0, entrance), (4, 0), None), down);
+    }
+    assert!(!direct_route(&g, (1, 0), (4, 0), None));
+
+    // A single level has no parent entrances to filter.
     let mut g = successors_grid(vec![(1, 0), (2, 0)], [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
     g.levels = Arc::new(vec![g.levels[0].clone()]);
-    assert_eq!(g.get_successors((0, 0), Some(&HashMap::new())), vec![(1, 0), (2, 0)]);
+    for block in [1, 2] {
+        assert!(direct_route(&g, (0, 0), (block, 0), Some(&HashMap::new())));
+    }
 }
 
 /// When a second-level route's mask is made, the search environment shall immediately answer for each block on the
@@ -362,32 +392,22 @@ fn a_route_mask_sets_each_route_entrances_bit_mod_32_in_its_blocks_word() {
             row.name
         );
     }
-    // Each mask is made afresh: the first-level successors under a later route's mask see none of an earlier's bits.
+    // Successive plans must use only the current corridor.
     let g = successors_grid(vec![(1, 0), (2, 0)], [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
-    assert_eq!(
-        g.get_successors((0, 0), Some(&WalkGrid::set_route_mask(&[(0, 0), (1, 0)]))),
-        vec![(1, 0), (2, 0)]
-    );
-    assert_eq!(
-        g.get_successors((0, 0), Some(&WalkGrid::set_route_mask(&[(1, 0)]))),
-        vec![(2, 0)]
-    );
-    assert_eq!(
-        g.get_successors((0, 0), Some(&WalkGrid::set_route_mask(&[(0, 0)]))),
-        vec![(1, 0)],
-        "a block off the route"
-    );
-    assert_eq!(
-        g.get_successors((0, 0), Some(&WalkGrid::set_route_mask(&[]))),
-        Vec::<(u32, u8)>::new(),
-        "an empty route"
-    );
+    for (route, a, b) in [
+        (&[(0, 0), (1, 0)][..], true, true),
+        (&[(1, 0)], false, true),
+        (&[(0, 0)], true, false),
+        (&[], false, false),
+    ] {
+        let mask = WalkGrid::set_route_mask(route);
+        assert_eq!(direct_route(&g, (0, 0), (1, 0), Some(&mask)), a);
+        assert_eq!(direct_route(&g, (0, 0), (2, 0), Some(&mask)), b);
+    }
     let g = successors_grid(vec![(1, 0), (1, 1)], [&[], &[1, 3], &[], &[], &[], &[], &[], &[]]);
-    assert_eq!(
-        g.get_successors((0, 0), Some(&WalkGrid::set_route_mask(&[(0, 33)]))),
-        vec![(1, 0)],
-        "route 33 lets parent 1 in"
-    );
+    let mask = WalkGrid::set_route_mask(&[(0, 33)]);
+    assert!(direct_route(&g, (0, 0), (1, 0), Some(&mask)));
+    assert!(!direct_route(&g, (0, 0), (1, 1), Some(&mask)));
 }
 
 /// When a second-level step's cost is asked, the search environment shall immediately answer the octile distance plus

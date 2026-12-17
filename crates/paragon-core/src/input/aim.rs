@@ -16,7 +16,6 @@
 //!    (`GameModeExplore::Leave` 0x00711480). Every end sets the interface's cursor to "standard" (`EndTargeting`
 //!    0x007113F0), which the host takes before the mode's own cursor ([`CursorTarget::take_ended_cursor`]).
 
-use crate::game::Game;
 use crate::gui::explore_targeting::{AimShape, ScriptTarget, ability_target_shape};
 use crate::scripting::value::OBJECT_INVALID;
 
@@ -156,14 +155,14 @@ impl CursorTarget {
         });
     }
 
-    /// `EndTargeting` (0x007113F0): no aim up, and the "standard" cursor set for the interface, whether or not an aim
-    /// was.
+    /// Part of `EndTargeting` (0x007113F0): no aim up, and the "standard" cursor set for the interface, whether or not
+    /// an aim was.
     pub fn end(&mut self) {
         self.ended_cursor = Some(crate::gui::explore_targeting::end_targeting(&mut self.aim));
     }
 
-    /// `CancelAbilityTargetingMessage` (0x00711AC0): the aim ended; the interface sound it plays, as `sound_gui`'s row
-    /// and column.
+    /// Part of `CancelAbilityTargetingMessage` (0x00711AC0): the aim ended; the interface sound it plays, as
+    /// `sound_gui`'s row and column.
     pub fn cancel(&mut self) -> (i32, &'static str) {
         let cancelled = crate::gui::explore_targeting::handle_message_cancel_ability_targeting_message(&mut self.aim);
         self.ended_cursor = Some(cancelled.cursor);
@@ -173,20 +172,6 @@ impl CursorTarget {
     /// The cursor an end set since the last call (0x00711455), taken.
     pub fn take_ended_cursor(&mut self) -> Option<&'static str> {
         self.ended_cursor.take()
-    }
-
-    /// The aim taken out for a rule that ends it while it runs on the world (`UseAbility`, `CheckTargeting`), to be
-    /// given back with [`Self::put_back`].
-    pub(crate) fn take(&mut self) -> Option<Aim> {
-        self.aim.take()
-    }
-
-    /// The aim as the rule left it, and the cursor its end set, if it ended the aim.
-    pub(crate) fn put_back(&mut self, aim: Option<Aim>, ended_cursor: Option<&'static str>) {
-        self.aim = aim;
-        if ended_cursor.is_some() {
-            self.ended_cursor = ended_cursor;
-        }
     }
 }
 
@@ -211,45 +196,6 @@ fn sized(shape: AimShape, size: f32, length: f32, scale: f32) -> Aim {
         generation: 0,
         script: None,
     }
-}
-
-/// `GameModeExplore::CheckTargeting` (0x00711E80, at the head of the explore mode's update): an ability's aim ends
-/// where the controlled creature is not its caster or the caster can no longer use it (core's
-/// [`crate::gui::explore_targeting::check_targeting`], `CanUseAbility` asked with the install's tables `f` carries); a
-/// script's request is left alone.
-pub fn check_targeting(game: &mut Game<'_>) {
-    let mut aim = game.world.input_mut().aim.take();
-    let ended = crate::gui::explore_targeting::check_targeting(game, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
-    game.world.input_mut().aim.put_back(aim, ended);
-}
-
-impl crate::input::InputState {
-    /// A script's `RequestTarget` (`Interface::request_target`, 0x00664840) begun as the aim (`BeginScriptTargeting`
-    /// 0x0070BB70): the request taken from the interface.
-    pub fn begin_requested_targeting(&mut self, interface: &mut crate::gui::Interface) {
-        if let Some(request) = interface.target_request.take() {
-            self.aim.begin_script_targeting(request);
-        }
-    }
-}
-
-/// `GameModeExplore::UseAbility` (0x00711680): the order given on `target` or at `point` (`Orders::UseAbility`
-/// 0x007F6690), then the aim ended whatever the order did (core's
-/// [`crate::gui::explore_actions::game_mode_explore_use_ability`]).
-pub fn use_ability(
-    game: &mut Game<'_>,
-    ability: i32,
-    caster: u32,
-    item: u32,
-    target: u32,
-    point: Option<crate::math::Vec3>,
-) -> crate::gui::explore_actions::AbilityOrder {
-    let mut aim = game.world.input_mut().aim.take();
-    let (order, cursor) = crate::gui::explore_actions::game_mode_explore_use_ability(
-        game, &mut aim, ability, caster, item, target, point,
-    );
-    game.world.input_mut().aim.put_back(aim, Some(cursor));
-    order
 }
 
 #[cfg(test)]

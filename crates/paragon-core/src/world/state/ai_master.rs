@@ -54,7 +54,7 @@ pub const SCRIPT_EVENT: i32 = 10;
 /// The engine's event id for a script the event itself names: `SetIndividualImpactAOEEvent` (0x0065C580) queues its
 /// event as type 0x1D (`PUSH 0x1d` at 0x0065C71C), which `CCObject::EventHandler` (0x00698A50, `CMP EAX, 0x1d` at
 /// 0x00698B2D) keeps as the object's current event and runs the script of its string 0 for
-/// ([`crate::vm::events::event_handler_runs_named_script`](crate::scripting::events::event_handler_runs_named_script)).
+/// ([`crate::scripting::events::deliver`]).
 /// A save writes it as any plain event, without its data (`CAIEvent::WriteToSave` 0x0079BF10), and a load deletes it
 /// ([`SAVED_PLAIN_EVENTS`]).
 pub const NAMED_SCRIPT_EVENT: i32 = 0x1D;
@@ -90,19 +90,23 @@ impl World {
     /// which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to
     /// a script, and is handled in queue order when due ([`World::next_due_event`]).
     pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: i64) -> bool {
+        self.restore_plain_at(id, caller, target, at, None)
+    }
+
+    fn restore_plain_at(&mut self, id: i32, caller: u32, target: u32, at: i64, off: Option<i32>) -> bool {
         if !SAVED_PLAIN_EVENTS.contains(&id) {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
         }
-        let event = crate::scripting::event_types::plain::restored(id, caller, target);
-        // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the CALL at
-        // 0x0064ABD9).
-        self.queue_restored(
+        let event = crate::scripting::event_types::plain::event(id, caller, target);
+        self.append_restored(
             target,
             Queued {
                 at,
                 event,
                 script: None,
             },
+            caller,
+            off,
         );
         true
     }
@@ -114,9 +118,13 @@ impl World {
     /// exe queues one (no caller of `AIMaster::AddEvent` 0x0064ACE0 or `AddEventDeltaTime` 0x0064A230 pushes 24), so a
     /// save is where it comes from. When it falls due, `CCCreature::EventHandler` (0x006A25C0) acts on it alone and
     /// runs no script (0x006A2633, event 0x18): see [`World::next_due_to`].
-    pub fn restore_location_event(&mut self, receiver: u32, mut queued: Queued) {
+    pub fn restore_location_event(&mut self, receiver: u32, queued: Queued) {
+        self.queue_restored(receiver, Self::location_event(queued));
+    }
+
+    fn location_event(mut queued: Queued) -> Queued {
         queued.event.plain = Some(LOCATION_EVENT);
-        self.queue_restored(receiver, queued);
+        queued
     }
 
     /// An engine event 24 falling due, as `CCCreature::EventHandler` (0x006A25C0, event 0x18 at 0x006A2633) handles it:
@@ -181,9 +189,9 @@ impl World {
     /// effects' ageing, regeneration, threat and decay all stand. A paused game updates none either. Nor does a mode
     /// whose slot 18 is false (a cutscene, a load, a movie, character creation, the party picker, the fixed camera):
     /// `GameModeController::Update` (0x00641F90) runs `ClientAIMaster::Update` and `World_Update` only when
-    /// `GameMode::runs_world`.
+    /// `GameMode::runs_world`. Inside the walk its head's gate stands (0x0064B027; 0x006BE4B0 asks no clock).
     pub fn update_held(&self, id: u32) -> bool {
-        !self.world_runs() || self.is_frozen(id)
+        !(self.slice().walking() || self.world_runs()) || self.is_frozen(id)
     }
 
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's
@@ -268,7 +276,11 @@ impl World {
     /// `SignalEvent` and `DelayEvent` give their own ([`Self::add_event_delta_time_by`]).
     pub fn queue_to(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.push_queued(to, queued, caller);
+        if queued.at == self.world_ms() {
+            self.insert_now(to, queued, caller);
+        } else {
+            self.insert_later(to, queued, caller, None);
+        }
     }
 
     /// The last event queued to `to`, taken back off the queue where it is of `kind`, for a test.
@@ -338,30 +350,23 @@ impl World {
         true
     }
 
-    /// [`Self::add_event_delta_time`] with no delay and no script, the engine's many `AIMaster::AddEventDeltaTime`
-    /// (0x0064ACE0) calls of a delay of 0: `event` queued to `to` through `AddEventNow` (0x0064A630), behind the events
-    /// due now, its entry's caller the event's creator. A delay of 0 is below a day, so it is always queued.
+    /// Queue behind events due now using the creator as the caller. [`Self::insert_now`] orders all zero-delay events.
     pub fn add_event_now(&mut self, to: u32, event: EventData) {
         self.add_event_now_by(event.creator, to, event);
     }
 
-    /// [`Self::add_event_now`] with the entry's caller given ([`Self::add_event_delta_time_by`]).
+    /// Queue a zero-delay event with a separate caller, without computing an offset from the current time.
     pub fn add_event_now_by(&mut self, caller: u32, to: u32, event: EventData) {
-        self.add_event_delta_time_by(caller, to, 0, 0, event, None);
-    }
-
-    /// Puts an event in the queue by the engine's rule. The queue is the AI master's one list, ordered by time (the
-    /// front is delivered first). An event due now (`at` is the world's time) goes through `AddEventNow`, any other
-    /// through `AddEventLater`: the choice `AIMaster::AddEventDeltaTime` (0x0064ACE0) makes, a delay of exactly 0
-    /// to Now (0x0064AD56) and the rest, a past time included, to Later. Every entry is one the exe queued: only the
-    /// drain (`AIMaster::UpdateState` 0x0064AE30) delivers it, in a frame that runs the world. A delivery at once is
-    /// never here ([`World::deliver_now`]).
-    fn push_queued(&mut self, to: u32, queued: Queued, caller: u32) {
-        if queued.at == self.world_ms() {
-            self.insert_now(to, queued, caller);
-        } else {
-            self.insert_later(to, queued, caller, None);
-        }
+        let at = self.world_ms();
+        self.insert_now(
+            to,
+            Queued {
+                at,
+                event,
+                script: None,
+            },
+            caller,
+        );
     }
 
     /// `AddEventLater` (0x0064A740; the client master's 0x00649FA0): the new event goes before every queued event of
@@ -408,7 +413,12 @@ impl World {
     /// the exe's do. Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.event_queue_mut().0.push_back((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.append_restored(to, queued, caller, None);
+    }
+
+    /// Append once in file order, keeping the original caller and any out-of-range time of day.
+    fn append_restored(&mut self, to: u32, queued: Queued, caller: u32, off: Option<i32>) {
+        self.event_queue_mut().0.push_back((to, queued, caller, off)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
@@ -477,10 +487,7 @@ impl World {
     /// ([`consume_one`](crate::game::items::inventory::consume_one)), and no-op saved plain events. The rest are the
     /// caller's to deliver.
     pub fn next_due_event(&mut self) -> Option<Due> {
-        let Some(at) = self.is_front_event_due() else {
-            self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
-            return None;
-        };
+        let at = self.is_front_event_due()?;
         let (to, queued, ..) = self.event_queue_mut().0.remove(at)?;
         Some(match queued.event.plain {
             // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
@@ -496,10 +503,7 @@ impl World {
                     Due::Handled
                 }
             }
-            Some(NAMED_SCRIPT_EVENT) | None => {
-                self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
-                Due::Script(to, queued)
-            }
+            Some(NAMED_SCRIPT_EVENT) | None => Due::Script(to, queued),
             // Restored plain events (0x10 item stack use and saved no-ops 6, 7, 12, 13, 27) are handled in queue order.
             Some(id) => {
                 if id == 0x10 && self.get(to).is_some_and(|o| o.kind == ObjectType::Item) {
@@ -513,20 +517,15 @@ impl World {
     /// `ClientAIMaster::IsFrontEventDue` (0x006499D0), the server's `AIMaster::EventPending` (0x0064A850) alike: the
     /// front event, where it is due by now (`CompareTimes` 0x00A35BE0 answering 0 or less, `SETLE` at 0x00649A0D), and
     /// none with the queue empty (0x006499D4). Only the front is looked at: a due event behind one not yet due waits
-    /// for it, as in a queue a save left out of order ([`World::queue_restored`]). The front is the first event this
-    /// drain hands on: while the world is held every event waits; and the world map's load step holds its kinds.
+    /// for it, as in a queue a save left out of order ([`World::queue_restored`]). While the world is held
+    /// every event waits.
     fn is_front_event_due(&self) -> Option<usize> {
         if self.world_held() {
             return None; // AIMaster::UpdateObjects returns at the stopped byte, 0x0064B01C
         }
-        let front = self
-            .event_queue()
-            .0
-            .iter()
-            .position(|(_, q, ..)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
+        let front = self.event_queue().0.front()?;
         // A time whose milliseconds are outside a day compares -2, which is not above 0: due (`SETLE`, 0x0064A894).
-        (self.event_queue().0[front].3.is_some() || self.event_queue().0[front].1.at <= self.world_ms())
-            .then_some(front)
+        (front.3.is_some() || front.1.at <= self.world_ms()).then_some(0)
     }
 }
 
@@ -534,8 +533,8 @@ impl World {
 mod tests {
     use super::*;
 
-    /// Plain/0x10 engine events stay in queue order behind earlier events and wait while the world is held,
-    /// rather than jumping ahead of the queue's front.
+    /// AIMaster::EventPending (0x0064A850) examines the front event. A restored stack use
+    /// waits its turn in that same queue and waits for the world to resume (0x0064B010).
     #[test]
     fn plain_events_respect_queue_order_and_world_held() {
         let mut world = World::default();

@@ -18,9 +18,9 @@ pub fn cast_cursor_ray((x, y): (i32, i32)) -> bool {
 pub struct PickCountdown(f32);
 
 impl PickCountdown {
-    /// `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x007130A6): the frame `dt` is taken off the countdown;
-    /// where it is then below 0, or an ability is being aimed (`g_abilityTargeting`, 0x00713053), the cursor is picked
-    /// (`UpdateCursor` 0x0070F270 and `UpdateHighlightedObject` 0x0070D6E0) and the countdown set to
+    /// Part of `GameModeExplore::Update` (0x00712F90, 0x0071302D to 0x007130A6): the frame `dt` is taken off the
+    /// countdown; where it is then below 0, or an ability is being aimed (`g_abilityTargeting`, 0x00713053), the cursor
+    /// is picked (`UpdateCursor` 0x0070F270 and `UpdateHighlightedObject` 0x0070D6E0) and the countdown set to
     /// [`PICK_INTERVAL_SECONDS`]. After it, with the pointer at [`NO_POINTER`], the countdown is -1 (the float at
     /// 0x00AE2E00, 0x007130A6), so the next frame picks. Answers whether this frame picks.
     pub fn explore_update(&mut self, dt: f32, aiming: bool, pointer: (i32, i32)) -> bool {

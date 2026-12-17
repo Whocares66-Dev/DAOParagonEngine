@@ -75,6 +75,18 @@ pub(super) fn appearance_sliders(
     install: &paragon_assets::Index,
     talks: &Talks,
 ) {
+    build_sliders(state, looks, tree, install, talks, None);
+}
+
+pub(super) fn build_sliders(
+    state: &mut CharGenState,
+    looks: Looks,
+    tree: &mut Tree,
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    character: Option<(Vec<u8>, String)>,
+) {
+    use paragon_core::game_modes::chargen::gui_paperdoll::{CharFileHead, load_head_from_char_file};
     if looks.race == 0 {
         return;
     }
@@ -94,11 +106,38 @@ pub(super) fn appearance_sliders(
     } = looks;
     let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
     let lists = crate::ui::appearance::lists(config, rg);
-    state.preset = paragon_core::gui::panels::appearance::preset(&lists, state.preset_at)
-        .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
-        .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
-        .unwrap_or_default();
-    let loaded = crate::ui::appearance::load_preset(install, &state.preset, race, gender, background, config);
+    state.seeded_head = character.is_some();
+    if let Some((file, name)) = character {
+        match load_head_from_char_file(true, Some(&file), &name, lists("heads")) {
+            CharFileHead::Loaded { preset_at } => {
+                if let Some(at) = preset_at {
+                    state.preset_at = at as f32;
+                }
+                state.preset = file;
+            }
+            CharFileHead::Reset => {
+                state.preset.clear();
+                state.loaded.clear();
+                state.sliders_for = None;
+                return;
+            }
+            CharFileHead::Untouched => return,
+        }
+    } else {
+        state.preset = paragon_core::gui::panels::appearance::preset(&lists, state.preset_at)
+            .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
+            .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
+            .unwrap_or_default();
+    }
+    let loaded = crate::ui::appearance::load_preset(
+        install,
+        &state.preset,
+        race,
+        gender,
+        background,
+        config,
+        !state.seeded_head,
+    );
     state.loaded = loaded.edits;
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
@@ -294,6 +333,7 @@ pub(super) fn appearance_message(
                 .get_resource::<crate::creature::character::HeroMorphs>()
                 .is_some_and(|m| m.made_head().is_some());
             let keep_existing = has_head
+                && !(state.seeded_head && will_begin_over)
                 && !tree.appearance.sliders.is_empty()
                 && state.sliders_for == Some((looks, target_preset))
                 && state
@@ -336,7 +376,9 @@ pub(super) fn appearance_message(
                                     .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
                                 reset_portrait_sliders(&mut tree.appearance.sliders, install);
                             }
-                        } else {
+                        } else if begun_over || !state.seeded_head || state.sliders_for != Some((looks, target_preset))
+                        {
+                            // A seeded character's embedded recipe can differ from its named preset.
                             // Not begun over, the editor and the portrait record stay as the page left them: the values
                             // the movie moved the sliders to are kept, read back as the sliders are made again, and the
                             // head is made from them again.

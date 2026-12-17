@@ -6,6 +6,7 @@
 //! `JumpToLocationStart` 0x00742770) puts the one step on the list; its run ([`run`]) finds where the command aims,
 //! then the safe spot about it, and places the creature there, done in that run, or fails.
 
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::animation::sync_align;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
@@ -26,6 +27,7 @@ use crate::world::placement;
 struct JumpArgs {
     kind: i32,
     location: Option<Location>,
+    /// Object 0: a jump to an object's target, a jump to a location's area.
     target_object: Option<u32>,
     reachable: bool,
 }
@@ -39,7 +41,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     };
     let args = JumpArgs {
         kind: command.kind,
-        location: command.location,
+        location: command.location(),
         target_object: command.objects.first().copied(),
         reachable: carry_out::jump_reachable(command),
     };
@@ -73,10 +75,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0
     // answering 1, 0x007A41A5) or the location's area none (`GetAreaById` null, 0x007A41AD) fails the command; a
     // creature in no area that is a hero (+0x7D4 is 1) answers 0, the sub-action left as it is (0x007A41CA).
-    let jump_area = (kind == JUMP_TO_LOCATION).then(|| {
-        args.location
-            .map_or(crate::scripting::value::OBJECT_INVALID, |l| l.area)
-    });
+    // The area is the command's object 0 (`GetObject(0)`, -1 where there is none).
+    let jump_area =
+        (kind == JUMP_TO_LOCATION).then(|| args.target_object.unwrap_or(crate::scripting::value::OBJECT_INVALID));
     if let Some(area) = jump_area {
         let world = &*cx.game.world;
         if world.creature_dead(object)
@@ -91,28 +92,23 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
             return Answer::GoingOn;
         }
         // Past its refusals the jump plays the pause (slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` at 0x007A41F5),
-        // before the safe spot is asked, so a jump that finds none stands in it too; the host plays it (a `PausePlay`
-        // told). Its fourth argument lets the creature go of its pair (`after_play`, 0x006AA83B).
-        cx.game
-            .world
-            .tell(crate::animation::play::PausePlay { creature: object });
-        // The play begins the creature's root motion anew (`CCObject::Play` 0x0069B3D0 calls `PlayOnAnimBase`
-        // 0x006958F0 with its root motion byte set, so `PlayCurrentAnimation` 0x00A5F9C0 runs `RootMotion::Start`
-        // 0x00A65BD0 and `RootMotion::Init` 0x00A65C80 follows): the pause's clip held only where it has a gob track,
-        // the place and facing the creature's as the call is made, before the jump moves it (SetPosition at
-        // 0x007A4319). A clip held before it (a walk's stop, a turn) is let go: left running, its place from before the
-        // jump would carry the creature back toward where it jumped from (#604).
-        restart_root_motion(cx.game.world, host, object, crate::game::performing::PAUSE_ROW);
-        sync_align::after_play(cx.game.world, object, crate::game::performing::PAUSE_ROW, true);
+        // before the safe spot is asked, so a jump that finds none stands in it too ([`crate::animation::play::played`],
+        // the host showing it): the creature's root motion begun anew, the place
+        // and facing the creature's as the call is made, before the jump moves it (SetPosition at 0x007A4319), and
+        // its pair let go (the fourth argument, 0x006AA83B). A clip held before it (a walk's stop, a turn) is let go:
+        // left running, its place from before the jump would carry the creature back toward where it jumped from
+        // (#604).
+        let pause = crate::game::performing::PAUSE_ROW;
+        let fifth = crate::game::performing::BLEND_CODE_FIFTH;
+        crate::animation::play::played(cx.game.world, cx.game.tables, object, pause, 1.0, fifth, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;
     let target = match (kind, args.target_object) {
         (JUMP_TO_OBJECT, Some(to)) => {
-            // JumpToObject's refusal of a jump to itself (the two ids equal, 0x007A3D1E): -3 before anything is drawn.
-            // Its refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no
-            // commands (`step_commands`).
-            if to == object {
+            // JumpToObject's refusals of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) and of a jump to itself
+            // (the two ids equal, 0x007A3D1E): -3 before anything is drawn.
+            if to == object || cx.game.world.creature_dead(object) {
                 return Answer::Failed(crate::game::commands::INVALID_DATA);
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
@@ -146,26 +142,32 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // blocked where CreatureContactTest 0x0073D570 answers false for a disc it crosses, and with its modes 0 (the
     // trailing arguments here) it always does: any disc blocks.
     let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, true);
-    // The grid asked is the creature's area's: a location in another area has none here to ask.
-    let same_area = jump_area.is_none_or(|a| cx.game.world.place(object).is_some_and(|o| o.area == a));
-    let target = match cx.game.world.walk_grid_of(object).filter(|_| same_area) {
-        Some(g) => {
-            // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
-            // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push
-            // 0` at 0x007A3F20). DAOLib PATHFINDING.md a91beef.
-            if let Some(spot) = host.jump_spot(g, target, reach, args.reachable, &probe) {
-                spot
-            } else {
-                // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is
-                // cleared (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action
-                // answers -1.
-                if kind == JUMP_TO_LOCATION {
-                    host.controller_mut().clear_path();
-                }
-                return Answer::Failed(crate::game::combat::attack::FAILED);
-            }
-        }
+    // The area asked is the destination's (`area->GetSafeLocation`, 0x007A3F20 and 0x007A4294: the target's area, the
+    // location's object 0), the creature's own for a jump that names none; a destination with no walk grid loaded
+    // takes the point as it is.
+    let area = jump_area.or_else(|| cx.game.world.place(object).map(|o| o.area));
+    // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
+    // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at
+    // 0x007A3F20). Both snap from a least radius of 0 (CSSubActionHandler.cpp's two calls). DAOLib PATHFINDING.md
+    // a91beef.
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: reach,
+        reachable: args.reachable,
+        snap: true,
+    };
+    let grid = area.and_then(|a| cx.game.world.walk_grid(a));
+    let target = match cx.game.tables.get_safe_location(grid, target, ask, &probe) {
+        Some(placement::SafeSearch::Found(spot)) => spot,
         None => target,
+        Some(_) => {
+            // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is cleared
+            // (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action answers -1.
+            if kind == JUMP_TO_LOCATION {
+                host.controller_mut().clear_path();
+            }
+            return Answer::Failed(crate::game::combat::attack::FAILED);
+        }
     };
     // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in
     // JumpToLocation 0x007A4100), the creature's sync effects end before it is placed
@@ -175,6 +177,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // (0x007A3F62, 0x007A42C7), on the safe spot found (JumpToLocation's 0x007A42A4).
     sync_align::set_rate(cx.game.world, object, 0.0); // CALL 0x007C1690 at 0x007A42C0, 0x007A3F5B
     sync_align::stop_partner_rate(cx.game.world, object); // CALL 0x007C1EA0 at 0x007A42C7, 0x007A3F62
+    if kind == JUMP_TO_LOCATION {
+        host.controller_mut().clear_path();
+    }
     // A location in another area (the creature's current area differing, 0x007A42F3): the creature is added to it
     // through slot 0xF8 (`SetLocation`, which carries the areas of effect it holds there), the orientation stored as it
     // is (0x007A4359). An object in another area (slot 0xA0 of the creature differing from the target's, 0x007A3F75):
@@ -189,61 +194,22 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
             .then(|| args.location.map(|l| l.vector()))
             .flatten();
         script_commands::set_location(cx.game, object, area, target, orientation);
-        host.controller_mut().stop_movement(true);
         return Answer::Done;
     }
-    // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or another
-    // creature's controller its capsule would overlap there.
-    let target = placement::snap_placement(cx.game.world, cx.game.tables, object, target);
-    // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one waypoint)
-    // reads it among the creatures' discs. A jump to a location then stores the location's orientation vector as it is
-    // (`CCObject::SetOrientation` at 0x007A4359 in `CSSubActionHandler::JumpToLocation` 0x007A4100), (0, 0, 0) for one
-    // never set; the model takes its yaw (0x00A5CBE0).
-    if kind == JUMP_TO_LOCATION
-        && let Some(l) = args.location
-    {
-        face = Some(l.vector());
-    }
-    if let Some(o) = cx.game.world.place_mut(object) {
-        o.position = target;
-        if let Some(facing) = face {
-            o.orientation = facing;
-        }
+    placement::set_position(cx.game.world, cx.game.tables, object, target, false);
+    // JumpToLocation sets orientation after attaching the areas, JumpToObject before.
+    if kind == JUMP_TO_LOCATION {
+        aoe::carry_attached(cx.game, object);
+        face = args.location.map(|l| l.vector());
     }
     if let Some(facing) = face {
+        if let Some(place) = cx.game.world.place_mut(object) {
+            place.orientation = facing;
+        }
         host.controller_mut().orientation = facing;
     }
-    // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib dev/script_commands/aoe.md):
-    // they are set where it landed, as walking never does.
-    aoe::carry_attached(cx.game, object);
-    host.controller_mut().stop_movement(true);
-    Answer::Done
-}
-
-/// The speed `CSSubActionHandler::JumpToLocation` (0x007A4100) plays the pause at: the 1.0 of `Play(1, 1.0, -2.0, 1)`
-/// (0x007A41F5), the rate `RootMotion::Start` (0x00A65BD0) keeps. `CCObject::Play` (0x0069B3D0) first moves a pause's
-/// speed by a draw of the C runtime's `rand()` (0x0069B478); that draw is the row player's, made as it plays the row,
-/// and the rate it would give the record shows only for a pause clip holding a gob track.
-const PAUSE_PLAY_SPEED: f32 = 1.0;
-
-/// `RootMotion::Start` (0x00A65BD0) and `RootMotion::Init` (0x00A65C80) on a creature's record as a play of `row` makes
-/// them (`PlayOnAnimBase` 0x006958F0 with its root motion byte set): the row's clip held where it has a gob track
-/// ([`CommandHost::row_root_clip`]), else none; the time 0, the place and facing the creature's now, the rate the play's,
-/// both scales 1; the placement's targets, its end time and the flags +0x68..+0x6A left as they were. A clip with a gob
-/// track is named by its row, as the record's clip is (+0xC).
-fn restart_root_motion<N>(world: &mut crate::world::World, host: &dyn CommandHost<N>, object: u32, row: i32) {
-    let Some(&crate::world::state::object::place::Place {
-        position, orientation, ..
-    }) = world.place(object)
-    else {
-        return;
-    };
-    let clip = host.row_root_clip(world, row);
-    let held = clip.is_some();
-    if let Some(c) = world.creature_mut(object) {
-        c.root_motion.play(clip, position, orientation, PAUSE_PLAY_SPEED);
-        if held {
-            c.root_motion.name_row(row);
-        }
+    if kind == JUMP_TO_OBJECT {
+        aoe::carry_attached(cx.game, object);
     }
+    Answer::Done
 }

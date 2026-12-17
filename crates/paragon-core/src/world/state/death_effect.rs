@@ -93,7 +93,9 @@ mod tests {
         let world = made.move_into(&mut ecs);
         let mut snapshot = Vec::new();
         world.snapshot_pending_deaths(&mut snapshot);
-        assert_eq!(snapshot, [(0, prop), (1, hero)]);
+        // The host traces the holders in application order, ignoring the sequence numbers.
+        let holders = |snapshot: &[(u64, u32)]| snapshot.iter().map(|&(_, id)| id).collect::<Vec<_>>();
+        assert_eq!(holders(&snapshot), [prop, hero]);
         assert_eq!(world.pending_death(prop).unwrap().due, Some(1.25));
         assert_eq!(world.pending_death(hero).unwrap().due, None);
 
@@ -101,7 +103,7 @@ mod tests {
         next.set_pending_death(next.hero(), 99, Some(4.5));
         world.unload_module(next);
         world.snapshot_pending_deaths(&mut snapshot);
-        assert_eq!(snapshot, [(0, hero)]);
+        assert_eq!(holders(&snapshot), [hero]);
         let pending = world.pending_death(hero).unwrap();
         assert_eq!((pending.killer, pending.due), (99, Some(4.5)));
         assert!(world.ecs().get_entity(host).is_ok());

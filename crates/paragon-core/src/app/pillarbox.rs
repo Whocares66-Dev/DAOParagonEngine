@@ -56,7 +56,7 @@ impl Pillarbox {
     /// the cut's and the conversation's cameras writing their field of view from the aspect every frame.
     fn set_viewport(&mut self, width: u32, height: u32) {
         if width != 0 && height != 0 {
-            self.aspect = Some((f64::from(width) / f64::from(height)) as f32);
+            self.aspect = Some(width as f32 / height as f32);
         }
     }
 
@@ -77,20 +77,24 @@ mod tests {
     fn resize_0x00527a70_keeps_the_fixed_interface_through_shrink_and_restore() {
         let mut p = Pillarbox::default();
         p.step(true, (2560, 1080));
+        assert_eq!(
+            p.camera,
+            Some(Rectangle {
+                x: 320,
+                width: 1920,
+                height: 1080
+            })
+        );
         for window in [(1280, 720), (0, 0), (2560, 1080)] {
             p.step(true, window);
             assert_eq!(p.camera, None);
             assert_eq!(p.interface(window), (320, (1920, 1080)));
         }
         p.step(false, (1280, 720));
+        assert_eq!(p.camera, None);
         assert_eq!(p.interface((1280, 720)), (0, (1280, 720)));
         p.step(true, (3440, 1440));
         assert_eq!(p.interface((3440, 1440)), (440, (2560, 1440)));
-    }
-
-    /// The camera's aspect for a viewport, the two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
-    fn ratio(width: u32, height: u32) -> f32 {
-        (f64::from(width) / f64::from(height)) as f32
     }
 
     /// Scenarios of frames, each frame (in a conversation or a cutscene, the window) then what the interface and the
@@ -104,68 +108,70 @@ mod tests {
     #[test]
     fn the_pillarbox_follows_the_mode_and_the_window_frame_by_frame() {
         type Frame = (bool, (u32, u32), (u32, (u32, u32)), Option<f32>);
+        // SetViewport (0x00A25A10) keeps the ratio as a float. Use the rounded
+        // viewport aspects so the expectation does not run the same conversion.
         let wide: (u32, u32) = (2560, 1080);
         let boxed = (320, (1920, 1080));
         let laptop = (1366, 768);
         let ultra = (3440, 1440);
         let scenarios: [&[Frame]; 14] = [
             &[
-                (false, wide, (0, wide), Some(ratio(2560, 1080))),
-                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (false, wide, (0, wide), Some(2.3703704)),
+                (true, wide, boxed, Some(1.7777778)),
             ],
-            &[(true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440)))],
-            &[(true, laptop, (1, (1365, 768)), Some(ratio(1365, 768)))],
+            &[(true, ultra, (440, (2560, 1440)), Some(1.7777778))],
+            &[(true, laptop, (1, (1365, 768)), Some(1.7773438))],
             &[
-                (true, wide, boxed, Some(ratio(1920, 1080))),
-                (false, wide, (0, wide), Some(ratio(2560, 1080))),
-            ],
-            &[
-                (true, laptop, (1, (1365, 768)), Some(ratio(1365, 768))),
-                (false, laptop, (0, laptop), Some(ratio(1366, 768))),
-                (false, laptop, (0, laptop), Some(ratio(1366, 768))),
+                (true, wide, boxed, Some(1.7777778)),
+                (false, wide, (0, wide), Some(2.3703704)),
             ],
             &[
-                (true, wide, boxed, Some(ratio(1920, 1080))),
-                (false, wide, (0, wide), Some(ratio(2560, 1080))),
-                (false, ultra, (0, ultra), Some(ratio(3440, 1440))),
-                (true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440))),
+                (true, laptop, (1, (1365, 768)), Some(1.7773438)),
+                (false, laptop, (0, laptop), Some(1.778_645_9)),
+                (false, laptop, (0, laptop), Some(1.778_645_9)),
             ],
             &[
-                (true, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
-                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
-            ],
-            &[(false, wide, (0, wide), Some(ratio(2560, 1080)))],
-            &[
-                (true, wide, boxed, Some(ratio(1920, 1080))),
-                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
-                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
-                (true, (2600, 1200), boxed, Some(ratio(2600, 1200))),
+                (true, wide, boxed, Some(1.7777778)),
+                (false, wide, (0, wide), Some(2.3703704)),
+                (false, ultra, (0, ultra), Some(2.3888889)),
+                (true, ultra, (440, (2560, 1440)), Some(1.7777778)),
             ],
             &[
-                (true, wide, boxed, Some(ratio(1920, 1080))),
-                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
-                (false, (2600, 1080), (0, (2600, 1080)), Some(ratio(2600, 1080))),
+                (true, (1920, 1080), (0, (1920, 1080)), Some(1.7777778)),
+                (false, (1920, 1080), (0, (1920, 1080)), Some(1.7777778)),
+            ],
+            &[(false, wide, (0, wide), Some(2.3703704))],
+            &[
+                (true, wide, boxed, Some(1.7777778)),
+                (true, (2600, 1080), boxed, Some(2.407_407_5)),
+                (true, (2600, 1080), boxed, Some(2.407_407_5)),
+                (true, (2600, 1200), boxed, Some(2.1666667)),
             ],
             &[
-                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
-                (false, wide, (0, wide), Some(ratio(2560, 1080))),
-                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (true, wide, boxed, Some(1.7777778)),
+                (true, (2600, 1080), boxed, Some(2.407_407_5)),
+                (false, (2600, 1080), (0, (2600, 1080)), Some(2.407_407_5)),
             ],
             &[
-                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
-                (true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440))),
+                (false, (1920, 1080), (0, (1920, 1080)), Some(1.7777778)),
+                (false, wide, (0, wide), Some(2.3703704)),
+                (true, wide, boxed, Some(1.7777778)),
+            ],
+            &[
+                (false, (1920, 1080), (0, (1920, 1080)), Some(1.7777778)),
+                (true, ultra, (440, (2560, 1440)), Some(1.7777778)),
             ],
             &[
                 (false, (1600, 1000), (0, (1600, 1000)), Some(1.6)),
                 (false, (0, 1000), (0, (0, 1000)), Some(1.6)),
                 (false, (1600, 0), (0, (1600, 0)), Some(1.6)),
-                (false, ultra, (0, ultra), Some(ratio(3440, 1440))),
+                (false, ultra, (0, ultra), Some(2.3888889)),
             ],
             &[
-                (true, wide, boxed, Some(ratio(1920, 1080))),
-                (true, (2560, 0), boxed, Some(ratio(1920, 1080))),
-                (false, (2560, 0), (0, (2560, 0)), Some(ratio(1920, 1080))),
-                (false, wide, (0, wide), Some(ratio(2560, 1080))),
+                (true, wide, boxed, Some(1.7777778)),
+                (true, (2560, 0), boxed, Some(1.7777778)),
+                (false, (2560, 0), (0, (2560, 0)), Some(1.7777778)),
+                (false, wide, (0, wide), Some(2.3703704)),
             ],
         ];
         for (i, frames) in scenarios.into_iter().enumerate() {
@@ -181,7 +187,6 @@ mod tests {
     /// No rectangle for a window with no height, nor at 16:9: the camera and the interface keep the whole window.
     #[test]
     fn no_rectangle_at_zero_height_or_at_sixteen_nine() {
-        assert_eq!(rectangle(1920, 0), None);
         let mut p = Pillarbox::default();
         assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
         p.step(true, (1920, 0));

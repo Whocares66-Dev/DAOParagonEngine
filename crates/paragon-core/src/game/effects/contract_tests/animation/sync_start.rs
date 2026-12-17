@@ -2,7 +2,6 @@
 
 use super::sync_fixtures::*;
 use super::*;
-use crate::animation::sync_align::SyncRequest;
 use crate::game::combat::deathblow::DWARF_APPEARANCE;
 use crate::game::commands::DEATHBLOW;
 use crate::world::resources::SyncRequests;
@@ -213,9 +212,9 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
     }
 }
 
-/// When a sync half is started on a creature, the sync pairs shall immediately stop its own root motion's easing and
-/// ask the host the same, a request dropped by a host that begins the clip first. [OnSyncEffectApplied 0x006B9170:
-/// 0x006B9229 to 0x006B9237, before the clip at 0x006B9251]
+/// When a sync half is started on a creature, the sync pairs shall immediately stop its own root motion's easing,
+/// inside the call, leaving nothing for a later frame to clear over the clip that follows. [OnSyncEffectApplied
+/// 0x006B9170: 0x006B9229 to 0x006B9237, before the clip at 0x006B9251]
 #[test]
 fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     let mut w = World::default();
@@ -230,25 +229,9 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
         "the holder's lunge is over"
     );
     assert!(w.creature_data(other).root_motion.is_lunging(), "only the holder's");
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [SyncRequest::ClearRootMotionFlags(holder)],
-        "the host asked the same"
-    );
-    let mut grabbing = half(2, TYPE_GRABBING, other, GRAB, holder);
-    start_half(&mut w, other, &mut grabbing, Notify::Told);
-    w.ecs_mut()
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(SyncRequest::RebaseRootMotion(holder));
-    w.root_motion_replaced(holder);
-    assert_eq!(
-        w.ecs().resource::<SyncRequests>().0,
-        [
-            SyncRequest::ClearRootMotionFlags(other),
-            SyncRequest::RebaseRootMotion(holder)
-        ],
-        "a host that begins the holder's clip first drops its request, the others stand"
+    assert!(
+        w.ecs().resource::<SyncRequests>().0.is_empty(),
+        "nothing left for later"
     );
 }
 

@@ -106,14 +106,25 @@ mod tests {
         assert!(w.waypoint_mut(chest).is_none());
         assert!(w.waypoint(OBJECT_INVALID).is_none());
 
+        // Remote inspection writes through these paths. Check the actual note consumed by the map.
         let wp_mut = w.waypoint_mut(wp).unwrap();
         assert!(wp_mut.set_field("map_note.has", record::Value::Flag(true)));
+        assert!(wp_mut.map_note.has && !wp_mut.map_note.enabled);
         assert!(wp_mut.set_field("map_note.enabled", record::Value::Flag(true)));
         assert!(wp_mut.set_field("map_note.kind", record::Value::Int(3)));
         assert!(wp_mut.set_field("map_note.text", record::Value::MaybeInt(Some(12345))));
         assert!(!wp_mut.set_field("other.field", record::Value::Int(1)));
-
-        assert_eq!(wp_mut.field("map_note.has"), Some(record::Value::Flag(true)));
+        assert_eq!(
+            wp_mut.map_note,
+            MapNote {
+                has: true,
+                enabled: true,
+                kind: 3,
+                text: Some(12345)
+            }
+        );
+        wp_mut.map_note.has = false;
+        assert_eq!(wp_mut.field("map_note.has"), Some(record::Value::Flag(false)));
         assert_eq!(wp_mut.field("map_note.enabled"), Some(record::Value::Flag(true)));
         assert_eq!(wp_mut.field("map_note.kind"), Some(record::Value::Int(3)));
         assert_eq!(
@@ -121,7 +132,6 @@ mod tests {
             Some(record::Value::MaybeInt(Some(12345)))
         );
         assert_eq!(wp_mut.field("other.field"), None);
-        assert_eq!(wp_mut.records().len(), 1);
     }
 
     /// When a waypoint is looked up by tag, `GetWaypointIdByTag` shall match only waypoints (skipping other types with
@@ -199,7 +209,8 @@ mod tests {
         };
         assert_eq!(loc.area, area);
         assert_eq!(loc.position, Vec3::new(12.0, -4.0, 1.5));
-        let expected_y = turn.y_axis();
+        // A quarter turn about +Z takes the local +Y axis to -X.
+        let expected_y = Vec3::new(-1.0, 0.0, 0.0);
         assert!((loc.orientation.unwrap() - expected_y).length() < 1e-5);
 
         // Moving the waypoint via SetLocation updates area and position while preserving MapNote.

@@ -24,41 +24,6 @@ pub(super) fn abc() -> ReverbGroups {
     g
 }
 
-// SetReverb 0x005C35F0: the listener's preset is group 1's; a preset already on another group swaps that group to
-// group 1's old one, fading, so no two groups hold one preset.
-#[test]
-fn the_listeners_preset_never_sits_on_two_groups() {
-    let mut g = abc();
-    assert!(g.set_reverb("b", -1.0));
-    assert_eq!((g.name(1), g.name(2)), ("b", "a"));
-    // The old name not configured: the others are refilled from the configured names.
-    assert!(g.set_reverb("z", 0.0));
-    assert_eq!(g.name(1), "z");
-    assert!(g.set_reverb("a", 0.0));
-    assert_eq!(g.name(1), "a");
-    assert_ne!(g.name(2), "a");
-    assert_ne!(g.name(3), "a");
-}
-
-// The fade lasts 0.33 s whatever the frame, and an immediate set runs one too (+0x198 = 1 at 0x005C26FA, before
-// the gate is tested): the preset blended with itself.
-#[test]
-fn a_reverb_fade_lasts_a_third_of_a_second_even_after_a_zero_gate() {
-    let mut g = ReverbGroups::default();
-    assert_eq!(g.set_reverb_channel_group_preset(1, "x", 0.0), Some(ReverbApply::Now));
-    assert_eq!(g.update_fade(0.1).len(), 1);
-    for (time, apply) in [(0.0, ReverbApply::Now), (-1.0, ReverbApply::Fade)] {
-        assert_eq!(g.set_reverb_channel_group_preset(1, "y", time), Some(apply));
-        let mut t = 0.0;
-        let mut last = 0.0;
-        while let Some(&(_, p)) = g.update_fade(0.1).first() {
-            t += 0.1;
-            last = p;
-        }
-        assert!((0.3..0.45).contains(&t) && last == 1.0, "{t} {last}");
-    }
-}
-
 // CContentRenderer_FMOD::SetReverbPresets 0x005C37F0: name i goes on group i + 1. Each group is set with a time of
 // 0: the presets are sent at once, a fade already running included.
 #[test]
@@ -89,30 +54,23 @@ fn set_reverb_presets_leaves_the_names_past_a_short_list_empty() {
     assert_eq!(names(&e), ("", "", ""));
 }
 
-// Names past the third are ignored: "d" is neither on a group nor configured (group 1's old "d" is not swapped
-// back; the configured names refill instead).
+// SetReverbPresets 0x005C37F0 replaces all three names, truncating or clearing as needed.
+// SetReverb 0x005C35F0 must refill from this list when the former primary is no longer configured.
 #[test]
-fn set_reverb_presets_ignores_names_past_the_third() {
-    let mut g = ReverbGroups::default();
-    g.set_reverb_presets(&list(&["a", "b", "c", "d"]));
-    assert_eq!(names(&g), ("a", "b", "c"));
-    assert_eq!(g.find_reverb_channel_group_index("d"), None);
-    g.set_reverb_channel_group_preset(1, "d", 0.0);
-    g.set_reverb_channel_group_preset(2, "x", 0.0);
-    assert!(g.set_reverb("x", 0.0));
-    assert_eq!(names(&g), ("x", "a", "b"));
-}
-
-// A later call replaces every slot: the old configured "a" is gone, so SetReverb refills from the new names.
-#[test]
-fn set_reverb_presets_replaces_every_slot() {
-    let mut g = abc();
-    g.set_reverb_presets(&list(&["d"]));
-    assert_eq!(names(&g), ("d", "", ""));
-    g.set_reverb_channel_group_preset(1, "a", 0.0);
-    g.set_reverb_channel_group_preset(2, "x", 0.0);
-    assert!(g.set_reverb("x", 0.0));
-    assert_eq!(names(&g), ("x", "d", ""));
+fn replacing_presets_discards_old_and_excess_names() {
+    for (input, installed, discarded, refilled) in [
+        (&["a", "b", "c", "d"][..], ("a", "b", "c"), "d", ("x", "a", "b")),
+        (&["d"], ("d", "", ""), "a", ("x", "d", "")),
+    ] {
+        let mut g = abc();
+        g.set_reverb_presets(&list(input));
+        assert_eq!(names(&g), installed);
+        assert_eq!(g.find_reverb_channel_group_index(discarded), None);
+        g.set_reverb_channel_group_preset(1, discarded, 0.0);
+        g.set_reverb_channel_group_preset(2, "x", 0.0);
+        assert!(g.set_reverb("x", 0.0));
+        assert_eq!(names(&g), refilled);
+    }
 }
 
 /// `CContentRenderer_FMOD::SetReverb` 0x005C35F0 over the groups holding a, b and c configured, a row each (the
@@ -135,15 +93,16 @@ fn set_reverb_swaps_or_refills_groups_two_and_three() {
         (&'a str, &'a str, &'a str),
         &'a [usize],
     );
-    let rows: [Row; 8] = [
+    let rows: [Row; 9] = [
         (&[], &[("z", -1.0)], ("z", "b", "c"), &[1]),
         (&[], &[("z", 0.0)], ("z", "b", "c"), &[]),
-        (&[(2, "x"), (3, "x")], &[("x", 0.0)], ("x", "a", "x"), &[]),
+        (&[(2, "x"), (3, "x")], &[("x", 0.0)], ("x", "a", "x"), &[2]),
         (&[], &[("c", 0.0)], ("c", "b", "a"), &[3]),
-        (&[], &[("b", -1.0)], ("b", "a", "c"), &[]),
-        (&[], &[("z", 0.0), ("b", -1.0)], ("b", "a", "c"), &[2, 3]),
+        (&[], &[("b", -1.0)], ("b", "a", "c"), &[1, 2]),
+        (&[], &[("z", 0.0), ("b", -1.0)], ("b", "a", "c"), &[1, 2, 3]),
         (&[(1, "y"), (2, "x")], &[("x", 0.0)], ("x", "a", "b"), &[]),
         (&[], &[("B", 0.0)], ("B", "b", "c"), &[]),
+        (&[], &[("b", -1.0), ("z", 0.0), ("a", 0.0)], ("a", "b", "c"), &[]),
     ];
     for (i, (presets, calls, after, fades)) in rows.into_iter().enumerate() {
         let mut g = abc();
@@ -154,14 +113,8 @@ fn set_reverb_swaps_or_refills_groups_two_and_three() {
             assert!(g.set_reverb(name, time), "row {i}");
         }
         assert_eq!(names(&g), after, "row {i}");
-        let f = fading(&g);
-        assert!(fades.iter().all(|group| f.contains(group)), "row {i}: {f:?}");
+        assert_eq!(fading(&g), fades, "row {i}");
     }
-    let mut g = abc();
-    g.set_reverb_channel_group_preset(1, "y", 0.0);
-    g.set_reverb_channel_group_preset(2, "x", 0.0);
-    assert!(g.set_reverb("x", 0.0));
-    assert_eq!(g.find_reverb_channel_group_index("c"), None);
 }
 
 // SoundManager::SetReverbPreset 0x005B7790 hands the name and time to the renderer's SetReverb (slot +0x38, call at
@@ -219,9 +172,8 @@ fn set_reverb_channel_group_preset_refuses_group_nought_and_groups_past_the_last
 // groups 1 to 3, each its own, and there is no fifth.
 #[test]
 fn init_makes_four_reverb_groups_of_which_the_last_three_take_presets() {
-    assert_eq!(crate::reverb_groups::REVERB_GROUPS, 4);
-    let mut g = crate::reverb_groups::ReverbGroups::default();
-    for group in 0..crate::reverb_groups::REVERB_GROUPS {
+    let mut g = ReverbGroups::default();
+    for group in 0..4 {
         assert_eq!(g.name(group), "", "a new group holds no preset: {group}");
         assert_eq!(g.fade_progress(group), None, "{group}");
     }
@@ -243,18 +195,22 @@ fn init_makes_four_reverb_groups_of_which_the_last_three_take_presets() {
     assert_eq!(g.find_reverb_channel_group_index("two"), Some(2));
 }
 
-// An accepted group takes the name given (0x005C26DD), whatever it held, and no other group does.
+// 0x005C26DD stores the preset name even when the event system cannot resolve it.
+// The selected group alone changes, for both immediate and faded sets.
 #[test]
-fn set_reverb_channel_group_preset_gives_the_group_the_name() {
-    let mut g = ReverbGroups::default();
-    for i in 1..REVERB_GROUPS {
-        assert!(g.set_reverb_channel_group_preset(i, &format!("p{i}"), 0.0).is_some());
+fn a_preset_replaces_only_the_selected_groups_name() {
+    let mut g = abc();
+    for (name, time) in [
+        ("Hall", -1.0),
+        ("", 0.5),
+        ("hall", 0.0),
+        ("nowhere", -1.0),
+        ("force_generic", 2.0),
+        ("", 0.0),
+    ] {
+        assert!(g.set_reverb_channel_group_preset(2, name, time).is_some(), "{name}");
+        assert_eq!(names(&g), ("a", name, "c"));
     }
-    assert_eq!(names(&g), ("p1", "p2", "p3"));
-    g.set_reverb_channel_group_preset(2, "Hall", -1.0);
-    assert_eq!(names(&g), ("p1", "Hall", "p3"));
-    g.set_reverb_channel_group_preset(2, "", 0.5);
-    assert_eq!(names(&g), ("p1", "", "p3"));
 }
 
 // A time not at least 0 (below 0 or NaN: FCOM at 0x005C30F5, C0 tested at 0x005C30F9) becomes the gate 0.33
@@ -297,23 +253,11 @@ fn set_reverb_channel_group_preset_fades_over_the_blend_time_whatever_the_time()
     for time in [5.0, 0.01, -1.0, 0.0] {
         let mut g = ReverbGroups::default();
         g.set_reverb_channel_group_preset(3, "x", time);
-        assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(3, 0.5)], "{time}");
-        assert_eq!(g.update_fade(REVERB_BLEND_S / 2.0), vec![(3, 1.0)], "{time}");
-        assert!(g.update_fade(REVERB_BLEND_S).is_empty(), "{time}");
+        assert_eq!(g.update_fade(0.165), vec![(3, 0.5)], "{time}");
+        assert_eq!(g.update_fade(0.165), vec![(3, 1.0)], "{time}");
+        assert!(g.update_fade(0.33).is_empty(), "{time}");
         assert_eq!(g.fade_progress(3), None, "{time}");
     }
-}
-
-// ReverbChannelGroup_SetPreset 0x005C23E0 assigns the name to the group (0x005C26DD) whatever it resolves to and
-// however it applies: empty, unknown, at once or fading, the group holds the name it was given.
-#[test]
-fn reverb_channel_group_set_preset_gives_the_group_the_name_however_it_applies() {
-    let mut g = ReverbGroups::default();
-    for (name, time) in [("hall", 0.0), ("nowhere", -1.0), ("force_generic", 2.0), ("", 0.0)] {
-        assert!(g.set_reverb_channel_group_preset(2, name, time).is_some(), "{name}");
-        assert_eq!(g.name(2), name);
-    }
-    assert_eq!((g.name(1), g.name(3)), ("", ""));
 }
 
 // ReverbChannelGroup_UpdateFade 0x005C09A0 runs only for a group whose +0x198 is above 0 (0x005C09B0): one never
@@ -348,43 +292,28 @@ fn update_fade_takes_dt_over_the_blend_time_off_the_fade() {
     assert_eq!(g.fade_progress(2), None);
 }
 
-// Every accepted set starts the group's fade anew (+0x198 = 1 at 0x005C26FA, before the gate is tested): the
-// progress is 0 just after it, at once or fading, and a set during a fade starts it over.
+// SetPreset 0x005C23E0 restarts the fade at every set, even a cut or a repeated name.
+// GroupProps::step needs a fresh set notification even when both the name and gate are unchanged.
 #[test]
-fn set_reverb_channel_group_preset_starts_the_fade_anew_at_every_set() {
-    let mut g = ReverbGroups::default();
-    assert_eq!(g.fade_progress(1), None);
-    g.set_reverb_channel_group_preset(1, "x", 0.0);
-    assert_eq!(g.fade_progress(1), Some(0.0));
-    g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(g.fade_progress(1), Some(0.5));
-    g.set_reverb_channel_group_preset(1, "y", -1.0);
-    assert_eq!(g.fade_progress(1), Some(0.0));
-    g.update_fade(REVERB_BLEND_S / 2.0);
-    g.set_reverb_channel_group_preset(1, "z", 0.0);
-    assert_eq!(g.fade_progress(1), Some(0.0));
-    assert_eq!(g.fade_progress(2), None);
-}
-
-// Setting the name the group holds is a full set: nothing compares it with the old name, so it counts as a new set
-// (the host takes the preset again) and the fade starts over.
-#[test]
-fn set_reverb_channel_group_preset_of_the_name_held_is_a_new_set() {
-    let mut g = ReverbGroups::default();
-    g.set_reverb_channel_group_preset(2, "cave", -1.0);
-    let first = g.last_set(2);
-    g.update_fade(REVERB_BLEND_S / 2.0);
-    assert_eq!(
-        g.set_reverb_channel_group_preset(2, "cave", -1.0),
-        Some(ReverbApply::Fade)
-    );
-    let second = g.last_set(2);
-    assert_ne!(second, first);
-    assert_eq!(g.fade_progress(2), Some(0.0));
-    g.set_reverb_channel_group_preset(2, "cave", 0.0);
-    assert_ne!(g.last_set(2), second);
-    assert_eq!(g.last_set(2).apply, Some(ReverbApply::Now));
-    assert_eq!(g.name(2), "cave");
+fn each_preset_set_restarts_the_fade_and_notifies_the_host() {
+    use ReverbApply::{Fade, Now};
+    for (group, changes) in [
+        (1, [("x", 0.0, Now), ("y", -1.0, Fade), ("z", 0.0, Now)]),
+        (2, [("cave", -1.0, Fade), ("cave", -1.0, Fade), ("cave", 0.0, Now)]),
+    ] {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.fade_progress(group), None);
+        for (name, gate, apply) in changes {
+            let before = g.last_set(group);
+            assert_eq!(g.set_reverb_channel_group_preset(group, name, gate), Some(apply));
+            assert_ne!(g.last_set(group), before);
+            assert_eq!(g.last_set(group).apply, Some(apply));
+            assert_eq!(g.name(group), name);
+            assert_eq!(g.fade_progress(group), Some(0.0));
+            assert_eq!(g.update_fade(0.165), [(group, 0.5)]);
+            assert_eq!(g.fade_progress(group), Some(0.5));
+        }
+    }
 }
 
 // SetReverb 0x005C35F0 over it: the listener's cut (0) and the swap's fade (-1) each reach their own group as

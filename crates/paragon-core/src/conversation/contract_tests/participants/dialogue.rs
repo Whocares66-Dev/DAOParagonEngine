@@ -84,6 +84,27 @@ fn the_module_hears_of_a_no_cut_lines_creature_speaker() {
     assert!(s.book.told.contains(&(module, ENTERS_DIALOGUE, s.owner)));
 }
 
+/// ShowLine (0x0068E250) delivers event 86 and reads RevertAnim when MakeLineCutscene fails.
+#[test]
+fn a_failed_line_cut_enters_dialogue_once_and_keeps_its_revert() {
+    let mut lines = line_reply_line();
+    let first = lines.lines[0].as_mut().unwrap();
+    first.cutscene = true;
+    first.revert_animation = true;
+    let mut s = Stage::new(lines);
+    s.begin();
+    let event = (s.world.module(), ENTERS_DIALOGUE, s.owner);
+    assert!(!s.book.told.contains(&event));
+    s.with(|mode, _, talk| {
+        mode.line_cut_failed(talk);
+        mode.line_cut_failed(talk);
+    });
+    assert_eq!(s.book.told.iter().filter(|&&e| e == event).count(), 1);
+    assert_eq!(s.journal().len(), 1);
+    s.answer(0);
+    assert_eq!(crate::animation::play::pause_plays_told(&s.world), [s.owner]);
+}
+
 /// When a line with no cut is shown, the dialogue mode shall immediately release and erase the last cut's actors that
 /// are not its speaker or camera partner, so they stand still no more. [ShowLine 0x0068E250: 0x0068E3F1..0x0068E43F,
 /// 0x0068E614..0x0068E654; RemoveMarkedParticipants 0x007F12E0, ReleaseAllParticipants 0x007F0870]
@@ -503,4 +524,68 @@ fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {
         [7],
         "a later conversation's leave answers it too"
     );
+}
+
+/// ShowLine 0x0068E250 calls LookAt::Enable 0x006CAB00 once per ordinary line, even with the same pair.
+#[test]
+fn show_line_enables_both_heads_once_per_presentation() {
+    let mut s = Stage::new(line_reply_line());
+    let hero = s.world.hero();
+    s.begin();
+    for line in [0, 2] {
+        if line == 2 {
+            s.answer(0);
+        }
+        for (id, target) in [(hero, s.owner), (s.owner, hero)] {
+            let writes = s.world.look_at_written(id).unwrap();
+            assert_eq!(writes.switches(), [true]);
+            assert_eq!(writes.conversation_targets().last(), Some(&Some(target)));
+        }
+        s.world.clear_look_at_writes();
+        s.world.look_at(hero).unwrap().disable();
+        s.update(0.0);
+        assert_eq!(s.world.look_at_written(hero).unwrap().switches(), [false]);
+        s.world.clear_look_at_writes();
+    }
+}
+
+/// TakeReply 0x0068D8F0 calls Play(1, 1, -2, 1) at 0x0068D98C before advancing.
+#[test]
+fn taking_a_reply_reverts_the_speaker_in_core() {
+    let mut lines = line_reply_line();
+    lines.lines[0].as_mut().unwrap().revert_animation = true;
+    let mut s = Stage::new(lines);
+    s.begin();
+    s.answer(0);
+    assert_eq!(crate::animation::play::pause_plays_told(&s.world), [s.owner]);
+}
+
+/// `Update` (0x0068DDD0) fades the camera partner out on a line with no cut (`SetFade(0)` at 0x0068E0C2) and
+/// `MarkFinished` (0x0068D810) back in (`SetFade(1)`): its stored fade (`CCObject::SetFade` 0x00695060).
+#[test]
+fn dialogue_updates_the_camera_partners_object_fade() {
+    use crate::world::objects::scene::scene_alpha;
+    let mut s = Stage::new(line_reply_line());
+    let hero = s.world.hero();
+    s.begin();
+    s.update(0.0);
+    assert_eq!(scene_alpha(&s.world, hero), 0.0);
+    assert!(s.world.mark_dialogue_finished());
+    assert_eq!(scene_alpha(&s.world, hero), 1.0);
+}
+
+/// `TakeReply` (0x0068D8F0) first stops the last line's speaker's voice, and `ShowLine` (0x0068E250) does again at its
+/// head, each `StopVoice(true, cancelFade)` where that line had no cut; nothing else in the dialogue stops it.
+#[test]
+fn a_reply_and_the_next_line_each_stop_the_last_speakers_voice() {
+    use crate::animation::play::StopVoice;
+    let mut s = Stage::new(line_reply_line());
+    s.begin();
+    assert!(s.world.take_told::<StopVoice>().is_empty(), "no line before the first");
+    s.answer(0);
+    let stop = StopVoice {
+        object: s.owner,
+        cancel_fade: false,
+    };
+    assert_eq!(s.world.take_told::<StopVoice>(), [stop, stop]);
 }

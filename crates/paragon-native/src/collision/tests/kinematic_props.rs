@@ -421,12 +421,12 @@ fn prop_enable_mask_and_add_update_live_controller_scene_in_place() {
     assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.1);
 
     // Overriding mask to STATIC_GEOMETRY lets PLACEABLES through while blocking STATIC_GEOMETRY.
-    scene.set_prop_mask(prop, STATIC_GEOMETRY);
+    scene.set_prop_mask(prop, Some(STATIC_GEOMETRY));
     assert!(walk_with_mask(&mut scene, PLACEABLES) > 2.9);
     assert!(walk_with_mask(&mut scene, STATIC_GEOMETRY) < 1.1);
 
     // Clearing override (0) restores the prop's own mask.
-    scene.set_prop_mask(prop, 0);
+    scene.set_prop_mask(prop, None);
     assert!(walk_with_mask(&mut scene, PLACEABLES) < 1.1);
     assert!(walk_with_mask(&mut scene, STATIC_GEOMETRY) > 2.9);
 
@@ -457,12 +457,25 @@ fn parsed_props_pack_names_up_to_first_nul_across_stack_limit() {
         ];
         shapes.last_mut().unwrap().node = "Bolt".into();
         let prop = scene.add_prop_parsed(&shapes, Some(0), 0, [0.0; 3], UNTURNED).unwrap();
-        assert_eq!(scene.prop_nodes(prop), ["leaf", "bolt"]);
+        assert_eq!(scene.prop_nodes(prop), ["Leaf", "Bolt"]);
         assert_eq!(
-            scene
-                .cast_all_front([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0], PLACEABLES, 20)
-                .len(),
+            scene.cast_all([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0], PLACEABLES, 20).len(),
             count
         );
     }
+}
+
+#[test]
+fn proof_kinematic_actors_differing_in_case_move_independently() {
+    // ObjectNode::AttachPhysicsActors 0x0055E3D0 uses FindActorByLooseName 0x008398F0.
+    // SetGlobalPose 0x0081E860 updates the matching actor only. Case is significant.
+    let mut scene = Collision::new();
+    let a = [cube([0.0; 3])];
+    let b = [cube([0.0, 0.0, 4.0])];
+    let nodes = [("Leaf", KINEMATIC, &a[..]), ("leaf", KINEMATIC, &b[..])];
+    let prop = modelled(&mut scene, &nodes, [0.0; 3], UNTURNED);
+    scene.set_prop_node_pose(prop, "leaf", UNTURNED, [10.0, 0.0, 0.0]);
+    assert!(is_near(met_along_x(&scene, 0.0, 4.0), 9.5));
+    let other = met_along_x(&scene, 0.0, 0.0);
+    assert!(is_near(other, -0.5), "{other:?}");
 }

@@ -1,7 +1,9 @@
 //! The clips and rows fetched from the install: the animation table's rows, the trees' files.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use crate::scripting::Draws;
-use crate::scripting::abilities::cast_events;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use bevy::ecs::system::SystemParam;
@@ -16,10 +18,6 @@ use paragon_core::world::state::object_table::Objects;
 
 /// apr_base, the appearances.
 pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
-
-/// The interact command's initiator flag (Commands::InteractStart).
-const INTERACT_INITIATOR: usize = 2;
-const INTERACT_POSE_PHASE: u8 = 1;
 
 /// The clips of the PlayAnimation a creature is about to begin, made as it is asked, from its
 /// appearance's trees (core's anb::ClipOf): the animation and what its `TransitionTo`s lead on to
@@ -46,27 +44,18 @@ pub(in crate::scripting) fn fetch_clips(
         let orders = orders.get(entity).ok()?;
         orders.current.as_ref().or(orders.commands.front())
     };
-    let creature_partner = |command: &paragon_core::game::commands::CommandData| {
-        command.objects.first().copied().filter(|&partner| {
-            table
-                .entity(partner)
-                .and_then(|entity| objects.get(entity).ok())
-                .is_some_and(|object| object.kind == ObjectType::Creature)
-        })
+    let is_creature = |id: u32| {
+        table
+            .entity(id)
+            .and_then(|entity| objects.get(entity).ok())
+            .is_some_and(|object| object.kind == ObjectType::Creature)
     };
     // The actor's step also readies the other side's clips, even if the partner has no command of its own.
     if let Some(command) = table.entity(pass.id).and_then(command_of)
-        && command.kind == INTERACT
-        && let Some(partner) = creature_partner(command).filter(|&partner| partner != pass.id)
+        && let Some((partner, rows)) = interact::partner_rows(&data, pass.id, command, is_creature)
         && let Some(entity) = figures.objects.entity(partner)
     {
-        let table = paragon_core::tables::synccreatureanimations::ID;
-        figures.load(
-            install,
-            entity,
-            interaction_rows(&data, table, !command.flag(INTERACT_INITIATOR), command.int(0)),
-            None,
-        );
+        figures.load(install, entity, rows, None);
     }
 
     let Some(entity) = pass.entity else { return };
@@ -76,21 +65,7 @@ pub(in crate::scripting) fn fetch_clips(
     }
     let Some(command) = command_of(draws.0) else { return };
     match command.kind {
-        INTERACT => {
-            let creature = creature_partner(command).is_some();
-            let table = if creature {
-                paragon_core::tables::synccreatureanimations::ID
-            } else {
-                paragon_core::tables::syncplaceableanimations::ID
-            };
-            let first = command.flag(INTERACT_INITIATOR) || !creature;
-            figures.load(
-                install,
-                entity,
-                interaction_rows(&data, table, first, command.int(0)),
-                None,
-            );
-        }
+        INTERACT => figures.load(install, entity, interact::clip_rows(&data, command, is_creature), None),
         PLAY_ANIMATION => figures.load(install, entity, [command.int(0)], Some(&data)),
         USE_ABILITY => {
             if let Some(row) = AbilityRow::read(&data, command.int(0)) {
@@ -108,21 +83,6 @@ pub(in crate::scripting) fn fetch_clips(
         }
         _ => {}
     }
-}
-
-/// The enter, three poses, and exit for one side, omitting missing rows and consecutive duplicates.
-fn interaction_rows(data: &InstallData, table: i32, first: bool, id: i32) -> impl Iterator<Item = i32> {
-    let mut last = 0;
-    [
-        (interact::ENTER, 0),
-        (INTERACT_POSE_PHASE, 1),
-        (INTERACT_POSE_PHASE, 2),
-        (INTERACT_POSE_PHASE, 3),
-        (interact::EXIT, 0),
-    ]
-    .into_iter()
-    .map(move |(phase, pose)| interact::clip_of(data, table, first, phase, id, pose))
-    .filter(move |&row| row > 0 && row != std::mem::replace(&mut last, row))
 }
 
 /// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures and the index of their objects.
@@ -167,52 +127,88 @@ impl FetchFigures<'_, '_> {
     }
 }
 
+type EventTrack = Arc<[paragon_assets::ClipEvent]>;
+
+/// A row can select a different clip after a weapon draw. Keep events with their file,
+/// shared by playback, sound and gameplay. Mounting an override clears this cache.
+#[derive(Default)]
+struct EventTracks(Mutex<HashMap<String, Option<EventTrack>>>);
+
 /// A clip's events in file order, if its event track exists and parses.
-pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<Vec<paragon_assets::ClipEvent>> {
+pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<EventTrack> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let bytes = install.read(&format!("{stem}.evt")).ok()?;
-    paragon_assets::clip_events(&bytes).ok()
+    let cache = install.kept(EventTracks::default);
+    if let Some(events) = cache.0.lock().unwrap_or_else(PoisonError::into_inner).get(stem) {
+        return events.clone();
+    }
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|bytes| paragon_assets::clip_events(&bytes).ok())
+        .map(EventTrack::from);
+    cache
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(stem.to_owned(), events.clone());
+    events
 }
 
-/// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
-/// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's
-/// tree list: `AnimBase::MoveTreeToPosition` 0x00A60810 called at 0x006B5CB4; the humanoid's own trees have no clip for
-/// the monster's grab rows, which the override tree holds), then the creature's own trees in the list's order
-/// (`HasAnimation` 0x00694E70 and `AnimBase::GetNodeById` 0x00A5E390 take the first tree from index 0 that has the row,
-/// as `own_cast_clip`'s). `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event
-/// of this id in whole milliseconds, none where the clip has none or no events file
-/// (`paragon_core::animation::event_time_ms`).
+/// Read the clip's event file and pass its events to [`paragon_core::animation::event_time_ms`].
 pub(crate) fn clip_event_ms(install: &paragon_assets::Index, file: &str, id: u32) -> Option<i32> {
     let events = clip_events(install, file)?;
     paragon_core::animation::event_time_ms(events.iter().map(|e| (e.id, e.time)), id)
 }
 
-pub(crate) fn row_file(
+/// The clip a creature plays for `row` (its own tree, or one lent: [`row_file`]), kept where its `.gad` holds a gob
+/// track (field 4008, `AnimClip::HasGobAnim` 0x00A38F20), as `RootMotion::Start` (0x00A65BD0) keeps it and as an
+/// effect's clip is (`effects::start_motion`); none for a clip without one, or no clip.
+pub(crate) fn row_root_clip(
     install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
-) -> Option<(String, Tree)> {
-    let borrowed = performer
-        .borrowed
-        .as_deref()
-        .and_then(|name| install.anim_clip_in_tree(name, row));
-    if let Some(file) = borrowed {
-        return Some((file, Tree::Lent));
-    }
-    tree_file(install, tree, performer.clips.trees(), row).map(|file| (file, Tree::Own))
+) -> Option<paragon_core::ai::movement::root_motion::Clip> {
+    let (file, _) = row_file(install, tree, performer, row)?;
+    crate::creature::root_motion::gad(install, &file)
+        .filter(|g| g.has_gob_anim())
+        .map(crate::creature::root_motion::record_clip)
 }
 
-/// The file a row's clip is read from in a list of trees: the first tree of the list that has the row (the animation
-/// set's search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where
-/// the creature's trees lack the row (`CCObject::Play` 0x0069B3D0).
+pub(crate) fn row_file(
+    install: &paragon_assets::Index,
+    _tree: crate::world::level::ClipTree,
+    performer: &Performer,
+    row: i32,
+) -> Option<(String, Tree)> {
+    played_file(install, performer.clips.trees(), performer.borrowed.as_deref(), row)
+}
+
+/// Search the active trees both for the requested row and for its single Replacement. A tree lent by an effect
+/// comes first (ApplyAnimationTree kind 1, MoveTreeToPosition at 0x006B5CB4) in each search.
+fn played_file(
+    install: &paragon_assets::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    borrowed: Option<&str>,
+    row: i32,
+) -> Option<(String, Tree)> {
+    paragon_core::animation::rows::play_lookup(&InstallData::new(install, None), row, true, |id| {
+        if id == 0 {
+            return None;
+        }
+        borrowed
+            .and_then(|name| install.anim_clip_in_tree(name, id))
+            .map(|file| (file, Tree::Lent))
+            .or_else(|| tree_clip(install, trees, id).map(|file| (file, Tree::Own)))
+    })
+}
+
 pub(crate) fn tree_file(
     install: &paragon_assets::Index,
-    tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
-    tree_clip(install, trees, row).or_else(|| install.anim_clip(tree.appearance, tree.gender, row))
+    played_file(install, trees, None, row).map(|(file, _)| file)
 }
 
 /// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation`
@@ -297,17 +293,13 @@ pub(crate) fn load_row_with(
         Tree::Own => {
             performer.clips.insert_file(&file, (node, clip.length));
             performer.clips.insert(row, (node, clip.length));
-            performer
-                .cast_events
-                .entry(row)
-                .or_insert_with(|| cast_events(install, &file));
         }
     }
     Some((node, clip.length))
 }
 
 #[test]
-fn event_tracks_preserve_suffix_order_and_double_precision_until_truncation() {
+fn event_tracks_preserve_suffix_order_and_round_the_millisecond_product() {
     let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-event-track"), None, None).unwrap();
     install.add_virtual_file("test", "bad.evt", vec![0]);
     assert!(clip_events(&install, "bad.ani").is_none());
@@ -315,7 +307,28 @@ fn event_tracks_preserve_suffix_order_and_double_precision_until_truncation() {
     let times = [0.999_999_999, 0.1];
     install.add_virtual_file("test", "rise.evt", super::tests_support::event_track(7, &times));
     assert!(clip_events(&install, "rise.ANI").is_none());
-    assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(999));
-    assert_eq!(cast_events(&install, "rise.ani"), [Some(1.0), None, None]);
-    assert_eq!(clip_events(&install, "rise").unwrap()[1].time, times[1]);
+    // GetEventTimeMs (0x00A38780) rounds the product to 24 bits before truncation.
+    assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(1000));
+    assert_eq!(
+        crate::scripting::abilities::cast_events(&install, "rise.ani"),
+        [Some(1.0), None, None]
+    );
+    let track = clip_events(&install, "rise").unwrap();
+    assert_eq!(track[1].time, times[1]);
+    assert!(Arc::ptr_eq(&track, &clip_events(&install, "rise.ani").unwrap()));
+    install.add_virtual_file("test", "rise.evt", super::tests_support::event_track(7, &[0.25]));
+    assert_eq!(clip_events(&install, "rise.ani").unwrap()[0].time, 0.25);
+}
+
+#[test]
+fn replacement_uses_the_current_trees_including_lent_nodes() {
+    let install = super::tests_support::pose_install();
+    let mut trees = paragon_core::animation::trees::TreeSet::default();
+    assert_eq!(tree_file(&install, &trees, 149), None);
+    trees.add("pose");
+    assert_eq!(tree_clip(&install, &trees, 149), None);
+    assert_eq!(tree_file(&install, &trees, 149).as_deref(), Some("rise.ani"));
+    assert!(
+        matches!(played_file(&install, &trees, Some("pose.anb"), 149), Some((file, Tree::Lent)) if file == "rise.ani")
+    );
 }

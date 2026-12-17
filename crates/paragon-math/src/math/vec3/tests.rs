@@ -6,13 +6,10 @@ mod bearing_and_elevation;
 mod normalize;
 
 use super::Vec3;
-use crate::math::angle::DEGREES_PER_RADIAN;
 
 fn near(a: Vec3, b: Vec3) -> bool {
     (a - b).length() < 1e-6
 }
 
-/// The degrees of a right angle as the exe's factor gives it from the float quarter turn.
-fn quarter_degrees() -> f32 {
-    (f64::from(std::f32::consts::FRAC_PI_2) * DEGREES_PER_RADIAN) as f32
-}
+/// 0x004EE5A0 stores pi/2 as a float before converting it with 0x00AF0E50.
+const QUARTER_DEGREES: f32 = f32::from_bits(0x42B4_000A);

@@ -4,10 +4,10 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{RowAssets, tree_file};
-use crate::scripting::performer::play_rows::PlayRow;
+use crate::scripting::performer::clips::tree_file;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::abilities::held::Abilities;
 use paragon_core::game::combat::CreatureData;
@@ -15,12 +15,32 @@ use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::world::properties::TreeOrder;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::collections::HashSet;
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
 pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) -> bool {
     install.anim_clip_in_tree(&format!("{tree}.anb"), row).is_some()
+}
+
+/// Stop the removed tree's loaded nodes and release their attachments before its replacement plays.
+/// The held root motion may be a different row, including one not loaded into the player's clip cache.
+pub(super) fn stop_tree(commands: &mut Commands, entity: Entity, name: String, nodes: Vec<AnimationNodeIndex>) {
+    commands.queue(move |world: &mut World| {
+        if let Some(install) = crate::world::level::Install::of(world)
+            && let Some(tree) = install.animation_tree(&name)
+        {
+            let data = InstallData::new(&install, None);
+            crate::creature::root_motion::write_record(world, entity, |record| {
+                record.stop_tree_animations(&data, &tree);
+            });
+        }
+        if !nodes.is_empty()
+            && let Ok(mut drawing) = world.get_entity_mut(entity)
+            && let Ok((mut set, mut player)) = drawing.get_components_mut::<(&mut ClipSet, &mut AnimationPlayer)>()
+        {
+            set.stop_clip_group(&mut player, &nodes);
+        }
+    });
 }
 
 /// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded
@@ -31,7 +51,7 @@ pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) ->
 /// (core's `PlayingRows::trees`, the base's list +0x64, which the rules ask whether a row loops); the performer's clips
 /// follow it. The set's effect is `TreeSet::apply`, which also says when the removed tree was the playing clip's: that
 /// clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else
-/// the pause, by a [`PlayRow`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
+/// the pause, by a [`RowPlay`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
 /// of kind 2: the body's `PlayingRows`).
 ///
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150),
@@ -54,6 +74,7 @@ pub(in crate::scripting) fn apply_mode_trees(
     objects: Query<(&Object, Option<&Holdings>, Option<&Abilities>)>,
     items: Query<&ItemData>,
     mut trees: ModeTrees,
+    mut commands: Commands,
     mut scratch: Local<ModeTreeScratch>,
 ) {
     let Some(table) = table else { return };
@@ -127,7 +148,24 @@ pub(in crate::scripting) fn apply_mode_trees(
             let restart_look_at = matches!(&order, TreeOrder::Apply { name, .. }
                 if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name));
             let replay = match order {
-                TreeOrder::Apply { kind, name } => apply_tree(install, &mut body, kind, &name),
+                TreeOrder::Apply { kind, name } => {
+                    if kind == paragon_core::animation::trees::REMOVE
+                        && let Some(install) = install
+                        && let Some(index) = body.trees().index_of(&name)
+                        && let Some(removed) = body.trees().names().nth(index)
+                    {
+                        let nodes = performer
+                            .clips
+                            .iter()
+                            .filter_map(|(&row, &(node, _))| {
+                                let root = body.trees().names().find(|tree| tree_has(install, tree, row));
+                                (root == Some(removed)).then_some(node)
+                            })
+                            .collect();
+                        stop_tree(&mut commands, entity, format!("{removed}.anb"), nodes);
+                    }
+                    apply_tree(install, &mut body, kind, &name)
+                }
                 TreeOrder::WeaponTrees { equip } => {
                     if let (Some(data), Some(tree), Some(wield)) = (&data, tree, &wield) {
                         let appearance = paragon_core::animation::trees::AppearanceTrees::of(data, tree.appearance);
@@ -137,14 +175,18 @@ pub(in crate::scripting) fn apply_mode_trees(
                 }
             };
             // The clips follow the body's list.
-            match (install, tree) {
-                (Some(install), Some(tree)) => performer
+            match install {
+                Some(install) => performer
                     .clips
-                    .follow(body.trees(), |set, row| tree_file(install, *tree, set, row)),
-                _ => performer.clips.follow(body.trees(), |_, _| None),
+                    .follow(body.trees(), |set, row| tree_file(install, set, row)),
+                None => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
-                trees.rows.write(PlayRow { object: id, row });
+                trees.rows.write(RowPlay {
+                    blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+                    object: id,
+                    row,
+                });
             }
             if restart_look_at {
                 for (of, mut look) in &mut trees.figures {
@@ -200,7 +242,7 @@ pub(in crate::scripting) struct ModeTreeScratch {
 /// What [`apply_mode_trees`] carries out the orders on: the figures, their look-ats, and the rows asked to play again.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct ModeTrees<'w, 's> {
-    rows: MessageWriter<'w, PlayRow>,
+    rows: MessageWriter<'w, RowPlay>,
     data: Query<'w, 's, (&'static ObjectId, &'static mut CreatureData)>,
     creatures: Query<
         'w,
@@ -258,64 +300,115 @@ fn apply_tree(
     )
 }
 
-/// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
-/// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with
-/// an instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the
-/// creature for 80 % of the clip, and a Wait plays nothing over it. The clips are the
-/// [`AppearClip`](paragon_core::animation::play::AppearClip)s the rules told; of two for one creature the later is
-/// played.
-pub(in crate::scripting) fn appear_clips(
-    install: Res<crate::world::level::Install>,
-    mut told: MessageReader<paragon_core::animation::play::AppearClip>,
-    mut assets: RowAssets,
-    mut creatures: Query<(
-        Entity,
-        &Draws,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &crate::world::level::ClipTree,
-    )>,
-    ids: Query<&ObjectId>,
-    mut bodies: crate::creature::clipset::RowsMut,
-    mut asked: Local<HashMap<u32, i32>>,
-) {
-    if told.is_empty() {
-        return;
-    }
-    asked.clear();
-    asked.extend(told.read().map(|clip| (clip.creature, clip.row)));
-    for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
-            continue;
-        };
-        let Some(&row) = asked.get(&object) else {
-            continue;
-        };
-        if let Some((node, length)) = assets.load_row(&install.0, graph, rest, *tree, &mut performer, row)
-            && let Some(mut recorded) = bodies.of_mut(entity)
-        {
-            transitions.play(&mut recorded, &mut player, row, node, Duration::ZERO);
-            debug!("object {object} appears: row {row} ({length:.2} s)");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use paragon_core::math::Vec3 as CoreVec3;
     use paragon_core::world::state::object::ObjectType;
 
+    /// AnimBase::RemoveTree (0x00A62030) stops every clip from the removed tree, not only the
+    /// body's current row. A held track must end even when no replacement row is played.
+    #[test]
+    fn removing_a_tree_stops_its_clips_and_releases_a_held_track() {
+        use crate::scripting::rules::{rules, rules_mut};
+        use paragon_core::ai::movement::root_motion::Record;
+        use paragon_core::animation::trees::{APPLY, REMOVE};
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").unwrap();
+        let (mut app, entity, id) = crate::scripting::performer::tests_support::pose_app();
+        app.add_message::<RowPlay>().add_systems(Update, apply_mode_trees);
+        rules_mut(app.world_mut()).apply_animation_tree(id, APPLY, "pose", false);
+        app.update();
+        let node = AnimationNodeIndex::new(5);
+        app.world_mut()
+            .get_mut::<Performer>(entity)
+            .unwrap()
+            .clips
+            .insert(152, (node, 1.0));
+        app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().start(node);
+        let w = rules_mut(app.world_mut());
+        w.creature_mut(id).unwrap().root_motion = Record::start(
+            crate::creature::root_motion::record_clip(gad),
+            CoreVec3::ZERO,
+            CoreVec3::Y,
+            1.0,
+            1.0,
+            1.0,
+        )
+        .of_row(152);
+        w.apply_animation_tree(id, REMOVE, "other", false);
+        app.update();
+        assert!(
+            rules(app.world())
+                .creature(id)
+                .unwrap()
+                .root_motion
+                .is_root_motion_clip_held()
+        );
+        rules_mut(app.world_mut()).apply_animation_tree(id, REMOVE, "pose.anb", false);
+        app.update();
+        assert!(
+            !rules(app.world())
+                .creature(id)
+                .unwrap()
+                .root_motion
+                .is_root_motion_clip_held()
+        );
+        assert!(
+            app.world()
+                .get::<AnimationPlayer>(entity)
+                .unwrap()
+                .animation(node)
+                .is_none()
+        );
+        assert_eq!(
+            app.world_mut().get_mut::<ClipSet>(entity).unwrap().take_released(),
+            [node]
+        );
+    }
+
+    /// SETACTIVE 0x006618B0 calls Play with flag 1. Even without a clip, 0x006AA7E0 stops both rates.
+    #[test]
+    fn clip_sites_missing_appear_row_releases_both_rates() {
+        use crate::scripting::performer::play_rows::play_rows;
+        use crate::scripting::rules;
+        use paragon_core::animation::play::RowPlay;
+        let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
+        app.add_message::<RowPlay>().add_systems(Update, play_rows);
+        let w = rules::rules_mut(app.world_mut());
+        let partner = w.add(ObjectType::Creature, "b", "", w.module(), CoreVec3::Y);
+        for (a, b) in [(creature, partner), (partner, creature)] {
+            let align = w.sync_align_mut(a).unwrap();
+            align.partner = Some(b);
+            let record = align.record_mut();
+            record.creature = Some(b);
+            record.a = Some(3);
+            record.b = Some(0);
+            record.rate = 1.0;
+        }
+        app.world_mut().write_message(RowPlay {
+            object: creature,
+            row: 999,
+            blend: -1.0,
+        });
+        app.update();
+        let w = rules::rules(app.world());
+        assert_eq!((w.sync_rate_runs(creature), w.sync_rate_runs(partner)), (false, false));
+    }
+
     #[test]
     fn row_assets_only_dirty_clip_stores_when_making_a_clip() {
         use crate::audio::creature_sound::ClipNames;
         use crate::creature::anim::ClipCache;
-        use paragon_core::animation::play::AppearClip;
+        use crate::scripting::performer::play_rows::show_played;
+        use paragon_core::animation::play::Played;
         let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
-        app.add_message::<AppearClip>().add_systems(Update, appear_clips);
+        app.init_resource::<crate::scripting::performer::play_rows::Shown>()
+            .add_message::<Played>()
+            .add_systems(Update, show_played);
         let ticks = |app: &App| {
             let world = app.world();
             (
@@ -337,7 +430,13 @@ mod tests {
         app.update();
         assert_eq!(ticks(&app), before);
         for (row, created) in [(999, false), (152, true), (152, false)] {
-            app.world_mut().write_message(AppearClip { creature, row });
+            app.world_mut().write_message(Played {
+                object: creature,
+                row,
+                speed: 1.0,
+                blend: -1.0,
+                restart: true,
+            });
             app.update();
             let after = ticks(&app);
             assert_ne!(after.0, before.0);
@@ -346,7 +445,8 @@ mod tests {
             }
             before = after;
         }
-        assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 1);
+        // The rise's clip and the die's its TransitionTo hands on to, both nodes of the creature's tree.
+        assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 2);
     }
 
     #[test]
@@ -366,7 +466,7 @@ mod tests {
         ];
         let mut app = App::new();
         world.move_into(app.world_mut());
-        app.add_message::<PlayRow>()
+        app.add_message::<RowPlay>()
             .init_resource::<ChangedCount>()
             .add_systems(
                 Update,

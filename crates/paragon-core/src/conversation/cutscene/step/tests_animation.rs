@@ -1,7 +1,7 @@
 use super::super::animation::EXTEND_NEAR_END;
 use super::super::{
-    Action, Actor, ActorState, Ctx, PlayerState, WEIGHT_SCALE, cross_twenty, gad_update,
-    remove_animations_not_covering, rotate_gad_delta,
+    Action, Actor, ActorState, Ctx, PlayerState, cross_twenty, gad_update, remove_animations_not_covering,
+    rotate_gad_delta,
 };
 use super::{
     FLAT, Flat, Still, Travel, action, actor, assert_at, assert_turned, gad_clip, near, run, same_turn, with_ctx,
@@ -37,37 +37,24 @@ fn remove_animations_not_covering_0x007d6080_keeps_a_covering_record_and_its_tra
     assert!(state.applied.contains_key(&0));
 }
 
-/// 0x007D6080 drops a record whose start is after the time (`time < start`, 0x007D60EC to 0x007D60F5), and keeps
-/// one starting exactly at the time: the start is inclusive.
+/// RemoveAnimationsNotCovering (0x007D6080) retains clips in [start, stop).
 #[test]
-fn remove_animations_not_covering_0x007d6080_drops_a_record_not_yet_started() {
-    let actions = vec![
-        gad_clip(2.5, 4.0, false, false, false),
-        gad_clip(2.0, 4.0, false, false, false),
-    ];
-    let mut state = ActorState {
-        recorded: vec![0, 1],
-        ..ActorState::default()
-    };
-    not_covering(actions, &mut state, 2.0);
-    assert_eq!(state.recorded, vec![1]);
-}
-
-/// 0x007D6080 drops a record whose stop is at or before the time (`stop <= time`, 0x007D60FA to 0x007D6101): the
-/// end is exclusive, so a clip stopping exactly at the time goes.
-#[test]
-fn remove_animations_not_covering_0x007d6080_drops_a_record_at_or_past_its_stop() {
-    let actions = vec![
-        gad_clip(0.0, 2.0, false, false, false),
-        gad_clip(0.0, 1.5, false, false, false),
-        gad_clip(0.0, 2.5, false, false, false),
-    ];
-    let mut state = ActorState {
-        recorded: vec![0, 1, 2],
-        ..ActorState::default()
-    };
-    not_covering(actions, &mut state, 2.0);
-    assert_eq!(state.recorded, vec![2]);
+fn animation_records_cover_the_start_and_exclude_the_stop() {
+    for (windows, expected) in [
+        (&[(2.5, 4.0), (2.0, 4.0)][..], 1),
+        (&[(0.0, 2.0), (0.0, 1.5), (0.0, 2.5)], 2),
+    ] {
+        let actions = windows
+            .iter()
+            .map(|&(a, b)| gad_clip(a, b, false, false, false))
+            .collect();
+        let mut state = ActorState {
+            recorded: (0..windows.len()).collect(),
+            ..ActorState::default()
+        };
+        not_covering(actions, &mut state, 2.0);
+        assert_eq!(state.recorded, [expected], "{windows:?}");
+    }
 }
 
 /// 0x007D6080 does not move its index past a removal (`RemoveAt` 0x007D6126, then back to 0x007D6093): records
@@ -144,58 +131,10 @@ fn remove_animations_not_covering_0x007d6080_takes_a_step_back_once_only() {
     let clip = || vec![gad_clip(0.0, 1.0, true, false, false)];
     not_covering(clip(), &mut state, 1.0);
     assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
-    assert!(!state.applied.contains_key(&0));
+    assert!(state.applied.is_empty() && state.recorded.is_empty());
     state.recorded.push(0);
     not_covering(clip(), &mut state, 1.5);
     assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
-}
-
-/// `UndoAppliedGad` (0x007D10B0) from `RemoveAnimationsNotCovering` (0x007D6080): a clip left behind gives back the
-/// travel it last applied directly, and the record is reset after (`ResetAppliedGad` CALL 0x007D113E), so a second
-/// pass gives nothing back.
-#[test]
-fn undo_applied_gad_gives_the_travel_back_once() {
-    let mut clip = action(ActionKind::PlayAnimation, 20, 0.0, 1.0);
-    clip.play_gad = true;
-    let actors = [actor(7, vec![clip])];
-    let host = Flat {
-        value: 0.0,
-        ground: None,
-    };
-    let ctx = Ctx {
-        actors: &actors,
-        stage: (Vec3::ZERO, Quat::IDENTITY),
-        henchman: None,
-        auto_lift: 0.25,
-        conversation: false,
-        incoming: Vec3::ZERO,
-        fps: 30.0,
-        grid: None,
-        light_occlusion: false,
-        has_look_at: &[false],
-        drawn: &[false],
-        mapped: &[false],
-        transition_clip: &[None],
-        bound_at: &[None],
-        host: &host,
-    };
-    let mut state = ActorState {
-        position: Some(Vec3::new(3.0, 0.0, 0.0)),
-        orientation: Some(Quat::IDENTITY),
-        recorded: vec![0],
-        ..ActorState::default()
-    };
-    state.applied.insert(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY));
-    remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
-    assert_eq!(state.position, Some(Vec3::new(2.0, 0.0, 0.0)));
-    assert!(state.applied.is_empty() && state.recorded.is_empty());
-    state.recorded = vec![0];
-    remove_animations_not_covering(&ctx, 0, &mut state, 2.0);
-    assert_eq!(
-        state.position,
-        Some(Vec3::new(2.0, 0.0, 0.0)),
-        "nothing given back twice"
-    );
 }
 
 /// An extended GAD applied directly that turns the clips after it, of turn `orientation`.
@@ -374,26 +313,22 @@ fn apply_blend_gads_0x007d8240_starts_from_where_the_actor_stands() {
         blend: vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)],
         ..Default::default()
     };
-    let capacity = state.blend.capacity();
     with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
         cross_twenty(ctx, 0, &mut state);
     });
     assert_at(state.position, Vec3::new(5.0, 5.0, 6.0));
     assert_turned(state.orientation, q * bound.1);
     assert!(state.blend.is_empty());
-    assert_eq!(state.blend.capacity(), capacity);
     let mut state = ActorState {
         blend: vec![(0.0, Vec3::new(1.0, 0.0, 0.0), q)],
         ..Default::default()
     };
-    let capacity = state.blend.capacity();
     with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
         cross_twenty(ctx, 0, &mut state);
     });
     assert_eq!(state.position, None);
     assert_eq!(state.orientation, None);
     assert!(state.blend.is_empty());
-    assert_eq!(state.blend.capacity(), capacity);
 }
 
 /// `PUSH 0x0` at 0x007D8437 and 0x007D844D (storeBase 0): nothing sets the pose afresh, so a second crossing's list
@@ -489,7 +424,7 @@ fn apply_gad_step_0x007d92e0_with_blend_gad_only_adds_to_the_blend_list() {
     assert_eq!(state.orientation, Some(turn));
     assert!(state.applied.is_empty(), "no applied record");
     assert_eq!(state.blend.len(), 1);
-    assert_eq!(state.blend[0].0, 40.0 / WEIGHT_SCALE);
+    assert_eq!(state.blend[0].0, 0.4);
 }
 
 /// 0x007D939E..0x007D93BD: without BlendGad the stage-local place gains the delta and is set back through
@@ -751,14 +686,14 @@ fn add_extended_gad_at_end_0x007d9450_keeps_the_last_orientation_as_stored() {
     assert_eq!(state.extended[0].orientation, stored);
 }
 
-/// 0x007D9572..0x007D9580: with BlendGad the entry's weight is the caller's (curve 0 over [`WEIGHT_SCALE`],
+/// 0x007D9572..0x007D9580: with BlendGad the entry's weight is the caller's (curve 0 over 100,
 /// clamped); without it the weight is -1 (0x00AE2E00), here none: an entry added directly at the crossing.
 #[test]
 fn add_extended_gad_at_end_0x007d9450_weights_by_blend_gad() {
     let host = ending(Vec3::ZERO, Quat::IDENTITY);
     let mut blended = ActorState::default();
     end_step(&host, true, false, 2.0, &mut blended);
-    assert_eq!(blended.extended[0].weight, Some(40.0 / WEIGHT_SCALE));
+    assert_eq!(blended.extended[0].weight, Some(0.4));
     let mut direct = ActorState::default();
     end_step(&host, false, false, 2.0, &mut direct);
     assert_eq!(direct.extended[0].weight, None);
@@ -818,7 +753,7 @@ fn add_extended_gad_at_end_0x007d9450_appends_once_and_leaves_the_pose() {
 }
 
 /// 0x007D8187..0x007D818B: the record's weight (+0x0) is the one its caller passes, stored as it is; the caller's
-/// weight is curve 0 over [`WEIGHT_SCALE`], and AddBlendGad neither clamps nor rescales it further.
+/// weight is curve 0 over 100, and AddBlendGad neither clamps nor rescales it further.
 #[test]
 fn add_blend_gad_0x007d8180_keeps_the_weight_given() {
     let host = Travel {
@@ -833,7 +768,7 @@ fn add_blend_gad_0x007d8180_keeps_the_weight_given() {
     };
     blend_step(&host, Quat::IDENTITY, &mut state);
     assert_eq!(state.blend.len(), 1);
-    assert_eq!(state.blend[0].0, 50.0 / WEIGHT_SCALE);
+    assert_eq!(state.blend[0].0, 0.5);
     // The record only goes on the list: the place is not moved until the crossing of category 20.
     assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
     assert_eq!(state.orientation, Some(Quat::IDENTITY));

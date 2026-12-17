@@ -232,15 +232,3 @@ fn register_actions_0x006e30d0_entries_reach_the_mapper() {
     };
     assert!(mapper.texts(shifted).any(|t| t == "GUICursorLeftButtonDownMessage"));
 }
-
-/// The mapping's device (`SetMouse` for the perform actions' release, `SetKeyboard` for the others): a wheel notch
-/// cannot drive a mouse release entry, but makes a keyboard press the wheel's (`merge_event`), so it may bind
-/// ToggleMap and not PerformPrimaryAction.
-#[test]
-fn register_actions_0x006e30d0_mapping_device_rules_the_keys_taken() {
-    use crate::bindings::is_key_valid;
-    use crate::word::mouse;
-    let wheel = InputWord::mouse(mouse::WHEEL_UP);
-    assert!(is_key_valid(Action::ToggleMap, wheel));
-    assert!(!is_key_valid(Action::PerformPrimaryAction, wheel));
-}

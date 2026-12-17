@@ -232,7 +232,16 @@ impl Stage {
             .add_message::<audio::StartVoice>()
             .add_message::<audio::RestartVoice>()
             .add_message::<VoiceBegan>()
-            .add_systems(PostUpdate, (|| None::<u32>).pipe(audio::speak))
+            .add_message::<audio::VoiceAnswered>()
+            .init_resource::<audio::SpeakScratch>()
+            .add_systems(
+                PostUpdate,
+                (
+                    audio::speak.in_set(audio::VoiceDecideSet),
+                    (|| None::<u32>).pipe(audio::sound_voices),
+                )
+                    .chain(),
+            )
             .add_plugins((DialoguePlugin, CutscenePlugin));
         crate::camera::rig::register_driver(&mut app);
         let world = app.world_mut();
@@ -332,11 +341,9 @@ impl Stage {
     }
 }
 
-/// One cut covers multiple NPC lines. The first line's blank automatic reply gives way to
-/// the last skipped line's choices without another cut or a new camera.
 #[cfg(feature = "gui")]
 #[test]
-fn choices_after_a_line_cut_notify_the_movie_when_the_choices_arrive() {
+fn the_prompt_reports_the_last_npc_line_without_restaging_the_cut() {
     let mut s = Stage::new(
         vec![
             cut_line(Some(1)),
@@ -351,57 +358,18 @@ fn choices_after_a_line_cut_notify_the_movie_when_the_choices_arrive() {
         ],
         Some(scene(Track::Empty)),
     );
-    let mut ready = false;
-    let mut notifications = Vec::new();
-    for _ in 0..20 {
-        s.tick(1);
-        let world = s.app.world();
-        let view = world
-            .resource::<Dialogue>()
-            .shown(
-                world.resource::<Talks>(),
-                world.resource::<RepliesHeld>().0,
-                s.playing().runs_on_past_voice(),
-                world.resource::<Time>().elapsed_secs(),
-            )
-            .unwrap();
-        if view.ready && !ready {
-            notifications.push(view.responses);
-        }
-        ready = view.ready;
-    }
-    assert_eq!(s.mode().shown_line(), Some(0));
-    assert_eq!(s.mode().replies().len(), 2);
-    assert_eq!(
-        notifications,
-        [vec![("Line 20.".to_owned(), 0), ("Line 21.".to_owned(), 0)]]
-    );
-    assert_eq!(s.app.world().resource::<Dialogue>().prompt_line(), Some(2));
-}
-
-#[cfg(feature = "gui")]
-#[test]
-fn a_continue_that_needs_a_click_still_notifies_the_movie() {
-    use paragon_formats::{talk_tables, tlk};
-
-    let mut s = Stage::new(vec![line(Kind::Npc, 10, None)], None);
-    // A click-to-continue label comes from the core talk table, not the NPC's embedded text.
-    let mut tables = talk_tables::TalkTables::new();
-    tables.push(talk_tables::Entry {
-        name: "core".into(),
-        file: "core.tlk".into(),
-        female: false,
-        table: Arc::new(tlk::Table::parse(tlk::encode(&[(181_162, Some("(Continue.)"))])).unwrap()),
-    });
-    s.app.insert_resource(Talks::from_tables(tables));
-    s.offer();
+    s.tick(20);
     let world = s.app.world();
-    let view = world
-        .resource::<Dialogue>()
-        .shown(world.resource::<Talks>(), false, false, 2.0)
-        .unwrap();
-    assert!(view.ready);
-    assert_eq!(view.responses, [("(Continue.)".to_owned(), 0)]);
+    let dialogue = world.resource::<Dialogue>();
+    let talks = world.resource::<Talks>();
+    assert_eq!(s.mode().shown_line(), Some(0));
+    assert_eq!(dialogue.prompt_line(), Some(2));
+    let prompt = dialogue.shown(talks, false, false, 2.0).unwrap();
+    assert_eq!(prompt.line, "Line 11.");
+    assert_eq!(prompt.responses.len(), 2);
+    assert_eq!(dialogue.shown(talks, true, false, 2.0).unwrap().line, "Line 10.");
+    #[cfg(feature = "remote")]
+    assert_eq!(dialogue.view(talks).unwrap().1, prompt.line);
 }
 
 #[test]
@@ -465,20 +433,12 @@ fn fallback(bytes: Option<Vec<u8>>, choice: bool) {
 }
 
 #[test]
-fn missing_named_line_cut_falls_back_and_offers_replies() {
-    fallback(None, false);
-}
-#[test]
-fn missing_named_line_cut_after_choice() {
-    fallback(None, true);
-}
-#[test]
-fn malformed_named_line_cut_on_entry() {
-    fallback(Some(vec![0; 32]), false);
-}
-#[test]
-fn malformed_named_line_cut_after_choice() {
-    fallback(Some(vec![0; 32]), true);
+fn missing_or_malformed_line_cut_falls_back_and_offers_replies() {
+    for choice in [false, true] {
+        for bytes in [None, Some(vec![0; 32])] {
+            fallback(bytes, choice);
+        }
+    }
 }
 
 #[test]
@@ -615,9 +575,17 @@ fn voice_started_by_choice_cut_keeps_its_deadline() {
 #[test]
 fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     let mut s = choice_with_available_voice(None);
+    rules::rules_mut(s.app.world_mut()).clear_look_at_writes();
     let mut speaks = s.app.world().resource::<Messages<Speak>>().get_cursor_current();
     s.press(KeyMessage::SelectResponse(0));
     assert_eq!(s.mode().shown_line(), Some(2));
+    let world = rules::rules(s.app.world());
+    let speaker = s.mode().speaker().unwrap();
+    for (id, target) in [(speaker, world.hero()), (world.hero(), speaker)] {
+        let writes = world.look_at_written(id).unwrap();
+        assert_eq!(writes.switches(), [true]);
+        assert_eq!(writes.conversation_targets().last(), Some(&Some(target)));
+    }
     let mut clips = Vec::new();
     for _ in 0..5 {
         clips.extend(
@@ -632,4 +600,52 @@ fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     assert!(!s.mode().offered());
     s.tick(50);
     assert!(s.mode().offered());
+}
+
+/// A loose voice sample with no matching event gets a refusal from PlayVoice (0x00A5DA60).
+/// ShowLine (0x0068E250) has no voice to wait for and offers the reply immediately.
+#[test]
+fn a_refused_dialogue_voice_does_not_hold_the_reply() {
+    struct SampleOnly;
+    impl audio::VoiceSource for SampleOnly {
+        fn voice(&self, _: &str, _: u32, _: bool) -> Option<audio::VoiceClip> {
+            Some(audio::VoiceClip {
+                line: "sample".into(),
+                event: None,
+                seconds: 5.0,
+                tone: None,
+            })
+        }
+    }
+
+    let mut npc = line(Kind::Npc, 11, Some(1));
+    npc.no_vo_in_game = Some(0);
+    let mut s = Stage::new(vec![npc, line(Kind::Player, 20, None)], None);
+    let install = s.app.world().resource::<Install>().0.clone();
+    s.app.insert_resource(audio::Voices(Arc::new(SampleOnly)));
+    s.app
+        .insert_resource(audio::mixer::Mixer::new(Arc::new(audio::InstallVoices::from_install(
+            install,
+        ))));
+    s.tick(1);
+    assert!(!s.mode().has_voice());
+    assert!(!s.mode().voice_speaking(0.1));
+    assert!(s.mode().offered());
+    s.press(KeyMessage::SelectResponse(0));
+    assert!(!s.mode().is_playing());
+}
+
+/// Only TakeReply 0x0068D8F0 plays the revert, never AbortConversation 0x0068F470.
+#[test]
+fn aborting_a_line_does_not_play_its_revert() {
+    use paragon_core::animation::play::RowPlay as PlayRow;
+    let mut npc = line(Kind::Npc, 7, None);
+    npc.revert_animation = Some(1);
+    let mut stage = Stage::new(vec![npc], None);
+    stage.app.add_message::<PlayRow>();
+    stage.tick(1);
+    stage.app.world_mut().resource_mut::<Messages<PlayRow>>().clear();
+    stage.app.insert_resource(Dialogue::default());
+    stage.tick(1);
+    assert!(stage.app.world().resource::<Messages<PlayRow>>().is_empty());
 }

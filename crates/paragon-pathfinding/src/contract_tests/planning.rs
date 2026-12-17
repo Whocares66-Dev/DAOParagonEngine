@@ -5,7 +5,7 @@
 //! 0x00A533C0).
 
 use super::*;
-use crate::pathfinder::{Coarse, ESTIMATE_WEIGHT, SUPER_MASK_OVER, SUPER_MIDPOINT_OVER, coarse_astar};
+use crate::pathfinder::coarse_astar;
 
 /// The strip's long walk on `n` second-level blocks: (1, 1) to (1, 8n - 3).
 fn strip_goal(n: i32) -> (i32, i32) {
@@ -19,7 +19,7 @@ fn astar(
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     estimate: impl Fn((u32, u8)) -> f32,
 ) -> Option<Vec<(u32, u8)>> {
-    coarse_astar(s, g, edges, step, estimate, None, &Clock::default())
+    coarse_astar(s, g, edges, step, estimate, None)
 }
 
 /// When a search is set up, the pathfinder shall answer by its ends: no route without a region or a route, the cell
@@ -77,20 +77,6 @@ fn a_searchs_setup_answers_by_its_ends_regions_and_levels() {
     }
     let g = three();
     assert!(g.region_of(12, 12).is_none());
-    assert!(matches!(g.coarse_route((2, 1), (12, 12)), Coarse::Nowhere));
-    assert!(matches!(g.coarse_route((1, 1), (3, 3)), Coarse::Same));
-    assert!(matches!(
-        no_first_route().coarse_route((2, 1), (2, 13)),
-        Coarse::Nowhere
-    ));
-    assert!(matches!(
-        no_second_route().coarse_route((1, 1), strip_goal(8)),
-        Coarse::Nowhere
-    ));
-    assert!(
-        matches!(one_level().coarse_route((1, 1), strip_goal(8)), Coarse::Route(_)),
-        "the first level alone has one"
-    );
     let found = g.search_route((1, 1), (3, 3), Mover::default()).expect("a search");
     assert!(found.complete && found.cells.last() == Some(&(3, 3)));
     assert!(
@@ -105,24 +91,13 @@ fn a_searchs_setup_answers_by_its_ends_regions_and_levels() {
 /// 0x00A464D0]
 #[test]
 fn a_second_level_route_over_five_nodes_keeps_the_first_level_to_its_corridor() {
-    struct Corridor {
-        name: &'static str,
-        blocks: i32,
-        kept: bool,
-    }
-    let at = SUPER_MASK_OVER as i32;
-    #[rustfmt::skip]
-    let rows = [
-        Corridor { name: "4 nodes: the cheaper lower chain", blocks: 4, kept: false },
-        Corridor { name: "exactly 5: free", blocks: at, kept: false },
-        Corridor { name: "6: kept to the upper chain", blocks: at + 1, kept: true },
-        Corridor { name: "8: kept", blocks: 8, kept: true },
-    ];
-    for row in rows {
-        let Coarse::Route(cells) = strip(row.blocks).coarse_route((1, 1), strip_goal(row.blocks)) else {
-            panic!("{}: a route", row.name);
-        };
-        assert_eq!(cells.iter().all(|c| c.0 < 4), row.kept, "{}: {cells:?}", row.name);
+    for (n, confined) in [(4, false), (5, false), (6, true), (8, true)] {
+        let nodes = strip(n).planned_nodes((1, 1), strip_goal(n));
+        assert_eq!(
+            nodes.iter().all(|&(b, _)| b < 2 * n as u32),
+            confined,
+            "{n} super nodes: {nodes:?}"
+        );
     }
     let g = strip(8);
     let (a, b) = (
@@ -134,18 +109,13 @@ fn a_second_level_route_over_five_nodes_keeps_the_first_level_to_its_corridor() 
         .expect("a super route");
     assert_eq!(route.len(), 8, "one node a second-level block");
     assert!(route.iter().all(|&(_, e)| e == 0), "the upper entrances");
-    let Coarse::Route(cells) = g.coarse_route((1, 1), strip_goal(8)) else {
-        panic!("a route")
-    };
-    assert_eq!(cells.len(), 16);
+    assert_eq!(g.planned_nodes((1, 1), strip_goal(8)), upper(0..=15));
     let mut one = g;
     Arc::make_mut(&mut one.levels).truncate(1);
-    let Coarse::Route(free) = one.coarse_route((1, 1), strip_goal(8)) else {
-        panic!("a route")
-    };
+    let free = one.planned_nodes((1, 1), strip_goal(8));
     assert!(
-        free.iter().any(|c| c.0 >= 4),
-        "one level: no corridor, the lower chain {free:?}"
+        free.iter().any(|&(b, _)| b >= 16),
+        "one level takes the lower chain {free:?}"
     );
 }
 
@@ -157,11 +127,15 @@ fn a_second_level_route_over_25_nodes_is_planned_to_its_middle() {
     let n = 30;
     let (start, goal) = ((1, 1), strip_goal(n));
     let g = strip(n);
-    let Coarse::Midway(cells) = g.coarse_route(start, goal) else {
-        panic!("a plan to the middle");
-    };
-    // The route is goal first, so its index 15 of 30 is second-level block 14: block 28 of the upper row under it.
-    assert_eq!(cells.last(), Some(&(1, 4 * 28 + 2)));
+    // A 25-node plan reaches block 49. At 26 the goal-first midpoint
+    // is super block 12, whose first child is block 24.
+    for (blocks, last) in [(25, 49), (26, 24), (30, 28)] {
+        assert_eq!(
+            strip(blocks).planned_nodes(start, strip_goal(blocks)),
+            upper(0..=last),
+            "{blocks} blocks"
+        );
+    }
     assert_eq!(g.find_child_entrance((14, 0), 0), Some((block_at(&g, 28, 0), 0)));
     assert_eq!(g.find_child_entrance((14, 1), 0), Some((block_at(&g, 28, 1), 0)));
     let found = g.search_route(start, goal, Mover::default()).expect("a search");
@@ -172,22 +146,11 @@ fn a_second_level_route_over_25_nodes_is_planned_to_its_middle() {
         "asked again there, it reaches the goal"
     );
     assert!(found.cells.contains(&(1, 4 * 28 + 2)));
-    assert!(
-        matches!(
-            strip(SUPER_MIDPOINT_OVER as i32).coarse_route((1, 1), strip_goal(25)),
-            Coarse::Route(_)
-        ),
-        "25 planned whole"
-    );
     let mut cut = strip(n);
     for block in [28, 29] {
         Arc::make_mut(&mut cut.levels)[0].blocks[block][0].parent = 1;
     }
     assert_eq!(cut.find_child_entrance((14, 0), 0), None);
-    assert!(
-        matches!(cut.coarse_route(start, goal), Coarse::Nowhere),
-        "no child entrance at the middle: no route"
-    );
     assert!(cut.search_route(start, goal, Mover::default()).is_none());
 }
 
@@ -286,7 +249,7 @@ fn a_search_out_of_time_gives_up() {
         g.search_route((2, 1), (2, 23), Mover::default())
             .is_some_and(|f| f.complete)
     );
-    let flat = open_of(25);
+    let flat = single_region(open_of(25));
     let short = flat.search_route((2, 1), (2, 23), spent).expect("a search");
     assert!(
         !short.complete && short.barred.is_none(),
@@ -303,26 +266,24 @@ fn a_search_out_of_time_gives_up() {
 /// 0x00A53451, 0x00A535C5-0x00A535D0]
 #[test]
 fn a_coarse_search_stops_at_the_first_look_past_its_limit() {
-    use std::sync::atomic::{AtomicU64, Ordering};
     struct Limit {
         name: &'static str,
         budget: Option<f32>,
         reaches: bool,
     }
-    // The clock reads one second later at each look: S's neighbour A at 1 s, A's S (closed) at 2 s, G at 3 s.
+    // Each look is one look's time later: S's neighbour A at 1, A's S (closed) at 2, G at 3.
+    let looks = |n: f64| Some((n * crate::stopwatch::SECONDS_PER_LOOK) as f32);
     #[rustfmt::skip]
     let rows = [
         Limit { name: "no limit", budget: None, reaches: true },
-        Limit { name: "3 s is not under 3 s elapsed", budget: Some(3.0), reaches: true },
-        Limit { name: "out at G's look", budget: Some(2.0), reaches: false },
-        Limit { name: "out at the closed S's look", budget: Some(1.0), reaches: false },
-        Limit { name: "out at the first look", budget: Some(0.5), reaches: false },
+        Limit { name: "not under 3 looks' time at G's look", budget: looks(3.5), reaches: true },
+        Limit { name: "out at G's look", budget: looks(2.5), reaches: false },
+        Limit { name: "out at the closed S's look", budget: looks(1.5), reaches: false },
+        Limit { name: "out at the first look", budget: looks(0.5), reaches: false },
         Limit { name: "a NaN limit", budget: Some(f32::NAN), reaches: true },
     ];
     let (s, a, g) = ((0, 0), (1, 0), (2, 0));
     for row in rows {
-        let ticks = Arc::new(AtomicU64::new(0));
-        let clock = Clock::new(move || ticks.fetch_add(1, Ordering::SeqCst) as f64);
         let route = coarse_astar(
             s,
             g,
@@ -330,7 +291,6 @@ fn a_coarse_search_stops_at_the_first_look_past_its_limit() {
             |_, _| 1.0,
             |_| 0.0,
             row.budget,
-            &clock,
         );
         assert_eq!(route, row.reaches.then(|| vec![s, a, g]), "{}", row.name);
     }
@@ -341,8 +301,6 @@ fn a_coarse_search_stops_at_the_first_look_past_its_limit() {
 /// 0x00A53394, 0x00A5339F; HeapPush 0x00A53200]
 #[test]
 fn a_coarse_route_is_the_weighted_a_stars() {
-    assert_eq!(ESTIMATE_WEIGHT, f64::from(1.2f32));
-    assert_ne!(ESTIMATE_WEIGHT, 1.2, "the float 1.2 widened, not the double");
     let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
     // Through A 11, through B 11.5: unweighted A would go first; at 1.2 B does, and G comes out through it.
     let weighed = astar(
@@ -376,7 +334,9 @@ fn a_coarse_route_is_the_weighted_a_stars() {
         |_| 0.0,
     );
     assert_eq!(summed, Some(vec![s, g]), "S, A, B, G costs 3: the direct 2.5");
-    let widened = astar(
+    // HeapSiftUp calls IsWorse at 0x00A52C58. Both bounds (0x00A52360, 0x00A5237A) round to f at this
+    // magnitude. The strict tests at 0x00A52383 and 0x00A52390 skip the g comparison, so A stays on top.
+    let large_tie = astar(
         (s, g),
         |n| if n == s { vec![a, b] } else { vec![g] },
         |x, y| match (x, y) {
@@ -387,9 +347,9 @@ fn a_coarse_route_is_the_weighted_a_stars() {
         |n| if n == a { 50000.0 } else { 0.0 },
     );
     assert_eq!(
-        widened,
-        Some(vec![s, b, g]),
-        "A's f 60000.00390625 as a float ties B's: the larger g, B's"
+        large_tie,
+        Some(vec![s, a, g]),
+        "at f = 60000.00390625 the tolerance rounds away and A was pushed first"
     );
     let tied = astar(
         (s, g),

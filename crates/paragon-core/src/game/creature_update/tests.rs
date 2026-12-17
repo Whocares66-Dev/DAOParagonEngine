@@ -1,7 +1,6 @@
 use super::ambient::{AMBIENT_ENABLED, AMBIENT_RANGE_SQUARED, AMBIENT_RUNNING, AMBIENT_SPAWNSTART, TABLE_AMBIENT};
 use super::effects::{FLAG_EQUIPMENT_LOCK_SHIFT, FLAG_QUICKBAR_LOCK_SHIFT};
 use super::events::ROAM_CHECK_MS;
-use super::movement_sound::{RUSTLE_BASE, RUSTLE_DRAWS, RUSTLE_STEP};
 use super::*;
 use crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED;
 use crate::game::commands::Location;
@@ -9,7 +8,6 @@ use crate::game::effects::{EffectData, FLAG_DISABLE_INPUT};
 use crate::game::party::membership::{in_party, set_follower_state};
 use crate::game::party::selection::take_input_group_refreshes;
 use crate::gui::GameMode;
-use crate::input::modes::InputModes;
 use crate::input::tables::Group;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -202,28 +200,25 @@ fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlle
     assert_eq!(take_input_group_refreshes(&mut w), [hero]);
 }
 
-/// 0x006BBEAF-0x006BBED1: one link whose first object is another creature: summoned, no id.
+/// RefreshPoolMemberState (0x006BBCB0, 0x006BBE7E..0x006BBED3) distinguishes
+/// the summoner from the summoned creature by object 0 of a lone link.
 #[test]
-fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_another_is_summoned() {
-    let (mut w, hero, other) = pool_world();
-    w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
-    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
-    assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(1));
-    assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
-}
-
-/// 0x006BBE7E-0x006BBED3: one link whose first object is the creature itself: not summoned, the link's second
-/// object.
-#[test]
-fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_itself_names_its_summon() {
-    let (mut w, hero, other) = pool_world();
-    w.effects_mut(hero).unwrap().push(link(1, vec![hero, other]));
-    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
-    assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
-    assert_eq!(
-        attribute(&w, hero, "creature.summon_link.summoned_creature"),
-        Some(other as i32)
-    );
+fn a_single_summon_link_identifies_the_hero_role_and_partner() {
+    for summoner in [true, false] {
+        let (mut w, hero, other) = pool_world();
+        let (pair, summoned, partner) = if summoner {
+            (vec![hero, other], 0, other as i32)
+        } else {
+            (vec![other, hero], 1, -1)
+        };
+        w.effects_mut(hero).unwrap().push(link(1, pair));
+        refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(summoned));
+        assert_eq!(
+            attribute(&w, hero, "creature.summon_link.summoned_creature"),
+            Some(partner)
+        );
+    }
 }
 
 /// 0x006BBE47 and 0x006BBE55: no link, or two, give 0 and -1.
@@ -373,22 +368,20 @@ fn roam_timers(w: &World, c: u32) -> (f32, bool) {
     (t.roam_ms, t.roam_out)
 }
 
-/// `CheckRoamDistance` (0x006A2D30): a radius of 0 (0x006A2D62 `JNP`) skips everything, the timer's count included.
+/// CheckRoamDistance (0x006A2D30) stops the clock at radius zero, checks strictly
+/// past two seconds, and suppresses repeated events while a return is pending.
 #[test]
-fn check_roam_distance_0x006a2d30_a_zero_radius_does_nothing() {
-    let (mut w, c) = roamer(0.0, Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), 5000.0, false);
-    check_roam_distance(&mut w, c, 100.0);
-    assert_eq!(roam_timers(&w, c), (5000.0, false));
-    assert_eq!(w.queue_len(), 0);
-}
-
-/// The timer must be past 2,000 ms (0x006A2D68 `CMP 0x7d0 / JLE`): at 2,000 it only counts the update.
-#[test]
-fn check_roam_distance_0x006a2d30_a_timer_not_past_2000_only_counts() {
-    let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), ROAM_CHECK_MS, false);
-    check_roam_distance(&mut w, c, 100.0);
-    assert_eq!(roam_timers(&w, c), (ROAM_CHECK_MS + 100.0, false));
-    assert_eq!(w.queue_len(), 0);
+fn a_far_roamer_waits_for_a_check_and_only_reports_once() {
+    for (radius, x, elapsed, pending, after) in [
+        (0.0, 100.0, 5000.0, false, 5000.0),
+        (5.0, 100.0, 2000.0, false, 2100.0),
+        (5.0, 10.0, 2001.0, true, 100.0),
+    ] {
+        let (mut w, c) = roamer(radius, Vec3::ZERO, Vec3::new(x, 0.0, 0.0), elapsed, pending);
+        check_roam_distance(&mut w, c, 100.0);
+        assert_eq!(roam_timers(&w, c), (after, pending), "radius {radius}, time {elapsed}");
+        assert_eq!(w.queue_len(), 0);
+    }
 }
 
 /// Beyond the radius with the flag clear: ROAM_DIST_EXCEEDED (0x61) queued at once to the creature
@@ -405,15 +398,6 @@ fn check_roam_distance_0x006a2d30_beyond_the_radius_queues_the_event_and_sets_th
         (q.event.kind, q.event.creator, q.event.target),
         (ROAM_DIST_EXCEEDED, OBJECT_INVALID, OBJECT_INVALID)
     );
-    assert_eq!(w.queue_len(), 0);
-}
-
-/// Beyond the radius with the flag already set: nothing queued, the flag stays.
-#[test]
-fn check_roam_distance_0x006a2d30_beyond_with_the_flag_set_queues_nothing() {
-    let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), ROAM_CHECK_MS + 1.0, true);
-    check_roam_distance(&mut w, c, 100.0);
-    assert!(roam_timers(&w, c).1);
     assert_eq!(w.queue_len(), 0);
 }
 
@@ -496,112 +480,6 @@ fn init_members_0x006b4070_begins_the_rustle_and_marks_the_effects_dirty() {
     assert!(UpdateTimers::default().effects_dirty);
 }
 
-/// The table's answer in these tests: row 2 has a sound, others none.
-fn vegetation_sound(row: i32) -> Option<String> {
-    (row == 2).then(|| format!("veg/{row}"))
-}
-
-/// `UpdateVegetationSound` (0x006A5510): a refused movement sound (0x006A5557 `JZ`) ends the call with nothing
-/// renewed and no `rand()` drawn.
-#[test]
-fn update_vegetation_sound_0x006a5510_a_refused_movement_sound_does_nothing() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    let at = Vec3::new(5.0, 0.0, 0.0);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, false, vegetation_sound),
-        None
-    );
-    assert_eq!(r, fresh_rustle());
-    assert_eq!(random, before);
-}
-
-/// The squared 3-D distance must be strictly above the threshold (0x006A55C9): equal, under or unordered ends the
-/// call; a height alone counts.
-#[test]
-fn update_vegetation_sound_0x006a5510_needs_the_squared_3d_distance_past_the_threshold() {
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    for at in [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.5, 0.5, 0.0),
-        Vec3::new(f32::NAN, 0.0, 0.0),
-    ] {
-        let mut r = fresh_rustle();
-        assert_eq!(
-            update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound),
-            None
-        );
-        assert_eq!(r, fresh_rustle());
-    }
-    assert_eq!(random, before);
-    // 0.9 m along and 0.5 m up: 1.06 squared, past 1.0.
-    let mut r = fresh_rustle();
-    let at = Vec3::new(0.9, 0.0, 0.5);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
-        Some("veg/2")
-    );
-}
-
-/// A row of 0 or less (0x006A55DA `JLE`) ends the call with nothing renewed and no draw; the next step into
-/// vegetation rustles.
-#[test]
-fn update_vegetation_sound_0x006a5510_a_row_of_0_or_less_renews_nothing() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    let at = Vec3::new(5.0, 0.0, 0.0);
-    for row in [0, -1] {
-        assert_eq!(
-            update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound),
-            None
-        );
-    }
-    assert_eq!(r, fresh_rustle());
-    assert_eq!(random, before);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
-        Some("veg/2")
-    );
-}
-
-/// Past the gates the row is looked up (0x006A5629) and its event answered to be played at the creature
-/// (0x006A5644).
-#[test]
-fn update_vegetation_sound_0x006a5510_looks_the_row_up_and_answers_its_sound() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let mut asked = None;
-    let path = update_vegetation_sound(&mut r, Vec3::new(5.0, 0.0, 0.0), 3, &mut random, true, |row| {
-        asked = Some(row);
-        Some("veg/three".to_owned())
-    });
-    assert_eq!(asked, Some(3));
-    assert_eq!(path.as_deref(), Some("veg/three"));
-}
-
-/// Past the gates the place and the threshold are renewed with one `rand()` (0x006A5655), `0.8 + 0.004 * (rand() %
-/// 100)`, whether or not the table had a sound for the row.
-#[test]
-fn update_vegetation_sound_0x006a5510_renews_with_one_draw_sound_or_not() {
-    for row in [2, 3] {
-        let mut r = fresh_rustle();
-        let mut random = crate::random::Randoms::default();
-        let mut expected = random;
-        let draw = expected.crt_rand();
-        let at = Vec3::new(5.0, 0.0, 1.0);
-        let path = update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound);
-        assert_eq!(path.is_some(), row == 2);
-        assert_eq!(random, expected, "exactly one draw");
-        assert_eq!(r.last, at);
-        let threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
-        assert_eq!(r.threshold, threshold);
-        assert!((0.8..1.2).contains(&r.threshold));
-    }
-}
-
 #[test]
 fn a_statue_a_non_combatant_or_a_creature_in_no_level_list_runs_nothing() {
     let (mut w, c) = setup();
@@ -636,55 +514,26 @@ const ALL_MODES: [GameMode; 14] = {
     ]
 };
 
-/// `Audio::ShouldPlayMovementSound` 0x007C4A80: a size other than Medium or Small (0x007C4A96's `JNZ` to answer 1)
-/// plays whatever the model level and the mode.
+/// ShouldPlayMovementSound (0x007C4A80) quiets Medium and Small creatures at
+/// model level 3 except in a conversation or cutscene.
 #[test]
-fn a_creature_neither_medium_nor_small_always_plays_its_movement_sounds() {
-    for size in ["Large", "Huge", ""] {
-        for level in [
-            crate::rendering::model_lod_level::NO_MODEL_LEVEL,
-            0,
-            1,
-            2,
-            MOVEMENT_SOUND_QUIET_LEVEL,
-        ] {
-            for mode in ALL_MODES {
-                assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
+fn movement_sounds_depend_on_size_level_and_mode() {
+    for (sizes, levels, always) in [
+        (&["Large", "Huge", ""][..], &[-1, 0, 1, 2, 3][..], true),
+        (&["Medium", "Small"], &[-1, 0, 1, 2, 4], true),
+        (&["Medium", "Small"], &[3], false),
+    ] {
+        for &size in sizes {
+            for &level in levels {
+                for mode in ALL_MODES {
+                    let plays = always || matches!(mode, GameMode::Dialog | GameMode::Cutscene);
+                    assert_eq!(
+                        should_play_movement_sound(size, level, mode),
+                        plays,
+                        "{size} {level} {mode:?}"
+                    );
+                }
             }
-        }
-    }
-}
-
-/// 0x007C4AA3: a Medium or Small creature at any model level but 3, no model's -1 too, plays in every mode.
-#[test]
-fn a_medium_or_small_creature_off_the_quiet_level_always_plays() {
-    for size in ["Medium", "Small"] {
-        for level in [
-            crate::rendering::model_lod_level::NO_MODEL_LEVEL,
-            0,
-            1,
-            2,
-            MOVEMENT_SOUND_QUIET_LEVEL + 1,
-        ] {
-            for mode in ALL_MODES {
-                assert!(should_play_movement_sound(size, level, mode), "{size} {level} {mode:?}");
-            }
-        }
-    }
-}
-
-/// 0x007C4AB7 and 0x007C4AC7: at level 3 a Medium or Small creature plays only in a cutscene (5) or a conversation
-/// (4); every other mode, `GM_INVALID` included, answers false (0x007C4ACC).
-#[test]
-fn a_far_medium_or_small_creature_plays_only_in_dialogue_and_cutscenes() {
-    use GameMode::{Cutscene, Dialog};
-    for size in ["Medium", "Small"] {
-        for mode in ALL_MODES {
-            assert_eq!(
-                should_play_movement_sound(size, MOVEMENT_SOUND_QUIET_LEVEL, mode),
-                matches!(mode, Dialog | Cutscene),
-                "{size} {mode:?}"
-            );
         }
     }
 }
@@ -715,8 +564,9 @@ fn with_flags(w: &mut World, id: u32, flags: i32) {
 }
 
 /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).
-fn groups(w: &World, data: Option<&dyn crate::world::game::Data>, id: u32, modes: &mut InputModes) -> (bool, bool) {
-    refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id, modes);
+fn groups(w: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) -> (bool, bool) {
+    refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id);
+    let modes = &w.input().modes;
     (
         modes.is_pushed(Group::EffectDisableInput),
         modes.is_pushed(Group::EffectDisableMovement),
@@ -742,12 +592,12 @@ fn refresh_input_effect_groups_0x0069f200_pushes_each_group_by_its_flag() {
     ] {
         let (mut w, c) = setup();
         with_flags(&mut w, c, flags);
-        let mut modes = InputModes::default();
         if pushed_before {
+            let modes = &mut w.input_mut().modes;
             modes.push(Group::EffectDisableInput);
             modes.push(Group::EffectDisableMovement);
         }
-        assert_eq!(groups(&w, None, c, &mut modes), pushed, "flags {flags:#x}");
+        assert_eq!(groups(&mut w, None, c), pushed, "flags {flags:#x}");
     }
 }
 
@@ -768,9 +618,9 @@ fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and
     let (mut w, c) = setup();
     with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
     let data = default_flags(FLAG_DISABLE_INPUT);
-    assert_eq!(groups(&w, Some(&data), c, &mut InputModes::default()), (true, true));
+    assert_eq!(groups(&mut w, Some(&data), c), (true, true));
     w.effects_mut(c).unwrap()[0].invalid = true;
-    assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
+    assert_eq!(groups(&mut w, None, c), (false, false));
 }
 
 /// 0x0069F24A, 0x0069F281: a refresh for another creature replaces the groups by its flags: what the first pushed
@@ -781,9 +631,8 @@ fn refresh_input_effect_groups_0x0069f200_a_later_refresh_replaces_the_groups() 
     let hero = w.hero();
     with_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
     with_flags(&mut w, hero, FLAG_MOVEMENT_DISABLED);
-    let mut modes = InputModes::default();
-    assert_eq!(groups(&w, None, c, &mut modes), (true, true));
-    assert_eq!(groups(&w, None, hero, &mut modes), (false, true));
+    assert_eq!(groups(&mut w, None, c), (true, true));
+    assert_eq!(groups(&mut w, None, hero), (false, true));
 }
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) runs on events, not each frame: from `SetSelection`
@@ -877,53 +726,35 @@ fn update_movement_sound_state_0x006ad8f0_zeroes_the_gait_standing_or_stopping()
     }
 }
 
-/// 0x006AD91B: states 1 and 4 take the frame's seconds off the gait and keep a result of 0 or more, 0 itself
-/// included.
+/// UpdateMovementSoundState (0x006AD8F0) fades the gait down when walking or
+/// turning and up when running. An unordered result passes both limits.
 #[test]
-fn update_movement_sound_state_0x006ad8f0_walking_or_turning_runs_the_gait_down() {
-    for state in [1, 4] {
-        assert_eq!(movement_sound_gait(state, 0.75, 0.25), 0.5, "state {state}");
-        assert_eq!(movement_sound_gait(state, 0.25, 0.25), 0.0, "state {state}: 0 is kept");
-        assert_eq!(
-            movement_sound_gait(state, 0.5, 0.0),
-            0.5,
-            "state {state}: no time, no change"
-        );
-    }
-}
-
-/// 0x006AD93B: in states 1 and 4 a result below 0 (C0 and C3 clear, the `JNZ` not taken) is stored as 0 at
-/// 0x006AD940; a NaN result sets C0, C2 and C3, the `JNZ` is taken and the NaN stored at 0x006AD92D is kept.
-#[test]
-fn update_movement_sound_state_0x006ad8f0_walking_or_turning_floors_the_gait_at_0_but_keeps_a_nan() {
-    for state in [1, 4] {
-        assert_eq!(movement_sound_gait(state, 0.25, 0.75), 0.0, "state {state}");
-        assert_eq!(
-            movement_sound_gait(state, -1.0, 0.0),
-            0.0,
-            "state {state}: a negative gait too"
-        );
+fn movement_sound_gait_clamps_at_the_end_of_each_fade_and_preserves_nan() {
+    let walking = [
+        (0.75, 0.25, 0.5),
+        (0.25, 0.25, 0.0),
+        (0.5, 0.0, 0.5),
+        (0.25, 0.75, 0.0),
+        (-1.0, 0.0, 0.0),
+    ];
+    let running = [
+        (0.25, 0.25, 0.5),
+        (0.75, 0.25, 1.0),
+        (0.0, 0.5, 0.5),
+        (0.75, 0.5, 1.0),
+        (2.0, 0.0, 1.0),
+    ];
+    for (state, cases) in [(1, walking), (4, walking), (2, running)] {
+        for (gait, dt, expected) in cases {
+            assert_eq!(
+                movement_sound_gait(state, gait, dt),
+                expected,
+                "state {state}, gait {gait}, dt {dt}"
+            );
+        }
         assert!(movement_sound_gait(state, f32::NAN, 0.25).is_nan(), "state {state}");
         assert!(movement_sound_gait(state, 0.5, f32::NAN).is_nan(), "state {state}");
     }
-}
-
-/// 0x006AD956: state 2 adds the frame's seconds to the gait and keeps a sum of at most 1, 1 itself included.
-#[test]
-fn update_movement_sound_state_0x006ad8f0_running_builds_the_gait_up() {
-    assert_eq!(movement_sound_gait(2, 0.25, 0.25), 0.5);
-    assert_eq!(movement_sound_gait(2, 0.75, 0.25), 1.0, "1 is kept");
-    assert_eq!(movement_sound_gait(2, 0.0, 0.5), 0.5);
-}
-
-/// 0x006AD976: state 2 stores 1 for a sum strictly above 1 (C0 alone set, `JNP` taken); a NaN sum (C0, C2 and C3
-/// set, the parity even) is kept.
-#[test]
-fn update_movement_sound_state_0x006ad8f0_running_caps_the_gait_at_1_but_keeps_a_nan() {
-    assert_eq!(movement_sound_gait(2, 0.75, 0.5), 1.0);
-    assert_eq!(movement_sound_gait(2, 2.0, 0.0), 1.0, "a gait above 1 too");
-    assert!(movement_sound_gait(2, f32::NAN, 0.25).is_nan());
-    assert!(movement_sound_gait(2, 0.5, f32::NAN).is_nan());
 }
 
 /// 0x006AD912: a state byte above 4 skips the switch and leaves the gait, a NaN or one out of 0 to 1 included.
@@ -997,39 +828,28 @@ fn idle_of(w: &World, data: &crate::test_support::TableRows, c: u32) -> Option<i
     ambient_idle_row(w, data, c, &|_| true, &|r| r + 1)
 }
 
-/// 0x006A2701 `TEST AL, 0x1` and 0x006A2709 `TEST AL, 0x2`: ENABLED and SPAWNSTART both, or no idle.
+/// ChooseAmbientIdle (0x006A26D0) requires both flags and a positive, readable
+/// pattern. Its Action0 is truncated to the row number.
 #[test]
-fn choose_ambient_idle_0x006a26d0_needs_enabled_and_spawnstart() {
-    let data = action0(800.0);
-    for (state, idle) in [
-        (0, None),
-        (AMBIENT_ENABLED, None),
-        (AMBIENT_SPAWNSTART, None),
-        (AMBIENT_ENABLED | AMBIENT_SPAWNSTART, Some(800)),
+fn ambient_idle_requires_an_enabled_spawn_start_with_a_readable_pattern() {
+    let both = AMBIENT_ENABLED | AMBIENT_SPAWNSTART;
+    for (state, pattern, action, expected) in [
+        (0, 5, 800.0, None),
+        (AMBIENT_ENABLED, 5, 800.0, None),
+        (AMBIENT_SPAWNSTART, 5, 800.0, None),
+        (both, 5, 800.0, Some(800)),
+        (both, 0, 800.0, None),
+        (both, -5, 800.0, None),
+        (both, 5, 800.9, Some(800)),
+        (both, 6, 800.0, None),
     ] {
-        let (w, c) = ambient_creature(state, 5);
-        assert_eq!(idle_of(&w, &data, c), idle, "state {state:#x}");
+        let (w, c) = ambient_creature(state, pattern);
+        assert_eq!(
+            idle_of(&w, &action0(action), c),
+            expected,
+            "state {state:#x}, pattern {pattern}, row {action}"
+        );
     }
-}
-
-/// 0x006A272F `TEST EAX, EAX; JLE`: a pattern of 0 or below gives no idle.
-#[test]
-fn choose_ambient_idle_0x006a26d0_needs_a_pattern_above_0() {
-    let data = action0(800.0);
-    for pattern in [0, -5] {
-        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, pattern);
-        assert_eq!(idle_of(&w, &data, c), None, "pattern {pattern}");
-    }
-}
-
-/// 0x006A2748 (table 0xAA, `Action0`), 0x006A2752 `CMP AL, 1; JNZ`, 0x006A275A `_ftol2_sse`: the pattern's row,
-/// truncated toward zero; a pattern with no row gives no idle.
-#[test]
-fn choose_ambient_idle_0x006a26d0_reads_action0_truncated() {
-    let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
-    assert_eq!(idle_of(&w, &action0(800.9), c), Some(800));
-    let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 6);
-    assert_eq!(idle_of(&w, &action0(800.0), c), None);
 }
 
 /// 0x006A2761 `TEST ESI, ESI; JL`: a negative row gives no idle, before any loop test or TransitionTo; -0.5
@@ -1058,7 +878,7 @@ fn choose_ambient_idle_0x006a26d0_a_looping_row_is_set_as_it_is() {
 }
 
 /// 0x006A2774 `CMP EDI, 5; JGE`: TransitionTo is followed to the first looping row, five steps at most; with none
-/// looping the row after the fifth step is set.
+/// looping, SetNextAnimation (0x006956D0) rejects the row reached after step five.
 #[test]
 fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
     let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
@@ -1068,10 +888,10 @@ fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
     assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 805, &next), Some(805));
     assert_eq!(
         ambient_idle_row(&w, &data, c, &|r| r == 806, &next),
-        Some(805),
+        None,
         "five steps, no sixth"
     );
-    assert_eq!(ambient_idle_row(&w, &data, c, &|_| false, &next), Some(805));
+    assert_eq!(ambient_idle_row(&w, &data, c, &|_| false, &next), None);
 }
 
 /// 0x006A2793 `TEST ESI, ESI; JZ`: a row of 0 at the end is not set.
@@ -1172,35 +992,35 @@ fn find_member_within_range_2d_0x00630120_answers_the_first_in_party_order() {
     );
 }
 
-/// 0x006301A2-0x006301B6: the distance is x and y alone; a member far above the place is within range.
+/// FindMemberWithinRange2D (0x00630120) tests x and y alone against a strict
+/// squared distance. Members exactly 50 m away are skipped for an ambient query.
 #[test]
-fn find_member_within_range_2d_0x00630120_the_height_does_not_count() {
-    let (mut w, _) = setup();
-    let m = party_at(&mut w, &[Vec3::new(30.0, 30.0, 1000.0)]);
-    assert_eq!(
-        member_within_range_2d(&w, Vec3::new(0.0, 0.0, -500.0), AMBIENT_RANGE_SQUARED),
-        Some(m[0])
-    );
-}
-
-/// 0x006301C0 `FCOMPP; TEST AH, 0x41; JZ`: only a sum strictly below the range is within; a member exactly at it is
-/// passed over for the next.
-#[test]
-fn find_member_within_range_2d_0x00630120_the_range_is_strict() {
-    let (mut w, _) = setup();
-    let m = party_at(&mut w, &[Vec3::new(30.0, 40.0, 0.0), Vec3::new(0.0, 49.0, 0.0)]);
-    assert_eq!(
-        member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
-        Some(m[1])
-    );
-}
-
-/// 0x0063021E-0x0063022A: with no member within range the answer is none (0xFFFFFFFF, false).
-#[test]
-fn find_member_within_range_2d_0x00630120_answers_none_with_no_member_near() {
-    let (mut w, _) = setup();
-    party_at(&mut w, &[Vec3::new(60.0, 0.0, 0.0), Vec3::new(0.0, -51.0, 0.0)]);
-    assert_eq!(member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED), None);
+fn the_ambient_member_search_ignores_height_and_excludes_the_boundary() {
+    for (origin, places, index) in [
+        (
+            Vec3::new(0.0, 0.0, -500.0),
+            vec![Vec3::new(30.0, 30.0, 1000.0)],
+            Some(0),
+        ),
+        (
+            Vec3::ZERO,
+            vec![Vec3::new(30.0, 40.0, 0.0), Vec3::new(0.0, 49.0, 0.0)],
+            Some(1),
+        ),
+        (
+            Vec3::ZERO,
+            vec![Vec3::new(60.0, 0.0, 0.0), Vec3::new(0.0, -51.0, 0.0)],
+            None,
+        ),
+    ] {
+        let (mut w, _) = setup();
+        let members = party_at(&mut w, &places);
+        assert_eq!(
+            member_within_range_2d(&w, origin, AMBIENT_RANGE_SQUARED),
+            index.map(|i| members[i]),
+            "{places:?}"
+        );
+    }
 }
 
 /// 0x00630187-0x006301CA: the distance is the only test; a dead member in another area is still found.
@@ -1321,14 +1141,48 @@ fn box_selection_replaces_the_previous_controllers_effect_input_groups() {
         mark_effects_dirty(&mut w, id);
         refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);
     }
-    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    for id in take_input_group_refreshes(&mut w) {
+        refresh_input_effect_groups(&mut w, &crate::game::NO_TABLES, id);
+    }
     assert!(w.input().modes.is_pushed(Group::EffectDisableMovement));
     assert!(!w.input().modes.allows_input(MoveCharacterForward));
     assert!(set_selection_list(&mut w, &[other], true));
     assert_eq!(controlled(w.party_state()), other);
-    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    for id in take_input_group_refreshes(&mut w) {
+        refresh_input_effect_groups(&mut w, &crate::game::NO_TABLES, id);
+    }
     let modes = &w.input().modes;
     assert!(!modes.is_pushed(Group::EffectDisableInput));
     assert!(!modes.is_pushed(Group::EffectDisableMovement));
     assert!(modes.allows_input(MoveCharacterForward));
+}
+
+/// `RefreshPoolMemberState` (0x006BBCB0): a member's portrait marks (`Paralyzed`, `Poisoned`) are set from whether it holds
+/// a paralysis (`HasParalyzeEffect` 0x006B9050) or a poison (`HasPoisonEffect` 0x006B90E0), and kept until its effects
+/// are dirty again; a creature outside the pool gets none.
+#[test]
+fn refresh_pool_member_state_0x006bbcb0_marks_a_paralysis_and_a_poison() {
+    use crate::game::effects::animation::TYPE_PARALYZE;
+    /// EFFECT_TYPE_POISON (0x401), the type `HasPoisonEffect` asks (0x006B9119).
+    const POISON: i32 = 0x401;
+    let (mut w, hero, other) = pool_world();
+    let marks = |w: &World, id: u32| {
+        let c = w.creature_data(id);
+        (c.paralyzed, c.poisoned)
+    };
+    for id in [hero, other] {
+        let effects = w.effects_mut(id).unwrap();
+        effects.push(effect_of(1, TYPE_PARALYZE, 0, vec![]));
+        effects.push(effect_of(2, POISON, 0, vec![]));
+        mark_effects_dirty(&mut w, id);
+        refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);
+    }
+    assert_eq!(marks(&w, hero), (true, true));
+    assert_eq!(marks(&w, other), (false, false), "outside the pool");
+    w.effects_mut(hero).unwrap().clear();
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
+    assert_eq!(marks(&w, hero), (true, true), "kept while clean");
+    mark_effects_dirty(&mut w, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
+    assert_eq!(marks(&w, hero), (false, false));
 }

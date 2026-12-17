@@ -293,28 +293,17 @@ fn add_item_property_0x00665290_applies_the_new_property_to_the_wearer_at_once()
     assert_eq!(e.script.ints(), [3, 0]);
 }
 
-/// An id not above 0 adds nothing (the JLE at 0x0066530D), on a worn item or not.
+/// AddItemProperty (0x00665290) rejects a nonpositive id or power before applying anything to the wearer.
 #[test]
-fn add_item_property_0x00665290_of_an_id_not_above_zero_adds_nothing() {
-    let mut w = World::default();
-    let (hero, item) = worn(&mut w, &[(12, 1)]);
-    let mut f = with_tables(&mut w);
-    add(&mut f, item, 0, 5);
-    add(&mut f, item, -14, 5);
-    assert_eq!(item_properties(f.game.world, item), [(12, 1)]);
-    assert_eq!(on_hero(f.game.world, hero), [100]);
-}
-
-/// A power not above 0 adds nothing (the JLE at 0x00665314), on a worn item or not.
-#[test]
-fn add_item_property_0x00665290_of_a_power_not_above_zero_adds_nothing() {
-    let mut w = World::default();
-    let (hero, item) = worn(&mut w, &[(12, 1)]);
-    let mut f = with_tables(&mut w);
-    add(&mut f, item, 14, 0);
-    add(&mut f, item, 14, -1);
-    assert_eq!(item_properties(f.game.world, item), [(12, 1)]);
-    assert_eq!(on_hero(f.game.world, hero), [100]);
+fn add_item_property_requires_positive_id_and_power() {
+    for (id, power) in [(0, 5), (-14, 5), (14, 0), (14, -1)] {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1)]);
+        let mut f = with_tables(&mut w);
+        add(&mut f, item, id, power);
+        assert_eq!(item_properties(f.game.world, item), [(12, 1)]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
+    }
 }
 
 /// An id the item has: AddProperty's Contains on +0x680 refuses it, so the old power stays, and on a worn item
@@ -471,15 +460,6 @@ fn for_script_get_item_property_power_0x007556d0_sums_every_entry_with_the_id() 
     }
 }
 
-/// Without sub-items the runes are not walked (the CMP with 1 at 0x00755767).
-#[test]
-fn for_script_get_item_property_power_0x007556d0_without_sub_items_leaves_the_runes_out() {
-    let mut w = World::default();
-    let (_, item) = unworn(&mut w, &[(13, 2)]);
-    rune(&mut w, item, &[(13, 4)]);
-    assert_eq!(item_property_power(&w, item, 13, false), 2);
-}
-
 /// With sub-items each rune's power for the id is added, a rune's own runes' too (the recursion passes 1,
 /// 0x007557C9).
 #[test]
@@ -504,17 +484,17 @@ fn for_script_get_item_property_power_0x007556d0_passes_over_a_rune_that_is_no_i
     assert_eq!(item_property_power(&w, item, 13, true), 6);
 }
 
-/// Through the command: any non-zero flag includes the runes (`local_10 != 0`), and an object that is no item gets
-/// the command's 0 pushed (the call skipped).
+/// GetItemPropertyPower (0x007556D0) walks runes only when requested (0x00755767).
+/// The script command maps every nonzero flag to true and returns zero for a non-item.
 #[test]
 fn for_script_get_item_property_power_0x007556d0_through_the_command() {
     let mut w = World::default();
     let (hero, item) = unworn(&mut w, &[(13, 2)]);
     rune(&mut w, item, &[(13, 4)]);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(power_of(&mut f, item, 13, 0), 2);
-    assert_eq!(power_of(&mut f, item, 13, 1), 6);
-    assert_eq!(power_of(&mut f, item, 13, 3), 6);
+    for (include, expected) in [(0, 2), (1, 6), (3, 6)] {
+        assert_eq!(power_of(&mut f, item, 13, include), expected, "include {include}");
+    }
     assert_eq!(power_of(&mut f, hero, 13, 1), 0);
 }
 
@@ -565,28 +545,23 @@ fn get_item_properties_0x00674260_lists_the_ids_in_order_once_each() {
     }
 }
 
-/// With bIncludeSubItems 0 the runes are not walked (the CMP with 1 at 0x007569C6).
+/// GetItemProperties (0x00674260) maps any nonzero flag to one (0x006742FC).
+/// Only one passes the check at 0x007569C6 for recursion at 0x00756A2A.
 #[test]
-fn get_item_properties_0x00674260_without_sub_items_leaves_the_runes_out() {
-    let mut w = World::default();
-    let (_, item) = unworn(&mut w, &[(10, 1)]);
-    rune(&mut w, item, &[(11, 1)]);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(properties_of(&mut f, item, 0), [10]);
-}
-
-/// With bIncludeSubItems any non-zero int (the SETNZ at 0x006742FC), the runes' ids follow the item's, rune by
-/// rune, a rune's own runes included (the recursion with 1 at 0x00756A2A).
-#[test]
-fn get_item_properties_0x00674260_with_sub_items_adds_the_runes_ids_recursively() {
+fn get_item_properties_lists_runes_in_depth_first_order_only_when_requested() {
     let mut w = World::default();
     let (_, item) = unworn(&mut w, &[(10, 1)]);
     let first = rune(&mut w, item, &[(11, 1)]);
+    assert_eq!(
+        properties_of(&mut crate::scripting::delivery::functions(&mut w), item, 0),
+        [10]
+    );
     rune(&mut w, first, &[(13, 1)]);
     rune(&mut w, item, &[(12, 1)]);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!(properties_of(&mut f, item, 1), [10, 11, 13, 12]);
-    assert_eq!(properties_of(&mut f, item, 2), [10, 11, 13, 12]);
+    for (include, ids) in [(0, &[10][..]), (1, &[10, 11, 13, 12]), (2, &[10, 11, 13, 12])] {
+        assert_eq!(properties_of(&mut f, item, include), ids, "include {include}");
+    }
 }
 
 /// A rune's id that the item or an earlier rune has is not listed again: the recursion fills the one list

@@ -105,7 +105,7 @@ pub(super) fn refresh(
         let record = quickbar.and_then(|bar| bar.slots.get(&(bar.current, n as i32)));
         let tag = record.map_or("", |record| record.tag.as_str());
         if let Some(record) = record.filter(|record| record.ability != 0) {
-            let item = record.item;
+            let item = record.item(w, selected_id);
             // A gone item retains its template's icon and name and is shown with a stack of 0 (0x0062D760).
             let view = item_view(w, install, talks, item_names, item).or_else(|| {
                 record

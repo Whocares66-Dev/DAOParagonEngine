@@ -8,7 +8,7 @@ use crate::camera::projection::Segment;
 use crate::movement::ground::{CURSOR_HITS, Ground};
 use bevy::prelude::*;
 use paragon_core::input::InputState;
-use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
+use paragon_core::input::pick::{Hit, Met, Picked, pick};
 
 /// Where a remote pick's ray comes from.
 #[cfg(feature = "remote")]
@@ -40,6 +40,7 @@ fn pick_system(
     scene: PickScene,
     world: &World,
     last: Res<LastPick>,
+    kinds: Res<paragon_core::input::pick::RecordKinds>,
 ) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
     let cast = match from {
@@ -63,6 +64,7 @@ fn pick_system(
         &install.0,
         cast,
         &mut kept,
+        &mut { *kinds },
         collision,
         &scene,
         &creatures,
@@ -91,8 +93,9 @@ pub struct PickScene<'w, 's> {
 }
 
 impl PickScene<'_, '_> {
-    /// `CameraRig::IsFadedObject` (0x006C37A0): the camera is fading the creature (no rig, none faded).
-    fn is_faded_object(&self, creature: Entity) -> bool {
+    /// Part of `CameraRig::IsFadedObject` (0x006C37A0): the rig's list (core's) asked of the creature (no rig, none
+    /// faded).
+    fn is_faded_object(&self, creature: u32) -> bool {
         self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
@@ -125,7 +128,7 @@ impl PickScene<'_, '_> {
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting`
     /// 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
-        let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
+        let tactical = self.camera.as_ref().is_some_and(|c| c.controller.is_tactical_view());
         paragon_core::gui::system::pick_skips(w, tactical, self.aiming())
     }
 }
@@ -142,6 +145,7 @@ pub(super) fn cursor_pick(
     install: &paragon_assets::Index,
     cast: Segment,
     last: &mut Option<u32>,
+    kinds: &mut paragon_core::input::pick::RecordKinds,
     collision: &Ground,
     scene: &PickScene,
     creatures: &Creatures,
@@ -176,15 +180,13 @@ pub(super) fn cursor_pick(
                 continue;
             };
             let (ps, height) = body_size(install, w.creature(c.id), model);
-            let selection = (!w.creature_dead(c.id)).then(|| {
-                let (a, b, radius) = selection_capsule(at.translation(), ps, height);
-                (
-                    "selection",
-                    crate::creature::body_shapes::PosedBodyShape::Capsule { a, b, radius },
-                )
-            });
+            let (a, b, radius) = selection_capsule(at.translation(), ps, height, w.creature_dead(c.id));
+            let selection = (
+                "selection",
+                crate::creature::body_shapes::PosedBodyShape::Capsule { a, b, radius },
+            );
             let bodies = scene.body_shapes(entity).map(|b| ("bone", b));
-            for (what, shape) in selection.into_iter().chain(bodies) {
+            for (what, shape) in std::iter::once(selection).chain(bodies) {
                 if let Some(t) = shape.ray_hit(ray.origin, *ray.direction, f32::MAX) {
                     let desc = match shape {
                         crate::creature::body_shapes::PosedBodyShape::Capsule { radius, .. } => {
@@ -228,12 +230,17 @@ pub(super) fn cursor_pick(
         scene.rooms.state_of(collision.room_at(at)) == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
     let (skips, aim_target_type) = (scene.skips(w), scene.input.aim.aim_target_type());
+    kinds.reuse(&mut hits.entries[..hits.len]);
     pick(
         hits.as_slice(),
         scene.flag_b(),
         last,
         hidden_room,
-        |id| object_verdict(w, install, skips, aim_target_type, id),
+        |id| {
+            paragon_core::input::pick::object_verdict(w, id, skips, aim_target_type, || {
+                crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
+            })
+        },
         |id| !w.creature_dead(id), // slot 0x1D0 (`CCCreature::IsDead` 0x006A3660) at 0, 0x0070ECDE
     )
 }
@@ -248,7 +255,11 @@ impl PickHits {
     fn new() -> Self {
         const EMPTY: Hit = Hit {
             distance: 0.0,
-            met: Met::Other(None),
+            met: Met::Other {
+                owner: None,
+                walkable: false,
+                at: [0.0; 3],
+            },
             selection: false,
         };
         Self {
@@ -270,58 +281,6 @@ impl PickHits {
             self.entries.copy_within(index..self.len - 1, index + 1);
             self.entries[index] = hit;
         }
-    }
-}
-
-/// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
-///
-/// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
-/// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
-///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0,
-///   `paragon_core::world::objects::placeables::placeable_ai_update`) when its rooms are seen, and its slot 0x190
-///   (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same update) 1, in view
-///   (`paragon_core::world::objects::placeables::is_pickable`). A creature's +0x23C is its own (in a room under 0.7
-///   dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies), and its slot 0x190 (0x006BA810) `(+0x42C &&
-///   !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive is passed over, and the ray goes on through it
-///   to what is behind;
-/// - a creature: core's `creature_verdict` (the one selected creature passed over outside the tactical camera and an
-///   aim, a dead one with no lootable body bag, one the aim at the ground refuses; else as its slot 0x194, its
-///   interactive byte, answers);
-/// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
-///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
-///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `Placeable::transition_playing`,
-///   kept in the core and read through `paragon_core::world::objects::placeable::is_usable_now`.
-fn object_verdict(
-    w: &paragon_core::world::World,
-    install: &paragon_assets::Index,
-    skips: u32,
-    aim_target_type: i32,
-    id: u32,
-) -> Verdict {
-    let (Some(o), Some(standing)) = (w.get(id), w.standing(id)) else {
-        return Verdict::Stop;
-    };
-    match o.kind {
-        paragon_core::world::state::object::ObjectType::Creature => {
-            creature_verdict(w, id, skips, aim_target_type, || {
-                // CALL 0x006ab100 at 0x0070eca1
-                crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
-            })
-        }
-        paragon_core::world::state::object::ObjectType::Placeable => {
-            // Slot 0x190 (`IsPickable` 0x00750ED0).
-            if w.model_state(id).is_some_and(|m| m.shown_in_room)
-                && paragon_core::world::objects::placeables::is_pickable(w.placeable(id), standing)
-            {
-                // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it
-                // answers false and the walk ends with nothing picked.
-                let usable = paragon_core::world::objects::placeable::is_usable_now(w.placeable(id), standing); // 0x00750F90, called at 0x0070ED90
-                if usable { Verdict::Take } else { Verdict::Stop }
-            } else {
-                Verdict::Skip
-            }
-        }
-        _ => Verdict::Stop,
     }
 }
 

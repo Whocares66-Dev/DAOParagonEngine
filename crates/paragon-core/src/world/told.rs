@@ -28,7 +28,6 @@ trait EachTold {
 /// Every type of message the rules write for the host, each once.
 fn each_told(v: &mut impl EachTold) {
     // The sound: the projects' loads and unloads in the order called, and the sound functions' requests.
-    v.each::<crate::audio::sound_set::ProjectStep>();
     v.each::<crate::gui::sound::SoundRequest>();
     // A creature's movement sounds of its turn: the vegetation's rustles and its emitters' reverb presets asked.
     v.each::<crate::audio::movement_sound_state::VegetationSound>();
@@ -44,6 +43,7 @@ fn each_told(v: &mut impl EachTold) {
     // into movies.
     v.each::<crate::gui::PartyMade>();
     v.each::<crate::gui::ResponsesShown>();
+    v.each::<crate::gui::PopAllFullScreens>();
     v.each::<crate::gui::ApprovalNotice>();
     v.each::<crate::gui::ItemsReceived>();
     v.each::<crate::gui::LevelUpNotice>();
@@ -52,13 +52,10 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::gui::QuestBanner>();
     v.each::<crate::world::codex::CodexUpdate>();
     v.each::<crate::gui::PortraitRender>();
+    v.each::<crate::gui::PortraitRelease>();
     v.each::<crate::gui::views::Invoke>();
     // The rows played at once on a creature's body, and what a sync effect's removal left its animation to do.
-    v.each::<crate::animation::play::IdlePlay>();
-    v.each::<crate::animation::play::PausePlay>();
-    v.each::<crate::animation::play::AppearClip>();
-    v.each::<crate::game::effects::suspend::EffectAnimationReplay>();
-    v.each::<crate::animation::clip_events::ClipEventPlay>();
+    v.each::<crate::animation::play::Played>();
     v.each::<crate::game::effects::sync_pair::Released>();
     // What the rules ask of a creature's walker: its path cleared, its controller stopped hard, its path set up.
     v.each::<crate::world::state::movement_controller::PathCleared>();
@@ -67,16 +64,21 @@ fn each_told(v: &mut impl EachTold) {
     // The objects placed by a teleport (a script's place), whose drawings are put there with their emitters' motion
     // reset.
     v.each::<crate::world::state::movement_controller::Placed>();
-    // The uses that failed, whose conjure visuals the tables' side takes off.
-    v.each::<crate::game::cast::use_ability::FailedUse>();
-    // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play.
+    // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play;
+    // the weapon trails a script switches.
     v.each::<crate::world::creature::setters::StatueChange>();
+    v.each::<crate::rendering::weapon_trail::TrailsEnabled>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
+    v.each::<crate::conversation::participants::BoundForScene>();
+    v.each::<crate::animation::play::StopVoice>();
+    v.each::<crate::game_modes::game_mode_controller::CutsceneMarkedFinished>();
     // The band pass asked to run at the LodManager's next update.
     v.each::<crate::game::performing::BandPassAsked>();
     // The selection set anew, whose old and new first creature's music regions are left and entered.
     v.each::<crate::game::party::selection::SelectionSet>();
+    // Each change of the selection whose observer ended by setting the screens' creature to the controlled one.
+    v.each::<crate::game::party::selection::SelectionChanged>();
     // The roofs shown for a scene and given back, as the scene modes call the controller's fade.
     v.each::<crate::game_modes::roof_fade::ShowRoofsForScene>();
     // Each CTlkTable::SetGender call from ForScript_SetPartyLeader or leader CCCreature::SetGender.

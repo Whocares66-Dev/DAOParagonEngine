@@ -95,8 +95,8 @@ fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_do
         target: 0,
         text: "hood".into(),
     };
-    add_events("clip", &[mark], &mut clip);
     clip.set_duration(1.0);
+    add_events("clip", &[mark], &mut clip);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
@@ -118,6 +118,65 @@ fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_do
         heard.contains(&trace),
         "an entry of a trace of weight did not raise its mark"
     );
+}
+
+/// A clip played once raises its Done (13) as its playhead runs out, whatever its weight, and not before: the
+/// movement's animation ends the transition clip it holds on it. [`SweepEvents` 0x00815990 raises Done at the clip's
+/// length for an entry not looping, outside the marks' weight test]
+#[test]
+fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_core::animation::clip_events::ClipEventKind;
+    /// Fixture: the clip's length, run out in the fourth of the 0.1 s steps (the first is Bevy's first, of no time).
+    const LENGTH: f32 = 0.25;
+    #[derive(Resource, Default)]
+    struct Heard(Vec<(Entity, u32, usize)>);
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
+            100,
+        )))
+        .add_message::<ClipEventCrossed>()
+        .init_resource::<Heard>()
+        .add_systems(
+            Last,
+            |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>, mut step: Local<usize>| {
+                *step += 1;
+                heard.0.extend(crossed.read().map(|m| (m.entity, m.id, *step)));
+            },
+        );
+    let mut clip = AnimationClip::default();
+    clip.set_duration(LENGTH);
+    add_events("stop", &[], &mut clip);
+    let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+    let mut playing = |weight: f32| {
+        let mut player = AnimationPlayer::default();
+        player.play(node).set_weight(weight);
+        app.world_mut()
+            .spawn((player, AnimationGraphHandle(graph.clone())))
+            .id()
+    };
+    let silent = playing(0.0);
+    let full = playing(1.0);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(
+        app.world().resource::<Heard>().0.is_empty(),
+        "a Done before the clip ran out"
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    let done = ClipEventKind::AnimationDone.id();
+    let heard = &app.world().resource::<Heard>().0;
+    for entity in [silent, full] {
+        let dones: Vec<_> = heard.iter().filter(|h| h.0 == entity && h.1 == done).collect();
+        assert_eq!(dones.len(), 1, "{entity}: {heard:?}");
+    }
 }
 
 /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does
@@ -172,12 +231,12 @@ fn pending_marks_are_handed_out_before_the_next_client_system() {
         .after(hand_out),
     );
 
-    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true);
+    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true, false);
     cross(&mut app, creature, HIDE_NODE, "hood");
     assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Inherited));
     assert_eq!(app.world().resource::<ClipEvents>().waiting(), 1);
 
-    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(false);
+    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(false, false);
     app.world_mut().run_schedule(ClientPass);
     assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Hidden));
     assert_eq!(app.world().resource::<ClipEvents>().waiting(), 0);

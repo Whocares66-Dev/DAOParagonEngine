@@ -1,17 +1,5 @@
 use super::*;
 
-/// The movies' commands applied to the gate as the app's interface system applies them at a frame's start.
-fn apply(mut modes: InputModes, commands: Vec<ContextCommand>) -> InputModes {
-    for command in commands {
-        super::apply(&mut modes, command);
-    }
-    modes
-}
-
-fn block_by_default(name: &str) -> ContextCommand {
-    ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
-}
-
 /// 0x0051C3E9 sets the named group's byte +0: once it is on, the texts it allows still pass and every other text is
 /// barred, even one another group on allows.
 #[test]
@@ -25,7 +13,7 @@ fn block_game_messages_by_default_bars_every_text_the_group_does_not_allow() {
     modes.push(b);
     assert!(modes.allows_text("X"));
     assert!(modes.allows_text("Y"));
-    let modes = apply(modes, vec![block_by_default("A")]);
+    let modes = run(modes, &[("BlockGameMessagesByDefault", "A")]);
     assert!(modes.allows_text("X"));
     assert!(!modes.allows_text("Y"));
 }
@@ -35,11 +23,10 @@ fn block_game_messages_by_default_bars_every_text_the_group_does_not_allow() {
 #[test]
 fn block_game_messages_by_default_makes_a_group_no_name_has() {
     let mut modes = InputModes::default();
-    assert_eq!(modes.named("New"), None);
     let b = modes.create("B");
     modes.allow_text(b, "Y");
     modes.push(b);
-    let mut modes = apply(modes, vec![block_by_default("New")]);
+    let mut modes = run(modes, &[("BlockGameMessagesByDefault", "New")]);
     let new = modes.named("New").expect("the group is made");
     // Made, not put on.
     assert!(modes.allows_text("Y"));
@@ -59,7 +46,7 @@ fn block_game_messages_by_default_keeps_the_other_rules_and_what_is_on() {
     modes.bar_text(a, "Z");
     modes.allow_text(b, "Y");
     modes.push(b);
-    let mut modes = apply(modes, vec![block_by_default("A")]);
+    let mut modes = run(modes, &[("BlockGameMessagesByDefault", "A")]);
     assert_eq!(modes.named("A"), Some(a));
     // "A" is not on, and "B" bars no more than before.
     assert!(modes.allows_text("Y"));
@@ -82,105 +69,69 @@ fn run(mut modes: InputModes, commands: &[(&str, &str)]) -> InputModes {
     modes
 }
 
-#[test]
-fn activate_context_turns_a_made_group_on() {
-    let modes = run(
-        InputModes::default(),
-        &[
-            ("CreateContext", "MenuContext"),
-            ("EnableGameMessage", "MenuContext OpenMenuMessage"),
-            ("ActivateContext", "MenuContext"),
-        ],
-    );
-    assert!(modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn activate_context_on_an_unknown_name_changes_nothing() {
-    let modes = run(InputModes::default(), &[("ActivateContext", "MenuContext")]);
-    assert_eq!(modes.named("MenuContext"), None);
-    assert!(!modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn activate_context_leaves_out_a_group_in_a_slot() {
-    // PushContext puts the group in the interface's slot; the activate then does nothing, so once the pop empties
-    // the slot the group is off.
-    let modes = run(
-        InputModes::default(),
-        &[
-            ("CreateContext", "MenuContext"),
-            ("EnableGameMessage", "MenuContext OpenMenuMessage"),
-            ("PushContext", "MenuContext"),
-            ("ActivateContext", "MenuContext"),
-            ("PopContext", "MenuContext"),
-        ],
-    );
-    assert!(!modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn activate_context_twice_is_undone_by_one_deactivate() {
-    let modes = run(
-        InputModes::default(),
-        &[
-            ("CreateContext", "MenuContext"),
-            ("EnableGameMessage", "MenuContext OpenMenuMessage"),
-            ("ActivateContext", "MenuContext"),
-            ("ActivateContext", "MenuContext"),
-            ("DeactivateContext", "MenuContext"),
-        ],
-    );
-    assert!(!modes.allows_text("OpenMenuMessage"));
-}
-
-/// A made group with its text, activated into the set.
 const MENU_ON: [(&str, &str); 3] = [
     ("CreateContext", "MenuContext"),
     ("EnableGameMessage", "MenuContext OpenMenuMessage"),
     ("ActivateContext", "MenuContext"),
 ];
 
+/// ActivateContext (0x0051C000) pushes into the set (0x00890D40), once per group.
+/// DeactivateContext (0x0051C090) removes it from the set only (0x0088F8B0).
+/// PushContext (0x005205A0) and PopContext (0x0051FA40) use the interface slot.
 #[test]
-fn deactivate_context_takes_a_group_out_of_the_set() {
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("DeactivateContext", "MenuContext"));
-    let modes = run(InputModes::default(), &commands);
-    assert!(!modes.allows_text("OpenMenuMessage"));
+fn activation_and_deactivation_respect_the_set_and_the_interface_slot() {
+    for (commands, pushed, allowed) in [
+        (&["ActivateContext"][..], true, true),
+        (&["ActivateContext", "DeactivateContext"], false, false),
+        (
+            &["ActivateContext", "ActivateContext", "DeactivateContext"],
+            false,
+            false,
+        ),
+        (&["PushContext", "DeactivateContext"], false, true),
+        (&["PushContext", "ActivateContext", "PopContext"], false, false),
+    ] {
+        let mut modes = run(InputModes::default(), &MENU_ON[..2]);
+        for &command in commands {
+            modes = run(modes, &[(command, "MenuContext")]);
+        }
+        let menu = modes.named("MenuContext").unwrap();
+        assert_eq!(modes.is_pushed(menu), pushed, "{commands:?}");
+        assert_eq!(modes.allows_text("OpenMenuMessage"), allowed, "{commands:?}");
+    }
 }
 
+/// Push (0x00890D40) and Pop (0x0088F8B0) require an exact name and never create a group.
 #[test]
-fn deactivate_context_on_an_unknown_name_changes_nothing() {
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("DeactivateContext", "PopupContext"));
-    let modes = run(InputModes::default(), &commands);
-    assert_eq!(modes.named("PopupContext"), None);
-    assert!(modes.allows_text("OpenMenuMessage"));
+fn activation_and_deactivation_skip_unknown_names_and_prefixes() {
+    for command in ["ActivateContext", "DeactivateContext"] {
+        let modes = run(InputModes::default(), &[(command, "MenuContext")]);
+        assert_eq!(modes.named("MenuContext"), None);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+        assert!(!modes.allows_input(crate::input::tables::NumberedInput::MoveCharacterForward));
+        for name in ["PopupContext", "MenuContex"] {
+            let modes = run(run(InputModes::default(), &MENU_ON), &[(command, name)]);
+            assert_eq!(modes.named(name), None);
+            assert!(modes.is_pushed(modes.named("MenuContext").unwrap()));
+            assert!(modes.allows_text("OpenMenuMessage"));
+        }
+    }
 }
 
+/// Pop (0x0088F8B0) does nothing for a known group outside the set.
 #[test]
-fn deactivate_context_on_a_group_not_in_the_set_changes_nothing() {
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("CreateContext", "PopupContext"));
-    commands.push(("EnableGameMessage", "PopupContext ClosePopupMessage"));
-    commands.push(("DeactivateContext", "PopupContext"));
-    let modes = run(InputModes::default(), &commands);
-    assert!(modes.allows_text("OpenMenuMessage"));
-    assert!(!modes.allows_text("ClosePopupMessage"));
-}
-
-#[test]
-fn deactivate_context_leaves_a_group_in_a_slot_on() {
+fn deactivating_an_inactive_group_leaves_the_active_group_alone() {
     let modes = run(
-        InputModes::default(),
+        run(InputModes::default(), &MENU_ON),
         &[
-            ("CreateContext", "MenuContext"),
-            ("EnableGameMessage", "MenuContext OpenMenuMessage"),
-            ("PushContext", "MenuContext"),
-            ("DeactivateContext", "MenuContext"),
+            ("CreateContext", "PopupContext"),
+            ("EnableGameMessage", "PopupContext ClosePopupMessage"),
+            ("DeactivateContext", "PopupContext"),
         ],
     );
     assert!(modes.allows_text("OpenMenuMessage"));
+    assert!(!modes.allows_text("ClosePopupMessage"));
 }
 
 #[test]
@@ -197,58 +148,53 @@ fn enable_game_message_lets_the_text_through_its_group() {
     assert!(!modes.allows_text("SelectResponseMessage 4"));
 }
 
+/// EnableGameMessage (0x0051C1B0) and BlockGameMessage (0x0051C2A0) split at the
+/// first space, keeping the remaining whitespace. With no space, npos + 1 wraps to zero.
 #[test]
-fn enable_game_message_splits_at_the_first_space_untrimmed() {
-    let enable = |args| ContextCommand::parse("EnableGameMessage", args);
-    assert_eq!(
-        enable("MenuContext SelectResponseMessage 3"),
-        Some(ContextCommand::Enable(
-            "MenuContext".into(),
-            "SelectResponseMessage 3".into()
-        ))
-    );
-    assert_eq!(
-        enable("MenuContext  OpenMenuMessage "),
-        Some(ContextCommand::Enable("MenuContext".into(), " OpenMenuMessage ".into()))
-    );
-    assert_eq!(
-        enable(" MenuContext OpenMenuMessage"),
-        Some(ContextCommand::Enable(
-            String::new(),
-            "MenuContext OpenMenuMessage".into()
-        ))
-    );
+fn message_commands_split_once_without_trimming() {
+    for (args, group, text) in [
+        (
+            "MenuContext SelectResponseMessage 3",
+            "MenuContext",
+            "SelectResponseMessage 3",
+        ),
+        ("MenuContext  OpenMenuMessage ", "MenuContext", " OpenMenuMessage "),
+        (" MenuContext OpenMenuMessage", "", "MenuContext OpenMenuMessage"),
+        ("OpenMenuMessage", "OpenMenuMessage", "OpenMenuMessage"),
+    ] {
+        assert_eq!(
+            ContextCommand::parse("EnableGameMessage", args),
+            Some(ContextCommand::Enable(group.into(), text.into())),
+            "{args:?}"
+        );
+        assert_eq!(
+            ContextCommand::parse("BlockGameMessage", args),
+            Some(ContextCommand::Block(group.into(), text.into())),
+            "{args:?}"
+        );
+    }
 }
 
+/// InputModes::Group (0x00890C60) creates the group, but its rules only
+/// apply after activation. Without a space the message itself is the group.
 #[test]
-fn enable_game_message_without_a_space_names_group_and_text_alike() {
-    assert_eq!(
-        ContextCommand::parse("EnableGameMessage", "OpenMenuMessage"),
-        Some(ContextCommand::Enable(
-            "OpenMenuMessage".into(),
-            "OpenMenuMessage".into()
-        ))
-    );
-    let modes = run(
-        InputModes::default(),
-        &[
-            ("EnableGameMessage", "OpenMenuMessage"),
-            ("ActivateContext", "OpenMenuMessage"),
-        ],
-    );
-    assert!(modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn enable_game_message_makes_a_group_for_an_unknown_name() {
-    let modes = run(
-        InputModes::default(),
-        &[("EnableGameMessage", "MenuContext OpenMenuMessage")],
-    );
-    assert!(modes.named("MenuContext").is_some());
-    assert!(!modes.allows_text("OpenMenuMessage"));
-    let modes = run(modes, &[("ActivateContext", "MenuContext")]);
-    assert!(modes.allows_text("OpenMenuMessage"));
+fn message_commands_create_an_inactive_group() {
+    for (args, group) in [
+        ("PopupContext OpenMenuMessage", "PopupContext"),
+        ("OpenMenuMessage", "OpenMenuMessage"),
+    ] {
+        for (command, blocked) in [("EnableGameMessage", false), ("BlockGameMessage", true)] {
+            let mut modes = InputModes::default();
+            if blocked {
+                modes = run(modes, &MENU_ON);
+            }
+            let modes = run(modes, &[(command, args)]);
+            assert!(modes.named(group).is_some(), "{command} {args}");
+            assert_eq!(modes.allows_text("OpenMenuMessage"), blocked, "{command} {args}");
+            let modes = run(modes, &[("ActivateContext", group)]);
+            assert_eq!(modes.allows_text("OpenMenuMessage"), !blocked, "{command} {args}");
+        }
+    }
 }
 
 #[test]
@@ -267,67 +213,30 @@ fn enable_game_message_again_keeps_the_groups_rules() {
     assert!(modes.allows_text("CloseMenuMessage"));
 }
 
+/// AllowsText (0x0088F430) checks bars even after finding a group that allows
+/// the message. Deactivating the blocking group restores the message.
 #[test]
-fn block_game_message_stops_the_text_another_group_allows() {
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("CreateContext", "PopupContext"));
-    commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
-    let modes = run(InputModes::default(), &commands);
-    assert!(modes.allows_text("OpenMenuMessage"));
-    let mut modes = run(modes, &[("ActivateContext", "PopupContext")]);
-    assert!(!modes.allows_text("OpenMenuMessage"));
-    modes = run(modes, &[("DeactivateContext", "PopupContext")]);
-    assert!(modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn block_game_message_splits_at_the_first_space_untrimmed() {
-    let block = |args| ContextCommand::parse("BlockGameMessage", args);
-    assert_eq!(
-        block("PopupContext SelectResponseMessage 3"),
-        Some(ContextCommand::Block(
-            "PopupContext".into(),
-            "SelectResponseMessage 3".into()
-        ))
-    );
-    assert_eq!(
-        block("PopupContext  OpenMenuMessage "),
-        Some(ContextCommand::Block("PopupContext".into(), " OpenMenuMessage ".into()))
-    );
-    assert_eq!(
-        block(" PopupContext OpenMenuMessage"),
-        Some(ContextCommand::Block(
-            String::new(),
-            "PopupContext OpenMenuMessage".into()
-        ))
-    );
-}
-
-#[test]
-fn block_game_message_without_a_space_names_group_and_text_alike() {
-    assert_eq!(
-        ContextCommand::parse("BlockGameMessage", "OpenMenuMessage"),
-        Some(ContextCommand::Block(
-            "OpenMenuMessage".into(),
-            "OpenMenuMessage".into()
-        ))
-    );
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("BlockGameMessage", "OpenMenuMessage"));
-    commands.push(("ActivateContext", "OpenMenuMessage"));
-    let modes = run(InputModes::default(), &commands);
-    assert!(!modes.allows_text("OpenMenuMessage"));
-}
-
-#[test]
-fn block_game_message_makes_a_group_for_an_unknown_name() {
-    let mut commands = MENU_ON.to_vec();
-    commands.push(("BlockGameMessage", "PopupContext OpenMenuMessage"));
-    let modes = run(InputModes::default(), &commands);
-    assert!(modes.named("PopupContext").is_some());
-    assert!(modes.allows_text("OpenMenuMessage"));
-    let modes = run(modes, &[("ActivateContext", "PopupContext")]);
-    assert!(!modes.allows_text("OpenMenuMessage"));
+fn block_game_message_stops_the_text_another_group_allows_in_either_order() {
+    for (first, second, first_allows) in [
+        ("MenuContext", "PopupContext", true),
+        ("PopupContext", "MenuContext", false),
+    ] {
+        let modes = run(InputModes::default(), &MENU_ON[..2]);
+        let modes = run(
+            modes,
+            &[
+                ("CreateContext", "PopupContext"),
+                ("BlockGameMessage", "PopupContext OpenMenuMessage"),
+            ],
+        );
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        let modes = run(modes, &[("ActivateContext", first)]);
+        assert_eq!(modes.allows_text("OpenMenuMessage"), first_allows);
+        let modes = run(modes, &[("ActivateContext", second)]);
+        assert!(!modes.allows_text("OpenMenuMessage"));
+        let modes = run(modes, &[("DeactivateContext", "PopupContext")]);
+        assert!(modes.allows_text("OpenMenuMessage"));
+    }
 }
 
 #[test]
@@ -346,71 +255,41 @@ fn block_game_message_again_keeps_the_texts_the_group_stops() {
 /// A text `GUITextInput` allows (tables.rs's rules), so whether the group is on can be read through the gate.
 const TEXT_INPUT_TEXT: &str = "CursorMovedMessage";
 
-/// `FilterKeyboardInput` with this many arguments and this filter, its command applied to the gate.
-fn filter(modes: InputModes, count: usize, text: &str) -> (Option<String>, InputModes) {
-    match filter_keyboard_input(count, text) {
-        Some((stored, command)) => (Some(stored), apply(modes, vec![command])),
-        None => (None, modes),
-    }
-}
-
-/// 0x0051C78F: one argument, and its string is the filter stored (0x00511188), as given.
+/// GuiExternal::FilterKeyboardInput (0x0051C760) accepts exactly one argument.
+/// SetKeyboardFilter (0x005110F0) saves it and pushes GUITextInput for a nonempty
+/// string or pops it for an empty string. A second push does not stack.
 #[test]
-fn filter_keyboard_input_with_one_argument_stores_its_string_as_the_filter() {
-    let (stored, _) = filter(InputModes::default(), 1, "<>:\"/\\|?* ");
-    assert_eq!(stored.as_deref(), Some("<>:\"/\\|?* "));
+fn keyboard_filter_follows_the_last_single_argument() {
+    let mut modes = InputModes::default();
+    assert!(!modes.allows_text(TEXT_INPUT_TEXT));
+    for (count, text, stored, active) in [
+        (1, "<>:\"/\\|?* ", Some("<>:\"/\\|?* "), true),
+        (1, "", Some(""), false),
+        (1, "abc", Some("abc"), true),
+        (2, "", None, true),
+        (1, "xyz", Some("xyz"), true),
+        (1, "", Some(""), false),
+    ] {
+        let result = filter_keyboard_input(count, text);
+        assert_eq!(result.as_ref().map(|(s, _)| s.as_str()), stored);
+        if let Some((_, command)) = result {
+            super::apply(&mut modes, command);
+        }
+        assert_eq!(modes.allows_text(TEXT_INPUT_TEXT), active, "{count} {text:?}");
+        assert_eq!(modes.is_pushed(Group::GUITextInput), active, "{count} {text:?}");
+    }
+    let mut modes = run(modes, &MENU_ON);
+    let (_, command) = filter_keyboard_input(1, "").unwrap();
+    super::apply(&mut modes, command);
+    assert!(modes.allows_text("OpenMenuMessage"));
+    assert!(!modes.allows_text(TEXT_INPUT_TEXT));
 }
 
-/// JNZ 0x0051C798: no argument or more than one, nothing stored and no group pushed or popped.
+/// JNZ 0x0051C798: with any other argument count there is no filter or group command.
 #[test]
 fn filter_keyboard_input_with_other_than_one_argument_changes_nothing() {
     for count in [0, 2, 3] {
         assert_eq!(filter_keyboard_input(count, "abc"), None);
         assert_eq!(filter_keyboard_input(count, ""), None);
     }
-    // The group a filter pushed stays on through a call with two arguments and an empty filter.
-    let (_, modes) = filter(InputModes::default(), 1, "abc");
-    let (stored, modes) = filter(modes, 2, "");
-    assert_eq!(stored, None);
-    assert!(modes.allows_text(TEXT_INPUT_TEXT));
-}
-
-/// 0x0051111B, 0x0051116B: a filter with characters pushes `GUITextInput` into the set.
-#[test]
-fn filter_keyboard_input_with_a_filter_pushes_gui_text_input() {
-    let modes = InputModes::default();
-    assert!(!modes.allows_text(TEXT_INPUT_TEXT));
-    let (_, modes) = filter(modes, 1, "abc");
-    assert!(modes.allows_text(TEXT_INPUT_TEXT));
-    assert_eq!(
-        set_keyboard_filter("abc"),
-        ContextCommand::Activate(Group::GUITextInput.name().to_owned())
-    );
-}
-
-/// 0x0051111B, 0x00511143: an empty filter pops `GUITextInput` and is stored, so nothing is refused.
-#[test]
-fn filter_keyboard_input_with_an_empty_filter_pops_gui_text_input_and_clears_the_filter() {
-    let (_, modes) = filter(InputModes::default(), 1, "abc");
-    let (stored, modes) = filter(modes, 1, "");
-    assert_eq!(stored.as_deref(), Some(""));
-    assert!(!modes.allows_text(TEXT_INPUT_TEXT));
-    assert_eq!(
-        set_keyboard_filter(""),
-        ContextCommand::Deactivate(Group::GUITextInput.name().to_owned())
-    );
-}
-
-/// `Push` 0x00890D40 adds to a set and `Pop` 0x0088F8B0 removes from it: two filters in a row, then one empty,
-/// leave the group off; an empty filter with the group off pops nothing else.
-#[test]
-fn filter_keyboard_input_pushes_once_however_many_filters_and_one_empty_pops_it() {
-    let (_, modes) = filter(InputModes::default(), 1, "abc");
-    let (_, modes) = filter(modes, 1, "xyz");
-    let (_, modes) = filter(modes, 1, "");
-    assert!(!modes.allows_text(TEXT_INPUT_TEXT));
-    let modes = run(modes, &MENU_ON);
-    let (_, after) = filter(modes, 1, "");
-    assert!(after.allows_text("OpenMenuMessage"));
-    assert!(!after.allows_text(TEXT_INPUT_TEXT));
 }

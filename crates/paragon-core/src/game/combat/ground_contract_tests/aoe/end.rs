@@ -426,9 +426,12 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
         [true, false, false, false],
         "only the active living one inside"
     );
+    // The first ENTER carries the effect's creator, cleared on the area of effect only after the placement's scan
+    // (`ApplyAreaOfEffect` 0x007A0230, EffectsManager.cpp:765-769).
+    let creator = w.effects(area).unwrap()[0].creator;
     assert_eq!(
         drain(&mut w),
-        printed(ENTER, OBJECT_INVALID, inside, ABILITY, aoe, WhileListed)
+        printed(ENTER, creator, inside, ABILITY, aoe, WhileListed)
     );
     assert_eq!(
         frame(&mut w, 16),

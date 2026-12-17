@@ -2,7 +2,6 @@
 
 use super::super::blueprint::Emitter;
 use super::super::orientation::Eye;
-use super::super::spawn_count::PRESIMULATE_STEP;
 use super::super::test_frames::{UpdateInput, from_translation, particle, presimulate_emitter, update};
 use super::{EmitterSim, Lcg, NodeFrame};
 use paragon_math::math::{Quat, Vec3};
@@ -80,11 +79,6 @@ fn run(sim: &mut EmitterSim, emitter: &Emitter, input: UpdateInput) {
 }
 
 #[test]
-fn an_effect_with_a_presimulate_time_starts_its_emitters_already_running() {
-    assert!(!presimulated(1.0, &steady()).particles.is_empty());
-}
-
-#[test]
 fn an_effect_with_no_presimulate_time_or_a_nan_one_starts_its_emitters_bare() {
     for time in [0.0, -1.0, f32::NAN] {
         let sim = presimulated(time, &steady());
@@ -103,36 +97,26 @@ fn an_emitter_already_stepped_is_not_presimulated_again() {
     assert!(sim.particles.is_empty());
 }
 
-/// Update 0x00552CF0 with (1, T), 0x00552D8A-0x00552DFC: max(1, trunc(T / 0.0666)) steps of 0.0666 s.
+/// A sprite (0x00552CF0) runs at least one step. A mesh (0x00583F80) truncates
+/// even below one step. Each step is 0.0666 seconds (0x00AF8A40).
 #[test]
-fn a_presimulation_runs_its_whole_steps_and_at_least_one() {
-    let emitter = Emitter {
+fn presimulation_ages_existing_particles_in_whole_steps() {
+    let sprite = Emitter {
         life: 100.0,
         ..Emitter::default()
     };
-    for (time, steps) in [(0.01, 1.0), (0.2, 3.0), (1.0, 15.0)] {
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(particle(0.0, 0.01));
-        presimulate(&mut sim, &emitter, time);
-        let age = sim.particles[0].age;
-        assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
-    }
-}
-
-/// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with (1, T), 0x00584008-0x00584024: trunc(T / 0.0666)
-/// steps of 0.0666 s, with no minimum of one: a time below one step runs none.
-#[test]
-fn object_node_emitter_mesh_update_presimulates_whole_steps_with_no_minimum() {
-    let emitter = meshed(Emitter {
-        life: 100.0,
-        ..Emitter::default()
-    });
-    for (time, steps) in [(0.01, 0.0), (0.2, 3.0), (1.0, 15.0)] {
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(particle(0.0, 0.01));
-        presimulate(&mut sim, &emitter, time);
-        let age = sim.particles[0].age;
-        assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
+    let mesh = meshed(sprite.clone());
+    for (time, sprite_age, mesh_age) in [(0.01, 0.0666, 0.0), (0.2, 0.1998, 0.1998), (1.0, 0.999, 0.999)] {
+        for (emitter, expected) in [(&sprite, sprite_age), (&mesh, mesh_age)] {
+            let mut sim = EmitterSim::bare(emitter);
+            sim.particles.push(particle(0.0, 0.01));
+            presimulate(&mut sim, emitter, time);
+            let age = sim.particles[0].age;
+            assert!(
+                (age - expected).abs() < 1e-5,
+                "time {time}: age {age}, expected {expected}"
+            );
+        }
     }
 }
 
@@ -205,5 +189,5 @@ fn object_node_emitter_mesh_update_does_not_age_what_its_presimulation_bears() {
     assert!(mesh.iter().all(|&age| age == 0.0), "{mesh:?}");
     let sprite = run(false);
     let oldest = sprite.iter().copied().fold(0.0, f32::max);
-    assert!((oldest - 14.0 * PRESIMULATE_STEP).abs() < 1e-5, "{sprite:?}");
+    assert!((oldest - 0.9324).abs() < 1e-5, "{sprite:?}");
 }

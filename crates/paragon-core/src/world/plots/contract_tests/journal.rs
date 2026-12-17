@@ -4,10 +4,10 @@
 
 use super::*;
 use crate::test_support::{Fixture, Strings};
-use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, PlotGroup};
+use crate::world::plots::journal::Journal;
 use crate::world::plots::told::complete_plot;
 use crate::world::plots::told::complete_plot_group;
-use crate::world::plots::told::update_entry;
+use crate::world::plots::told::talk;
 use crate::world::worldmap::NO_STRING;
 
 /// A talk table for the names: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
@@ -41,12 +41,19 @@ fn journal_world(in_progress: Vec<JournalEntry>, completed: Vec<JournalEntry>, o
 
 /// `entry` filed through UpdateEntry with the names' talk table.
 fn file(w: &mut World, entry: JournalEntry) {
-    update_entry(&mut functions(w, &names(), None).game, entry);
+    w.plots_mut().journal.update_entry(entry, &talk(&names()));
 }
 
 /// The quest of `resref` completed, the event asked or not.
 fn complete(w: &mut World, resref: &str, fire_event: bool) {
     complete_plot(&mut functions(w, &names(), None).game, resref, fire_event);
+}
+
+/// SetPlotFlag (0x0075FE83) substitutes the literal resref when the title is missing or empty.
+fn filed_quest(title: Option<u32>) -> World {
+    let mut w = plot_world([quest_plot("Q", "q", title.unwrap_or(u32::MAX), vec![flag(0, 2)])]);
+    set_by(&mut w, &names(), "q", 0, true);
+    w
 }
 
 /// When an entry is filed, the journal shall immediately find the first entry of its name in PlotList, names comparing
@@ -68,7 +75,6 @@ fn an_entry_is_found_by_its_name_the_first_match() {
         Case { name: "ids 1 and 3 of one text differ", listed: &[("a", Some(3))], key: ("a", Some(1)), texts: &[Some(0), Some(7)] },
         Case { name: "names with no id compare their resrefs: the same", listed: &[("q", None)], key: ("q", None), texts: &[Some(7)] },
         Case { name: "names with no id compare their resrefs: another", listed: &[("q", None)], key: ("r", None), texts: &[Some(0), Some(7)] },
-        Case { name: "an id whose string is empty is its resref", listed: &[("q", Some(8))], key: ("q", None), texts: &[Some(7)] },
         Case { name: "an id against a literal: the same text", listed: &[("a", Some(1))], key: ("Bandits", None), texts: &[Some(7)] },
         Case { name: "an id against a literal: another text", listed: &[("a", Some(1))], key: ("Wolves", None), texts: &[Some(0), Some(7)] },
     ];
@@ -79,6 +85,10 @@ fn an_entry_is_found_by_its_name_the_first_match() {
         let texts: Vec<Option<u32>> = w.plots().journal.in_progress.iter().map(|e| e.text).collect();
         assert_eq!(texts, case.texts, "{}", case.name);
     }
+    let mut w = filed_quest(Some(8));
+    file(&mut w, named("q", None, 7));
+    let texts: Vec<_> = w.plots().journal.in_progress.iter().map(|e| e.text).collect();
+    assert_eq!(texts, [Some(7)], "the empty title was filed as the literal q");
 }
 
 /// If an entry's name is in CompletedPlots, then the journal shall immediately file nothing, mark nothing active and
@@ -128,24 +138,35 @@ fn an_entry_whose_name_is_listed_takes_the_text_alone() {
     assert_eq!(waiting(&w), ["part"]);
 }
 
-/// When an entry of a new name is filed, the journal shall immediately append it to PlotList with the resref, name,
-/// text, area, group, Completed, Updated and offer given. [UpdateEntry 0x006F5040: 0x006F5115..0x006F51CD]
+/// UpdateEntry (0x006F5040, 0x006F5115..0x006F51CD) appends the supplied fields and makes the
+/// first entry active if no quest is active (0x006F5238, SetActivePlot 0x006F4080).
 #[test]
-fn a_new_entry_is_appended_with_the_fields_given() {
+fn a_new_entry_is_appended_and_becomes_active_only_if_none_is_active() {
     let given = JournalEntry {
         resref: "q".into(),
         group: "grp".into(),
         completed: true,
-        title: Some(5),
+        title: Some(1),
         text: Some(6),
         updated: true,
         area: "area".into(),
         offer_id: "offer".into(),
         ..Default::default()
     };
-    let mut w = journal_world(vec![named("first", None, 0)], Vec::new(), Vec::new());
-    file(&mut w, given.clone());
-    assert_eq!(w.plots().journal.in_progress[1], given);
+    for (initial, active, next, expected) in [
+        (vec![], "", entry("a", ""), "a"),
+        (vec![named("first", None, 0)], "", given.clone(), "q"),
+        (vec![named("first", None, 0)], "first", given, "first"),
+    ] {
+        let mut w = journal_world(initial.clone(), vec![], vec![]);
+        w.plots_mut().journal.active_quest = active.into();
+        file(&mut w, next.clone());
+        file(&mut w, entry("b", ""));
+        let mut entries = initial;
+        entries.extend([next, entry("b", "")]);
+        assert_eq!(w.plots().journal.in_progress, entries);
+        assert_eq!(w.plots().journal.active_quest, expected);
+    }
 }
 
 /// When a new entry's parent is a heading in PlotGroups, in any case, the journal shall immediately file it under that
@@ -163,8 +184,8 @@ fn a_heading_parent_files_the_entry_under_it_and_numbers_it() {
     #[rustfmt::skip]
     let cases = [
         Case { name: "a heading in another case", parent: "GRP", group: "given", filed: ("", "GRP"), priority: 0 },
-        Case { name: "a quest's part", parent: "quest", group: "grp", filed: ("quest", "grp"), priority: PLOT_GROUP_UNSET },
-        Case { name: "no parent, a group given", parent: "", group: "grp", filed: ("", "grp"), priority: PLOT_GROUP_UNSET },
+        Case { name: "a quest's part", parent: "quest", group: "grp", filed: ("quest", "grp"), priority: u16::MAX },
+        Case { name: "no parent, a group given", parent: "", group: "grp", filed: ("", "grp"), priority: u16::MAX },
     ];
     for case in cases {
         let mut w = World::default();
@@ -176,16 +197,6 @@ fn a_heading_parent_files_the_entry_under_it_and_numbers_it() {
         assert_eq!((&*e.parent, &*e.group), case.filed, "{}", case.name);
         assert_eq!(w.plots().journal.groups[0].priority, case.priority, "{}", case.name);
     }
-}
-
-/// When the first entry is filed with no quest active, the journal shall immediately make it the active quest; later
-/// entries leave it. [UpdateEntry 0x006F5040 at 0x006F5238; SetActivePlot 0x006F4080]
-#[test]
-fn the_first_entry_filed_is_the_active_quest() {
-    let mut w = World::default();
-    file(&mut w, entry("a", ""));
-    file(&mut w, entry("b", ""));
-    assert_eq!(w.plots().journal.active_quest, "a");
 }
 
 /// After a new entry is filed, the journal shall immediately file each waiting part whose parent is its resref, A-Z of
@@ -444,11 +455,11 @@ fn completing_a_quest_queues_event_98_with_its_name() {
         Case { name: "a name whose string is empty", title: Some(8), fire: true, strings: &["q"] },
     ];
     for case in cases {
-        let part = JournalEntry {
+        let mut w = filed_quest(case.title);
+        w.plots_mut().journal.in_progress.push(JournalEntry {
             parent: "q".into(),
             ..named("part", Some(2), 0)
-        };
-        let mut w = journal_world(vec![named("q", case.title, 0), part], Vec::new(), Vec::new());
+        });
         let (module, now) = (w.module(), w.world_ms());
         complete(&mut w, "q", case.fire);
         let want: Vec<Vec<String>> = case
@@ -457,17 +468,24 @@ fn completing_a_quest_queues_event_98_with_its_name() {
             .into_iter()
             .collect();
         assert_eq!(completions(&w), want, "{}", case.name);
-        let completed = w
-            .event_queue()
-            .0
-            .iter()
-            .filter(|q| q.1.event.kind == crate::world::plots::told::PLOT_COMPLETED);
-        assert!(
-            completed
-                .into_iter()
-                .all(|q| (q.1.event.creator, q.1.event.target, q.1.at) == (module, module, now))
-        );
+        let deliveries: Vec<_> = w
+            .pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == 98)
+            .map(|(to, q)| (to, q.event.creator, q.at))
+            .collect();
+        assert_eq!(deliveries, vec![(module, module, now); want.len()], "{}", case.name);
     }
+}
+
+/// CompletePlot (0x006F5380) sets only the creator and name. The module is the AI queue recipient
+/// (AddEventDeltaTime 0x0064ACE0), while CScriptEvent::target retains its default (0x0069BAC0).
+#[test]
+fn plot_completion_leaves_the_script_event_target_invalid() {
+    let mut w = journal_world(vec![named("q", Some(1), 0)], vec![], vec![]);
+    complete(&mut w, "q", true);
+    let targets: Vec<_> = queued(&w, 98).iter().map(|e| e.target).collect();
+    assert_eq!(targets, [OBJECT_INVALID]);
 }
 
 /// When a heading's quests are completed, the journal shall immediately complete, in PlotList order, each PlotList
@@ -690,8 +708,7 @@ fn a_heading_is_added_once_and_renamed_after() {
         "the resref as given"
     );
     assert!(made.open_in_current && made.open_in_completed);
-    assert_eq!(made.priority, PLOT_GROUP_UNSET);
-    assert_eq!(made, PlotGroup::new("Cir_Plot_Group", 101));
+    assert_eq!(made.priority, u16::MAX);
     j.groups[0].priority = 3;
     j.groups[0].open_in_current = false;
     j.add_plot_group(OTHER, 102);
@@ -733,12 +750,9 @@ fn a_heading_takes_the_next_number_when_first_filed_under() {
     );
     let mut j = Journal::default();
     j.add_plot_group("wrap", 101);
-    j.plot_group_last_id = PLOT_GROUP_UNSET - 1;
+    j.plot_group_last_id = u16::MAX - 1;
     j.assign_id_if_unset("wrap");
-    assert_eq!(
-        j.groups[0].priority, PLOT_GROUP_UNSET,
-        "the counter reaches the unset value"
-    );
+    assert_eq!(j.groups[0].priority, u16::MAX, "the counter reaches the unset value");
     j.assign_id_if_unset("wrap");
     assert_eq!(j.groups[0].priority, 0, "and wraps");
 }

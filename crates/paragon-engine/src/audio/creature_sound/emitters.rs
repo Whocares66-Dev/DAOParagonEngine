@@ -32,8 +32,8 @@ pub(crate) struct CreatureEmitter {
     /// it (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body
     /// emitter's, attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance`
     /// 0x005B9520 on +0x870).
-    pub(super) feet: [Vec<VoiceId>; 2],
-    pub(super) foley: [Vec<VoiceId>; 2],
+    pub(super) feet: [Option<VoiceId>; 2],
+    pub(super) foley: [Option<VoiceId>; 2],
     /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
     pub(super) foley_flip: bool,
     /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle`
@@ -49,11 +49,6 @@ pub(crate) struct CreatureEmitter {
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
     pub(super) places: Option<(Vec3, Vec3)>,
 }
-
-/// A silent drawing can receive movement turns and reverb updates before it plays a clip.
-#[derive(Component)]
-#[component(storage = "SparseSet")]
-pub(crate) struct HeardAt(pub(super) paragon_core::math::Vec3);
 
 /// Kept by the body for sound-set lines (0x005B7704, 0x0069FF3F), even with no voices.
 #[derive(Component, Default)]
@@ -90,11 +85,8 @@ impl CreatureEmitter {
     /// is the voice leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are
     /// kept, and one that has ended is no longer in the mixer, so nothing reaches it.
     pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
-        for slot in &mut self.feet {
-            slot.retain(|&v| mixer.alive(v));
-        }
-        for slot in &mut self.foley {
-            slot.retain(|&v| mixer.alive(v));
+        for slot in self.feet.iter_mut().chain(&mut self.foley) {
+            slot.take_if(|id| !mixer.alive(*id));
         }
         self.attached.retain(|&(_, v)| mixer.alive(v));
         self.body.retain(|&v| mixer.alive(v));
@@ -117,7 +109,7 @@ pub(crate) fn stop_all_sounds(
     for StopAllSounds(entity) in stops.read() {
         if let Ok(mut voice) = voices.get_mut(*entity) {
             for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
-                mixer.stop_event(id);
+                mixer.stop_event(id, false);
             }
             voice.body.clear();
             voice.weapon.clear();
@@ -235,7 +227,7 @@ type NoDrawing = (Without<Draws>, Without<crate::world::level::hero::Player>);
 
 /// Losing drawing eligibility discards bookkeeping only. Manager-owned sounds can play on.
 type Detached = (
-    Or<(With<CreatureEmitter>, With<HeardAt>, With<BodyReverb>)>,
+    Or<(With<CreatureEmitter>, With<BodyReverb>)>,
     Or<(With<Disabled>, Without<GlobalTransform>, NoDrawing)>,
 );
 
@@ -277,9 +269,7 @@ pub(super) fn update_sound_emitters(
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
     for entity in &detached {
-        commands
-            .entity(entity)
-            .try_remove::<(CreatureEmitter, HeardAt, BodyReverb)>();
+        commands.entity(entity).try_remove::<(CreatureEmitter, BodyReverb)>();
     }
     if let Some(install) = install {
         let data = InstallData::new(&install.0, None);
@@ -327,10 +317,10 @@ pub(super) fn update_sound_emitters(
             );
             state.places = Some((body, weapon));
             for v in state.held_by_body() {
-                mixer.set_at(v, body);
+                mixer.place_event(v, body, None);
             }
             for &v in &state.weapon {
-                mixer.set_at(v, weapon);
+                mixer.place_event(v, weapon, None);
             }
         }
     }

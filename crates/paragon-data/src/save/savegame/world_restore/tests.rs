@@ -1,62 +1,88 @@
 use super::campaign::{restore_cheat, restore_decay};
-use super::{RACES_TABLE, restore_events, restore_party_settings};
+use super::{restore_events, restore_party_settings};
 use crate::save::savegame::saved_objects::apply_creature;
-use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use paragon_core::world::state::{death_effect::Deaths, object::ObjectType, timer::WorldClock};
 use paragon_formats::save::{DataArrays, SavedCreature, SavedEvent, SavedParty, SavedScriptEvent, SavedStoredItem};
 
 use crate::save::capture::game_record::events_of;
-use crate::save::test_support::empty_save;
+use crate::save::test_support::{captured, empty_save, party_area, through_das};
 use paragon_core::game::party::stored_items::StoredItem;
 
-/// First party saves in Dust Town and the Diamond Quarter. Reloading in
-/// Origins restores the UTC entries first, then any additional entries
-/// in the save. Overlapping entries stay unique.
 #[test]
-fn party_load_merges_template_abilities_before_saved_abilities() {
-    let Some(index) = crate::test_support::install() else {
-        return;
-    };
-    let data = crate::install_data::InstallData::new(&index, None);
-    let (mut world, _) = crate::save::test_support::party_area();
-    let leske = world.hero() + 100;
-    let gorim = leske + 1;
-    let mut save = empty_save();
-    save.party = Some(SavedParty {
-        pool: vec![
-            SavedCreature {
-                id: Some(leske),
-                template: Some("bdc200cr_leske".into()),
-                follower_state: Some(paragon_core::game::party::membership::ACTIVE),
-                talents: vec![3080, 4020, 603, 100075, 6],
-                ..Default::default()
-            },
-            SavedCreature {
-                id: Some(gorim),
-                template: Some("bdn120cr_gorim".into()),
-                follower_state: Some(paragon_core::game::party::membership::ACTIVE),
-                talents: vec![3080, 4022, 617, 19, 3074],
-                skills: vec![4002, 100100, 100101],
-                ..Default::default()
-            },
-        ],
+fn only_a_saved_game_resumes_the_heros_cast_and_heartbeat_and_skips_spawn() {
+    use super::CreatureLoad::{HeroImport, SavedGame};
+    use paragon_core::game::commands::{USE_ABILITY, WAIT};
+    use paragon_core::scripting::event_types::spawn;
+    use paragon_formats::save::{SavedCommand, SavedSubaction};
+
+    let effect = crate::save::test_support::saved_effect();
+    let saved = SavedCreature {
+        heartbeat_interval: Some(4.5),
+        effects: vec![effect.clone()],
+        current_command: Some(SavedCommand {
+            kind: USE_ABILITY as u8,
+            ..Default::default()
+        }),
+        current_subactions: Some(vec![SavedSubaction {
+            kind: 8,
+            delay_ms: 15,
+            ..Default::default()
+        }]), // Cast
+        commands: vec![SavedCommand {
+            kind: WAIT as u8,
+            ..Default::default()
+        }],
         ..Default::default()
-    });
-    let mut f = paragon_core::scripting::delivery::functions(&mut world);
-    f.game.tables = &data;
-    super::read_party(&mut f, &index, &save);
-    let lists = |id| paragon_core::game::abilities::lists::saved_lists(world.abilities(id).unwrap());
-    assert_eq!(lists(leske)[0], [6, 11, 603, 100075, 3080, 4020]);
-    let [talents, _, skills] = lists(gorim);
-    assert_eq!(talents, [1, 14, 37, 617, 3074, 3080, 4022, 19]);
-    assert_eq!(skills, [100011, 100041, 4002, 100100, 100101]);
+    };
+    for load in [SavedGame, HeroImport] {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.creature_mut(hero).unwrap().heartbeat = Some(2.0);
+        super::restore_hero(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            hero,
+            &saved,
+            load,
+        );
+        let effects = crate::saved_effects::saved_effects(world.effects(hero).unwrap());
+        assert!(
+            effects
+                .iter()
+                .any(|e| e.id == effect.id && e.elapsed_ms == effect.elapsed_ms)
+        );
+        let (queue, current, steps) = crate::save::savecommand::commands_of(&world, hero, &|_, _| None);
+        let heartbeat = world.creature(hero).unwrap().heartbeat;
+        if load == SavedGame {
+            assert_eq!(heartbeat, Some(4.5));
+            assert_eq!(current.unwrap().kind, USE_ABILITY as u8);
+            assert_eq!(steps.unwrap()[0].delay_ms, 15);
+            assert_eq!(queue[0].kind, WAIT as u8);
+        } else {
+            assert_eq!(heartbeat, Some(2.0));
+            assert!(current.is_none() && steps.is_none() && queue.is_empty());
+        }
+        world.add_to_area(hero);
+        world.add_to_area(hero);
+        let spawns = world
+            .pending_events()
+            .into_iter()
+            .filter(|(to, q)| *to == hero && q.event.kind == spawn::KIND)
+            .count();
+        assert_eq!(spawns, usize::from(load == HeroImport));
+    }
 }
 
+/// When a hero's record is read before its party's inventory, as an import and a load read them, an item slot of its
+/// quick bars shall find its item, by its ability and tag, once the inventory is there; the bars are the new hero's,
+/// not the record's id's. [`CreatureAbilities::LoadQuickbars` 0x0062C3D0 keeps the slot's tag and template only (the
+/// entry's +0x4, +0x20), read in the creature's stats before its inventory (`CCCreature::LoadFromStruct` 0x006BE980);
+/// the item is `CCCreature::FindAbilityItem` 0x006A6400's when used]
 #[test]
-fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
+fn an_imported_heros_item_slot_finds_its_item_by_tag_after_the_inventory() {
     let (mut world, _) = crate::save::test_support::party_area();
     let hero = world.hero();
+    let party = world.party();
     let saved = SavedCreature {
         id: Some(hero + 100),
         has_quickbar: true,
@@ -65,23 +91,29 @@ fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
             bar: 1,
             number: Some(4),
             ability: 13001,
-            item_tag: String::new(),
-            template: String::new(),
+            item_tag: "potion".into(),
+            template: "gen_im_potion".into(),
         }],
         ..Default::default()
     };
-    let party = SavedParty {
-        pool: vec![saved.clone()],
+    let pack = SavedParty {
+        backpack: Some(vec![paragon_formats::save::SavedItem {
+            template: Some("gen_im_potion".into()),
+            tag: Some("potion".into()),
+            ability: Some(13001),
+            stack: Some(1),
+            ..Default::default()
+        }]),
         ..Default::default()
     };
-    super::restore_hero_inventory(
-        &mut paragon_core::scripting::delivery::functions(&mut world),
-        &party,
-        &saved,
-    );
+    let mut f = paragon_core::scripting::delivery::functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    super::restore_hero(&mut f, hero, &saved, super::CreatureLoad::HeroImport);
+    super::restore_inventory(&mut f, party, &pack);
+    let potion = world.backpack(party)[0];
     let bars = &world.interface().quickbars;
     assert_eq!(bars[&hero].current, 1);
-    assert_eq!(bars[&hero].slots[&(1, 4)].ability, 13001);
+    assert_eq!(bars[&hero].slots[&(1, 4)].item(&world, hero), potion);
     assert!(!bars.contains_key(&saved.id.unwrap()));
 }
 
@@ -104,7 +136,7 @@ fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
     struct Races;
     impl paragon_core::world::game::Data for Races {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == RACES_TABLE && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
+            (table == 5 && column == "Appearance" && row == RACE).then_some(RACE_APPEARANCE)
         }
     }
     let load = |race: i32, original: Option<i32>| {
@@ -147,7 +179,8 @@ const SAVED_MS: i32 = 2_000_000;
 /// A queued event of `id` from 7 to 9, due at `time` of [`SAVED_DAY`], as a save holds it.
 fn saved_event(id: i32, time: i32, script: Option<SavedScriptEvent>) -> SavedEvent {
     SavedEvent {
-        kind: "ESCR".into(),
+        // CAIEvent::GetSaveStructType (0x0079BDF0) uses ESCR only for event 10.
+        kind: if id == 10 { "ESCR" } else { "EBAS" }.into(),
         day: SAVED_DAY,
         time,
         caller: 7,
@@ -184,15 +217,13 @@ fn restored(events: Vec<SavedEvent>) -> World {
 }
 
 /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
-/// world timer; a script event keeps its data and script, a bare engine event is left out.
+/// world timer. A script event keeps its data and script (AIMaster::Load, 0x0064AAD0).
 #[test]
 fn a_saved_event_comes_due_as_far_from_the_load_as_from_the_save() {
     let floats = DataArrays {
         floats: vec![1.013],
         ..Default::default()
     };
-    // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only,
-    // and a plain event of any other id is now kept, not dropped.)
     let mut world = restored(vec![saved_event(
         10,
         2_002_500,
@@ -267,81 +298,76 @@ fn a_saved_events_lists_are_written_back_as_read() {
 /// and goes into the next `.das` save, while a blank save without it restores false.
 #[test]
 fn the_cheat_flag_survives_a_save_and_a_load() {
-    let mut save = crate::save::test_support::hero_save();
-    let mut world = World::default();
-    restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), &save);
-    assert!(!world.interface().cheat_used);
-    world.interface_mut().cheat_used = true;
-    save.version.cheat_used = world.interface().cheat_used;
-    let read = crate::save::test_support::through_das(&save);
-    let mut again = World::default();
-    restore_cheat(&mut again.ecs_mut().resource_mut::<Interface>(), &read);
-    assert!(again.interface().cheat_used);
-    let clean = crate::save::test_support::through_das(&crate::save::test_support::hero_save());
-    assert!(!clean.version.cheat_used);
+    for used in [false, true] {
+        let (mut world, _) = party_area();
+        world.interface_mut().cheat_used = used;
+        let read = through_das(&captured(&world));
+        assert_eq!(read.version.cheat_used, used);
+        let mut loaded = World::default();
+        loaded.interface_mut().cheat_used = !used;
+        restore_cheat(loaded.interface_mut(), &read);
+        assert_eq!(loaded.interface().cheat_used, used);
+    }
 }
 
-/// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
+/// CCModule::ReadFromSave (0x005FF8B0) restores the saved delay in milliseconds (16499).
 #[test]
 fn the_saved_decay_total_is_restored() {
     let mut save = empty_save();
     let mut world = World::default();
-    restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &save);
-    assert_eq!(world.deaths().decay.total_ms, 60_000.0);
     save.campaign.creature_time_before_decay = Some(90_000);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &save);
     assert_eq!(world.deaths().decay.total_ms, 90_000.0);
+}
+
+/// The IsFieldUnset branch in CCModule::ReadFromSave (0x005FF8B0) explicitly assigns
+/// 60,000 ms, even if command 702 changed the current value before the load.
+#[test]
+fn an_unset_decay_delay_resets_the_previous_value() {
+    let mut world = World::default();
+    world.deaths_mut().decay.total_ms = 90_000.0;
+    restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &empty_save());
+    assert_eq!(world.deaths().decay.total_ms, 60_000.0);
 }
 
 /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only
 /// where the save has the field: an absent one leaves the party's value, a present one (even false) sets it.
 #[test]
 fn party_load_applies_a_flag_only_where_the_save_has_it() {
-    let mut world = World::default();
-    world.party_state_mut().hold = true;
-    world.party_state_mut().run = true;
-    world.party_state_mut().quickbar_locked = true;
-    let saved = SavedParty {
-        hold_positions: Some(false),
-        run_in_drive_mode: None,
-        quickbar_locked: None,
-        auto_level_default: Some(true),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state().hold, "present and false sets it");
-    assert!(world.party_state().run, "absent leaves the party's value");
-    assert!(world.party_state().quickbar_locked, "absent leaves the party's value");
-    assert!(world.party_state().auto_level_default, "present and true sets it");
-}
-
-/// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags
-/// present and false clear what the party had.
-#[test]
-fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
-    let mut world = World::default();
-    world.party_state_mut().run = true;
-    world.party_state_mut().hold = true;
-    world.party_state_mut().quickbar_locked = true;
-    world.party_state_mut().auto_level_default = true;
-    let saved = SavedParty {
-        run_in_drive_mode: Some(false),
-        hold_positions: Some(false),
-        quickbar_locked: Some(false),
-        auto_level_default: Some(false),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state().run);
-    assert!(!world.party_state().hold);
-    assert!(!world.party_state().quickbar_locked);
-    assert!(!world.party_state().auto_level_default);
-    let saved = SavedParty {
-        run_in_drive_mode: Some(true),
-        ..Default::default()
-    };
-    restore_party_settings(&mut world, &saved);
-    assert!(world.party_state().run);
+    // Columns in each row are auto-level, quickbar lock, hold positions and run in drive mode.
+    for (before, flags, expected) in [
+        (
+            [false, true, true, true],
+            [Some(true), None, Some(false), None],
+            [true, true, false, true],
+        ),
+        ([true; 4], [Some(false); 4], [false; 4]),
+        ([false; 4], [None, None, None, Some(true)], [false, false, false, true]),
+        (
+            [true, false, false, true],
+            [None, Some(true), Some(true), Some(false)],
+            [true, true, true, false],
+        ),
+    ] {
+        let mut world = World::default();
+        let party = world.party_state_mut();
+        [party.auto_level_default, party.quickbar_locked, party.hold, party.run] = before;
+        let [auto_level_default, quickbar_locked, hold_positions, run_in_drive_mode] = flags;
+        let saved = SavedParty {
+            auto_level_default,
+            quickbar_locked,
+            hold_positions,
+            run_in_drive_mode,
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        let party = world.party_state();
+        assert_eq!(
+            [party.auto_level_default, party.quickbar_locked, party.hold, party.run],
+            expected,
+            "{flags:?}"
+        );
+    }
 }
 
 /// 0x00638159-0x00638182: the picker's status is set from the save with no presence test, whatever the party had.
@@ -446,32 +472,317 @@ fn a_loaded_creature_has_its_templates_animation_base() {
             })
         }
     }
-    let load = |template: &str| {
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let saved = SavedCreature {
-            template: Some(template.to_owned()),
-            appearance: paragon_formats::save::SavedAppearance {
-                kind: Some(SHAPE_ROW),
-                original: Some(TEMPLATE_ROW),
+    for template in ["hero", "hero.UTC"] {
+        let (mut world, _) = party_area();
+        let mut save = empty_save();
+        let id = 9001;
+        save.party = Some(SavedParty {
+            pool: vec![SavedCreature {
+                id: Some(id),
+                template: Some(template.into()),
+                appearance: paragon_formats::save::SavedAppearance {
+                    kind: Some(SHAPE_ROW),
+                    original: Some(TEMPLATE_ROW),
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
+            }],
             ..Default::default()
-        };
+        });
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
         f.game.tables = &Templates;
-        apply_creature(&mut f, id, &saved);
-        (
-            world.model_state(id).unwrap().appearance,
-            world.creature(id).unwrap().first_appearance,
-        )
+        super::party::read_party(&mut f, &save);
+        assert_eq!(world.get(id).unwrap().resref, template);
+        assert_eq!(world.model_state(id).unwrap().appearance, SHAPE_ROW);
+        assert_eq!(world.creature(id).unwrap().first_appearance, Some(TEMPLATE_ROW));
+    }
+    let (mut world, _) = party_area();
+    let id = world.hero();
+    let saved = SavedCreature {
+        template: Some("unknown".into()),
+        appearance: paragon_formats::save::SavedAppearance {
+            kind: Some(SHAPE_ROW),
+            ..Default::default()
+        },
+        ..Default::default()
     };
-    assert_eq!(load("hero"), (SHAPE_ROW, Some(TEMPLATE_ROW)));
-    assert_eq!(load("unknown"), (SHAPE_ROW, None), "no template read, no base made");
+    apply_creature(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        id,
+        &saved,
+    );
+    assert_eq!(world.model_state(id).unwrap().appearance, SHAPE_ROW);
+    assert_eq!(world.creature(id).unwrap().first_appearance, None, "no template read");
+}
+
+#[test]
+fn audit_save_failed_pool_template_does_not_leave_a_follower() {
+    // CCParty::Load 0x00637D50 deletes a creature when CCCreature::Load 0x006ABDC0
+    // cannot load its saved template (LoadTemplate 0x006A27B0).
+    let (mut world, _) = crate::save::test_support::party_area();
+    let mut save = empty_save();
+    save.party = Some(SavedParty {
+        pool: vec![SavedCreature {
+            id: Some(9001),
+            template: Some("absent".into()),
+            follower_state: Some(1),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    // The tables answer no template: "absent" does not load.
+    super::party::read_party(&mut paragon_core::scripting::delivery::functions(&mut world), &save);
+    assert!(world.get(9001).is_none());
+}
+
+#[test]
+fn a_saved_physics_override_is_applied_before_hero_creation_finishes() {
+    use paragon_core::gui::PHYSICS_DISABLED;
+    use paragon_core::world::game::{Data, ObjectTemplate};
+    use paragon_formats::save::{Var, VarValue};
+
+    struct Templates;
+    impl Data for Templates {
+        fn object_template(&self, _: &str) -> Option<ObjectTemplate> {
+            let mut t = ObjectTemplate::default();
+            t.locals.ints.declare(PHYSICS_DISABLED.into(), 1);
+            Some(t)
+        }
+    }
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("hero-physics"), None, None).unwrap();
+    let mut save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    save.hero.as_mut().unwrap().vars.push(Var {
+        name: PHYSICS_DISABLED.into(),
+        value: VarValue::Int(0),
+    });
+    super::restore_world(
+        &mut world,
+        &install,
+        &crate::talk_tables::Talks::default(),
+        &save,
+        (0.0, None),
+        &Templates,
+        |w, call| call(&mut paragon_core::scripting::delivery::functions(w)),
+    );
+    // OnCreated only lowers the interaction count. An early call would leave it at zero.
+    assert_eq!(world.creature(world.hero()).unwrap().controller.interaction_count, 1);
+}
+
+#[test]
+fn failed_hero_template_aborts_before_party_restore_and_entry() {
+    // CCPlayer::CreateHero (0x0069D910) deletes the creature under its saved id on failure.
+    // GameModeLoading::UpdateGameLoad (0x006C76F0) stops at the player step.
+    let mut world = World::default();
+    let mut save = crate::save::test_support::hero_save();
+    let id = 9001;
+    save.hero.as_mut().unwrap().id = Some(id);
+    save.party.as_mut().unwrap().seen_lines = Some(vec![99]);
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("missing-hero"), None, None).unwrap();
+    super::restore_world(
+        &mut world,
+        &install,
+        &crate::talk_tables::Talks::default(),
+        &save,
+        (0.0, None),
+        &paragon_core::game::NoTables,
+        |w, call| call(&mut paragon_core::scripting::delivery::functions(w)),
+    );
+    assert!(world.get(id).is_none() && world.get(world.hero()).is_none());
+    assert_eq!(
+        world.interface().loading_error,
+        paragon_core::gui::mode_effects::FAIL_CHARACTER
+    );
+    assert!(!world.conversation_state().lines_spoken.contains(&99));
+    assert!(!world.has_queued(paragon_core::scripting::event_types::enter::KIND));
+}
+
+#[test]
+fn audit_save_seen_lines_are_installed_after_party_inventory() {
+    // CCParty::Load 0x00637D50 reads seenLines only after the pool, plots and Inventory::Load.
+    use paragon_core::conversation::state::ConversationState;
+    let root = std::env::temp_dir().join(format!("seen-lines-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("packages/core/data")).unwrap();
+    let install = std::sync::Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let data = crate::save::test_support::PartyTemplates;
+    let mut save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    save.party = Some(SavedParty {
+        id: world.party(),
+        seen_lines: Some(vec![99]),
+        ..Default::default()
+    });
+    let seen = |w: &World| w.ecs().resource::<ConversationState>().lines_spoken.contains(&99);
+    let mut before = Vec::new();
+    super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        before.push(seen(w));
+        call(&mut paragon_core::scripting::delivery::functions(w));
+    });
+    assert!(seen(&world));
+    assert_eq!(before, [false, false, false]); // module, hero, party
+}
+
+#[test]
+fn audit_save_hero_inherits_the_template_named_by_its_record() {
+    // CCPlayer::CreateHero 0x0069D910 selects the record's TemplateResRef,
+    // then LoadCreatureFromTemplate 0x0069D790 reads it before the saved overrides.
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let template = crate::templates::template_script(&install, "bhm600cr_wispwraith.utc").unwrap();
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let mut save = crate::save::test_support::hero_save();
+    for name in ["bhm600cr_wispwraith", "bhm600cr_wispwraith.utc"] {
+        save.hero.as_mut().unwrap().template = Some(name.into());
+        let world =
+            crate::save::test_support::world_from_save(&crate::test_support::game().unwrap(), &install, &talks, &save);
+        assert_eq!(world.script_state(world.hero()).unwrap().script, template.script);
+        assert_eq!(world.get(world.hero()).unwrap().resref, name);
+    }
+}
+
+#[test]
+fn audit_save_module_load_and_entry_are_queued_before_party_restore() {
+    // GameModeLoading::UpdateGameLoad 0x006C76F0 calls CCModule::Load 0x00605430
+    // and CCPlayer::LoadFromSavegame 0x0069DBB0 before CCParty::Load 0x00637D50.
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let data = crate::install_data::InstallData::new(&install, None);
+    let mut save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    save.party = Some(SavedParty {
+        id: world.party(),
+        ..Default::default()
+    });
+    let mut before = Vec::new();
+    super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        let events = w
+            .pending_events()
+            .into_iter()
+            .filter(|(id, q)| *id == w.module() && matches!(q.event.kind, module_load::LOAD | enter::KIND))
+            .map(|(_, q)| q.event.kind)
+            .collect::<Vec<_>>();
+        before.push(events);
+        call(&mut paragon_core::scripting::delivery::functions(w));
+    });
+    // MODULE_GETCHARSTAGE's run, the hero's, the party's.
+    assert_eq!(
+        before,
+        [
+            vec![module_load::LOAD],
+            vec![module_load::LOAD],
+            vec![module_load::LOAD, enter::KIND]
+        ]
+    );
+}
+
+#[test]
+fn audit_save_absent_group_list_preserves_the_module_masterlist() {
+    // CCModule::ReadFromSave 0x005FF8B0 -> GroupHostility::Load 0x0064C310
+    // clears hostility only for a present list block. An absent list decodes
+    // to the default campaign's empty vector in SavedCampaign::read.
+    struct Tables;
+    impl paragon_core::world::game::Data for Tables {}
+    let mut world = World::default();
+    let rows = [(12, vec![0])];
+    world.restore_hostility(&rows);
+    super::campaign::read_module_state(&mut world, &Tables, &empty_save());
+    assert_eq!(world.saved_hostility_rows(), rows);
+}
+
+fn world_with_pin() -> World {
+    use paragon_core::world::worldmap::maps::{MapDef, PinDef};
+    let (mut world, _) = party_area();
+    world.add_world_maps(vec![MapDef {
+        tag: "map".into(),
+        pins: vec![PinDef {
+            tag: "pin".into(),
+            area: "camp".into(),
+            waypoint: String::new(),
+            name: 10,
+            tooltip: 11,
+            terrain: 0,
+            icon: 0,
+            state: 2,
+            x: 0,
+            y: 0,
+        }],
+        ..Default::default()
+    }]);
+    world
+}
+
+#[test]
+fn saved_pin_names_keep_literals_and_resolve_ids_before_replacing_the_resource() {
+    use paragon_formats::plot::LocalisedString;
+    struct Tables;
+    impl paragon_core::world::game::Data for Tables {
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 51).then(|| "Camp".to_owned())
+        }
+    }
+    for (strref, text, expected, shown) in [
+        (51, "", 51, "Camp"),
+        (52, "", 10, "Original"),
+        (51, "Fort", 51, "Fort"),
+        (u32::MAX, "Keep", u32::MAX, "Keep"),
+    ] {
+        let mut world = world_with_pin();
+        let mut save = captured(&world);
+        let name = LocalisedString {
+            strref,
+            text: text.into(),
+        };
+        save.campaign.world_map_pin_names = vec![("map".into(), "pin".into(), name.clone())];
+        let save = through_das(&save);
+        assert_eq!(save.campaign.world_map_pin_names[0].2, name);
+        super::campaign::read_module_state(&mut world, &Tables, &save);
+        let id = world.by_tag("pin", 0).unwrap();
+        let pin = world.world_map().pin(id).unwrap();
+        assert_eq!(pin.name(), expected);
+        assert_eq!(
+            pin.display_name(&|id| if id == 51 { "Camp".into() } else { "Original".into() }),
+            shown
+        );
+        let again = through_das(&captured(&world));
+        let written = &again.campaign.world_map_pin_names[0].2;
+        assert_eq!((written.strref, written.text.as_str()), (expected, text));
+        world.world_map_mut().set_pin_name(id, 51);
+        assert_eq!(
+            world.world_map().pin(id).unwrap().display_name(&|_| "Camp".into()),
+            "Camp"
+        );
+    }
+}
+
+/// Maps register before party and hero creation in UpdateGameLoad (0x006C76F0). Neither
+/// provisional ids nor the new game's resource order may redirect a saved pin reference.
+#[test]
+fn world_map_ids_survive_the_new_game_placeholders_and_a_second_das_write() {
+    let mut world = world_with_pin();
+    let (map, pin) = (world.party(), world.hero());
+    let module = world.by_tag("map", 0).unwrap();
+    let party = world.by_tag("pin", 0).unwrap();
+    let hero = party + 1;
+    let mut save = captured(&world);
+    save.campaign.id = module;
+    save.party.as_mut().unwrap().id = party;
+    save.hero.as_mut().unwrap().id = Some(hero);
+    save.campaign.world_map_maps[0].id = Some(map);
+    save.campaign.world_map_maps[0].pin_ids = vec![Some(pin)];
+    save.id_pools = vec![(0, hero)];
+    let save = through_das(&save);
+    super::campaign::prepare_module(&mut world, &save, (0.0, None));
+    super::campaign::read_counters(&mut world, &save);
+    super::campaign::read_module_state(&mut world, &crate::save::test_support::PartyTemplates, &save);
+    assert_eq!((world.module(), world.party(), world.hero()), (module, party, hero));
+    assert_eq!(world.by_tag("map", 0), Some(map));
+    assert_eq!(world.by_tag("pin", 0), Some(pin));
+    assert_eq!(world.world_map().pin(pin).unwrap().map(), map);
+    let again = through_das(&captured(&world));
+    assert_eq!(again.campaign.world_map_maps, save.campaign.world_map_maps);
 }

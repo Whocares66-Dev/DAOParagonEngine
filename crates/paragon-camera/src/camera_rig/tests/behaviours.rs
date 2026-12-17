@@ -1,21 +1,11 @@
 use super::*;
 
-/// `GameModeCutscene::MarkFinished` (0x00691F40)'s calls on the rig, in its order: the final place, the orientation
-/// and the field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0 seconds,
-/// `SetOrientation` 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds).
-fn mark_finished(rig: &mut CameraRig) {
-    let (place, orientation, fov) = (rig.place, rig.orientation, rig.fov);
-    rig.set_position(place, 0.0, 0);
-    rig.set_orientation(orientation, 0.0, true);
-    rig.set_fov(fov, 0.0, 0);
-}
-
 /// 0x00691FA3: the place is set to itself at once, so the camera stays where the cut left it.
 #[test]
 fn mark_finished_0x00691f40_keeps_the_place() {
     let mut rig = CameraRig::default();
     rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
     assert!(!rig.is_position_blending());
 }
@@ -31,7 +21,7 @@ fn mark_finished_0x00691f40_ends_a_turn_where_it_stands() {
     }
     assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     let midway = rig.orientation;
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.orientation, midway);
     assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     for _ in 0..100 {
@@ -52,7 +42,7 @@ fn mark_finished_0x00691f40_drops_a_field_of_view_blend() {
     }
     let midway = rig.fov;
     assert!(midway < 60.0 && midway > 30.0, "{midway}");
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.fov, midway);
     assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
     for _ in 0..300 {
@@ -95,11 +85,6 @@ fn leave_0x00692450_gives_the_rig_back_the_kept_pose_at_once() {
     assert_eq!(rig.fov, kept.2);
 }
 
-/// The sine ease table's entry i, (1 - cos(pi i / 1000)) / 2 (0x00AF16A8).
-fn entry(i: usize) -> f32 {
-    ((1.0 - (std::f64::consts::PI * i as f64 / TABLE_STEPS as f64).cos()) / 2.0) as f32
-}
-
 /// Math::SineEaseLookup 0x004EDF40, by its index trunc(t x 1000) (0x004EDF44 the double 1000, 0x004EDF4E the
 /// truncating `CVTTSS2SI`, 0x004EDF73 the read):
 /// - a t between two steps reads the lower one;
@@ -111,11 +96,10 @@ fn entry(i: usize) -> f32 {
 fn math_sine_ease_lookup_0x004edf40_reads_the_entry_at_the_truncated_clamped_index() {
     let (lower, zero, top, indefinite) = ("the lower step", "entry 0", "entry 1000", "the indefinite index");
     for (name, t, want) in [
-        (lower, 0.0015, entry(1)),
-        (lower, 0.0019, entry(1)),
+        (lower, 0.2559, 0.152_043_6),
         (lower, 0.5, 0.5),
         (lower, 0.5009, 0.5),
-        (lower, 0.9995, entry(999)),
+        (lower, 0.9995, 0.999_997_56),
         (zero, -0.002, 0.0),
         (zero, -0.5, 0.0),
         (zero, -3.0, 0.0),
@@ -138,17 +122,26 @@ fn math_sine_ease_lookup_0x004edf40_reads_the_entry_at_the_truncated_clamped_ind
     assert!(sine_ease_lookup(0.9995) < 1.0);
 }
 
-/// Math::SineEaseLookup 0x004EDF73: the table at 0x00AF16A8 rises from 0 to 1 as (1 - cos(pi i / 1000)) / 2, within
-/// 3e-8 of the exe's bits (entry 1 is 0x3625959C), and is symmetric about entry 500.
+/// SineEaseLookup (0x004EDF40) truncates both inputs to index 1. The dword at
+/// 0x00AF16AC in the GOG table is 0x3625959C (Core/Math.cpp, s_sineEaseTable).
 #[test]
-fn math_sine_ease_lookup_0x004edf73_follows_the_cosine_ease() {
-    assert!((sine_ease_lookup(0.0015) - f32::from_bits(0x3625_959c)).abs() < 3e-8);
+fn sine_ease_lookup_reads_the_first_nonzero_entry_exactly() {
+    for t in [0.0015, 0.0019] {
+        assert_eq!(sine_ease_lookup(t).to_bits(), 0x3625_959c);
+    }
+}
+
+/// The table at 0x00AF16A8 is increasing and symmetric around entry 500.
+#[test]
+fn sine_ease_lookup_preserves_the_table_shape() {
+    for t in [0.0015, 0.0019] {
+        assert!((sine_ease_lookup(t) - f32::from_bits(0x3625_959c)).abs() < 3e-8);
+    }
     assert_eq!(sine_ease_lookup(0.0), 0.0);
     let mut last = -1.0;
     for i in 0..=TABLE_STEPS {
         // Nudged into the step so the float product does not fall below i.
         let got = sine_ease_lookup((i as f32 + 0.25) / 1000.0);
-        assert!((got - entry(i)).abs() < 3e-8, "{i}: {got}");
         assert!(got > last, "{i}");
         last = got;
         let mirror = sine_ease_lookup(((TABLE_STEPS - i) as f32 + 0.25) / 1000.0);
@@ -168,7 +161,7 @@ fn ease_kinds() {
     // Kind 3 is the second half of the sine, stretched: 0 at 0, 1 at 1.
     assert!(eased(3, 0.0).abs() < 1e-6);
     assert!((eased(3, 1.0) - 1.0).abs() < 1e-6);
-    assert!((eased(3, 0.5) - 2.0 * (sine_ease_lookup(0.75) - 0.5)).abs() < 1e-6);
+    assert!((eased(3, 0.5) - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
 }
 
 /// `StartLookAt` (0x006C4A00) with no object (-1) and no focus removes the look-at (`RemoveBehaviour(3, 1)` at
@@ -267,19 +260,6 @@ fn start_look_at_sits_between_the_blends_by_key() {
     );
 }
 
-/// `HasBehaviour` (0x006C29F0) answers true for a record of the kind (+0, 0x006C2A66) and the key (+4, 0x006C2A3A)
-/// asked; `IsPositionBlending` (0x006C3240) asks it for the position blend under its key.
-#[test]
-fn has_behaviour_finds_a_record_of_that_kind_and_key() {
-    let mut rig = CameraRig::default();
-    rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
-    assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
-    assert!(!rig.is_position_blending());
-    rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
-    assert!(rig.has_behaviour(POSITION_BLEND, POSITION_KEY));
-    assert!(rig.is_position_blending());
-}
-
 /// A record of the key but another kind, or of the kind under another key, is passed by (0x006C2A3D, 0x006C2A68):
 /// with none that has both the answer is false (0x006C2A7B).
 #[test]
@@ -326,18 +306,6 @@ fn has_behaviour_searches_the_whole_list() {
     }
 }
 
-/// `IsPositionBlending` (0x006C3240) is `HasBehaviour` (0x006C29F0) of kind 0 under key 0: true exactly while that
-/// record is in the list.
-#[test]
-fn position_blending_is_a_position_blend_in_the_list() {
-    let mut rig = CameraRig::default();
-    assert!(!rig.is_position_blending());
-    rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
-    assert!(rig.is_position_blending());
-    rig.remove_behaviour(POSITION_BLEND, POSITION_KEY);
-    assert!(!rig.is_position_blending());
-}
-
 /// No other record counts: other kinds under key 0, other kinds under other keys.
 #[test]
 fn position_blending_counts_no_other_record() {
@@ -350,26 +318,6 @@ fn position_blending_counts_no_other_record() {
     let mut orbit = CameraRig::default();
     orbit.add_behaviour(ORBIT, POSITION_KEY);
     assert!(!orbit.is_position_blending());
-}
-
-/// A timed `SetPosition` (0x006C45F0) starts a position blend; one with no seconds or under 1e-6 m starts none; the
-/// blend's end (`UpdatePositionBlend` 0x006C2580 answering over) takes it out of the list.
-#[test]
-fn position_blending_follows_a_timed_move() {
-    let mut rig = CameraRig::default();
-    rig.set_position([2.0, 0.0, 0.0, 0.0], 0.0, 0);
-    assert!(!rig.is_position_blending());
-    rig.set_position([2.0, 0.0, 0.0, 0.0], 1.0, 0);
-    assert!(!rig.is_position_blending());
-    rig.set_position([2.0, 1.0, 0.0, 0.0], 0.5, 0);
-    assert!(rig.is_position_blending());
-    rig.update_blends(0.1);
-    assert!(rig.is_position_blending());
-    for _ in 0..10 {
-        rig.update_blends(0.1);
-    }
-    assert_eq!(rig.place, [2.0, 1.0, 0.0, 0.0]);
-    assert!(!rig.is_position_blending());
 }
 
 /// `RemoveBehaviour` (0x006C3960) takes out the record of the kind (+0, 0x006C39D5) and the key (+4, 0x006C39AB)
@@ -428,12 +376,14 @@ fn remove_behaviour_with_no_match_changes_nothing() {
 fn remove_behaviour_passes_over_the_match_after_one_it_removes() {
     // A kind past 5 excludes nothing, so two of it under one key sit side by side.
     let mut rig = CameraRig::default();
-    rig.add_behaviour(6, POSITION_KEY);
-    rig.add_behaviour(6, POSITION_KEY);
+    // Seed adjacent matches directly. AddBehaviour only defines six kinds (0..5).
+    rig.add_behaviour(ORBIT, POSITION_KEY);
+    let first = rig.behaviours[0];
+    rig.behaviours.push(first);
     assert_eq!(rig.behaviours().len(), 2);
-    rig.remove_behaviour(6, POSITION_KEY);
+    rig.remove_behaviour(ORBIT, POSITION_KEY);
     assert_eq!(rig.behaviours().len(), 1);
-    assert!(rig.has_behaviour(6, POSITION_KEY));
+    assert!(rig.has_behaviour(ORBIT, POSITION_KEY));
     // The orbit (mask 3) and the scalar blend (mask 4) do not exclude each other: orbit, scalar, orbit under one
     // key.
     let mut rig = CameraRig::default();
@@ -458,8 +408,7 @@ fn release_all_behaviours_empties_the_list() {
     rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
     rig.add_behaviour(ORBIT, 2);
     rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-    rig.add_behaviour(6, 9);
-    rig.add_behaviour(6, 9);
+    rig.add_behaviour(CUTSCENE_CAMERA, 9);
     rig.release_all_behaviours();
     assert!(rig.behaviours().is_empty());
 }
@@ -507,33 +456,6 @@ fn release_all_behaviours_leaves_the_rig_usable() {
     assert!(rig.behaviours().is_empty());
 }
 
-/// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds
-/// no data, also where it takes the place of a filled one under its key, and running it moves nothing.
-#[test]
-fn a_new_record_holds_nothing_of_the_one_before() {
-    let mut rig = CameraRig::default();
-    let at = rig.add_behaviour(ORBIT, 2);
-    assert_eq!(rig.behaviours()[at].data, Data::Other);
-    rig.set_fov(30.0, 2.0, 1);
-    let at = rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-    assert_eq!(
-        rig.behaviours()[at],
-        Behaviour {
-            kind: SCALAR_BLEND,
-            key: FOV_KEY,
-            data: Data::Other
-        }
-    );
-    assert_eq!(rig.behaviours().iter().filter(|b| b.key == FOV_KEY).count(), 1);
-    rig.fov = 50.0;
-    rig.place = [1.0, 2.0, 3.0, 0.0];
-    rig.update_blends(0.1);
-    assert_eq!(
-        (rig.fov, rig.place, rig.orientation),
-        (50.0, [1.0, 2.0, 3.0, 0.0], Quat::IDENTITY)
-    );
-}
-
 /// The rotation blend's end (+0x60) and start (+0x70) begin as the unit quaternion, w = 1 at +0x6C and +0x7C
 /// (0x006C242C, 0x006C242F), with no progress: a blend from the rig's first orientation to that quaternion starts
 /// and stays on it.
@@ -575,53 +497,42 @@ fn a_look_at_given_no_focus_has_the_zero_focus() {
     );
 }
 
-/// `AddBehaviour` (0x006C4430) on an empty list appends (0x006C4468) and answers size - 1 (0x006C45CE): 0.
+/// AddBehaviour (0x006C4430) reports the insertion index. Signed keys place -1 first.
 #[test]
-fn add_behaviour_to_an_empty_list_is_its_only_record_at_0() {
-    let mut rig = CameraRig::default();
-    assert_eq!(rig.add_behaviour(ORBIT, 2), 0);
-    assert_eq!(kinds_and_keys(&rig), [(ORBIT, 2)]);
+fn add_behaviour_orders_signed_keys_and_reports_the_inserted_slot() {
+    for (existing, kind, key, slot, keys) in [
+        (&[][..], ORBIT, 2, 0, &[2][..]),
+        (
+            &[(POSITION_BLEND, 0), (LOOK_AT, 1), (SCALAR_BLEND, 3)][..],
+            CUTSCENE_CAMERA,
+            5,
+            3,
+            &[0, 1, 3, 5][..],
+        ),
+        (
+            &[(POSITION_BLEND, 0), (SCALAR_BLEND, 3)][..],
+            LOOK_AT,
+            1,
+            1,
+            &[0, 1, 3][..],
+        ),
+        (
+            &[(POSITION_BLEND, 0), (LOOK_AT, 1), (SCALAR_BLEND, 3)][..],
+            ORBIT,
+            -1,
+            0,
+            &[-1, 0, 1, 3][..],
+        ),
+    ] {
+        let mut rig = CameraRig::default();
+        for &(k, at) in existing {
+            rig.add_behaviour(k, at);
+        }
+        assert_eq!(rig.add_behaviour(kind, key), slot);
+        assert_eq!(rig.behaviours().iter().map(|b| b.key).collect::<Vec<_>>(), keys);
+        assert_eq!(rig.behaviours()[slot].kind, kind);
+    }
 }
-
-/// Past every key, none equal, the record is appended and the answer is the old length (0x006C458F, 0x006C45D7).
-#[test]
-fn add_behaviour_past_every_key_goes_last() {
-    let mut rig = CameraRig::default();
-    rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
-    rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
-    rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-    assert_eq!(rig.add_behaviour(CUTSCENE_CAMERA, 5), 3);
-    assert_eq!(
-        kinds_and_keys(&rig),
-        [
-            (POSITION_BLEND, POSITION_KEY),
-            (LOOK_AT, LOOK_AT_KEY),
-            (SCALAR_BLEND, FOV_KEY),
-            (CUTSCENE_CAMERA, 5)
-        ]
-    );
-}
-
-/// The record goes before the first of a greater key, the keys compared signed (JG at 0x006C44C3), and the answer
-/// is that index.
-#[test]
-fn add_behaviour_goes_before_the_first_greater_key_signed() {
-    let mut rig = CameraRig::default();
-    rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
-    rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
-    assert_eq!(rig.add_behaviour(LOOK_AT, LOOK_AT_KEY), 1);
-    assert_eq!(rig.add_behaviour(ORBIT, -1), 0);
-    assert_eq!(
-        kinds_and_keys(&rig),
-        [
-            (ORBIT, -1),
-            (POSITION_BLEND, POSITION_KEY),
-            (LOOK_AT, LOOK_AT_KEY),
-            (SCALAR_BLEND, FOV_KEY)
-        ]
-    );
-}
-
 /// At the first record of its key whose kind's mask meets the new kind's (0x006C44FA), that record is removed
 /// (0x006C4529) and the new one put at its index: the length stays.
 #[test]

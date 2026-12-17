@@ -47,7 +47,7 @@ fn an_attribute_assigned_adds_to_its_kept_total_and_a_total_of_0_is_erased() {
         Case { case, assigns, kept }
     }
     #[rustfmt::skip]
-    const CASES: [Case; 9] = [
+    const CASES: [Case; 10] = [
         row("new ones kept as given, 0 and negative too", &[(3, 2), (5, -1), (6, 0)], &[(3, 2), (5, -1), (6, 0)]),
         row("a kept one adds", &[(3, 2), (3, 3)], &[(3, 5)]),
         row("a negative amount takes points back", &[(3, 2), (3, 3), (3, -1)], &[(3, 4)]),
@@ -56,6 +56,7 @@ fn an_attribute_assigned_adds_to_its_kept_total_and_a_total_of_0_is_erased() {
         row("a kept 0 given 0 more is erased", &[(6, 0), (6, 0)], &[]),
         row("the sum wraps", &[(3, i32::MAX), (3, 1)], &[(3, i32::MIN)]),
         row("a wrap to 0 erases", &[(3, i32::MAX), (3, 1), (3, i32::MIN)], &[]),
+        row("unsigned id order", &[(5, 1), (u32::MAX, 4), (2, 3), (4, 2)], &[(2, 3), (4, 2), (5, 1), (u32::MAX, 4)]),
         row("one assignment touches no other", &[(2, 1), (4, 1), (2, 1)], &[(2, 2), (4, 1)]),
     ];
     for Case { case, assigns, kept } in CASES {

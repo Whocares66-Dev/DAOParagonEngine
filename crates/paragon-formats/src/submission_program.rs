@@ -14,7 +14,7 @@ pub use affinity::{
     CATEGORY_COUNT, CATEGORY_NAMES, Directive, DirectiveKind, Node, attribute, attribute_bit, category_mask,
     category_names, matches,
 };
-pub use operation::{Gate, Operation, OperationType, OperationWhen, RenderMode, trigger_event};
+pub use operation::{Gate, Operation, OperationType, OperationWhen, RenderMode};
 pub use parser::{read, read_str};
 
 /// A submission class inside a [`Group`].

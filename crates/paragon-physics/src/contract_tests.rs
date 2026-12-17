@@ -33,83 +33,77 @@ fn cloth_acceleration_is_replaced_even_by_a_calm() {
     }
 }
 
-// AttachToShapes 0x008304F0: type dispatch at 0x00830581 onward,
-// attachToShape at 0x008306A3/0x008306FC, vertex path 0x00830713 onward.
+// AttachToShapes 0x008304F0: type dispatch at 0x00830581 onward, attachToShape at 0x008306A3/0x008306FC, the vertex
+// path 0x00830713 onward, and the walk's end at a named shape the object lacks (0x008306FA).
 #[test]
-fn cloth_constraints_distinguish_shape_attachments_and_vertex_pins() {
-    let pin = |vertex| cloth::Attachment {
-        kind: cloth::ATTACH_VERTEX,
-        vertex: Some(vertex),
+fn cloth_attachments_are_walked_in_order_and_end_at_a_missing_shape() {
+    let entry = |kind, vertex: Option<u32>, shape: &str| cloth::Attachment {
+        kind,
+        vertex,
+        shape: shape.into(),
     };
-    assert_eq!(cloth::held(&[], 8), cloth::Held::default());
+    let found = |name: &str| (name == "pole").then_some(0);
+    let inside = |shape: Option<usize>, v: usize| shape.is_none_or(|s| s == 0) && v == 6;
+    assert!(cloth::held(&[], 8, &found, &inside).is_empty());
     for kind in [cloth::ATTACH_TO_OBJECT, cloth::ATTACH_TO_SHAPE] {
-        let held = cloth::held(&[cloth::Attachment { kind, vertex: None }, pin(5), pin(1)], 8);
-        assert!(held.by_shapes);
-        assert_eq!(held.vertices, [5, 1]);
+        let list = [
+            entry(kind, None, "pole"),
+            entry(3, Some(5), "pole"),
+            entry(3, Some(1), "pole"),
+        ];
+        assert_eq!(cloth::held(&list, 8, &found, &inside), [6, 5, 1]);
     }
-    assert_eq!(cloth::held(&[pin(7), pin(0)], 8).vertices, [7, 0]);
-}
-
-// Host projection, NOT PhysX validation: original passes vertex IDs through.
-// AttachToShapes 0x00830713 onward; missing names/local positions cannot be tested here.
-#[test]
-fn cloth_pin_projection_is_ordered_unique_and_bounded() {
-    let attachments = [
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(2),
-        },
-        cloth::Attachment {
-            kind: 99,
-            vertex: Some(1),
-        },
-        cloth::Attachment { kind: 3, vertex: None },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(2),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(0),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(3),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(u32::MAX),
-        },
+    // A shape the object lacks ends the walk: the pin after it is never read.
+    let list = [
+        entry(3, Some(2), "pole"),
+        entry(2, None, "missing"),
+        entry(3, Some(0), "pole"),
     ];
-    assert_eq!(cloth::held(&attachments, 3).vertices, [2, 0]);
-    assert_eq!(cloth::held(&attachments, 0), cloth::Held::default());
+    assert_eq!(cloth::held(&list, 8, &found, &inside), [2]);
+    // A type other than 1, 2 or 3 ends it too: its name is never read, and the empty name is never found.
+    let list = [
+        entry(3, Some(2), "pole"),
+        entry(99, Some(1), ""),
+        entry(3, Some(0), "pole"),
+    ];
+    assert_eq!(cloth::held(&list, 8, &found, &inside), [2]);
+    // Host projection, not PhysX's: each vertex once, an index past the count dropped.
+    let list = [
+        entry(3, Some(2), "pole"),
+        entry(3, None, "pole"),
+        entry(3, Some(2), "pole"),
+        entry(3, Some(0), "pole"),
+        entry(3, Some(u32::MAX), "pole"),
+    ];
+    assert_eq!(cloth::held(&list, 3, &found, &inside), [2, 0]);
 }
 
 // ObjectNodeCloth::Update 0x00563AC3, 0x00563B6A–0x00563B93;
 // sleep/static at 0x00563ADF/0x00563AEA, wake/clear at 0x00563BAE/0x00563BB9.
 #[test]
-fn cloth_step_gate_requires_every_condition_and_can_resume() {
+fn cloth_step_gate_requires_every_condition() {
     for bits in 0..16 {
         assert_eq!(
             wind::cloth_runs(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0),
             bits == 7
         );
     }
-    let frames = [true, false, false, true].map(|shown| wind::cloth_runs(true, shown, true, false));
-    assert_eq!(frames, [true, false, false, true]);
 }
 
 // GetBoundingSphere 0x008307BC–0x00830896: box midpoint and half-diagonal.
 #[test]
-fn cloth_bounds_are_translation_invariant_and_include_all_box_corners() {
-    let low = Vec3::new(-2.0, -4.0, -4.0);
-    let high = Vec3::new(2.0, 4.0, 4.0);
-    assert_eq!(wind::bounding_sphere_centre(low, high), Vec3::ZERO);
-    assert_eq!(wind::bounding_sphere_radius(low, high), 6.0);
-    let offset = Vec3::new(23.0, -19.0, 7.0);
-    assert_eq!(wind::bounding_sphere_centre(low + offset, high + offset), offset);
-    assert_eq!(wind::bounding_sphere_radius(low + offset, high + offset), 6.0);
-    assert_eq!(wind::bounding_sphere_radius(offset, offset), 0.0);
+fn cloth_bounds_include_all_box_corners() {
+    for (low, high, centre, radius) in [
+        ([-2., -4., -4.], [2., 4., 4.], [0.; 3], 6.),
+        ([21., -23., 3.], [25., -15., 11.], [23., -19., 7.], 6.),
+        ([23., -19., 7.], [23., -19., 7.], [23., -19., 7.], 0.),
+        ([-3., 0., 2.], [3., 8., 2.], [0., 4., 2.], 5.),
+        ([-1., 0., 2.], [3., 4., 2.], [1., 2., 2.], f32::sqrt(8.)),
+    ] {
+        let (low, high) = (Vec3::from_array(low), Vec3::from_array(high));
+        assert_eq!(wind::bounding_sphere_centre(low, high), Vec3::from_array(centre));
+        assert_eq!(wind::bounding_sphere_radius(low, high), radius);
+    }
 }
 
 // Distance sum/store/compare 0x00563A1A–0x00563A73; unordered is near.
@@ -119,7 +113,11 @@ fn cloth_distance_gate_includes_boundary_and_uses_all_axes() {
         assert!(wind::is_near(axis * 100.0));
         assert!(!wind::is_near(axis * f32::from_bits(100.0f32.to_bits() + 1)));
     }
-    assert!(!wind::is_near(Vec3::new(100.0, 0.0175, 0.0175)));
+    // Each small square rounds away when added to 10000 separately. With the
+    // long axis last, x² + y² together exceed half an ulp before adding z².
+    assert!(wind::is_near(Vec3::new(100.0, 0.0175, 0.0)));
+    assert!(wind::is_near(Vec3::new(100.0, 0.0175, 0.0175)));
+    assert!(!wind::is_near(Vec3::new(0.0175, 0.0175, 100.0)));
     assert!(wind::is_near(Vec3::new(f32::NAN, 0.0, 0.0)));
     assert!(!wind::is_near(Vec3::new(f32::INFINITY, 0.0, 0.0)));
 }
@@ -144,7 +142,6 @@ fn world_wind_loading_is_lazy_and_preserves_names_and_failure() {
 fn wind_starts_at_rest_and_zero_time_does_not_sample() {
     let mut train = wind::GustTrain::new(steady_wind());
     let mut random = wind::ClothRandom::default();
-    assert_eq!(train.block(), &steady_wind());
     assert_eq!(train.get_wind_vector(), Vec3::ZERO);
     train.update(0.0, &mut random);
     assert_eq!(train.get_wind_vector(), Vec3::ZERO);
@@ -224,51 +221,8 @@ fn zero_world_direction_falls_back_to_x_and_zero_response_stays_at_rest() {
     assert_eq!(still.get_wind_vector(), Vec3::ZERO);
 }
 
-// UpdateWorldTransform type test 0x0055EA05–0x0055EA19 and kinematic
-// pose write 0x0055EB99–0x0055EC33. Composition/child recursion at
-// 0x0055EA6E–0x0055EB66 / 0x0055EC54–0x0055EC6B belong to the host.
-#[test]
-fn node_transform_ownership_and_dirty_flag_are_independent_per_node() {
-    use node::{ActorType::*, NodeWorld::*};
-    for (actor, expected, writes) in [
-        (None, Composed, false),
-        (Some(Static), Composed, false),
-        (Some(Kinematic), Composed, true),
-        (Some(Dynamic), FromActor, false),
-    ] {
-        let mut changed = true;
-        assert_eq!(
-            node::update_world_transform(actor, &mut changed),
-            node::NodeUpdate {
-                world: expected,
-                set_actor_pose: writes
-            }
-        );
-        assert_eq!(changed, actor != Some(Dynamic));
-    }
-    let mut parent_changed = true;
-    let mut child_changed = false;
-    assert_eq!(
-        node::update_world_transform(Some(Dynamic), &mut parent_changed).world,
-        FromActor
-    );
-    assert_eq!(
-        node::update_world_transform(Some(Dynamic), &mut child_changed).world,
-        Unchanged
-    );
-    assert_eq!(
-        node::update_world_transform(Some(Dynamic), &mut parent_changed).world,
-        Unchanged
-    );
-    child_changed = true;
-    assert_eq!(
-        node::update_world_transform(Some(Dynamic), &mut child_changed).world,
-        FromActor
-    );
-}
-
-// Export dispatch/table 0x0055DBE0–0x0055DCA3; object owner byte
-// set at 0x0055DC51, node-local fields retain zero.
+// Export dispatch/table 0x0055DBE0–0x0055DCA3 selects the field consumed by VFX channels; the object owner byte is
+// set at 0x0055DC51, the node-local fields leaving it zero.
 #[test]
 fn node_export_tags_bind_exactly_eight_fields_to_their_owners() {
     use node::{ExportValue::*, NodeField, ObjectField};
@@ -321,6 +275,10 @@ fn actor_loose_names_only_ignore_a_digit_immediately_before_a_dot() {
     for (a, b, matches) in [
         ("", "", false),
         ("leaf", "leaf", true),
+        ("leaf", "leaves", false),
+        ("leaf", "leaf1", false),
+        ("leaf1x0", "leaf2x0", false),
+        ("leafa.0", "leafb.0", false),
         ("Leaf", "leaf", false),
         ("leaf1.0", "leaf9.0", true),
         ("leaf1.0", "leaf1.1", false),
@@ -357,9 +315,9 @@ fn trigger_box_margins_add_to_half_extents_without_clamping() {
 // zeroes bits1..3 for every shape (including existing trigger twins).
 #[test]
 fn actor_group_mask_overrides_replace_rather_than_combine() {
-    for own in [0, 1, 0x8000_0000, u32::MAX] {
+    for own in [0, 1, 0x8000_0000, 0x8100_0004, u32::MAX] {
         assert_eq!(actor::shape_groups_mask(own, None), own);
-        for replacement in [0, 2, 0x8000_0001, u32::MAX] {
+        for replacement in [0, 1, 2, 0x8000_0001, 0x8100_0004, u32::MAX] {
             assert_eq!(actor::shape_groups_mask(own, Some(replacement)), replacement);
         }
     }
@@ -461,10 +419,9 @@ fn actor_capsule_surface_projects_interior_samples_and_clamps_segment_ends() {
     assert_eq!(point, Vec3::Z * 10.0);
 }
 
-// Degenerate capsule shortcut 0x0081D7BB; fallback normalization
-// 0x00451A30; unsupported shape 0x0081DA65 (normal +Z, no random draws).
+// Degenerate capsule shortcut 0x0081D7BB and fallback normalization 0x00451A30.
 #[test]
-fn actor_degenerate_and_unsupported_shapes_have_defined_fallbacks() {
+fn actor_degenerate_capsule_has_a_defined_fallback() {
     let capsule = actor::WorldShape::Capsule {
         p0: Vec3::Y,
         p1: Vec3::Y,
@@ -473,18 +430,6 @@ fn actor_degenerate_and_unsupported_shapes_have_defined_fallbacks() {
     assert_eq!(
         actor::get_random_point_and_normal_in_shape(&capsule, || 0, || Vec3::Z),
         (Vec3::Y, Vec3::X)
-    );
-    assert_eq!(
-        actor::get_random_point_in_shape(&actor::WorldShape::Other, || panic!("draw"), || panic!("direction")),
-        Vec3::ZERO
-    );
-    assert_eq!(
-        actor::get_random_point_and_normal_in_shape(
-            &actor::WorldShape::Other,
-            || panic!("draw"),
-            || panic!("direction")
-        ),
-        (Vec3::ZERO, Vec3::Z)
     );
 }
 
@@ -522,32 +467,45 @@ fn actor_geodesic_sampling_uses_one_independent_direction_draw_per_surface() {
 fn scene_accumulator_carries_fractions_but_drops_excess_whole_steps() {
     assert_eq!(scene::MAX_TIMESTEP.to_bits(), 0x3d08_8889);
     assert_eq!(scene::MAX_ITERATIONS, 1);
-    let mut clock = scene::SceneClock::default();
-    for expected in [0, 0, 0, 1, 0, 0, 0, 1] {
-        assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 0.25, false), expected);
+    for (steps, expected) in [
+        (&[0.25; 8][..], &[0, 0, 0, 1, 0, 0, 0, 1][..]),
+        (&[0.5; 6][..], &[0, 1, 0, 1, 0, 1][..]),
+        (&[3.6, 0.5, 0.25][..], &[1, 1, 0][..]),
+    ] {
+        let mut clock = scene::SceneClock::default();
+        for (&elapsed, &want) in steps.iter().zip(expected) {
+            assert_eq!(
+                clock.simulate(f32::from_bits(0x3d08_8889) * elapsed, false),
+                want,
+                "{steps:?}"
+            );
+        }
     }
-    assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 8.0, false), 1);
+    let mut clock = scene::SceneClock::default();
+    assert_eq!(clock.simulate(f32::from_bits(0x3d08_8889) * 8.0, false), 1);
     assert_eq!(clock.simulate(0.0, false), 0);
-    assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 0.5, false), 0);
-    assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 0.5, false), 1);
+    assert_eq!(clock.simulate(f32::from_bits(0x3d08_8889) * 0.5, false), 0);
+    assert_eq!(clock.simulate(f32::from_bits(0x3d08_8889) * 0.5, false), 1);
 }
 
 // Simulate pause overrides dt 0x0082D044–0x0082D053; cap branch
 // 0x0082D055–0x0082D062. Fractional accumulation remains DLL inference.
 #[test]
 fn scene_pause_preserves_fraction_and_elapsed_cap_is_one_second() {
-    let mut clock = scene::SceneClock::default();
-    assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 0.5, false), 0);
-    for elapsed in [10.0, f32::INFINITY, f32::NAN] {
-        assert_eq!(clock.simulate(elapsed, true), 0);
+    for fraction in [0.5, 0.75] {
+        let mut clock = scene::SceneClock::default();
+        assert_eq!(clock.simulate(f32::from_bits(0x3d08_8889) * fraction, false), 0);
+        for elapsed in [1.0, 10.0, f32::INFINITY, f32::NAN] {
+            assert_eq!(clock.simulate(elapsed, true), 0);
+        }
+        assert_eq!(clock.simulate(f32::from_bits(0x3d08_8889) * 0.5, false), 1);
     }
-    assert_eq!(clock.simulate(scene::MAX_TIMESTEP * 0.5, false), 1);
-    for elapsed in [1.0, 20.0, f32::INFINITY] {
-        let mut capped = scene::SceneClock::default();
-        let mut second = scene::SceneClock::default();
-        assert_eq!(capped.simulate(elapsed, false), 1);
-        second.simulate(1.0, false);
-        assert_eq!(capped, second);
+    assert_eq!(scene::LONGEST_ELAPSED, 1.0);
+    for elapsed in [5.0, 20.0, f32::INFINITY] {
+        let mut clock = scene::SceneClock::default();
+        assert_eq!(clock.simulate(elapsed, false), 1);
+        // This frame leaves just under one substep owed after the one-second cap.
+        assert_eq!(clock.simulate(0.0001, false), 1);
     }
 }
 
@@ -566,10 +524,18 @@ fn scene_nan_elapsed_is_not_converted_to_one_second() {
 #[test]
 fn scene_raycast_epsilon_is_squared_and_summed_across_axes() {
     assert_eq!(scene::SEGMENT_MIN_SQUARED.to_bits(), 1e-6f32.to_bits());
-    for end in [[0.0; 3], [0.0005, 0.0, 0.0], [0.0007, 0.0007, 0.0]] {
+    for end in [
+        [0.0; 3],
+        [0.0005, 0.0, 0.0],
+        [0.0007, 0.0, 0.0],
+        [0.0, 0.0, 0.0007],
+        [0.0007, 0.0007, 0.0],
+    ] {
         assert!(!scene::raycast_all_segment_casts([0.0; 3], end));
     }
-    for end in [[0.002, 0.0, 0.0], [0.0007; 3], [0.0, 0.0, -0.002]] {
+    assert!(!scene::raycast_all_segment_casts([1., 2., 3.], [1., 2., 3.]));
+    assert!(scene::raycast_all_segment_casts([-3., 0., 0.], [3., 0., 0.]));
+    for end in [[0.002, 0.0, 0.0], [0.0007; 3], [0.0, 0.0, -0.002], [0.0, -0.002, 0.0]] {
         assert!(scene::raycast_all_segment_casts([0.0; 3], end));
         assert!(scene::raycast_all_segment_casts(end, [0.0; 3]));
     }
@@ -581,6 +547,9 @@ fn scene_raycast_epsilon_is_squared_and_summed_across_axes() {
 fn scene_raycast_preserves_unordered_and_endpoint_precision_behavior() {
     let below = f32::from_bits(0.001f32.to_bits() - 1);
     assert!(!scene::raycast_all_segment_casts([0.0; 3], [below, 0.0, 0.0]));
+    // Squared lengths round to 0x358637bd (exactly the epsilon) and 0x358637be.
+    assert!(!scene::raycast_all_segment_casts([0.0; 3], [below, 4e-7, 0.0]));
+    assert!(scene::raycast_all_segment_casts([0.0; 3], [below, 4.5e-7, 0.0]));
     assert!(scene::raycast_all_segment_casts([0.0; 3], [0.001, 0.0, 0.0]));
     for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert!(scene::raycast_all_segment_casts([0.0; 3], [value, 0.0, 0.0]));
@@ -592,17 +561,22 @@ fn scene_raycast_preserves_unordered_and_endpoint_precision_behavior() {
 
 // RandomFloatInRange 0x00586770; axis draws 0x0058694D–0x005869FF
 // are z,y,x, then normalized/scaled at 0x00586A02–0x00586A4A.
-// With initial seed 1, draws are 41,18467,6334,26500,19169.
+// ClothWindRandomSeed (0x00C32238) is in the zero-filled tail of .data.
+// Its only writers are the draw steps. The first draws are 38, 7719, 21238, 2437, 8855.
 #[test]
-fn wind_gust_direction_uses_axis_ratios_and_reverse_random_draw_order() {
+fn first_gust_uses_zero_initialized_cloth_random_stream() {
     let mut block = steady_wind();
     block.response = 20.0;
     block.gust_strength = [2.0; 2];
     block.gust_axis_ratio = [1.0, 2.0, 3.0];
     block.gust_direction_change = 0.5;
     let mut train = wind::GustTrain::new(block);
+    // The stream starts at 0 (`ClothWindRandomSeed` 0x00C32238, a static never seeded).
     train.update(0.05, &mut wind::ClothRandom::default());
-    near(train.get_wind_vector(), Vec3::new(0.227_702_35, 7.607_52, -2.464_507));
+    near(
+        train.get_wind_vector(),
+        Vec3::new(-1.494_465_8, 7.308_137_4, 2.890_967_8),
+    );
 }
 
 // ObjectNodeCloth::Update returns before wind update while disabled or

@@ -5,9 +5,7 @@ use super::*;
 use crate::game::party::picker_entry::{
     PICKER_TINT_COLOUR, PICKER_UNAVAILABLE_TINT, PickerEntry, party_picker_entries, refresh_tint, set_tint,
 };
-use crate::game::party::picker_stage::{
-    CrustStep, STAGE_NO_ROW_KEY, crust_step, event_passed, order_stage_entries, set_opening_poses,
-};
+use crate::game::party::picker_stage::{CrustStep, crust_step, event_passed, set_opening_poses};
 use crate::game::party::tests_support::party_of_three;
 use crate::rendering::scene_object::ObjectTint;
 use crate::world::game::Data;
@@ -145,22 +143,6 @@ fn a_picker_entrys_refreshed_tint_marks_the_unavailable() {
     );
 }
 
-/// When the picker's stage places its figures, it shall immediately order them by their table row's ID, those with no
-/// row last. [SortAndPlaceEntries 0x0076AE90; operator< 0x007657C0; the insertion sort 0x00769F60; BuildEntries
-/// 0x0076C170]
-#[test]
-fn the_stage_places_figures_by_their_table_row() {
-    let mut entries = [
-        (10, STAGE_NO_ROW_KEY),
-        (11, 3),
-        (12, 0),
-        (13, STAGE_NO_ROW_KEY),
-        (14, 1),
-    ];
-    order_stage_entries(&mut entries);
-    assert_eq!(entries.map(|e| e.0), [12, 14, 11, 10, 13]);
-}
-
 /// The Animations table of the tests: TransitionTo sends 10 to 11, 11 to 12 and 20 to 21, row 40's cell is 0, row 30
 /// has other columns only and row 50 a TransitionTo in another table only.
 struct Transitions;
@@ -253,9 +235,12 @@ fn effect_cases() -> [(&'static str, bool, bool, bool, bool, bool, bool, CrustSt
 /// On the picker's opening frame, the stage shall immediately place and start the effect of a chosen or locked entry
 /// whose row names one, and give any other entry none. [SetOpeningPoses 0x00766AB0, 0x00766BA3; PlaceEffect
 /// 0x00765F90: 0x00765FBA, 0x00765FC1, 0x00766013]
+/// After the opening, when a picked entry's pose event sets the flag, the stage shall immediately start its held effect
+/// for an entry chosen and remove it for any other. [SelectEntry 0x007660FD; PartyPickerEntry::Update 0x00765880:
+/// 0x007658C4, 0x007658CA; EndEffect 0x00765400; StartHeldEffect 0x0079D810]
 #[test]
-fn an_opening_entrys_effect_is_placed_and_started_at_once() {
-    for (case, row, opening, picked, was, has, flag, asks) in effect_cases().into_iter().filter(|c| c.2) {
+fn a_picker_entry_places_starts_or_removes_its_effect_by_phase() {
+    for (case, row, opening, picked, was, has, flag, asks) in effect_cases() {
         assert_eq!(crust_step(row, opening, picked, was, has, flag), asks, "{case}");
     }
     for bits in 0..16u8 {
@@ -265,15 +250,5 @@ fn an_opening_entrys_effect_is_placed_and_started_at_once() {
             CrustStep::default(),
             "no row: {bits:04b}"
         );
-    }
-}
-
-/// After the opening, when a picked entry's pose event sets the flag, the stage shall immediately start its held effect
-/// for an entry chosen and remove it for any other. [SelectEntry 0x007660FD; PartyPickerEntry::Update 0x00765880:
-/// 0x007658C4, 0x007658CA; EndEffect 0x00765400; StartHeldEffect 0x0079D810]
-#[test]
-fn a_picked_entrys_effect_is_placed_then_started_at_its_event() {
-    for (case, row, opening, picked, was, has, flag, asks) in effect_cases().into_iter().filter(|c| !c.2) {
-        assert_eq!(crust_step(row, opening, picked, was, has, flag), asks, "{case}");
     }
 }

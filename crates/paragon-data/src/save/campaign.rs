@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::add_ins::{find_dir_ci, find_file_ci};
 use crate::tables::Tables;
+use paragon_core::game::Game;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use tracing::{info, warn};
@@ -11,8 +12,8 @@ pub const SINGLE_PLAYER_MODULE: &str = "single player";
 
 /// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads
 /// `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose
-/// `CCCreature::Load` reads the whole template), as a new game's hero has them, creation's reset makes them again and
-/// an import lays them under the saved hero. False where the template cannot be read.
+/// `CCCreature::Load` reads the whole template) for a new game or character creation reset.
+/// Returns false when the template cannot be read.
 ///
 /// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its
 /// template's appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276:
@@ -24,43 +25,39 @@ pub fn hero_template_script(
     template: &str,
     data: &dyn paragon_core::world::game::Data,
 ) -> bool {
-    let Some(t) = crate::templates::template_script(install, &format!("{template}.utc")) else {
+    let mut game = Game::bare(world);
+    game.tables = data;
+    if !read_hero_template(&mut game, install, hero, template) {
         return false;
-    };
-    let Some(s) = world.script_state_mut(hero) else {
-        return false;
-    };
-    s.script = t.script;
-    s.locals = t.locals;
-    let Some(_) = world.get(hero) else {
-        return false;
-    };
-    // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of
-    // `CCCreature::ReadFields` 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name
-    // (default_player's LocName), which character creation's SetName and a save's name replace.
-    crate::fields::with_template_fields(install, &format!("{template}.utc"), &mut |s| {
-        paragon_core::world::state::object::saved::read_fields(world, hero, s);
-    });
-    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), and its
-    // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520): default_player's class 12.
-    if let Some(c) = world.creature_mut(hero) {
-        c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
-        if let Some(range) = t.perception_range {
-            c.perception.set_range(range);
-        }
     }
-    // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
-    paragon_core::world::creature::set_sound_set::load_sound_set(world, hero, &t.sound_set);
-    lay_template_looks(world, install, hero, template, data);
-    // `CCCreature::Load`'s last step (`OnCreated` 0x006C2010, called through slot 0x1D8 at 0x006AC060), with its model
-    // loaded: its melee rings built (#589: a hero with none could never be struck in melee). A save's or an import's
-    // record laid over the hero after this ends its load again (world_restore.rs, `restore_hero`).
-    let mut f = paragon_core::scripting::delivery::functions(world);
-    f.game.tables = data;
-    paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
-    for line in f.game.take_printed() {
+    paragon_core::world::creature::model_loaded::on_created(&mut game, hero);
+    for line in game.take_printed() {
         info!("script: {line}");
     }
+    true
+}
+
+/// CCCreature::Load calls OnCreated once at 0x006AC060, after any saved locals and appearance
+/// have replaced the template's. A saved or imported hero finishes in restore_hero.
+pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
+    let file = paragon_core::world::area::creature_file(template);
+    let Some(object) = game.world.get_mut(hero) else {
+        return false;
+    };
+    let Some(t) = game.tables.object_template(&file) else {
+        return false;
+    };
+    template.clone_into(&mut object.resref);
+    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet, as
+    // `CCCreature::Load` (0x006ABDC0) holds its loading word over the template's lists.
+    paragon_core::world::objects::create::load_creature_template(
+        game,
+        hero,
+        &file,
+        t,
+        paragon_core::game::abilities::giving::Acquisition::FromSave,
+    );
+    lay_template_looks(game.world, install, hero, template, game.tables);
     true
 }
 
@@ -74,7 +71,7 @@ pub fn lay_template_looks(
     template: &str,
     data: &dyn paragon_core::world::game::Data,
 ) {
-    let Ok(bytes) = install.read(&format!("{template}.utc")) else {
+    let Ok(bytes) = install.read(&paragon_core::world::area::creature_file(template)) else {
         return;
     };
     let resolved = paragon_assets::Resolved::resolve(install, &bytes).ok();
@@ -178,7 +175,7 @@ pub fn world_of_module(
             // `DoAreaTransition` and `CSAreaList::LoadAreas` can load every installed DLC area.
             world.set_packages(campaign.packages.clone());
             let mut all_areas = campaign.areas;
-            for uid in paragon_core::app::add_ins::collect_enabled_add_in_names(&records, module_name) {
+            for uid in paragon_assets::collect_enabled_add_in_names(&records, module_name) {
                 let Ok(bytes) = install.read(&format!("{uid}.cif")) else {
                     continue;
                 };
@@ -279,8 +276,7 @@ pub fn world_of_module(
             world.module_lists_mut().list_order = paragon_core::world::transition::ListOrder(entries);
             world.set_area_lists(area_list_pairs);
             // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the
-            // first things sp_module_start does); they are made in the same order each time, so their ids are the same
-            // in a saved game.
+            // first things sp_module_start does). A load restores their ids by tag before the module script runs.
             match crate::world_maps::read_world_maps(install) {
                 Ok(files) => {
                     for (name, why) in &files.unreadable {

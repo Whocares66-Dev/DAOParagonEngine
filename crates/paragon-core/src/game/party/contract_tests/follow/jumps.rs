@@ -1,7 +1,6 @@
 //! Jump destinations for party members and other creatures.
 
 use super::*;
-use crate::game::combat::attack::reach::per_space;
 
 /// When a party member is given a jump to the controlled creature, the commands shall immediately land it on its
 /// arrival slot about it, keeping its own orientation, to within 1e-4 m. [JumpToObject 0x007A3C80: 0x007A3D57]
@@ -36,8 +35,8 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
         let (mover, target) = setup(&mut w, &f);
         let to = w.place(target).unwrap().position;
         let mut fns = functions(&mut w);
-        let want =
-            per_space(fns.game.world, fns.game.tables, target) + per_space(fns.game.world, fns.game.tables, mover);
+        // With no apr_base cells each radius defaults to 0.6 m (0x00748A40).
+        let want = 1.2;
         let (spot, _) = jump_spot(&mut fns.game, mover, target).unwrap();
         let away = (spot.x - to.x).hypot(spot.y - to.y);
         assert!((away - want).abs() < 1e-3, "{case}: {away} against {want}");
@@ -49,15 +48,14 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     let at = Vec3::new(3.0, 4.0, 1.0);
     let target = w.add(ObjectType::Creature, "t", "", area, at);
     let mut stream = *w.random();
-    let degrees = stream.symmetric(360);
+    // RandomSymmetric(360) at 0x007A3E32 gives -322 degrees on the initial stream.
+    stream.symmetric(360);
     let mut fns = functions(&mut w);
-    let away = per_space(fns.game.world, fns.game.tables, target) + per_space(fns.game.world, fns.game.tables, f[0]);
     let (spot, facing) = jump_spot(&mut fns.game, f[0], target).unwrap();
-    let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
-    let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
-    assert!(near(spot, way * away + at), "{spot:?}");
+    // 1.2 m at 38 degrees from +X, centred on (3, 4).
+    assert!(near(spot, Vec3::new(3.945_613, 4.738_794, 1.0)), "{spot:?}");
     assert_eq!(spot.z, at.z, "the way has no height");
-    assert!(near(facing.unwrap(), (at - spot).normalized()));
+    assert!(near(facing.unwrap(), Vec3::new(-0.788_011, -0.615_661, 0.0)));
     assert_eq!(*fns.game.world.random(), stream, "one draw of the symmetric stream");
 }
 
@@ -88,11 +86,10 @@ fn a_jump_to_an_object_lands_by_its_type() {
         ),
         (
             "an item: its personal space along its orientation",
-            |w, area, mover| {
+            |w, area, _| {
                 let item = w.add(ObjectType::Item, "i", "", area, Vec3::new(1.0, 1.0, 0.0));
                 w.place_mut(item).unwrap().orientation = Vec3::Y;
-                let space = per_space(w, &crate::game::NoTables, mover);
-                (item, Vec3::new(1.0, 1.0 + space, 0.0), Vec3::new(0.0, -1.0, 0.0))
+                (item, Vec3::new(1.0, 1.6, 0.0), Vec3::new(0.0, -1.0, 0.0))
             },
             false,
         ),

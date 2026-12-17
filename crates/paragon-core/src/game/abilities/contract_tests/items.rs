@@ -17,7 +17,7 @@ use crate::scripting::commands::names::UNEQUIP_ITEM;
 
 /// [`ITEM_ROWS`] as the tables a test hands the game.
 fn item_rows() -> TableRows {
-    TableRows::default().with(&ITEM_ROWS)
+    TableRows::default().with(&ITEM_ROWS).item("gen_im_qck_health_101", 3)
 }
 
 /// The poultice's pending step by `hero` from `item`, its script keeping the event and answering 1 where `allow`, else
@@ -324,7 +324,7 @@ fn an_item_abilitys_cooldown_is_its_items_tag() {
 }
 
 /// When a player uses an item, the use-ability command shall immediately queue a use of the item's ability (or the one
-/// given) at the user with the item and its tag, or refuse with why. [Orders::UseAbility 0x007F6690; UseAbilityStart
+/// given) at the user with the item, or refuse with why. [Orders::UseAbility 0x007F6690; UseAbilityStart
 /// 0x00743F50]
 #[test]
 fn using_an_item_queues_its_ability_or_says_why_not() {
@@ -379,7 +379,11 @@ fn using_an_item_queues_its_ability_or_says_why_not() {
                     row.case
                 );
                 assert_eq!(cmd.objects, [user, item], "{}", row.case);
-                assert_eq!(cmd.strings, [POULTICE_TAG], "{}", row.case);
+                assert!(
+                    cmd.player_issued && cmd.strings.is_empty() && cmd.floats.is_empty(),
+                    "{}",
+                    row.case
+                );
             }
             (Err(why), Err(expected)) => assert!(why.contains(expected), "{}: {why}", row.case),
             (got, expected) => panic!("{}: {got:?} against {expected:?}", row.case),
@@ -687,7 +691,7 @@ fn a_member_gaining_an_ability_works_the_tracking_out_again() {
         if row.member {
             follower(&mut w, c, 1);
         }
-        listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
+        listed(&mut w, c, AbilityType::Skill, SURVIVAL_RANK_ONE);
         listed(&mut w, c, AbilityType::Talent, PLAIN_TALENT);
         stale_survival(&mut w, STALE);
         give(&mut w, c, row.ability);
@@ -717,10 +721,10 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
         if row.member {
             follower(&mut w, c, 1);
         }
-        listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
+        listed(&mut w, c, AbilityType::Skill, SURVIVAL_RANK_ONE);
         stale_survival(&mut w, STALE);
-        let talent = TableRows::default().int(abi_base::ID, "AbilityType", row.ability, AbilityType::Talent.number());
-        run_with(&mut w, &talent, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
+        let skill = TableRows::default().int(abi_base::ID, "AbilityType", row.ability, AbilityType::Skill.number());
+        run_with(&mut w, &skill, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
         assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
     }
 }
@@ -728,10 +732,7 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
 // Run the command through the same pending and ability_core scripts for both item sources.
 // Keep each event under its type so that an instant impact cannot overwrite the start.
 fn run_item_command(allow: bool) -> (World, u32, u32, u32, TableRows) {
-    use crate::game::carry_out::{
-        StepCx, step_commands,
-        tests::{Bare, nowhere},
-    };
+    use crate::game::carry_out::{StepCx, step_commands, tests::Bare};
     use crate::game::combat::ability::ABILITY_CORE;
     use crate::gui::explore_actions::{AbilityOrder, use_ability};
     use crate::scripting::commands::names::{
@@ -825,7 +826,6 @@ fn run_item_command(allow: bool) -> (World, u32, u32, u32, TableRows) {
                     ctx: crate::ai::move_update::PathContext {
                         scene: None,
                         focus: None,
-                        safe_spot: &nowhere,
                     },
                     object: hero,
                     now: i as f32 * 0.1,
@@ -875,4 +875,33 @@ fn tagged_item_cast_preserves_item_through_impact() {
         assert_eq!(event.data.objects()[1], item, "event {kind}");
     }
     assert!(reservations(&w, item).is_empty());
+}
+
+/// Orders::UseAbility (0x007F6690) calls QueuePlayerCommand (0x0073D060) for an ordinary item use.
+#[test]
+fn proof_ability_item_is_player_order() {
+    let (mut w, hero, item) = poultice_scene(2);
+    let result = rule_with(&mut w, &item_rows(), |f| {
+        use_item(&mut f.game, hero, item, None, None, None)
+    });
+    assert_eq!(result, Ok(POULTICE));
+    let cmd = w.orders(hero).unwrap().commands.front().unwrap();
+    assert_eq!((cmd.kind, cmd.player_issued), (USE_ABILITY, true));
+}
+
+/// Orders::UseAbility (0x007F6690) dispatches ProcessWithEvent immediately, bypassing command 25.
+#[test]
+fn proof_ability_item_immediate_event_does_not_queue() {
+    let (mut w, hero, item) = poultice_scene(2);
+    let rows = item_rows().int(abi_base::ID, "ProcessWithEvent", POULTICE, 101);
+    let result = rule_with(&mut w, &rows, |f| use_item(&mut f.game, hero, item, None, None, None));
+    assert_eq!(result, Ok(POULTICE));
+    let queued = w
+        .orders(hero)
+        .unwrap()
+        .commands
+        .iter()
+        .filter(|cmd| cmd.kind == USE_ABILITY)
+        .count();
+    assert_eq!(queued, 0);
 }

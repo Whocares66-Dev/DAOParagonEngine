@@ -59,6 +59,7 @@ use std::ops::{Deref, DerefMut};
 
 pub(crate) use materials::RoomLook;
 use materials::apply_rooms;
+pub(crate) use placeables::AiUpdateNow;
 use placeables::{PlaceableAlphas, placeable_ai_updates, tint_placeables};
 pub(crate) use visibility::update_rooms;
 use visibility::{hide_unseen_objects, prepare_rooms};
@@ -73,7 +74,8 @@ pub struct RoomNode(pub i32);
 pub struct RoomMember(pub i32);
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<RoomVisibility>()
+    app.add_message::<placeables::AiUpdateNow>()
+        .init_resource::<RoomVisibility>()
         .init_resource::<RoomLook>()
         .init_resource::<PlaceableAlphas>()
         .init_resource::<RoomParty>()

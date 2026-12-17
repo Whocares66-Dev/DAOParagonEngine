@@ -158,7 +158,7 @@ impl BusOut {
 /// A voice's wet send: the frames it holds back to write at once, and where its next lands in the instance's ring.
 pub struct SendTap {
     buses: Arc<ReverbBuses>,
-    /// Bus frames per source frame.
+    /// The bus clock and step stay double so a long session keeps fractional samples.
     step: f64,
     instance: usize,
     cursor: f64,

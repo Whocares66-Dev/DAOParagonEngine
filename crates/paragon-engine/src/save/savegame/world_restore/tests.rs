@@ -66,16 +66,19 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
     ops.extend(body);
     ops.push(Op::Retn);
     let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
-    // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
-    // test's, and a party whose plot manager holds the plot with the flag set.
+    // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4) of a template the
+    // install has (an item whose template cannot be read is not made, `ItemLocation::LoadItemList` 0x007626C0), its
+    // script the test's, and a party whose plot manager holds the plot with the flag set.
     let chest = paragon_formats::save::SavedItem {
-        template: Some("chest".into()),
+        template: Some("gen_im_arm_cht_lgt_rlr".into()),
         position: Some([4.0, 0.0, 0.0]),
         stack: Some(1),
         ..Default::default()
     };
+    // Its record names its template, as every save's does (`CCPlayer::CreateHero` 0x0069D910 reads the hero from it).
     let hero = SavedCreature {
         id: Some(HERO),
+        template: Some("default_player".into()),
         event_script: Some(SCRIPT.into()),
         equipment: Some(vec![chest]),
         ..Default::default()
@@ -139,6 +142,7 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
     let game = paragon_assets::game_install();
     let hero = SavedCreature {
         id: Some(HERO),
+        template: Some("default_player".into()),
         ..Default::default()
     };
     let member = SavedCreature {
@@ -174,4 +178,90 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
             "{who} has its melee rings"
         );
     }
+}
+
+/// Exercise both world handoffs and the actual GFF save overlay with a non-default elf face.
+#[test]
+fn hero_morph_survives_startup_capture_and_reload() {
+    use crate::creature::character::{HeroMorphs, assemble_look, hero_look};
+    use crate::scripting::rules::{rules, rules_into, unload_module};
+    use paragon_formats::save::{SavedAppearance, SavedCampaign, SavedParty};
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let game = paragon_assets::game_install();
+    let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
+    let cache = crate::scripting::ScriptCache::default();
+    let base = install.read("hm_pcc_b01.mor").unwrap();
+    let preset = paragon_assets::HeadPreset::parse(&install.read("ef_cps_p02.mop").unwrap()).unwrap();
+    let (expected, file) = preset.compose_file(&install, &base, "Head_Morph").unwrap();
+    let hero = SavedCreature {
+        id: Some(0x0100_0001),
+        template: Some("default_player".into()),
+        race: Some(2),
+        appearance: SavedAppearance {
+            kind: Some(2),
+            original: Some(2),
+            gender: Some(2),
+            ..Default::default()
+        },
+        morph: file.clone(),
+        ..Default::default()
+    };
+    let campaign = SavedCampaign {
+        id: 0x0100_0003,
+        ..Default::default()
+    };
+    let party = SavedParty {
+        id: 0x0100_0002,
+        ..Default::default()
+    };
+    let save = Save::from_parts(campaign, hero, party, Vec::new(), 0, 0);
+    let mut bytes = paragon_formats::save::write::write_save(&save);
+    let mut app = bevy::ecs::world::World::new();
+    for iteration in 0..2 {
+        let save = Save::parse(&bytes).unwrap();
+        assert!(save.hero.as_ref().unwrap().morph == file);
+        let made = world_from_save_running(
+            &game,
+            &install,
+            &talks,
+            &save,
+            (0.0, None),
+            &cache,
+            &crate::save::profile::profile_file(),
+        );
+        if iteration == 0 {
+            rules_into(&mut app, made);
+        } else {
+            unload_module(&mut app, made);
+        }
+        let mut look = hero_look(rules(&app)).unwrap();
+        // An editor-only name cannot be loaded from the install. Only the player in
+        // their own appearance may use the embedded face in its place.
+        if iteration == 1 {
+            look.head_morph = "missing_editor_head".into();
+            assert!(look.player_form);
+            look.player_form = false;
+            let parts = assemble_look(&install, &look, app.get_resource::<HeroMorphs>()).unwrap();
+            assert!(parts.head.is_none());
+            look.player_form = true;
+        }
+        let head = assemble_look(&install, &look, app.get_resource::<HeroMorphs>())
+            .unwrap()
+            .head
+            .unwrap();
+        for part in &expected.parts[..3] {
+            assert!(
+                !part.is_empty() && head.parts.contains(part),
+                "{part} missing in {:?}",
+                head.parts
+            );
+        }
+        let (capture, _) = crate::save::capture::save_slots::capture_game(&app).unwrap();
+        assert!(capture.hero.as_ref().unwrap().morph == file);
+        bytes = capture.write_original(&bytes).unwrap().bytes;
+    }
+    assert!(Save::parse(&bytes).unwrap().hero.unwrap().morph == file);
 }

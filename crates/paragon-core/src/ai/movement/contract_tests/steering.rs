@@ -1,15 +1,16 @@
 //! The player's steering (`PlayerSteering`, `GameModeExplore::Update` 0x00764150 and its helpers): the keys it reads
-//! (`ReadInput` 0x00763A10), the direction it makes and keeps (`UpdateDirection` 0x00763CD0, `LimitTurnRate`
+//! (`ReadInput` 0x00763A00), the direction it makes and keeps (`UpdateDirection` 0x00763CD0, `LimitTurnRate`
 //! 0x00763850), and the drive it asks (`ApplySteering` 0x007636A0).
 
 use super::*;
-use crate::ai::drive::steering::{KEYS_DISABLED, PlayerSteering, UNIT_LENGTH, WALK_SCALE, read_direction, read_input};
-use crate::ai::drive::{runs, steering_input, wrap};
+use crate::ai::drive::runs;
+use crate::ai::drive::steering::{PlayerSteering, read_direction, read_input};
 use crate::camera::Trail;
 use crate::input::tables::NumberedInput::{
     self, CameraControlMode, LookAndRunForward, MoveCameraLeft, MoveCameraRight, MoveCharacterBackward,
     MoveCharacterForward, MoveCharacterLeft, MoveCharacterRight,
 };
+use crate::math::angle::{HALF_TURN, wrap_degrees};
 
 /// How close a float heading or an eased angle must come, degrees: the float sums of `ToAngle` and the wrap.
 const ANGLE_TOLERANCE: f32 = 1e-3;
@@ -38,7 +39,7 @@ fn settled(direction: Vec3, length: f32, yaw: f32) -> PlayerSteering {
 }
 
 /// When the keys are read, the steering shall immediately give x as right less left and y as forward less back, each
-/// way 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A10: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
+/// way 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A00: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
 #[test]
 fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
     struct Case {
@@ -47,7 +48,7 @@ fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
         run: bool,
         read: Vec3,
     }
-    let w = WALK_SCALE;
+    let w = 0.5;
     #[rustfmt::skip]
     let cases = [
         Case { name: "forward is input 2", keys: &[MoveCharacterForward], run: true, read: Vec3::new(0.0, 1.0, 0.0) },
@@ -102,29 +103,23 @@ fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
 }
 
 /// Whenever the creature's effect flags meet 0x81 (DISABLE_MOVEMENT or DISABLE_INPUT), the steering shall read no key,
-/// so the stick's axes steer instead. [ReadInput 0x00763A10: the TEST AL, 0x81 at 0x00763A1D; 0x00763D0A-0x00763D2D]
+/// leaving the caller's zero vector. [ReadInput 0x00763A00, TEST AL, 0x81 at 0x00763A1D]
 #[test]
 fn no_key_is_read_under_the_disabling_flags() {
     let keys = [MoveCharacterForward, MoveCharacterRight];
     for flags in [
         crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         crate::game::effects::FLAG_DISABLE_INPUT,
-        KEYS_DISABLED,
+        0x81,
         -1,
     ] {
         assert_eq!(read_input(held(&keys), true, flags), Vec3::ZERO, "{flags:#x}");
     }
     assert_eq!(
-        read_input(held(&keys), true, !KEYS_DISABLED),
+        read_input(held(&keys), true, !0x81),
         Vec3::new(1.0, 1.0, 0.0),
         "any other flag reads"
     );
-    let stick = Vec3::new(0.25, 0.5, 0.0);
-    assert_eq!(
-        steering_input(read_input(held(&keys[..1]), true, KEYS_DISABLED), stick),
-        stick
-    );
-    assert_eq!(steering_input(read_input(held(&keys[..1]), true, 0), stick), Vec3::Y);
 }
 
 /// When the keys' direction is taken, the steering shall immediately keep its length as read and make it a unit only
@@ -138,7 +133,7 @@ fn the_direction_is_made_a_unit_above_a_millionth_and_its_length_kept_as_read() 
         unit: Vec3,
         length: f32,
     }
-    let tiny = Vec3::new(0.0, UNIT_LENGTH / 2.0, 0.0);
+    let tiny = Vec3::new(0.0, 0.5e-6, 0.0);
     let d = 0.5f32.sqrt();
     #[rustfmt::skip]
     let cases = [
@@ -151,7 +146,7 @@ fn the_direction_is_made_a_unit_above_a_millionth_and_its_length_kept_as_read() 
         Case { name: "nothing", read: Vec3::ZERO, unit: Vec3::ZERO, length: 0.0 },
     ];
     for case in cases {
-        let (unit, length) = read_direction(case.read, &mut Trail::default());
+        let (unit, length) = read_direction(case.read, Vec3::ZERO, &mut Trail::default());
         assert!((unit - case.unit).length() < 1e-6, "{}: {unit:?}", case.name);
         assert!((length - case.length).abs() < 1e-6, "{}: {length}", case.name);
     }
@@ -179,9 +174,23 @@ fn a_key_direction_clears_the_cameras_trail() {
     ];
     for case in cases {
         let mut trail = case.trail;
-        read_direction(case.read, &mut trail);
+        read_direction(case.read, Vec3::ZERO, &mut trail);
         assert_eq!(trail, case.after, "{}", case.name);
     }
+}
+
+/// UpdateDirection (0x00763CD0): the stick starts the trail once and the first key direction cancels it.
+#[test]
+fn stick_arms_camera_trail_until_keys_take_over() {
+    let mut trail = Trail::default();
+    let stick = Vec3::new(0.0, -0.5, 0.0);
+    assert_eq!(read_direction(Vec3::ZERO, stick, &mut trail), (-Vec3::Y, 0.5));
+    assert_eq!(trail.wait, 0.5);
+    trail.step(0.25);
+    read_direction(Vec3::ZERO, stick, &mut trail);
+    assert_eq!(trail.wait, 0.25);
+    assert_eq!(read_direction(Vec3::X, stick, &mut trail), (Vec3::X, 1.0));
+    assert_eq!(trail, Trail::default());
 }
 
 /// When a new direction is eased from the kept one, the steering shall immediately turn it the short way by at most 360
@@ -216,7 +225,7 @@ fn the_direction_turns_at_most_360_degrees_a_second_unless_it_snaps() {
     ];
     for case in cases {
         let eased = kept(case.from).limit_turn_rate(case.to, case.dt);
-        let turn = wrap(eased.to_angle() - case.angle);
+        let turn = wrap_degrees(eased.to_angle() - case.angle, -HALF_TURN, HALF_TURN);
         assert!(turn.abs() < ANGLE_TOLERANCE, "{}: {}", case.name, eased.to_angle());
     }
     // The eased direction is FromAngle's: unit in x and y, z 0, whatever z the new one had.
@@ -371,8 +380,9 @@ fn the_heading_and_facing_are_the_direction_turned_by_the_yaw() {
     // The engine's angles: 0 along +y, counter-clockwise; Wrap keeps -180 and 180.
     assert!(Vec3::Y.to_angle().abs() < 1e-4 && ((-Vec3::X).to_angle() - 90.0).abs() < 1e-4);
     assert!((Vec3::X.to_angle() + 90.0).abs() < 1e-4 && (Vec3::from_angle(90.0) - -Vec3::X).length() < 1e-5);
-    assert!((wrap(270.0) + 90.0).abs() < 1e-4);
-    assert_eq!((wrap(-180.0), wrap(180.0)), (-180.0, 180.0));
+    let signed = |angle| wrap_degrees(angle, -HALF_TURN, HALF_TURN);
+    assert!((signed(270.0) + 90.0).abs() < 1e-4);
+    assert_eq!((signed(-180.0), signed(180.0)), (-180.0, 180.0));
 }
 
 /// When the steering is applied, the steering shall immediately ask the drive, with the heading, facing and yaw kept
@@ -507,7 +517,7 @@ fn a_zero_direction_kept_this_update_ends_a_driven_creatures_drive() {
     let mut s = PlayerSteering::default();
     s.keep_direction(Vec3::Y, 1.0);
     for (read, ends) in [(Vec3::ZERO, true), (Vec3::Y, false)] {
-        let (unit, length) = read_direction(read, &mut trail);
+        let (unit, length) = read_direction(read, Vec3::ZERO, &mut trail);
         let direction = s.limit_turn_rate(unit, 0.05);
         s.keep_direction(direction, length);
         assert_eq!(PlayerSteering::ends_drive(s.direction, true), ends, "{read:?}");
@@ -515,7 +525,7 @@ fn a_zero_direction_kept_this_update_ends_a_driven_creatures_drive() {
     // The unit direction is eased from the kept one before it is kept.
     let mut s = PlayerSteering::default();
     s.keep_direction(Vec3::Y, 1.0);
-    let (unit, length) = read_direction(Vec3::X, &mut trail);
+    let (unit, length) = read_direction(Vec3::X, Vec3::ZERO, &mut trail);
     let eased = s.limit_turn_rate(unit, 0.05);
     s.keep_direction(eased, length);
     assert!((s.direction.to_angle() + 18.0).abs() < ANGLE_TOLERANCE && s.length == 1.0);

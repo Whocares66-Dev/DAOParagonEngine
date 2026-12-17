@@ -4,6 +4,8 @@ pub mod campaign;
 pub mod capture;
 pub mod catalog;
 pub mod datetime;
+#[cfg(test)]
+mod follower_combat_tests;
 pub mod map_notes;
 pub mod profile;
 #[cfg(test)]

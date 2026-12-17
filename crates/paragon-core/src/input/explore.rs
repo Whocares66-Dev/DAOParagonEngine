@@ -127,9 +127,9 @@ impl World {
         self.input_mut().explore.move_pressed.press();
     }
 
-    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`): the
-    /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored
-    /// as the pending target (+0xBC); with none the last one stays.
+    /// Part of `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`):
+    /// the controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF),
+    /// stored as the pending target (+0xBC); with none the last one stays.
     pub fn store_pending_target(&mut self) {
         let controlled = crate::game::party::selection::controlled(self.party_state()); // 0x007130C0 and 0x007130D7
         let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
@@ -156,19 +156,38 @@ impl World {
     }
 }
 
-/// The input's share of the explore mode's update (`GameModeExplore::Update` 0x00712F90, which the combat mode's update
-/// 0x0076E6C0 runs first): the aim checked (0x00711E80, [`super::aim::check_targeting`] with the install's tables `f`
-/// carries), then the filter's time run down by the mode's `dt` seconds, the game's pause not stopping it.
-pub fn update_explore_input(game: &mut Game<'_>, dt: f32) {
-    super::aim::check_targeting(game);
+/// `GameModeExplore::Update` (0x00712F90, which the combat mode's update 0x0076E6C0 runs first), its rules in the exe's
+/// order: the aim checked (0x00711E80, [`crate::gui::explore_targeting::check_targeting`] with the tables `game` carries); the filter's time
+/// run down by the mode's `dt` seconds, the game's pause not stopping it; the party's common attack target marked
+/// (`UpdateSelectedTargetMarker` 0x00712700, at 0x007130B5); the controlled creature's attack target kept as the
+/// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4); and `SetPaused(1, 0)` (0x00713135) where
+/// one of the pausing inputs is down (`pausing`, [`super::target_mode_down`]: it only pauses).
+///
+/// Its parts the host carries out at their place in the frame, for they need the scene; each answers the scene's query
+/// and hands it to core, which decides: the pick's countdown (`paragon_input::cursor::PickCountdowns::explore_update`)
+/// and the pick (`UpdateCursor` 0x0070F270: the host's ray, core's [`crate::input::pick::pick`] with
+/// [`crate::input::pick::object_verdict`] and [`crate::input::pick::update_cursor`]), the highlight on it
+/// (`UpdateHighlightedObject` 0x0070D6E0, core's [`crate::input::pick::update_highlighted_object`]), the hover and the
+/// glow (`UpdateHoverObject` 0x0070D170, core's `update_hover_object`; `UpdateGlow` 0x006965E0, core's
+/// `object_glow_colour`), the box select (`UpdateDragSelect` 0x00712450, core's `DragSelect`, the host giving the
+/// members' pixels), the steering (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80, core's
+/// `update_aim` and `mark_aimed_area`).
+pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32, pausing: bool) {
+    crate::gui::explore_targeting::check_targeting(game);
     game.world.input_mut().run_down_filter(dt);
+    crate::gui::explore_target_marker::update_selected_target_marker(game.world, game.tables);
+    game.world.store_pending_target();
+    if pausing {
+        game.world.set_paused(true, false);
+    }
 }
 
 impl super::InputState {
     /// `GameModeExplore::Leave` (0x00711480), its input part: the aim ended unless the next mode is explore or combat
     /// (`EndTargeting` at 0x00711567, behind the tests at 0x00711555 and 0x00711559), and the filter popped
     /// (0x00711640), its time left as it is. The explore group's own `Deactivate` (0x0071153F) is the switch's
-    /// ([`mode_group`]).
+    /// ([`mode_group`]). Its part the host's: the glow put out (`ClearAllGlow`, `SetHoverObject(-1)`, the
+    /// `DisableObjectGlowMessage` handler: render/glow.rs's `ObjectGlow::leave_explore`, on the switch's message).
     fn explore_leave(&mut self, entered: GameMode) {
         if !entered.is_explore_or_combat() {
             self.aim.end();
@@ -176,7 +195,7 @@ impl super::InputState {
         self.modes.pop(Group::PostCutsceneInputFilter);
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
+    /// Part of `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
     /// (0x0070E92F: `MOV [ESI+0xBC], -1`); from a mode other than explore or combat (0x0070E92D) the pressed byte
     /// cleared (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B, 0x0070E97B),
     /// and the filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it again;
@@ -212,24 +231,6 @@ impl super::InputState {
     }
 }
 
-impl World {
-    /// `CCCreature::RefreshInputEffectGroups` (0x0069F200,
-    /// [`crate::game::creature_update::refresh_input_effect_groups`]) on the gate for each creature the party asked it
-    /// of since the last call ([`crate::game::party::selection::take_input_group_refreshes`]); `data` the install's
-    /// tables.
-    pub fn refresh_input_effect_groups(&mut self, data: &dyn crate::world::game::Data) {
-        let refreshes = crate::game::party::selection::take_input_group_refreshes(self);
-        if refreshes.is_empty() {
-            return;
-        }
-        let mut modes = std::mem::take(&mut self.input_mut().modes);
-        for id in refreshes {
-            crate::game::creature_update::refresh_input_effect_groups(self, data, id, &mut modes);
-        }
-        self.input_mut().modes = modes;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,32 +238,20 @@ mod tests {
     /// Fixture: a training session's number.
     const SESSION: i32 = 3;
 
-    /// A world in `mode`, entered as the game enters one.
-    fn world_in(mode: GameMode) -> World {
-        let mut w = World::default();
-        if w.game_mode_controller().mode() != mode {
-            w.enter_mode(mode);
-        }
-        w
-    }
-
     fn filtered(w: &World) -> bool {
         w.input().modes.is_pushed(Group::PostCutsceneInputFilter)
     }
 
     /// `GameModeExplore::Enter` after a conversation (4, 0x0070E96B) or a cutscene (5, 0x0070E970) sets the timer and
-    /// pushes the filter (0x0070E9B4); from a screen nothing.
+    /// pushes the filter (0x0070E9B4). The timer is 2.0 s (0x00B16154).
     #[test]
     fn entering_explore_from_a_conversation_or_cutscene_filters_the_input() {
-        for from in [GameMode::Dialog, GameMode::Cutscene] {
+        for (from, seconds) in [(GameMode::Dialog, 2.0), (GameMode::Cutscene, 2.0), (GameMode::Gui, 0.0)] {
             let mut w = World::default();
             w.switch_input_mode(from, GameMode::Explore);
-            assert!(filtered(&w), "{from:?}");
-            assert_eq!(w.input().explore.filter_left(), POST_CUTSCENE_FILTER_SECONDS);
+            assert_eq!(filtered(&w), seconds > 0.0, "{from:?}");
+            assert_eq!(w.input().explore.filter_left(), seconds, "{from:?}");
         }
-        let mut w = World::default();
-        w.switch_input_mode(GameMode::Gui, GameMode::Explore);
-        assert!(!filtered(&w));
     }
 
     /// From a mode not 4 or 5 the filter is pushed only with time left (0x0070E983-0x0070E990): left from an earlier
@@ -272,21 +261,23 @@ mod tests {
     fn time_left_from_an_earlier_entry_filters_again() {
         let mut w = World::default();
         w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
+        w.input_mut().run_down_filter(0.5);
         w.switch_input_mode(GameMode::Explore, GameMode::Gui);
         assert!(!filtered(&w), "the leave pops it");
         w.switch_input_mode(GameMode::Gui, GameMode::Explore);
-        assert!(filtered(&w), "the 2 s are still left");
+        assert!(filtered(&w));
+        assert_eq!(w.input().explore.filter_left(), 1.5);
     }
 
     /// `GameModeExplore::Update` (0x00712FD4 to 0x00713023): the timer loses each frame's dt; while above 0 the filter
     /// stays, the frame that leaves it at 0 pops it, and it is stored back at 0, so a later entry pushes nothing.
     #[test]
     fn the_filter_runs_out_after_two_seconds_of_the_mode() {
-        let mut w = world_in(GameMode::Explore);
+        let mut w = World::default();
         w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
-        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(1.0);
         assert!(filtered(&w), "half the time left");
-        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(1.0);
         assert!(!filtered(&w), "at 0 the group is popped");
         assert_eq!(w.input().explore.filter_left(), 0.0);
         w.switch_input_mode(GameMode::Explore, GameMode::Gui);

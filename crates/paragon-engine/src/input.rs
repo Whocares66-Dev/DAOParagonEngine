@@ -34,7 +34,6 @@ pub use bindings::{ActionKeys, Inputs};
 pub use controls::UnderCursor;
 pub use paragon_core::input::bindings::KeyMessage;
 
-use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -58,8 +57,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         contexts::add_mode_hooks(app);
         bindings::add_systems(app);
-        app.init_resource::<contexts::ModeContext>()
-            .init_resource::<contexts::ContextCommands>()
+        app.init_resource::<contexts::ContextCommands>()
             .add_systems(
                 Update,
                 (
@@ -88,12 +86,7 @@ impl Plugin for InputPlugin {
             .add_systems(PreUpdate, clicks::handle.in_set(clicks::ClickMessages))
             .add_systems(
                 PreUpdate,
-                (
-                    contexts::interface,
-                    contexts::training,
-                    contexts::effect_groups,
-                    contexts::cursor,
-                )
+                (contexts::interface, contexts::effect_groups, contexts::cursor)
                     .chain()
                     .in_set(InputSet::Contexts),
             )
@@ -122,14 +115,10 @@ impl Plugin for InputPlugin {
 mod game_mode_explore {
     use super::*;
 
-    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the
-    /// post-cutscene filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does
-    /// not stop); the selected target's marker, then the pending target (core's `store_pending_target`); after the
-    /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
-    /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`).
-    /// It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in
-    /// explore or combat alone (its run condition, crate::modes). The aim and target marker rules run after input
-    /// sampling, using the object graph.
+    /// Part of `GameModeExplore::Update` (0x00712F90): core's `game_mode_explore_update` run with the install's
+    /// scripts and tables, the mode's seconds (which the game's pause does not stop) and whether a pausing input is down
+    /// (`paragon_core::input::target_mode_down`), in explore or combat alone (its run condition, crate::modes), after
+    /// the pick and before the steering. Before the script host stands, it runs with no scripts or tables.
     pub(super) fn update(
         mut commands: Commands,
         object_table: Option<Res<Objects>>,
@@ -142,40 +131,18 @@ mod game_mode_explore {
         let seconds = clock.delta_secs();
         let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
         commands.queue(move |world: &mut World| {
+            let update = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
+                paragon_core::input::explore::game_mode_explore_update(&mut f.game, seconds, pausing);
+            };
             let updated = rules::with_scripts(world, |rules, install, cache, talks| {
-                crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                    paragon_core::input::explore::update_explore_input(&mut f.game, seconds);
-                });
-                update_target_and_pause(rules, Some(install), pausing);
+                crate::scripting::with_world_functions(rules, install, cache, talks, update);
             });
-            // The aim and filter wait for the script host. The target marker and pause still run.
             if updated.is_none() && world.contains_resource::<paragon_core::world::ActiveModule>() {
-                let install = Install::of(world);
-                update_target_and_pause(
+                update(&mut paragon_core::scripting::delivery::functions(
                     paragon_core::world::World::from_ecs_mut(world),
-                    install.as_deref(),
-                    pausing,
-                );
+                ));
             }
         });
-    }
-
-    fn update_target_and_pause(
-        rules: &mut paragon_core::world::World,
-        install: Option<&paragon_assets::Index>,
-        pausing: bool,
-    ) {
-        // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        let data = InstallData::of(install);
-        paragon_core::gui::explore_target_marker::update_selected_target_marker(
-            rules,
-            as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES),
-        );
-        // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
-        rules.store_pending_target();
-        if pausing {
-            rules.set_paused(true);
-        }
     }
 }
 
@@ -191,26 +158,29 @@ fn user_pause(
     pause_gate: Option<Res<paragon_plugin::hooks::ModPauseGate>>,
     mut pause_pressed: Option<MessageWriter<paragon_plugin::hooks::PauseKeyPressed>>,
 ) {
-    let toggles = messages.read().filter(|m| **m == KeyMessage::UserTogglePause).count();
-    if toggles != 0 {
-        if pause_gate.is_some_and(|g| g.intercept_pause_key) {
-            if let Some(ref mut writer) = pause_pressed {
-                for _ in 0..toggles {
+    let intercept = pause_gate.is_some_and(|g| g.intercept_pause_key);
+    for message in messages.read() {
+        match message {
+            KeyMessage::UserTogglePause if intercept => {
+                if let Some(writer) = &mut pause_pressed {
                     writer.write(paragon_plugin::hooks::PauseKeyPressed);
                 }
             }
-            return;
+            KeyMessage::UserTogglePause => commands.queue(|world: &mut World| {
+                if world.contains_resource::<paragon_core::world::ActiveModule>() {
+                    let pause = !world.resource::<WorldClock>().paused();
+                    rules::with_game(world, |f| user_set_paused(&mut f.game, pause));
+                    info!("user pause: {}", world.resource::<WorldClock>().paused());
+                }
+            }),
+            // GameModeController::HandleMessage (0x00640120) on the pad's targeting shoulder press.
+            KeyMessage::Other("UnpauseMessage") if !intercept => commands.queue(|world: &mut World| {
+                if world.contains_resource::<paragon_core::world::ActiveModule>() {
+                    rules::rules_mut(world).set_paused(false, false);
+                }
+            }),
+            _ => {}
         }
-        commands.queue(move |world: &mut World| {
-            if !world.contains_resource::<paragon_core::world::ActiveModule>() {
-                return;
-            }
-            for _ in 0..toggles {
-                let pause = !world.resource::<WorldClock>().paused();
-                rules::with_game(world, |f| user_set_paused(&mut f.game, pause));
-                info!("user pause: {}", world.resource::<WorldClock>().paused());
-            }
-        });
     }
 }
 
@@ -247,6 +217,19 @@ mod tests {
     }
 
     #[test]
+    fn targeting_shoulder_unpauses_without_toggling_a_running_world() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_message::<KeyMessage>().add_systems(Update, user_pause);
+        assert!(rules::rules_mut(app.world_mut()).set_paused(true, false));
+        for _ in 0..2 {
+            app.world_mut().write_message(KeyMessage::Other("UnpauseMessage"));
+            app.update();
+            assert!(!app.world().resource::<WorldClock>().paused());
+        }
+    }
+
+    #[test]
     fn mixer_sees_switch_and_pause_in_same_update() {
         use crate::audio::{ducking, mixer, music::Music};
         use crate::scripting::world_pass::{
@@ -260,6 +243,14 @@ mod tests {
         let install = std::sync::Arc::new(paragon_assets::Index::build(&path, None, None).unwrap());
         let mut observed = Vec::new();
         for pause in [false, true] {
+            // The manager plays the ducking events as it plays any other (`PlayOneShot` 0x005BC7F0).
+            let mixer = mixer::tests::test_mixer();
+            let duck = |path| mixer::tests::event_named(path, &["#duck:music,1,0,1,-6"]);
+            let mut project = duck(ON_CUTSCENE).fev;
+            std::sync::Arc::make_mut(&mut project)
+                .events
+                .push(duck(ON_GAME_PAUSE).fev.events[0].clone());
+            mixer.bank.cache_test_project("audio_categories", project);
             let mut app = App::new();
             paragon_core::world::World::install(app.world_mut());
             app.add_plugins((
@@ -271,7 +262,7 @@ mod tests {
             .insert_resource(Install(install.clone()))
             .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<Music>()
-            .insert_resource(mixer::tests::test_mixer())
+            .insert_resource(mixer)
             .init_schedule(PreUpdate)
             .init_schedule(FrameSwitched)
             .init_schedule(ClientPass)
@@ -300,14 +291,19 @@ mod tests {
             );
             observed.push((
                 world.resource::<mixer::Mixer>().mode,
-                world.resource::<ducking::Ducking>().0.music.playing(),
+                world
+                    .resource::<mixer::Mixer>()
+                    .ducking_events()
+                    .iter()
+                    .map(|(_, e)| e.path().to_owned())
+                    .collect(),
             ));
         }
         assert_eq!(
             observed,
             [
-                (GameMode::Cutscene, vec![ON_CUTSCENE]),
-                (GameMode::Explore, vec![ON_GAME_PAUSE])
+                (GameMode::Cutscene, vec![ON_CUTSCENE.to_owned()]),
+                (GameMode::Explore, vec![ON_GAME_PAUSE.to_owned()])
             ]
         );
     }

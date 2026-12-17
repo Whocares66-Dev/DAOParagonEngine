@@ -233,6 +233,14 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;
 
+    // _time64 records whole seconds from the Unix epoch (0x00643BF0, 0x00646740).
+    fn assert_utc_seconds(before: std::time::SystemTime, recorded: u64) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let start = before.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let end = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        assert!((start..=end).contains(&recorded), "{recorded} outside {start}..={end}");
+    }
+
     /// The hero's level set: property 15's base (`GetLevel` 0x00630460 truncates its total).
     fn set_level(w: &mut World, level: f32) {
         let hero = w.hero();
@@ -266,19 +274,6 @@ mod tests {
         };
         assert_eq!((record.id, record.level, record.play_time), (100_003, 3, 12));
         assert_eq!(record.attributes.len(), 6, "the six attributes, each recorded");
-    }
-
-    /// The walk over the list (0x00646740): a level already recorded is not recorded again; a new level is, after it.
-    #[test]
-    fn record_story_so_far_level_up_0x00646740_records_each_level_once() {
-        let mut w = World::default();
-        set_level(&mut w, 2.0);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        set_level(&mut w, 3.0);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        let levels: Vec<i32> = w.interface().story_so_far.level_ups.iter().map(|r| r.level).collect();
-        assert_eq!(levels, [2, 3]);
     }
 
     /// A hero that is no creature (`GetCreatureById` null) records nothing.
@@ -321,20 +316,23 @@ mod tests {
     /// GOG objdump 0x00646807..0x00646852 scans every recorded level, not just the last;
     /// 0x00646913..0x0064692F adds 100000 to the truncated level. Records are snapshots.
     #[test]
-    fn revisiting_an_older_fractional_level_does_not_replace_its_snapshot() {
-        let mut w = World::default();
-        set_level(&mut w, 2.75);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        let first = w.interface().story_so_far.level_ups[0].clone();
-        set_level(&mut w, 3.5);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        set_level(&mut w, 2.25);
-        w.set_money(w.hero(), 999);
-        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
-        let records = &w.interface().story_so_far.level_ups;
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0], first);
-        assert_eq!((records[0].id, records[0].level, records[1].level), (100_002, 2, 3));
+    fn repeated_levels_keep_the_first_snapshot_in_order() {
+        for levels in [[2.0, 2.0, 3.0], [2.75, 3.5, 2.25]] {
+            let mut w = World::default();
+            set_level(&mut w, levels[0]);
+            w.record_story_so_far_level_up(&crate::game::NO_TABLES);
+            let first = w.interface().story_so_far.level_ups[0].clone();
+            w.set_money(w.hero(), 999);
+            for &level in &levels[1..] {
+                set_level(&mut w, level);
+                w.record_story_so_far_level_up(&crate::game::NO_TABLES);
+            }
+            let records = &w.interface().story_so_far.level_ups;
+            assert_eq!(records.len(), 2, "{levels:?}");
+            assert_eq!(records[0], first, "{levels:?}");
+            assert_eq!((records[0].id, records[0].level, records[1].level), (100_002, 2, 3));
+            assert_eq!(records[1].money, 999);
+        }
     }
 
     /// GOG objdump 0x00646A20..0x00646BDA reads health/stamina current and total and XP total,
@@ -354,19 +352,19 @@ mod tests {
             props.store(id, BASE, 10.75 + id as f32);
             props.store(id, MODIFIER, -1.75);
         }
-        let expected_health = w.property(hero, HEALTH, TOTAL) as i32;
-        let expected_stamina = w.property(hero, MANA_STAMINA, TOTAL) as i32;
+        props.store(HEALTH, MODIFIER, 2.5);
+        props.store(MANA_STAMINA, MODIFIER, -3.5);
         w.set_money(hero, 12345);
         let abilities = w.abilities_mut(hero).unwrap();
         abilities.give(AbilityType::Spell, 90);
         abilities.give(AbilityType::Spell, 12);
         abilities.give(AbilityType::Talent, 70);
         abilities.give(AbilityType::Skill, 30);
-        let before = utc_now();
+        let before = std::time::SystemTime::now();
         w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let r = &w.interface().story_so_far.level_ups[0];
-        assert_eq!((r.current_health, r.total_health), (45, expected_health));
-        assert_eq!((r.current_stamina, r.total_stamina), (23, expected_stamina));
+        assert_eq!((r.current_health, r.total_health), (45, 126));
+        assert_eq!((r.current_stamina, r.total_stamina), (23, 86));
         assert_eq!((r.current_xp, r.money), (456, 12345));
         assert_eq!(r.spells, [90, 12]);
         assert_eq!(r.talents, [70]);
@@ -375,7 +373,7 @@ mod tests {
             r.attributes,
             [(11, -1), (12, -1), (13, -1), (14, -1), (15, -1), (16, -1)]
         );
-        assert!((before..=utc_now()).contains(&r.logged_at));
+        assert_utc_seconds(before, r.logged_at);
         assert_eq!(r.area, "");
     }
 
@@ -385,7 +383,7 @@ mod tests {
     fn story_events_keep_duplicate_ids_screenshots_and_independent_level_records() {
         let mut w = World::default();
         w.tick(2.75);
-        let before = utc_now();
+        let before = std::time::SystemTime::now();
         w.for_script_log_story_event(-1, "first.dds");
         w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         w.for_script_log_story_event(-1, "second.dds");
@@ -397,7 +395,7 @@ mod tests {
                 (event.id, event.play_time, event.screenshot.as_str()),
                 (u32::MAX, 2, screenshot)
             );
-            assert!((before..=utc_now()).contains(&event.logged_at));
+            assert_utc_seconds(before, event.logged_at);
         }
     }
 

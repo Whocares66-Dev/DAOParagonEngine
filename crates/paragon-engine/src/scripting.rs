@@ -32,7 +32,6 @@ mod campaign;
 mod client_options;
 mod clocks;
 mod dispatch;
-mod idle_countdown;
 mod plugin;
 mod trace;
 
@@ -47,8 +46,6 @@ pub use trace::ScriptTrace;
 
 pub(crate) use clocks::creature_clock;
 use dispatch::InstallScripts;
-#[cfg(feature = "remote")]
-pub(crate) use dispatch::queue_player_order;
 pub(crate) use dispatch::{InstallHost, exit_area, refresh_script_host_now, run_now_in, with_world_functions};
 #[cfg(test)]
 pub(crate) use plugin::ShowActiveSet;

@@ -4,10 +4,10 @@
 
 use super::*;
 use crate::ai::movement::controller::{
-    Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
+    FALL, Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
 };
 use crate::world::placement::{
-    NEAREST_FREE_REACH, SNAP_REACH, on_position_changed, set_position, snap_placement, snap_placement_forced,
+    NEAREST_FREE_REACH, SNAP_REACH, set_position, should_snap_controller, snap_placement, snap_placement_forced,
 };
 
 /// The slide's growth a second on ground too steep, its most and the least that pushes (0x006B6940..0x006B6986,
@@ -26,11 +26,9 @@ const LEVEL: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 /// 0x006B20FB; UpdateController 0x006B6880: 0x006B6A79, 0x006B6A84]
 #[test]
 fn the_capsule_is_asked_its_groups_step_skin_and_slope() {
-    let cos = 1.047_196_745_872_497_6_f64.cos() as f32;
-    assert_eq!((f64::from(cos) + f64::from(1e-6_f32)) as f32, 0.500_001_7);
     assert_eq!(
-        (SKIN, STEP_OFFSET, MOVE_MASK, MIN_DIST, -9.81),
-        (0.1, 0.5, 0x0201_1134, 0.001, -9.81)
+        (SKIN, STEP_OFFSET, MOVE_MASK, MIN_DIST, FALL, SLOPE_LIMIT),
+        (0.1, 0.5, 0x0201_1134, 0.001, -9.81, 0.500_001_7)
     );
 }
 
@@ -49,14 +47,13 @@ fn on_ground_stood_on_the_way_is_the_step_and_the_fall() {
         way: Vec3,
         slide_after: f32,
     }
-    let middling = (1.0 - f64::from(0.2_f32) * 3.0) as f32;
     let at_limit = Vec3::new(0.866, 0.0, SLOPE_LIMIT);
     #[rustfmt::skip]
     let cases = [
         Case { name: "level ground", feet: Vec3::new(1.0, 2.0, 3.0), to: Vec2::new(1.5, 1.75), normal: LEVEL, slide: 0.0, dt: 1.0 / 30.0, way: Vec3::new(0.5, -0.25, -9.81), slide_after: 0.0 },
         Case { name: "whatever the feet's z", feet: Vec3::new(1.0, 1.0, 50.0), to: Vec2::new(2.0, 3.0), normal: LEVEL, slide: 0.0, dt: 0.1, way: Vec3::new(1.0, 2.0, -9.81), slide_after: 0.0 },
         Case { name: "a short frame keeps nine tenths", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.01, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * KEPT_MOST },
-        Case { name: "a middling frame keeps 1 - 3 dt", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.2, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * middling },
+        Case { name: "a middling frame keeps 1 - 3 dt", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.2, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 4.0 },
         Case { name: "a long frame keeps a tenth", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 1.0, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * KEPT_LEAST },
         Case { name: "a normal exactly at the slope limit is stood on", feet: Vec3::ZERO, to: Vec2::ZERO, normal: at_limit, slide: 1.0, dt: 0.1, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 0.7 },
     ];
@@ -100,13 +97,11 @@ fn on_steep_ground_the_slide_grows_and_pushes_downhill() {
     let under_limit = Vec3::new(0.866, 0.0, f32::from_bits(SLOPE_LIMIT.to_bits() - 1));
     let leaning = Vec3::new(0.3, -0.7, 0.2);
     let dt = 1.0 / 30.0;
-    let grown = (f64::from(dt) * 5.0 + 2.0) as f32;
-    let lean = Vec3::new(0.3, -0.7, 0.0).normalized() * dt * grown;
     #[rustfmt::skip]
     let cases = [
         Case { name: "grows from rest and pushes", normal: downhill, slide: 0.0, dt: 0.1, slide_after: 0.5, pushed: Vec2::new(0.05, 0.0) },
         Case { name: "a float under the limit is too steep", normal: under_limit, slide: 1.0, dt: 0.1, slide_after: 1.5, pushed: Vec2::new(0.15, 0.0) },
-        Case { name: "the push is the unit level normal by dt by the grown slide", normal: leaning, slide: 2.0, dt, slide_after: grown, pushed: lean.xy() },
+        Case { name: "the push is the unit level normal by dt by the grown slide", normal: leaning, slide: 2.0, dt, slide_after: 2.166_666_7, pushed: Vec2::new(0.028_449_727, -0.066_382_7) },
         Case { name: "held to twenty", normal: steep, slide: 19.9, dt: 1.0, slide_after: SLIDE_MOST, pushed: Vec2::new(SLIDE_MOST, 0.0) },
         Case { name: "above twenty made twenty", normal: steep, slide: 25.0, dt: 0.0, slide_after: SLIDE_MOST, pushed: Vec2::ZERO },
         Case { name: "under twenty kept", normal: steep, slide: 19.5, dt: 0.0, slide_after: 19.5, pushed: Vec2::ZERO },
@@ -199,14 +194,14 @@ fn a_long_move_is_snapped_to_the_ground() {
     let c = in_area(&mut w, Vec3::ZERO);
     for case in cases {
         assert_eq!(
-            on_position_changed(&w, &crate::game::NoTables, c, Vec3::ZERO, case.to, case.flag),
+            should_snap_controller(&w, &crate::game::NoTables, c, Vec3::ZERO, case.to, case.flag),
             case.snaps,
             "{}",
             case.name
         );
     }
     let flagged =
-        |w: &World| on_position_changed(w, &crate::game::NoTables, c, Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), true);
+        |w: &World| should_snap_controller(w, &crate::game::NoTables, c, Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), true);
     w.place_mut(c).unwrap().placement.manual = true;
     assert!(!flagged(&w), "manual placement");
     w.place_mut(c).unwrap().placement.manual = false;
@@ -333,7 +328,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let void = crate::test_support::Collision {
         capsule_overlaps: Some(false),
         controllers_overlap: Some(false),
-        snap: Some(Some(Vec3::new(1.0, 2.0, 0.0))),
+        safe: Some(Some(Vec3::new(1.0, 2.0, 0.0))),
         ..Default::default()
     };
     let mut w = World::default();

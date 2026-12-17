@@ -1,5 +1,5 @@
 use super::{Screen, Tree};
-use crate::gui::{GameMode, system, tree::IN_GAME};
+use crate::gui::{GameMode, tree::IN_GAME};
 use crate::world::World;
 
 /// The host's memory of the screens and the GUI mode between frames, for [`Tree::follow_gui_mode`].
@@ -28,6 +28,7 @@ impl Tree {
         // Only a stacked popup requests GUI. The popup scene itself is always shown.
         let stacked = self.front_end == IN_GAME
             && (self.full_screens.ids().contains(&Screen::PopupLayer)
+                || self.full_screens.waiting.is_some()
                 || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
                     && self.any_screen()
                     && !*over_death));
@@ -40,25 +41,30 @@ impl Tree {
                     .any(|request| request.mode == GameMode::Gui))
     }
 
-    /// The GUI mode as the screens make it, once a frame: a full-screen screen up asks for it (`World::ask_gui_mode`),
-    /// the last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
-    /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a
-    /// cutscene, a load) is its leave, which pops every screen (0x007188C0's call of `PopAllFullScreens` behind +0x95)
-    /// unless the world map is the load's screen.
+    /// The GUI mode as the screens make it, once a frame, the one rule the host's frame runs (its system only finds
+    /// the tree and the world): a full-screen screen up or one kept for the mode (0x0060B2B1) asks for it
+    /// (`World::ask_gui_mode`), the last one gone finishes it (`World::finish_gui_mode`); its enter (0x007187D0) selects
+    /// the screens' default character (`SelectDefaultCharacter` 0x0060C890), then shows the kept screen alone (the loot
+    /// panel let go as [`Self::shown_alone_lets_container_go`] says), the answer, whose show hooks the host runs. A mode
+    /// that takes 3 away by itself (a conversation, a cutscene, a load) is its leave, whose pop of every screen is told
+    /// ([`crate::gui::PopAllFullScreens`], [`Self::pop_full_screens`]).
     ///
     /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown
     /// by that mode's enter); and not the death screen's load screen, pushed with no mode asked
     /// (`PushGUIScreenMessage`), whose dead mode stays under it until its leave pops it. The loot panel is the
     /// inventory on the stack (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
-    pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
+    pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) -> Option<Screen> {
         let mode = world.game_mode_controller().mode();
         let asks = self.asks_gui_mode(
             world.game_mode_controller(),
             &mut follow.over_death,
             follow.asked && !follow.entered,
         );
-        // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them.
-        self.report_screens(world.interface_mut());
+        // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them: written only where the
+        // answer differs, so the interface's change tick stays its readers' (the host's systems that wait on it).
+        if world.interface().full_screen_panel != self.is_full_screen_panel_shown() {
+            self.report_screens(world.interface_mut());
+        }
         if std::mem::replace(&mut follow.asked, asks) != asks {
             follow.entered = false;
             if asks {
@@ -66,32 +72,32 @@ impl Tree {
             } else {
                 world.finish_gui_mode();
             }
-            return;
+            return None;
         }
         if !asks {
-            return;
+            return None;
         }
         if mode == GameMode::Gui && !follow.entered {
             follow.entered = true;
             let redirect = default_character_redirect(world);
             self.select_default_character(redirect);
-        } else if mode != GameMode::Gui && follow.entered {
-            follow.entered = false;
-            let map_loading = mode == GameMode::Loading && world.interface().loading_world_map_asked;
-            let map_loading = system::keeps_world_map_up(
-                map_loading,
-                self.up(Screen::WorldMap),
-                world.world_map().travel_state().number(),
-            );
-            if !map_loading {
-                self.pop_full_screens();
+            let screen = self.full_screens.take_waiting()?;
+            let inventory_was_up = self.up(Screen::Inventory);
+            self.full_screens.show_only(screen);
+            if world.interface().open_container.is_some()
+                && Self::shown_alone_lets_container_go(screen, inventory_was_up)
+            {
+                world.interface_mut().open_container = None;
             }
+            return Some(screen);
+        } else if mode != GameMode::Gui {
+            follow.entered = false;
         }
+        None
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
-    /// +0x95, which the enter sets (0x0071880C) and the loading mode clears when the world map serves as the loading
-    /// screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and crafting
+    /// Part of `GameModeGUI::Leave` (0x007188C0): its [`crate::gui::PopAllFullScreens`] carried out (the GUI's slot
+    /// 0x40), every scene closed, the top first, and what the store, the Chanter's board and crafting
     /// held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
     pub fn pop_full_screens(&mut self) {
         self.full_screens.pop_all();

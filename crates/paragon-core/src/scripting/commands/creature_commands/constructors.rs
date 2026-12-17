@@ -1,24 +1,19 @@
 //! The script commands' handlers that make a command (CommandMoveToLocation to CommandStartConversation,
 //! InteractWithObject), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::ai::ai_slice;
 use crate::game::commands;
 use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::DEATHBLOW_DECLARED_ARGUMENTS;
 use crate::game::commands::{
     ATTACK, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
-    Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
-    SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
+    SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::{opt_bool, opt_int};
 use crate::scripting::commands::names::{COMMAND_EQUIP_ITEM, COMMAND_MOVE_TO_LOCATION, COMMAND_UNSHEATHE_WEAPONS};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-
-/// The least product of seconds and 1000 that no int holds (2^31), from which `_ftol2_sse`'s CVTTSD2SI (0x008E3505)
-/// answers the lowest int, as it does for a NaN.
-const WAIT_MS_PAST_AN_INT: f64 = 2_147_483_648.0;
 
 #[expect(
     clippy::unnecessary_wraps,
@@ -52,28 +47,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
-        // CommandWait (0x0066FDB0): a time at or below 0 is 0 (`FLDZ; FCOM; TEST AH, 1` at 0x0066FE52..0x0066FE62: the
-        // time is kept where 0 is below it or the two do not compare, so a NaN is kept), and the command keeps whole
-        // milliseconds, the seconds times the double 1000.0 at 0x00AEBC00 truncated (`_ftol2_sse` at 0x0066FE79)
-        // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). The truncation is CVTTSD2SI's (0x008E3505): the lowest int
-        // for a NaN and for a product past an int, a time of 2,147,483.648 s or more. Paragon keeps the wait as
-        // seconds in float 0: those milliseconds over 1000, which a save writes back as the same int (`to_saved`).
         let seconds = m.pop_float()?;
-        let seconds = if seconds <= 0.0 { 0.0 } else { seconds };
-        let product = f64::from(seconds) * f64::from(ai_slice::MS_PER_SECOND);
-        let ms = if product < WAIT_MS_PAST_AN_INT {
-            product as i32
-        } else {
-            i32::MIN
-        };
-        self.push_command(
-            m,
-            CommandData {
-                kind: WAIT,
-                floats: vec![ms as f32 / ai_slice::MS_PER_SECOND],
-                ..CommandData::default()
-            },
-        );
+        self.push_command(m, commands::command_wait(seconds));
         Ok(())
     }
 
@@ -83,18 +58,18 @@ impl Functions<'_> {
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
         let l = script_commands::pop_location(m)?;
-        let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
+        // Vector 0 the position and vector 1 the orientation, the zero one too (0x0066F1D2).
+        let (ints, flags, objects) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
             let deactivate = opt_bool(m, args, 3, false)?; // 0x0066F104
             let mut flags = vec![false; FLAG_DEACTIVATE + 1];
             (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
-            (vec![i32::from(run)], flags)
+            (vec![i32::from(run)], flags, Vec::new())
         } else {
             // CommandJumpToLocation (0x00670010): flag 0 set, the jump's GetSafeLocation asked reachable
-            // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef). Vector 0
-            // the position, vector 1 the raw orientation and object 0 the area are the location's, kept in it
-            // (`CommandData::object`).
-            (Vec::new(), vec![true])
+            // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef), and object 0
+            // the location's area (`SetObject(0, ..)` at 0x0067012A).
+            (Vec::new(), vec![true], vec![l.area])
         };
         self.push_command(
             m,
@@ -106,7 +81,8 @@ impl Functions<'_> {
                 },
                 ints,
                 flags,
-                location: Some(l),
+                objects,
+                vectors: l.command_vectors(),
                 ..CommandData::default()
             },
         );
@@ -169,20 +145,18 @@ impl Functions<'_> {
             Value::Array(_, elements) => elements.to_vec(),
             v => return Err(format!("a location[] wanted, {v:?} found")),
         };
-        let mut locations = Vec::new();
-        for p in places {
-            m.push(p);
-            locations.push(script_commands::pop_location(m)?);
-        }
         // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
         // ints 5 and 6 the first place (lowered to the last when past it, never raised:
-        // -1 for none), flag 1 run, flag 15 loop; each place's position alone (vector
-        // 5 + i in the exe; here the locations, their facing and area unread). Int 1 also
-        // holds the first place, where the host reads it (Paragon's own).
+        // -1 for none), flag 1 run, flag 15 loop; each place's position alone, vector 5 + i.
+        let mut positions = Vec::new();
+        for p in places {
+            m.push(p);
+            positions.push(script_commands::pop_location(m)?.position);
+        }
         let run = m.pop_int()? != 0;
         let first = m.pop_int()?;
         let looped = m.pop_int()? != 0;
-        let count = locations.len() as i32;
+        let count = positions.len() as i32;
         let first = if first >= count { count - 1 } else { first };
         let mut flags = vec![false; 16];
         (flags[1], flags[15]) = (run, looped);
@@ -190,8 +164,8 @@ impl Functions<'_> {
             m,
             CommandData {
                 kind: MOVE_TO_POINTS,
-                ints: vec![0, first, 0, 0, count, first, first],
-                locations,
+                ints: vec![0, 0, 0, 0, count, first, first],
+                vectors: commands::points_vectors(positions),
                 flags,
                 ..CommandData::default()
             },
@@ -244,12 +218,9 @@ impl Functions<'_> {
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![ability],
-                // The engine's layout: float 0 the conjure time, vector 0 the point (here the location).
+                // The engine's layout: float 0 the conjure time, vector 0 the point.
                 floats: vec![conjure],
-                location: Some(Location {
-                    position: point,
-                    ..Location::default()
-                }),
+                vectors: vec![point],
                 objects: vec![target, OBJECT_INVALID],
                 strings: vec![item],
                 ..CommandData::default()
@@ -306,7 +277,7 @@ impl Functions<'_> {
             m,
             CommandData {
                 kind: FLY,
-                location: Some(l),
+                vectors: l.command_vectors(),
                 flags: vec![flag],
                 is_static: true,
                 ..CommandData::default()

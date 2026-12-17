@@ -157,7 +157,7 @@ fn a_launcher_makes_the_ammunition_of_its_kind() {
                 ItemTemplate {
                     base_item: ARROWS,
                     stack: 1,
-                    damaged: true,
+                    damaged: 1,
                     tag: "broken_arrows".into(),
                     ability: -1,
                     ..Default::default()
@@ -241,10 +241,10 @@ fn a_load_makes_the_ammunition_as_an_add_does() {
 /// 0x006A0855 and 0x006A08D3]
 #[test]
 fn made_ammunition_takes_the_default_resource_and_asks_the_slot() {
-    let template = |damaged| ItemTemplate {
+    let template = |damaged: bool| ItemTemplate {
         base_item: ARROWS,
         stack: 1,
-        damaged,
+        damaged: damaged.into(),
         tag: "gen_im_arrow_tag".into(),
         ability: -1,
         ..Default::default()
@@ -499,7 +499,10 @@ fn an_unequip_of_real_ammunition_makes_the_launchers_and_of_made_ammunition_dest
     let made = b.slot(c, AMMO).expect("made arrows in their place");
     assert!(b.is_made(made));
     assert!(b.unequip(c, made), "answers done");
-    assert!(b.w.get(made).is_none());
+    assert!(
+        b.gone(made),
+        "its destroy queued (DestroyMadeAmmo 0x006A5CD0's slot 0x198 with 0)"
+    );
     assert!(!b.in_pack(c, made) && b.slot(c, AMMO).is_none());
 }
 
@@ -597,7 +600,7 @@ fn a_shot_that_spends_the_last_arrow_makes_the_launchers_in_its_place() {
         let arrows = b.loose("arrows");
         assert!(b.equip(c, arrows, AMMO, ACTIVE), "{case}");
         b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
-        assert!(b.w.get(arrows).is_none(), "{case}");
+        assert!(b.gone(arrows), "{case}");
         match b.slot(c, AMMO) {
             Some(ammo) => assert!(made && b.is_made(ammo) && b.data(ammo).base_item == ARROWS, "{case}"),
             None => assert!(!made, "{case}"),

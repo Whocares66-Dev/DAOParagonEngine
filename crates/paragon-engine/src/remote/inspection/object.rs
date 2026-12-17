@@ -44,6 +44,7 @@ pub(in crate::remote) fn object(In(params): In<Option<Value>>, world: &mut World
         && o.script != script
     {
         script.clone_into(&mut o.script);
+        o.script_set = true;
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
     // creature's stance); only the combat record's words and the records' paths.
@@ -125,7 +126,7 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
             entry["stack"] = json!(item.stack);
             entry["value"] = json!(item.value);
             entry["damaged"] = json!(item.damaged);
-            entry["fixed"] = json!(item.irremovable || item.plot || item.no_template);
+            entry["fixed"] = json!(item.irremovable || item.plot);
         }
         entry
     };

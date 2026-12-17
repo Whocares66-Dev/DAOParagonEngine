@@ -15,6 +15,7 @@ bevy_state = { version = "=0.20.0", default-features = false, features = ["std"]
 paragon-anim = { workspace = true }
 paragon-audio = { workspace = true }
 paragon-camera = { workspace = true }
+paragon-formats = { workspace = true }
 paragon-input = { workspace = true }
 paragon-math = { workspace = true }
 paragon-pathfinding = { workspace = true }
@@ -22,6 +23,10 @@ paragon-physics = { workspace = true }
 paragon-rendering = { workspace = true }
 paragon-types = { workspace = true }
 paragon-video = { workspace = true }
+
+# The command step's bare host (`game::carry_out::tests::Bare`), for other crates' tests that run the game's scripts.
+[features]
+test-support = []
 
 [lints]
 workspace = true

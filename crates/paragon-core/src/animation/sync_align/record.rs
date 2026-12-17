@@ -117,10 +117,11 @@ impl SyncAlign {
         }
     }
 
-    /// `SetRate` (0x007C1690): the rate the root is walked at. Zero (within 1e-6) lets go: the partner unlinked, the
-    /// record emptied, the root left where it is; a rate over 99 puts the pose at its goal at once; a negative one
-    /// reverses from here (the host rebases root motion). A record that does not hold all of creature, `a` and `b`
-    /// takes no rate.
+    /// Part of `SyncAlign::SetRate` (0x007C1690), the record's own half: the rate the root is walked at. Zero (within
+    /// 1e-6) lets go: the partner unlinked, the record emptied, the root left where it is; a rate over 99 puts the pose
+    /// at its goal at once; a negative one reverses from here (the owner's root motion rebased by
+    /// [`crate::animation::sync_align::set_rate`]). A record that does not hold all of creature, `a` and `b` takes no
+    /// rate.
     pub fn set_rate(&mut self, rate: f32) -> RateEffects {
         let mut effects = RateEffects::default();
         if rate.abs() <= EPS {
@@ -150,7 +151,8 @@ impl SyncAlign {
         effects
     }
 
-    /// `ReverseIfPositive` (0x007C1A30): a positive rate is turned to a reverse (-10).
+    /// Part of `SyncAlign::ReverseIfPositive` (0x007C1A30), the record's own half: a positive rate is turned to a
+    /// reverse (-10).
     pub fn reverse_if_positive(&mut self) -> RateEffects {
         if self.is_rate_positive() {
             self.set_rate(REVERSE_RATE)
@@ -159,8 +161,8 @@ impl SyncAlign {
         }
     }
 
-    /// `AreBothRatesStopped` (0x007C1AA0): this rate and the partner's are both at rest; the partner's counts only
-    /// while its record points back at this creature.
+    /// Part of `SyncAlign::AreBothRatesStopped` (0x007C1AA0), the record's own half: this rate and the partner's are
+    /// both at rest; the partner's counts only while its record points back at this creature.
     pub fn are_both_rates_stopped(&self, partner: Option<&Self>) -> bool {
         let partner_running = partner
             .and_then(|p| p.record())
@@ -174,11 +176,11 @@ impl SyncAlign {
         self.record.as_ref().is_some_and(|r| r.creature == Some(creature))
     }
 
-    /// `AttachRecord` (0x007C1B20): the record made if need be (`GetRecord`), bound to the creature named at `bound`
-    /// where one is (`GetCreatureById`, `bound_exists`; none otherwise), its node `a` cleared and its reached byte;
-    /// where there is one, its attacker byte takes `attacker` and the bound creature's link (+0x748) is set to this
-    /// owner's id (the answer: the host stores it), and the record is refreshed (`UpdateRecord`, 0x007C17C0, the
-    /// host's).
+    /// Part of `SyncAlign::AttachRecord` (0x007C1B20), the record's own half: the record made if need be (`GetRecord`),
+    /// bound to the creature named at `bound` where one is (`GetCreatureById`, `bound_exists`; none otherwise), its
+    /// node `a` cleared and its reached byte; where there is one, its attacker byte takes `attacker` and the bound
+    /// creature's link (+0x748) is set to this owner's id (the answer: the host stores it), and the record is refreshed
+    /// (`UpdateRecord`, 0x007C17C0, the host's).
     pub fn attach_record(&mut self, attacker: bool, bound_exists: bool) -> Option<u32> {
         let bound = self.bound.filter(|_| bound_exists);
         let owner = self.owner;
@@ -192,12 +194,13 @@ impl SyncAlign {
         })
     }
 
-    /// `UpdateRecord` (0x007C17C0, called by `AttachRecord` and `RefreshWithPartner`): a record that has a bound
-    /// creature (0x007C17EB, 0x007C17F0) takes what the animation host answers: `slot_of_bound` is the bound creature's
-    /// animation object's slot 0x7C asked with 3 (0x007C180A), kept in `a` (+4: the store at 0x007C1811), and
-    /// `root_of_owner` the "root" node of the owning creature's model (`Object::FindRootNodeByName`, a creature with no
-    /// model giving none), kept in `b` (+8: the store at 0x007C1856). A record with none, or bound to none, is left as
-    /// it is. The host calls it after [`Self::attach_record`] and when the partner's record is refreshed.
+    /// Part of `SyncAlign::UpdateRecord` (0x007C17C0, called by `AttachRecord` and `RefreshWithPartner`), the record's
+    /// own half: a record that has a bound creature (0x007C17EB, 0x007C17F0) takes what the animation host answers:
+    /// `slot_of_bound` is the bound creature's animation object's slot 0x7C asked with 3 (0x007C180A), kept in `a` (+4:
+    /// the store at 0x007C1811), and `root_of_owner` the "root" node of the owning creature's model
+    /// (`Object::FindRootNodeByName`, a creature with no model giving none), kept in `b` (+8: the store at 0x007C1856).
+    /// A record with none, or bound to none, is left as it is. The host calls it after [`Self::attach_record`] and when
+    /// the partner's record is refreshed.
     pub fn update_record(
         &mut self,
         slot_of_bound: impl FnOnce(u32) -> Option<u32>,

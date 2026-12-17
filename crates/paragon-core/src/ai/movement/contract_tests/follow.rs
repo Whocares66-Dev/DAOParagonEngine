@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::ai::movement::{
-    FollowPathInput, LOOK_PAST, advance_along_path, advance_waypoint, aim_along_path, follow_path, heading_blend,
-    step_length, step_position,
+    FollowPathInput, advance_along_path, advance_waypoint, aim_along_path, follow_path, heading_blend, step_length,
+    step_position,
 };
 
 /// One step's aim along a path: where the mover is, the path, the next index, the stop radius, the step and the
@@ -22,11 +22,6 @@ struct Aim {
 
 const fn v(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
-}
-
-/// The unit ground direction of (x, y).
-fn unit(x: f32, y: f32) -> Vec2 {
-    Vec3::new(x, y, 0.0).normalized().xy()
 }
 
 /// When the movement controller steps along its path, it shall go toward the next waypoint by the step and never past
@@ -46,19 +41,20 @@ fn a_step_goes_toward_the_next_waypoint_and_never_past_it() {
     const SHORT: &[Vec2] = &[v(0.0, 0.0), v(1.0, 0.0)];
     const FAR: &[Vec2] = &[v(0.0, 0.0), v(3.0, 4.0)];
     const NEAR_TURN: &[Vec2] = &[v(0.0, 0.0), v(0.4, 0.0), v(0.4, 5.0)];
-    const AT_HALF: &[Vec2] = &[v(0.0, 0.0), v(LOOK_PAST, 0.0), v(LOOK_PAST, 5.0)];
+    const AT_HALF: &[Vec2] = &[v(0.0, 0.0), v(0.5, 0.0), v(0.5, 5.0)];
     const LINE: &[Vec2] = &[v(0.0, 0.0), v(3.0, 0.0)];
     const LONGER: &[Vec2] = &[v(0.0, 0.0), v(3.0, 0.0), v(6.0, 0.0)];
     const STAIR: &[Vec2] = &[v(0.0, 0.0), v(1.0, 1.0), v(2.0, 1.0)];
     const TWO: &[Vec2] = &[v(0.0, 0.0), v(2.0, 0.0)];
     const DIAGONAL: &[Vec2] = &[v(0.0, 0.0), v(1.0, 1.0)];
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
     #[rustfmt::skip]
     let cases = [
         Case { aim: Aim { name: "a waypoint within the step is taken, the aim at the next", here: v(1.0, 1.0), path: CORNERED, next: 1, stop_radius: 0.0, step: 0.2, kept: v(0.0, 1.0) }, position: v(1.1, 1.0), direction: v(1.0, 0.0), passed: true, done: false },
-        Case { aim: Aim { name: "a step of exactly the distance takes it", here: v(0.0, 0.0), path: SLANT, next: 1, stop_radius: 0.0, step: 5.0, kept: v(1.0, 0.0) }, position: v(3.0, 4.0), direction: unit(3.0, 5.0), passed: true, done: false },
-        Case { aim: Aim { name: "the last waypoint taken, aimed at itself", here: v(0.95, 0.05), path: SHORT, next: 1, stop_radius: 0.0, step: 0.1, kept: v(0.0, 1.0) }, position: v(1.0, 0.0), direction: unit(0.05, -0.05), passed: true, done: true },
-        Case { aim: Aim { name: "a farther waypoint stepped toward", here: v(0.0, 0.0), path: FAR, next: 1, stop_radius: 0.0, step: 1.0, kept: v(0.0, 1.0) }, position: unit(3.0, 4.0), direction: unit(3.0, 4.0), passed: false, done: false },
-        Case { aim: Aim { name: "within half a metre of a turn, the aim past it", here: v(0.0, 0.0), path: NEAR_TURN, next: 1, stop_radius: 0.0, step: 0.05, kept: v(1.0, 0.0) }, position: v(0.05, 0.0), direction: unit(0.4, 5.0), passed: false, done: false },
+        Case { aim: Aim { name: "a step of exactly the distance takes it", here: v(0.0, 0.0), path: SLANT, next: 1, stop_radius: 0.0, step: 5.0, kept: v(1.0, 0.0) }, position: v(3.0, 4.0), direction: v(0.514_495_73, 0.857_492_9), passed: true, done: false },
+        Case { aim: Aim { name: "the last waypoint taken, aimed at itself", here: v(0.95, 0.05), path: SHORT, next: 1, stop_radius: 0.0, step: 0.1, kept: v(0.0, 1.0) }, position: v(1.0, 0.0), direction: v(diagonal, -diagonal), passed: true, done: true },
+        Case { aim: Aim { name: "a farther waypoint stepped toward", here: v(0.0, 0.0), path: FAR, next: 1, stop_radius: 0.0, step: 1.0, kept: v(0.0, 1.0) }, position: v(0.6, 0.8), direction: v(0.6, 0.8), passed: false, done: false },
+        Case { aim: Aim { name: "within half a metre of a turn, the aim past it", here: v(0.0, 0.0), path: NEAR_TURN, next: 1, stop_radius: 0.0, step: 0.05, kept: v(1.0, 0.0) }, position: v(0.05, 0.0), direction: v(0.079_745_226, 0.996_815_26), passed: false, done: false },
         Case { aim: Aim { name: "farther than half a metre, the aim at it", here: v(-1.0, 0.0), path: NEAR_TURN, next: 1, stop_radius: 0.0, step: 0.05, kept: v(1.0, 0.0) }, position: v(-0.95, 0.0), direction: v(1.0, 0.0), passed: false, done: false },
         Case { aim: Aim { name: "toward the last, no look past", here: v(0.4, 4.8), path: NEAR_TURN, next: 2, stop_radius: 0.0, step: 0.05, kept: v(1.0, 0.0) }, position: v(0.4, 4.85), direction: v(0.0, 1.0), passed: false, done: false },
         Case { aim: Aim { name: "exactly half a metre, the aim at it", here: v(0.0, 0.0), path: AT_HALF, next: 1, stop_radius: 0.0, step: 0.05, kept: v(0.0, 1.0) }, position: v(0.05, 0.0), direction: v(1.0, 0.0), passed: false, done: false },
@@ -100,12 +96,16 @@ fn a_step_goes_toward_the_next_waypoint_and_never_past_it() {
             a.direction
         );
     }
-    // The distance is the ground's: a step one float under it does not take the waypoint.
-    let to = v(0.1, 0.2);
-    let d = ((f64::from(to.x) * f64::from(to.x) + f64::from(to.y) * f64::from(to.y)) as f32).sqrt();
-    let path = [v(0.0, 0.0), to, v(1.0, 1.0)];
-    assert!(aim_along_path(v(0.0, 0.0), &path, 1, 0.0, d, v(1.0, 0.0)).passed);
-    assert!(!aim_along_path(v(0.0, 0.0), &path, 1, 0.0, f32::from_bits(d.to_bits() - 1), v(1.0, 0.0)).passed);
+}
+
+/// AdvanceAlongPath (0x00A63F40 at 0x00A640B9) takes the root after rounding the products to 24 bits
+/// (device created without D3DCREATE_FPU_PRESERVE, 0x00865610 and 0x00865D67).
+#[test]
+fn a_step_one_float_short_does_not_pass_the_waypoint() {
+    let path = [Vec2::ZERO, v(0.1, 0.2), v(1.0, 1.0)];
+    let distance = 0.223_606_81_f32;
+    assert!(aim_along_path(Vec2::ZERO, &path, 1, 0.0, distance, Vec2::X).passed);
+    assert!(!aim_along_path(Vec2::ZERO, &path, 1, 0.0, distance.next_down(), Vec2::X).passed);
 }
 
 /// When the movement controller steps along its path, it shall make its move direction the aim blended into the last by
@@ -122,17 +122,16 @@ fn the_heading_is_blended_into_the_last_one() {
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "under one unit is one", step: 0.05, blend: 1.0 - 0.9 },
-        Case { name: "exactly one unit", step: 0.075, blend: 1.0 - 0.9 },
-        Case { name: "two units", step: 0.1, blend: 1.0 - 0.9 * 0.9 },
+        Case { name: "under one unit is one", step: 0.05, blend: 0.100_000_024 },
+        Case { name: "exactly one unit", step: 0.075, blend: 0.100_000_024 },
+        Case { name: "two units", step: 0.1, blend: 0.190_000_06 },
         Case { name: "no step, no blend", step: 0.0, blend: 0.0 },
     ];
     for case in cases {
         assert_eq!(heading_blend(case.step), case.blend, "{}", case.name);
     }
-    let a = heading_blend(0.05);
     let blended = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.05, v(1.0, 0.0), false);
-    assert_eq!(blended.direction, unit(1.0 - a, a), "blended from east");
+    assert_eq!(blended.direction, v(0.993_883_7, 0.110_431_55), "blended from east");
     let along = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.05, v(0.0, 1.0), false);
     assert!(along.direction.distance(v(0.0, 1.0)) < 1e-6, "already along the aim");
     let fresh = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.05, v(1.0, 0.0), true);
@@ -141,7 +140,7 @@ fn the_heading_is_blended_into_the_last_one() {
     let early = advance_along_path(v(2.8, 0.0), &line, 1, 0.5, 0.01, v(0.0, 1.0), true);
     assert!(early.done);
     assert!(
-        early.direction.distance(unit(3.0, -1.0)) < 1e-6,
+        early.direction.distance(v(0.948_683_3, -0.316_227_76)) < 1e-6,
         "a first step's kept aim"
     );
     let none = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.0, v(0.0, 0.0), false);
@@ -261,18 +260,16 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
         previous: v(1.0, 0.0),
         ..follow(7.0)
     });
-    let a = advance_along_path(v(0.0, 0.0), SLANTED, 1, 0.0, 1.0, v(1.0, 0.0), false);
     let step = f.step.unwrap();
-    assert_eq!((step.position, step.passed), (a.position, a.passed));
+    assert_eq!((step.position, step.passed), (v(0.6, 0.8), false));
     // The move direction, a target or not.
     let east = FollowPathInput {
         previous: v(1.0, 0.0),
         ..follow(10.0)
     };
     let own = follow_path(FollowPathInput { ..east }).step.unwrap();
-    let north = [v(0.0, 0.0), v(0.0, 10.0)];
-    let blended = advance_along_path(v(0.0, 0.0), &north, 1, 0.0, 0.1, v(1.0, 0.0), false);
-    assert_eq!(own.move_dir, blended.direction.extend(0.0).normalized().xy());
+    // Two blend intervals from east toward north (0x00A63F40).
+    assert_eq!(own.move_dir, v(0.973_574_6, 0.228_369_43));
     let aimed = follow_path(FollowPathInput {
         target_direction: Some(Vec3::new(-1.0, 0.0, 0.0)),
         ..east
@@ -280,7 +277,7 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
     .step
     .unwrap();
     assert_eq!(aimed.move_dir, own.move_dir);
-    let half = 0.5_f32.sqrt();
+    let half = std::f32::consts::FRAC_1_SQRT_2;
     #[rustfmt::skip]
     let facings = [
         Facing { name: "the follower's", target: None, facing: v(0.0, 1.0) },
@@ -363,10 +360,7 @@ fn a_driven_controller_steps_along_its_drive() {
     }
     assert!(at.distance(v(38.0, 4.0)) < 1e-2, "no end: {at:?}");
     let s = step_position(v(3.0, 4.0), v(0.6, 0.8), 2.0, |_| None);
-    assert_eq!(
-        (s.position, s.desired_facing),
-        (v(3.0 + 2.0 * 0.6, 4.0 + 2.0 * 0.8), None)
-    );
+    assert_eq!((s.position, s.desired_facing), (v(4.2, 5.6), None));
     let mut asked_from = None;
     let target = v(1.0, 5.0);
     let s = step_position(v(0.0, 0.0), v(1.0, 0.0), 1.0, |from| {
@@ -398,13 +392,8 @@ fn a_driven_controller_steps_along_its_drive() {
     c.desired_facing = s.desired_facing.unwrap().extend(0.0);
     assert_eq!(c.turn_target(None), Some(Vec3::Y));
     // Undrawn, a driven controller steps by no more than its pace.
-    let mut c = MovementController::<()> {
-        desired: Some(Vec2::Y),
-        driven: true,
-        move_dir: Vec2::Y,
-        desired_facing: Vec3::Y,
-        ..Default::default()
-    };
+    let mut c = MovementController::<()>::default();
+    c.give_drive(&drive_ask(false));
     assert_eq!(c.driving(), Some(Vec2::Y));
     let at = step_undrawn(&mut c, Vec3::ZERO, 50).unwrap();
     assert!(at.y > 0.0 && at.y <= PACE * 0.05 + 1e-6 && at.x == 0.0, "{at:?}");

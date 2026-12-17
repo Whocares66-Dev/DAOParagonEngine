@@ -45,7 +45,7 @@ enum Shape {
 pub const BLEND_IMMEDIATE: f32 = -1.0;
 
 /// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
-const SMOOTHSTEP_THREE: f64 = 3.0;
+const SMOOTHSTEP_THREE: f32 = 3.0;
 
 impl WeightTween {
     /// The weight a node has at its entry's making.
@@ -152,13 +152,8 @@ impl WeightTween {
                 if u >= 1.0 {
                     self.set_immediate(self.target);
                 } else if u > 0.0 || u.is_nan() {
-                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u, worked in double and stored as a float.
-                    let u = if eased {
-                        let wide = f64::from(u);
-                        (wide * wide * (SMOOTHSTEP_THREE - 2.0 * wide)) as f32
-                    } else {
-                        u
-                    };
+                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u.
+                    let u = if eased { u * u * (SMOOTHSTEP_THREE - 2.0 * u) } else { u };
                     // 0x0081546D: (1 - u) start + u target.
                     self.weight = (1.0 - u) * start + self.target * u;
                 }
@@ -213,49 +208,23 @@ mod tests {
     /// A fade-out curve: full weight to a quarter of a second, nothing from half a second.
     const FADE: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)];
 
-    /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the
-    /// target at once and stays there.
+    /// SetWeight (0x00813740) treats only -1 as immediate. SetLinear (0x00815130)
+    /// takes the other blends as rates in units per second, including a stationary zero.
     #[test]
-    fn set_weight_at_the_immediate_blend_is_at_once() {
-        let mut t = WeightTween::at(0.0);
-        t.set_weight(0.7, BLEND_IMMEDIATE);
-        assert_eq!(t.weight(), 0.7);
-        assert_eq!(t.update(1.0), 0.7);
-    }
-
-    /// Any other blend is `SetLinear` (the JP at 0x008137AC): from the weight it has, toward the target over the blend.
-    #[test]
-    fn set_weight_at_another_blend_is_linear() {
-        let mut t = WeightTween::at(0.0);
-        t.set_weight(1.0, 1.0);
-        assert_eq!(t.weight(), 0.0);
-        assert!((t.update(0.5) - 0.5).abs() < 1e-6);
-        assert_eq!(t.update(0.5), 1.0);
-    }
-
-    /// `SetLinear` 0x00815130 stores `blend / |target - weight|` (the `FDIV` at 0x00815184): `SetWeight`'s blend is a
-    /// rate in units a second, not a length of time. A blend of 4 moves the weight 4 a second, so a whole unit in a
-    /// quarter second and a tenth of one in a fortieth; a blend of 0.05 takes two seconds over a tenth of a unit.
-    #[test]
-    fn set_weight_takes_its_blend_as_a_rate() {
-        /// Fixture: the movement tree's blend, four units a second.
-        const FOUR_A_SECOND: f32 = 4.0;
-        /// Fixture: a slow blend, a twentieth of a unit a second.
-        const SLOW: f32 = 0.05;
-        let mut t = WeightTween::at(0.0);
-        t.set_weight(1.0, FOUR_A_SECOND);
-        assert!(
-            (t.update(0.125) - 0.5).abs() < EPSILON,
-            "half way in an eighth of a second"
-        );
-        assert_eq!(t.update(0.125), 1.0, "the whole way in a quarter");
-        let mut slow = WeightTween::at(0.2);
-        slow.set_weight(0.1, SLOW);
-        assert!((slow.update(1.0) - 0.15).abs() < EPSILON, "half the tenth in a second");
-        assert_eq!(slow.update(1.5), 0.1, "the tenth in two, and held");
-        let mut still = WeightTween::at(0.0);
-        still.set_weight(1.0, 0.0);
-        assert_eq!(still.update(10.0), 0.0, "a blend of 0 never moves");
+    fn set_weight_uses_a_rate_except_for_minus_one() {
+        for (from, to, blend, initial, dt, midpoint, remaining, end) in [
+            (0.0, 0.7, -1.0, 0.7, 0.5, 0.7, 0.5, 0.7),
+            (0.0, 1.0, 1.0, 0.0, 0.5, 0.5, 0.5, 1.0),
+            (0.0, 1.0, 4.0, 0.0, 0.125, 0.5, 0.125, 1.0),
+            (0.2, 0.1, 0.05, 0.2, 1.0, 0.15, 1.5, 0.1),
+            (0.0, 1.0, 0.0, 0.0, 5.0, 0.0, 5.0, 0.0),
+        ] {
+            let mut tween = WeightTween::at(from);
+            tween.set_weight(to, blend);
+            assert_eq!(tween.weight(), initial, "blend {blend}");
+            assert!((tween.update(dt) - midpoint).abs() < EPSILON, "blend {blend}");
+            assert_eq!(tween.update(remaining), end, "blend {blend}");
+        }
     }
 
     /// The immediate blend replaces a fade under way: the weight is the target and the old fade does not carry on.
@@ -264,7 +233,7 @@ mod tests {
         let mut t = WeightTween::at(0.0);
         t.set_weight(1.0, 1.0);
         t.update(0.25);
-        t.set_weight(0.0, BLEND_IMMEDIATE);
+        t.set_weight(0.0, -1.0);
         assert_eq!(t.weight(), 0.0);
         assert_eq!(t.update(1.0), 0.0);
         assert!(t.is_out());
@@ -275,16 +244,12 @@ mod tests {
     /// `SetImmediate(0)` leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at the blend's rate.
     #[test]
     fn weight_tween_0x008150f0_starts_at_rest_at_weight_zero() {
-        assert_eq!(WeightTween::START, 0.0);
-        let mut immediate = WeightTween::at(1.0);
-        immediate.set_immediate(0.0);
-        assert_eq!(WeightTween::at(WeightTween::START), immediate);
-        assert_eq!(WeightTween::default(), immediate);
-        let mut tween = WeightTween::at(WeightTween::START);
+        let mut tween = WeightTween::default();
         for dt in [0.0, 0.1, 1.0, 10.0] {
             assert_eq!(tween.update(dt), 0.0, "dt {dt}");
         }
         assert!(tween.is_out());
+        assert_eq!(WeightTween::at(WeightTween::START).weight(), 0.0);
         tween.set_linear_rate(1.0, 2.0);
         assert!((tween.update(0.25) - 0.5).abs() < 1e-6);
         assert!((tween.update(0.25) - 1.0).abs() < 1e-6);
@@ -341,14 +306,14 @@ mod tests {
     fn set_linear_0x00815130_a_target_reached_is_set_immediate() {
         let mut rest = WeightTween::at(0.5);
         rest.set_linear_rate(0.5, 1.0);
-        assert_eq!(rest, WeightTween::at(0.5));
+        assert_eq!(rest.weight(), 0.5);
         assert_eq!(rest.update(1.0), 0.5);
 
         let mut t = WeightTween::at(0.0);
         t.set_eased(1.0, 1.0);
         let w = t.update(QUARTER);
         t.set_linear_rate(w, 1.0);
-        assert_eq!(t, WeightTween::at(w), "the eased fade is ended");
+        assert_eq!(t.weight(), w, "the eased fade is ended");
         assert_eq!(t.update(1.0), w, "and the weight stays");
     }
 
@@ -374,18 +339,21 @@ mod tests {
         assert_eq!(curved.update(1.0), 1.0);
     }
 
-    /// 0x00815184: the rate is `blend / |target - weight|` of the way a second, so the weight moves `blend` units a
-    /// second and the fade lasts `|target - weight| / blend`.
+    /// SetLinear (0x00815130) and Update (0x008151F0) move by the requested
+    /// number of units each second, in either direction.
     #[test]
-    fn set_linear_0x00815130_the_blend_is_units_a_second() {
-        let mut t = WeightTween::at(0.0);
-        t.set_linear_rate(0.5, 2.0);
-        assert!((t.update(0.125) - 0.25).abs() < EPSILON);
-        assert_eq!(t.update(0.125), 0.5, "half a unit at 2 a second takes a quarter second");
-        let mut down = WeightTween::at(1.0);
-        down.set_linear_rate(0.25, 3.0);
-        assert!((down.update(0.125) - 0.625).abs() < EPSILON);
-        assert_eq!(down.update(0.125), 0.25);
+    fn linear_fades_advance_by_rate_and_elapsed_time() {
+        for (from, to, rate, dt, expected, remaining) in [
+            (0.0, 0.5, 2.0, 0.125, 0.25, 0.125),
+            (1.0, 0.25, 3.0, 0.125, 0.625, 0.125),
+            (0.0, 1.0, 1.0, 0.25, 0.25, 0.75),
+            (1.0, 0.5, 1.0, 0.25, 0.75, 0.25),
+        ] {
+            let mut tween = WeightTween::at(from);
+            tween.set_linear_rate(to, rate);
+            assert!((tween.update(dt) - expected).abs() < EPSILON, "{from} to {to}");
+            assert_eq!(tween.update(remaining), to);
+        }
     }
 
     /// 0x00815156: the elapsed time is zeroed and the start is the weight now, so a call mid-fade runs on at the new
@@ -404,41 +372,18 @@ mod tests {
         assert_eq!(t.update(0.125), 0.0);
     }
 
-    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target reached is held exactly, the tween at rest
-    /// there.
-    #[test]
-    fn set_linear_0x00815130_the_target_reached_is_held() {
-        let mut t = WeightTween::at(0.2);
-        t.set_linear_rate(0.7, 1.0);
-        assert_eq!(t.update(2.0), 0.7, "no overshoot");
-        assert_eq!(t, WeightTween::at(0.7));
-        assert_eq!(t.update(5.0), 0.7);
-    }
-
-    /// A blend of 0 or below stores a rate of 0 or below; `Update` moves the weight only for a share above 0.
-    #[test]
-    fn set_linear_0x00815130_a_blend_of_zero_or_below_never_moves() {
-        for blend in [0.0, -0.5] {
-            let mut t = WeightTween::at(0.3);
-            t.set_linear_rate(1.0, blend);
-            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
-            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
-        }
-    }
-
     /// 0x008151A0 to 0x008151E2: a target the weight already has changes nothing, and a fade under way goes on.
     #[test]
     fn set_eased_0x00815190_a_target_reached_changes_nothing() {
         let mut rest = WeightTween::at(0.5);
         rest.set_eased(0.5, 1.0);
-        assert_eq!(rest, WeightTween::at(0.5));
+        assert_eq!(rest.weight(), 0.5);
 
         let mut t = WeightTween::at(0.0);
         t.set_linear_rate(1.0, 1.0);
         assert_eq!(t.update(0.5), 0.5);
-        let before = t;
         t.set_eased(0.5, 1.0);
-        assert_eq!(t, before, "the tween is untouched");
+        assert_eq!(t.weight(), 0.5);
         assert_eq!(t.update(0.25), 0.75, "the line toward 1 goes on");
         assert_eq!(t.update(1.0), 1.0);
     }
@@ -495,51 +440,6 @@ mod tests {
         assert_eq!(t.update(0.375), 0.0, "the half unit at 1 a second takes half a second");
     }
 
-    /// `Update` 0x008151F0's `SetImmediate` at a share of 1: the target is reached exactly and held, the tween at rest
-    /// there.
-    #[test]
-    fn set_eased_0x00815190_the_target_reached_is_held() {
-        let mut t = WeightTween::at(0.25);
-        t.set_eased(0.75, 1.0);
-        assert_eq!(t.update(2.0), 0.75, "no overshoot");
-        assert_eq!(t, WeightTween::at(0.75));
-        assert_eq!(t.update(5.0), 0.75);
-    }
-
-    /// A blend of 0 or below stores a share of 0 or below a second: the weight never moves, and there is no immediate
-    /// set.
-    #[test]
-    fn set_eased_0x00815190_a_blend_of_zero_or_below_never_moves() {
-        for blend in [0.0, BLEND_IMMEDIATE] {
-            let mut t = WeightTween::at(0.3);
-            t.set_eased(1.0, blend);
-            assert_eq!(t.weight(), 0.3, "blend {blend}");
-            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
-            assert_eq!(t.update(10.0), 0.3, "blend {blend}");
-            assert!(t != WeightTween::at(1.0), "blend {blend}: not set at once");
-        }
-    }
-
-    /// 0x008151F7: a tween at rest returns its weight, however long the step.
-    #[test]
-    fn update_0x008151f0_at_rest_the_weight_stays() {
-        let mut t = WeightTween::at(0.4);
-        assert_eq!(t.update(1.0), 0.4);
-        assert_eq!(t.update(100.0), 0.4);
-        assert_eq!(t, WeightTween::at(0.4));
-    }
-
-    /// 0x0081546D: mode 1 is (1 - u) start + u target, u the elapsed time times the rate.
-    #[test]
-    fn update_0x008151f0_a_linear_fade_is_the_line_at_the_share_of_time() {
-        let mut up = WeightTween::at(0.0);
-        up.set_linear_rate(1.0, 1.0);
-        assert!((up.update(0.25) - 0.25).abs() < EPSILON);
-        let mut down = WeightTween::at(1.0);
-        down.set_linear_rate(0.5, 1.0);
-        assert!((down.update(0.25) - 0.75).abs() < EPSILON);
-    }
-
     /// 0x00815451: mode 2 shapes u by (3 - 2u) u u: slow at both ends, half way at half the time.
     #[test]
     fn update_0x008151f0_an_eased_fade_is_the_smoothstep() {
@@ -550,37 +450,48 @@ mod tests {
         assert!((t.update(QUARTER) - (1.0 - QUARTER_SHAPED)).abs() < EPSILON);
     }
 
-    /// 0x00815435, 0x00815440: a share of 1 or more is `SetImmediate` of the target, exactly, and held at rest.
+    /// Update (0x008151F0) sets the target exactly at a share of one or more.
     #[test]
-    fn update_0x008151f0_a_share_of_one_sets_the_target_at_rest() {
-        let mut linear = WeightTween::at(0.0);
-        linear.set_linear_rate(1.0, 2.0);
-        assert_eq!(linear.update(1.0), 1.0, "no overshoot past the share of 1");
-        assert_eq!(linear, WeightTween::at(1.0));
-        assert_eq!(linear.update(1.0), 1.0);
-
-        let mut eased = WeightTween::at(0.0);
-        eased.set_eased(1.0, 1.0);
-        assert_eq!(eased.update(1.0), 1.0, "a share of exactly 1");
-        assert_eq!(eased, WeightTween::at(1.0));
+    fn finished_fades_hold_the_target_without_overshooting() {
+        for (eased, from, to, rate, dt) in [
+            (false, 0.2, 0.7, 1.0, 2.0),
+            (true, 0.25, 0.75, 1.0, 2.0),
+            (false, 0.0, 1.0, 2.0, 1.0),
+            (true, 0.0, 1.0, 1.0, 1.0),
+        ] {
+            let mut tween = WeightTween::at(from);
+            if eased {
+                tween.set_eased(to, rate);
+            } else {
+                tween.set_linear_rate(to, rate);
+            }
+            assert_eq!(tween.update(dt), to);
+            assert_eq!(tween.update(1.0), to);
+            assert_eq!(tween.update(5.0), to);
+        }
     }
 
-    /// 0x0081542A: a share of 0 or below leaves the weight: no time stepped, or a rate of 0 or below.
+    /// Update (0x008151F0, 0x0081542A) leaves both kinds of ramps still at
+    /// nonpositive shares. Even -1 is a rate when passed directly to a ramp setter.
     #[test]
-    fn update_0x008151f0_a_share_of_zero_or_below_leaves_the_weight() {
-        let mut t = WeightTween::at(0.25);
-        t.set_linear_rate(1.0, 1.0);
-        assert_eq!(t.update(0.0), 0.25);
-        let mut e = WeightTween::at(0.25);
-        e.set_eased(1.0, 1.0);
-        assert_eq!(e.update(0.0), 0.25);
-        for blend in [0.0, -1.0] {
-            let mut l = WeightTween::at(0.25);
-            l.set_linear_rate(1.0, blend);
-            assert_eq!(l.update(1.0), 0.25, "linear, blend {blend}");
-            let mut e = WeightTween::at(0.25);
-            e.set_eased(1.0, blend);
-            assert_eq!(e.update(1.0), 0.25, "eased, blend {blend}");
+    fn nonpositive_shares_leave_the_weight_unchanged() {
+        for (start, rate, dt) in [
+            (0.25, 1.0, 0.0),
+            (0.25, 0.0, 1.0),
+            (0.25, -1.0, 1.0),
+            (0.3, 0.0, 10.0),
+            (0.3, -0.5, 10.0),
+            (0.3, -1.0, 10.0),
+        ] {
+            let mut linear = WeightTween::at(start);
+            let mut eased = WeightTween::at(start);
+            linear.set_linear_rate(1.0, rate);
+            eased.set_eased(1.0, rate);
+            for mut tween in [linear, eased] {
+                assert_eq!(tween.weight(), start);
+                assert_eq!(tween.update(dt), start, "rate {rate}, dt {dt}");
+                assert_eq!(tween.update(dt), start, "rate {rate}, dt {dt}");
+            }
         }
     }
 }

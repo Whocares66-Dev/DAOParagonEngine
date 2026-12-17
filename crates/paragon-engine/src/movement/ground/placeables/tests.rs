@@ -14,7 +14,7 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
             placed: Pose::default(),
             shapes: vec![PropShape::new(
                 Pose::default(),
-                Some("doorlow".to_owned()),
+                Some("DoorLow".to_owned()),
                 Pose::default(),
                 Pose::default(),
                 PropShapeKind::Box {
@@ -29,7 +29,6 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
             on: true,
             kinematic: Some(Arc::new([KinematicNode {
                 actor: "DoorLow".to_owned(),
-                key: "doorlow".to_owned(),
             }])),
         };
         prop.refresh_bounds();
@@ -97,4 +96,35 @@ fn corpse_box_correction_reaches_native_cursor_raycast() {
         assert_eq!(pick(0.35), corpse.then_some(7));
         assert_eq!(pick(0.4), None);
     }
+}
+
+/// Improvement over the exe (A49): `ReadPHYShape` 0x00589DB0 keeps a body bag's box as written, and the shipped
+/// decayed bone piles' boxes are 3 to 7 mm thin and sink into slopes, so the cursor's ray (0x0070B590) misses them;
+/// Paragon thickens such a box and lifts it, so a ray 0.35 m up across a 5 mm bag meets it.
+#[test]
+fn a_thin_corpse_bag_is_thickened_and_lifted_for_the_cursor() {
+    use super::super::tests::{PHY_BOX, phy_with_box_dimensions};
+    let phy = phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], 6065, [0.5, 0.5, 0.005]);
+    let parsed = ParsedModel::parse(&phy, &[], true).unwrap();
+    let ground = Ground::empty();
+    ground
+        .add_placeable_parsed(7, &parsed, [0.0; 3], Quat::IDENTITY.to_array(), true, false)
+        .unwrap();
+    let hits = ground.cursor_hits([-2.0, 0.0, 0.35], Vec3::X.to_array());
+    assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), [Some(7)], "{hits:?}");
+}
+
+#[test]
+fn proof_written_zero_mask_disables_placeable_hits() {
+    // SetCollisionBlocking 0x0074D350 and PhysicsActor::SetGroupsMask 0x0081E5F0
+    // write the saved mask even when it is zero. The trigger and scene must see the same mask.
+    use super::super::tests::{PHY_BOX, phy_with_box_dimensions};
+    let phy = phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], 6067, [0.5; 3]);
+    let ground = Ground::empty();
+    let prop = ground
+        .add_placeable(7, &phy, &[], [0.0; 3], Quat::IDENTITY.to_array(), true, true)
+        .unwrap();
+    ground.apply_shapes_mask(prop, Shapes::Door { blocks: true }, 0);
+    assert_eq!(ground.0.props.lock().unwrap()[&prop].written, Some(0));
+    assert!(ground.ray_clear([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0], 4));
 }

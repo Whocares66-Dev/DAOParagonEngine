@@ -1797,10 +1797,9 @@ mod tests {
         let ring = KeyRing::from_gog_exe_bytes(&pe);
         assert_eq!(ring.len(), 2);
 
-        // Debug output must never leak key material or digests.
-        let dbg = format!("{ring:?}");
-        assert!(dbg.contains("key_count: 2"), "{dbg}");
-        assert!(!dbg.contains("12345678"), "{dbg}");
+        // KeyRing promises to redact keys. Changing only the secrets must leave its diagnostics identical.
+        let other = KeyRing::from_gog_exe_bytes(&synthetic_pe32(&[(0, b"23456789"), (14, b"34567890")]));
+        assert!(format!("{ring:?}") == format!("{other:?}"));
 
         let plaintext = b"GFF V4.0 synthetic payload!"; // 27 bytes -> packed = 32 bytes
         for (module_id, password) in [(100u32, &b"12345678"[..]), (114u32, &b"01239456"[..])] {
@@ -1814,10 +1813,8 @@ mod tests {
             let entry = &dir.entries[0];
             assert_eq!(entry.size as usize, plaintext.len());
             assert_eq!(entry.packed, 32);
-            assert_eq!(
-                entry.packed_range(),
-                u64::from(entry.offset)..u64::from(entry.offset) + 32
-            );
+            // ERF V2.2 has a 56-byte header and one 76-byte entry.
+            assert_eq!(entry.packed_range(), 132..164);
 
             let range = entry.packed_range();
             let mut buf = archive[range.start as usize..range.end as usize].to_vec();

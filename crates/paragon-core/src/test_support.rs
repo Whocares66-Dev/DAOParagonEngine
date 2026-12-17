@@ -26,6 +26,57 @@ pub(crate) fn world() -> (World, u32) {
     (w, area)
 }
 
+/// The frames of the loading mode that carry an area's load steps on once the host has begun them
+/// ([`crate::world::area::area_load_steps`]): core's frame walked over `scripts` and `data` with no host (step 4's
+/// drain, step 5's world update, steps 6 to 8), at most four frames, until the steps have ended or are held. What
+/// the frames' scripts ran, in order.
+pub(crate) fn load_frames(
+    w: &mut World,
+    scripts: &mut dyn crate::scripting::events::Scripts,
+    data: &dyn crate::world::game::Data,
+) -> crate::scripting::events::Dispatched {
+    use crate::world::area::AreaLoadStep;
+    let mut done = crate::scripting::events::Dispatched::default();
+    for _ in 0..4 {
+        let mut game = crate::game::Game::new(w, data, Some(&mut *scripts));
+        let ran = crate::frame::walk_frame(
+            &mut game,
+            &mut crate::game_modes::game_mode_controller::NoHost,
+            0.0,
+            0.0,
+            &crate::frame::OpenHost,
+            &mut |_, _| {},
+        );
+        done.absorb(ran);
+        if matches!(
+            w.area_load_steps().step,
+            AreaLoadStep::Idle | AreaLoadStep::WaitForTravel
+        ) {
+            break;
+        }
+    }
+    done
+}
+
+/// The end of an area's load as an area transition makes it, into the controlled creature's area: the loading mode
+/// entered, the area load's steps begun by the host ([`crate::world::area::area_load_steps`], `saved` the loading
+/// state's +0x68; its AREALOAD_SPECIAL handed to the area's queue due now, where the host runs it at once), the frames
+/// that carry them on ([`load_frames`]), and the mode left by the controller's next update. What the scripts ran, in
+/// order.
+pub(crate) fn area_load(
+    w: &mut World,
+    saved: bool,
+    scripts: &mut dyn crate::scripting::events::Scripts,
+    data: &dyn crate::world::game::Data,
+) -> crate::scripting::events::Dispatched {
+    w.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
+    assert!(w.begin_area_load_steps(), "the loading mode");
+    crate::world::area::area_load_steps(w, saved, &mut World::add_event_now);
+    let done = load_frames(w, scripts, data);
+    w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+    done
+}
+
 impl World {
     /// A creature's own fields, for a test that knows its object is a creature: the object named in the panic where it
     /// is of another class.
@@ -301,6 +352,8 @@ pub(crate) struct TableRows {
     pub(crate) hashed_texts: Vec<(i32, i32, i32, String)>,
     /// `(table, its column count)`.
     pub(crate) columns: Vec<(i32, i32)>,
+    /// Item templates by resref.
+    pub(crate) items: Vec<(String, crate::game::items::ItemTemplate)>,
 }
 
 impl TableRows {
@@ -337,6 +390,15 @@ impl TableRows {
         self.columns.push((table, count));
         self
     }
+    /// An item template under `resref`, its stack `stack` and the rest the default's.
+    pub(crate) fn item(mut self, resref: &str, stack: i32) -> Self {
+        let template = crate::game::items::ItemTemplate {
+            stack,
+            ..Default::default()
+        };
+        self.items.push((resref.to_owned(), template));
+        self
+    }
     /// The rows of a constant [`Tables`] after those already given.
     pub(crate) fn with(mut self, rows: &Tables) -> Self {
         self.ints
@@ -370,6 +432,9 @@ fn hashed<T: Clone>(rows: &[(i32, i32, i32, T)], table: i32, column_hash: i32, r
 }
 
 impl crate::world::game::Data for TableRows {
+    fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
+        self.items.iter().find(|(r, _)| r == resref).map(|(_, t)| t.clone())
+    }
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         named(&self.ints, table, column, row)
             .or_else(|| hashed(&self.hashed_ints, table, crate::tables::column_hash(column) as i32, row))
@@ -568,10 +633,16 @@ pub(crate) struct Collision {
     pub(crate) attack_line_of_sight: Option<bool>,
     pub(crate) location_safe: Option<bool>,
     pub(crate) walk_straight: Option<bool>,
-    /// What the snap's search finds.
-    pub(crate) snap: Option<Option<Vec3>>,
-    /// What GetSafeLocation finds.
+    /// What GetSafeLocation and NearestFree find, whatever they are asked.
     pub(crate) safe: Option<Option<Vec3>>,
+}
+
+/// A search's answer as a test gives it: the spot found, or nothing.
+pub(crate) fn found_or_nothing(spot: Option<Vec3>) -> crate::world::placement::SafeSearch {
+    spot.map_or(
+        crate::world::placement::SafeSearch::Nothing,
+        crate::world::placement::SafeSearch::Found,
+    )
 }
 
 /// The animation clips' lengths as a test gives them: `(appearance, animation row, seconds)`, the first that fits
@@ -684,24 +755,24 @@ macro_rules! collision_answers {
         ) -> Option<bool> {
             self$(.$at)?.walk_straight
         }
-        fn snap_location(
+        fn get_safe_location(
             &self,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
-            _: f32,
-            _: Option<crate::math::Vec2>,
+            _: crate::ai::pathfinding::placement::SafeLocationAsk,
             _: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self$(.$at)?.snap
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self$(.$at)?.safe.map(crate::test_support::found_or_nothing)
         }
-        fn safe_location(
+        fn nearest_free(
             &self,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
+            _: crate::math::Vec2,
             _: f32,
             _: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self$(.$at)?.safe
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self$(.$at)?.safe.map(crate::test_support::found_or_nothing)
         }
     };
 }
@@ -730,7 +801,6 @@ pub(crate) const GROUNDED: Collision = Collision {
     attack_line_of_sight: None,
     location_safe: None,
     walk_straight: None,
-    snap: None,
     safe: None,
 };
 

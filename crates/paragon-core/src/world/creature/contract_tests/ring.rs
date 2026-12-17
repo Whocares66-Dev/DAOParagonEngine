@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::world::creature::selection_ring::{
-    ABILITY_STEP, ENEMY, ENEMY_TARGETED, NEUTRAL, PARTY, RingInputs, SELECTED, explore_mode_shows_rings, set_active,
-    set_location, set_selection_vfx, update_selection_ring,
+    ENEMY, ENEMY_TARGETED, PARTY, RingInputs, SELECTED, explore_mode_shows_rings, set_active, set_location,
+    set_selection_vfx, update_selection_ring,
 };
 
 /// A creature outside the party in a mode that shows rings, alive, active, seen by the party and interactive.
@@ -39,22 +39,23 @@ fn the_ring_row_is_chosen_from_the_creatures_standing() {
         inputs: RingInputs,
         ring: Option<i64>,
     }
+    // Literal VFX row IDs from 0x006AAC50 so a change to the selected table row fails the test.
     #[rustfmt::skip]
     let rows = [
-        Row { case: "a member", inputs: MEMBER, ring: Some(PARTY) },
-        Row { case: "a member needs no sight", inputs: RingInputs { seen: false, interactive: false, ..MEMBER }, ring: Some(PARTY) },
-        Row { case: "a selected member", inputs: RingInputs { selected: true, ..MEMBER }, ring: Some(SELECTED) },
-        Row { case: "a member under the cursor", inputs: RingInputs { targeted: true, hostile: true, ..MEMBER }, ring: Some(PARTY) },
-        Row { case: "a selected member under the cursor", inputs: RingInputs { targeted: true, selected: true, ..MEMBER }, ring: Some(SELECTED) },
-        Row { case: "a hostile", inputs: HOSTILE, ring: Some(ENEMY) },
-        Row { case: "a hostile under the cursor", inputs: RingInputs { targeted: true, ..HOSTILE }, ring: Some(ENEMY_TARGETED) },
-        Row { case: "a hostile, the controlled has 0x15", inputs: RingInputs { controlled_has_ability: true, ..HOSTILE }, ring: Some(ENEMY + ABILITY_STEP) },
-        Row { case: "a hostile under the cursor, 0x15", inputs: RingInputs { targeted: true, controlled_has_ability: true, ..HOSTILE }, ring: Some(ENEMY_TARGETED + ABILITY_STEP) },
+        Row { case: "a member", inputs: MEMBER, ring: Some(30005) },
+        Row { case: "a member needs no sight", inputs: RingInputs { seen: false, interactive: false, ..MEMBER }, ring: Some(30005) },
+        Row { case: "a selected member", inputs: RingInputs { selected: true, ..MEMBER }, ring: Some(30006) },
+        Row { case: "a member under the cursor", inputs: RingInputs { targeted: true, hostile: true, ..MEMBER }, ring: Some(30005) },
+        Row { case: "a selected member under the cursor", inputs: RingInputs { targeted: true, selected: true, ..MEMBER }, ring: Some(30006) },
+        Row { case: "a hostile", inputs: HOSTILE, ring: Some(30011) },
+        Row { case: "a hostile under the cursor", inputs: RingInputs { targeted: true, ..HOSTILE }, ring: Some(30012) },
+        Row { case: "a hostile, the controlled has 0x15", inputs: RingInputs { controlled_has_ability: true, ..HOSTILE }, ring: Some(30025) },
+        Row { case: "a hostile under the cursor, 0x15", inputs: RingInputs { targeted: true, controlled_has_ability: true, ..HOSTILE }, ring: Some(30026) },
         Row { case: "a hostile not seen", inputs: RingInputs { seen: false, ..HOSTILE }, ring: None },
         Row { case: "a hostile not interactive", inputs: RingInputs { interactive: false, ..HOSTILE }, ring: None },
         Row { case: "a neutral out of combat", inputs: SEEN, ring: None },
-        Row { case: "a neutral in combat", inputs: RingInputs { in_combat: true, ..SEEN }, ring: Some(NEUTRAL) },
-        Row { case: "a neutral in combat, targeted, 0x15", inputs: RingInputs { in_combat: true, targeted: true, controlled_has_ability: true, ..SEEN }, ring: Some(NEUTRAL) },
+        Row { case: "a neutral in combat", inputs: RingInputs { in_combat: true, ..SEEN }, ring: Some(30002) },
+        Row { case: "a neutral in combat, targeted, 0x15", inputs: RingInputs { in_combat: true, targeted: true, controlled_has_ability: true, ..SEEN }, ring: Some(30002) },
         Row { case: "a member, the mode hiding rings", inputs: RingInputs { mode_shows: false, ..MEMBER }, ring: None },
         Row { case: "a member, dead", inputs: RingInputs { dead: true, ..MEMBER }, ring: None },
         Row { case: "a member, inactive", inputs: RingInputs { active: false, ..MEMBER }, ring: None },
@@ -149,16 +150,22 @@ fn activation_and_a_move_place_the_ring_again() {
 /// 0x0070B55E, 0x0070B573, 0x0070B57A, 0x0070B57C, 0x0070B580]
 #[test]
 fn the_explore_mode_shows_the_rings_in_combat_the_tactical_view_or_the_radial() {
-    for combat in [false, true] {
-        for tactical_view in [false, true] {
-            for radial_held in [false, true] {
-                assert_eq!(
-                    explore_mode_shows_rings(combat, tactical_view, radial_held),
-                    combat || tactical_view || radial_held,
-                    "combat {combat}, tactical {tactical_view}, radial {radial_held}"
-                );
-            }
-        }
+    // (combat, tactical view, radial held, rings shown)
+    for (combat, tactical_view, radial_held, shown) in [
+        (false, false, false, false),
+        (true, false, false, true),
+        (false, true, false, true),
+        (false, false, true, true),
+        (true, true, false, true),
+        (true, false, true, true),
+        (false, true, true, true),
+        (true, true, true, true),
+    ] {
+        assert_eq!(
+            explore_mode_shows_rings(combat, tactical_view, radial_held),
+            shown,
+            "combat {combat}, tactical {tactical_view}, radial {radial_held}"
+        );
     }
 }
 

@@ -3,9 +3,9 @@
 //! `ParsePrereqItem` 0x005F3690, `ReadLocalizedText` 0x005F1530), before `ToAddInRecord` (0x005F3AB0) makes the record
 //! of it. The document through [`crate::xml`], TinyXML's reading.
 //!
-//! Left unread: an item of `Format` 0, which the exe reads by `ParseAddInItemWithStrref` (0x005F6C30) and whose texts
-//! `ToAddInRecord` looks up in the add-in's own talk table; every item of the installs' AddIns.xml is of format 1 (the
-//! format the add-ins' installer writes, DAOLib's DaZip.cpp), so such an item's texts are left empty here.
+//! Left unread of an item of `Format` 0 (`ParseAddInItemWithStrref` 0x005F6C30): the `strref`s `ToAddInRecord` looks
+//! its texts up by in the add-in's own talk table, and its prerequisites; every item of the installs' AddIns.xml is of
+//! format 1 (the format the add-ins' installer writes, DAOLib's DaZip.cpp).
 
 use crate::xml::Element;
 
@@ -66,14 +66,16 @@ pub struct Prereq {
     pub title: String,
 }
 
+/// Part of `AddInsManager::LoadAddIns` (0x005FA760). Only the first document element can be the list.
+pub fn list_root(bytes: &[u8]) -> Option<Element> {
+    crate::xml::read(bytes).filter(|root| root.name == "AddInsList")
+}
+
 /// The items of an AddIns.xml, in the file's order, their localized texts in `locale` (the options' Locale); none where
 /// the document does not parse or its first element is not `AddInsList` (`LoadAddIns` 0x005FA760 returns false and
 /// keeps no item).
 pub fn read(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
-    let root = crate::xml::read(bytes)?;
-    if root.name != "AddInsList" {
-        return None;
-    }
+    let root = list_root(bytes)?;
     let locale = locale.to_ascii_lowercase();
     Some(root.child_elements("AddInItem").map(|e| item(e, &locale)).collect())
 }
@@ -120,7 +122,7 @@ pub fn extended_module(e: &Element) -> &str {
 }
 
 /// One `AddInItem` (the loop body of 0x005FA760, after `ResetWorkingEntry` 0x005F1BC0).
-fn item(e: &Element, locale: &str) -> AddInItem {
+pub fn item(e: &Element, locale: &str) -> AddInItem {
     let format = atoi_base0(e.attribute("Format").unwrap_or_default());
     let mut it = AddInItem {
         uid: e.attribute("UID").unwrap_or_default().to_owned(),
@@ -145,9 +147,7 @@ fn item(e: &Element, locale: &str) -> AddInItem {
         titles: Default::default(),
         prereqs: Vec::new(),
     };
-    if format != 0 {
-        parse_add_in_item(e, locale, &mut it);
-    }
+    parse_add_in_item(e, locale, &mut it);
     it
 }
 
@@ -172,16 +172,27 @@ fn atoi_base0(s: &str) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// `ParseAddInItem` (0x005F65C0): the localized texts, the ten titles, the plain elements and the prerequisites.
+/// `ParseAddInItem` (0x005F65C0): the localized texts, the ten titles, the plain elements and the prerequisites. An
+/// item of `Format` 0 is read by `ParseAddInItemWithStrref` (0x005F6C30) instead: each text the element's own text,
+/// no titles, the same plain elements. Left of that path: the texts' `strref` attributes (no talk table is read for an
+/// add-in here) and its prerequisites (`ParsePrereqItemWithStrref`), so such an item has none.
 fn parse_add_in_item(e: &Element, locale: &str, it: &mut AddInItem) {
-    let localized = |name: &str| read_localized_text(e.first_child_element(name), locale);
-    it.title = localized("Title");
-    it.description = localized("Description");
-    it.rating = localized("Rating");
-    it.rating_description = localized("RatingDescription");
-    it.url = localized("URL");
-    it.publisher = localized("Publisher");
-    if let Some(title) = e.first_child_element("Title") {
+    let strref = it.format == 0;
+    let text = |name: &str| {
+        let element = e.first_child_element(name);
+        if strref {
+            element.and_then(Element::text).unwrap_or_default().to_owned()
+        } else {
+            read_localized_text(element, locale)
+        }
+    };
+    it.title = text("Title");
+    it.description = text("Description");
+    it.rating = text("Rating");
+    it.rating_description = text("RatingDescription");
+    it.url = text("URL");
+    it.publisher = text("Publisher");
+    if !strref && let Some(title) = e.first_child_element("Title") {
         for (slot, language) in it.titles.iter_mut().zip(TITLE_LANGUAGES) {
             if let Some(child) = title.first_child_element(language) {
                 *slot = child.text().unwrap_or_default().to_owned();
@@ -198,7 +209,7 @@ fn parse_add_in_item(e: &Element, locale: &str, it: &mut AddInItem) {
     plain("Version", &mut it.version);
     plain("GameVersion", &mut it.game_version);
     plain("Type", &mut it.kind);
-    if let Some(list) = e.first_child_element("PrereqList") {
+    if !strref && let Some(list) = e.first_child_element("PrereqList") {
         it.prereqs = list
             .child_elements("PrereqItem")
             .filter_map(|p| parse_prereq_item(p, locale))
@@ -258,12 +269,120 @@ pub fn read_localized_text(e: Option<&Element>, locale: &str) -> String {
     text.unwrap_or_default().to_owned()
 }
 
+/// The image an add-in shows where its own is not a resource (`ResolveAddInImageName` 0x005F1350, and `ToAddInRecord`
+/// 0x005F3AB0 for an item with no `Image`): L"DefaultAddIn".
+pub const DEFAULT_IMAGE: &str = "DefaultAddIn";
+
+/// An add-in record (`AddInRecord`, 0x2A4 bytes): what the content manager and the rules read of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddInRecord {
+    /// The module it extends (+0x00).
+    pub module: String,
+    /// Its UID (+0x1C).
+    pub uid: String,
+    /// Its title in the game's language (+0x38).
+    pub title: String,
+    /// Its title in each of the ten languages (+0x17C to +0x278, [`TITLE_LANGUAGES`] order),
+    /// which `AddInRecord::GetLocalizedText` (0x005EDEE0) picks from.
+    pub titles: [String; 10],
+    /// Its description (+0x54), image (+0x70), rating (+0x8C), rating's description (+0xA8), URL (+0xC4), release date
+    /// (+0xE0, as `ParseReleaseDate` 0x004AA890 left it), version (+0xFC), the game version it needs (+0x118) and
+    /// publisher (+0x134).
+    pub description: String,
+    pub image: String,
+    pub rating: String,
+    pub rating_description: String,
+    pub url: String,
+    pub release_date: String,
+    pub version: String,
+    pub game_version: String,
+    pub publisher: String,
+    /// Its type (+0x14C, `Type` read by `WideToLongSigned`): 1 an add-in of content, 2 a campaign.
+    pub kind: i32,
+    /// Its `Priority` (+0x154), the key of the load's sort.
+    pub priority: i32,
+    /// BioWare content (+0x15C), enabled (+0x15D), requires authorization (+0x15E), authorized (+0x15F), had
+    /// authentication failures (+0x160).
+    pub bioware: bool,
+    pub enabled: bool,
+    pub requires_authorization: bool,
+    pub authorized: bool,
+    pub had_authentication_failures: bool,
+    /// Its details viewed (+0x174), from the profile's saved add-in state.
+    pub details_viewed: bool,
+    /// The manager's core and module mounts (+0x175, +0x176).
+    pub core_mounted: bool,
+    pub module_mounted: bool,
+    /// The game version check's result (+0x177, `CheckGameVersion` 0x005EDDE0).
+    pub meets_requirements: bool,
+    /// Its prerequisites (+0x294): each one's product id, micro-content id and title.
+    pub prereqs: Vec<(i32, String, String)>,
+}
+
+/// `AddInsManager::IsComplete` (0x005EE150): the working entry has a UID, a type other than -1 (its text read by
+/// `WideToLongSigned`) and a priority other than -1.
+pub fn is_complete(uid: &str, kind: &str, priority: i32) -> bool {
+    const UNSET: i32 = -1;
+    !uid.is_empty() && atoi_base0(kind) != UNSET && priority != UNSET
+}
+
+/// The characters `ToAddInRecord` (0x005F3AB0) trims from both ends of a text (`Trim(L"\t\n ")`).
+const TRIM: [char; 3] = ['\t', '\n', ' '];
+
+fn trimmed(s: &str) -> String {
+    s.trim_matches(TRIM).to_owned()
+}
+
+/// `AddInsManager::ToAddInRecord` (0x005F3AB0): the working entry made a record. The UID, the module, the title, the
+/// description, the rating and its description, the URL and the release date trimmed; the image trimmed, or
+/// [`DEFAULT_IMAGE`] where the item named none; the version, the game version, the publisher and the ten titles as
+/// they are; the type by `wcstol`; the priority, the switches as read. `release_date` is the item's date as
+/// `ParseReleaseDate` (0x004AA890) leaves it, read only for an item of a non-zero format (`ParseAddInItem` 0x005F65C0
+/// calls it).
+pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<String>) -> AddInRecord {
+    let date = if item.format != 0 {
+        release_date(&item.release_date).unwrap_or_else(|| item.release_date.clone())
+    } else {
+        item.release_date.clone()
+    };
+    AddInRecord {
+        module: trimmed(&item.module),
+        uid: trimmed(&item.uid),
+        title: trimmed(&item.title),
+        titles: item.titles.clone(),
+        description: trimmed(&item.description),
+        image: if item.image.is_empty() {
+            DEFAULT_IMAGE.to_owned()
+        } else {
+            trimmed(&item.image)
+        },
+        rating: trimmed(&item.rating),
+        rating_description: trimmed(&item.rating_description),
+        url: trimmed(&item.url),
+        release_date: trimmed(&date),
+        version: item.version.clone(),
+        game_version: item.game_version.clone(),
+        publisher: item.publisher.clone(),
+        kind: atoi_base0(&item.kind),
+        priority: item.priority,
+        bioware: item.bioware,
+        enabled: item.enabled,
+        requires_authorization: item.requires_authorization,
+        prereqs: item
+            .prereqs
+            .iter()
+            .map(|p| (p.product_id, p.micro_content_id.clone(), p.title.clone()))
+            .collect(),
+        ..AddInRecord::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Fixture: an AddIns.xml of two items, the first with every field the manager reads, the second an item with no
-    /// format, so its texts are skipped.
+    /// format, read by `ParseAddInItemWithStrref` (0x005F6C30).
     const FIXTURE: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
 <!--   AddIn information -->
 <AddInsList>
@@ -366,5 +485,14 @@ mod tests {
     #[test]
     fn load_add_ins_0x005fa760_refuses_another_root() {
         assert_eq!(read(b"<OfferList/>", "en-us"), None);
+    }
+
+    /// `IsComplete` (0x005EE150): a UID, a type other than -1 and a priority other than -1.
+    #[test]
+    fn is_complete_0x005ee150_needs_uid_type_and_priority() {
+        assert!(is_complete("x", "1", 100));
+        assert!(!is_complete("", "1", 100));
+        assert!(!is_complete("x", "-1", 100));
+        assert!(!is_complete("x", "1", -1));
     }
 }

@@ -101,7 +101,8 @@ impl Layer {
     }
 }
 
-/// An event's parameter. A name that starts with `#` carries one of the game's own orders: see [`directive_of`].
+/// An event's parameter. A name that starts with `#` carries one of the game's own orders (paragon-audio's ducking
+/// reads them).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub name: String,
@@ -130,8 +131,9 @@ pub struct Event {
     pub pitch: f32,
     pub pitch_randomization: f32,
     pub volume_randomization: f32,
-    /// 41 in nearly every event; 128, 20 or 0 in some.
-    pub unknown16: u32,
+    /// FMOD_EVENTPROPERTY_PRIORITY (11, fmod_event.dll 0x1000FAA6), lower numbers first.
+    /// The shipped VOnarration uses 0 and ambient loops reach 230.
+    pub priority: u32,
     /// 1 mostly.
     pub max_playbacks: u32,
     /// 10000.
@@ -185,26 +187,6 @@ pub struct Group {
     pub properties: Vec<Property>,
     pub groups: Vec<Self>,
     pub events: Vec<Event>,
-}
-
-/// An order to the game that a parameter's name carries: `#duck:ambient,1000,66,2000,-4` is kind `duck` and the fields
-/// `ambient` to `-4`. The kinds in use are `duck`, `pause` and `music`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Directive {
-    pub kind: String,
-    pub fields: Vec<String>,
-}
-
-/// The order a parameter's name carries: a name that starts with `#` and has a `:`, the kind between them and the
-/// fields after, cut at commas, each trimmed of spaces and tabs. A name with nothing after the colon has one empty
-/// field.
-pub fn directive_of(parameter_name: &str) -> Option<Directive> {
-    let (kind, rest) = parameter_name.strip_prefix('#')?.split_once(':')?;
-    let trim = |text: &str| text.trim_matches([' ', '\t']).to_owned();
-    Some(Directive {
-        kind: trim(kind),
-        fields: rest.split(',').map(trim).collect(),
-    })
 }
 
 fn read_properties(input: &mut Cursor<'_>) -> Result<Vec<Property>, ReadError> {
@@ -306,7 +288,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
     let pitch = input.f32(what)?;
     let pitch_randomization = input.f32(what)?;
     let volume_randomization = input.f32(what)?;
-    let unknown16 = input.u32(what)?;
+    let priority = input.u32(what)?;
     let max_playbacks = input.u32(what)?;
     let unknown24 = input.u32(what)?;
     let mode = input.u32(what)?;
@@ -374,7 +356,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
         pitch,
         pitch_randomization,
         volume_randomization,
-        unknown16,
+        priority,
         max_playbacks,
         unknown24,
         mode,

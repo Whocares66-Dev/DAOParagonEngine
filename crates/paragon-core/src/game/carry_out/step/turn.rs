@@ -35,7 +35,6 @@ use crate::game::commands::Subaction;
 use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
 use crate::game::data_arrays::Object;
 use crate::math::Vec3;
-use crate::world::objects::scene;
 
 /// Sub-action 42's type, the turn to a facing (`TurnStart` 0x00742200; a move to a location's last step too).
 pub(crate) const SUBACTION_TURN_FACING: u32 = 42;
@@ -82,15 +81,6 @@ impl Turning {
         }
     }
 
-    /// The data a save writes: vector 0 the way or the point, or object 0 the object; flag 0.
-    pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        match self.toward {
-            Toward::Facing(v) | Toward::Point(v) => record.data.set_vectors(vec![v]),
-            Toward::Object(o) => record.data.set_objects(vec![o]),
-        }
-        record.data.set_flags(vec![i32::from(self.begun)]);
-    }
-
     /// The turn a save's record of `kind` holds; none for a type that is no turn.
     pub(in crate::game::carry_out) fn read(kind: u32, record: &Subaction) -> Option<Self> {
         let vector = record.data.vectors().first().copied().unwrap_or_default();
@@ -129,53 +119,36 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
             None => return Answer::Failed(FAILED),
         },
     };
-    let turn = if turning.begun { Turn::UnderWay } else { Turn::Starting };
-    match turn_toward(cx, host, way, turn) {
+    // TurnToObject hands TurnToward its object (0x007A6A9F), TurnToPoint and the facing's turn -1.
+    let target = match turning.toward {
+        Toward::Object(target) => Some(target),
+        Toward::Facing(_) | Toward::Point(_) => None,
+    };
+    let facing = host.parts().1.orientation.to_angle();
+    let ms = cx.update_ms as i32;
+    match crate::game::combat::attack::turn_toward::turn_toward(
+        cx.game.world,
+        cx.game.tables,
+        object,
+        way,
+        facing,
+        &mut turning.begun,
+        |drawn, done| {
+            let w = host.controller_mut();
+            if target.is_some() {
+                w.take_move_target(target);
+            }
+            w.turn_toward_update(drawn, way, ms);
+            if done {
+                w.clear_move_target();
+                w.turning = None;
+            } else {
+                w.running = false;
+            }
+        },
+    ) {
         TurnRun::Disabled => Answer::Failed(TURN_DISABLED),
         TurnRun::Done => Answer::Done,
-        TurnRun::Turning => {
-            turning.begun = true;
-            host.controller_mut().running = false;
-            Answer::GoingOn
-        }
+        TurnRun::Turning => Answer::GoingOn,
     }
-}
-
-/// How far a turn has come when a run of it begins: the sub-action's flag 0, which the first run that finds the angle
-/// over a degree sets (0x007A52DD).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Turn {
-    /// No run has asked the movement controller for the way yet.
-    Starting,
-    /// The movement controller holds the way (`MovementController::turning`) and is turning to it.
-    UnderWay,
-}
-
-/// One run of a turn toward `way` (`CSSubActionHandler::TurnToward` 0x007A51F0) on the creature's movement controller.
-///
-/// A turn starting that finds the creature within a degree of the way is done before anything is asked of the
-/// controller (0x007A52D3). Over a degree with the effects' bit 2 the answer is the failure -8, the controller left as
-/// it was (0x007A5301). Else the controller is given the way (`SetDesiredFacing` 0x00A638B0 at 0x007A5336) and, for a
-/// creature not drawn, stepped once in this run (0x007A534A to 0x007A53E2). A turn under way that is now within a
-/// degree gets that step too, then its way is let go (0x007A53FC) and it is done.
-fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
-    let object = cx.object;
-    let facing = host.parts().1.orientation.to_angle();
-    let run =
-        crate::game::combat::attack::turn_toward::turn_toward_run(cx.game.world, cx.game.tables, object, way, facing);
-    let drawn = scene::controller_drawn(cx.game.world, object);
-    let ms = cx.update_ms as i32;
-    let w = host.controller_mut();
-    match (run, turn) {
-        (TurnRun::Disabled, _) | (TurnRun::Done, Turn::Starting) => {}
-        (TurnRun::Done, Turn::UnderWay) => {
-            w.turn_toward_update(drawn, way, ms);
-            w.turning = None;
-        }
-        (TurnRun::Turning, _) => {
-            w.turning = Some(way);
-            w.turn_toward_update(drawn, way, ms);
-        }
-    }
-    run
 }

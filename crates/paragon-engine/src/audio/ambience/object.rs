@@ -1,13 +1,12 @@
-use crate::audio::mixer::VoiceId;
+use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::event_properties::SoundObjectFields;
+use paragon_core::audio::event_properties::{EventProperties, SoundObjectFields};
 use paragon_core::audio::sound_object::SoundObjectState;
 use paragon_core::audio::sound_object_pannable::{Pannable, PannableOrder, PannableRegion};
 use paragon_core::audio::voice::cone_direction;
-use paragon_core::gui::GameMode;
 use paragon_core::math::Vec2 as CoreVec2;
 use std::sync::Arc;
 
@@ -23,9 +22,24 @@ pub(super) struct Region {
     pub(super) radius: f32,
 }
 
+/// Resolve the object's overrides once, as CreateEventInstance (0x007C23D0) does. Panning
+/// and every layer of every start use the same scaled distances.
+pub(super) struct ObjectEvent {
+    pub(super) source: EventRef,
+    pub(super) properties: EventProperties,
+}
+
+impl ObjectEvent {
+    pub(super) fn new(source: EventRef, sound: &AreaSound, pannable: bool) -> Self {
+        let mut properties = source.properties();
+        properties.apply_object_fields_to_event(&fields(sound), pannable);
+        Self { source, properties }
+    }
+}
+
 pub(super) struct Object {
     pub(super) sound: AreaSound,
-    pub(super) event: Option<EventRef>,
+    pub(super) event: Option<ObjectEvent>,
     /// A sounds region's: its region, and the pannable's own state (+0x4C0, +0x4D0).
     pub(super) region: Option<Arc<Region>>,
     pub(super) pannable: Pannable,
@@ -37,7 +51,7 @@ pub(super) struct Object {
     pub(super) direction: Vec3,
     /// The reverb preset of its place.
     pub(super) reverb: String,
-    pub(super) voices: Vec<VoiceId>,
+    pub(super) instance: Option<VoiceId>,
     /// The sounds region (its index among the area's triggers) that holds it, none for an object of the area's own
     /// list.
     pub(super) trigger: Option<usize>,
@@ -60,19 +74,14 @@ pub(super) struct Object {
 }
 
 impl Object {
-    pub(super) fn playing(&self) -> bool {
-        !self.voices.is_empty()
-    }
-
-    /// Ends its runs, giving the voices they had sounding.
-    pub(super) fn take_voices(&mut self) -> impl Iterator<Item = VoiceId> + '_ {
-        self.voices.drain(..)
-    }
-
-    /// The flags core's rules read (an instance is there while the object is in the world: the host makes the event
-    /// with the object).
+    /// The event can fail to resolve even for an object already in the world (0x007C23D0).
     pub(super) fn state(&self) -> SoundObjectState {
-        state_of(&self.sound, self.started, self.in_world)
+        SoundObjectState {
+            active: self.sound.active,
+            playing: self.started,
+            in_world: self.in_world,
+            has_instance: self.in_world && self.event.is_some(),
+        }
     }
 
     /// Writes the flags core's rules changed back.
@@ -99,7 +108,7 @@ impl Object {
     pub(super) fn pannable_ai_update(
         &mut self,
         seconds: f32,
-        mode: GameMode,
+        mixer: &mut Mixer,
         listener: paragon_core::math::Vec3,
         max_distance: f32,
         inside: bool,
@@ -108,7 +117,7 @@ impl Object {
         let Some(region) = &self.region else { return };
         let order = self.pannable.ai_update(
             seconds,
-            mode,
+            mixer.mode,
             listener,
             PannableRegion {
                 at: region.at,
@@ -120,35 +129,16 @@ impl Object {
             rand,
         );
         match order {
-            Some(PannableOrder::Position(at)) => {
-                self.heard = at.glam();
-            }
+            Some(PannableOrder::Position(at)) => self.heard = at.glam(),
             Some(PannableOrder::Panned { position, orientation }) => {
                 self.heard = position.glam();
                 self.direction = cone_direction(orientation).glam();
             }
-            None => {}
+            None => return,
         }
-    }
-
-    /// Authored range in metres, also used by pannable regions regardless of rolloff.
-    pub(super) fn range(&self, event: &EventRef) -> f32 {
-        let mult = if self.sound.max_distance_mult > 0.0 {
-            self.sound.max_distance_mult
-        } else {
-            1.0
-        };
-        event.effective_max_distance() * mult
-    }
-}
-
-/// A sound object's flags as `play_sounds` knows them, with an instance while it is in the world.
-pub(super) fn state_of(s: &AreaSound, playing: bool, in_world: bool) -> SoundObjectState {
-    SoundObjectState {
-        active: s.active,
-        playing,
-        in_world,
-        has_instance: in_world,
+        if let Some(id) = self.instance {
+            mixer.place_event(id, self.heard, Some(self.direction));
+        }
     }
 }
 
@@ -165,7 +155,7 @@ pub(super) fn sound_forward(turn: [f32; 4]) -> Vec3 {
 }
 
 /// A sound object's fields that reach its event (0x007C21C0).
-pub(super) fn fields(s: &AreaSound) -> SoundObjectFields {
+fn fields(s: &AreaSound) -> SoundObjectFields {
     SoundObjectFields {
         volume_db: s.volume,
         pitch: s.pitch,

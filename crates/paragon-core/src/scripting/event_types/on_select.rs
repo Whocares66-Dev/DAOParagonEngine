@@ -5,7 +5,8 @@ use crate::scripting::events::EventData;
 /// Its type number (0x59).
 pub const KIND: i32 = 89;
 
-/// `CCParty::Select` (0x00639E50, 0x00639F34..0x00639F4A): creator and target the creature, no slot.
+/// Part of `CCParty::Select` (0x00639E50, 0x00639F34..0x00639F4A) (the ON_SELECT event it runs): creator and target the
+/// creature, no slot.
 pub fn party_select(creature: u32) -> EventData {
     EventData::for_self(KIND, creature)
 }

@@ -67,15 +67,23 @@ fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_an_aim() {
     assert_eq!(aim, None);
 }
 
-/// An aim kept as (caster, ability), as `check_targeting`'s key reads it.
 type Kept = (u32, i32);
 
-/// `CheckTargeting` on `aim` in `w`: the cursor an end set, and the aim left.
+/// Exercise the real aim and the cursor consumed by the next interface update.
 fn check(w: &mut World, aim: Option<Kept>) -> (Option<&'static str>, Option<Kept>) {
-    let mut aim = aim;
-    let mut f = crate::scripting::delivery::functions(w);
-    let ended = check_targeting(&mut f.game, &mut aim, |a: &Kept| *a);
-    (ended, aim)
+    if let Some((caster, ability)) = aim {
+        w.input_mut().aim.begin_targeting(
+            &mut crate::gui::Interface::default(),
+            &|_, _, _| None,
+            ability,
+            caster,
+            OBJECT_INVALID,
+            TARGET_PLACEABLE,
+        );
+    }
+    check_targeting(&mut crate::scripting::delivery::functions(w).game);
+    let state = &mut w.input_mut().aim;
+    (state.take_ended_cursor(), state.aim().map(|a| (a.caster, a.ability)))
 }
 
 /// The aimed ability; with no table it is of type 0 and costs nothing, so only a cooldown refuses it.

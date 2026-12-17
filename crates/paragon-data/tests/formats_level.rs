@@ -1,12 +1,6 @@
-//! The oracle for paragon-formats' level readers: every level layout (`.arl`), room definition (`.rml`) and room light
-//! layout (`_ll.mmh`, `_lc.mmh`) of the install read both ways, by DAOLib (through paragon-assets) and by
-//! `paragon_formats::level`, and every value paragon-assets gives compared, floats by their bits. Skipped where there is
-//! no install (PARAGON_GAME names another).
-//!
-//! paragon-assets gives less than the new readers do (a layout's id, names, centre, winds, chunks, minimap and room bounds;
-//! a light's ambient name, place and tint; a probe's name and irradiance file are not passed through the shim), and in
-//! its own shapes: the atmosphere and the clouds as one list, an effect's parameter as its first float, a lamp's flags
-//! as numbers. Each is compared in paragon-assets's shape.
+//! Compare the engine-facing asset view against the fields of the installed game files.
+//! The adapter uses paragon-formats and converts those fields for engine callers.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
 use std::collections::BTreeSet;
 
@@ -56,8 +50,8 @@ fn both<T, O>(
     match (theirs, ours) {
         (Ok(t), Ok(o)) => same(&t, &o).map_or_else(Outcome::Differs, |()| Outcome::Same),
         (Err(_), Err(_)) => Outcome::BothRefused,
-        (Ok(_), Err(e)) => Outcome::Differs(format!("DAOLib reads it, paragon-formats refuses it: {e}")),
-        (Err(e), Ok(_)) => Outcome::Differs(format!("paragon-formats reads it, DAOLib refuses it: {e}")),
+        (Ok(_), Err(e)) => Outcome::Differs(format!("paragon-assets reads it, paragon-formats refuses it: {e}")),
+        (Err(e), Ok(_)) => Outcome::Differs(format!("paragon-formats reads it, paragon-assets refuses it: {e}")),
     }
 }
 
@@ -152,10 +146,10 @@ fn same_layout(theirs: &paragon_assets::LevelLayout, ours: &layout::LevelLayout)
     Ok(())
 }
 
-/// Every level layout of the install shall read through paragon-formats as through DAOLib: the same files refused, and
+/// Every level layout of the install shall read through paragon-formats as through the asset adapter: the same files refused, and
 /// in each the sky, sun, effects, atmosphere, clouds, trees, rooms, chunking, cutoff and light subsets the same.
 #[test]
-fn the_installs_level_layouts_read_as_daolib_reads_them() {
+fn installed_level_layouts_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let names = ending(&index, ".arl");
     over(&index, names, LAYOUTS_AT_LEAST, |bytes| {
@@ -234,11 +228,11 @@ fn same_room(theirs: &paragon_assets::Room, ours: &room::Room) -> Result<(), Str
     Ok(())
 }
 
-/// Every room definition of the install shall read through paragon-formats as through DAOLib: the same files refused,
+/// Every room definition of the install shall read through paragon-formats as through the asset adapter: the same files refused,
 /// and in each the place, the rooms it sees, connects and takes lights from, every placed model and every tree the
 /// same.
 #[test]
-fn the_installs_rooms_read_as_daolib_reads_them() {
+fn installed_rooms_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let names = ending(&index, ".rml");
     over(&index, names, ROOMS_AT_LEAST, |bytes| {
@@ -284,10 +278,10 @@ fn same_lights(theirs: &paragon_assets::Layout, ours: &lights::Lights) -> Result
     Ok(())
 }
 
-/// Every room light layout of the install shall read through paragon-formats as through DAOLib: the same files
+/// Every room light layout of the install shall read through paragon-formats as through the asset adapter: the same files
 /// refused, and in each every lamp, the ambient light and every probe the same, each at the same place.
 #[test]
-fn the_installs_room_lights_read_as_daolib_reads_them() {
+fn installed_room_lights_retain_their_authored_fields() {
     let Some(index) = install() else { return };
     let mut names = ending(&index, "_ll.mmh");
     names.extend(ending(&index, "_lc.mmh"));

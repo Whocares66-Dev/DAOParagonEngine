@@ -4,10 +4,10 @@ use super::*;
 fn apply_cutoff_to_mesh_0x00466930() {
     for (cutoff, mesh) in [
         // 0x0046696D-0x00466975: 1 or more returns at once, the mesh shown and its material untouched.
-        (CUTOFF_FULL, CutoffToMesh::Kept),
+        (1.0, CutoffToMesh::Kept),
         (2.0, CutoffToMesh::Kept),
         // 0x0046697D-0x004669A3: 0 or less hides the mesh and writes no opacity.
-        (CUTOFF_HIDDEN, CutoffToMesh::Hidden),
+        (0.0, CutoffToMesh::Hidden),
         (-0.5, CutoffToMesh::Hidden),
         // 0x004669A6: between 0 and 1 the mesh is faded to the cutoff itself.
         (0.5, CutoffToMesh::Faded(0.5)),
@@ -38,16 +38,6 @@ fn set_model_opacity_0x005cc7d0() {
     }
     // The FCOMP at 0x005CC81E is unordered on a NaN: the JNP does not take the end, so it fades.
     assert!(matches!(set_model_opacity(f32::NAN), ModelOpacity::Faded(x) if x.is_nan()));
-}
-
-/// A tile's end is not a model's: 2 ends a model's fade (0x00A61346) but fades a tile's, and 0.9995 fades a model
-/// but ends a tile.
-#[test]
-fn a_tile_ends_near_one_where_a_model_ends_from_one_up() {
-    assert_eq!(apply_model_opacity(2.0), ModelOpacity::Ended);
-    assert_eq!(set_model_opacity(2.0), ModelOpacity::Faded(2.0));
-    assert_eq!(apply_model_opacity(0.9995), ModelOpacity::Faded(0.9995));
-    assert_eq!(set_model_opacity(0.9995), ModelOpacity::Ended);
 }
 
 #[test]

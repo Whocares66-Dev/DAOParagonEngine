@@ -14,29 +14,23 @@ fn map() -> AreaMap {
     }
 }
 
-/// 0x0060CA9A-0x0060CABD: x is (x - Left) / (Right - Left) times the map's width in pixels (+0x578).
+/// WorldToMapPosition (0x0060CA10) scales each axis by its own pixel count. Y grows downwards,
+/// and points outside the rectangle continue past the edges of the picture.
 #[test]
-fn x_runs_from_left_to_right_across_the_maps_width() {
-    let m = AreaMap {
-        pixels: (400.0, 900.0),
-        ..map()
-    };
-    assert_eq!(m.world_to_map_position(100.0, 150.0).0, 0.0);
-    assert_eq!(m.world_to_map_position(300.0, 150.0).0, 400.0);
-    assert_eq!(m.world_to_map_position(150.0, 150.0).0, 100.0);
-}
-
-/// 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up
-/// the picture.
-#[test]
-fn y_runs_down_from_the_top_across_the_maps_height() {
-    let m = AreaMap {
-        pixels: (900.0, 400.0),
-        ..map()
-    };
-    assert_eq!(m.world_to_map_position(200.0, 250.0).1, 0.0);
-    assert_eq!(m.world_to_map_position(200.0, 50.0).1, 400.0);
-    assert_eq!(m.world_to_map_position(200.0, 200.0).1, 100.0);
+fn world_to_map_position_uses_the_top_left_origin_without_clamping() {
+    for (pixels, (x, y), expected) in [
+        ((400.0, 900.0), (100.0, 150.0), (0.0, 450.0)),
+        ((400.0, 900.0), (300.0, 150.0), (400.0, 450.0)),
+        ((400.0, 900.0), (150.0, 150.0), (100.0, 450.0)),
+        ((900.0, 400.0), (200.0, 250.0), (450.0, 0.0)),
+        ((900.0, 400.0), (200.0, 50.0), (450.0, 400.0)),
+        ((900.0, 400.0), (200.0, 200.0), (450.0, 100.0)),
+        ((400.0, 400.0), (-100.0, 450.0), (-400.0, -400.0)),
+        ((400.0, 400.0), (500.0, -150.0), (800.0, 800.0)),
+    ] {
+        let m = AreaMap { pixels, ..map() };
+        assert_eq!(m.world_to_map_position(x, y), expected, "{pixels:?} at {x}, {y}");
+    }
 }
 
 /// FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float
@@ -52,18 +46,7 @@ fn the_fraction_is_rounded_to_a_float_before_the_size() {
         ..map()
     };
     let (x, y) = m.world_to_map_position(1.0, 1.0);
-    assert_eq!(x, (1.0f32 / 3.0) * 5.0);
-    assert_eq!(x, 1.666_666_7);
-    assert_ne!(x, 5.0f32 / 3.0);
-    assert_eq!(y, x);
-}
-
-/// No branch in 0x0060CA10: places outside the rectangle go on past the picture's edges, not clamped.
-#[test]
-fn places_outside_the_rectangle_are_not_clamped() {
-    let m = map();
-    assert_eq!(m.world_to_map_position(-100.0, 450.0), (-400.0, -400.0));
-    assert_eq!(m.world_to_map_position(500.0, -150.0), (800.0, 800.0));
+    assert_eq!((x, y), (1.666_666_7, 1.666_666_7));
 }
 
 /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x

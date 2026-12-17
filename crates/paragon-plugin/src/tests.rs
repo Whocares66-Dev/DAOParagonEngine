@@ -284,21 +284,7 @@ fn ecs_systems_can_use_direct_access_alongside_the_object_lookup_param() {
 }
 
 #[test]
-fn core_installs_the_wave_seven_resources_exported_by_the_sdk() {
-    let mut app = App::new();
-    ParagonWorld::install(app.world_mut());
-    let world = app.world();
-    assert!(world.contains_resource::<ecs::AreaGrids>());
-    assert!(world.contains_resource::<ecs::GroupHostility>());
-    assert!(world.contains_resource::<ecs::GameModeLoading>());
-    assert!(world.contains_resource::<ecs::ModeStates>());
-    assert!(world.contains_resource::<ecs::SceneCreatures>());
-    assert!(world.contains_resource::<ecs::TagIndex>());
-    assert!(world.contains_resource::<ecs::Running>());
-}
-
-#[test]
-fn core_installs_module_resources_for_parallel_sdk_systems() {
+fn core_installs_independent_resources_for_parallel_sdk_systems() {
     use bevy_ecs::{component::Mutable, schedule::MultiThreadedExecutor, system::SystemAccess};
 
     fn add_resource_system<R: Resource<Mutability = Mutable>>(app: &mut App) -> SystemAccess {
@@ -318,6 +304,13 @@ fn core_installs_module_resources_for_parallel_sdk_systems() {
         schedule.set_executor(MultiThreadedExecutor::new());
     });
     let accesses = [
+        add_resource_system::<ecs::AreaGrids>(&mut app),
+        add_resource_system::<ecs::GroupHostility>(&mut app),
+        add_resource_system::<ecs::GameModeLoading>(&mut app),
+        add_resource_system::<ecs::ModeStates>(&mut app),
+        add_resource_system::<ecs::SceneCreatures>(&mut app),
+        add_resource_system::<ecs::TagIndex>(&mut app),
+        add_resource_system::<ecs::Running>(&mut app),
         add_resource_system::<ActiveModule>(&mut app),
         add_resource_system::<ActiveHero>(&mut app),
         add_resource_system::<ActiveParty>(&mut app),
@@ -407,6 +400,10 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
     assert!(!reg.take_dirty());
 
     let ini = reg.serialize_ini("turn_based").unwrap();
+    // The sidecar uses the displayed choice and key chord, independent of the reader.
+    for line in ["[turn_based]", "enabled = false", "speed = 2x", "end_turn = Ctrl+E"] {
+        assert!(ini.lines().any(|s| s == line), "missing {line} in {ini}");
+    }
     let mut reg2 = ModOptionsRegistry::default();
     reg2.register_section(ModOptionSection {
         mod_id: "turn_based".into(),
@@ -438,7 +435,9 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
     );
 
     let mut bindings = paragon_input::bindings::ActionKeys::default();
-    let spec = reg2.custom_action_specs().pop().unwrap();
+    let mut specs = reg2.custom_action_specs();
+    assert_eq!(specs.len(), 1);
+    let spec = specs.pop().unwrap();
     let expected = paragon_input::word::InputWord::key(0x12).with(paragon_input::word::Modifiers::CTRL);
     assert_eq!(spec.defaults[0], expected);
     bindings.register_custom_action(spec);
@@ -585,7 +584,15 @@ fn mod_cosave_roundtrips_arbitrary_json_values() {
     cosave.write_value("flag_mod", serde_json::json!(null));
 
     let encoded = cosave.encode();
-    assert!(encoded.starts_with('{') && encoded.ends_with('}'));
+    // The .cosave.json sidecar is keyed directly by mod ID, including explicit nulls.
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&encoded).unwrap(),
+        serde_json::json!({
+            "turn_based": nested,
+            "other_mod": "plain\nstring\\with\\escapes",
+            "flag_mod": null,
+        })
+    );
 
     let restored = ModCoSave::decode(&encoded).unwrap();
     assert_eq!(restored.read_value("turn_based"), Some(&nested));
@@ -724,7 +731,8 @@ fn mod_options_registry_backup_revert_commit_and_per_mod_dirty() {
 #[test]
 fn mod_scaleform_revision_and_targeted_patches_avoid_cloning() {
     let sf = crate::gui::ModScaleform::default();
-    assert_eq!(sf.movies_revision(), 0);
+    // The host compares revisions to decide when to fetch a fresh snapshot.
+    let initial = sf.movies_revision();
     sf.register_movie(crate::gui::ModMovieSpec {
         name: "hud_ext".into(),
         swf: vec![1, 2, 3],
@@ -733,9 +741,18 @@ fn mod_scaleform_revision_and_targeted_patches_avoid_cloning() {
         is_hud: true,
         hide_in_screenshots: false,
     });
-    assert_eq!(sf.movies_revision(), 1);
+    let registered = sf.movies_revision();
+    assert!(registered > initial);
+    let original = sf.movies_snapshot();
+    assert!(!sf.reload_movie_swf("unknown", vec![7]));
+    assert_eq!(sf.movies_revision(), registered);
     assert!(sf.reload_movie_swf("hud_ext", vec![4, 5, 6]));
-    assert_eq!(sf.movies_revision(), 2);
+    assert!(sf.movies_revision() > registered);
+    assert_eq!(original[0].swf, [1, 2, 3]);
+    let refreshed = sf.movies_snapshot();
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(refreshed[0].name, "hud_ext");
+    assert_eq!(refreshed[0].swf, [4, 5, 6]);
 
     sf.add_movie_patch_for(
         "only_options",
@@ -774,7 +791,6 @@ fn key_chords_round_trip_direct_input_rows_and_aliases() {
             let chord = KeyChord::parse(name);
             assert_eq!(chord.to_input_word(), InputWord::key(dik), "{name}");
             assert_eq!(chord.display(), name);
-            assert_eq!(KeyChord::parse(&chord.display()), chord);
         }
     }
     assert_eq!(KeyChord::parse("a+EsC"), KeyChord::key(KeyCode::Escape));

@@ -1,10 +1,6 @@
 //! Mapping from GFx/Flash key codes (`MapKeyCode` 0x00510930) to Ruffle key descriptors and text control actions.
 
-use crate::input;
 use ruffle_core::events::{KeyCode, KeyLocation, LogicalKey, NamedKey, PhysicalKey, TextControlCode};
-
-/// The toggle keys: CapsLock, NumLock, ScrollLock.
-pub(super) const LOCKS: [u32; 3] = [input::CAPS_LOCK, input::NUM_LOCK, input::SCROLL_LOCK];
 
 /// The player's key for a GFx key code (what `MapKeyCode` 0x00510930 gives; GFx's codes are Flash's numbers for the
 /// keys, which Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes

@@ -105,23 +105,47 @@ mod tests {
         assert!(!has_blend_tree_ability(&[], |_| panic!("no ability is read")));
     }
 
-    /// The twitch is one of the five rows, a one-shot that gives way to a clear and ends once its play-next step
-    /// starts; it is queued only in the modes that have one; and a creature still in its combat trees first plays the
-    /// unarmed exit (0x006AB7E2 to 0x006AB8C5, 0x006A01E0).
+    /// PickPauseTwitchAnimation (0x006A01E0) draws only in modes 0, 1 and 3. The CRT
+    /// stream (0x008E6A8E) begins with 41, 18467, 6334, 26500 for seed 1.
     #[test]
-    fn a_twitch_is_queued_in_its_modes_after_the_unarmed_exit_where_the_combat_trees_are_on() {
+    fn twitch_modes_draw_from_the_crt_only_when_picking() {
         let mut random = crate::random::Randoms::default();
-        for _ in 0..40 {
-            let q = queued_commands(false, pick_pause_twitch_animation(GameMode::Explore, &mut random));
-            assert_eq!(q.len(), 1);
-            assert!((640..645).contains(&q[0].ints[0]));
-            assert!(q[0].flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
-            assert_eq!(q[0].ints[1], -1);
+        for (mode, row) in [
+            (GameMode::Dead, 0),
+            (GameMode::Explore, 641),
+            (GameMode::Cutscene, 0),
+            (GameMode::Combat, 642),
+            (GameMode::Invalid, 0),
+            (GameMode::Dialog, 0),
+            (GameMode::Gui, 644),
+        ] {
+            assert_eq!(pick_pause_twitch_animation(mode, &mut random), row, "{mode:?}");
         }
-        let q = queued_commands(true, TWITCH_FIRST + 3);
-        assert_eq!(q.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [UNARMED_EXIT, 643]);
-        for mode in [GameMode::Dead, GameMode::Dialog, GameMode::Cutscene, GameMode::Invalid] {
-            assert!(queued_commands(false, pick_pause_twitch_animation(mode, &mut random)).is_empty());
+        assert_eq!(random.crt_rand(), 26_500);
+    }
+
+    /// UpdateIdleTwitch (0x006AB7EC-0x006AB8C5) queues an unarmed exit first on combat trees.
+    /// Both PlayAnimation calls suppress COMMAND_COMPLETE. The twitch plays next, with a 400 ms lead.
+    #[test]
+    fn twitch_queue_preserves_play_flags_and_optional_exit_order() {
+        for combat in [false, true] {
+            for row in [0, 640, 641, 642, 643, 644] {
+                let commands = queued_commands(combat, row);
+                let mut iter = commands.iter();
+                if combat {
+                    let exit = iter.next().unwrap();
+                    assert_eq!(exit.kind, PLAY_ANIMATION);
+                    assert_eq!(exit.ints, [111]);
+                    assert!(exit.flag(3) && exit.silent);
+                }
+                if row != 0 {
+                    let twitch = iter.next().unwrap();
+                    assert_eq!(twitch.kind, PLAY_ANIMATION);
+                    assert_eq!(twitch.ints, [row, -1, 1, 1, 0, 400]);
+                    assert!(twitch.flag(7) && twitch.silent);
+                }
+                assert!(iter.next().is_none());
+            }
         }
     }
 }

@@ -95,6 +95,8 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     }
 }
 
+/// Improvement over the exe (#449): SetStoreMoney sets the money, where the exe's 449 is GetStoreMoney's handler
+/// (0x0065A980).
 #[test]
 fn a_scripts_store_money_changes_what_the_store_can_afford() {
     let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
@@ -222,7 +224,7 @@ fn a_store_without_a_template_is_not_made() {
         &mut f.game,
         store,
         None,
-        Source::Area(&StoreFields::default())
+        Source::Area(&StoreTemplate::default())
     )));
 }
 
@@ -263,9 +265,15 @@ fn a_new_store_hears_each_entry_stocked() {
         &mut f.game,
         store,
         Some(&template),
-        Source::Area(&StoreFields::default())
+        Source::Area(&StoreTemplate::default())
     )));
-    assert_eq!(s.b.w.pending_events().len(), queued + 2, "one INVENTORY_ADDED an entry");
+    // The second entry merged whole onto the first: its destroy is queued too (`ItemLocation::Add` 0x00762354), and
+    // only INVENTORY_ADDED is counted here.
+    let added = s.b.w.pending_events()[queued..]
+        .iter()
+        .filter(|(to, q)| *to == store && q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
+        .count();
+    assert_eq!(added, 2, "one INVENTORY_ADDED an entry");
 }
 
 /// When fields are read over a store, the store shall immediately take each number they have, 0 included, keep each
@@ -299,10 +307,13 @@ fn fields_read_over_a_store_replace_its_numbers_and_append_its_rows() {
     let mut s = scene(StoreTemplate::default());
     let module = s.b.w.module();
     let id = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    let area = StoreFields {
-        markdown: Some(60),
-        will_only_buy: vec![27],
-        ..Default::default()
+    let area = StoreTemplate {
+        fields: StoreFields {
+            markdown: Some(60),
+            will_only_buy: vec![27],
+            ..Default::default()
+        },
+        items: Vec::new(),
     };
     assert!(s.b.with(|f| crate::game::store::load::load(&mut f.game, id, Some(&template), Source::Area(&area))));
     assert_eq!(

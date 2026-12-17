@@ -1,5 +1,17 @@
 use super::*;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::{math::Vec3, world::state::object::ObjectType};
+
+fn auto_level_up_party(world: &World) -> Vec<u32> {
+    let mut at = 0;
+    let count = world.party_state().membership.active().len();
+    std::iter::from_fn(|| {
+        let (next, member) = auto_level_up_next(world, at, count)?;
+        at = next;
+        Some(member)
+    })
+    .collect()
+}
 
 /// A world with `n` creatures made active members of the party, in that order.
 fn with_members(n: usize) -> (World, Vec<u32>) {
@@ -82,7 +94,7 @@ fn auto_level_up_party_0x0070d760_each_member_is_an_autolevel_event_on_the_modul
         let e = crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, sent);
         assert_eq!(
             (e.kind, e.creator, e.target),
-            (crate::gui::levelup::CHARGEN_AUTOLEVEL, module, module)
+            (crate::gui::levelup::CHARGEN_AUTOLEVEL, module, OBJECT_INVALID)
         );
         assert_eq!(e.data.objects(), vec![c]);
     }

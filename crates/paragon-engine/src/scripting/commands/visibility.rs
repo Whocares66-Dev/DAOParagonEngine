@@ -39,7 +39,6 @@ pub(crate) fn active_wanted(
             &Visibility,
             Option<&Draws>,
             Has<crate::conversation::cutscene::CutHidden>,
-            Has<crate::conversation::line_camera::ShotHidden>,
         ),
         crate::scripting::objects::Drawing,
     >,
@@ -48,7 +47,7 @@ pub(crate) fn active_wanted(
     // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
     objects
         .iter()
-        .filter_map(|(entity, visibility, draws, cut_hidden, shot_hidden)| {
+        .filter_map(|(entity, visibility, draws, cut_hidden)| {
             let drawn =
                 draws
                     .and_then(|draws| scene.get(draws.0).ok())
@@ -66,7 +65,7 @@ pub(crate) fn active_wanted(
                         let scene_drawn = (active || !model.scene.shown()) && model.scene.in_scene();
                         scene_drawn && in_room
                     });
-            let wanted = if drawn && !cut_hidden && !shot_hidden {
+            let wanted = if drawn && !cut_hidden {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden

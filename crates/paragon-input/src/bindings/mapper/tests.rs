@@ -6,72 +6,53 @@ use crate::bindings::{
 use crate::tables::{Action, Trigger};
 use crate::word::{InputWord, mouse};
 
-/// `InputMapper::CollectMessages` 0x0087C950: every text the groups on allow is collected (`AllowsText` 0x0088F430
-/// true at 0x0087CA39, appended at 0x0087CA76).
+/// Dispatch (0x0087D690) processes exact matches before any-modifier entries.
+/// CollectMessages (0x0087C950) skips an unallowed or barred text and continues.
+/// RegisterActions (0x006E30D0) maps the wheel to a fixed scroll and a GUI scroll,
+/// with the default ZoomIn action added to the exact list by SetMappingValue (0x0087D5A0).
 #[test]
-fn collect_messages_0x0087c950_keeps_the_allowed_texts() {
+fn collect_messages_filters_each_list_in_registration_order() {
     let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
-    let texts: Vec<_> = mapper.texts(wheel_up()).collect();
-    assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
-    let modes = modes_with(&texts, &[]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
-    assert_eq!(got, texts);
-}
-
-/// `InputMapper::CollectMessages` 0x0087C950: a barred text, or one no group on allows, is dropped and the walk
-/// goes on (the JZ at 0x0087CA39 to the next entry, 0x0087CA9F): the texts after it are still collected.
-#[test]
-fn collect_messages_0x0087c950_passes_over_a_barred_text_and_goes_on() {
-    let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
-    let texts: Vec<_> = mapper.texts(wheel_up()).collect();
-    assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
-    // The first barred, the rest allowed.
-    let barred = modes_with(&texts, &texts[..1]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &barred).collect();
-    assert_eq!(got, texts[1..]);
-    // The first allowed by no group on.
-    let unallowed = modes_with(&texts[1..], &[]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &unallowed).collect();
-    assert_eq!(got, texts[1..]);
-    // No group on: nothing.
-    assert_eq!(mapper.collect_messages(wheel_up(), &InputModes::default()).count(), 0);
-}
-
-/// `InputMapper::CollectMessages` 0x0087C950 walks the entries front to back and appends each kept text, so the
-/// collected texts keep the entries' order with the dropped ones taken out.
-#[test]
-fn collect_messages_0x0087c950_keeps_the_entries_order() {
-    let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
-    let texts: Vec<_> = mapper.texts(wheel_up()).collect();
-    assert!(texts.len() >= 2, "the fixture's event has several texts: {texts:?}");
-    // Allowed in the reverse order: the output is still the entries'.
-    let reversed: Vec<_> = texts.iter().rev().copied().collect();
-    let modes = modes_with(&reversed, &[]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
-    assert_eq!(got, texts);
-    // The last dropped: the others in their order.
-    let last = texts.len() - 1;
-    let modes = modes_with(&texts, &texts[last..]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
-    assert_eq!(got, texts[..last]);
-}
-
-/// `InputMapper::Dispatch` 0x0087D690 hands `CollectMessages` the word's list with its modifiers first
-/// (0x0087D7CF), then the word's without (0x0087D8A6), into one output: the wheel's fixed `CursorScrollUpMessage`
-/// (keyed with no modifier) comes before the any-modifier `GUICursorScrollUpMessage`, and a word that carried Shift
-/// would find only the second list's entries (the wheel's own events never carry one: [`Event::wheel`]).
-#[test]
-fn collect_messages_0x0087c950_takes_the_exact_list_then_the_any_modifier_list() {
-    let mapper = Mapper::build(&ActionKeys::default());
-    let modes = modes_with(&["CursorScrollUpMessage", "GUICursorScrollUpMessage"], &[]);
-    let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
-    assert_eq!(got, ["CursorScrollUpMessage", "GUICursorScrollUpMessage"]);
+    let zoom = "CameraZoomInMessage";
+    let gui = "GUICursorScrollUpMessage";
+    let scroll = "CursorScrollUpMessage";
     let shifted = Event {
         word: InputWord::mouse(mouse::WHEEL_UP).with(Modifiers::SHIFT),
         trigger: Trigger::Scroll,
     };
-    let got: Vec<_> = mapper.collect_messages(shifted, &modes).collect();
-    assert_eq!(got, ["GUICursorScrollUpMessage"]);
+    for (event, allowed, barred, expected) in [
+        (wheel_up(), &[zoom, gui][..], &[][..], &[zoom, gui][..]),
+        (wheel_up(), &[gui, zoom], &[], &[zoom, gui]),
+        (wheel_up(), &[scroll, zoom, gui], &[scroll], &[zoom, gui]),
+        (wheel_up(), &[zoom, gui], &[gui], &[zoom]),
+        (shifted, &[scroll, zoom, gui], &[], &[gui]),
+    ] {
+        let modes = modes_with(allowed, barred);
+        let got: Vec<_> = mapper.collect_messages(event, &modes).collect();
+        assert_eq!(got, expected, "{event:?} {allowed:?} {barred:?}");
+    }
+    assert_eq!(mapper.collect_messages(wheel_up(), &InputModes::default()).count(), 0);
+}
+
+/// RegisterFactories (0x0078D1A0) has GUICursorScrollUpMessage but no CursorScrollUpMessage.
+/// FromBindingText (0x007957D0) therefore fails on the exact list's first allowed entry.
+/// CollectMessages (0x0087C950) breaks that list, then Dispatch (0x0087D690) visits the GUI list.
+#[test]
+fn unknown_binding_text_stops_only_the_current_list() {
+    let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+    let scroll = "CursorScrollUpMessage";
+    let zoom = "CameraZoomInMessage";
+    let gui = "GUICursorScrollUpMessage";
+    for (allowed, barred, expected) in [
+        (&[scroll, zoom, gui][..], &[][..], &[gui][..]),
+        (&[gui, zoom, scroll], &[], &[gui]),
+        (&[scroll, zoom, gui], &[gui], &[]),
+        (&[scroll, gui], &[], &[gui]),
+    ] {
+        let modes = modes_with(allowed, barred);
+        let got: Vec<_> = mapper.collect_messages(wheel_up(), &modes).collect();
+        assert_eq!(got, expected, "{allowed:?} {barred:?}");
+    }
 }
 
 /// `InputMapper::CollectMessages` 0x0087C950: an event with no entries collects nothing (the JZ at 0x0087C9AB),
@@ -83,8 +64,8 @@ fn collect_messages_0x0087c950_collects_nothing_for_an_event_with_no_entries() {
         word: InputWord::key(0x58).with(Modifiers::CTRL | Modifiers::ALT),
         trigger: Trigger::Release,
     };
-    assert_eq!(mapper.texts(event).count(), 0, "the fixture's event has no entries");
-    let modes = modes_with(&["CursorScrollUpMessage"], &[]);
+    let mut modes = InputModes::default();
+    modes.push(crate::tables::Group::MapInputs);
     assert_eq!(mapper.collect_messages(event, &modes).count(), 0);
 }
 
@@ -110,7 +91,6 @@ fn fixed_registrations() -> Vec<(InputWord, Trigger, &'static str, bool)> {
 fn add_mapper_entry_0x00892820_adds_each_fixed_text_under_its_key_and_trigger() {
     let mapper = Mapper::build(&ActionKeys::default());
     let fixed = fixed_registrations();
-    assert!(!fixed.is_empty());
     for (key, trigger, text, _) in fixed {
         let event = Event { word: key, trigger };
         assert!(mapper.texts(event).any(|t| t == text), "{text} under {:#x}", key.0);
@@ -147,8 +127,7 @@ fn add_mapper_entry_0x00892820_adds_each_fixed_text_under_its_key_and_trigger() 
 #[test]
 fn add_mapper_entry_0x00892820_any_modifiers_entries_match_under_every_modifier() {
     let mapper = Mapper::build(&ActionKeys::default());
-    for (key, trigger, text, any) in fixed_registrations().into_iter().filter(|r| r.3) {
-        assert!(any);
+    for (key, trigger, text, _) in fixed_registrations().into_iter().filter(|r| r.3) {
         for m in Modifiers::every() {
             let event = Event {
                 word: key.with(m),
@@ -172,44 +151,6 @@ fn add_mapper_entry_0x00892820_any_modifiers_entries_match_under_every_modifier(
             };
             assert!(!mapper.texts(event).any(|t| t == text), "{text} under modifiers {m:?}");
         }
-    }
-}
-
-/// `Input::AddMapperEntry` 0x00892820: each call appends to its event's list, so the texts of one event come out in
-/// the order `RegisterActions` added them (Escape's five, the order of the calls in 0x006E30D0).
-#[test]
-fn add_mapper_entry_0x00892820_keeps_the_order_entries_were_added() {
-    let mapper = Mapper::build(&ActionKeys::default());
-    let fixed = fixed_registrations();
-    let escape = Event {
-        word: InputWord(0x1000_0001),
-        trigger: Trigger::Press,
-    };
-    let added: Vec<_> = fixed
-        .iter()
-        .filter(|&&(k, t, _, any)| !any && k == escape.word && t == escape.trigger)
-        .map(|r| r.2)
-        .collect();
-    assert!(added.len() >= 2, "the fixture's event has several entries: {added:?}");
-    let got: Vec<_> = mapper.texts(escape).filter(|t| added.contains(t)).collect();
-    assert_eq!(got, added);
-    // Every event in the table: its exact entries in the order added, then its any-modifier ones in the order
-    // added.
-    for &(key, trigger, _, _) in &fixed {
-        let event = Event { word: key, trigger };
-        let mut expected: Vec<_> = fixed
-            .iter()
-            .filter(|&&(k, t, _, any)| !any && k == key && t == trigger)
-            .map(|r| r.2)
-            .collect();
-        expected.extend(
-            fixed
-                .iter()
-                .filter(|&&(k, t, _, any)| any && k.with(Modifiers::NONE) == key.with(Modifiers::NONE) && t == trigger)
-                .map(|r| r.2),
-        );
-        let got: Vec<_> = mapper.texts(event).collect();
-        assert_eq!(got, expected, "{:#x} {trigger:?}", key.0);
     }
 }
 

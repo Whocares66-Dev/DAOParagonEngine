@@ -1,221 +1,192 @@
 use super::*;
-use crate::bindings::devices::LAST_MOUSE_BUTTON;
-use crate::word::{Device, mouse};
+use crate::tables::Trigger::{Press, Release, Scroll};
 
+fn events(raw: &mut RawInput, records: &[Record], swapped: bool) -> Vec<(u32, Trigger)> {
+    raw.poll(records, swapped, (false, false), 10_000)
+        .into_iter()
+        .map(|event| (event.word.0, event.trigger))
+        .collect()
+}
+
+/// Poll (0x008804F0) processes keyboard records first. A second Shift record still replays
+/// held keys even though the mask stays constant. Mouse replay uses the previous mouse mask.
 #[test]
 fn poll_replays_refreshed_keys_and_buttons_in_device_order() {
-    let [right_shift, left_shift, ..] = MODIFIER_SCANCODES;
     let mut raw = RawInput::default();
-    raw.refresh_device_states(
-        [SECOND_KEY, u16::MAX, FIRST_KEY, FIRST_KEY, left_shift],
-        [u16::MAX, mouse::RIGHT, mouse::LEFT, mouse::LEFT],
-    );
+    raw.refresh_device_states([0x30, u16::MAX, 0x1E, 0x1E, 0x2A], [0x0D, 0x0C, 0x0C]);
     let records = [
         Record::Key {
-            code: FIRST_KEY,
+            code: 0x1E,
             down: false,
         },
-        Record::Key {
-            code: right_shift,
-            down: true,
-        },
+        Record::Key { code: 0x36, down: true },
     ];
-
-    let keyboard = [SECOND_KEY].map(InputWord::key);
-    let mouse = [mouse::RIGHT, mouse::LEFT, u16::MAX].map(InputWord::mouse);
-    let expected = [Event {
-        word: InputWord::key(FIRST_KEY).with(Modifiers::SHIFT),
-        trigger: Trigger::Release,
-    }]
-    .into_iter()
-    .chain(modifier_change_events(&keyboard, Modifiers::SHIFT, Modifiers::SHIFT))
-    .chain(modifier_change_events(&mouse, Modifiers::NONE, Modifiers::SHIFT))
-    .collect::<Vec<_>>();
-
-    assert_eq!(raw.poll(&records, true, (false, false), 0), expected);
+    assert_eq!(
+        events(&mut raw, &records, true),
+        [
+            (0x1010_001E, Release),
+            (0x1010_0030, Release),
+            (0x1010_0030, Press),
+            (0x2000_000D, Release),
+            (0x2000_000C, Release),
+            (0x2010_000D, Press),
+            (0x2010_000C, Press),
+        ]
+    );
     raw.refresh_device_states([], []);
-    assert!(raw.poll(&[], true, (false, false), 0).is_empty());
+    assert!(events(&mut raw, &[], true).is_empty());
 }
 
-/// When the mouse is read, each wheel record shall make its data's whole notches by itself, cut toward zero: a
-/// record of less than a notch makes none, two of them make none together, and a record of two and a half makes
-/// two, down as up. [RawInputWin32::ReadMouse 0x0087FF40: the record's data over WHEEL_DELTA]
+/// EmitMouseButtonReleases (0x0087F330) and EmitMouseButtonPresses (0x0087F5E0)
+/// visit only rgbButtons[0..8], corresponding to offsets 0x0C through 0x13.
 #[test]
-fn a_wheel_records_notches_are_its_own_whole_ones() {
-    assert_eq!(wheel_record_notches(WHEEL_DELTA), 1);
-    assert_eq!(wheel_record_notches(-WHEEL_DELTA), -1);
-    assert_eq!(wheel_record_notches(WHEEL_DELTA / 2), 0);
+fn mouse_replay_is_limited_to_eight_buttons() {
+    let mut raw = RawInput::default();
+    raw.refresh_device_states([0x2A], [0x0C, u16::MAX]);
     assert_eq!(
-        wheel_record_notches(WHEEL_DELTA / 2) + wheel_record_notches(WHEEL_DELTA / 2),
-        0,
-        "two half notches are not one"
+        events(&mut raw, &[], false),
+        [(0x2000_000C, Release), (0x2010_000C, Press)]
     );
-    assert_eq!(wheel_record_notches(WHEEL_DELTA * 5 / 2), 2);
-    assert_eq!(wheel_record_notches(-WHEEL_DELTA * 5 / 2), -2);
 }
 
-/// Fixture: a scancode.
-const FIRST_KEY: u16 = 0x1E;
-/// Fixture: another scancode.
-const SECOND_KEY: u16 = 0x30;
-
-/// The events with this trigger `EmitKeyReleases` 0x0087F210 and `EmitKeyPresses` 0x0087F2A0 queue for these keys
-/// down, through their caller's pair, the releases under `old` and the presses under `new`.
-fn emitted(down: &[u16], old: Modifiers, new: Modifiers, trigger: Trigger) -> Vec<Event> {
-    modifier_change_events(&emit_key_releases(down.iter().copied()), old, new)
-        .into_iter()
-        .filter(|e| e.trigger == trigger)
-        .collect()
-}
-
-fn codes(events: &[Event]) -> Vec<u16> {
-    events.iter().map(|e| e.word.code()).collect()
-}
-
-/// `PollKeyboard` 0x0087FCF0 runs `EmitKeyReleases` 0x0087F210 (at 0x0087F242) then `EmitKeyPresses` 0x0087F2A0
-/// straight after, over the same key state, both walking the scancodes up: every release under the old modifiers
-/// comes before any press under the new, R(k1) R(k2) P(k1) P(k2), and the n-th press is the n-th release's key with
-/// only the trigger and the modifiers changed.
+/// ReadMouse (0x0087FF40) divides each individual record by WHEEL_DELTA (120).
 #[test]
-fn emit_key_releases_0x0087f210_queue_before_the_presses_key_for_key() {
-    let (k1, k2) = (InputWord::key(FIRST_KEY), InputWord::key(SECOND_KEY));
-    let held = emit_key_releases([SECOND_KEY, FIRST_KEY]);
-    let at = |word: InputWord, trigger| Event { word, trigger };
-    assert_eq!(
-        modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT),
-        vec![
-            at(k1.with(Modifiers::NONE), Trigger::Release),
-            at(k2.with(Modifiers::NONE), Trigger::Release),
-            at(k1.with(Modifiers::SHIFT), Trigger::Press),
-            at(k2.with(Modifiers::SHIFT), Trigger::Press),
-        ]
-    );
-    let held = emit_key_releases([0xC8, FIRST_KEY, 0x1D, SECOND_KEY]);
-    let events = modifier_change_events(&held, Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT);
-    assert_eq!(events.len(), 6);
-    let (released, pressed) = events.split_at(3);
-    assert!(released.iter().all(|e| e.trigger == Trigger::Release));
-    assert!(pressed.iter().all(|e| e.trigger == Trigger::Press));
-    assert_eq!(codes(released), vec![FIRST_KEY, SECOND_KEY, 0xC8]);
-    for (r, p) in released.iter().zip(pressed) {
-        assert_eq!(p.word, r.word.with(Modifiers::CTRL | Modifiers::SHIFT));
-        assert_eq!(r.word, p.word.with(Modifiers::CTRL));
+fn wheel_records_discard_fractional_notches_independently() {
+    let mut raw = RawInput::default();
+    let up = (0x2000_0016, Scroll);
+    let down = (0x2000_0017, Scroll);
+    for (data, want) in [
+        (&[120][..], &[up][..]),
+        (&[-120], &[down]),
+        (&[60], &[]),
+        (&[60, 60], &[]),
+        (&[300], &[up, up]),
+        (&[-300], &[down, down]),
+    ] {
+        let records: Vec<_> = data.iter().copied().map(Record::Wheel).collect();
+        assert_eq!(events(&mut raw, &records, false), want, "{data:?}");
     }
 }
 
-/// A held key's release (`EmitKeyReleases` 0x0087F210, state 0x10000 at 0x0087F24F) is the keyboard word of its
-/// scancode with the old modifiers ORed in, and its press (`EmitKeyPresses` 0x0087F2A0, state 0x20000 at
-/// 0x0087F2DF) the word with the new ones (`MakeKeyboard` 0x00880570).
+/// PollKeyboard (0x0087FCF0) replays every held non-modifier in scancode order, first
+/// releasing them all under the old mask (0x0087F210), then pressing under the new (0x0087F2A0).
 #[test]
-fn emit_key_releases_0x0087f210_and_presses_take_the_old_and_new_modifiers() {
-    let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
-    let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
-    let released = emitted(&[FIRST_KEY], ctrl_alt, shift_alt, Trigger::Release);
-    let word = InputWord::key(FIRST_KEY).with(ctrl_alt);
-    assert_eq!(
-        released,
-        vec![Event {
-            word,
-            trigger: Trigger::Release
-        }]
-    );
-    assert_eq!(released[0].word.0, 0x1000_0000 | 0x0060_0000 | u32::from(FIRST_KEY));
-    assert_eq!(released[0].word.device(), Some(Device::Keyboard));
-    let pressed = emitted(&[FIRST_KEY], ctrl_alt, shift_alt, Trigger::Press);
-    let word = InputWord::key(FIRST_KEY).with(shift_alt);
-    assert_eq!(
-        pressed,
-        vec![Event {
-            word,
-            trigger: Trigger::Press
-        }]
-    );
-    assert_eq!(pressed[0].word.0, 0x1000_0000 | 0x0050_0000 | u32::from(FIRST_KEY));
-}
-
-/// Both passes walk the scancodes from 0 up (0x0087F286, 0x0087F316) and visit each once, so the releases and the
-/// presses come in scancode order, a key once, whatever order and however often the keys are handed in.
-#[test]
-fn emit_key_releases_0x0087f210_and_presses_walk_the_scancodes_upward_once() {
-    let words = emit_key_releases([0xD1, 0x02, SECOND_KEY, 0x9C, FIRST_KEY]);
-    assert_eq!(
-        words,
-        [0x02, FIRST_KEY, SECOND_KEY, 0x9C, 0xD1].map(InputWord::key).to_vec()
-    );
-    let down = [0xD1, SECOND_KEY, 0x02, FIRST_KEY, SECOND_KEY, FIRST_KEY];
-    for trigger in [Trigger::Release, Trigger::Press] {
-        let events = emitted(&down, Modifiers::SHIFT, Modifiers::CTRL, trigger);
-        assert_eq!(codes(&events), vec![0x02, FIRST_KEY, SECOND_KEY, 0xD1], "{trigger:?}");
+fn modifier_changes_replay_held_keys_in_scancode_order() {
+    let mut raw = RawInput::default();
+    for (held, code, old, new, expected) in [
+        (
+            &[0x30, 0x1E][..],
+            0x2A,
+            0x1000_0000u32,
+            0x1010_0000u32,
+            &[0x1Eu32, 0x30][..],
+        ),
+        (
+            &[0xC8, 0x1E, 0x1D, 0x30],
+            0x36,
+            0x1020_0000,
+            0x1030_0000,
+            &[0x1E, 0x30, 0xC8],
+        ),
+        (
+            &[0xD1, 2, 0x30, 0x9C, 0x1E],
+            0x38,
+            0x1000_0000,
+            0x1040_0000,
+            &[2, 0x1E, 0x30, 0x9C, 0xD1],
+        ),
+        (
+            &[0xD1, 0x30, 2, 0x1E, 0x30, 0x1E],
+            0x1D,
+            0x1000_0000,
+            0x1020_0000,
+            &[2, 0x1E, 0x30, 0xD1],
+        ),
+        (&[], 0x2A, 0x1000_0000, 0x1010_0000, &[]),
+        (
+            &[0x1C, 0x1E, 0x29, 0x2B, 0x37, 0x39],
+            0x9D,
+            0x1000_0000,
+            0x1020_0000,
+            &[0x1C, 0x1E, 0x29, 0x2B, 0x37, 0x39],
+        ),
+        (
+            &[0x36, 0x2A, 0xB8, 0x38, 0x9D, 0x1D],
+            0x36,
+            0x1070_0000,
+            0x1070_0000,
+            &[],
+        ),
+        (
+            &[0x36, 0x2A, 0xB8, 0x38, 0x9D, 0x1D, 0x1E],
+            0x36,
+            0x1070_0000,
+            0x1070_0000,
+            &[0x1E],
+        ),
+    ] {
+        raw.refresh_device_states(held.iter().copied(), []);
+        let got = events(&mut raw, &[Record::Key { code, down: true }], false);
+        let mut want: Vec<_> = expected.iter().map(|key| (old | key, Release)).collect();
+        want.extend(expected.iter().map(|key| (new | key, Press)));
+        assert_eq!(got, want, "{held:?}");
     }
 }
 
-/// Both passes skip the six modifier keys even while down (`IsModifierScancode` 0x0087DF60, at 0x0087F230 and
-/// 0x0087F2C0): Shift 0x36/0x2A, Alt 0xB8/0x38, Ctrl 0x9D/0x1D; a key up queues nothing (0x0087F240, 0x0087F2D0),
-/// so none down, or modifiers alone, is no event.
+/// PollKeyboard (0x0087FCF0) applies each modifier record to the state left by the previous one.
 #[test]
-fn emit_key_releases_0x0087f210_and_presses_skip_the_modifier_keys() {
-    assert_eq!(MODIFIER_SCANCODES, [0x36, 0x2A, 0xB8, 0x38, 0x9D, 0x1D]);
-    assert!(emit_key_releases(MODIFIER_SCANCODES).is_empty());
-    assert!(emit_key_releases([]).is_empty());
-    let mut down = MODIFIER_SCANCODES.to_vec();
-    down.push(FIRST_KEY);
-    assert_eq!(emit_key_releases(down.iter().copied()), vec![InputWord::key(FIRST_KEY)]);
-    for trigger in [Trigger::Release, Trigger::Press] {
-        assert_eq!(
-            codes(&emitted(&down, Modifiers::ALT, Modifiers::SHIFT, trigger)),
-            vec![FIRST_KEY]
-        );
-        assert!(emitted(&[], Modifiers::SHIFT, Modifiers::ALT, trigger).is_empty());
-    }
-    // Their neighbours are plain keys.
-    assert_eq!(emit_key_releases([0x1C, 0x1E, 0x29, 0x2B, 0x37, 0x39]).len(), 6);
-}
-
-/// The mouse's held buttons as `EmitMouseButtonReleases` 0x0087F330 reads them: the eight codes from 0x0C, in
-/// button order, the first two swapped under `SwapMouseButtons`.
-fn held_buttons(swapped: bool) -> Vec<InputWord> {
-    (mouse::LEFT..=LAST_MOUSE_BUTTON)
-        .map(|code| InputWord::mouse(swapped_mouse_code(code, swapped)))
-        .collect()
-}
-
-/// `EmitMouseButtonReleases` 0x0087F330: a held button's release is the mouse word of its code with the old
-/// modifiers (state 0x10000, `MakeMouse` 0x00880590 ORing the code with them); a button not held queues nothing.
-/// Then `EmitMouseButtonPresses` 0x0087F5E0 (ReadMouse 0x0088005C, 0x00880069): every button's release under the
-/// old modifiers precedes any press under the new.
-#[test]
-fn emit_mouse_button_releases_precede_the_presses_under_the_old_modifiers() {
-    assert!(modifier_change_events(&[], Modifiers::NONE, Modifiers::SHIFT).is_empty());
-    let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
-    let release = modifier_change_events(&[left], Modifiers::CTRL, Modifiers::NONE)[0];
-    assert_eq!(release.trigger, Trigger::Release);
-    assert_eq!(release.word.device(), Some(Device::Mouse));
-    assert_eq!(release.word, left.with(Modifiers::CTRL));
-    let at = |word: InputWord, trigger| Event { word, trigger };
+fn consecutive_modifier_changes_replay_intermediate_masks() {
+    let mut raw = RawInput::default();
+    raw.refresh_device_states([0x1E, 0x1D, 0xB8], []);
+    let records = [
+        Record::Key {
+            code: 0x1D,
+            down: false,
+        },
+        Record::Key { code: 0x2A, down: true },
+    ];
     assert_eq!(
-        modifier_change_events(&[left, right], Modifiers::NONE, Modifiers::ALT),
-        vec![
-            at(left.with(Modifiers::NONE), Trigger::Release),
-            at(right.with(Modifiers::NONE), Trigger::Release),
-            at(left.with(Modifiers::ALT), Trigger::Press),
-            at(right.with(Modifiers::ALT), Trigger::Press),
+        events(&mut raw, &records, false),
+        [
+            (0x1060_001E, Release),
+            (0x1040_001E, Press),
+            (0x1040_001E, Release),
+            (0x1050_001E, Press),
         ]
     );
 }
 
-/// `EmitMouseButtonReleases` 0x0087F330: the releases go out in button order, codes 0x0C to 0x13; under
-/// `SwapMouseButtons` button 0 releases 0x0D and button 1 0x0C (`0x0C + option`, `0x0D - option`), the other six
-/// keeping their codes.
+/// ReadMouse (0x0087FF40) replays buttons in device order, swapping the first two codes
+/// only. All releases under the old modifiers precede the presses under the new modifiers.
 #[test]
-fn emit_mouse_button_releases_go_in_button_order_the_first_two_swapped_under_the_option() {
-    for (swapped, first_two) in [(false, [0x0C, 0x0D]), (true, [0x0D, 0x0C])] {
-        let events = modifier_change_events(&held_buttons(swapped), Modifiers::SHIFT, Modifiers::NONE);
-        let released: Vec<Event> = events.into_iter().filter(|e| e.trigger == Trigger::Release).collect();
-        let mut want = first_two.to_vec();
-        want.extend(0x0E..=0x13);
-        assert_eq!(codes(&released), want, "swapped {swapped}");
-    }
-    for code in mouse::MIDDLE..=LAST_MOUSE_BUTTON {
-        assert_eq!(swapped_mouse_code(code, true), code);
+fn mouse_replay_applies_the_swap_after_ordering_the_buttons() {
+    for (swapped, held, codes) in [
+        (false, &[][..], &[][..]),
+        (false, &[0x0C], &[0x0Cu32]),
+        (false, &[0x0C, 0x0D], &[0x0C, 0x0D]),
+        (
+            false,
+            &[12, 13, 14, 15, 16, 17, 18, 19],
+            &[12, 13, 14, 15, 16, 17, 18, 19],
+        ),
+        (
+            true,
+            &[12, 13, 14, 15, 16, 17, 18, 19],
+            &[13, 12, 14, 15, 16, 17, 18, 19],
+        ),
+    ] {
+        let mut raw = RawInput::default();
+        for (keys, old, new) in [
+            (&[0x38][..], 0x2000_0000u32, 0x2040_0000u32),
+            (&[0x1D], 0x2040_0000, 0x2020_0000),
+            (&[], 0x2020_0000, 0x2000_0000),
+            (&[0x2A], 0x2000_0000, 0x2010_0000),
+            (&[], 0x2010_0000, 0x2000_0000),
+        ] {
+            raw.refresh_device_states(keys.iter().copied(), held.iter().copied());
+            let mut want: Vec<_> = codes.iter().map(|code| (old | code, Release)).collect();
+            want.extend(codes.iter().map(|code| (new | code, Press)));
+            assert_eq!(events(&mut raw, &[], swapped), want, "{swapped} {held:?}");
+        }
     }
 }

@@ -12,7 +12,8 @@ native = ["dep:paragon-native"]
 
 [dependencies]
 paragon-native = { workspace = true, optional = true }
-paragon-formats.workspace = true
+paragon-formats = { workspace = true, features = ["serde"] }
+paragon-math.workspace = true
 serde = { version = "1", features = ["derive"] }
 
 [lints]

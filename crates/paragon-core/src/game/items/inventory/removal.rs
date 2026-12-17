@@ -7,13 +7,6 @@ use crate::game::items::{equipment, owner_told};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::destroy;
 
-/// An item taken off whoever holds it (`take_item`: UNEQUIP, INVENTORY_REMOVED) and destroyed (the item's
-/// slot 0x198, which goes through `ForScript_RemoveItem` 0x00762100).
-pub(crate) fn remove_and_destroy(game: &mut Game<'_>, item: u32) {
-    take_item(game, item);
-    game.world.destroy(item);
-}
-
 /// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy
 /// due that long from now (a negative delay as none): with no delay (the `JNZ` at 0x00752C9D) the item first leaves its
 /// holder (`ForScript_RemoveItem(item, -1)`, CALL 0x00752CA7: UNEQUIP, INVENTORY_REMOVED; the move it answers is
@@ -21,6 +14,16 @@ pub(crate) fn remove_and_destroy(game: &mut Game<'_>, item: u32) {
 /// destroy is already pending; then the base slot (`CCObject::ForScript_DestroyObject` 0x00696A60, CALL 0x00752CBB)
 /// queues the event 0xB unless one is pending ([`crate::world::destroy::queue`]). The item is destroyed only when that
 /// event is delivered, and only if destroyable ([`crate::world::destroy::deliver`]).
+///
+/// It is how the exe lets go of every item it uses up, so the item is an object still while the events its leaving
+/// raised wait in the same queue ahead of event 0xB (an INVENTORY_REMOVED handler reads its tag, its base item and its
+/// stack), and for the rest of the script that asked: the script's RemoveItem (0x0066C400), an item merged whole onto
+/// a stack by an add (`ItemLocation::Add` 0x00762354, 0x007624B0), made ammunition (`DestroyMadeAmmo` 0x006A5CD0), the
+/// items `ForScript_LoadItemsFromTemplate` (0x006C1E30) replaces, a recipe's ingredients (`Inventory::CraftRecipe`
+/// 0x0073FE00), the part of an endless stock a buyer had no room for (`Store::BuyItem` 0x007ECF00) and the items a
+/// move put out (`ItemMove::DestroyDisplacedItems` 0x007621E0). The exe deletes an item at once only in the
+/// inventory screen's destroy (`DropItemMessage` 0x006A72E0, [`crate::game::items::destroy_item`]) and in
+/// `Inventory::Add`'s money and recipe branches (0x00740950).
 pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32) {
     if delay == 0 {
         take_item(game, item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
@@ -28,11 +31,13 @@ pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i
     destroy::queue(game.world, item, delay.max(0)); // CALL 0x00696A60 at 0x00752CBB
 }
 
-/// Takes `n` of an item from its holder and destroys what was taken (`RemoveItem`, 0x0066C400
+/// Takes `n` of an item from its holder and asks what was taken its destroy (`RemoveItem`, 0x0066C400
 /// and the take 0x00762100: DAOLib dev/script_commands/inventory.md): 0 < n < its stack splits
 /// that many off as a copy (`split_off`, 0x00759740), which is taken (its holder's owner told: INVENTORY_REMOVED of the
-/// copy, as for a whole item, the common "taking" of inventory.md) and destroyed; any other n (-1, 0, -2, its stack or
-/// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. An infinite item
+/// copy, as for a whole item, the common "taking" of inventory.md); any other n (-1, 0, -2, its stack or
+/// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued). What a move done took is then asked
+/// its slot 0x198 with 0 (`move.item->ForScript_DestroyObject(0)`, [`for_script_destroy_object`]): its destroy is
+/// queued behind the removal's event, so the item is there when that event is delivered. An infinite item
 /// (+0x650) counts as a stack of 0x7FFFFFFF there (`ItemLocation::Remove` 0x00761A88), so any n above 0 is a copy of n
 /// and the item stays as it is. Nothing for an
 /// item that is made ammunition (item +0x5D0, skipped by the handler before the take: `JNZ` at 0x0066C496). Answers how
@@ -45,7 +50,7 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
         return 0;
     };
     if let Some(taken) = taken {
-        game.world.destroy(taken);
+        for_script_destroy_object(game, taken, 0);
     }
     count
 }

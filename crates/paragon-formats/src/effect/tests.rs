@@ -4,45 +4,6 @@ use crate::gff4::GENERIC;
 use crate::mesh::tests::{F32, GENERIC_REFS, Gff, STRING, U8, U32, VECTOR4};
 
 #[test]
-fn row_model_for_chooses_nearest_and_scales() {
-    let row = Row {
-        sizes: vec![
-            SizedModel {
-                model: "fx_s".into(),
-                size: 1.0,
-            },
-            SizedModel {
-                model: "fx_m".into(),
-                size: 2.0,
-            },
-            SizedModel {
-                model: "fx_l".into(),
-                size: 4.0,
-            },
-        ],
-        tree: "fx_tree".into(),
-        ..Row::default()
-    };
-    assert_eq!(row.tree_file(), "fx_tree.anb");
-    // Tie at 1.5 picks the smaller (fx_s).
-    let tie = row.model_for(1.5).expect("tie");
-    assert_eq!(tie.model.file(), "fx_s.mmh");
-    assert_eq!(tie.scale, 1.5);
-    // 1.6 is closer to 2.0 -> fx_m.
-    let mid = row.model_for(1.6).expect("mid");
-    assert_eq!(mid.model.model, "fx_m");
-    assert_eq!(mid.scale, 1.6 / 2.0);
-    // Past last picks last.
-    let big = row.model_for(6.0).expect("big");
-    assert_eq!(big.model.model, "fx_l");
-    assert_eq!(big.scale, 1.5);
-    // Zero owner size picks first with scale 1.
-    let zero = row.model_for(0.0).expect("zero");
-    assert_eq!(zero.model.model, "fx_s");
-    assert_eq!(zero.scale, 1.0);
-}
-
-#[test]
 fn reads_emitter_light_remote_material_and_exports() {
     let mut g = Gff::new(*b"MMH ");
     let root_t = g.template(
@@ -136,7 +97,8 @@ fn reads_emitter_light_remote_material_and_exports() {
     assert_eq!(rm.alpha, 0.5);
     assert_eq!(rm.tint, [0.2, 0.4, 0.6, 1.0]);
 
-    let glow = effect.find("glow").expect("glow emitter");
+    let glow = &effect.items[0];
+    assert_eq!(glow.node.name, "Glow");
     let e = glow.emitter.as_ref().expect("emitter");
     assert_eq!(e.material, "fx_glow");
     assert_eq!(e.birth_rate, 7.0);
@@ -144,11 +106,12 @@ fn reads_emitter_light_remote_material_and_exports() {
     assert_eq!(e.age_map_colour_multiplier, [1.0; 4]);
     assert_eq!(e.age_map_scale_x_multiplier, 1.0);
 
-    let driven = effect.drives("GLOW_BIRTHRATE").expect("driven");
-    assert_eq!(driven.item, 0);
-    assert_eq!(driven.parameter, Parameter::BirthRate);
+    let export = &glow.node.exports[0];
+    assert_eq!((export.name.as_str(), export.variable_type), ("Glow_BirthRate", 8));
 
-    let pl = effect.find("pointlight").expect("light").light.expect("light data");
+    let point = &effect.items[2];
+    assert_eq!(point.node.name, "PointLight");
+    let pl = point.light.expect("light data");
     assert_eq!(pl.colour, [0.6, 1.4, 2.0, 1.0]);
     assert_eq!(pl.radius, 5.0);
 }

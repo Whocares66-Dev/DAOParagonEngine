@@ -227,10 +227,8 @@ mod tests {
         let mut w = World::default();
         let here = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        let before = ai_level(&w, p);
         set_band(&mut w, p, Some(0));
-        assert_eq!(band(&w, p), None);
-        assert_eq!(ai_level(&w, p), before);
+        assert_eq!(ai_level(&w, p), 0); // CCPlaceable::InitFields, 0x0074EF7A
     }
 
     #[test]
@@ -308,21 +306,18 @@ mod party_tests {
     /// `CCParty::Remove` 0x0063791A).
     #[test]
     fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
-        use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
-        use crate::rendering::model_lod_level::LOD_CLASS_LEFT;
-        use crate::rendering::model_lod_level::LOD_CLASS_PARTY;
         let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         let area = w.place(hero).unwrap().area;
         let class = |w: &crate::world::World, o: u32| w.model_state(o).unwrap().lod_class;
-        assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
+        assert_eq!(class(&w, members[0]), 0, "CCParty::Add");
         call(&mut w, hero, REMOVE_FROM_PARTY, &[O(members[0])]);
-        assert_eq!(class(&w, members[0]), LOD_CLASS_LEFT, "CCParty::Remove");
+        assert_eq!(class(&w, members[0]), 1, "CCParty::Remove");
         let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-        assert_eq!(class(&w, dog), LOD_CLASS_CONSTRUCTED);
+        assert_eq!(class(&w, dog), 2);
         call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
-        assert_eq!(class(&w, dog), LOD_CLASS_PARTY, "AddNonPartyFollower");
+        assert_eq!(class(&w, dog), 0, "AddNonPartyFollower");
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]);
-        assert_eq!(class(&w, dog), LOD_CLASS_LEFT, "RemoveNonPartyFollower");
+        assert_eq!(class(&w, dog), 1, "RemoveNonPartyFollower");
     }
 }

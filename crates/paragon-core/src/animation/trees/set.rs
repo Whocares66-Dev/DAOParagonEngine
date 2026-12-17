@@ -28,7 +28,7 @@ pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
 
 /// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in
 /// seconds: the float at 0x00AE2E00 it stores before it looks (0x00813E61), and returns untouched when `FindNode`
-/// answers -1 (the JZ at 0x00813E82). Times 1000 it is [`crate::game::cast::MISSING_NODE_MS`].
+/// answers -1 (the JZ at 0x00813E82). Times 1000 it is [`paragon_math::time::MISSING_NODE_MS`].
 pub const NO_CLIP_LENGTH: f32 = -1.0;
 
 /// `Animation::ModelAnimationTree::GetClipLength` (0x00813E60): the length in seconds of the clip a tree plays for a
@@ -166,10 +166,20 @@ impl TreeSet {
         self.names.iter().position(|n| bare(n).eq_ignore_ascii_case(name))
     }
 
+    /// `AnimBase::FindTreeIndex` (0x00A5E150): where the tree is in the list, the name asked cut of an `.anb` that ends
+    /// it (an ends-with without case) and then found by `Core::VectorIndexOf` (0x0051F550, `std::operator==` 0x004C53C0):
+    /// with case, against the names as the list holds them (`AddTree` has cut their extensions).
+    fn find_tree_index(&self, name: &str) -> Option<usize> {
+        let name = bare(name);
+        self.names.iter().position(|n| n == name)
+    }
+
     /// `AnimBase::SwapTreesIfOutOfOrder` (0x00A5E090): where both trees are in the set and `second` is before `first`,
-    /// the two change places (each takes the other's slot). Anything else does nothing.
+    /// the two change places (each takes the other's slot). Anything else does nothing. The names are found with case
+    /// (`IndexOf` 0x0051F550), each without the `.anb` its caller (`SetCombatTrees` 0x006A7F30) cut off:
+    /// [`Self::find_tree_index`].
     pub fn swap_trees_if_out_of_order(&mut self, first: &str, second: &str) {
-        if let (Some(a), Some(b)) = (self.index_of(first), self.index_of(second))
+        if let (Some(a), Some(b)) = (self.find_tree_index(first), self.find_tree_index(second))
             && b < a
         {
             self.names_mut().swap(a, b);
@@ -178,9 +188,10 @@ impl TreeSet {
     }
 
     /// `AnimBase::MoveTreeBefore` (0x00A60980): where both trees are in the set and `tree` is behind `before`, `tree`
-    /// is taken out and put in `before`'s place, which goes one behind. Anything else does nothing.
+    /// is taken out and put in `before`'s place, which goes one behind. Anything else does nothing. Each is found as
+    /// [`Self::find_tree_index`] finds it.
     pub fn move_tree_before(&mut self, tree: &str, before: &str) {
-        if let (Some(from), Some(to)) = (self.index_of(tree), self.index_of(before))
+        if let (Some(from), Some(to)) = (self.find_tree_index(tree), self.find_tree_index(before))
             && to < from
         {
             self.relocate(from, to);
@@ -204,8 +215,7 @@ impl TreeSet {
         if name.is_empty() {
             return;
         }
-        let wanted = bare(name);
-        let Some(from) = self.names.iter().position(|n| n == wanted) else {
+        let Some(from) = self.find_tree_index(name) else {
             return;
         };
         let destination = if to == LAST {

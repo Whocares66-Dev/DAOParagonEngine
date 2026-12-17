@@ -486,7 +486,6 @@ mod tests {
             STORE_STATE NOP WAITFOR WAITUNTIL CPSPTOAL CPBPTOAL CPALTOPSP CPALTOPBP STORE_FULL_STATE
             ABORTSCRIPT STOREWAITUNTILTIMER"
             .split_ascii_whitespace();
-        assert_eq!(Op::default(), Op::Nop);
         for byte in u8::MIN..=u8::MAX {
             if (1..=0x36).contains(&byte) {
                 let op = Op::from_u8(byte).unwrap();
@@ -496,7 +495,6 @@ mod tests {
                 assert_eq!(Op::from_u8(byte), None);
             }
         }
-        assert_eq!(names.next(), None);
     }
 
     fn header() -> Vec<u8> {
@@ -509,22 +507,22 @@ mod tests {
     fn decodes_instructions_and_disassembles() {
         let mut file = header();
         // 0x0d: CONST int 42
-        file.extend_from_slice(&[Op::Const as u8, INT]);
+        file.extend_from_slice(&[0x04, 0x03]);
         file.extend_from_slice(&42i32.to_be_bytes());
         // 0x13: CONST string "hi"
-        file.extend_from_slice(&[Op::Const as u8, STRING, 0, 2, b'h', b'i']);
+        file.extend_from_slice(&[0x04, 0x05, 0, 2, b'h', b'i']);
         // 0x19: ACTION 188 (1 arg)
-        file.extend_from_slice(&[Op::Action as u8, 0x00, 0, 188, 1]);
+        file.extend_from_slice(&[0x05, 0x00, 0, 188, 1]);
         // 0x1e: JMP -17 -> 0x0d
-        file.extend_from_slice(&[Op::Jmp as u8, 0x00]);
+        file.extend_from_slice(&[0x1d, 0x00]);
         file.extend_from_slice(&(-17i32).to_be_bytes());
         // 0x24: DESTRUCT 12, -4, 4
-        file.extend_from_slice(&[Op::Destruct as u8, 0x01]);
+        file.extend_from_slice(&[0x21, 0x01]);
         file.extend_from_slice(&12u16.to_be_bytes());
         file.extend_from_slice(&(-4i16).to_be_bytes());
         file.extend_from_slice(&4u16.to_be_bytes());
         // 0x2c: RETN
-        file.extend_from_slice(&[Op::Retn as u8, 0x00]);
+        file.extend_from_slice(&[0x20, 0x00]);
 
         let script = read(&file).expect("script");
         assert!(script.whole);

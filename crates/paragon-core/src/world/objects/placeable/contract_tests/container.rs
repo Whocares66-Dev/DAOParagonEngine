@@ -15,18 +15,6 @@ use crate::world::objects::placeables::{
     is_inventory_empty, open_container_sound, placeable_should_show_interactive_effect, set_is_body_bag,
 };
 
-/// When a placeable's emptiness is asked, the placeable shall immediately answer empty exactly when it holds no item.
-/// [CCPlaceable::IsInventoryEmpty 0x006A4500: 0x006A4512]
-#[test]
-fn a_placeable_is_empty_exactly_when_it_holds_no_item() {
-    let (mut w, p) = made();
-    assert!(is_inventory_empty(w.holdings(p).unwrap()));
-    for n in 1..=3 {
-        held_item(&mut w, p, 1);
-        assert!(!is_inventory_empty(w.holdings(p).unwrap()), "{n} items");
-    }
-}
-
 /// When an item is added to a placeable, the placeable shall immediately hold it and raise INVENTORY_ADDED for it, and
 /// then set its interactive byte, a dead empty container's too. [CCPlaceable::OnItemAdded 0x0074BE00: 0x0074BE08,
 /// 0x0074BE26; ItemPossessor::OnItemAdded 0x00763390]
@@ -62,7 +50,7 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
     assert_eq!(interactive_byte(&w, p), 1);
     held_item(&mut w, p, 1);
     set_placeable_current_health(&mut no_rules(&mut w).game, p, -3);
-    assert_eq!((Some(interactive_byte(&w, p)), w.health_of(p)), (Some(1), -3));
+    assert_eq!((interactive_byte(&w, p), w.health_of(p)), (1, -3));
 }
 
 /// When a placeable as made is emptied, the placeable shall immediately clear its interactive byte, stay in the world
@@ -75,13 +63,16 @@ fn a_placeable_as_made_emptied_stops_being_interactive_and_stays() {
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     crate::game::items::loot::emptied(&mut no_rules(&mut w).game, p);
     assert_eq!(interactive_byte(&w, p), 0, "it cannot be added to");
-    assert!(w.get(p).is_some(), "not destroyed when empty");
+    assert!(
+        w.get(p).is_some() && !destroy_pending(&w, p),
+        "not destroyed when empty"
+    );
     assert_eq!(interactive_byte(&w, c), 1, "no body-bag creature");
 }
 
 /// Whenever a placeable is asked whether it shows the interactive marker, the placeable shall answer yes exactly when
 /// it is interactive, holds an item and its Action0 is 3 or 0xB. [ShouldShowInteractive- Effect 0x0074E940: 0x0074E946,
-/// 0x0074E960, 0x0074E96C, 0x0074E975, 0x0074E97A, 0x0074E980]
+/// 0x0074E960, 0x0074E96C, 0x0074E975, 0x0074E97A, 0x0074E980. IsInventoryEmpty 0x006A4500]
 #[test]
 fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb() {
     struct Case {
@@ -112,6 +103,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     #[rustfmt::skip]
     let cases = [
         row("Unlock with an item", [3, 0], 0, 1, 1, true),
+        row("Unlock with two items", [3, 0], 0, 1, 2, true),
         row("Unlock with three items", [3, 0], 0, 1, 3, true),
         row("0xB with an item", [0xB, 0], 0, 1, 1, true),
         row("Unlock, not interactive", [3, 0], 0, 0, 2, false),
@@ -167,8 +159,7 @@ enum Given {
     CreateItem,
 }
 
-/// When a script command gives a placeable items, the placeable shall immediately carry the interactive marker exactly
-/// when it answers that it shows one. [CCObject::SetObjectInteractive 0x0069BA70: AddInteractiveEffect 0x0069B900,
+/// A chest gets an interactive marker only when the transfer leaves items in it and its primary action is Unlock. [CCObject::SetObjectInteractive 0x0069BA70: AddInteractiveEffect 0x0069B900,
 /// RemoveInnateType2Effects 0x0069B830; StorePartyInventory 0x00638D10, CALL 0x00638E85; CreateItemOnObject CALL
 /// 0x00673896; items' open item N5]
 #[test]
@@ -220,14 +211,16 @@ fn a_chest_given_items_carries_the_marker_exactly_when_it_shows_one() {
                 }
                 CreateItem => create(&mut w, chest),
             }
-            let shows = placeable_should_show_interactive_effect(&w, &Chest, chest);
-            if !matches!(given, StoreFollower) {
-                assert_eq!(
-                    shows,
-                    appearance == 300,
-                    "{given:?}, appearance {appearance}: given items"
-                );
-            }
+            // StoreFollowerInventory (0x00638EB0) transfers equipment only. This follower
+            // carries the item in the backpack, so even a locked chest remains empty.
+            let empty = matches!(given, StoreFollower);
+            let shows = appearance == 300 && !empty;
+            assert_eq!(is_inventory_empty(w.holdings(chest).unwrap()), empty, "{given:?}");
+            assert_eq!(
+                placeable_should_show_interactive_effect(&w, &Chest, chest),
+                shows,
+                "{given:?}, appearance {appearance}"
+            );
             assert_eq!(
                 markers(&w, chest),
                 usize::from(shows),
@@ -283,7 +276,8 @@ fn an_opened_container_plays_its_types_open_sound() {
 }
 
 /// When SetIsBodyBag(flag) is called, the placeable shall immediately keep the flag as given and be hidden at once for
-/// a flag set and shown at once for 0, with no fade. [CCPlaceable::SetIsBodyBag 0x0074BD70: 0x0074BD7E, 0x0074BD87,
+/// a flag set and shown at once for 0, with no fade; hidden, it stays in the scene drawn at nothing (the call neither
+/// unregisters nor removes it). [CCPlaceable::SetIsBodyBag 0x0074BD70: 0x0074BD7E, 0x0074BD87,
 /// 0x0074BD8C, 0x0074BD99, 0x0074BDA2, 0x0074BDA7; SetVisibilityImmediate 0x00695C20, 0x00695C53]
 #[test]
 fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
@@ -303,54 +297,41 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
         assert_eq!(
             (
                 drawn(&w, bag),
-                w.model_state(bag).unwrap().scene.shown(),
+                w.model_state(bag).unwrap().scene.fade_target(),
                 scene_alpha(&w, bag)
             ),
-            (shown, shown, alpha),
+            (true, shown, alpha),
             "flag {flag}"
         );
     }
 }
 
-/// When a body bag's personal space is asked, the placeable shall immediately answer apr_base's PerSpace at its
-/// creature's appearance, 0.0 for a missing cell or no rules. [GetBodyBagPersonalSpace 0x0074CC30: 0x0074CC4D]
+/// MeleeRingSpot (0x0074F240) uses four personal spaces for ordinary placeables. A bag adds
+/// 0.5 m and 5 m of slack to the user's and corpse's personal spaces. GetBodyBagPersonalSpace
+/// (0x0074CC30) reads apr_base.PerSpace from the cached appearance, defaulting to zero.
 #[test]
-fn a_body_bags_personal_space_is_its_creatures_or_0() {
-    use crate::world::doors::get_body_bag_personal_space;
-    assert_eq!(
-        [
-            get_body_bag_personal_space(&Looping, 7),
-            get_body_bag_personal_space(&Looping, 8),
-            get_body_bag_personal_space(&crate::game::NO_TABLES, 7)
-        ],
-        [0.5, 0.0, 0.0]
-    );
-}
-
-/// When a placeable's use circle is asked, the placeable shall immediately answer its creature's PerSpace + 0.5 + the
-/// slack + the user's space for a body bag, else 4 of the user's spaces. [MeleeRingSpot 0x0074F240:
-/// 0x0074F2F9..0x0074F324; GetBodyBagPersonalSpace 0x0074CC30]
-#[test]
-fn a_placeables_use_circle_is_a_body_bags_creatures_size_or_four_spaces() {
-    use crate::world::doors::{body_bag_radius, no_patch_radius, use_circle_radius};
+fn the_use_circle_accounts_for_the_body_bags_cached_creature() {
+    use crate::world::doors::{get_body_bag_personal_space, use_circle_radius};
     let (mut w, p) = made();
-    assert_eq!(
-        use_circle_radius(&crate::game::NO_TABLES, w.placeable(p), 0.5),
-        no_patch_radius(0.5)
-    );
-    words(&mut w, p).container.lootable_object = Some(7_u32);
-    assert_eq!(
-        use_circle_radius(&crate::game::NO_TABLES, w.placeable(p), 0.5),
-        body_bag_radius(0.0, 0.5)
-    );
-    assert!(
-        body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35),
-        "a large corpse is not walked into"
-    );
-    assert!(
-        body_bag_radius(0.3, 0.35) > no_patch_radius(0.35),
-        "a small one's circle still reaches past the slack"
-    );
+    assert_eq!(use_circle_radius(&crate::game::NO_TABLES, w.placeable(p), 0.5), 2.0);
+    words(&mut w, p).container.lootable_object = Some(9);
+    let tables = crate::test_support::TableRows::default()
+        .float(2, "PerSpace", 7, 0.5)
+        .float(2, "PerSpace", 11, 0.3)
+        .float(2, "PerSpace", 12, 1.0);
+    let cases: [(&dyn Data, i32, f32, f32, f32); 5] = [
+        (&tables, 7, 0.5, 0.5, 6.5),
+        (&tables, 8, 0.0, 0.5, 6.0),
+        (&crate::game::NO_TABLES, 7, 0.0, 0.5, 6.0),
+        (&tables, 11, 0.3, 0.35, 6.15),
+        (&tables, 12, 1.0, 0.35, 6.85),
+    ];
+    for (data, appearance, space, user, radius) in cases {
+        words(&mut w, p).container.body_bag_appearance = appearance;
+        assert_eq!(get_body_bag_personal_space(data, appearance), space);
+        let actual = use_circle_radius(data, w.placeable(p), user);
+        assert!((actual - radius).abs() < 1e-5, "appearance {appearance}, got {actual}");
+    }
 }
 
 /// bitm_base's `Projectile` by base item.

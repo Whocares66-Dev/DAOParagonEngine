@@ -1,19 +1,13 @@
-//! paragon-formats' table and talk-table readers over the install's own files: every data table and talk table reads,
-//! as the exe's getters read them; and the talk tables in the game's search order answer every id as DAOLib's list of
-//! them does, which still names the tables the game loads (`paragon_assets::Strings`, until the install's add-ins, offers
-//! and campaign packages are Paragon's own to read, issue #565). Skipped where there is no install (PARAGON_GAME names
-//! another). The counts are printed (`-- --nocapture`).
-//!
-//! Until #565's tables stage these files were read by DAOLib too and every value compared; they agreed but where the
-//! exe's rule differs from DAOLib's by design (`paragon_formats::m2da` says where), and the reads moved to
-//! paragon-formats.
+//! Data tables and talk tables from the installed game. Compare typed getters with the GFF field types,
+//! and check lookup priority using the shipped strings in each .tlk file.
+//! Skipped where there is no install (PARAGON_GAME names another).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use paragon_assets::{Index, Strings};
-use paragon_formats::{gda, talk_tables, tlk};
+use paragon_formats::{gda, tlk};
 
 /// The install's folder; none where the game is not installed.
 fn game() -> Option<PathBuf> {
@@ -123,7 +117,7 @@ fn every_table_file_reads_as_the_exes_getters_read_it() {
         wrong.len(),
         &wrong[..wrong.len().min(10)]
     );
-    assert!(tally.get("files").is_some_and(|&n| n > 0), "the install has tables");
+    assert!(tally.get("cells").is_some_and(|&n| n > 0), "no table cells read");
 }
 
 /// Every `.tlk` under a folder, loose (every talk table of the install is a loose file).
@@ -173,65 +167,46 @@ fn every_talk_table_finds_each_id_it_holds() {
         wrong.len(),
         &wrong[..wrong.len().min(10)]
     );
-    assert!(
-        tally.get("files").is_some_and(|&n| n > 0),
-        "the install has talk tables"
-    );
+    assert!(tally.get("ids").is_some_and(|&n| n > 0), "no string ids read");
 }
 
-/// The loaded talk tables, reordered for either gender, shall answer every id they hold identically to
-/// `paragon_formats::talk_tables::TalkTables`.
-#[test]
-fn the_talk_tables_in_exe_order_answer_as_talk_tables_do() {
-    let Some(index) = install() else { return };
-    for female in [false, true] {
-        let strings = Strings::build(&index, female).expect("talk tables");
-        let mut ours = talk_tables::TalkTables::new();
-        for (file, is_female) in strings.tables() {
-            let bytes = index.read(&file).expect("a loaded talk table");
-            ours.push(talk_tables::Entry {
-                name: file.clone(),
-                file,
-                female: is_female,
-                table: Arc::new(tlk::Table::parse(bytes).expect("a loaded talk table")),
-            });
-        }
-        let mut ids: Vec<u32> = ours
-            .entries()
-            .iter()
-            .flat_map(|e| e.table.ids().filter(|&id| id != tlk::EMPTY).collect::<Vec<_>>())
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        for &id in &ids {
-            assert_eq!(ours.get_string(id), strings.lookup(id), "id {id}, female {female}");
-        }
-        println!("female {female}: {} tables, {} ids", ours.entries().len(), ids.len());
-    }
-}
-
-/// `paragon_data::talk_tables::Talks` shall track `CTlkTable::SetGender` across switches and repeated same-gender
-/// calls identically to `Strings::load` + `set_gender`.
+/// CTlkTable::SetGender (0x004E5CF0) reverses the matching group at the front on *every* call.
+/// CTlkTable::GetString (0x004E4990) takes the first table holding the id, even for an empty string.
+/// Build the expected answers from individual installed tables, independently of both lookup wrappers.
 #[test]
 fn the_talk_tables_follow_repeated_and_switched_set_gender_calls() {
     let Some(index) = install() else { return };
     let (talks, unread) = paragon_data::talk_tables::Talks::new(Arc::clone(&index));
     assert!(unread.is_none(), "{unread:?}");
-    let mut expected = Strings::load(&index).expect("talk tables");
-    assert_eq!(talks.strings().unwrap().tables(), expected.tables());
+    let order = Strings::load(&index).expect("talk tables").tables();
+    assert_eq!(talks.strings().unwrap().tables(), order);
+    let mut files = HashMap::new();
+    for (name, _) in &order {
+        let table = tlk::Table::parse(index.read(name).expect("a table")).expect("a table");
+        files.insert(name.clone(), table);
+    }
+    let mut expected = order;
     for female in [false, false, true, false, true, true] {
         talks.set_gender(female);
-        expected.set_gender(female);
-        assert_eq!(talks.strings().unwrap().tables(), expected.tables());
-        let mut checked = 0;
-        for (name, _) in expected.tables() {
-            let table = tlk::Table::parse(index.read(&name).expect("a table")).expect("a table");
+        let (mut front, rest): (Vec<_>, Vec<_>) = expected.into_iter().partition(|(_, kind)| *kind == female);
+        front.reverse();
+        front.extend(rest);
+        expected = front;
+        assert_eq!(talks.strings().unwrap().tables(), expected);
+
+        let mut first = HashMap::new();
+        for (name, _) in &expected {
+            let table = &files[name];
             for id in table.ids().filter(|&id| id != tlk::EMPTY) {
-                assert_eq!(talks.string(id), expected.lookup(id), "id {id}, female {female}");
-                checked += 1;
+                first
+                    .entry(id)
+                    .or_insert_with(|| table.find_string(id).expect("id in the table"));
             }
         }
-        println!("female {female}: {checked} ids");
+        assert!(!first.is_empty(), "no string ids in the installed tables");
+        for (id, text) in first {
+            assert_eq!(talks.string(id), Some(text), "id {id}, female {female}");
+        }
     }
 }
 

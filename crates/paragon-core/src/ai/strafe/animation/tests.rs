@@ -34,24 +34,37 @@ fn moving_away_from_the_target_is_backward() {
 /// at 1 above it, and the sides are read only between 1 and 179 degrees.
 #[test]
 fn the_dead_zone_and_the_backward_weight_saturate_as_the_exe_has_them() {
-    for angle in [89.0, 90.0, 91.0] {
-        assert_eq!(strafe(angle, 1.0).s, 0.0);
+    for (angle, forward, backward, weight) in [
+        (0.5, true, false, 1.0),
+        (1.0, true, false, 0.988_888_86),
+        (1.000_000_1, true, false, 0.988_888_86),
+        (45.0, true, false, 0.5),
+        (88.0, true, false, 0.022_222_223),
+        (89.0, false, false, 0.0),
+        (90.0, false, false, 0.0),
+        (91.0, false, false, 0.0),
+        (135.0, false, true, 0.5),
+        (179.0, false, true, 0.988_888_86),
+        (179.5, false, true, 1.0),
+        (f32::NAN, false, false, 0.0),
+    ] {
+        let st = strafe(angle, 1.0);
+        assert_eq!((st.forward, st.backward, st.s), (forward, backward, weight), "{angle}");
     }
-    assert!((strafe(179.0, 1.0).s - 89.0 / 90.0).abs() < 1e-6);
+    assert!(strafe(88.9, 1.0).forward);
+    let just_back = strafe(91.1, 1.0);
+    assert!(just_back.backward && !just_back.forward);
     assert!(strafe(178.9, 1.0).right && !strafe(179.0, 1.0).right);
     for angle in [179.01, 180.0] {
         let st = strafe(angle, 1.0);
         assert!(st.backward && st.s == 1.0 && !st.left && !st.right);
     }
-    assert!((strafe(88.0, 1.0).s - 2.0 / 90.0).abs() < 1e-6);
     // Exactly 1 degree is forward with s under 1 and no side read.
     let one = strafe(1.0, -1.0);
     assert!(!one.left && !one.right && one.s < 1.0);
     assert_eq!(weights(one), [one.s, 0.0, 0.0, 0.0, 0.0, 0.0]);
     // A NaN angle is the dead zone, s 0 and no side: every leaf 0.
     assert_eq!(weights(strafe(f32::NAN, 1.0)), [0.0; 6]);
-    // The thresholds: 89 is not forward, 91 not yet backward.
-    assert!(!strafe(89.0, 1.0).forward && !strafe(91.0, 1.0).backward && strafe(91.1, 1.0).backward);
 }
 
 /// `UpdateStrafeWeights` (0x00A6B9B0) by its flags, `s` 0.25.

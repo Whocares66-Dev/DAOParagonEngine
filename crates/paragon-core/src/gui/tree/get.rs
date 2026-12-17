@@ -24,8 +24,18 @@ fn with_tail<R>(tail: Option<&str>, read: impl FnOnce(&[&str]) -> R) -> R {
 }
 
 impl Tree {
-    /// A path's text, or none where the tree has nothing there.
+    /// A path's text (`GuiExternal::GetValue` 0x0051EC60: the attribute `TokenManager::Find` 0x005C6E80 finds by the
+    /// path's [`token_path`](super::token_path), then its `GetText`), or none where the tree has nothing there. An
+    /// item's list answers the empty string whatever it holds, as an array attribute's `GetText` does
+    /// (`Attribute<ECDynArray<E>>::GetText`, SmartData/Attribute.h); its count is `GetNumMembers`' ([`Self::count`]).
     pub fn get(&self, path: &str) -> Option<String> {
+        let path = super::token_path(path);
+        let text = self.text(&path)?;
+        Some(Self::item_list(&path).map_or(text, |_| String::new()))
+    }
+
+    /// A token path's text before an array's `GetText`: an item's list answers its count.
+    fn text(&self, path: &str) -> Option<String> {
         // What the interface itself wrote (`SetValue`) is the attribute's value from then on.
         if let Some(v) = self.written.get(path) {
             return Some(v.clone());

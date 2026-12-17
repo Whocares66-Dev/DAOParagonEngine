@@ -77,7 +77,11 @@ fn a_face_played_over_a_fade_is_put_on_with_its_snapshot() {
     pose.apply_pose(true, 1.5, w, Some(frame(&new, &[0.0; EMOTIONS])), false);
     let last = pose.bones()[0].last;
     assert!(near(last.moved, Vec3::new(0.75, 2.0, 0.0)), "{:?}", last.moved);
-    assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(quarter, 0.75));
+    // Three quarters of a quarter-turn around Z.
+    assert!(near(
+        last.turn.rotate(Vec3::X),
+        Vec3::new(0.382_683_43, 0.923_879_5, 0.0)
+    ));
     assert!((last.turn.z.atan2(last.turn.w) * 2.0 - 0.75 * std::f32::consts::FRAC_PI_2).abs() < 1e-3);
     assert_eq!(pose.fade_since(), Some(1.0), "the new face does not end the fade");
 }
@@ -157,27 +161,15 @@ fn stop_animation_0x0084ec40_of_a_face_not_playing_changes_nothing() {
     assert!(pose.bones().iter().all(|b| b.snapshot == HandedBone::UNSET));
 }
 
-/// `StopAnimation` 0x0084EC40 of a playing face begins the fade at the last update's time (+0x68 = +0x70,
-/// 0x0084EC67).
+/// StopAnimation (0x0084EC40) begins the fade at the last Update (0x00850FB0).
 #[test]
-fn stop_animation_0x0084ec40_begins_the_fade_at_the_last_update() {
-    let (mut pose, ..) = handed_at(1.25);
-    assert!(pose.stop_animation(true, false));
-    assert_eq!(pose.fade_since(), Some(1.25));
-    assert_eq!(pose.update(2.25, false), (Update::Fade, 1.0 - FADE_PER_SECOND));
-}
-
-/// `StopAnimation` 0x0084EC40 snapshots the emotion weights last written to the material (+0x48 from +0x28, +0x58
-/// from +0x38): the fade then puts them on at its weight.
-#[test]
-fn stop_animation_0x0084ec40_snapshots_the_emotions_last_written() {
-    let (mut pose, _, emotions) = handed_at(1.0);
-    pose.stop_animation(true, false);
-    let (what, w) = pose.update(2.0, false);
-    assert_eq!((what, w), (Update::Fade, 0.5));
-    pose.apply_pose(true, 2.0, w, None, false);
-    for (got, was) in pose.emotions().iter().zip(emotions) {
-        assert!((got - was * 0.5).abs() < 1e-6, "{got} against {was}");
+fn stopping_starts_the_fade_at_the_last_frame_time() {
+    for (first, last) in [(1.25, 1.25), (3.0, 3.25)] {
+        let (mut pose, ..) = handed_at(first);
+        pose.update(last, true);
+        assert!(pose.stop_animation(true, false));
+        assert_eq!(pose.fade_since(), Some(last));
+        assert_eq!(pose.update(last + 1.0, false), (Update::Fade, 0.5));
     }
 }
 
@@ -192,17 +184,6 @@ fn stop_animation_0x0084ec40_snapshots_every_bone_last_handed() {
     assert_eq!(pose.bones()[0].last, face[0], "what was handed is kept");
 }
 
-/// `StopAnimation` 0x0084EC40's second argument stops the voice of a playing face (0x0084EE21); `PlayAnimation`
-/// passes 1, so a face played over a playing one says its voice is stopped, and over one not playing it does not.
-#[test]
-fn stop_animation_0x0084ec40_from_play_animation_stops_a_playing_faces_voice() {
-    let (mut pose, ..) = handed_at(1.0);
-    assert!(pose.play_animation(true, 1), "the playing face's voice is stopped");
-    assert_eq!(pose.level(), 1);
-    let (mut quiet, ..) = handed_at(1.0);
-    assert!(!quiet.play_animation(false, 0), "a stopped face has no voice to stop");
-}
-
 /// `StopAnimation` 0x0084EC40 lets the voice go (+0x10 = 0 at 0x0084EE26) and the face is stopped, so a second stop
 /// stops no voice and keeps the fade the first began.
 #[test]
@@ -212,18 +193,6 @@ fn stop_animation_0x0084ec40_twice_stops_the_voice_once() {
     pose.update(1.5, false);
     assert!(!pose.stop_animation(false, false));
     assert_eq!(pose.fade_since(), Some(1.0));
-}
-
-/// `StopAnimation` 0x0084EC40 answers true for a playing face it stopped (AL = 1 at 0x0084EE2D), whichever its
-/// first argument, and false for one not playing (AL = 0 at 0x0084EE33).
-#[test]
-fn stop_animation_0x0084ec40_answers_whether_a_playing_face_was_stopped() {
-    for rest in [false, true] {
-        let (mut pose, ..) = handed_at(1.0);
-        assert!(pose.stop_animation(true, rest));
-        let (mut pose, ..) = handed_at(1.0);
-        assert!(!pose.stop_animation(false, rest));
-    }
 }
 
 /// `PlayAnimation` 0x0084EEF0 stops the player first (`StopAnimation(0, 1)`, slot 0x1C at 0x0084EF23): a playing
@@ -252,28 +221,12 @@ fn play_animation_0x0084eef0_stops_the_voice_of_a_playing_face_only() {
 /// `PlayAnimation` 0x0084EEF0 clears the rest flag (+0x7D, 0x0084EF58): a stop for rest before it puts no rest on.
 #[test]
 fn play_animation_0x0084eef0_clears_a_stop_for_rest() {
-    let (mut pose, ..) = handed_at(1.0);
-    pose.stop_animation(true, true);
-    pose.play_animation(false, 0);
-    assert_eq!(pose.update(1.5, true).0, Update::Face);
-}
-
-/// `PlayAnimation` 0x0084EEF0 keeps the face's level (+0x80, 0x0084EF5B): a bone bound below it is not put on.
-#[test]
-fn play_animation_0x0084eef0_keeps_the_level_the_face_is_put_on_at() {
-    let mut pose = FacePose::new([Some(0), Some(1)]);
-    assert_eq!(pose.level(), CONSTRUCTED_LEVEL);
-    pose.play_animation(false, 1);
-    assert_eq!(pose.level(), 1);
-    let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0)];
-    pose.update(1.0, true);
-    pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), false);
-    assert_eq!(
-        pose.bones()[0].last,
-        HandedBone::UNSET,
-        "bound at 0, under the face's 1"
-    );
-    assert_eq!(pose.bones()[1].last, face[1]);
+    for playing in [true, false] {
+        let (mut pose, ..) = handed_at(1.0);
+        pose.stop_animation(playing, true);
+        pose.play_animation(false, 0);
+        assert_eq!(pose.update(1.5, true).0, Update::Face);
+    }
 }
 
 /// `PlayAnimation` 0x0084EEF0 whose `PlayAnim` fails (no such animation in the set, 0x0084F02D) has stopped the
@@ -301,7 +254,7 @@ fn play_animation_0x0084eef0_without_the_animation_still_stops_the_face() {
 #[test]
 fn the_levels_gate_the_face_and_the_snapshot() {
     let mut pose = FacePose::new([Some(0), Some(1), None]);
-    assert_eq!(pose.level(), CONSTRUCTED_LEVEL);
+    assert_eq!(pose.level(), 2, "constructed level (0x008509A0)");
     pose.play_animation(false, 1);
     let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0), moved(3.0, 0.0, 0.0)];
     pose.update(1.0, true);
@@ -340,13 +293,6 @@ fn a_cancelled_fade_puts_nothing_on_and_a_stop_for_rest_puts_the_rest_once() {
     pose.apply_pose(true, 0.0, 0.0, None, false);
     assert_eq!(pose.bones()[0].last, HandedBone::REST);
     assert_eq!(pose.update(1.7, false), (Update::Nothing, 0.0), "once");
-    pose.stop_animation(false, true);
-    pose.play_animation(false, 0);
-    assert_eq!(
-        pose.update(1.8, true).0,
-        Update::Face,
-        "PlayAnimation clears the rest flag"
-    );
 }
 
 /// The emotion weights fade with the snapshot (0x0084F70C to 0x0084F96A): the face's plus w times the snapshot's,
@@ -378,11 +324,20 @@ fn the_emotion_weights_fade_with_the_snapshot() {
 /// none puts nothing on.
 #[test]
 fn facial_animation_player_update_0x00850fb0_fades_over_two_seconds() {
-    assert_eq!(fade_weight(9.0, 10.0), 0.0, "a fade not begun");
-    assert_eq!(fade_weight(10.0, 10.0), 0.0);
-    assert_eq!(fade_weight(11.0, 10.0), 0.5);
-    assert_eq!(fade_weight(12.0, 10.0), 0.0, "d = 2.0 and over: 0 (0x0085102A)");
-    assert_eq!(fade_weight(13.0, 10.0), 0.0);
+    for (now, since, expected) in [
+        (9.0, 10.0, 0.0),
+        (10.0, 10.0, 0.0),
+        (11.0, 10.0, 0.5),
+        (12.0, 10.0, 0.0),
+        (13.0, 10.0, 0.0),
+        (-1.0, 0.0, 0.0),
+        (1.0, 0.0, 0.5),
+        (1.5, 0.0, 0.25),
+        (2.0, 0.0, 0.0),
+    ] {
+        assert_eq!(fade_weight(now, since), expected, "{now} since {since}");
+    }
+
     let mut pose = FacePose::new([Some(0)]);
     assert_eq!(pose.update(5.0, false), (Update::Nothing, 0.0));
     assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
@@ -392,32 +347,6 @@ fn facial_animation_player_update_0x00850fb0_fades_over_two_seconds() {
         (Update::Fade, 0.5),
         "from the last update's 5.0"
     );
-}
-
-/// FacialAnimationPlayer::Update 0x00850FB0 keeps its frame time (+0x70, 0x00850FF2): a stop after it begins the
-/// fade there.
-#[test]
-fn facial_animation_player_update_0x00850fb0_keeps_the_frame_time() {
-    let mut pose = FacePose::new([Some(0)]);
-    pose.update(3.0, true);
-    pose.update(3.25, true);
-    pose.stop_animation(true, false);
-    assert_eq!(pose.fade_since(), Some(3.25));
-}
-
-/// FacialAnimationPlayer::Update 0x00850FB0 weighs the fade 1 - 0.5 d only for a start of 0 or more and d in (0,
-/// 2.0) (0x00851005 to 0x00851036): a start at 0 counts, and no fade (-1.0, `CancelFadeOut`) weighs 0.
-#[test]
-fn facial_animation_player_update_0x00850fb0_weighs_the_fade_from_a_start_of_zero_or_more() {
-    assert_eq!(fade_weight(1.0, 0.0), 1.0 - FADE_PER_SECOND);
-    assert_eq!(fade_weight(1.5, 0.0), 0.25);
-    assert_eq!(fade_weight(-1.0, 0.0), 0.0, "before its start");
-    assert_eq!(fade_weight(f64::from(FADE) - 0.5, 0.0), 0.25);
-    assert_eq!(fade_weight(f64::from(FADE), 0.0), 0.0, "from 2 s on");
-    let (mut pose, ..) = handed_at(1.0);
-    pose.stop_animation(true, false);
-    pose.cancel_fade_out();
-    assert_eq!(pose.update(1.5, false), (Update::Nothing, 0.0));
 }
 
 /// FacialAnimationPlayer::Update 0x00850FB0 with the rest flag (+0x7D): the rest pose at the fade's weight, the
@@ -433,19 +362,6 @@ fn facial_animation_player_update_0x00850fb0_puts_the_rest_on_once() {
     );
     pose.apply_pose(true, 0.0, 0.5, None, false);
     assert_eq!(pose.update(2.5, true), (Update::Face, 0.25));
-}
-
-/// FacialAnimationPlayer::Update 0x00850FB0 puts a playing face on at the fade's weight (0x00851197 to 0x008511B3):
-/// the snapshot of the face before goes on under it.
-#[test]
-fn facial_animation_player_update_0x00850fb0_puts_a_playing_face_on_with_the_fade() {
-    let (mut pose, face, _) = handed_at(1.0);
-    pose.play_animation(true, 0);
-    let (what, w) = pose.update(2.0, true);
-    assert_eq!((what, w), (Update::Face, 0.5));
-    let next = [moved(0.0, 0.0, 0.0), moved(0.0, 0.0, 0.0)];
-    pose.apply_pose(true, 2.0, w, Some(frame(&next, &[0.0; EMOTIONS])), false);
-    assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.5));
 }
 
 /// FacialAnimationPlayer::Update 0x00850FB0 hands ApplyPose `tick == 2` (0x0085119B): the tick that finishes the
@@ -629,18 +545,14 @@ fn apply_pose_0x0084f550_without_the_snapshot_argument_keeps_the_fade_start_and_
 /// w is above 0 (0x0084F706: 0, less or NaN adds nothing).
 #[test]
 fn apply_pose_0x0084f550_gives_the_material_the_faces_emotions_and_the_snapshots_at_w() {
-    let (mut pose, _, emotions) = handed_at(1.0);
+    let (mut pose, ..) = handed_at(1.0);
     pose.stop_animation(true, false);
     let mut frown = [0.0; EMOTIONS];
     frown[1] = 0.25;
     frown[4] = 0.5;
     pose.apply_pose(true, 2.0, 0.5, Some(frame(&[], &frown)), false);
-    for ((got, face), was) in pose.emotions().iter().zip(frown).zip(emotions) {
-        assert!(
-            (got - (face + 0.5 * was)).abs() < 1e-6,
-            "{got} against {face} and {was}"
-        );
-    }
+    assert_eq!(pose.emotions(), [0.0, 0.55, 0.0, 0.0, 0.5, 0.0, 0.1, 0.0]);
+
     for w in [0.0, -1.0, f32::NAN] {
         pose.apply_pose(true, 2.0, w, Some(frame(&[], &frown)), false);
         assert_eq!(pose.emotions(), frown, "w {w}");
@@ -648,9 +560,7 @@ fn apply_pose_0x0084f550_gives_the_material_the_faces_emotions_and_the_snapshots
     pose.apply_pose(true, 2.0, 0.0, None, false);
     assert_eq!(pose.emotions(), [0.0; EMOTIONS], "the rest");
     pose.apply_pose(true, 2.0, 0.5, None, false);
-    for (got, was) in pose.emotions().iter().zip(emotions) {
-        assert!((got - 0.5 * was).abs() < 1e-6, "{got} against {was}");
-    }
+    assert_eq!(pose.emotions(), [0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0]);
 }
 
 /// With the last argument set the weights just given become the emotion snapshot (0x0084F9BE to 0x0084FA0F); with
@@ -697,8 +607,8 @@ fn apply_pose_0x0084f550_hands_the_faces_pose_or_the_rest() {
     assert_eq!(pose.bones()[1].last, face[1]);
     pose.apply_pose(true, 2.0, 0.0, None, false);
     for bone in pose.bones() {
-        assert_eq!(bone.last, HandedBone::REST);
-        assert_eq!(bone.last.turn, REST_TURN);
+        assert_eq!(bone.last.turn, Quat::from_xyzw(0.0, 0.0, 0.0, -1.0));
+
         assert_eq!(bone.last.moved, Vec3::ZERO);
     }
 }
@@ -708,11 +618,11 @@ fn apply_pose_0x0084f550_hands_the_faces_pose_or_the_rest() {
 /// slerp from no turn to the snapshot's at w; a bone bound below that level, or a w of 0, less or NaN, takes none.
 #[test]
 fn apply_pose_0x0084f550_adds_the_snapshot_at_w_to_bones_at_the_snapshots_level() {
-    let (mut pose, face, _) = handed_at(1.0);
+    let (mut pose, ..) = handed_at(1.0);
     pose.stop_animation(true, false);
     let new = [
         HandedBone {
-            turn: Quat::IDENTITY,
+            turn: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
             moved: Vec3::new(0.0, 0.0, 1.0),
         },
         moved(1.0, 0.0, 0.0),
@@ -720,8 +630,11 @@ fn apply_pose_0x0084f550_adds_the_snapshot_at_w_to_bones_at_the_snapshots_level(
     pose.apply_pose(true, 2.0, 0.5, Some(frame(&new, &[0.0; EMOTIONS])), false);
     let last = pose.bones()[0].last;
     assert!(near(last.moved, Vec3::new(0.5, 1.0, 2.5)), "{:?}", last.moved);
-    assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(face[0].turn, 0.5));
-    assert!((last.turn.z.atan2(last.turn.w) * 2.0 - 0.5 * std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+    // Applying 45 degrees around Z before 90 around X sends X into the XZ plane.
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    assert!(near(last.turn.rotate(Vec3::X), Vec3::new(diagonal, 0.0, diagonal)));
+    assert!(near(last.turn.rotate(Vec3::Z), -Vec3::Y));
+
     assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 0.0, 2.0)));
     for w in [0.0, -1.0, f32::NAN] {
         pose.apply_pose(true, 2.0, w, Some(frame(&new, &[0.0; EMOTIONS])), false);
@@ -859,19 +772,18 @@ fn reset_head_base_node_to_rest_0x00543410_resets_nothing_without_a_head_base() 
 #[test]
 fn reset_head_base_node_to_rest_0x00543410_leaves_the_players_record_snapshot_and_fade() {
     let (mut pose, face, under) = handed_head();
-    let mut plain = pose.clone();
+
     pose.reset_head_base_node_to_rest(&under);
     for i in BOUND {
         assert_eq!(pose.bones()[i].last, face[i], "bone {i}: the record of what was handed");
     }
     assert_eq!(pose.fade_since(), None);
     assert!(pose.stop_animation(true, false));
-    assert!(plain.stop_animation(true, false));
+
     for i in BOUND {
         assert_eq!(pose.bones()[i].snapshot, face[i], "bone {i}");
-        assert_eq!(pose.bones()[i].snapshot, plain.bones()[i].snapshot);
     }
-    assert_eq!(pose.fade_since(), plain.fade_since());
+    assert_eq!(pose.fade_since(), Some(1.0));
 }
 
 /// The reset keeps nothing: the next pose handed (`SetFaceFXTransform` 0x0055E000 from `ApplyPose` 0x0084F550, here

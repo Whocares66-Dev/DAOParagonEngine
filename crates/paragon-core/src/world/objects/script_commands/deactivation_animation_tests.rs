@@ -51,13 +51,23 @@ fn shown_effect(priority: i32) -> crate::game::effects::EffectData {
     }
 }
 
-/// `EffectsHolder::GetTopEffectAnimationPriority` (0x0079F270) answers the top effect's animation priority
-/// (`GetAnimationPriority` 0x00A65380, its stored +0x38): above 0, SetObjectActive (0x006618B0) skips the clip and
-/// the object goes inactive at once.
+/// SetObjectActive (0x006618B0) plays the clip when GetTopEffectAnimationPriority (0x0079F270)
+/// answers zero. An unanimated effect of type >= 12 has priority zero (0x00A65380).
 #[test]
-fn get_top_effect_animation_priority_0x0079f270_answers_the_tops_priority() {
-    assert!(!deactivation_animated(vec![shown_effect(1)]));
-    assert!(!deactivation_animated(vec![shown_effect(0), shown_effect(5)]));
+fn deactivation_plays_the_clip_only_without_a_higher_priority_animation() {
+    let unanimated = crate::game::effects::EffectData {
+        animation: 0,
+        ..shown_effect(5)
+    };
+    for (name, effects, plays) in [
+        ("empty holder", vec![], true),
+        ("priority zero", vec![shown_effect(0)], true),
+        ("no animation", vec![unanimated], true),
+        ("positive priority", vec![shown_effect(1)], false),
+        ("higher priority second", vec![shown_effect(0), shown_effect(5)], false),
+    ] {
+        assert_eq!(deactivation_animated(effects), plays, "{name}");
+    }
 }
 
 /// A death-duration top answers 999 (0x00A65380, `CMP [ECX+0x28], 6`) whatever priority it stores, even 0, so
@@ -70,24 +80,4 @@ fn get_top_effect_animation_priority_0x0079f270_a_death_top_is_999() {
     };
     assert_eq!(crate::game::effects::animation::animation_priority(&death), 999);
     assert!(!deactivation_animated(vec![death]));
-}
-
-/// With no top effect (`SafePointer::Get` null, `JZ` at 0x0079F287) `GetTopEffectAnimationPriority` (0x0079F270)
-/// answers 0: an effect of priority 0 is no top, and one of a type above the native ones with no animation has
-/// priority 0 whatever it stores (0x00A65380), so SetObjectActive (0x006618B0) plays the animation.
-#[test]
-fn get_top_effect_animation_priority_0x0079f270_answers_0_without_a_top() {
-    assert!(deactivation_animated(vec![shown_effect(0)]));
-    let unanimated = crate::game::effects::EffectData {
-        animation: 0,
-        ..shown_effect(5)
-    };
-    assert!(deactivation_animated(vec![unanimated]));
-}
-
-/// A holder with no effects at all (its list empty, as slot +0x4 giving none, `JZ` at 0x0079F27C) answers 0:
-/// SetObjectActive (0x006618B0) plays the animation.
-#[test]
-fn get_top_effect_animation_priority_0x0079f270_answers_0_with_no_effects() {
-    assert!(deactivation_animated(Vec::new()));
 }

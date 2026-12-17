@@ -1,13 +1,14 @@
 //! Formation slots, offsets and ground placement for walking and jumps.
 
-use super::{ARRIVAL, Ground, SLOTS, WALKING};
+use super::{ARRIVAL, SLOTS, WALKING};
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::creature_update;
 use crate::game::party::selection::{self, controlled};
 use crate::math::{Vec2, Vec3};
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::game::Data;
 use crate::world::objects::placeables;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
@@ -101,17 +102,12 @@ pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
 /// the exe counts for `o` behind `leader`, whoever it is (`slot_raw`). None for the leader itself: the exe answers
 /// false for `param_1 == param_2` (0x00632640's `param_1 != param_2` test,
 /// `CCParty::GetFollowerFormationPositionForControlled` 0x00632BB0 passing the controlled creature).
-pub fn get_follower_would_be_location(
-    game: &mut Game<'_>,
-    o: u32,
-    leader: u32,
-    ground: Option<Ground>,
-) -> Option<Vec3> {
+pub fn get_follower_would_be_location(game: &mut Game<'_>, o: u32, leader: u32) -> Option<Vec3> {
     if o == leader {
         return None;
     }
     let slot = slot_raw(game.world, o, leader); // CALL 0x00631D90 at 0x0063265A
-    would_be_location(game, o, leader, slot, false, ground) // CALL 0x00760810 at 0x00632691
+    would_be_location(game, o, leader, slot, false) // CALL 0x00760810 at 0x00632691
 }
 
 /// How far about the leader `PartyFollow::WouldBeLocation` looks for a safe place for a slot past the formation's last,
@@ -121,13 +117,13 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 /// `PartyFollow::WouldBeLocation` (0x00760810): where `follower`'s slot `slot` (as `GetFollowerSlot` counts it,
 /// compared unsigned with 10 at 0x00760819, so a negative one is past it) puts it about `leader`.
 ///
-/// A slot of the table: `PartyFollow::SlotLocation` (0x007605B0 at 0x007608E9) about the leader's place (+0x120),
-/// turned by its movement direction (+0xAB0), or by its orientation (+0x130) where that direction's length is under
-/// 0.99 (0x007608A1, [`would_be`]); for a follower in an area (its slot 0xA0 at 0x007608D6) on free ground (`ground`),
-/// and for an arrival slot then [`arrival_reach`]. A slot past it: `CCArea::GetSafeLocation` (0x0073E370 at 0x0076092B)
-/// in the leader's area (its slot 0xA0 at 0x00760927) about the leader's place, out to 4 m, for the follower's mover
-/// (`Movement` 0x006A2570 at 0x0076090C), reachable 1, snap 0, creatureCheck 1, from radius 0: the point it writes,
-/// else the leader's place, which `out` was given first (0x00760826-0x0076083D). None for no leader.
+/// A slot of the table: [`slot_location`] (0x007605B0 at 0x007608E9) about the leader's place (+0x120), turned by its
+/// movement direction (+0xAB0), or by its orientation (+0x130) where that direction's length is under 0.99
+/// (0x007608A1), in the follower's area (its slot 0xA0 at 0x007608D6). A slot past it: GetSafeLocation (0x0073E370 at
+/// 0x0076092B, [`safe_place`]) in the leader's area (its slot 0xA0 at 0x00760927) about the leader's place, out to 4
+/// m, for the follower's mover (`Movement` 0x006A2570 at 0x0076090C), reachable 1, snap 0, creatureCheck 1, from
+/// radius 0: the point it writes, else the leader's place, which `out` was given first (0x00760826-0x0076083D). None
+/// for no leader.
 ///
 /// Left:
 /// - 0x00760888, the direction's z in the length test: the host's `Motion::direction` is the way in x and y alone, so
@@ -139,47 +135,26 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 ///   together.
 /// - 0x0076090C, `Movement` of a null follower (an id naming no creature given to GetFollowerWouldBeLocation,
 ///   0x00632640 passing `GetCreatureById`'s answer on): the exe reads +0xA40 of a null pointer there.
-/// - `CCParty::CatchUpMembers` (0x006326C0, [`super::party_after_conversation`]) reaches this through 0x00632640 and keeps
-///   its own call of [`would_be`]: it asks for active members only, whose slots are of the table, and holds no host.
 pub(crate) fn would_be_location(
     game: &mut Game<'_>,
     follower: u32,
     leader: u32,
     slot: i32,
     arrival: bool,
-    ground: Option<Ground>,
 ) -> Option<Vec3> {
-    let leader_at = game.world.place(leader)?.position;
-    match usize::try_from(slot) {
-        Ok(slot) if slot < SLOTS => {
-            let ground = ground.filter(|_| in_area(game.world, follower)); // `movement` tested at 0x0076068E
-            let spot = would_be(game.world, leader, slot, arrival, ground)?;
-            Some(match area_grid(game.world, game.tables, follower) {
-                Some((data, _)) if arrival => arrival_reach(game, data, leader, follower, spot, leader_at),
-                _ => spot,
-            })
-        }
-        _ => Some(
-            area_grid(game.world, game.tables, leader)
-                .and_then(|(data, area)| safe_place(game, data, area, follower, leader_at, 0.0, PAST_SLOTS_SAFE_REACH))
-                .unwrap_or(leader_at),
-        ),
+    let l = game.world.place(leader)?;
+    let (leader_at, facing, leader_area) = (l.position, l.facing(), l.area);
+    if !(0..SLOTS as i32).contains(&slot) {
+        let safe = safe_place(game, leader_area, follower, leader_at, 0.0, PAST_SLOTS_SAFE_REACH);
+        return Some(safe.unwrap_or(leader_at));
     }
-}
-
-/// Where a follower's slot is about `leader` (0x00760810; the offset turned by the leader's yaw and added to its place
-/// is `PartyFollow::SlotOffsetLocation`, 0x00A38A40): the leader's place plus the slot's offset, turned by its way
-/// while it moves, by its facing when it stands; the sides as the party has them; on free ground where the host has it.
-pub(crate) fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: Option<Ground>) -> Option<Vec3> {
-    let l = world.place(leader)?;
-    let moving = world.party_state().motion.get(&leader).map(|m| m.direction);
+    let moving = game.world.party_state().motion.get(&leader).map(|m| m.direction);
     let way = moving
         .filter(|d| d.x.hypot(d.y) >= UNIT)
-        .unwrap_or_else(|| forward(l.facing()));
-    let offset = slot_offset(slot, arrival, world.party_state().follow.swapped);
-    let spot = slot_offset_location(offset, l.position, Vec3::new(way.x, way.y, 0.0));
-    let grid = world.area_grids().get(l.area);
-    Some(ground.and_then(|g| g(grid, spot, l.position)).unwrap_or(spot))
+        .unwrap_or_else(|| forward(facing));
+    let area = game.world.place(follower).map_or(OBJECT_INVALID, |p| p.area); // `GetArea` at 0x007608D6
+    let about = (leader_at, Vec3::new(way.x, way.y, 0.0));
+    Some(slot_location(game, leader, about, slot, follower, area, arrival))
 }
 
 /// `CSSubActionHandler::JumpToObject` (sub-action 32, 0x007A3C80, 0x007A3D26-0x007A3EDF): where
@@ -228,7 +203,7 @@ pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, 
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees
     // made radians by the double at 0x00AF14C0 (`FMUL` at 0x007A3E3F) and rounded to a float (0x007A3E45).
     let degrees = game.world.random_mut().symmetric(360);
-    let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+    let radians = crate::math::angle::degrees_to_radians(degrees as f32);
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at
@@ -265,113 +240,120 @@ const ARRIVAL_SAFE_REACH: f32 = 5.0;
 
 /// `CCCreature::PlaceInPartyFormation` (0x006AA440): `creature`'s place in the arrival formation about `controlled`, or
 /// None (the exe's false, its `out` left as it was) for a creature whose party byte is clear (`InPartyByte` 0x0069F140)
-/// or that is the controlled creature (`IsControlled` 0x006A7D30).
-///
-/// The slot is `CCParty::GetFollowerSlot` (0x00631D90, [`slot_raw`]) of the creature behind `controlled`, and the place
-/// `PartyFollow::SlotLocation` (0x007605B0, arrival 1): the slot's offset of the arrival table (0x00C0D2F0) on the
-/// sides the party has, turned by the bearing of the controlled creature's orientation vector (+0x130,
-/// `SlotOffsetLocation` 0x00A38A40) and added to its place (+0x120). Where the creature is in an area (its slot 0xA0,
-/// `GetArea` 0x00695CD0) the walk grid's steps follow: a spot not free moved to the nearest free one back toward the
-/// controlled creature (`IsFree` 0x00A62A90, `NearestFree` 0x0073E7F0); then, with no straight walk from it to the
-/// controlled creature (`MovementPath::Direct(1, 1)` 0x00A626F0), GetSafeLocation (0x0073E370) about the controlled
-/// creature, from both personal spaces out to 5 m, whose point is taken where it writes one.
+/// or that is the controlled creature (`IsControlled` 0x006A7D30); else its [`slot_location`] with the arrival flag,
+/// for the slot `GetFollowerSlot` (0x00631D90) counts behind `controlled`, about its place (+0x120) and orientation
+/// vector (+0x130), in the creature's own area (its slot 0xA0, `GetArea` 0x00695CD0 at 0x006AA49C).
 pub fn place_in_party_formation(game: &mut Game<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
     let world = &*game.world;
     if !creature_update::party_byte(world, creature) || creature == selection::controlled(world.party_state()) {
         return None;
     }
-    let (leader_at, orientation) = world.place(controlled).map(|l| (l.position, l.orientation))?;
-    // A slot outside the table (none counted, -1) takes the table's last, as `slot_offset` does past it.
-    let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
-    let offset = slot_offset(slot, true, world.party_state().follow.swapped);
-    let mut spot = slot_offset_location(offset, leader_at, orientation);
-    let Some((data, area)) = area_grid(world, game.tables, creature) else {
-        return Some(spot); // slot 0xA0 at 0x006AA49C
-    };
-    if let Some(free) = data.free_formation_spot(world.area_grids().get(area), spot, leader_at) {
-        spot = free; // CALL 0x00A62A90 at 0x007606BC, 0x0073E7F0 at 0x00760703
-    }
-    Some(arrival_reach(game, data, controlled, creature, spot, leader_at))
+    let (at, dir) = world.place(controlled).map(|l| (l.position, l.orientation))?;
+    let area = world.place(creature).map_or(OBJECT_INVALID, |p| p.area);
+    let slot = slot_raw(world, creature, controlled);
+    Some(slot_location(game, controlled, (at, dir), slot, creature, area, true))
 }
 
-/// `PartyFollow::SlotLocation` (0x007605B0)'s `movement` (tested at 0x0076068E): the host's walk grid for a follower in
-/// an area (its slot 0xA0, `GetArea` 0x00695CD0, as `WouldBeLocation` passes it at 0x007608D6 and
-/// `PlaceInPartyFormation` at 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then
-/// stays where its offset puts it (`JZ 0x007607D2` at 0x00760699).
-fn area_grid<'t>(world: &World, tables: &'t dyn Data, follower: u32) -> Option<(&'t dyn Data, u32)> {
-    world
-        .place(follower)
-        .filter(|p| world.get(p.area).is_some())
-        .map(|p| (tables, p.area))
-}
+/// How far `PartyFollow::SlotLocation` lets NearestFree look for free ground back toward the leader, metres (its 2.0,
+/// PartyFollow.cpp's `NearestFree(&position, &direction, 2.0f, path, 0, out)`, the call at 0x00760703).
+const FREE_GROUND_REACH: f32 = 2.0;
 
-/// Whether `o` stands in an area (its slot 0xA0, `GetArea` 0x00695CD0, answering an area that exists).
-fn in_area(world: &World, o: u32) -> bool {
-    world.place(o).is_some_and(|p| world.get(p.area).is_some())
-}
-
-/// `CCArea::GetSafeLocation` (0x0073E370) about `at` in `data`'s grid for `follower`'s mover (reachable 1, snap 0,
-/// creatureCheck 1), from radius `min` out to `max`: the point it writes, found or where the search stopped; none where
-/// it writes nothing.
-fn safe_place(
-    game: &Game<'_>,
-    data: &dyn Data,
-    area: u32,
-    follower: u32,
-    at: Vec3,
-    min: f32,
-    max: f32,
-) -> Option<Vec3> {
-    let probe = placement::safe_probe(game.world, game.tables, follower, true);
-    match data.safe_search_beyond(game.world.area_grids().get(area), at, min, max, &probe)? {
-        placement::SafeSearch::Found(p) | placement::SafeSearch::Stopped(p) => Some(p),
-        _ => None,
-    }
-}
-
-/// `PartyFollow::SlotLocation` (0x007605B0)'s last step for an arrival slot (arrival 1, 0x00760708), the slot's spot on
-/// free ground already: with no straight walk from `spot` to the leader's place (`MovementPath::Direct(1, 1)`
-/// 0x00A626F0 at 0x00760766, the follower's mover, start `spot` and goal `leader_at`), GetSafeLocation (0x0073E370 at
-/// 0x007607CD) about the leader's place, from both personal spaces (slot 0x9C of the leader at 0x00760792 and of the
-/// follower at 0x007607A4) out to 5 m, whose point is taken where it writes one; else `spot` as it is. `data` is the
-/// follower's [`area_grid`].
+/// `PartyFollow::SlotLocation` (0x007605B0): where `follower`'s slot `slot` (as `CCParty::GetFollowerSlot` 0x00631D90
+/// counts it; one outside the table takes the table's last, as [`slot_offset`] does past it) puts it `about` the
+/// leader's place and way: the slot's offset of the walking table, or of the arrival table (0x00C0D2F0) with `arrival`,
+/// on the sides the party has, turned by the bearing of the way and added to the place ([`slot_offset_location`],
+/// `SlotOffsetLocation` 0x00A38A40). With `area` an area, the walk grid's steps follow, for the follower's own movement
+/// path (its radius, and the area's scene the host's search casts over: [`placement::safe_probe`]): a spot
+/// `MovementPath::IsFree` (0x00A62A90 at 0x007606BC, half the path's radius) finds not free is moved by `NearestFree`
+/// (0x0073E7F0 at 0x00760703) within 2 m toward the leader's place, to the point it writes, found or where it stopped;
+/// then, with `arrival`, [`arrival_reach`]. No area: the offset's spot as it is (`JZ 0x007607D2` at 0x00760699).
+/// `WouldBeLocation` ([`would_be_location`]), `CCParty::MoveGroupTo` ([`super::group_move`]), `PlaceInPartyFormation`
+/// ([`place_in_party_formation`]) and `GameModeLoading::PlaceParty` ([`crate::world::transition::place_party`]) call
+/// it.
 ///
-/// The function's other steps stand where its callers make them: the slot's side and table ([`slot_offset`]), its turn
-/// about the leader ([`slot_offset_location`]) and the free ground (`Data::free_formation_spot`, the [`Ground`] of
-/// [`would_be`]).
+/// The first IsFree uses the follower's area (0x007606A6). NearestFree and
+/// GetSafeLocation use the destination, before the follower changes areas.
+pub(crate) fn slot_location(
+    game: &mut Game<'_>,
+    leader: u32,
+    (at, dir): (Vec3, Vec3),
+    slot: i32,
+    follower: u32,
+    area: u32,
+    arrival: bool,
+) -> Vec3 {
+    let slot = usize::try_from(slot).unwrap_or(SLOTS);
+    let offset = slot_offset(slot, arrival, game.world.party_state().follow.swapped);
+    let mut spot = slot_offset_location(offset, at, dir);
+    if game.world.get(area).is_none() {
+        return spot; // JZ 0x007607D2 at 0x00760699
+    }
+    let free = game
+        .world
+        .walk_grid_of(follower)
+        .is_some_and(|grid| grid.is_free(spot.xy(), placement::movement_radius(game.world, game.tables, follower)));
+    if !free {
+        let grid = game.world.walk_grid(area);
+        let probe = placement::safe_probe_in(game.world, game.tables, follower, area, false);
+        let toward = (at - spot).xy();
+        if let Some(placement::SafeSearch::Found(free) | placement::SafeSearch::Stopped(free)) =
+            game.tables.nearest_free(grid, spot, toward, FREE_GROUND_REACH, &probe)
+        {
+            spot = free; // CALL 0x0073E7F0 at 0x00760703
+        }
+    }
+    if arrival {
+        spot = arrival_reach(game, leader, follower, area, spot, at);
+    }
+    spot
+}
+
+/// Part of `PartyFollow::SlotLocation` (0x007605B0) and `PartyFollow::WouldBeLocation` (0x00760810): their
+/// GetSafeLocation (0x0073E370 at 0x007607CD and 0x0076092B) about `at` in `area`'s grid for `follower`'s mover,
+/// reachable 1, snap 0 (the point keeps its z), creatureCheck 1, from radius `min` out to `max`, into the `out` the
+/// caller keeps: the point it writes, found or where the search stopped; none where it writes nothing.
+fn safe_place(game: &Game<'_>, area: u32, follower: u32, at: Vec3, min: f32, max: f32) -> Option<Vec3> {
+    let probe = placement::safe_probe_in(game.world, game.tables, follower, area, true);
+    let ask = SafeLocationAsk {
+        min_radius: min,
+        max_radius: max,
+        reachable: true,
+        snap: false,
+    };
+    match game
+        .tables
+        .get_safe_location(game.world.area_grids().get(area), at, ask, &probe)?
+    {
+        placement::SafeSearch::Found(p) | placement::SafeSearch::Stopped(p) => Some(p),
+        placement::SafeSearch::Nothing => None,
+    }
+}
+
+/// Part of `PartyFollow::SlotLocation` (0x007605B0), its last step for an arrival slot (arrival 1, 0x00760708), the
+/// slot's spot on free ground already: the follower's path made to walk from `spot` to the leader, the leader its
+/// target (`targetId` := the leader's id, 0x0076074F, which the safe search's creature check passes over), then with no
+/// straight walk (`MovementPath::Direct(1, 1)` 0x00A626F0 at 0x00760766, the follower's mover) GetSafeLocation
+/// (0x0073E370 at 0x007607CD) about the leader's place in `area`, from both personal spaces (slot 0x9C of the leader
+/// at 0x00760792 and of the follower at 0x007607A4) out to 5 m, whose point is taken where it writes one; else `spot`
+/// as it is.
 ///
 /// Left:
-/// - 0x00760786, the minimum radius 0 for a leader `GetCreatureById` (0x005D58C0) does not find: `WouldBeLocation` and
-///   `PlaceInPartyFormation` hold the leader's creature, so only `PlaceParty` (0x006C73C0) with nobody controlled could
-///   give it, and that caller's step is not made (below).
+/// - The path's start, goal and mover written for the test (0x0076071C..0x00760749): the host's straight-walk test is
+///   handed them.
+/// - 0x00760786, the minimum radius 0 for a leader `GetCreatureById` (0x005D58C0) does not find: every caller holds
+///   the leader's creature.
 /// - 0x0076061A, `g_debugPartyFollowFormation` (0x00C371B0): a walking slot's table by a debug switch (the tight tables
 ///   0x00C0D3A0, 0x00C0D450 and 0x00C0D500, or the arrival's). It is 0, the walking table (`JA 0x00760667`), and
 ///   nothing in the game writes it.
-/// - 0x007606BC and 0x00760703, the free ground's mover: `IsFree` and `NearestFree` take the follower's own movement
-///   path, whose radius is half its controller's +4 (0x00A62AA5). The host's search (`Data::free_formation_spot`,
-///   [`Ground`]) is handed no creature and asks with `Mover::default`'s radius, the callback being the one
-///   `WouldBeLocation`'s, `MoveGroupTo`'s and `CatchUpMembers`' ports share.
-/// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::world::transition::place_party` takes the arrival slot's
-///   offset alone and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk
-///   grid.
-pub fn arrival_reach(
-    game: &mut Game<'_>,
-    data: &dyn Data,
-    leader: u32,
-    follower: u32,
-    spot: Vec3,
-    leader_at: Vec3,
-) -> Vec3 {
-    let area = game
-        .world
-        .place(follower)
-        .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
+fn arrival_reach(game: &mut Game<'_>, leader: u32, follower: u32, area: u32, spot: Vec3, leader_at: Vec3) -> Vec3 {
+    game.world.insert_path_target(follower, leader); // 0x0076074F
     let grid = game.world.area_grids().get(area);
     // `MovementPath::Direct(1, 1)` judges the walk by the pathfinder's mover as the last search left it, not the
     // follower's own (`Pathfinding::World::CanWalkStraight` 0x00A46710 reads +0xC4 and +0xC0).
+    let data = game.tables;
     if data.walk_straight(grid, spot, leader_at, game.world.pathfinder_mover()) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
     let away = reach::per_space(game.world, game.tables, leader) + reach::per_space(game.world, game.tables, follower);
-    safe_place(game, data, area, follower, leader_at, away, ARRIVAL_SAFE_REACH).unwrap_or(spot)
+    safe_place(game, area, follower, leader_at, away, ARRIVAL_SAFE_REACH).unwrap_or(spot)
 }

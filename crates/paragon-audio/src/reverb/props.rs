@@ -90,7 +90,7 @@ impl ReverbProps {
 
     /// The preset part-way from `start` to `target` (`ReverbChannelGroup_UpdateFade` 0x005C09A0): every numeric field
     /// `start + (target - start) * progress`, the integers truncated ([`crate::reverb_groups::blend_int`]).
-    pub fn blend(start: &Self, target: &Self, progress: f64) -> Self {
+    pub fn blend(start: &Self, target: &Self, progress: f32) -> Self {
         use crate::reverb_groups::blend;
         use crate::reverb_groups::blend_int;
         let p = progress.clamp(0.0, 1.0);
@@ -122,7 +122,7 @@ impl Default for ReverbProps {
 
 /// Millibels to a linear amplitude: `10^(mB / 2000)`.
 pub fn millibels_to_gain(mb: i32) -> f32 {
-    10f32.powf(mb as f32 / 2000.0)
+    10f64.powf(f64::from(mb as f32 / 2000.0)) as f32
 }
 
 /// What a reverb effect is built from: the I3DL2 mapping of [`ReverbProps`] onto a pre-delayed feedback delay network
@@ -186,8 +186,8 @@ impl ReverbDesign {
     /// The loop gain of a delay line of `seconds`, at low and at high frequencies: `10^(-3 d / T60)`.
     pub fn loop_gains(&self, seconds: f32) -> (f32, f32) {
         (
-            10f32.powf(-3.0 * seconds / self.decay),
-            10f32.powf(-3.0 * seconds / self.decay_hf),
+            10f64.powf(f64::from(-3.0 * seconds / self.decay)) as f32,
+            10f64.powf(f64::from(-3.0 * seconds / self.decay_hf)) as f32,
         )
     }
 }

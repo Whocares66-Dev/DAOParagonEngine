@@ -10,7 +10,7 @@
 //!   blocked tick, the walk, the root motion, the movement sounds (audio/creature_sound.rs), the tilt and the look-at;
 //! - [`ClientProjectiles`], the projectiles' flight over the level's rays, the client pass's last call;
 //! - a creature's update's three, at its turn: [`CreatureTwitch`], the idle twitch, at whichever of its two places the
-//!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the approach timer, and the party's
+//!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the party's
 //!   update for the controlled creature, movement/follow.rs); [`CreatureStep`], the host's command step (the combat
 //!   trees a state change asks for, the place a script set, the abilities, the cast filed, the clips a PlayAnimation
 //!   needs, the command carried out, and a 32 begun).
@@ -27,10 +27,7 @@ use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::objects::door::door_blocks_sight;
-use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::object::Object;
-use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
@@ -61,7 +58,7 @@ pub(crate) struct ClientProjectiles;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureTwitch;
 
-/// The host's part of a creature's statue block, run at its turn (after the rings, before the twitch's second place).
+/// The party update at the controlled creature's turn (after the rings, before the twitch's second place).
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureStatue;
 
@@ -97,7 +94,8 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
 /// call (conversation/mode_host.rs). A pause the switch's enters and leaves make is the world's, which the clock
 /// follows at the next frame's head ([`crate::frame::follow_pause`]).
 fn begin(world: &mut World) -> FrameRun {
-    let frame = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
+    let frame = world.resource::<Time<crate::frame::Frame>>();
+    let (frame, frame_seconds) = (frame.elapsed_secs_f64(), frame.delta_secs());
     let (elapsed, seconds) = {
         let time = world.resource::<Time>();
         (time.elapsed_secs_f64(), time.delta_secs())
@@ -109,45 +107,41 @@ fn begin(world: &mut World) -> FrameRun {
             debug!("{line}");
         }
     }
-    crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
+    crate::conversation::mode_host::begin_frame(world, elapsed, seconds, frame_seconds)
+        .expect("the frame head's resources")
 }
 
 /// Storage reused across the script dispatches within and between frames.
 #[derive(Default)]
 pub(crate) struct FrameTrace {
     done: Dispatched,
-    dying: Vec<(u64, u32)>,
-    finished: Vec<(u32, String)>,
 }
 
 /// The level's rooms and sight, as core's parts ask them.
 struct Host<'a> {
-    /// The area's scene where its static physics is loaded (ground.rs `Ground::walk`).
-    ground: Option<&'a crate::movement::ground::Ground>,
-    /// The area's scene whatever it holds, its placeables' shapes alone where the level has no static physics.
+    /// The area's scene whatever it holds (`World::CurrentScene` 0x00648B30), its placeables' shapes alone where the
+    /// level has no static physics.
     scene: Option<&'a crate::movement::ground::Ground>,
     /// The install's tables, used lazily when a sight room-walk crosses a room pair with registered doors.
     install: Option<&'a paragon_assets::Index>,
 }
 
 impl CreatureHost for Host<'_> {
-    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has
-    // no collision.
+    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear with no scene.
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        self.ground.is_none_or(|g| g.views(world, a, b))
+        self.scene.is_none_or(|g| g.views(world, a, b))
     }
-    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room where the level has no collision.
+    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room with no scene.
     fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
-        self.ground
+        self.scene
             .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| g.rooms_seen(world, id))
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
     // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
-    // perceived, and the party tried and failed to reach it for ever). A level with no shapes of its own has the scene
-    // of its placeables alone, which the ray alone is cast through; its rooms are not walked, as before.
+    // perceived, and the party tried and failed to reach it for ever).
     // Door blocking is evaluated lazily against the live `world` only for room pairs that have registered doors.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        match self.ground {
+        match self.scene {
             Some(g) => {
                 let rooms = self.install.and_then(|_| {
                     let area = world.place(world.hero())?.area;
@@ -181,24 +175,18 @@ impl CreatureHost for Host<'_> {
                 };
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
-            None => self.scene.is_none_or(|p| p.sees(world, a, b)),
+            None => true,
         }
     }
 }
 
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
-/// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
-/// events are.
+/// and the level's rooms and sight. Core traces synchronous deaths at dispatch.
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
-    let tracing = world.get_resource::<ScriptTrace>().is_some_and(ScriptTrace::is_enabled);
-    if tracing {
-        rules::rules_mut(world).snapshot_pending_deaths(&mut trace.dying);
-    }
     // The area's scene and install, shared (`Arc`), held for the call.
     let install = crate::world::level::Install::of(world);
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
-        ground: scene.as_ref().and_then(crate::movement::ground::Ground::walk),
         scene: scene.as_ref(),
         install: install.as_deref(),
     };
@@ -209,31 +197,8 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
         debug!("script: {line}");
     }
     let now = world.resource::<WorldClock>().now;
-    if tracing {
-        // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued
-        // ones are.
-        let objects = world.resource::<Objects>();
-        trace.finished.clear();
-        trace.finished.extend(trace.dying.iter().filter_map(|&(_, id)| {
-            let entity = objects.entity(id);
-            if entity.is_some_and(|e| world.get::<PendingDeath>(e).is_some()) {
-                return None;
-            }
-            let script = entity
-                .and_then(|e| world.get::<ScriptState>(e))
-                .map_or_default(|state| state.script.clone());
-            Some((id, script))
-        }));
-        let mut lines = world.get_resource_mut::<ScriptTrace>();
-        if let Some(lines) = lines.as_deref_mut() {
-            for (id, script) in trace.finished.drain(..) {
-                lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
-            }
-        }
-        trace_ran(lines.as_deref_mut(), now, trace.done.ran.drain(..));
-    } else {
-        trace_ran(None, now, trace.done.ran.drain(..));
-    }
+    let mut lines = world.get_resource_mut::<ScriptTrace>();
+    trace_ran(lines.as_deref_mut(), now, trace.done.ran.drain(..));
     part
 }
 
@@ -302,6 +267,33 @@ pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FrameUpdate (0x005D7560) passes the frame timer's step to GameModeController::Update
+    /// (0x00641F90). GameModeExplore::Update (0x00712F90) fades colour even while paused.
+    #[test]
+    fn ecs_proof_paused_explore_colour_fade_uses_frame_delta() {
+        let mut made = paragon_core::world::World::default();
+        made.set_paused(true, false);
+        made.frame_effects_mut().set_colour_fade(1.0);
+        made.frame_effects_mut().explore_colour_fade(2.0);
+        let mut frame = Time::<crate::frame::Frame>::default();
+        frame.advance_by(std::time::Duration::from_millis(250));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.init_resource::<Time>()
+            .insert_resource(frame)
+            .init_resource::<crate::scripting::ScriptCache>()
+            .insert_resource(crate::world::level::Install(index.into()))
+            .init_schedule(FrameSwitched)
+            .init_schedule(ClientPass)
+            .init_schedule(ClientProjectiles)
+            .add_systems(Update, world_frame);
+        app.update();
+        let world = rules::rules(app.world());
+        assert!(world.paused());
+        assert_eq!(world.frame_effects().colour_fade(), 0.875);
+    }
 
     #[test]
     fn movement_sees_released_walkers_in_the_same_pass() {

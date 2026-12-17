@@ -111,14 +111,18 @@ impl LightSim {
 
 /// A clip channel's value on the point lights of `item`, every copy of it: an item that is no point light has no
 /// `LightSim`, so its tags 24 and 25 drive nothing (only `ObjectNodePointLight::GetExportValue`, 0x0053C890, maps
-/// them).
-pub fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value: [f32; 4]) {
-    if !matches!(parameter, tag::LIGHT_COLOUR | tag::LIGHT_RADIUS) {
-        return;
-    }
+/// them). Answers whether a copy's value changed, bit for bit, for the host to write the lights' nodes again.
+pub fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value: [f32; 4]) -> bool {
+    let mut changed = false;
     for l in lights.iter_mut().filter(|l| l.item == item) {
+        changed |= match parameter {
+            tag::LIGHT_COLOUR => l.colour.map(f32::to_bits) != value.map(f32::to_bits),
+            tag::LIGHT_RADIUS => l.radius.to_bits() != value[0].to_bits(),
+            _ => return false,
+        };
         l.get_export_value(parameter, value);
     }
+    changed
 }
 
 #[cfg(test)]
@@ -138,13 +142,29 @@ mod tests {
         }
     }
 
-    /// `GetExportValue` (0x0053C890): tag 24 is the colour, 25 the radius, any other the node's own, leaving the light;
-    /// a channel drives every copy of its item's light and no other item's.
+    /// Point-light channels (0x0053C890) as used by the VFX player.
+    #[test]
+    fn light_channels_accept_only_colour_and_radius() {
+        let mut light = sim(0);
+        assert!(light.get_export_value(25, [7.0, 8.0, 9.0, 10.0]));
+        assert_eq!((light.radius, light.colour), (7.0, [1.0; 4]));
+        assert!(light.get_export_value(24, [0.1, 0.2, 0.3, 0.4]));
+        assert!(!light.get_export_value(1, [9.0; 4]));
+        assert_eq!((light.radius, light.colour), (7.0, [0.1, 0.2, 0.3, 0.4]));
+    }
+
+    /// `GetExportValue` (0x0053C890) by `drive_lights`: a channel drives every copy of its item's light and no other
+    /// item's, and answers whether a value changed.
     #[test]
     fn a_clips_channel_drives_its_items_light_colour_and_radius() {
         let mut lights = [sim(0), sim(0), sim(1)];
-        drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]);
-        drive_lights(&mut lights, 0, tag::LIGHT_COLOUR, [0.1, 0.2, 0.3, 0.4]);
+        assert!(drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]));
+        assert!(
+            !drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]),
+            "unchanged"
+        );
+        assert!(drive_lights(&mut lights, 0, tag::LIGHT_COLOUR, [0.1, 0.2, 0.3, 0.4]));
+        assert!(!drive_lights(&mut lights, 0, 1, [9.0; 4]), "another tag is the node's");
         assert!(!lights[0].get_export_value(1, [9.0; 4]), "another tag is the node's");
         for light in &lights[..2] {
             assert_eq!((light.radius, light.colour), (7.0, [0.1, 0.2, 0.3, 0.4]));

@@ -12,12 +12,17 @@ use crate::world::World;
 fn play_cutscene_0x00651240_changes_nothing() {
     let (mut w, _) = crate::test_support::world();
     let hero = w.hero();
-    let before = format!("{:?}", w.interface());
+    let before = w.game_mode_controller().mode();
+    let interface = format!("{:?}", w.interface());
     assert_eq!(
         crate::test_support::call(&mut w, hero, PLAY_CUTSCENE, &[Value::Object(hero)]),
         []
     );
-    assert_eq!(format!("{:?}", w.interface()), before);
+    assert_eq!(format!("{:?}", w.interface()), interface);
+    assert_eq!(w.game_mode_controller().mode(), before);
+    assert!(!w.game_mode_controller().request_waiting());
+    assert!(w.interface().movies.is_empty());
+    assert!(w.interface().gui_shown.is_empty());
 }
 
 /// PlayCutscene: a failed pop (EAX 0) gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651258-0x00651261 the value -0x27F
@@ -34,29 +39,21 @@ fn play_cutscene_0x00651240_fails_the_script_on_an_empty_stack() {
 /// PlayMovie (0x0065ECB0): the popped name passed as given to ForScript_PlayMovie (CALL 0x006DC680 at 0x0065ED44),
 /// which queues a non-empty name (0x006DC6B3) and files mode 10 unforced (0x006DC6D0), not switched in the call.
 #[test]
-fn play_movie_0x0065ecb0_queues_the_name_and_files_the_movie_mode() {
-    let mut w = World::default();
-    let before = w.game_mode_controller().mode();
-    let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
-    assert!(result.is_ok());
-    assert_eq!(w.interface().movies, ["Intro.bik"]);
-    assert_eq!(w.game_mode_controller().mode(), before);
-    assert!(w.game_mode_controller().request_waiting());
-    assert!(w.interface().movie.active);
-    w.tick(1.0);
-    assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
-}
-
-/// An empty name queues nothing (`JBE` at 0x006DC6B7) but still files mode 10 (0x006DC6D0).
-#[test]
-fn play_movie_0x0065ecb0_files_the_mode_for_an_empty_name() {
-    let mut w = World::default();
-    let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("".into())]);
-    assert!(result.is_ok());
-    assert!(w.interface().movies.is_empty());
-    assert!(w.game_mode_controller().request_waiting());
-    w.tick(1.0);
-    assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
+fn play_movie_requests_movie_mode_even_without_a_name() {
+    for (name, queued) in [("Intro.bik", &["Intro.bik"][..]), ("", &[])] {
+        let mut w = World::default();
+        let before = w.game_mode_controller().mode();
+        let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface().movies, queued);
+        assert_eq!(w.game_mode_controller().mode(), before);
+        assert!(w.game_mode_controller().request_waiting());
+        if !name.is_empty() {
+            assert!(w.interface().movie.active);
+        }
+        w.tick(1.0);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
+    }
 }
 
 /// `GameModeMovie::QueueMovie` (0x006DC660): each name is appended behind the ones before (push_back, 0x006DC674),
@@ -117,7 +114,7 @@ fn play_movie_0x006dc680_sets_the_not_finished_byte() {
     w.tick(1.0);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     assert!(w.interface().movie.active, "still playing: only Finish clears it");
-    w.interface_mut().movie.finish();
+    w.finish_movie();
     assert!(!w.interface().movie.active);
 }
 

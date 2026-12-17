@@ -208,15 +208,15 @@ pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
 pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
 
-/// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
+/// `CCObject::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
 /// step `step_ms`. A code within [`TOLERANCE`] (the double at 0x00AE09B0) of -2.0 (the double at 0x00AF2660) fades over
 /// 0x14 per cent of the step; one within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at
 /// 0x0069504C); any other code over 0x14 per cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a
 /// hundred the exe makes as `imul 0x51EB851F; sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as
 /// Rust's does.
 pub fn blend_length(step_ms: i32, code: f32) -> i32 {
-    let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= TOLERANCE;
-    // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
+    let near = |c: f32| (code - c).abs() <= TOLERANCE;
+    // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `CCObject::BlendLength` (0x00694FE0).
     let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
         0x5
     } else {
@@ -235,40 +235,6 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
     } else {
         crate::game::combat::ability::AbilityRow::read(data, first)
             .map_or_default(|r| vec![r.conjure_anim, r.cast_anim])
-    }
-}
-
-/// The lengths in milliseconds of the clips of a death's row and what its `TransitionTo`s lead on to (up to six rows),
-/// for `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4): `seconds` is a row's clip length, none
-/// for a row the creature has no clip for.
-pub fn death_chain_lengths(
-    data: &dyn Data,
-    shown: i32,
-    mut seconds: impl FnMut(i32) -> Option<f32>,
-) -> HashMap<i32, i32> {
-    let mut lengths = HashMap::new();
-    let mut at = shown;
-    for _ in 0..6 {
-        if let Some(seconds) = seconds(at) {
-            lengths.insert(at, (seconds * 1000.0) as i32);
-        }
-        at = row_transition(data, at);
-        if at <= 0 {
-            break;
-        }
-    }
-    lengths
-}
-
-/// A death clip's hand-over: its row's TransitionTo, the dead loop (3) where there is none. Not Done's own: a death row
-/// is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0, 0x00694E90: weight 0, the clip stopped,
-/// nothing played). The dead loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib
-/// COMBAT.md). INFERRED: the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead
-/// (0x007A47D3), the lead set at runtime.
-pub fn death_transition(data: &dyn Data, row: i32) -> i32 {
-    match row_transition(data, row) {
-        0 => DEAD,
-        n => n,
     }
 }
 

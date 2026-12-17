@@ -46,11 +46,11 @@ pub fn area_layout_load_sunlight_color_char(sunlight: [f32; 4], stored: Option<[
     stored.unwrap_or(sunlight)
 }
 
-/// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the area's room list holds
+/// `IAreaLayout::RoomAt` (0x005D1E00): the first hit the area's room list holds
 /// (`GetRoomById` 0x005CFAF0 over the rooms or chunks its load made, [`build_room_masks`]' keys), else the layout chunk
 /// (`GetLayoutChunk` 0x005CA100). A level whose list is empty has every point in the layout chunk.
-pub fn room_from_hits(hits: &[i32], known: &dyn Fn(i32) -> bool) -> i32 {
-    hits.iter().copied().find(|room| known(*room)).unwrap_or(LAYOUT_CHUNK)
+pub fn room_from_hits(hits: impl IntoIterator<Item = i32>, known: impl Fn(i32) -> bool) -> i32 {
+    hits.into_iter().find(|room| known(*room)).unwrap_or(LAYOUT_CHUNK)
 }
 
 /// A set of up to 128 rooms (`RoomMask`: four u32, bit `index` of the whole). An area holds rooms numbered from 0; an

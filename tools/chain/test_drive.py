@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import drive
@@ -78,32 +79,27 @@ class Kinds(unittest.TestCase):
 
     def test_a_kind_the_driver_cannot_run_is_refused(self):
         skill = "---\nname: x-pipeline\ndriver:\n  agents: pair_judge\n---\n## Stage: port\ntext\n"
-        with mock.patch.object(drive, "skill_text", return_value=skill), self.assertRaises(SystemExit):
+        with mock.patch.dict(drive.SKILLS, {"x-pipeline": skill}), self.assertRaises(SystemExit):
             drive.kind("x")
-
-    def test_the_principles_are_the_shared_skills(self):
-        p = drive.principles()
-        self.assertTrue(p.startswith("# The principles"))
-        self.assertIn("14. **Only the keeper changes what counts as an error", p)
-        self.assertNotIn("# The driver", p)
 
 
 class Mcp(unittest.TestCase):
-    def test_a_kinds_servers_are_cut_from_the_projects_mcp_json(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = drive.port.mcp_config(["ghilana"], os.path.join(d, "x.mcp.json"))
-            self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghilana"])
+    def test_only_requested_servers_are_configured_once(self):
+        cases = [(["ghilana"], "ghilana"), (["ghidra-dao/get_code", "ghidra-dao/xrefs"], "ghidra-dao")]
+        project = json.loads((Path(drive.REPO) / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+        for entries, server in cases:
+            with self.subTest(entries=entries), tempfile.TemporaryDirectory() as d:
+                path = drive.port.mcp_config(entries, os.path.join(d, "x.mcp.json"))
+                configured = json.loads(Path(path).read_text(encoding="utf-8"))["mcpServers"]
+                self.assertEqual(list(configured), [server])
+                # Do not dump project server settings into a failed test log.
+                self.assertTrue(configured[server] == project[server], "preserve the project's server settings")
 
     def test_the_issue_kind_reads_the_game_through_ghilana_and_the_exe_through_ghidras_read_tools_alone(self):
         allowed = drive.port.mcp_allowed(drive.kind("issue")["mcp"])
         self.assertIn("mcp__ghilana", allowed)
         self.assertIn("mcp__ghidra-dao__get_code", allowed)
         self.assertFalse([a for a in allowed if a.startswith("mcp__ghidra-dao") and ("rename" in a or "patch" in a or a == "mcp__ghidra-dao")])
-
-    def test_a_tool_entry_brings_its_server_once(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = drive.port.mcp_config(["ghidra-dao/get_code", "ghidra-dao/xrefs"], os.path.join(d, "x.mcp.json"))
-            self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghidra-dao"])
 
 
 class OneCommit(unittest.TestCase):
@@ -112,17 +108,23 @@ class OneCommit(unittest.TestCase):
         first = drive.skill_text("issue-pipeline")
         with mock.patch.dict(drive.SKILLS, {}, clear=True), mock.patch.object(drive, "skill_text") as read:
             read.return_value = first
-            k = drive.kind("issue")
+            self.assertEqual(drive.kind("issue")["model"], "opus")
             read.return_value = first.replace("model: opus", "model: haiku")
-            self.assertEqual(drive.kind("issue")["model"], k["model"])
+            self.assertEqual(drive.kind("issue")["model"], "opus")
             drive.kind("issue")
             self.assertEqual(read.call_count, 1)
 
 
 class Bash(unittest.TestCase):
-    def test_the_gate_runs_under_gits_bash_not_windows_own(self):
-        self.assertTrue(os.path.isabs(drive.BASH))
-        self.assertNotIn("system32", drive.BASH.lower())
+    def test_gate_commands_use_an_absolute_bash_path_outside_windows_system32(self):
+        for run, mode in ((drive.cheap, "cheap"), (drive.check, "check")):
+            with self.subTest(mode=mode), mock.patch.object(drive, "sh") as sh:
+                run("wt", {"CARGO_TARGET_DIR": "target"})
+                bash, script, *args = sh.call_args.args
+                self.assertTrue(os.path.isabs(bash))
+                self.assertIn(os.path.basename(bash).lower(), ("bash", "bash.exe"))
+                self.assertNotIn("system32", bash.lower())
+                self.assertEqual([script, *args], ["wt/tools/chain/gate.sh", mode, "wt", "target"])
 
 
 class Batching(Records):
@@ -131,34 +133,30 @@ class Batching(Records):
         self.assertEqual(drive.batches(todo, 2), [["a", "c"], ["d"], ["b", "e"]])
 
     @staticmethod
-    def pieces(*names_and_files):
-        files = {n: set(f) for n, f in names_and_files}
-        return [{"kind": "issue", "items": [n]} for n, _ in names_and_files], lambda b: set().union(*(files[i] for i in b["items"]))
+    def pieces(paths):
+        files = dict(zip("abcd", paths))
+        return [{"kind": "issue", "items": [name]} for name in files], lambda b: {files[i] for i in b["items"]}
 
-    def test_disjoint_pieces_fill_one_batch_when_taken(self):
-        """Disjoint items share a batch's one check: 18 of 25 checked batches had held one fixed item."""
-        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]))
-        self.assertEqual(drive.take(waiting, set(), files, 4)["items"], ["a", "b"])
-        self.assertEqual(waiting, [])
+    def test_free_pieces_fill_a_batch_in_order_up_to_the_size_limit(self):
+        # A shared file holds only its own piece back, even when several pieces fit one batch.
+        cases = [
+            (["x.rs", "y.rs"], set(), 4, ["a", "b"], []),
+            (["tree.rs", "anim.rs", "world.rs", "vfx.rs"], {"tree.rs", "world.rs"}, 4, ["b", "d"], [["a"], ["c"]]),
+            (["x.rs", "y.rs", "z.rs"], set(), 2, ["a", "b"], [["c"]]),
+        ]
+        for paths, working, size, selected, remaining in cases:
+            with self.subTest(paths=paths, working=working, size=size):
+                waiting, files = self.pieces(paths)
+                self.assertEqual(drive.take(waiting, working, files, size)["items"], selected)
+                self.assertEqual([w["items"] for w in waiting], remaining)
 
-    def test_a_piece_that_meets_the_work_waits_alone_and_the_free_ones_go(self):
-        """The rerun's case: four lone items filled into one batch waited whole on one shared file."""
-        waiting, files = self.pieces(("a", ["tree.rs"]), ("b", ["anim.rs"]), ("c", ["world.rs"]), ("d", ["vfx.rs"]))
-        taken = drive.take(waiting, {"tree.rs", "world.rs"}, files, 4)
-        self.assertEqual(taken["items"], ["b", "d"])
-        self.assertEqual([w["items"] for w in waiting], [["a"], ["c"]])
-
-    def test_a_fill_stops_at_the_batch_size(self):
-        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]), ("c", ["z.rs"]))
-        self.assertEqual(drive.take(waiting, set(), files, 2)["items"], ["a", "b"])
-        self.assertEqual([w["items"] for w in waiting], [["c"]])
-
+    @mock.patch.object(port, "FINDINGS", 800)
     def test_a_long_report_keeps_its_head_and_its_tail(self):
-        report = "FAIL lint\n" + "x" * (drive.port.FINDINGS * 2) + "\ntest a::b ... FAILED"
+        report = "FAIL lint\n" + "x" * 1_600 + "\ntest a::b ... FAILED"
         cut = drive.findings(report)
         self.assertTrue(cut.startswith("FAIL lint"))
         self.assertTrue(cut.endswith("test a::b ... FAILED"))
-        self.assertLess(len(cut), drive.port.FINDINGS + 200)
+        self.assertLess(len(cut), 1_000)
         self.assertEqual(drive.findings("FAIL lint"), "FAIL lint")
 
     def test_batches_of_items_naming_no_file_do_not_wait_on_each_other(self):
@@ -170,14 +168,14 @@ class Batching(Records):
         self.assertIn("x.rs", two)
 
     def test_a_batch_waits_while_a_running_batch_has_one_of_its_files(self):
-        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]))
+        waiting, files = self.pieces(["x.rs", "y.rs"])
         self.assertEqual(drive.take(waiting, {"x.rs"}, files)["items"], ["b"])
         self.assertEqual([w["items"] for w in waiting], [["a"]])
         self.assertIsNone(drive.take(waiting, {"x.rs"}, files))
 
 
 class Verdicts(Records):
-    def work(self, answers, made="abc123"):
+    def work(self, answers, made="abc123", issue="497"):
         """The item through its stages with these answers; (its record, the prompts, the patched calls)."""
         prompts, sessions = [], []
 
@@ -186,7 +184,7 @@ class Verdicts(Records):
             sessions.append(session)
             return answers.pop(0), 0.5, 3, 1.0, "s1"
 
-        it = self.gathered("497")
+        it = self.gathered(issue)
         with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "discard") as discard, \
                 mock.patch.object(drive, "commit_item", return_value=made) as commit, \
                 mock.patch.object(drive, "files_of", return_value=["crates/paragon/src/input/camera.rs"]), \
@@ -194,19 +192,28 @@ class Verdicts(Records):
             rec = drive.work(it, drive.kind("issue"), "wt", {})
         return rec, prompts, sessions, discard, commit, record
 
-    def test_close_ends_the_item_and_records_it_at_once(self):
-        rec, prompts, _, discard, commit, record = self.work([answer("close", "fixed by 639a7e06")])
-        self.assertEqual((rec["state"], rec["verdict"], rec["summary"]), ("verdict", "close", "fixed by 639a7e06"))
-        discard.assert_called_once()
-        commit.assert_not_called()
-        record.assert_called_once()
-        self.assertEqual(len(prompts), 1)
+    def test_terminal_verdicts_discard_edits_and_record_the_reason_or_question(self):
+        cases = [
+            ("close", "fixed by 639a7e06", ""),
+            ("keep", "a vanilla bug kept for parity", ""),
+            ("user", "the original hits twice", "Keep vanilla's double hit?"),
+        ]
+        for issue, (verdict, summary, question) in enumerate(cases, 497):
+            with self.subTest(verdict=verdict):
+                rec, prompts, _, discard, commit, record = self.work(
+                    [answer(verdict, summary, question)], issue=str(issue))
+                self.assertEqual((rec["state"], rec["verdict"]), ("verdict", verdict))
+                self.assertEqual((rec["summary"], rec["question"]), (summary, question))
+                discard.assert_called_once()
+                commit.assert_not_called()
+                record.assert_called_once()
+                self.assertEqual(len(prompts), 1)
 
     def test_a_cut_short_stage_finishes_once_in_the_same_session_its_edits_kept(self):
         cut = {"verdict": "", "summary": "no answer (exit 1)", "question": "", "commit": ""}
         rec, prompts, sessions, discard, commit, _ = self.work([cut, answer("fixed", commit="The fix")])
         self.assertEqual(rec["state"], "written")
-        self.assertTrue(prompts[1].startswith(drive.FINISH))
+        self.assertIn("Your edits are in the worktree", prompts[1])
         self.assertEqual(sessions[1], "s1")
         discard.assert_not_called()
 
@@ -217,16 +224,20 @@ class Verdicts(Records):
         discard.assert_called_once()
 
     def test_an_agents_subject_a_little_over_120_is_kept_not_replaced_by_the_summary(self):
-        line = "Chunk viewer registration ledgered as covered by ChunkOrigin::copy_focus; SetViewer's jump never fires"
-        s = drive.subject({"commit": line, "summary": "Cause: the ledger row said so."}, {"payload": "466"}, drive.kind("issue"))
-        self.assertEqual(s, line + " (#466)")
+        short = "Chunk viewer registration ledgered as covered by ChunkOrigin::copy_focus; SetViewer's jump never fires"
+        for line in (short, short + " when the viewer is already active"):
+            with self.subTest(line=line):
+                subject = drive.subject({"commit": line, "summary": "Cause: the ledger row said so."},
+                                        {"payload": "466"}, drive.kind("issue"))
+                self.assertEqual(subject, line + " (#466)")
 
     def test_the_writers_end_sends_its_whole_report_back_before_the_commit(self):
         self.cheap.side_effect = [(1, "FAIL lint (1 s)\ncrates/x.rs:3 GUESS"), (0, "ALL PASS")]
         rec, prompts, sessions, _, commit, _ = self.work(
             [answer("fixed", "the cause", commit="The first try"), answer("fixed", "the cause, the lint's word gone", commit="The cause read from the exe")])
         self.assertEqual(rec["state"], "written")
-        self.assertTrue(prompts[1].startswith(drive.WRITER.split("{")[0]))
+        self.assertIn("Fix every finding", prompts[1])
+        self.assertIn("FAIL lint (1 s)", prompts[1])
         self.assertIn("crates/x.rs:3 GUESS", prompts[1])
         self.assertEqual(sessions[1], "s1")
         self.assertEqual(self.cheap.call_count, 2)
@@ -238,18 +249,6 @@ class Verdicts(Records):
         self.assertEqual((self.cheap.call_count, len(prompts)), (3, 3))
         commit.assert_called_once()  # the batch's check takes it from there
 
-    def test_keep_records_at_once_and_asks_no_one(self):
-        rec, _, _, discard, commit, record = self.work([answer("keep", "a vanilla bug kept for parity")])
-        self.assertEqual((rec["verdict"], rec["question"]), ("keep", ""))
-        discard.assert_called_once()
-        commit.assert_not_called()
-        record.assert_called_once()
-
-    def test_user_keeps_the_question_for_the_user(self):
-        rec, _, _, _, _, record = self.work([answer("user", question="Keep vanilla's double hit?")])
-        self.assertEqual((rec["verdict"], rec["question"]), ("user", "Keep vanilla's double hit?"))
-        record.assert_called_once()
-
     def test_next_goes_on_in_the_same_session_and_fixed_commits_with_the_items_reference(self):
         rec, prompts, sessions, _, commit, record = self.work(
             [answer("next"), answer("fixed", "the yaw's sign, from the exe", commit="The camera turns by the exe's yaw sign")])
@@ -258,10 +257,12 @@ class Verdicts(Records):
         self.assertTrue(commit.call_args[0][2].startswith("The camera turns by the exe's yaw sign (#497)\n\nthe yaw's sign"))
         self.assertEqual(rec["files"], ["crates/paragon/src/input/camera.rs"])
         self.assertEqual(sessions, [None, "s1"])
-        self.assertIn("# The principles", prompts[0])
+        self.assertTrue(prompts[0].startswith("# The principles"))
+        self.assertIn("Only the keeper changes what counts as an error", prompts[0])
+        self.assertNotIn("# The driver", prompts[0])
         self.assertIn("# Issue #497", prompts[0])
         self.assertNotIn("# The principles", prompts[1])
-        self.assertTrue(prompts[1].startswith(drive.NEXT % "fix"))
+        self.assertIn("next stage on the same item: fix", prompts[1])
         record.assert_not_called()  # a fixed item is recorded once the train has pushed it
 
     def test_fixed_with_no_change_fails(self):
@@ -294,7 +295,7 @@ class Resume(Records):
             rec = drive.work(it, k, "wt", {})
         self.assertEqual(rec["state"], "verdict")
         again, session = prompts[1]
-        self.assertTrue(again.startswith(drive.AGAIN))
+        self.assertIn("do this stage again", again)
         self.assertNotIn("# The principles", again)
         self.assertEqual(session, "s1")
 
@@ -304,24 +305,18 @@ class TwoPhases(Records):
 
     def investigate(self, answers):
         """Each item's first stage through investigate(), with the agent's answer by item: {id: answer}."""
-        self.tools = []
+        self.requests = []
 
         def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
-            self.tools.append(tools)
+            self.requests.append((tools, schema, prompt))
             return answers[os.path.basename(os.path.dirname(log))], 0.5, 3, 1.0, "s-" + os.path.basename(os.path.dirname(log))
 
-        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="wt"),                 mock.patch.object(drive, "discard") as discard, mock.patch.object(drive, "record") as record:
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="wt"), \
+                mock.patch.object(drive, "discard") as discard, mock.patch.object(drive, "record") as record:
             broke = drive.investigate(list(answers), drive.kind("issue"))
         self.assertEqual(broke, [])
         discard.assert_not_called()  # the shared checkout: nothing in it changed, and nothing puts it back
         return record
-
-    def test_an_investigation_reads_only(self):
-        self.gathered("402")
-        self.investigate({"issue-402": answer("close", "fixed by 6e2d42e0")})
-        self.assertNotIn("Edit", self.tools[0])
-        self.assertNotIn("Write", self.tools[0])
-        self.assertIn("Read", self.tools[0])
 
     def test_two_items_whose_investigations_name_a_common_file_are_fixed_in_one_batch(self):
         self.gathered("138", files=["crates/paragon/src/audio/creature_sound.rs"])
@@ -337,11 +332,22 @@ class TwoPhases(Records):
         self.gathered("226", files=["crates/paragon/src/world/level.rs"])
         self.investigate({"issue-226": answer("next")})
         self.assertEqual(drive.load("issue-226")["files"], [])
-        self.assertEqual(drive.batch_files({"items": ["issue-226"]}), {drive.UNKNOWN + "issue-226"})
+        waiting = [{"kind": "issue", "items": ["issue-226"]}]
+        taken = drive.take(waiting, {"crates/paragon/src/world/level.rs"}, drive.batch_files)
+        self.assertEqual(taken["items"], ["issue-226"])
+        # Its own work stays reserved until this slot finishes.
+        self.assertIsNone(drive.take([taken], drive.batch_files(taken), drive.batch_files))
 
-    def test_an_investigations_close_is_recorded_with_no_fix_batch(self):
+    def test_a_read_only_investigation_can_close_and_record_without_a_fix_batch(self):
         self.gathered("402")
         record = self.investigate({"issue-402": answer("close", "fixed by 6e2d42e0")})
+        (tools, schema, prompt), = self.requests
+        self.assertNotIn("Edit", tools)
+        self.assertNotIn("Write", tools)
+        self.assertIn("Read", tools)
+        self.assertEqual(set(json.loads(schema)["required"]), {"verdict", "summary", "question", "commit", "files"})
+        self.assertIn("Answer with `verdict`", prompt)
+        self.assertIn("`files`", prompt)
         rec = drive.load("issue-402")
         self.assertEqual((rec["state"], rec["verdict"]), ("verdict", "close"))
         record.assert_called_once()
@@ -357,10 +363,11 @@ class TwoPhases(Records):
             sessions.append(session)
             return answer("fixed", "the yaw's sign", commit="The camera turns by the exe's yaw sign"), 0.5, 3, 1.0, session
 
-        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "commit_item", return_value="abc"),                 mock.patch.object(drive, "files_of", return_value=["crates/paragon/src/input/camera.rs"]):
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "commit_item", return_value="abc"), \
+                mock.patch.object(drive, "files_of", return_value=["crates/paragon/src/input/camera.rs"]):
             rec = drive.work({"id": "issue-497"}, drive.kind("issue"), "wt", {})
         self.assertEqual((rec["state"], sessions), ("written", ["s-issue-497"]))
-        self.assertTrue(prompts[0].startswith(drive.NEXT % "fix"))
+        self.assertIn("next stage on the same item: fix", prompts[0])
 
 
 class Record(Records):
@@ -372,7 +379,7 @@ class Record(Records):
             rec = drive.record("issue-497", drive.load("issue-497"), drive.kind("issue"))
         result = os.path.join(drive.folder("issue-497"), "result.json")
         self.assertEqual(calls, [(("python", "tools/chain/kinds/issue.py", "record", "497", result), drive.REPO)])
-        self.assertEqual(json.load(open(result, encoding="utf-8")),
+        self.assertEqual(json.loads(Path(result).read_text(encoding="utf-8")),
                          {"verdict": "fixed", "summary": "the sign", "question": "", "commit": "f00d", "checks": ["PASS fmt"],
                           "answer": {}})
         self.assertEqual(rec["state"], "recorded")
@@ -388,14 +395,6 @@ class Record(Records):
 class ReadOnlyKind(Records):
     """A kind that only reads (the not-needed re-read): its own answer schema, its rows to its record, no slot or train."""
 
-    def test_a_kind_gives_its_own_schema_answer_and_tools(self):
-        k = drive.kind("nn-reread")
-        self.assertTrue(k["read_only"])
-        self.assertIn("rows", json.loads(drive.schema(k))["properties"])
-        self.assertIn("`rows`", drive.answer_text(k))
-        self.assertEqual(drive.schema(drive.kind("issue")), drive.SCHEMA)
-        self.assertEqual(drive.answer_text(drive.kind("issue")), drive.ANSWER)
-
     def test_its_item_is_read_once_and_its_rows_reach_the_record(self):
         i = drive.item_id("nn-reread", "S1-001")
         os.makedirs(drive.folder(i))
@@ -410,7 +409,9 @@ class ReadOnlyKind(Records):
             return {"verdict": "keep", "summary": "1 present", "rows": rows}, 0.4, 20, 3.0, "s1"
 
         calls = []
-        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="drive-read"),                 mock.patch.object(drive, "discard") as discard,                 mock.patch.object(drive, "sh", lambda *cmd, cwd=None, **kw: calls.append(cmd) or (0, "S1-001: 1 verdicts")):
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="drive-read"), \
+                mock.patch.object(drive, "discard") as discard, \
+                mock.patch.object(drive, "sh", lambda *cmd, cwd=None, **kw: calls.append(cmd) or (0, "S1-001: 1 verdicts")):
             broke = drive.investigate([i], drive.kind("nn-reread"), width=3)
         self.assertEqual(broke, [])
         discard.assert_not_called()
@@ -422,27 +423,28 @@ class ReadOnlyKind(Records):
         self.assertEqual(drive.load(i)["state"], "recorded")
         result = os.path.join(drive.folder(i), "result.json")
         self.assertEqual(calls, [("python", "tools/chain/kinds/nn_reread.py", "record", "S1-001", result)])
-        self.assertEqual(json.load(open(result, encoding="utf-8"))["answer"]["rows"], rows)
+        self.assertEqual(json.loads(Path(result).read_text(encoding="utf-8"))["answer"]["rows"], rows)
 
     def test_a_run_of_it_takes_no_slot(self):
         self.add("S1-001", kind="nn-reread")
         ran = []
-        with mock.patch.object(drive, "fetch"), mock.patch.object(port, "base"),                 mock.patch.object(drive, "gather", lambda it, k: drive.save(it["id"], {"state": "gathered", "kind": it["kind"],
+        with mock.patch.object(drive, "fetch"), mock.patch.object(port, "base"), \
+                mock.patch.object(drive, "gather", lambda it, k: drive.save(it["id"], {"state": "gathered", "kind": it["kind"],
                                                                                         "payload": it["payload"], "files": []})
-                                  or drive.load(it["id"])),                 mock.patch.object(drive, "investigate", lambda ids, k, width=8: ran.append((ids, width)) or []),                 mock.patch.object(drive, "run_batch") as run_batch, redirect_stdout(io.StringIO()):
+                                  or drive.load(it["id"])), \
+                mock.patch.object(drive, "investigate", lambda ids, k, width=8: ran.append((ids, width)) or []), \
+                mock.patch.object(drive, "run_batch") as run_batch, redirect_stdout(io.StringIO()):
             drive.cmd_run(argparse.Namespace(slots=6, wait=0))
         self.assertEqual(ran, [(["nn-reread-S1-001"], 6)])
         run_batch.assert_not_called()
 
 
 class Findings(unittest.TestCase):
-    def test_a_report_goes_to_the_items_whose_files_it_names(self):
+    def test_findings_go_to_named_owners_or_everyone_if_none_are_named(self):
         recs = {"a": {"files": ["crates/core/src/x.rs"]}, "b": {"files": ["crates/core/src/y.rs"]}}
-        self.assertEqual(drive.owners("error[E0308]\n  --> crates\\core\\src\\y.rs:4:9", recs), ["b"])
-
-    def test_a_report_that_names_none_of_their_files_goes_to_all(self):
-        recs = {"a": {"files": ["crates/core/src/x.rs"]}, "b": {"files": ["crates/core/src/y.rs"]}}
-        self.assertEqual(drive.owners("FAIL PII guard", recs), ["a", "b"])
+        for report, owners in (("error[E0308]\n  --> crates\\core\\src\\y.rs:4:9", ["b"]), ("FAIL PII guard", ["a", "b"])):
+            with self.subTest(report=report):
+                self.assertEqual(drive.owners(report, recs), owners)
 
 
 class Fold(unittest.TestCase):
@@ -464,8 +466,7 @@ class Fold(unittest.TestCase):
             with open(os.path.join(wt, "a.rs"), "a") as f:
                 f.write("fixed\n")
             recs = {"a": {"subject": "item a", "files": ["a.rs"]}, "b": {"subject": "item b", "files": ["b.rs"]}}
-            with mock.patch.object(port, "cargo"):
-                drive.fold(wt, {}, recs)
+            drive.fold(wt, dict(os.environ), recs)
             self.assertEqual([s for _, s in drive.ours(wt)], ["item a", "item b"])
             self.assertEqual(git("show", "HEAD~1:a.rs")[1], "a\nfixed\n")
             self.assertEqual(drive.changed(wt), [])

@@ -14,10 +14,13 @@
 //! It stands for the exe's `PlotManager` (0x6C bytes at `CCParty+0x210`, made by `CCParty::EnsurePlotManager`
 //! 0x0062EBC0): `LoadPlotResources` 0x0075DB80, `Load` 0x0075E300, `WriteToSave` 0x0075CE00, `FindPlot` 0x0075E850,
 //! `GetRootPlotName` 0x0075EE60, `GetRootPlotResRef` 0x0075F160, `HasFlag` 0x0075F640 and the script backends
-//! `GetPlotGuidByResRef` 0x0075CB30 and `GetPlotResRef` 0x0075F070. The exe keeps the entries in a hash map, whose
-//! bucket order is the order of a save's list and of the resref scan; here they are kept in the order they were
-//! entered, and a save's list is compared with the game's as a set. The exe reads the files again for each party; they
-//! never change while the game runs, so a new party here takes the files the first one was given.
+//! `GetPlotGuidByResRef` 0x0075CB30 and `GetPlotResRef` 0x0075F070. The exe keeps the entries in a hash map keyed by
+//! GUID. The save (0x0075CE84) and both resref scans walk its list, as reproduced by
+//! [`crate::world::pool::string_map_order`]. The constructor sets mask and bucket count to 1 (0x0075D12B).
+//! Insert splits a bucket per four existing keys (0x0075D15F), hashes both moved and incoming GUIDs with
+//! `Crc32Wide` (0x0075D26B, 0x0075D470), folds buckets beyond the count (0x0075D486), and compares UTF-16
+//! units within the bucket (0x0075D550). The exe reads the files again for each party. They never change
+//! while the game runs, so a new party here takes the files the first one was given.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,6 +32,8 @@ use crate::world::plots::plot::{FlagKind, PLOT_RESOURCE_EXTENSION, PlotData, Plo
 pub struct PlotManager {
     entries: Vec<PlotEntry>,
     by_guid: HashMap<String, usize>,
+    /// The entries' indices in the map's order.
+    order: Vec<usize>,
 }
 
 /// One plot of the table.
@@ -84,6 +89,7 @@ impl PlotManager {
             self.enter(&plot.guid, PlotSource::File(Arc::clone(&plot)), flags);
             taken.push(plot);
         }
+        self.reindex();
         taken
     }
 
@@ -100,7 +106,7 @@ impl PlotManager {
         self.reindex();
     }
 
-    /// A save's plots back (`PlotManager::Load` 0x0075E300): each saved GUID's words over its entry, found exactly; a
+    /// Part of `PlotManager::Load` (0x0075E300): apply saved words before replaying codex flags. A
     /// GUID the table lacks becomes a save-only plot. A plot the save does not name keeps its file's words.
     pub fn load(&mut self, saved: &[(String, [u32; 4])]) {
         for (guid, words) in saved {
@@ -109,21 +115,22 @@ impl PlotManager {
                 None => self.enter(guid, PlotSource::SaveOnly, StoredFlags(*words)),
             }
         }
+        self.reindex();
     }
 
     /// What a save keeps of the table (`PlotManager::WriteToSave` 0x0075CE00): every entry, touched or not, save-only
     /// ones included, its GUID as held and its four words.
     pub fn write_to_save(&self) -> Vec<(String, [u32; 4])> {
-        self.entries.iter().map(|e| (e.guid.clone(), e.flags.0)).collect()
+        self.entries().map(|e| (e.guid.clone(), e.flags.0)).collect()
     }
 
     /// The plot a key names (`PlotManager::FindPlot` 0x0075E850): the entry whose GUID is the key, exactly; else the
-    /// first plot with a file whose resref is the key, exactly, case included. No case is folded and no "plt_" or
+    /// first plot with a file whose resref is the key, exactly, case included, in the map's order. No case is folded and no "plt_" or
     /// ".plo" taken off.
     pub fn find(&self, key: &str) -> Option<&PlotEntry> {
         match self.by_guid.get(key) {
             Some(&at) => Some(&self.entries[at]),
-            None => self.entries.iter().find(|e| e.plot().is_some_and(|p| p.resref == key)),
+            None => self.entries().find(|e| e.plot().is_some_and(|p| p.resref == key)),
         }
     }
 
@@ -147,14 +154,14 @@ impl PlotManager {
         }
     }
 
-    /// Every plot with a file, in the table's order.
+    /// Every plot with a file, in the map's order.
     pub fn plots(&self) -> impl Iterator<Item = &Arc<PlotData>> {
-        self.entries.iter().filter_map(PlotEntry::plot)
+        self.entries().filter_map(PlotEntry::plot)
     }
 
-    /// Every entry, in the table's order.
+    /// Every entry, in the map's order.
     pub fn entries(&self) -> impl Iterator<Item = &PlotEntry> {
-        self.entries.iter()
+        self.order.iter().map(|&at| &self.entries[at])
     }
 
     /// The GUID of the plot whose resref is the one given, exactly (`GetPlotGuidByResRef` 0x0075CB30, `GetPlotGUID`'s
@@ -203,6 +210,7 @@ impl PlotManager {
         }
     }
 
+    /// The index by GUID and the map's order made again from the entries as they were entered.
     fn reindex(&mut self) {
         self.by_guid = self
             .entries
@@ -210,5 +218,7 @@ impl PlotManager {
             .enumerate()
             .map(|(at, e)| (e.guid.clone(), at))
             .collect();
+        let guids: Vec<String> = self.entries.iter().map(|e| e.guid.clone()).collect();
+        self.order = crate::world::pool::string_map_order(&guids);
     }
 }

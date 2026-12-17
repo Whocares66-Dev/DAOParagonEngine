@@ -90,15 +90,19 @@ pub(in crate::save::capture) fn creature_of(
     Some(SavedCreature {
         plot_giver: Some(standing.map_marker.plot_giver),
         id: Some(id),
-        template: Some(c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone())),
+        template: Some(o.resref.clone()),
         tag: Some(o.tag.clone()),
         position: Some(position),
         orientation: Some(orientation),
         interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
-        event_script: Some(state.script.clone()),
-        name_strref: None,
+        event_script: Some(if state.script_set {
+            state.script.clone()
+        } else {
+            String::new()
+        }),
+        name_strref: o.name.strref.map(|r| r as u32),
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),
         plot: Some(standing.protection.plot),
@@ -116,6 +120,14 @@ pub(in crate::save::capture) fn creature_of(
         time_since_death: Some(c.decay.dead_ms as i32),
         body_bag_id: c.corpse.body_bag,
         stealth: Some(c.concealment.stealth_mode),
+        ghost: Some(c.controller.ghost as u8),
+        is_statue: Some(c.statue.is_statue),
+        treasure_category: Some(c.profile.treasure_category),
+        can_change_equipment: Some(c.gear.can_change_equipment),
+        show_as_ally_on_map: Some(c.ally_marker.show_as_ally_on_map),
+        // The UI does not edit these lists. keep_party_creature retains them by saved object ID.
+        minimized_skill_headers: None,
+        minimized_talent_headers: None,
         items_scaled: Some(c.items_scaled),
         can_level_up: Some(0),
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
@@ -181,11 +193,15 @@ pub(in crate::save::capture) fn creature_of(
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
         plot_items: Some(plot_items),
         money: Some(if pooled { 0 } else { held.purse.money }),
+        // CCCreature::SaveToStruct (0x006B2470) calls Inventory::Save (0x0073FC70) only outside the pool.
+        max_items: (!pooled).then_some(held.purse.max_slots),
+        recipes: (!pooled).then(|| held.recipes.clone()),
         effects: effects_of(effects),
         vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: Vec::new(),
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
         sound_set: Some(paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned()),
+        default_sound_set: world.creature(id).map(|c| c.voice.default_sound_set.clone()),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank
         // (`SaveSchema::AddCreatureCommonFields` 0x006B7A30).
         class_ranks: Some(c.class_ranks.clone()),
@@ -193,8 +209,8 @@ pub(in crate::save::capture) fn creature_of(
         current_command,
         current_subactions,
         tactics: crate::save::savecommand::tactics_of(world, id),
-        // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
-        portrait: None,
+        // The portrait camera rides along as the save had it (the kept records'); one no save gave is the constructed.
+        portrait: Some(paragon_formats::save::SavedPortrait::CONSTRUCTED),
         // The next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn creature's clip
         // set's, out of the world this reads: laid over the record by [`super::LoopingNow`].
         looping_animation: None,

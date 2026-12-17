@@ -81,25 +81,20 @@ pub(crate) fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
     .with_clock(clock())
 }
 
-/// The physics scene the grid's searches ask ([`Scene`]): the area's scene where its static physics is in it
-/// ([`Ground::walk`]). With none, a point's height is the one asked at, the walk line is clear and no sphere touches
-/// anything, as the engine's are with no static physics; the segment ray is cast through the area's scene, its
-/// placeables' shapes alone (`crate::movement::ground::current`: every area has its one physics scene,
-/// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 casting through it), and the ray across a candidate's footprint still
-/// meets the creatures' controllers.
+/// The physics scene the grid's searches ask ([`Scene`]): the area's one scene (`crate::movement::ground::current`,
+/// `World::CurrentScene` 0x00648B30), whatever it holds: on a level with no static physics its placeables' shapes
+/// alone, so a point's height is the one asked at and the walk line meets the placeables alone, as the engine's are.
+/// A missing scene cannot certify a safe placement (0x0067CFA0), but WalkLine still passes (0x006851D0).
 pub struct SceneOf<'a>(pub Option<&'a Ground>);
 
-impl Scene for SceneOf<'_> {
+impl Scene<SafeProbe> for SceneOf<'_> {
     fn ground_height(&self, at: Vec3) -> f32 {
         self.0.map_or(at.z, |g| g.height(at.to_array()))
     }
 
     fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool {
-        let clear = |g: &Ground| g.segment_clear_except_creatures(from.to_array(), to.to_array());
-        match self.0 {
-            Some(ground) => clear(ground),
-            None => crate::movement::ground::current().is_none_or(|g| clear(&g)),
-        }
+        self.0
+            .is_some_and(|g| g.segment_clear_except_creatures(from.to_array(), to.to_array()))
     }
 
     fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool {
@@ -112,7 +107,8 @@ impl Scene for SceneOf<'_> {
     }
 
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        crate::movement::walk::safe_location::ray_clear(self.0, probe, at.to_array())
+        self.0
+            .is_some_and(|ground| crate::movement::walk::safe_location::ray_clear(Some(ground), probe, at.to_array()))
     }
 }
 
@@ -134,6 +130,13 @@ pub(crate) mod tests {
             heights: vec![0; count],
             ..Grid::default()
         })
+    }
+
+    #[test]
+    fn no_scene_cannot_certify_either_placement_ray() {
+        let none = SceneOf(None);
+        assert!(!none.location_ray_clear(&SafeProbe::default(), Vec3::ZERO));
+        assert!(!none.segment_clear_except_creatures(Vec3::ZERO, Vec3::X));
     }
 
     /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: with no scene instance or physics scene (0x0068521C, 0x0068522D)

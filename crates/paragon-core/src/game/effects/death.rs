@@ -69,7 +69,7 @@ pub struct PhysicsReleased {
 }
 
 /// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
-/// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
+/// long after the death effect took it. The deadline uses the world clock so it stays precise in long sessions.
 pub(crate) const DEATH_DELAY: f64 = 2.0;
 
 /// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
@@ -86,32 +86,29 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    if let Some(c) = world.creature_mut(creature)
-        && c.concealment.stealth_mode != 0
-    {
-        c.concealment.stealth_mode = 0;
-    }
     world.tell_on(creature, |entity| DeathNotice { entity });
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
 }
 
-/// A creature's revive hook, the holder's slot 0x7C (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690), from both its
-/// callers (a health change from dead to alive without a SimulateDeath held, 0x006BC586's tail, and a SimulateDeath
-/// removed with no death left, 0x007A09B0): its look-at enabled (`GetLookAt` 0x0069E9D0, `LookAt::Enable` 0x006CAB00 at
-/// 0x006B369D: the host's, called on [`World::look_at`], as the death's `ResetToNeutralNoRestart` left it off);
-/// `PlaceObstacle` (0x006A3BC0 at 0x006B36A4) and `CreatePhysicsController(-1.0, -1.0)` (0x006B1ED0 at 0x006B36BB) the
-/// host's, from state (`CreatureStamp::placed_again`, `placement::has_controller`, which follow the creature's life);
-/// and last the creature's slot 0x154 (the tail jump at 0x006B36CB: `UpdateAILevel` 0x006A53E0), its AI level chosen
-/// again for a living creature.
-pub(crate) fn on_revive(world: &mut World, creature: u32) {
+/// `CCCreature::SEffectsHolder_OnRevive` (0x006B3690), the holder's slot 0x7C, from both its callers (a health change
+/// from dead to alive without a SimulateDeath held, 0x006BC586's tail, and a SimulateDeath removed with no death
+/// left, 0x007A09B0): its look-at enabled (`GetLookAt` 0x0069E9D0, `LookAt::Enable` 0x006CAB00 at 0x006B369D: the
+/// host's, called on [`World::look_at`], as the death's `ResetToNeutralNoRestart` left it off); `PlaceObstacle`
+/// (0x006A3BC0 at 0x006B36A4), the host's, from state (`CreatureStamp::placed_again`); `CreatePhysicsController(-1.0,
+/// -1.0)` (0x006B1ED0 at 0x006B36BB, [`World::create_physics_controller`]): the creature risen where its corpse lay
+/// is moved to the nearest safe place when that spot is not one (another creature stands there, the body was thrown
+/// off the walk mesh); and last the creature's slot 0x154 (the tail jump at 0x006B36CB: `UpdateAILevel` 0x006A53E0),
+/// its AI level chosen again for a living creature.
+pub(crate) fn on_revive(world: &mut World, tables: &dyn crate::world::game::Data, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
     if let Some(look) = world.look_at(creature) {
         look.enable(); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
     }
+    world.create_physics_controller(tables, creature); // CALL 0x006B1ED0 at 0x006B36BB
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 
@@ -140,7 +137,12 @@ pub fn resumes_death_step(world: &World, creature: u32) -> bool {
     world
         .effects(creature)
         .and_then(top_death_effect)
-        .and_then(|effect| super::animation::kept_effect_step(world.orders(creature)?, effect))
+        .and_then(|effect| {
+            super::animation::kept_effect_step(
+                world.orders(creature).filter(|o| o.sub_actions.resumed_effect())?,
+                effect,
+            )
+        })
         .is_some()
 }
 
@@ -235,6 +237,7 @@ fn finish_death(game: &mut Game<'_>, creature: u32, killer: u32) {
     if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::party::selection::on_death(game.world, creature);
         if crate::game::combat::decay::behaviour(game.world, game.tables, creature) != 2 {
+            game.world.destroy_physics_controller(creature);
             game.world.tell_on(creature, |entity| PhysicsReleased { entity });
         }
     }
@@ -507,36 +510,17 @@ pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) 
 }
 
 /// The death command's write of the health (ExecuteEffect, sub-action 51, 0x007AAC10: in its duration type 6 branch,
-/// each update, a creature whose health is above 0 gets slot 0x48 (0x007AB313-0x007AB33B; DAOLib dev/COMBAT.md) written
-/// 0, the flag 0), so a creature the death effect has been applied to reads dead from the command's first update on,
-/// not before, and one the scripts healed meanwhile is brought down again. The write runs the health handler
-/// ([`life::health_changed`](crate::world::creature::life::health_changed): the perception list cleared, the party's
-/// tracking again). Inferred: that the update (0x007AB313) is each `expire_effects`'s, as the command reaches its first
-/// tick in the frame it was queued or the next.
-pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
-    if game
-        .world
-        .get(creature)
-        .is_some_and(|o| o.kind == ObjectType::Placeable)
-    {
-        // A placeable's health is its state's (`World::health_of`): slot 0x124 writes it (0x007AB33B).
-        if game.world.health_of(creature) > 0 {
-            if let Some(p) = game.world.properties_mut(creature) {
-                p.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
-            }
-            if let Some(h) = game.world.placeable_mut(creature) {
-                h.durability.health = 0;
-            }
-        }
-        return;
+/// each update, `if (owner->GetHealth() > 0) owner->SetCurrentHealth(0, 0)`, slots 0x120 and 0x124 at
+/// 0x007AB313-0x007AB33B; DAOLib dev/COMBAT.md), so an object the death effect has been applied to reads dead from the
+/// command's first update on, not before, and one the scripts healed meanwhile is brought down again. The write is the
+/// object's own ([`life::set_current_health`](crate::world::creature::life::set_current_health)): a creature's held
+/// within Health's minimum (an immortal's at 1) with its health handler told, a placeable's with its death's
+/// interactivity and walk patch. Inferred: that the update (0x007AB313) is each `expire_effects`'s, as the command
+/// reaches its first tick in the frame it was queued or the next.
+pub(crate) fn drop_dying_health(game: &mut Game<'_>, object: u32) {
+    if game.world.health_of(object) > 0 {
+        crate::world::creature::life::set_current_health(game, object, 0, false); // 0x007AB33B
     }
-    if game.world.creature_dead(creature) {
-        return;
-    }
-    if let Some(o) = game.world.properties_mut(creature) {
-        o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
-    }
-    crate::world::creature::life::health_changed(game, creature, false, false);
 }
 
 #[cfg(test)]

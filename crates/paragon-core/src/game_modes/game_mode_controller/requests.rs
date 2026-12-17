@@ -6,6 +6,11 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 
+/// `GameModeCutscene::MarkFinished` (0x00691F40) set the cutscene mode finished: its rig's place, orientation and field
+/// of view are set again at once (`CameraRig::hold_pose`), told to the host whose rig it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct CutsceneMarkedFinished;
+
 impl World {
     /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame
     /// by `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
@@ -16,11 +21,19 @@ impl World {
         self.game_mode_controller().runs_world() && !self.world_held() && !self.paused()
     }
 
-    /// A mode asked for (`GameModeController::SetGameMode` 0x006414A0 with no data): the request filed
-    /// ([`super::GameModeController::set_game_mode`]) and, for a base mode that turns saving off, the save proxy's flag
-    /// cleared in the call (`SaveLoadProxy` +0x58 := 0 at 0x006416B6, `PublishSavingEnabled` 0x006CB6F0 at 0x006416C4).
+    /// A request without mode data. The switch happens in the controller's update.
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
-        if self.game_mode_controller_mut().set_game_mode(mode, force, None) {
+        self.request_game_mode(mode, force, None);
+    }
+
+    /// Apply the controller's save proxy write in the same call (0x006416B6).
+    pub(in crate::game_modes) fn request_game_mode(
+        &mut self,
+        mode: GameMode,
+        force: bool,
+        data: Option<crate::gui::ModeData>,
+    ) {
+        if self.game_mode_controller_mut().set_game_mode(mode, force, data) {
             self.interface_mut().saving_flag = false;
         }
     }
@@ -66,13 +79,14 @@ impl World {
         true
     }
 
-    /// `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200), character creation's branch, which the full
-    /// screen's hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run:
+    /// Part of `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200): character creation's branch, which the
+    /// full screen's hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run:
     /// in mode 11 (the test at 0x0060B214), with the save-game object and the hero's folder made
     /// (`SaveGame::CreateCharacterFolder` 0x00645FC0, the JZ at 0x0060B235: `character_folder`), the mode is finished
     /// (`MOV byte ptr [ECX + 0x86], 1` at 0x00719290, the JMP at 0x0060B241), so the controller's next update takes the
-    /// queue first, else the base request (`TakeRequest` 0x00640C60). The paperdoll's portrait made again before it
-    /// (`GameModeCharGen::RefreshPaperdoll` 0x00719490) is the host's. A no-op in any other mode, or where the folder
+    /// queue first, else the base request (`TakeRequest` 0x00640C60). Not ported: the paperdoll's portrait made again
+    /// before it where the creation screen is shown (`GameModeCharGen::RefreshPaperdoll` 0x00719490); creation's
+    /// `CharGenEnd`, which the movie sends as the screen finishes, asks for the same portrait. A no-op in any other mode, or where the folder
     /// was not made. Answers whether the mode was finished.
     pub fn finish_chargen(&mut self, character_folder: bool) -> bool {
         if self.game_mode_controller().current != GameMode::CharGen || !character_folder {
@@ -109,11 +123,7 @@ impl World {
     }
 
     fn insert_forced(&mut self, mode: GameMode, data: crate::gui::ModeData) {
-        self.game_mode_controller_mut().insert_request(crate::gui::ModeRequest {
-            mode,
-            force: true,
-            data: Some(data),
-        });
+        self.request_game_mode(mode, true, Some(data));
     }
 
     /// A conversation asked for (`GameModeController::SetGameMode(4, 1, data)`, 0x006414A0): the request joins the
@@ -185,25 +195,40 @@ impl World {
 
     /// `GameModeDialog::MarkFinished` (0x0068D810): the dialogue mode's finished byte (+0x2BC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x00561A60) answers and the controller's take reads at its next update
-    /// ([`Self::update_game_mode`]); the mode and its conversation stand until then. The function's other act, the
-    /// camera partner's fade set to 1 (`CCObject::SetFade`), is the host's picture. Answers whether the mode is the
-    /// dialogue's: in any other mode there is no such mode object and nothing is set.
+    /// ([`Self::update_game_mode`]); the mode and its conversation stand until then. First the camera partner's fade is
+    /// set to 1 (`CCObject::SetFade` 0x00695060, [`crate::world::objects::scene::set_fade`]). Answers whether the mode
+    /// is the dialogue's: in any other mode there is no such mode object and nothing is set.
     pub fn mark_dialogue_finished(&mut self) -> bool {
         let dialog = self.game_mode_controller().current == GameMode::Dialog;
         if dialog {
+            if let Some(partner) = self.dialogue_camera_partner() {
+                crate::world::objects::scene::set_fade(self, partner, 1.0);
+            }
             self.mode_states_mut().dialog.finished = true;
         }
         dialog
     }
 
+    /// `GameModeDialog::GetCameraPartner` (0x0068D270) as the dialogue mode asks it: the party member the shot is taken
+    /// past ([`crate::game_modes::staging::partner_is`] of the controlled creature, the mode's owner and the hero), none
+    /// where that is no creature (the creature cast).
+    pub fn dialogue_camera_partner(&self) -> Option<u32> {
+        let controlled = crate::game::party::selection::controlled(self.party_state());
+        let owner = self.mode_states().dialog.owner.unwrap_or(OBJECT_INVALID);
+        let partner = crate::game_modes::staging::partner_is(controlled, owner, self.hero(), OBJECT_INVALID);
+        crate::game::combat::is_creature(self, partner).then_some(partner)
+    }
+
     /// `GameModeCutscene::MarkFinished` (0x00691F40): the cutscene mode's finished byte (+0xCC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x006922D0) answers, so the controller's next update takes the queue first, else the
     /// base request (`TakeRequest` 0x00640C60); the mode stands until then, and its leave (0x00692450) runs the cut's
-    /// end script ([`super::FrameHost::end_cutscene`]). The camera pose the function stores into the rig is the host's.
-    /// Answers whether the mode is the cutscene's: in any other mode nothing is set.
+    /// end script ([`super::FrameHost::end_cutscene`]). The rig's pose set again at once (0x00691FA3 to 0x00691FD2) is
+    /// told to the host, whose rig it is ([`CutsceneMarkedFinished`]). Answers whether the mode is the cutscene's: in any
+    /// other mode nothing is set.
     pub fn mark_cutscene_finished(&mut self) -> bool {
         let cutscene = self.game_mode_controller().current == GameMode::Cutscene;
         if cutscene {
+            self.tell(CutsceneMarkedFinished);
             self.conversation_state_mut().cutscene_mode.mark_finished();
         }
         cutscene

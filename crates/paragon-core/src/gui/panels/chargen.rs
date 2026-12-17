@@ -62,9 +62,38 @@ impl Tree {
         }
     }
 
+    /// Set the paper creature's seven portrait sliders together (0x007BB3A0). The renderer and
+    /// the appearance page read the same values as they do after moving each slider.
+    pub fn set_seeded_portrait(&mut self, portrait: crate::game_modes::chargen::gui_paperdoll::PortraitRecord) {
+        self.paperdoll.tint = portrait.background.round() as i32;
+        let pose = crate::gui::portrait::Pose {
+            pitch: portrait.pitch,
+            rotation: portrait.yaw,
+            distance: portrait.distance,
+            x: -portrait.move_h,
+            z: portrait.move_v,
+            expression: portrait.expression,
+            ..crate::gui::portrait::Pose::DEFAULT
+        };
+        for (at, slider) in self.appearance.sliders.iter().enumerate() {
+            if let Some(value) = pose.slider_value(slider.id) {
+                let value = if slider.id == 0x38 { portrait.background } else { value };
+                self.written.insert(slider_value_path(at), value.to_string());
+            }
+        }
+    }
+
     /// A path below `Paperdoll`.
     pub(crate) fn paperdoll_path(&self, rest: &[&str]) -> Option<String> {
         match rest {
+            ["SeededCharacters"] => Some(String::new()),
+            ["SeededCharacters", n, path @ ..] => {
+                let character = self.paperdoll.seeded.get(n.parse::<usize>().ok()?)?;
+                match path {
+                    [list] if character.count(list).is_some() => Some(String::new()),
+                    _ => character.get(path),
+                }
+            }
             ["CameraMode"] => Some(self.paperdoll.camera_mode.to_string()),
             ["PaperCreature", "Portrait"] => self.paperdoll.portrait.clone(),
             ["PaperCreature", "PortraitProperties", "PortraitTint"] => Some(self.paperdoll.tint.to_string()),

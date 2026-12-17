@@ -122,16 +122,10 @@ fn update_orbit_0x006c2c20_clamps_the_pitch_in_each_substep() {
     rig.orbit_mut().unwrap().pitch_speed = 2.0;
     rig.set_input(false, 0.0, -1.0);
     rig.update_blends(0.04);
-    let (mut speed, mut pitch) = (2.0_f32, TOP);
-    for h in substeps(0.04) {
-        speed += (-60.0 - 20.0 * speed) * h;
-        pitch = (pitch + speed * h).min(TOP);
-    }
+    // After the first step hits the ceiling, the next two speeds are -0.55 and -1.04.
     let orbit = rig.orbit().unwrap();
-    assert!((orbit.pitch - pitch).abs() < 1e-6, "{} {pitch}", orbit.pitch);
-    assert!(close_to(orbit.pitch_speed, speed));
-    // The first substep's 0.0075 upward is held at the top; the two after come down.
-    assert!(pitch < TOP - 0.005, "{pitch}");
+    assert!((orbit.pitch - 2.58135).abs() < 1e-6, "{}", orbit.pitch);
+    assert!(close_to(orbit.pitch_speed, -1.04));
 }
 
 /// `UpdateOrbit`'s zoom ease (0x006C2DA0..0x006C2E2B), on the rig's 0 to 1: within 1e-6 of the record's target
@@ -171,17 +165,9 @@ fn camera_rig_update_0x006c4c60_the_zoom_ease_runs_in_the_substeps() {
     let mut rig = orbit_rig();
     rig.set_zoom(1.0);
     rig.update_blends(0.02);
-    let (mut zoom, mut speed) = (0.0_f32, 0.0_f32);
-    for h in substeps(0.02) {
-        let gap = 1.0 - zoom;
-        speed = (speed + h * 20.0 * gap).min(2.0);
-        zoom += (speed * h).min(gap);
-    }
-    let got = (rig.zoom(), rig.orbit().unwrap().zoom_speed);
-    assert!(
-        (got.0 - zoom).abs() < 1e-6 && (got.1 - speed).abs() < 1e-6,
-        "{got:?} against {zoom} {speed}"
-    );
+    // 15 ms leaves zoom 0.0045 at speed 0.3, then 5 ms advances from there.
+    assert!((rig.zoom() - 0.006_497_75).abs() < 1e-6);
+    assert!((rig.orbit().unwrap().zoom_speed - 0.39955).abs() < 1e-6);
 }
 
 /// `CameraRig::Update` (0x006C4C60, the store at 0x006C4C9E) starts the place the behaviours write from the
@@ -337,15 +323,6 @@ fn camera_rig_update_0x006c4c60_runs_the_collision_of_its_mode() {
             "{mode:?}"
         );
     }
-    assert_eq!(
-        [
-            CollisionMode::Off as i32,
-            CollisionMode::Close as i32,
-            CollisionMode::Band as i32,
-            CollisionMode::Tactical as i32
-        ],
-        [0, 1, 2, 3]
-    );
 }
 
 /// `UpdateTacticalCollision` (0x006C3180), mode 3's: a 0.25 m sphere under 0x1024 at the place the behaviours

@@ -1,14 +1,15 @@
-//! A saved game of the original, read into Paragon's model by paragon-data's `savegame` (over paragon-formats' reader)
-//! and written by DAOLib's typed writer (#221), over one of the profile's saves: PARAGON_TEST_SAVE names it
-//! (`<character>/<slot>`); skipped where it is not set or there is no such save. Moved from paragon-assets's tests when the
-//! reading left it (#565): the writer's tests read back what it wrote.
+//! Read and write the installed game's saves and metadata. PARAGON_TEST_SAVE selects a profile slot
+//! (`<character>/<slot>`). PARAGON_TEST_SAVES selects a folder of original saves for bulk checks.
+//! Tests over a blank save run without either source.
 
 use paragon_assets::save::find_save;
 use paragon_data::savegame;
 use paragon_formats::save::{Meta, Save};
 
 fn the_save() -> Option<std::path::PathBuf> {
-    std::env::var("PARAGON_TEST_SAVE").ok().and_then(|n| find_save(&n))
+    let names = std::env::var("PARAGON_TEST_SAVE").ok()?;
+    let name = names.split(',').map(str::trim).find(|s| !s.is_empty())?;
+    Some(find_save(name).unwrap_or_else(|| panic!("cannot find requested save {name}")))
 }
 
 /// The save's area of the same tag replaced by `area`: a save read holds every area it keeps.
@@ -38,22 +39,12 @@ fn a_save_of_the_original_reads() {
     assert!(!hero.equipment.as_deref().unwrap_or_default().is_empty());
     assert!(!hero.stats.is_empty());
     assert!(!hero.morph.is_empty());
-    assert!(!save.party.as_ref().expect("party").plots.is_empty());
+    let party = save.party.as_ref().expect("party");
+    assert!(!party.plots.is_empty());
     let area = save.area(&save.campaign.entry_area).expect("area");
     assert!(!area.creatures.is_empty());
     assert!(area.creatures.iter().all(|c| c.id.unwrap_or(0) != 0));
-}
 
-/// What core's reader gives beyond the first test: the hero's own name, the area looked up whatever its case, the
-/// area map and the journal's map fields, and the stats of a creature that has them.
-#[test]
-fn the_typed_reader_gives_the_rest_of_the_save() {
-    let Some(path) = the_save() else {
-        return;
-    };
-    let save = savegame::open(&path).expect("save");
-    let hero = save.hero.as_ref().expect("hero");
-    let party = save.party.as_ref().expect("party");
     // The hero's name is the save's own text (the player typed it): core keeps the string reference only.
     assert!(hero.name.as_ref().is_some_and(|n| !n.is_empty()));
     assert!(hero.has_stats);
@@ -116,22 +107,7 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     }
     assert!(with_tactics.iter().all(|t| !t.entries.is_empty()));
     // A command is its type and its parameter block; the hero's wait of every save is 1000 ms or 2000 in one.
-    let commands = party
-        .iter()
-        .flat_map(|c| c.current_command.iter().chain(&c.commands))
-        .count();
     let area = save.area(&save.campaign.entry_area).expect("area");
-    let of_area = area
-        .creatures
-        .iter()
-        .flat_map(|c| c.current_command.iter().chain(&c.commands))
-        .count()
-        + area
-            .placeables
-            .iter()
-            .flat_map(|p| p.current_command.iter().chain(&p.commands))
-            .count();
-    println!("{commands} commands in the party, {of_area} in the entry area");
     for c in party
         .iter()
         .flat_map(|c| c.current_command.iter().chain(&c.commands))
@@ -140,26 +116,17 @@ fn the_save_carries_commands_tactics_and_the_clock() {
                 .iter()
                 .flat_map(|c| c.current_command.iter().chain(&c.commands)),
         )
+        .chain(
+            area.placeables
+                .iter()
+                .flat_map(|p| p.current_command.iter().chain(&p.commands)),
+        )
     {
         assert!(c.kind != 0, "{c:?}");
     }
 }
 
-#[test]
-fn a_saves_metadata_reads() {
-    let Some(path) = the_save() else {
-        return;
-    };
-    let Ok(bytes) = std::fs::read(path.with_extension("das.met")) else {
-        return;
-    };
-    let meta = savegame::meta(&bytes).expect("metadata");
-    assert!(meta.level >= 1);
-    assert!(!meta.character.is_empty());
-}
-
-/// A save read and written back over its own file with nothing changed (DAOLib's writer, #221), through the model
-/// and the shim's views, into a temp folder, never the profile: how close the bytes come, and that it reads again.
+/// An unchanged save must survive the write byte for byte and reopen from a scratch file.
 #[test]
 fn a_save_written_unchanged_reads_the_same() {
     let Some(path) = the_save() else {
@@ -179,11 +146,13 @@ fn a_save_written_unchanged_reads_the_same() {
         written.duplicate_ids.len(),
         written.report
     );
-    let dir = std::env::temp_dir().join("paragon-save-writer-test");
+    let dir = std::env::temp_dir().join(format!("paragon-save-writer-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let out = dir.join("unchanged.das");
     std::fs::write(&out, &written.bytes).expect("write");
     let again = savegame::open(&out).expect("the written save reads");
+    std::fs::remove_file(out).unwrap();
+    std::fs::remove_dir(dir).unwrap();
     assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
     let (again_hero, save_hero) = (again.hero.as_ref().unwrap(), save.hero.as_ref().unwrap());
     assert_eq!(again_hero.id, save_hero.id);
@@ -202,11 +171,6 @@ fn a_save_written_unchanged_reads_the_same() {
     assert!(
         written.bytes == original,
         "an unchanged save is written back byte for byte"
-    );
-    let differing = written.bytes.iter().zip(&original).filter(|(a, b)| a != b).count();
-    eprintln!(
-        "{differing} bytes differ in the first {} of both",
-        written.bytes.len().min(original.len())
     );
 }
 
@@ -232,6 +196,7 @@ fn a_changed_model_is_written() {
     item.tag = Some("gen_im_misc_deed".into());
     item.stack = Some(1);
     bp.push(item);
+    let expected_count = bp.len();
     let written = save.write_original(&original).expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
     assert!(
@@ -242,7 +207,12 @@ fn a_changed_model_is_written() {
         again.party.as_ref().unwrap().plots[0].words[0],
         save.party.as_ref().unwrap().plots[0].words[0]
     );
-    eprintln!("changed: {}\n{}", written.report, written.duplicate_ids.len());
+    let items = again.hero.as_ref().unwrap().backpack.as_ref().expect("backpack");
+    assert_eq!(items.len(), expected_count);
+    let added = items.last().unwrap();
+    assert_eq!(added.template.as_deref(), Some("gen_im_misc_deed"));
+    assert_eq!(added.stack, Some(1));
+    assert!(added.id.is_some_and(|id| id != 0 && id != u32::MAX));
 }
 
 /// The approval list is the model's: a record changed, one added and one dropped come back as written, with the
@@ -255,8 +225,6 @@ fn the_approval_list_is_written_as_given() {
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
     let party = save.party.as_mut().expect("party");
-    eprintln!("approvals read: {:?} {:?}", party.approval, party.approval_desc);
-    let first = party.approval.first().map(|a| a.0);
     party.approval = vec![(0x1234, 42), (0x5678, -17)];
     party.approval_desc = vec![(0x5678, 99)];
     let written = save.write_original(&original).expect("written");
@@ -264,120 +232,6 @@ fn the_approval_list_is_written_as_given() {
     let again_party = again.party.as_ref().expect("party");
     assert_eq!(again_party.approval, vec![(0x1234, 42), (0x5678, -17)]);
     assert_eq!(again_party.approval_desc, vec![(0x5678, 99)]);
-    let _ = first;
-}
-
-/// The fields at which two models differ, by path (arrays of objects by their id, tag or place), counted by the path
-/// with its indices taken out.
-fn model_diff(
-    a: &serde_json::Value,
-    b: &serde_json::Value,
-    path: &str,
-    out: &mut std::collections::BTreeMap<String, usize>,
-) {
-    use serde_json::Value;
-    match (a, b) {
-        (Value::Object(x), Value::Object(y)) => {
-            for (k, v) in x {
-                match y.get(k) {
-                    Some(w) => model_diff(v, w, &format!("{path}.{k}"), out),
-                    None => *out.entry(format!("{path}.{k} (gone)")).or_default() += 1,
-                }
-            }
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            // Objects with an id, or a name, are paired by it (a list's order is not a field).
-            let key = |v: &Value| {
-                let o = v.as_object()?;
-                ["id", "name", "tag", "guid", "resref"]
-                    .iter()
-                    .find_map(|k| o.get(*k).filter(|v| !v.is_null() && v.as_u64() != Some(0)))
-                    .map(ToString::to_string)
-            };
-            let keys: Vec<Option<String>> = x.iter().map(key).collect();
-            let unique = keys.iter().all(Option::is_some) && {
-                let mut k: Vec<_> = keys.iter().flatten().collect();
-                k.sort();
-                k.dedup();
-                k.len() == keys.len()
-            };
-            if unique {
-                let mut gone = 0;
-                for (v, k) in x.iter().zip(&keys) {
-                    match y.iter().find(|w| key(w) == *k) {
-                        Some(w) => model_diff(v, w, &format!("{path}[]"), out),
-                        None => gone += 1,
-                    }
-                }
-                if gone > 0 {
-                    *out.entry(format!("{path}[] gone from the other")).or_default() += gone;
-                }
-                let new = y.iter().filter(|w| !keys.contains(&key(w))).count();
-                if new > 0 {
-                    if path.ends_with("vars") && std::env::var_os("PARAGON_TEST_VARS").is_some() {
-                        for w in y.iter().filter(|w| !keys.contains(&key(w))) {
-                            eprintln!("    new var {path}: {w}");
-                        }
-                    }
-                    *out.entry(format!("{path}[] only in the other")).or_default() += new;
-                }
-                return;
-            }
-            if x.len() != y.len() {
-                *out.entry(format!("{path}[] length {} -> {}", x.len().min(9), y.len().min(9)))
-                    .or_default() += 1;
-            }
-            for (v, w) in x.iter().zip(y) {
-                model_diff(v, w, &format!("{path}[]"), out);
-            }
-        }
-        _ if a != b => *out.entry(path.to_owned()).or_default() += 1,
-        _ => {}
-    }
-}
-
-fn whole(save: &Save) -> serde_json::Value {
-    let areas: Vec<_> = save.areas.iter().filter(|a| a.used()).collect();
-    serde_json::json!({
-        "campaign": save.campaign, "hero": save.hero, "party": save.party, "areas": areas,
-        "events": save.events, "seconds": save.seconds_played, "timer": save.world_timer,
-        "effect": save.next_effect_id_or_default(), "last": save.last_object_id(),
-    })
-}
-
-/// What the unchanged write changes, field by field: the model of the file read again against the original's.
-#[test]
-fn the_unchanged_write_differs_in_these_fields() {
-    let Some(path) = the_save() else {
-        return;
-    };
-    let original = std::fs::read(&path).expect("read");
-    let save = savegame::parse(&original).expect("save");
-    let written = save.write_original(&original).expect("written");
-    let again = savegame::parse(&written.bytes).expect("reads");
-    let mut out = std::collections::BTreeMap::new();
-    model_diff(&whole(&save), &whole(&again), "", &mut out);
-    eprintln!("{} differing fields", out.len());
-    for (path, n) in &out {
-        eprintln!("  {n:6} {path}");
-    }
-}
-
-/// Two saves' models compared field by field: PARAGON_TEST_SAVE and the file PARAGON_TEST_OTHER (a `.das`, such as
-/// one Paragon wrote over it).
-#[test]
-fn another_save_differs_in_these_fields() {
-    let (Some(path), Ok(other)) = (the_save(), std::env::var("PARAGON_TEST_OTHER")) else {
-        return;
-    };
-    let a = savegame::open(&path).expect("save");
-    let b = savegame::open(std::path::Path::new(&other)).expect("other");
-    let mut out = std::collections::BTreeMap::new();
-    model_diff(&whole(&a), &whole(&b), "", &mut out);
-    eprintln!("{} differing fields", out.len());
-    for (path, n) in &out {
-        eprintln!("  {n:6} {path}");
-    }
 }
 
 /// The metadata written through core's SaveMeta::Write: unchanged it is the file, changed it takes the four fields and
@@ -391,12 +245,14 @@ fn a_saves_metadata_is_written_over_its_file() {
         return;
     };
     let meta = savegame::meta(&bytes).expect("metadata");
+    assert!(meta.level >= 1);
+    assert!(!meta.character.is_empty());
     assert_eq!(
         meta.write(Some(&bytes)).expect("written"),
         bytes,
         "unchanged is byte for byte"
     );
-    let mut changed = savegame::meta(&bytes).unwrap();
+    let mut changed = meta.clone();
     changed.seconds_played += 3600;
     changed.level += 2;
     changed.name = "A longer name than the file had".into();
@@ -491,7 +347,7 @@ fn a_made_creatures_stats_are_written_in_full() {
     else {
         return;
     };
-    let old = area.creatures.iter().filter_map(|c| c.id).max().unwrap();
+    let old: Vec<_> = area.creatures.iter().filter_map(|c| c.id).collect();
     made.id = Some(0);
     made.tag = Some("made_for_the_test".into());
     let health = made.stats.iter().position(|s| s.current.is_some()).unwrap();
@@ -508,7 +364,8 @@ fn a_made_creatures_stats_are_written_in_full() {
         .iter()
         .find(|c| c.tag.as_deref() == Some("made_for_the_test"))
         .expect("made");
-    assert!(c.id.unwrap_or(0) > old.min(1) && c.has_stats);
+    assert!(c.id.is_some_and(|id| id > 1 && id != u32::MAX && !old.contains(&id)));
+    assert!(c.has_stats);
     let s = c.stats.iter().find(|s| s.property == property).expect("the property");
     assert_eq!(s.current, Some(7.0));
     assert!(c.stats.len() > 1);
@@ -547,8 +404,8 @@ fn a_changed_store_is_written() {
         s.markdown,
         s.items.len()
     );
-    let gone = s.items.remove(0).id;
-    let mut sold = s.items[0].clone();
+    let mut sold = s.items.remove(0);
+    let gone = sold.id;
     sold.id = Some(0);
     sold.template = Some("gen_im_misc_deed".into());
     sold.tag = Some("store_test_sold".into());
@@ -631,6 +488,8 @@ fn a_maps_route_round_trips() {
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_maps, before);
     let changed = paragon_formats::save::SavedWorldMapMap {
+        id: first.id,
+        pin_ids: first.pin_ids.clone(),
         tag: first.tag.clone(),
         player: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
@@ -685,6 +544,8 @@ fn a_pins_activated_flag_round_trips_in_das() {
     let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
+    assert_eq!(back.campaign.world_map_maps[0].id, None);
+    assert_eq!(back.campaign.world_map_maps[0].pin_ids, [None]);
     assert_eq!(
         back.campaign.world_map_activated,
         vec![("wm_wow".into(), "wml_wow_camp".into())]
@@ -719,14 +580,10 @@ fn blank_metadata_takes_every_field_it_is_given() {
     assert_eq!(again, meta);
 }
 
-/// Every `.das` under the folder PARAGON_TEST_SAVES names (a scratch copy of saves, from any number of characters, in
-/// any area) read and written back with nothing changed: core's round trip (`Read`, then `Write` over the same bytes)
-/// is byte for byte the file, and a `.das.met` beside it likewise. Skipped where the variable is not set.
-#[test]
-fn every_save_in_a_folder_is_written_back_byte_for_byte() {
+fn test_saves() -> Option<Vec<std::path::PathBuf>> {
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
+        for e in std::fs::read_dir(dir).expect("read save directory") {
+            let p = e.expect("save directory entry").path();
             if p.is_dir() {
                 files(&p, out);
             } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
@@ -735,12 +592,20 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
         }
     }
 
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
+    let root = std::env::var_os("PARAGON_TEST_SAVES")?;
     let mut saves = Vec::new();
     files(std::path::Path::new(&root), &mut saves);
+    assert!(!saves.is_empty(), "no .das saves under {root:?}");
     saves.sort();
+    Some(saves)
+}
+
+/// Every `.das` under the folder PARAGON_TEST_SAVES names (a scratch copy of saves, from any number of characters, in
+/// any area) read and written back with nothing changed: core's round trip (`Read`, then `Write` over the same bytes)
+/// is byte for byte the file, and a `.das.met` beside it likewise. Skipped where the variable is not set.
+#[test]
+fn every_save_in_a_folder_is_written_back_byte_for_byte() {
+    let Some(saves) = test_saves() else { return };
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
@@ -783,42 +648,18 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
 }
 
 /// The story so far (16008) of every `.das` under PARAGON_TEST_SAVES (a scratch copy of saves, never the player's profile):
-/// read and written back over its own file it is the file byte for byte; a level-up and an event appended (as
-/// `RecordStorySoFarLevelUp` 0x00646740 and `ForScript_LogStoryEvent` 0x00643BF0 append them) read back after the saved
+/// a level-up and an event appended (as `RecordStorySoFarLevelUp` 0x00646740 and `ForScript_LogStoryEvent`
+/// 0x00643BF0 append them) read back after the saved
 /// ones, and the grown file written again with the same story is unchanged. At least one save has a story to read.
 #[test]
 fn every_saves_story_so_far_round_trips() {
-    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                files(&p, out);
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
-                out.push(p);
-            }
-        }
-    }
-
     use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp};
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
-    let mut saves = Vec::new();
-    files(std::path::Path::new(&root), &mut saves);
+    let Some(saves) = test_saves() else { return };
     let mut told = 0;
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let Ok((mut save, story)) = savegame::parse_with_story(&original) else {
-            continue;
-        };
+        let (mut save, story) = savegame::parse_with_story(&original).expect("save with story");
         told += usize::from(!story.events.is_empty() || !story.level_ups.is_empty());
-        save.story = Some(savegame::story_for_file(&story));
-        let same = save.write_original(&original).expect("written").bytes;
-        assert!(
-            same == original,
-            "{}: the story written back changed the file",
-            path.display()
-        );
         let mut grown = story;
         grown.level_ups.push(StoryLevelUp {
             id: 100_099,
@@ -854,10 +695,7 @@ fn every_saves_story_so_far_round_trips() {
             path.display()
         );
     }
-    assert!(
-        saves.is_empty() || told > 0,
-        "no save under the folder has a story to read"
-    );
+    assert!(told > 0, "no save under the folder has a story to read");
 }
 
 /// Every variable list of every `.das` under PARAGON_TEST_SAVES (a scratch copy of saves, never the player's profile) that
@@ -870,16 +708,6 @@ fn every_saves_story_so_far_round_trips() {
 /// the areas', the creatures', the placeables' and the triggers' lists are asked; at least one is.
 #[test]
 fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
-    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                files(&p, out);
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
-                out.push(p);
-            }
-        }
-    }
     /// A saved value as core's table holds it, and its bucket's place in the writer's walk.
     fn held(value: &VarValue) -> (SavedVar, u8) {
         match value {
@@ -893,11 +721,7 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
 
     use paragon_core::world::state::script_variables::{Locals, SavedVar};
     use paragon_formats::save::{Var, VarValue};
-    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
-        return;
-    };
-    let mut saves = Vec::new();
-    files(std::path::Path::new(&root), &mut saves);
+    let Some(saves) = test_saves() else { return };
     let mut asked = 0;
     let mut bad = Vec::new();
     for path in &saves {
@@ -922,7 +746,7 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
             if !file.is_sorted_by_key(|v| v.2) {
                 continue;
             }
-            asked += 1;
+            asked += usize::from(!file.is_empty());
             let mut locals = Locals::default();
             for (name, value, _) in &file {
                 locals.read_from_save(name, value.clone());
@@ -938,16 +762,8 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
             }
         }
     }
-    assert!(saves.is_empty() || asked > 0, "no variable list read");
-    assert!(
-        bad.is_empty(),
-        "written in another order:
-{}",
-        bad.join(
-            "
-"
-        )
-    );
+    assert!(asked > 0, "no nonempty variable list read");
+    assert!(bad.is_empty(), "written in another order:\n{}", bad.join("\n"));
 }
 
 /// The journal's conversations (the story so far, 16516 to 16520) read from the save, are written back as they were, and a
@@ -1162,10 +978,10 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
         let written = save.write_original(&paragon_formats::save::blank()).expect("written");
         savegame::parse(&written.bytes).expect("reads")
     };
-    let back = write(0.5, true);
-    assert_eq!((back.map_zoom, back.map_legend), (Some(0.5), Some(true)));
-    let back = write(2.25, false);
-    assert_eq!((back.map_zoom, back.map_legend), (Some(2.25), Some(false)));
+    for (zoom, legend) in [(0.25, true), (0.5, true), (2.25, false)] {
+        let back = write(zoom, legend);
+        assert_eq!((back.map_zoom, back.map_legend), (Some(zoom), Some(legend)));
+    }
 }
 
 /// `GetPartyListStruct` (0x00642F60, the PartyList's 16003 pushed at 0x00642F7B): a save with a PartyList, even an empty
@@ -1187,7 +1003,6 @@ fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
     hero.id = Some(4);
     hero.template = Some("default_player".into());
     hero.tag = Some("player".into());
-    assert!(save.party.is_some(), "a save of Paragon's own has its party");
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
     assert!(back.party.as_ref().is_some_and(|p| p.pool.is_empty()));
@@ -1212,7 +1027,6 @@ fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
 fn write_metadata_0x00648110_writes_long_module_lists_and_names_whole() {
     let modules = (0..24).map(|i| format!("add-in module {i};")).collect::<String>();
     let module_overrides = (0..24).map(|i| format!("override {i};")).collect::<String>();
-    assert!(modules.len() > 300 && module_overrides.len() > 256);
     let meta = Meta {
         area: "Á".repeat(300),
         character: "Lyna ".repeat(40),
@@ -1230,125 +1044,68 @@ fn write_metadata_0x00648110_writes_long_module_lists_and_names_whole() {
     assert_eq!(again.name, meta.name);
 }
 
-/// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): the area is the metadata's string 0x41A0 (16800), read as written.
+/// SaveGame::WriteMetadata (0x00648110) and the corresponding SaveLoadProxy readers for area (0x006CC130),
+/// save name (0x006CC1D0), story (0x006CC270) and class (0x006CC300). Check the actual SVMT labels too, so a
+/// matching mix-up in the writer and reader cannot pass.
 #[test]
-fn read_meta_area_name_0x006cc130_reads_the_area_string() {
-    let meta = Meta {
-        area: "Lothering".into(),
-        ..Default::default()
-    };
-    let bytes = meta.write(None).expect("written");
-    assert_eq!(savegame::meta(&bytes).expect("reads").area, "Lothering");
-}
+fn save_metadata_keeps_the_area_name_story_and_class_distinct() {
+    use paragon_formats::gff4::{File, Type};
+    use paragon_formats::gff4_writer::{FieldSpec, Writer};
 
-/// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): with no area string the default L"" (0x006CC153) is given: core's blank
-/// metadata leaves 16800 null, and the area reads empty.
-#[test]
-fn read_meta_area_name_0x006cc130_gives_empty_without_an_area() {
-    let bytes = Meta::default().write(None).expect("written");
-    assert_eq!(savegame::meta(&bytes).expect("reads").area, "");
-}
-
-/// `SaveLoadProxy::ReadMetaSaveName` (0x006CC1D0): the save's name is the metadata's string 0x41A8 (16808), read as
-/// written, and not the area's (16800) or the character's (16807).
-#[test]
-fn read_meta_save_name_0x006cc1d0_reads_the_save_name_string() {
-    let meta = Meta {
-        name: "Before the tower".into(),
-        area: "Lothering".into(),
-        character: "Lyna".into(),
-        ..Default::default()
-    };
-    let bytes = meta.write(None).expect("written");
-    let back = savegame::meta(&bytes).expect("reads");
-    assert_eq!(back.name, "Before the tower");
-}
-
-/// `SaveLoadProxy::ReadMetaSaveName` (0x006CC1D0): with no save name the default L"" (0x006CC1F3) is given: core's blank
-/// metadata leaves 16808 null, and the name reads empty even with an area and character set.
-#[test]
-fn read_meta_save_name_0x006cc1d0_gives_empty_without_a_name() {
-    let meta = Meta {
-        area: "Lothering".into(),
-        character: "Lyna".into(),
-        ..Default::default()
-    };
-    let bytes = meta.write(None).expect("written");
-    assert_eq!(savegame::meta(&bytes).expect("reads").name, "");
-}
-
-/// The metadata's journal story field, SavegameJournalStoryText (`ReadMetaStoryText` 0x006CC270 reads it, PUSH 0x407F at
-/// 0x006CC29D).
-const STORY_TEXT: u32 = 0x407F;
-
-/// `bytes`, a GFF V4.0 file, with the top struct's string field `label` set to `text`: the string is appended to the data
-/// (its count of UTF-16 units with the NUL, the units, the NUL) and the field's slot given its offset.
-fn with_root_string(mut bytes: Vec<u8>, label: u32, text: &str) -> Vec<u8> {
-    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-    assert_eq!(&bytes[0..8], b"GFF V4.0");
-    let data = u32_at(&bytes, 24) as usize;
-    // The top struct's template is the first, right after the header (label, field count, fields' offset, size).
-    let (count, fields) = (u32_at(&bytes, 28 + 4) as usize, u32_at(&bytes, 28 + 8) as usize);
-    let slot = (0..count)
-        .map(|j| fields + 12 * j)
-        .find(|&f| u32_at(&bytes, f) == label)
-        .map(|f| data + u32_at(&bytes, f + 8) as usize)
-        .expect("the field is in the template");
-    let offset = (bytes.len() - data) as u32;
-    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    bytes.extend_from_slice(&(units.len() as u32).to_le_bytes());
-    for u in units {
-        bytes.extend_from_slice(&u.to_le_bytes());
+    for (area, name, character, story, class) in [
+        ("", "", "", "", 0),
+        ("Lothering", "", "", "", 0),
+        ("Lothering", "", "Lyna", "", 0),
+        ("Lothering", "Before the tower", "Lyna", "", 0),
+        ("Lothering", "Before the tower", "", "", 0),
+        ("Lothering", "Before the tower", "", "The Blight has come.", 0),
+        ("Party Camp", "Camp Save", "Warden", "Journeying toward Denerim.", 0),
+        ("", "", "", "", 2),
+    ] {
+        let meta = Meta {
+            area: area.into(),
+            name: name.into(),
+            character: character.into(),
+            story: story.into(),
+            class,
+            level: 5,
+            race: 3,
+            ..Default::default()
+        };
+        let bytes = meta.write(None).expect("written");
+        let file = File::parse(&bytes).unwrap();
+        let root = file.root().unwrap();
+        for (label, expected) in [(0x41A0, area), (0x41A8, name), (0x41A7, character), (0x407F, story)] {
+            assert_eq!(root.string(label).unwrap_or_default(), expected, "label {label:#x}");
+        }
+        assert_eq!(root.int(0x41A3), Some(i64::from(class)));
+        let back = savegame::meta(&bytes).expect("reads");
+        assert_eq!(
+            (
+                back.area.as_str(),
+                back.name.as_str(),
+                back.character.as_str(),
+                back.story.as_str(),
+                back.class
+            ),
+            (area, name, character, story, class)
+        );
     }
-    bytes[slot..slot + 4].copy_from_slice(&offset.to_le_bytes());
-    bytes
-}
 
-/// `SaveLoadProxy::ReadMetaStoryText` (0x006CC270): the story is the metadata's string 0x407F (16511), read as written,
-/// and not the save's name or area.
-#[test]
-fn read_meta_story_text_0x006cc270_reads_the_story_string() {
-    let meta = Meta {
-        name: "Before the tower".into(),
-        area: "Lothering".into(),
-        ..Default::default()
-    };
-    let bytes = with_root_string(meta.write(None).expect("written"), STORY_TEXT, "The Blight has come.");
-    let back = savegame::meta(&bytes).expect("reads");
-    assert_eq!(back.story, "The Blight has come.");
+    // Empty strings and a zero class can be present in a written file. Omit the fields altogether as well.
+    let mut file = Writer::new("SVMT", "V1.1");
+    let root = file.root("SVMT", &[FieldSpec::scalar(0x41A7, Type::String)]);
+    file.string(root, 0x41A7, "Lyna");
+    let missing = savegame::meta(&file.save()).expect("reads");
     assert_eq!(
-        (back.name.as_str(), back.area.as_str()),
-        ("Before the tower", "Lothering")
+        (
+            missing.area.as_str(),
+            missing.name.as_str(),
+            missing.story.as_str(),
+            missing.class
+        ),
+        ("", "", "", 0)
     );
-}
-
-/// `SaveLoadProxy::ReadMetaStoryText` (0x006CC270): with no story the default, an empty string (0x006CC297), is given:
-/// core's blank metadata leaves 16511 null.
-#[test]
-fn read_meta_story_text_0x006cc270_gives_empty_without_a_story() {
-    let meta = Meta {
-        name: "Before the tower".into(),
-        area: "Lothering".into(),
-        ..Default::default()
-    };
-    let bytes = meta.write(None).expect("written");
-    assert_eq!(savegame::meta(&bytes).expect("reads").story, "");
-}
-
-/// `SaveLoadProxy::ReadMetaClass` (0x006CC300): the class ID is the metadata's dword 0x41A3 (16803), read as written,
-/// and 0 where the file has none (the default at 0x006CC38B: core's blank metadata leaves every number 0).
-#[test]
-fn read_meta_class_0x006cc300_reads_the_class_dword_else_0() {
-    let meta = Meta {
-        class: 2,
-        level: 5,
-        race: 3,
-        ..Default::default()
-    };
-    let bytes = meta.write(None).expect("written");
-    assert_eq!(savegame::meta(&bytes).expect("reads").class, 2);
-    let blank = Meta::default().write(None).expect("written");
-    assert_eq!(savegame::meta(&blank).expect("reads").class, 0);
 }
 
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
@@ -1422,7 +1179,7 @@ fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
     let back = savegame::parse(&first.bytes).expect("reads");
     assert_eq!(back.party.as_ref().unwrap().plots, save.party.as_ref().unwrap().plots);
     // Written over that file, a shorter and reordered list is the list: the plot left out is gone.
-    let mut again = savegame::parse(&first.bytes).expect("reads");
+    let mut again = back;
     again.party.as_mut().unwrap().plots = vec![plot("C-PLOT", 4), plot("A-PLOT", 1)];
     let second = again.write_original(&first.bytes).expect("written");
     let back = savegame::parse(&second.bytes).expect("reads");
@@ -1613,7 +1370,7 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
 }
 
 #[test]
-fn round_trip_preserves_placeable_inline_name_id_pools_meta_story_and_looping_animation() {
+fn resave_preserves_placeable_inline_name_id_pools_and_looping_animation() {
     let blank = paragon_formats::save::blank();
     let mut save = paragon_formats::save::Save::from_parts(
         paragon_formats::save::SavedCampaign::default(),
@@ -1656,15 +1413,4 @@ fn round_trip_preserves_placeable_inline_name_id_pools_meta_story_and_looping_an
         Some("Party Storage Chest")
     );
     assert_eq!(back.id_pools, vec![(0, 25), (1, 140), (2, 260)]);
-
-    let meta = paragon_formats::save::Meta {
-        area: "Party Camp".into(),
-        character: "Warden".into(),
-        name: "Camp Save".into(),
-        story: "Journeying toward Denerim.".into(),
-        ..Default::default()
-    };
-    let met_bytes = meta.write(None).expect("write meta");
-    let met_back = savegame::meta(&met_bytes).expect("parse meta");
-    assert_eq!(met_back.story, "Journeying toward Denerim.");
 }

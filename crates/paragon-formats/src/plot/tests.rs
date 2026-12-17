@@ -1,6 +1,19 @@
 use super::*;
 use crate::gff4::{GENERIC, LIST, REFERENCE, STRUCT, Type};
 
+#[test]
+fn proof_plot_loader_reads_the_list_without_a_plts_tag() {
+    // PlotManager::LoadPlotResources (0x0075DB80) selects .plo names and counts
+    // PlotPlots in the root. Plots::GetPlotStruct (0x0075C1B0) reads that list.
+    let mut b = Builder::new(*b"TEST", *b"V1.0");
+    let top = b.template(*b"PLTS", &[(PLOTS, 1, LIST | STRUCT)]);
+    let plot = b.template(*b"PLOT", &[(GUID, STRING, 0)]);
+    let root = b.add(top);
+    let row = b.inline_list(root, PLOTS, plot, 1)[0];
+    b.string(row, GUID, "7F0D8B7B630644D3BB8DC50023550AB7");
+    assert_eq!(plots(&b.bytes()).ok().map(|v| v.len()), Some(1));
+}
+
 /// A GFF4 V4.0 for the PC made in a test: templates whose fields are laid one after another, each its slot's size,
 /// and structs added to the data one after another, the first the top struct. Shared with the conversations'
 /// tests.
@@ -52,6 +65,8 @@ impl Builder {
                 gff4::primitive_size(kind) as u32
             };
         }
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        laid.sort_by_key(|f| f.0);
         self.templates.push((label, laid, offset));
         (self.templates.len() - 1) as u16
     }
@@ -301,7 +316,8 @@ fn a_plot_and_its_flags_are_read_as_the_file_has_them() {
         ),
         (Some("plot_core"), Some(3), Some(""), Some(2), Some(1))
     );
-    let flag = p.flag(5).unwrap();
+    let flag = &p.flags[0];
+    assert_eq!(flag.id, Some(5));
     assert_eq!(
         (
             flag.name.as_deref(),
@@ -318,7 +334,8 @@ fn a_plot_and_its_flags_are_read_as_the_file_has_them() {
             advances_plot: Some(255)
         }]
     );
-    assert_eq!(p.flag(256).and_then(|f| f.ends_plot), Some(255));
+    assert_eq!(p.flags.len(), 2);
+    assert_eq!((p.flags[1].id, p.flags[1].ends_plot), (Some(256), Some(255)));
     assert!(p.flag(6).is_none());
 }
 
@@ -335,19 +352,6 @@ fn a_field_the_file_lacks_is_none_and_a_zero_is_kept() {
         (None, Some(0), None)
     );
     assert_eq!(p.stored, [Some(1 << 5), Some(1), Some(0), Some(0)]);
-}
-
-/// Stored flag n shall be bit n % 32 of word n / 32, and a defined flag (128 and up) or one below 0 shall never be
-/// stored; a flag is defined by its number alone.
-#[test]
-fn a_stored_flag_is_its_bit_of_the_state_and_a_defined_one_is_never_stored() {
-    let read = plots(&one_plot()).unwrap();
-    let p = &read[0];
-    assert!(p.stored(5) && p.stored(32));
-    assert!(!p.stored(4) && !p.stored(33) && !p.stored(-1) && !p.stored(FIRST_DEFINED));
-    assert!(p.flag(256).unwrap().defined() && !p.flag(5).unwrap().defined());
-    let lacking = Plot::default();
-    assert!(!lacking.stored(0));
 }
 
 /// Every plot of the list shall be read, as the exe reads them by index, and a flag without a number shall be
@@ -381,8 +385,8 @@ fn every_plot_of_the_list_is_read_and_a_flag_without_a_number_is_flag_zero() {
     assert_eq!(read[1].flag(0).and_then(|f| f.name.as_deref()), Some("NO_NUMBER"));
 }
 
-/// A number shall be read by its slot whatever the field's type, as the exe reads it: a flag number written as a
-/// U32 reads as the S32 it is taken for.
+/// A priority written as U32 reads as S32, while the byte reader at 0x004EBFC0 takes
+/// just the low byte of a four-byte pausing field.
 #[test]
 fn a_number_is_read_by_its_slot_whatever_its_type() {
     let mut b = Builder::new(*b"PLTS", *b"V1.0");
@@ -397,16 +401,16 @@ fn a_number_is_read_by_its_slot_whatever_its_type() {
     assert_eq!((read[0].priority, read[0].allow_pausing), (Some(-1), Some(2)));
 }
 
-/// The reader shall refuse, with an error and no panic, bytes that are no GFF4 and a GFF4 of another type; a file
-/// cut short anywhere shall be refused or read without panicking; and a plot list that runs past the bytes shall
-/// give no plots.
+/// The reader shall refuse, with an error and no panic, bytes that are no GFF4, and read a GFF4 of another type as
+/// the exe does (0x0075DB80); a file cut short anywhere shall be refused or read without panicking; and a plot list
+/// that runs past the bytes shall give no plots.
 #[test]
-fn another_type_or_a_file_cut_short_is_refused_and_nothing_panics() {
+fn no_gff4_or_a_file_cut_short_is_refused_and_nothing_panics() {
     let good = one_plot();
     assert!(plots(b"GFF V3.2UTC ").is_err());
     let mut other = good.clone();
     other[12..16].copy_from_slice(b"CONV");
-    assert_eq!(plots(&other).err().map(|e| e.at), Some(12));
+    assert_eq!(plots(&other).map(|p| p.len()), Ok(1));
     for cut in 0..good.len() {
         let _ = plots(&good[..cut]);
     }

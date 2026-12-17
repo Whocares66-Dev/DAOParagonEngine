@@ -29,17 +29,7 @@ impl OwnedTableProvider {
 }
 
 impl Data for OwnedTableProvider {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, default: &str) -> Option<i32> {
-        self.reader().m2da_int(table, column, row, default)
-    }
-
-    fn m2da_float(&self, table: i32, column: &str, row: i32, default: &str) -> Option<f32> {
-        self.reader().m2da_float(table, column, row, default)
-    }
-
-    fn m2da_string(&self, table: i32, column: &str, row: i32, default: &str) -> Option<String> {
-        self.reader().m2da_string(table, column, row, default)
-    }
+    crate::scripting::install_data::forward_tables!(reader());
 }
 
 impl ModTableProvider for OwnedTableProvider {
@@ -334,7 +324,12 @@ fn mod_tables_follow_replaced_campaign_install() {
     let check = |app: &App, name: &str, value| {
         let tables = app.world().resource::<ModTables>();
         assert_eq!(tables.talk_string(42).as_deref(), Some(name));
-        assert_eq!(tables.data().unwrap().m2da_int(-1, "Value", 0, "probe"), Some(value));
+        let data = tables.data().unwrap();
+        assert_eq!(data.string(42).as_deref(), Some(name));
+        assert_eq!(data.m2da_rows(-1, "probe"), Some(1));
+        assert_eq!(data.m2da_row_id(-1, 0, "probe"), Some(0));
+        assert_eq!(data.m2da_cell_is_float(-1, "Value", 0, "probe"), Some(false));
+        assert_eq!(data.m2da_int(-1, "Value", 0, "probe"), Some(value));
     };
     app.update();
     check(&app, "Single Player", 11);

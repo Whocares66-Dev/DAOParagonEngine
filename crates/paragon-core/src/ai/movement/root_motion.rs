@@ -122,18 +122,25 @@ impl<C: GobClip> RootMotion<C> {
     /// its end time, the three flags +0x68..+0x6A and the pause (+0x6C) stay: a lunge or an effect's placement outlives
     /// the play after it.
     pub fn play(&mut self, clip: Option<C>, place: Vec3, orientation: Vec3, rate: f32) {
-        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
         self.turns = clip.as_ref().is_some_and(has_gob_yaw);
         self.clip = clip;
         self.clip_row = None;
         self.time_ms = 0;
-        self.place = place;
-        self.base = base;
-        self.frame = base;
+        self.init(place, orientation);
         self.rate = rate;
         self.translation_scale = 1.0;
         self.yaw_scale = 1.0;
         self.turn = 0.0;
+    }
+
+    /// `RootMotion::Init` (0x00A65C80), which `CCObject::PlayOnAnimBase` (0x006958F0) runs after every play of its
+    /// row, the looping row the base kept included: the place the creature's, the base and the frame the yaw of its
+    /// orientation; the clip, its time and its rate stay.
+    pub fn init(&mut self, place: Vec3, orientation: Vec3) {
+        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
+        self.place = place;
+        self.base = base;
+        self.frame = base;
     }
 
     /// The controller's scales after a transition clip's play (`PlayTransition` 0x00A6A300: `SetTranslationScale`, then
@@ -150,7 +157,7 @@ impl<C: GobClip> RootMotion<C> {
     /// `start_row`) frames by the base.
     fn set_yaw_scale(&mut self, scale: f32) {
         self.yaw_scale = scale;
-        if (scale - 1.0).abs() > crate::math::TOLERANCE as f32 {
+        if (scale - 1.0).abs() > crate::math::TOLERANCE {
             if let Some(clip) = self.clip.as_ref() {
                 let end = rotation_ms(clip, length_ms(clip));
                 self.frame = scaled(end, scale - 1.0) * self.base;
@@ -172,6 +179,18 @@ impl<C> RootMotion<C> {
     /// Names the row of the clip the last play holds (its +0xC).
     pub fn name_row(&mut self, row: i32) {
         self.clip_row = Some(row);
+    }
+
+    /// Part of `MovementController::StopClipTravelLeft` (0x00A636B0): the clip held (+0xC0) as the stop's travel
+    /// measures it, at its own time (+0xBC, 0x00A6370C): its end translation and its gob translation then; none where
+    /// it holds none or the clip has no gob track at its end.
+    pub fn clip_translations(&self) -> Option<(Vec3, Option<Vec3>)>
+    where
+        C: GobClip,
+    {
+        let clip = self.clip.as_ref()?;
+        let end = clip.translation_at(clip.length())?;
+        Some((end, clip.translation_at(self.time_ms as f32 / 1000.0)))
     }
 
     /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation set's +0xC0 is a clip (a lunge holds none).
@@ -225,22 +244,33 @@ impl<C> RootMotion<C> {
         self.clear_flags();
     }
 
-    /// `AnimBase::StopAnimation` (0x00A606B0), its root motion's half, for the stopped clip named `clip` (its animation
-    /// tree node's name, as the stop is given it): where a clip is held (+0xC0 of the set, tested at 0x00A606C1) and
-    /// its row's name (`GdaTables::GetAnimNameOrEmpty` 0x005CB810 of the clip's +0xC, called at 0x00A606C9;
-    /// [`crate::animation::rows::name_or_empty`]) is `clip`, compared with case (`std::operator==` 0x004C0DE0, called
-    /// at 0x00A606D4), the root motion is reset ([`Self::reset`], the call at 0x00A606E3). Any other clip stopped, or a
-    /// lunge (no clip held), leaves it running. Answers whether it was reset.
+    /// AnimBase::StopTreeAnimations (0x00A60FC0) calls StopAnimation for each node with a clip.
+    /// Only the held row's name can match, even when another tree currently supplies that row.
+    pub fn stop_tree_animations(&mut self, data: &dyn crate::world::game::Data, tree: &paragon_formats::anb::Tree) {
+        let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
+            return;
+        };
+        let name = crate::animation::rows::name_or_empty(data, row);
+        if let Some(node) = tree
+            .nodes
+            .iter()
+            .find(|node| !node.file.is_empty() && node.name == name)
+        {
+            self.stop_animation(data, &node.name);
+        }
+    }
+
+    /// Part of `AnimBase::StopAnimation` (0x00A606B0): its root motion's half, for the stopped clip named `clip` (its
+    /// animation tree node's name, as the stop is given it): where a clip is held (+0xC0 of the set, tested at
+    /// 0x00A606C1) and its row's name (`GdaTables::GetAnimNameOrEmpty` 0x005CB810 of the clip's +0xC, called at
+    /// 0x00A606C9; [`crate::animation::rows::name_or_empty`]) is `clip`, compared with case (`std::operator==`
+    /// 0x004C0DE0, called at 0x00A606D4), the root motion is reset ([`Self::reset`], the call at 0x00A606E3). Any other
+    /// clip stopped, or a lunge (no clip held), leaves it running. Answers whether it was reset.
     pub fn stop_animation(&mut self, data: &dyn crate::world::game::Data, clip: &str) -> bool {
         let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
             return false;
         };
-        let name = crate::tables::anim_base::anim_name(data, row);
-        let name = name
-            .as_deref()
-            .and_then(|name| crate::trim(name, &crate::animation::rows::ANIM_NAME_TRIM))
-            .unwrap_or_default();
-        if name != clip {
+        if crate::animation::rows::name_or_empty(data, row) != clip {
             return false;
         }
         self.reset();

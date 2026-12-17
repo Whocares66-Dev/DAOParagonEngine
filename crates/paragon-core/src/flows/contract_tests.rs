@@ -408,7 +408,7 @@ impl Scene {
     pub(super) fn click(&mut self, point: Vec3) {
         self.goal = Some(point);
         let mut f = self.stage.functions();
-        crate::game::party::follow::move_click(&mut f.game, point, None);
+        crate::game::party::follow::move_click(&mut f.game, point);
     }
 
     /// The player's attack order of the hero on its foe (`Orders::Attack` 0x007F6410: the open list's item 2).

@@ -1,12 +1,13 @@
 //! The requirements of the use's walk, the move to an object and the melee approach to an object (sub-action 4).
 
 use super::*;
+use crate::game::carry_out::Entry;
 
 // The use's walk and the move to an object.
 
 #[test]
 fn the_command_step_arms_the_attack_countdown_from_float_five() {
-    for (seconds, timeout, ms) in [(0.7, Some(0.7), 699), (0.0, None, 0), (f32::NAN, None, 0)] {
+    for (seconds, timeout, ms) in [(0.7, Some(0.7), 700), (0.0, None, 0), (f32::NAN, None, 0)] {
         let (mut w, area, attacker) = live();
         let target = creature(&mut w, area, 0, Vec3::X * 3.0);
         set_health(&mut w, target, 10.0);
@@ -17,22 +18,24 @@ fn the_command_step_arms_the_attack_countdown_from_float_five() {
             ..Default::default()
         };
         queue(&mut w, attacker, attack);
+        let mut host = Bare::default();
         step_with(
             &mut w,
-            &mut Bare::default(),
+            &mut host,
             attacker,
             0.0,
             Some(&mut open_ground()),
             Some(&crate::world::game::HUMAN_SPACES),
         );
-        let steps = &mut w.orders_mut(attacker).unwrap().sub_actions;
-        let SubAction::AttackApproach(step) = &mut steps.entries_mut()[0].action else {
-            panic!("expected an attack approach");
-        };
-        assert_eq!(step.order.target, target);
-        assert_eq!((step.approach.timeout, step.approach.countdown_ms), (timeout, ms));
-        step.approach.tick_in_update(699.0);
-        assert_eq!(step.approach.timed_out(), timeout.is_some());
+        assert!(matches!(steps(&w, attacker)[..], [SubAction::ApproachMelee(a), ..] if a.target == target));
+        let timer = &mut w.creature_data_mut(attacker).timers.approach;
+        assert_eq!((timer.ticking, timer.countdown_ms), (timeout.is_some(), ms));
+        if timeout.is_some() {
+            timer.tick_approach_timer(699.0);
+            assert!(!timer.timed_out(timeout));
+            timer.tick_approach_timer(1.0);
+            assert!(timer.timed_out(timeout));
+        }
     }
 }
 
@@ -78,6 +81,30 @@ fn a_melee_attack_at_a_placeable_walks_to_its_spot() {
     ));
 }
 
+/// SetApproachGoal adjusts a use spot on both the first run and a refresh. Its result is the
+/// command's goal, the arrival-test point and the path endpoint. [ApproachMelee 0x007AA560]
+#[test]
+fn use_spot_first_run_and_refresh_walk_to_the_safe_floor() {
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    let mut host = spot_body();
+    let mut grid = open_ground();
+    for (y, z) in [(0.0, 0.25), (1.0, 0.5)] {
+        let spot = Vec2::new(2.0, y);
+        let adjusted = Vec3::new(2.125, y, z);
+        host.spot = Some(spot);
+        host.landing = Some(adjusted);
+        if let Some(walk) = use_walk_mut(&mut w, c) {
+            walk.renew_ms = 0;
+        }
+        step_on(&mut w, &mut host, c, y * 0.05, &mut grid);
+        let walk = use_walk(&w, c).unwrap();
+        assert_eq!(host.jump_asked.borrow().as_ref().unwrap().0, spot.extend(0.0));
+        assert_eq!(walk.spot, adjusted);
+        assert_eq!(walk.walk.goal, Some(adjusted));
+        assert_eq!(host.controller.path.last(), Some(&adjusted));
+    }
+}
+
 /// When a creature's use of an object starts out of reach, it shall walk to the target's use spot (its band nothing
 /// about it) and then use the target; within reach it uses it at once, EVENT_TYPE_USE queued. [UseObjectStart
 /// 0x00745970..0x00745A6C, MeleeRingSpot 0x0069A0E0, UseObject 0x007A78F0]
@@ -92,9 +119,10 @@ fn a_creatures_use_walks_to_the_use_spot_then_uses_the_target() {
         let mut grid = open_ground();
         let walk = use_walk_begun(&mut w, c, &mut Bare::default(), &mut grid).expect("a walk to the spot");
         assert_eq!((walk.target, walk.spot), (target, at), "{case}");
+        assert_eq!(walk.walk.goal, Some(at), "{case}: preserve waypoint height");
         let followed = matches!(
             steps(&w, c)[..],
-            [SubAction::ApproachMelee(_), SubAction::UseObject { target: used }] if *used == target
+            [SubAction::ApproachMelee(_), SubAction::UseObject { target: used, .. }] if *used == target
         );
         assert!(followed, "{case}: the use follows the walk");
         let band = front_walk(&w, c).and_then(|k| k.band).expect("the walk's band");
@@ -186,7 +214,7 @@ fn a_walk_to_a_placeable_is_timed_only_by_a_moves_float_5() {
         let mut host = spot_body();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(!w.finished(c), "{case}: the walk is under way");
-        assert_eq!(host.carrying.approach_timer.is_some(), timed, "{case}");
+        assert_eq!(w.creature_data(c).timers.approach.ticking, timed, "{case}");
     }
 }
 
@@ -308,6 +336,17 @@ fn in_another_area() -> Vec<(i32, i32)> {
     ended(&mut w, c)
 }
 
+#[test]
+fn an_untimed_use_ignores_an_expired_countdown_from_an_earlier_approach() {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    let timer = &mut w.creature_data_mut(c).timers.approach;
+    *timer = crate::game::approach::Approach::new(0.01);
+    timer.tick_approach_timer(16.0);
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(use_walk(&w, c).is_some());
+    assert!(w.creature_data(c).timers.approach.ticking);
+}
+
 /// The use's walk whose later run has movement disabled.
 fn movement_disabled_later() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = use_walking();
@@ -350,11 +389,9 @@ fn moved_no_spot() -> Vec<(i32, i32)> {
 /// A move to a placeable whose countdown has run out, its spot taken again or not.
 fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 5.0));
-    host.carrying
-        .approach_timer
-        .as_mut()
-        .expect("the countdown")
-        .countdown_ms = 0;
+    let timer = &mut w.creature_data_mut(c).timers.approach;
+    assert!(timer.ticking);
+    timer.countdown_ms = 0;
     if regoals {
         use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
         host.spot = Some(Vec2::new(2.0, 1.0));
@@ -776,9 +813,58 @@ fn round_trip_melee_attack_on_placeable_keeps_use_spot_approach() {
     let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
     s.w.load_commands(c, current.as_ref(), &queue, subs);
     step_on(&mut s.w, &mut Bare::default(), c, 0.05, &mut grid);
-    assert!(
-        matches!(steps(&s.w, c)[..], [SubAction::AttackApproach(a), ..] if a.order.target == foe && a.order.ranged.is_none())
-    );
+    assert!(matches!(steps(&s.w, c)[..], [SubAction::ApproachMelee(a), ..] if a.target == foe));
+}
+
+/// Vector 1 in ApproachRanged (0x007AA200) starts at the target's full position. PlainApproachGoal
+/// asks for a safe point on that floor, which can differ from the ground under a bridge.
+#[test]
+fn approach_ranged_searches_from_the_targets_height() {
+    let (mut s, c) = alone();
+    let at = Vec3::new(3.0, 0.0, 8.0);
+    let target = s.creature(at);
+    queue(&mut s.w, c, move_to_object(target, 1.0, 0.0));
+    let mut host = Bare::default();
+    step_on(&mut s.w, &mut host, c, 0.0, &mut open_ground());
+    assert_eq!(host.jump_asked.borrow().as_ref().unwrap().0, at);
+}
+
+/// The direct test selects a candidate. The actual retreat still cancels modes, grounds the winner
+/// and requests a path with the target's obstacle lifted. [0x007AA4AB, 0x007A595D, 0x007A92BB]
+#[test]
+fn move_away_from_object_requests_a_path_to_the_grounded_goal() {
+    use crate::scripting::commands::names::COMMAND_MOVE_AWAY_FROM_OBJECT;
+    let distance = 4.0;
+    for blocked in [false, true] {
+        let (mut s, c) = alone();
+        let at = Vec3::new(-1.0, 0.0, 0.0);
+        let target = s.creature(at);
+        let order = s
+            .cmd(c, COMMAND_MOVE_AWAY_FROM_OBJECT, &[O(target), F(distance), I(1)])
+            .remove(0);
+        s.add(c, &order, 0, 0, 0);
+        s.w.creature_data_mut(c).modal = vec![5];
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        if blocked {
+            // No direction passes Direct when its first sample is in a wall.
+            grid.set_kind(10, 10, 8);
+        }
+        let data = Modes { ground: Some(0.25) };
+        step_with(&mut s.w, &mut host, c, 0.0, Some(&mut grid), Some(&data));
+        assert_eq!(cancelled(&mut s.w, c), ["t5"]);
+        if blocked {
+            assert_eq!(completes(&mut s.w, c), [(MOVE_TO_OBJECT, INVALID_PATH)]);
+            continue;
+        }
+        let goal = follow_walk(&s.w, c).unwrap().walk.goal.unwrap();
+        assert_eq!(goal.z, 0.25);
+        assert!((goal.xy().distance(at.xy()) - distance).abs() < 1e-5);
+        assert_eq!(s.w.path_target(c), Some(target));
+        s.w.move_place(target, Some(Vec3::Y * 2.0), None);
+        step_with(&mut s.w, &mut host, c, 0.05, Some(&mut grid), Some(&data));
+        assert_eq!(follow_walk(&s.w, c).unwrap().walk.goal, Some(goal));
+    }
 }
 
 #[test]
@@ -814,5 +900,234 @@ fn move_to_object_honours_use_original_position() {
             let want = if original { start } else { moved }.xy();
             assert_eq!((walk.seen, walk.walk.band.unwrap().goal), (Some(want), want));
         }
+    }
+}
+
+// The attack's and the use's approaches: the walks' own sub-actions 4 and 15.
+
+/// Isolate the requested approach, replacing the default attack's melee approach and preparation.
+/// Leave auto-cancel mode 5 on until the walk sets off.
+fn approaching(w: &mut World, c: u32, kind: i32, target: u32, walk: SubAction) {
+    w.creature_data_mut(c).modal = vec![5];
+    w.add_command(
+        c,
+        CommandData {
+            kind,
+            objects: vec![target],
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c, &NoTables);
+    events(w);
+    w.orders_mut(c).unwrap().sub_actions = crate::game::carry_out::SubActionList::of(vec![Entry::giving_way(walk)]);
+}
+
+/// The ranged weapon's approach `AttackStart` (0x00742FD0) puts first: within `range` of `target` and both spaces, flag
+/// 7 its sight, int 2 drawing.
+fn shot_walk(target: u32, range: f32) -> SubAction {
+    SubAction::ApproachRanged(ApproachRanged {
+        mode: 1,
+        sight: true,
+        ..ApproachRanged::new(target, (range, 0.5), false)
+    })
+}
+
+/// When an attack's or a use's approach sets off, the owner's step shall immediately switch off its modes whose
+/// AutoCancel has bit 0, the melee approach (4) and the ranged one (15) alike, as a move's walk does.
+/// [ApproachRanged 0x007AA4AB, ApproachMelee 0x007AA786: CheckModalAbilities(1, 0, 0)]
+#[test]
+fn audit_ai_ranged_attack_cancels_auto_modes_on_departure() {
+    for (case, kind, melee) in [
+        ("a ranged attack", ATTACK, false),
+        ("a melee attack", ATTACK, true),
+        ("a ranged ability", USE_ABILITY, false),
+        ("a melee ability", USE_ABILITY, true),
+    ] {
+        let (mut w, area, c) = live();
+        let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_health(&mut w, foe, 10.0);
+        let walk = if melee {
+            SubAction::ApproachMelee(ApproachMelee::new(foe, None, 1))
+        } else {
+            shot_walk(foe, 2.0)
+        };
+        approaching(&mut w, c, kind, foe, walk);
+        let mut host = Bare::default();
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut open_ground()), Some(&NO_GROUND));
+        assert_eq!(cancelled(&mut w, c), ["t5"], "{case}");
+        assert_eq!(host.weapon_modes, [1], "{case}: drawn over the legs");
+    }
+}
+
+/// When a real melee attack is queued at a creature out of reach, its start shall put the melee approach (4) and the
+/// preparation (50), and the approach shall walk to the attacker's place on the target's melee ring.
+/// [AttackStart 0x00742FD0; ApproachMelee 0x007AA560]
+#[test]
+fn an_attack_out_of_reach_draws_on_the_move_and_walks_to_its_ring_place() {
+    let (mut w, area, c) = live();
+    let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+    set_health(&mut w, foe, 10.0);
+    queue(
+        &mut w,
+        c,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![foe],
+            ..CommandData::default()
+        },
+    );
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_with(
+        &mut w,
+        &mut host,
+        c,
+        0.0,
+        Some(&mut grid),
+        Some(&crate::world::game::HUMAN_SPACES),
+    );
+    let numbers: Vec<u32> = steps(&w, c).iter().map(|s| s.number()).collect();
+    assert_eq!(numbers, [4, 50]);
+    assert_eq!(host.weapon_modes, [1]);
+    let SubAction::ApproachMelee(walk) = steps(&w, c)[0] else {
+        panic!("the melee approach");
+    };
+    assert!(
+        walk.spot.x < 4.0 && walk.spot.x > 2.0,
+        "{:?}: the ring place, short of the target",
+        walk.spot
+    );
+}
+
+/// If a ranged approach's target comes within its band while the walk's search to the new goal is barred by a shut
+/// door, then the approach shall fail with -9, the search answered before the band's test.
+/// [ApproachRanged 0x007AA200 (SetApproachGoal on a moved target), MoveUpdate 0x007A9130: the search block before the
+/// band and sight at 0x007A964C]
+#[test]
+fn audit_ai_ranged_attack_search_error_precedes_arrival() {
+    /// The grid's cell kinds of a wall and of a shut door.
+    const WALL: u8 = 8;
+    const SHUT_DOOR: u8 = 7;
+    let (mut w, area, c) = live();
+    let mut host = Bare::default();
+    let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+    set_health(&mut w, foe, 10.0);
+    // A range of 3 m: the walker at the origin is out of the band of a target at 4 m.
+    approaching(&mut w, c, ATTACK, foe, shot_walk(foe, 3.0));
+    let mut grid = open_ground();
+    step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+    assert!(
+        follow_walk(&w, c).is_some() && completes(&mut w, c).is_empty(),
+        "the walk under way"
+    );
+    // A wall at x 1.5..2 with a shut door on the walker's line, and the target come to 3 m behind it: its goal
+    // (2.5, 0) has the walker within its band of 2.5 m, seen, but the way to it is barred.
+    for row in 0..20 {
+        grid.set_kind(row, 13, if (9..=10).contains(&row) { SHUT_DOOR } else { WALL });
+    }
+    let _door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(1.75, 0.0, 0.0));
+    w.place_mut(foe).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
+    let mut answered = None;
+    for i in 1..40 {
+        step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&COVERING));
+        let done = completes(&mut w, c);
+        if !done.is_empty() || w.finished(c) {
+            answered = Some(done);
+            break;
+        }
+    }
+    assert_eq!(answered, Some(vec![(ATTACK, PATH_ACTION_REQUIRED)]));
+}
+
+/// If a melee approach's creature has its movement disabled after its first run, then its next run shall fail with -8
+/// after asking the ring's place, an ability's melee approach as an attack's. [ApproachMelee 0x007AA870]
+#[test]
+fn audit_ai_melee_cast_checks_roots_after_departure() {
+    for kind in [ATTACK, USE_ABILITY] {
+        let (mut w, area, c) = live();
+        let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_health(&mut w, foe, 10.0);
+        approaching(
+            &mut w,
+            c,
+            kind,
+            foe,
+            SubAction::ApproachMelee(ApproachMelee::new(foe, None, 0)),
+        );
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&NO_GROUND));
+        assert!(completes(&mut w, c).is_empty(), "{kind}: walks");
+        w.effects_mut(c).unwrap().push(EffectData {
+            flags: 1,
+            ..Default::default()
+        });
+        step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&NO_GROUND));
+        assert_eq!(completes(&mut w, c), [(kind, TURN_DISABLED)], "{kind}");
+    }
+}
+
+/// If an approach's target is a placeable already destroyed, then the approach shall fail with -7, a use's ranged
+/// approach as any other. [ApproachTargetValid 0x007A59C0: ForScript_IsDead; CCPlaceable::IsDead 0x00750F50]
+#[test]
+fn audit_ai_cast_rejects_a_destroyed_placeable() {
+    let (mut w, area, c) = live();
+    let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(4.0, 0.0, 0.0));
+    w.placeable_mut(p).unwrap().durability.health = 0;
+    assert!(w.is_dead(p));
+    let walk = SubAction::ApproachRanged(ApproachRanged::new(p, (2.0, 0.0), false));
+    approaching(&mut w, c, USE_ABILITY, p, walk);
+    step_with(&mut w, &mut Bare::default(), c, 0.0, Some(&mut open_ground()), None);
+    assert_eq!(completes(&mut w, c), [(USE_ABILITY, TARGET_DESTROYED)]);
+}
+
+/// Improvement over the exe (PROTECTED_IMPROVEMENTS A18, 33a7a18d0): if a melee approach's walker stands, or has
+/// nothing left to walk, within melee reach of its target but off its ring place, then the approach shall be done and
+/// the attack go on to its blow, where the exe asks `InMeleeReach` at the first run alone and holds the walker until
+/// the standing limit. [ApproachMelee 0x007AA560: InMeleeReach 0x006A3D00 at 0x007AA749 only]
+#[test]
+fn audit_ai_stalled_melee_attack_still_needs_the_ring_goal() {
+    for (case, stalled) in [("standing", true), ("walked out", false)] {
+        let (mut w, area, c) = live();
+        let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_health(&mut w, foe, 10.0);
+        approaching(
+            &mut w,
+            c,
+            ATTACK,
+            foe,
+            SubAction::ApproachMelee(ApproachMelee::new(foe, None, 1)),
+        );
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&NO_GROUND));
+        while searching(&w, c).is_some() {
+            step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&NO_GROUND));
+        }
+        let spot = match steps(&w, c)[0] {
+            SubAction::ApproachMelee(walk) => walk.spot,
+            _ => panic!("{case}: the melee approach"),
+        };
+        // A quarter of the way in from the ring place toward the target: within reach, off the place.
+        let here = spot.xy().extend(0.0) * 0.75 + Vec3::new(4.0, 0.0, 0.0) * 0.25;
+        w.place_mut(c).unwrap().position = here;
+        host.here = here;
+        let goal = spot.xy();
+        assert!(!crate::game::combat::melee_ring::on_place(here.xy(), goal), "{case}");
+        let walking = &mut w.orders_mut(c).unwrap().sub_actions.entries_mut()[0].action;
+        let SubAction::ApproachMelee(walk) = walking else {
+            unreachable!()
+        };
+        if stalled {
+            walk.walk.stall.restart();
+            walk.walk.stall.placed(here.xy());
+            walk.walk.stall.stood(here.xy(), 32.0, true, COUNTED_LEVEL);
+        } else {
+            host.controller.path.clear();
+            host.controller.next = 0;
+        }
+        step_with(&mut w, &mut host, c, 1.0, Some(&mut grid), Some(&NO_GROUND));
+        let numbers: Vec<u32> = steps(&w, c).iter().map(|s| s.number()).collect();
+        assert_ne!(numbers.first(), Some(&4), "{case}: the approach is done");
     }
 }

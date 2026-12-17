@@ -253,7 +253,7 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
         Some("first".to_owned())
     );
     told(&mut world);
-    world.interface_mut().auto_level_requests.clear();
+    world.interface_mut().auto_level_count = None;
     world.load_cutscene("second".into(), Vec::new());
     world.tick(world.clock().now);
     assert!(
@@ -275,7 +275,7 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
         [(change, GameMode::Cutscene, vec![GameMode::Cutscene])]
     );
     assert!(world.world_held());
-    assert!(world.interface().auto_level_requests.is_empty());
+    assert!(world.interface().auto_level_count.is_none());
 }
 
 /// PlayMovie (0x0065ECB0) pops its name with StackPopResource (0x0065ECFB): a top cell that is no resource (a string's

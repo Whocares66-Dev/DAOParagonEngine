@@ -5,6 +5,7 @@ use crate::save::capture::object_records::{
 };
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
+use paragon_core::world::objects::trigger::TriggerClass;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{SavedArea, SavedTrigger, SavedWaypoint};
 
@@ -60,11 +61,20 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
-                let (detect_check, disarm_check) = match world.trigger(id).map(|t| &t.class) {
-                    Some(paragon_core::world::objects::trigger::TriggerClass::Trap(trap)) => {
-                        (Some(trap.checks.detection), Some(trap.checks.disarm))
-                    }
-                    _ => (None, None),
+                let (detect_check, disarm_check, music) = match world.trigger(id).map(|t| &t.class) {
+                    Some(TriggerClass::Trap(trap)) => (Some(trap.checks.detection), Some(trap.checks.disarm), None),
+                    // A music region's states and delays (its writer 0x00799FA0), not whether one is inside.
+                    Some(TriggerClass::MusicVolume(m)) => (
+                        None,
+                        None,
+                        Some(paragon_formats::save::SavedMusic {
+                            enter_state: Some(m.enter_state),
+                            exit_state: Some(m.exit_state),
+                            enter_delay_s: Some(m.enter_delay_s),
+                            exit_delay_s: Some(m.exit_delay_s),
+                        }),
+                    ),
+                    _ => (None, None, None),
                 };
                 let trigger_type = shape
                     .map(|s| s.trigger_type)
@@ -80,17 +90,21 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                     position: Some(position),
                     orientation: Some(orientation),
                     active: Some(is_active(world, id)),
-                    event_script: Some(state.script.clone()),
+                    event_script: Some(if state.script_set {
+                        state.script.clone()
+                    } else {
+                        String::new()
+                    }),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),
                     trigger_type,
                     detect_check,
                     disarm_check,
-                    // The audio regions' fields are the audio host's (`AudioNow`).
+                    // The reverb and sounds regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
                     sounds: Vec::new(),
-                    music: None,
+                    music,
                 });
             }
             ObjectType::Store => out.stores.push(store_of(world, id, o, place)),
@@ -240,10 +254,8 @@ mod tests {
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
         let t = &saved.triggers[0];
         assert_eq!(t.trigger_type, Some(REVERB_REGION));
-        assert_eq!(
-            t.kind,
-            paragon_core::world::area::trigger_save_label(Some(REVERB_REGION))
-        );
+        // CCTriggerAudioReverb::RegisterSaveStruct (0x0079BBF0) registers 0x52415254, TRAR.
+        assert_eq!(t.kind, "TRAR");
         assert_eq!(t.geometry, geometry);
     }
 
@@ -257,11 +269,11 @@ mod tests {
         assert_eq!(saved.explored, bits);
     }
 
-    /// `CCTriggerTrap::SaveToStruct` (0x00799EE0, fields 16105/16106): a trap trigger's detection and disarm checks
-    /// survive load -> live -> save -> reload in `.das`; `Some(0)` overwrites a non-zero check, while `None` leaves
-    /// the template's checks untouched.
+    /// `CCTriggerTrap::SaveToStruct` (0x00799EE0, fields 16105/16106): a trap trigger's detection and disarm checks are
+    /// written and survive `.das`; `CCTriggerTrap::LoadFromStruct` (0x0079A9B0) reads only the base trigger's struct
+    /// (0x0079A7E0), so a load leaves the checks the trap has.
     #[test]
-    fn trap_trigger_checks_survive_load_live_save_and_reload_in_das() {
+    fn trap_trigger_checks_are_written_and_not_read_back() {
         use crate::save::savegame::{SavedObject, saved_objects::apply_saved};
         use crate::save::test_support::{hero_save, through_das};
         use paragon_core::scripting::delivery::functions;
@@ -269,98 +281,38 @@ mod tests {
 
         let (mut world, area) = bare_area();
         let trigger = world.add(ObjectType::Trigger, "trp_1", "trg_trap", area, Vec3::ZERO);
-
-        let loaded_trap = SavedTrigger {
-            id: Some(trigger),
-            kind: "TRTP".into(),
-            template: Some("trg_trap".into()),
-            tag: Some("trp_1".into()),
-            active: Some(true),
-            trigger_type: Some(2),
-            detect_check: Some(30),
-            disarm_check: Some(45),
-            ..Default::default()
-        };
-        apply_saved(
-            &mut functions(&mut world),
-            trigger,
-            &SavedObject::Trigger(Box::new(loaded_trap)),
-            None,
-        );
+        world.trigger_mut(trigger).unwrap().class = TriggerClass::made(2);
         let checks = |w: &World, id: u32| match &w.trigger(id).unwrap().class {
             TriggerClass::Trap(t) => (t.checks.detection, t.checks.disarm),
             other => panic!("expected Trap, got {other:?}"),
         };
-        assert_eq!(checks(&world, trigger), (30, 45));
-
-        // Absent checks (`None`) preserve the live/template values.
-        let without_checks = SavedTrigger {
-            id: Some(trigger),
-            kind: "TRTP".into(),
-            trigger_type: Some(2),
-            detect_check: None,
-            disarm_check: None,
-            ..Default::default()
-        };
-        apply_saved(
-            &mut functions(&mut world),
-            trigger,
-            &SavedObject::Trigger(Box::new(without_checks)),
-            None,
-        );
-        assert_eq!(checks(&world, trigger), (30, 45));
-
-        // Explicit `Some(0)` overwrites non-zero checks.
-        let zeroed = SavedTrigger {
-            id: Some(trigger),
-            kind: "TRTP".into(),
-            trigger_type: Some(2),
-            detect_check: Some(0),
-            disarm_check: Some(0),
-            ..Default::default()
-        };
-        apply_saved(
-            &mut functions(&mut world),
-            trigger,
-            &SavedObject::Trigger(Box::new(zeroed)),
-            None,
-        );
-        assert_eq!(checks(&world, trigger), (0, 0));
-
-        // Mutate live trap checks, capture, round-trip through `.das`, and reload into a fresh world.
+        let made = checks(&world, trigger);
         if let TriggerClass::Trap(trap) = &mut world.trigger_mut(trigger).unwrap().class {
             trap.checks.detection = 37;
             trap.checks.disarm = 51;
         }
         let captured_area = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
-        assert_eq!(captured_area.triggers[0].kind, "TRTP");
-        assert_eq!(captured_area.triggers[0].trigger_type, Some(2));
-        assert_eq!(
-            (
-                captured_area.triggers[0].detect_check,
-                captured_area.triggers[0].disarm_check
-            ),
-            (Some(37), Some(51))
-        );
-
         let mut save = hero_save();
         save.areas.push(captured_area);
-
-        let verify_reload = |reloaded: &paragon_formats::save::Save, label: &str| {
-            let area_saved = reloaded.area("tst_area").expect(label);
-            let trig_saved = &area_saved.triggers[0];
-            assert_eq!((trig_saved.detect_check, trig_saved.disarm_check), (Some(37), Some(51)));
-            let (mut fresh, fresh_area) = bare_area();
-            let fresh_id = fresh.add(ObjectType::Trigger, "trp_1", "trg_trap", fresh_area, Vec3::ZERO);
-            apply_saved(
-                &mut functions(&mut fresh),
-                fresh_id,
-                &SavedObject::Trigger(Box::new(trig_saved.clone())),
-                None,
-            );
-            assert_eq!(checks(&fresh, fresh_id), (37, 51), "{label}");
-        };
-
-        verify_reload(&through_das(&save), "das");
+        let reloaded = through_das(&save);
+        let trig_saved = &reloaded.area("tst_area").expect("das").triggers[0];
+        assert_eq!(
+            (
+                trig_saved.kind.as_str(),
+                trig_saved.detect_check,
+                trig_saved.disarm_check
+            ),
+            ("TRTP", Some(37), Some(51))
+        );
+        let (mut fresh, fresh_area) = bare_area();
+        let fresh_id = fresh.add(ObjectType::Trigger, "trp_1", "trg_trap", fresh_area, Vec3::ZERO);
+        fresh.trigger_mut(fresh_id).unwrap().class = TriggerClass::made(2);
+        apply_saved(
+            &mut functions(&mut fresh),
+            fresh_id,
+            &SavedObject::Trigger(Box::new(trig_saved.clone())),
+            None,
+        );
+        assert_eq!(checks(&fresh, fresh_id), made);
     }
 }

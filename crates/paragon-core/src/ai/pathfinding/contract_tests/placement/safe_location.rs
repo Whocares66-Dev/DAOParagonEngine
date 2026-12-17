@@ -21,7 +21,7 @@ impl Rays {
     }
 }
 
-impl Scene for Rays {
+impl Scene<SafeProbe> for Rays {
     fn ground_height(&self, at: Vec3) -> f32 {
         at.z
     }
@@ -202,7 +202,9 @@ fn the_safe_location_asks_the_point_then_square_rings_in_the_engines_order() {
         want.extend([at + Vec2::new(-0.5, dy), at + Vec2::new(0.5, dy)]);
     }
     assert_eq!(asked, want);
-    let ring = WalkGrid::ring(Vec2::ZERO, 0.5, 0.5);
+    let mut coarse = open_of(GRID_SIDE);
+    coarse.cell = 1.0;
+    let (_, ring) = safe_asks(&coarse, at, 0.5, 0.5, &|_| false);
     let corners = [
         (-0.5, -0.5),
         (-0.5, 0.5),
@@ -215,7 +217,7 @@ fn the_safe_location_asks_the_point_then_square_rings_in_the_engines_order() {
     ];
     assert_eq!(
         ring,
-        corners.map(|(x, y)| Vec2::new(x, y)).to_vec(),
+        corners.map(|(x, y)| at + Vec2::new(x, y)),
         "a ring of a half-cell step"
     );
     let mut stepless = open_of(GRID_SIDE);
@@ -234,7 +236,8 @@ fn the_safe_location_asks_the_point_then_square_rings_in_the_engines_order() {
 fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
     let g = open_of(GRID_SIDE);
     let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
-    let (_, ring) = safe_asks(&g, at, 0.5, 0.5, &|_| false);
+    let third = at + Vec2::new(-0.25, -0.5);
+    let fourth = at + Vec2::new(-0.25, 0.5);
     let (asked, reached) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
     let reach = |p: Vec2| {
         reached.borrow_mut().push(p);
@@ -255,13 +258,9 @@ fn the_safe_location_takes_the_first_ring_point_safe_and_reachable() {
         reach: &reach,
     };
     let found = found_xy(g.get_safe_location(Some(&scene), at.extend(0.0), reachable(0.5, 0.5), &mover_probe()));
-    assert_eq!(found, Some(ring[3]));
+    assert_eq!(found, Some(fourth));
     assert_eq!(asked.get(), 4, "nothing is asked after the winner");
-    assert_eq!(
-        *reached.borrow(),
-        [ring[2], ring[3]],
-        "the segment only of the safe ones"
-    );
+    assert_eq!(*reached.borrow(), [third, fourth], "the segment only of the safe ones");
     let wanted = at + Vec2::new(0.75, 0.0);
     let only = |p: Vec2| p.distance(wanted) < NEAR;
     assert_near(

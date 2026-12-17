@@ -80,7 +80,7 @@ fn on_show(screen: Screen) -> Option<Hook> {
         Screen::Store => Some(Hook::Rules(crate::ui::store::on_show)),
         Screen::Chanters => Some(Hook::Rules(crate::ui::chanters::on_show)),
         Screen::Crafting => Some(Hook::Rules(crate::ui::crafting::on_show)),
-        Screen::MainMenu => Some(Hook::Rules(crate::ui::gui::main_menu_on_show)),
+        Screen::MainMenu => Some(Hook::Rules(|cx| cx.world.gui_main_menu_on_show())),
         _ => None,
     }
 }

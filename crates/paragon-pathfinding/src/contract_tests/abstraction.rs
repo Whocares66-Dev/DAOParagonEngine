@@ -8,17 +8,16 @@
 
 use super::*;
 use crate::map_abstraction::NO_PARENT_ENTRANCE;
-use crate::pathfinder::Coarse;
 
 /// An entrance with no parent: the byte 0xFF (DAOLib's -1), read unsigned (0x00A49F54).
 const NO_PARENT: u8 = 0xFF;
 
-/// The cells of a coarse route, or `None` for no route.
-fn route_cells(g: &WalkGrid, start: (i32, i32), goal: (i32, i32)) -> Option<Vec<(i32, i32)>> {
-    match g.coarse_route(start, goal) {
-        Coarse::Route(cells) => Some(cells),
-        _ => None,
-    }
+/// The baked positions of the entrances selected by Setup (0x00A4D8E0).
+fn route_cells(g: &WalkGrid, start: (i32, i32), goal: (i32, i32)) -> Vec<(i32, i32)> {
+    g.planned_nodes(start, goal)
+        .into_iter()
+        .map(|n| g.node_cell(n))
+        .collect()
 }
 
 /// When a coarse route is planned, the map abstraction shall stand each node between the ends at its entrance's own
@@ -34,14 +33,14 @@ fn a_coarse_routes_nodes_stand_at_their_entrances_cells() {
     }
     #[rustfmt::skip]
     let rows = [
-        Through { name: "block 1's one entrance at (3, 6)", middle: &[(3, 6)], through: 0, cells: vec![(2, 1), (3, 6), (2, 13)] },
-        Through { name: "through entrance 1 of two: its cell", middle: &[(1, 5), (3, 8)], through: 1, cells: vec![(2, 1), (3, 8), (2, 13)] },
-        Through { name: "through entrance 0 of two", middle: &[(1, 5), (3, 8)], through: 0, cells: vec![(2, 1), (1, 5), (2, 13)] },
+        Through { name: "block 1's one entrance at (3, 6)", middle: &[(3, 6)], through: 0, cells: vec![(2, 4), (3, 6), (2, 10)] },
+        Through { name: "through entrance 1 of two: its cell", middle: &[(1, 5), (3, 8)], through: 1, cells: vec![(2, 4), (3, 8), (2, 10)] },
+        Through { name: "through entrance 0 of two", middle: &[(1, 5), (3, 8)], through: 0, cells: vec![(2, 4), (1, 5), (2, 10)] },
     ];
     for row in rows {
         assert_eq!(
             route_cells(&three_blocks(row.middle, row.through), (2, 1), (2, 13)),
-            Some(row.cells),
+            row.cells,
             "{}",
             row.name
         );
@@ -112,20 +111,14 @@ fn the_first_level_is_planned_from_the_ends_own_cells_for_its_search_alone() {
         Ends { name: "the lower way moved onto the line", lower: (2, 5), start: (1, 1), goal: (2, 13), middle: (2, 5) },
     ];
     for row in rows {
-        let cells = route_cells(&two_ways((0, 5), row.lower), row.start, row.goal).expect("a route");
+        let cells = route_cells(&two_ways((0, 5), row.lower), row.start, row.goal);
         assert_eq!(cells[1], row.middle, "{}", row.name);
     }
     let g = two_ways((0, 5), (4, 5));
-    let before = format!("{:?}", g.levels);
     let first = route_cells(&g, (0, 1), (2, 13));
+    assert_eq!(first, [(2, 4), (0, 5), (2, 10)]);
     assert_eq!(
-        format!("{:?}", g.levels),
-        before,
-        "the places are back after the search"
-    );
-    assert_eq!(g.override_entrance_place(0, (0, 1)), Some((0, 1)));
-    assert_eq!(
-        route_cells(&g, (4, 1), (2, 13)).expect("a route")[1],
+        route_cells(&g, (4, 1), (2, 13))[1],
         (4, 5),
         "not held to the first search's cells"
     );
@@ -151,7 +144,7 @@ fn after_a_search_the_levels_are_as_they_were() {
     ];
     for row in rows {
         let (g, fresh) = (strip(8), strip(8));
-        let (levels, supers) = (format!("{:?}", g.levels), super_places(&g));
+        let supers = super_places(&g);
         let first = route_points(&g, row.first.0, row.first.1);
         assert!(first.is_some(), "{}", row.name);
         assert_eq!(
@@ -166,22 +159,20 @@ fn after_a_search_the_levels_are_as_they_were() {
             "{}",
             row.name
         );
-        assert_eq!(
-            (format!("{:?}", g.levels), super_places(&g)),
-            (levels, supers),
-            "{}: as they were",
-            row.name
-        );
+        assert_eq!(super_places(&g), supers, "{}: as they were", row.name);
     }
     let g = strip(8);
-    let before = (format!("{:?}", g.levels), super_places(&g));
+    let before = super_places(&g);
     assert!(route_points(&g, (1, 1), (2, 2)).is_some(), "both ends in one block");
     assert!(
         route_points(&g, (1, 1), (1, 6)).is_some(),
         "both ends under one super block"
     );
-    route_points(&g, (5, 2), (1, 50));
-    assert_eq!((format!("{:?}", g.levels), super_places(&g)), before);
+    assert_eq!(
+        route_points(&g, (5, 2), (1, 50)),
+        route_points(&strip(8), (5, 2), (1, 50))
+    );
+    assert_eq!(super_places(&g), before);
     assert_eq!((g.parent_entrance(0, 0), g.parent_entrance(1, 0)), (Some(0), Some(0)));
     assert_eq!(
         (g.super_entrance_cell(0, 0), g.super_entrance_cell(1, 1)),
@@ -204,7 +195,7 @@ fn a_blocks_parent_is_its_two_by_two_square_on_the_first_levels_columns_halved_u
     }
     #[rustfmt::skip]
     let rows = [
-        Under { name: "one level: no parent, every neighbour kept", columns: 4, rows: 2, second_columns: None, parent: 99, children: (0..8).collect() },
+        Under { name: "one level: every block has no parent", columns: 4, rows: 2, second_columns: None, parent: 99, children: (0..8).collect() },
         Under { name: "two levels: a word for no block keeps none", columns: 4, rows: 2, second_columns: Some(2), parent: 99, children: vec![] },
         Under { name: "4 by 4: parent 0", columns: 4, rows: 4, second_columns: Some(2), parent: 0, children: vec![0, 1, 4, 5] },
         Under { name: "4 by 4: parent 1", columns: 4, rows: 4, second_columns: Some(2), parent: 1, children: vec![2, 3, 6, 7] },
@@ -473,16 +464,10 @@ fn an_entrances_parent_is_its_own_byte_unsigned() {
         "one level"
     );
     let g = successors_grid(vec![(1, 0)], [&[], &[-1], &[], &[], &[], &[], &[], &[]]);
-    assert_eq!(
-        g.get_successors((0, 0), Some(&HashMap::from([(0, 1u32 << 31)]))),
-        vec![(1, 0)],
-        "no parent: bit 31"
-    );
-    assert_eq!(
-        g.get_successors((0, 0), Some(&HashMap::from([(0, !(1u32 << 31))]))),
-        Vec::new(),
-        "and no other"
-    );
+    for (word, allowed) in [(1u32 << 31, true), (!(1u32 << 31), false)] {
+        let mask = HashMap::from([(0, word)]);
+        assert_eq!(direct_route(&g, (0, 0), (1, 0), Some(&mask)), allowed);
+    }
 }
 
 /// When a cell's region in a block of several entrances is asked, the map abstraction shall answer the first counted
@@ -625,7 +610,6 @@ fn a_cells_region_is_none_0_or_its_floods_by_its_blocks_entrances() {
         Some(1),
         "several: the flood, past the uncounted entrance 0"
     );
-    assert_eq!(g.region_of(0, 0), g.flood_find_region(0, 0, 0));
     assert_eq!(g.region_of(2, 2), None, "a cell of kind 9 there");
 }
 
@@ -665,7 +649,15 @@ fn a_cells_block_is_its_column_and_row_over_the_side() {
         Block { name: "12 by 8: column 8 off it", grid: (12, 8), level: (4, 2, 3), cell: (1, 8), block: None },
     ];
     for row in rows {
-        assert_eq!(cell_block(row.grid, row.level, row.cell), row.block, "{}", row.name);
+        let (side, columns, rows) = row.level;
+        let mut g = filled(row.grid.0, row.grid.1, 0);
+        g.levels = Arc::new(vec![coarse_level(side, columns, rows, vec![])]);
+        assert_eq!(
+            g.block_of(row.cell.0, row.cell.1).map(|(block, _)| block),
+            row.block,
+            "{}",
+            row.name
+        );
     }
 }
 

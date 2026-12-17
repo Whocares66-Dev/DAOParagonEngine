@@ -1,49 +1,16 @@
 //! Starting a newly dominant effect pose.
 
 use super::super::{
-    Pose, PoseAccess, clip_step_seconds,
-    clips::{load_chain_lengths, pose_clip},
-    start_motion,
-    sync::SyncPose,
+    Pose, PoseAccess,
+    clips::{load_chain, pose_clip},
 };
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{BLEND, TRANSITION_BLEND, clips::TABLE_APPEARANCE_ROWS};
+use crate::scripting::performer::clips::TABLE_APPEARANCE_ROWS;
 use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::animation::trees::NO_TREES;
-use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, PoseClip, TYPE_PARALYZE, pose_start_row};
+use paragon_core::game::effects::animation::{PoseClip, TYPE_PARALYZE, effect_start_row};
 use paragon_core::world::game::Data;
-use paragon_core::world::state::effects_holder::Effects;
-use paragon_core::world::state::object::model_state::ModelState;
-use paragon_core::world::state::object::{Object, ObjectType};
-use std::collections::HashMap;
-use std::time::Duration;
-
-fn effects_flags_of(object: Option<&Object>, model: Option<&ModelState>, effects: &Effects, data: &InstallData) -> i32 {
-    let Some(object) = object.filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module)) else {
-        return 0;
-    };
-    let default_flags = (object.kind == ObjectType::Creature)
-        .then(|| {
-            model.and_then(|m| data.m2da_int(paragon_core::TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, ""))
-        })
-        .flatten()
-        .unwrap_or(0);
-    effects.valid().fold(default_flags, |flags, e| flags | e.flags)
-}
-
-/// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
-/// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not
-/// done).
-fn start_blend(kind: i32) -> Duration {
-    if kind == EFFECT_KNOCKDOWN {
-        TRANSITION_BLEND
-    } else {
-        BLEND
-    }
-}
 
 pub(super) fn start_pose(
     access: &mut PoseAccess,
@@ -54,34 +21,17 @@ pub(super) fn start_pose(
     object: u32,
     holder: Entity,
     now: f32,
-    playing_row: i32,
     replacing_paralysis: bool,
     top: (i32, i32, i32, u32, u32),
-    lengths: &mut HashMap<i32, i32>,
 ) -> Option<()> {
     let (kind, animation, ability, partner, creator) = top;
-    // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's
-    // flag 0 is 0 (0x007AACFD).
-    let animation = {
-        let world = access.p0();
-        let object_data = world.get::<Object>(holder);
-        let model = world.get::<ModelState>(holder);
-        let trees = object_data
-            .zip(model)
-            .map(|_| world.get::<PlayingRows>(holder).map_or(&*NO_TREES, PlayingRows::trees));
-        world
-            .get::<Effects>(holder)
-            .and_then(|effects| {
-                pose_start_row(
-                    effects,
-                    data,
-                    playing_row,
-                    |row| paragon_core::animation::body_animation_loops(data, trees, row),
-                    || effects_flags_of(object_data, model, effects, data),
-                )
-            })
-            .unwrap_or(animation)
-    };
+    // ExecuteEffect (0x007AACFD) asks SkipToStateLoop about GetNextAnimation.
+    let world = paragon_core::world::World::from_ecs(access.p0());
+    let next = world.playing_rows(object).map_or(
+        paragon_core::game::performing::PAUSE_ROW,
+        paragon_core::animation::playing::PlayingRows::next,
+    );
+    let animation = effect_start_row(world, object, data, next).unwrap_or(animation);
     if replacing_paralysis {
         let mut p = access.p1();
         let Ok((_, _, _, mut player, ..)) = p.creatures.get_mut(entity) else {
@@ -133,10 +83,7 @@ pub(super) fn start_pose(
     if kind != TYPE_PARALYZE {
         access.p3().take_sync_flags(holder, kind, repeat);
     }
-    // The killer's rows the one-shot's step adds (`AnimationStepLength` 0x006957A0), as the world has them
-    // now.
-    let killer = paragon_core::game::effects::death::killer_rows(rules::rules(access.p0()), object);
-    // The commands wait and go on after the pose; the clip of the effect and its step.
+    // The commands wait and go on after the pose; the clip of the effect, for its impacts.
     let shown_clip = {
         let mut p = access.p1();
         let Ok((_, _, mut performer, mut player, _, mut walker, graph, rest, tree, _)) = p.creatures.get_mut(entity)
@@ -153,33 +100,17 @@ pub(super) fn start_pose(
             None
         } else {
             // No clip of the row: nothing is shown.
-            let Some((node, length)) = p
+            let Some((_, length)) = p
                 .assets
                 .load_row(install, graph, rest, *tree, &mut performer, animation)
             else {
                 return Some(());
             };
-            load_chain_lengths(lengths, data, animation, |r| {
+            load_chain(data, animation, |r| {
                 // 0x007A4D5F
-                p.assets
-                    .load_row(install, graph, rest, *tree, &mut performer, r)
-                    .map(|c| c.1)
+                p.assets.load_row(install, graph, rest, *tree, &mut performer, r);
             });
-            let step_seconds = clip_step_seconds(
-                // 0x007A72E8
-                install,
-                data,
-                *tree,
-                p.rows.of(entity).map_or(
-                    &paragon_core::animation::trees::NO_TREES,
-                    paragon_core::animation::playing::PlayingRows::trees,
-                ),
-                &performer,
-                killer,
-                animation,
-                lengths,
-            );
-            Some((node, length, step_seconds))
+            Some(length)
         }
     };
     match shown_clip {
@@ -195,83 +126,40 @@ pub(super) fn start_pose(
             performer.pose = Some(Pose {
                 kind,
                 row: 0,
-                step_end: None,
-                ending: None,
+                ending: false,
                 clip: PoseClip::default(),
             });
         }
-        Some((node, length, step_seconds)) => {
-            // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290,
-            // its effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): its
-            // partner's facing is the root motion's target yaw (0x00695750), and its place is the
-            // root-motion object's target (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which
-            // the update 0x00A65ED0 (from CCCreature 0x006A3150) lerps to over `ApplyAnimationPlacement`'s
-            // end time for a clip holding a gob track (field 4008, 0x00A38F20): the knockdown's fall has
-            // one, so the victim is pushed (a Glyph of Repulsion's 3 m, the clip's 2.65 m more) through the
-            // movement controller, as a creature is moved, where a wall stops it (#402; #298's "no
-            // knockdown clip has one" missed the entry clip). Shown as sub-action 51 shows it: a sync
-            // effect binds its holder to its partner (0x007AB181-0x007AB186), and the placement's record
-            // side (0x007A6DA0) is made.
-            let (placed_play, sync) = {
-                let world = rules::rules(access.p0());
-                let effect = world
-                    .effects(object)
-                    .and_then(|effects| effects.valid().find(|e| e.kind == kind));
-                let placed = effect
-                    .filter(|_| !repeat)
-                    .and_then(|e| paragon_core::game::sync::play_effect_one_shot_placed(world, data, object, e));
-                (placed, effect.map(|e| SyncPose::of(world, data, object, e, repeat)))
-            };
-            let mut rules = access.p3();
-            if let Some(sync) = sync {
-                sync.apply(commands, &mut rules.align, holder, object);
-            }
+        Some(length) => {
             // A clear queued by the apply preceded this play and must leave its placement alone.
-            rules.sync.0.retain(|r| *r != SyncRequest::ClearRootMotionFlags(object));
-            let placed = placed_play.and_then(|p| p.placement);
-            // A clip played placed (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when
-            // its record's share is 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the
-            // share decides, not the effect's kind, nor whether the record placed its holder.
-            let blend = match placed_play {
-                Some(p) if p.fades => TRANSITION_BLEND,
-                Some(_) => Duration::ZERO,
-                None => start_blend(kind),
-            };
+            access
+                .p3()
+                .sync
+                .0
+                .retain(|r| *r != SyncRequest::ClearRootMotionFlags(object));
+            // Sub-action 51's play of the row (`ExecuteEffect` 0x007AAC10, Game/CSSubActionHandler.cpp:4012-4048):
+            // core's, through the creature's one play, placed where the effect is (0x007A7290).
+            commands.queue(move |world: &mut World| {
+                rules::with_tables(world, |game| {
+                    paragon_core::game::effects::animation::effect_first_tick(
+                        game.world,
+                        game.tables,
+                        object,
+                        kind,
+                        animation,
+                    );
+                });
+            });
             let mut p = access.p1();
-            let Ok((_, _, mut performer, mut player, mut transitions, walker, _, _, tree, at)) =
-                p.creatures.get_mut(entity)
-            else {
+            let Ok((_, _, mut performer, .., tree, _)) = p.creatures.get_mut(entity) else {
                 return None;
             };
-            let mut recorded = p.rows.of_mut(entity)?;
-            let play = transitions.play(&mut recorded, &mut player, animation, node, blend);
-            if repeat {
-                play.repeat();
-            }
-            // The partner's facing is not turned to at once: `SetRootMotionTargetYaw` (0x00695750, called
-            // from the sub-action 0x007A7290) only stores it as the root motion's target yaw with its ease
-            // flag (AnimBase +0xE0 and +0xE9, at 0x00695763); it does not call
-            // `MovementController::SetDesiredFacing` (0x00A638B0). `RootMotion::Update` (0x00A65ED0) eases
-            // the creature's yaw to it over the clip's end time. That is `start_motion`'s `placed` below
-            // (the lerp's yaw), which runs for a clip holding a gob track, as the update does; a clip
-            // without one never turns the creature.
-            commands.queue(start_motion(
-                entity,
-                install,
-                tree,
-                &performer,
-                animation,
-                step_seconds,
-                at.translation,
-                walker.orientation,
-                placed,
-            ));
+            let clip = pose_clip(install, *tree, &performer, animation, length, repeat, now);
             performer.pose = Some(Pose {
                 kind,
                 row: animation,
-                step_end: (!repeat).then_some(now + length),
-                ending: None,
-                clip: pose_clip(install, *tree, &performer, animation, length, repeat, now),
+                ending: false,
+                clip,
             });
             debug!("{now:.2} s: object {object} shows effect {kind}: row {animation} ({length:.2} s)");
         }

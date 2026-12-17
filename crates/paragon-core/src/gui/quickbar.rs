@@ -140,16 +140,14 @@ impl<'a> Borrow<dyn ErrorKey + 'a> for (i32, String) {
     }
 }
 
-/// A quickbar slot, the GUI ability record's one record (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"): its
-/// ability, the item it is used from by object id (`SourceItem` +0xB8), and an item slot's copies of that item's tag
-/// (+0xC8) and template (+0x118). 0x0062D760 rewrites the copies only while the item exists, so a gone item's stay and
-/// its id is kept; the icon (+0x140) and name (+0xF0) the record also copies are the template's (its .uti), read by the
-/// interface from `template`.
+/// A quickbar slot (`QuickslotEntry`, DAOLib dev/GUI.md, "The quickbar: ... a slot's item"): its ability (+0x0) and an
+/// item slot's tag (+0x4) and template (+0x20). The entry names its item by tag alone, never by object: the item it is
+/// used from is the backpack's of its ability and tag whenever it is asked ([`QuickSlot::item`]), so a slot loaded
+/// before its holder's inventory finds the item once it is there. A gone item's copies stay; the icon and name the
+/// interface shows of one are the template's (its .uti), read from `template`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuickSlot {
     pub ability: i32,
-    /// `OBJECT_INVALID` for none, or for a loaded slot whose item was not found.
-    pub item: u32,
     /// Empty for an ability not an item's.
     pub tag: String,
     pub template: String,
@@ -167,7 +165,6 @@ impl QuickSlot {
     pub fn ability(ability: i32) -> Self {
         Self {
             ability,
-            item: OBJECT_INVALID,
             tag: String::new(),
             template: String::new(),
             reason: -1,
@@ -178,5 +175,16 @@ impl QuickSlot {
     /// Whether the slot is an item's (it has its item's copies), the item there or gone.
     pub fn is_item(&self) -> bool {
         !self.tag.is_empty()
+    }
+
+    /// The item an item slot is used from: `holder`'s backpack item of the slot's ability and tag
+    /// (`CCCreature::FindAbilityItem` 0x006A6400, as `SetQuickslot` 0x0071F230 and the use 0x00744090 find it);
+    /// `OBJECT_INVALID` for an ability slot or an item gone.
+    pub fn item(&self, world: &crate::world::World, holder: u32) -> u32 {
+        if !self.is_item() {
+            return OBJECT_INVALID;
+        }
+        crate::game::combat::ability::find_ability_item(world, holder, self.ability, &self.tag, false)
+            .unwrap_or(OBJECT_INVALID)
     }
 }

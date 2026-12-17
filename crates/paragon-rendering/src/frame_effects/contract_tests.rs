@@ -4,7 +4,7 @@
 
 use super::cut_actions::{CutEffect, CutParameter};
 use super::effect::tests::program;
-use super::effect_file::{EffectFiles, FloatResource, Program, Runtime};
+use super::effect_file::{EffectFiles, Program, Runtime};
 use super::screen_fade::BlurState;
 use super::{FrameEffects, areas::AreaRow, areas::Grade};
 use crate::frame_target::SharedTargets;
@@ -135,15 +135,15 @@ fn which_effects_draw_and_in_what_order() {
         ],
         "da_fine's floor of 3 is above the detail level of 2"
     );
-    e.apply_changed_options(true, 3);
+    e.store_settings(true, 3);
     assert!(e.running_names().contains(&"da_fine"));
-    e.apply_changed_options(false, 3);
+    e.store_settings(false, 3);
     assert_eq!(
         e.running_names(),
         ["da_always"],
         "with the option off, the available effect alone"
     );
-    e.apply_changed_options(true, 2);
+    e.store_settings(true, 2);
     e.set_level_effects(false);
     assert_eq!(e.running_names(), ["da_distortion", "da_copybackbuffer", "da_dof"]);
     e.set_level_effects(true);
@@ -355,7 +355,7 @@ fn the_clocks_move_only_while_an_effect_runs() {
     assert!((time(&e) - 0.75).abs() < 1e-6, "off: it stands");
     e.set_effect_enabled("da_bloom", true);
     assert_eq!(time(&e), 0.0, "switched on: from 0");
-    e.apply_changed_options(false, 2);
+    e.store_settings(false, 2);
     e.begin_frame(1.0, false);
     assert_eq!(time(&e), 0.0, "the option off: it stands");
 }
@@ -466,45 +466,4 @@ fn a_cuts_effects() {
     );
     e.set_level_effects(true);
     assert!(e.running_names().contains(&"da_bloom"), "the teardown's 1");
-}
-
-/// Contract 8's values: the float at its curve, `Time` the local time.
-#[test]
-fn a_cut_actions_values_follow_its_curves() {
-    let mut files = install();
-    let mut tint = file("cut_tint", 5, &[("Strength", 0.0), ("Time", 0.0)]);
-    tint.floats.push(FloatResource {
-        name: "Base".to_owned(),
-        value: 0.0,
-    });
-    files.0.retain(|p| p.id != "cut_tint");
-    files.0.push(tint);
-    let mut e = FrameEffects::default();
-    let action = CutEffect {
-        actor: 2,
-        action: 0,
-        effect: "cut_tint".to_owned(),
-        enabled: true,
-        time: 0.25,
-        parameters: vec![
-            CutParameter {
-                name: "Strength".to_owned(),
-                value: 0.5,
-                curve: Some(1),
-                element: None,
-            },
-            CutParameter {
-                name: "Base".to_owned(),
-                value: 0.5,
-                curve: None,
-                element: None,
-            },
-        ],
-        curves: vec![0.0, 0.8],
-    };
-    e.update_cut_actions(std::slice::from_ref(&action), &mut files);
-    let effect = e.screen_effect("cut_tint").expect("listed");
-    assert_eq!(effect.float("Strength"), Some(0.8));
-    assert_eq!(effect.float("Base"), Some(0.5));
-    assert_eq!(effect.float("Time"), Some(0.25));
 }

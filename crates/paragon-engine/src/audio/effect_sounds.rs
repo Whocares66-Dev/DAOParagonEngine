@@ -19,7 +19,7 @@ use paragon_core::rendering::visual_effect::phases::{Phase, PhaseSound, plays_ph
 #[component(on_discard = discard)]
 pub(crate) struct EffectAudio {
     seen: Option<Phase>,
-    duration: Vec<VoiceId>,
+    duration: Option<VoiceId>,
 }
 
 /// Disposal can happen outside PostUpdate or with the mixer off. Deliver stops in the
@@ -34,8 +34,8 @@ fn discard(mut world: DeferredWorld, context: HookContext) {
 pub(crate) fn release(world: &mut DeferredWorld, entity: Entity) {
     if let Some(mut audio) = world.get_mut::<EffectAudio>(entity) {
         let old = std::mem::take(&mut *audio);
-        if !old.duration.is_empty() {
-            world.resource_mut::<DurationStops>().0.extend(old.duration);
+        if let Some(id) = old.duration {
+            world.resource_mut::<DurationStops>().0.push(id);
         }
     }
 }
@@ -60,8 +60,8 @@ pub(crate) fn effect_sounds(
         let at = globals
             .get(effect.root)
             .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
-        for &v in voice.iter() {
-            mixer.set_at(v, at);
+        if let Some(v) = *voice {
+            mixer.place_event(v, at, None);
         }
         // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it). A phase already
         // sounded, and any in the Loading mode, sound nothing and leave the duration's instance playing; any other
@@ -76,8 +76,8 @@ pub(crate) fn effect_sounds(
         if !plays {
             continue;
         }
-        for v in voice.drain(..) {
-            mixer.stop_event(v);
+        if let Some(v) = voice.take() {
+            mixer.stop_event(v, false);
         }
         // Which sound, and none for a phase whose clip the tree lacks, is core's (`EffectLife::sound`).
         let Some(sound) = effect.life.sound() else {
@@ -133,59 +133,16 @@ pub(crate) fn effect_sounds(
         };
         mixer.apply_play_params(&started, &params);
         if sound.follows_the_effect() {
-            *voice = started;
+            *voice = started.first().copied();
         }
     }
     for mut audio in &mut disabled {
         audio.seen = None;
-        stops.0.append(&mut audio.duration);
+        stops.0.extend(audio.duration.take());
     }
     for id in stops.0.drain(..) {
-        mixer.stop_event(id);
+        mixer.stop_event(id, false);
     }
-}
-
-/// A resolvable one-wave event for testing mixer ownership without an installed game.
-#[cfg(test)]
-pub(super) fn cache_test_sound(mixer: &crate::audio::mixer::Mixer) {
-    use paragon_formats::fev;
-    let mut event = crate::audio::mixer::tests::event_named("fixture/loop", &[]);
-    let project = std::sync::Arc::make_mut(&mut event.fev);
-    let e = &mut project.events[0].event;
-    e.max_playbacks = 16;
-    e.layers.push(fev::Layer {
-        flags: 0,
-        priority: 0,
-        parameter: -1,
-        envelopes: vec![],
-        instances: vec![fev::Instance {
-            definition: 0,
-            start: 0.0,
-            length: 1.0,
-            loop_mode: 0,
-            unknown1: 0,
-            loop_count: -1,
-            unknown2: [0; 4],
-            unknown3: [1.0, -1.0, -1.0],
-            fade_in_curve: 0,
-            fade_out_curve: 0,
-        }],
-    });
-    project.project.definitions.push(fev::SoundDefinition {
-        name: "loop".into(),
-        template: 0,
-        entries: vec![fev::Entry {
-            weight: 1,
-            sound: fev::Sound::Wave {
-                file: "loop.wav".into(),
-                bank: "loop".into(),
-                sample_index: 0,
-                length_ms: 1000,
-            },
-        }],
-    });
-
-    mixer.bank.cache_test_project("fixture", event.fev);
 }
 
 #[cfg(test)]
@@ -206,7 +163,7 @@ mod tests {
 
     fn sounding() -> (App, Entity, VoiceId) {
         let mixer = test_mixer();
-        cache_test_sound(&mixer);
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
         let mut app = App::new();
         app.insert_resource(mixer)
             .insert_resource(State::new(GameMode::Explore))
@@ -230,7 +187,7 @@ mod tests {
             app.update();
         }
         let audio = app.world().get::<EffectAudio>(entity).unwrap();
-        assert_eq!(audio.duration, [2], "each phase starts only once");
+        assert_eq!(audio.duration, Some(2), "each phase starts only once");
         (app, entity, 2)
     }
 
@@ -272,7 +229,7 @@ mod tests {
         app.world_mut().get_mut::<VisualEffect>(entity).unwrap().life.advance();
         app.update();
         assert!(app.world().resource::<Mixer>().is_stopping(id));
-        assert!(app.world().get::<EffectAudio>(entity).unwrap().duration.is_empty());
+        assert!(app.world().get::<EffectAudio>(entity).unwrap().duration.is_none());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{ActionKeys, Report};
+use super::{ActionKeys, CustomActionSpec, Report};
 use crate::tables::Action;
 use crate::word::{InputWord, Modifiers, mouse};
 use std::collections::HashMap;
@@ -19,6 +19,9 @@ const REFUSED_RAW_INPUTS: [InputWord; 5] = [
     InputWord::key(DIK_RWIN),
     InputWord::key(DIK_APPS),
 ];
+
+/// The description `GetAction` (0x00894630) gives an action it makes, the literal at its call of `AddAction`.
+const UNINITIALIZED_LABEL: &str = "<<ERROR: Uninitialized Mapping Label>>";
 
 /// The Controls tab's remapping (`GroupedInputMappings`): the action waiting for a key, each action's two remapping
 /// flags, and the last report.
@@ -59,29 +62,21 @@ pub enum RemapMessage {
 }
 
 impl RemapMessage {
-    /// The message a movie's text is, none for any other. A name no action of the game's has is none: the exe's
-    /// `GetAction` would answer nothing for the handler to use, which the movie's 50 names never ask.
+    /// The message a movie's text is, none for any other. A name no action of the game's has is a custom action's
+    /// ([`Remapping::handle`] makes it where none is registered, as `GetAction` 0x00894630 does).
     pub fn parse(message: &str) -> Option<Self> {
-        Self::parse_with_custom(message, |_| false)
-    }
-
-    /// Parses a remapping message, accepting custom mod action names recognized by `is_custom`.
-    pub fn parse_with_custom(message: &str, is_custom: impl Fn(&str) -> bool) -> Option<Self> {
         let mut words = message.split_whitespace();
         match words.next()? {
             "InputMappings.EnableKeyRemappingMessage" => {
                 let name = words.next()?;
                 let slot = words.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                if let Some(action) = Action::ALL.into_iter().find(|a| a.name() == name) {
-                    Some(Self::Enable { action, slot })
-                } else if is_custom(name) {
-                    Some(Self::EnableCustom {
+                Some(match Action::ALL.into_iter().find(|a| a.name() == name) {
+                    Some(action) => Self::Enable { action, slot },
+                    None => Self::EnableCustom {
                         name: name.to_owned(),
                         slot,
-                    })
-                } else {
-                    None
-                }
+                    },
+                })
             }
             "InputMappings.DisableKeyRemappingMessage" => Some(Self::Disable),
             _ => None,
@@ -108,18 +103,19 @@ impl Remapping {
         self.custom_flags.get(name).is_some_and(|f| f[slot])
     }
 
-    /// The message's handler.
-    pub fn handle(&mut self, message: RemapMessage) {
+    /// The message's handler, `keys` the actions a custom name is looked up in.
+    pub fn handle(&mut self, message: RemapMessage, keys: &mut ActionKeys) {
         match message {
             RemapMessage::Enable { action, slot } => self.enable(action, slot),
-            RemapMessage::EnableCustom { name, slot } => self.enable_custom(name, slot),
+            RemapMessage::EnableCustom { name, slot } => self.enable_custom(keys, name, slot),
             RemapMessage::Disable => self.disable(),
         }
     }
 
     /// `HandleMessage_EnableKeyRemappingMessage` (0x008947F0): the mapper's byte set, the action kept as the one
     /// waiting, and its `RemappingPrimary` set for slot 0 (0x0089483D) or its `RemappingSecondary` for 1 (0x0089486D);
-    /// any other slot sets neither. An earlier action's flag is left as it was.
+    /// any other slot sets neither. An earlier action's flag is left as it was. A custom action's name is
+    /// [`Self::enable_custom`]'s.
     pub fn enable(&mut self, action: Action, slot: i32) {
         self.waiting_custom = None;
         self.waiting = Some(action);
@@ -128,8 +124,24 @@ impl Remapping {
         }
     }
 
-    /// Enables remapping for a custom mod action.
-    pub fn enable_custom(&mut self, name: String, slot: i32) {
+    /// Part of `HandleMessage_EnableKeyRemappingMessage` (0x008947F0): [`Self::enable`] for a custom action's name. Its
+    /// `GetAction` (0x00894630) makes an action of a name none has (`AddAction` 0x00894530 with
+    /// [`UNINITIALIZED_LABEL`], no keys, shown), whose every key is valid, as no mapping refuses one
+    /// (`GroupedInputs::IsKeyValid`).
+    ///
+    /// Not ported: `DisableKeyRemappingMessage` (0x00894880) asks `GetAction` for the waiting name even where none
+    /// waits, so the exe makes an action named "" there; [`Self::disable`] makes none.
+    pub fn enable_custom(&mut self, keys: &mut ActionKeys, name: String, slot: i32) {
+        if !keys.has_custom_action(&name) {
+            keys.register_custom_action(CustomActionSpec {
+                name: name.clone(),
+                label: UNINITIALIZED_LABEL.to_owned(),
+                section: String::new(),
+                defaults: [InputWord::NONE; 2],
+                allowed_groups: Vec::new(),
+                keymap: None,
+            });
+        }
         self.waiting = None;
         if let Ok(slot @ 0..=1) = usize::try_from(slot) {
             self.custom_flags.entry(name.clone()).or_default()[slot] = true;

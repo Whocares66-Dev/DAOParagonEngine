@@ -1,6 +1,5 @@
 use super::{list_structs, slot_float};
 use crate::gff4;
-use crate::plot::slot_byte;
 
 pub(super) const CURVE_BASE: u32 = 5350;
 pub(super) const CURVE_VERTICES: u32 = 5351;
@@ -57,7 +56,7 @@ impl Curve {
                 .collect(),
             transitions: list_structs(s.list(CURVE_TRANSITIONS).as_ref())
                 .map(|t| Transition {
-                    kind: slot_byte(bytes, &t, TRANSITION_KIND).unwrap_or(BEZIER),
+                    kind: t.read_byte(TRANSITION_KIND).unwrap_or(BEZIER),
                     control1: t.child(TRANSITION_CONTROL1).map_or_default(|c| Vertex::of(bytes, &c)),
                     control2: t.child(TRANSITION_CONTROL2).map_or_default(|c| Vertex::of(bytes, &c)),
                 })

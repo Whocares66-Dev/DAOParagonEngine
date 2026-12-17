@@ -47,6 +47,9 @@ pub struct Placed {
     /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
     /// object restored from a save.
     pub reactions: paragon_assets::ObjectReactions,
+    /// A store's own fields and stock as its StoreList struct holds them (`Store::ReadFields` 0x007EBDD0 with flags 2),
+    /// read over its template's; none for the other kinds and for one restored from a save.
+    pub store: Option<paragon_core::game::store::StoreTemplate>,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::save::savegame::SavedObject>,
 }
@@ -69,21 +72,13 @@ fn instance_state_of(
 }
 
 impl Placed {
-    /// Its reaction block as core's rule takes it.
+    /// Its reaction block and VarTable as core's rule takes them.
     pub fn instance_reactions(&self) -> paragon_core::world::area::InstanceReactions {
         paragon_core::world::area::InstanceReactions {
-            last_hostile_actor: self.reactions.last_hostile_actor,
-            group_overridden: self.reactions.group_overridden,
-            group_force_hostile: self.reactions.group_force_hostile,
-            listeners: self.reactions.listeners.clone(),
-            event_script: self.reactions.event_script.clone(),
-            is_destroyable: self.reactions.is_destroyable,
-            plot: self.reactions.plot,
-            immortal: self.reactions.immortal,
-            enabled_events: self.reactions.enabled_events.clone(),
-            group_id: self.reactions.group_id,
-            ai_level: self.reactions.ai_level,
-            conversation: self.reactions.conversation.clone(),
+            ints: self.vars.clone(),
+            floats: self.floats.clone(),
+            texts: self.texts.clone(),
+            ..core_reactions(&self.reactions)
         }
     }
 
@@ -91,13 +86,6 @@ impl Placed {
     /// `paragon_core::world::area::instance_state`); none for a placeable, whose class reads its instance.
     pub fn instance_state(&self, kind: paragon_core::world::state::object::ObjectType) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields, kind)
-    }
-
-    /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed
-    /// byte set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
-    pub fn set_vars(&self, locals: &mut paragon_core::world::state::script_variables::Locals) {
-        use paragon_core::world::area::INSTANCE_VARS_CHANGED;
-        paragon_core::world::area::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
     }
 }
 
@@ -121,6 +109,9 @@ pub struct Area {
     pub area_id: Option<i32>,
     /// The area's own VarTable, which its object takes at its first entry (level.rs spawn_area).
     pub variables: paragon_assets::AreaVars,
+    /// Its EventScripts' listeners and switched-off events, which its object takes as it is made, a restored one too
+    /// (`CCArea::ReadFromSave` 0x006882C0 reads them from the area's file before its waypoints).
+    pub reactions: paragon_core::world::area::InstanceReactions,
     /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
     /// SoundList.
     pub music_preset: String,
@@ -172,6 +163,32 @@ pub struct Trigger {
     pub saved_music: Option<paragon_formats::save::SavedMusic>,
 }
 
+impl Trigger {
+    /// A music region's trigger as its load makes it: a save's states and delays (seconds, a field the save lacks 0:
+    /// `CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0), else the file's (`ReadFields` 0x00799AD0, the delays in
+    /// milliseconds).
+    pub fn music_volume(&self) -> paragon_core::world::objects::trigger::MusicVolume {
+        let file = &self.music;
+        self.saved_music.map_or_else(
+            || {
+                paragon_core::world::objects::trigger::MusicVolume::from_file(
+                    file.enter_state,
+                    file.exit_state,
+                    file.enter_delay_ms,
+                    file.exit_delay_ms,
+                )
+            },
+            |m| paragon_core::world::objects::trigger::MusicVolume {
+                enter_state: m.enter_state.unwrap_or(0),
+                exit_state: m.exit_state.unwrap_or(0),
+                enter_delay_s: m.enter_delay_s.unwrap_or(0.0),
+                exit_delay_s: m.exit_delay_s.unwrap_or(0.0),
+                inside: false,
+            },
+        )
+    }
+}
+
 /// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their
 /// loads made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id.
 /// Nothing changes them after the load. The audio of the regions and the sound objects' fields are the audio host's for
@@ -200,6 +217,25 @@ impl Trigger {
     }
 }
 
+/// A reaction block as core's rule takes it, with no VarTable.
+fn core_reactions(r: &paragon_assets::ObjectReactions) -> paragon_core::world::area::InstanceReactions {
+    paragon_core::world::area::InstanceReactions {
+        last_hostile_actor: r.last_hostile_actor,
+        group_overridden: r.group_overridden,
+        group_force_hostile: r.group_force_hostile,
+        listeners: r.listeners.clone(),
+        event_script: r.event_script.clone(),
+        is_destroyable: r.is_destroyable,
+        plot: r.plot,
+        immortal: r.immortal,
+        enabled_events: r.enabled_events.clone(),
+        group_id: r.group_id,
+        ai_level: r.ai_level,
+        conversation: r.conversation.clone(),
+        ..Default::default()
+    }
+}
+
 impl From<&paragon_assets::AreaObject> for Placed {
     fn from(o: &paragon_assets::AreaObject) -> Self {
         let [x, y, z, w] = o.turn;
@@ -220,6 +256,7 @@ impl From<&paragon_assets::AreaObject> for Placed {
             map_note: o.map_note,
             fields: o.fields,
             reactions: o.reactions.clone(),
+            store: o.store.as_ref().map(crate::templates::store_of),
             saved: None,
         }
     }
@@ -313,6 +350,7 @@ impl Area {
                 .collect(),
             area_id: area.area_id,
             variables: area.variables.clone(),
+            reactions: core_reactions(&area.reactions),
             music_preset: area.music_preset,
             reverb_preset: area.reverb_preset,
             sounds: area.sounds,
@@ -363,6 +401,7 @@ mod tests {
             map_note: None,
             fields: Default::default(),
             reactions: Default::default(),
+            store: None,
             saved: None,
         }
     }

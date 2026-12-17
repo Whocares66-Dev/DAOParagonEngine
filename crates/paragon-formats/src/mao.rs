@@ -23,8 +23,10 @@
 //!
 //! # Reading
 //!
-//! The exe files an element at its closing tag, from the attributes of its opening one (`EndElement` 0x005077F0), and
-//! the element that closes is the top of its stack whatever the closing tag is called (0x00507730). Element and
+//! The exe files an element at its closing tag, from the attributes of its opening one (`EndElement` 0x005077F0). Expat
+//! stops the file at a closing tag that is not the open element's, or at anything past the top element's close, before
+//! any handler sees it; the object stands where an element was filed after it was made (`TakeMaterialObject`
+//! 0x00507700 answers none unless an `EndElement` set `hasObject`), its `</MaterialObject>` or none. Element and
 //! attribute names are matched without regard to ASCII case (`_wcsicmp`, `EqualsNoCase` 0x004C0A50; the shipped files
 //! write `value` where the reader names `Value`). An element needs a Name, or an ID in its place; a texture its
 //! ResName too; a parameter its Value. Only the first `MaterialObject` counts (0x00507E9F), and an element before it
@@ -42,8 +44,6 @@
 use crate::bytes::ReadError;
 use crate::tags;
 
-/// The closing tag the text must have: the object is read up to its last one.
-const CLOSE: &str = "</MaterialObject>";
 /// What the exporter's comment says before the source's path.
 const SOURCE: &str = "dc:source=file:///";
 
@@ -175,9 +175,14 @@ fn attributes_of(tag: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The first attribute of a name, matched without regard to case.
-fn find<'a>(attributes: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    attributes.iter().find(|(n, _)| is(n, name)).map(|(_, v)| v.as_str())
+/// `MaterialObjectBuilderXML2::ReadAttributes` (0x00508220): the last attribute of any of these names, matched without
+/// regard to case, as the walk sets its value at each in document order (`Name` and `ID` both set the name).
+fn find<'a>(attributes: &'a [(String, String)], names: &[&str]) -> Option<&'a str> {
+    attributes
+        .iter()
+        .rev()
+        .find(|(n, _)| names.iter().any(|name| is(n, name)))
+        .map(|(_, v)| v.as_str())
 }
 
 /// A value's floats read as the exe's stream reads them, one after another.
@@ -275,11 +280,13 @@ struct Open {
     attributes: Vec<(String, String)>,
 }
 
-/// The object being built, and whether its `MaterialObject` has opened.
+/// The object being built, whether its `MaterialObject` has opened, and whether an element was filed since
+/// (`hasObject`).
 #[derive(Default)]
 struct Builder {
     out: MaterialObject,
     seen: bool,
+    filed: bool,
 }
 
 impl Builder {
@@ -290,26 +297,27 @@ impl Builder {
         }
         self.seen = true;
         let a = &open.attributes;
-        self.out.name = find(a, "Name").or_else(|| find(a, "ID")).unwrap_or_default().to_owned();
+        self.out.name = find(a, &["Name", "ID"]).unwrap_or_default().to_owned();
     }
 
     /// An element closes and is filed (`EndElement` 0x005077F0, the kinds at 0x005078E0 to 0x00507B7A).
     fn file(&mut self, open: &Open) {
-        if !self.seen {
+        if !self.seen || is(&open.element, "Meta") {
             return;
         }
+        self.filed = true;
         let a = &open.attributes;
-        let Some(name) = find(a, "Name").or_else(|| find(a, "ID")).map(str::to_owned) else {
+        let Some(name) = find(a, &["Name", "ID"]).map(str::to_owned) else {
             return;
         };
         let element = open.element.as_str();
         if is(element, "Texture") {
             // 0x005078A2: a texture needs its ResName too.
-            if let Some(resource) = find(a, "ResName") {
+            if let Some(resource) = find(a, &["ResName"]) {
                 self.out.textures.push(Texture {
                     slot: name,
                     resource: resource.to_owned(),
-                    requires_id: find(a, "RequiresID").is_some_and(|r| is(r, "true")),
+                    requires_id: find(a, &["RequiresID"]).is_some_and(|r| is(r, "true")),
                 });
             }
         } else if is(element, "Material") {
@@ -318,7 +326,7 @@ impl Builder {
             self.out.default_semantic = name;
         } else if is(element, "Override") {
             self.out.override_name = name;
-        } else if let Some(value) = find(a, "Value") {
+        } else if let Some(value) = find(a, &["Value"]) {
             let value = if is(element, "Vector4f") {
                 Value::Vector4(floats(value))
             } else if is(element, "Vector4fArray") {
@@ -337,47 +345,45 @@ impl Builder {
     }
 }
 
-/// Reads a material object from its file. Refuses a text with no `</MaterialObject>`, or no `MaterialObject` opened
-/// before its last one. A text that is not UTF-8 is read with its bad bytes replaced.
+/// Reads a material object from its file. Refuses a text in which no element closed after its `MaterialObject` opened,
+/// expat having stopped first. A text that is not UTF-8 is read with its bad bytes replaced.
 pub fn read(bytes: &[u8]) -> Result<MaterialObject, ReadError> {
     let text = String::from_utf8_lossy(bytes);
-    let Some(end) = text.rfind(CLOSE) else {
-        return Err(ReadError {
-            at: 0,
-            what: "a material object: its </MaterialObject>",
-        });
-    };
     let mut builder = Builder {
         out: MaterialObject {
             source: source_of(&text),
             ..MaterialObject::default()
         },
-        seen: false,
+        ..Builder::default()
     };
     let mut stack: Vec<Open> = Vec::new();
-    for tag in tags::tags(&text[..end]) {
-        if tag.starts_with('/') {
-            // The top of the stack is what closes, whatever the closing tag is called (0x00507730).
-            if let Some(open) = stack.pop() {
-                builder.file(&open);
+    for tag in tags::tags(&text) {
+        let closed = if let Some(name) = tag.strip_prefix('/') {
+            match stack.pop() {
+                Some(open) if open.element == name.trim_end() => open,
+                _ => break,
             }
-            continue;
-        }
-        let open = Open {
-            element: tags::element_of(tag).to_owned(),
-            attributes: attributes_of(tag),
-        };
-        builder.opened(&open);
-        if tag.ends_with('/') {
-            builder.file(&open);
         } else {
-            stack.push(open);
+            let open = Open {
+                element: tags::element_of(tag).to_owned(),
+                attributes: attributes_of(tag),
+            };
+            builder.opened(&open);
+            if !tag.ends_with('/') {
+                stack.push(open);
+                continue;
+            }
+            open
+        };
+        builder.file(&closed);
+        if stack.is_empty() {
+            break;
         }
     }
-    if !builder.seen {
+    if !builder.filed {
         return Err(ReadError {
             at: 0,
-            what: "a material object: a MaterialObject element",
+            what: "a material object: an element closed in its MaterialObject",
         });
     }
     Ok(builder.out)
@@ -386,6 +392,16 @@ pub fn read(bytes: &[u8]) -> Result<MaterialObject, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proof_mao_last_name_or_id_attribute_wins() {
+        // MaterialObjectBuilderXML2::ReadAttributes (0x00508220) assigns nameValue
+        // on each Name or ID. EndElement (0x005077F0) uses the last assignment.
+        let xml = br#"<MaterialObject Name="test">
+            <Texture Name="old" ID="mml_tDiffuse" ResName="cloth.dds"/>
+        </MaterialObject>"#;
+        assert_eq!(read(xml).unwrap().textures[0].slot, "mml_tDiffuse");
+    }
 
     const ARMOUR: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!-- dc:source=file:///C:/materials/arm.mmp   -->
@@ -414,8 +430,18 @@ mod tests {
         );
         assert_eq!(mao.source, "C:/materials/arm.mmp");
         assert_eq!(mao.textures.len(), 2);
-        assert_eq!(mao.texture_in("mml_tDiffuse").unwrap().resource, "pn_arm_masi_0d.dds");
-        assert!(mao.texture_in("lightmap").unwrap().requires_id);
+        let textures: Vec<_> = mao
+            .textures
+            .iter()
+            .map(|t| (t.slot.as_str(), t.resource.as_str(), t.requires_id))
+            .collect();
+        assert_eq!(
+            textures,
+            [
+                ("mml_tDiffuse", "pn_arm_masi_0d.dds", false),
+                ("lightmap", "lm.dds", true)
+            ]
+        );
         let values: Vec<_> = mao
             .parameters
             .iter()
@@ -444,13 +470,17 @@ mod tests {
         assert_eq!(int_of("99999999999"), i32::MAX);
     }
 
-    /// A text with no closing MaterialObject, or none opened before it, shall be refused; an element that closes is
-    /// the last opened, whatever its closing tag says.
+    /// Without an open MaterialObject, TakeMaterialObject (0x00507700) returns null.
     #[test]
     fn no_material_object_is_refused() {
         assert!(read(b"<Material Name='x'/>").is_err());
         assert!(read(b"<Other/></MaterialObject>").is_err());
-        let mao = read(b"<MaterialObject Name='m'><Material Name='a.mat'></Wrong></MaterialObject>").unwrap();
-        assert_eq!(mao.material, "a.mat");
+    }
+
+    /// Expat (registered at 0x00508110) stops before delivering the mismatched end tag. No
+    /// EndElement (0x005077F0) has set hasObject, so TakeMaterialObject returns null.
+    #[test]
+    fn mismatched_first_close_does_not_produce_a_material() {
+        assert!(read(b"<MaterialObject Name='m'><Material Name='a.mat'></Wrong></MaterialObject>").is_err());
     }
 }

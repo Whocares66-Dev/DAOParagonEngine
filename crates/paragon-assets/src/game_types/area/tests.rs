@@ -1,113 +1,16 @@
 use super::Area;
 
-/// A field of a GFF3 made in a test.
-enum F {
-    Byte(u8),
-    Int(i32),
-    Float(f32),
-    Str(&'static str),
-    List(Vec<Vec<(&'static str, Self)>>),
-}
-
-/// A GFF3 V3.2 of a type, its top struct's fields as given.
-fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
-    #[derive(Default)]
-    struct B {
-        structs: Vec<(u32, u32)>,
-        fields: Vec<[u32; 3]>,
-        labels: Vec<&'static str>,
-        data: Vec<u8>,
-        indices: Vec<u8>,
-        lists: Vec<u8>,
-    }
-    fn add(b: &mut B, fields: Vec<(&'static str, F)>) -> u32 {
-        let at = b.structs.len();
-        b.structs.push((0, 0));
-        let mut own = Vec::new();
-        for (label, f) in fields {
-            let l = b.labels.iter().position(|x| *x == label).unwrap_or_else(|| {
-                b.labels.push(label);
-                b.labels.len() - 1
-            }) as u32;
-            let (kind, word) = match f {
-                F::Byte(v) => (0, u32::from(v)),
-                F::Int(v) => (5, v as u32),
-                F::Float(v) => (8, v.to_bits()),
-                F::Str(v) => {
-                    let at = b.data.len() as u32;
-                    b.data.extend((v.len() as u32).to_le_bytes());
-                    b.data.extend(v.bytes());
-                    (10, at)
-                }
-                F::List(entries) => {
-                    let items: Vec<u32> = entries.into_iter().map(|e| add(b, e)).collect();
-                    let at = b.lists.len() as u32;
-                    b.lists.extend((items.len() as u32).to_le_bytes());
-                    items.iter().for_each(|i| b.lists.extend(i.to_le_bytes()));
-                    (15, at)
-                }
-            };
-            b.fields.push([kind, l, word]);
-            own.push(b.fields.len() as u32 - 1);
-        }
-        let word = if own.len() == 1 {
-            own[0]
-        } else {
-            let at = b.indices.len() as u32;
-            own.iter().for_each(|i| b.indices.extend(i.to_le_bytes()));
-            at
-        };
-        b.structs[at] = (word, own.len() as u32);
-        at as u32
-    }
-    let mut b = B::default();
-    add(&mut b, top);
-    let structs: Vec<u8> = b
-        .structs
-        .iter()
-        .flat_map(|(w, n)| [0, *w, *n])
-        .flat_map(u32::to_le_bytes)
-        .collect();
-    let fields: Vec<u8> = b.fields.iter().flatten().flat_map(|w| w.to_le_bytes()).collect();
-    let labels: Vec<u8> = b
-        .labels
-        .iter()
-        .flat_map(|l| {
-            let mut l = l.as_bytes().to_vec();
-            l.resize(16, 0);
-            l
-        })
-        .collect();
-    let mut out = file_type.to_vec();
-    out.extend(b"V3.2");
-    let mut at = 56u32;
-    let parts = [
-        (&structs, b.structs.len()),
-        (&fields, b.fields.len()),
-        (&labels, b.labels.len()),
-        (&b.data, b.data.len()),
-        (&b.indices, b.indices.len()),
-        (&b.lists, b.lists.len()),
-    ];
-    for (part, count) in parts {
-        out.extend(at.to_le_bytes());
-        out.extend((count as u32).to_le_bytes());
-        at += part.len() as u32;
-    }
-    for (part, _) in parts {
-        out.extend(part);
-    }
-    out
-}
+#[path = "../../../../paragon-formats/tests/support/gff3.rs"]
+mod fixture;
+use fixture::{F, gff3};
 
 fn var(name: &'static str, kind: u8, value: F) -> Vec<(&'static str, F)> {
     vec![("Name", F::Str(name)), ("Type", F::Byte(kind)), ("Value", value)]
 }
 
-/// The area's own VarTable splits by each Value's own type (core's area::Variables), the Type kept beside a text;
-/// AREA_ID is the first such variable holding an int; no Name is none.
+/// Type selects the setter even for a mismatched Value. The last AREA_ID assignment wins.
 #[test]
-fn variables_split_by_their_values_type() {
+fn variables_split_by_declared_type() {
     let bytes = gff3(
         *b"ARE ",
         vec![
@@ -116,7 +19,7 @@ fn variables_split_by_their_values_type() {
                 "VarTable",
                 F::List(vec![
                     var("AREA_ID", 1, F::Int(54)),
-                    var("CAMP", 1, F::Float(0.5)),
+                    var("CAMP", 2, F::Float(0.5)),
                     var("SPEAKER", 12, F::Str("bhm_irving")),
                     var("AREA_ID", 1, F::Int(7)),
                     vec![("Name", F::Str("EMPTY")), ("Type", F::Byte(1))],
@@ -126,8 +29,11 @@ fn variables_split_by_their_values_type() {
     );
     let area = Area::parse(&bytes).expect("an area");
     assert_eq!(area.tag, "circle");
-    assert_eq!(area.area_id, Some(54));
-    assert_eq!(area.variables.ints, [("AREA_ID".into(), 54), ("AREA_ID".into(), 7)]);
+    assert_eq!(area.area_id, Some(7));
+    assert_eq!(
+        area.variables.ints,
+        [("AREA_ID".into(), 54), ("AREA_ID".into(), 7), ("EMPTY".into(), 0)]
+    );
     assert_eq!(area.variables.floats, [("CAMP".into(), 0.5)]);
     assert_eq!(area.variables.texts, [("SPEAKER".into(), 12, "bhm_irving".into())]);
     assert_eq!(area.name, None);
@@ -174,51 +80,77 @@ fn objects_read_their_kinds_parts() {
     let p = &area.placeables[0];
     assert!(p.active);
     assert_eq!((p.rooms, p.state), ((1325, -1), 2));
-    let note = area.waypoints[0].map_note.expect("a note");
-    assert_eq!((note.enabled, note.kind, note.text), (false, 3, u32::MAX));
+    assert!(area.waypoints[0].map_note.is_none());
     assert_eq!(area.triggers[0].kind, -1);
     assert_eq!((area.triggers[1].kind, area.triggers[1].music.enter_state), (5, 4));
 }
 
-/// An area's sound keeps its ObjectId (-1 or none is 0) and marks the optional fields it has; a trigger's sounds
-/// have no id and no tag.
+/// ReadSoundList (0x0067DA40) defaults a missing ObjectId to 0xffffffff. Paragon reserves 0
+/// for sounds that need an ID assigned. ReadFields (0x007C21C0) reads each cone field independently.
 #[test]
-fn sounds_keep_their_ids_and_present_fields() {
-    let sound = |id: Option<i32>| {
-        let mut s = vec![
-            ("Tag", F::Str("wind")),
-            ("Sound", F::Str("amb")),
-            ("ConeInside", F::Float(45.0)),
-        ];
-        if let Some(id) = id {
-            s.push(("ObjectId", F::Int(id)));
-        }
-        s
-    };
+fn area_sounds_without_ids_keep_their_present_fields() {
     let bytes = gff3(
         *b"ARE ",
-        vec![
-            ("SoundList", F::List(vec![sound(Some(9)), sound(Some(-1)), sound(None)])),
-            (
-                "TriggerList",
-                F::List(vec![vec![
-                    ("Type", F::Int(4)),
-                    ("SoundList", F::List(vec![sound(Some(9))])),
-                ]]),
-            ),
-        ],
+        vec![(
+            "SoundList",
+            F::List(vec![
+                vec![
+                    ("Tag", F::Str("wind")),
+                    ("Sound", F::Str("amb")),
+                    ("ConeInside", F::Float(45.0)),
+                    ("ObjectId", F::Dword(u32::MAX)),
+                ],
+                vec![("Sound", F::Str("rain"))],
+            ]),
+        )],
     );
     let area = Area::parse(&bytes).expect("an area");
     let ids: Vec<u32> = area.sounds.iter().map(|s| s.id).collect();
-    assert_eq!(ids, [9, 0, 0]);
+    assert_eq!(ids, [0, 0]);
     let s = &area.sounds[0];
     assert_eq!(
         (s.event.as_str(), s.tag.as_str(), s.present, s.cone_inside),
         ("amb", "wind", 0b10, 45.0)
     );
     assert!(s.active);
-    let t = &area.triggers[0].sounds[0];
-    assert_eq!((t.id, t.tag.as_str()), (0, ""));
+    assert_eq!(area.sounds[1].present, 0);
+}
+
+/// Both area and trigger SoundList entries of struct type 6 supply ObjectId as a DWORD
+/// (0x0067DA40, 0x0079A000, ReadFieldDWORD 0x00A36FE0). The trigger passes it to the
+/// pannable sound constructor (0x007C2B20). LoadFromAreaStruct (0x007C2880) registers
+/// the tag read by CCObject::ReadFields (0x0069AAD0) for both kinds of sound.
+#[test]
+fn area_and_trigger_sounds_keep_their_dword_ids() {
+    let sounds = |id| {
+        (
+            "SoundList",
+            F::List(vec![vec![
+                ("Sound", F::Str("amb")),
+                ("Tag", F::Str("wind")),
+                ("ObjectId", F::Dword(id)),
+            ]]),
+        )
+    };
+    let bytes = gff3(
+        *b"ARE ",
+        vec![
+            sounds(9),
+            (
+                "TriggerList",
+                F::List(vec![vec![
+                    ("Type", F::Int(4)),
+                    ("TemplateResRef", F::ResRef("trg_sounds")),
+                    sounds(10),
+                ]]),
+            ),
+        ],
+    );
+    let area = Area::parse(&bytes).expect("an area");
+    let trigger = &area.triggers[0].sounds[0];
+    assert_eq!((area.sounds[0].id, trigger.id, trigger.tag.as_str()), (9, 10, "wind"));
+    // CCTrigger::Load (0x0079A1D0) reads the template as a ResRef.
+    assert_eq!(area.triggers[0].object.template, "trg_sounds");
 }
 
 /// A GFF3 of another type, and bytes that are no GFF3, are refused.
@@ -226,4 +158,85 @@ fn sounds_keep_their_ids_and_present_fields() {
 fn what_is_no_area_is_refused() {
     assert!(Area::parse(&gff3(*b"UTC ", vec![("Tag", F::Str("x"))])).is_err());
     assert!(Area::parse(b"ARE V3.2").is_err());
+}
+
+/// The area's own EventScripts: its EnabledEvents' EventIds and its EventListeners, none of an object's other fields.
+/// [CCArea::ReadFromSave 0x006882C0]
+#[test]
+fn an_areas_event_scripts_are_its_listeners_and_switched_off_events() {
+    let listener = vec![
+        ("EventType", F::Int(9)),
+        ("OjbectList", F::List(vec![vec![("ObjectId", F::Int(77))]])),
+    ];
+    let bytes = gff3(
+        *b"ARE ",
+        vec![
+            ("Layout", F::Str("tower")),
+            (
+                "EventScripts",
+                F::Struct(vec![
+                    ("EnabledEvents", F::List(vec![vec![("EventId", F::Int(8))]])),
+                    ("EventListeners", F::List(vec![listener])),
+                ]),
+            ),
+        ],
+    );
+    let area = Area::parse(&bytes).expect("an area");
+    assert_eq!(area.layout, "tower");
+    assert_eq!(area.reactions.enabled_events, [8]);
+    assert_eq!(area.reactions.listeners, [(9, vec![77])]);
+    assert_eq!(area.reactions.event_script, None);
+}
+
+#[test]
+fn proof_area_protection_flags_require_bytes() {
+    // CCObject::ReadFields (0x0069AAD0) asks ReadFieldBYTE (0x00A36E90) for both
+    // flags. A field of another type must leave the template's protection unchanged.
+    let placed = vec![
+        ("Plot", F::Int(0)),
+        ("IsDestroyable", F::Int(1)),
+        ("Immortal", F::Int(1)),
+    ];
+    let bytes = gff3(*b"ARE ", vec![("PlaceableList", F::List(vec![placed]))]);
+    let area = Area::parse(&bytes).unwrap();
+    let flags = &area.placeables[0].reactions;
+    assert_eq!((flags.plot, flags.is_destroyable, flags.immortal), (None, None, None));
+}
+
+#[test]
+fn proof_map_note_requires_successful_locstring_read() {
+    // CCWayPoint::Load (0x007C4520) commits all three flags and the label only if
+    // ReadFieldCExoLocString("MapNote") succeeds after HasMapNote.
+    let point = vec![("HasMapNote", F::Byte(1)), ("MapNoteEnabled", F::Byte(1))];
+    let bytes = gff3(*b"ARE ", vec![("WaypointList", F::List(vec![point]))]);
+    let area = Area::parse(&bytes).unwrap();
+    assert!(
+        area.waypoints[0].map_note.is_none(),
+        "unexpected note {:?}",
+        area.waypoints[0].map_note
+    );
+}
+
+#[test]
+fn proof_area_variables_dispatch_by_declared_type() {
+    // ScriptVariableTable::ReadFromGff3 (0x00704240) selects the getter by Type, with
+    // zero for an absent or non-INT Value. Type 7 runs no setter.
+    let vars = vec![
+        var("COUNT", 1, F::Float(3.5)),
+        vec![("Name", F::Str("EMPTY")), ("Type", F::Byte(1))],
+        var("IGNORED", 7, F::Int(42)),
+    ];
+    let bytes = gff3(
+        *b"ARE ",
+        vec![
+            ("VarTable", F::List(vars)),
+            (
+                "CreatureList",
+                F::List(vec![vec![("VarTable", F::List(vec![var("COUNT", 1, F::Float(3.5))]))]]),
+            ),
+        ],
+    );
+    let area = Area::parse(&bytes).unwrap();
+    assert_eq!(area.creatures[0].vars, [("COUNT".into(), 0)]);
+    assert_eq!(area.variables.ints, [("COUNT".into(), 0), ("EMPTY".into(), 0)]);
 }

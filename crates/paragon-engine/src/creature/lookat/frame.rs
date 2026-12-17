@@ -32,25 +32,6 @@ use crate::vector::ToCore;
 /// above its place.
 const NO_MODEL_EYES: f32 = 1.6;
 
-/// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the other's slot 1
-/// (ShowLine 0x0068E60A-0x0068E6EB). The speaker's partner is the camera's (`GetCameraPartner` 0x0068D270: the
-/// controlled creature, unless it owns the conversation, and then the hero,
-/// `paragon_core::game_modes::staging::partner_is`).
-fn talk_pair(dialogue: Option<&Dialogue>, hero: u32, controlled: u32) -> Option<(u32, u32)> {
-    let dialogue = dialogue?;
-    // A line's cut and a slideshow's line set no look-at (`ShowLine` 0x0068E476, core's `Playing::sets_look_ats`).
-    if !dialogue.sets_look_ats() {
-        return None;
-    }
-    let partner = paragon_core::game_modes::staging::partner_is(
-        controlled,
-        dialogue.owner().unwrap_or(OBJECT_INVALID),
-        hero,
-        OBJECT_INVALID,
-    );
-    Some((dialogue.speaker()?, partner))
-}
-
 /// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
 pub(crate) fn update_look_at(
     frame: Option<LookFrame>,
@@ -70,7 +51,7 @@ pub(crate) fn update_look_at(
     });
     let player = leader.unwrap_or(hero);
     let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
-    let line = talk_pair(f.dialogue.as_deref(), hero, leader.unwrap_or(OBJECT_INVALID));
+    let world_runs = f.mode.as_ref().is_none_or(|m| m.runs_world());
     let data = InstallData::of(f.install.as_deref().map(|install| install.0.as_ref()));
     let mut cut = f
         .cutscenes
@@ -120,27 +101,21 @@ pub(crate) fn update_look_at(
         let owner = object.and_then(|id| objects.table.entity(id));
         let model = owner.and_then(|e| objects.models.get(e).ok());
         let written = owner.and_then(|e| objects.writes.get(e).ok().map(|(_, written)| written));
-        if let Some(id) = object.filter(|_| !model.is_some_and(|m| m.scene.listed())) {
-            if let Some(writes) = written {
-                figure_look.look.apply_writes(id, writes);
-            }
-            continue;
-        }
-        // `CCCreature::ThrottleUpdate` (0x006A5200) gates `UpdateLookAt` in the exe; cutscene actors are never
-        // throttled. Pending script `LookAtWrites` are still applied before skipping so they are not dropped when
-        // drained at the end of the system.
-        let gated_dt = if acting {
+        // Throttling controls eye placement and turning. A queued release, enable or resume must
+        // still reach the look-at before LookAtWrites is drained, including for a hidden actor.
+        let listed = object.is_none() || model.is_some_and(|m| m.scene.listed());
+        let gated_dt = if !listed {
+            None
+        } else if acting {
             Some(frame_dt)
+        } else if !world_runs {
+            None
         } else {
             crate::creature::update_gate::UpdateGate::dt(gate, frame_dt)
         };
-        let Some(gated_dt) = gated_dt else {
-            if let (Some(id), Some(writes)) = (object, written) {
-                figure_look.look.apply_writes(id, writes);
-            }
+        if gated_dt.is_none() && written.is_none() && !f.resets.contains(entity) {
             continue;
-        };
-        let dt = gated_dt.min(0.1);
+        }
         let look = &mut figure_look.look;
         let animated = f.performers.get(entity).ok();
         let playing = animated
@@ -148,7 +123,6 @@ pub(crate) fn update_look_at(
             .map(paragon_core::animation::playing::PlayingRows::current);
         let heard = Heard {
             object,
-            line,
             talking,
             acting,
             actor_reset: f.resets.get(entity).ok().map(|r| r.participant),
@@ -164,6 +138,8 @@ pub(crate) fn update_look_at(
         }
         let shots = owner.and_then(|e| objects.shots.get(e).ok());
         hear_look_at(look, &heard, shots, written);
+        let Some(gated_dt) = gated_dt else { continue };
+        let dt = gated_dt.min(0.1);
         let dead = owner.is_some_and(|e| {
             objects
                 .objects
@@ -296,6 +272,7 @@ pub(crate) struct LookFrame<'w, 's> {
     ids: Query<'w, 's, &'static ObjectId>,
     dialogue: Option<Res<'w, Dialogue>>,
     cutscenes: Option<ResMut<'w, Cutscenes>>,
+    mode: Option<Res<'w, paragon_core::game_modes::game_mode_controller::GameModeController>>,
     figures: Query<
         'w,
         's,

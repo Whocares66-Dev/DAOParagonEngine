@@ -58,17 +58,6 @@ pub fn blank() -> Vec<u8> {
     b.finish()
 }
 
-/// Builds a blank `.das.met` metadata file matching DAOLib's `SaveMeta::Blank()`: the `SVMT` template with
-/// `modules = "single player;"` and `module_overrides = "SP;"`, and all other fields empty or `0`.
-pub fn blank_metadata() -> Vec<u8> {
-    let meta = Meta {
-        modules: "single player;".to_owned(),
-        module_overrides: "SP;".to_owned(),
-        ..Meta::default()
-    };
-    write_metadata(&meta)
-}
-
 /// Writes a `.das.met` GFF4 metadata file (`SVMT` `V1.1`) from `meta`.
 pub fn write_metadata(meta: &Meta) -> Vec<u8> {
     let mut b = Builder::new(*b"SVMT", &META_TEMPLATES, &META_FIELDS, false);

@@ -1,6 +1,7 @@
 //! The position and orientation script commands' handlers (SetPosition, GetOrientation, SetFacingObject,
 //! GetAngleBetweenObjects), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::animation::sync_align;
 use crate::game::combat::melee_ring;
 use crate::game::commands::Location;
@@ -45,6 +46,8 @@ impl Functions<'_> {
             if safe {
                 p = follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
             }
+            // GetSafeLocation within 5 m, reachable 1, snap 1, creatureCheck 1, from radius 0; only its answer 1 places
+            // the creature, before RemoveSyncEffects (0x00655643).
             let found = safe
                 .then(|| {
                     let grid = self
@@ -52,16 +55,18 @@ impl Functions<'_> {
                         .world
                         .area(o)
                         .and_then(|area| self.game.world.area_grids().get(area));
-                    self.game.tables.safe_location(
-                        grid,
-                        p,
-                        SAFE_POSITION_REACH,
-                        &placement::safe_probe(self.game.world, self.game.tables, o, true),
-                    )
+                    let ask = SafeLocationAsk {
+                        min_radius: 0.0,
+                        max_radius: SAFE_POSITION_REACH,
+                        reachable: true,
+                        snap: true,
+                    };
+                    let probe = placement::safe_probe(self.game.world, self.game.tables, o, true);
+                    self.game.tables.get_safe_location(grid, p, ask, &probe)
                 })
                 .flatten();
             match found {
-                Some(Some(spot)) => {
+                Some(placement::SafeSearch::Found(spot)) => {
                     p = spot;
                     // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
                     sync_pair::remove_sync_effects(&mut self.game, o);
@@ -75,7 +80,7 @@ impl Functions<'_> {
                         c.root_motion.reset();
                     }
                 }
-                Some(None) => return Ok(()),
+                Some(_) => return Ok(()),
                 None => {}
             }
         }

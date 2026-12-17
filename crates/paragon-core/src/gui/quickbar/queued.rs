@@ -54,7 +54,7 @@ pub fn refresh_queued_abilities(f: &mut Game<'_>, o: u32) {
             .get(item)
             .filter(|i| i.kind == ObjectType::Item)
             .map_or("", |i| i.tag.as_str());
-        crate::game::combat::ability::find_instance_for(world, data, o, ability, asked)?;
+        crate::game::combat::ability::find_instance(world, data, o, ability, asked)?;
         Some(crate::game::party::item_abilities::instance_of(world, o, ability, asked).map_or("", |i| i.tag.as_str()))
     };
     let bar = &world.interface().quickbars[&o];

@@ -179,9 +179,17 @@ fn frame_buffer_effects_option(value: &str) -> paragon_core::gui::panels::option
 fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effects_option_as_the_switch() {
     let mut effects = FrameEffects::default();
     assert!(effects.frame_effects_enabled());
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("0")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("0")
+    ));
     assert!(!effects.frame_effects_enabled(), "turned off: the switch cleared");
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("1")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("1")
+    ));
     assert!(effects.frame_effects_enabled(), "turned on: the switch set");
 }
 
@@ -189,9 +197,13 @@ fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effect
 #[test]
 fn client_options_apply_changed_options_0x005e1370_leaves_the_switch_for_an_unchanged_frame_effects_option() {
     let mut effects = FrameEffects::default();
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("0")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("0")
+    ));
     assert!(
-        !apply_changed_options(&mut effects, &frame_buffer_effects_option("0")),
+        !apply_changed_options(&mut effects, None, &frame_buffer_effects_option("0")),
         "unchanged: no store"
     );
     assert!(!effects.frame_effects_enabled());
@@ -211,18 +223,22 @@ fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_cha
         )
     };
     let mut effects = FrameEffects::default();
-    apply_changed_options(&mut effects, &options("1", "2"));
+    let mut maps = ShadowMaps::at_start(&options("1", "3"));
+    apply_changed_options(&mut effects, Some(&mut maps), &options("1", "2"));
+    assert_eq!(maps.detail(), effects.detail());
     assert_eq!(effects.detail(), 2);
-    assert!(apply_changed_options(&mut effects, &options("1", "3")));
+    assert!(apply_changed_options(&mut effects, None, &options("1", "3")));
     assert_eq!(effects.detail(), 3, "the level changed: stored");
     assert!(effects.frame_effects_enabled(), "the switch unchanged");
     assert!(
-        !apply_changed_options(&mut effects, &options("1", "3")),
+        !apply_changed_options(&mut effects, None, &options("1", "3")),
         "unchanged: no store"
     );
-    assert!(apply_changed_options(&mut effects, &options("0", "3")));
+    assert!(apply_changed_options(&mut effects, None, &options("0", "3")));
     assert_eq!(effects.detail(), 3, "only the switch changed: the level stays");
-    assert!(apply_changed_options(&mut effects, &options("0", "0")));
+    assert!(apply_changed_options(&mut effects, Some(&mut maps), &options("0", "0")));
+    assert_eq!(maps.detail(), 0);
+    assert!(!maps.enabled());
     assert_eq!(effects.detail(), 0);
     assert!(!effects.frame_effects_enabled());
 }
@@ -865,37 +881,22 @@ fn fb_parse_copy_0x00460a40_copies_the_back_buffer_into_a_target_or_a_back_buffe
     );
 }
 
-/// FBParseCopy 0x00460A40: the back buffer copied into no resource of the effect (0x00460BAB), or into one that is
-/// neither a target nor a back buffer resource (0x00460BBB), adds nothing.
+/// FBParseCopy (0x00460A40) requires exact target names, except for the backbuffer keyword.
 #[test]
-fn fb_parse_copy_0x00460a40_copies_the_back_buffer_into_nothing_else() {
-    for line in ["copy BACKBUFFER to Missing", "copy BACKBUFFER to F"] {
-        assert!(copies(line).is_empty(), "{line}");
-    }
-}
-
-/// FBParseCopy 0x00460A40: between named resources both must be there (0x00460C16, 0x00460C24) and both must be
-/// render targets (kind 0, 0x00460C2E, 0x00460C32): a missing name, or a back buffer resource or a float on either
-/// side, adds nothing.
-#[test]
-fn fb_parse_copy_0x00460a40_copies_only_between_two_targets() {
+fn copy_rejects_missing_and_wrong_kind_resources() {
     for line in [
+        "copy BACKBUFFER to Missing",
+        "copy BACKBUFFER to F",
         "copy A to Missing",
         "copy Missing to B",
         "copy Depth to B",
         "copy A to Depth",
         "copy F to B",
         "copy A to F",
+        "copy a to B",
+        "copy A to b",
+        "copy BACKBUFFER to a",
     ] {
-        assert!(copies(line).is_empty(), "{line}");
-    }
-}
-
-/// FBParseCopy 0x00460A40: the names are looked up exactly (FindResource 0x004602D0, a std::map<wstring> find at
-/// 0x004602E9), so a target named in another case is no resource, though "backbuffer" matches in any case.
-#[test]
-fn fb_parse_copy_0x00460a40_names_resources_exactly() {
-    for line in ["copy a to B", "copy A to b", "copy BACKBUFFER to a"] {
         assert!(copies(line).is_empty(), "{line}");
     }
     assert!(the_copy("copy bAcKbUfFeR to B").3);
@@ -978,11 +979,19 @@ fn fb_parse_bind_0x00460ce0_binds_a_back_buffer_resource_at_its_own_index() {
     assert_eq!(the_bind("bind Depth viewport stored"), (resource("Depth"), 1, 2));
 }
 
-/// FBParseBind 0x00460CE0: a first resource of another kind (a float here) ends the line with nothing added
-/// (0x00460D93 to 0x00460F64), whatever follows.
+/// At 0x00460CE0 a float ends the bind immediately, and an absent subject produces no bind.
 #[test]
-fn fb_parse_bind_0x00460ce0_binds_no_other_kind_of_resource() {
-    for line in ["bind F", "bind F at 0", "bind F A"] {
+fn bind_requires_a_valid_subject() {
+    for line in [
+        "bind F",
+        "bind F at 0",
+        "bind F A",
+        "bind",
+        "bind Missing",
+        "bind Missing at 0",
+        "bind at 1",
+        "bind viewport viewport stored",
+    ] {
         assert!(binds(line).is_empty(), "{line}");
     }
 }
@@ -1012,20 +1021,6 @@ fn fb_parse_bind_0x00460ce0_unbinds_a_slot_for_null() {
     assert_eq!(the_bind("bind null"), (BindSubject::Unbind, 0, 0));
     assert_eq!(the_bind("bind NULL at 1"), (BindSubject::Unbind, 1, 0));
     assert_eq!(the_bind("bind null at 1 viewport stored"), (BindSubject::Unbind, 1, 0));
-}
-
-/// FBParseBind 0x00460CE0: a line naming no resource, and neither backbuffer nor null, adds nothing (0x00460FCD).
-#[test]
-fn fb_parse_bind_0x00460ce0_binds_nothing_without_a_subject() {
-    for line in [
-        "bind",
-        "bind Missing",
-        "bind Missing at 0",
-        "bind at 1",
-        "bind viewport viewport stored",
-    ] {
-        assert!(binds(line).is_empty(), "{line}");
-    }
 }
 
 /// FBParseBind 0x00460CE0: before the subject, a word that is neither a resource nor a keyword is passed over
@@ -1070,9 +1065,6 @@ fn fb_parse_bind_0x00460ce0_names_resources_exactly() {
     assert_eq!(the_bind("bind A At 1").1, 1);
 }
 
-/// What FBParseDump 0x00461190 appends to a target's name for the default path (the string at 0xAE7B18).
-const DUMP_EXTENSION: &str = ".dds";
-
 /// The dumps `line` adds to its filter, as (target, path): FBParseDump 0x00461190 adds one, or nothing on a line it
 /// refuses.
 fn dumps(line: &str) -> Vec<(String, String)> {
@@ -1089,68 +1081,41 @@ fn dump_of(target: &str, path: &str) -> Vec<(String, String)> {
     vec![(target.to_owned(), path.to_owned())]
 }
 
-/// FBParseDump 0x00461190: `dump A path` of a render target (kind 0, 0x0046129A) adds one dump of A with the path
-/// as written (Assign at 0x00461295, FBIDumpRenderTarget 0x0045D8C0 at 0x004612C2); words split at spaces and tabs
-/// (wcstok's " \t", 0xADEE0C).
+/// FBParseDump (0x00461190) takes a target and at most one path, defaulting to the target name plus .dds.
 #[test]
-fn fb_parse_dump_0x00461190_dumps_a_target_to_the_path_given() {
-    assert_eq!(dumps("dump A Shots/One.DDS"), dump_of("A", "Shots/One.DDS"));
-    assert_eq!(dumps("dump\tB\tb.tga"), dump_of("B", "b.tga"));
-}
-
-/// FBParseDump 0x00461190: with no path the target's own name and ".dds" make it (operator+ at 0x00461255 on the
-/// name at target+0xC).
-#[test]
-fn fb_parse_dump_0x00461190_names_the_default_path_for_the_target() {
-    assert_eq!(dumps("dump A"), dump_of("A", &format!("A{DUMP_EXTENSION}")));
-    assert_eq!(dumps("dump B"), dump_of("B", &format!("B{DUMP_EXTENSION}")));
-}
-
-/// FBParseDump 0x00461190: only two words after `dump` are read (wcstok at 0x004611D9 and 0x00461213).
-#[test]
-fn fb_parse_dump_0x00461190_reads_only_the_target_and_the_path() {
-    assert_eq!(dumps("dump A a.dds B b.dds"), dump_of("A", "a.dds"));
-    assert_eq!(dumps("dump A F"), dump_of("A", "F"));
-}
-
-/// FBParseDump 0x00461190: a resource that is no render target (a back buffer resource or a float here) adds
-/// nothing (0x0046129E to 0x0046133D), with or without a path.
-#[test]
-fn fb_parse_dump_0x00461190_dumps_no_other_kind_of_resource() {
-    for line in ["dump Depth", "dump Depth d.dds", "dump F", "dump F f.dds"] {
+fn dump_requires_a_render_target_and_reads_only_the_first_path() {
+    for (line, target, path) in [
+        ("dump A Shots/One.DDS", "A", "Shots/One.DDS"),
+        ("dump\tB\tb.tga", "B", "b.tga"),
+        ("dump A", "A", "A.dds"),
+        ("dump B", "B", "B.dds"),
+        ("dump A a.dds B b.dds", "A", "a.dds"),
+        ("dump A F", "A", "F"),
+    ] {
+        assert_eq!(dumps(line), dump_of(target, path), "{line}");
+    }
+    for line in ["dump Depth", "dump Depth d.dds", "dump F", "dump F f.dds", "dump"] {
         assert!(dumps(line).is_empty(), "{line}");
     }
 }
 
-/// FBParseDump 0x00461190: `dump` with no word after it adds nothing (0x004611E3).
+/// BindTargetToFilter (0x0045D2F0) assigns the first binding to all runs, including earlier ones.
 #[test]
-fn fb_parse_dump_0x00461190_dumps_nothing_without_a_target() {
-    assert!(dumps("dump").is_empty());
-}
-
-/// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target
-/// (0x0045D396-0x0045D39D), which the filter's pass reads.
-#[test]
-fn a_texture_parameter_reads_the_target_named() {
-    let program = binding(&["Decal0 = One"]);
-    assert_eq!(decals(&program), [Texture::Target("One".into())]);
-}
-
-/// 0x0045D362-0x0045D368: a parameter already bound keeps its first target; a later assignment is ignored.
-#[test]
-fn a_bound_texture_parameter_keeps_its_first_target() {
-    let program = binding(&["Decal0 = One\n                    Decal0 = Two"]);
-    assert_eq!(decals(&program), [Texture::Target("One".into())]);
-}
-
-/// The binding is made as the file is read (0x0045D39D sets it on the filter; the caller 0x00460590 queues no
-/// instruction for it), so a run written before the texture line reads the target too, and the first line wins.
-#[test]
-fn a_run_before_the_texture_line_reads_the_target_too() {
-    let program = binding(&[
-        "run semantic GenerateAppliedLightMask\n                    Decal0 = One\n                    run semantic GenerateAppliedLightMask\n                    Decal0 = Two",
-    ]);
-    assert_eq!(decals(&program), vec![Texture::Target("One".into()); 3]);
+fn the_first_texture_target_applies_to_every_run_in_the_filter() {
+    for (lines, count) in [
+        ("Decal0 = One", 1),
+        ("Decal0 = One\n Decal0 = Two", 1),
+        (
+            "run semantic GenerateAppliedLightMask\n Decal0 = One\n run semantic GenerateAppliedLightMask\n Decal0 = Two",
+            3,
+        ),
+    ] {
+        assert_eq!(
+            decals(&binding(&[lines])),
+            vec![Texture::Target("One".into()); count],
+            "{lines}"
+        );
+    }
 }
 
 /// 0x0045D33E: only a render target (kind 0) is bound; a float leaves the parameter unbound. A name of no resource
@@ -1194,41 +1159,26 @@ fn draws(program: &Program) -> Vec<(&'static str, Surface)> {
         .collect()
 }
 
-/// FBIRunSemantic::Execute 0x0045D890: a valid run draws its semantic once over the quad (0x0045D8A1) into the
-/// target bound before it. The call that follows on a newly bound target (0x0045D8B9) lands on 0x004137C0, which
-/// only returns true: the draw is the run's whole step.
+/// FBIRunSemantic::Execute (0x0045D890) draws valid semantics into the last bound target.
 #[test]
-fn fbi_run_semantic_execute_0x0045d890_draws_the_semantic_once_into_the_bound_target() {
-    let program = binding(&["bind One at 0"]);
-    assert_eq!(
-        draws(&program),
-        [("GenerateAppliedLightMask", Surface::Target("One".into()))]
-    );
-}
-
-/// 0x0045D897: a run that is not valid (its semantic missing, 0x0045D850) draws nothing, and the runs round it
-/// draw as they would without it.
-#[test]
-fn fbi_run_semantic_execute_0x0045d890_draws_nothing_for_a_run_of_no_semantic() {
-    let program = binding(&[
-        "bind One at 0\n                    run semantic NoSuchSemantic\n                    bind Two at 0\n                    run semantic NoSuchSemantic",
-    ]);
-    assert_eq!(
-        draws(&program),
-        [("GenerateAppliedLightMask", Surface::Target("Two".into()))]
-    );
-}
-
-/// Only the first run after a bind holds the pending target (ParseRunInstruction 0x004610A0 clears it), and it
-/// changes nothing: a second run draws into the same target, and a run after another bind into that one.
-#[test]
-fn fbi_run_semantic_execute_0x0045d890_each_run_draws_into_the_target_bound_last() {
-    let program = binding(&[
-        "bind One at 0\n                    run semantic GenerateAppliedLightMask\n                    run semantic GenerateAppliedLightMask\n                    bind Two at 0",
-    ]);
-    let one = ("GenerateAppliedLightMask", Surface::Target("One".into()));
-    let two = ("GenerateAppliedLightMask", Surface::Target("Two".into()));
-    assert_eq!(draws(&program), [one.clone(), one, two]);
+fn only_valid_runs_draw_and_each_uses_the_current_target() {
+    for (lines, targets) in [
+        ("bind One at 0", &["One"][..]),
+        (
+            "bind One at 0\n run semantic NoSuchSemantic\n bind Two at 0\n run semantic NoSuchSemantic",
+            &["Two"],
+        ),
+        (
+            "bind One at 0\n run semantic GenerateAppliedLightMask\n run semantic GenerateAppliedLightMask\n bind Two at 0",
+            &["One", "One", "Two"],
+        ),
+    ] {
+        let expected: Vec<_> = targets
+            .iter()
+            .map(|&name| ("GenerateAppliedLightMask", Surface::Target(name.into())))
+            .collect();
+        assert_eq!(draws(&binding(&[lines])), expected, "{lines}");
+    }
 }
 
 /// An effect whose targets are given by `targets`, the lines of its resources, and one filter (a stage with none is

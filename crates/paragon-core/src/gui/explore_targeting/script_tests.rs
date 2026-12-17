@@ -30,7 +30,7 @@ fn begin_script_targeting_0x0070bb70_sizes_by_the_radius_with_no_length() {
     }
 }
 
-/// A request is taken in explore and combat alone, as the script command tests the mode before it begins the aim.
+/// A request begins the aim in explore and combat alone, as the script command tests the mode before it begins it.
 #[test]
 fn a_target_is_requested_only_in_explore_or_combat() {
     let mut w = World::default();
@@ -41,15 +41,16 @@ fn a_target_is_requested_only_in_explore_or_combat() {
         (GameMode::Gui, false),
     ] {
         w.game_mode_controller_mut().set_mode_for_test(mode);
-        w.interface_mut().target_request = None;
+        w.input_mut().aim.end();
         let current = w.game_mode_controller().mode();
         assert_eq!(
-            w.interface_mut()
+            w.input_mut()
+                .aim
                 .request_target(current, 1, 4, 0.0, 1001, 2, String::new()),
             taken,
             "{mode:?}"
         );
-        assert_eq!(w.interface().target_request.is_some(), taken);
+        assert_eq!(w.input().aim.is_in_targeting_mode(), taken);
     }
 }
 

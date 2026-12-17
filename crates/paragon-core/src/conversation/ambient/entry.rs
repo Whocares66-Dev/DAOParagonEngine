@@ -72,16 +72,6 @@ impl BarkEntry {
             .and_then(|c| c.current_line().map(|l| c.file().text(l)))
             .unwrap_or(u32::MAX)
     }
-
-    /// Whether this entry is owned by `id` or its conversation currently has `id` as a participant (`HasParticipant`
-    /// 0x007F0930). Checks `owner == id` first to avoid querying participants when possible.
-    pub(super) fn involves(&self, id: u32) -> bool {
-        self.owner == id
-            || self
-                .conversation
-                .as_ref()
-                .is_some_and(|c| c.participants().contains(id))
-    }
 }
 
 /// One saved bark.
@@ -175,7 +165,7 @@ pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     }
 }
 
-/// `ReadFromSave` (0x006FED90) keeps each saved bark as a queued re-making (+0x34); the update takes them with
+/// Part of `ReadFromSave` (0x006FED90) keeps each saved bark as a queued re-making (+0x34); the update takes them with
 /// `SwapRemoveAt(0)`: the first, then the last moved into its place, and so on. The order the queue of `n` is taken in.
 pub fn restore_order(n: usize) -> Vec<usize> {
     let mut queue: Vec<usize> = (0..n).collect();

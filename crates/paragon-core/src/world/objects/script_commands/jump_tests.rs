@@ -40,76 +40,44 @@ fn kinds(w: &World, c: u32) -> Vec<i32> {
     w.orders(c).unwrap().commands.iter().map(|q| q.kind).collect()
 }
 
-/// 0x0073D11F `PUSH 0xa`: the command queued is a JumpToLocation.
+/// QueueJumpToLocation (0x0073D080) copies the supplied position and area, but takes the second vector
+/// from the creature at queue time. A later turn must leave the queued direction alone.
 #[test]
-fn queue_jump_to_location_0x0073d080_queues_a_jump_to_location() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    assert!(w.queue_jump_to_location(
-        &crate::game::NoTables,
-        c,
-        Vec3::new(1.0, 2.0, 0.0),
-        area,
-        false,
-        false,
-        false
-    ));
-    assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION]);
-}
-
-/// SetVector(0, position) at 0x0073D0DD and SetObject(0, area) at 0x0073D109: the place is the position given in
-/// the area given, not the object's own.
-#[test]
-fn queue_jump_to_location_0x0073d080_goes_to_the_position_in_the_area_given() {
+fn a_jump_uses_the_destination_and_snapshots_the_creatures_orientation() {
     let (mut w, area) = world();
     let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let c = creature(&mut w, area, 0, Vec3::new(9.0, 9.0, 0.0));
-    assert!(w.queue_jump_to_location(
-        &crate::game::NoTables,
-        c,
-        Vec3::new(3.0, 4.0, 5.0),
-        other,
-        false,
-        false,
-        false
-    ));
-    let at = w.orders(c).unwrap().commands[0].location.unwrap();
-    assert_eq!((at.area, at.position), (other, Vec3::new(3.0, 4.0, 5.0)));
-}
-
-/// SetVector(1, this+0x130) at 0x0073D0E2..0x0073D0ED: the second vector is the object's orientation when queued, a
-/// copy a later turn leaves as it was.
-#[test]
-fn queue_jump_to_location_0x0073d080_keeps_the_orientation_it_had_when_queued() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
     w.place_mut(c).unwrap().set_facing(40.0);
     let then = w.place(c).unwrap().orientation;
-    assert!(w.queue_jump_to_location(
-        &crate::game::NoTables,
-        c,
-        Vec3::new(1.0, 0.0, 0.0),
-        area,
-        false,
-        false,
-        false
-    ));
+    let destination = Vec3::new(3.0, 4.0, 5.0);
+    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, destination, other, false, false, false));
     w.place_mut(c).unwrap().set_facing(130.0);
-    let at = w.orders(c).unwrap().commands[0].location.unwrap();
+    assert_eq!(kinds(&w, c), [10]); // PUSH 0xa at 0x0073D11F
+    let jump = &w.orders(c).unwrap().commands[0];
+    let at = jump.location().unwrap();
+    assert_eq!((jump.object(0), at.position), (other, destination));
     assert_eq!(at.vector(), then);
     assert!((at.facing - 40.0).abs() < 1e-3);
 }
 
-/// SetFlag(0, flag) at 0x0073D0FB: flag 0 is the caller's, set or cleared.
+/// SetFlag(0) at 0x0073D0FB and the static argument at 0x0073D10E are independent. Check the
+/// resulting queue after all four jumps so later calls cannot overwrite earlier flags.
 #[test]
-fn queue_jump_to_location_0x0073d080_flag_0_is_the_callers() {
+fn a_jump_keeps_the_callers_reachability_and_static_flags() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, true, false, false));
-    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
-    let queue = &w.orders(c).unwrap().commands;
-    assert!(queue[0].flag(0));
-    assert!(!queue[1].flag(0));
+    let cases = [(true, false), (false, false), (false, true), (true, true)];
+    for (reachable, is_static) in cases {
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, reachable, false, is_static));
+    }
+    let flags: Vec<_> = w
+        .orders(c)
+        .unwrap()
+        .commands
+        .iter()
+        .map(|q| (q.flag(0), q.is_static))
+        .collect();
+    assert_eq!(flags, cases);
 }
 
 /// The fourth argument is QueueNewCommand's third (`MOV EDX,[ESP+0x2C]` at 0x0073D112): 1 queues the jump ahead of
@@ -123,19 +91,6 @@ fn queue_jump_to_location_0x0073d080_goes_in_front_or_at_the_back() {
     assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT]);
     assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
     assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT, JUMP_TO_LOCATION]);
-}
-
-/// The fifth argument is the command's static mark (`MOV ECX,[ESP+0x30]` at 0x0073D10E, stored at +0xC by
-/// 0x0073D032).
-#[test]
-fn queue_jump_to_location_0x0073d080_is_static_as_the_caller_asks() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, true));
-    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
-    let queue = &w.orders(c).unwrap().commands;
-    assert!(queue[0].is_static);
-    assert!(!queue[1].is_static);
 }
 
 /// A static jump survives the hard clear that the next jump's add behaviour makes; a non-static one does not.
@@ -152,7 +107,7 @@ fn queue_jump_to_location_0x0073d080_a_static_jump_outlives_the_next_jumps_clear
         .unwrap()
         .commands
         .iter()
-        .map(|q| q.location.unwrap().position)
+        .map(|q| q.location().unwrap().position)
         .collect();
     assert_eq!(places, [Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)]);
 }

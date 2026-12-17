@@ -96,6 +96,13 @@ impl MovieCache {
             let mut at = self.fresh_atlases(index);
             let bytes = index.read(file).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+            // Improvement over the exe (A75): `chargen.gfx`, authored for 1024x768, places a 1024x768 black `Black_mc`
+            // on its `RaceGender` label (frame 23, depth 6) and fades it out over ten frames (alpha 256 to 0, frames 24
+            // to 32); no script sizes it, and the exe's view is NoScale and centred at scale 1 from 1024x768 up
+            // (`ScaleformManager::ResizeView` 0x005111B0, `SM_NoScale`; `Align_Center` at `CreateMovieView`
+            // 0x00514940), so on a wider display vanilla shows a black box over the middle of the screen at each entry
+            // to that page (Previous back to it included). It is cut from the converted movie, the screen-scaled
+            // `blackbackground_mc` kept.
             if file.eq_ignore_ascii_case("chargen.gfx")
                 && let Some(patched) = paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc")
             {
@@ -341,15 +348,16 @@ pub(super) struct Movie {
     /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
     pub(super) started: bool,
-    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double
-    /// click.
-    pub(super) last_press: [Option<(f32, (f64, f64))>; 3],
+    /// The buttons this movie was sent the double click of and not yet the release (the held mask's bit button + 4,
+    /// `GuiMovie::MouseDown` 0x00518970).
     pub(super) double: [bool; 3],
     /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's
     /// whatever the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
     pub(super) held: [bool; 3],
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     pub(super) picture_bound: bool,
+    /// The portraits' targets the movie has been given, by name (drive_movies.rs `portrait_targets`).
+    pub(super) portraits_bound: std::collections::HashSet<String>,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     pub(super) drawn: bool,
     /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
@@ -360,9 +368,6 @@ pub(super) struct Movie {
     pub(super) finished: bool,
     /// The scene is hidden (HideMovie done): frozen until shown again.
     pub(super) hid: bool,
-    /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
-    /// (`MoviesUnderPoint`).
-    pub(super) over: bool,
     /// Cached `hit_test` answer for `(at, hit)` while the cursor is stationary and the movie's stage is unchanged.
     pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
@@ -484,16 +489,15 @@ impl Movie {
             time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
             advances: Arc::default(),
             started: false,
-            last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
             picture_bound: false,
+            portraits_bound: Default::default(),
             drawn: false,
             drawn_over: false,
             outro_played: false,
             finished: false,
             hid: false,
-            over: false,
             last_hit: None,
             mod_movie,
         }
@@ -637,6 +641,30 @@ pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(Str
     ]
 }
 
+/// A button pressed on a movie (`GuiMovie::MouseDown` 0x00518970): the down, numbered button + 4 for a double click, to
+/// the movie's listeners, and its bit in the held mask; the plain left one is also Ruffle's own press at the point, for
+/// its hit areas.
+pub(super) fn button_down(
+    gui: &mut Gui,
+    held: &mut [bool; 3],
+    double: &mut [bool; 3],
+    id: u8,
+    dbl: bool,
+    x: f64,
+    y: f64,
+) {
+    if id == 0 {
+        gui.mouse_button(x, y, 0, true);
+    }
+    gui.mouse_event("onMouseDown", if dbl { id + pointer::DOUBLE_CLICK } else { id });
+    let slot = usize::from(id);
+    if dbl {
+        double[slot] = true;
+    } else {
+        held[slot] = true;
+    }
+}
+
 /// A button released on a movie (`GuiMovie::MouseUp` 0x00518A50): the ups [`pointer::mouse_up`] gives, in its order, a
 /// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is
 /// also Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's
@@ -652,32 +680,25 @@ pub(super) fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool;
     (*held, *double) = pointer::after_mouse_up(*held, *double);
 }
 
-/// `StopMovie` 0x00511940 on a movie: applies the calls [`pointer::stop_movie`] gives, in its order. `at` is the
-/// pointer in the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is
-/// done.
-pub(super) fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
-    let mask = pointer::held_mask(movie.held, movie.double);
-    let calls = pointer::stop_movie(movie.gui.is_some(), mask, at);
-    let Some(gui) = movie.gui.as_mut() else { return };
-    for call in calls {
-        match call {
-            StopCall::Up { button, at } => {
-                button_up(
-                    gui,
-                    &mut movie.held,
-                    &mut movie.double,
-                    button,
-                    f64::from(at.0),
-                    f64::from(at.1),
-                );
-            }
+impl Movie {
+    /// Apply the lifecycle calls from [`pointer::stop_movie`] directly to the live Flash player.
+    pub(super) fn stop(&mut self, at: (i32, i32)) {
+        let mask = pointer::held_mask(self.held, self.double);
+        pointer::stop_movie(self.gui.as_mut(), mask, at, |gui, call| match call {
+            StopCall::Up { button, at } => button_up(
+                gui,
+                &mut self.held,
+                &mut self.double,
+                button,
+                f64::from(at.0),
+                f64::from(at.1),
+            ),
             StopCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
             StopCall::Invoke => {
                 gui.invoke("_root", "FinishSceneFromGame", &[]);
             }
-            // The outro byte cleared and state 1, `finished`, which the manager's moves read as the off-screen point.
-            StopCall::Finished => pointer::finish_scene_from_game(&mut movie.outro_played, &mut movie.finished),
-        }
+            StopCall::Finished => pointer::finish_scene_from_game(&mut self.outro_played, &mut self.finished),
+        });
     }
 }
 
@@ -708,7 +729,10 @@ mod playback {
             for call in pointer::hide_movie(true) {
                 match call {
                     HideCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                    HideCall::Step(seconds) => gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64),
+                    HideCall::Step(seconds) => {
+                        gui.tick(crate::ui::gui::drive_movies::movie_ms(seconds));
+                        gui.process_observer_batches();
+                    }
                     HideCall::Inactive => self.hid = true,
                 }
             }
@@ -750,7 +774,7 @@ mod playback {
             // closed is dropped below.
             if closed.iter().any(|screen| screen.movie() == movie.name) {
                 if movie.started && !movie.finished {
-                    stop_movie(movie, at);
+                    movie.stop(at);
                 }
                 if tree.lock().screen_open(&movie.name) {
                     movie.reset_session_state(false);
@@ -798,7 +822,7 @@ mod playback {
                             // A movie the closing above has told is not told again.
                             pointer::CloseCall::Stop => {
                                 if movie.started && !movie.finished {
-                                    stop_movie(movie, at);
+                                    movie.stop(at);
                                 }
                             }
                             pointer::CloseCall::Remove { .. } => {
@@ -827,9 +851,7 @@ mod playback {
             self.finished = false;
             self.started = false;
             self.elapsed = 0.0;
-            // The new session has been sent no press: a press of the old one, timed on the old clock, is no first
-            // half of a double click on the new one, and it holds no button.
-            self.last_press = [None; 3];
+            // The new session has been sent no press: it holds no button.
             self.double = [false; 3];
             self.held = [false; 3];
             self.outro_played = false;
@@ -838,6 +860,7 @@ mod playback {
             self.advances.lock().unwrap().clear();
             if removed {
                 self.picture_bound = false;
+                self.portraits_bound.clear();
                 self.drawn = false;
             }
         }
@@ -929,13 +952,7 @@ mod playback {
         let mask = pointer::held_mask(*held, *double);
         for call in pointer::sync_buttons(mask, down) {
             match call {
-                ButtonCall::Down(id) => {
-                    if id == 0 {
-                        gui.mouse_button(x, y, 0, true);
-                    }
-                    gui.mouse_event("onMouseDown", id);
-                    held[usize::from(id)] = true;
-                }
+                ButtonCall::Down(id) => button_down(gui, held, double, id, false, x, y),
                 ButtonCall::Up(id) => button_up(gui, held, double, id, x, y),
             }
         }
@@ -948,28 +965,17 @@ mod tests {
 
     use super::*;
 
-    /// `ScaleformManager::CreateMovieView` 0x00514940: with the manager off (+0x15 zero) no view is made (0x00514984).
+    /// ScaleformManager::CreateMovieView (0x00514940) checks the manager before reuse or creation.
     #[test]
-    fn create_movie_view_0x00514940_makes_nothing_with_the_manager_off() {
-        assert_eq!(create_movie_view(false, false, false), MovieView::NoManager);
-        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
-    }
-
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view already made for the name is returned as it is, no second
-    /// one made (0x005149D2-0x00514A04).
-    #[test]
-    fn create_movie_view_0x00514940_returns_the_view_made_for_the_name() {
-        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
-    }
-
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view made is stored under its name (0x00514AC0), so the next
-    /// ask for it returns that view; a movie that failed is not made again.
-    #[test]
-    fn create_movie_view_0x00514940_stores_the_view_it_makes() {
-        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
-        // Made: the movie's view is there.
-        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
-        assert_eq!(create_movie_view(false, true, true), MovieView::NoView);
+    fn movie_view_depends_on_manager_cache_and_load_success() {
+        for (made, failed, running, expected) in [
+            (false, false, false, MovieView::NoManager),
+            (false, false, true, MovieView::Made),
+            (true, false, true, MovieView::Kept),
+            (false, true, true, MovieView::NoView),
+        ] {
+            assert_eq!(create_movie_view(made, failed, running), expected);
+        }
     }
 
     /// `ScaleformManager::CreateMovieView` 0x00514940 gets the definition through `GetMovieDef` 0x005146E0, whose map
@@ -1011,21 +1017,11 @@ mod tests {
         assert_eq!(made.get(), 1);
     }
 
-    /// What `gui_movie` gives `path`, by its kind: a string's text or a number's digits.
-    fn init_of(init: &[(String, InitValue)], path: &str) -> String {
-        match &init.iter().find(|(p, _)| p == path).expect(path).1 {
-            InitValue::Str(s) => format!("str {s}"),
-            InitValue::Int(n) => format!("num {n}"),
-            InitValue::Bool(b) => format!("bool {b}"),
-        }
-    }
-
     /// 0x0051A040 makes a new movie's cursor (+0xE4) "standard" (0x0051A15C): a movie made again does not keep what the
     /// one before it asked for, and no other movie's cursor is touched.
     #[test]
     fn gui_movie_0x0051a040_starts_the_movies_cursor_standard() {
         let mut tree = Tree::default();
-        assert_eq!(GUI_MOVIE_CURSOR, "standard");
         gui_movie(&mut tree, "quickbar", (800, 600));
         assert_eq!(tree.cursors["quickbar"], "standard");
         gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
@@ -1035,44 +1031,25 @@ mod tests {
         assert_eq!(tree.cursors["inventory"], "ibeam");
     }
 
-    /// 0x0051A040 gives the view three variables and no more, in order: Filename (0x0051A24E), OriginalStageWidth
-    /// (0x0051A28D), OriginalStageHeight (0x0051A2AF).
+    /// GuiMovie (0x0051A040) publishes the filename, width and height to ActionScript in this order.
     #[test]
-    fn gui_movie_0x0051a040_sets_filename_then_width_then_height() {
+    fn movie_initialization_publishes_its_name_and_original_dimensions() {
         let mut tree = Tree::default();
-        let paths: Vec<String> = gui_movie(&mut tree, "x", (1, 2)).into_iter().map(|(p, _)| p).collect();
-        assert_eq!(
-            paths,
-            [
-                "_root.Filename",
-                "_root.OriginalStageWidth",
-                "_root.OriginalStageHeight"
-            ]
-        );
-    }
-
-    /// 0x0051A040 sets `_root.Filename` to the movie's own name, as a string (type 4 at 0x0051A246).
-    #[test]
-    fn gui_movie_0x0051a040_names_the_movie_in_root_filename() {
-        let mut tree = Tree::default();
-        let init = gui_movie(&mut tree, "inventory", (800, 600));
-        assert_eq!(init_of(&init, "_root.Filename"), "str inventory");
-        let init = gui_movie(&mut tree, "load_town", (800, 600));
-        assert_eq!(init_of(&init, "_root.Filename"), "str load_town");
-    }
-
-    /// 0x0051A040 sets `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (type 3, 0x0051A27E and
-    /// 0x0051A2A0): the width and height it was passed, the movie's own stage size (`OpenMovie` 0x00514BAA,
-    /// 0x00514BB9), not swapped.
-    #[test]
-    fn gui_movie_0x0051a040_gives_the_movies_own_stage_size() {
-        let mut tree = Tree::default();
-        let init = gui_movie(&mut tree, "inventory", (1024, 768));
-        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 1024");
-        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 768");
-        let init = gui_movie(&mut tree, "inventory", (300, 900));
-        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 300");
-        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 900");
+        for (movie, size) in [
+            ("x", (1, 2)),
+            ("inventory", (800, 600)),
+            ("load_town", (800, 600)),
+            ("inventory", (1024, 768)),
+            ("inventory", (300, 900)),
+        ] {
+            let [(filename, name), (width, w), (height, h)] = gui_movie(&mut tree, movie, size);
+            assert_eq!(filename, "_root.Filename");
+            assert_eq!(width, "_root.OriginalStageWidth");
+            assert_eq!(height, "_root.OriginalStageHeight");
+            assert!(matches!(name, InitValue::Str(s) if s == movie));
+            assert!(matches!(w, InitValue::Int(v) if v == size.0 as i32));
+            assert!(matches!(h, InitValue::Int(v) if v == size.1 as i32));
+        }
     }
 
     /// A movie's `SetCursor` fscommand (0x0051C420) replaces the cursor 0x0051A040 gave it, and an empty argument stays
@@ -1088,9 +1065,10 @@ mod tests {
         assert_eq!(tree.cursors.len(), 1);
     }
 
-    /// Vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle at depth 6 across `RaceGender` frames
-    /// that flashes across widescreen/scaled displays on `Previous`. `MovieCache::converted` strips `Black_mc` while
-    /// preserving the screen-scaled `blackbackground_mc`.
+    /// Improvement over the exe (A75), pinned: vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle
+    /// on its `RaceGender` frames, fading out over ten frames, which the exe's NoScale view shows as a box over the
+    /// middle of any wider display at each entry to the page. Character creation shows no such overlay:
+    /// `MovieCache::converted` strips `Black_mc` while preserving the screen-scaled `blackbackground_mc`.
     #[test]
     fn chargen_gfx_strips_unscaled_black_mc() {
         let Some(install) = crate::test_support::install() else {
@@ -1153,11 +1131,8 @@ mod tests {
         movie
     }
 
-    #[test]
-    fn a_live_player_hides_once_per_close_and_reopens_without_restarting() {
-        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
-            return;
-        };
+    fn live_hud_movie(name: &str) -> Option<(Movie, crate::ui::gui::SharedTree, crate::ui::gui::Shared)> {
+        let device = crate::ui::gui::frame::tests::movie_device()?;
         let shared = crate::ui::gui::Shared::default();
         shared.0.frames.lock().unwrap().push(None);
         let tree = crate::ui::gui::SharedTree::default();
@@ -1167,7 +1142,7 @@ mod tests {
             rgba: vec![255; 4],
         };
         let swf = paragon_gui::smooth::image_as_swf(&image, 32, 32);
-        let mut movie = test_movie("floatylayer", true);
+        let mut movie = test_movie(name, true);
         movie.gui = Some(
             Gui::on_device(
                 device,
@@ -1181,6 +1156,14 @@ mod tests {
             )
             .unwrap(),
         );
+        Some((movie, tree, shared))
+    }
+
+    #[test]
+    fn a_live_player_hides_once_per_close_and_reopens_without_restarting() {
+        let Some((mut movie, tree, shared)) = live_hud_movie("floatylayer") else {
+            return;
+        };
         let scene = |movie: &mut Movie, visible| {
             movie.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, visible, false)
         };
@@ -1198,6 +1181,30 @@ mod tests {
             assert_eq!(scene(&mut movie, Some(true)), Scene::Open);
             assert!(movie.started && !movie.hid && movie.gui.is_some());
         }
+    }
+
+    #[test]
+    fn area_travel_drops_the_army_players_observers_while_opening_the_map_keeps_them() {
+        use paragon_core::gui::{GameMode, Interface};
+
+        let Some((mut movie, tree, shared)) = live_hud_movie("armycontrol") else {
+            return;
+        };
+        tree.lock().front_end = 2;
+        let mut ui = Interface::default();
+        ui.full_screen_panel = true;
+        ui.on_game_mode_changed(GameMode::Gui);
+        tree.lock().hud = ui.hud;
+        let scene = movie.scene(&[], &tree, &shared, 0, (0, 0), ui.hud_closed, false, 0.016, None, false);
+        assert_eq!(scene, Scene::Open);
+        assert!(movie.gui.is_some() && movie.started);
+
+        ui.loading_kind = 7;
+        ui.on_game_mode_changed(GameMode::Loading);
+        tree.lock().hud = ui.hud;
+        let scene = movie.scene(&[], &tree, &shared, 0, (0, 0), ui.hud_closed, true, 0.016, None, false);
+        assert_eq!(scene, Scene::Removed);
+        assert!(movie.gui.is_none() && !movie.started);
     }
 
     /// Root Cause 1: when `CloseHud` removes `floatylayer`, `Tree` must clear `floaty_ready`,

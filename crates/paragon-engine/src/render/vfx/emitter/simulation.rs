@@ -114,7 +114,7 @@ pub(crate) fn simulate_emitters(
     teleported.extend(teleports.read().map(|t| t.0));
     budget.next_frame();
     let gpu_ready = gpu.as_mut().is_some_and(|gpu| gpu.begin_frame(meshes));
-    let walk = ground.as_deref().and_then(crate::movement::ground::Ground::walk);
+    let walk = ground.as_deref();
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {
@@ -155,6 +155,7 @@ pub(crate) fn simulate_emitters(
             }
             let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
             let seen = effect_seen(effect, frustum, &globals);
+            let physics_seconds = effect.particle_physics_seconds(physics_seconds);
             let asset = &*effect.asset;
             // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
             let emit = !silent_ref.contains(&effect_entity);

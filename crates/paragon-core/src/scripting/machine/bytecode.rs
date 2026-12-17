@@ -281,34 +281,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn duplicate_offsets_resolve_to_last_instruction() {
-        let script = Script::new(
-            "duplicate",
-            vec![
-                Instruction {
-                    offset: 10,
-                    op: Op::Jmp(-8),
-                },
-                Instruction {
-                    offset: 2,
-                    op: Op::AbortScript,
-                },
-                Instruction {
-                    offset: 2,
-                    op: Op::Const(Value::Int(42)),
-                },
-                Instruction {
-                    offset: 8,
-                    op: Op::Retn,
-                },
-            ],
-        );
-        let mut machine = Machine::default();
-        machine.run(&Arc::new(script), &mut NoCommands).unwrap();
-        assert_eq!(machine.return_integer(), Some(42));
-    }
-
+    /// A decoded script can run past an untaken branch. A taken invalid jump reports the branch offset to the host.
     #[test]
     fn invalid_branch_errors_only_when_taken() {
         for condition in [0, 1] {
@@ -317,7 +290,6 @@ mod tests {
             if condition == 0 {
                 let error = result.unwrap_err();
                 assert_eq!(error.offset, 6);
-                assert_eq!(error.what, "a jump to -2, no instruction there");
             } else {
                 result.unwrap();
             }

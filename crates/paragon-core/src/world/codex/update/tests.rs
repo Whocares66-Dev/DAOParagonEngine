@@ -10,10 +10,10 @@ fn world_with_entry() -> World {
     w
 }
 
-/// The codex-updated events queued, as (to, event).
+/// ScriptConstants.h's EVENT_TYPE_CODEX_CHANGED (100), in queue order.
 fn codex_events(w: &World) -> Vec<(u32, &Queued)> {
     let mut events = w.pending_events();
-    events.retain(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT);
+    events.retain(|(_, q)| q.event.kind == 100);
     events
 }
 
@@ -28,61 +28,52 @@ fn update_codex_entry_of_a_missing_resref_does_nothing() {
         None
     );
     assert_eq!(w.plots().journal.codex, before);
-    assert!(codex_events(&w).is_empty());
-}
-
-/// `Journal::UpdateCodexEntry` (0x006F42D0): without `notify` (`JZ` at 0x006F4404) no alert is raised and no event
-/// queued.
-#[test]
-fn update_codex_entry_without_notify_raises_nothing() {
-    let mut w = world_with_entry();
-    let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, false, true).unwrap();
-    assert_eq!(u.alert, None);
     assert!(w.told::<CodexUpdate>().is_empty());
     assert!(codex_events(&w).is_empty());
 }
 
-/// `Journal::UpdateCodexEntry` (0x006F42D0): an entry open before the call (Locked read at 0x006F439A, before
-/// SetDescription) gets the plain alert (`AddCodexAlert(resref, 0)`, 0x006F4510), `uber` or not.
+/// Journal::UpdateCodexEntry (0x006F42D0) checks Locked before setting the description.
+/// Only a newly unlocked entry can get a banner, and notify gates both the alert and event.
 #[test]
-fn update_codex_entry_an_open_entry_gets_the_plain_alert() {
-    for uber in [false, true] {
+fn codex_alert_depends_on_notify_previous_lock_and_uber() {
+    use CodexAlert::{Banner, Entry};
+    for (locked, notify, uber, alert) in [
+        (true, false, true, None),
+        (true, true, true, Some(Banner)),
+        (true, true, false, Some(Entry)),
+        (false, true, true, Some(Entry)),
+        (false, true, false, Some(Entry)),
+    ] {
         let mut w = world_with_entry();
         let mut game = Game::bare(&mut w);
-        update_codex_entry(&mut game, "cod_a", 0, 5, false, false, false);
-        let u = update_codex_entry(&mut game, "cod_a", 1, 6, true, true, uber).unwrap();
-        assert!(!u.was_locked);
-        assert_eq!(u.alert, Some(CodexAlert::Entry));
-        assert_eq!(w.told::<CodexUpdate>(), [u]);
+        if !locked {
+            update_codex_entry(&mut game, "cod_a", 0, 5, false, false, false);
+        }
+        let update = update_codex_entry(&mut game, "cod_a", 1, 6, true, notify, uber).unwrap();
+        let expected = CodexUpdate {
+            resref: "cod_a".into(),
+            name: 10,
+            was_locked: locked,
+            alert,
+        };
+        assert_eq!(update, expected, "notify {notify}, uber {uber}");
+        if notify {
+            assert_eq!(w.told::<CodexUpdate>(), [expected]);
+        } else {
+            assert!(w.told::<CodexUpdate>().is_empty());
+        }
+        assert_eq!(codex_events(&w).len(), usize::from(notify));
     }
 }
 
-/// `Journal::UpdateCodexEntry` (0x006F42D0): a locked entry gets the banner (`AddUberCodexAlert`, 0x006F4509) with
-/// `uber`, the plain alert without (`JZ` at 0x006F44DC); the update carries the resref and the entry's name for the
-/// banner.
+/// Journal::UpdateCodexEntry (0x006F42D0) sets only the creator. AddEventNow (0x0064A630)
+/// addresses the queue entry to the module. The CScriptEvent keeps its 0x0069BAC0 target.
 #[test]
-fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
-    for (uber, alert) in [(true, CodexAlert::Banner), (false, CodexAlert::Entry)] {
-        let mut w = world_with_entry();
-        let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, uber).unwrap();
-        assert!(u.was_locked);
-        assert_eq!(u.alert, Some(alert));
-        assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
-    }
-}
-
-/// `Journal::UpdateCodexEntry` (0x006F42D0): with `notify` one event [`CODEX_UPDATED_EVENT`] (+0x20 = 100,
-/// 0x006F45A3) is queued to the module from the module (+0x24, `AddEventDeltaTime(0, 0, module, module, 10, event)`
-/// 0x006F460B), due now.
-#[test]
-fn update_codex_entry_queues_the_event_to_the_module_now() {
+fn codex_update_leaves_the_script_event_target_invalid() {
     let mut w = world_with_entry();
     update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, false);
-    let module = w.module();
-    let [(to, q)]: [(u32, &Queued); 1] = codex_events(&w).try_into().expect("one event");
-    assert_eq!(to, module);
-    assert_eq!((q.event.creator, q.event.target), (module, module));
-    assert_eq!(q.at, w.world_ms());
+    let [(_, q)]: [(_, &Queued); 1] = codex_events(&w).try_into().expect("one event");
+    assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
 }
 
 /// `Journal::UpdateCodexEntry` (0x006F42D0): the event's string 0 is the resref (0x006F45AD); int 0 is 1 for an
@@ -91,15 +82,17 @@ fn update_codex_entry_queues_the_event_to_the_module_now() {
 #[test]
 fn update_codex_entry_fills_the_event_with_resref_unlock_name_and_text() {
     let mut w = world_with_entry();
-    let mut game = Game::bare(&mut w);
-    update_codex_entry(&mut game, "cod_a", 0, 5, true, true, false);
-    update_codex_entry(&mut game, "cod_a", 1, 6, true, true, false);
-    let events = codex_events(&w);
-    assert_eq!(events.len(), 2);
-    let mut ints = [events[0].1.event.data.ints(), events[1].1.event.data.ints()];
-    ints.sort();
-    assert_eq!(ints, [&[0, 10, 6], &[1, 10, 5]]);
-    assert!(events.iter().all(|(_, q)| q.event.data.strings() == ["cod_a"]));
+    w.set_clocks(0, 1234, 0.0);
+    // AddEventNow (0x0064A630) appends behind other events due in this millisecond.
+    for (flag, text) in [(0, 5), (1, 6)] {
+        update_codex_entry(&mut Game::bare(&mut w), "cod_a", flag, text, true, true, false);
+        assert_eq!(codex_events(&w).len(), flag + 1);
+    }
+    for ((to, q), ints) in codex_events(&w).into_iter().zip([[1, 10, 5], [0, 10, 6]]) {
+        assert_eq!((to, q.event.creator, q.at), (w.module(), w.module(), 1234));
+        assert_eq!(q.event.data.ints(), ints);
+        assert_eq!(q.event.data.strings(), ["cod_a"]);
+    }
 }
 
 /// `Journal::UpdateCodexEntry` (0x006F42D0) through `Notifications::AddCodexAlert` (0x00629D00): in the loading
@@ -121,5 +114,7 @@ fn update_codex_entry_loading_drops_the_plain_alert_but_not_the_banner() {
     assert_eq!(codex_events(&w).len(), 2);
     let mut w = loading();
     let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, true).unwrap();
+    assert_eq!(u.alert, Some(CodexAlert::Banner));
     assert_eq!(w.told::<CodexUpdate>(), [u]);
+    assert_eq!(codex_events(&w).len(), 1);
 }

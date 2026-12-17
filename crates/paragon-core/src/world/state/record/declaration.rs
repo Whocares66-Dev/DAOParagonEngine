@@ -49,9 +49,23 @@ pub trait Record: Sized + 'static {
 /// `Float`, `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has
 /// its own block); a `save` label is a constant of [`crate::save::labels`] by its name; a width is a
 /// [`Width`](crate::world::state::record::Width). It makes the record's [`Record::FIELDS`] and a
-/// [`Handle`](crate::world::state::record::Handle) constant for each `setter`.
+/// [`Handle`](crate::world::state::record::Handle) constant for each `setter`. `record! { foreign Name { field: Kind;
+/// ... } }` declares a struct of another crate, with no labels and no setters.
 #[macro_export]
 macro_rules! record {
+    (foreign $name:ident { $($field:ident : $kind:ident;)* }) => {
+        impl $crate::world::state::record::Record for $name {
+            const FIELDS: &'static [$crate::world::state::record::Field<Self>] = &[
+                $($crate::world::state::record::Field {
+                    name: stringify!($field),
+                    kind: $crate::record!(@kind $name, $field, $kind),
+                    template: None,
+                    save: None,
+                    setter: false,
+                },)*
+            ];
+        }
+    };
     ($name:ident { $(
         $field:ident : $kind:ident
         $(, template $tl:literal $tw:ident)?

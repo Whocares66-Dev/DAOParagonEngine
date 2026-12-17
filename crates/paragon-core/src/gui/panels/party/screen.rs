@@ -170,7 +170,7 @@ pub fn fade_message(message: &str, t: &mut Tree) -> bool {
 /// puts it back.
 pub fn kept_pause_lifted(world: &mut World) -> bool {
     let kept = world.paused();
-    world.set_paused(false); // 0x0072B5E6
+    world.set_paused(false, false); // 0x0072B5E6
     kept
 }
 

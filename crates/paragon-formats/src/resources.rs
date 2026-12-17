@@ -14,8 +14,9 @@
 //!   case. A source whose name an earlier one already has is not added again.
 //! - **The walk** (`ResMan::FindResource` 0x004C5C80): the name in ASCII lower case; its last three characters choose
 //!   the list of sources that hold that type; the first source in the list that has the name gives it.
-//! - **A resource of no bytes is not there** (`ResourceSource::Find` 0x004E6880): a source answers nothing for a name
-//!   whose length is 0, and the walk goes on to the next source. An empty file in an override folder shadows nothing.
+//! - **An archive's entry of no bytes is not there** (`ResourceSource::Find` 0x004E6880): an ERF or RIM answers nothing
+//!   for a name whose length is 0, and the walk goes on to the next source. A folder's `DirectorySource::Find`
+//!   (0x004CF010) has no such test: an empty file in an override folder shadows the copies after it.
 //! - **A loose file's name must be a resource name** (`DirectorySource::Add` 0x004D01E0 asks `IsValidResourceName`
 //!   0x004C55F0 first): 1 to 32 characters, each of `A-Z a-z 0-9 _ - ( )`, space or dot, the last dot at index 1 or
 //!   later with at most three characters after it. A file of another name is in no folder's index.
@@ -23,8 +24,8 @@
 //!   order, each giving its names of the type that no earlier source gave; a source whose name contains the exclusion
 //!   text is passed over. A resource of no bytes is listed: only the walk for one name tests the length.
 //!
-//! DAOLib's index differs from the exe on three of these (it counts an empty copy, indexes any loose file name, and
-//! compares source names without case); this module follows the exe.
+//! DAOLib's index differs from the exe on three of these (it counts an empty archive entry, indexes any loose file
+//! name, and compares source names without case); this module follows the exe.
 //!
 //! # From an install to sources (the caller's part)
 //!
@@ -74,6 +75,14 @@ impl Kind {
     fn is_folder(self) -> bool {
         matches!(self, Self::Folder | Self::FolderRanked)
     }
+}
+
+/// `ResourceSource::ComesBefore` (0x004E6660) in list order. A greater result puts the first source later.
+/// ECString compares the original UTF-16 names (0x00414600), in reverse order for a priority and rank tie.
+pub fn source_order(a: (u32, Kind, &str), b: (u32, Kind, &str)) -> std::cmp::Ordering {
+    (a.0, a.1.rank())
+        .cmp(&(b.0, b.1.rank()))
+        .then_with(|| b.2.encode_utf16().cmp(a.2.encode_utf16()))
 }
 
 /// One resource of a source, as the caller found it: an archive's entry or a folder's file.
@@ -166,14 +175,6 @@ impl Index {
         Self::default()
     }
 
-    /// `ResourceSource::ComesBefore` (0x004E6660) of `a` asked about `b`: true where `a` sorts *after* `b` (the exe's
-    /// name is for the question the insert asks, "does the one in the list come after the new one"). A greater
-    /// priority number, then a greater rank, then a smaller name.
-    fn sorts_after(a: &Source, b: &Source) -> bool {
-        (a.priority, a.kind.rank()) > (b.priority, b.kind.rank())
-            || (a.priority == b.priority && a.kind == b.kind && a.name < b.name)
-    }
-
     /// Where a new source goes in a list kept in the manager's order: before the first that sorts after it, else at
     /// the end; none where the list already has a source of its name.
     fn place_in(&self, list: &[usize], new: &Source) -> Option<usize> {
@@ -182,7 +183,12 @@ impl Index {
             if held.name == new.name {
                 return None;
             }
-            if Self::sorts_after(held, new) {
+            if source_order(
+                (held.priority, held.kind, &held.name),
+                (new.priority, new.kind, &new.name),
+            )
+            .is_gt()
+            {
                 return Some(at);
             }
         }
@@ -253,10 +259,12 @@ impl Index {
         })
     }
 
+    /// `Find` of one source: a folder's (`DirectorySource::Find` 0x004CF010) takes a file of any length, an archive's
+    /// (`ResourceSource::Find` 0x004E6880) no entry of zero bytes.
     fn found_in(&self, place: usize, lowered: &str) -> Option<Found> {
         let held = &self.sources[place];
         let &resource = held.by_name.get(lowered)?;
-        (held.source.resources[resource].size != 0).then_some(Found {
+        (held.source.kind.is_folder() || held.source.resources[resource].size != 0).then_some(Found {
             source: place,
             resource,
         })
@@ -375,20 +383,28 @@ mod tests {
         assert_eq!(taken(&index, "x.gda"), Some("data/a.erf"));
     }
 
-    /// Where a source's copy of a name has no bytes, the manager shall pass it over and take the next source's copy;
-    /// and where no other source has the name, find nothing.
+    /// Where an archive's copy of a name has no bytes, the manager shall pass it over and take the next source's copy
+    /// (`ResourceSource::Find` 0x004E6880), and where no other source has the name, find nothing; a folder's empty
+    /// file is found (`DirectorySource::Find` 0x004CF010).
     #[test]
     fn a_copy_of_no_bytes_shadows_nothing() {
         let mut index = Index::new();
         index.add(source(
-            "override",
-            Kind::Folder,
+            "override/patch.erf",
+            Kind::Erf,
             1,
             &[("abi_base.gda", 0), ("gone.gda", 0)],
         ));
-        index.add(source("core/data/2da.erf", Kind::Erf, 100_005, &[("abi_base.gda", 10)]));
+        index.add(source("loose", Kind::Folder, 2, &[("empty.gda", 0)]));
+        index.add(source(
+            "core/data/2da.erf",
+            Kind::Erf,
+            100_005,
+            &[("abi_base.gda", 10), ("empty.gda", 4)],
+        ));
         assert_eq!(taken(&index, "abi_base.gda"), Some("core/data/2da.erf"));
         assert_eq!(index.find("gone.gda"), None);
+        assert_eq!(taken(&index, "empty.gda"), Some("loose"));
     }
 
     /// A folder shall index only the files whose names are resource names: 1 to 32 characters of letters, digits,
@@ -485,5 +501,15 @@ mod tests {
         assert_eq!(type_of("a.fx"), ".fx");
         assert_eq!(type_of("ab"), "ab");
         assert_eq!(type_of(""), "");
+    }
+
+    #[test]
+    fn audit_save_empty_loose_resource_shadows_archive() {
+        // ResMan::FindResource 0x004C5C80 dispatches to DirectorySource::Find
+        // 0x004CF010 for folders. Only ResourceSource::Find 0x004E6880 rejects zero length.
+        let mut index = Index::new();
+        index.add(source("override", Kind::Folder, 1, &[("rules.gda", 0)]));
+        index.add(source("core.erf", Kind::Erf, 100_005, &[("rules.gda", 4)]));
+        assert_eq!(taken(&index, "rules.gda"), Some("override"));
     }
 }

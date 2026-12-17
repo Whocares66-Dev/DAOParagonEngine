@@ -1,10 +1,11 @@
-use super::{AoeData, ENTER, EXIT, scan_area_of_effect};
+use super::{AoeData, ENTER, EXIT};
 use crate::game::combat::CreatureData;
 use crate::gui::GameMode;
+use crate::gui::sound::SoundRequest;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::events::{self, EventData};
 use crate::world::World;
-use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerOutline};
+use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerClass, TriggerOutline};
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
@@ -32,7 +33,39 @@ pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
         .collect()
 }
 
+// A participant can be listed inside an effect without its script having received
+// ENTER. Keep that distinction only for the duration of the binding. In the city
+// gates farewell, a simultaneous trigger crossing commits both memberships.
+#[derive(bevy_ecs::component::Component)]
+struct WithheldEnters(Vec<u32>);
+
+pub(super) fn withhold(world: &mut World, creature: u32, region: u32) {
+    if let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        if !held.0.contains(&region) {
+            held.0.push(region);
+        }
+    } else {
+        world.insert_part(creature, WithheldEnters(vec![region]));
+    }
+}
+
+pub(crate) fn resume_enters(world: &mut World, creature: u32) {
+    if enter_withheld(world, creature) {
+        return;
+    }
+    if let Some(held) = world.remove_part::<WithheldEnters>(creature) {
+        for region in held.0 {
+            if listed(world, creature, region) && world.aoe(region).is_some() {
+                queue_region_event(world, region, true, creature);
+            }
+        }
+    }
+}
+
 pub(super) fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
+    if !listed && let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        held.0.retain(|&id| id != region);
+    }
     if let Some(c) = world.creature_mut(creature) {
         c.regions.retain(|&x| x != region);
         if listed {
@@ -144,6 +177,38 @@ fn fill_regions_at(world: &World, creature: u32, set: &mut Vec<u32>) {
     }
 }
 
+/// `CCTrigger::RaiseEnterOrExitEvent` (0x00799850) for a creature crossing a region of its set (0x006AE100): the
+/// object's event (`CCObject::RaiseEnterOrExitEvent` 0x00698850, [`queue_region_event`]), then, for a trigger, its
+/// class's enter or exit slot with whether the creature is the controlled one (`IsControlled`,
+/// [`trigger_entered_or_exited`]), whether or not the event was sent. An area of effect's is the object's alone.
+fn raise_enter_or_exit_event(world: &mut World, region: u32, enter: bool, creature: u32) {
+    queue_region_event(world, region, enter, creature);
+    let controlled = crate::game::party::selection::controlled(world.party_state()) == creature;
+    trigger_entered_or_exited(world, region, enter, controlled);
+}
+
+/// A trigger's enter or exit slot (`CCTrigger` +0x1E4 and +0x1E8, a stub but for the music-volume trigger's
+/// `OnEnter` 0x00799380 and `OnExit` 0x00799A80): a music-volume trigger's enter or exit
+/// ([`crate::audio::music_volume_trigger::MusicVolumeTrigger::enter`], `leave` with the game mode), whose order the
+/// music is asked for (`SoundManager::SetMusicIntensity`, [`SoundRequest::MusicIntensity`]). Run by a creature's crossing
+/// ([`raise_enter_or_exit_event`]) and by a change of the selection (`CCParty::SetSelection` 0x006368F0, `controlled`
+/// 1). A trigger destroyed is no longer crossed: its area's list lost it (`CCTrigger::RemoveFromArea` 0x0079ACF0) and
+/// a creature's set drops it in silence.
+pub(crate) fn trigger_entered_or_exited(world: &mut World, trigger: u32, enter: bool, controlled: bool) {
+    let mode = world.game_mode_controller().mode();
+    let Some(TriggerClass::MusicVolume(music)) = world.trigger_mut(trigger).map(|t| &mut t.class) else {
+        return;
+    };
+    let order = if enter {
+        music.enter(controlled)
+    } else {
+        music.leave(controlled, mode)
+    };
+    if let Some(order) = order {
+        world.tell(SoundRequest::MusicIntensity(order));
+    }
+}
+
 /// A creature's regions set to `set` (0x006AE100, from 0x006B2F70 and 0x006B3070): each id of its +0xBA8 not in the set
 /// sent EXIT, then each of the set not in it sent ENTER (an area of effect's withheld in a conversation:
 /// [`enter_withheld`]), both queued. One no longer there is dropped silently (GetObjectById answers none). +0xBA8
@@ -160,11 +225,12 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
         return;
     };
     let mut raised = false;
+    let mut withheld = Vec::new();
     // Queuing events leaves the creature's regions available for the rest of the diff.
     for i in 0..count {
         let region = world.creature(creature).unwrap().regions[i];
         if !set.contains(&region) && world.get(region).is_some() {
-            queue_region_event(world, region, false, creature);
+            raise_enter_or_exit_event(world, region, false, creature);
             raised = true;
         }
     }
@@ -175,12 +241,25 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
         let Some(aoe) = world.get(region).map(|_| world.aoe(region).is_some()) else {
             continue;
         };
-        if !(aoe && enter_withheld(world, creature)) {
-            queue_region_event(world, region, true, creature);
+        if aoe && enter_withheld(world, creature) {
+            withheld.push(region);
+        } else {
+            raise_enter_or_exit_event(world, region, true, creature);
             raised = true;
         }
     }
-    if raised && let Some(c) = world.creature_mut(creature) {
+    // A withheld ENTER alone does not commit the region. The next refresh
+    // retries it normally. Only remember crossings that the diff committed.
+    if !raised {
+        return;
+    }
+    if let Some(held) = world.part_mut::<WithheldEnters>(creature) {
+        held.0.retain(|id| set.contains(id));
+    }
+    for region in withheld {
+        withhold(world, creature, region);
+    }
+    if let Some(c) = world.creature_mut(creature) {
         std::mem::swap(&mut c.regions, set);
     }
 }
@@ -202,53 +281,10 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     world.ecs_mut().insert_resource(scratch);
 }
 
-/// A creature's position set (`OnPositionChanged`, called by `SetPosition(p, 0)`): where the second argument is 0 the
-/// creature's regions are refreshed inside the call, so a script that reads `IsInTrigger` straight after `SetPosition`
-/// sees the new set and the EXIT and ENTER are queued by then. Before that, for any kind of object,
-/// `CCObject::OnPositionChanged` (0x00697AE0, which each kind's own runs: CCCreature 0x006B5EF0, CCPlaceable
-/// 0x0074BB70, CCSoundObject 0x007C2010, CCAreaOfEffectObject 0x007E64A0) takes the areas of effect attached to it to
-/// its new place inside the call ([`move_linked_objects`], CALL at 0x00697AE3); a placeable's does not follow it, as no
-/// list but a creature's holds any (`AttachToObject` 0x007E64D0). The rest of it is kept elsewhere: the area's list by
-/// x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area` finds one) is
-/// [`crate::world::World::objects_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
-/// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Place::position` itself.
-///
-/// `left` is the place the object was at before the move (`SetPosition` pushes it to slot 31, 0x00695540). For an area
-/// of effect, `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) runs the base and then, where the object's area id
-/// (+0x254) is not -1 (the `JZ` at 0x007E64BA), its enter and exit scan (`ScanCreatures` 0x007E5950, CALL at
-/// 0x007E64C6) from its current centre (+0x120, pushed at 0x007E64C3) with the centre it left as the override:
-/// [`scan_area_of_effect`]. The scan's own test for no area (`GetArea` null, 0x007E5977) covers the gate.
-pub(crate) fn position_set(world: &mut World, object: u32, left: Vec3) {
-    move_linked_objects(world, object); // CALL 0x006969F0 at 0x00697AE3
-    match world
-        .get(object)
-        .zip(world.place(object))
-        .map(|(o, place)| (o.kind, place.position))
-    {
-        Some((ObjectType::Creature, _)) => {
-            refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
-        }
-        Some((ObjectType::AreaOfEffect, at)) => {
-            scan_area_of_effect(world, object, Some(at), Some(left)); // CALL 0x007E5950 at 0x007E64C6
-        }
-        _ => {}
-    }
-}
-
-/// `CCObject::SetPosition(aoe, at, false)` (0x00695540) of an area of effect: nothing where it stands at `at`
-/// already, else its position set and its own scan run with the centre it is at and the one it left (slot 31).
-pub(super) fn set_position(world: &mut World, aoe: u32, at: Vec3) {
-    if let Some(left) = world.place(aoe).map(|o| o.position).filter(|&p| p != at) {
-        if let Some(o) = world.place_mut(aoe) {
-            o.position = at;
-        }
-        scan_area_of_effect(world, aoe, Some(at), Some(left)); // the current centre and the one it left
-    }
-}
-
-/// The areas of effect a creature holds (its list +0xB9C, which `ReattachAreasOfEffect` 0x006B3070 carries with it):
-/// those whose owner it is, in id order (the attach order is not kept, and shows only in which of two scans of one
-/// centre runs first).
+/// The areas of effect a creature holds (its lists +0xB98 and +0x10C, which `ReattachAreasOfEffect` 0x006B3070 and
+/// `MoveLinkedObjects` 0x006969F0 walk): those whose owner it is, in the order they were attached
+/// ([`AoeData::attached`]: `AddAttachedObject` 0x00698C70 appends, a re-attach goes to the end), id order among any
+/// never attached by `AttachToObject`.
 pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
     let mut owned = Vec::new();
     fill_owned_areas_of_effect(world, creature, &mut owned);
@@ -259,22 +295,23 @@ fn fill_owned_areas_of_effect(world: &World, creature: u32, owned: &mut Vec<u32>
     owned.clear();
     let ecs = world.ecs();
     if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
-        owned.extend(
+        let mut order = Vec::new();
+        order.extend(
             query
                 .iter(ecs)
                 .filter(|(_, aoe)| aoe.owner == creature)
-                .map(|(id, _)| id.0),
+                .map(|(id, aoe)| (aoe.attached, id.0)),
         );
-        owned.sort_unstable();
+        order.sort_unstable();
+        owned.extend(order.drain(..).map(|(_, id)| id));
     }
 }
 
 /// `CCObject::MoveLinkedObjects` (0x006969F0), which `CCObject::OnPositionChanged` (0x00697AE0) calls first of all
 /// (CALL at 0x00697AE3) for every position change of an object (a creature's walking included, 0x006B5EF0 calls it
 /// through the base): each area of effect attached to `owner` (the exe's id vector at +0x10C, in attach order) is set
-/// to the owner's position (`SetPosition(linked, owner + 0x120, false)`, CALL 0x00696A4C). The attachment is the area
-/// of effect's `owner` link (the exe's list is derived from it, `RemoveAttachedObject` 0x006983D0), taken in id order:
-/// the attach order is not kept, and the order shows only in which of two scans of one centre runs first. The host
+/// to the owner's position (`SetPosition(linked, owner + 0x120, false)`, CALL 0x00696A4C), in attach order
+/// (CCObject.cpp:1295-1309, [`owned_areas_of_effect`]), which orders their scans' crossings. The host
 /// reports a position by its frame's diff, as [`creatures_moved`] does for the regions: an owner that has not moved
 /// moves none of its area of effect, since `SetPosition` does nothing for a place it holds already. Only a creature's
 /// list holds any: its one filler, `AddAttachedObject` (0x00698C70), is reached from `AttachToObject` (0x007E64D0)
@@ -288,7 +325,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     fill_owned_areas_of_effect(world, owner, &mut scratch.owned);
     // The scans only queue events, so the buffer can stay out for the full pass.
     for &aoe in &scratch.owned {
-        set_position(world, aoe, at); // CALL 0x00696A4C
+        crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false); // CALL 0x00696A4C
     }
     world.ecs_mut().insert_resource(scratch);
 }
@@ -305,7 +342,7 @@ fn creature_position(world: &World, creature: u32) -> Option<Vec3> {
 struct RegionScratch {
     creatures: Vec<u32>,
     membership: Vec<u32>,
-    attached: Vec<(u32, u32)>,
+    attached: Vec<(u32, u64, u32)>,
     owned: Vec<u32>,
 }
 
@@ -372,20 +409,23 @@ fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
     if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
         scratch
             .attached
-            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, id.0)));
+            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, aoe.attached, id.0)));
     }
     scratch.attached.sort_unstable();
     for &creature in &scratch.creatures {
         // OnPositionChanged moves the owner's effects before checking its own crossings.
-        let first = scratch.attached.partition_point(|&(owner, _)| owner < creature);
-        if scratch.attached.get(first).is_some_and(|&(owner, _)| owner == creature)
+        let first = scratch.attached.partition_point(|&(owner, _, _)| owner < creature);
+        if scratch
+            .attached
+            .get(first)
+            .is_some_and(|&(owner, _, _)| owner == creature)
             && let Some(at) = creature_position(world, creature)
         {
-            for &(_, aoe) in scratch.attached[first..]
+            for &(_, _, aoe) in scratch.attached[first..]
                 .iter()
-                .take_while(|&&(owner, _)| owner == creature)
+                .take_while(|&&(owner, _, _)| owner == creature)
             {
-                set_position(world, aoe, at);
+                crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false);
             }
         }
         fill_regions_at(world, creature, &mut scratch.membership);

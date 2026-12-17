@@ -43,23 +43,32 @@ fn version_string() -> String {
     "v13263".to_owned()
 }
 
-/// Walk ordinary token paths on the stack, retaining every segment of deeper paths.
+/// How many segments a token path keeps (`SmartData::TokenPath`'s nine, `CMP n, 9` in `SplitText` 0x005C8070).
+const TOKEN_PATH_SEGMENTS: usize = 9;
+
+/// `SmartData::TokenPath::SplitText` (0x005C8070, the segments of the path `TokenManager::Find` 0x005C6E80 walks): the
+/// path cut at each '.', the empty segments passed over (`pos < found`), the first nine kept and any after them
+/// dropped.
 pub(super) fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    let mut buf = [""; 16];
+    let mut buf = [""; TOKEN_PATH_SEGMENTS];
     let mut len = 0;
-    let mut iter = path.split('.');
-    for part in iter.by_ref() {
-        if len == buf.len() {
-            let mut rest = Vec::with_capacity(len + 1 + iter.clone().count());
-            rest.extend_from_slice(&buf);
-            rest.push(part);
-            rest.extend(iter);
-            return f(&rest);
-        }
+    for part in path.split('.').filter(|p| !p.is_empty()).take(TOKEN_PATH_SEGMENTS) {
         buf[len] = part;
         len += 1;
     }
     f(&buf[..len])
+}
+
+/// The path a token path walks ([`with_parts`]) written out again: the path itself where it has no empty segment and
+/// no more than nine.
+pub(super) fn token_path(path: &str) -> std::borrow::Cow<'_, str> {
+    with_parts(path, |parts| {
+        if parts.iter().map(|p| p.len() + 1).sum::<usize>() == path.len() + 1 {
+            path.into()
+        } else {
+            parts.join(".").into()
+        }
+    })
 }
 
 /// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
@@ -97,18 +106,20 @@ pub struct Tree {
     /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's
     /// `travel`).
     pub map_movie: bool,
-    /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`,
-    /// and whether the movie has been told the area is loaded (`AreaLoadedNotify`).
+    /// A travel's leg on the world map (gui_map.rs): where it is; and the movie's `GetTravelling` and `GetAnimating`
+    /// asked since the last poll (`map_motion`).
     pub map_leg: super::panels::world_map::Leg,
     /// The main interface hidden by `ToggleMainInterfaceMessage` (the GUI system's +0x1F8, 0x00606720).
     pub interface_hidden: bool,
     pub map_motion: Option<(bool, bool)>,
-    pub map_notified: bool,
     /// The journal screen's data.
     pub journal: JournalView,
-    /// The popup movie's box is up and has the pointer and the keys: an engine box shown (`ShowPendingDialogBox`
-    /// 0x0060BA80), a movie's own (`GUI.ShowDialogBox`, 0x0060BB60) or the item split (0x0060B960), until its close.
-    /// Not the GUI system's box byte (+0x1FA), which only the engine's box sets ([`crate::gui::Interface::popup_up`]).
+    /// An engine box is up (`ShowPendingDialogBox` 0x0060BA80) and the popup movie is the front screen, until the box's
+    /// close (`DialogBoxClosedMessage` 0x0060FB50, which every engine box's button sends). A movie's own box
+    /// (`GUI.ShowDialogBox` 0x0060BB60, the item split 0x0060B960) sets nothing: its movie holds the keys by its
+    /// `GUIPopup` input context, pushed as it shows the box and popped as it hides it, and its buttons send their
+    /// callbacks (`GUI.InvokeCallback`), which close nothing (0x0060ED40). Not the GUI system's box byte (+0x1FA,
+    /// [`crate::gui::Interface::popup_up`]), which the engine's box sets as well.
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,
@@ -222,9 +233,9 @@ pub struct Tree {
     pub add_ins_dirty: bool,
     /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
     pub to_start_menu: bool,
-    /// The scene ShowStartMenu's pregame data has the pregame mode push (62, the credits; -1 or 0 none), kept over the
+    /// The scene ShowStartMenu's pregame data has the pregame mode push (the credits, or none for -1), kept over the
     /// start over (gui_credits.rs).
-    pub pregame_scene: i32,
+    pub pregame_scene: super::full_screen::Screen,
     /// The module's name ShowStartMenu's `ReturnToStartMenu` (0x005DD310) looks for credits under
     /// (`PregameData::credits_module`), kept over the start over with the scene (gui_credits.rs).
     pub pregame_credits_module: Option<String>,
@@ -257,6 +268,12 @@ pub struct Tree {
     pub module_name: Option<String>,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
     pub game_mode: crate::gui::GameMode,
+    /// `GameMode.CloseSceneCompletely`: the GUI mode's finished attribute (`CloseSceneCompletely`, cleared by its enter
+    /// 0x007187D0, set by `SetFinished` 0x00717BA0), false in any other mode.
+    pub gui_finished: bool,
+    /// `GameMode.ShowStartMenuContents`: the pregame mode's bool (+0x8C), cleared by its enter (0x0064CB50) and set by
+    /// its update (0x0064CD20).
+    pub show_start_menu_contents: bool,
     /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `crate::save::ask::saving_enabled`): the main menu greys
     /// Save without it.
     pub saving_enabled: bool,
@@ -333,9 +350,6 @@ pub struct Tree {
     pub cursor_asks: Vec<String>,
     /// The interface's external drag (`StartDragging`/`StopDragging`), `GUI.Dragging`.
     pub drag: ExternalDrag,
-    /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
-    /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
-    pub item_conditions: HashMap<(u32, u32, i32), bool>,
     /// `GUI.SelectedChar` (+0x15C) where it is not the controlled creature: the character arrows' or an alert's
     /// follower (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it
     /// the controlled one again (`CCParty::OnSelectionChanged` 0x00637220).
@@ -419,20 +433,16 @@ mod tests {
     use super::*;
     use crate::gui::full_screen::Screen;
 
+    /// GetValue 0x0051EC60 resolves a TokenPath. SplitText ignores empty segments (0x005C8070).
     #[test]
-    fn path_parts_preserve_empty_segments_and_deep_paths() {
+    fn token_paths_skip_empty_segments() {
+        let tree = tests_support::tree();
         for path in [
-            "",
-            ".",
-            "GUI..SelectedChar.",
-            "GUI.名前",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p..q.",
+            ".GUI.SelectedChar.Name",
+            "GUI..SelectedChar.Name",
+            "GUI.SelectedChar.Name.",
         ] {
-            with_parts(path, |parts| {
-                assert!(parts.iter().copied().eq(path.split('.')), "{path}");
-            });
+            assert_eq!(tree.get(path).as_deref(), Some("Hero"), "{path}");
         }
     }
 

@@ -3,9 +3,9 @@ use crate::math::Vec3;
 /// The draw's modulus (`MOV ECX, 0x64` before the `IDIV` in 0x006A5510).
 pub(super) const RUSTLE_DRAWS: u32 = 100;
 /// The double 0.004 at 0x00B0F838 that scales the draw (`FMUL` at 0x006A5676).
-pub(super) const RUSTLE_STEP: f64 = 0.004;
+pub(super) const RUSTLE_STEP: f32 = 0.004;
 /// The double 0.8 at 0x00B0F830 added to it (`FADD` at 0x006A567C).
-pub(super) const RUSTLE_BASE: f64 = 0.8;
+pub(super) const RUSTLE_BASE: f32 = 0.8;
 
 /// A creature's vegetation rustle state (`CCCreature::UpdateVegetationSound` 0x006A5510): where it last rustled
 /// (+0x9F0) and the squared distance past which it rustles again (+0xA00). The creature's member initialiser begins
@@ -43,31 +43,8 @@ impl Rustle {
     /// 0.004 * n`.
     pub fn rustled(&mut self, position: Vec3, draw: u32) {
         self.last = position;
-        self.threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
+        self.threshold = (draw % RUSTLE_DRAWS) as f32 * RUSTLE_STEP + RUSTLE_BASE;
     }
-}
-
-/// `CCCreature::UpdateVegetationSound` (0x006A5510) for a creature at `position` (its own place: both callers pass
-/// none, 0x006A557D) over ground whose vegetation row is `row` (`GetVegetationSoundRow` 0x006A05A0, the high nibble
-/// of +0xB6C). It needs `Audio::ShouldPlayMovementSound` (0x006A554D, `allowed`), then the squared distance past the
-/// threshold and a row above 0 ([`Rustle::due`]). Then it looks the row up in sound_vegetation_type under the
-/// creature's sound size (`sound`, the table's slot 0x20 at 0x006A5629) and renews the place and the threshold whether
-/// or not a sound was found (0x006A5649, one `rand()` of `random`'s C runtime stream). The answer is the event to play
-/// at `position` (`ForScript_PlaySound(name, &position, 0, 0)` 0x006A5644), none for no sound.
-pub fn update_vegetation_sound(
-    rustle: &mut Rustle,
-    position: Vec3,
-    row: i32,
-    random: &mut crate::random::Randoms,
-    allowed: bool,
-    sound: impl FnOnce(i32) -> Option<String>,
-) -> Option<String> {
-    if !allowed || !rustle.due(position, row) {
-        return None;
-    }
-    let path = sound(row);
-    rustle.rustled(position, random.crt_rand());
-    path
 }
 
 /// The model level `Audio::ShouldPlayMovementSound` (0x007C4A80) quiets a medium or small creature at (`CMP EAX, 0x3`

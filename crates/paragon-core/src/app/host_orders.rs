@@ -109,11 +109,10 @@ impl HostOrders {
                 told.push(format!("PARAGON_MOVE: no object tagged {tag}"));
                 continue;
             };
-            let area = world.place(object).map_or(0, |o| o.area);
             if let Some(o) = world.orders_mut(object) {
                 o.commands.clear();
             }
-            world.add_command(object, carry_out::test_move_command(area, x, y));
+            world.add_command(object, carry_out::test_move_command(x, y));
             told.push(format!("PARAGON_MOVE: {tag} (object {object}) to {x}, {y}"));
         }
         told
@@ -200,8 +199,8 @@ mod tests {
         assert_eq!(w.place(w.hero()).map(|h| h.position), Some(at));
     }
 
-    /// PARAGON_MOVE: the first object of the tag has its queue cleared and CommandMoveToLocation to (x, y) in its own
-    /// area given; a tag no object has gives nothing, and says so.
+    /// PARAGON_MOVE: the first object of the tag has its queue cleared and CommandMoveToLocation to (x, y) given (a
+    /// command keeps no area: the walk is in the creature's own); a tag no object has gives nothing, and says so.
     #[test]
     fn a_test_move_gives_the_tagged_creature_a_move_in_its_area_after_clearing_its_queue() {
         let mut w = World::default();
@@ -218,7 +217,6 @@ mod tests {
         assert_eq!(commands.len(), 1);
         let move_to = &commands[0];
         assert_eq!(move_to.kind, MOVE_TO_LOCATION);
-        let location = move_to.location.as_ref().unwrap();
-        assert_eq!((location.area, location.position), (area, Vec3::new(5.0, 6.0, 0.0)));
+        assert_eq!(move_to.location().map(|l| l.position), Some(Vec3::new(5.0, 6.0, 0.0)));
     }
 }

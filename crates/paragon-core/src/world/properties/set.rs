@@ -414,37 +414,24 @@ mod tests {
     use crate::world::properties::BASE;
     use crate::world::state::object::ObjectType;
 
-    /// Fixture: the property written (an attribute's row of the definitions every world has) and its base.
-    const WRITTEN: i32 = 1;
-    const WRITTEN_BASE: f32 = 12.0;
-
-    /// When an object is made no property of it shall have been written; one written shall be found by the object's id,
-    /// on the object's own entity and in a world the object is moved into; once the object is destroyed its id shall
-    /// find none.
+    /// Saved properties move into the host under the original object id. An id reused after
+    /// destruction must refer to fresh properties.
     #[test]
-    fn an_objects_properties_are_found_by_its_id_until_they_are_gone() {
+    fn saved_properties_follow_the_object_into_the_host_but_do_not_survive_id_reuse() {
         let mut made = World::default();
         let p = made.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
-        assert!(
-            made.properties(p).is_some_and(CreatureProperties::is_empty),
-            "made without it"
-        );
-        made.properties_mut(p).unwrap().store(WRITTEN, BASE, WRITTEN_BASE);
-        let entity = made.entity_of(p).unwrap();
-        assert!(
-            made.ecs()
-                .get::<CreatureProperties>(entity)
-                .is_some_and(|x| x.value(WRITTEN, BASE) == WRITTEN_BASE),
-            "on its entity"
-        );
+        made.store_property(p, 1, BASE, 12.0);
         let mut ecs = bevy_ecs::world::World::new();
         World::install(&mut ecs);
         let w = made.move_into(&mut ecs);
-        assert!(
-            w.properties(p).is_some_and(|x| x.value(WRITTEN, BASE) == WRITTEN_BASE),
-            "moved in with the object"
+        assert_eq!(w.property(p, 1, BASE), 12.0);
+        w.destroy(p).unwrap();
+        assert!(w.properties(p).is_none());
+        assert_eq!(
+            w.add_as(Some(p), ObjectType::Placeable, "new", "", OBJECT_INVALID, Vec3::ZERO),
+            p
         );
-        w.destroy(p);
-        assert!(w.properties(p).is_none(), "gone with the object");
+        assert!(w.properties(p).unwrap().is_empty());
+        assert_eq!(w.property(p, 1, BASE), 0.0);
     }
 }

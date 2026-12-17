@@ -1,6 +1,6 @@
 //! What the carrier of a command asks of its host, whichever command it is: an attack's
 //! ([`crate::game::swing::carry_out`]) and a use's ([`crate::game::cast::use_ability`]) drive the same body through the
-//! same sub-actions (the approach's move update, the turn to face, the draw, a clip's play), so the questions they
+//! same sub-actions (the turn to face, the draw, a clip's play), so the questions they
 //! share are asked once, here. Each carrier's own questions are its own trait's, which extends this one.
 //!
 //! The host is the creature's body as the sub-action handler drives it (its animation object and its movement
@@ -8,10 +8,8 @@
 //! players and the install.
 
 use crate::game::Game;
-use crate::game::approach::Approach;
-use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
-use crate::math::{Vec2, Vec3};
+use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::place::Place;
 
@@ -43,33 +41,18 @@ pub trait CarrierHost {
     fn cast_events(&self, row: i32) -> [Option<f32>; 3];
     /// The row's clip played, looping where `repeat`; nothing where the creature has no clip for it.
     fn play(&mut self, row: i32, repeat: bool, blend: Blend);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set: weapons not as asked are drawn or
-    /// sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such clip the combat trees
-    /// changed at once); as asked, only the combat trees follow, under its guards.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
+    /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
+    /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool);
-    /// `SetWeaponState` (0x007A4F90) with its overlay clear: weapons not as asked get the standing draw or sheathe put
-    /// in front (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none
-    /// where they are as asked, where the other half's overlay is already under way (the sub-action's own skip) or
-    /// where the creature has no clip for it.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay clear,
+    /// weapons not as asked get the standing draw or sheathe put in front (sub-action 48,
+    /// `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none where they are as asked,
+    /// where the other half's overlay is already under way (the sub-action's own skip) or where the creature has no
+    /// clip for it.
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32>;
-    /// The path let go, the clips left as they are.
-    fn drop_path(&mut self);
     /// What is left of the stop clip's travel (`StopClipTravelLeft` 0x00A636B0), for the approach's goal tests.
     fn stop_left(&self, world: &World, object: u32) -> f32;
-    /// One run of the approach's move update (0x007A9130) toward `goal`: the walk begun or gone on with, its cycle
-    /// played where it starts; `runs` is the sub-action's flag 1, a run on a long path. The status the walk ended with,
-    /// none while it goes on. It is given the game: a creature pushed aside from the walker's way is given a command
-    /// whose event its script receives at once (`QueueCommand` 0x0073CD10).
-    fn walk(
-        &mut self,
-        game: &mut crate::game::Game<'_>,
-        approach: &mut Approach,
-        object: u32,
-        goal: Vec2,
-        look_ahead: bool,
-        stop_left: f32,
-        runs: bool,
-    ) -> Option<i32>;
     /// The movement controller given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at 0x007A5336, the
     /// move target at 0x007A5345 and, for a creature not drawn, the step at 0x007A53D6), `drawn` and `ms` the
     /// creature's.
@@ -82,13 +65,11 @@ pub trait CarrierHost {
     fn shot_sight(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool;
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
     fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool;
-    /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
-    fn ranged_goal(&mut self, f: &mut Game<'_>, object: u32, here: Vec2, place: Vec3, most: f32, least: f32) -> Vec2;
 }
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
 /// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is
-/// [`turn_toward_run`](crate::game::combat::attack::turn_toward::turn_toward_run)'s), `turning` the sub-action's flag
+/// [`turn_toward`](crate::game::combat::attack::turn_toward::turn_toward)'s), `turning` the sub-action's flag
 /// 0, set once a run has found the angle over a degree. A way of no length is done before anything else (0x007A522A).
 /// The angle is measured from the host's orientation vector by `Vector3::ToAngle` (0x007A5288). Within a degree on the
 /// first run it is done with nothing asked of the controller (0x007A52D3); over a degree with the effects' bit 2 it
@@ -105,32 +86,24 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     way: Vec3,
     turning: &mut bool,
 ) -> TurnRun {
-    if way.length_squared() < TURN_NO_WAY_SQUARED {
-        return TurnRun::Done;
-    }
     let mut orientation = host.orientation();
-    let run = crate::game::combat::attack::turn_toward::turn_toward_run(
+    let run = crate::game::combat::attack::turn_toward::turn_toward(
         f.world,
         f.tables,
         object,
         way,
         orientation.to_angle(),
+        turning,
+        |drawn, done| {
+            host.turn_toward(way, drawn, f.world.update_ms(object, host.ms()));
+            if done {
+                host.turn_done();
+            }
+            orientation = host.orientation();
+        },
     );
     if run == TurnRun::Disabled {
         return run;
-    }
-    let wait = run == TurnRun::Turning;
-    if wait || *turning {
-        *turning = true;
-        let (drawn, ms) = (
-            crate::world::objects::scene::controller_drawn(f.world, object),
-            f.world.update_ms(object, host.ms()),
-        );
-        host.turn_toward(way, drawn, ms);
-        if !wait {
-            host.turn_done();
-        }
-        orientation = host.orientation();
     }
     if let Some(entity) = f.world.entity_of(object)
         && f.world
@@ -145,7 +118,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
 }
 
 /// A host with no scene that records what a carrier asked of it, for the carriers' tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod recorded {
     use super::*;
     use std::collections::HashMap;
@@ -162,27 +135,86 @@ pub(crate) mod recorded {
         pub stance: Option<f32>,
         /// The level's rays see nothing.
         pub blind: bool,
-        /// What the walk ends with, where it ends.
-        pub walk_ends: Option<i32>,
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
-        /// The rows played at a speed of their own, with it
-        /// ([`crate::game::cast::use_ability::UseHost::play_at_speed`]).
+        /// The rows played, with their speeds.
         pub speeds: Vec<(i32, f32)>,
         /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
-        pub handed_back: Option<(bool, Option<(f32, i32)>)>,
+        pub handed_back: Option<Option<(f32, i32)>>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
+        #[cfg_attr(not(test), allow(dead_code, reason = "read by the carriers' own tests alone"))]
         pub marks: HashMap<i32, Vec<(f32, u32, &'static str)>>,
-        /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at
-        /// what speed: the playhead whose marks a stage raises.
+        /// The row it last played (core's [`crate::animation::play::Played`]), when it began and at what speed: the
+        /// playhead whose marks a stage raises.
         pub playing: Option<(i32, f32, f32)>,
+        /// How many of the world's plays it has heard ([`Self::hear_plays`]).
+        pub heard: usize,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
-        pub launched: Vec<(Vec3, Vec3)>,
         /// The last ray handed to [`CarrierHost::point_sight`].
         pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
+    }
+
+    impl Recorded {
+        /// The plays core made of `object`'s rows since the last hearing, recorded as the body was asked them
+        /// (`play_at`), the last one's playhead begun now.
+        pub(crate) fn hear_plays(&mut self, world: &World, object: u32) {
+            let told: Vec<_> = world.told_iter::<crate::animation::play::Played>().copied().collect();
+            for p in told.iter().skip(self.heard).filter(|p| p.object == object) {
+                self.asked.push("play_at");
+                self.played.push(p.row);
+                self.speeds.push((p.row, p.speed));
+                self.playing = Some((p.row, self.now, p.speed));
+            }
+            self.heard = told.len();
+        }
+    }
+
+    impl crate::game::swing::carry_out::AttackHost for Recorded {
+        fn built_dual_wield(&self) -> bool {
+            false
+        }
+        fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
+            self.clips.get(&row).copied().unwrap_or(0.0)
+        }
+        fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
+            self.placed.push((row, seconds, placement));
+        }
+    }
+
+    impl crate::game::cast::use_ability::UseHost for Recorded {
+        fn plays_clips(&self) -> bool {
+            false
+        }
+        fn then_once(&mut self, _row: i32) {
+            self.asked.push("then_once");
+        }
+        fn stand(&mut self) {
+            self.asked.push("stand");
+        }
+        fn drop_walk(&mut self) {
+            self.asked.push("drop_walk");
+        }
+        fn hand_back(&mut self, until: Option<(f32, i32)>) {
+            self.asked.push("hand_back");
+            self.handed_back = Some(until);
+        }
+        fn own_cast_timing(
+            &self,
+            _world: &World,
+            _object: u32,
+            _row: i32,
+        ) -> Option<crate::game::cast::use_ability::OwnCast> {
+            None
+        }
+        fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
+            crate::game::cast::cast_command_seconds(self.step_ms)
+        }
+        fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
+            self.clip(row).unwrap_or(0.0)
+        }
     }
 
     impl CarrierHost for Recorded {
@@ -212,30 +244,16 @@ pub(crate) mod recorded {
             self.played.push(row);
             self.playing = Some((row, self.now, 1.0));
         }
-        fn overlay_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) {
+        fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {
+            // The plays made before it are heard first, so the order asked is the order made.
+            self.hear_plays(world, object);
             self.asked.push("overlay_stance");
         }
         fn full_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) -> Option<f32> {
             self.stance
         }
-        fn drop_path(&mut self) {
-            self.asked.push("drop_path");
-        }
         fn stop_left(&self, _world: &World, _object: u32) -> f32 {
             0.0
-        }
-        fn walk(
-            &mut self,
-            _game: &mut crate::game::Game<'_>,
-            _approach: &mut Approach,
-            _object: u32,
-            _goal: Vec2,
-            _look_ahead: bool,
-            _stop_left: f32,
-            _runs: bool,
-        ) -> Option<i32> {
-            self.asked.push("walk");
-            self.walk_ends
         }
         fn turn_toward(&mut self, way: Vec3, _drawn: bool, _ms: f32) {
             self.asked.push("turn_toward");
@@ -251,17 +269,6 @@ pub(crate) mod recorded {
         fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool {
             self.last_point_ray.set(Some(ray));
             !self.blind
-        }
-        fn ranged_goal(
-            &mut self,
-            _f: &mut Game<'_>,
-            _object: u32,
-            _here: Vec2,
-            place: Vec3,
-            _most: f32,
-            _least: f32,
-        ) -> Vec2 {
-            place.xy()
         }
     }
 }
@@ -405,74 +412,37 @@ mod tests {
         assert_eq!(crate::game::combat::attack::turn_toward::TURN_DISABLED, -8);
     }
 
-    /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers
-    /// 0.
+    /// TurnToward (0x007A51F0) skips the disable check for a negligible angle.
+    /// A turn already in progress takes its last controller step before stopping.
     #[test]
-    fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
-        let (mut world, c) = at_rest(false);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, -Vec3::Y, &mut turning),
-            TurnRun::Turning
-        );
-        assert_eq!(host.asked, ["turn_toward"]);
-        // `CCObject::SetOrientation` at 0x007A53E2: the creature faces as the step left its body.
-        assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
-    }
-
-    /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and
-    /// answers 1.
-    #[test]
-    fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
-        let (mut world, c) = at_rest(false);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(0.5), &mut turning),
-            TurnRun::Done
-        );
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-    }
-
-    /// `JP 0x007a5311` at 0x007A52F5: within a degree the disabled test is not made, so a disabled creature's later run
-    /// still steps, lets go and answers 1.
-    #[test]
-    fn turn_toward_0x007a51f0_within_a_degree_skips_the_disabled_test() {
-        let (mut world, c) = at_rest(true);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
-            TurnRun::Done
-        );
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-        // The first run is done at 0x007A52D3, before the effects' test is reached at all: nothing more is asked.
-        let mut turning = false;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
-            TurnRun::Done
-        );
-        assert!(!turning);
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-    }
-
-    /// `JNP 0x007a5408` at 0x007A522A comes before the effects are read (0x007A52FA): a way of no length is done for a
-    /// creature whose movement is disabled too, with nothing asked of the controller and flag 0 left clear.
-    #[test]
-    fn turn_toward_0x007a51f0_a_way_of_no_length_is_done_before_the_effects() {
-        let (mut world, c) = at_rest(true);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = false;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::ZERO, &mut turning),
-            TurnRun::Done
-        );
-        assert!(!turning && host.asked.is_empty());
+    fn turn_toward_steps_an_existing_turn_and_releases_it_within_a_degree() {
+        use TurnRun::{Done, Turning};
+        let step = &["turn_toward"][..];
+        let finish = &["turn_toward", "turn_done"][..];
+        for (disabled, started, way, result, calls) in [
+            (false, true, -Vec3::Y, Turning, step),
+            (false, true, Vec3::from_angle(0.5), Done, finish),
+            (true, true, Vec3::Y, Done, finish),
+            (true, false, Vec3::Y, Done, &[]),
+            (true, false, Vec3::ZERO, Done, &[]),
+        ] {
+            let (mut world, c) = at_rest(disabled);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            let mut host = Recorded::default();
+            let mut turning = started;
+            assert_eq!(
+                turn_to_face(&mut f.game, &mut host, c, way, &mut turning),
+                result,
+                "{way:?}"
+            );
+            assert_eq!(host.asked, calls, "{way:?}");
+            if !started {
+                assert!(!turning);
+            }
+            if result == Turning {
+                assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
+            }
+        }
     }
 
     /// 0x007A52EE..0x007A52F5 (`FCOMPP; TEST AH, 0x5; JP 0x007a5311`): an angle that is not a number compares

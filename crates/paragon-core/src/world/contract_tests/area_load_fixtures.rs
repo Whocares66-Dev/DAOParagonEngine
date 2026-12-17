@@ -11,16 +11,17 @@ use std::sync::Arc;
 
 /// The module's load (`CCModule::Load` 0x00605430), a saved game's or a new one's: the event it answers to run at once.
 pub(super) fn module_loads(w: &mut World, from_save: bool) -> crate::scripting::events::EventData {
-    crate::world::area::send_module_events(w, from_save)
+    crate::world::area::send_module_events(w, from_save, |_, _, stage| stage)
 }
 
 /// The module's stage names as `CCModule::Load` (0x00605430) leaves them after its GETCHARSTAGE, from the stage area
 /// and party picker table `given` (as SetPartyPickerStage gives them): (area, table).
 pub(super) fn stage_names(given: (&str, &str)) -> (String, String) {
     let mut w = bare_world();
-    w.interface_mut().party_picker_area = given.0.into();
-    w.interface_mut().party_picker_table = given.1.into();
-    crate::world::area::default_char_stage_names(&mut w);
+    crate::world::area::send_module_events(&mut w, false, |w, _, _| {
+        w.interface_mut().party_picker_area = given.0.into();
+        w.interface_mut().party_picker_table = given.1.into();
+    });
     (
         w.interface().party_picker_area.clone(),
         w.interface().party_picker_table.clone(),
@@ -37,6 +38,7 @@ pub(super) fn due_with_targets(w: &mut World) -> Vec<(u32, i32, u32, u32)> {
 /// The controlled creature's area's load come to its steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), the events
 /// each step raises queued to the area as the queue hands them on, the world map's POSTTRANSITION delivered at once.
 pub(super) fn area_load_steps(w: &mut World, saved: bool) {
+    w.begin_area_load_steps();
     crate::world::area::area_load_steps(w, saved, &mut crate::world::World::add_event_now);
 }
 
@@ -100,14 +102,7 @@ pub(super) const LIST_SCRIPT_EVENT: i32 = 0x50;
 /// A module whose list "l" holds the areas "a" and "b", in that order, nothing of it built.
 pub(super) fn list_of_two() -> World {
     let mut w = bare_world();
-    let entries = [("a", "l"), ("b", "l")];
-    w.module_lists_mut().list_order = crate::world::transition::ListOrder(
-        entries
-            .iter()
-            .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
-            .collect(),
-    );
-    w.set_area_lists(entries.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+    super::lists(&mut w, &[("a", "l", None), ("b", "l", None)]);
     w.take_due_for_test();
     w
 }

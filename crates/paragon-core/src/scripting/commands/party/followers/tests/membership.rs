@@ -109,49 +109,26 @@ fn remove_from_party_0x0065e5c0_keeps_the_hero_and_the_sole_member() {
     assert!(in_party(&w, hero));
 }
 
-/// SetFollowerState's handler (0x0065E6E0) pops the object (0x0065E732), then the state (0x0065E750), and with the
-/// client's party calls `ScriptBackend::SetFollowerState` with both (CALL 0x0063B9A0 at 0x0065E9B4), the state as
-/// given: ACTIVE puts a newcomer in the pool and the active party, AVAILABLE parks a member in the pool, and 0 then
-/// takes it out of the pool.
+/// SetFollowerState (0x0065E6E0) hands the state to the party (0x0063B9A0) even on a repeated join.
 #[test]
-fn set_follower_state_0x0065e6e0_passes_the_state_as_given() {
-    let mut w = World::default();
-    let hero = w.hero();
-    let g = newcomer(&mut w, "g");
-    call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(ACTIVE)]);
-    assert_eq!(follower_state(&w, g), ACTIVE);
-    assert!(in_pool(&w, g));
-    assert_eq!(members(&w), [hero, g]);
-    call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(AVAILABLE)]);
-    assert_eq!(follower_state(&w, g), AVAILABLE);
-    assert!(in_pool(&w, g));
-    assert!(!in_party(&w, g));
-    call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(0)]);
-    assert!(!in_pool(&w, g));
-    assert_eq!(follower_state(&w, g), 0);
-    assert_eq!(members(&w), [hero]);
-}
-
-/// 0x0065E6E0's telemetry branch (the pool join 'FJON' and leave 'FLEV' kinds) always ends at the call
-/// (0x0065E9A8): a join and a leave by the script leave the party just as `ScriptBackend::SetFollowerState` alone
-/// does.
-#[test]
-fn set_follower_state_0x0065e6e0_ends_as_set_follower_state_alone() {
-    let ends = |states: &[i32], by_script: bool| {
+fn set_follower_state_updates_the_pool_and_active_party_on_each_transition() {
+    for states in [
+        &[ACTIVE, AVAILABLE, 0][..],
+        &[ACTIVE, 0],
+        &[AVAILABLE],
+        &[ACTIVE, AVAILABLE, ACTIVE],
+    ] {
         let mut w = World::default();
         let hero = w.hero();
         let g = newcomer(&mut w, "g");
-        for &s in states {
-            if by_script {
-                call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(s)]);
-            } else {
-                set_follower_state(&mut w, g, s);
-            }
+        for &state in states {
+            call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(state)]);
+            assert_eq!(follower_state(&w, g), state);
+            assert_eq!(in_pool(&w, g), state != 0);
+            assert_eq!(in_party(&w, g), state == ACTIVE);
+            assert_eq!(members(&w), if state == ACTIVE { vec![hero, g] } else { vec![hero] });
+            assert_eq!(pool(&w), if state == 0 { vec![hero] } else { vec![hero, g] });
         }
-        (members(&w), pool(&w), follower_state(&w, g), in_pool(&w, g))
-    };
-    for states in [&[ACTIVE][..], &[ACTIVE, 0], &[AVAILABLE], &[ACTIVE, AVAILABLE, ACTIVE]] {
-        assert_eq!(ends(states, true), ends(states, false), "states {states:?}");
     }
 }
 

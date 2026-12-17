@@ -12,30 +12,23 @@ fn set_allow_all_text_lets_every_text_through_the_map_inputs_group() {
     assert!(modes.allows_text(""));
 }
 
-/// Without byte +0x2C, `AllowsText` (0x0088F1D0) finds the text in the group's allowed-text map at +0x30: a node
-/// other than the end returns 1 (0x0088F214).
-#[test]
-fn allows_text_lets_a_text_the_group_allows_through() {
-    let mut modes = InputModes::default();
-    let group = modes.create("SomeContext");
-    modes.allow_text(group, "SomeMessage");
-    modes.push(group);
-    assert!(modes.allows_text("SomeMessage"));
-}
-
-/// The end node (the head at +0x34) returns 0 (0x0088F20C): the std::map<wstring> lookup is exact, so a text the
-/// group does not name, one differing only in case, and a prefix or extension of an allowed one are not allowed.
+/// AllowsText (0x0088F1D0) compares the entire text, including case and arguments.
 #[test]
 fn allows_text_matches_the_allowed_text_exactly() {
     let mut modes = InputModes::default();
     let group = modes.create("SomeContext");
     modes.allow_text(group, "SomeMessage");
     modes.push(group);
-    assert!(!modes.allows_text("OtherMessage"));
-    assert!(!modes.allows_text("somemessage"));
-    assert!(!modes.allows_text("Some"));
-    assert!(!modes.allows_text("SomeMessage 1"));
-    assert!(!modes.allows_text(""));
+    for (text, allowed) in [
+        ("SomeMessage", true),
+        ("OtherMessage", false),
+        ("somemessage", false),
+        ("Some", false),
+        ("SomeMessage 1", false),
+        ("", false),
+    ] {
+        assert_eq!(modes.allows_text(text), allowed, "{text:?}");
+    }
 }
 
 /// `Allow` (0x0088F810) writes only the group's allowed map (+0x30): allowing a text the group already bars by name
@@ -318,45 +311,29 @@ fn block_game_messages_by_default_lets_an_allowed_text_through() {
     assert!(!modes.allows_text("SkipCutsceneMessage"));
 }
 
-/// `BarsText` (0x0088F220) bars a text found in the group's barred map (+0x5C, 0x0088F249), with byte +0 clear: the
-/// walk (0x0088F430) refuses it though another group on allows it, and passes that group's other texts.
-#[test]
-fn bars_text_bars_a_text_the_group_names() {
-    let mut modes = InputModes::default();
-    let open = modes.create("OpenContext");
-    modes.allow_text(open, "SkipCutsceneMessage");
-    modes.allow_text(open, "SaveGameMessage -1 2");
-    modes.push(open);
-    let bar = modes.create("BarContext");
-    modes.bar_text(bar, "SkipCutsceneMessage");
-    modes.push(bar);
-    assert!(!modes.allows_text("SkipCutsceneMessage"));
-    assert!(modes.allows_text("SaveGameMessage -1 2"));
-}
-
-/// With byte +0 clear (0x0088F22E skips `AllowsText`), a group bars only what it names, exactly
-/// (std::map<wstring>): a text it neither allows nor bars, a case variant, a prefix and an extension of its barred
-/// text all pass the walk when another group allows them.
+/// BarsText (0x0088F220) vetoes only the named text when the group permits unlisted texts.
 #[test]
 fn bars_text_without_the_flag_bars_only_the_exact_text_it_names() {
     let mut modes = InputModes::default();
     let open = modes.create("OpenContext");
-    for text in [
-        "OtherMessage",
-        "skipcutscenemessage",
-        "SkipCutscene",
-        "SkipCutsceneMessage 1",
-    ] {
+    let rows = [
+        ("SkipCutsceneMessage", false),
+        ("SaveGameMessage -1 2", true),
+        ("OtherMessage", true),
+        ("skipcutscenemessage", true),
+        ("SkipCutscene", true),
+        ("SkipCutsceneMessage 1", true),
+    ];
+    for (text, _) in rows {
         modes.allow_text(open, text);
     }
     modes.push(open);
     let bar = modes.create("BarContext");
     modes.bar_text(bar, "SkipCutsceneMessage");
     modes.push(bar);
-    assert!(modes.allows_text("OtherMessage"));
-    assert!(modes.allows_text("skipcutscenemessage"));
-    assert!(modes.allows_text("SkipCutscene"));
-    assert!(modes.allows_text("SkipCutsceneMessage 1"));
+    for (text, allowed) in rows {
+        assert_eq!(modes.allows_text(text), allowed, "{text:?}");
+    }
 }
 
 /// Byte +0 asks `AllowsText` (0x0088F231), which with byte +0x2C set allows every text: MapInputs blocking by

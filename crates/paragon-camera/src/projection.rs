@@ -2,7 +2,7 @@
 
 use crate::camera_rig::CameraRig;
 use crate::constants::{
-    BEHIND_TURN_DEGREES, CLOSE_VIEW_ZOOM, EDGE_PIXELS, NDC_HALF, PARTY_MARGIN, ROOF_CUTOFF_DEFAULT,
+    BEHIND_TURN_DEGREES, CLOSE_VIEW_ZOOM, EDGE_PIXELS, NDC_HALF, PARTY_HEIGHT_KEEP, ROOF_CUTOFF_DEFAULT,
     ROOF_CUTOFF_HEIGHTS, SUBSTEP,
 };
 use crate::types::{Frame, Member};
@@ -12,12 +12,12 @@ use paragon_math::math::angle::degrees_to_radians;
 /// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch`
 /// from straight above (+z): r (sin p cos y, sin p sin y, cos p). The orbit's place about its pivot.
 pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
-    let (sin_yaw, cos_yaw) = yaw.sin_cos();
-    let (sin_pitch, cos_pitch) = pitch.sin_cos();
+    let (sin_yaw, cos_yaw) = f64::from(yaw).sin_cos();
+    let (sin_pitch, cos_pitch) = f64::from(pitch).sin_cos();
     Vec3::new(
-        radius * cos_yaw * sin_pitch,
-        sin_yaw * radius * sin_pitch,
-        radius * cos_pitch,
+        radius * cos_yaw as f32 * sin_pitch as f32,
+        sin_yaw as f32 * radius * sin_pitch as f32,
+        radius * cos_pitch as f32,
     )
 }
 
@@ -25,9 +25,9 @@ pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
 /// at the origin has a pitch of 0.
 pub fn to_spherical(point: Vec3) -> (f32, f32, f32) {
     let radius = point.length();
-    let yaw = point.y.atan2(point.x);
+    let yaw = f64::from(point.y).atan2(f64::from(point.x)) as f32;
     let pitch = if radius > 0.0 {
-        (point.z / radius).clamp(-1.0, 1.0).acos()
+        f64::from((point.z / radius).clamp(-1.0, 1.0)).acos() as f32
     } else {
         0.0
     };
@@ -85,8 +85,10 @@ pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     [near(at[0], size[0]), -near(at[1], size[1])]
 }
 
-/// The party's height the tactical view looks at (`EaseTacticalHeight` 0x00770030): max(the highest member's z less
-/// [`PARTY_MARGIN`], the members' mean z); none without members.
+/// The party's height the tactical view looks at (`EaseTacticalHeight` 0x00770030): max(the highest member's z less the
+/// allowed drop, the members' mean z); none without members. The drop is the vertical range, the cosine of the tactical
+/// pitch in the game's radians (`cosf` of 45 x 0.017453279346227646) times the far radius, less
+/// [`PARTY_HEIGHT_KEEP`] of it, and not under 0.
 pub fn party_height(members: &[Member]) -> Option<f32> {
     if members.is_empty() {
         return None;
@@ -99,7 +101,8 @@ pub fn party_height(members: &[Member]) -> Option<f32> {
         sum += z;
     }
     let mean = sum / members.len() as f32;
-    Some((top - PARTY_MARGIN).max(mean))
+    let vertical = f64::from(degrees_to_radians(crate::TACTICAL_PITCH)).cos() as f32 * crate::FAR_RADIUS;
+    Some((top - (vertical - PARTY_HEIGHT_KEEP * vertical).max(0.0)).max(mean))
 }
 
 /// `CameraControllerBase::TurnBehind` (0x007EE880): the rig's yaw that puts the camera behind a creature whose forward
@@ -144,11 +147,12 @@ impl ScreenProjector {
             up: view.z_axis(),
             near: frame.near,
             client: frame.client,
-            half: (degrees_to_radians(rig.fov) / 2.0).tan(),
+            half: f64::from(degrees_to_radians(rig.fov) / 2.0).tan() as f32,
             aspect: frame.client[0] / frame.client[1].max(1.0),
         }
     }
 
+    /// [`is_object_on_screen`] of `p` by the rig's camera.
     pub(crate) fn contains(&self, p: Vec3, margin: [f32; 2]) -> bool {
         let from_eye = p - self.eye;
         let (x, y, depth) = (
@@ -156,26 +160,47 @@ impl ScreenProjector {
             from_eye.dot(self.up),
             from_eye.dot(self.forward),
         );
-        if depth.is_nan() || depth < self.near {
-            return false;
-        }
-        // x = (ndc.x x 0.5 + 0.5) x width, y = (0.5 - ndc.y x 0.5) x height (0x00465C8F-0x00465CCB).
-        let (ndc_x, ndc_y) = (x / (depth * self.half * self.aspect), y / (depth * self.half));
-        let pixel = [
-            ((ndc_x * NDC_HALF + NDC_HALF) * self.client[0]).trunc(),
-            ((NDC_HALF - ndc_y * NDC_HALF) * self.client[1]).trunc(),
-        ];
-        contains_point_with_margin([0.0; 2], self.client, pixel, margin)
+        // The near-plane test uses clip z (0x00465C5A).
+        let ndc = [x / (depth * self.half * self.aspect), y / (depth * self.half)];
+        let pixel = viewport_pixel(ndc, self.client);
+        is_object_on_screen(
+            (!depth.is_nan()).then_some((pixel, depth >= self.near)),
+            self.client,
+            margin,
+        )
     }
 }
 
-/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn,
-/// turned by the shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]): the game's point `p`
-/// is at least the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its clip z at
-/// 0x00465C5A) and its pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the client
-/// less the margins ([`contains_point_with_margin`]).
+/// ProjectToScreen (0x00465C8F-0x00465CCB) rounds each viewport operation to 24 bits before pixel truncation.
+pub fn viewport_pixel([x, y]: [f32; 2], [width, height]: [f32; 2]) -> [f32; 2] {
+    [(x * NDC_HALF + NDC_HALF) * width, (NDC_HALF - y * NDC_HALF) * height]
+}
+
+/// `World::IsObjectOnScreen` (0x007C4D20): a place as a camera projects it (`ICameraInternal::ProjectToScreen`
+/// 0x00465BB0: its pixel, stored as a float, and whether it is in front, the flag tested at 0x007C4DD2; none where it
+/// has no projection) is on the screen where it is in front and its whole pixel (each axis truncated toward zero,
+/// `ProjectToScreenInt` 0x00465700) is in the client rectangle of `size` from (0, 0), `margin` in from each side
+/// (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04). The projection is the camera's: the rig's
+/// ([`on_screen`]) or the host's drawn camera.
+///
+/// Left: the null-object check (0x007C4D31), every caller holding the place it asks about.
+pub fn is_object_on_screen(projected: Option<([f32; 2], bool)>, size: [f32; 2], margin: [f32; 2]) -> bool {
+    projected.is_some_and(|(pixel, front)| {
+        front && contains_point_with_margin([0.0; 2], size, pixel.map(f32::trunc), margin)
+    })
+}
+
+/// [`is_object_on_screen`] by the camera as the rig last placed it, which is the camera last drawn, turned by the
+/// shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]).
 pub fn on_screen(rig: &CameraRig, frame: &Frame, p: Vec3, margin: [f32; 2]) -> bool {
     ScreenProjector::new(rig, frame).contains(p, margin)
+}
+
+/// `IsCameraAboveRoofCutoff` (0x0076F6E0): the camera's height over the orbit's focus (`rise`: the rig's place, +0x70,
+/// less the focus, z alone) more than the area's cutoff height (+0xA0, [`get_roof_cutoff_height`]), strictly; a NaN is
+/// not above.
+pub fn is_camera_above_roof_cutoff(rise: f32, cutoff: f32) -> bool {
+    rise > cutoff
 }
 
 /// `CameraControllerExplore::GetRoofCutoffHeight` (0x0076FD30): in a level of rooms (the controller's +0x9D, `rooms`)

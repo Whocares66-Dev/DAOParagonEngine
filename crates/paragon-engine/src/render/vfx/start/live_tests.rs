@@ -76,13 +76,10 @@ fn remove(app: &mut App, hero: u32, entity: Entity) {
 }
 
 #[test]
-fn fitted_instant_survives_redraw_once_and_stops_by_id() {
-    fitted_instant(true);
-}
-
-#[test]
-fn fitted_instant_stops_by_id_without_redraw() {
-    fitted_instant(false);
+fn fitted_instant_stops_by_id_with_or_without_a_redraw() {
+    for redraw in [true, false] {
+        fitted_instant(redraw);
+    }
 }
 
 fn fitted_instant(redraw: bool) {

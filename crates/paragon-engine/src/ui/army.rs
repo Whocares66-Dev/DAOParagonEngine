@@ -47,8 +47,7 @@ pub(crate) fn sync(
     }
 }
 
-/// `ArmyControl.UsePlotAction <slot>` (0x006FC480): event 68 with the slot's action id, to the area. True where it was
-/// one.
+/// Parse the movie slot and deliver the receiver and event chosen by core's plot action handler.
 pub fn message(
     message: &str,
     world: &mut paragon_core::world::World,
@@ -65,7 +64,7 @@ pub fn message(
     else {
         return true;
     };
-    let id = e.data.ints()[0];
+    let id = e.data.get(paragon_core::scripting::event_types::plot_action::ACTION);
     info!("gui: plot action {id} (slot {slot:?}) used");
     if let Err(err) = crate::scripting::event_now_with(world, install, cache, Some(talks), area, e, None) {
         warn!("gui: plot action {id}: {err}");

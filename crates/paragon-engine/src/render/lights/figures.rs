@@ -16,7 +16,6 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
 use paragon_core::rendering::lights::manager::{SHADED_SUN, SubsetRef};
 use paragon_core::rendering::lights::node::Body;
-use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
 use paragon_core::rendering::scene_object::ObjectBounds;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
@@ -142,6 +141,7 @@ pub(super) struct RoomLookup<'w, 's> {
             Option<&'static Place>,
             Option<&'static ModelState>,
             Option<&'static CreatureData>,
+            Option<&'static paragon_core::world::objects::placeable::Placeable>,
         ),
     >,
 }
@@ -220,7 +220,7 @@ pub(super) fn light_figures(
     bodies.clear();
     locations.clear();
     let mut topology_dirty = topology.is_dirty();
-    let (Some(_), Ok(root)) = (lights, roots.single()) else {
+    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         mesh_cache.valid = false;
         mesh_cache.entries.clear();
         return Arc::clone(&scratch);
@@ -294,7 +294,7 @@ pub(super) fn light_figures(
     if parts.is_empty() {
         return Arc::clone(&scratch);
     }
-    let ground = crate::movement::ground::walk_scene();
+    let ground = crate::movement::ground::current();
     let area = shown
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
@@ -334,18 +334,18 @@ pub(super) fn light_figures(
                 ) {
                     (Some(id), Some(table)) => {
                         let entity = table.entity(id)?;
-                        let (obj, place, model, creature) = lookup.objects.get(entity).ok()?;
+                        let (obj, place, model, creature, placeable) = lookup.objects.get(entity).ok()?;
                         let place = place?;
                         let area_valid = table
                             .entity(place.area)
                             .and_then(|area_e| lookup.objects.get(area_e).ok())
                             .is_some_and(|(a, ..)| a.kind == ObjectType::Area);
-                        g.room_of_parts(id, obj, place, area_valid, model, creature)
+                        g.room_of_parts(id, obj, place, area_valid, model, creature, placeable)
                     }
                     _ => Some(g.room_at(at.to_array())),
                 }
             });
-            let subset = light_subset_of(held_subset.map(|h| h.0), || {
+            let subset = lights.scene.manager.light_subset_of(held_subset.map(|h| h.0), || {
                 grid.and_then(|g| g.light_subset(at.truncate().core()))
             });
             (room, subset)
@@ -422,7 +422,7 @@ fn compute_figure_light(
 ) -> (FigureLit, bool, Vec4, Vec4, Option<usize>, [Vec4; 12], u32) {
     let scene = &lights.scene;
     let body = &figure.body;
-    let subset = scene.figure_subset(figure.subset);
+    let subset = figure.subset.map(|i| scene.manager.subset(i));
     let target_canopy_sun = if let (Some(canopies), Some(to_sun)) = (canopies, to_sun_game)
         && to_sun.z > 0.0
     {

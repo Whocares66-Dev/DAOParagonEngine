@@ -58,6 +58,7 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<DragBox>()
         .init_resource::<UnderCursor>()
         .init_resource::<LastPick>()
+        .init_resource::<paragon_core::input::pick::RecordKinds>()
         .add_systems(Startup, spawn_drag_outline)
         // The messages of the frame's clicks are handled as they are dispatched, before the mode's update
         // (`EclipseGame::Update` 0x00412EB0: the dispatch, then `FrameUpdate`).

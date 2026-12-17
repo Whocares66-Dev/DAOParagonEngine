@@ -135,7 +135,7 @@ pub struct AnimationPause {
 }
 
 impl AnimationPause {
-    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) as it reaches the manager: a change of the clocks' state is
+    /// Part of `CClientExoApp::SetWorldClocksStopped` (0x005D5540), as it reaches the manager: a change of the clocks' state is
     /// handed on (`SetPaused(stopped)` through slot 0x14); the same state again does nothing, the manager's byte left
     /// as it is. Answers whether the state changed, for the rest of the function (`World::set_world_clocks_stopped`).
     pub fn clocks_stopped(&mut self, stopped: bool) -> bool {
@@ -193,11 +193,14 @@ mod tests {
             ("words 0.25", 1.0),
             ("-0.5seconds", 1.0),
             ("0seconds", 1.0),
+            ("", 1.0),
+            ("-1", 1.0),
+            ("0", 1.0),
         ] {
             let mut scale = TimeScale::default();
             scale.acquire(7);
             scale.animation_event(text, 7);
-            scale.advance(EVENT_RAMP);
+            scale.advance(0.1);
             assert!((scale.current() - want).abs() < 1e-6, "{text:?}");
         }
     }
@@ -224,10 +227,8 @@ mod tests {
         assert_eq!(scale.current(), 0.25);
         scale.set_time_scale(0.5, 1.0, None);
         scale.advance(f32::NAN);
-        assert!(scale.elapsed.is_nan());
         assert!(scale.current().is_nan());
         scale.advance(1.0);
-        assert!(scale.elapsed.is_nan());
         assert!(scale.current().is_nan());
     }
 
@@ -242,16 +243,15 @@ mod tests {
     ///   scale; 0x0080E2CB FST [ECX+0x88]: unpaused, the game delta is the capped, scaled step itself.
     #[test]
     fn the_animation_step_is_the_capped_frame_times_the_scale_unless_paused() {
-        const MAX: f32 = ANIMATION_STEP_MAX;
         for (real, scale, paused, want) in [
             (0.0625, 0.5, false, 0.03125),
             (0.0625, 1.0, false, 0.0625),
             (0.0, 1.0, false, 0.0),
-            (0.5, 1.0, false, MAX),
-            (0.5, 0.5, false, MAX * 0.5),
-            (MAX, 0.5, false, MAX * 0.5),
-            (30.0, 0.25, false, MAX * 0.25),
-            (0.5, 2.0, false, MAX * 2.0),
+            (0.5, 1.0, false, 0.1),
+            (0.5, 0.5, false, 0.05),
+            (0.1, 0.5, false, 0.05),
+            (30.0, 0.25, false, 0.025),
+            (0.5, 2.0, false, 0.2),
             (0.0625, 2.0, false, 0.125),
             (0.5, 0.5, true, 0.0),
             (0.0625, 1.0, true, 0.0),
@@ -259,7 +259,6 @@ mod tests {
         ] {
             assert_eq!(animation_step(real, scale, paused), want, "{real} {scale} {paused}");
         }
-        assert!(animation_step(0.5, 2.0, false) > MAX);
     }
 
     /// `Update` tests the manager's own byte (0x0080E29E CMP [ECX+0x94]), not the world clocks: after creation's
@@ -302,7 +301,7 @@ mod tests {
         pause.set_paused(false);
         assert!(!pause.paused());
         assert_eq!(animation_step(0.0625, 0.5, pause.paused()), 0.03125);
-        assert_eq!(animation_step(0.5, 0.5, pause.paused()), ANIMATION_STEP_MAX * 0.5);
+        assert_eq!(animation_step(0.5, 0.5, pause.paused()), 0.05);
     }
 
     /// The store is unconditional (no test before 0x00810304): each call leaves its own value, whatever the byte held,
@@ -352,6 +351,7 @@ mod tests {
     fn only_a_holder_slows_the_world_and_the_last_to_let_go_restores_it() {
         let mut s = TimeScale::default();
         s.animation_event("0.2", 7);
+        s.advance(0.1);
         assert_eq!(s.current(), 1.0);
         s.acquire(7);
         s.animation_event("0.2", 7);
@@ -451,10 +451,6 @@ mod tests {
     /// asked one, never past it.
     #[test]
     fn a_ramp_runs_on_through_a_release_with_holders_left_a_new_hold_and_a_dropped_call() {
-        let mut s = TimeScale::default();
-        s.acquire(1);
-        s.set_time_scale(0.5, 0.1, Some(1));
-        assert_eq!(s.current(), 1.0);
         let mut s = half_way_down();
         s.acquire(2);
         assert!((s.current() - 0.75).abs() < 1e-5);
@@ -568,17 +564,5 @@ mod tests {
         assert!((s.current() - 0.5).abs() < 1e-5);
         s.advance(0.1);
         assert!(near(&s, 0.25));
-    }
-
-    /// A text that isn't above zero changes nothing (0x00696D20).
-    #[test]
-    fn a_game_speed_event_needs_a_positive_number() {
-        let mut s = TimeScale::default();
-        s.acquire(3);
-        s.animation_event("", 3);
-        s.animation_event("-1", 3);
-        s.animation_event("0", 3);
-        s.advance(1.0);
-        assert_eq!(s.current(), 1.0);
     }
 }

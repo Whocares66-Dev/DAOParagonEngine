@@ -26,16 +26,16 @@ pub const PAUSE_ANIMATE: u32 = 0x2000;
 /// `Object::SetAnimationSpeed` (0x0054F830) writes it otherwise, and no function of the exe calls that (the effects
 /// holder's slot 0x58 on a creature is `CCCreature::SetMovementSpeedMultiplier` 0x006A3700, which writes the movement
 /// controller's speed multiplier).
-pub const ANIMATION_SPEED: f64 = 1.0;
+pub const ANIMATION_SPEED: f32 = 1.0;
 
 /// An object's animation frame delta (`Object::GetFrameDelta` 0x005502D0, which `ModelAnimationTree::UpdateWeights`
 /// 0x00814340 inlines at 0x00814348..0x0081437A to step its weight tweens): the animation manager's delta of the frame,
 /// its real clock's (+0x80) for an object with [`PAUSE_ANIMATE`] and its game clock's (+0x88) otherwise
 /// (`AnimationManager::GetFrameDelta` 0x00810340), times the object's animation speed (the `FMUL` of +0x2E8 at
 /// 0x005502F3 and 0x0081436B), stored as a float.
-pub fn frame_delta(flags: u32, game: f32, real: f32, speed: f64) -> f32 {
+pub fn frame_delta(flags: u32, game: f32, real: f32, speed: f32) -> f32 {
     let delta = if flags & PAUSE_ANIMATE != 0 { real } else { game };
-    (f64::from(delta) * speed) as f32
+    delta * speed
 }
 
 /// What `OnFlagsChanged` (0x005489A0) asks of the nodes and the proxy after a change.

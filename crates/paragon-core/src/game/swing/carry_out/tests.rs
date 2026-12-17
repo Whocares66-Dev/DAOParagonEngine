@@ -4,7 +4,6 @@ use super::*;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::{Runs, run_current_command};
 use crate::game::carry_out::{Entry, SubAction, SubActionList};
-use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::combat::ability::DISABLED;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::attack_record::Hand;
@@ -12,36 +11,11 @@ use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::turn_toward::{PENDING_TURN_LEFT, PENDING_TURN_RIGHT};
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
+use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::functions;
 use crate::world::resources::ClipEvents;
 use crate::world::state::object::ObjectType;
-
-impl AttackHost for Recorded {
-    fn stop_movement(&mut self) {
-        self.asked.push("stop_movement");
-    }
-    fn play_at(&mut self, row: i32, speed: f32, _fade: Option<f32>) {
-        self.asked.push("play_at");
-        self.played.push(row);
-        self.playing = Some((row, self.now, speed));
-    }
-    fn play_pause(&mut self) {
-        self.asked.push("play_pause");
-    }
-    fn built_dual_wield(&self) -> bool {
-        false
-    }
-    fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
-        self.clips.get(&row).copied().unwrap_or(0.0)
-    }
-    fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: Placement) {
-        self.placed.push((row, seconds, placement));
-    }
-    fn arrow_launched(&mut self, _shooter: u32, _target: u32, _row: i32, from: Vec3, to: Vec3, _seconds: f32) {
-        self.launched.push((from, to));
-    }
-}
 
 /// The attacker's side of the runner for these tests: its attack's steps over the recorded host, the standing draw
 /// (48) as long as the host's `stance` (none: done at once).
@@ -65,9 +39,8 @@ impl Runs for Attacker<'_, '_> {
         } = entry;
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
-            SubAction::AttackApproach(step) => approach_run(&mut f.game, host, object, step),
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
-            SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, *order, turning),
+            SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, order.target, turning),
             SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
             SubAction::DrawOrSheathe { begun, .. } if !*begun => {
                 *begun = true;
@@ -101,6 +74,7 @@ fn step(f: &mut Functions<'_>, host: &mut Recorded, attacker: u32, now: f32) -> 
         object: attacker,
     };
     let answer = run_current_command(&mut runs, attacker, ms.max(FRAME_MS));
+    host.hear_plays(f.game.world, attacker);
     if let Answer::Failed(status) = answer {
         let tables = f.game.tables;
         f.game.world.complete(tables, attacker, status);
@@ -141,8 +115,10 @@ fn attacking(world: &mut World, forced: i32) -> (u32, u32, AttackOrder) {
         },
     );
     world.start_next(attacker, &crate::game::NoTables);
-    let order = super::super::attack_start(world, &crate::game::NO_TABLES, attacker, target).expect("an attack begins");
-    list(world, attacker, attack_steps(order, None, 0.0));
+    let SubAction::AttackPrepare(order) = world.orders(attacker).unwrap().sub_actions.entries()[1].action else {
+        panic!("an attack queues its preparation after the approach");
+    };
+    approached(world, attacker, order);
     (attacker, target, order)
 }
 
@@ -231,8 +207,8 @@ fn current_kind(world: &World, object: u32) -> Option<i32> {
     world.orders(object).unwrap().current.as_ref().map(|c| c.kind)
 }
 
-/// `AttackStart` (0x00742FD0) adds the approach (4 for a melee weapon) and the preparation (50), both giving way to
-/// a soft clear (byte 0); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39,
+/// `AttackStart` (0x00742FD0) adds the preparation (50) giving way to a soft clear (byte 0), behind its approach (the
+/// walks' own, `walks::uses`); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39,
 /// byte 0) and the swing (1, byte 1) for a creature whose weapons are not drawn.
 #[test]
 fn an_attacks_steps_are_the_exes_with_their_bytes() {
@@ -246,7 +222,7 @@ fn an_attacks_steps_are_the_exes_with_their_bytes() {
             .map(|e| (e.action.number(), e.uninterruptible))
             .collect()
     };
-    assert_eq!(bytes(&world), [(4, false), (50, false)]);
+    assert_eq!(bytes(&world), [(50, false)]);
     approached(&mut world, attacker, order);
     let mut host = Recorded {
         stance: Some(1.0),
@@ -269,23 +245,7 @@ fn an_attack_whose_target_is_gone_ends_target_destroyed() {
     let mut f = functions(&mut world);
     let destroyed = TARGET_DESTROYED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
-    assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
-    assert_eq!(current_kind(f.game.world, attacker), None);
-}
-
-/// If an attack's target is in another area than the attacker, then the approach shall end the attack with
-/// COMMAND_FAILED_TARGET_DESTROYED on the run that finds it, walking nowhere. [ApproachTargetValid 0x007A59C0: the
-/// area ids at 0x007A59F2; called first by ApproachMelee 0x007AA560 and ApproachRanged 0x007AA200]
-#[test]
-fn an_attack_whose_target_is_in_another_area_ends_target_destroyed() {
-    let mut world = World::default();
-    let (attacker, target, _) = attacking(&mut world, 0);
-    let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
-    world.place_mut(target).unwrap().area = elsewhere;
-    let mut host = host();
-    let mut f = functions(&mut world);
-    let destroyed = TARGET_DESTROYED;
-    assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-7));
     assert_eq!(current_kind(f.game.world, attacker), None);
 }
 
@@ -309,38 +269,6 @@ fn a_disabled_attackers_blow_at_a_target_gone_ends_disabled() {
             "{kind:?}"
         );
     }
-}
-
-/// The approach's move update ends the attack with its status (0x007A9130's answer other than 0 or 1), and goes on
-/// while it answers 0; the first run that does not arrive draws over the legs (`SetWeaponState` 0x007A4F90 with its
-/// overlay, the call at 0x007AA76E).
-#[test]
-fn an_attack_out_of_reach_draws_on_the_move_and_walks_until_the_walk_ends() {
-    let mut world = World::default();
-    let (attacker, target, _) = attacking(&mut world, 0);
-    world.place_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
-    crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
-    let mut host = host();
-    let mut f = functions(&mut world);
-    assert_eq!(
-        step(&mut f, &mut host, attacker, 0.0),
-        Answer::GoingOn,
-        "{:?}",
-        host.lines
-    );
-    assert_eq!(host.asked, ["overlay_stance", "walk"]);
-    assert_eq!(steps(f.game.world, attacker), [4, 50]);
-    host.walk_ends = Some(crate::game::approach::TIMEOUT);
-    assert_eq!(
-        step(&mut f, &mut host, attacker, 0.1),
-        Answer::Failed(crate::game::approach::TIMEOUT)
-    );
-    assert!(
-        host.lines
-            .last()
-            .unwrap()
-            .ends_with(&format!(": {}", crate::game::approach::TIMEOUT))
-    );
 }
 
 /// `AttackPrepare` (0x007A6150) puts the standing draw in front (sub-action 48), and the turn and the swing wait
@@ -436,7 +364,7 @@ fn attack_prepare_0x007a6150_fails_a_dead_target_before_drawing() {
     let destroyed = TARGET_DESTROYED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
     assert!(host.asked.is_empty() && host.played.is_empty());
-    assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-7));
 }
 
 /// The dead test is `ForScript_IsDead` (0x00695300 at 0x007A61D5): health at or below 0 for a target of any kind. A
@@ -463,7 +391,7 @@ fn attack_prepare_0x007a6150_fails_a_placeable_with_no_health_before_drawing() {
         let mut host = reach_host(&mut world, attacker, Some(1.0));
         let mut f = functions(&mut world);
         let answer = step(&mut f, &mut host, attacker, 0.0);
-        let drew = host.lines.iter().any(|l| l.contains("draws before its swing"));
+        let drew = host.asked.contains(&"draw");
         assert_eq!(drew, goes_on, "{health}: {:?}", host.lines);
         if goes_on {
             assert_eq!(answer, Answer::GoingOn, "the draw is waited for");
@@ -637,29 +565,21 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
     blow(f.game.world, attacker).until
 }
 
-/// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false,
-/// 0x006A41B4) plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
+/// PlayAttackAnimationRow (0x006A41A0) falls back to Attack v1 only for a missing node.
+/// Starting at 1 s, each chosen clip runs for its own length less its 20% fade.
 #[test]
-fn a_swing_row_the_creature_lacks_plays_attack_v1_timed_by_its_clip() {
-    let mut host = host();
-    host.clips.insert(ATTACK_SWING, 2.0);
-    let until = swing_played(&mut host, &one_hit_row(ATTACK_SWING + 1));
-    assert_eq!(host.played, [ATTACK_SWING]);
-    // Attack v1's 2000 ms less its fade of 400 ms, from the swing's start at 1.0 s.
-    assert!((until - (1.0 + 1.6)).abs() < 1e-6, "{until}");
-}
-
-/// A picked row the creature has is played as given and timed by its own clip, not Attack v1's.
-#[test]
-fn a_swing_row_the_creature_has_plays_itself_timed_by_its_own_clip() {
+fn the_swing_is_timed_by_the_clip_that_actually_plays() {
     let row = ATTACK_SWING + 1;
-    let mut host = host();
-    host.clips.insert(ATTACK_SWING, 2.0);
-    host.clips.insert(row, 1.0);
-    let until = swing_played(&mut host, &one_hit_row(row));
-    assert_eq!(host.played, [row]);
-    // 1000 ms less its fade of 200 ms.
-    assert!((until - (1.0 + 0.8)).abs() < 1e-6, "{until}");
+    for (available, played, end) in [(false, ATTACK_SWING, 2.6), (true, row, 1.8)] {
+        let mut host = host();
+        host.clips.insert(ATTACK_SWING, 2.0);
+        if available {
+            host.clips.insert(row, 1.0);
+        }
+        let until = swing_played(&mut host, &one_hit_row(row));
+        assert_eq!(host.played, [played]);
+        assert!((until - end).abs() < 1e-6, "row {played} ended at {until}");
+    }
 }
 
 /// A swing under way (`CSSubActionHandler::Swing` 0x007A87C0, its later runs): the command strikes nothing itself,
@@ -675,7 +595,6 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     let mut host = Recorded { now: 1.0, ..host() };
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
-    assert!(host.lines.is_empty(), "no blow is struck by the command's step");
     assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
     assert_eq!(step(&mut f, &mut host, attacker, 2.0), Answer::Done);
     assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
@@ -701,11 +620,7 @@ fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
     let mut f = functions(&mut world);
     let disabled = DISABLED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
-    assert!(
-        host.lines.last().unwrap().ends_with(&format!(": {disabled}")),
-        "{:?}",
-        host.lines
-    );
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-8));
     assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
 }
 
@@ -760,8 +675,7 @@ fn shooting(target: u32, result: i32) -> SwingState {
     shot.shot = Some(Shot {
         row: 7,
         load_at: Some(1.0),
-        launch_at: 2.0,
-        seconds: 1.0,
+        launch_at: Some(2.0),
         projectile: None,
     });
     shot
@@ -774,6 +688,27 @@ fn at_shot(world: &mut World, attacker: u32, order: AttackOrder, shot: SwingStat
         ..order
     };
     at_blow(world, attacker, order, StrikeKind::Shot, Some(shot));
+}
+
+#[test]
+fn saving_a_bow_attack_during_aim_wait_keeps_the_wait_and_fire() {
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    let mut shot = shooting(target, 1);
+    shot.aim_wait = Some((1.0, 2.0));
+    at_shot(&mut world, attacker, order, shot);
+    let orders = world.orders_mut(attacker).unwrap();
+    let entry = &mut orders.sub_actions.entries_mut()[0];
+    entry.length_ms = 2500;
+    entry.spent_ms = 1400;
+    let saved = orders.sub_actions.saved(orders.current.as_ref().unwrap());
+    assert_eq!(saved.len(), 2);
+    assert_eq!((saved[0].kind, saved[0].elapsed_ms, saved[0].length_ms), (6, 400, 1000));
+    assert_eq!(saved[0].data.objects(), [target]);
+    assert_eq!(saved[0].data.vectors(), [Vec3::ZERO]);
+    assert_eq!(saved[1].kind, 37);
+    assert_eq!(saved[1].data.ints(), [crate::game::swing::FIRE]);
+    assert!(saved.iter().all(|record| record.flag));
 }
 
 /// The arrow the shot under way has made, as the world holds it.
@@ -810,9 +745,13 @@ fn a_shots_arrow_is_held_from_its_load_and_flies_as_its_own_object_from_its_laun
     assert!(blow(f.game.world, attacker).shot.is_none());
     let flying = f.game.world.projectile(id).cloned().unwrap();
     assert_eq!(flying.phase, Phase::Flying, "loosed at the fire");
-    // Heard from above the shooter's feet to above the target's.
-    let above = Vec3::Z * PROJECTILE_HEIGHT;
-    assert_eq!(host.launched, [(HERE + above, HERE + Vec3::X + above)]);
+    // CProjectile::UpdateFlying (0x007E9170) launches it on the next update, from its own position.
+    assert!(!flying.flying.launched());
+    assert_eq!(
+        flying.flying.at,
+        HERE + Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT
+    );
+    assert_eq!(flying.target, target);
     assert_eq!(step(&mut f, &mut host, attacker, 2.5), Answer::Done);
     assert!(f.game.world.get(id).is_some(), "the arrow flies on after the command");
 }
@@ -1018,6 +957,29 @@ fn a_target_not_seen_is_not_shot_at_and_the_command_ends_in_success() {
     };
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Done);
-    assert!(host.played.is_empty() && host.launched.is_empty());
+    assert!(host.played.is_empty());
+    assert!(
+        f.game
+            .world
+            .ids()
+            .into_iter()
+            .all(|id| f.game.world.projectile(id).is_none())
+    );
     assert!(f.game.world.finished(attacker));
+}
+
+#[test]
+fn audit_ai_fire_without_load_does_not_create_an_arrow() {
+    // CCCreature::RaiseProjectileLaunched 0x006AFA40 and CCObject::RaiseProjectileLaunched
+    // 0x006985A0 inspect and pop the queue. Creation belongs to ProjectileLoad 0x006B6F60.
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    let mut shot = shooting(target, 1);
+    shot.shot.as_mut().unwrap().load_at = None;
+    at_shot(&mut world, attacker, order, shot);
+    let mut host = host();
+    let mut f = functions(&mut world);
+    assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn);
+    let w = &f.game.world;
+    assert_eq!(w.ids().into_iter().filter(|&id| w.projectile(id).is_some()).count(), 0);
 }

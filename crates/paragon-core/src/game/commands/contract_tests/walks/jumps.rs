@@ -40,7 +40,6 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)], "{case}");
     }
     let (mut s, c) = alone();
-    s.bodies.get_mut(&c).unwrap().landing = Some(THERE);
     let place = Location {
         area: s.area,
         position: THERE,
@@ -77,6 +76,14 @@ fn a_jump_to_a_location_begins_its_owners_root_motion_anew() {
             Some(crate::math::Quat::IDENTITY)
         }
     }
+    /// A host whose pause clip holds a gob track where `.0` says.
+    struct PauseClip(bool);
+    impl crate::world::game::Data for PauseClip {
+        fn row_root_clip(&self, _: &World, _: u32, row: i32) -> Option<crate::ai::movement::root_motion::Clip> {
+            (self.0 && row == crate::game::performing::PAUSE_ROW)
+                .then(|| crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)))
+        }
+    }
     let there = Vec3::new(30.0, 20.0, 5.0);
     let pause = crate::game::performing::PAUSE_ROW;
     for (case, pause_holds_a_track) in [("a pause with no gob track", false), ("a pause holding one", true)] {
@@ -84,11 +91,7 @@ fn a_jump_to_a_location_begins_its_owners_root_motion_anew() {
         let before = w.place(c).unwrap().position;
         w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
         let mut host = Bare::default();
-        if pause_holds_a_track {
-            host.root_clips
-                .insert(pause, crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Sway)));
-        }
-        step(&mut w, &mut host, c, 0.0);
+        step_with_tables(&mut w, &mut host, c, 0.0, Some(&PauseClip(pause_holds_a_track)));
         assert_eq!(w.place(c).unwrap().position, there, "{case}: jumped");
         let record = &w.creature(c).unwrap().root_motion;
         assert_eq!(
@@ -135,14 +138,14 @@ fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
 /// 0x007A4375]
 #[test]
 fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
-    // (case, dead, the location's area (None: its own), over open ground, the result, the pause played)
+    // (case, dead, the location's area (None: its own), over open ground, the pause played)
     #[rustfmt::skip]
-    let cases: [(&str, bool, Option<u32>, bool, Option<i32>, bool); 3] = [
-        ("dead", true, None, false, None, false),
-        ("a location in no area: fails unplayed", false, Some(OBJECT_INVALID), false, Some(FAILED), false),
-        ("no safe spot: fails, the path cleared", false, None, true, Some(FAILED), true),
+    let cases: [(&str, bool, Option<u32>, bool, bool); 3] = [
+        ("dead", true, None, false, false),
+        ("a location in no area: fails unplayed", false, Some(OBJECT_INVALID), false, false),
+        ("no safe spot: fails, the path cleared", false, None, true, true),
     ];
-    for (case, dead, area, ground, result, paused) in cases {
+    for (case, dead, area, ground, paused) in cases {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, area);
         if dead {
             set_health(&mut w, c, 0.0);
@@ -154,16 +157,26 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
         } else {
             step(&mut w, &mut host, c, 0.0);
         }
-        if let Some(result) = result {
-            assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, result)], "{case}");
+        if !dead {
+            assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, FAILED)], "{case}");
         }
         assert_eq!(w.place(c).unwrap().position, Vec3::ZERO, "{case}");
         assert_eq!(
-            crate::animation::play::pause_plays_told(&w) == [c],
-            paused,
+            crate::animation::play::pause_plays_told(&w),
+            if paused { vec![c] } else { Vec::new() },
             "{case}: the pause"
         );
     }
+}
+
+/// RunCurrentCommand (0x0073CB60) dispatches the step even for a dead owner.
+/// JumpToLocation (0x007A4100) then returns -1 and StepCommands (0x0073D320) ends it.
+#[test]
+fn a_dead_owners_jump_to_a_location_ends_in_failure() {
+    let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+    set_health(&mut w, c, 0.0);
+    step(&mut w, &mut on_a_path(None), c, 0.0);
+    assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
 }
 
 /// While the hero is in no area, its jump to a location shall stay under way, nothing played or moved. [JumpToLocation
@@ -428,4 +441,44 @@ fn a_jump_to_an_object_in_another_area_moves_its_owner_there_and_ends_cleared() 
     let o = w.place(c).unwrap();
     assert_eq!((o.area, o.position), (elsewhere, at));
     assert_eq!(o.orientation, before, "no orientation is set");
+}
+
+/// JumpToLocation 0x007A4100 and JumpToObject 0x007A3C80 call SetPosition and clear only the path.
+#[test]
+fn a_same_area_jump_tells_the_teleport_and_leaves_the_controller_moving() {
+    use crate::ai::movement::Motion;
+    use crate::world::state::movement_controller::Placed;
+    let (mut w, c) = jumping_to_location(Vec3::X, Vec3::Y, None);
+    let mut host = on_a_path(None);
+    host.controller.motion = Motion::Moving;
+    w.take_told::<Placed>();
+    step(&mut w, &mut host, c, 0.0);
+    assert_eq!(w.told::<Placed>(), [Placed { object: c }]);
+    assert!(host.controller.path.is_empty());
+    assert_eq!(host.controller.motion, Motion::Moving);
+}
+
+#[test]
+fn audit_ai_cross_area_jump_searches_destination() {
+    // JumpToLocation 0x007A4100 asks the area from object 0 for GetSafeLocation 0x0073E370.
+    let (mut w, _, c) = live();
+    let dest = w.add(ObjectType::Area, "elsewhere", "", w.module(), Vec3::ZERO);
+    let at = Vec3::new(3.0, 2.0, 0.0);
+    let safe = at + Vec3::X;
+    let marker = creature(&mut w, dest, 0, at);
+    queue(&mut w, c, jump_to(dest, at, Vec3::X));
+    let mut host = on_a_path(Some(safe));
+    crate::test_support::on_walk_grid(&mut w, marker, &mut open_ground(), |w| {
+        step(w, &mut host, c, 0.0);
+    });
+    assert_eq!(w.place(c).unwrap().position, safe);
+}
+
+#[test]
+fn audit_ai_dead_jumper_fails_in_its_step() {
+    // JumpToLocation 0x007A4100 fails a dead owner with -1. StepCommands 0x0073D320 clears on that result.
+    let (mut w, c) = jumping_to_location(Vec3::X, Vec3::X, None);
+    set_health(&mut w, c, 0.0);
+    step(&mut w, &mut Bare::default(), c, 0.0);
+    assert_eq!(ends_by_next(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
 }

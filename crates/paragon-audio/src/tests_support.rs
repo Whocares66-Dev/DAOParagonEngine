@@ -3,6 +3,7 @@
 use crate::ducking::Ducking;
 use crate::event_properties::EventProperties;
 use crate::event_properties::SoundObjectFields;
+use crate::music_ducks::{DuckSound, stop_sound_matches};
 use crate::playback_limits::LimitedVoice;
 use crate::sound_object::SoundObjectState;
 use paragon_math::math::Vec2;
@@ -12,13 +13,63 @@ use paragon_types::GameMode;
 /// A test's source: a music instance by its number and path.
 pub(crate) type Source = (u32, &'static str);
 
-/// The ducking after these modes, one frame each, no music sounding.
-pub(crate) fn ducking_after(modes: &[GameMode]) -> Ducking<Source> {
-    let mut d = Ducking::default();
-    for &mode in modes {
-        d.update_ducking(mode, None, 1.0);
+/// The `audio_categories` tree's categories with a parent below `master` (the shipped project's three).
+pub(crate) fn categories() -> crate::categories::CategoryTree {
+    let mut tree = crate::categories::CategoryTree::default();
+    for (parent, child) in [
+        ("vfxambient", "vfxamb_combat"),
+        ("CRambient_ss", "rat_ambient"),
+        ("dog_main", "dog_ambient"),
+    ] {
+        tree.add(parent, child);
     }
-    d
+    tree
+}
+
+/// The ducking after these modes, one frame each, no music sounding, and the instances its sounds left playing.
+pub(crate) fn ducking_after(modes: &[GameMode]) -> (Ducking<Source>, Played) {
+    let (mut d, mut p) = (Ducking::default(), Played::default());
+    for &mode in modes {
+        p.apply(d.update_ducking(mode, None, 1.0));
+    }
+    (d, p)
+}
+
+/// The sound manager's instances of the ducking events, as the host carries out the [`DuckSound`]s it is given:
+/// `ForScript_PlaySound` (0x005BC7F0) makes a new instance, by its own number, at each play; `ForScript_StopSound`
+/// (0x005BA100) stops every instance of the name ([`stop_sound_matches`]).
+#[derive(Default, Debug)]
+pub(crate) struct Played {
+    pub instances: Vec<(u32, &'static str)>,
+    next: u32,
+}
+
+impl Played {
+    pub fn apply(&mut self, sounds: impl IntoIterator<Item = DuckSound>) {
+        for sound in sounds {
+            match sound {
+                DuckSound::Play(path) => {
+                    self.instances.push((self.next, path));
+                    self.next += 1;
+                }
+                DuckSound::Stop(path) => self.instances.retain(|&(_, p)| !stop_sound_matches(p, path)),
+            }
+        }
+    }
+
+    /// [`crate::ducking::Ducking::pause_changed`]'s sound carried out, its categories answered.
+    pub fn paused(
+        &mut self,
+        (sound, categories): (Option<DuckSound>, Option<(&'static [&'static str], bool)>),
+    ) -> Option<(&'static [&'static str], bool)> {
+        self.apply(sound);
+        categories
+    }
+
+    /// The paths of the instances playing, in the order they were played.
+    pub fn playing(&self) -> Vec<&'static str> {
+        self.instances.iter().map(|&(_, p)| p).collect()
+    }
 }
 
 pub(crate) fn fields() -> SoundObjectFields {

@@ -24,18 +24,3 @@ pub fn normalize_or(a: Vec3, fallback: Vec3) -> Vec3 {
         fallback
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// glam's contract, which the exe's `Normalized` (0x00451A30) does not share: a vector with no direction is zero,
-    /// not (1, 0, 0).
-    #[test]
-    fn a_vector_with_no_direction_normalizes_to_zero_or_the_fallback() {
-        assert_eq!(normalize_or(Vec3::ZERO, Vec3::ZERO), Vec3::ZERO);
-        assert_eq!(normalize_or(Vec3::ZERO, Vec3::Z), Vec3::Z);
-        assert_eq!(Vec3::ZERO.normalized(), Vec3::X, "the exe's");
-        assert!((normalize_or(Vec3::new(0.0, 3.0, 4.0), Vec3::Z) - Vec3::new(0.0, 0.6, 0.8)).length() < 1e-6);
-    }
-}

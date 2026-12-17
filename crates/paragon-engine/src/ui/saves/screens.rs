@@ -39,7 +39,7 @@ pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     inventory_let_go(&mut cx.tree.lock(), cx.world);
 }
 
-pub(super) fn close_screens(world: &mut World) {
+pub(crate) fn close_screens(world: &mut World) {
     finish_screens(world, false);
 }
 

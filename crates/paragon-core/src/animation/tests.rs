@@ -135,9 +135,10 @@ fn get_animation_time_0x00a5f1e0_truncates_to_whole_milliseconds() {
 /// own node answers its whole milliseconds, AnimName or not (0x00A5F7BF, `GetLengthMs` 0x00A38ED0); no own node and
 /// an AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`, -1000 ms for a clip no tree has (0x00A5F7FB not taken,
 /// the CALL at 0x00A5F800); no own node and no AnimName never asks it: 0 (0x00A5F7FB taken). The float times the
-/// double 1000.0 is exact, then truncated (0x00A38F0B): a length whose exact milliseconds fall a hair under a whole
-/// one answers the one below, though a float product would round up to it. The float 5.001 is 10487857 / 2^21,
-/// whose milliseconds are 5001 - 19 / 2^18: 5000, where the float product rounds to 5001.
+/// double 1000.0 (0x00A38F0B) is rounded to a float by the game thread's 24-bit x87 (the device is created without
+/// D3DCREATE_FPU_PRESERVE, `D3DDriver::ChooseBehaviorFlags` 0x00865610, `CreateDevice` at 0x00865D67), then truncated:
+/// a length whose exact milliseconds fall a hair under a whole one rounds up to it. The float 5.001 is
+/// 10487857 / 2^21, whose milliseconds are 5001 - 19 / 2^18: 5001.
 #[test]
 fn get_node_length_by_id_0x00a5f7a0() {
     use crate::game::cast::MISSING_NODE_MS;
@@ -150,7 +151,7 @@ fn get_node_length_by_id_0x00a5f7a0() {
         (ROW, Some(CLIP_SECONDS), false, CLIP_MS),
         (ROW, Some(1.5), false, 1500),
         (ROW, Some(0.0), true, 0),
-        (ROW, Some(5.001), false, 5000),
+        (ROW, Some(5.001), false, 5001),
         (ROW, Some(0.0009), true, 0),
         (ROW, None, true, MISSING_NODE_MS),
         (ROW, None, false, 0),
@@ -445,6 +446,8 @@ fn event_time_ms_0x00a38780() {
     for (events, id, ms) in [
         (vec![(7, 1.5)], 7, Some(1500)),
         (vec![(7, 0.2349)], 7, Some(234)),
+        (vec![(7, 0.251)], 7, Some(251)), // rounding the file input first loses a millisecond
+        (vec![(7, 1.001)], 7, Some(1001)), // truncating the unrounded product loses a millisecond
         (vec![(7, 2.0009)], 7, Some(2000)),
         (vec![(3, 0.5), (3, 0.25)], 3, Some(500)),
         (vec![(3, 0.9), (4, 0.1), (3, 0.05)], 3, Some(900)),

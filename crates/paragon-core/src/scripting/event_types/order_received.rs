@@ -5,8 +5,8 @@ use crate::scripting::events::EventData;
 /// Its type number.
 pub const KIND: i32 = 90;
 
-/// `Orders::OrderReceived` (0x007F6370): creator the ordered creature, target the target object (`OBJECT_INVALID` for
-/// a move), no slots.
+/// Part of `Orders::OrderReceived` (0x007F6370): its event, creator the ordered creature, target the target object
+/// (`OBJECT_INVALID` for a move), no slots.
 pub fn order(creature: u32, object: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

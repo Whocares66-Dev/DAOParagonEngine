@@ -30,15 +30,21 @@ pub fn stop_sound_matches(instance: &str, asked: &str) -> bool {
     instance == asked
 }
 
+/// What the music controller, the mode changes and the pause ask of the sound manager for a ducking event:
+/// `ForScript_PlaySound` (0x005BC7F0), a new instance every time with its own ducks and pauses, even while another of
+/// the event plays; or `ForScript_StopSound` (0x005BA100), every instance of the event the manager holds stopped,
+/// whoever started it ([`stop_sound_matches`]). The host's manager carries them out as they are asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DuckSound {
+    Play(&'static str),
+    Stop(&'static str),
+}
+
 /// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's
-/// name) and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
-/// ([`Ducking::update_ducking`](crate::ducking::Ducking::update_ducking)), which the manager plays and stops the
-/// same way.
+/// name). Its ducking events are the manager's instances ([`DuckSound`]).
 #[derive(Default, Debug)]
 pub struct MusicDucks {
     pub track: Option<String>,
-    pub instances: Vec<(u32, &'static str)>,
-    next: u32,
     /// The music's options gain the last [`MusicDucks::apply_volume_options`] applied (the manager's +0x66 and +0x70,
     /// the disabled byte and the slider, kept at 0x005BC7BF..0x005BC7D3); none before the first.
     options_gain: Option<f32>,
@@ -54,15 +60,15 @@ impl MusicDucks {
     /// exactly where the dB is -60 or less ([`decibels_to_gain`](crate::event_properties::decibels_to_gain)'s
     /// floor of 0.001), so a silent gain stands for the test; a change between two silent options stops what is already
     /// stopped, as [`MusicDucks::update_ducks`] plays neither while the gain is 0.
-    pub fn apply_volume_options(&mut self, music_gain: f32) {
+    pub fn apply_volume_options(&mut self, music_gain: f32) -> Vec<DuckSound> {
         if self.options_gain == Some(music_gain) {
-            return;
+            return Vec::new();
         }
         self.options_gain = Some(music_gain);
         if music_gain == 0.0 {
-            self.stop_sound(ON_COMBAT_MUSIC);
-            self.stop_sound(ON_EXPLORE_MUSIC);
+            return vec![DuckSound::Stop(ON_COMBAT_MUSIC), DuckSound::Stop(ON_EXPLORE_MUSIC)];
         }
+        Vec::new()
     }
 
     /// `MusicController::UpdateDucks` (0x005BCCD0): nothing unless the track sounding, or whether one does, has changed
@@ -70,43 +76,20 @@ impl MusicDucks {
     /// `combat` the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69,
     /// 0x005BCDE9): at or below it neither changes. With another track, or none sounding, both stop. The track is kept
     /// either way (0x005BCF19).
-    pub fn update_ducks(&mut self, track: Option<&str>, music_gain: f32) {
+    pub fn update_ducks(&mut self, track: Option<&str>, music_gain: f32) -> Vec<DuckSound> {
         if self.track.as_deref() == track {
-            return;
+            return Vec::new();
         }
-        match track {
-            Some(MAIN) if music_gain > 0.0 => {
-                self.play_sound(ON_EXPLORE_MUSIC);
-                self.stop_sound(ON_COMBAT_MUSIC);
-            }
+        let sounds = match track {
+            Some(MAIN) if music_gain > 0.0 => vec![DuckSound::Play(ON_EXPLORE_MUSIC), DuckSound::Stop(ON_COMBAT_MUSIC)],
             Some(COMBAT) if music_gain > 0.0 => {
-                self.play_sound(ON_COMBAT_MUSIC);
-                self.stop_sound(ON_EXPLORE_MUSIC);
+                vec![DuckSound::Play(ON_COMBAT_MUSIC), DuckSound::Stop(ON_EXPLORE_MUSIC)]
             }
-            Some(MAIN | COMBAT) => {}
-            _ => {
-                self.stop_sound(ON_COMBAT_MUSIC);
-                self.stop_sound(ON_EXPLORE_MUSIC);
-            }
-        }
+            Some(MAIN | COMBAT) => Vec::new(),
+            _ => vec![DuckSound::Stop(ON_COMBAT_MUSIC), DuckSound::Stop(ON_EXPLORE_MUSIC)],
+        };
         self.track = track.map(str::to_owned);
-    }
-
-    /// `ForScript_PlaySound` (0x005BC7F0): a new instance every time, with its own ducks, even while another of the
-    /// event plays.
-    pub fn play_sound(&mut self, path: &'static str) {
-        self.instances.push((self.next, path));
-        self.next += 1;
-    }
-
-    /// `ForScript_StopSound` (0x005BA100): every instance of the event stops ([`stop_sound_matches`]).
-    pub fn stop_sound(&mut self, path: &str) {
-        self.instances.retain(|&(_, p)| !stop_sound_matches(p, path));
-    }
-
-    /// The paths of the instances playing, in the order they were played.
-    pub fn playing(&self) -> Vec<&'static str> {
-        self.instances.iter().map(|&(_, p)| p).collect()
+        sounds
     }
 }
 
@@ -114,31 +97,8 @@ impl MusicDucks {
 mod mixer_tests {
     use super::*;
     use crate::ducking::ON_DEATH;
-    use crate::event_properties::decibels_to_gain;
     use crate::mixer::slider_gain;
-    use crate::mixer::voice_category_gain;
-
-    // ApplyVolumeOptions 0x005BC347..0x005BC365 (and the same at 0x005BC449, 0x005BC716): an option's gain is its
-    // slider's, or -60 dB's (the float at 0x00AFEBBC) where its disabled byte is set, whatever the slider.
-    #[test]
-    fn apply_volume_options_takes_a_disabled_option_as_silent_whatever_its_slider() {
-        use crate::voice::options_gain;
-        assert_eq!(options_gain(true, false, 10.0), 0.0);
-        assert_eq!(options_gain(true, false, 5.0), decibels_to_gain(-60.0));
-        assert_eq!(options_gain(false, false, 5.0), slider_gain(5.0));
-        assert_eq!(options_gain(false, false, 0.01), 0.0);
-    }
-
-    // ApplyVolumeOptions sets the voice volume on `CRambient_ss`; `rat_ambient` sits under it, so its voices take
-    // that volume, while `vfxamb_combat` and `dog_ambient` take their parents' effects volume.
-    #[test]
-    fn apply_volume_options_reaches_the_categories_beneath_those_it_names() {
-        let (effects, music, dialog) = (1.0, 0.0, -1.0);
-        let of = |category| voice_category_gain(false, category, music, dialog, effects);
-        assert_eq!(of("rat_ambient"), dialog);
-        assert_eq!(of("vfxamb_combat"), effects);
-        assert_eq!(of("dog_ambient"), effects);
-    }
+    use crate::tests_support::Played;
 
     // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider at or below 0.01, or disabled: the
     // float at 0x00AFEBBC) stops every instance of OnCombatMusic and OnExploreMusic.
@@ -151,13 +111,14 @@ mod mixer_tests {
         ] {
             assert_eq!(silent, 0.0);
             let mut m = MusicDucks::default();
-            m.apply_volume_options(1.0);
-            m.play_sound(ON_COMBAT_MUSIC);
-            m.play_sound(ON_EXPLORE_MUSIC);
-            m.play_sound(ON_DEATH);
-            m.play_sound(ON_COMBAT_MUSIC);
-            m.apply_volume_options(silent);
-            assert_eq!(m.playing(), vec![ON_DEATH], "the game modes' events play on");
+            let mut p = Played::default();
+            p.apply(m.apply_volume_options(1.0));
+            p.apply([DuckSound::Play(ON_COMBAT_MUSIC)]);
+            p.apply([DuckSound::Play(ON_EXPLORE_MUSIC)]);
+            p.apply([DuckSound::Play(ON_DEATH)]);
+            p.apply([DuckSound::Play(ON_COMBAT_MUSIC)]);
+            p.apply(m.apply_volume_options(silent));
+            assert_eq!(p.playing(), vec![ON_DEATH], "the game modes' events play on");
         }
     }
 
@@ -165,13 +126,14 @@ mod mixer_tests {
     #[test]
     fn an_audible_music_option_stops_neither_ducking_event() {
         let mut m = MusicDucks::default();
-        m.apply_volume_options(1.0);
-        m.play_sound(ON_EXPLORE_MUSIC);
-        m.play_sound(ON_COMBAT_MUSIC);
+        let mut p = Played::default();
+        p.apply(m.apply_volume_options(1.0));
+        p.apply([DuckSound::Play(ON_EXPLORE_MUSIC)]);
+        p.apply([DuckSound::Play(ON_COMBAT_MUSIC)]);
         let quiet = slider_gain(0.02);
         assert!(quiet > 0.0);
-        m.apply_volume_options(quiet);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC, ON_COMBAT_MUSIC]);
+        p.apply(m.apply_volume_options(quiet));
+        assert_eq!(p.playing(), vec![ON_EXPLORE_MUSIC, ON_COMBAT_MUSIC]);
     }
 
     // With `MusicController::UpdateDucks` (0x005BCCD0): the stop leaves the controller's track as it was, so the music
@@ -179,17 +141,18 @@ mod mixer_tests {
     #[test]
     fn a_music_option_made_audible_again_plays_no_ducking_event_until_the_track_changes() {
         let mut m = MusicDucks::default();
-        m.apply_volume_options(1.0);
-        m.update_ducks(Some(MAIN), 1.0);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
-        m.apply_volume_options(0.0);
-        m.update_ducks(Some(MAIN), 0.0);
-        assert!(m.playing().is_empty());
-        m.apply_volume_options(1.0);
-        m.update_ducks(Some(MAIN), 1.0);
-        assert!(m.playing().is_empty());
-        m.update_ducks(Some(COMBAT), 1.0);
-        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+        let mut p = Played::default();
+        p.apply(m.apply_volume_options(1.0));
+        p.apply(m.update_ducks(Some(MAIN), 1.0));
+        assert_eq!(p.playing(), vec![ON_EXPLORE_MUSIC]);
+        p.apply(m.apply_volume_options(0.0));
+        p.apply(m.update_ducks(Some(MAIN), 0.0));
+        assert!(p.playing().is_empty());
+        p.apply(m.apply_volume_options(1.0));
+        p.apply(m.update_ducks(Some(MAIN), 1.0));
+        assert!(p.playing().is_empty());
+        p.apply(m.update_ducks(Some(COMBAT), 1.0));
+        assert_eq!(p.playing(), vec![ON_COMBAT_MUSIC]);
     }
 
     // 0x005BC6E1..0x005BC6F0 and 0x005BC7BF..0x005BC7D3: only a changed option acts; the same one again does nothing,
@@ -198,14 +161,15 @@ mod mixer_tests {
     #[test]
     fn the_same_music_option_applied_again_does_nothing() {
         let mut m = MusicDucks::default();
-        m.apply_volume_options(0.0);
-        m.play_sound(ON_COMBAT_MUSIC);
-        m.apply_volume_options(0.0);
-        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
-        m.apply_volume_options(1.0);
-        m.apply_volume_options(0.0);
+        let mut p = Played::default();
+        p.apply(m.apply_volume_options(0.0));
+        p.apply([DuckSound::Play(ON_COMBAT_MUSIC)]);
+        p.apply(m.apply_volume_options(0.0));
+        assert_eq!(p.playing(), vec![ON_COMBAT_MUSIC]);
+        p.apply(m.apply_volume_options(1.0));
+        p.apply(m.apply_volume_options(0.0));
         assert!(
-            m.playing().is_empty(),
+            p.playing().is_empty(),
             "silenced again after an audible option, it is a change again"
         );
     }
@@ -214,32 +178,32 @@ mod mixer_tests {
 #[cfg(test)]
 mod ducking_tests {
     use super::*;
-    use crate::ducking::ON_CUTSCENE;
     use crate::ducking::ON_DEATH;
-    use crate::tests_support::ducking_after;
+    use crate::tests_support::{Played, ducking_after};
     use paragon_types::GameMode;
 
     /// The music's ducks after these updates, from none sounding.
-    fn music_after(updates: &[(Option<&str>, f32)]) -> MusicDucks {
-        let mut m = MusicDucks::default();
+    fn music_after(updates: &[(Option<&str>, f32)]) -> (MusicDucks, Played) {
+        let (mut m, mut p) = (MusicDucks::default(), Played::default());
         for &(track, gain) in updates {
-            m.update_ducks(track, gain);
+            p.apply(m.update_ducks(track, gain));
         }
-        m
+        (m, p)
     }
 
     // 0x005BCD2F..0x005BCD45 → 0x005BCF12: no change of the track, nothing played or stopped, whatever the gain.
     #[test]
     fn an_unchanged_track_plays_and_stops_nothing() {
-        let mut m = music_after(&[(Some(MAIN), 1.0)]);
-        let before = m.instances.clone();
-        m.update_ducks(Some(MAIN), 1.0);
-        m.update_ducks(Some(MAIN), 0.0);
-        assert_eq!(m.instances, before);
+        let (mut m, mut p) = music_after(&[(Some(MAIN), 1.0)]);
+        let before = p.instances.clone();
+        p.apply(m.update_ducks(Some(MAIN), 1.0));
+        p.apply(m.update_ducks(Some(MAIN), 0.0));
+        assert_eq!(p.instances, before);
         // Nothing sounding, staying so: nothing.
         let mut m = MusicDucks::default();
-        m.update_ducks(None, 1.0);
-        assert!(m.playing().is_empty());
+        let mut p = Played::default();
+        p.apply(m.update_ducks(None, 1.0));
+        assert!(p.playing().is_empty());
     }
 
     /// `MusicController::UpdateDucks` 0x005BCCD0, a row each (the tracks sounding with the music's gain, from none,
@@ -279,171 +243,91 @@ mod ducking_tests {
             ),
         ];
         for (updates, playing) in rows {
-            assert_eq!(music_after(updates).playing(), playing, "{updates:?}");
+            assert_eq!(music_after(updates).1.playing(), playing, "{updates:?}");
         }
-        let m = music_after(&[(Some(MAIN), 0.0), (Some(MAIN), 1.0)]);
+        let (m, _) = music_after(&[(Some(MAIN), 0.0), (Some(MAIN), 1.0)]);
         assert_eq!(m.track.as_deref(), Some(MAIN));
-        assert_eq!(music_after(&[(Some(COMBAT), 1.0), (None, 0.0)]).track, None);
-        let m = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0)]);
-        assert_ne!(m.instances[0].0, m.instances[1].0);
+        assert_eq!(music_after(&[(Some(COMBAT), 1.0), (None, 0.0)]).0.track, None);
+        let (_, p) = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0)]);
+        assert_ne!(p.instances[0].0, p.instances[1].0);
     }
 
     // ForScript_PlaySound 0x005BC7F0 makes a new instance (its ducks fresh, 0x005BA530, 0x005BAC80) at each change.
     #[test]
     fn each_switch_plays_a_new_instance() {
-        let mut m = music_after(&[(Some(MAIN), 1.0)]);
-        let first = m.instances.clone();
-        m.update_ducks(Some(COMBAT), 1.0);
-        m.update_ducks(Some(MAIN), 1.0);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
-        assert_ne!(m.instances, first);
+        let (mut m, mut p) = music_after(&[(Some(MAIN), 1.0)]);
+        let first = p.instances.clone();
+        p.apply(m.update_ducks(Some(COMBAT), 1.0));
+        p.apply(m.update_ducks(Some(MAIN), 1.0));
+        assert_eq!(p.playing(), vec![ON_EXPLORE_MUSIC]);
+        assert_ne!(p.instances, first);
     }
 
-    // ForScript_StopSound 0x005BA160..0x005BA1F4: the walk covers every instance held, each that matches stopped
-    // (0x005BA1D9), so every instance of the event ends, not the first alone, and the others play on (the JZ at
-    // 0x005BA1B0).
+    // GetEventPath 0x005B6860 replaces a template after the last slash past index zero.
+    // StopByPath 0x005BA100 compares the resulting path exactly.
     #[test]
-    fn stop_sound_ends_every_instance_of_the_event_and_leaves_the_others() {
-        let mut m = MusicDucks::default();
-        m.play_sound(ON_EXPLORE_MUSIC);
-        m.play_sound(ON_COMBAT_MUSIC);
-        m.play_sound(ON_EXPLORE_MUSIC);
-        m.stop_sound(ON_EXPLORE_MUSIC);
-        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
-    }
-
-    // 0x005BA158: no instance held, or none of the name, and the walk does nothing.
-    #[test]
-    fn stop_sound_with_nothing_of_the_name_changes_nothing() {
-        let mut m = MusicDucks::default();
-        m.stop_sound(ON_DEATH);
-        assert!(m.playing().is_empty());
-        m.play_sound(ON_CUTSCENE);
-        m.stop_sound(ON_DEATH);
-        assert_eq!(m.playing(), vec![ON_CUTSCENE]);
-    }
-
-    // GetEventPath 0x005B6860, which StopByPath 0x005BA100 compares: an event of its own path goes by the path it was
-    // loaded by, whole and in its case (no sound-definition index, 0x005B68DA).
-    #[test]
-    fn get_event_path_0x005b6860_an_event_of_its_own_goes_by_its_loaded_path_whole() {
-        assert_eq!(get_event_path("GLO_GUI/Gui/click", None), "GLO_GUI/Gui/click");
-        assert!(stop_sound_matches(
-            &get_event_path("GLO_GUI/gui/click", None),
-            "GLO_GUI/gui/click"
-        ));
+    fn get_event_path_preserves_the_loaded_folder_and_case() {
+        for (loaded, line, expected) in [
+            ("GLO_GUI/Gui/click", None, "GLO_GUI/Gui/click"),
+            ("GLO_GUI/gui/click", None, "GLO_GUI/gui/click"),
+            (
+                "bhm100_jowan/vo/VOconversation",
+                Some("36667_m"),
+                "bhm100_jowan/vo/36667_m",
+            ),
+            ("click", Some("1_m"), "click"),
+            ("/click", Some("1_m"), "/click"),
+            (r"a\b\click", Some("1_m"), r"a\b\click"),
+            ("a/", Some("1_m"), "a/1_m"),
+        ] {
+            let path = get_event_path(loaded, line);
+            assert_eq!(path, expected, "{loaded}");
+            assert!(stop_sound_matches(&path, expected));
+        }
         assert!(!stop_sound_matches(
             &get_event_path("GLO_GUI/gui/click", None),
             "glo_gui/gui/click"
         ));
-    }
-
-    // GetEventPath 0x005B6860 with the content's sound-definition index set (a line played through a template): the
-    // template's name after the last slash is the line's, the folder as the template was loaded (lower case), so the
-    // line's own path in another case does not stop it.
-    #[test]
-    fn get_event_path_0x005b6860_a_template_line_goes_by_its_folder_and_its_own_name() {
-        let name = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
-        assert_eq!(name, "bhm100_jowan/vo/36667_m");
-        assert!(!stop_sound_matches(&name, "bhm100_jowan/VO/36667_m"));
-    }
-
-    // 0x005B68F7 (`JLE`): only a slash past the first character splits the path; with none the loaded path is the name
-    // whole.
-    #[test]
-    fn get_event_path_0x005b6860_with_no_slash_past_its_start_is_the_loaded_path_whole() {
-        assert_eq!(get_event_path("click", Some("1_m")), "click");
-        assert_eq!(get_event_path("/click", Some("1_m")), "/click");
-        assert_eq!(get_event_path("a\\b\\click", Some("1_m")), "a\\b\\click");
-        assert_eq!(get_event_path("a/", Some("1_m")), "a/1_m");
+        let line = get_event_path("bhm100_jowan/vo/VOconversation", Some("36667_m"));
+        assert!(!stop_sound_matches(&line, "bhm100_jowan/VO/36667_m"));
     }
 
     // 0x005BD265: the mode unchanged plays and stops nothing; the instance playing stays the same one.
     #[test]
     fn an_unchanged_mode_plays_and_stops_nothing() {
-        let mut d = ducking_after(&[GameMode::Dead]);
-        let before = d.music.instances.clone();
-        assert_eq!(d.music.playing(), vec![ON_DEATH]);
-        d.update_ducking(GameMode::Dead, None, 1.0);
-        d.update_ducking(GameMode::Dead, None, 1.0);
-        assert_eq!(d.music.instances, before);
-        let mut d = ducking_after(&[GameMode::Combat, GameMode::Combat]);
-        assert!(d.music.playing().is_empty());
-        d.update_ducking(GameMode::Combat, None, 1.0);
-        assert!(d.music.playing().is_empty());
+        let (mut d, mut p) = ducking_after(&[GameMode::Dead]);
+        let before = p.instances.clone();
+        assert_eq!(p.playing(), vec![ON_DEATH]);
+        p.apply(d.update_ducking(GameMode::Dead, None, 1.0));
+        p.apply(d.update_ducking(GameMode::Dead, None, 1.0));
+        assert_eq!(p.instances, before);
+        let (mut d, mut p) = ducking_after(&[GameMode::Combat, GameMode::Combat]);
+        assert!(p.playing().is_empty());
+        p.apply(d.update_ducking(GameMode::Combat, None, 1.0));
+        assert!(p.playing().is_empty());
     }
 
     // 0x005BD481: MusicController::UpdateDucks runs every frame, the mode changed or not, after the mode's events.
     #[test]
     fn the_music_ducks_update_every_frame_after_the_modes() {
-        let mut d = ducking_after(&[GameMode::Explore]);
-        d.update_ducking(GameMode::Explore, Some(MAIN), 1.0);
-        assert_eq!(d.music.playing(), vec![ON_EXPLORE_MUSIC]);
-        d.update_ducking(GameMode::Dead, Some(COMBAT), 1.0);
-        assert_eq!(d.music.playing(), vec![ON_DEATH, ON_COMBAT_MUSIC]);
+        let (mut d, mut p) = ducking_after(&[GameMode::Explore]);
+        p.apply(d.update_ducking(GameMode::Explore, Some(MAIN), 1.0));
+        assert_eq!(p.playing(), vec![ON_EXPLORE_MUSIC]);
+        p.apply(d.update_ducking(GameMode::Dead, Some(COMBAT), 1.0));
+        assert_eq!(p.playing(), vec![ON_DEATH, ON_COMBAT_MUSIC]);
         // A stop of a mode's event leaves the music's alone.
-        d.update_ducking(GameMode::Explore, Some(COMBAT), 1.0);
-        assert_eq!(d.music.playing(), vec![ON_COMBAT_MUSIC]);
+        p.apply(d.update_ducking(GameMode::Explore, Some(COMBAT), 1.0));
+        assert_eq!(p.playing(), vec![ON_COMBAT_MUSIC]);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::ducking::ON_DEATH;
     use crate::playback_limits::update_playback_limits;
-    use crate::sound_object::SoundObjectState;
     use crate::tests_support::at;
-    use crate::tests_support::startable;
     use paragon_math::math::Vec3;
-    use paragon_types::GameMode;
 
-    /// `ForScript_PlaySound` 0x005BC7F0 makes a new instance at each call (0x005BC83A): two plays of the same path are
-    /// two instances, each its own, both sounding.
-    #[test]
-    fn for_script_play_sound_makes_a_new_instance_every_call() {
-        let mut m = MusicDucks::default();
-        m.play_sound(ON_DEATH);
-        m.play_sound(ON_DEATH);
-        assert_eq!(m.playing(), vec![ON_DEATH, ON_DEATH]);
-        assert_ne!(m.instances[0].0, m.instances[1].0);
-    }
-
-    // 0x007C2163: an object already playing is not started again.
-    #[test]
-    fn the_sound_object_tick_does_not_restart_a_playing_object() {
-        let s = SoundObjectState {
-            playing: true,
-            ..startable()
-        };
-        assert!(!s.ai_update_plays(GameMode::Explore));
-    }
-
-    // Play 0x007C20F0 and Stop 0x007C1FF0 keep the playing flag (+0x4A1) apart from Active (+0x4A0): a script's play
-    // does not make the object active, and an active object a script stopped is started again by the tick.
-    #[test]
-    fn a_scripts_play_and_stop_move_the_playing_flag_and_never_active() {
-        let mut s = SoundObjectState::default();
-        assert!(!s.play_sound_object(), "no instance: nothing");
-        assert!(!s.playing);
-        s.set_in_world(true);
-        s.has_instance = true;
-        assert!(s.play_sound_object());
-        assert!((s.playing, s.active) == (true, false), "played but not saved as on");
-        assert!(s.stop_sound_object());
-        assert!(!s.playing);
-        s.set_active(true);
-        assert!(s.playing && s.active);
-        s.stop_sound_object();
-        assert!(
-            s.ai_update_plays(GameMode::Explore),
-            "an active sound stopped by a script is restarted"
-        );
-        s.set_active(false);
-        assert!(!s.playing && !s.active);
-    }
-
-    // A playing instance within the limit is left as it is, however far it is.
+    // UpdatePlaybackLimits 0x005BBFF0 leaves a playing instance within the limit alone, however far it is.
     #[test]
     fn a_playing_instance_within_the_limit_is_left_alone() {
         let mut group = [

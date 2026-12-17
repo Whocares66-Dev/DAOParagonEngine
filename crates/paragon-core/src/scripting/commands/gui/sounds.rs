@@ -1,6 +1,7 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume
 //! state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::audio::sound_object::ActiveOrder;
 use crate::gui::script_commands::in_players_area;
 use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
@@ -44,8 +45,7 @@ impl Functions<'_> {
     /// saved as on).
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.sound_mut(o) {
-            sound.playing = true;
+        if self.game.world.sound_mut(o).is_some_and(|s| s.play_sound_object()) {
             self.game.world.tell(SoundRequest::StartObject(o));
         }
         Ok(())
@@ -56,8 +56,7 @@ impl Functions<'_> {
     /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.sound_mut(o) {
-            sound.playing = false;
+        if self.game.world.sound_mut(o).is_some_and(|s| s.stop_sound_object()) {
             self.game.world.tell(SoundRequest::StopObject(o));
         }
         Ok(())
@@ -67,7 +66,11 @@ impl Functions<'_> {
     /// the music controller where the sound manager has one (`MusicController::SetIntensity`).
     pub(crate) fn set_music_intensity(&mut self, m: &mut Machine) -> Result<(), String> {
         let intensity = m.pop_int()?;
-        self.game.world.tell(SoundRequest::MusicIntensity(intensity as f32));
+        let order = crate::audio::music_volume_trigger::MusicStateOrder {
+            state: intensity,
+            delay_s: 0.0,
+        };
+        self.game.world.tell(SoundRequest::MusicIntensity(order));
         Ok(())
     }
 
@@ -75,32 +78,24 @@ impl Functions<'_> {
     /// 0x0067C230 and `SetActive` 0x007C2190): the tag and the int popped; each sound object of the tag in the
     /// controlled creature's area (the area's own list, whose objects its load makes: `world::area::add_sound`) given
     /// Active, any non-zero as 1, and played or stopped where that changes it; the same value again restarts nothing.
-    /// Sound objects of other areas are not touched. The playing flag goes with Active here because the audio host
-    /// makes an object's event with the object; in the exe `Play` (0x007C20F0) and `Stop` (0x007C1FF0) change the flag
-    /// only where the object has an event instance (`audio::sound_object::SoundObjectState::set_active`), so an object
-    /// whose event could not be made keeps its flag, which the host's hand-back gives this object at its next tick.
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in in_players_area(self.game.world, ObjectType::Sound, &tag) {
-            let Some(sound) = self.game.world.sound_mut(id) else {
-                continue;
-            };
-            if sound.active == active {
-                continue;
+            if let Some(order) = self.game.world.sound_mut(id).and_then(|sound| sound.set_active(active)) {
+                self.game.world.tell(match order {
+                    ActiveOrder::Play => SoundRequest::StartObject(id),
+                    ActiveOrder::Stop => SoundRequest::StopObject(id),
+                });
             }
-            (sound.active, sound.playing) = (active, active);
-            self.game
-                .world
-                .tell(SoundRequest::ActivateObject { object: id, active });
         }
         Ok(())
     }
 
     /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0): the tag and the int
     /// popped; each music-volume trigger (`CCTriggerAudioMusicVolume`) of the tag in the controlled creature's area
-    /// given the state, unchecked, as its `SetEnterState` (0x00799350) stores it; a trigger of another class is passed
-    /// over.
+    /// given the state, unchecked, as its `SetEnterState` (0x00799350) stores it, which with the controlled creature
+    /// inside asks the music for it at once (its `OnEnter`); a trigger of another class is passed over.
     pub(crate) fn set_music_volume_state_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
@@ -108,10 +103,9 @@ impl Functions<'_> {
             let Some(TriggerClass::MusicVolume(music)) = self.game.world.trigger_mut(id).map(|t| &mut t.class) else {
                 continue;
             };
-            music.enter_state = state;
-            self.game
-                .world
-                .tell(SoundRequest::MusicVolumeState { trigger: id, state });
+            if let Some(order) = music.set_state(state) {
+                self.game.world.tell(SoundRequest::MusicIntensity(order));
+            }
         }
         Ok(())
     }
@@ -125,8 +119,14 @@ impl Functions<'_> {
         let entry = m.pop_int()?;
         let probability = opt_float(m, args, 3, 0.0)?;
         if self.is_creature(o) {
+            let set = self
+                .game
+                .world
+                .creature(o)
+                .map_or_else(String::new, |c| c.voice.sound_set.clone());
             self.game.world.tell(SoundRequest::SoundSet {
                 creature: o,
+                set,
                 entry,
                 probability,
                 force: false,
@@ -183,6 +183,8 @@ mod tests {
     fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
         let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
         let sound = world.sound_mut(o).unwrap();
+        sound.set_in_world(true);
+        sound.has_instance = true;
         (sound.active, sound.playing) = (active, active);
         o
     }
@@ -228,13 +230,7 @@ mod tests {
             let fire = sound_in(&mut world, area, "fire", false);
             run_script(&mut world, activate(n, "fire")).unwrap();
             assert_eq!(flags(&world, fire), (true, true), "{n}");
-            assert_eq!(
-                world.told::<SoundRequest>(),
-                [SoundRequest::ActivateObject {
-                    object: fire,
-                    active: true
-                }]
-            );
+            assert_eq!(world.told::<SoundRequest>(), [SoundRequest::StartObject(fire)]);
         }
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
@@ -266,13 +262,7 @@ mod tests {
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert_eq!(flags(&world, here), (false, false));
         assert_eq!(flags(&world, away), (true, true));
-        assert_eq!(
-            world.told::<SoundRequest>(),
-            [SoundRequest::ActivateObject {
-                object: here,
-                active: false
-            }]
-        );
+        assert_eq!(world.told::<SoundRequest>(), [SoundRequest::StopObject(here)]);
     }
 
     /// The tag is compared exactly (0x004C0DE0 at 0x0067C2A4): case and the whole string count; every match is set.
@@ -290,7 +280,7 @@ mod tests {
             assert_eq!(flags(&world, o), (true, true), "{o}");
         }
         let asked = asked(&world, |r| match r {
-            SoundRequest::ActivateObject { object, active: false } => Some(*object),
+            SoundRequest::StopObject(object) => Some(*object),
             _ => None,
         });
         assert_eq!(asked, [a.min(b), a.max(b)]);
@@ -321,8 +311,22 @@ mod tests {
         assert_eq!(flags(&world, fire), (false, false));
         assert_eq!(
             world.told::<SoundRequest>(),
-            [true, false].map(|active| SoundRequest::ActivateObject { object: fire, active })
+            [SoundRequest::StartObject(fire), SoundRequest::StopObject(fire)]
         );
+    }
+
+    /// SetActive (0x007C2190) stores the change even when Play or Stop finds no instance (0x007C23D0).
+    #[test]
+    fn activation_without_a_resolved_event_changes_only_active() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", false);
+        world.sound_mut(fire).unwrap().has_instance = false;
+        run_script(&mut world, activate(1, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (true, false));
+        world.sound_mut(fire).unwrap().playing = true;
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (false, true));
+        assert!(world.told::<SoundRequest>().is_empty());
     }
 
     /// The same value is nothing (`JZ` 0x007C21B3): no restart, no request, the playing flag as it was. An object given
@@ -365,13 +369,23 @@ mod tests {
         }
     }
 
-    /// A music-volume trigger of `tag` in `area` (the class the area's load makes it), its enter state `state`.
+    /// A music-volume trigger of `tag` in `area` (the class the area's load makes it), its enter state `state`, the
+    /// controlled creature inside it.
     fn music_trigger(world: &mut World, area: u32, tag: &str, state: i32) -> u32 {
         let o = world.add(ObjectType::Trigger, tag, tag, area, Vec3::ZERO);
         let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
-        trigger.class = TriggerClass::MusicVolume(MusicVolume { enter_state: state });
+        trigger.class = TriggerClass::MusicVolume(MusicVolume {
+            enter_state: state,
+            inside: true,
+            ..MusicVolume::default()
+        });
         world.insert_part(o, trigger);
         o
+    }
+
+    /// The music asked for `state` at once, as a held trigger's enter (no delay here) and SetMusicIntensity ask it.
+    fn order(state: i32) -> crate::audio::music_volume_trigger::MusicStateOrder {
+        crate::audio::music_volume_trigger::MusicStateOrder { state, delay_s: 0.0 }
     }
 
     /// A music-volume trigger's enter state; none for an object of any other class.
@@ -425,13 +439,7 @@ mod tests {
             (enter_state(&world, here), enter_state(&world, away)),
             (Some(4), Some(1))
         );
-        assert_eq!(
-            world.told::<SoundRequest>(),
-            [SoundRequest::MusicVolumeState {
-                trigger: here,
-                state: 4
-            }]
-        );
+        assert_eq!(world.told::<SoundRequest>(), [SoundRequest::MusicIntensity(order(4))]);
     }
 
     /// Music-volume triggers alone (slot +0x1DC's cast, 0x0067C357): a plain trigger and other kinds of the tag stay.
@@ -459,11 +467,13 @@ mod tests {
         for o in others {
             assert_eq!(enter_state(&world, o), Some(1), "{o}");
         }
-        let asked = asked(&world, |r| match r {
-            SoundRequest::MusicVolumeState { trigger, state: 4 } => Some(*trigger),
-            _ => None,
-        });
-        assert_eq!(asked, [a.min(b), a.max(b)]);
+        assert_eq!(
+            world.told::<SoundRequest>(),
+            [
+                SoundRequest::MusicIntensity(order(4)),
+                SoundRequest::MusicIntensity(order(4))
+            ]
+        );
     }
 
     /// The state is stored as popped, unchecked (0x0079935B): negatives and large values, and the same value again,
@@ -477,7 +487,7 @@ mod tests {
             assert_eq!(enter_state(&world, t), Some(n));
             assert_eq!(
                 world.told::<SoundRequest>(),
-                [SoundRequest::MusicVolumeState { trigger: t, state: n }],
+                [SoundRequest::MusicIntensity(order(n))],
                 "{n}"
             );
         }
@@ -551,7 +561,7 @@ mod tests {
             world.told::<SoundRequest>(),
             [
                 SoundRequest::Stop { event: "a".into() },
-                SoundRequest::MusicIntensity(3.0),
+                SoundRequest::MusicIntensity(order(3)),
                 SoundRequest::Stop { event: "b".into() },
                 SoundRequest::Stop { event: "a".into() },
             ]

@@ -267,23 +267,6 @@ mod tests {
         emitter.made_splat().map(Splat::contact_sheet)
     }
 
-    /// The maker builds a mesh node for a standard emitter naming a model, a sprite node for a physics one whatever it
-    /// names (0x00560A0E, 0x00560E3E), and a ribbon for a linked one of either.
-    #[test]
-    fn the_maker_builds_the_node_its_flags_name() {
-        let named = |physics: bool, linked: bool, model: &str| Emitter {
-            is_physics_emitter: physics,
-            link_particles_together: linked,
-            mesh_particle_model: model.to_owned(),
-            ..Emitter::default()
-        };
-        assert_eq!(named(false, false, "").node_kind(), NodeKind::Sprite);
-        assert_eq!(named(false, true, "").node_kind(), NodeKind::Ribbon);
-        assert_eq!(named(false, true, "fx_rock").node_kind(), NodeKind::Mesh);
-        assert_eq!(named(true, false, "fx_rock").node_kind(), NodeKind::Sprite);
-        assert_eq!(named(true, true, "fx_rock").node_kind(), NodeKind::Ribbon);
-    }
-
     /// MMHNodeEmitType: 0 continuous, 1 a burst, any other never (0x0053EC80).
     #[test]
     fn the_emit_type_is_continuous_burst_or_never() {

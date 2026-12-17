@@ -73,12 +73,14 @@ pub(crate) fn tell(
             .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
         let world = paragon_core::world::World::from_ecs(world);
-        crate::ui::saves::choose_hero_and_refresh_saves(&tree, world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
+        let mut t = tree.lock();
+        let (hero, list) = crate::ui::saves::party_listing(&t, world, &install.0, &talks);
+        t.saves.choose_hero_and_refresh_saves(hero, list); // CALL 0x006D15D0 at 0x0076E239
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
             if interface.captured_on_death { "" } else { "not " },
             hint,
-            tree.lock().saves.files.len()
+            t.saves.files.len()
         );
         steps.push(DeathStep::Enter { hint });
     }

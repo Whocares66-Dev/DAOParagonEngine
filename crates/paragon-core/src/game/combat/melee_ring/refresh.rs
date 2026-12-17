@@ -192,8 +192,9 @@ fn perceived_bodies<'a>(
         })
 }
 
-/// `MeleeRings::ClearBody` (0x007CBC50): `who` taken off every ring of `owner`, as `UpdatePerception` (0x006B89B0, at
-/// 0x006B8BF6) does for each creature it loses: until then a body keeps the places it was last marked on.
+/// Part of `MeleeRings::ClearBody` (0x007CBC50) (the owner's rings found): `who` taken off every ring of `owner`, as
+/// `UpdatePerception` (0x006B89B0, at 0x006B8BF6) does for each creature it loses: until then a body keeps the places
+/// it was last marked on.
 pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
     if let Some(rings) = rings_of_mut(world, owner) {
         rings.clear_body(who);

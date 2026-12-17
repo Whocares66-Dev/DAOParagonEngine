@@ -39,9 +39,6 @@ const PRACTICAL_SHADOW_HYSTERESIS: f32 = 1.25;
 const PRACTICAL_SHADOW_MATCH_DIST_SQ: f32 = 0.35 * 0.35;
 /// Unified 3-cascade reaches in metres (~1.6 cm/texel near, ~4.8 cm/texel mid, up to 105 m outdoor coverage).
 pub const CASCADE_BOUNDS: [f32; 3] = [14.0, 42.0, 105.0];
-/// Vanilla-mode 2-cascade reaches in metres (matching DAO's 2 character shadow partitions when
-/// `GraphicsEnhancements::realtime_shadows` is unchecked).
-const VANILLA_CASCADE_BOUNDS: [f32; 2] = [CASCADE_BOUNDS[0], CASCADE_BOUNDS[1]];
 /// Overlap fraction between adjacent cascades for smooth cross-fade in `dao_shadow.wesl`.
 pub const CASCADE_OVERLAP: f32 = 0.15;
 /// Maximum cascade shift (metres) when zoomed out into tactical camera (`SplitBlend`).
@@ -74,6 +71,7 @@ pub(crate) fn register(app: &mut App) {
     .add_systems(Startup, (read_quality, load_library).chain())
     .init_resource::<Reach>()
     .init_resource::<SplitBlend>()
+    .init_resource::<crate::camera::projection::SceneClip>()
     .add_systems(
         PostUpdate,
         (
@@ -327,7 +325,7 @@ fn steer_sun(
     parents: Query<&GlobalTransform, Without<VanillaSun>>,
 ) {
     let Some(lights) = lights else { return };
-    if crate::movement::ground::walk_scene().is_none_or(|g| g.chunked()) {
+    if crate::movement::ground::current().is_none_or(|g| g.chunked()) {
         return;
     }
     let going = lights.scene.manager.shadow_direction().glam();
@@ -739,7 +737,7 @@ pub struct Reach(pub ShadowReach);
 /// expanding smoothly when zoomed out into tactical view (`blend > SPLIT_BLEND_FROM`) and honoring
 /// any larger cutscene range override `override_far`.
 pub(crate) fn cascade_bounds_for(base_bounds: [f32; 3], blend: f32, override_far: f32) -> [f32; 3] {
-    let from = SPLIT_BLEND_FROM as f32;
+    let from = SPLIT_BLEND_FROM;
     let shift = if blend > from {
         ((blend - from) / (1.0 - from)).clamp(0.0, 1.0) * TACTICAL_SHIFT_MAX
     } else {
@@ -751,12 +749,16 @@ pub(crate) fn cascade_bounds_for(base_bounds: [f32; 3], blend: f32, override_far
     bounds
 }
 
-/// Updates the 3 cascade bounds each frame for LOD draw distance (`GraphicsEnhancements::lod`),
-/// tactical camera zoom (`SplitBlend`), and cutscene range overrides (`Reach`).
+/// Updates the cascade bounds each frame (`ShadowMaps::Update` 0x00453900, core's `update_frame`): vanilla's two
+/// maps end where the frame's slices do, the near map at the near reach and the far map at the far reach, both widened
+/// as the tactical camera zooms out (`SplitBlend`) and the far taking a cutscene's range from the next frame (`Reach`).
+/// Improvement over the exe (A55, the Real-time shadows option, on by default): Paragon's real-time cascades come from
+/// `GraphicsEnhancements::lod`, widened in their own way, their last reaching at least as far as vanilla's far map.
 fn far_reach(
     quality: Res<Quality>,
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     blend: Res<SplitBlend>,
+    clip: Res<crate::camera::projection::SceneClip>,
     mut reach: ResMut<Reach>,
     mut far_writes_taken: Local<u32>,
     mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
@@ -767,7 +769,11 @@ fn far_reach(
         reach.0.set_detail_far(reaches.1);
     }
     let (level_near, _) = reaches;
-    let Some(override_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
+    let Some([(_, near_end), (_, far_end)]) =
+        reach
+            .0
+            .update_frame(level_near, quality.0.enabled(), blend.0, (clip.near, clip.far))
+    else {
         return;
     };
     let realtime = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
@@ -775,13 +781,9 @@ fn far_reach(
         let base_bounds = enhancements
             .as_deref()
             .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
-        cascade_bounds_for(base_bounds, blend.0, override_far).to_vec()
+        cascade_bounds_for(base_bounds, blend.0, far_end).to_vec()
     } else {
-        let mut b = VANILLA_CASCADE_BOUNDS.to_vec();
-        if let Some(last) = b.last_mut() {
-            *last = last.max(override_far);
-        }
-        b
+        vec![near_end, far_end]
     };
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 {
@@ -808,14 +810,10 @@ fn apply(
     let enabled = quality.0.maps().is_some();
     let realtime = enhancements.as_deref().is_none_or(|e| e.realtime_shadows);
     let settings_changed = quality.is_changed() || enhancements.as_ref().is_some_and(DetectChanges::is_changed);
-    let target_bounds: Vec<f32> = if realtime {
-        enhancements
-            .as_deref()
-            .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds())
-            .to_vec()
-    } else {
-        VANILLA_CASCADE_BOUNDS.to_vec()
-    };
+    // Vanilla's two maps take their bounds from the frame's slices (`far_reach`).
+    let target_bounds = enhancements
+        .as_deref()
+        .map_or(CASCADE_BOUNDS, |e| e.lod_distance.shadow_cascade_bounds());
     for (mut sun, mut cascades, vanilla) in &mut suns {
         if vanilla.is_added() || settings_changed {
             if sun.shadow_maps_enabled != enabled {
@@ -828,7 +826,7 @@ fn apply(
             if sun.affects_lightmapped_mesh_diffuse != realtime {
                 sun.affects_lightmapped_mesh_diffuse = realtime;
             }
-            if enabled {
+            if enabled && realtime {
                 if cascades.bounds[..] != target_bounds[..] {
                     cascades.bounds.clear();
                     cascades.bounds.extend_from_slice(&target_bounds);

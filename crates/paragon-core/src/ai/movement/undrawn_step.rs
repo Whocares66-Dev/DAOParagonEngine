@@ -12,12 +12,11 @@
 //!
 //! What happens, in order ([`MovementController::update_undrawn`]): the controller's one update
 //! ([`MovementController::update`], [`super::frame_update`]) with no movement animation:
-//! 1. a controller given a way and not yet moving sets off;
-//! 2. the frame's step, the one a drawn creature takes too ([`MovementController::step_frame`]): nothing for a
+//! 1. the frame's step, the one a drawn creature takes too ([`MovementController::step_frame`]): nothing for a
 //!    controller with no state, which says so; else the speed, one step along the path or the driven direction, the
 //!    stop at the path's end, the turn toward the way, the move target or the facing asked;
-//! 3. the creature takes the frame's facing;
-//! 4. the ends: with no clip to wait for, a stop is over in the update that began it, and a standing turn once the
+//! 2. the creature takes the frame's facing;
+//! 3. the ends: with no clip to wait for, a stop is over in the update that began it, and a standing turn once the
 //!    creature faces the way asked.
 //!
 //! The creature is put at the frame's place only where the controller had a state to step.
@@ -61,8 +60,7 @@ impl<N> MovementController<N> {
     /// the byte +0x74 clear). Whether the controller had a state to update: the answer the caller places the
     /// creature by.
     ///
-    /// A way given and not yet set off sets off first: the exe's move update sets the moving state itself before it
-    /// makes the frame (`SetMoving`, 0x007A93D0), where ours leaves it to whichever update steps the controller.
+    /// MoveUpdate sets the moving state before making the frame (`SetMoving`, 0x007A93D0).
     pub fn update_undrawn(&mut self, undrawn: &mut UndrawnFrame<'_>) -> bool {
         let mut frame = Frame {
             ms: undrawn.ms,

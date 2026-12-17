@@ -28,8 +28,8 @@ pub struct Handover {
     pub left: LeftFade,
 }
 
-/// `MovementAnimController::PlayTransition` (0x00A6A300) once its clip plays (0x00A6A39A on): how the tree is handed
-/// from the animation that was current (`current`, AnimBase +0x13C) to the transition clip, by the weight
+/// Part of `MovementAnimController::PlayTransition` (0x00A6A300): once its clip plays (0x00A6A39A on), how the tree is
+/// handed from the animation that was current (`current`, AnimBase +0x13C) to the transition clip, by the weight
 /// (`next_weight`, `AnimBase::GetWeightById` 0x00A5F810 at 0x00A6A3A9) of the next animation (`next`, +0x140, read at
 /// 0x00A6A3A0).
 ///
@@ -110,7 +110,7 @@ pub struct LoopWeights {
     pub backward: f32,
 }
 
-/// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 (`MvmtSetTransition`): whether the row the event's text
+/// Part of `MovementAnimController::OnAnimEvent` (0x00A6BFA0), case 0x19 (`MvmtSetTransition`): whether the row the event's text
 /// names (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it (`GetAnimId` 0x005CB780
 /// of the event's clip name, +0x18; `raising`):
 /// - one of [`RUN_LOOP_ROWS`] (`VectorContains` 0x008663A0 at 0x00A6C0FF): only in the anim controller's mode 2 (+0x54,

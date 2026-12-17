@@ -1,324 +1,386 @@
+//! The add-in manager's records as the install reads them: the profile's AddIns.xml found (with Paragon's fallbacks),
+//! each item made a record (`AddInsManager::ToAddInRecord` 0x005F3AB0), its folder looked for (`FindAddInFolder`
+//! 0x005F0A90), and the manager's load rules ([`load_add_ins`], 0x005FA760) run over them. The install index
+//! mounts from these records and paragon-data's content screens show them: one load for both.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 
-use paragon_formats::{addins, xml};
+use paragon_formats::addins::{self, AddInItem, AddInRecord, DEFAULT_IMAGE, is_complete, to_add_in_record};
+use paragon_formats::xml;
+use paragon_math::parse::wcstod_f32;
 
 use super::paths::{find_ci, folders_sorted};
 
-/// An add-in or offer record parsed from `AddIns.xml` or `offers.xml`.
+/// An offer of `offers.xml` as the install mounts it: its UID, the module it extends and its priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddInEntry {
-    /// Unique identifier (`UID` attribute, e.g. `"DAO_PRC_CP_1"`).
+pub(crate) struct OfferEntry {
     pub uid: String,
-    /// Record name (`Name` attribute, e.g. `"PRC_CP1_Cailan"`).
-    pub name: String,
-    /// `<Title DefaultText="...">`.
-    pub title: String,
-    /// `<Title>` localized slots in [`addins::TITLE_LANGUAGES`] order.
-    pub titles: [String; 10],
-    /// Module extended (`ExtendedModuleUID`, e.g. `"Single Player"`).
     pub extends: String,
-    /// `<Type>` element value (0 when absent: 1 = standalone campaign, 2 = content add-in).
-    pub kind: i32,
-    /// `Priority` attribute, if present.
-    pub priority: Option<i32>,
-    /// `Enabled` attribute, if present (`None` for offers).
-    pub enabled: Option<bool>,
-    /// `State` attribute, if present.
-    pub state: Option<i32>,
-    /// `BioWare` attribute.
-    pub bioware: bool,
-    /// Source selected at discovery for both placement and authorization.
-    pub source: Option<u32>,
+    pub priority: i32,
 }
 
-impl AddInEntry {
-    fn priority(&self) -> i32 {
-        self.priority.unwrap_or(-1)
-    }
+/// The image's two extensions `ResolveAddInImageName` (0x005F1350) tries, in order.
+const IMAGE_EXTENSIONS: [&str; 2] = [".dds", ".png"];
 
-    /// LoadAddIns rejects the unset priority before mounting an enabled add-in.
-    pub(super) fn active(&self) -> bool {
-        self.enabled == Some(true) && self.priority() != -1
-    }
+/// The file version of the exe Paragon is (`PlatformWin32::GetExecutableVersion` 0x004142C0: the version resource's
+/// FileVersion of DAOrigins.exe, the GOG build 1.05.13263.0; its build number is `BUILD_VERSION`'s, 0x33CF).
+pub const EXECUTABLE_VERSION: &str = "1.05.13263.0";
 
-    /// Returns the add-in's title in `locale` matching `AddInRecord::GetLocalizedText` (0x005EDEE0) /
-    /// DAOLib's `TitleIn`: ASCII-lowercases `locale`, takes the matching language slot or `"en-us"` for an
-    /// unknown locale, never falls back to `DefaultText`, and returns `""` when that slot is empty.
-    pub(crate) fn title_in(&self, locale: &str) -> &str {
-        let slot = addins::TITLE_LANGUAGES
-            .iter()
-            .position(|lang| lang.eq_ignore_ascii_case(locale))
-            .unwrap_or(0);
-        &self.titles[slot]
-    }
+/// What `AddInsManager::FindAddInFolder` (0x005F0A90) finds of an add-in's folder, under the profile's `AddIns\` (the
+/// `ADDINS` alias) and then the install's (`BUILD_ADDINS`): none, a folder with nothing in it, or a folder with
+/// something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddInFolder {
+    Missing,
+    Empty,
+    HasFiles,
 }
 
-// ---------------------------------------------------------------------------
-// MSVC 2005 std::sort (AddInOrder.h) for exact add-in / offer priority slots
-// ---------------------------------------------------------------------------
-
-pub(super) fn slots(items: &[AddInEntry], enabled_only: bool) -> HashMap<String, i32> {
-    let order = addin_order(items, enabled_only);
-    let mut map = HashMap::with_capacity(order.len());
-    for (slot, idx) in order.into_iter().enumerate() {
-        map.entry(items[idx].uid.to_ascii_lowercase()).or_insert(slot as i32);
-    }
-    map
-}
-
-pub(super) fn addin_order(items: &[AddInEntry], enabled_only: bool) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..items.len())
-        .rev()
-        .filter(|&i| !enabled_only || items[i].active())
+/// `AddInsManager::LoadAddIns` (0x005FA760) keeps records in priority order, given whether the
+/// entry was complete ([`is_complete`]) and its folder:
+/// - `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record of the list; one
+///   whose folder holds nothing is kept disabled; `authorized` says whether the offer manager's entitlements name its
+///   UID (the loop at 0x005FA650, case aside);
+/// - the list sorted by priority (`std::sort` with `AddInRecordPriorityLess`, the exe's MSVC sort: equal priorities
+///   keep the order that sort leaves them in);
+/// - from the last record to the first, its image resolved (`ResolveAddInImageName` 0x005F1350: `has_resource` of the
+///   image with each of [`IMAGE_EXTENSIONS`], else [`DEFAULT_IMAGE`]) and its game version checked against
+///   `executable_version` ([`check_game_version`]), a record that fails it disabled.
+pub fn load_add_ins(
+    entries: impl IntoIterator<Item = (AddInRecord, bool, AddInFolder)>,
+    authorized: impl Fn(&str) -> bool,
+    executable_version: &str,
+    has_resource: impl Fn(&str) -> bool,
+) -> Vec<AddInRecord> {
+    let kept: Vec<AddInRecord> = entries
+        .into_iter()
+        .filter(|(_, complete, folder)| *complete && *folder != AddInFolder::Missing)
+        .map(|(mut record, _, folder)| {
+            if folder == AddInFolder::Empty {
+                record.enabled = false;
+            }
+            if authorized(&record.uid) {
+                record.authorized = true;
+            }
+            record
+        })
         .collect();
-    let mut sorter = Vc8Sorter {
-        a: &mut order,
-        less: |a: usize, b: usize| items[a].priority() > items[b].priority(),
-    };
-    sorter.sort();
+    let mut order: Vec<usize> = (0..kept.len()).collect();
+    paragon_math::msvc_sort::sort(&mut order, |a, b| kept[*a].priority < kept[*b].priority);
+    let mut records: Vec<AddInRecord> = order.into_iter().map(|i| kept[i].clone()).collect();
+    for record in records.iter_mut().rev() {
+        resolve_content_image(&mut record.image, &has_resource);
+        record.meets_requirements = check_game_version(&record.game_version, executable_version);
+        if !record.meets_requirements {
+            record.enabled = false;
+        }
+    }
+    records
+}
+
+/// The image lookup shared by installed add-ins and offers (0x005F1350 and 0x0049A7C0).
+pub fn resolve_content_image(image: &mut String, has_resource: impl Fn(&str) -> bool) {
+    if image.is_empty()
+        || !IMAGE_EXTENSIONS
+            .iter()
+            .any(|ext| has_resource(&format!("{image}{ext}")))
+    {
+        DEFAULT_IMAGE.clone_into(image);
+    }
+}
+
+/// `AddInRecord::CheckGameVersion` (0x005EDDE0): the version the add-in needs (`WideToFloat`, a float) is at most the
+/// exe's, taken to its second point ("1.05.13263.0" is 1.05; `find` of '.' twice and `Left`) and read the same way.
+pub fn check_game_version(needed: &str, executable_version: &str) -> bool {
+    let second_point = executable_version
+        .find('.')
+        .and_then(|first| executable_version[first + 1..].find('.').map(|at| first + 1 + at))
+        .unwrap_or(executable_version.len());
+    wcstod_f32(needed) <= wcstod_f32(&executable_version[..second_point])
+}
+
+/// The type of an add-in of content (`AddInRecord::addInType` 1; 2 is a campaign of its own).
+pub const CONTENT_ADD_IN: i32 = 1;
+
+/// `AddInsManager::CollectEnabledAddInNames` (0x005F33F0) as `CCModule::PreloadCifResources` (0x00602780) calls it,
+/// with `decorate` 1 (its one caller): the UID of each record, in the records' order, that is enabled, of type
+/// [`CONTENT_ADD_IN`], and extends `module` (its module and `module` compared after `ToLowerAscii`), lowered and with
+/// its spaces taken out; an empty UID is left out.
+pub fn collect_enabled_add_in_names(records: &[AddInRecord], module: &str) -> Vec<String> {
+    let module = module.to_ascii_lowercase();
+    records
+        .iter()
+        .filter(|r| r.enabled && r.kind == CONTENT_ADD_IN && r.module.to_ascii_lowercase() == module)
+        .map(|r| r.uid.to_ascii_lowercase().replace(' ', ""))
+        .filter(|uid| !uid.is_empty())
+        .collect()
+}
+
+/// `AddInsManager::FindAddInFolder` (0x005F0A90): the add-in's folder under the profile's `AddIns\` first, then under
+/// the install's: found with something in it in either, found empty, or in neither. A folder found empty in the
+/// profile's still has the install's looked at.
+pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path, uid: &str) -> AddInFolder {
+    let mut found = AddInFolder::Missing;
+    for root in profile_add_ins.into_iter().chain([install_add_ins]) {
+        let folder = find_ci(root, uid);
+        if !folder.is_dir() {
+            continue;
+        }
+        if fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some()) {
+            return AddInFolder::HasFiles;
+        }
+        found = AddInFolder::Empty;
+    }
+    found
+}
+
+/// The items the add-in manager loads, read in `locale`: the profile's `Settings/AddIns.xml` (`LoadAddIns` 0x005FA760
+/// opens `OPTIONS` + "AddIns.xml" and keeps no item where its first element is not `AddInsList`).
+///
+/// Improvement over the exe: where the profile has no AddIns.xml (a player on macOS or Linux, or one whose Windows
+/// Documents folder was never set up by the installer), the install's own `__support/userdocs/AddIns.xml` (the file
+/// GOG's installer copies into the profile) is read instead, and where there is none either, each installed add-in
+/// folder's `manifest.xml` (the profile's `AddIns/` first, then the install's), so the DLC the install holds is still
+/// found. The exe creates an empty list there (`CreateDefaultAddInsXml` 0x005F16C0). Every item found this way goes
+/// through the same record making and load rules as one of the profile's list.
+pub fn add_in_items(game: &Path, documents: Option<&Path>, locale: &str) -> Vec<AddInItem> {
+    if let Some(bytes) = settings_file(game, documents, "AddIns.xml") {
+        return addins::read(&bytes, locale).unwrap_or_default();
+    }
+    let profile_add_ins = documents.map(|docs| find_ci(docs, "AddIns"));
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for root in profile_add_ins.into_iter().chain([find_ci(game, "Addins")]) {
+        for (_, folder) in folders_sorted(&root) {
+            let Ok(bytes) = fs::read(find_ci(&folder, "manifest.xml")) else {
+                continue;
+            };
+            for item in addins::read_manifest(&bytes, locale).unwrap_or_default() {
+                let key = item.uid.trim().to_ascii_lowercase();
+                if !key.is_empty() && seen.insert(key) {
+                    items.push(item);
+                }
+            }
+        }
+    }
+    items
+}
+
+/// Part of `AddInsManager::LoadAddIns` (0x005FA760): the items made records, each kept or not by its completeness
+/// (`IsComplete` 0x005EE150) and its folder (`AddParsedEntry` 0x005FA590 asks `FindAddInFolder` only of a complete
+/// entry, by its UID as read), authorized where `authorized` says, and the load's end (sort, image, game version) run
+/// with `has_resource`: paragon-math's `load_add_ins`.
+pub fn add_in_records(
+    items: &[AddInItem],
+    release_date: impl Fn(&str) -> Option<String>,
+    folder: impl Fn(&str) -> AddInFolder,
+    authorized: impl Fn(&str) -> bool,
+    has_resource: impl Fn(&str) -> bool,
+) -> Vec<AddInRecord> {
+    let entries: Vec<(AddInRecord, bool, AddInFolder)> = items
+        .iter()
+        .map(|item| {
+            let complete = is_complete(&item.uid, &item.kind, item.priority);
+            let found = if complete {
+                folder(&item.uid)
+            } else {
+                AddInFolder::Missing
+            };
+            (to_add_in_record(item, &release_date), complete, found)
+        })
+        .collect();
+    load_add_ins(entries, authorized, EXECUTABLE_VERSION, has_resource)
+}
+
+/// A settings file of the profile (`Settings/<name>`), else the install's `__support/userdocs/<name>` (see
+/// [`add_in_items`]).
+pub(super) fn settings_file(game: &Path, documents: Option<&Path>, name: &str) -> Option<Vec<u8>> {
+    let profile = documents.map(|docs| find_ci(&find_ci(docs, "Settings"), name));
+    let userdocs = find_ci(&find_ci(&find_ci(game, "__support"), "userdocs"), name);
+    profile
+        .into_iter()
+        .chain([userdocs])
+        .find(|path| path.is_file())
+        .and_then(|path| fs::read(path).ok())
+}
+
+/// The mount slot of each enabled record: `MountResources` (0x005EF460) and `ApplyChanges` (0x005F4610) walk the
+/// records from the last, taking 9000 − 7*slot* as they go past every record, enabled or not.
+pub(super) fn add_in_slots(records: &[AddInRecord]) -> HashMap<String, i32> {
+    records
+        .iter()
+        .rev()
+        .enumerate()
+        .filter(|(_, record)| record.enabled)
+        .map(|(slot, record)| (record.uid.to_ascii_lowercase(), slot as i32))
+        .collect()
+}
+
+/// The offers in the order they are mounted (`OfferManager::LoadOffers` 0x004A3D40 sorts them by priority with the
+/// exe's MSVC sort; mounted from the last).
+pub(super) fn offer_order(offers: &[OfferEntry]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..offers.len()).collect();
+    paragon_math::msvc_sort::sort(&mut order, |a, b| offers[*a].priority < offers[*b].priority);
+    order.reverse();
     order
 }
 
-struct Vc8Sorter<'a, F> {
-    a: &'a mut [usize],
-    less: F,
-}
-
-impl<F: Fn(usize, usize) -> bool> Vc8Sorter<'_, F> {
-    const INSERTION_MOST: usize = 32;
-    const NINTHER_PAST: usize = 40;
-
-    fn sort(&mut self) {
-        let len = self.a.len();
-        self.range(0, len, len);
-    }
-
-    fn less_at(&self, i: usize, j: usize) -> bool {
-        (self.less)(self.a[i], self.a[j])
-    }
-
-    fn equal(&self, i: usize, j: usize) -> bool {
-        !self.less_at(i, j) && !self.less_at(j, i)
-    }
-
-    fn median3(&mut self, first: usize, mid: usize, last: usize) {
-        if self.less_at(mid, first) {
-            self.a.swap(mid, first);
-        }
-        if self.less_at(last, mid) {
-            self.a.swap(last, mid);
-        }
-        if self.less_at(mid, first) {
-            self.a.swap(mid, first);
-        }
-    }
-
-    fn median(&mut self, first: usize, mid: usize, last: usize) {
-        if Self::NINTHER_PAST < last - first {
-            let step = (last - first + 1) / 8;
-            self.median3(first, first + step, first + 2 * step);
-            self.median3(mid - step, mid, mid + step);
-            self.median3(last - 2 * step, last - step, last);
-            self.median3(first + step, mid, last - step);
-        } else {
-            self.median3(first, mid, last);
-        }
-    }
-
-    fn partition(&mut self, first: usize, last: usize) -> (usize, usize) {
-        let mid = first + (last - first) / 2;
-        self.median(first, mid, last - 1);
-        let mut p_first = mid;
-        let mut p_last = mid + 1;
-        while first < p_first && self.equal(p_first - 1, p_first) {
-            p_first -= 1;
-        }
-        while p_last < last && self.equal(p_last, p_first) {
-            p_last += 1;
-        }
-        let mut g_first = p_last;
-        let mut g_last = p_first;
-        loop {
-            while g_first < last {
-                if self.less_at(p_first, g_first) {
-                    g_first += 1;
-                } else if self.less_at(g_first, p_first) {
-                    break;
-                } else {
-                    self.a.swap(p_last, g_first);
-                    p_last += 1;
-                    g_first += 1;
-                }
-            }
-            while first < g_last {
-                if self.less_at(g_last - 1, p_first) {
-                    g_last -= 1;
-                } else if self.less_at(p_first, g_last - 1) {
-                    break;
-                } else {
-                    p_first -= 1;
-                    g_last -= 1;
-                    self.a.swap(p_first, g_last);
-                }
-            }
-            if g_last == first && g_first == last {
-                return (p_first, p_last);
-            }
-            if g_last == first {
-                if p_last != g_first {
-                    self.a.swap(p_first, p_last);
-                }
-                p_last += 1;
-                self.a.swap(p_first, g_first);
-                p_first += 1;
-                g_first += 1;
-            } else if g_first == last {
-                g_last -= 1;
-                p_first -= 1;
-                if g_last != p_first {
-                    self.a.swap(g_last, p_first);
-                }
-                p_last -= 1;
-                self.a.swap(p_first, p_last);
-            } else {
-                g_last -= 1;
-                self.a.swap(g_first, g_last);
-                g_first += 1;
-            }
-        }
-    }
-
-    fn insertion(&mut self, first: usize, last: usize) {
-        for next in (first + 1)..last {
-            let value = self.a[next];
-            let mut at = next;
-            if (self.less)(value, self.a[first]) {
-                while at > first {
-                    self.a[at] = self.a[at - 1];
-                    at -= 1;
-                }
-            } else {
-                while (self.less)(value, self.a[at - 1]) {
-                    self.a[at] = self.a[at - 1];
-                    at -= 1;
-                }
-            }
-            self.a[at] = value;
-        }
-    }
-
-    fn range(&mut self, mut first: usize, mut last: usize, mut ideal: usize) {
-        while Self::INSERTION_MOST < last - first && 0 < ideal {
-            let (pivots, after) = self.partition(first, last);
-            ideal /= 2;
-            ideal += ideal / 2;
-            if pivots - first < last - after {
-                self.range(first, pivots, ideal);
-                first = after;
-            } else {
-                self.range(after, last, ideal);
-                last = pivots;
-            }
-        }
-        if 1 < last - first {
-            self.insertion(first, last);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AddIns.xml and offers.xml parsing (using paragon_formats::xml)
-// ---------------------------------------------------------------------------
-
-pub(super) fn parse_addins_xml(bytes: &[u8], tag: &str) -> Vec<AddInEntry> {
-    if bytes.is_empty() {
-        return Vec::new();
-    }
-    let Some(root) = xml::read(bytes) else {
-        return Vec::new();
+/// The offers of the profile's `offers.xml` (or the install's userdocs copy), else of each `Offers/*/manifest.xml`.
+pub(super) fn offers(game: &Path, documents: Option<&Path>) -> Vec<OfferEntry> {
+    let entry = |e: &xml::Element| {
+        let item = addins::item(e, "en-us");
+        (!item.uid.is_empty()).then(|| OfferEntry {
+            uid: item.uid.trim().to_owned(),
+            extends: item.module.trim().to_owned(),
+            priority: item.priority,
+        })
     };
-    root.child_elements(tag).filter_map(parse_addin_element).collect()
-}
-
-pub(super) fn parse_manifest_xml(bytes: &[u8], list_tag: &str, item_tag: &str) -> Vec<AddInEntry> {
-    if bytes.is_empty() {
-        return Vec::new();
+    if let Some(bytes) = settings_file(game, documents, "offers.xml") {
+        return xml::read(&bytes).map_or_default(|root| root.child_elements("OfferItem").filter_map(entry).collect());
     }
-    let Some(root) = xml::read(bytes) else {
-        return Vec::new();
-    };
-    if root.name != "Manifest" {
-        return Vec::new();
-    }
-    let Some(list) = root.child_elements(list_tag).next() else {
-        return Vec::new();
-    };
-    list.child_elements(item_tag).filter_map(parse_addin_element).collect()
-}
-
-pub(super) fn scan_manifests(roots: &[PathBuf], list_tag: &str, item_tag: &str) -> Vec<AddInEntry> {
     let mut seen = HashSet::new();
-    let mut entries = Vec::new();
-    for root in roots {
-        for (_, folder) in folders_sorted(root) {
-            let manifest = find_ci(&folder, "manifest.xml");
-            let Ok(bytes) = fs::read(&manifest) else {
-                continue;
-            };
-            for item in parse_manifest_xml(&bytes, list_tag, item_tag) {
-                let key = item.uid.to_ascii_lowercase();
-                if !key.is_empty() && seen.insert(key) {
-                    entries.push(item);
+    let mut offers = Vec::new();
+    for (_, folder) in folders_sorted(&find_ci(game, "Offers")) {
+        let Ok(bytes) = fs::read(find_ci(&folder, "manifest.xml")) else {
+            continue;
+        };
+        let Some(root) = xml::read(&bytes).filter(|root| root.name == "Manifest") else {
+            continue;
+        };
+        for list in root.child_elements("OfferList").take(1) {
+            for offer in list.child_elements("OfferItem").filter_map(entry) {
+                if seen.insert(offer.uid.to_ascii_lowercase()) {
+                    offers.push(offer);
                 }
             }
         }
     }
-    entries
+    offers
 }
 
-fn parse_addin_element(e: &xml::Element) -> Option<AddInEntry> {
-    let uid = e.attribute("UID").unwrap_or_default().to_owned();
-    if uid.is_empty() {
-        return None;
-    }
-    let name = e.attribute("Name").unwrap_or_default().to_owned();
-    let extends = addins::extended_module(e).to_owned();
-    let kind = e
-        .first_child_element("Type")
-        .and_then(xml::Element::text)
-        .and_then(|s| s.trim().parse::<i32>().ok())
+/// Returns the add-in's title in `locale` (`AddInRecord::GetLocalizedText` 0x005EDEE0, DAOLib's `TitleIn`):
+/// ASCII-lowercases `locale`, takes the matching language slot or `"en-us"` for an unknown locale, never falls back
+/// to `DefaultText`, and returns `""` when that slot is empty.
+pub(crate) fn title_in<'r>(record: &'r AddInRecord, locale: &str) -> &'r str {
+    let slot = addins::TITLE_LANGUAGES
+        .iter()
+        .position(|lang| lang.eq_ignore_ascii_case(locale))
         .unwrap_or(0);
-    let priority = addins::number(e, "Priority");
-    let state = addins::number(e, "State");
-    let enabled = addins::number(e, "Enabled").map(|v| v != 0);
-    let bioware = addins::number(e, "BioWare").is_some_and(|v| v != 0);
+    &record.titles[slot]
+}
 
-    let mut title = String::new();
-    let mut titles: [String; 10] = Default::default();
-    if let Some(title_el) = e.first_child_element("Title") {
-        title = title_el.attribute("DefaultText").unwrap_or_default().to_owned();
-        for (slot, lang) in titles.iter_mut().zip(addins::TITLE_LANGUAGES) {
-            if let Some(child) = title_el.first_child_element(lang)
-                && let Some(text) = child.text()
-            {
-                *slot = text.to_owned();
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: a record of a UID and priority, enabled, its image named for its UID, needing game version 1.0.
+    fn record(uid: &str, priority: i32) -> AddInRecord {
+        AddInRecord {
+            uid: uid.into(),
+            image: uid.into(),
+            priority,
+            enabled: true,
+            game_version: "1.0".into(),
+            ..AddInRecord::default()
         }
     }
 
-    Some(AddInEntry {
-        uid,
-        name,
-        title,
-        titles,
-        extends,
-        kind,
-        priority,
-        enabled,
-        state,
-        bioware,
-        source: None,
-    })
+    /// `AddParsedEntry` (0x005FA590): an incomplete entry, or one whose folder is missing, is no record; one whose
+    /// folder is empty is kept disabled; one the entitlements name is authorized; and `LoadAddIns` (0x005FA760) sorts
+    /// the kept records by priority.
+    #[test]
+    fn load_add_ins_0x005fa760_keeps_complete_entries_with_folders_by_priority() {
+        let records = load_add_ins(
+            [
+                (record("c", 300), true, AddInFolder::HasFiles),
+                (record("incomplete", 1), false, AddInFolder::HasFiles),
+                (record("missing", 1), true, AddInFolder::Missing),
+                (record("a", 100), true, AddInFolder::Empty),
+                (record("b", 200), true, AddInFolder::HasFiles),
+            ],
+            |uid| uid == "b",
+            EXECUTABLE_VERSION,
+            |_| true,
+        );
+        let kept: Vec<(&str, bool, bool)> = records
+            .iter()
+            .map(|r| (r.uid.as_str(), r.enabled, r.authorized))
+            .collect();
+        assert_eq!(kept, [("a", false, false), ("b", true, true), ("c", true, false)]);
+    }
+
+    /// `ResolveAddInImageName` (0x005F1350): an image that is a resource as `.dds` or `.png` stays; another is
+    /// "DefaultAddIn".
+    #[test]
+    fn resolve_add_in_image_name_0x005f1350_falls_back_to_the_default_image() {
+        let records = load_add_ins(
+            [
+                (record("dds", 1), true, AddInFolder::HasFiles),
+                (record("png", 2), true, AddInFolder::HasFiles),
+                (record("none", 3), true, AddInFolder::HasFiles),
+            ],
+            |_| false,
+            EXECUTABLE_VERSION,
+            |name| name == "dds.dds" || name == "png.png",
+        );
+        let images: Vec<&str> = records.iter().map(|r| r.image.as_str()).collect();
+        assert_eq!(images, ["dds", "png", DEFAULT_IMAGE]);
+    }
+
+    /// `CheckGameVersion` (0x005EDDE0): an add-in needing a version above the exe's, read to its second point (1.05 of
+    /// 1.05.13263.0), fails and is disabled; one at or below passes, and text that reads as no number is 0, which
+    /// passes.
+    #[test]
+    fn check_game_version_0x005edde0_compares_with_the_exes_major_and_minor() {
+        assert!(check_game_version("1.05", EXECUTABLE_VERSION));
+        assert!(check_game_version("1.04", EXECUTABLE_VERSION));
+        assert!(check_game_version("V1.03", EXECUTABLE_VERSION));
+        assert!(!check_game_version("1.06", EXECUTABLE_VERSION));
+        let records = load_add_ins(
+            [(
+                AddInRecord {
+                    game_version: "2.0".into(),
+                    ..record("later", 1)
+                },
+                true,
+                AddInFolder::HasFiles,
+            )],
+            |_| false,
+            EXECUTABLE_VERSION,
+            |_| true,
+        );
+        assert!(!records[0].meets_requirements && !records[0].enabled);
+    }
+
+    /// `CollectEnabledAddInNames` (0x005F33F0): an enabled add-in of content extending the module, whatever the case of
+    /// either name, gives its UID lowered and without spaces, in the records' order; a disabled one, a campaign of its
+    /// own, one extending another module and one with no UID give none.
+    #[test]
+    fn collect_enabled_add_in_names_0x005f33f0_names_the_modules_enabled_content() {
+        let content = |uid: &str, module: &str| AddInRecord {
+            module: module.into(),
+            kind: CONTENT_ADD_IN,
+            ..record(uid, 1)
+        };
+        let records = [
+            content("DAO_PRC_CP_3", "Single Player"),
+            AddInRecord {
+                enabled: false,
+                ..content("disabled", "single player")
+            },
+            AddInRecord {
+                kind: 2,
+                ..content("campaign", "single player")
+            },
+            content("elsewhere", "dao_prc_ep_1"),
+            content("", "single player"),
+            content("Feast Day 7", "single player"),
+        ];
+        assert_eq!(
+            collect_enabled_add_in_names(&records, "single player"),
+            ["dao_prc_cp_3", "feastday7"]
+        );
+    }
 }

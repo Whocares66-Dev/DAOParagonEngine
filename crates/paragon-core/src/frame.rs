@@ -73,8 +73,9 @@
 //!
 //! Gaps: step 2's host part is stated by no core requirement (the dialogue's entry acts and a release's clip are the
 //! app's, `conversation/dialogue/starting.rs` and `conversation/cutscene/frame_update.rs`); the app's client part (step
-//! 4a) runs in every mode with its own gates (the throttle, a cut's hold) where the exe runs it only in a mode that
-//! runs the world, so it is marked [`Gate::Own`]; the steps of `ClientAIMaster::Update` that Paragon does not hold (its
+//! 4a) runs only in a mode that runs the world, as the exe's (a cut's actors' look-at is the cut's own update,
+//! `creature/lookat.rs`; their clip sounds its `DispatchMappedCreatureAnimationSounds` 0x007CE560; the party picker's
+//! clones its stage's, `GameModePartyPicker::StageEntry::Update` 0x00765880); the steps of `ClientAIMaster::Update` that Paragon does not hold (its
 //! own queue of client events, 0x0064A328 to 0x0064A40B; `FlushDeferredRemovals` 0x00649C80; `VfxManager::Update`
 //! 0x0079E820; the animation events' clear, slot 0x40 at 0x0064A4A6) are no step: the client events are not ported, the
 //! removals are made where they are asked, the effects are the host's drawing and the clip events not taken are dropped
@@ -100,18 +101,16 @@
 //!   ([`crate::game::effects::animation::pending_effect`]);
 //! - V8d a hidden corpse's decay ([`crate::game::combat::decay::decay_corpse_hidden`]);
 //! - V8e perception, in the modes that perceive ([`crate::game::combat::perception::perceive_one`]);
-//! - V8f the statue block: the party byte, the threat table, the roam check, `ClearTargetIfGone`, regeneration, the
-//!   melee rings; then the host's part of it, the party's update for the controlled creature, and
-//!   the twitch where the ambient flag is clear;
+//! - V8f the statue block: the party byte, the threat table, the approach timer, the roam check,
+//!   ClearTargetIfGone, regeneration and the melee rings. The host runs the party's update for the controlled
+//!   creature and the twitch where the ambient flag is clear.
 //! - V8g the heartbeat, and V8h the head of the commands' step, then the host's command step.
 //!
 //! One creature's update is an [`UpdateRun`]: its `next` runs the core's parts in this order up to each part only the
 //! host can run ([`HostPart`]: the twitch, the statue block's host part, the commands' step), which need the host's own
 //! data (walkers, clips, the animation player); [`CreatureHost`] gives what the core's parts ask of the host. The app's
 //! world pass and [`update_creatures`] (a host with no parts of its own) drive the same run, so the order is written
-//! once. The approach countdown (`TickApproachTimer` 0x006A2D10, between the threat table and the roam check, its one
-//! caller 0x006BE7F5) is ticked in the host's part of the statue block (scripting/abilities.rs `tick_approach`), where
-//! the countdown's state is kept.
+//! once.
 //!
 //! The idle twitch has its two places (0x006BE6D2 in the ambient branch, 0x006BE884 at the statue block's end), chosen
 //! by the update's ambient flag ([`Turn`]): the host runs it after `AMBIENT_CONTINUE` where the flag is set, after its
@@ -190,8 +189,7 @@ pub enum HostPart {
     /// The idle twitch (`UpdateIdleTwitch` 0x006AB6E0): after the ambient branch where the update's ambient flag is set
     /// (0x006BE6D2), at the statue block's end where it is clear (0x006BE884).
     Twitch(Turn),
-    /// The host's part of the statue block, after the melee rings: the approach timer (`TickApproachTimer` 0x006A2D10)
-    /// and, for the controlled creature, the party's update (`CCParty::Update` 0x00630F60 at 0x006BE876).
+    /// The party's update after the controlled creature's melee rings (CCParty::Update 0x00630F60 at 0x006BE876).
     Statue(Turn),
     /// The commands' step past its head (`StepCommands` 0x0073D320 at 0x006BE958): the command carried out.
     Step(Turn),

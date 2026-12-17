@@ -25,7 +25,6 @@
 use crate::bytes::ReadError;
 use crate::cutscene::{slot_float, slot_floats};
 use crate::gff4;
-use crate::plot::slot_byte;
 
 const TAG: u32 = 1;
 const POSITION: u32 = 4;
@@ -134,7 +133,7 @@ impl Stage {
                         looking_from: text(c, LOOKING_FROM),
                         looking_at_primary: text(c, LOOKING_AT_PRIMARY),
                         looking_at_secondary: text(c, LOOKING_AT_SECONDARY),
-                        looking_at_type: slot_byte(bytes, c, LOOKING_AT_TYPE).unwrap_or(0),
+                        looking_at_type: c.read_byte(LOOKING_AT_TYPE).unwrap_or(0),
                     }
                 })
                 .collect(),
@@ -211,7 +210,6 @@ mod tests {
                 (LOOKING_AT_TYPE, U8, 0),
             ],
         );
-        assert_eq!((top, place_t, camera_t), (0, 1, 2));
         let root = b.add(top);
         let first = place(&mut b, place_t, "duncan", 1.0);
         let second = place(&mut b, place_t, "duncan", 9.0);
@@ -219,7 +217,7 @@ mod tests {
         let camera = b.add(camera_t);
         b.string(camera, TAG, "group");
         b.floats(camera, POSITION, &[4.0, 5.0, 6.0]);
-        b.floats(camera, ORIENTATION, &[0.0, 0.0, 0.0, 1.0]);
+        b.floats(camera, ORIENTATION, &[0.8, 0.0, 0.0, 0.6]);
         b.floats(camera, CAMERA_FOV, &[45.0]);
         b.string(camera, LOOKING_FROM, "player");
         b.string(camera, LOOKING_AT_PRIMARY, "duncan");
@@ -249,7 +247,7 @@ mod tests {
             [Camera {
                 tag: "group".into(),
                 position: [4.0, 5.0, 6.0],
-                orientation: IDENTITY,
+                orientation: [0.8, 0.0, 0.0, 0.6],
                 fov: 45.0,
                 looking_from: "player".into(),
                 looking_at_primary: "duncan".into(),
@@ -287,14 +285,14 @@ mod tests {
             [Place {
                 tag: String::new(),
                 position: [0.0; 3],
-                orientation: IDENTITY,
+                orientation: [0.0, 0.0, 0.0, 1.0],
                 default_camera: String::new(),
             }]
         );
         let c = &s.cameras[0];
         assert_eq!(
             (c.orientation, c.fov, c.looking_at_type, c.looking_at_secondary.as_str()),
-            (IDENTITY, 0.0, 0, "")
+            ([0.0, 0.0, 0.0, 1.0], 0.0, 0, "")
         );
     }
 

@@ -3,6 +3,7 @@
 //! against (`IsSegmentClearOfCreatures` 0x0073D780), and which creatures a probe lists.
 
 use super::*;
+use crate::world::placement::segment_clear_of_creatures;
 
 /// The mover's radius every segment here is tested with, and each creature's disc's.
 const RADIUS: f32 = 0.3;
@@ -31,7 +32,8 @@ fn a_ray_meets_a_creature_only_within_its_capsules_radius() {
             feet: ray.feet,
         };
         let (from, to) = (Vec3::new(-0.3, -0.3, ray.from_z), Vec3::new(0.3, 0.3, ray.from_z + 0.6));
-        assert_eq!(placed.meets_segment(from, to), ray.met, "{}", ray.name);
+        let entry = placed.ray_entry(from, to - from, from.distance(to));
+        assert_eq!(entry.is_some(), ray.met, "{}", ray.name);
     }
 }
 
@@ -76,7 +78,12 @@ fn a_segment_of_no_length_is_clear_of_every_creature() {
     for row in rows {
         let to = Vec2::new(row.to.0, row.to.1);
         let on = [disc(1, 0.0, 0.0), disc(2, 0.2, 0.0)];
-        assert_eq!(segment_clear(Vec2::ZERO, to, &on), row.clear, "{}", row.name);
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::ZERO, to, RADIUS, &on),
+            row.clear,
+            "{}",
+            row.name
+        );
     }
 }
 
@@ -94,7 +101,7 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
         met: bool,
     }
 
-    let reach = reach_of(RADIUS, RADIUS);
+    let reach = 0.61; // 0.3 m per creature and the 0.01 m margin at 0x0073D819.
     #[rustfmt::skip]
     let rows = [
         Meet { name: "a level line, just inside the reach", from: (0.0, 0.0), to: (4.0, 0.0), centre: (2.0, reach - 0.001), met: true },
@@ -127,7 +134,12 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
     for row in rows {
         let (from, to) = (Vec2::new(row.from.0, row.from.1), Vec2::new(row.to.0, row.to.1));
         let one = [disc(1, row.centre.0, row.centre.1)];
-        assert_eq!(!segment_clear(from, to, &one), row.met, "{}", row.name);
+        assert_eq!(
+            !segment_clear_of_creatures(from, to, RADIUS, &one),
+            row.met,
+            "{}",
+            row.name
+        );
     }
 }
 
@@ -152,7 +164,7 @@ fn a_segment_is_blocked_by_any_creature_it_meets() {
     ];
     for row in rows {
         assert_eq!(
-            segment_clear(Vec2::ZERO, Vec2::new(4.0, 0.0), row.discs),
+            segment_clear_of_creatures(Vec2::ZERO, Vec2::new(4.0, 0.0), RADIUS, row.discs),
             row.clear,
             "{}",
             row.name
@@ -200,4 +212,38 @@ fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
     );
     w.activity_mut(a).unwrap().active = false;
     assert!(probe_discs(&w, hero, &[a, b]).is_empty(), "an inactive one is no disc");
+}
+
+/// IsSegmentClearOfCreatures 0x0073D780 starts at FindObjectIndexByX 0x0067CD00 of minX - 6.
+/// A large creature left of that index is skipped even when its radius reaches the diagonal.
+#[test]
+fn geometry_proof_disc_scan_respects_the_lower_x_bound() {
+    let mut giant = disc(1, -6.5, 0.0);
+    giant.radius = 7.0;
+    let probe = SafeProbe {
+        half: RADIUS,
+        discs: vec![giant, disc(2, 0.0, 10.0), disc(3, 7.0, 10.0)],
+        ..SafeProbe::default()
+    };
+    assert!(probe.creatures_clear(Vec2::ZERO));
+}
+
+/// IsSegmentClearExceptMover 0x0067CFA0 casts from the high corner. The mover is hit first.
+#[test]
+fn geometry_proof_nearer_mover_masks_the_other_controller() {
+    let body = |offset| Placed {
+        controller: Controller {
+            radius: 0.1,
+            height: 1.0,
+            above: 0.9,
+        },
+        feet: Vec3::new(offset, offset, 0.0),
+    };
+    let probe = SafeProbe {
+        half: 0.35,
+        mover: Some(body(0.25)),
+        others: vec![body(-0.1)],
+        ..SafeProbe::default()
+    };
+    assert!(probe.ray_clear(Vec3::ZERO, |_, _| None));
 }

@@ -50,8 +50,7 @@ use bevy::prelude::*;
 use paragon_plugin::{ModStage, ParagonModHostPlugin};
 
 pub use clocks::{
-    Animation, ClockHolds, Frame, WORLD_FRAME_MAX_SECONDS, clock_stands, set_world_speed, step_animation_clock,
-    step_frame_clock, world_frame_max,
+    Animation, Frame, WORLD_FRAME_MAX_SECONDS, set_world_speed, step_animation_clock, step_frame_clock, world_frame_max,
 };
 pub use order_check::unordered_world_writers;
 
@@ -110,7 +109,7 @@ pub enum LastPhase {
     Despawn,
     /// Save/load job dispatch and in-progress save advancement.
     Jobs,
-    /// Multi-frame world loading (`update_loading_mode`, `run_world_load`).
+    /// Multi-frame world loading (`run_world_load`).
     WorldLoad,
     /// End-of-frame presentation gate (`sync_blank_frame`), strictly after all world swaps and load state mutations.
     PresentGate,
@@ -206,14 +205,15 @@ impl Plugin for FrameOrderPlugin {
 /// `TimeSystems`): the exe stops and starts its world timer only through `SetWorldClocksStopped` (0x005D5540) and skips
 /// its `Advance` at the next frame's head while stopped (0x005D757E), so a pause asked anywhere in a frame stops the
 /// next frame's step and none of this one's. Every reader in the frame asks the world's clock (`WorldClock::paused`),
-/// not Bevy's. The world's clock is the one part of the rules' world this reads.
+/// not Bevy's. The world's clock is the one part of the rules' world this reads. A cutscene's hold, which also stops
+/// the exe's clocks, is the world's `held`: the clock goes on under it so the cut's figures move, and the world's time
+/// stands by itself (core's `World::advance_clock`). A mode that runs no world (the party picker) stands nothing:
+/// `FrameUpdate` advances the world timer in every mode.
 pub fn follow_pause(
     world_clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
-    holds: Res<ClockHolds>,
     mut clock: ResMut<Time<Virtual>>,
 ) {
-    let paused = world_clock.is_some_and(|c| c.paused());
-    let stands = clock_stands(paused, *holds);
+    let stands = world_clock.is_some_and(|c| c.paused());
     if stands != clock.is_paused() {
         if stands {
             clock.pause();
@@ -238,17 +238,12 @@ pub fn frame_step(mut clock: ResMut<Time<Frame>>) {
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade
 /// advances by `frame`, the frame clock's step as `FrameUpdate` reads it before `FrameStep` updates the clock
-/// (0x005D759B), none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
-/// delta of 0, by the game's pause or a cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which
-/// its next `Advance` takes: Bevy's relative speed, applied at the next `First`). The animation manager takes the same
-/// value as its scale in this same frame ([`step_animation_clock`]).
-pub fn advance_time_scale(
-    scale: &mut paragon_core::app::time_scale::TimeScale,
-    stopped: bool,
-    time: &mut Time<Virtual>,
-    frame: f32,
-) {
-    scale.advance(if stopped { 0.0 } else { frame });
+/// (0x005D759B), none while the world timer's step, `time`'s, is 0 (`GetDeltaSeconds() == 0` at 0x005D7600: the timer
+/// frozen by the game's pause or a cutscene's hold, and the first frame after it is let go); a value of 0 or more is
+/// the world timer's speed (+0x54, which its next `Advance` takes: Bevy's relative speed, applied at the next `First`).
+/// The animation manager takes the same value as its scale in this same frame ([`step_animation_clock`]).
+pub fn advance_time_scale(scale: &mut paragon_core::app::time_scale::TimeScale, time: &mut Time<Virtual>, frame: f32) {
+    scale.advance(if time.delta().is_zero() { 0.0 } else { frame });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);

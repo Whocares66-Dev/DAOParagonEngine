@@ -9,15 +9,17 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::world::state::object_table::ObjectId;
 
 /// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as
-/// `CCObject::UpdateMovement` (0x00697C90) runs them: a request not yet started is played on the creature's base at its
-/// speed and weight 1.0 (the base's slot 0x58), a held one's end taken off it (slot 0x60), only while the creature is
-/// active and its playing animation is not 0 (`paragon_core::animation::play::Requests::update_movement`; none with no
-/// [`ClipSet`]).
-///
-/// The playing rows are read from the bodies, then the requests and their clips are updated directly.
+/// `CCObject::UpdateMovement` (0x00697C90) runs them: a request not yet started is played beside the body's main clip
+/// at its speed by `AnimBase::PlayAnimationById(id, speed, 0, 1, 1, 0, true)` (both new-request branches: its weight
+/// rising to 1 at the rate 1, over a second, [`ClipSet::play_beside`]; its root motion begun anew on the row's clip,
+/// core's [`begin_root_motion`](paragon_core::animation::play::begin_root_motion)), a held one's end taken off it
+/// (slot 0x60), only while the creature is active and its playing animation is not 0
+/// (`paragon_core::animation::play::Requests::update_movement`; none with no [`ClipSet`]).
 pub(in crate::scripting) fn animation_requests(
+    mut commands: Commands,
     install: Option<Res<crate::world::level::Install>>,
     time: Res<Time>,
     mut b: RequestBodies,
@@ -33,7 +35,7 @@ pub(in crate::scripting) fn animation_requests(
         return;
     }
     let data = InstallData::new(install, None);
-    for (entity, draws, mut performer, mut player, graph, rest, tree, set) in &mut b.creatures {
+    for (entity, draws, mut performer, mut player, graph, rest, tree, mut set) in &mut b.creatures {
         let Ok((mut requests, activity)) = requests.get_mut(draws.0) else {
             continue;
         };
@@ -44,7 +46,7 @@ pub(in crate::scripting) fn animation_requests(
         if !active {
             continue;
         }
-        let recorded = set.and_then(|_| b.rows.of(entity)).map(PlayingRows::current);
+        let recorded = set.as_ref().and_then(|_| b.rows.of(entity)).map(PlayingRows::current);
         let playing = paragon_core::animation::play::get_playing_animation(recorded);
         if playing == 0 {
             continue;
@@ -56,12 +58,26 @@ pub(in crate::scripting) fn animation_requests(
                     let Some((node, _)) = b.assets.load_row(install, graph, rest, *tree, &mut performer, row) else {
                         continue;
                     };
-                    let playing = player.play(node);
-                    playing.set_speed(speed).set_weight(1.0);
+                    let Some(set) = set.as_deref_mut() else {
+                        continue;
+                    };
+                    // The blend rate 1: one weight a second.
+                    let playing = set.play_beside(&mut player, node, std::time::Duration::from_secs(1));
+                    playing.set_speed(speed);
                     let trees = b.rows.of(entity).map(PlayingRows::trees);
                     if body_animation_loops(&data, trees, row) {
                         playing.repeat();
                     }
+                    let object = draws.0;
+                    commands.queue(move |world: &mut World| {
+                        let Some(&ObjectId(object)) = world.get::<ObjectId>(object) else {
+                            return;
+                        };
+                        crate::scripting::rules::with_tables(world, |game| {
+                            let clip = game.tables.row_root_clip(game.world, object, row);
+                            paragon_core::animation::play::begin_root_motion(game.world, object, row, clip, speed);
+                        });
+                    });
                 }
                 paragon_core::animation::play::RequestStep::Stop { row } => {
                     if let Some(&(node, _)) = performer.clips.get(&row) {
@@ -88,7 +104,7 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
             &'static AnimationGraphHandle,
             &'static crate::world::level::ClipRest,
             &'static crate::world::level::ClipTree,
-            Option<&'static ClipSet>,
+            Option<&'static mut ClipSet>,
         ),
     >,
     rows: crate::creature::clipset::Rows<'w, 's>,

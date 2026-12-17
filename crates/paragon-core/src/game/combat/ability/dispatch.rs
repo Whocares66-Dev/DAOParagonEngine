@@ -94,8 +94,9 @@ fn cast_event_payload(
     }
 }
 
-/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags
-/// (its int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for
+/// Sub-action 8, the use (`0x007A7440`): −1 with no caster, no `CastAnim` cell or no row (0x007A74B6); −8 where the use's disabled flags
+/// (its int 2, `4 << AbilityType`: [`super::disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach;
+/// −1 for
 /// a `Range` 0 ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
 /// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core` (`DeliverEventScript` 0x007A7606),
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the ability, and no location:
@@ -107,6 +108,9 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     if !combat::is_creature(game.world, caster) {
         return Err(crate::game::commands::INVALID_DATA);
     }
+    // `CastAnim` read first, -1 where it cannot be (CSSubActionHandler.cpp:2681-2698), before the flags: a row's
+    // explicit 0 is a use with no cast clip, its absence a failure.
+    crate::tables::abi_base::cast_anim(game.tables, ability).ok_or(FAILED)?;
     let row = AbilityRow::read(game.tables, ability).ok_or(FAILED)?;
     if conjure_disabled(game.world, game.tables, caster, row.ability_type) {
         return Err(DISABLED);
@@ -126,13 +130,13 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     };
     // Delivered on `ability_core` (`CCObject::DeliverEventScript` 0x006985F0 at 0x007A7606): not run where the caster
     // has switched the type off, its target field the caster, then its listeners told.
-    let e = crate::scripting::event_types::ability_cast_start::use_ability(caster, ability, item_object, target);
+    let e = crate::scripting::event_types::ability_cast_start::cast_start(caster, ability, item_object, target);
     deliver_ability_event(game, caster, e, ABILITY_CORE, "ABILITY_CAST_START", ability);
     Ok(())
 }
 
-/// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
-/// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared
+/// `CCCreature::RaiseProjectileLaunched` (0x006AFA40, the creature's vtable entry 55; not 0x006AFA50: DAOLib
+/// dev/ABILITIES.md): the projectile's launch, for a launch with a cast record: the look-at's loaded byte cleared
 /// (0x006AFA6F), then, the projectile there (`record`, the cast record the load handed it, [`launch_record`];
 /// 0x006AFA8F) and that record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on
 /// the caster with `ability_core` (`DeliverEventScript` 0x006985F0 at 0x006AFB4C: not run where the caster has switched
@@ -176,11 +180,8 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
     let item_ability = is_item_ability(game.tables, record.ability);
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
-    let e = crate::scripting::event_types::ability_cast_impact::use_ability(cast_event_payload(
-        caster,
-        &record,
-        item_object,
-    ));
+    let e =
+        crate::scripting::event_types::ability_cast_impact::direct(cast_event_payload(caster, &record, item_object));
     let item_active = item_ability && membership::is_active_party_member(game.world, caster);
     if !item_active || game.scripts.is_none() {
         queue_impact(game.world, caster, e);

@@ -91,17 +91,7 @@ pub(super) fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     // delay 0.
     let over_limit =
         game.world.deaths().decay.pending.len() > get_corpse_limit(game.world.interface().graphics_detail_level);
-    // Awakening's Blackmarsh dragon requests its entire eight-wisp pool on
-    // every regeneration. The last wisp's DEATH brings the dragon back. If
-    // the previous wave still occupies the pool, that event never arrives.
-    // Start the normal fade once DEATH has run, on each use of this pool.
-    let spent_wisp = game.world.creature(id).is_some_and(|c| {
-        c.decay.dead_ms == 0.0
-            && c.pool
-                .as_ref()
-                .is_some_and(|p| p.name.eq_ignore_ascii_case("stb110cr_fade_dragon_wisp.utc"))
-    });
-    if over_limit || spent_wisp {
+    if over_limit {
         set_decay_delay(game.world, id, 0.0);
     }
     let total = game.world.deaths().decay.total_ms;
@@ -125,7 +115,7 @@ pub(super) fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     }
     let left = total - dead;
     if left < FADE_MS {
-        o.decay.fade = Some((left / FADE_MS) as f32);
+        o.decay.fade = Some(left as f32 / FADE_MS as f32);
         if left <= STEP_LEFT_MS && !stepped {
             step(game, id, false);
         }

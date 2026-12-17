@@ -83,7 +83,7 @@ impl Line {
     }
 }
 
-impl crate::ai::pathfinding::placement::Scene for Line {
+impl crate::ai::pathfinding::placement::Scene<crate::world::placement::SafeProbe> for Line {
     fn ground_height(&self, at: Vec3) -> f32 {
         self.asked.borrow_mut().push(at);
         at.z - Self::BELOW

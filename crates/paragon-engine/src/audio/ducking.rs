@@ -12,7 +12,7 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
 //!   them), by the pause (0x005D6740) `OnGamePause` from a pause begun in explore, combat, death, conversation or
-//!   cutscene to the unpause (`paragon_core::audio::ducking::Ducking::set_paused`),
+//!   cutscene to the unpause (`paragon_core::audio::ducking::Ducking::pause_changed`),
 //!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
@@ -26,14 +26,14 @@
 //!   objects'.
 //!
 //! A duck reaches its category's direct children too, and one with no category name every category
-//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept
-//! (`paragon_core::audio::ducking::parse_duck_order` says why: no event the game plays has one).
+//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80); the duck's pitch is kept by its category the same way,
+//! the largest in magnitude (`duck_pitch`), and added to its voices' pitch.
 
-use crate::audio::mixer::{Mixer, VoiceId, pause_orders};
+use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::prelude::*;
-use paragon_core::audio::ducking::parse_duck_order;
-use paragon_core::audio::ducking::{DuckOrder, ON_GAME_LOADING, ON_GAME_PAUSE};
+use paragon_core::audio::ducking::{DuckOrder, parse_duck_order};
+use paragon_core::audio::music_ducks::DuckSound;
 
 /// The `#duck:` orders of an event's parameters (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
 /// `Audio::DecibelsToGain` (0x005B6110, `paragon_core::audio::event_properties::decibels_to_gain`).
@@ -46,12 +46,10 @@ fn orders(event: &EventRef) -> Vec<DuckOrder> {
         .collect()
 }
 
-/// What ducks: an instance of an engine event, or an event's instance by its first voice.
+/// What ducks: a category's ducking event, or an event's instance by its first voice (the game modes', the pause's and
+/// the music's ducking events among them, played and stopped by the manager as any other: [`carry_out`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
-    /// An instance of an event the manager played (the game modes', the pause's and the music's ducking events), by its
-    /// number in [`paragon_core::audio::music_ducks::MusicDucks`], and its path.
-    Music(u32, &'static str),
     /// A category's ducking event, by its path, which plays while its count is 1 or more.
     Category(String),
     Event(VoiceId),
@@ -71,35 +69,47 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-/// Collects each category's effective authored linear volume down the tree (`parent × child`), keyed in lower case.
-fn collect_category_volumes(
+/// Part of `CContentRenderer_FMOD::AddCategory` (0x005C4980): the project's category tree walked, each category given
+/// to core's [`paragon_core::audio::categories::CategoryTree::add`] under its parent, with its effective authored
+/// linear volume (`parent × child`), keyed in lower case.
+fn add_categories(
     category: &paragon_formats::fev::Category,
     inherited: f32,
-    out: &mut std::collections::HashMap<String, f32>,
+    volumes: &mut std::collections::HashMap<String, f32>,
+    tree: &mut paragon_core::audio::categories::CategoryTree,
 ) {
     let effective = inherited * category.volume.clamp(0.0, 1.0);
-    out.insert(category.name.to_ascii_lowercase(), effective);
+    volumes.insert(category.name.to_ascii_lowercase(), effective);
     for child in &category.children {
-        collect_category_volumes(child, effective, out);
+        tree.add(&category.name, &child.name);
+        add_categories(child, effective, volumes, tree);
     }
 }
 
-/// `SoundManager::UpdateDucking` (0x005BD220), first in the manager's update: the modes' and the music's ducking events
-/// (the track the music left sounding last frame), the categories' ducking events, then every duck stepped.
+/// Part of `SoundManager::UpdateDucking` (0x005BD220) and `CClientExoApp::SetPaused` (0x005D6740): a ducking event's
+/// `PlayOneShot` (0x005BC7F0), a new 2-D instance of the manager whose `OnStart` runs its ducks and pauses, or its
+/// `StopByPath` (0x005BA100), every instance of the name stopped, whoever started it.
+pub(crate) fn carry_out(mixer: &mut Mixer, listener: &Listener, sound: DuckSound) {
+    match sound {
+        DuckSound::Play(path) => {
+            crate::audio::creature_sound::play_event(mixer, listener, path, listener.at, false, &[], "ducking");
+        }
+        DuckSound::Stop(path) => mixer.stop_sound(path),
+    }
+}
+
+/// Part of `SoundManager::UpdateDucking` (0x005BD220). Apply core's commands to the mixer and feed
+/// the resulting active sources back to core before the music controller advances.
 fn duck(
     time: Res<Time<crate::frame::Frame>>,
-    music: Res<crate::audio::music::Music>,
+    mut music: ResMut<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
-    volumes: Res<crate::audio::mixer::Volumes>,
+    (volumes, listener): (Res<crate::audio::mixer::Volumes>, Res<Listener>),
     mut loaded: Local<bool>,
-    mut pauses: Local<Vec<(u32, Vec<String>)>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
-    let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
-    // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.
-    ducking.0.music.apply_volume_options(volumes.music);
     // `SoundManager::Initialize` loads the category ducking events once (`LoadCategoryDuckingEvents` 0x005BCF60).
     if !std::mem::replace(&mut *loaded, true)
         && let Some(fev) = mixer.bank.project("audio_categories")
@@ -107,59 +117,35 @@ fn duck(
         mixer.category_ducking =
             paragon_core::audio::ducking::CategoryDucking::load(fev.events.iter().map(|e| e.path.as_str()));
         mixer.category_volumes.clear();
-        collect_category_volumes(&fev.project.categories, 1.0, &mut mixer.category_volumes);
+        let mixer = &mut *mixer;
+        mixer.categories = Default::default();
+        add_categories(
+            &fev.project.categories,
+            1.0,
+            &mut mixer.category_volumes,
+            &mut mixer.categories,
+        );
     }
-    ducking
+    let mode = mixer.mode;
+    let track = music.sounding_track(&mut mixer);
+    for sound in ducking.0.update_ducking(mode, track, volumes.music) {
+        carry_out(&mut mixer, &listener, sound);
+    }
+    let categories = mixer
+        .category_ducking
+        .sounding()
+        .map(|p| (Source::Category(p.to_owned()), None));
+    let events = mixer
+        .ducking_events()
+        .into_iter()
+        .map(|(id, event)| (Source::Event(id), Some(event)));
+    mixer.ducks = ducking
         .0
-        .update_ducking(mixer.mode, music.sounding_track(), volumes.music);
-    // Release only on a stop. Category pauses are boolean setters, independent of duck envelopes.
-    pauses.retain(|(id, categories)| {
-        let playing = ducking.0.music.instances.iter().any(|(live, _)| live == id);
-        if !playing {
-            for category in categories {
-                mixer.set_category_paused(category, false);
-            }
-        }
-        playing
-    });
-    for &(id, path) in &ducking.0.music.instances {
-        on.push((Source::Music(id, path), None));
-    }
-    for path in mixer.category_ducking.sounding() {
-        on.push((Source::Category(path.to_owned()), None));
-    }
-    for (v, event) in mixer.ducking_events() {
-        on.push((Source::Event(*v), Some(event.clone())));
-    }
-    for (source, event) in &on {
-        if ducking.0.is_playing(source) {
-            continue;
-        }
-        // Started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240).
-        let event = event.clone().or_else(|| match source {
-            Source::Music(_, path) => mixer.bank.event(path),
-            Source::Category(path) => mixer.bank.event(path),
-            Source::Event(_) => None,
+        .step_sources(categories.chain(events), dt, |source, event| match source {
+            Source::Category(path) => mixer.bank.event(path).as_ref().map_or_else(Vec::new, orders),
+            Source::Event(_) => event.map_or_else(Vec::new, orders),
         });
-        if let (Source::Music(id, ON_GAME_PAUSE | ON_GAME_LOADING), Some(event)) = (source, &event) {
-            let categories = pause_orders(event);
-            if !categories.is_empty() {
-                for category in &categories {
-                    mixer.set_category_paused(category, true);
-                }
-                pauses.push((*id, categories));
-            }
-        }
-        // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
-        let count = ducking
-            .0
-            .start(source.clone(), || event.map_or_else(Vec::new, |e| orders(&e)));
-        if count != 0 {
-            debug!("ducking: {source:?} on, {count} orders");
-        }
-    }
-    let on: Vec<Source> = on.into_iter().map(|(s, _)| s).collect();
-    mixer.ducks = ducking.0.step(&on, dt);
+    mixer.pitches.clone_from(&ducking.0.pitches);
 }
 
 #[cfg(test)]

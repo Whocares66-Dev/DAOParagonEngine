@@ -1,7 +1,7 @@
 //! An object's live sub-action queue (`CurrentActionQueue` 0x00745AE0).
 
 use super::{Entry, SubAction};
-use crate::game::cast::use_ability::{Casting, UseStep};
+use crate::game::cast::use_ability::{CastPhase, Casting, UseStep};
 use crate::game::commands::{CommandData, Subaction};
 use crate::game::swing::carry_out::StrikeKind;
 
@@ -97,18 +97,20 @@ impl SubActionList {
         }
     }
 
-    /// The front step taken out to run (+8 set to it); none on an empty list.
-    pub(crate) fn take_front(&mut self) -> Option<Entry> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let front = self.entries.remove(0);
+    /// Each timed start delay counts down by the whole update. The handler gets only the
+    /// time after its original delay or the preceding handler, whichever ended later.
+    pub(crate) fn take_ready(&mut self, used: &mut i32, step_ms: i32) -> Option<(usize, Entry)> {
+        let index = self.entries.iter_mut().position(|entry| {
+            *used = (*used).max(entry.spend_delay(step_ms));
+            *used < step_ms && entry.record.delay_ms == 0
+        })?;
+        let entry = self.entries.remove(index);
         self.running = Some(Running {
-            uninterruptible: front.uninterruptible,
-            number: front.action.number(),
+            uninterruptible: entry.uninterruptible,
+            number: entry.action.number(),
         });
         self.released_under_run = false;
-        Some(front)
+        Some((index, entry))
     }
 
     /// The run of the step taken out is over (+8 cleared): whether the list was released under it.
@@ -130,25 +132,29 @@ impl SubActionList {
         &mut self.entries
     }
 
-    /// The approach countdown of an attack's or a use's approach on the list ticked by the creature's update
-    /// (`CCCreature::TickApproachTimer` 0x006A2D10, the creature's +0xCEC that the approach under way armed).
-    pub fn tick_approach(&mut self, update_ms: f32) {
-        for entry in &mut self.entries {
-            match &mut entry.action {
-                SubAction::AttackApproach(step) => step.approach.tick_in_update(update_ms),
-                SubAction::Use(step) if step.step == UseStep::Approach => {
-                    step.casting.approach.tick_in_update(update_ms);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// The ability a use on the list is conjuring now (its conjure the front step, set up): what `CanUseAbility`'s last
-    /// test asks (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
+    /// The ability a use on the list is conjuring or casting now: what `CanUseAbility`'s last test asks (0x0071CE90,
+    /// CCCreatureStats.cpp:1463-1483: the front sub-action, `ForScript_IsConjuring` 0x0073C7B0, is the conjure 7 or an
+    /// animation 37 of a use of the ability; 395779, "Ability is being cast"). The use's conjure step set up is the 7;
+    /// its cast step holds the 37s `UseAbility` (0x007A7440, CSSubActionHandler.cpp:2734-2740) and `QueueAimFireIfSeen`
+    /// (0x007A4DD0) add: a cast clip (CastAnim not 0) or an aimed shot. Not the cast step before its first run (8), its
+    /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The aimed shot's wait (sub-action 6, between Aim's and
+    /// Fire's 37) is answered as its 37s are: the step holds the shot whole and its run's time is not asked here.
     pub fn conjuring(&self) -> Option<i32> {
-        match &self.entries.first()?.action {
-            SubAction::Use(step) if step.step == UseStep::Conjure => step.casting.conjuring(),
+        let step = match &self.entries.first()?.action {
+            SubAction::Use(step) => step,
+            SubAction::PlayAnimation(play) => {
+                return match play.added_by {
+                    crate::game::carry_out::PlayAddedBy::Ability(ability) => Some(ability),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        };
+        let casting = &step.casting;
+        match (step.step, &casting.phase) {
+            (UseStep::Conjure, _) => casting.conjuring(),
+            (UseStep::Cast, CastPhase::Cast { .. }) if casting.row.cast_anim != 0 => Some(casting.ability),
+            (UseStep::Cast, CastPhase::Aimed { .. }) => Some(casting.ability),
             _ => None,
         }
     }
@@ -164,18 +170,45 @@ impl SubActionList {
         }
     }
 
-    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it.
-    pub(crate) fn hand_on_use(&mut self, casting: Casting) {
+    /// A restored cast takes over the untouched Aim, AimWait, Fire sequence
+    /// queued by its pending step. The live cast handles their projectile events.
+    pub(crate) fn take_queued_aim(&mut self) -> bool {
+        let [aim, wait, fire, ..] = self.entries.as_slice() else {
+            return false;
+        };
+        let plays = |entry: &Entry, row| {
+            entry.record.kind == crate::game::commands::SUBACTION_ANIMATION
+                && entry.record.data.ints().first() == Some(&row)
+        };
+        if !plays(aim, crate::game::swing::AIM)
+            || !matches!(wait.action, SubAction::AimWait)
+            || !plays(fire, crate::game::swing::FIRE)
+            || [aim, wait, fire]
+                .iter()
+                .any(|entry| entry.record.data.is_flag_set(0) || entry.record.delay_ms != 0)
+        {
+            return false;
+        }
+        self.entries.drain(..3);
+        true
+    }
+
+    /// Hand runtime state on to the next live use. Restored entries keep their own
+    /// independent copies of the command data until the runner reaches them.
+    pub(crate) fn hand_on_use(&mut self, casting: &Casting) {
         for entry in &mut self.entries {
             if let SubAction::Use(step) = &mut entry.action {
-                step.casting = casting;
+                step.casting = casting.clone();
             }
         }
     }
 
-    /// The step that answered going on put back at the front.
-    pub fn put_back(&mut self, entry: Entry) {
-        self.entries.insert(0, entry);
+    /// A handler that continues consumes the update. Later steps still age their delays.
+    pub(super) fn resume_at(&mut self, index: usize, entry: Entry, step_ms: i32) {
+        for later in self.entries.iter_mut().skip(index) {
+            later.spend_delay(step_ms);
+        }
+        self.entries.insert(index.min(self.entries.len()), entry);
     }
 
     /// A step added at the back by a handler or a start that needs the body (`LinkSubAction` with its front flag clear:
@@ -186,16 +219,37 @@ impl SubActionList {
 
     /// The list as a save writes it for its command (`SubAction::Write` 0x00743C70 for each, in order).
     pub fn saved(&self, command: &CommandData) -> Vec<Subaction> {
-        self.entries.iter().map(|e| e.saved(command)).collect()
+        let mut out = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            entry.saved(command, &mut out);
+        }
+        out
     }
 
     /// The record a load put back for an effect's pose under way (sub-action 51's), which a save writes again while the
     /// same effect shows (`crate::game::effects::animation::executing_effect_subactions`).
     pub fn kept_effect(&self) -> Option<&Subaction> {
         self.entries.iter().find_map(|e| match &e.action {
-            SubAction::ExecuteEffect { kept } => kept.as_deref(),
+            SubAction::ExecuteEffect { kept, .. } => kept.as_deref(),
             _ => None,
         })
+    }
+
+    pub(crate) fn remember_effect(&mut self, record: Subaction) {
+        for entry in &mut self.entries {
+            if let SubAction::ExecuteEffect { kept, loaded } = &mut entry.action {
+                *kept = Some(Box::new(record));
+                *loaded = false;
+                entry.write_payload = true;
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn resumed_effect(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(e.action, SubAction::ExecuteEffect { loaded: true, .. }))
     }
 
     /// Whether a play is set up on the list (sub-action 37 past its first run): its clips are the creature's already.

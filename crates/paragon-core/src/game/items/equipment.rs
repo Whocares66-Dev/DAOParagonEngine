@@ -20,8 +20,8 @@ pub(crate) use appearance::{
     build_model, equip_event, recompute_weapon_style, remove_projectiles_stuck_in, set_appearance, weapon_style,
 };
 pub(super) use loadout::equipment_on_item_removed;
-pub(crate) use loadout::switch_weapon_set;
 pub use loadout::{equip, unequip};
+pub(crate) use loadout::{equip_move, switch_weapon_set};
 pub(crate) use slots::{can_equip_item_in_slot, find_location_for, item_in_equip_slot};
 pub(super) use slots::{set_of, two_handed};
 pub(super) use stats::{add_stat_modifiers, add_stats, remove_stat_modifiers, remove_stats};

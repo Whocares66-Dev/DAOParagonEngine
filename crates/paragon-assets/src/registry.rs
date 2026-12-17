@@ -25,39 +25,38 @@ const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
 const RRF_RT_REG_SZ: u32 = 0x0000_0002;
 const ERROR_SUCCESS: i32 = 0;
 
-/// The string value `value` of the local machine's key `sub_key`; none where the key or the value is missing, is not a
-/// string, or is empty.
-pub(crate) fn local_machine_string(sub_key: &str, value: &str) -> Option<OsString> {
+/// Read a REG_SZ into a UTF-16 buffer, returning the actual byte count including the terminator.
+/// A missing buffer asks only for the required size.
+pub(crate) fn read_string(sub_key: &str, value: &str, target: Option<&mut [u16]>) -> Option<usize> {
     let wide = |text: &str| -> Vec<u16> { OsStr::new(text).encode_wide().chain(Some(0)).collect() };
     let (sub_key, value) = (wide(sub_key), wide(value));
-    let read = |data: *mut c_void, size: &mut u32| {
-        // SAFETY: both names are NUL-terminated, and `data` is either null (the call then only reports the value's
-        // size) or a buffer of `size` bytes.
-        unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                sub_key.as_ptr(),
-                value.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                data,
-                size,
-            )
-        }
+    let (data, mut size) = match target {
+        Some(buffer) => (buffer.as_mut_ptr().cast(), u32::try_from(size_of_val(buffer)).ok()?),
+        None => (std::ptr::null_mut(), 0),
     };
-    let mut size = 0u32;
-    if read(std::ptr::null_mut(), &mut size) != ERROR_SUCCESS {
-        return None;
-    }
-    // The size is in bytes and counts the NUL the call ends the string with.
-    let mut text = vec![0u16; (size as usize).div_ceil(size_of::<u16>())];
-    let mut size = u32::try_from(size_of_val(text.as_slice())).ok()?;
-    if read(text.as_mut_ptr().cast(), &mut size) != ERROR_SUCCESS {
-        return None;
-    }
+    // SAFETY: both names are NUL-terminated. The output pointer is null for size queries
+    // or points to a writable buffer whose byte capacity is passed in size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            sub_key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            data,
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(size as usize)
+}
+
+/// Install paths are read at full length.
+pub(crate) fn local_machine_string(sub_key: &str, value: &str) -> Option<OsString> {
+    let size = read_string(sub_key, value, None)?;
+    let mut text = vec![0u16; size.div_ceil(size_of::<u16>())];
+    read_string(sub_key, value, Some(&mut text))?;
     let end = text.iter().position(|&unit| unit == 0).unwrap_or(text.len());
-    let text = OsString::from_wide(&text[..end]);
-    (!text.is_empty()).then_some(text)
+    (end > 0).then(|| OsString::from_wide(&text[..end]))
 }
 
 #[cfg(test)]
@@ -71,6 +70,10 @@ mod tests {
         const WINDOWS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
         let name = local_machine_string(WINDOWS, "ProductName").expect("Windows' product name");
         assert!(name.to_string_lossy().starts_with("Windows"), "{name:?}");
+        assert_eq!(read_string(WINDOWS, "ProductName", Some(&mut [0; 1])), None);
+        let mut buffer = [0; 128];
+        let bytes = read_string(WINDOWS, "ProductName", Some(&mut buffer)).unwrap();
+        assert_eq!(bytes, (name.encode_wide().count() + 1) * size_of::<u16>());
         assert_eq!(local_machine_string(WINDOWS, "InstallDate"), None, "a number");
         assert_eq!(local_machine_string(WINDOWS, "ParagonNoSuchValue"), None);
         assert_eq!(local_machine_string(r"SOFTWARE\ParagonNoSuchKey", "path"), None);

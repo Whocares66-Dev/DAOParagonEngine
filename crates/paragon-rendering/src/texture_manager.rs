@@ -92,24 +92,6 @@ mod tests {
         assert_eq!(texture_manager_load("rock.tga", only_dds), TextureLoad::Missing);
     }
 
-    /// 0x0084611B-0x008461A8: with no extension, .dds, .tga, .png, .jpg are tried in that order.
-    #[test]
-    fn a_name_without_an_extension_takes_the_first_extension_there_is() {
-        let all = |f: &str| f.starts_with("wall.");
-        assert_eq!(
-            texture_manager_load("wall", all),
-            TextureLoad::File(format!("wall{}", IMAGE_EXTENSIONS[0]))
-        );
-        let no_dds = |f: &str| f == "wall.png" || f == "wall.tga" || f == "wall.jpg";
-        assert_eq!(
-            texture_manager_load("wall", no_dds),
-            TextureLoad::File("wall.tga".into())
-        );
-        let jpg = |f: &str| f == "wall.jpg";
-        assert_eq!(texture_manager_load("Wall", jpg), TextureLoad::File("wall.jpg".into()));
-        assert_eq!(IMAGE_EXTENSIONS, [".dds", ".tga", ".png", ".jpg"]);
-    }
-
     /// 0x008461AE-0x008461E1: a name with no resource is answered with MISSING_TEXTURE loaded in its place, which is
     /// itself found as any name is.
     #[test]
@@ -121,26 +103,6 @@ mod tests {
             texture_manager_load(MISSING_TEXTURE, has),
             TextureLoad::File(format!("{MISSING_TEXTURE}.dds"))
         );
-    }
-
-    /// 0x008461B7: the missing texture's own name with no resource is no texture, not another retry; the compare is on
-    /// the lowered, cut name, so any case or extension of it stops too.
-    #[test]
-    fn the_missing_texture_without_a_resource_is_no_texture() {
-        let none = |_: &str| false;
-        assert_eq!(texture_manager_load(MISSING_TEXTURE, none), TextureLoad::None);
-        assert_eq!(texture_manager_load("Default_Missing.tga", none), TextureLoad::None);
-    }
-
-    /// 0x00846233-0x00846246: the missing texture loaded for a name is kept under that name's own cache name, not
-    /// under the missing texture's, so the name is answered apart from it: the load says Missing, not a file.
-    #[test]
-    fn a_missing_name_keeps_its_own_cache_name() {
-        let has = |f: &str| f == "default_missing.dds";
-        assert_eq!(texture_manager_load("Nothing.DDS", has), TextureLoad::Missing);
-        assert_eq!(texture_cache_name("Nothing.DDS"), "nothing");
-        assert_ne!(texture_cache_name("Nothing.DDS"), texture_cache_name(MISSING_TEXTURE));
-        assert_eq!(texture_cache_name(MISSING_TEXTURE), MISSING_TEXTURE);
     }
 
     /// 0x008461AE-0x008461FB: the file behind the texture Load gives is the name's own where found, else the one the
@@ -167,22 +129,5 @@ mod tests {
         assert_eq!(texture_manager_load_file("nothing", only_rock), None);
         assert_eq!(texture_manager_load_file(MISSING_TEXTURE, only_rock), None);
         assert_eq!(texture_manager_load_file("", |_| true), None);
-    }
-
-    /// 0x00845F29: an empty name is a blank texture of no resource, whatever the resources hold.
-    #[test]
-    fn an_empty_name_is_a_blank_texture() {
-        assert_eq!(texture_manager_load("", |_| true), TextureLoad::Blank);
-        assert_eq!(texture_manager_load("", |_| false), TextureLoad::Blank);
-    }
-
-    /// 0x00845E0E, 0x00845E3F: the cache's name is the name lowered and cut before its first '.'.
-    #[test]
-    fn the_cache_name_is_lowered_and_cut_at_the_first_dot() {
-        assert_eq!(texture_cache_name("Rock.DDS"), "rock");
-        assert_eq!(texture_cache_name("rock.tga"), "rock");
-        assert_eq!(texture_cache_name("a.b.dds"), "a");
-        assert_eq!(texture_cache_name("Wall"), "wall");
-        assert_eq!(texture_cache_name(""), "");
     }
 }

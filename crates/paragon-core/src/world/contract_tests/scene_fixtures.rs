@@ -1,22 +1,21 @@
 //! Visibility, fades, and the client scene.
 
 use super::update_fixtures::shown_at_once;
-use super::{area_of, bare_world, object};
+use super::{area_of, object, world};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 /// The length of a fade, 500 ms (`CCObject::UpdateFade` 0x00695A90 divides the frame's whole milliseconds by the double
 /// 500 at 0x00695B8B).
-pub(super) const FADE_MS: f64 = 500.0;
+pub(super) const FADE_MS: f32 = 500.0;
 
 /// A world in explore (a hide fades there, `CCObject::SetVisible` 0x0069A950) with one placeable of the hero's area,
 /// shown and whole.
 pub(super) fn fading_world() -> (World, u32) {
-    let mut w = bare_world();
+    let (mut w, here) = world();
     w.game_mode_controller_mut()
         .set_mode_for_test(crate::gui::GameMode::Explore);
-    let here = area_of(&w, w.hero());
     let p = object(&mut w, here, ObjectType::Placeable, "p", Vec3::ZERO);
     (w, p)
 }
@@ -68,7 +67,7 @@ pub(super) fn fade_toward(w: &mut World, o: u32, shown: bool) {
 /// A seconds' delta the render timer reads as `ms` whole milliseconds (`EC::ITimer::GetDeltaMilliseconds` 0x004CB240):
 /// half a millisecond over, so a float's rounding cannot take it below.
 pub(super) fn frame_of(ms: u32) -> f32 {
-    ((f64::from(ms) + 0.5) / 1000.0) as f32
+    (ms as f32 + 0.5) / 1000.0
 }
 
 /// One client update of the fades in a frame of `ms` whole milliseconds, each a millisecond of game time too.
@@ -165,12 +164,6 @@ pub(super) fn time_away(w: &World, o: u32) -> f64 {
 /// `c`'s corpse fade, none for a creature drawn whole.
 pub(super) fn corpse_fade(w: &World, c: u32) -> Option<f32> {
     crate::game::combat::decay::corpse_fade(w, c)
-}
-
-/// The scene-controlled list, the placeables of `loaded` having their models loaded (`CCObject::SetSceneControlled`
-/// 0x00698E50).
-pub(super) fn scene_controlled(w: &World, loaded: &[u32]) -> Vec<u32> {
-    crate::world::objects::scene::scene_controlled_list(w, |id| loaded.contains(&id))
 }
 
 /// Whether the band pass placing `o` at `distance` from the camera shows it (`LodManager::PutInBand` 0x006184E0).

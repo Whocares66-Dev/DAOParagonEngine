@@ -99,19 +99,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             clear_commands(world, object);
         }
         let run = param_bool(params.as_ref(), "run").unwrap_or(world.resource::<PartyData>().run);
-        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-                      spot: paragon_core::math::Vec3,
-                      toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid?, spot, toward)
-        };
         let z = object_component::<Place>(world, object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
-            paragon_core::game::party::follow::group_move(
-                &mut f.game,
-                Vec3::new(to[0], to[1], z).core(),
-                run,
-                Some(&ground),
-            );
+            paragon_core::game::party::follow::group_move(&mut f.game, Vec3::new(to[0], to[1], z).core(), run);
         })?;
         return Ok(json!({ "object": object }));
     }
@@ -140,7 +130,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                     paragon_core::game::commands::JUMP_TO_LOCATION
                 },
                 ints: vec![run.into(), 0],
-                location: Some(to),
+                // A jump's area is its object 0 (`CommandJumpToLocation` 0x00670010).
+                objects: if kind == "jump" { vec![to.area] } else { Vec::new() },
+                vectors: to.command_vectors(),
                 ..CommandData::default()
             };
             if kind == "move" {
@@ -204,11 +196,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             ints: vec![num("draw").unwrap_or(1.0) as i32, num("delay").unwrap_or(0.0) as i32],
             ..CommandData::default()
         },
-        "wait" => CommandData {
-            kind: paragon_core::game::commands::WAIT,
-            floats: vec![num("seconds").unwrap_or(1.0) as f32],
-            ..CommandData::default()
-        },
+        "wait" => paragon_core::game::commands::command_wait(num("seconds").unwrap_or(1.0) as f32),
         // S5: CommandAttack(target, nForcedResult) as `ScriptCommand::COMMANDATTACK` (0x0066E710) makes it: the forced
         // result is the command's int 2 there (`SetInteger(2, ..)` at 0x0066E7F3), the first int here, 0 without
         // `result`. With a result the swing rolls nothing: it runs no COMMAND_PENDING, plays the row of that result for
@@ -260,10 +248,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 kind: paragon_core::game::commands::USE_ABILITY,
                 ints: vec![ability],
                 floats: vec![-1.0],
-                location: Some(paragon_core::game::commands::Location {
-                    position: paragon_core::math::Vec3::from_array(point),
-                    ..Default::default()
-                }),
+                vectors: vec![paragon_core::math::Vec3::from_array(point)],
                 objects: vec![target.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID)],
                 strings: vec![String::new()],
                 ..CommandData::default()
@@ -281,9 +266,12 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         clear_commands(world, object);
     }
     if c.kind == paragon_core::game::commands::USE_ABILITY && c.player_issued {
-        // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
+        // The player's order as the explore mode gives it (`GameModeExplore::UseAbility` 0x00711680: `Orders::UseAbility`
+        // 0x007F6690, then the aim ended), on the target, else at the point.
+        let (ability, item) = (c.ints[0], paragon_core::scripting::value::OBJECT_INVALID);
+        let point = target.is_none().then(|| Vec3::from_array(to.unwrap_or_default()));
         scripts(world, |rules, install, cache, talks| {
-            crate::scripting::queue_player_order(rules, install, cache, talks, object, c)
+            crate::input::aim::use_ability(rules, install, cache, talks, ability, object, item, c.objects[0], point);
         })?;
     } else if c.kind == paragon_core::game::commands::DEATHBLOW {
         // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10):
@@ -380,18 +368,9 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let controlled = controlled(world.resource::<PartyData>());
         let z = object_component::<Place>(world, controlled).map_or(0.0, |o| o.position.z);
-        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-                      spot: paragon_core::math::Vec3,
-                      toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid?, spot, toward)
-        };
         // The click's group move runs whatever the toggle (`move_click`, 0x00764122).
         with_orders(world, |f| {
-            paragon_core::game::party::follow::move_click(
-                &mut f.game,
-                Vec3::new(point[0], point[1], z).core(),
-                Some(&ground),
-            );
+            paragon_core::game::party::follow::move_click(&mut f.game, Vec3::new(point[0], point[1], z).core());
         })?;
     }
     if let Some(target) = attack {
@@ -423,7 +402,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 "position": place.position.to_array(),
                 "facing": mirror_facing(place.facing()),
                 "command": orders.and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints,
-                    "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
+                    "to": c.location().map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": orders.map_or(0, |q| q.commands.len()),
                 "perceived": observer.is_some_and(|c| c.perception.perceives(m)),
                 "follow": party.membership.record(m).is_none_or(|r| r.follows_leader),
@@ -525,6 +504,18 @@ mod tests {
         assert_eq!(resolve(json!({"targetId":other})), Some(other));
         assert_eq!(resolve(json!({})), None);
         assert_eq!(object_of(&world, "father").unwrap(), other);
+    }
+
+    #[test]
+    fn remote_wait_has_the_scripts_whole_milliseconds() {
+        for (seconds, expected) in [(1.001, 1001), (-0.5, 0)] {
+            let mut world = World::new();
+            let id = RulesWorld::install(&mut world).hero();
+            let args = json!({"tag": format!("#{id}"), "kind": "wait", "seconds": seconds});
+            command(In(Some(args)), &mut world).unwrap();
+            let orders = RulesWorld::from_ecs(&world).orders(id).unwrap();
+            assert_eq!(orders.commands.back().unwrap().ints, [expected]);
+        }
     }
 
     #[test]

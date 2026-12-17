@@ -1247,18 +1247,11 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
             Coming(id) => (Some(listed_effect(&w, c, id)), true),
         };
         assert_eq!(
-            covering_visual(&data, &w, c, effect.as_ref(), applying),
+            covering_visual(&data, w.effects(c).unwrap(), effect.as_ref(), applying),
             answer,
             "{name}"
         );
     }
-    // A holder that is no object has none.
-    let w = World::default();
-    assert_eq!(
-        covering_visual(&priority_rows(&[(5, 10)]), &w, 9_999, None, false),
-        None,
-        "no holder"
-    );
 
     // A visual stopped: the choice that passes over it takes the next; one that does not is blocked by it.
     let mut w = World::default();
@@ -1266,15 +1259,23 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
     let c = drawn(&mut w, "");
     hold_visual(&mut w, c, 1);
     w.effects_mut(c).unwrap().push(top_candidate(2, 5));
-    assert_eq!(covering_visual(&data, &w, c, None, false), Some(1), "before the stop");
+    assert_eq!(
+        covering_visual(&data, w.effects(c).unwrap(), None, false),
+        Some(1),
+        "before the stop"
+    );
     stop(&mut w, c, 1);
     let going = listed_effect(&w, c, 1);
     assert_eq!(
-        covering_visual(&data, &w, c, Some(&going), false),
+        covering_visual(&data, w.effects(c).unwrap(), Some(&going), false),
         Some(2),
         "the stop's own choice"
     );
-    assert_eq!(covering_visual(&data, &w, c, None, false), None, "a later choice");
+    assert_eq!(
+        covering_visual(&data, w.effects(c).unwrap(), None, false),
+        None,
+        "a later choice"
+    );
 }
 
 /// When a script runs ApplyEffectVisualEffect on an object that is no area, the effect commands shall immediately list

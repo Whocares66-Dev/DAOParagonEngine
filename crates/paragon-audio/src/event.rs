@@ -15,9 +15,6 @@ pub const MODE_HEAD_RELATIVE: u32 = 0x0004_0000;
 /// (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
 pub const MODE_CUSTOM_ROLLOFF: u32 = 0x0400_0000;
 
-/// The least distance an event out of earshot is judged against, metres: a reach below it is taken as it.
-const LEAST_REACH: f32 = 1.0;
-
 /// The slack a parameter's value is given at the ends of an instance's range.
 const RANGE_SLACK: f32 = 1e-4;
 
@@ -168,22 +165,6 @@ pub fn fade_out_seconds(fade_out_ms: u32) -> f32 {
     load_event_fade_out_ms(fade_out_ms) as f32 / 1000.0
 }
 
-/// How far an event of this mode is heard: its farthest distance where it rolls off along its own curve
-/// ([`MODE_CUSTOM_ROLLOFF`]), else without end.
-pub fn max_distance(mode: u32, max_distance: f32) -> f32 {
-    if mode & MODE_CUSTOM_ROLLOFF != 0 {
-        max_distance
-    } else {
-        f32::MAX
-    }
-}
-
-/// Whether an event heard from a place is not started for its distance: beyond its reach, a reach under a metre taken
-/// as one. The host's bound in place of FMOD's virtual voices: an event out of earshot is not played at all.
-pub fn out_of_earshot(distance: f32, reach: f32) -> bool {
-    distance > reach.max(LEAST_REACH)
-}
-
 /// A `#music:` order of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; `ParseEventParameters`
 /// 0x005B9750 parses them as the instance is made, 0x005BAC80 gives the track to the controller's PlayTrack,
 /// 0x005B70C0, as it starts).
@@ -324,16 +305,10 @@ mod tests {
     #[test]
     fn a_programmer_selected_definition_plays_the_lines_own_entry() {
         let never = || -> f32 { panic!("a chosen entry draws nothing") };
-        assert_eq!(
-            pick_entry(PROGRAMMER_SELECTED, &[100; 4], Some(2), Some(2), never),
-            Some(2)
-        );
-        assert_eq!(
-            pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(0), never),
-            Some(0)
-        );
-        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[100; 4], None, Some(4), never), None);
-        assert_eq!(pick_entry(PROGRAMMER_SELECTED, &[1, 3], None, None, || 0.3), Some(1));
+        assert_eq!(pick_entry(5, &[100; 4], Some(2), Some(2), never), Some(2));
+        assert_eq!(pick_entry(5, &[100; 4], None, Some(0), never), Some(0));
+        assert_eq!(pick_entry(5, &[100; 4], None, Some(4), never), None);
+        assert_eq!(pick_entry(5, &[1, 3], None, None, || 0.3), Some(1));
         assert_eq!(
             pick_entry(3, &[1, 1, 1], Some(0), Some(0), never),
             Some(1),
@@ -377,15 +352,6 @@ mod tests {
         assert_eq!(fade_out_seconds(500), 0.5);
     }
 
-    #[test]
-    fn only_a_custom_rolloff_ends_and_earshot_is_at_least_a_metre() {
-        assert_eq!(max_distance(MODE_3D | MODE_CUSTOM_ROLLOFF, 30.0), 30.0);
-        assert_eq!(max_distance(MODE_3D, 30.0), f32::MAX);
-        assert!(out_of_earshot(31.0, 30.0));
-        assert!(!out_of_earshot(30.0, 30.0));
-        assert!(!out_of_earshot(0.9, 0.2), "a reach under a metre is a metre");
-    }
-
     /// 0x005B9D90, 0x005B9DDA, 0x005B9E14: the track is as many characters of the spaceless rest as the first comma's
     /// place before the spaces were removed, so a space before the comma keeps a character past it; with no comma, all
     /// of it.
@@ -413,8 +379,8 @@ mod tests {
         assert!(!back("#music:stinger,-1"));
         assert!(!back("#music:stinger,x"));
         assert!(!back("#music:stinger"));
-        assert!(!back(&format!("#music:{},1", crate::music_theme::COMBAT)));
-        assert!(!back(&format!("#music:{},1", crate::music_theme::MAIN)));
+        assert!(!back("#music:combat,1"));
+        assert!(!back("#music:main,1"));
         assert!(back("#music:Main,1"), "the compare is case-sensitive");
         assert!(back("#music:COMBAT,2"));
     }
@@ -424,8 +390,8 @@ mod tests {
     #[test]
     fn a_music_delay_is_its_third_field_in_thousandths_or_the_one_before() {
         let delay = |name: &str, held: f32| parse_music_order(name, held).unwrap().delay;
-        assert_eq!(delay("#music:stinger,1,1500", 0.0), 1500.0 * 0.001_f32);
-        assert_eq!(delay("#music:stinger,0,250ms", 9.0), 250.0 * 0.001_f32);
+        assert_eq!(delay("#music:stinger,1,1500", 0.0), 1.500_000_1);
+        assert_eq!(delay("#music:stinger,0,250ms", 9.0), 0.25);
         assert_eq!(delay("#music:stinger,1", 2.0), 2.0);
         assert_eq!(delay("#music:stinger", 2.0), 2.0);
         assert_eq!(delay("#music:stinger,1,", 2.0), 0.0, "an empty field is wcstod's 0");
@@ -440,7 +406,7 @@ mod tests {
             Some(MusicOrder {
                 track: "stinger".into(),
                 return_to_main: true,
-                delay: 500.0 * crate::ducking::MS_TO_SECONDS
+                delay: 0.5
             })
         );
         assert_eq!(start_track(["#music:"].into_iter()), None);
@@ -461,7 +427,7 @@ mod tests {
         let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
         assert_eq!(
             (order.track.as_str(), order.return_to_main, order.delay),
-            ("second", true, 250.0 * crate::ducking::MS_TO_SECONDS)
+            ("second", true, 0.25)
         );
         assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }
@@ -479,7 +445,7 @@ mod tests {
             MusicOrder {
                 track: "main".into(),
                 return_to_main: false,
-                delay: 500.0 * 0.001_f32
+                delay: 0.5
             }
         );
         let order = music_order(["#music:main,1,500", "#music:stinger,1,0"].into_iter()).unwrap();

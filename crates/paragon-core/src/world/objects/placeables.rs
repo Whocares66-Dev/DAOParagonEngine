@@ -16,7 +16,7 @@ pub use actions::{
     can_perform_placeable_action, is_pickable, placeable_should_show_interactive_effect, refresh_action_labels,
 };
 pub use collision::{
-    DOOR_OPEN_MASK, Shapes, covers, patch_covers, placeable_shapes, set_collision_blocking, shapes_of,
+    DOOR_OPEN_MASK, Shapes, collision_for, covers, placeable_shapes, set_collision_blocking, shapes_of,
 };
 pub use container::{
     IS_BODY_BAG, TREASURE_CATEGORY, TREASURE_RANK, is_inventory_empty, set_is_body_bag, set_placeable_current_health,
@@ -24,7 +24,7 @@ pub use container::{
 pub(crate) use container::{open_container_sound, placeable_on_item_added};
 pub(crate) use model::anim_type_has_flag;
 pub use model::{
-    ModelNode, USE_POINT_NODE, jump_point_of_placeable, model_top_height, nearest_use_point, node_point,
+    ModelNode, USE_POINT_NODE, finish_load, jump_point_of_placeable, model_top_height, nearest_use_point, node_point,
     on_model_ready, placeable_on_anim_event_projectile_load, use_points_of_model,
 };
 pub(crate) use update::INITIAL_AI_LEVEL;

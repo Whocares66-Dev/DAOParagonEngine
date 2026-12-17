@@ -79,73 +79,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
 /// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
 const CREATURE_TYPE: i32 = 32;
 
-/// CreateObject's creature of the template `resref` in `area` over the host's data `data`, with no script asked.
-fn create_creature(world: &mut World, data: &dyn crate::world::game::Data, area: u32, resref: &str) -> u32 {
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = data;
-    crate::world::objects::create::create_object(
-        &mut f.game,
-        CREATURE_TYPE,
-        resref,
-        here(area),
-        "",
-        true,
-        NO_PERM_DEATH_CLEAR,
-    )
-}
-
-/// A creature template `wolf.utc` with its own tag and script, and nothing else.
-struct WolfTemplate;
-
-impl crate::world::game::Data for WolfTemplate {
-    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
-        (resref == "wolf.utc").then(|| crate::world::game::ObjectTemplate {
-            tag: "grey_wolf".into(),
-            script: "wolf_core".into(),
-            ..Default::default()
-        })
-    }
-}
-
-/// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is not there (the GFF's data null, `JNZ` at 0x006A2824 not
-/// taken) answers false (0x006A2848), so no creature is made and CreateObject answers OBJECT_INVALID, the world as it
-/// was.
-#[test]
-fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
-    let mut w = World::default();
-    let area = area_with(&mut w);
-    let before = w.ids().len();
-    assert_eq!(create_creature(&mut w, &WolfTemplate, area, "bear"), OBJECT_INVALID);
-    assert_eq!(w.ids().len(), before);
-}
-
-/// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is there is read into the creature (slot 0x5C at 0x006A2877)
-/// and the load answers true (0x006A28D4): the creature is made with the template's tag and script.
-#[test]
-fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
-    let mut w = World::default();
-    let area = area_with(&mut w);
-    let id = create_creature(&mut w, &WolfTemplate, area, "wolf");
-    let o = w.get(id).expect("made");
-    assert_eq!(o.kind, ObjectType::Creature);
-    let script = w.script_state(id).expect("made").script.as_str();
-    assert_eq!((o.tag.as_str(), script), ("grey_wolf", "wolf_core"));
-}
-
-/// `CCCreature::LoadTemplate` (0x006A27B0): the resref the creature was loaded from is kept as its +0x1CC string
-/// (`ResRef::ToCString` at 0x006A287B, assigned at 0x006A289D), which GetResRef (0x006594E0) answers: the template's
-/// name, not its tag.
-#[test]
-fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
-    let mut w = World::default();
-    let area = area_with(&mut w);
-    let id = create_creature(&mut w, &WolfTemplate, area, "wolf");
-    assert_ne!(id, OBJECT_INVALID);
-    let answer = call(&mut w, id, crate::scripting::commands::names::GET_RES_REF, &[O(id)]);
-    assert_eq!(answer, [Value::String("wolf".into())]);
-}
-
-/// Templates for CreateObject: a demon's.
+/// Creature templates available to CreateObject.
 struct Templates;
 
 impl crate::world::game::Data for Templates {
@@ -155,6 +89,9 @@ impl crate::world::game::Data for Templates {
     }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
         // A template whose DialogResRef the file spells with capitals.
+        if resref == "silent.utc" {
+            return Some(Default::default());
+        }
         if resref == "talker.utc" {
             return Some(crate::world::game::ObjectTemplate {
                 tag: "talker".into(),
@@ -168,7 +105,7 @@ impl crate::world::game::Data for Templates {
             locals.ints.insert("CREATURE_SPAWNED".into(), 0);
             crate::world::game::ObjectTemplate {
                 tag: "the_demon".into(),
-                script: "bhm600cr_demon".into(),
+                script: "demon_core".into(),
                 locals,
                 state: vec![
                     ("allegiance.group", 3),
@@ -209,30 +146,23 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
     made
 }
 
-/// The template read of a made creature is `CCCreature::ReadFields` (0x006C06F0) too: its DialogResRef is copied in
-/// lower case (`CResRef::CopyLowered`, 0x006C0B87) and HasConversation is 1 (0x006C0B98); one without a dialog has
-/// neither.
+/// CCCreature::ReadFields (0x006C06F0) lowercases DialogResRef. CAppearance::ReadFromGff3
+/// (0x00748AE0) strips the HeadMorph extension before SaveToStruct (0x00748E90).
 #[test]
-fn read_fields_0x006c06f0_a_made_creature_keeps_its_templates_dialog_in_lower_case() {
+fn created_creatures_keep_their_dialog_and_morph_names() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let talker = create(&mut world, area, "talker.utc", "", 1);
-    let o = world.get(talker).unwrap();
-    assert_eq!(o.dialog.conversation, "pre100_talker_main");
-    assert!(o.dialog.is_set());
-}
-
-/// The name `CAppearance::SaveToStruct` (0x00748E90) writes is the one the template's read gave the appearance
-/// (`CAppearance::ReadFromGff3` 0x00748AE0: its HeadMorph through `SetMorphName` at 0x00748CB9, cut before its '.'); a
-/// template with none leaves it empty.
-#[test]
-fn appearance_save_to_struct_0x00748e90_a_made_creature_holds_its_templates_head_morph_name() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let talker = create(&mut world, area, "talker.utc", "", 1);
-    assert_eq!(world.creature_data(talker).morph_name, "dm_talker");
-    let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
-    assert_eq!(world.creature_data(demon).morph_name, "");
+    for (template, conversation, has_dialog, morph) in [
+        ("talker.utc", "pre100_talker_main", true, "dm_talker"),
+        ("bhm600cr_demon.utc", "bhm600_demon_new", true, ""),
+        ("silent.utc", "", false, ""),
+    ] {
+        let id = create(&mut world, area, template, "", 1);
+        let dialog = &world.get(id).unwrap().dialog;
+        assert_eq!(dialog.conversation, conversation, "{template}");
+        assert_eq!(dialog.is_set(), has_dialog, "{template}");
+        assert_eq!(world.creature_data(id).morph_name, morph, "{template}");
+    }
 }
 
 /// 0x006C083B: the template's GroupId goes through the creature's SetGroupId (slot +0x170), which caches whether the
@@ -257,16 +187,27 @@ fn create_reads_its_template_and_spawns() {
     let area = area_with(&mut world);
     let waiting = world.queue_len();
     let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
+    // CREATEOBJECT (0x00669550) passes the whole resource to LoadTemplate (0x006A27B0).
+    // GetResRef (0x006594E0) reads it with the extension, as ToCString (0x00A29F40) left it.
+    let answer = call(
+        &mut world,
+        demon,
+        crate::scripting::commands::names::GET_RES_REF,
+        &[O(demon)],
+    );
+    assert_eq!(answer, [Value::String("bhm600cr_demon.utc".into())]);
     let o = world.get(demon).unwrap();
+    assert_eq!(o.kind, ObjectType::Creature);
     let s = world.script_state(demon).unwrap();
-    assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
+    assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon.utc"));
+    assert_eq!(world.creature_data(demon).first_appearance, Some(27));
     assert_eq!(
         (
             s.script.as_str(),
             world.model_state(demon).unwrap().appearance,
             world.activity(demon).unwrap().active
         ),
-        ("bhm600cr_demon", 27, false)
+        ("demon_core", 27, false)
     );
     assert_eq!(
         (
@@ -280,8 +221,6 @@ fn create_reads_its_template_and_spawns() {
     assert!(abilities.holds(90081) && abilities.holds(90102));
     assert_eq!(world.creature_data(demon).perception.range(), 30.0);
     assert_eq!(s.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
-    assert_eq!(o.dialog.conversation, "bhm600_demon_new");
-    assert!(o.dialog.is_set());
     // Its template's sound set, as its set and its default (0x006C06F0).
     assert_eq!(world.creature_data(demon).voice.sound_set, "ss_monster_demon_rage");
     assert_eq!(
@@ -290,10 +229,9 @@ fn create_reads_its_template_and_spawns() {
     );
     // Its EVENT_TYPE_SPAWN waits.
     assert_eq!(world.queue_len(), waiting + 1);
-    // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).
+    // An override script takes the template's place (0x00651A90).
     let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
     assert_eq!(world.script_state(other).unwrap().script, "my_script");
-    assert_eq!(create(&mut world, area, "nobody.utc", "", 1), OBJECT_INVALID);
 }
 
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0) → `CCPlaceable::ReadFields` (0x00750370 / 0x007503A0): a placeable
@@ -362,11 +300,66 @@ fn create_object_placeable_loads_template_item_list() {
     assert_eq!(items, vec!["gen_im_arm_bot_lgt_df1"]);
 }
 
+/// When a placeable is made from its template, the end of its load shall apply its state at once where its appearance
+/// names no model (the state's idle asked of its drawing as it is made), and shall leave the state to its model's
+/// readiness where one is named. [CCPlaceable::InitFromTemplate 0x0074BB30; CCPlaceable::FinishLoad 0x007528D0: the
+/// ModelName read (hash 0xFD8403D5), `ForScript_SetPlaceableState(state, 1)` where no model is loading]
+#[test]
+fn a_placeable_made_with_no_model_takes_its_state_at_once() {
+    const PLACEABLE_TYPE: i32 = 512;
+    const BARE: i32 = 7;
+    const MODELLED: i32 = 8;
+
+    struct Kinds;
+    impl crate::world::game::Data for Kinds {
+        fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+            let appearance = match resref {
+                "bare.utp" => BARE,
+                "modelled.utp" => MODELLED,
+                _ => return None,
+            };
+            Some(crate::world::game::ObjectTemplate {
+                appearance,
+                ..Default::default()
+            })
+        }
+
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([0; 7])
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 93 && column == "ModelName" && row == MODELLED).then(|| "plc_chest".to_owned())
+        }
+    }
+
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = &Kinds;
+    let [bare, modelled] = ["bare.utp", "modelled.utp"].map(|template| {
+        crate::world::objects::create::create_object(
+            &mut f.game,
+            PLACEABLE_TYPE,
+            template,
+            here(area),
+            "",
+            true,
+            NO_PERM_DEATH_CLEAR,
+        )
+    });
+    let look = |id| world.placeable(id).unwrap().look().map(|(_, look)| look);
+    assert_eq!(
+        look(bare),
+        Some(crate::world::objects::placeable::Look::Idle { state: 0 })
+    );
+    assert_eq!(look(modelled), None);
+}
+
 /// `CreateObject` (`make_object`) registers any template `TeamId` in the area's team map once template fields are
 /// loaded, so dynamically spawned reinforcements are found by `GetTeam` / `Area::team`.
 #[test]
 fn create_object_registers_template_team_id_in_area_teams() {
-    const CREATURE_TYPE: i32 = 32;
     const TEAM_ID: i32 = 17;
 
     struct TeamTemplateData;

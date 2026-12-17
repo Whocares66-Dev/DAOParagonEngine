@@ -46,8 +46,11 @@ pub fn effect(e: &SavedEffect) -> EffectData {
         kind: e.kind,
         creator: e.creator,
         ability: e.ability,
+        // A Paragon JSON save older than field 16625 (#373) has no word: its area-of-effect effect's object 0, set
+        // together with the word by the apply (0x007A0230), stands for it. Read only here, never at run time.
         aoe_object_id: e
             .aoe_object_id
+            .or_else(|| (e.kind == paragon_core::game::effects::TYPE_AOE).then(|| e.data.objects.first().copied())?)
             .filter(|&id| id != paragon_core::scripting::value::OBJECT_INVALID),
         duration_type: e.duration_type,
         duration_ms: e.duration_ms,
@@ -129,24 +132,39 @@ mod tests {
         }
     }
 
-    /// The contract's property 9 (`CGameEffect::WriteToSave` 0x00A65490, `ReadFromSave` 0x00A656F0): every field a save
-    /// writes comes back as it was, the durations in milliseconds and both argument sets whole.
+    /// A Paragon JSON save older than field 16625 (#373) keeps its area of effect: an EFFECT_TYPE_AOE effect with no
+    /// word takes its object 0 at the load, so its aura is still found and attached; any other type takes none.
     #[test]
-    fn p9_an_effect_comes_back_from_a_save_with_every_field_it_writes() {
-        let e = full();
-        assert_eq!(effect(&saved_effect(&e)), e);
+    fn a_legacy_save_without_the_aoe_word_takes_object_0_at_the_load() {
+        let mut e = saved_effect(&EffectData {
+            kind: paragon_core::game::effects::TYPE_AOE,
+            ..full()
+        });
+        e.aoe_object_id = None;
+        assert_eq!(effect(&e).aoe_object_id, Some(101));
+        e.kind = 1014;
+        assert_eq!(effect(&e).aoe_object_id, None);
     }
 
-    /// Property 9: the invalid word, the started byte and the visual's handle are not written; a loaded effect is
-    /// valid, not started and shows nothing until its holder's placement applies it.
+    /// CGameEffect::WriteToSave (0x00A65490) and ReadFromSave (0x00A656F0)
+    /// preserve the durations and both argument sets. Invalid, started and the
+    /// visual handle belong only to the running game.
     #[test]
-    fn p9_a_save_leaves_out_the_invalid_word_the_started_byte_and_the_visual() {
-        let mut e = full();
-        e.started = true;
-        e.visual = Visual::Made;
-        let loaded = effect(&saved_effect(&e));
-        assert!(!loaded.invalid && !loaded.started);
-        assert_eq!(loaded.visual, Visual::None);
+    fn saved_effects_retain_every_persistent_field_and_clear_runtime_state() {
+        let expected = full();
+        for (invalid, started, visual) in [
+            (false, false, Visual::None),
+            (false, true, Visual::Made),
+            (true, false, Visual::None),
+        ] {
+            let effect_data = EffectData {
+                invalid,
+                started,
+                visual,
+                ..full()
+            };
+            assert_eq!(effect(&saved_effect(&effect_data)), expected);
+        }
     }
 
     /// Property 9: the priority written is `GetAnimationPriority`'s (0x00A65380, at 0x00A6555D): 999 for a

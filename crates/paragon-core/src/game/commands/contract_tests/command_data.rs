@@ -212,6 +212,7 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
         Made("a wait keeps its whole milliseconds", COMMAND_WAIT, vec![F(1.5)], rec(WAIT).ints(&[1500])),
         Made("a wait's milliseconds are truncated", COMMAND_WAIT, vec![F(1.2345)], rec(WAIT).ints(&[1234])),
         Made("a wait under two milliseconds keeps one", COMMAND_WAIT, vec![F(0.0019)], rec(WAIT).ints(&[1])),
+        Made("a wait rounds the product before truncation", COMMAND_WAIT, vec![F(0.033)], rec(WAIT).ints(&[33])),
         Made("a wait of no time keeps 0", COMMAND_WAIT, vec![F(0.0)], rec(WAIT).ints(&[0])),
         Made("a negative wait keeps 0", COMMAND_WAIT, vec![F(-2.5)], rec(WAIT).ints(&[0])),
         Made("a wait of no number keeps the lowest int", COMMAND_WAIT, vec![F(f32::NAN)], rec(WAIT).ints(&[i32::MIN])),
@@ -538,7 +539,7 @@ fn get_command_priority_answers_0_for_any_command() {
     f.w.start_next(c, &crate::game::NoTables);
     let order = CommandData {
         kind: WAIT,
-        floats: vec![2.0],
+        ints: vec![2000],
         ..CommandData::default()
     };
     queue_player_command(
@@ -818,17 +819,44 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
     );
 }
 
-/// When a script calls SetCommandFloat on a wait at any index, the script command shall immediately push a wait whose
-/// time, its int 0 in milliseconds, is the wait's own. [SETCOMMANDFLOAT 0x0066EE60; COMMANDWAIT 0x0066FDB0: the time
-/// set as int 0 at 0x0066FE83]
+/// COMMANDWAIT (0x0066FDB0) stores milliseconds in int 0. SETCOMMANDFLOAT (0x0066EE60)
+/// writes a separate array, even when the index is zero.
 #[test]
 fn set_command_float_never_changes_a_waits_time() {
     let mut f = fixture();
     let c = f.c;
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    for (case, index) in [("index 0", 0), ("past the end", 2), ("index -1", -1)] {
+    for index in [0, 2, -1] {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
-        assert_eq!(record(&copy), rec(WAIT).ints(&[1000]).0, "{case}");
+        let saved = record(&copy);
+        assert_eq!(
+            made(&mut f.w, c, GET_COMMAND_INT, &[copy, I(0)]),
+            I(1000),
+            "index {index}"
+        );
+        assert_eq!(saved.data.ints(), [1000], "index {index}");
+        if index == -1 {
+            assert_eq!(saved, rec(WAIT).ints(&[1000]).0);
+        }
+    }
+}
+
+/// SETCOMMANDFLOAT (0x0066EE60) calls CDataArrays::SetFloat (0x00A5B7D0) on every
+/// non-null command. GETCOMMANDFLOAT (0x0066EDB0) and the save must see the copy's floats.
+#[test]
+fn a_wait_keeps_script_floats_separate_from_its_duration() {
+    let mut f = fixture();
+    let c = f.c;
+    let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
+    for (index, floats) in [(0, &[5.0][..]), (2, &[0.0, 0.0, 5.0][..])] {
+        let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
+        let saved = record(&copy);
+        let value = made(&mut f.w, c, GET_COMMAND_FLOAT, &[copy, I(index)]);
+        assert_eq!(
+            (value, saved),
+            (F(5.0), rec(WAIT).ints(&[1000]).floats(floats).0),
+            "index {index}"
+        );
     }
 }
 
@@ -924,9 +952,6 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
 /// saved one. [Command::Read 0x00744DF0, Command::Write 0x007439C0]
 #[test]
 fn a_loaded_commands_record_is_the_saved_one() {
-    /// The owner's area and facing a load hands on: not the jump's own area.
-    const OWNER_AREA: u32 = 9;
-
     let mut f = fixture();
     let (c, t, place, jump) = (f.c, f.t, f.place.clone(), f.jump_place.clone());
     let array = Value::array(0x41, vec![place.clone(), jump.clone()]);
@@ -945,11 +970,7 @@ fn a_loaded_commands_record_is_the_saved_one() {
     ];
     for (case, v) in cases {
         let saved = record(&v);
-        assert_eq!(
-            CommandData::from_saved(&saved, OWNER_AREA, 0.0).to_saved(),
-            saved,
-            "{case}"
-        );
+        assert_eq!(CommandData::from_saved(&saved).to_saved(), saved, "{case}");
     }
 }
 
@@ -1393,4 +1414,31 @@ fn ability_command_float5_round_trips_through_vm() {
     );
     let timed = made(&mut f.w, f.c, SET_COMMAND_FLOAT, &[ability, F(0.25), I(5)]);
     assert_eq!(made(&mut f.w, f.c, GET_COMMAND_FLOAT, &[timed, I(5)]), F(0.25));
+}
+
+#[test]
+fn audit_ai_multi_move_leaves_integer_one_zero() {
+    // CommandMoveToMultiLocations 0x00673280 writes the start index into slots 5 and 6 only.
+    let mut f = fixture();
+    let places = [Vec3::X, Vec3::Y].map(|p| location(PLACE_AREA, p, TOWARD));
+    let command = made(
+        &mut f.w,
+        f.c,
+        COMMAND_MOVE_TO_MULTI_LOCATIONS,
+        &[Value::array(0x41, places.to_vec()), I(1), I(1), I(0)],
+    );
+    assert_eq!(record(&command).data.ints(), [0, 0, 0, 0, 2, 1, 1]);
+}
+
+/// If a script's move is to a location whose orientation vector is zero, then the command shall keep that zero vector
+/// as its vector 1, through a save too, apart from a move `QueueMoveToLocation` (0x0069EF30) builds, which has none.
+/// [CommandMoveToLocation 0x0066F080: `SetVector(1, ..)` at 0x0066F1D2 whatever the vector]
+#[test]
+fn audit_ai_move_retains_zero_orientation_vector() {
+    let mut f = fixture();
+    let place = location(PLACE_AREA, PLACE, Vec3::ZERO);
+    let command = made(&mut f.w, f.c, COMMAND_MOVE_TO_LOCATION, &[place, I(1), I(0)]);
+    let saved = record(&command);
+    assert_eq!(saved.data.vectors(), [PLACE, Vec3::ZERO]);
+    assert_eq!(CommandData::from_saved(&saved).to_saved(), saved);
 }

@@ -1,7 +1,5 @@
 //! Camera constants matching `DAOrigins.exe` globals and tuning values.
 
-use std::f32::consts::FRAC_1_SQRT_2;
-
 /// `g_closeDistance` (0x00C0E010) and `g_farDistance` (0x00C0E00C): the orbit's radius at the close and the tactical
 /// end, metres, which `CameraControllerExplore::Update` (0x007714B0) writes into the controller every frame.
 pub const CLOSE_RADIUS: f32 = 3.0;
@@ -90,9 +88,9 @@ pub(crate) const PULL_BACK_DOT: f32 = 0.0;
 pub(crate) const CLOSE_PITCH_EASE: f32 = 0.1;
 pub(crate) const CLOSE_PITCH_EPSILON: f32 = 1e-6;
 
-/// How far under the party's highest member its height may be (0.25 x 20 m x cos 45: 0x00C0E00C, 0x00C0E014,
-/// 0x00C0E034).
-pub(crate) const PARTY_MARGIN: f32 = 0.25 * 20.0 * FRAC_1_SQRT_2;
+/// The share of the tactical view's vertical range the party's height keeps under its highest member
+/// (`s_tacticalHeightKeepFraction`, `EaseTacticalHeight` 0x00770030).
+pub(crate) const PARTY_HEIGHT_KEEP: f32 = 0.75;
 /// `ScreenEdgePanningPixels` (DebugOptions' default, 0x006F9140).
 pub(crate) const EDGE_PIXELS: f32 = 1.0;
 /// `s_arrowPanSpeed` (0x00C0E020): the pan keys' and the screen's edge's pan, m/s.

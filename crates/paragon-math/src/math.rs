@@ -4,11 +4,15 @@
 //! the exe inlines, the instruction of a use of it. Nothing here is a textbook formula where the exe's differs, and
 //! nothing is added that the exe lacks: a rule that needs an operation finds the exe's first.
 //!
-//! The exe's packed single instructions (`SUBPS`, `ADDPS`, `MULPS`) are plain `f32` arithmetic. Its x87 code keeps a
-//! result in the register until it stores it: a sum of products is written here in `f64`, in the exe's order, and
-//! rounded to `f32` where the exe stores a float. A function whose reading is older than these types keeps that
-//! reading's widths (some sum in `f32` throughout). Where the exe takes a reciprocal or a reciprocal square root by the
-//! processor's estimate with a Newton step (`RCPSS`, `RSQRTSS`), the exact value is used and the function says so.
+//! Its arithmetic is `f32`. The exe's packed single instructions (`SUBPS`, `ADDPS`, `MULPS`) are plain `f32`
+//! arithmetic, and its x87 code is too: the game thread's D3D device is created without D3DCREATE_FPU_PRESERVE
+//! (`D3DDriver::ChooseBehaviorFlags` 0x00865610, `CreateDevice` at 0x00865D67), so the x87 rounds every result to 24
+//! bits, a double constant included. Sums of products are written in the exe's order. The x87's transcendental
+//! instructions (`FSIN`, `FSINCOS`, `FPATAN`, and the CRT's `acos` on them) ignore that precision control and are
+//! rounded to a float only at the store: they are taken in `f64` and rounded once, which also keeps them off each
+//! platform's float libm, whose last place differs (macOS's `atan2f(0, -1)` is a place under pi's float). Where the exe
+//! takes a reciprocal or a reciprocal square root by the processor's estimate with a Newton step (`RCPSS`, `RSQRTSS`),
+//! the exact value is used and the function says so.
 //!
 //! The exe has two vector layouts, `Vector3` (three floats) and `Math::Vector4f` (four, aligned, w 1 for a point), and
 //! no two-component one: its 2D code runs the same functions over a copy with z 0 (as `Vector3::AngleBetweenRadians`
@@ -32,21 +36,8 @@ pub use quat::{FROM_TO_DOT_OFFSET, FROM_TO_HALF, FROM_TO_OPPOSITE_DOT, QUAT_NORM
 pub use vec2::Vec2;
 pub use vec3::{NO_DIRECTION_SQUARED, NORMALIZE_MIN_LENGTH_SQUARED, Vec3};
 
-/// The exe's tolerance of a near-equality, the float 1e-6 (`BD 37 86 35`, 9.999999974752427e-7) widened: the double at
-/// 0x00AE09B0, whose bytes `00 00 00 A0 F7 C6 B0 3E` are that float's, not the double 1e-6's. Its readers add it to or
-/// take it off a value on the x87 stack and cite their instructions (`IsRunSpeed`, `ComputePlayRate`, `FollowPath`,
-/// `Quaternion::FromTo` and `SlerpImpl`, `Animation::BlendLength`, the walk smoothing's legs,
-/// `IsSegmentClearOfCreatures`, `GetSafeLocation`). Readers that load the same value as a float (0x00B596B8,
-/// 0x00B59720, 0x00B59AB8 and its negation at 0x00B0F380, 0x00B0D94C) take it `as f32`.
-pub const TOLERANCE: f64 = 1e-6_f32 as f64;
-
-#[cfg(test)]
-mod tests {
-    /// The double at 0x00AE09B0 is the float 1e-6 widened, not the double 1e-6.
-    #[test]
-    fn tolerance_is_the_double_at_0x00ae09b0() {
-        assert_eq!(super::TOLERANCE.to_bits(), 0x3EB0_C6F7_A000_0000);
-        assert_ne!(super::TOLERANCE, 1e-6);
-        assert_eq!(super::TOLERANCE as f32, 1e-6_f32);
-    }
-}
+/// The exe's tolerance of a near-equality, the float 1e-6: the double at 0x00AE09B0 (bytes `00 00 00 A0 F7 C6 B0 3E`, the
+/// float widened) and the floats at 0x00B596B8, 0x00B59720, 0x00B59AB8 and 0x00B0D94C (negated at 0x00B0F380). Its
+/// readers cite their instructions (`IsRunSpeed`, `ComputePlayRate`, `FollowPath`, `Quaternion::FromTo` and
+/// `SlerpImpl`, `Animation::BlendLength`, the walk smoothing's legs, `IsSegmentClearOfCreatures`, `GetSafeLocation`).
+pub const TOLERANCE: f32 = 1e-6;

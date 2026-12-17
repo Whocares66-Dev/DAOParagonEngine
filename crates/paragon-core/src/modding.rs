@@ -820,12 +820,14 @@ mod tests {
             }),
         );
         let mut machine = Machine::default();
+        // Block consumes exactly the command arguments. Earlier VM cells must survive the call.
+        machine.push(Value::Int(99));
         machine.push(Value::Int(123));
         {
             let mut f = Functions::new(crate::game::Game::bare(&mut world));
             f.call(&mut machine, 7, 1).expect("intercepted call succeeds");
         }
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(machine.pop_int().unwrap(), 42);
+        assert_eq!(machine.stack(), &[Value::Int(99), Value::Int(42)]);
     }
 }

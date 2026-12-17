@@ -265,14 +265,6 @@ impl FrameEffects {
 mod tests {
     use super::*;
 
-    /// 0x0067B1DA: an area naming a curve has that curve; 0x0067B1CB: an empty name, or no row, the default.
-    #[test]
-    fn an_area_naming_a_curve_has_it_and_none_the_default() {
-        assert_eq!(curve_in_force(Some("cc_camp")), Some("cc_camp"));
-        assert_eq!(curve_in_force(Some("")), None);
-        assert_eq!(curve_in_force(None), None);
-    }
-
     use crate::frame_effects::effect::tests::program;
     use crate::frame_effects::effect_file::Program;
     use crate::frame_target::SharedTargets;

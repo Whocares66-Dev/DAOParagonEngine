@@ -24,9 +24,10 @@ pub fn saved_morph_name(name: &str) -> Option<&str> {
 }
 
 /// A figure's animation scale, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called
-/// at the end of SetupHeadParts 0x006BFCD0, where it gets there: [`super::HeadPartsSetup::built`]): ModelScaleX, ModelScaleY
-/// and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or none: the first column the row cannot give leaves
-/// the figure's scale as it was, (1, 1, 1) (CRules::GetFloat false). `cell` reads a column of the row by name.
+/// at the end of SetupHeadParts 0x006BFCD0, where it gets there: [`super::HeadPartsSetup::built`]): ModelScaleX,
+/// ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or none: the first column the row cannot
+/// give leaves the figure's scale as it was, (1, 1, 1) (CRules::GetFloat false). `cell` reads a column of the row by
+/// name.
 ///
 /// It is not a scale of the model. The exe hands the three to slot 0x7C of the creature's AnimBase (the call at
 /// 0x006A1444; the slot is 0x00A5D330, the vftable's entry at 0x00B59618), which forwards them to slot 0x30 of the
@@ -97,48 +98,46 @@ pub fn model_kind_of_row(row: i32, model_type: impl FnOnce() -> Option<String>) 
     }
 }
 
-/// `BuildAppearanceModel` (0x006C0DE0): whether a creature of model `kind` ([`get_model_kind`]) is given a head of
-/// parts. Its switch on the kind (0x006C1013, the table at 0x006C12EC) asks `CAppearance::HeadModels` (0x0074B010) and
-/// lists the head's eyes and lashes for the lower levels (`model_node::LOD_UNDRAWN_HEAD_SLOTS`) for [`MODEL_KIND_H`]
-/// (0x006C10E5) and [`MODEL_KIND_P`] (0x006C11BD) alone; [`MODEL_KIND_S`] and [`MODEL_KIND_W`] (0x006C101A) load the
-/// row's one model and nothing over it, and `SetupHeadParts` (0x006BFCD0) only tints that model's `mesh1` for them; any
-/// other kind loads nothing.
+/// Part of `BuildAppearanceModel` (0x006C0DE0), whose model the host assembles: whether a creature of model `kind`
+/// ([`get_model_kind`]) is given a head of parts. Its switch on the kind (0x006C1013, the table at 0x006C12EC) asks
+/// `CAppearance::HeadModels` (0x0074B010) and lists the head's eyes and lashes for the lower levels
+/// (`model_node::LOD_UNDRAWN_HEAD_SLOTS`) for [`MODEL_KIND_H`] (0x006C10E5) and [`MODEL_KIND_P`] (0x006C11BD) alone;
+/// [`MODEL_KIND_S`] and [`MODEL_KIND_W`] (0x006C101A) load the row's one model and nothing over it, and
+/// `SetupHeadParts` (0x006BFCD0) only tints that model's `mesh1` for them; any other kind loads nothing.
 pub fn build_appearance_model_takes_head(kind: u32) -> bool {
     matches!(kind, MODEL_KIND_H | MODEL_KIND_P)
 }
 
-/// `BuildAppearanceModel` (0x006C0DE0): whether the player character without a head morph of its own takes the morph
-/// its save holds (the save's player struct's SavegamePlayerMorph, field 16950 `PUSH 0x4236` at 0x006C0EBC, loaded into
-/// the appearance's head morph at 0x006C0F96): only while its appearance (+0x58) is its original one (+0x5A), the two
-/// words compared at 0x006C0E93, so a shape the scripts gave it (the Fade's forms) has no saved head over it.
-/// `original` is none for a creature whose original row was never set apart, which is its row itself.
+/// Part of `BuildAppearanceModel` (0x006C0DE0), whose model the host assembles: whether the player character without a
+/// head morph of its own takes the morph its save holds (the save's player struct's SavegamePlayerMorph, field 16950
+/// `PUSH 0x4236` at 0x006C0EBC, loaded into the appearance's head morph at 0x006C0F96): only while its appearance
+/// (+0x58) is its original one (+0x5A), the two words compared at 0x006C0E93, so a shape the scripts gave it (the
+/// Fade's forms) has no saved head over it. `original` is none for a creature whose original row was never set apart,
+/// which is its row itself.
 pub fn build_appearance_model_takes_player_morph(appearance: i32, original: Option<i32>) -> bool {
     original.is_none_or(|original| original as u16 == appearance as u16)
 }
 
-/// The hero's head morph by name: what `BuildAppearanceModel` (0x006C0DE0) leaves `CAppearance::GetHeadMorph` (0x0074A7C0)
-/// to load. In its own appearance ([`build_appearance_model_takes_player_morph`]) the save's morph (`embedded`), else
-/// the appearance's named morph, else the race and gender's first preset ([`hero_preset`]: Paragon's stand-in for a
-/// player with none, `inferred`). In a shape the scripts gave it, `SETAPPEARANCETYPE` (0x00674C80) clears the loaded
-/// morph and keeps the name (`CopyFrom`, then an empty `morphRef`), the saved morph is not taken, and
-/// `GetHeadMorph` loads the name again only where there is one: so only the named morph, and with none the head is the
-/// shape's own, of its head rows in its worksheets (`PartModelName` 0x0074AB40, kind `h`: the Fade's spirit form is an
-/// arcane horror with the arcane horror's head). A preset there would leave the shape headless.
-pub fn hero_head_morph(
-    own_appearance: bool,
-    embedded: Option<String>,
-    named: Option<String>,
-    race: Option<i32>,
-    gender: Option<i32>,
-) -> String {
-    let named = named.filter(|name| !name.is_empty());
-    if !own_appearance {
-        return named.unwrap_or_default();
-    }
-    embedded.or(named).unwrap_or_else(|| hero_preset(race, gender))
+/// The hero's head morph by name, as `BuildAppearanceModel` (0x006C0DE0) leaves it on the hero's appearance: first
+/// the appearance's named morph (`named`), which its `GetHeadMorph(true)` (0x0074A7C0) loads where the name is not
+/// empty; only where that loads none, and only in the hero's own appearance
+/// ([`build_appearance_model_takes_player_morph`]), the morph its save holds (`embedded`). With neither the head is the
+/// model's own (`HeadModels` 0x0074B010), empty here. In a shape the scripts gave the hero, `SETAPPEARANCETYPE`
+/// (0x00674C80) keeps the name (`CopyFrom`, then an empty `morphRef`), so only the named morph, and with none the head
+/// is the shape's own, of its head rows in its worksheets (`PartModelName` 0x0074AB40, kind `h`: the Fade's spirit
+/// form is an arcane horror with the arcane horror's head).
+/// The host tries the saved file if reading the selected named resource fails.
+pub fn hero_head_morph(own_appearance: bool, embedded: Option<String>, named: Option<String>) -> String {
+    named
+        .filter(|name| !name.is_empty())
+        .or_else(|| embedded.filter(|_| own_appearance))
+        .unwrap_or_default()
 }
 
-/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
+/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another: the
+/// paperdoll's figure's head where the hero has none of its own, as `GUIPaperdoll::Refresh` (0x007B8470) with its
+/// second argument set loads entry 0 of the race and gender's `heads` list (chargenmorphcfg.xml) and builds the
+/// figure's head from it. The name is read as `<race><gender>_cps_p01.mop`, not from the list (`inferred`).
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
         Some(1) => 'd',

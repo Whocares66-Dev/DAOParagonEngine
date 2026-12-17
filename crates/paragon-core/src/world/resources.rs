@@ -178,9 +178,6 @@ pub struct BarkClears(pub Vec<crate::conversation::ambient::BarkClear>);
 #[derive(Debug, Default, Resource)]
 pub struct CreaturePools {
     pub(crate) pools: Vec<super::pool::AreaPool>,
-    /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs
-    /// (0x006C9186).
-    pub due: bool,
 }
 
 /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).

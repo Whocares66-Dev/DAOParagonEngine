@@ -58,9 +58,10 @@ fn a_restriction_refuses_a_creature_when_its_script_leaves_0() {
     }
 }
 
-/// A creature outside the party asked about a sword holding the restriction, whose script is "rec"'s and then allows
-/// the use: the bench, the creature, the item, and event 70 as the script heard it.
-fn noted_restriction() -> (Bench, u32, u32, Heard) {
+/// MeetsItemPropertyCondition (0x006ACF60) sends event 70 with the property and both
+/// objects. DeliverEventScript (0x006985F0) supplies the target.
+#[test]
+fn the_restriction_script_receives_the_item_property_and_creature() {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
     g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
@@ -68,33 +69,14 @@ fn noted_restriction() -> (Bench, u32, u32, Heard) {
     ops.extend(sets_can_use(c, 1));
     g.scripts.add("cond_500", ops);
     assert!(can_use(&mut g, &sheets(), c, item));
-    let restriction = g
+    let heard = g
         .heard()
         .into_iter()
         .find(|h| h.event == EVENT_RESTRICTION)
         .expect("event 70 heard");
-    (g, c, item, restriction)
-}
-
-/// When CanUseItem is asked of an item holding a restriction, the creature shall immediately run its script with event
-/// 70: object 0 the item, object 1 the creature and int 0 the property. [`CCCreature::MeetsItemPropertyCondition`
-/// 0x006ACF60 at 0x006AD05B..0x006AD0A4, 0x006AD0D3]
-#[test]
-fn a_restrictions_script_runs_with_event_70_naming_the_item_the_creature_and_the_property() {
-    let (_, c, item, heard) = noted_restriction();
     assert_eq!(heard.int0, RESTRICTION_PROPERTY);
-    assert_eq!(heard.object, item);
-    assert_eq!(heard.object1, c);
-}
-
-/// When CanUseItem runs an item's restriction script, the creature shall immediately give event 70 the creature as its
-/// creator and its target. [`CCCreature::MeetsItemPropertyCondition` 0x006ACF60 at 0x006AD0A4; `DeliverEventScript`
-/// 0x00698675..0x00698685]
-#[test]
-fn a_restrictions_event_has_the_creature_for_creator_and_target() {
-    let (_, c, _, heard) = noted_restriction();
-    assert_eq!(heard.creator, c);
-    assert_eq!(heard.target, c);
+    assert_eq!((heard.object, heard.object1), (item, c));
+    assert_eq!((heard.creator, heard.target), (c, c));
 }
 
 /// After a restriction's script has run, the creature shall tell each listener of its event 70 with a listener event

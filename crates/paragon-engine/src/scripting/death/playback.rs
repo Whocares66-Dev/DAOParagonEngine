@@ -3,17 +3,15 @@
 mod startup;
 
 use super::{DeathBodies, DeathRestarted, DeathScratch};
-use crate::creature::clipset::PAUSE_ROW;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::BLEND;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::effects::death;
 use paragon_core::game::performing::DEAD;
 use paragon_core::world::state::timer::WorldClock;
 
-/// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip
-/// set's Done rule (`ClipSet::then`, 0x00696C50).
+/// A creature whose death is being played or played out: its first tick was played ([`startup::start_death`]); its
+/// clip hands on to its next row by core's Done (0x00696C50).
 #[derive(Component)]
 pub(crate) struct Dying;
 
@@ -47,7 +45,7 @@ pub(in crate::scripting) fn die(
     mut access: ParamSet<(&World, DeathBodies)>,
     mut scratch: Local<DeathScratch>,
 ) {
-    let (Some(install), Some(clock), Some(_)) = (install, clock, table) else {
+    let (Some(install), Some(_), Some(_)) = (install, clock, table) else {
         return;
     };
     let data = InstallData::new(&install.0, None);
@@ -66,31 +64,19 @@ pub(in crate::scripting) fn die(
         bodies
             .creatures
             .iter()
-            .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
-                Some((entity, bodies.ids.get(draws.0).ok()?.0, dying.is_some()))
-            }),
+            .filter_map(|(entity, draws, _, dying)| Some((entity, bodies.ids.get(draws.0).ok()?.0, dying.is_some()))),
     );
     for &(entity, object, dying) in drawings.iter() {
         let dead = paragon_core::world::World::from_ecs(access.p0()).creature_dead(object);
         match (dying, dead) {
             (false, false) => {}
+            // Raised again: its way out is sub-action 51's, as for any effect gone (the effect poses' end).
             (true, false) => {
-                let mut bodies = access.p1();
-                let Ok((_, _, performer, mut player, mut transitions, ..)) = bodies.creatures.get_mut(entity) else {
-                    continue;
-                };
                 commands.entity(entity).remove::<Dying>();
-                let pause = performer.pause;
-                if let Some(mut recorded) = bodies.rows.of_mut(entity) {
-                    transitions
-                        .play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND)
-                        .repeat();
-                }
             }
-            // The death's clip played out: the clip set's Done rule hands it to the loop.
             // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played
             // looping at the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the
-            // rule asks. A looping Dead asked for again is not started again (the clip set's play).
+            // rule asks. A looping Dead asked for again is not started again (the one play's restart test).
             (true, true) if !restarted.contains(&object) => {
                 let Some(playing) = access.p1().rows.of(entity).map(PlayingRows::current) else {
                     continue;
@@ -103,34 +89,16 @@ pub(in crate::scripting) fn die(
                 ) {
                     continue;
                 }
-                let DeathBodies {
-                    mut assets,
-                    mut creatures,
-                    mut rows,
-                    ..
-                } = access.p1();
-                let Ok((_, _, mut performer, mut player, mut transitions, _, _, _, figure)) = creatures.get_mut(entity)
-                else {
-                    continue;
-                };
-                let clip = match figure {
-                    Some((graph, rest, tree)) => assets.load_row(&install.0, graph, rest, *tree, &mut performer, DEAD),
-                    None => performer.clips.get(&DEAD).copied(),
-                };
-                if let Some((dead, length)) = clip
-                    && let Some(mut recorded) = rows.of_mut(entity)
-                {
-                    let ms = paragon_core::game::performing::blend_length(
-                        (length * 1000.0) as i32,
-                        paragon_core::game::performing::BLEND_CODE_FIFTH,
-                    );
-                    let blend = std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0));
-                    // slot 0xB0 at 0x007AB388, 0x007AB3B8
-                    transitions.play(&mut recorded, &mut player, DEAD, dead, blend).repeat();
-                }
+                // slot 0xB0 at 0x007AB388, 0x007AB3B8: `Play(3, 1.0, -2.0, 1)`, the one play's.
+                commands.queue(move |world: &mut World| {
+                    crate::scripting::rules::with_tables(world, |game| {
+                        let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
+                        paragon_core::animation::play::played(game.world, game.tables, object, DEAD, 1.0, fifth, true);
+                    });
+                });
             }
             (_, true) => {
-                startup::start_death(&mut access, &install.0, &data, &mut commands, &clock, entity, object);
+                startup::start_death(&mut access, &mut commands, entity, object);
             }
         }
     }

@@ -1,6 +1,6 @@
 //! The level's grid read, its overlay drawn, and the route of a click.
 
-use crate::movement::ground::walk_scene;
+use crate::movement::ground::current;
 use crate::movement::walk::LevelGrid;
 use crate::movement::walkgrid::SceneOf;
 use crate::scripting::rules;
@@ -175,7 +175,7 @@ pub fn read_grid(
     // a look without clicking.
     if let Some([x1, y1, x2, y2]) = settings.as_ref().and_then(|s| s.startup.route) {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        let ground = walk_scene();
+        let ground = current();
         if let Some(path) = grid.find_path(
             from.core(),
             to.core(),
@@ -366,11 +366,8 @@ pub(crate) fn click_route(
                     return;
                 }
                 // The click's repeat/goal filters and group move run with the script host's tables and events.
-                let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
-                    crate::movement::follow::free_toward(grid?, spot, toward)
-                };
                 let order = |game: &mut paragon_core::game::Game<'_>| {
-                    paragon_core::game::party::follow::move_click(game, at.core(), Some(&ground));
+                    paragon_core::game::party::follow::move_click(game, at.core());
                 };
                 if world.contains_resource::<Install>() {
                     rules::with_game(world, |f| order(&mut f.game));
@@ -383,7 +380,7 @@ pub(crate) fn click_route(
             });
             return;
         }
-        let ground = walk_scene();
+        let ground = current();
         if let Some(path) = grid.find_path(
             place.translation.truncate().core(),
             hit.core(),
@@ -395,6 +392,7 @@ pub(crate) fn click_route(
             route.start = None;
             walker.path = path;
             walker.next = 1;
+            walker.set_moving(false);
         } else {
             info!("no route to {hit:?}");
         }
@@ -410,7 +408,7 @@ pub(crate) fn click_route(
             if let Some(path) = grid.find_path(
                 start.core(),
                 hit.core(),
-                Some(&SceneOf(walk_scene().as_ref())),
+                Some(&SceneOf(current().as_ref())),
                 &mut random,
             ) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();

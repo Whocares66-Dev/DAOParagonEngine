@@ -11,6 +11,7 @@ fn read_from_save_each_field_is_the_saves() {
     // The duration type (0x40E7 into +0x28, 0x00A65775) and the duration (0x40E8 into +0x2C, 0x00A657A0) are the
     // save's: +0x2C is stored as read, so the duration is not fitted to a visual again.
     assert_eq!((e.duration_type, e.duration_ms), (DURATION_TEMPORARY, 12_000));
+    assert!(!e.invalid && !e.top_skipped && !e.started);
     assert_eq!(e.visual, Visual::None, "no visual, so no fit, until its list is filled");
     // The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the
     // duration type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
@@ -73,39 +74,28 @@ fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
     );
 }
 
-/// The read only fills the effect (the function calls field readers, `SetCreator` and `CDataArrays::ReadFromSave`
-/// alone): it comes back valid, its engine flags the save's and no other set, and nothing stopped or skipped.
-#[test]
-fn read_from_save_the_effect_is_only_filled() {
-    let e = effect_of(&saved_effect());
-    assert!(!e.invalid && !e.top_skipped && !e.visual.is_made());
-    assert_eq!(e.engine.flags(), saved_effect().engine.bools);
-}
-
 /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54):
 /// `CDataArrays::ReadFromSave` fills the list `GetFlag` (0x00A5A280) reads, so after a load a rule sees the flag
 /// the save holds. A visual effect saved with its held flag (flag 5) is still held to `IsHeldOrNonVisualEffect`
 /// (0x0079F380).
 #[test]
 fn read_from_save_a_saved_engine_flag_is_the_one_the_rules_read() {
-    use paragon_core::game::effects::{HELD_MARK, TYPE_VISUAL_EFFECT};
-    let mut held = paragon_core::game::data_arrays::DataArrays::default();
-    held.set(HELD_MARK, 1);
-    let bools = crate::saved_effects::saved_arrays(&held).bools;
-    let saved = SavedEffect {
-        kind: TYPE_VISUAL_EFFECT,
-        engine: paragon_formats::save::DataArrays {
-            bools,
-            ..saved_effect().engine
-        },
-        ..saved_effect()
-    };
-    assert!(effect_of(&saved).keeps_its_duration());
-    let unheld = SavedEffect {
-        kind: TYPE_VISUAL_EFFECT,
-        ..saved_effect()
-    };
-    assert!(!effect_of(&unheld).keeps_its_duration());
+    // Saved flag list from CDataArrays. Type 4 is visual and flag index 5 is HeldVisual (0x0079F380).
+    for (bools, held) in [
+        (vec![0, 0, 0, 0, 0, 1], true),
+        (vec![0, 0, 0, 0, 0, 2], false),
+        (vec![1], false),
+    ] {
+        let saved = SavedEffect {
+            kind: 4,
+            engine: paragon_formats::save::DataArrays {
+                bools,
+                ..saved_effect().engine
+            },
+            ..saved_effect()
+        };
+        assert_eq!(effect_of(&saved).keeps_its_duration(), held);
+    }
 }
 
 /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools,

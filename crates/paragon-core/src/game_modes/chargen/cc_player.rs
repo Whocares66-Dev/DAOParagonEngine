@@ -79,8 +79,10 @@ pub fn create_hero_from_chargen(
     let joined = |w: &crate::world::World| !crate::game::party::membership::members(w).is_empty();
     if !joined(world) {
         if made {
+            // The script set over the template's (`eventScriptName = player_core, eventScriptSet = 1`, 0x0069DFCE).
             if let Some(h) = world.script_state_mut(hero) {
                 h.script = "player_core".into();
+                h.script_set = true;
             }
             crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
         }
@@ -105,9 +107,9 @@ pub fn create_hero_from_chargen(
     if world.get(module).is_none() {
         return true;
     }
-    let event = crate::scripting::event_types::import_hero::create_hero(hero, module);
+    let event = crate::scripting::event_types::import_hero::create_hero(hero);
     // `AIMaster::AddEventDeltaTime(0, 0, .., module, 10, event)` (0x0069E0F3): due now, behind the events due with it,
     // and waiting while the world is held.
-    world.add_event_now(module, event);
+    world.add_event_now_by(crate::game::party::player::PLAYER_ID, module, event);
     true
 }

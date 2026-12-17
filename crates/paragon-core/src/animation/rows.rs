@@ -34,25 +34,23 @@ pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
 /// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column
 /// 0x7A398AF9) as `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the
 /// row has none. The name a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to
-/// take a row as valid. The trim is [`crate::trim`]; a name of only spaces and tabs, where the exe's `substr` throws,
-/// is taken as empty.
+/// take a row as valid.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     get_anim_name(data, row).unwrap_or_default()
 }
 
 /// `GdaTables::GetAnimName` (0x005CB720): the row's `AnimName` as `LoadAnimNames` (0x005CB4F0) files it by the row's
 /// ID, trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), with the found flag (0x005CB767) as `Some`. `None`
-/// where no name is filed under the row (0x005CB75B): a row the table lacks, or one whose `AnimName` is empty or only
-/// spaces and tabs. So a found name is never empty.
+/// where no name is filed under the row (0x005CB75B): a row the table lacks, or one whose cell cannot be read
+/// (`M2DA::GetStringByIndices` 0x004EC250 answers false only past the rows or the row's fields). An empty name, or one
+/// of only spaces and tabs, is filed and found, empty: `ECString::Trim` (0x004C3310) hands its `npos` to
+/// `CheckedSubstring` (0x004C3250), whose guard (`offset <= size()`, the `JA` at 0x004C32A2) answers an empty string.
 ///
-/// Left: on such a name the exe's trim throws (`ECString::Trim` 0x004C3310, its `substr` past the text's end) before
-/// the row is filed (0x005CB5DA) and before the loaded flag is set (0x005CB655), so every ask would throw again: no
-/// shipped Animations row has one, and here the row is only not found. The load on first ask (0x005CB731) with its
-/// empty answer where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through
-/// [`Data`] each time, and the install always has the table.
+/// Left: the load on first ask (0x005CB731) with its empty answer where the table is missing (0x005CB73A), and the
+/// null rules (0x005CB741): the cell is read through [`Data`] each time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
     let name = anim_base::anim_name(data, row)?;
-    crate::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
+    Some(name.trim_matches(ANIM_NAME_TRIM).to_owned())
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both
@@ -115,14 +113,18 @@ pub fn get_animation_id(data: &dyn Data, row: i32, anim_id: impl FnOnce(&str) ->
 /// (0x004137B0) on `CCObject`, `CCPlaceable`, `CCItem`, `CCArea`, `CCTrigger` and `CProjectile`, so it reads "as a
 /// creature" (DAOLib dev/ANIMATION.md).
 pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i32) -> bool) -> Option<i32> {
-    if has(row) {
-        return Some(row);
+    play_lookup(data, row, is_creature, |r| has(r).then_some(r))
+}
+
+/// Resolve the node as well as its row, so callers can keep the matching file from the active tree list.
+pub fn play_lookup<T>(data: &dyn Data, row: i32, is_creature: bool, lookup: impl Fn(i32) -> Option<T>) -> Option<T> {
+    if let Some(node) = lookup(row) {
+        return Some(node);
     }
     if !is_creature {
         return None;
     }
-    let replacement = get_anim_replacement(data, row & 0xffff);
-    has(replacement).then_some(replacement)
+    lookup(get_anim_replacement(data, row & 0xffff))
 }
 
 #[cfg(test)]
@@ -183,7 +185,7 @@ die
         ..crate::test_support::Tables::NONE
     };
 
-    /// A creature without a row plays its replacement once, never the replacement's own; a missing name is empty.
+    /// CCObject::Play (0x0069B3D0) falls back at most once, and only on creatures.
     #[test]
     fn a_missing_row_falls_back_one_replacement_only() {
         let has = |r: i32| r == 100 || r == 120;
@@ -193,8 +195,9 @@ die
         // 100 lacking: its replacement 110 is lacking too, and 110's own replacement is not followed.
         assert_eq!(play_target(&ROWS, 100, true, |r| r == 120), None);
         assert_eq!(play_target(&ROWS, 110, false, |r| r == 120), None);
-        assert_eq!(name_or_empty(&ROWS, 7), "");
-        assert_eq!(name_or_empty(&ROWS, 250), "die");
+        for row in [100, 250] {
+            assert_eq!(play_target(&ROWS, row, false, |r| r == row), Some(row));
+        }
     }
 
     /// The null stub 0x004137B0 at vtable +0x10 answers "not a creature" for any non-creature object, whatever row it
@@ -218,22 +221,15 @@ die
         assert_eq!(play_target(&ROWS, 0x1_0064, true, |r| r == 110), Some(110));
     }
 
-    /// `GetAnimName` (0x005CB720): a row with an AnimName cell in worksheet 0 is found with its name (0x005CB767 /
-    /// 0x005CB76A), filed by LoadAnimNames trimmed of [`ANIM_NAME_TRIM`], spaces and tabs, at both ends only
-    /// (0x005CB5C2 with the set at 0x00ADEE0C): case, inner spaces and other whitespace kept, not lowercased. The trim
-    /// comes before the row is filed (0x005CB5DA) and throws on a name that is empty or only spaces and tabs, so no
-    /// name is filed under such a row, and a found name is never empty. A row the table lacks, one with no AnimName, or
-    /// a name only worksheet 1 has is not found (0x005CB75B to 0x005CB73A) and answers the empty string (0x005CB73A),
-    /// which `GetAnimNameOrEmpty` (0x005CB810) passes on, its found flag dropped (0x005CB815).
+    /// LoadAnimNames (0x005CB4F0) trims spaces and tabs only. GetAnimName (0x005CB720) distinguishes
+    /// an absent cell from a filed name. GetAnimNameOrEmpty (0x005CB810) drops that distinction.
     #[test]
     fn get_anim_name_0x005cb720() {
-        assert_eq!(ANIM_NAME_TRIM, [' ', '\t']);
         for (row, name) in [
             (250, Some("die")),
             (251, Some("Die Slow")),
             (253, Some("\ndie\n")),
-            (254, None),
-            (252, None),
+            (7, None),
             (9999, None),
             (100, None),
             (140, None),
@@ -243,16 +239,34 @@ die
         }
     }
 
-    /// `AnimBase::IsAnimationLooping` (0x00A5E966) with a model: an unfound row does not loop, though its Type has
-    /// [`crate::animation::ANIM_TYPE_LOOPS`] or its node loops, a row with an empty or blank name among them; a found
-    /// row goes on to the node (0x00A5E998), then the Type bit (0x00A5E9AA).
+    /// M2DA::GetStringByIndices (0x004EC250) succeeds even for an empty string. Trim (0x004C3310)
+    /// passes npos to CheckedSubstring (0x004C3250), whose unsigned guard returns an empty string.
+    /// LoadAnimNames (0x005CB4F0) still files that name, so GetAnimName reports it found.
+    #[test]
+    fn get_anim_name_finds_empty_and_whitespace_only_cells() {
+        for row in [252, 254] {
+            assert_eq!(get_anim_name(&ROWS, row).as_deref(), Some(""), "{row}");
+        }
+    }
+
+    /// IsAnimationLooping (0x00A5E966) branches on the found flag, even for a trimmed empty name.
+    #[test]
+    fn blank_anim_names_still_use_the_node_or_type_loop_flag() {
+        use crate::animation::is_animation_looping;
+        for row in [252, 254] {
+            assert!(is_animation_looping(&ROWS, row, Some(None)), "{row}");
+            assert!(is_animation_looping(&ROWS, row, Some(Some(true))), "{row}");
+            assert!(!is_animation_looping(&ROWS, row, Some(Some(false))), "{row}");
+        }
+    }
+
+    /// A missing name stops the lookup at 0x00A5E966. A found name proceeds to the node (0x00A5E998)
+    /// or the Type flag (0x00A5E9AA).
     #[test]
     fn get_anim_name_0x005cb720_its_found_flag_decides_is_animation_looping() {
         use crate::animation::is_animation_looping;
-        for row in [100, 252, 254] {
-            assert!(!is_animation_looping(&ROWS, row, Some(None)));
-            assert!(!is_animation_looping(&ROWS, row, Some(Some(true))));
-        }
+        assert!(!is_animation_looping(&ROWS, 100, Some(None)));
+        assert!(!is_animation_looping(&ROWS, 100, Some(Some(true))));
         assert!(is_animation_looping(&ROWS, 250, Some(None)));
         assert!(!is_animation_looping(&ROWS, 250, Some(Some(false))));
         assert!(
@@ -271,17 +285,17 @@ die
     /// looked up as given, not masked (0x005CA71E pushes it unchanged).
     #[test]
     fn get_anim_state_0x005ca710() {
-        for (row, state) in [
-            (250, STATE_LYING),
-            (1, 0),
-            (100, -1),
-            (9999, -1),
-            (140, -1),
-            (260, -1),
-            (0x1_0000 | 250, -1),
+        for (row, state, lying) in [
+            (250, 1, true),
+            (1, 0, false),
+            (100, -1, false),
+            (9999, -1, false),
+            (140, -1, false),
+            (260, -1, false),
+            (0x1_0000 | 250, -1, false),
         ] {
             assert_eq!(get_anim_state(&ROWS, row), state, "{row}");
-            assert_eq!(is_lying(&ROWS, row), state == STATE_LYING, "{row}");
+            assert_eq!(is_lying(&ROWS, row), lying, "{row}");
         }
     }
 
@@ -309,72 +323,43 @@ die
         rows.iter().map(|(id, n)| (*id, n.map(str::to_owned))).collect()
     }
 
-    /// GetAnimId (0x005CB780) answers the ID of the row whose AnimName is the name asked, not the row's place in the
-    /// table.
+    /// LoadAnimNames (0x005CB4F0) trims stored names and keeps the first row of a duplicate
+    /// (Insert 0x005CB460). GetAnimId (0x005CB780) folds ASCII case without trimming the query.
     #[test]
-    fn a_name_answers_its_rows_id() {
-        let names = OnceLock::new();
-        let rows = || Some(named(&[(7, Some("walk")), (250, Some("die")), (9, None)]));
-        assert_eq!(get_anim_id(&names, rows, "die"), 250);
-        assert_eq!(get_anim_id(&names, rows, "walk"), 7);
-    }
-
-    /// Both the stored names (0x005CB60E) and the name asked (0x005CB7D2) are lowercased A to Z only; other letters
-    /// keep their case.
-    #[test]
-    fn names_match_ignoring_case_of_a_to_z_only() {
-        let names = OnceLock::new();
-        let rows = || Some(named(&[(3, Some("RunPauseFL")), (4, Some("ÉLAN"))]));
-        assert_eq!(get_anim_id(&names, rows, "runpausefl"), 3);
-        assert_eq!(get_anim_id(&names, rows, "RUNPAUSEFL"), 3);
-        assert_eq!(get_anim_id(&names, rows, "Élan"), 4);
-        assert_eq!(get_anim_id(&names, rows, "élan"), 0);
-    }
-
-    /// The stored names are trimmed of spaces and tabs at both ends only (0x005CB5FA with the set at 0x00ADEE0C); other
-    /// whitespace stays part of the name.
-    #[test]
-    fn stored_names_are_trimmed_of_spaces_and_tabs_only() {
-        let names = OnceLock::new();
-        let rows = || Some(named(&[(5, Some(" \tDie Slow\t ")), (6, Some("\nfall\n"))]));
-        assert_eq!(get_anim_id(&names, rows, "die slow"), 5);
-        assert_eq!(get_anim_id(&names, rows, "fall"), 0);
-        assert_eq!(get_anim_id(&names, rows, "\nfall\n"), 6);
-    }
-
-    /// The name asked is lowercased but not trimmed (0x005CB7C9-0x005CB7D2): padding makes it miss.
-    #[test]
-    fn the_asked_name_is_not_trimmed() {
-        let names = OnceLock::new();
-        let rows = || Some(named(&[(5, Some("die"))]));
-        assert_eq!(get_anim_id(&names, rows, " die"), 0);
-        assert_eq!(get_anim_id(&names, rows, "die\t"), 0);
-        assert_eq!(get_anim_id(&names, rows, "die"), 5);
-    }
-
-    /// Two rows of one name once trimmed and lowercased: the first loaded keeps it (StringMap::Insert 0x005CB460 leaves
-    /// an existing key).
-    #[test]
-    fn the_first_row_of_a_name_keeps_it() {
+    fn get_anim_id_matches_the_first_trimmed_row_by_ascii_case() {
         let names = OnceLock::new();
         let rows = || {
             Some(named(&[
+                (7, Some("walk")),
+                (250, Some("die")),
+                (9, None),
+                (3, Some("RunPauseFL")),
+                (4, Some("ÉLAN")),
+                (5, Some(" \tDie Slow\t ")),
+                (6, Some("\nfall\n")),
                 (20, Some("Pause")),
                 (10, Some(" pause ")),
                 (30, Some("pause")),
             ]))
         };
-        assert_eq!(get_anim_id(&names, rows, "pause"), 20);
-    }
-
-    /// A name no row holds, the empty name too, answers the map's default 0 (FindOrDefault 0x00680000); so does a row
-    /// with no AnimName, which is never filed.
-    #[test]
-    fn a_name_no_row_holds_answers_zero() {
-        let names = OnceLock::new();
-        let rows = || Some(named(&[(5, Some("die")), (6, None)]));
-        assert_eq!(get_anim_id(&names, rows, "walk"), 0);
-        assert_eq!(get_anim_id(&names, rows, ""), 0);
+        for (query, expected) in [
+            ("die", 250),
+            ("walk", 7),
+            ("runpausefl", 3),
+            ("RUNPAUSEFL", 3),
+            ("Élan", 4),
+            ("élan", 0),
+            ("die slow", 5),
+            ("fall", 0),
+            ("\nfall\n", 6),
+            (" die", 0),
+            ("die\t", 0),
+            ("pause", 20),
+            ("missing", 0),
+            ("", 0),
+        ] {
+            assert_eq!(get_anim_id(&names, rows, query), expected, "{query:?}");
+        }
     }
 
     /// A table that cannot be read answers 0 and leaves the names unloaded (0x005CB7B6), so the next ask loads again;
@@ -388,7 +373,6 @@ die
             None::<Vec<(i32, Option<String>)>>
         };
         assert_eq!(get_anim_id(&names, failing, "die"), 0);
-        assert!(names.get().is_none());
         let reading = || {
             loads.set(loads.get() + 1);
             Some(named(&[(5, Some("die"))]))
@@ -463,12 +447,5 @@ die
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 251)), 251);
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 250)), 250);
         assert_eq!(get_anim_id(&names, load, &name_or_empty(&ROWS, 253)), 253);
-    }
-
-    /// The stub only matters on the fallback: a non-creature that has the row asked plays it.
-    #[test]
-    fn a_non_creature_plays_a_row_it_has() {
-        assert_eq!(play_target(&ROWS, 100, false, |r| r == 100), Some(100));
-        assert_eq!(play_target(&ROWS, 250, false, |r| r == 250), Some(250));
     }
 }

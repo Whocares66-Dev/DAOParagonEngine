@@ -21,11 +21,10 @@ use crate::ai::movement::{Motion, MoveFlags, MoveInput, is_run_speed, move_rate}
 use crate::animation::look_at::{
     Aim, Glance, Globals, LookStep, Mode as LookMode, PartConfig, Parts, Switches, pick, update_look_at,
 };
-use crate::animation::sync_align::{self, HOOK_ID, REVERSE_RATE, SyncRequest, VICTIM_ATTACH_EVENT};
+use crate::animation::sync_align::{self, HOOK_ID, REVERSE_RATE, VICTIM_ATTACH_EVENT};
 use crate::math::{Quat, Vec2, Vec3};
 use crate::random::Randoms;
 use crate::test_support::{creature, world};
-use crate::world::resources::SyncRequests;
 
 /// A tolerance for the continuous values.
 const NEAR: f32 = 1e-4;
@@ -75,8 +74,7 @@ fn a_creature_sets_off_with_the_start_its_way_chooses_or_the_loops() {
     // No start clip (strafing, the combat tree, a missing row): the loops at once, in the same update.
     let mut w = walker_to(Vec3::new(0.0, 5.0, 0.0));
     let mut clips = Stage::default();
-    w.set_off();
-    w.set_state(Motion::Idle);
+    w.set_moving(false);
     update(&mut w, Vec3::ZERO, &mut clips);
     assert_eq!(w.anim.mode(), &Mode::Motion);
     assert_eq!(w.motion, Motion::Moving);
@@ -378,26 +376,26 @@ fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it
     assert!(record.reached && w.sync_rate_runs(owner), "tied at once above 99");
     assert_eq!(record.creature, Some(partner));
 
+    w.creature_mut(owner).unwrap().root_motion.run_without_clip();
     sync_align::on_command_started(&mut w, owner, 0);
     assert!(!w.sync_rate_runs(owner), "a command's start unties it");
-    assert!(
-        w.ecs()
-            .resource::<SyncRequests>()
-            .0
-            .contains(&SyncRequest::ClearRootMotionFlags(owner))
-    );
+    assert!(!w.creature_data(owner).root_motion.is_lunging(), "its flags cleared");
 
     sync_align::on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, "5");
+    w.creature_mut(owner).unwrap().root_motion = crate::ai::movement::root_motion::holding_a_clip();
+    w.creature_mut(owner)
+        .unwrap()
+        .root_motion
+        .rebase(Vec3::new(7.0, 7.0, 0.0));
     sync_align::reverse_if_positive(&mut w, owner);
     assert_eq!(
         w.sync_align(owner).and_then(|s| s.record()).map(|r| r.rate),
         Some(REVERSE_RATE)
     );
-    assert!(
-        w.ecs()
-            .resource::<SyncRequests>()
-            .0
-            .contains(&SyncRequest::RebaseRootMotion(owner))
+    assert_eq!(
+        w.creature_data(owner).root_motion.origin(),
+        w.place(owner).unwrap().position,
+        "rebased on its place"
     );
     let model = (Vec3::new(0.05, 0.0, 0.0), Quat::IDENTITY);
     w.sync_reverse_step(owner, 0.1, model, Vec3::ZERO, 0.0, Vec3::Y);
@@ -441,12 +439,12 @@ struct Stage {
     stops: Vec<f32>,
 }
 
-impl StopClip<()> for Stage {
-    fn stop_trigger_guard(&self, _: &MovementController<()>) -> f32 {
-        0.0
+impl StopClip for Stage {
+    fn row_clip(&self, _: i32) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
-    fn stop_clip_travel_left(&self, _: &MovementController<()>) -> f32 {
-        0.0
+    fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
 }
 
@@ -458,9 +456,6 @@ impl MovementAnimation<()> for Stage {
         true
     }
     fn combat_tree(&self) -> bool {
-        false
-    }
-    fn transition_carried(&self) -> bool {
         false
     }
     fn root_motion_clip_held(&self) -> bool {
@@ -668,13 +663,10 @@ fn a_conversation_writes_slot_1_of_its_speaker_and_listener_alone() {
     let me = creature(&mut w, area, 0, Vec3::ZERO);
     let speaker = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     let bystander = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-    let line = crate::animation::looking::Heard {
-        line: Some((speaker, me)),
-        talking: true,
-        ..hearing(me)
-    };
     let mut look = a_look_at();
-    look.hear(&w, &line);
+    w.look_at(me).unwrap().set_conversation_target(Some(speaker));
+    look.take_writes(&w, me);
+    crate::animation::looking::writes_heard(&mut w);
     assert_eq!(look.slots()[0], Some(speaker));
     let mut other = a_look_at();
     other.take_writes(&w, bystander);

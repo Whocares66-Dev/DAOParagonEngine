@@ -38,6 +38,94 @@ fn spawn_bag(world: &mut World, id: u32) -> u32 {
 }
 
 #[test]
+fn missing_creature_fields_keep_template_flags_but_reset_importance() {
+    let (mut world, id) = npc_in_party_area();
+    let c = world.creature_mut(id).unwrap();
+    c.controller.ghost = 7;
+    c.statue.is_statue = true;
+    c.gear.can_change_equipment = false;
+    c.ally_marker.show_as_ally_on_map = true;
+    c.profile.treasure_category = 42;
+    c.profile.importance = 4;
+    apply_creature(&mut functions(&mut world), id, &SavedCreature::default());
+    let c = world.creature(id).unwrap();
+    assert_eq!(c.controller.ghost, 7);
+    assert!(c.statue.is_statue);
+    assert!(!c.gear.can_change_equipment);
+    assert!(c.ally_marker.show_as_ally_on_map);
+    assert_eq!(c.profile.treasure_category, 42);
+    assert_eq!(c.profile.importance, -1);
+}
+
+#[test]
+fn companion_state_and_hand_equipment_survive_das_reload_and_resave() {
+    use crate::save::capture::game_record::capture;
+    use crate::save::test_support::{AnyItem, party_world};
+    use paragon_formats::save::SavedItem;
+
+    let (mut world, members) = party_world(&[("friend", 1)]);
+    let id = members[0];
+    let c = world.creature_mut(id).unwrap();
+    c.controller.ghost = 0x107;
+    c.statue.is_statue = true;
+    c.gear.can_change_equipment = false;
+    c.ally_marker.show_as_ally_on_map = true;
+    c.profile.treasure_category = 70_002;
+    c.profile.importance = 3;
+    let name = &mut world.get_mut(id).unwrap().name;
+    name.strref = Some(9876);
+    name.text = Some("Companion".into());
+
+    let mut save = captured(&world);
+    let member = &mut save.party.as_mut().unwrap().pool[0];
+    member.minimized_skill_headers = Some(vec![3, -2]);
+    member.minimized_talent_headers = Some(vec![9, 24]);
+    member.equipment = Some(vec![SavedItem {
+        id: Some(5432),
+        template: Some("sword".into()),
+        position: Some([0.0; 3]),
+        stack: Some(1),
+        ..Default::default()
+    }]);
+    let base = through_das(&save);
+    let (mut loaded, members) = party_world(&[("friend", 1)]);
+    let id = members[0];
+    let mut f = functions(&mut loaded);
+    f.game.tables = &AnyItem;
+    apply_creature(&mut f, id, &base.party.as_ref().unwrap().pool[0]);
+    let c = loaded.creature(id).unwrap();
+    assert_eq!(c.controller.ghost, 7);
+    assert!(c.statue.is_statue);
+    assert!(!c.gear.can_change_equipment);
+    assert!(c.ally_marker.show_as_ally_on_map);
+    assert_eq!(c.profile.treasure_category, 70_002);
+    assert_eq!(c.profile.importance, 3);
+    let item = loaded.holdings(id).unwrap().equipped[&0];
+    assert_eq!(item, 5432);
+    // OnItemEquipped (0x006C1889) sees the ghost byte before loading the hand item.
+    let mut effects = paragon_core::game::effects::queries::saved_effects(loaded.effects(item).unwrap());
+    assert!(effects.any(|e| e.ability == 150004));
+
+    let next = capture(
+        &loaded,
+        Some(&base),
+        &Default::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .unwrap();
+    let next = through_das(&next);
+    let member = &next.party.as_ref().unwrap().pool[0];
+    assert_eq!(member.name_strref, Some(9876));
+    assert_eq!(member.name.as_deref(), Some("Companion"));
+    assert_eq!(member.minimized_skill_headers, Some(vec![3, -2]));
+    assert_eq!(member.minimized_talent_headers, Some(vec![9, 24]));
+    assert_eq!(member.equipment.as_ref().unwrap()[0].id, Some(5432));
+    assert_eq!(member.can_change_equipment, Some(false));
+    assert_eq!(member.ghost, Some(7));
+}
+
+#[test]
 fn creature_conversation_radius_survives_das_round_trip() {
     let (mut world, npc) = npc_in_party_area();
     world.place_mut(npc).unwrap().interaction_radius = 1.0;
@@ -69,15 +157,57 @@ fn independent_creature_purse_survives_das_round_trip() {
     assert_eq!(loaded.placeable(bag).unwrap().container.lootable_object, Some(id));
 }
 
+/// Inventory::Save (0x0073FC70) keeps a creature's backpack limit and recipes with its own area record.
 #[test]
-fn independent_creature_loads_external_purse() {
-    let (world, id) = creature_loaded(SavedCreature {
-        money: Some(137),
-        ..Default::default()
-    });
-    assert_eq!(world.money(id), 137);
+fn npc_inventory_survives_area_reentry_and_das_without_changing_the_party() {
+    let (mut world, npc) = npc_in_party_area();
+    let party = world.party();
+    world.set_max_slots(party, 120);
+    world.holdings_mut(party).unwrap().recipes.push(12);
+    world.set_max_slots(npc, 7);
+    world.holdings_mut(npc).unwrap().recipes.extend([30, 5]);
+
+    let save = captured(&world);
+    let mut tree = crate::save::savegame::SaveTree::default();
+    tree.write(area_in(&save, PARTY_AREA).clone());
+    let left = tree.area(PARTY_AREA).unwrap();
+    let reloaded = through_das(&save);
+    for area in [&left, area_in(&reloaded, PARTY_AREA)] {
+        let (mut loaded, id) = npc_in_party_area();
+        let party = loaded.party();
+        restore_inventory(&mut functions(&mut loaded), party, reloaded.party.as_ref().unwrap());
+        apply_creature(&mut functions(&mut loaded), id, &area.creatures[0]);
+        assert_eq!(loaded.max_slots(id), 7);
+        assert_eq!(loaded.holdings(id).unwrap().recipes, [30, 5]);
+        assert_eq!(loaded.max_slots(party), 120);
+        assert_eq!(loaded.party_recipes(), [12]);
+    }
 }
 
+/// Absent fields keep the template values. A present list replaces them, keeping the first of each recipe.
+#[test]
+fn npc_inventory_distinguishes_missing_fields_from_zero_and_empty() {
+    for (limit, recipes, expected_limit, expected_recipes) in [
+        (None, None, 21, vec![4]),
+        (Some(0), Some(vec![]), 0, vec![]),
+        (Some(-1), Some(vec![7, 7, 2]), -1, vec![7, 2]),
+    ] {
+        let record = SavedCreature {
+            max_items: limit,
+            recipes,
+            ..Default::default()
+        };
+        let (mut world, npc) = npc_in_party_area();
+        world.set_max_slots(npc, 21);
+        world.holdings_mut(npc).unwrap().recipes.push(4);
+        apply_creature(&mut functions(&mut world), npc, &record);
+        assert_eq!(world.max_slots(npc), expected_limit);
+        assert_eq!(world.holdings(npc).unwrap().recipes, expected_recipes);
+    }
+}
+
+/// CCCreature::SetDecayDelay (0x0069F360) allows a negative clock. LoadFromStruct (0x006BE980)
+/// reads that signed time back so the corpse still has the full delay.
 #[test]
 fn long_bodybag_delay_retains_signed_death_clock() {
     let (mut world, npc) = npc_in_party_area();
@@ -100,7 +230,8 @@ fn long_bodybag_delay_retains_signed_death_clock() {
     let (mut loaded, id) = creature_loaded(record.clone());
     assert_eq!(loaded.creature(id).unwrap().decay.dead_ms, -32_001.0);
     for (w, corpse) in [(&mut world, npc), (&mut loaded, id)] {
-        paragon_core::world::objects::scene::set_visibility_immediate(w, corpse, false);
+        // CCCreature::Update (0x006BE4B0) tests visibility (+0x1AC), independent of the fade.
+        paragon_core::world::objects::scene::set_visible(&mut functions(w).game, corpse, false, 0.0, 0.0);
         decay::decay_corpse_hidden(&mut functions(w).game, corpse, 58.1);
         assert!(w.creature(corpse).unwrap().decay.dead_ms > 26_000.0);
         assert_eq!(decay::corpse_fade(w, corpse), None);
@@ -180,7 +311,9 @@ fn queued_modal_animation_retains_tree_kind() {
         f.game.tables = &Modal;
         if !on {
             set_modal_ability(&mut f.game, npc, MODE, true, false);
-            f.game.world.clear_all_commands(&Modal, npc);
+            // The switch-on's own queued tree change is static, which `ClearAllCommands` keeps: the fixture empties
+            // the queue so only the switch-off's is saved.
+            f.game.world.orders_mut(npc).unwrap().commands.clear();
         }
         set_modal_ability(&mut f.game, npc, MODE, on, quiet);
         let save = through_das(&captured(&world));

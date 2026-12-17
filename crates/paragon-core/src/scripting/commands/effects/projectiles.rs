@@ -51,7 +51,7 @@ impl Functions<'_> {
         // (10): neither the queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its
         // handler, slot 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the
         // script of its string 0, the object's switched-off types and its listeners not consulted
-        // (`events::event_handler_runs_named_script`).
+        // (`events::deliver`).
         let caster = m.pop_object()?;
         let target = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -155,26 +155,15 @@ mod tests {
         /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B). CScriptEvent_copy
         /// (0x0069CB10) stored at +0x4F4 (0x00661F15): the event whole, its type, creator, target and arguments.
         #[test]
-        fn setprojectileimpactevent_0x00661e50_keeps_a_copy_of_the_event_on_the_projectile() {
-            let (mut w, area) = world();
-            let p = projectile(&mut w, area);
-            let e = event(sample(1066));
-            let hero = w.hero();
-            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
-            assert_eq!(impact(&w, p), Some(sample(1066)));
-        }
-
-        /// 0x00661F15 overwrites +0x4F4: a second call's event in the first's place.
-        #[test]
-        fn setprojectileimpactevent_0x00661e50_a_second_call_replaces_the_first() {
+        fn setting_a_projectiles_impact_event_replaces_the_previous_copy() {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
             let hero = w.hero();
-            let first = event(sample(1066));
-            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), first]);
-            let second = event(sample(1067));
-            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), second]);
-            assert_eq!(impact(&w, p), Some(sample(1067)));
+            for kind in [1066, 1067] {
+                let e = event(sample(kind));
+                assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
+                assert_eq!(impact(&w, p), Some(sample(kind)));
+            }
         }
 
         /// GetProjectileById (0x005D5AF0) answers only type 9: for a creature, a placeable, the area, the module or no

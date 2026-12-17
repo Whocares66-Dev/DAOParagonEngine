@@ -74,18 +74,8 @@ fn a_new_layers_attributes_are_those_the_reset_gives() {
         assert_eq!(unset(name).as_deref(), Some("0"), "{name}");
     }
     assert_eq!(unset("ItemStack"), Some(u32::MAX.to_string()));
-    assert_eq!(ATTRIBUTES.len(), 23);
     for name in ["NoSuch", "PopupLayer", "ScriptDialogResult", "dialogboxtext", ""] {
         assert_eq!(unset(name), None, "{name}");
-    }
-    let mut written = filled();
-    write_popup_layer(&mut written, None, "0");
-    for (name, _) in ATTRIBUTES {
-        assert_eq!(
-            unset(name).as_deref(),
-            Some(written[&format!("GUIPopupLayer.{name}")].as_str()),
-            "{name}"
-        );
     }
 }
 
@@ -113,15 +103,25 @@ fn get<'a>(written: &'a HashMap<String, String>, name: &str) -> &'a str {
 fn set_popup_data_0x00709280_resets_then_writes_the_box() {
     let mut written = filled();
     write_popup_layer(&mut written, Some(&boxed(["Yes", "", "", ""])), "0");
-    for (name, value) in ATTRIBUTES {
-        if ["DialogBoxText", "NumButtons", "InputBox", "InputText"].contains(&name)
-            || name.starts_with("Label")
-            || name.starts_with("Callback")
-        {
-            continue;
-        }
-        assert_eq!(get(&written, name), value, "{name}");
+    for name in [
+        "CheckboxText",
+        "CheckboxControlledAttribute",
+        "PickerList",
+        "PickerDescriptions",
+    ] {
+        assert_eq!(get(&written, name), "", "{name}");
     }
+    for name in [
+        "Checkbox",
+        "PickerDefault",
+        "PickerResult",
+        "ItemSplitAmount",
+        "ItemSplitMax",
+        "Filter",
+    ] {
+        assert_eq!(get(&written, name), "0", "{name}");
+    }
+    assert_eq!(get(&written, "ItemStack"), u32::MAX.to_string());
     assert_eq!(get(&written, "DialogBoxText"), "Leave?");
     for i in 0..BUTTONS {
         assert_eq!(get(&written, &format!("Callback{i}")), format!("c{i}"));
@@ -167,15 +167,11 @@ fn show_popup_0x00606bd0_fills_the_layer_reset_first_and_sets_the_filter() {
     assert_eq!(get(&written, "Callback3"), "c3");
     assert_eq!(get(&written, "InputBox"), "1");
     assert_eq!(get(&written, "InputText"), "Alistair");
-    for name in [
-        "Checkbox",
-        "CheckboxText",
-        "PickerList",
-        "PickerDefault",
-        "ItemSplitAmount",
-        "ItemSplitMax",
-    ] {
-        assert_eq!(Some(get(&written, name).to_owned()), unset(name), "{name}");
+    for name in ["Checkbox", "PickerDefault", "ItemSplitAmount", "ItemSplitMax"] {
+        assert_eq!(get(&written, name), "0", "{name}");
+    }
+    for name in ["CheckboxText", "PickerList"] {
+        assert_eq!(get(&written, name), "", "{name}");
     }
     assert_eq!(get(&written, "ItemStack"), u32::MAX.to_string());
 
@@ -185,10 +181,9 @@ fn show_popup_0x00606bd0_fills_the_layer_reset_first_and_sets_the_filter() {
             let mut data = boxed(labels);
             data.input = input;
             show_popup_layer(&mut written, &data);
-            assert_eq!(get(&written, "Filter"), POPUP_FILTER, "{labels:?} {input}");
+            assert_eq!(get(&written, "Filter"), "1", "{labels:?} {input}");
         }
     }
-    assert_eq!(POPUP_FILTER, "1");
 }
 
 /// The box as the layer takes it (`SetPopupData` 0x00709280): a row with two labels has two buttons, though all

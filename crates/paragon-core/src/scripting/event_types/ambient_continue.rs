@@ -7,27 +7,14 @@ use crate::scripting::events::EventData;
 /// Its type number (0x402).
 pub const KIND: i32 = 1026;
 
-/// The party member found within range (`SetObject(0, ..)` at 0x006BE6B8).
+/// Object 0 is the member found in range (0x006BE6B8) or the released creature itself (0x007F2780).
 pub const MEMBER: Object = Object::at(0);
-/// The creature itself, a conversation's release (`SetObject(0, ..)` at 0x007F2780).
-pub const RELEASED: Object = Object::at(0);
 
-/// `CCCreature::Update` (0x006BE4B0), its ambient clock (0x006BE69B..0x006BE6C5): creator the creature, object 0 the
-/// member, then the target field the creature.
-pub fn party_near(creature: u32, member: u32) -> EventData {
+/// Shared payload for the ambient timer and the conversation release. The creature is both creator and target.
+pub fn event(creature: u32, member: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;
     e.data.set(MEMBER, member);
-    e.target = creature;
-    e
-}
-
-/// `Conversation::SendAmbientContinue` (0x007F26F0, 0x007F2765..0x007F2791), at a conversation's or a staged scene's
-/// release of the creature: creator the creature, object 0 the creature, then the target field the creature.
-pub fn released(creature: u32) -> EventData {
-    let mut e = EventData::new(KIND);
-    e.creator = creature;
-    e.data.set(RELEASED, creature);
     e.target = creature;
     e
 }

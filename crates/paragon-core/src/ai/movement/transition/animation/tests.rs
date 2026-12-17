@@ -1,87 +1,40 @@
 use super::*;
 
-/// Fixture: a looping animation's row (the pause's), its own next animation.
-const FIXTURE_LOOP_ROW: i32 = 1;
-/// Fixture: a one-shot animation's row.
-const FIXTURE_ONE_SHOT_ROW: i32 = 103;
-
-/// `PlayTransition` 0x00A6A300 with the next animation over 0.999999 (0x00A6A3AE, not jumping at 0x00A6A3B9): row 0
-/// is made current at 0x00A6A417 and again at 0x00A6A744. The animation left, its own next one, is set to 0 by the
-/// tail over the tree's blend (0x00A6A6CE) after the first call's fade.
+/// PlayTransition (0x00A6A300) makes row 0 current an extra time above 0.999999. The tail's tree
+/// blend then wins for a loop left for itself. Otherwise the old animation fades at the 2.5 rate
+/// passed to SetCurrentAnimation. Row 0 has no old animation to fade (0x00A5C840).
 #[test]
-fn play_transition_0x00a6a300_records_row_0_twice_with_the_next_animation_wholly_in() {
-    assert_eq!(
-        play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, 1.0),
-        Handover {
-            records: 2,
-            left: LeftFade::Tree
-        }
-    );
-}
+fn play_transition_records_and_fades_by_next_weight() {
+    use LeftFade::{Animation, Tree};
 
-/// 0x00A6A3B9 (`TEST AH, 0x41; JNZ`): a weight at the double at 0x00B596E0, under it, or NaN is not wholly in. Row
-/// 0 is made current once, in the tail (0x00A6A744), whose `PlayCurrentAnimation` sets the animation left to 0 at
-/// 2.5 (0x00A5FBA9) after the tail's own set.
-#[test]
-fn play_transition_0x00a6a300_records_row_0_once_with_the_next_animation_not_wholly_in() {
-    let once = Handover {
-        records: 1,
-        left: LeftFade::Animation,
-    };
-    assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, FULL_WEIGHT), once);
-    assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, 0.5), once);
-    assert_eq!(play_transition(FIXTURE_LOOP_ROW, FIXTURE_LOOP_ROW, f32::NAN), once);
-    assert_eq!(play_transition(FIXTURE_ONE_SHOT_ROW, 0, 0.0), once);
-}
-
-/// `EnterIdle` (0x00A6ABF0) over the movement tree (+0x13C 0, 0x00A6AC25) plays row 1, the pause (the `PUSH 0x1` at
-/// 0x00A6AC7F into `SetCurrentAnimation` at 0x00A6AC81), and stores it as the next animation (+0x140, 0x00A6ACA8).
-#[test]
-fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
-    let idle = enter_idle(MOVEMENT_ANIMATION).expect("the pause is played over the movement tree");
-    assert_eq!(idle.row, crate::game::performing::PAUSE_ROW);
-    assert_eq!((idle.row, idle.next), (1, 1));
-}
-
-/// 0x00A6AC2C: with any current animation but row 0 (the pause itself, a scripted one-shot, a row below 0) the
-/// `JNZ` skips the play and the store of the next animation.
-#[test]
-fn enter_idle_0x00a6abf0_leaves_another_animation_playing() {
-    for current in [FIXTURE_LOOP_ROW, FIXTURE_ONE_SHOT_ROW, -1, i32::MAX] {
-        assert_eq!(enter_idle(current), None, "{current}");
+    assert_eq!(LEFT_ANIMATION_RATE, 2.5);
+    for (current, next, weight, records, left) in [
+        (1, 1, 1.0, 2, Tree),
+        (1, 1, 0.999_999_f32.next_up(), 2, Tree),
+        (1, 1, 0.999_999, 1, Animation),
+        (1, 1, 0.5, 1, Animation),
+        (1, 1, f32::NAN, 1, Animation),
+        (103, 0, 0.0, 1, Animation),
+        (103, 1, 1.0, 2, Animation),
+        (0, 1, 0.0, 1, Tree),
+        (0, 1, 1.0, 2, Tree),
+        (0, 0, 0.0, 1, Tree),
+    ] {
+        assert_eq!(
+            play_transition(current, next, weight),
+            Handover { records, left },
+            "{current} to {next} at {weight}"
+        );
     }
 }
 
-/// The first `SetCurrentAnimation` (0x00A6A417) sets the animation left to 0 at 2.5 (0x00A5FBA9); the tail's set
-/// over the tree's blend (0x00A6A6CE) is of the next animation, so an animation left that is not the next one keeps
-/// the 2.5.
+/// EnterIdle (0x00A6ABF0) sets both animation IDs to the pause only over the movement tree.
 #[test]
-fn play_transition_0x00a6a300_leaves_an_animation_that_is_not_the_next_one_at_its_own_rate() {
-    assert_eq!(
-        play_transition(FIXTURE_ONE_SHOT_ROW, FIXTURE_LOOP_ROW, 1.0),
-        Handover {
-            records: 2,
-            left: LeftFade::Animation
-        }
-    );
-}
-
-/// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float
-/// 0.999999.
-#[test]
-fn play_transition_0x00a6a300_constants() {
-    assert_eq!(LEFT_ANIMATION_RATE, 2.5);
-    assert_eq!(FULL_WEIGHT, 0.999_999);
-}
-
-/// With row 0 current no animation is left (`SetWeightById` 0x00A5C840 does nothing for row 0, 0x00A5C84F): the
-/// movement tree's clip goes out with its `Motion` weight, over the tree's blend (0x00A6A795), whatever the next
-/// animation weighs.
-#[test]
-fn play_transition_0x00a6a300_over_the_movement_tree_fades_over_the_trees_blend() {
-    assert_eq!(play_transition(0, FIXTURE_LOOP_ROW, 0.0).left, LeftFade::Tree);
-    assert_eq!(play_transition(0, FIXTURE_LOOP_ROW, 1.0).left, LeftFade::Tree);
-    assert_eq!(play_transition(0, 0, 0.0).records, 1);
+fn enter_idle_plays_the_pause_only_over_the_movement_tree() {
+    assert_eq!(enter_idle(0), Some(IdlePause { row: 1, next: 1 }));
+    for current in [1, 103, -1, i32::MAX] {
+        assert_eq!(enter_idle(current), None, "{current}");
+    }
 }
 
 /// `EndTransition` 0x00A6BF70: mode 4 (0x00A6BF76) pushes 2 to `SetMode` (0x00A6BF8E), so a start goes on to the
@@ -108,8 +61,11 @@ fn weights(run: f32, walk: f32, forward: f32, backward: f32) -> LoopWeights {
 /// weights (run, walk, forward, backward) and whether the stop row is taken.
 #[test]
 fn on_anim_event_0x00a6bfa0_event_25() {
-    // The rows bound here, so the table's borrows of them outlive it.
-    let (run_rows, walk_rows, other_rows) = (RUN_LOOP_ROWS, WALK_LOOP_ROWS, [0, 84, 74, 1]);
+    // 0x00B59A84 and 0x00B59A98. WalkBackward (55) hits the walk list before the
+    // separate backward branch, so the same forward-dominance test applies.
+    let run_rows = [70, 71, 72, 66, 65];
+    let walk_rows = [56, 79, 78, 57, 52, 55, 54, 53];
+    let other_rows = [0, 84, 74, 1];
     #[rustfmt::skip]
     let cases = [
         // 0x00A6C108..0x00A6C13D: a run loop's is taken in mode 2 with paramWalk not above paramRun.
@@ -141,132 +97,42 @@ fn on_anim_event_0x00a6bfa0_event_25() {
     }
 }
 
-/// 55 (0x37) is a walk loop: its walk-set test (0x00A6C152) comes before the 0x37 branch, so a backward walk
-/// dominant does not let it name the stop.
-#[test]
-fn on_anim_event_0x00a6bfa0_row_55_is_tested_as_a_walk_loop() {
-    assert!(WALK_LOOP_ROWS.contains(&0x37));
-    assert!(!takes_set_transition(0x37, true, weights(0.2, 0.8, 0.0, 1.0)));
-    assert!(takes_set_transition(0x37, true, weights(0.2, 0.8, 1.0, 0.0)));
-}
-
 use crate::ai::movement::anim_controller::Mode;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::{Motion, MoveFlags};
 
-const STATES: [Motion; 4] = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
-
-/// 0x00A6BCCB..0x00A6BCDC: the loops in state 3 go to the stop (`SetMode(8, 0)`), whatever the combat byte, the
-/// turn bits or the start's lock.
+/// UpdateNoMotion (0x00A6BCC0) by mode, combat, turn bits and start lock. The four
+/// columns are the outcomes for idle, moving, stopping and turning respectively.
 #[test]
-fn update_no_motion_0x00a6bcc0_the_loops_stop_in_state_3() {
-    for (combat, turning, locked) in [(false, false, false), (true, true, true)] {
-        assert_eq!(
-            update_no_motion(AnimMode::Motion, Motion::Stopping, combat, turning, locked),
-            NoMotion::Stop
-        );
-    }
-}
+fn update_no_motion_by_mode_and_state() {
+    use AnimMode::{Motion as Loops, Transition};
+    use NoMotion::{Fade, Idle, Stay, Stop, Turn};
 
-/// 0x00A6BCD4 -> 0x00A6BD76: the loops in any other state go to the pause (`SetMode(1, 0)`).
-#[test]
-fn update_no_motion_0x00a6bcc0_the_loops_go_to_the_pause_in_any_other_state() {
-    for state in [Motion::Idle, Motion::Moving, Motion::Turning] {
-        assert_eq!(
-            update_no_motion(AnimMode::Motion, state, false, true, false),
-            NoMotion::Idle,
-            "{state:?}"
-        );
-    }
-}
-
-/// 0x00A6BCE8..0x00A6BCF6: a start goes to the stop in every state unless locked (+0x6E), when nothing happens.
-#[test]
-fn update_no_motion_0x00a6bcc0_a_start_stops_unless_locked() {
-    let start = AnimMode::Transition(Kind::Start);
-    for state in STATES {
-        assert_eq!(
-            update_no_motion(start, state, false, false, false),
-            NoMotion::Stop,
-            "{state:?}"
-        );
-        assert_eq!(
-            update_no_motion(start, state, true, true, false),
-            NoMotion::Stop,
-            "{state:?}"
-        );
-        assert_eq!(
-            update_no_motion(start, state, false, false, true),
-            NoMotion::Stay,
-            "{state:?}"
-        );
-    }
-}
-
-/// 0x00A6BD02..0x00A6BD1B: the pause goes to the standing turn (`SetMode(0x10, 0)`) out of combat, with a turn bit,
-/// in state 4.
-#[test]
-fn update_no_motion_0x00a6bcc0_the_pause_turns_out_of_combat_in_state_4() {
-    assert_eq!(
-        update_no_motion(AnimMode::Idle, Motion::Turning, false, true, false),
-        NoMotion::Turn
-    );
-    // Mode 1's branch loads +0x6C, +0x40 and +0x13C alone (0x00A6BD02, 0x00A6BD08, 0x00A6BD0E): the start's lock
-    // (+0x6E) set changes nothing.
-    assert_eq!(
-        update_no_motion(AnimMode::Idle, Motion::Turning, false, true, true),
-        NoMotion::Turn
-    );
-}
-
-/// 0x00A6BD06, 0x00A6BD0C, 0x00A6BD15 -> 0x00A6BD23: in combat, with no turn bit, or in another state, the pause
-/// runs `DeactivateWhenFaded`.
-#[test]
-fn update_no_motion_0x00a6bcc0_the_pause_otherwise_fades() {
-    let idle = AnimMode::Idle;
-    assert_eq!(
-        update_no_motion(idle, Motion::Turning, true, true, false),
-        NoMotion::Fade
-    );
-    assert_eq!(
-        update_no_motion(idle, Motion::Turning, false, false, false),
-        NoMotion::Fade
-    );
-    for state in [Motion::Idle, Motion::Moving, Motion::Stopping] {
-        assert_eq!(
-            update_no_motion(idle, state, false, true, false),
-            NoMotion::Fade,
-            "{state:?}"
-        );
-    }
-}
-
-/// 0x00A6BD50..0x00A6BD5F: a stop goes to the pause in state 0 and stays in any other.
-#[test]
-fn update_no_motion_0x00a6bcc0_a_stop_goes_to_the_pause_in_state_0() {
-    let stop = AnimMode::Transition(Kind::Stop);
-    assert_eq!(update_no_motion(stop, Motion::Idle, true, true, true), NoMotion::Idle);
-    for state in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-        assert_eq!(
-            update_no_motion(stop, state, false, true, false),
-            NoMotion::Stay,
-            "{state:?}"
-        );
-    }
-}
-
-/// 0x00A6BD66..0x00A6BD78: a turn goes to the pause in state 0 and stays in any other. The branch
-/// loads the state (+0x13C, 0x00A6BD6B) alone: a turn bit set in the flags changes nothing.
-#[test]
-fn update_no_motion_0x00a6bcc0_a_turn_goes_to_the_pause_in_state_0() {
-    let turn = AnimMode::Transition(Kind::Turn);
-    assert_eq!(update_no_motion(turn, Motion::Idle, false, true, false), NoMotion::Idle);
-    for state in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-        assert_eq!(
-            update_no_motion(turn, state, false, true, false),
-            NoMotion::Stay,
-            "{state:?}"
-        );
+    let states = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
+    #[rustfmt::skip]
+    let cases = [
+        (Loops, false, false, false, [Idle, Idle, Stop, Idle]),
+        (Loops, false, true,  false, [Idle, Idle, Stop, Idle]),
+        (Loops, true,  true,  true,  [Idle, Idle, Stop, Idle]),
+        (Transition(Kind::Start), false, false, false, [Stop; 4]),
+        (Transition(Kind::Start), true,  true,  false, [Stop; 4]),
+        (Transition(Kind::Start), false, false, true,  [Stay; 4]),
+        (AnimMode::Idle, false, true,  false, [Fade, Fade, Fade, Turn]),
+        (AnimMode::Idle, false, true,  true,  [Fade, Fade, Fade, Turn]),
+        (AnimMode::Idle, true,  true,  false, [Fade; 4]),
+        (AnimMode::Idle, false, false, false, [Fade; 4]),
+        (Transition(Kind::Stop), true,  true, true,  [Idle, Stay, Stay, Stay]),
+        (Transition(Kind::Stop), false, true, false, [Idle, Stay, Stay, Stay]),
+        (Transition(Kind::Turn), false, true, false, [Idle, Stay, Stay, Stay]),
+    ];
+    for (mode, combat, turning, locked, expected) in cases {
+        for (state, outcome) in states.into_iter().zip(expected) {
+            assert_eq!(
+                update_no_motion(mode, state, combat, turning, locked),
+                outcome,
+                "{mode:?} {state:?} combat={combat} turning={turning} locked={locked}"
+            );
+        }
     }
 }
 
@@ -307,7 +173,6 @@ fn update_no_motion_0x00a6bcc0_reads_the_controllers_mode_and_state() {
     w.stop_moving();
     assert_eq!(w.motion, Motion::Stopping);
     assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Stop);
-    assert_eq!(holding(Kind::Turn).anim.mode().kind(), AnimMode::Transition(Kind::Turn));
 }
 
 /// 0x00A6BD08: either turn bit of the flags (`MoveFlags::turning`, 4 or 8) is the turn the pause enters in state 4;

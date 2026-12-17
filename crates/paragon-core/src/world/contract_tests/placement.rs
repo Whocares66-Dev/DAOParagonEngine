@@ -25,27 +25,16 @@ fn a_loaded_placement_keeps_the_files_quaternion_and_faces_along_its_y_axis() {
     assert_eq!(position_of(&w, wp), at);
     assert_eq!(rotations(&w, wp).0, TILTED);
     let p = object(&mut w, a, ObjectType::Placeable, "p", Vec3::ZERO);
-    placement_loaded(&mut w, p, Some(TILTED));
+    // The constructor's defaults (0x006997E3 and 0x006999E8) before the first load.
+    assert_eq!(rotations(&w, p).0, Quat::IDENTITY);
+    assert_eq!(orientation_of(&w, p), Vec3::Y);
+    placement_loaded(&mut w, p, TILTED);
     // The raw Y axis (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)): 2(0.02 - 0.27), 1 - 2(0.01 + 0.09), 2(0.06 + 0.09).
     assert!(
         (orientation_of(&w, p) - Vec3::new(-0.5, 0.8, 0.3)).length() < PRODUCT_TOLERANCE,
         "{:?}",
         orientation_of(&w, p)
     );
-}
-
-/// If a load's placement struct holds no quaternion, then the object shall immediately keep the rotation it has, the
-/// constructor's identity for one never loaded, and face along its Y axis, (0, 1, 0).
-/// [`CCObject::LoadPlacementFromStruct` 0x00697B50: field 5 read with +0x140 as its default, 0x00697B98-0x00697BA8; the
-/// identity at 0x006997E3]
-#[test]
-fn a_loaded_placement_without_a_quaternion_keeps_the_rotation() {
-    let (mut w, a) = world();
-    let p = object(&mut w, a, ObjectType::Placeable, "p", Vec3::ZERO);
-    assert_eq!(rotations(&w, p).0, Quat::IDENTITY);
-    placement_loaded(&mut w, p, None);
-    assert_eq!(rotations(&w, p).0, Quat::IDENTITY);
-    assert_eq!(orientation_of(&w, p), Vec3::new(0.0, 1.0, 0.0));
 }
 
 /// When a load reads a creature's rotation, the object shall immediately give it the bearing of the quaternion's turned
@@ -57,7 +46,8 @@ fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
     assert!((loaded_facing(turned) - 40.0).abs() < BEARING_TOLERANCE);
     let tilted = Quat::from_yaw_pitch_roll(40.0, 30.0, 0.0);
     assert!((loaded_facing(tilted) - 40.0).abs() < BEARING_TOLERANCE);
-    assert_eq!(loaded_facing(tilted), tilted.y_axis().to_angle());
+    // A non-unit quaternion must retain its raw Y axis (-0.5, 0.8, 0.3).
+    assert!((loaded_facing(TILTED) - 32.005_41).abs() < BEARING_TOLERANCE);
 }
 
 /// When a save writes an object's rotation, the object shall immediately write its model's turn, or for an object with
@@ -95,9 +85,9 @@ fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_rol
         Case { name: "a waypoint's tilted vector comes back", kind: ObjectType::Waypoint, set: Set::Vector(Vec3::new(-s * 0.6, k * 0.6, 0.8)), reads_back: Vec3::new(-s * 0.6, k * 0.6, 0.8) },
         Case { name: "a never-set vector is saved as north", kind: ObjectType::Waypoint, set: Set::Vector(Vec3::ZERO), reads_back: Vec3::new(0.0, 1.0, 0.0) },
         Case { name: "a tilted creature comes back level", kind: ObjectType::Creature, set: Set::Vector(Vec3::new(0.0, 0.6, 0.8)), reads_back: Vec3::new(0.0, 1.0, 0.0) },
-        Case { name: "an untouched placeable writes the file's quaternion", kind: ObjectType::Placeable, set: Set::Loaded(rolled, None), reads_back: rolled.y_axis() },
-        Case { name: "a turned placeable keeps its pitch and roll", kind: ObjectType::Placeable, set: Set::Loaded(rolled, Some(-70.0)), reads_back: Quat::from_yaw_pitch_roll(-70.0, 10.0, 20.0).y_axis() },
-        Case { name: "a placeable with no model writes no roll", kind: ObjectType::Placeable, set: Set::Modelless(ROLLED_30_DEGREES), reads_back: ROLLED_30_DEGREES.y_axis() },
+        Case { name: "an untouched placeable writes the file's quaternion", kind: ObjectType::Placeable, set: Set::Loaded(rolled, None), reads_back: Vec3::new(-0.633_022, 0.754_407, 0.173_648) },
+        Case { name: "a turned placeable keeps its pitch and roll", kind: ObjectType::Placeable, set: Set::Loaded(rolled, Some(-70.0)), reads_back: Vec3::new(0.925_417, 0.336_824, 0.173_648) },
+        Case { name: "a placeable with no model writes no roll", kind: ObjectType::Placeable, set: Set::Modelless(ROLLED_30_DEGREES), reads_back: Vec3::Y },
     ];
     for case in cases {
         let (mut w, a) = world();
@@ -105,13 +95,13 @@ fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_rol
         match case.set {
             Set::Vector(v) => orient(&mut w, o, v),
             Set::Loaded(q, turn) => {
-                placement_loaded(&mut w, o, Some(q));
+                placement_loaded(&mut w, o, q);
                 if let Some(degrees) = turn {
                     faces(&mut w, o, degrees);
                 }
             }
             Set::Modelless(q) => {
-                placement_loaded(&mut w, o, Some(q));
+                placement_loaded(&mut w, o, q);
                 modelless(&mut w, o);
             }
         }
@@ -125,8 +115,11 @@ fn a_saved_rotation_is_the_models_turn_or_without_a_model_its_vector_with_no_rol
         if matches!(case.set, Set::Modelless(_)) {
             assert!(saved.y.abs() < READ_BACK_TOLERANCE, "{}: no roll, {saved:?}", case.name);
         }
-        if case.name.starts_with("an untouched") {
-            assert_eq!(saved, rolled, "{}: the file's bits", case.name);
+        match case.set {
+            Set::Loaded(q, None) => assert_eq!(saved, q, "{}: the file's bits", case.name),
+            // Rotation around the forward axis leaves that axis unchanged. Check the roll separately.
+            Set::Loaded(_, Some(_)) => assert!((saved.roll() - 20.0).abs() < BEARING_TOLERANCE, "{saved:?}"),
+            _ => {}
         }
     }
 }

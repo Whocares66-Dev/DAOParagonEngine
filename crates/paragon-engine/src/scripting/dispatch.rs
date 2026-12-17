@@ -167,10 +167,9 @@ pub fn event_now(
     event_now_with(world, install, cache, talks, target, event, None)
 }
 
-/// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of
-/// the object's own where the event has one: `RunEventScript` 0x00698960, DAOLib dev/script_commands/events.md; no row
-/// of engineevents.gda names a script for the numbers the scripts' own events have). Over a bare world, as the aim's
-/// target event is run through the seam (scripting/rules.rs).
+/// Deliver through the same handler as queued events. A module runs its campaign script and then
+/// each add-in's script (`CCModule::RunEventScripts` 0x005FEB00), leaving an unset event target intact.
+/// Only an ordinary object's handler considers the script override.
 pub fn event_now_with(
     world: &mut World,
     install: &paragon_assets::Index,
@@ -180,53 +179,35 @@ pub fn event_now_with(
     event: paragon_core::scripting::events::EventData,
     own: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    use paragon_core::scripting::events::Scripts as _;
-    let name = own
-        .filter(|s| !s.is_empty())
-        .or_else(|| world.script_state(target).map(|o| o.script.as_str()))
-        .unwrap_or_default();
-    if name.is_empty() {
-        return Err(format!("object {target} has no script"));
-    }
+    use paragon_core::scripting::events::{Dispatched, Queued, deliver};
     let mut scripts = InstallScripts {
         install,
         cache: &cache.0,
     };
-    let script = scripts.load(name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::delivery::functions(world);
-    functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = &data;
-    let result = paragon_core::scripting::events::run_event(&mut functions, &script, target, event);
-    let log = functions.game.take_printed();
+    let mut done = Dispatched::default();
+    let queued = Queued {
+        at: world.world_ms(),
+        event,
+        script: own.map(str::to_owned),
+    };
+    deliver(world, &mut scripts, &data, &mut done, target, queued);
+    // The host waits on the receiver's result (notably before joining the hero at CHARGEN_END).
+    // A failed add-in must not cancel that step after the campaign's script has succeeded.
+    let mut runs = done.ran.into_iter();
+    let Some((_, _, _, result)) = runs.next() else {
+        return Err(done
+            .log
+            .pop()
+            .unwrap_or_else(|| format!("object {target} has no script")));
+    };
     result.map_err(|e| e.to_string())?;
-    Ok(log)
-}
-
-/// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal
-/// check run at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE
-/// event delivered, before this returns. What the scripts print is logged. The remote control's orders are its only
-/// caller.
-#[cfg(feature = "remote")]
-pub(crate) fn queue_player_order(
-    world: &mut World,
-    install: &paragon_assets::Index,
-    cache: &ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    object: u32,
-    command: paragon_core::game::commands::CommandData,
-) -> bool {
-    let mut scripts = InstallScripts {
-        install,
-        cache: &cache.0,
-    };
-    let data = InstallData::new(install, talks);
-    let (queued, log) =
-        paragon_core::game::combat::modal::queue_player_command_now(world, &mut scripts, &data, object, command);
-    for line in log {
-        debug!("script: {line}");
+    for (name, _, kind, result) in runs {
+        if let Err(error) = result {
+            warn!("script {name}: event {kind}: {error}");
+        }
     }
-    queued
+    Ok(done.log)
 }
 
 /// The script functions over the world with the install's scripts and data, for one call; what the scripts print,
@@ -318,4 +299,42 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
     let now = world.resource::<WorldClock>().now;
     let mut trace = world.get_resource_mut::<ScriptTrace>();
     trace_ran(trace.as_deref_mut(), now, done.ran);
+}
+
+#[test]
+fn immediate_ui_event_reaches_campaign_then_add_ins_with_no_target() {
+    use paragon_core::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_TARGET, OBJECT_TO_STRING, PRINT_STRING,
+    };
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("ui_event_scripts"), None, None).unwrap();
+    let mut world = World::default();
+    let module = world.module();
+    world.script_state_mut(module).unwrap().script = "base".into();
+    world.module_lists_mut().add_in_scripts = vec!["addon".into()];
+    let cache = ScriptCache::default();
+    let action = |command, args| Op::Action { command, args };
+    for name in ["base", "addon"] {
+        let script = Script::assemble(
+            name,
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::String(name.into())),
+                action(PRINT_STRING, 2),
+                Op::Const(Value::Int(0)),
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_TARGET, 1),
+                action(OBJECT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        );
+        cache.0.lock().unwrap().insert(name.into(), Some(Arc::new(script)));
+    }
+    let event =
+        paragon_core::gui::adjacent_character::gui_character_record_on_show(&world, Some(world.hero())).unwrap();
+    let lines = event_now(&mut world, &install, &cache, None, module, event).unwrap();
+    assert_eq!(lines, ["base", "-1", "addon", "-1"]);
 }

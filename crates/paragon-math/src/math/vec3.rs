@@ -95,29 +95,26 @@ impl Vec3 {
     }
 
     /// `Vector3::Magnitude` (0x00451990): the square root (`_CIsqrt`, the call at 0x004519B4) of x*x + y*y summed first
-    /// (`FADDP` at 0x004519A6), then z*z (0x004519AA), stored as a float before the root and after it. No test of the
-    /// length: a zero vector is 0.
+    /// (`FADDP` at 0x004519A6), then z*z (0x004519AA): [`Self::dot`]'s sum of the vector with itself, each product and
+    /// sum a float's. No test of the length: a zero vector is 0.
     #[inline]
     pub fn length(self) -> f32 {
-        let [x, y, z] = self.to_array().map(f64::from);
-        let squared = (y * y + x * x + z * z) as f32;
-        f64::from(squared).sqrt() as f32
+        self.dot(self).sqrt()
     }
 
     /// `Math::Vector4f::DistanceSquared` (0x0045B080): the difference taken in single precision (`SUBPS` at
-    /// 0x0045B095), then its squares summed as [`Self::length`] sums them (0x0045B0B3, 0x0045B0B7) and stored as a
-    /// float.
+    /// 0x0045B095), then its squares summed as [`Self::length`] sums them (0x0045B0B3, 0x0045B0B7).
     #[inline]
     pub fn distance_squared(self, o: Self) -> f32 {
-        let [x, y, z] = (self - o).to_array().map(f64::from);
-        (y * y + x * x + z * z) as f32
+        let d = self - o;
+        d.dot(d)
     }
 
     /// `Math::Vector4f::Distance` (0x004519D0): the square root (the call at 0x00451A11) of
     /// [`Self::distance_squared`]'s sum (`SUBPS` at 0x004519E5).
     #[inline]
     pub fn distance(self, o: Self) -> f32 {
-        f64::from(self.distance_squared(o)).sqrt() as f32
+        self.distance_squared(o).sqrt()
     }
 
     /// `Vector3::Normalized` (0x00451A30): the unit vector, (1, 0, 0) for one whose squared length is 1e-6 (the float
@@ -142,8 +139,8 @@ impl Vec3 {
     /// `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
     #[inline]
     pub fn normalized_or_x_axis(self) -> Self {
-        let [x, y, z] = self.to_array().map(f64::from);
-        let squared = ((y * y + x * x) + z * z) as f32;
+        let Self { x, y, z } = self;
+        let squared = (y * y + x * x) + z * z;
         if squared <= NORMALIZE_MIN_LENGTH_SQUARED {
             return Self::X;
         }
@@ -169,25 +166,23 @@ impl Vec3 {
     }
 
     /// `Vector3::RotateAboutAxis` (0x0053DFA0): the vector turned by `angle` radians about `axis`, right-handed, by the
-    /// matrix c I + (1 - c) a a^T + s \[a\]x. The axis is taken as given, not normalised. The sine and cosine of the
-    /// float angle are each rounded to a float (`FSINCOS` at 0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), and 1 -
-    /// c too (0x0053DFD9); the products and sums after stay in the x87's width, in the exe's order, and each component
-    /// is rounded to a float once (0x0053E031, 0x0053E06A, 0x0053E0A9).
+    /// matrix c I + (1 - c) a a^T + s \[a\]x. The axis is taken as given, not normalised. The sine and cosine are
+    /// taken by `FSINCOS` (0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), then 1 - c (0x0053DFD9), the products and
+    /// sums in the exe's order, each component stored once (0x0053E031, 0x0053E06A, 0x0053E0A9).
     #[inline]
     pub fn rotate_about_axis(self, axis: Self, angle: f32) -> Self {
         let (s, c) = f64::from(angle).sin_cos();
-        let (s, c) = (f64::from(s as f32), f64::from(c as f32));
-        let k = f64::from((1.0 - c) as f32);
-        let [ax, ay, az] = axis.to_array().map(f64::from);
-        let [vx, vy, vz] = self.to_array().map(f64::from);
+        let (s, c) = (s as f32, c as f32);
+        let k = 1.0 - c;
+        let (Self { x: ax, y: ay, z: az }, Self { x: vx, y: vy, z: vz }) = (axis, self);
         let xk = ax * k;
         let (xy, xz, yz) = (ay * xk, xk * az, ay * k * az);
         let (xs, ys, zs) = (s * ax, ay * s, az * s);
-        let diagonal = |a: f64| (a * a - 1.0) * k + 1.0;
+        let diagonal = |a: f32| (a * a - 1.0) * k + 1.0;
         Self::new(
-            (diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz) as f32,
-            ((xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz) as f32,
-            ((yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz) as f32,
+            diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz,
+            (xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz,
+            (yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz,
         )
     }
 

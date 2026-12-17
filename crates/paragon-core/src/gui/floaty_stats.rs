@@ -6,9 +6,9 @@ mod plate;
 mod presentation;
 mod visibility;
 
-pub use plate::{StatsFlagInputs, StatsNumbers, class_has_mana, stats_flags, stats_floaty_name, stats_floaty_numbers};
+pub(crate) use plate::update_stats;
 pub use presentation::{
     APPEARANCE_HEIGHT, ARROW_OTHER, ARROW_PARTY, arrow_kind_and_shows, creature_height, distance_scale, near_alpha,
     plot_icon,
 };
-pub use visibility::{StatsInputs, creature_stats_floaty, is_object_near_camera_focus, is_pickable};
+pub use visibility::{StatsInputs, creature_stats_floaty, is_object_near_camera_focus};

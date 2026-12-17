@@ -1,13 +1,11 @@
 use super::Ambience;
-use super::object::Object;
-use super::playback::SoundObjects;
+use super::object::{Object, ObjectEvent};
 use super::reverb::ListenerReverbState;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use paragon_core::audio::sound_object_pannable::Pannable;
-use paragon_core::math::Vec2 as CoreVec2;
+use paragon_core::world::objects::sound::SoundObjects;
 
 #[test]
 fn highway_wind_prefers_authored_event_and_falls_back_only_to_global_wind() {
@@ -23,37 +21,6 @@ fn highway_wind_prefers_authored_event_and_falls_back_only_to_global_wind() {
     assert_eq!(area_event(unknown, |path| (path != unknown).then_some(1)), None);
 }
 
-#[test]
-fn listener_reverb_matches_core_when_regions_overlap_and_cross_in_one_step() {
-    let region = |id, preset: &str, x| ReverbRegion {
-        id,
-        kind: ReverbRegionKind::Reverb,
-        preset: preset.into(),
-        outline: [(x, 0.0), (x + 2.0, 0.0), (x + 2.0, 2.0), (x, 2.0)]
-            .map(|(x, y)| CoreVec2::new(x, y))
-            .to_vec(),
-    };
-    let regions = vec![region(0, "hall", 0.0), region(2, "cave", 1.0), region(3, "room", 2.0)];
-    let mut core = AreaReverb::new("outside", regions.clone());
-    let mut expected = Default::default();
-    core.make_current(&mut expected);
-    let mut state = ListenerReverbState {
-        groups: expected.clone(),
-        own: "outside".into(),
-        holding: vec![false; regions.len()],
-        regions,
-        ..Default::default()
-    };
-    for x in [0.5, 1.5, 2.5, 2.5, 4.5, 3.5, 0.5, -0.5] {
-        let point = CoreVec2::new(x, 1.0);
-        core.update_at_listener(point, &mut expected);
-        state.update_at_listener(point);
-        assert_eq!(state.groups, expected, "listener at x={x}");
-        expected.update_fade(0.1);
-        state.groups.update_fade(0.1);
-    }
-}
-
 pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
     Object {
         sound: AreaSound {
@@ -67,7 +34,7 @@ pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
         heard: Vec3::ZERO,
         direction: Vec3::NEG_Y,
         reverb: String::new(),
-        voices: Vec::new(),
+        instance: None,
         trigger,
         started: false,
         object: None,
@@ -104,7 +71,6 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     );
     let mut ambience = Ambience {
         objects: vec![object("amb", None), object("amb", Some(3))],
-        playing: 0,
         area: "tst100ar_audio".into(),
         linked: None,
     };
@@ -128,12 +94,13 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     assert!(!own[0].active, "the object a script switched off");
     assert_eq!((regions[0].0, regions[0].1[0].active), (3, true));
     assert!(ambience.saved("another_area").is_none());
-    // The host's request by the object's id (`SoundRequest::ActivateObject`) reaches the own object alone.
-    assert_eq!(ambience.set_active(amb, true), 1);
+    // No event resolved (CreateEventInstance 0x007C23D0). SetActive stores Active without a start.
+    assert_eq!(world.sound_mut(amb).unwrap().set_active(true), None);
+    ambience.follow(&mut world);
     assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
     ambience.give_back(&mut world);
     let sound = world.sound(amb).cloned().unwrap();
-    assert_eq!((sound.active, sound.playing), (true, true));
+    assert_eq!((sound.active, sound.playing), (true, false));
     // Exercise the parallel system's component access against the same core-created objects.
     let mut app = App::new();
     crate::scripting::rules::rules_into(app.world_mut(), world);
@@ -164,4 +131,206 @@ fn sound_forward_extracts_quaternion_y_axis_and_falls_back_on_zero() {
     let q_left = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
     assert!((sound_forward(q_left.to_array()) - Vec3::NEG_X).length() < 1e-5);
     assert_eq!(sound_forward([0.0, 0.0, 0.0, 0.0]), Vec3::NEG_Y);
+}
+
+// Resolve 0x005BA530 rejects the music category outside the cutscene group, the area objects' as well
+// (`CCSoundObject::CreateEventInstance` 0x007C23D0).
+#[test]
+fn ambient_rejects_theme_music() {
+    use super::playback::area_event;
+    use crate::audio::creature_sound::resolve_event;
+    use crate::audio::mixer::tests::{event_named, test_mixer};
+    use std::sync::Arc;
+
+    let mixer = test_mixer();
+    let path = "music/main_theme/track";
+    let mut event = event_named(path, &[]);
+    Arc::make_mut(&mut event.fev).events[0].event.category = "music".into();
+    mixer.bank.cache_test_project("music", event.fev);
+    assert!(area_event(path, |p| resolve_event(&mixer, p, "ambience")).is_none());
+}
+
+/// An active looping object of the area's own list (object 42) whose event rolls off at 10 m, the listener placed at it.
+fn looping_object() -> (crate::audio::mixer::Mixer, Ambience, crate::audio::mixer::Listener) {
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+    let mixer = crate::audio::mixer::tests::test_mixer();
+    crate::audio::mixer::tests::cache_test_sound(&mixer);
+    let mut event = mixer.bank.event("fixture/loop").unwrap();
+    std::sync::Arc::make_mut(&mut event.fev).events[0].event.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+    let mut o = object("loop", None);
+    o.object = Some(42);
+    o.sound.event = event.asked.clone();
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
+    let ambience = Ambience {
+        objects: vec![o],
+        ..Default::default()
+    };
+    let listener = crate::audio::mixer::Listener {
+        placed: true,
+        ..Default::default()
+    };
+    (mixer, ambience, listener)
+}
+
+fn tick(ambience: &mut Ambience, mixer: &mut crate::audio::mixer::Mixer, listener: &crate::audio::mixer::Listener) {
+    let mut random = paragon_core::random::Randoms::default();
+    super::playback::play(
+        &mut random,
+        ambience,
+        mixer,
+        listener,
+        0.016,
+        paragon_core::gui::GameMode::Explore,
+    );
+}
+
+/// `CCSoundObject::AIUpdate` (0x007C2150) tests the playing flag `Play` (0x007C20F0) set, never the listener's
+/// distance: walking out of the event's range and back neither stops nor starts it again.
+#[test]
+fn ambient_boundary_does_not_retrigger() {
+    let (mut mixer, mut ambience, mut listener) = looping_object();
+    tick(&mut ambience, &mut mixer, &listener);
+    let first = ambience.objects[0].instance.unwrap();
+    for distance in [11.0, 0.0, 11.0, 0.0] {
+        listener.at = Vec3::Y * distance;
+        tick(&mut ambience, &mut mixer, &listener);
+    }
+    assert_eq!(ambience.objects[0].instance, Some(first));
+    assert!(!mixer.is_stopping(first));
+}
+
+/// `CCSoundObject::Play` (0x007C20F0) calls `Start` on every explicit request, the playing flag set or not: a one-shot
+/// played to its end plays again.
+#[test]
+fn replay_finished_sound_object() {
+    let (mut mixer, mut ambience, listener) = looping_object();
+    let o = &mut ambience.objects[0];
+    let event = crate::audio::mixer::tests::event_named("fixture/time", &["Time"]);
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
+    tick(&mut ambience, &mut mixer, &listener);
+    let first = ambience.objects[0].instance.unwrap();
+    mixer.finish_timed_event(&listener);
+    assert!(!mixer.alive(first));
+    ambience.play(42, &mut mixer, &listener);
+    assert!(mixer.alive(ambience.objects[0].instance.unwrap()));
+}
+
+/// `CContent_FMOD::LoadEvent` (0x005C3390) and `SoundEventInstance::Resolve` (0x005BA530) come before the object's own
+/// fields (`CCSoundObject::CreateEventInstance` 0x007C23D0), which replace the fades as they are and scale the maximum;
+/// the instance keeps that maximum (+0x10) for `UpdatePlaybackLimits` (0x005BBFF0).
+#[test]
+fn object_overrides_survive_registration() {
+    let (mut mixer, mut ambience, listener) = looping_object();
+    let o = &mut ambience.objects[0];
+    let mut event = o.event.take().unwrap().source;
+    let e = &mut std::sync::Arc::make_mut(&mut event.fev).events[0].event;
+    e.properties.push(paragon_formats::fev::Property {
+        name: paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX.into(),
+        value: paragon_formats::fev::PropertyValue::Integer(1),
+    });
+    let max = event.effective_max_distance();
+    o.sound.max_distance_mult = 2.0;
+    o.sound.fade_in_ms = 5;
+    o.sound.fade_out_ms = 0;
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
+    tick(&mut ambience, &mut mixer, &listener);
+    let id = ambience.objects[0].instance.unwrap();
+    assert_eq!(mixer.registered_fades_and_limit(id), (0.005, 0.0, max * 2.0));
+}
+
+/// UpdateSound (0x005D54B0) enters and leaves regions (0x00682020) before the renderer advances
+/// fades (0x005BD880 → 0x005C19A0 → 0x005C09A0). A point takes the smallest region (0x0067DCB0)
+/// even when the listener hears the most recently entered one (0x0079B3D0, 0x0079AB70).
+#[test]
+fn live_reverb_matches_area_reverb() {
+    use super::reverb::{area_reverb_preset_at, listener_reverb};
+    use crate::audio::mixer::Listener;
+    use crate::world::level::AreaToShow;
+    use paragon_formats::save::{SavedArea, SavedTrigger};
+
+    let region = |name: &str, left, right, kind| SavedTrigger {
+        tag: Some(name.into()),
+        position: Some([0.0; 3]),
+        orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        active: Some(true),
+        trigger_type: Some(kind),
+        geometry: vec![[left, 0.0, 0.0], [right, 0.0, 0.0], [right, 2.0, 0.0], [left, 2.0, 0.0]],
+        reverb: Some(name.into()),
+        ..Default::default()
+    };
+    let saved = SavedArea {
+        whole: true,
+        triggers: vec![region("hall", 0.0, 3.0, 3), region("cave", 1.0, 5.0, 4)],
+        ..Default::default()
+    };
+    let mut area = crate::world::area::Area {
+        reverb_preset: "outside".into(),
+        ..Default::default()
+    };
+    crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, 1);
+    assert_eq!(area_reverb_preset_at(&area, Vec2::new(2.0, 1.0)), "hall");
+    let mut time = Time::<crate::frame::Frame>::default();
+    time.advance_by(std::time::Duration::from_millis(165));
+    let mut app = App::new();
+    app.insert_resource(AreaToShow(Some(area)))
+        .insert_resource(time)
+        .init_resource::<Listener>()
+        .init_resource::<ListenerReverbState>()
+        .add_systems(PostUpdate, listener_reverb);
+    for (x, name) in [
+        (2.0, "cave"),
+        (4.0, "cave"),
+        (6.0, "outside"),
+        (2.0, "cave"),
+        (6.0, "outside"),
+    ] {
+        app.world_mut().resource_mut::<Listener>().at = Vec3::new(x, 1.0, 0.0);
+        app.update();
+        let groups = &app.world().resource::<ListenerReverbState>().groups;
+        assert_eq!(groups.name(1), name);
+        assert_eq!(groups.fade_progress(1), Some(0.5), "half of the 330 ms fade at x={x}");
+    }
+}
+
+/// A listener outside the original 10 m reach but within the doubled reach moves the
+/// playing region voice. Entering the region then updates only the position.
+#[test]
+fn pannable_uses_the_same_scaled_range_as_the_playing_voice() {
+    use super::object::Region;
+    use paragon_core::math::{Vec2 as Point, Vec3 as Position};
+
+    let (mut mixer, mut ambience, mut listener) = looping_object();
+    mixer.mode = paragon_core::gui::GameMode::Explore;
+    let o = &mut ambience.objects[0];
+    o.trigger = Some(0);
+    let outline = vec![
+        Point::new(-1., -1.),
+        Point::new(1., -1.),
+        Point::new(1., 1.),
+        Point::new(-1., 1.),
+    ];
+    o.region = Some(std::sync::Arc::new(Region {
+        at: Position::ZERO,
+        corners: outline.iter().map(|p| Position::new(p.x, p.y, 0.)).collect(),
+        outline,
+        radius: 6.0,
+    }));
+    let event = o.event.take().unwrap().source;
+    o.sound.max_distance_mult = 2.0;
+    o.sound.cone_volume = -60.0;
+    o.event = Some(ObjectEvent::new(event, &o.sound, true));
+    listener.at = Vec3::X * 27.0;
+    tick(&mut ambience, &mut mixer, &listener);
+    assert_eq!(ambience.objects[0].heard, Vec3::ZERO);
+    let id = ambience.objects[0].instance.unwrap();
+    for (distance, expected) in [(19.0, Vec3::X), (0.5, Vec3::X * 0.5)] {
+        listener.at = Vec3::X * distance;
+        tick(&mut ambience, &mut mixer, &listener);
+        assert_eq!(ambience.objects[0].instance, Some(id));
+        let mut heard = None;
+        mixer.each_spatial(&default(), |s, _, _| {
+            heard = Some((s.at, s.max, s.cone.direction, s.cone.outside_volume));
+        });
+        assert_eq!(heard, Some((expected, 20.0, Position::X, 1.0)));
+    }
 }

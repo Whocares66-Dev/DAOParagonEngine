@@ -30,24 +30,44 @@ impl Table {
     }
 }
 
-/// 0x00522C6A: a negative row plays nothing, and the table is not asked.
+/// 0x00522C30 skips the table for a negative row (`JL` at 0x00522C6A).
 #[test]
-fn play_gui_sound_0x00522c30_negative_row_plays_nothing() {
-    let t = Table::new(&[
-        (-1, "click", "gui/neg"),
-        (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero"),
-    ]);
-    assert_eq!(t.play(-1, "Click"), None);
-    assert_eq!(t.play(i32::MIN, "Click"), None);
-    assert!(t.asked().is_empty());
+fn invalid_rows_do_not_query_the_table() {
+    for row in [-1, i32::MIN] {
+        assert_eq!(
+            play_gui_sound(row, "Click", |_, _| panic!("unexpected lookup for {row}")),
+            None
+        );
+    }
 }
 
-/// Row 0 and a positive row are looked up by ID; the cell found is the path.
+/// 0x00522CB9: a column of only spaces and tabs, the empty one among them, is the empty column after Trim (0x004C3310,
+/// `CheckedSubstring` 0x004C3250 at the offset past the end), asked of the row and then of row 0 as any other is.
 #[test]
-fn play_gui_sound_0x00522c30_plays_the_cell_of_the_row() {
-    let t = Table::new(&[(0, "click", "gui/zero"), (43, "click", "gui/party/select")]);
-    assert_eq!(t.play(43, "click").as_deref(), Some("gui/party/select"));
-    assert_eq!(t.play(0, "click").as_deref(), Some("gui/zero"));
+fn blank_columns_ask_the_empty_column() {
+    for column in ["", " \t "] {
+        let t = Table::new(&[(0, "", "gui/blank")]);
+        assert_eq!(t.play(5, column).as_deref(), Some("gui/blank"));
+        assert_eq!(t.asked(), [(5, String::new()), (0, String::new())]);
+    }
+}
+
+/// 0x00522D13 plays a populated cell directly, including row zero, without a second query.
+#[test]
+fn play_gui_sound_uses_exactly_the_requested_row_when_present() {
+    for (row, column, path) in [
+        (0, "click", "gui/zero"),
+        (43, "click", "gui/party/select"),
+        (5, "Click", "gui/a"),
+    ] {
+        let t = Table::new(&[
+            (0, "click", "gui/zero"),
+            (43, "click", "gui/party/select"),
+            (5, "click", "gui/a"),
+        ]);
+        assert_eq!(t.play(row, column).as_deref(), Some(path));
+        assert_eq!(t.asked(), [(row, "click".to_owned())]);
+    }
 }
 
 /// 0x00522CB9: the column is trimmed of spaces and tabs at its ends only; inner ones stay.
@@ -77,55 +97,28 @@ fn play_gui_sound_0x00522c30_lowers_the_column() {
     assert_eq!(t.asked()[0].1, "Éclick");
 }
 
-/// 0x004C3310: a column of only spaces and tabs, the empty one too, makes the trim's `substr` throw: nothing plays,
-/// the table is not asked.
-#[test]
-fn play_gui_sound_0x00522c30_blank_column_plays_nothing() {
-    let t = Table::new(&[(5, "", "gui/a"), (0, "", "gui/zero")]);
-    assert_eq!(t.play(5, ""), None);
-    assert_eq!(t.play(5, " \t "), None);
-    assert!(t.asked().is_empty());
-}
-
 /// 0x00522D0E to 0x00522D52: an empty cell, or a row or cell the table lacks, asks row 0's same column (trimmed and
 /// lowered as the first ask was).
 #[test]
 fn play_gui_sound_0x00522c30_empty_cell_falls_back_to_row_0() {
-    let t = Table::new(&[(5, "click", ""), (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero")]);
+    let t = Table::new(&[(5, "click", ""), (0, "click", "gui/zero")]);
     assert_eq!(t.play(5, " Click ").as_deref(), Some("gui/zero"));
-    assert_eq!(
-        t.asked(),
-        vec![
-            (5, "click".to_owned()),
-            (PLAY_GUI_SOUND_FALLBACK_ROW, "click".to_owned())
-        ]
-    );
-    let t = Table::new(&[(PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero")]);
+    assert_eq!(t.asked(), vec![(5, "click".to_owned()), (0, "click".to_owned())]);
+    let t = Table::new(&[(0, "click", "gui/zero")]);
     assert_eq!(t.play(99, "Click").as_deref(), Some("gui/zero"));
     // Another column of row 0 is not taken.
-    let t = Table::new(&[(PLAY_GUI_SOUND_FALLBACK_ROW, "open", "gui/open")]);
+    let t = Table::new(&[(0, "open", "gui/open")]);
     assert_eq!(t.play(99, "Click"), None);
 }
 
 /// 0x00522D75: where row 0's cell is empty too, nothing plays.
 #[test]
 fn play_gui_sound_0x00522c30_both_empty_plays_nothing() {
-    let t = Table::new(&[(5, "click", ""), (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "")]);
+    let t = Table::new(&[(5, "click", ""), (0, "click", "")]);
     assert_eq!(t.play(5, "Click"), None);
     assert_eq!(t.asked().len(), 2);
     let t = Table::new(&[]);
     assert_eq!(t.play(0, "Click"), None);
-}
-
-/// 0x00522D13: a non-empty cell at the row is played; row 0 is not asked.
-#[test]
-fn play_gui_sound_0x00522c30_found_cell_does_not_ask_row_0() {
-    let t = Table::new(&[
-        (5, "click", "gui/a"),
-        (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero"),
-    ]);
-    assert_eq!(t.play(5, "Click").as_deref(), Some("gui/a"));
-    assert_eq!(t.asked(), vec![(5, "click".to_owned())]);
 }
 
 /// 0x00522D0E, 0x00522D82: the path is the cell as the table holds it, not trimmed nor lowered; only its length is
@@ -159,65 +152,34 @@ const GUI_FS_COMMANDS: [(&str, fn(&str) -> (i32, &str)); 2] = [
     ("StopGUISound", gui_fs_command_stop_gui_sound),
 ];
 
-/// Both commands cut at the first space (0x0051BBAE, 0x0051BC9E): the row before it, the column all of what follows
-/// (`substr(pos + 1)`, 0x0051BBE5, 0x0051BCD5), later spaces and all. Only the space (0x20) cuts: a tab does not,
-/// so with no space the column is the whole argument.
+/// PlayGUISound (0x0051BB60) and StopGUISound (0x0051BC50) split at the first space without
+/// trimming. With no space, npos + 1 wraps to zero. WideToLongSigned (0x004C0950) uses base zero.
 #[test]
-fn gui_fs_commands_cut_at_the_first_space() {
+fn gui_sound_commands_read_the_row_and_preserve_the_rest_of_the_argument() {
     for (name, command) in GUI_FS_COMMANDS {
-        assert_eq!(command("43 Click"), (43, "Click"), "{name}");
-        assert_eq!(command("7 Click Two "), (7, "Click Two "), "{name}");
-        assert_eq!(command("7  Click"), (7, " Click"), "{name}");
-        let cut = format!("5{GUI_SOUND_SEPARATOR}Open");
-        assert_eq!(command(&cut), (5, "Open"), "{name}");
-        assert_eq!(command("5\tOpen"), (5, "5\tOpen"), "{name}: a tab is not the cut");
-    }
-}
-
-/// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the
-/// prefix, a sign, the rest ignored, 0 for no digits; the command is handed on all the same.
-#[test]
-fn gui_fs_commands_read_the_row_as_wcstol_base_0() {
-    for (name, command) in GUI_FS_COMMANDS {
-        assert_eq!(command("0x10 Click"), (16, "Click"), "{name}");
-        assert_eq!(command("010 Click"), (8, "Click"), "{name}");
-        assert_eq!(command("-3 Click"), (-3, "Click"), "{name}");
-        assert_eq!(command("12z Click"), (12, "Click"), "{name}");
-        assert_eq!(command("abc Click"), (0, "Click"), "{name}");
-        assert_eq!(command("\t9 Click"), (9, "Click"), "{name}");
-    }
-}
-
-/// The argument is not trimmed first: a leading space is the first space (position 0), so the row is read from the
-/// empty text (0) and the column is the rest.
-#[test]
-fn gui_fs_commands_do_not_trim_the_argument() {
-    for (name, command) in GUI_FS_COMMANDS {
-        assert_eq!(command(" 43 Click"), (0, "43 Click"), "{name}");
-        assert_eq!(command("43 "), (43, ""), "{name}");
-    }
-}
-
-/// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BBD6,
-/// 0x0051BCC6), so the column is the whole argument too.
-#[test]
-fn gui_fs_commands_without_a_space_use_the_whole_argument_for_both() {
-    for (name, command) in GUI_FS_COMMANDS {
-        assert_eq!(command("43"), (43, "43"), "{name}");
-        assert_eq!(command("Click"), (0, "Click"), "{name}");
-        assert_eq!(command(""), (0, ""), "{name}");
-    }
-}
-
-/// `GUIManager::PlayGUISound` (0x00522C30) and `StopGUISound` (0x00522DC0) are called on every path (0x0051BBFC,
-/// 0x0051BCEC): every argument gives a row and a column, a negative row and an empty column included (the callee is
-/// what drops a negative row).
-#[test]
-fn gui_fs_commands_always_hand_a_row_and_column_on() {
-    for (name, command) in GUI_FS_COMMANDS {
-        assert_eq!(command("-1 Click"), (-1, "Click"), "{name}");
-        assert_eq!(command("0 "), (0, ""), "{name}");
-        assert_eq!(command(" "), (0, ""), "{name}");
-        assert_eq!(command("  "), (0, " "), "{name}");
+        for (args, row, column) in [
+            ("43 Click", 43, "Click"),
+            ("7 Click Two ", 7, "Click Two "),
+            ("7  Click", 7, " Click"),
+            ("5 Open", 5, "Open"),
+            ("5\tOpen", 5, "5\tOpen"),
+            ("0x10 Click", 16, "Click"),
+            ("010 Click", 8, "Click"),
+            ("-3 Click", -3, "Click"),
+            ("12z Click", 12, "Click"),
+            ("abc Click", 0, "Click"),
+            ("\t9 Click", 9, "Click"),
+            (" 43 Click", 0, "43 Click"),
+            ("43 ", 43, ""),
+            ("43", 43, "43"),
+            ("Click", 0, "Click"),
+            ("", 0, ""),
+            ("-1 Click", -1, "Click"),
+            ("0 ", 0, ""),
+            (" ", 0, ""),
+            ("  ", 0, " "),
+        ] {
+            assert_eq!(command(args), (row, column), "{name} {args:?}");
+        }
     }
 }

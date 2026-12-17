@@ -160,7 +160,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::GET_ITEM_HERALDRY as usize] = Some(full_handler!(get_base_item_type));
     t[n::SET_ITEM_HERALDRY as usize] = Some(full_handler!(set_item_material_type));
     t[n::PLAY_MOVIE as usize] = Some(|f, m, _, _| f.play_movie(m));
-    t[n::SEND_TO_RUN_DATABASE as usize] = Some(full_handler!(take_screenshot));
+    t[n::SEND_TO_RUN_DATABASE as usize] = Some(super::ignore_string);
     t[n::SEND_GAME_EVENT_RUN_DATABASE as usize] = Some(|f, m, _, args| f.send_game_event_run_database(m, args));
     t[n::GET_LOW_RES_TIMER as usize] = Some(|f, m, _, _| f.get_low_res_timer(m));
     t[n::GET_HAS_EFFECTS as usize] = Some(full_handler!(get_effects_or_has_effects));

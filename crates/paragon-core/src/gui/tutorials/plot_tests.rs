@@ -129,11 +129,11 @@ fn a_pause_the_player_lifts_leaves_the_tutorial_no_longer_holding_it() {
     // consume does not unpause a game the player has paused again meanwhile.
     let mut world = World::default();
     set(&mut world, "tut", 0);
-    world.set_paused(true);
+    world.set_paused(true, false);
     assert!(world.interface().tutorials.paused, "pausing leaves the flag");
-    world.set_paused(false);
+    world.set_paused(false, false);
     assert!(!world.interface().tutorials.paused);
-    world.set_paused(true);
+    world.set_paused(true, false);
     let lifts = world
         .interface_mut()
         .tutorials

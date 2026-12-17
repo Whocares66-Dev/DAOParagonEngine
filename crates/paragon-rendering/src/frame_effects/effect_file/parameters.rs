@@ -116,7 +116,7 @@ pub const RANGE_LEAST: f32 = 1e-6;
 /// One `%f` of the C runtime's `swscanf` (0x008E6A43, as SetAttribute 0x0045DDE0 reads a range at 0x0045DF61): C white
 /// space skipped, then a sign and digits with at most one point, and None where no digit is. An `e` or `E` after them
 /// is taken from the text with its sign and whatever digits follow, and with no digits it adds nothing to the number
-/// (`2e 3` is 2, then 3). No `d` exponent, `inf` or `nan`. The number, a double made a float, and the text after it.
+/// (`2e 3` is 2, then 3). No `d` exponent, `inf` or `nan`. Returns the float and the text after it.
 pub fn scan_f32(text: &str) -> Option<(f32, &str)> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
     let bytes = text.as_bytes();
@@ -141,7 +141,7 @@ pub fn scan_f32(text: &str) -> Option<(f32, &str)> {
             number = end;
         }
     }
-    Some((text[..number].parse::<f64>().unwrap_or(0.0) as f32, &text[end..]))
+    Some((text[..number].parse::<f32>().unwrap_or(0.0), &text[end..]))
 }
 
 /// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute

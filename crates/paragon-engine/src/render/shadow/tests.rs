@@ -49,6 +49,7 @@ fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     app.insert_resource(Quality(ShadowMaps::default()))
         .insert_resource(DirectionalLightShadowMap { size: SIDE })
         .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
         .init_resource::<SplitBlend>()
         .add_systems(Update, (apply, far_reach).chain());
 
@@ -88,11 +89,40 @@ fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     }
 }
 
+/// ShadowMaps::Update (0x00453900) computes both slices (0x00453740) before taking a cut's new radius.
+#[test]
+fn vanilla_tactical_shadow_reach() {
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .insert_resource(crate::render::enhancements::GraphicsEnhancements {
+            realtime_shadows: false,
+            ..default()
+        })
+        .insert_resource(DirectionalLightShadowMap { size: SIDE })
+        .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
+        .init_resource::<SplitBlend>()
+        .add_systems(Update, (apply, far_reach).chain());
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let bounds = |app: &mut App, blend| {
+        app.world_mut().resource_mut::<SplitBlend>().0 = blend;
+        app.update();
+        app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds.clone()
+    };
+    assert_eq!(bounds(&mut app, 0.0), [10., 30.]);
+    assert_eq!(bounds(&mut app, 0.5), [15., 35.]);
+    app.world_mut().resource_mut::<Reach>().0.begin_cut(16.);
+    assert_eq!(bounds(&mut app, 1.), [20., 40.]);
+    assert_eq!(bounds(&mut app, 1.), [20., 26.]);
+    assert_eq!(bounds(&mut app, 0.), [10., 16.]);
+}
+
 #[test]
 fn tactical_zoom_expands_all_three_cascades_and_returns_on_close_view() {
     let mut app = App::new();
     app.insert_resource(Quality(ShadowMaps::default()))
         .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
         .init_resource::<SplitBlend>()
         .add_systems(Update, far_reach);
     let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
@@ -672,36 +702,21 @@ fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further
     assert!(shade_src.contains("let at_both = shade_floor + (1.0 - shade_floor) * min(saturate(maps), w);"));
     assert!(shade_src.contains("let at_baked = shade_floor + (1.0 - shade_floor) * w;"));
     assert!(shade_src.contains("return at_both / at_baked;"));
-    // The floored visibility, and the sun a part keeps in all: the listing's baked shade times `sun_shade`.
-    let floored = |floor: f32, v: f32| floor + (1.0 - floor) * v.clamp(0.0, 1.0);
-    let sun_shade = |floor: f32, maps: f32, baked: f32| floored(floor, maps.min(baked)) / floored(floor, baked);
-    let sun_in_all = |floor: f32, maps: f32, baked: f32| floored(floor, baked) * sun_shade(floor, maps, baked);
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
-    for floor in [0.4, 0.45] {
-        // The bake's shade and a real-time shadow together: the floor once, not the floor squared.
-        assert!(near(sun_in_all(floor, 0.0, 0.0), floor));
-        assert!(near(sun_shade(floor, 0.0, 0.0), 1.0));
-        // Lit by the bake, in a real-time shadow: the floor.
-        assert!(near(sun_in_all(floor, 0.0, 1.0), floor));
-        // Lit by both: unchanged.
-        assert!(near(sun_in_all(floor, 1.0, 1.0), 1.0));
-        // Shaded by the bake and seen by the maps: the listing's shade alone.
-        assert!(near(sun_in_all(floor, 1.0, 0.0), floor));
-        for baked in [0.0, 0.2, 0.5, 0.8, 1.0] {
-            for maps in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                // The lesser visibility through the floor, once; never under the floor.
-                let kept = sun_in_all(floor, maps, baked);
-                assert!(
-                    near(kept, floored(floor, maps.min(baked))),
-                    "{floor} {maps} {baked}: {kept}"
-                );
-                assert!(kept > floor - 1e-6 && sun_shade(floor, maps, baked) < 1.0 + 1e-6);
+    let shade = shade_src.split_once('{').unwrap().1.replace("return ", "let result = ");
+    for floor in [0.4_f32, 0.45] {
+        for baked in [0.0_f32, 0.2, 0.5, 0.8, 1.0] {
+            for maps in [0.0_f32, 0.25, 0.5, 0.75, 1.0] {
+                // After the baked attenuation the darker of the two shadows applies once.
+                let baked_light = 1.0 - (1.0 - floor) * (1.0 - baked);
+                let expected = 1.0 - (1.0 - floor) * (1.0 - maps.min(baked));
+                crate::render::shader_validation::check_constants(&format!(
+                    "const shade_floor = {floor:?}f; const maps = {maps:?}f; const baked = {baked:?}f;
+                     {shade}
+                     const_assert abs(result * {baked_light:?} - {expected:?}) < 1e-6;
+                     const_assert result <= 1.000001;"
+                ));
             }
         }
-    }
-    // The fronds' and leaves' floor is the listings' darkening at w 0: 1 + 0.6 (v - 1).
-    for v in [0.0, 0.25, 0.5, 1.0] {
-        assert!(near(floored(0.4, v), 1.0 + 0.6 * (v - 1.0)));
     }
 
     let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
@@ -730,58 +745,54 @@ fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further
 #[test]
 fn a_tree_keeps_the_light_the_listings_leave_it() {
     let src = include_str!("../shaders/dao_tree.wesl");
-    let darkening_src = crate::render::shader_fn_body(src, "darkening");
-    assert!(darkening_src.contains("let s = saturate((height - 2.0) * 0.125);"));
-    assert!(darkening_src.contains("return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);"));
-    assert!(
-        crate::render::shader_fn_body(src, "foliage_kept")
-            .contains("return max(darkening(height, sh, w) - 0.5 * (1.0 - sh), 0.25);")
-    );
-    let branch_src = crate::render::shader_fn_body(src, "branch_kept");
-    assert!(branch_src.contains("let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;"));
-    assert!(branch_src.contains("let d = darkening(height, sh, w);"));
-    assert!(branch_src.contains("let up_trunk = (height - 0.5) * 0.157142863 + 0.45;"));
-    assert!(branch_src.contains("return max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);"));
-
-    let darkening = |height: f32, sh: f32, w: f32| {
-        let s = ((height - 2.0) * 0.125).clamp(0.0, 1.0);
-        (s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0).clamp(0.0, 1.0)
-    };
-    let foliage_kept = |height: f32, sh: f32, w: f32| (darkening(height, sh, w) - 0.5 * (1.0 - sh)).max(0.25);
-    let branch_kept = |height: f32, n_dot_l: f32, shadow: f32, w: f32| {
-        let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
-        let d = darkening(height, sh, w);
-        let up_trunk = (height - 0.5) * 0.157_142_86 + 0.45;
-        ((w * (d * up_trunk - d) + d).clamp(0.0, 1.0) - 0.5 * (1.0 - sh)).max(0.25)
-    };
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
-
-    // w 1, nothing cast: all of the light on a frond or leaf at any height, and on a branch the trunk's own scale,
-    // 0.45 at half a metre, whole from 4 m.
-    for height in [0.0, 1.5, 6.0, 30.0] {
-        assert!(near(foliage_kept(height, 1.0, 1.0), 1.0));
+    let body = |name| crate::render::shader_fn_body(src, name).split_once('{').unwrap().1;
+    let darkening = body("darkening").replace("return ", "let dark = ");
+    let foliage = body("foliage_kept")
+        .replace("darkening(height, sh, w)", "dark")
+        .replace("return ", "let result = ");
+    let branch = body("branch_kept")
+        .replace(
+            "let d = darkening(height, sh, w);",
+            &format!("{darkening} let d = dark;"),
+        )
+        .replace("return ", "let result = ");
+    for (height, sh, w, expected) in [
+        (0.0, 1.0, 1.0, 1.0),
+        (1.5, 1.0, 1.0, 1.0),
+        (6.0, 1.0, 1.0, 1.0),
+        (30.0, 1.0, 1.0, 1.0),
+        (0.0, 1.0, 0.0, 0.4),
+        (6.0, 1.0, 0.0, 0.9),
+        (0.0, 0.0, 1.0, 0.25),
+        (12.0, 0.0, 1.0, 0.5),
+        (0.0, 0.0, 0.0, 0.25),
+    ] {
+        crate::render::shader_validation::check_constants(&format!(
+            "const height = {height:?}f; const sh = {sh:?}f; const w = {w:?}f;
+             {darkening} {foliage}
+             const_assert abs(result - {expected:?}) < 1e-6;"
+        ));
     }
-    assert!(near(branch_kept(0.5, 0.7, 1.0, 1.0), 0.45));
-    assert!(near(branch_kept(4.0, 0.7, 1.0, 1.0), 1.0));
-    // w 0, nothing cast (a tree's baked shade): 0.4 at the ground, rising over 2 to 10 m to the whole, on every part
-    // and whichever way a branch faces.
-    for n_dot_l in [-1.0, 0.0, 1.0] {
-        assert!(near(branch_kept(0.5, n_dot_l, 1.0, 0.0), 0.4));
-        assert!(near(branch_kept(6.0, n_dot_l, 1.0, 0.0), 0.9));
-        assert!(near(branch_kept(10.0, n_dot_l, 1.0, 0.0), 1.0));
+    let check_branch = |height: f32, n: f32, shadow: f32, w: f32, expected: f32| {
+        crate::render::shader_validation::check_constants(&format!(
+            "const height = {height:?}f; const n_dot_l = {n:?}f; const shadow = {shadow:?}f; const w = {w:?}f;
+             {branch}
+             const_assert abs(result - {expected:?}) < 1e-6;"
+        ));
+    };
+    check_branch(0.5, 0.7, 1.0, 1.0, 0.45);
+    check_branch(4.0, 0.7, 1.0, 1.0, 1.0);
+    for n in [-1.0, 0.0, 1.0] {
+        check_branch(0.5, n, 1.0, 0.0, 0.4);
+        check_branch(6.0, n, 1.0, 0.0, 0.9);
+        check_branch(10.0, n, 1.0, 0.0, 1.0);
     }
-    assert!(near(foliage_kept(0.0, 1.0, 0.0), 0.4));
-    assert!(near(foliage_kept(6.0, 1.0, 0.0), 0.9));
-    // What the maps cast is the harder term: half of its lack again, down to the quarter at the ground whatever w
-    // is, and to half above 10 m; none of it on a branch's face turned from the sun. The whole of a forest read into
-    // this term is the black the trees went under real-time maps.
-    assert!(near(foliage_kept(0.0, 0.0, 1.0), 0.25));
-    assert!(near(foliage_kept(12.0, 0.0, 1.0), 0.5));
-    assert!(near(foliage_kept(0.0, 0.0, 0.0), 0.25));
-    assert!(near(branch_kept(0.5, 1.0, 0.0, 1.0), 0.25));
-    assert!(near(branch_kept(0.5, 0.0, 0.0, 1.0), 0.25));
-    assert!(near(branch_kept(2.5, 0.0, 0.0, 0.0), 0.25));
-    assert!(near(branch_kept(4.0, -1.0, 0.0, 1.0), branch_kept(4.0, -1.0, 1.0, 1.0)));
+    check_branch(0.5, 1.0, 0.0, 1.0, 0.25);
+    check_branch(0.5, 0.0, 0.0, 1.0, 0.25);
+    check_branch(2.5, 0.0, 0.0, 0.0, 0.25);
+    for shadow in [0.0, 1.0] {
+        check_branch(4.0, -1.0, shadow, 1.0, 1.0);
+    }
 }
 
 #[test]
@@ -1043,7 +1054,13 @@ fn realtime_shadows_option_toggles_between_paragon_and_vanilla_shadows_live() {
     app.insert_resource(Quality(ShadowMaps::default()))
         .insert_resource(crate::render::enhancements::GraphicsEnhancements::default())
         .insert_resource(DirectionalLightShadowMap::default())
-        .add_systems(Update, (apply, sync_enhanced_casters, sync_near_grass_casters).chain());
+        .init_resource::<Reach>()
+        .init_resource::<crate::camera::projection::SceneClip>()
+        .init_resource::<SplitBlend>()
+        .add_systems(
+            Update,
+            (apply, far_reach, sync_enhanced_casters, sync_near_grass_casters).chain(),
+        );
 
     app.world_mut()
         .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)));

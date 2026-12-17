@@ -4,8 +4,8 @@ use super::*;
 /// numbers; any other text is not the layer's.
 #[test]
 fn the_layer_takes_its_script_dialog_result_text() {
-    let text = format!("{SCRIPT_DIALOG_RESULT} 1 2 -1");
-    assert_eq!(script_dialog_result(&text), Some(vec![1, 2, -1]));
+    let text = "GUIPopupLayer.ScriptDialogResult 1 2 -1";
+    assert_eq!(script_dialog_result(text), Some(vec![1, 2, -1]));
     assert_eq!(script_dialog_result("GUIPopupLayer.Other 1 2 -1"), None);
     assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
 }
@@ -15,9 +15,7 @@ fn the_layer_takes_its_script_dialog_result_text() {
 #[test]
 fn the_apps_dialog_result_answers_its_number_and_a_bare_one_none_of_the_add_in_prompts() {
     assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResult"), Some(0));
-    assert!(!ADD_IN_ANSWERS.contains(&0));
     assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResult 3 0"), Some(3));
-    assert!(ADD_IN_ANSWERS.contains(&3));
     assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResultMessage"), None);
     assert_eq!(gui_dialog_result("GUI.DialogBoxClosed"), None);
 }
@@ -42,16 +40,20 @@ fn a_box_with_an_argument_fills_its_strings_ls() {
 #[test]
 fn show_popup_0x00663810_labels_are_the_button_columns_and_each_button_sends_row_number_and_owner() {
     let (labels, _) = show_popup_buttons(2, 5, |column| format!("<{column}>"));
-    assert_eq!(labels, BUTTON_COLUMNS.map(|c| format!("<{c}>")));
-    assert_eq!(BUTTON_COLUMNS, ["Button1", "Button2", "Button3", "Button4"]);
+    assert_eq!(labels, ["<Button1>", "<Button2>", "<Button3>", "<Button4>"]);
 
     let (_, callbacks) = show_popup_buttons(3, 42, |_| String::new());
     assert_eq!(
         callbacks,
-        [1, 2, 3, 4].map(|i| format!("{SCRIPT_DIALOG_RESULT} 3 {i} 42"))
+        [
+            "GUIPopupLayer.ScriptDialogResult 3 1 42",
+            "GUIPopupLayer.ScriptDialogResult 3 2 42",
+            "GUIPopupLayer.ScriptDialogResult 3 3 42",
+            "GUIPopupLayer.ScriptDialogResult 3 4 42",
+        ]
     );
     let (_, callbacks) = show_popup_buttons(1, crate::scripting::value::OBJECT_INVALID, |_| String::new());
-    assert_eq!(callbacks[1], format!("{SCRIPT_DIALOG_RESULT} 1 2 -1"));
+    assert_eq!(callbacks[1], "GUIPopupLayer.ScriptDialogResult 1 2 -1");
     let n = script_dialog_result(&callbacks[1]).unwrap();
     assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
 }
@@ -60,10 +62,10 @@ fn show_popup_0x00663810_labels_are_the_button_columns_and_each_button_sends_row
 /// (0) and an add-in prompt's alike; only the add-in prompt's is one of theirs.
 #[test]
 fn the_apps_dialog_result_closes_the_box() {
-    for (answer, add_in) in [(0, false), (3, true)] {
+    for (answer, add_in) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
         let (mut t, mut w) = (Tree::default(), crate::world::World::default());
         t.popup = true;
-        t.show_popup_layer_alone();
+        t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
         assert_eq!(handle_message_gui_dialog_result_message(&mut t, &mut w, answer), add_in);
         assert!(!t.popup && !t.any_screen(), "answer {answer}");
     }

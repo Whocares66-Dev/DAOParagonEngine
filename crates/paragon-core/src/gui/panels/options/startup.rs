@@ -35,9 +35,9 @@ impl Options {
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0) and the
-    /// options saved (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`). Whether it
-    /// was set.
+    /// Part of `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0)
+    /// and the options saved (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`).
+    /// Whether it was set.
     pub fn end_first_run(&mut self) -> bool {
         if !self.first_run() {
             return false;

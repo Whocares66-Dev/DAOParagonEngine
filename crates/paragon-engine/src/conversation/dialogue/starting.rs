@@ -5,6 +5,7 @@ use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::{Draws, ScriptCache};
 use bevy::prelude::*;
+use paragon_core::animation::play::RowPlay;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -30,7 +31,7 @@ pub(super) struct EntryAct {
 pub(super) fn entry_acts(
     mut commands: Commands,
     mut acts: MessageReader<EntryAct>,
-    mut rows: MessageWriter<crate::scripting::performer::play_rows::PlayRowNow>,
+    mut rows: MessageWriter<RowPlay>,
     mut creatures: Query<(Entity, &mut crate::world::level::Walker), With<crate::scripting::performer::Performer>>,
     objects: crate::scripting::ObjectDrawings,
 ) {
@@ -38,7 +39,8 @@ pub(super) fn entry_acts(
     for act in acts.read() {
         match act.step {
             EntryStep::PlayPause => {
-                rows.write(crate::scripting::performer::play_rows::PlayRowNow {
+                rows.write(RowPlay {
+                    blend: paragon_core::animation::play::BLEND_AT_ONCE,
                     object: act.object,
                     row: 1,
                 });
@@ -246,14 +248,14 @@ mod tests {
     /// does.
     #[test]
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
-        use crate::scripting::performer::{Performer, play_rows::PlayRowNow};
+        use crate::scripting::performer::Performer;
         use crate::world::level::Walker;
         use paragon_core::ai::movement::Motion;
         use paragon_core::game_modes::staging::EntryStep;
         let mut app = App::new();
         paragon_core::world::World::install(app.world_mut());
         app.add_message::<EntryAct>()
-            .add_message::<PlayRowNow>()
+            .add_message::<RowPlay>()
             .add_systems(Update, entry_acts);
         let running = || {
             let mut walker = Walker {
@@ -266,7 +268,12 @@ mod tests {
                 ..Default::default()
             };
             // A clip outside the loop rows names its stop in any mode (0x00A6C1CB); the walk's weights stand.
-            walker.anim.on_set_transition(0, 4);
+            walker.anim.on_anim_event(
+                paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+                "",
+                |row| row == 0,
+                |_| 4,
+            );
             walker.anim.set_move_weights(true, 0.0, None, None);
             walker
         };

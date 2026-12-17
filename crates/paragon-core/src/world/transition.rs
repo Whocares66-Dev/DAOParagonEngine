@@ -59,23 +59,6 @@ pub fn arrival_load_kind(same_list: bool) -> crate::gui::mode_effects::LoadKind 
     }
 }
 
-/// Set the load kind for an arrival. Both arrival kinds use the world map as their load screen and
-/// begin a loading state if one is not already active.
-pub fn begin_transition_load(
-    interface: &mut crate::gui::Interface,
-    mut marks: bevy_ecs::change_detection::Mut<'_, crate::save::marks::SaveMarks>,
-    same_list: bool,
-) {
-    let kind = arrival_load_kind(same_list) as i32;
-    interface.loading_kind = kind;
-    interface.loading_world_map_asked = crate::gui::mode_effects::LoadKind::uses_world_map_as_screen(kind);
-    if !interface.loading.active {
-        interface.loading.active = true;
-        interface.loading_error = 0;
-        marks.begin_load();
-    }
-}
-
 /// Every area list's entries, each by its area's tag with its list: the order a list's entries are read in
 /// ([`read_areas`], `CSAreaList::ReadAreas` 0x006FBFF0, from the list's own file `<list>.lst`, the `CResLST` the list
 /// is: 0x006FA260), which its load builds them in and its area step walks them in ([`World::current_list_entries`]). A
@@ -315,167 +298,170 @@ pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
     gone
 }
 
-/// Where the party arrives: the waypoint's point, and its right and ahead directions (the waypoint's turn applied to x
-/// and y) and facing in the game's degrees.
+/// Where the party arrives: the waypoint's point, and its ahead direction (the waypoint's turn applied to y) and facing
+/// in the game's degrees.
 #[derive(Clone, Copy, Debug)]
 pub struct Arrival {
     pub at: Vec3,
-    pub right: Vec3,
     pub ahead: Vec3,
     pub facing: f32,
 }
 
-/// The hero where the transition put it: a teleport a script or a cutscene's end told of it and the host has yet to
-/// take (`World::is_placed`) belongs to the area left, and is let go.
-pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
-    let hero = world.hero();
-    world.unmark_placed(hero);
-    if let Some(o) = world.place_mut(hero) {
-        o.position = position;
-        o.set_facing(facing);
-    }
+/// Part of `GameModeLoading::PlaceParty` (0x006C73C0): its final GetSafeLocation
+/// at 0x006C7664 searches the destination before SetLocation changes the mover's area.
+pub fn arrival_spot(
+    world: &World,
+    tables: &dyn Data,
+    area: u32,
+    member: u32,
+    spot: Vec3,
+    scene: &dyn crate::ai::pathfinding::placement::Scene<placement::SafeProbe>,
+) -> Option<Vec3> {
+    use crate::ai::pathfinding::placement::{ARRIVAL_REACH, SafeLocationAsk};
+    use placement::SafeSearch;
+    let grid = world.walk_grid(area)?;
+    let probe = placement::safe_probe_in(world, tables, member, area, false);
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: ARRIVAL_REACH,
+        reachable: true,
+        snap: true,
+    };
+    Some(match grid.get_safe_location(Some(scene), spot, ask, &probe) {
+        SafeSearch::Found(point) | SafeSearch::Stopped(point) => point,
+        // Improvement over the exe (B02): ground a failed slot immediately.
+        // Paragon does not step a standing creature's controller on arrival.
+        SafeSearch::Nothing => spot.xy().extend(scene.ground_height(spot)),
+    })
 }
 
-/// The party's other members come along, each at its slot of the engine's arrival formation about the waypoint
-/// (PlaceParty 0x006C73C0, which asks PartyFollow::SlotLocation 0x007605B0): the slot GetFollowerSlot counts from the
-/// controlled creature (0x00631D90, `slot_of`), its offset (x right, y forward, metres) on the sides the party has (the
-/// byte +0x450, flipped by a turn against the leader's facing, 0x0062EB50), turned to the waypoint's facing, at the
-/// nearest safe place within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot if it is free, else
-/// square rings about it by half a cell, a line from the spot to the place asked), which `safe` finds from the world,
-/// the member and the spot, putting the point on the ground (0x0073E75B) or giving none, and which is asked only for a
-/// member that `IsActive` (0x006C762F); all facing the waypoint's way; their commands dropped (draw_made draws them in
-/// the new area). The hero is a pool member like any other: controlled, it takes the point; with another creature
-/// controlled, its own slot behind that one (0x006C7588).
+/// How [`place_party`] finds each creature's place: the loading state's byte +0x68 (`loadedFromSave`), which
+/// `GameModeLoading::PlaceParty` (0x006C73C0) reads once (0x006C753E).
+pub enum PartyPlacing<'a> {
+    /// An arrival (the byte clear): the party about the arrival point, and `safe`, the host's `GetSafeLocation`
+    /// (0x0073E370 as 0x006C73C0 calls it: within 20 m, the creature's movement path, reachable 1, snap 1, no creature
+    /// check, a least radius of 0), which answers the nearest safe place about a spot for a creature, on the ground,
+    /// or none.
+    Arrival(Arrival, &'a mut dyn FnMut(&World, u32, Vec3) -> Option<Vec3>),
+    /// A saved game's load (the byte set): each creature at the place and facing it was read with, nobody
+    /// deactivated, no safe place sought.
+    Loaded,
+}
+
+/// `GameModeLoading::PlaceParty` (0x006C73C0): every creature of the party pool (party+0x244, in its order; the hero
+/// is a pool member like any other) put in `area`, the area arrived in. For each, in the exe's order:
+/// 1. Its movement controller stopped hard and its path cleared (0x006C74C9, 0x006C74D7), which the host does on its
+///    walker (told: `HardStopped`, `PathCleared`).
+/// 2. For one that `IsInParty` (0x006C74EF), `CCCreature::Play(1, 1.0, 0x00AFF63C, 1)` (slot 0xB0, 0x006C7511): the
+///    members answered, in the pool's order, for the app to play row 1 on.
+/// 3. Its place. On an arrival ([`PartyPlacing::Arrival`]) a member of the active party takes the arrival point where
+///    it is the controlled creature (its id against `GetControlledCreatureId`'s, 0x006C7588), else its slot of the
+///    arrival formation about the point (`PartyFollow::SlotLocation` 0x007605B0 at 0x006C75BF,
+///    [`follow::slot_location`] with its arrival flag: the slot `GetFollowerSlot` counts from the controlled creature,
+///    0x00631D90, its offset turned to the waypoint's way, moved to free ground, about the point where it has no
+///    straight walk to it), and the waypoint's facing; any other pool member is deactivated (`SetActive(0)`) and keeps its own place and
+///    facing. On a saved game's load ([`PartyPlacing::Loaded`]) each keeps its own, and nobody is deactivated.
+/// 4. On an arrival, for a creature that `IsActive` (slot 0x6C, 0x006C762F), the nearest safe place within 20 m of
+///    that place (`GetSafeLocation`), the place itself where none is found.
+/// 5. The creature's slot 0xF8 with the area, the place and 0
+///    ([`crate::game::commands::script_commands::class_set_location`]: `CCCreature::SetLocation`
+///    0x006B6BC0, whole), then `SetOrientation` with the facing.
 ///
-/// Every pool creature's movement controller is stopped hard and its path cleared first (0x006C74C9, 0x006C74D7), which
-/// the host does on its walker (told: `HardStopped`, `PathCleared`).
+/// Step 5 is where everything a placement does happens, per creature and in the pool's order: its first SPAWN; where
+/// it is still in the area left (a transition within the list), its leaving first, the controlled creature's EXIT
+/// queued to that area; its entry, the controlled creature's ENTER queued to `area`; its effects applied again; the
+/// areas of effect it owns brought along; ENTER queued to each trigger and area of effect it is placed in; its
+/// equipped items' effects resumed. Nothing is delivered here: the area's load steps drain the queue
+/// ([`crate::world::area::area_load_steps`]).
+///
+/// Answers the members of step 2. Nothing, and nobody placed, where `area` is no area or the world has no party
+/// (0x006C73E2).
 ///
 /// Left:
-/// - 0x006C73E2, no player or no party: every caller runs inside a game, which has both.
-/// - 0x006C753E, the loading state's byte +0x68 (each creature kept at its own place and facing, no safe search):
-///   `UpdateGameLoad`'s path alone, and a game load's party is placed from the save tree, not through here.
-/// - 0x006C75BF, `SlotLocation`'s free-ground step and its walk test to the leader (0x00760708): this fn holds the
-///   world and the host's GetSafeLocation, no walk grid (`crate::game::party::follow::arrival_reach`'s `Left`). A slot
-///   counted negative (nobody controlled, or the controlled creature outside the party) takes the table's last here.
+/// - 0x006C75BF, a slot counted negative (nobody controlled, or the controlled creature outside the party): the
+///   table's last here.
 /// - 0x006C76D0, the module's ArrivalPoint copied from the request: read only by `CCModule::WriteToSave`'s other branch
 ///   ([`module_write_to_save_entry`]'s `Left`).
 /// - 0x006C76E0, `RefreshAreaCreatureLightSubsets` (0x005D6D10): the renderer's, made as the area is drawn.
 /// - 0x006C74C7, the movement controller's owner id: a back-pointer Paragon's walker has no need of.
 ///
 /// A non-party follower (`AddNonPartyFollower`, in the list at party+0x260 and not in the pool) is no part of the
-/// arrival: the loop walks the pool at party+0x244 alone (0x006C742A, 0x006C76AE).
-///
-/// Answers the members to play row 1 on, in the pool's order: `CCCreature::Play(1, 1.0, 0x00AFF63C, 1)` (slot 0xB0,
-/// 0x006C7511) for each creature of the pool that `IsInParty` (0x006C74EF), the controlled creature among them, after
-/// its movement is stopped and its path cleared (here, its commands dropped); the app plays them.
-///
-/// The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE, SUSPENDED): not into the formation
-/// but deactivated at its old place (the arrival, 0x006C73C0, walks the pool at party+0x244 and gives each member
-/// outside the active party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts activate them
-/// there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through Party_GetFollowerByTag).
-pub fn place_party(
-    world: &mut World,
-    arrival: Arrival,
-    mut safe: impl FnMut(&World, u32, Vec3) -> Option<Vec3>,
-) -> Vec<u32> {
-    let hero = world.hero();
-    let Some(area) = world.place(hero).map(|h| h.area) else {
+/// placement: the loop walks the pool alone (0x006C742A, 0x006C76AE). The pool members outside the active party come
+/// too, whatever their state (AVAILABLE, UNAVAILABLE, SUSPENDED), deactivated at their old place by their own
+/// `SetActive(0)` ([`crate::world::objects::script_commands::set_active`]): the scripts activate
+/// them there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through Party_GetFollowerByTag).
+pub fn place_party(world: &mut World, area: u32, mut placing: PartyPlacing<'_>) -> Vec<u32> {
+    use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
+    use crate::world::state::movement_controller::{HardStopped, PathCleared};
+    let is_area = world.get(area).is_some_and(|a| a.kind == object::ObjectType::Area);
+    if !is_area || membership::get_party(world).is_none() {
         return Vec::new();
-    };
-    // The host places the formation before the area's arrival callbacks. A carried
-    // aura scans here, so deferring this until those callbacks loses its ENTERs.
-    world.prepare_party_arrival(area);
-    let plays: Vec<u32> = world
-        .party_state()
-        .membership
-        .active()
-        .iter()
-        .copied()
-        .filter(|m| world.get(*m).is_some())
-        .collect();
+    }
+    let hero = world.hero();
     let controlled = selection::controlled(world.party_state());
-    // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point
-    // (its id against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot
-    // (0x006C75BF), the hero among them where another creature is controlled; each is then run through GetSafeLocation
-    // as any active member is (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the
-    // point already (`put_hero`), so a controlled hero is moved only where the search finds another spot.
-    let pool = membership::pool(world);
-    // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller
-    // hard (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear`
-    // 0x00A62F30 at 0x006C74D7); the host does both on the creature's walker.
-    for &m in &pool {
-        world.tell(crate::world::state::movement_controller::HardStopped { creature: m });
-        world.tell(crate::world::state::movement_controller::PathCleared { creature: m });
-    }
-    // Every pool creature is then put in the area through its slot 0xF8 (`creature->SetLocation(area, &safe, 0)`, the
-    // loop's last call but one, 0x006C73C0): `CCCreature::SetLocation` 0x006B6BC0, whose head queues the creature's
-    // SPAWN where its first-entry flag (+0xC54) is clear and sets the flag ([`World::add_to_area`]). A hero just made
-    // is the one pool creature no area's read and no script's CreateObject has put in an area: its first arrival is
-    // where player_core's SPAWN gives it its heartbeat (InitHeartbeat at player_core.ncs 0x120a). A creature a save
-    // restored has the flag set by its load (`CCCreature::LoadFromStruct` 0x006BE980). The exe sends it only where the
-    // creature's area is another (0x006B6BC0's first test); the load has put the hero in the area already
-    // ([`crate::world::area::enter_area`]), so the flag alone decides here.
-    for &m in &pool {
-        world.add_to_area(m);
-    }
-    for m in pool.into_iter().filter(|m| *m != hero && !plays.contains(m)) {
-        world.put_in_area(m, area);
-        object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
-    }
-    let swapped = world.party_state().follow.swapped;
-    for &member in &plays {
-        // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot
-        // takes as a slot past it does.
-        let slot = follow::slot_of(world, member, controlled).unwrap_or(crate::game::party::follow::SLOTS);
-        // The controlled creature is put at the arrival point itself (0x006C75D9).
-        let (x, y) = if member == controlled {
-            (0.0, 0.0)
-        } else {
-            follow::slot_offset(slot, true, swapped)
+    let mut plays = Vec::new();
+    for m in membership::pool(world) {
+        // `GetCreatureById` (0x006C7476): an id of the pool that names no creature is passed over.
+        let Some(own) = world
+            .get(m)
+            .filter(|o| o.kind == object::ObjectType::Creature)
+            .and(world.place(m))
+            .map(|p| p.position)
+        else {
+            continue;
         };
-        let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
-        // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
-        let mut moved = member != hero || member != controlled;
-        if world
-            .activity(member)
-            .is_some_and(crate::world::state::activity::Activity::is_active)
-            && let Some(found) = safe(world, member, spot)
-        {
-            spot = found;
-            moved = true;
+        // Step 1.
+        world.tell(HardStopped { creature: m });
+        world.tell(PathCleared { creature: m });
+        // Step 2.
+        let in_party = membership::in_party(world, m);
+        if in_party {
+            plays.push(m);
         }
-        if let Some(o) = world.place_mut(member) {
-            o.position = spot;
-            o.set_facing(arrival.facing);
+        // Steps 3 and 4.
+        let mut spot = own;
+        let mut facing = None;
+        if let PartyPlacing::Arrival(arrival, safe) = &mut placing {
+            if in_party {
+                // The controlled creature is put at the point itself (0x006C75D9), every other member at its slot
+                // (`SlotLocation` 0x007605B0 at 0x006C75BF).
+                spot = if m == controlled {
+                    arrival.at
+                } else {
+                    let slot = follow::slot_raw(world, m, controlled); // CALL 0x00631D90
+                    world.with_installed_tables(|g| {
+                        follow::slot_location(g, controlled, (arrival.at, arrival.ahead), slot, m, area, true)
+                    })
+                };
+                facing = Some(arrival.facing);
+            } else if m != hero {
+                // `creature->SetActive(0)` (slot 0x140, `CCCreature::SetActive` 0x006B5D90) before its `SetLocation`.
+                world.with_installed_tables(|game| crate::world::objects::script_commands::set_active(game, m, false));
+            }
+            if world
+                .activity(m)
+                .is_some_and(crate::world::state::activity::Activity::is_active)
+                && let Some(found) = safe(world, m, spot)
+            {
+                spot = found;
+            }
         }
-        // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its
-        // move is silent, so it is cleared here.
-        if let Some(a) = world.activity_mut(member) {
+        // A member's move ending clears its deactivation pending and no more (World::command_ended); its commands'
+        // clearing as it leaves its area is silent, so it is cleared here.
+        if in_party && let Some(a) = world.activity_mut(m) {
             a.deactivating = false;
         }
-        if let Some(q) = world.orders_mut(member) {
-            q.commands.clear();
-            q.current = None;
-        }
-        world.put_in_area(member, area);
-        // `CCCreature::SetLocation` (0x006B6BC0, CALL at 0x006B6DEC) resumes the equipped items' effects after
-        // placing the creature in the new area, pairing symmetrically with `party_leaves_area`'s
-        // `SetEquippedItemsEffectsActive(false)` (`CCCreature::RemoveFromArea` 0x006B6F44) so weapon/item VFX
-        // such as Flaming Weapons and runes survive area transitions.
-        world.with_installed_tables(|f| {
-            // As in creature_set_location_tail, bring the creature's attached areas into the new
-            // area before resuming equipment. RemoveFromArea left them outside every area.
-            crate::game::combat::aoe::carry_attached(f, member);
-            crate::game::effects::suspend::set_equipped_items_effects_active(f, member, true);
-        });
-        // sf-creatures (#18): placed as a teleport, so that a member already drawn (one the area itself places, entered
-        // again: the camp's Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world
-        // had them, in the area left) is put at its slot with no streak of its effects along the way.
-        if moved {
-            world.mark_placed(member);
+        // Step 5.
+        world.with_installed_tables(|game| class_set_location(game, m, area, spot, SET_LOCATION_MODE_MOVE));
+        if let Some(facing) = facing
+            && let Some(o) = world.place_mut(m)
+        {
+            o.set_facing(facing);
         }
     }
-    // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
+    // The loading mode's LOD pass, due from the placement on (`updateLod`, set right after `PlaceParty` at
+    // 0x006C8650), runs `UpdateAILevel` for every creature through the show/hide pass (0x006AA890): the area changed
+    // under the party.
     ai_level::update_all_ai_levels(world);
     plays
 }

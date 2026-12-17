@@ -14,7 +14,7 @@ pub struct Posed {
     /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an id
     /// is the node the engine finds, `0x00547D20`): the animated nodes' world positions. The melee rings 1 to 9 are
     /// centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md), a projectile aims at its target's
-    /// ([`crate::game::cast::get_target_hook_node`]) and a placeable is struck at its hook 1
+    /// ([`crate::game::cast::get_destination`]) and a placeable is struck at its hook 1
     /// ([`crate::game::combat::attack::line_of_sight::placeable_strike_point`]).
     pub crust_nodes: Vec<(i32, Vec3)>,
     /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement`

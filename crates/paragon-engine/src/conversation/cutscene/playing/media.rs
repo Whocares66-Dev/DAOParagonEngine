@@ -67,6 +67,13 @@ impl Playing {
         rules::player::emitter_position(acted.position, acted.object.is_some(), acted.height).glam()
     }
 
+    /// Which way an actor's sound emitter faces (the game's coordinates): its turn's +Y axis
+    /// (`EC::Cutscene::Actor::SetOrientation` 0x007CDDE0 → `SetFromRotation` 0x007CD400), none before it has a turn.
+    pub fn emitter_facing(&self, actor: usize) -> Option<Vec3> {
+        let turn = self.actors.get(actor)?.orientation?;
+        Some(turn.glam() * Vec3::Y)
+    }
+
     /// Whether a speak-line action of this cut has a voice to ask for.
     pub(in super::super) fn has_voice_action(&self) -> bool {
         !self.no_voice
@@ -160,7 +167,7 @@ impl Playing {
         let times = step_times(&self.cut, &self.actors, before, t);
         self.start_actions_at(play_all, &times, before);
     }
-    /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's
+    /// Part of `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's
     /// `ResetActions` (0x007D0B20, slot +0xC) and the teardown's `Actor::Reset` (0x007D8920, slot +0x8:
     /// `ActionPlayMovie::Reset` 0x007CE920) run it:
     /// [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`] for each.
@@ -170,9 +177,9 @@ impl Playing {
         }
     }
 
-    /// `ActionSound::Stop` (0x007CD2D0) on every sound action of the cut, as a seek's `ResetActions` (0x007D0B20, slot
-    /// +0xC) runs it: [`paragon_core::conversation::cutscene::actions::action_sound_stop`] for each; the instances
-    /// themselves are stopped by the caller's [`crate::conversation::cutscene::CutsceneSound::StopAll`].
+    /// Part of `ActionSound::Stop` (0x007CD2D0) on every sound action of the cut, as a seek's `ResetActions`
+    /// (0x007D0B20, slot +0xC) runs it: [`paragon_core::conversation::cutscene::actions::action_sound_stop`] for each;
+    /// the instances themselves are stopped by the caller's [`crate::conversation::cutscene::CutsceneSound::StopAll`].
     pub(super) fn stop_sounds(&mut self) {
         for index in action_indices(&self.cut, SOUND) {
             rules::actions::action_sound_stop(&mut self.started, index);

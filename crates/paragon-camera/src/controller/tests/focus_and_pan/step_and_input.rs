@@ -40,10 +40,7 @@ fn the_party_height_eases_while_the_focus_eases() {
     };
     let mut c = easing_at(Vec3::ZERO);
     c.tactical_step(&mut CameraRig::default(), &stage.frame(), &target_at(Vec3::ZERO), FRAME);
-    let goal = party_height(&stage.party.members).expect("a party of one");
-    let expected = (goal / PARTY_EASE * FRAME).min(goal);
-    assert_eq!(c.party_height, expected);
-    assert!(expected > 0.0);
+    assert_eq!(c.party_height, 0.505_050_54);
 }
 
 /// `TacticalStep` (0x00771060) calls `ReadInput` (0x007EDC60, through its member pointer) after `PullToParty`
@@ -117,14 +114,8 @@ fn pull_speed_after_step(target: Target) -> f32 {
 /// given: in view the speed falls, out of view it grows.
 #[test]
 fn tactical_step_hands_the_party_in_view_to_the_pull() {
-    assert_eq!(
-        pull_speed_after_step(creature()),
-        (SPEED_HELD - PARTY_PULL * PARTY_PULL * FRAME).max(0.0)
-    );
-    assert_eq!(
-        pull_speed_after_step(creature_behind()),
-        SPEED_HELD + PARTY_PULL * FRAME
-    );
+    assert_eq!(pull_speed_after_step(creature()), 0.0);
+    assert_eq!(pull_speed_after_step(creature_behind()), 7.5);
 }
 
 /// `TacticalStep` (0x00771060): with no member on the screen the player's pan is skipped: a pan key held
@@ -154,7 +145,7 @@ fn tactical_step_drops_the_asked_pan_with_no_member_on_the_screen() {
         ..Stage::default()
     };
     c.tactical_step(&mut rig_seeing(), &stage.frame(), &target, FRAME);
-    let pull = PARTY_PULL * FRAME;
+    let pull = 0.5;
     assert_eq!(c.pull_speed, pull);
     assert_eq!(c.pan.x, 0.0);
     assert!(close(c.pan.y, pan.y - pull * FRAME, 1e-6), "{}", c.pan.y);
@@ -247,7 +238,7 @@ fn pull_to_party_0x0076fdd0_a_pan_height_alone_still_pulls() {
         &[Vec3::ZERO],
         false,
     );
-    assert_eq!(c.pull_speed, SPEED_HELD + PARTY_PULL * FRAME);
+    assert_eq!(c.pull_speed, 7.5);
     assert!(c.pan.y < 0.0, "{:?}", c.pan);
 }
 
@@ -276,8 +267,7 @@ fn pull_to_party_0x0076fdd0_the_falling_speed_stops_at_zero_and_moves_nothing() 
         ..CameraController::default()
     };
     rest.pull_to_party(&stage.frame(), true, FRAME);
-    assert_eq!(rest.pull_speed, FAST - PARTY_PULL * PARTY_PULL * FRAME);
-    assert!(rest.pull_speed > 0.0);
+    assert_eq!(rest.pull_speed, 25.0);
     assert_ne!(rest.pan, pan);
 }
 
@@ -289,11 +279,10 @@ fn pull_to_party_0x0076fdd0_moves_the_pan_and_its_height_along_the_3d_way() {
     let member = Vec3::new(0.0, 0.0, -80.0);
     let drag = Vec3::new(2.0, 1.0, 0.0);
     let c = pulled(pan_far(), drag, pan_far(), &[member], false);
-    let speed = SPEED_HELD + PARTY_PULL * FRAME;
+    let speed = 7.5;
     assert_eq!(c.pull_speed, speed);
-    let way = (member - pan_far()).normalized();
-    assert_eq!(c.pan, pan_far() + way * (speed * FRAME));
-    assert!(c.pan.z < 0.0);
+    // 0.125 m along the 60-80-100 triangle, including the vertical component.
+    assert_eq!(c.pan, Vec3::new(0.0, 59.925, -0.099_999_994));
     assert_eq!(c.drag, drag);
 }
 

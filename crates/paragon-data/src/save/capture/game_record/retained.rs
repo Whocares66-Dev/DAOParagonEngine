@@ -70,7 +70,7 @@ fn command_values(
     let keep = |c: &mut SavedCommand, b: &SavedCommand| {
         if c.kind == b.kind {
             keep_vectors(&mut c.data, &b.data);
-            if *c == savecommand::saved_from_command(&savecommand::command_from_saved(b, 0, 0.0)) {
+            if *c == savecommand::saved_from_command(&savecommand::command_from_saved(b)) {
                 c.clone_from(b);
             }
         }
@@ -127,8 +127,10 @@ fn keep_party_creature(c: &mut SavedCreature, b: &SavedCreature) {
     // An imported creature's module history stands as the file had it.
     c.module_names.clone_from(&b.module_names);
     c.module_overrides.clone_from(&b.module_overrides);
-    // The loaded portrait camera rides along into `.das` re-saves (creature_of leaves it None).
-    if c.portrait.is_none() {
+    c.minimized_skill_headers.clone_from(&b.minimized_skill_headers);
+    c.minimized_talent_headers.clone_from(&b.minimized_talent_headers);
+    // The loaded portrait camera rides along into `.das` re-saves (`ApplySavedPortraitSettings` 0x006ADA50).
+    if b.portrait.is_some() {
         c.portrait = b.portrait;
     }
 }

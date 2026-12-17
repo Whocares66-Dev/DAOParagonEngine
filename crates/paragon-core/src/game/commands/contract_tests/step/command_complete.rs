@@ -46,7 +46,11 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
             failed(&mut w, c, command, result);
         }
         let e = the_complete(&mut w);
-        assert_eq!((e.kind, e.creator, e.target), (COMMAND_COMPLETE, c, c), "{case}");
+        assert_eq!(
+            (e.kind, e.creator, e.target),
+            (COMMAND_COMPLETE, c, OBJECT_INVALID),
+            "{case}"
+        );
         let object = |i: usize| e.data.objects().get(i).copied().unwrap_or(OBJECT_INVALID);
         let int = |i: usize| e.data.ints().get(i).copied().unwrap_or(0);
         assert_eq!(object(0), c, "{case}");
@@ -262,14 +266,14 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
     let _ = completes(&mut w, c);
     w.clock_mut().now = 4.0;
     w.clear_all_commands(&NoTables, c);
-    let mut queued: Vec<Queued> = std::iter::from_fn(|| w.next_given())
-        .filter(|q| q.event.kind == COMMAND_COMPLETE)
+    let mut queued: Vec<_> = std::iter::from_fn(|| w.next_given_to())
+        .filter(|(_, q)| q.event.kind == COMMAND_COMPLETE)
         .collect();
     assert_eq!(queued.len(), 1);
-    let q = queued.remove(0);
+    let (to, q) = queued.remove(0);
     assert_eq!(
-        (q.at, q.event.target, q.event.data.ints()[1]),
-        (w.world_ms(), c, CLEARED)
+        (q.at, to, q.event.target, q.event.data.ints()[1]),
+        (w.world_ms(), c, OBJECT_INVALID, CLEARED)
     );
 }
 

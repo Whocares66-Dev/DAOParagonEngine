@@ -63,10 +63,12 @@ pub(crate) struct DialogModeState {
 }
 
 /// `GameModeGUI`'s finished attribute (`IsFinished` 0x00718730), set by `SetFinished` (0x00717BA0) and cleared by the
-/// enter.
+/// enter; and its +0x95, whether the leave pops every full-screen screen: set by the enter (0x0071880C), cleared where
+/// a load takes the world map up as its screen (`UseWorldMapAsScreen` 0x006C6060).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GuiModeState {
     pub(crate) finished: bool,
+    pub(crate) pop_full_screens_on_leave: bool,
 }
 
 impl World {
@@ -94,13 +96,13 @@ impl World {
         if !mode.has_enter() {
             return;
         }
-        self.enter_any_mode(mode);
+        self.enter_any_mode(mode, host);
         match mode {
             GameMode::Explore | GameMode::Combat => self.game_mode_explore_enter(mode),
             GameMode::Gui => self.gui_mode_enter(),
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
-            GameMode::Pregame => self.pregame_mode_enter(host.data()),
+            GameMode::Pregame => self.pregame_mode_enter(host),
             GameMode::Loading => self.loading_mode_enter(),
             GameMode::CharGen => self.char_gen_mode_enter(),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
@@ -112,13 +114,15 @@ impl World {
 
     /// `GameMode::Enter` (0x00694AE0), which every mode's enter runs: the level-of-detail band pass asked at once
     /// (0x00694B99) and the save proxy's saving flag set or cleared where the mode has an opinion (its bytes +0x68 and
-    /// +0x69). Its third act, the mode's idle cursor seeded (0x00694BD6 to 0x00694C08), is the host's, which holds the
-    /// cursor and seeds it as the switch is published ([`crate::input::cursor::Idle::enter`]).
-    fn enter_any_mode(&mut self, mode: GameMode) {
+    /// +0x69). Finally [`crate::input::cursor::Idle::enter`] stores the current pointer and idle time
+    /// (0x00694BD6 to 0x00694C08) before the derived mode runs.
+    fn enter_any_mode(&mut self, mode: GameMode, host: &dyn FrameHost) {
         self.tell(crate::game::performing::BandPassAsked);
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface_mut().saving_flag = on;
         }
+        let at = host.cursor_position(self);
+        self.input_mut().idle_cursor.enter(at);
     }
 
     /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear; the host's start line
@@ -134,7 +138,7 @@ impl World {
         host.enter_dialogue(self);
         self.clear_current_area_type2_visuals(host);
         self.mode_states_mut().dialog.was_paused = self.paused();
-        self.set_paused(false);
+        self.set_paused(false, false);
     }
 
     /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
@@ -160,7 +164,7 @@ impl World {
         self.released_walkers_mut().0 = self.conversation_state_mut().keep_out.leave();
         self.mode_states_mut().dialog.leaving = false;
         if self.mode_states().dialog.was_paused {
-            self.set_paused(true);
+            self.set_paused(true, false);
         }
     }
 
@@ -198,16 +202,28 @@ impl World {
     /// 0x00718870) and the game paused (`SetPaused(1, 0)` at 0x0071887E). The default character's selection and the
     /// screen's show are the host's, on the mode entered.
     fn gui_mode_enter(&mut self) {
-        self.mode_states_mut().gui.finished = false;
+        self.mode_states_mut().gui = GuiModeState {
+            finished: false,
+            pop_full_screens_on_leave: true,
+        };
         self.interface_mut().gui_was_paused = self.paused();
-        self.set_paused(true);
+        self.set_paused(true, false);
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0): the game unpaused where it is paused and was not when the mode was entered
-    /// (`SetPaused(0, 0)` at 0x007189A4).
+    /// `GameModeGUI::Leave` (0x007188C0), in order: the input mode let go (the host's input groups); every full-screen
+    /// screen popped where +0x95 still stands (`PopAllFullScreens`, told the host's screens as
+    /// [`crate::gui::PopAllFullScreens`], which it carries out before the frame's screens are read); `GameMode::Leave`;
+    /// the tutorials off where there is a module (`TutorialControl::SetEnabled(0)`); the game unpaused where it is
+    /// paused and was not when the mode was entered (`SetPaused(0, 0)` at 0x007189A4).
     fn gui_mode_leave(&mut self) {
+        if self.mode_states().gui.pop_full_screens_on_leave {
+            self.tell(crate::gui::PopAllFullScreens);
+        }
+        if self.get(self.module()).is_some() {
+            self.interface_mut().tutorials.enabled = false;
+        }
         if self.paused() && !self.interface().gui_was_paused {
-            self.set_paused(false);
+            self.set_paused(false, false);
         }
     }
 
@@ -218,7 +234,7 @@ impl World {
     fn char_gen_mode_enter(&mut self) {
         let paused = self.paused();
         let enter = self.interface_mut().chargen.enter(paused);
-        self.set_paused(true);
+        self.set_paused(true, false);
         if enter.unpause_animations {
             self.clock_mut().animation_pause.set_paused(false);
         }
@@ -228,15 +244,24 @@ impl World {
     /// entered (`SetPaused(0, 0)` at 0x00719741).
     fn char_gen_mode_leave(&mut self) {
         if self.interface().chargen.leave(self.paused()) {
-            self.set_paused(false);
+            self.set_paused(false, false);
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null,
-    /// `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in
-    /// the host's talk table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
-    fn pregame_mode_enter(&mut self, data: &dyn crate::world::game::Data) {
-        if let Some(popup) = self.interface_mut().pregame.popup.take() {
+    /// `GameModePregame::Enter` (0x0064CB50): first the module let go where one is loaded (`UnloadModule` 0x005D6A50
+    /// at 0x0064CB9F, the host's [`FrameHost::pregame_unload`]), whoever asked for the mode (`ReturnToStartMenu`'s
+    /// callers and `FailLoad`), so no caller unloads anything itself; then the box of the data its `AcceptData` took
+    /// shown (+0x88 not null, `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), over the
+    /// start menu, its one button's label tested in the host's talk table (none without one, as `LocString::Resolve`
+    /// finds nothing with no table, 0x004D1D9A). The data is the mode's, not the module's: it is read before the
+    /// unload. The start menu, the scene, the theme and the scene's push are the host's (ui/credits.rs, over the tree's
+    /// part, `Tree::game_mode_pregame_enter`); the first run's end is the options' part (`Options::end_first_run`), which
+    /// the host saves to its file at the switch.
+    fn pregame_mode_enter(&mut self, host: &mut dyn FrameHost) {
+        let popup = self.interface_mut().pregame.popup.take();
+        host.pregame_unload(self); // CALL 0x005D6A50 at 0x0064CB9F
+        if let Some(popup) = popup {
+            let data = host.data();
             let label = popup.notice.as_ref().map_or(0, |n| n.label);
             let string = |id: u32| data.string(id as i32);
             self.interface_mut().show_popup(popup, label, string);

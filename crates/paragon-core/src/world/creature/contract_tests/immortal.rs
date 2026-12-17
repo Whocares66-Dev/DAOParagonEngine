@@ -188,29 +188,21 @@ fn an_immortal_creatures_health_is_held_at_1_or_more() {
         case("never set, a write of -8", &[], -8.0, 0.0),
     ];
     for c in cases {
-        let (mut w, area) = world();
-        let it = creature(&mut w, area, 0, Vec3::ZERO);
-        set_immortal(&mut w, it, c.sets);
-        set(&mut w, it, HEALTH, CURRENT, c.written);
-        assert_eq!(get(&mut w, it, HEALTH, CURRENT), c.current, "{}", c.name);
-    }
-}
-
-/// When Engine_SetImmortal is called on a creature, the properties shall immediately leave its health's current as it
-/// was. [ForScript_Engine_SetImmortal 0x006AD130; SetMinimumCurrent 0x0079C490 stores +0x78 alone]
-#[test]
-fn engine_set_immortal_leaves_the_current_health_as_it_is() {
-    struct Case {
-        name: &'static str,
-        sets: &'static [i32],
-    }
-    let case = |name, sets| Case { name, sets };
-    let cases = [case("set 1", &[1]), case("set 1 then 0", &[1, 0])];
-    for c in cases {
-        let (mut w, area) = world();
-        let it = creature(&mut w, area, 0, Vec3::ZERO);
-        set_immortal(&mut w, it, c.sets);
-        assert_eq!(get(&mut w, it, HEALTH, CURRENT), 50.0, "{}", c.name);
+        // SetMinimumCurrent (0x0079C490) changes only the lower bound, even if health is below it.
+        for initial in [0.0, 50.0] {
+            let (mut w, area) = world();
+            let it = creature(&mut w, area, 0, Vec3::ZERO);
+            load_current(&mut w, it, HEALTH, initial);
+            set_immortal(&mut w, it, c.sets);
+            assert_eq!(
+                get(&mut w, it, HEALTH, CURRENT),
+                initial,
+                "{}: no immediate change",
+                c.name
+            );
+            set(&mut w, it, HEALTH, CURRENT, c.written);
+            assert_eq!(get(&mut w, it, HEALTH, CURRENT), c.current, "{} from {initial}", c.name);
+        }
     }
 }
 

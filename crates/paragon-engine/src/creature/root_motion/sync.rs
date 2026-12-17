@@ -1,7 +1,6 @@
 use super::frame::{Creature, Drawings};
-use super::placement::{Move, Placement, Sweep, turn_walker};
+use super::placement::{Placement, Sweep};
 use crate::creature::model_parts::CrustHook;
-use crate::movement::ground::Ground;
 use crate::scripting::ObjectDrawings;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::performer::places::NamedNode;
@@ -12,7 +11,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::ai::movement::plain_placement;
+use paragon_core::ai::movement::root_motion::Pose;
 use paragon_core::animation::sync_align::{HOOK_ID, NodePlace, SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
@@ -76,7 +75,7 @@ impl SyncPoses<'_, '_> {
 /// reverse steps toward them (0x006A33C7-0x006A33F7, 0x006A3532-0x006A3574); a creature not here had no update that
 /// frame, so its own place and orientation (the copies of +0x120 and +0x130 the update would have written over) stand.
 #[derive(Resource, Default)]
-pub(super) struct SyncRootMotionOut(pub(super) HashMap<u32, (Option<Vec3>, Option<CoreVec3>)>);
+pub(super) struct SyncRootMotionOut(pub(super) HashMap<u32, (Pose, CoreVec3)>);
 
 pub(super) fn sync_running(sync: &SyncAlign) -> bool {
     sync.is_rate_positive() || sync.is_rate_negative()
@@ -138,11 +137,15 @@ pub(super) fn apply_sync(
         let Some(bound) = sync.record().and_then(|r| r.creature) else {
             continue;
         };
-        let mut walker = walkers.get_mut(c.entity).ok();
+        let walker = walkers.get_mut(c.entity).ok();
         let start = c.at.translation;
         let model = (start.core(), c.at.rotation.core());
-        let (left, facing) = output.0.get(&c.object).copied().unwrap_or_default();
-        let left = left.unwrap_or(start).core();
+        let (left, facing, origin) = output
+            .0
+            .get(&c.object)
+            .map_or((model.0, None, model.0), |(pose, origin)| {
+                (pose.place.unwrap_or(model.0), pose.orientation, *origin)
+            });
         let facing = facing
             .or(c.facing)
             .unwrap_or_else(|| crate::vector::orientation_of(c.at.rotation));
@@ -180,28 +183,14 @@ pub(super) fn apply_sync(
         } else {
             continue;
         };
-        let goal = goal.glam();
-        let ground = frame.ground.as_deref().and_then(Ground::walk);
-        let placed = if frame.plain(c.object, c.held) {
-            let z = ground.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
-            plain_placement(goal.core(), z).glam()
-        } else if let (Some(ground), Some(walker)) = (ground, walker.as_deref_mut()) {
-            Move {
-                ground,
-                tables,
-                object: c.object,
-                at: start,
-                dt,
-            }
-            .feet(&frame, &mut sweep, walker, goal.truncate())
-        } else {
-            goal
-        };
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
-        turn_walker(walker.as_mut(), turned);
-        sweep.positions.insert(c.object, placed.core());
-        let ground_z = reverse.then(|| ground.map_or(placed.z, |g| g.height(placed.to_array())));
-        frame.write(c.held, Some(placed), turned);
+        let placed = frame.place_motion(c, walker, tables, &mut sweep, dt, origin, goal.glam(), turned);
+        let ground_z = reverse.then(|| {
+            frame
+                .ground
+                .as_deref()
+                .map_or(placed.z, |g| g.height(placed.to_array()))
+        });
         if let Some(ground_z) = ground_z
             && sync
                 .step_to_goal(dt, model, (CoreVec3::new(left.x, left.y, ground_z), turn), -1.0)

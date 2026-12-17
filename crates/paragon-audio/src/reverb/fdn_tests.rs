@@ -27,12 +27,8 @@ fn the_off_preset_is_silent_and_a_room_is_not() {
 fn early_and_late_levels_are_relative_to_the_room_in_millibels() {
     let d = ReverbDesign::of(&hall());
     // -1000 - 2300 mB is -33 dB; -1000 - 1400 mB is -24 dB.
-    assert!(
-        (d.early_gain - 10f32.powf(-33.0 / 20.0)).abs() < 1e-6,
-        "{}",
-        d.early_gain
-    );
-    assert!((d.late_gain - 10f32.powf(-24.0 / 20.0)).abs() < 1e-6);
+    assert!((d.early_gain - 0.022_387_212).abs() < 1e-6, "{}", d.early_gain);
+    assert!((d.late_gain - 0.063_095_73).abs() < 1e-6, "{}", d.late_gain);
     assert!((d.late_delay - 0.05).abs() < 1e-6 && (d.early_delay - 0.02).abs() < 1e-6);
 }
 
@@ -58,9 +54,13 @@ fn density_lengthens_the_network_and_diffusion_strengthens_the_allpass() {
 }
 
 #[test]
-fn a_fade_blends_every_field_and_truncates_the_integers() {
+fn a_fade_blends_levels_and_decay_and_reaches_both_endpoints() {
+    // UpdateFade (0x005C09A0) blends integer millibels alongside float seconds.
     let b = ReverbProps::blend(&ReverbProps::OFF, &hall(), 0.5);
-    assert_eq!(b.room, -5500);
+    assert_eq!(
+        (b.room, b.room_hf, b.reflections, b.reverb),
+        (-5500, -5225, -2451, -600)
+    );
     assert!((b.decay_time - 2.45).abs() < 1e-5);
     assert_eq!(ReverbProps::blend(&ReverbProps::OFF, &hall(), 1.0), hall());
     assert_eq!(ReverbProps::blend(&ReverbProps::OFF, &hall(), 0.0), ReverbProps::OFF);
@@ -72,7 +72,10 @@ fn a_degenerate_decay_never_divides_by_zero() {
     p.decay_time = 0.0;
     p.decay_hf_ratio = 0.0;
     let d = ReverbDesign::of(&p);
-    assert!(d.decay >= MIN_DECAY && d.decay_hf >= MIN_DECAY);
+    assert!(d.decay >= 0.05 && d.decay_hf >= 0.05);
+    let (lo, hi) = d.loop_gains(0.03);
+    assert!(lo.is_finite() && hi.is_finite());
+    assert!(lo > 0.0 && lo < 1.0 && hi > 0.0 && hi < 1.0);
 }
 
 fn room(decay: f32) -> ReverbDesign {

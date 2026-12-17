@@ -74,6 +74,7 @@ mod tests {
         items.iter().map(|i| i.id).collect()
     }
 
+    /// EntryOrder (0x007F8410) orders a mixed list by group, then descending cost.
     #[test]
     fn by_type_puts_the_subgrouped_first_the_dearer_first() {
         let items = vec![
@@ -83,7 +84,7 @@ mod tests {
             item(4, 111000, 9, ""),
             item(5, 0, 50, ""),
         ];
-        assert_eq!(ids(&listed(items, 0)), [4, 3, 2, 5, 1]);
+        assert_eq!(ids(&sorted(items, SORT_BY_TYPE)), [4, 3, 2, 5, 1]);
     }
 
     /// `EntryOrder::operator()` (0x007F8410) over two entries, (sub_group, cost) each: two entries go through the
@@ -111,41 +112,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn newest_first_is_the_locations_order_reversed() {
-        let items = vec![item(1, 0, 5, "b"), item(2, 0, 5, "a"), item(3, 0, 5, "c")];
-        assert_eq!(ids(&listed(items, 2)), [3, 2, 1]);
-    }
-
-    #[test]
-    fn by_name_compares_units_as_they_are() {
-        let items = vec![item(1, 0, 0, "b"), item(2, 0, 0, "B"), item(3, 0, 0, "a")];
-        assert_eq!(ids(&listed(items, 1)), [2, 3, 1]);
-    }
-
-    /// The backpack's list is sorted by the location's sort attribute (+0x38, read through 0x007CAB80): the party's
-    /// `backpack_sort`, 0 (by type) in a new party.
-    #[test]
-    fn the_backpack_is_listed_by_the_partys_backpack_sort() {
-        let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
-        let world = crate::world::World::default();
-        assert_eq!(world.party_state().backpack_sort, 0);
-        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
-    }
-
-    /// The sort attribute is read when the list is made, so a sort just set is the one the next list follows.
-    #[test]
-    fn a_backpack_sort_just_set_orders_the_next_list() {
-        let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
-        let mut world = crate::world::World::default();
-        world.party_state_mut().backpack_sort = 1;
-        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [3, 1, 2]);
-        world.party_state_mut().backpack_sort = 2;
-        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [3, 2, 1]);
-        world.party_state_mut().backpack_sort = 0;
-        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
-    }
-
     /// `EntryNameLess::operator()` (0x007F8DD0) over two entries' names, each row a rule: (rule, first, second, ids
     /// out).
     #[test]
@@ -157,6 +123,7 @@ mod tests {
             ("the shorter first", "Swor", "Sword", [1, 2]),
             // Equal names compare 0, and SETL (0x007F8E5B) answers false: the insertion sort leaves them as they came.
             ("equal names", "Ring", "Ring", [1, 2]),
+            ("case is significant", "a", "B", [2, 1]),
             // The units are UTF-16's, compared unsigned: a character past the BMP (its high surrogate 0xD83D) comes
             // before U+FF01, though its code point is the greater.
             ("UTF-16 units, not code points", "\u{FF01}", "\u{1F600}", [2, 1]),

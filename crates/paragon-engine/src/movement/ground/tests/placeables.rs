@@ -92,7 +92,7 @@ fn a_level_with_no_static_physics_is_seen_through_but_for_its_placeables() {
         return;
     };
     let sight = Ground::scene(&install, "brc201d");
-    assert!(sight.walk().is_none(), "brc201d has no static physics");
+    assert!(!sight.is_static_physics_loaded(), "brc201d has no static physics");
     let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
     assert!(
         sight.line_of_sight(eye, beyond) && sight.ray_clear(eye, beyond, SIGHT_MASK),
@@ -129,15 +129,14 @@ fn a_door_leaf_is_taken_in_its_nodes_frame() {
 
 /// `PhysicsObject::FindActorByLooseName` (0x008398F0) binds a model node to the kinematic actor of the same name as
 /// the files give both, letter case and all: the drawn "DoorLow" moves the actor the `.phy` names "DoorLow", sent
-/// to the scene under its key; a name the files do not share binds nothing. #580: matched against the scene's
-/// lower-case key, no node with a capital was bound and no door's leaf followed its node.
+/// to the scene under that name; a name the files do not share binds nothing. #580: matched against a lower-case
+/// key, no node with a capital was bound and no door's leaf followed its node.
 #[test]
 fn a_drawn_node_binds_the_kinematic_actor_of_its_files_name() {
     let actors = [KinematicNode {
         actor: "DoorLow".to_owned(),
-        key: "doorlow".to_owned(),
     }];
-    assert_eq!(bound_actor("DoorLow", &actors), Some("doorlow"));
+    assert_eq!(bound_actor("DoorLow", &actors), Some("DoorLow"));
     assert_eq!(
         bound_actor("doorlow", &actors),
         None,
@@ -146,18 +145,17 @@ fn a_drawn_node_binds_the_kinematic_actor_of_its_files_name() {
     assert_eq!(bound_actor("DoorHigh", &actors), None);
     let numbered = [KinematicNode {
         actor: "Leaf2.0".to_owned(),
-        key: "leaf2.0".to_owned(),
     }];
     assert_eq!(
         bound_actor("Leaf1.0", &numbered),
-        Some("leaf2.0"),
+        Some("Leaf2.0"),
         "0x008399BA's loose digit"
     );
 }
 
 /// The kitchen door's one shape, `CollisionBox01`, hangs under its leaf node `DoorLow` in a kinematic cobj
 /// (`MMHNodeCollisionObjType` 1): the scene keeps the node by the `.phy`'s name, which the drawn model's node
-/// binds to, and by its lower-case key.
+/// binds to.
 #[test]
 fn the_kitchen_doors_leaf_is_kept_by_its_files_node_name() {
     let Some(install) = crate::test_support::install() else {
@@ -168,10 +166,9 @@ fn the_kitchen_doors_leaf_is_kept_by_its_files_node_name() {
     let prop = add(&g, 7, &phy, &mmh, [0.0; 3], true);
     let leaf = KinematicNode {
         actor: "DoorLow".to_owned(),
-        key: "doorlow".to_owned(),
     };
     assert_eq!(g.kinematic_nodes(prop), [leaf]);
-    assert_eq!(bound_actor("DoorLow", &g.kinematic_nodes(prop)), Some("doorlow"));
+    assert_eq!(bound_actor("DoorLow", &g.kinematic_nodes(prop)), Some("DoorLow"));
 }
 
 /// #580: the estate's kitchen door, a door to the tables (placeable_types' BaseType 1) whose byte the world was not
@@ -192,7 +189,7 @@ fn the_kitchen_door_opened_lets_the_walker_through_its_doorway() {
     let mut walk = |state: i32| {
         w.placeable_mut(id).unwrap().load(state);
         let data = InstallData::new(&install, None);
-        let shapes = shapes_now(&w, &data, &install, id, appearance).expect("its shapes");
+        let shapes = shapes_now(&w, &data, id, appearance).expect("its shapes");
         let ground = Ground::read(&install, &area.layout);
         let turn = Quat::from_rotation_z(facing.to_radians()).to_array();
         let prop = ground

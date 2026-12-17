@@ -31,7 +31,7 @@ use crate::world::game::Data;
 const DEFAULT_MATERIAL_RULE: i32 = 1;
 /// The share of its counted cost an ammunition item keeps: the double at 0x00B1C4D8, read by the `FMUL`s at 0x00755609
 /// and 0x00755628. Arrows are sold by the stack, so each one is worth a third of what its properties make it.
-const AMMUNITION_SHARE: f64 = 0.33;
+const AMMUNITION_SHARE: f32 = 0.33;
 /// The least an ammunition item with a positive count is worth (0x00755642).
 const LEAST_AMMUNITION_COST: i32 = 1;
 
@@ -49,9 +49,8 @@ pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) 
             value = value.saturating_add(itemprps::base_cost(tables, id).saturating_mul(power));
         }
         if bitm_base::type_(tables, i.base_item) == TYPE_AMMO && value > 0 {
-            // `FILD` the count, `FMUL qword`, `_ftol` (0x00755605 to 0x0075560F): the product is the double's, cut toward
-            // 0.
-            value = ((f64::from(value) * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
+            // FMUL at 0x00755609 rounds the product to 24 bits before truncation.
+            value = ((value as f32 * AMMUNITION_SHARE) as i32).max(LEAST_AMMUNITION_COST);
         }
     }
     let runes = i

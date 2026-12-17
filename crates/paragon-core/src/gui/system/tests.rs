@@ -1,93 +1,35 @@
 /// The travel state on the way to the destination, as the interface reads it.
 const TO_DESTINATION: u8 = 2;
 
-use super::attributes::{
-    ARGUMENT_SEPARATOR, DECODE_STRING_FIRST_UNSTORED, DECODE_STRING_REPLACEMENT, GUI_EXTERNAL_GET_VALUE_ARGS,
-    SET_VALUE_UNICODE_END,
-};
-use super::movies::{
-    GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_MAX_TIME_SCALE, MOVIES_UNDER_POINT_HIT_TEST, gui_movie_set_time_scale,
-};
-use super::objects::{FIRST_PREREQ_OF_STEPS, FS_COMMAND_NO_NUMBER, FS_COMMAND_NO_OBJECT, object_and_number};
-use super::scenes::{
-    GUI_INVENTORY, GUI_LEVEL_UP, GUI_TACTICS, TRAINING_GUI_INVENTORY_OPENED, TRAINING_GUI_LEVELUP_OPENED,
-    TRAINING_GUI_TACTICS_OPENED,
-};
-use super::tables::MISSING_TABLE_COUNT;
+use super::movies::gui_movie_set_time_scale;
+use super::objects::object_and_number;
 use super::*;
 use crate::math::Vec3;
 
-/// `MoviesUnderPoint` 0x00515560: an active movie whose view hits at the point is appended (0x0051564C).
+/// MoviesUnderPoint (0x00515560) asks each active view once, in order, for visible shapes
+/// (3). Hits append to the caller's list, preserving any earlier entries.
 #[test]
-fn movies_under_point_answers_an_active_movie_that_hits() {
-    let mut out = Vec::new();
-    movies_under_point((10, 20), &[true], &mut out, |_, _, _| true);
-    assert_eq!(out, vec![0]);
-}
-
-/// An inactive movie (+0x28 clear, the JZ at 0x005155E6) is neither asked nor answered.
-#[test]
-fn movies_under_point_never_asks_an_inactive_movie() {
-    let mut out = Vec::new();
-    let mut asked = Vec::new();
-    movies_under_point((10, 20), &[false, true, false], &mut out, |i, _, _| {
-        asked.push(i);
-        true
-    });
-    assert_eq!(asked, vec![1]);
-    assert_eq!(out, vec![1]);
-}
-
-/// An active movie whose view misses the point is left out (0x0051563F).
-#[test]
-fn movies_under_point_leaves_out_an_active_movie_that_misses() {
-    let mut out = Vec::new();
-    movies_under_point((10, 20), &[true, true, true], &mut out, |i, _, _| i != 1);
-    assert_eq!(out, vec![0, 2]);
-}
-
-/// One walk of the set (Begin 0x005155A4, Next 0x00515659): each movie is asked once, in the set's order.
-#[test]
-fn movies_under_point_asks_each_movie_once_in_order() {
-    let mut out = Vec::new();
-    let mut asked = Vec::new();
-    movies_under_point((0, 0), &[true; 4], &mut out, |i, _, _| {
-        asked.push(i);
-        true
-    });
-    assert_eq!(asked, vec![0, 1, 2, 3]);
-    assert_eq!(out, vec![0, 1, 2, 3]);
-}
-
-/// The view is asked at the point as given (0x005155F4-0x00515610), for visible shapes (the PUSH 0x3 at
-/// 0x00515603).
-#[test]
-fn movies_under_point_asks_at_the_point_for_visible_shapes() {
-    let mut out = Vec::new();
-    let mut seen = Vec::new();
-    movies_under_point((-5, 37), &[true, true], &mut out, |i, p, kind| {
-        seen.push((i, p, kind));
-        false
-    });
-    assert_eq!(
-        seen,
-        vec![
-            (0, (-5, 37), MOVIES_UNDER_POINT_HIT_TEST),
-            (1, (-5, 37), MOVIES_UNDER_POINT_HIT_TEST)
-        ]
-    );
-    assert_eq!(MOVIES_UNDER_POINT_HIT_TEST, 3);
-    assert!(out.is_empty());
-}
-
-/// The answer is appended to, never cleared (push_back only); with no movie it is left as it was (0x005155AF).
-#[test]
-fn movies_under_point_appends_and_with_no_movie_adds_nothing() {
-    let mut out = vec![7];
-    movies_under_point((1, 1), &[], &mut out, |_, _, _| true);
-    assert_eq!(out, vec![7]);
-    movies_under_point((1, 1), &[false, true], &mut out, |_, _, _| true);
-    assert_eq!(out, vec![7, 1]);
+fn movies_under_point_checks_only_active_views_and_appends_hits_in_order() {
+    for (point, active, hits, asked, appended) in [
+        ((10, 20), &[true][..], &[0][..], &[0][..], &[0][..]),
+        ((10, 20), &[false, true, false], &[0, 1, 2], &[1], &[1]),
+        ((10, 20), &[true; 3], &[0, 2], &[0, 1, 2], &[0, 2]),
+        ((0, 0), &[true; 4], &[0, 1, 2, 3], &[0, 1, 2, 3], &[0, 1, 2, 3]),
+        ((-5, 37), &[true; 2], &[], &[0, 1], &[]),
+        ((1, 1), &[], &[], &[], &[]),
+        ((1, 1), &[false, true], &[0, 1], &[1], &[1]),
+    ] {
+        let mut seen = Vec::new();
+        let mut out = vec![7];
+        movies_under_point(point, active, &mut out, |i, at, kind| {
+            assert_eq!((at, kind), (point, 3));
+            seen.push(i);
+            hits.contains(&i)
+        });
+        assert_eq!(seen, asked, "{active:?}");
+        assert_eq!(out.first(), Some(&7));
+        assert_eq!(&out[1..], appended, "{active:?}");
+    }
 }
 
 /// `PickUnderCursor` (0x0070EC46-0x0070EC88): the one selected member is passed over only while the camera is not
@@ -225,7 +167,7 @@ impl crate::scripting::events::Scripts for Recorder {
         };
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value;
-        if name != MODULE_SCRIPT && name != crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT {
+        if name != MODULE_SCRIPT && name != "genev_tutorial" {
             return None;
         }
         let action = |command, args| Op::Action { command, args };
@@ -267,11 +209,11 @@ fn scene_world(training: Option<i32>) -> crate::world::World {
     crate::game::party::selection::set_selection(&mut w, hero, false);
     if let Some(kind) = training {
         w.interface_mut().training_mode = 2;
-        w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
             step: 1,
             kind,
-            event: None,
-        });
+            event: 0,
+        };
     }
     w
 }
@@ -285,17 +227,21 @@ fn show_scene(w: &mut crate::world::World, scene: i32, container: bool) -> Vec<S
     f.game.take_printed()
 }
 
-/// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator and target.
+/// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator, no target (0x0060B023).
 fn opened_lines(w: &crate::world::World, int0: i32) -> Vec<String> {
-    let module = w.module().to_string();
-    vec![GUI_OPENED.to_string(), int0.to_string(), module.clone(), module]
+    vec![
+        "84".to_owned(),
+        int0.to_string(),
+        w.module().to_string(),
+        "-1".to_owned(),
+    ]
 }
 
 /// 0x0060AEB0: scene -1 is no scene (`CMP EBP,-1`, `JZ 0x0060b169` at 0x0060AEF2): nothing is raised, not even a
 /// training event a step waits for.
 #[test]
 fn show_scene_of_no_scene_does_nothing() {
-    let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
+    let mut w = scene_world(Some(1063));
     assert!(show_scene(&mut w, -1, false).is_empty());
     assert!(w.interface().gui_shown.is_empty());
 }
@@ -304,13 +250,13 @@ fn show_scene_of_no_scene_does_nothing() {
 /// GUI_OPENED nor its training event. Once it is hidden, its next showing raises both again.
 #[test]
 fn show_scene_raises_nothing_for_a_scene_already_shown() {
-    let mut w = scene_world(Some(TRAINING_GUI_TACTICS_OPENED));
-    let first = show_scene(&mut w, GUI_TACTICS, false);
-    assert_eq!(&first[..4], opened_lines(&w, GUI_TACTICS).as_slice());
+    let mut w = scene_world(Some(1061));
+    let first = show_scene(&mut w, 23, false);
+    assert_eq!(&first[..4], opened_lines(&w, 23).as_slice());
     assert_eq!(first.len(), 8, "GUI_OPENED and the training event: {first:?}");
-    assert!(show_scene(&mut w, GUI_TACTICS, false).is_empty());
-    gui_closed(&mut w, GUI_TACTICS);
-    let again = show_scene(&mut w, GUI_TACTICS, false);
+    assert!(show_scene(&mut w, 23, false).is_empty());
+    gui_closed(&mut w, 23);
+    let again = show_scene(&mut w, 23, false);
     assert_eq!(again, first);
 }
 
@@ -323,10 +269,7 @@ fn show_scene_raises_gui_opened_on_the_module_with_the_scenes_id() {
     let queued = w.queue_len();
     assert_eq!(show_scene(&mut w, 22, false), opened_lines(&w, 22));
     assert_eq!(w.queue_len(), queued, "delivered inside the call, not queued");
-    assert_eq!(
-        show_scene(&mut w, GUI_INVENTORY, false),
-        opened_lines(&w, GUI_INVENTORY)
-    );
+    assert_eq!(show_scene(&mut w, 8, false), opened_lines(&w, 8));
 }
 
 /// 0x0060AEB0: the inventory (8) as a container's view (its byte +0x22C, 0x0060B039) sends int 0 = 2 (`PUSH 0x2` at
@@ -334,7 +277,7 @@ fn show_scene_raises_gui_opened_on_the_module_with_the_scenes_id() {
 #[test]
 fn show_scene_of_a_containers_inventory_sends_2() {
     let mut w = scene_world(None);
-    assert_eq!(show_scene(&mut w, GUI_INVENTORY, true), opened_lines(&w, 2));
+    assert_eq!(show_scene(&mut w, 8, true), opened_lines(&w, 2));
     let mut w = scene_world(None);
     assert_eq!(show_scene(&mut w, 22, true), opened_lines(&w, 22));
 }
@@ -345,11 +288,7 @@ fn show_scene_of_a_containers_inventory_sends_2() {
 /// its int 0 is the training mode.
 #[test]
 fn show_scene_sends_the_scenes_training_event_after_gui_opened() {
-    for (scene, kind) in [
-        (GUI_INVENTORY, TRAINING_GUI_INVENTORY_OPENED),
-        (GUI_LEVEL_UP, TRAINING_GUI_LEVELUP_OPENED),
-        (GUI_TACTICS, TRAINING_GUI_TACTICS_OPENED),
-    ] {
+    for (scene, kind) in [(8, 1063), (46, 1062), (23, 1061)] {
         let mut w = scene_world(Some(kind));
         let hero = w.hero().to_string();
         let mut expected = opened_lines(&w, scene);
@@ -362,19 +301,15 @@ fn show_scene_sends_the_scenes_training_event_after_gui_opened() {
 /// at 0x0060B086), even to a step waiting for the inventory's.
 #[test]
 fn show_scene_of_a_containers_inventory_sends_no_training_event() {
-    let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
-    assert_eq!(show_scene(&mut w, GUI_INVENTORY, true), opened_lines(&w, 2));
+    let mut w = scene_world(Some(1063));
+    assert_eq!(show_scene(&mut w, 8, true), opened_lines(&w, 2));
 }
 
 /// 0x0060AEB0: any scene but 8, 46 and 23 raises GUI_OPENED alone (`CMP EBP,0x17`, `JNZ 0x0060b165` at 0x0060B124),
 /// whichever training event a step waits for.
 #[test]
 fn show_scene_of_another_scene_sends_no_training_event() {
-    for kind in [
-        TRAINING_GUI_INVENTORY_OPENED,
-        TRAINING_GUI_LEVELUP_OPENED,
-        TRAINING_GUI_TACTICS_OPENED,
-    ] {
+    for kind in [1063, 1062, 1061] {
         for scene in [0, 9, 22, 32] {
             let mut w = scene_world(Some(kind));
             assert_eq!(
@@ -402,39 +337,78 @@ fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
     assert!(!keeps_world_map_up(true, false, 0));
 }
 
-/// `UseWorldMapAsScreen` 0x006C6060 clears GameModeGUI's +0x95 (0x006C60A8) only when it answers 1: then the GUI
-/// mode's leave (0x007188C0) pops no screen and the travel's map stays up. When it answers 0, +0x95 stays set and
-/// the leave pops every screen, the world map included ([`crate::interface::tree::Tree::pop_full_screens`]).
+/// GameModeGUI::Leave (0x007188C0) pops the stack unless UseWorldMapAsScreen (0x006C6060)
+/// keeps the visible map through an area transition. Exercise the host's actual leave path: the leave's pop is told
+/// ([`crate::gui::PopAllFullScreens`]) and the host carries it out on the screens (`pop_full_screens_on_leave`).
 #[test]
-fn use_world_map_as_screen_keeps_the_map_up_through_the_leave_only_when_it_answers_1() {
-    use crate::gui::full_screen::Screen;
-    use crate::gui::tree::Tree;
-    for (shown, state, kept) in [
-        (true, TO_DESTINATION, true),
-        (true, 0, false),
-        (false, TO_DESTINATION, false),
+fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
+    use crate::gui::GameMode;
+    use crate::gui::full_screen::{GuiModeFollow, Screen};
+    use crate::gui::tree::{IN_GAME, Tree};
+    for (screen, travelling, kind, kept) in [
+        (Screen::WorldMap, true, 7, true),
+        (Screen::WorldMap, false, 7, false),
+        (Screen::Inventory, true, 7, false),
+        (Screen::WorldMap, true, 3, false),
     ] {
-        let mut t = Tree { ..Tree::default() };
-        t.full_screens.show_and_push(Screen::WorldMap);
-        // The leave, behind +0x95.
-        if !keeps_world_map_up(true, shown, state) {
+        let mut w = crate::world::World::default();
+        w.ask_and_take(GameMode::Explore, true);
+        let mut t = Tree {
+            front_end: IN_GAME,
+            ..Default::default()
+        };
+        t.full_screens.show_and_push(screen);
+        // The host's scene sync records the scene shown in the rules' world, which `UseWorldMapAsScreen` reads.
+        w.interface_mut().gui_shown.insert(screen.id());
+        let mut follow = GuiModeFollow::default();
+        t.follow_gui_mode(&mut w, &mut follow);
+        w.tick(0.0);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
+        t.follow_gui_mode(&mut w, &mut follow);
+        if travelling {
+            w.world_map_complete_random_encounter();
+        }
+        // AcceptData (0x006C6D90) sets the kind from the actual request.
+        if kind == 3 {
+            w.ask_save(crate::save::ask::SaveAsked {
+                kind: crate::save::ask::SaveKind::Manual,
+                slot: 1,
+                description: String::new(),
+            });
+        } else {
+            w.ask_area_transition("area", "wp", 7);
+        }
+        w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+        assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
+        assert_eq!(w.interface().loading_kind, kind);
+        for _ in w.take_told::<crate::gui::PopAllFullScreens>() {
             t.pop_full_screens();
         }
-        assert_eq!(t.up(Screen::WorldMap), kept, "shown {shown}, state {state}");
+        t.follow_gui_mode(&mut w, &mut follow);
+        assert_eq!(t.up(screen), kept, "{screen:?} {travelling} {kind}");
     }
 }
 
 /// `UseWorldMapAsScreen` 0x006C6060 makes the world map the load's screen (`SetScreen(0x10)` at 0x006C60B3) only
-/// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own
-/// screen.
+/// with its scene up and a travel state that is not 0 when the kind is set, and only for a kind that calls it. A state
+/// of 0 leaves the load its own screen.
 #[test]
 fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
     let mut w = crate::world::World::default();
+    w.interface_mut()
+        .gui_shown
+        .insert(crate::gui::full_screen::Screen::WorldMap.id());
     w.set_load_kind(7);
     assert!(!w.loading_screen_is_world_map(), "no travel: the load's own screen");
     w.world_map_complete_random_encounter();
+    assert!(
+        !w.loading_screen_is_world_map(),
+        "a journey after the kind changes nothing"
+    );
+    w.set_load_kind(7);
     assert!(w.loading_screen_is_world_map());
     w.world_map_start_travelling("ran270ar", "start", None);
+    w.set_load_kind(7);
     assert!(w.loading_screen_is_world_map(), "any state but 0");
 }
 
@@ -504,70 +478,122 @@ fn get_current_module_name_answers_a_copy() {
     );
 }
 
-/// 0x00521320: "<table> <row ID> <column name>", the cell by the row's ID and the column's name as it stands.
+/// 0x00520870 asks GetCellTypeByIndices and the matching typed getter by row and column
+/// position. GetM2DAValue (0x00520AD0) instead uses a row ID and column hash.
 #[test]
-fn get_2da_value_by_column_name_0x00521320_reads_table_row_and_name() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByColumnName", "109 3 Label").unwrap();
-    assert_eq!(
-        ask,
-        CellAsk {
-            table: 109,
-            row: 3,
-            row_is_index: false,
-            column: CellColumn::Name("Label"),
-            typed: false
-        }
-    );
+fn get_m2da_value_by_index_uses_a_column_position() {
+    for (args, column) in [("89 2 5", 5), ("89 2 3735928559", 0xDEAD_BEEF)] {
+        assert_eq!(
+            gui_fs_command_cell_ask("GetM2DAValueByIndex", args),
+            Some(CellAsk {
+                table: 89,
+                row: 2,
+                row_is_index: true,
+                column: CellColumn::Place(column),
+                typed: true,
+            })
+        );
+    }
 }
 
-/// 0x00521120: a numeric column word is a name all the same, hashed as the others are.
+/// 2DA commands distinguish row IDs from positions and column names from hashes or indices.
+/// Even a numeric word is a name for Get2DAValueByRowIndexColumnName.
 #[test]
-fn get_2da_value_by_row_index_column_name_0x00521120_takes_a_number_as_a_name() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByRowIndexColumnName", "109 0 12").unwrap();
-    assert_eq!(ask.column, CellColumn::Name("12"));
-    assert!(ask.row_is_index && !ask.typed);
+fn cell_requests_distinguish_names_hashes_and_indices() {
+    use CellColumn::{Hash, Name, Place};
+    for (command, args, table, row, row_is_index, column, typed) in [
+        // 0x00521320, 0x00521120, 0x00520F80
+        (
+            "Get2DAValueByColumnName",
+            "109 3 Label",
+            109,
+            3,
+            false,
+            Name("Label"),
+            false,
+        ),
+        (
+            "Get2DAValueByRowIndexColumnName",
+            "109 0 12",
+            109,
+            0,
+            true,
+            Name("12"),
+            false,
+        ),
+        (
+            "Get2DAValueByRowIndexColumnHash",
+            "109 3 12",
+            109,
+            3,
+            true,
+            Hash(12),
+            false,
+        ),
+        // 0x00520AD0 and 0x00520D30 use the same row ID and unsigned hash but return different types.
+        ("GetM2DAValue", "89 7 3735928559", 89, 7, false, Hash(0xDEAD_BEEF), true),
+        ("GetM2DAValue", "89 2 5", 89, 2, false, Hash(5), true),
+        ("GetM2DAValue", "89 2 12", 89, 2, false, Hash(12), true),
+        ("Get2DAValue", "89 2 12", 89, 2, false, Hash(12), false),
+        (
+            "Get2DAValue",
+            "  109\t-3 3735928559",
+            109,
+            -3,
+            false,
+            Hash(0xDEAD_BEEF),
+            false,
+        ),
+        ("Get2DAValue", "109 3 5x", 109, 3, false, Hash(5), false),
+        // 0x005215D0 reads the last number as an unsigned column position.
+        ("Get2DAValueByIndex", "  109\t4 3", 109, 4, true, Place(3), false),
+        ("Get2DAValueByIndex", "109 4 3x", 109, 4, true, Place(3), false),
+        ("Get2DAValueByIndex", "109 4 -1", 109, 4, true, Place(u32::MAX), false),
+        ("Get2DAValueByIndex", "89 2 5", 89, 2, true, Place(5), false),
+    ] {
+        assert_eq!(
+            gui_fs_command_cell_ask(command, args),
+            Some(CellAsk {
+                table,
+                row,
+                row_is_index,
+                column,
+                typed,
+            }),
+            "{command} {args:?}"
+        );
+    }
 }
 
-/// 0x00520870: the M2DA form's third number is the column's hash, not its place, and the cell is typed.
+/// Failed stream reads leave this field and all later fields at their presets
+/// (0x00520AD0, 0x00520D30, 0x00520F80, 0x00521320, 0x005215D0).
 #[test]
-fn get_m2da_value_by_index_0x00520870_reads_a_column_hash() {
-    let ask = gui_fs_command_cell_ask("GetM2DAValueByIndex", "89 2 3735928559").unwrap();
-    assert_eq!(
-        ask,
-        CellAsk {
-            table: 89,
-            row: 2,
-            row_is_index: true,
-            column: CellColumn::Hash(0xDEAD_BEEF),
-            typed: true
-        }
-    );
-}
-
-/// 0x00520AD0: "<table> <row ID> <column hash>": an int, an int and an unsigned int (0x00520B66, 0x00520B78,
-/// 0x00520B8A); a hash past i32 is read whole, and the cell is typed. What the stream does not give stays its
-/// preset 0 (0x00520B62, 0x00520B74, 0x00520B86), and after a failed read nothing more is read.
-#[test]
-fn get_m2da_value_0x00520ad0_reads_table_row_and_hash() {
-    let ask = gui_fs_command_cell_ask("GetM2DAValue", "89 7 3735928559").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (89, 7, CellColumn::Hash(0xDEAD_BEEF)));
-    assert!(ask.typed);
-    let ask = gui_fs_command_cell_ask("GetM2DAValue", "89").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (89, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("GetM2DAValue", "89 x 5").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (89, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("GetM2DAValue", "").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
-}
-
-/// 0x00520AD0: the row is the row's ID, not its place among the rows (unlike `GetM2DAValueByIndex` 0x00520870).
-#[test]
-fn get_m2da_value_0x00520ad0_takes_the_row_as_an_id() {
-    let by_id = gui_fs_command_cell_ask("GetM2DAValue", "89 2 5").unwrap();
-    let by_index = gui_fs_command_cell_ask("GetM2DAValueByIndex", "89 2 5").unwrap();
-    assert!(!by_id.row_is_index);
-    assert!(by_index.row_is_index);
-    assert_eq!(by_id.row, 2);
+fn incomplete_cell_requests_stop_at_the_first_failed_read() {
+    use CellColumn::{Hash, Name, Place};
+    for (command, args, table, row, column) in [
+        ("GetM2DAValue", "89", 89, 0, Hash(0)),
+        ("GetM2DAValue", "89 x 5", 89, 0, Hash(0)),
+        ("GetM2DAValue", "", 0, 0, Hash(0)),
+        ("Get2DAValueByRowIndexColumnHash", "109", 109, 0, Hash(0)),
+        ("Get2DAValueByColumnName", "x 3 Label", 0, 0, Name("")),
+        ("Get2DAValue", "x 3 5", 0, 0, Hash(0)),
+        ("Get2DAValue", "109 x 5", 109, 0, Hash(0)),
+        ("Get2DAValue", "109", 109, 0, Hash(0)),
+        ("Get2DAValue", "", 0, 0, Hash(0)),
+        ("Get2DAValueByIndex", "x 4 3", 0, 0, Place(0)),
+        ("Get2DAValueByIndex", "109 x 3", 109, 0, Place(0)),
+        ("Get2DAValueByIndex", "109 4", 109, 4, Place(0)),
+        ("Get2DAValueByIndex", "109 4 Label", 109, 4, Place(0)),
+        ("Get2DAValueByIndex", "", 0, 0, Place(0)),
+    ] {
+        let ask = gui_fs_command_cell_ask(command, args).unwrap();
+        assert_eq!(
+            (ask.table, ask.row, ask.column),
+            (table, row, column),
+            "{command} {args:?}"
+        );
+    }
+    assert_eq!(gui_fs_command_cell_ask("GetNum2DARows", "1 2 3"), None);
 }
 
 /// 0x00520AD0: no table (the JZ at 0x00520BC6) or no cell of a known type (the type left -1, 0x00520BE2) answers
@@ -588,7 +614,10 @@ fn get_m2da_value_0x00520ad0_answers_a_cell_by_its_columns_type() {
     assert_eq!(answer(M2daCell::Int(42)), M2daValue::Number(42.0));
     assert_eq!(answer(M2daCell::Int(-3)), M2daValue::Number(-3.0));
     assert_eq!(answer(M2daCell::Float(1.5)), M2daValue::Number(1.5));
-    assert_eq!(answer(M2daCell::Float(0.1)), M2daValue::Number(f64::from(0.1f32)));
+    assert_eq!(
+        answer(M2daCell::Float(0.1)),
+        M2daValue::Number(0.100_000_001_490_116_12)
+    );
     assert_ne!(answer(M2daCell::Float(0.1)), M2daValue::Number(0.1));
     assert_eq!(answer(M2daCell::Bool(true)), M2daValue::Bool(true));
     assert_eq!(answer(M2daCell::Bool(false)), M2daValue::Bool(false));
@@ -598,89 +627,6 @@ fn get_m2da_value_0x00520ad0_answers_a_cell_by_its_columns_type() {
     );
     assert_eq!(answer(M2daCell::Text("12")), M2daValue::String("12".to_owned()));
     assert_eq!(answer(M2daCell::Text("")), M2daValue::String(String::new()));
-}
-
-/// 0x00520F80: what the stream does not give is its preset 0, and after a failed read nothing more is read.
-#[test]
-fn get_2da_value_by_row_index_column_hash_0x00520f80_reads_missing_values_as_zero() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByRowIndexColumnHash", "109").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByColumnName", "x 3 Label").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Name("")));
-    assert_eq!(gui_fs_command_cell_ask("GetNum2DARows", "1 2 3"), None);
-}
-
-/// 0x00520D30: "<table> <row ID> <column hash>": an int, an int and an unsigned int in turn (0x00520DC6,
-/// 0x00520DD8, 0x00520DEA), blanks skipped, each number ending at the first non-digit; a hash past i32 is read
-/// whole.
-#[test]
-fn get_2da_value_0x00520d30_reads_table_row_and_hash() {
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "  109\t-3 3735928559").unwrap();
-    assert_eq!(
-        (ask.table, ask.row, ask.column),
-        (109, -3, CellColumn::Hash(0xDEAD_BEEF))
-    );
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "109 3 5x").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 3, CellColumn::Hash(5)));
-}
-
-/// 0x00520D30: what the stream does not give stays its preset 0 (0x00520DC2, 0x00520DD4, 0x00520DE6), and after a
-/// failed read nothing more is read.
-#[test]
-fn get_2da_value_0x00520d30_reads_missing_values_as_zero() {
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "x 3 5").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "109 x 5").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "109").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Hash(0)));
-}
-
-/// 0x005215D0: "<table> <row index> <column index>": an int, an int and an unsigned int in turn (0x00521665,
-/// 0x00521677, 0x00521689), blanks skipped, each number ending at the first non-digit.
-#[test]
-fn get_2da_value_by_index_0x005215d0_reads_table_row_and_column() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "  109\t4 3").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 4, CellColumn::Place(3)));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4 3x").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 4, CellColumn::Place(3)));
-}
-
-/// 0x005215D0: each value is 0 before its read (0x00521661, 0x00521673, 0x00521685) and stays 0 where the stream
-/// gives none; after a failed read nothing more is read.
-#[test]
-fn get_2da_value_by_index_0x005215d0_reads_missing_values_as_zero() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "x 4 3").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Place(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 x 3").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Place(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (109, 4, CellColumn::Place(0)));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "").unwrap();
-    assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Place(0)));
-}
-
-/// 0x005215D0: the column is read as an unsigned int (0x00521689), never a name: a word leaves it at its 0; and a
-/// negative column is the unsigned read's wrap (`operator>>(unsigned int&)` 0x00454190).
-#[test]
-fn get_2da_value_by_index_0x005215d0_reads_the_column_as_unsigned_never_a_name() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4 Label").unwrap();
-    assert_eq!(ask.column, CellColumn::Place(0));
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "109 4 -1").unwrap();
-    assert_eq!(ask.column, CellColumn::Place(u32::MAX));
-}
-
-/// 0x005215D0: the row and the column are both places (`Gui_Get2DACellAsString` 0x0051C580 at 0x005216CC), the
-/// answer text, not a typed value.
-#[test]
-fn get_2da_value_by_index_0x005215d0_takes_row_and_column_as_places() {
-    let ask = gui_fs_command_cell_ask("Get2DAValueByIndex", "89 2 5").unwrap();
-    assert!(ask.row_is_index);
-    assert_eq!(ask.row, 2);
-    assert_eq!(ask.column, CellColumn::Place(5));
-    assert!(!ask.typed);
 }
 
 /// 0x005215D0 and 0x00520D30 write the cell by its column's type (`Gui_Get2DACellAsString` 0x0051C580): an int in
@@ -702,27 +648,6 @@ fn get_2da_value_writes_the_cell_by_its_columns_type() {
     assert_eq!(write((None, Some(""), false)), "");
     assert_eq!(write((None, None, false)), "");
     assert_eq!(gui_fs_command_get_2da_value(None), "");
-}
-
-/// 0x00520D30: the row is the row's ID (slot +0x50 by ID, 0x00520E3E), not its place, and the column a hash, not a
-/// name.
-#[test]
-fn get_2da_value_0x00520d30_takes_the_row_as_an_id_and_the_column_as_a_hash() {
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "89 2 12").unwrap();
-    assert!(!ask.row_is_index);
-    assert_eq!(ask.row, 2);
-    assert_eq!(ask.column, CellColumn::Hash(12));
-}
-
-/// 0x00520D30: the answer is always a string (type 5 at 0x00520F24): the form is untyped, unlike `GetM2DAValue`
-/// 0x00520AD0, which takes the same argument and answers null with no cell.
-#[test]
-fn get_2da_value_0x00520d30_always_answers_a_string() {
-    let ask = gui_fs_command_cell_ask("Get2DAValue", "89 2 12").unwrap();
-    assert!(!ask.typed);
-    let m2da = gui_fs_command_cell_ask("GetM2DAValue", "89 2 12").unwrap();
-    assert!(m2da.typed);
-    assert_eq!(gui_fs_command_get_2da_value(None), String::new());
 }
 
 /// A creature holding talent [`HELD`] and running it as its one modal ability.
@@ -777,27 +702,21 @@ fn is_modal_ability_active_0x00716250_asks_the_creature_of_its_ability() {
 /// 0xFFFFFFFF, and ability 0.
 #[test]
 fn object_and_number_0x00716250_reads_missing_numbers_as_preset() {
-    assert_eq!(object_and_number("7"), (7, FS_COMMAND_NO_NUMBER));
-    assert_eq!(object_and_number("x 5"), (FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER));
+    assert_eq!(object_and_number("7"), (7, 0));
+    assert_eq!(object_and_number("x 5"), (u32::MAX, 0));
 }
 
-/// GoToGuiWithFollower 0x0060B430: a follower of the pool is the next GUI mode's, and its scene is shown; the
-/// movie's number is the creature's id.
+/// GoToGuiWithFollower (0x0060B430) opens the requested scene only for a creature of the party pool.
 #[test]
-fn go_to_gui_with_follower_0x0060b430_takes_a_follower_of_the_pool() {
-    assert_eq!(go_to_gui_with_follower("Inventory 7", &[3, 7]), Some(("Inventory", 7)));
-    assert_eq!(
-        go_to_gui_with_follower("CharacterRecord 3.0", &[3, 7]),
-        Some(("CharacterRecord", 3))
-    );
-}
-
-/// GoToGuiWithFollower 0x0060B430: a creature outside the pool (0x0060B46C) does nothing, the scene not shown
-/// either; a text with no creature is nothing to do.
-#[test]
-fn go_to_gui_with_follower_0x0060b430_does_nothing_outside_the_pool() {
-    assert_eq!(go_to_gui_with_follower("Inventory 9", &[3, 7]), None);
-    assert_eq!(go_to_gui_with_follower("Inventory", &[3, 7]), None);
+fn go_to_gui_with_follower_requires_a_pool_member() {
+    for (args, expected) in [
+        ("Inventory 7", Some(("Inventory", 7))),
+        ("CharacterRecord 3.0", Some(("CharacterRecord", 3))),
+        ("Inventory 9", None),
+        ("Inventory", None),
+    ] {
+        assert_eq!(go_to_gui_with_follower(args, &[3, 7]), expected, "{args}");
+    }
 }
 
 /// A talk table of plain strings: id 7 is "Seven", id 0 is "Zero", id 255 is "Hex", id u32::MAX is "Max".
@@ -812,48 +731,43 @@ fn talk(id: u32) -> Option<String> {
     }
 }
 
-/// The id read, with the talk table's text for it.
-fn asked(args: &str) -> (Option<u32>, String) {
-    let mut id = None;
-    let text = gui_fs_command_get_tlk_string(args, |i| {
-        id = Some(i);
-        talk(i)
-    });
-    (id, text)
-}
-
-/// The exe cuts at the first space (0x0051EB42): only what is before it is the id; what follows changes nothing.
-/// With no space the whole argument is the id's text (substr(0, npos), 0x0051EB55).
+/// GetTlkString (0x0051EAE0) reads a base-zero unsigned ID before the first space, even
+/// when it finds no digits. A tab is not a separator. Each request does exactly one lookup.
 #[test]
-fn get_tlk_string_0x0051eae0_reads_the_id_before_the_first_space_or_the_whole_argument() {
-    assert_eq!(asked("7 fallback text"), (Some(7), "Seven".into()));
-    assert_eq!(asked("7 8"), (Some(7), "Seven".into()));
-    assert_eq!(asked(&format!("7{ARGUMENT_SEPARATOR}255 0")), (Some(7), "Seven".into()));
-    assert_eq!(asked("7 "), (Some(7), "Seven".into()));
-    assert_eq!(asked("7"), (Some(7), "Seven".into()));
-    assert_eq!(asked("255"), (Some(255), "Hex".into()));
-}
-
-/// The id is String::WideToLong's (wcstoul base 0, 0x0051EB64): blanks other than the space skipped, prefixes set
-/// the base, junk after the digits ignored, a minus wraps, overflow is u32::MAX. Only a space cuts: a tab does not.
-#[test]
-fn get_tlk_string_0x0051eae0_reads_the_id_as_wcstoul_base_0() {
-    assert_eq!(asked("\t7"), (Some(7), "Seven".into()));
-    assert_eq!(asked("0xff"), (Some(255), "Hex".into()));
-    assert_eq!(asked("0377"), (Some(255), "Hex".into()));
-    assert_eq!(asked("010"), (Some(8), "Eight".into()));
-    assert_eq!(asked("7abc"), (Some(7), "Seven".into()));
-    assert_eq!(asked("7\tthen"), (Some(7), "Seven".into()));
-    assert_eq!(asked("-1"), (Some(u32::MAX), "Max".into()));
-    assert_eq!(asked("99999999999"), (Some(u32::MAX), "Max".into()));
-}
-
-/// No digits before the space is id 0, still looked up: a leading space cuts an empty id.
-#[test]
-fn get_tlk_string_0x0051eae0_reads_no_digits_as_id_0() {
-    assert_eq!(asked(" 7"), (Some(0), "Zero".into()));
-    assert_eq!(asked(""), (Some(0), "Zero".into()));
-    assert_eq!(asked("abc 7"), (Some(0), "Zero".into()));
+fn get_tlk_string_looks_up_the_unsigned_id_before_the_first_space() {
+    for (args, id, expected) in [
+        ("7 fallback text", 7, "Seven"),
+        ("7 8", 7, "Seven"),
+        ("7 255 0", 7, "Seven"),
+        ("7 ", 7, "Seven"),
+        ("7", 7, "Seven"),
+        ("255", 255, "Hex"),
+        ("\t7", 7, "Seven"),
+        ("0xff", 255, "Hex"),
+        ("0377", 255, "Hex"),
+        ("010", 8, "Eight"),
+        ("7abc", 7, "Seven"),
+        ("7\tthen", 7, "Seven"),
+        ("-1", u32::MAX, "Max"),
+        ("99999999999", u32::MAX, "Max"),
+        (" 7", 0, "Zero"),
+        ("", 0, "Zero"),
+        ("abc 7", 0, "Zero"),
+        (" ", 0, "Zero"),
+        ("x", 0, "Zero"),
+        ("7 8 9", 7, "Seven"),
+        ("  ", 0, "Zero"),
+        ("-", 0, "Zero"),
+        ("0x", 0, "Zero"),
+    ] {
+        let mut asked = Vec::new();
+        let text = gui_fs_command_get_tlk_string(args, |i| {
+            asked.push(i);
+            talk(i)
+        });
+        assert_eq!(asked, [id], "{args:?}");
+        assert_eq!(text, expected, "{args:?}");
+    }
 }
 
 /// An id the table has answers its text (GetText 0x0051EBAE, resolved); an id the table lacks answers the empty
@@ -869,19 +783,6 @@ fn get_tlk_string_0x0051eae0_answers_the_tables_text_or_empty() {
     assert_eq!(gui_fs_command_get_tlk_string("12 Fallback", talk), "");
     assert_eq!(gui_fs_command_get_tlk_string("12", talk), "");
     assert_eq!(gui_fs_command_get_tlk_string("7 x", |_| None), "");
-}
-
-/// The answer is always made (type 5, 0x0051EBF3): the table is asked exactly once, whatever the argument.
-#[test]
-fn get_tlk_string_0x0051eae0_always_answers_after_one_lookup() {
-    for args in ["", " ", "x", "7", "7 8 9", "  ", "-", "0x"] {
-        let mut asks = 0;
-        let _text: String = gui_fs_command_get_tlk_string(args, |i| {
-            asks += 1;
-            talk(i)
-        });
-        assert_eq!(asks, 1, "{args:?}");
-    }
 }
 
 /// One string argument: the attribute the path names answers its number (slot +0x34, 0x0051D073), looked up by that
@@ -914,21 +815,24 @@ fn get_number_0x0051cfd0_answers_null_for_no_attribute_and_without_a_lookup_othe
     }
 }
 
-/// One string argument: the attribute the path names answers its text (slot +0x30, 0x0051ED12) as a string.
+/// GetValue (0x0051EC60) passes the whole path to Find and distinguishes empty and absent text.
 #[test]
-fn get_value_0x0051ec60_answers_the_named_attributes_text() {
-    let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Name"), |_| {
-        Some("Alistair".to_owned())
-    });
-    assert_eq!(answer.as_deref(), Some("Alistair"));
-}
-
-/// An attribute whose text is empty answers an empty string, not null: only a missing attribute (the pointer
-/// tested, 0x0051ECE0 to 0x0051ECEA) is null.
-#[test]
-fn get_value_0x0051ec60_answers_an_empty_text_as_an_empty_string() {
-    let answer = gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Name"), |_| Some(String::new()));
-    assert_eq!(answer.as_deref(), Some(""));
+fn get_value_returns_the_named_attributes_text_including_empty() {
+    for (path, value) in [
+        ("GUI.Name", Some("Alistair")),
+        ("GUI.Name", Some("")),
+        ("GUI.SelectedChar.Name", None),
+        (" GUI.Name ", None),
+        ("", None),
+    ] {
+        let mut asked = None;
+        let result = gui_external_get_value(1, Some(path), |p| {
+            asked = Some(p.to_owned());
+            value.map(str::to_owned)
+        });
+        assert_eq!(asked.as_deref(), Some(path));
+        assert_eq!(result.as_deref(), value, "{path:?}");
+    }
 }
 
 /// Null answers of `GetValue`: a path naming no attribute (`Find` null or `g_nullAttribute`,
@@ -936,16 +840,8 @@ fn get_value_0x0051ec60_answers_an_empty_text_as_an_empty_string() {
 /// that is not a string (0x0051EC9F), both without a lookup.
 #[test]
 fn get_value_0x0051ec60_answers_null_for_no_attribute_and_without_a_lookup_otherwise() {
-    assert_eq!(
-        gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some("GUI.Nothing"), |_| None),
-        None
-    );
-    for (count, path) in [
-        (0, None),
-        (GUI_EXTERNAL_GET_VALUE_ARGS + 1, Some("GUI.Name")),
-        (GUI_EXTERNAL_GET_VALUE_ARGS + 2, Some("GUI.Name")),
-        (GUI_EXTERNAL_GET_VALUE_ARGS, None),
-    ] {
+    assert_eq!(gui_external_get_value(1, Some("GUI.Nothing"), |_| None), None);
+    for (count, path) in [(0, None), (2, Some("GUI.Name")), (3, Some("GUI.Name")), (1, None)] {
         let mut looked = false;
         let answer = gui_external_get_value(count, path, |_| {
             looked = true;
@@ -953,19 +849,6 @@ fn get_value_0x0051ec60_answers_null_for_no_attribute_and_without_a_lookup_other
         });
         assert_eq!(answer, None, "count {count}, path {path:?}");
         assert!(!looked, "count {count}, path {path:?}");
-    }
-}
-
-/// The string is the token path given to `Find` (0x0051ECA8 to 0x0051ECC8) as it is: not trimmed or split.
-#[test]
-fn get_value_0x0051ec60_looks_up_the_whole_path_unchanged() {
-    for path in ["GUI.SelectedChar.Name", " GUI.Name ", ""] {
-        let mut asked = None;
-        gui_external_get_value(GUI_EXTERNAL_GET_VALUE_ARGS, Some(path), |p| {
-            asked = Some(p.to_owned());
-            None
-        });
-        assert_eq!(asked.as_deref(), Some(path));
     }
 }
 
@@ -1008,10 +891,7 @@ fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count_or_0_always_as
     assert_eq!(gui_fs_command_get_num_2da_rows("5", rows), 12.0);
     assert_eq!(gui_fs_command_get_num_2da_rows("6", rows), 0.0);
     assert_eq!(gui_fs_command_get_num_2da_rows("0x5", rows), 12.0);
-    assert_eq!(
-        gui_fs_command_get_num_2da_rows("7", |_| None),
-        f64::from(MISSING_TABLE_COUNT)
-    );
+    assert_eq!(gui_fs_command_get_num_2da_rows("7", |_| None), 0.0);
     assert_eq!(gui_fs_command_get_num_2da_rows("junk", |_| None), 0.0);
     let n: f64 = gui_fs_command_get_num_2da_rows("1", |_| Some(300));
     assert_eq!(n, 300.0);
@@ -1019,111 +899,78 @@ fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count_or_0_always_as
     assert_eq!(none, 0.0);
 }
 
-/// `GuiFSCommand::SetValue` 0x0051BD40 cuts at the first space (find of 0x20 from 0, 0x0051BD8D): the path before
-/// it, the value all of what follows (`substr(pos + 1)`, 0x0051BDB9), later spaces and all.
+/// Both SetValue (0x0051BD40) and SetValueUnicode (0x0051F6E0) split on the first space
+/// without trimming. When the separator is missing, npos + 1 wraps to zero.
 #[test]
-fn set_value_0x0051bd40_cuts_at_the_first_space() {
-    assert_eq!(gui_fs_command_set_value("GUI.X 1"), ("GUI.X", "1"));
-    assert_eq!(
-        gui_fs_command_set_value("GUI.Name Two Words "),
-        ("GUI.Name", "Two Words ")
-    );
-    assert_eq!(gui_fs_command_set_value("GUI.X  1"), ("GUI.X", " 1"));
-    let cut = format!("GUI.Y{ARGUMENT_SEPARATOR}2");
-    assert_eq!(gui_fs_command_set_value(&cut), ("GUI.Y", "2"));
-    // A tab is not the cut: with no space the whole argument is both.
-    assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
-}
-
-/// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its UTF-8 argument at the first space (`find(" ", 0, 1)`,
-/// 0x0051F76E): the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`,
-/// 0x0051F79C), later spaces and all. Nothing is trimmed: a leading space gives an empty path, a second space
-/// starts the value, a trailing one leaves it empty; a tab is not the cut. With no space find answers npos, the
-/// path is `substr(0, npos)` and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument; an empty
-/// argument gives both empty.
-#[test]
-fn set_value_unicode_0x0051f6e0_cuts_at_the_first_space() {
-    assert_eq!(gui_fs_command_set_value_unicode("GUI.X 1"), ("GUI.X", "1".into()));
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.Name Two Words "),
-        ("GUI.Name", "Two Words ".into())
-    );
-    assert_eq!(gui_fs_command_set_value_unicode("GUI.X  1"), ("GUI.X", " 1".into()));
-    assert_eq!(gui_fs_command_set_value_unicode(" GUI.X 1"), ("", "GUI.X 1".into()));
-    assert_eq!(gui_fs_command_set_value_unicode("GUI.X "), ("GUI.X", "".into()));
-    assert_eq!(gui_fs_command_set_value_unicode(" "), ("", "".into()));
-    let cut = format!("GUI.Y{ARGUMENT_SEPARATOR}2");
-    assert_eq!(gui_fs_command_set_value_unicode(&cut), ("GUI.Y", "2".into()));
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.X\t1"),
-        ("GUI.X\t1", "GUI.X\t1".into())
-    );
-    assert_eq!(gui_fs_command_set_value_unicode("GUI.X"), ("GUI.X", "GUI.X".into()));
-    assert_eq!(gui_fs_command_set_value_unicode(""), ("", "".into()));
+fn set_value_commands_split_at_the_first_space_without_trimming() {
+    for (args, path, value) in [
+        ("GUI.X 1", "GUI.X", "1"),
+        ("GUI.Name Two Words ", "GUI.Name", "Two Words "),
+        ("GUI.X  1", "GUI.X", " 1"),
+        ("GUI.Y 2", "GUI.Y", "2"),
+        (" GUI.X 1", "", "GUI.X 1"),
+        ("GUI.X ", "GUI.X", ""),
+        (" ", "", ""),
+        ("GUI.X\t1", "GUI.X\t1", "GUI.X\t1"),
+        ("GUI.X", "GUI.X", "GUI.X"),
+        ("", "", ""),
+    ] {
+        assert_eq!(gui_fs_command_set_value(args), (path, value), "{args:?}");
+        assert_eq!(
+            gui_fs_command_set_value_unicode(args),
+            (path.into(), value.into()),
+            "{args:?}"
+        );
+    }
 }
 
 /// 0x0051F6E0 reads its argument only up to the first NUL (the length loop at 0x0051F740, copied at 0x0051F751): a
 /// space after it is no cut, and nothing after it reaches the path or the value.
 #[test]
 fn set_value_unicode_0x0051f6e0_reads_up_to_the_first_nul() {
-    let args = format!("GUI.X 1{SET_VALUE_UNICODE_END}2");
-    assert_eq!(gui_fs_command_set_value_unicode(&args), ("GUI.X", "1".into()));
-    let args = format!("GUI.X{SET_VALUE_UNICODE_END} 2");
-    assert_eq!(gui_fs_command_set_value_unicode(&args), ("GUI.X", "GUI.X".into()));
-    let args = format!("{SET_VALUE_UNICODE_END}GUI.X 2");
-    assert_eq!(gui_fs_command_set_value_unicode(&args), ("", "".into()));
+    for (args, path, value) in [
+        ("GUI.X 1\x002", "GUI.X", "1"),
+        ("GUI.X\0 2", "GUI.X", "GUI.X"),
+        ("\0GUI.X 2", "", ""),
+    ] {
+        assert_eq!(
+            gui_fs_command_set_value_unicode(args),
+            (path.into(), value.into()),
+            "{args:?}"
+        );
+    }
 }
 
-/// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (`DecodeString` 0x0090ED00 at 0x0051F811): a
-/// multi-byte character is never split, a no-break space is not the cut, and every code point under U+FFFE is kept
-/// as it is. U+FFFE and U+FFFF (the decoder's 0x0090E877 and 0x0090E87F) and every code point beyond the basic
-/// plane (`CMP EAX, 0xffff` at 0x0090ED20) are each stored as one U+FFFD (0x0090ED27). Only the value is decoded:
-/// the path is made the token as it is (0x0051F829); with no space the value is the whole argument decoded, the
-/// path the argument untouched.
+/// SetValueUnicode (0x0051F6E0) uses DecodeString (0x0090ED00) for the value. Noncharacters
+/// U+FFFE and U+FFFF and supplementary code points each produce one replacement character.
 #[test]
-fn set_value_unicode_0x0051f6e0_decodes_the_value_only() {
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.Name Ça ß 日本 \u{FFFD}"),
-        ("GUI.Name", "Ça ß 日本 \u{FFFD}".into())
-    );
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.X \u{FFFC}"),
-        ("GUI.X", "\u{FFFC}".into())
-    );
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.A\u{A0}b"),
-        ("GUI.A\u{A0}b", "GUI.A\u{A0}b".into())
-    );
-    let r = DECODE_STRING_REPLACEMENT;
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.X a\u{FFFE}b\u{FFFF}c\u{10000}\u{1F600}\u{10FFFF}"),
-        ("GUI.X", format!("a{r}b{r}c{r}{r}{r}").into())
-    );
-    assert_eq!(
-        gui_fs_command_set_value_unicode(&format!("GUI.X {DECODE_STRING_FIRST_UNSTORED}")),
-        ("GUI.X", r.to_string().into())
-    );
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.\u{1F600} x"),
-        ("GUI.\u{1F600}", "x".into())
-    );
-    assert_eq!(
-        gui_fs_command_set_value_unicode("GUI.\u{1F600}"),
-        ("GUI.\u{1F600}", format!("GUI.{r}").into())
-    );
+fn set_value_unicode_decodes_values_to_wide_characters() {
+    for (value, expected) in [
+        ("Ça ß 日本 \u{FFFD}", "Ça ß 日本 \u{FFFD}"),
+        ("\u{FFFC}", "\u{FFFC}"),
+        ("\u{FFFE}", "\u{FFFD}"),
+        ("a\u{FFFE}b\u{FFFF}c\u{10000}\u{1F600}\u{10FFFF}", "a�b�c���"),
+    ] {
+        assert_eq!(
+            gui_fs_command_set_value_unicode(&format!("GUI.Name {value}")),
+            ("GUI.Name".into(), expected.into())
+        );
+    }
 }
 
-/// `SetValue` does not trim the argument: a leading space is the first space (position 0), so the path is empty and
-/// the value the rest. With no space the find answers npos: the path is the whole argument (`substr(0, npos)`), and
-/// npos + 1 wraps to 0 (0x0051BDA7), so the value is the whole argument too. A space that ends the argument gives
-/// the path before it and an empty value.
+/// SetValueUnicode (0x0051F6E0) makes the path with ECString(const char*) (0x004C4140),
+/// assigning one wide unit per input byte. The value alone goes through DecodeString.
 #[test]
-fn set_value_0x0051bd40_does_not_trim_and_takes_no_space_as_the_whole_argument() {
-    assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
-    assert_eq!(gui_fs_command_set_value(" "), ("", ""));
-    assert_eq!(gui_fs_command_set_value("GUI.X"), ("GUI.X", "GUI.X"));
-    assert_eq!(gui_fs_command_set_value(""), ("", ""));
-    assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
+fn set_value_unicode_widens_each_byte_of_the_path() {
+    for (args, units, expected) in [
+        ("GUI.A\u{A0}b", 8, "GUI.A\u{A0}b"),
+        ("GUI.\u{1F600} x", 8, "x"),
+        ("GUI.\u{1F600}", 8, "GUI.�"),
+    ] {
+        let (path, value) = gui_fs_command_set_value_unicode(args);
+        assert_eq!(value, expected);
+        assert_eq!(path.encode_utf16().count(), units, "{args:?}");
+    }
 }
 
 /// `GuiFSCommand::SetTimeScale` 0x0051BEE0 reads the whole argument as `wcstod` does (0x0051BF2D): blanks skipped,
@@ -1146,25 +993,19 @@ fn set_time_scale_0x0051bee0_reads_the_whole_argument_as_wcstod_does() {
 /// alone): the limit itself, 0, negatives, and a NaN (unordered).
 #[test]
 fn gui_movie_set_time_scale_0x005184e0_caps_above_the_limit_and_keeps_the_rest() {
-    assert_eq!(
-        gui_movie_set_time_scale(GUI_MOVIE_MAX_TIME_SCALE + 0.5),
-        GUI_MOVIE_MAX_TIME_SCALE
-    );
-    assert_eq!(gui_movie_set_time_scale(100.0), GUI_MOVIE_MAX_TIME_SCALE);
-    assert_eq!(gui_movie_set_time_scale(f32::INFINITY), GUI_MOVIE_MAX_TIME_SCALE);
-    assert_eq!(gui_fs_command_set_time_scale("9"), GUI_MOVIE_MAX_TIME_SCALE);
-    assert_eq!(gui_fs_command_set_time_scale("1e3"), GUI_MOVIE_MAX_TIME_SCALE);
-    assert_eq!(
-        gui_movie_set_time_scale(GUI_MOVIE_MAX_TIME_SCALE),
-        GUI_MOVIE_MAX_TIME_SCALE
-    );
+    assert_eq!(gui_movie_set_time_scale(5.5), 5.0);
+    assert_eq!(gui_movie_set_time_scale(100.0), 5.0);
+    assert_eq!(gui_movie_set_time_scale(f32::INFINITY), 5.0);
+    assert_eq!(gui_fs_command_set_time_scale("9"), 5.0);
+    assert_eq!(gui_fs_command_set_time_scale("1e3"), 5.0);
+    assert_eq!(gui_movie_set_time_scale(5.0), 5.0);
     assert_eq!(gui_movie_set_time_scale(4.99), 4.99);
     assert_eq!(gui_movie_set_time_scale(1.0), 1.0);
     assert_eq!(gui_movie_set_time_scale(0.0), 0.0);
     assert_eq!(gui_movie_set_time_scale(-3.0), -3.0);
     assert_eq!(gui_movie_set_time_scale(f32::NEG_INFINITY), f32::NEG_INFINITY);
     assert!(gui_movie_set_time_scale(f32::NAN).is_nan());
-    assert_eq!(gui_fs_command_set_time_scale("5"), GUI_MOVIE_MAX_TIME_SCALE);
+    assert_eq!(gui_fs_command_set_time_scale("5"), 5.0);
 }
 
 /// `GuiMovie::GuiMovie` 0x0051A040 makes the scale 1.0 (`FLD1`, 0x0051A096): a movie that never sets it steps at
@@ -1182,10 +1023,7 @@ fn gui_movie_0x0051a040_starts_at_real_speed() {
 fn movie_record_step_0x0051ada0_advances_by_dt_times_the_scale() {
     assert_eq!(movie_record_step_dt(0.1, gui_fs_command_set_time_scale("2")), 0.2);
     assert_eq!(movie_record_step_dt(0.1, gui_fs_command_set_time_scale("0.5")), 0.05);
-    assert_eq!(
-        movie_record_step_dt(0.1, gui_fs_command_set_time_scale("50")),
-        0.1 * GUI_MOVIE_MAX_TIME_SCALE
-    );
+    assert_eq!(movie_record_step_dt(0.1, gui_fs_command_set_time_scale("50")), 0.5);
     assert_eq!(movie_record_step_dt(0.1, gui_fs_command_set_time_scale("stop")), 0.0);
 }
 
@@ -1262,10 +1100,7 @@ fn stop_movie_reaches_only_the_exactly_named_movie() {
 #[test]
 fn advance_frame_steps_by_no_time_twice_and_then_never() {
     let mut advanced = 0;
-    assert_eq!(
-        gui_fs_command_advance_frame(&mut advanced),
-        Some(GUI_FS_COMMAND_ADVANCE_FRAME_DT)
-    );
+    assert_eq!(gui_fs_command_advance_frame(&mut advanced), Some(0.0));
     assert_eq!(advanced, 1);
     assert_eq!(gui_fs_command_advance_frame(&mut advanced), Some(0.0));
     assert_eq!(advanced, 2);
@@ -1297,6 +1132,11 @@ fn gui_external_replace_designer_tags_0x0051f2f0_answers_what_the_replace_leaves
         gui_external_replace_designer_tags(Some("Hail, <emp><FirstName/></emp>!"), designer_tags),
         "Hail, <b>Ana</emp>!"
     );
+    let long = format!("  Ça ß <FirstName/> ñ {} ", "x".repeat(300));
+    assert_eq!(
+        gui_external_replace_designer_tags(Some(&long), designer_tags),
+        format!("  Ça ß Ana ñ {} ", "x".repeat(300))
+    );
     let mut calls = Vec::new();
     let answer = gui_external_replace_designer_tags(Some("<FirstName/>"), |text| {
         calls.push(text.to_owned());
@@ -1306,19 +1146,17 @@ fn gui_external_replace_designer_tags_0x0051f2f0_answers_what_the_replace_leaves
     assert_eq!(answer, " what 0x0051F110 leaves ");
 }
 
-/// 0x0051F2F0: GetLength 0x0090EDA0 and DecodeString 0x0090ED00 are given length -1 (0x0051F32C, 0x0051F367): the
-/// whole text reaches 0x0051F110, its spaces untrimmed, nothing split off, its non-ASCII characters in place, and
-/// past the wstring's inline 8 characters (0x0051F35D).
+/// ReplaceDesignerTags (0x0051F2F0) decodes the input with GUTF8Util::DecodeString
+/// (0x0090ED00) before calling the replacement function (0x0051F110). The decoder
+/// writes one U+FFFD for a code point outside the basic plane.
 #[test]
-fn gui_external_replace_designer_tags_0x0051f2f0_passes_the_whole_text() {
+fn replace_designer_tags_decodes_supplementary_characters_before_replacement() {
     let text = format!("  Ça ß \u{1F600} <FirstName/> ñ {} ", "x".repeat(300));
-    let mut seen = String::new();
     let answer = gui_external_replace_designer_tags(Some(&text), |t| {
-        seen = t.to_owned();
+        assert_eq!(t, format!("  Ça ß � <FirstName/> ñ {} ", "x".repeat(300)));
         designer_tags(t)
     });
-    assert_eq!(seen, text);
-    assert_eq!(answer, format!("  Ça ß \u{1F600} Ana ñ {} ", "x".repeat(300)));
+    assert_eq!(answer, format!("  Ça ß � Ana ñ {} ", "x".repeat(300)));
 }
 
 /// 0x0051F2F0: no branch stands between the call of 0x0051F110 and the type-5 answer (0x0051F3A2, 0x0051F3B9): a
@@ -1353,46 +1191,43 @@ fn gui_item_examine_0x00720460_files_three_names_only() {
 /// the same container opened again with another canAdd shows the latest.
 #[test]
 fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container_and_can_add() {
+    use crate::scripting::commands::names::OPEN_INVENTORY;
+    use crate::scripting::value::Value::{Int, Object};
     let (mut w, hero, chest, store) = containers();
     assert_eq!(handle_message_show_container_gui_message(&w), None);
-    w.interface_mut().open_container = Some(chest);
-    w.interface_mut().open_container_can_add = true;
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-
-    for c in [store, hero] {
-        w.interface_mut().open_container = Some(c);
-        w.interface_mut().open_container_can_add = false;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((c, false)));
-        w.interface_mut().open_container_can_add = true;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((c, true)));
+    // OpenInventory (0x0065FA40) sends the actual message read by the panel.
+    for (container, can_add) in [
+        (chest, true),
+        (store, false),
+        (store, true),
+        (hero, false),
+        (hero, true),
+        (chest, true),
+        (chest, false),
+        (chest, true),
+        (chest, false),
+        (store, false),
+    ] {
+        crate::test_support::call(
+            &mut w,
+            hero,
+            OPEN_INVENTORY,
+            &[Object(container), Object(hero), Int(i32::from(can_add))],
+        );
+        if container == chest {
+            // A later change to the placeable must not override the byte already sent.
+            w.placeable_mut(chest).unwrap().container.cannot_add_items = can_add;
+        }
+        assert_eq!(
+            handle_message_show_container_gui_message(&w),
+            Some((container, can_add))
+        );
     }
-
-    w.interface_mut().open_container = Some(chest);
-    w.placeable_mut(chest).unwrap().container.cannot_add_items = true;
-    w.interface_mut().open_container_can_add = true;
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-    w.placeable_mut(chest).unwrap().container.cannot_add_items = false;
-    w.interface_mut().open_container_can_add = false;
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-
-    w.interface_mut().open_container_can_add = true;
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-    w.interface_mut().open_container_can_add = false;
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-    w.interface_mut().open_container = Some(store);
-    assert_eq!(handle_message_show_container_gui_message(&w), Some((store, false)));
+    w.destroy(store);
+    assert_eq!(handle_message_show_container_gui_message(&w), None);
 }
 
-/// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of
-/// kind 4, 5 or 7; a load of any other kind, or with no travel, is popped by the leave.
-#[test]
-fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-    assert!(keeps_world_map_up(true, true, TO_DESTINATION));
-    assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
-    assert!(!keeps_world_map_up(true, false, TO_DESTINATION), "map not shown");
-    assert!(!keeps_world_map_up(false, true, TO_DESTINATION), "another kind");
-}
-
+/// GoToLevelUp (0x0060C700) prefers an eligible controlled creature only when flagged.
 #[test]
 fn a_level_up_goes_to_who_the_handler_says() {
     let yes = |_| true;
@@ -1418,11 +1253,7 @@ fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
     assert_eq!(first_prereq_of(&d, "100"), 100);
 
     let d = line(100, 130);
-    assert_eq!(
-        first_prereq_of(&d, "130"),
-        130 - FIRST_PREREQ_OF_STEPS as u32,
-        "twenty steps"
-    );
+    assert_eq!(first_prereq_of(&d, "130"), 110, "twenty steps");
     assert_eq!(first_prereq_of(&d, "120"), 100);
 
     let d = line(0, 3);

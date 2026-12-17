@@ -1,4 +1,4 @@
-use super::clip::{gad, record_clip, stop_clip_travel_left, totals};
+use super::clip::{gad, record_clip, totals};
 use super::frame::{SteppedRecords, apply, step_records};
 use super::placement::{CapsuleBodies, read_capsules};
 use super::sync::{SyncRootMotionOut, apply_sync};
@@ -79,8 +79,13 @@ fn the_placement_system_writes_the_pose_to_the_rules_object() {
 }
 
 #[test]
-fn a_throttled_record_hears_its_reset_without_stepping() {
+fn a_throttled_record_hears_its_request_without_stepping() {
     let (mut world, object, id) = moving_creature();
+    world
+        .get_mut::<CreatureData>(object)
+        .unwrap()
+        .root_motion
+        .run_without_clip();
     let drawing = world
         .query::<(Entity, &crate::scripting::Draws)>()
         .single(&world)
@@ -92,50 +97,28 @@ fn a_throttled_record_hears_its_reset_without_stepping() {
     world
         .resource_mut::<SyncRequests>()
         .0
-        .push(SyncRequest::ResetRootMotion(id));
+        .push(SyncRequest::ClearRootMotionFlags(id));
     world.run_system_once(step_records).unwrap();
-    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.is_lunging());
     assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
     assert!(world.resource::<SyncRequests>().0.is_empty());
 }
 
 #[test]
-fn area_exit_resets_motion_between_drawings() {
-    let (mut world, object, id) = moving_creature();
-    let drawing = world
-        .query_filtered::<Entity, With<crate::scripting::Draws>>()
-        .single(&world)
-        .unwrap();
-    world.despawn(drawing);
-    let arrival = CoreVec3::new(-2.0, 1.0, 8.0);
-    world.get_mut::<Place>(object).unwrap().position = arrival;
-    world
-        .resource_mut::<SyncRequests>()
-        .0
-        .push(SyncRequest::ResetRootMotion(id));
-    world.run_system_once(step_records).unwrap();
-
-    // The new level can supply a drawing a frame after the old one disappears.
-    world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
-    world.init_resource::<CapsuleBodies>();
-    world.init_resource::<SyncRootMotionOut>();
-    let mut schedule = Schedule::default();
-    schedule.add_systems((step_records, read_capsules, apply, apply_sync).chain());
-    schedule.run(&mut world);
-    assert_eq!(world.get::<Place>(object).unwrap().position, arrival);
-    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
-}
-
-#[test]
 fn a_held_world_preserves_requests_and_the_record() {
     let (mut world, object, id) = moving_creature();
+    world
+        .get_mut::<CreatureData>(object)
+        .unwrap()
+        .root_motion
+        .run_without_clip();
     world.resource_mut::<WorldClock>().set_held(true);
     world
         .resource_mut::<SyncRequests>()
         .0
-        .push(SyncRequest::ResetRootMotion(id));
+        .push(SyncRequest::ClearRootMotionFlags(id));
     world.run_system_once(step_records).unwrap();
-    assert!(world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(world.get::<CreatureData>(object).unwrap().root_motion.is_lunging());
     assert!(world.resource::<SteppedRecords>().creatures.is_empty());
     assert_eq!(world.resource::<SyncRequests>().0.len(), 1);
 }
@@ -211,12 +194,19 @@ fn a_clips_travel_left_shrinks_along_it() {
     };
     let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
     let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
-    let whole = stop_clip_travel_left(true, 3.0, Some((&gad, 0.0)));
-    let half = stop_clip_travel_left(true, 3.0, Some((&gad, gad.length() / 2.0)));
+    let at = |playhead: f32| {
+        Some((
+            CoreVec3::from_array(gad.travel()),
+            gad.position_at(playhead).map(CoreVec3::from_array),
+        ))
+    };
+    let travel_left = paragon_core::ai::movement::stop_clip_travel_left;
+    let whole = travel_left(true, 3.0, at(0.0));
+    let half = travel_left(true, 3.0, at(gad.length() / 2.0));
     assert!((whole - 0.813).abs() < 0.02, "{whole}");
     assert!(half < whole && half > 0.0, "{half}");
-    assert_eq!(stop_clip_travel_left(true, 0.0, Some((&gad, 0.0))), 0.0);
-    assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+    assert_eq!(travel_left(true, 0.0, at(0.0)), 0.0);
+    assert_eq!(travel_left(true, 3.0, None), 0.0);
 }
 
 /// Regression: a dying creature (`HP == 0` while still with `PendingDeath`, before death clip event `0x23` sets
@@ -386,7 +376,7 @@ fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_
     }
 
     // While tactically paused, moving the victim hook must not move the attacker at all.
-    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true);
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false);
     world.get_mut::<Transform>(victim_draw).unwrap().translation.x = 10.0;
     schedule.run(&mut world);
     let pos_paused = world.get::<Place>(attacker_obj).unwrap().position;
@@ -394,5 +384,49 @@ fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_
         (pos_paused - expected).length() < 1e-4,
         "paused sync must not move attacker, got {pos_paused:?}"
     );
+
+    // ApplyRootMotion (0x006A3150) passes a sync destination to MoveTo too. A path along Y takes
+    // the step along Y even when the hook moved along X and the animation has no gob translation.
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(false, false);
+    world.insert_resource(crate::movement::ground::Ground::empty_static());
+    let walker = crate::world::level::hero::Walker {
+        controller: paragon_core::ai::movement::movement_controller::MovementController {
+            motion: paragon_core::ai::movement::Motion::Moving,
+            path: vec![expected, expected + CoreVec3::Y * 20.0],
+            next: 1,
+            ..default()
+        },
+        ..default()
+    };
+    world.entity_mut(attacker_draw).insert(walker);
+    schedule.run(&mut world);
+    let walked = world.get::<Place>(attacker_obj).unwrap().position;
+    assert!(
+        (walked.x - expected.x).abs() < 1e-4 && walked.y > expected.y,
+        "{walked:?}"
+    );
     let _ = victim_obj;
+}
+
+/// `MovementController::HardStop` (0x00A63AF0) resets the root motion only through `ClearTransition` (0x00A6A2B0), where
+/// the clip held is the controller's transition clip: a hard stop of a creature with no transition held leaves the
+/// clip it holds (a knockback's, an effect's) to run on.
+#[test]
+fn an_idle_hard_stop_keeps_the_effect_clip() {
+    let (mut world, owner, _) = moving_creature();
+    let drawing = world
+        .query::<(Entity, &crate::scripting::Draws)>()
+        .single(&world)
+        .unwrap()
+        .0;
+    let mut walker = crate::world::level::Walker::default();
+    crate::scripting::performer::stops::hard_stop(&mut world.commands(), drawing, &mut walker);
+    world.flush();
+    assert!(
+        world
+            .get::<CreatureData>(owner)
+            .unwrap()
+            .root_motion
+            .is_root_motion_clip_held()
+    );
 }

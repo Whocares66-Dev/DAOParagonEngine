@@ -129,6 +129,6 @@ mod tests {
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);
         let next = world.start_next(creature, &crate::game::NoTables).unwrap();
-        assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
+        assert_eq!((next.kind, next.ints.as_slice()), (13, &[2500][..]));
     }
 }

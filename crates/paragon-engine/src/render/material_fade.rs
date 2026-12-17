@@ -665,30 +665,27 @@ pub(crate) mod tests {
             .x
     }
 
-    /// 0x004F43C0 writes the opacity over the instance's multiplier: a material whose own is 0.5, given 0.25, is drawn
-    /// at 0.25, not 0.125; the material it shares with others keeps its 0.5.
+    /// SetOpacity (0x004F43C0) replaces the multiplier on the instance. Both model (0x00A613B1)
+    /// and roof (0x004669C5) fades blend over the pass while retaining depth writes.
     #[test]
-    fn a_model_below_one_is_drawn_at_the_opacity_itself_not_times_its_own() {
-        let (mut world, material, part) = one_mesh(0.5);
-        fade(&mut world, part, 0.25, FadeMode::Model);
+    fn model_and_roof_fades_replace_opacity_and_keep_depth() {
         assert_eq!(apply_model_opacity(0.25), ModelOpacity::Faded(0.25));
-        assert_eq!(drawn(&world, part).0, 0.25);
-        assert_eq!(own(&world, &material), 0.5);
-    }
-
-    /// Mode 4's states (0x00A613B1-0x00A613CB): blend on, SRCALPHA over INVSRCALPHA; the depth test and write
-    /// untouched.
-    #[test]
-    fn a_faded_model_blends_over_its_pass_with_its_depth_left() {
-        let (mut world, _, part) = one_mesh(1.0);
-        fade(&mut world, part, 0.5, FadeMode::Model);
-        let (_, state) = drawn(&world, part);
-        let blend = state.blend.expect("blended");
-        assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
-        assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
-        assert!(state.depth_test && state.depth_write);
-        assert_eq!(state.depth_compare, Draw::opaque().depth_compare);
-        assert_eq!(state.cull, Draw::opaque().cull);
+        for mode in [FadeMode::Model, FadeMode::Cutoff] {
+            for (original, alpha) in [(0.5, 0.25), (1.0, 0.5)] {
+                let (mut world, material, part) = one_mesh(original);
+                fade(&mut world, part, alpha, mode);
+                let (opacity, state) = drawn(&world, part);
+                assert_eq!(opacity, alpha);
+                assert_eq!(own(&world, &material), original);
+                let blend = state.blend.expect("blended");
+                assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
+                assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
+                assert!(state.depth_test && state.depth_write);
+                assert_eq!(state.depth_compare, Draw::opaque().depth_compare);
+                assert_eq!(state.cull, Draw::opaque().cull);
+                assert_eq!(state, Draw::opaque().faded(mode));
+            }
+        }
     }
 
     /// 0x00A612D3-0x00A612E0: below 0 is 0, faded to a multiplier of 0.
@@ -704,11 +701,10 @@ pub(crate) mod tests {
 
     /// The FCOMP at 0x00A61346: 1 or more ends the fade (End 0x004F3200): multiplier 1, the pass's own state.
     #[test]
-    fn an_opacity_of_one_or_more_ends_the_fade() {
+    fn full_or_unordered_opacity_ends_the_model_fade() {
         assert_eq!(apply_model_opacity(0.999), ModelOpacity::Faded(0.999));
-        assert_eq!(apply_model_opacity(MODEL_OPACITY_FULL), ModelOpacity::Ended);
-        assert_eq!(apply_model_opacity(2.0), ModelOpacity::Ended);
-        for given in [MODEL_OPACITY_FULL, 2.0] {
+        for given in [MODEL_OPACITY_FULL, 2.0, f32::NAN] {
+            assert_eq!(apply_model_opacity(given), ModelOpacity::Ended);
             let (mut world, _, part) = one_mesh(1.0);
             fade(&mut world, part, 0.5, FadeMode::Model);
             fade(&mut world, part, given, FadeMode::Model);
@@ -764,16 +760,6 @@ pub(crate) mod tests {
         assert_eq!(own(&world, &material), 0.5);
     }
 
-    /// A NaN is not clamped (unordered FCOM at 0x00A612D5) and takes the end (unordered FCOMP at 0x00A61346).
-    #[test]
-    fn a_nan_opacity_ends_the_fade() {
-        assert_eq!(apply_model_opacity(f32::NAN), ModelOpacity::Ended);
-        let (mut world, _, part) = one_mesh(1.0);
-        fade(&mut world, part, 0.5, FadeMode::Model);
-        fade(&mut world, part, f32::NAN, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
-    }
-
     /// Already in mode 4, `SetMaterialOpacity` succeeds (0x00A61395): the multiplier is the new opacity, still blended.
     #[test]
     fn a_fade_again_rewrites_the_opacity_and_stays_blended() {
@@ -802,41 +788,19 @@ pub(crate) mod tests {
         assert_eq!(own(&world, &material), 1.0);
     }
 
-    /// `ApplyCutoffToMesh` 0x00466930 -> `SetOpacity` 0x004F43C0: a roof whose material's own multiplier is 0.5, cut
-    /// off to 0.25, is drawn at 0.25, not 0.125; the material it shares keeps its 0.5.
+    /// SetMaterialOpacity (0x004669B8, 0x005CC8AD) updates the existing instance on subsequent frames.
     #[test]
-    fn a_roof_cut_off_is_drawn_at_the_cutoff_itself_not_times_its_own() {
-        let (mut world, material, part) = one_mesh(0.5);
-        fade(&mut world, part, 0.25, FadeMode::Cutoff);
-        assert_eq!(drawn(&world, part).0, 0.25);
-        assert_eq!(own(&world, &material), 0.5);
-    }
-
-    /// Mode 0 entered from idle (0x004669C5-0x004669F6): blend on, SRCALPHA over INVSRCALPHA; the depth test and write
-    /// as the pass has them.
-    #[test]
-    fn a_roof_cut_off_blends_over_its_pass_with_its_depth_left() {
-        let (mut world, _, part) = one_mesh(1.0);
-        fade(&mut world, part, 0.5, FadeMode::Cutoff);
-        let (_, state) = drawn(&world, part);
-        let blend = state.blend.expect("blended");
-        assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
-        assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
-        assert!(state.depth_test && state.depth_write);
-        assert_eq!(state, Draw::opaque().faded(FadeMode::Cutoff));
-    }
-
-    /// Already in mode 0, `SetMaterialOpacity` succeeds (0x004669B8): the multiplier is the new cutoff on the same
-    /// copy, still blended.
-    #[test]
-    fn a_roof_cut_off_again_rewrites_the_opacity_on_its_own_copy() {
-        let (mut world, material, part) = one_mesh(1.0);
-        fade(&mut world, part, 0.75, FadeMode::Cutoff);
-        let first = handle(&world, part);
-        fade(&mut world, part, 0.25, FadeMode::Cutoff);
-        assert_eq!(handle(&world, part), first);
-        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(FadeMode::Cutoff)));
-        assert_eq!(own(&world, &material), 1.0);
+    fn repeated_roof_and_tile_fades_update_the_same_copy() {
+        for mode in [FadeMode::Cutoff, FadeMode::Tile { biased: true }] {
+            let (mut world, material, part) = one_mesh(1.0);
+            fade(&mut world, part, 0.75, mode);
+            let first = handle(&world, part);
+            assert_ne!(first, material);
+            fade(&mut world, part, 0.25, mode);
+            assert_eq!(handle(&world, part), first);
+            assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(mode)));
+            assert_eq!(own(&world, &material), 1.0);
+        }
     }
 
     /// Mode 5 from idle (0x005CC8BC-0x005CC906): blended SRCALPHA over INVSRCALPHA, depth test on, depth write off, the
@@ -901,19 +865,6 @@ pub(crate) mod tests {
         assert!(opacity.is_nan());
         assert_eq!(state, Draw::opaque().faded(FadeMode::Tile { biased: true }));
         assert!(world.get::<CameraFaded>(part).is_some());
-    }
-
-    /// Already in mode 5, `SetMaterialOpacity` succeeds (0x005CC8AD): the new opacity on the same copy, still blended.
-    #[test]
-    fn a_tile_faded_again_rewrites_the_opacity_on_its_own_copy() {
-        let (mut world, material, part) = one_mesh(1.0);
-        let mode = FadeMode::Tile { biased: true };
-        fade(&mut world, part, 0.75, mode);
-        let first = handle(&world, part);
-        fade(&mut world, part, 0.25, mode);
-        assert_eq!(handle(&world, part), first);
-        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(mode)));
-        assert_eq!(own(&world, &material), 1.0);
     }
 
     /// The end (0x005CC9A8-0x005CC9AF) on a mesh in mode 5: `End` gives the pass's own state and a multiplier of 1, at

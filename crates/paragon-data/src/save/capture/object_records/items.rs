@@ -32,7 +32,7 @@ pub(super) fn item_of(world: &World, id: u32, i: &ItemData, position: [f32; 3]) 
         subitems: paragon_core::game::items::saved::saved_subitems(world, &i.runes),
         crafting_recipe: Some(i.props.crafting_recipe),
         droppable: Some(i.droppable),
-        damaged: Some(i.damaged),
+        damaged: Some(i.damaged as u8), // SaveToStruct (0x00754020) writes the low byte.
         irremovable: Some(i.irremovable),
         indestructible: Some(i.indestructible),
         stealable: Some(i.stealable),
@@ -109,7 +109,12 @@ pub(in crate::save::capture) fn store_of(world: &World, id: u32, o: &Object, pla
         template: Some(o.resref.clone()),
         tag: Some(o.tag.clone()),
         position: Some(place.position.to_array()),
-        event_script: Some(world.script_state(id).map_or_default(|s| s.script.clone())),
+        event_script: Some(
+            world
+                .script_state(id)
+                .filter(|s| s.script_set)
+                .map_or_default(|s| s.script.clone()),
+        ),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,

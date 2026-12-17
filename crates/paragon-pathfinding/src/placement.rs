@@ -3,7 +3,7 @@
 use crate::grid::WalkGrid;
 use crate::path_search::Mover;
 use paragon_math::math::Vec2;
-use paragon_math::math::angle::RADIANS_PER_DEGREE;
+use paragon_math::math::angle::degrees_to_radians;
 use paragon_math::math::{TOLERANCE, Vec3};
 use paragon_math::random::Randoms;
 
@@ -18,10 +18,10 @@ pub const JITTER_SPAN: u32 = 60;
 pub const JITTER_OFFSET: i32 = 45;
 /// The full turn FanSearch multiplies its step by for the angle between candidates: the double 360 at 0x00AF2658
 /// (`FMUL` at 0x0073E063).
-const FAN_TURN: f64 = 360.0;
+const FAN_TURN: f32 = 360.0;
 /// What FanSearch multiplies the distance by under that product: the double 8 at 0x00B1B7C8 (`FMUL` at 0x0073E074), so
 /// candidates at a distance are an eighth of the step's share of the circle apart.
-const FAN_DISTANCE_SCALE: f64 = 8.0;
+const FAN_DISTANCE_SCALE: f32 = 8.0;
 /// The least angle between FanSearch's candidates, whole degrees (`CMP EAX, 0x5` at 0x0073E08B).
 const FAN_ANGLE_MIN: i32 = 5;
 /// The greatest angle between FanSearch's candidates, whole degrees (`CMP EAX, 0x78` at 0x0073E086 and 0x0073E09A).
@@ -37,20 +37,20 @@ pub const ARRIVAL_REACH: f32 = 20.0;
 /// The physics scene's answers the walk grid's searches ask of the host: the level's shapes and the placeables', and
 /// the creatures' controllers for the one ray that sees them. With no scene (a grid alone), nothing is cast: every line
 /// is clear and a point's height is the grid's.
-pub trait Scene {
+pub trait Scene<P = f32> {
     /// `GroundHeight` (0x00685430): the ground's height under a point, asked at the point's z; that z where nothing is
     /// met.
     fn ground_height(&self, at: Vec3) -> f32;
 
-    /// `CCArea::IsSegmentClearExceptMover` (0x0067CFA0) with its creatures-excluded flag: whether the segment between
+    /// With creatures excluded, whether the segment between
     /// two points meets none of the level's or the placeables' shapes (GetSafeLocation's reachable ray at 0x0073E575,
     /// the fan search's at 0x0073E1DC and 0x0073E2C9).
     fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool;
 
-    /// `CCArea::WalkLine` (0x00685920): whether a mover of width `radius` walks the straight line between two points
+    /// Whether a mover of width `radius` walks the straight line between two points ([`walk_line`])
     /// through the level's shapes, its three segments raised by `lift` (WalkLine's fourth argument, which it hands each
     /// `WalkSegment` 0x00685790 as the segment's lift: [`walk_segment`]) and climbing `clearance` at most (the area
-    /// grid's, `GetGridClearance` 0x0067C950: `World::grid_clearance`).
+    /// grid's, `GetGridClearance` 0x0067C950: `AreaGrids::clearance`).
     /// RequestPath's last fallback lifts by [`WALK_SEGMENT_LIFT`] (0x0073EE88), `UpdateController`'s move of a creature
     /// with no controller by its height (`crate::ai::movement::no_capsule_move`).
     fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool;
@@ -58,7 +58,7 @@ pub trait Scene {
     /// `CCArea::IsLocationSafe`'s ray at a candidate (0x0073DEA1 to 0x0073DF06 over 0x0067CFA0): across the probe's
     /// footprint at `at`, clear where its closest hit is nothing or the mover's own controller, and no creature of the
     /// probe's stands there.
-    fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool;
+    fn location_ray_clear(&self, probe: &P, at: Vec3) -> bool;
 
     /// `World::OverlapSphereNearest` (0x006493E0) as GetSafeLocation asks it (0x0073E433 to 0x0073E481): whether a
     /// sphere of `radius` about `centre` touches no shape of the scene under `mask`. A scene with no physics world
@@ -66,12 +66,10 @@ pub trait Scene {
     fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool;
 }
 
-/// The scene of a search over the walk grid alone, with no host's physics: a point's height is the one it is asked at,
-/// no line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's creatures
-/// ([`SafeProbe::creatures_clear`]), as the engine's casts answer with no physics scene.
+/// Without level physics a point retains its height. Only a probe carrying collision data can test the ray.
 pub struct GridAlone;
 
-impl Scene for GridAlone {
+impl<P: Probe> Scene<P> for GridAlone {
     fn ground_height(&self, at: Vec3) -> f32 {
         at.z
     }
@@ -84,8 +82,8 @@ impl Scene for GridAlone {
         true
     }
 
-    fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        probe.creatures_clear(at.xy())
+    fn location_ray_clear(&self, probe: &P, at: Vec3) -> bool {
+        probe.grid_ray_clear(at)
     }
 
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
@@ -96,7 +94,7 @@ impl Scene for GridAlone {
 /// What a caller asks `CCArea::GetSafeLocation` (0x0073E370) for, besides the point and the probe: its rings' least and
 /// greatest radius (its 9th and 4th arguments), whether a candidate must be reachable by a ray from the point (its
 /// 5th), and whether the point is first put on the ground (its 7th). The mover's radius is the probe's
-/// ([`SafeProbe::half`]): the exe's one value, the path's `parameters->radius`, which IsLocationSafe halves for its end
+/// ([`Probe::half`]): the exe's one value, the path's `parameters->radius`, which IsLocationSafe halves for its end
 /// test and casts its ray across.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SafeLocationAsk {
@@ -113,13 +111,13 @@ pub const SAFE_SPHERE_MASK: u32 = 0x0201_1124;
 pub const SAFE_SPHERE_RADIUS: f32 = 0.15;
 /// How far above the ground the sphere's centre is lifted besides its radius: the double 0.5 at 0x00AE70F8
 /// (0x0073E451).
-const SAFE_SPHERE_LIFT: f64 = 0.5;
+const SAFE_SPHERE_LIFT: f32 = 0.5;
 
 /// The centre of GetSafeLocation's sphere over `point`: lifted by [`SAFE_SPHERE_LIFT`], the radius and [`TOLERANCE`]
 /// summed on the x87 stack in that order (0x0073E451-0x0073E465) and stored as a float (0x0073E46B), then added to the
 /// point as a vector (`ADDPS` at 0x0073E478).
 fn safe_sphere_centre(point: Vec3, radius: f32) -> Vec3 {
-    let lift = ((SAFE_SPHERE_LIFT + f64::from(radius)) + TOLERANCE) as f32;
+    let lift = SAFE_SPHERE_LIFT + radius + TOLERANCE;
     point + Vec3::new(0.0, 0.0, lift)
 }
 
@@ -166,14 +164,44 @@ pub fn walk_segment(
     clear([fx, fy, start], [tx, ty, end])
 }
 
+/// `CCArea::WalkLine` (0x00685920; DAOLib dev/PATHFINDING.md section 1): the segment from `from` to `to` and its
+/// two parallels half of `radius` to either side, each tested by 0x00685790; clear only where all three are, the
+/// first that fails ending it. RequestPath's last fallback (0x0073EEFF) gives the stamp radius max(0.6 x
+/// PersonalSpace, 0.1) (the controller's +4: the sides about 0.3 x PersonalSpace out) and the lift
+/// [`WALK_SEGMENT_LIFT`]; `UpdateController`'s move of
+/// a creature with no controller (0x006B6880) its appearance's radius and its height. The side offset is the
+/// flattened direction made unit (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by
+/// 2.0 (0x004D47E0 with 0x00AE1998).
+pub fn walk_line(
+    from: Vec3,
+    to: Vec3,
+    radius: f32,
+    lift: f32,
+    clearance: f32,
+    ground_height: impl Fn([f32; 3]) -> Option<f32>,
+    clear: impl Fn([f32; 3], [f32; 3]) -> bool,
+) -> bool {
+    let direction = (to - from).xy().normalized();
+    let side = Vec3::new(-direction.y, direction.x, 0.0) * radius * 0.5;
+    [Vec3::ZERO, side, -side].into_iter().all(|offset| {
+        walk_segment(
+            (from + offset).to_array(),
+            (to + offset).to_array(),
+            lift,
+            clearance,
+            &ground_height,
+            &clear,
+        )
+    })
+}
+
 impl WalkGrid {
     /// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) at a point, over the scene given: the grid's IsFree there
     /// with the probe's half radius halved (0x0073DE94 to 0x00A62A90; no stamps), then the one ray across the footprint
-    /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene nothing is cast, and only the probe's
-    /// creatures can stand in the way.
-    pub fn is_location_safe_in(&self, scene: Option<&dyn Scene>, at: Vec3, probe: &SafeProbe) -> bool {
+    /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene, see [`GridAlone`].
+    pub fn is_location_safe_in<P: Probe>(&self, scene: Option<&dyn Scene<P>>, at: Vec3, probe: &P) -> bool {
         // IsFree at the half radius, then the one ray.
-        let free = self.is_free_with(at.xy(), probe.half * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
+        let free = self.is_free_with(at.xy(), probe.half() * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
         free && scene.unwrap_or(&GridAlone).location_ray_clear(probe, at)
     }
 
@@ -183,15 +211,11 @@ impl WalkGrid {
     /// level's shapes ([`Scene::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
     /// ([`Mover::stamp_radius`], 0x00A62730), and the grid's clearance (AreaGridClearance, 0 where the layout has no
     /// field 3089, as core reads it; 1.0 only with no grid, never here). With no `scene` the line is clear (0x006851D0
-    /// answers 1 with no physics world). On a clear line the engine clears the path (`MovementPath::Clear` 0x00A62F30,
-    /// the call at 0x0073EF10: its start, goal and found mark emptied) before SetStart and SetGoal; the caller here
-    /// builds the two-point path afresh. The exe's ends carry the creature's z and the command's; this rule is given
-    /// the ends on the grid (x and y), so each end's z is GroundHeight under it asked from the grid's height (the
-    /// grid's height itself with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
-    pub fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&dyn Scene>) -> bool {
+    /// answers 1 with no physics world). The ends are the search's own, each with its height. On a clear line the engine
+    /// clears the path (`MovementPath::Clear` 0x00A62F30, the call at 0x0073EF10: its start, goal and found mark emptied)
+    /// before SetStart and SetGoal; the caller here builds the two-point path afresh.
+    pub fn walk_line<P: Probe>(&self, a: Vec3, b: Vec3, m: Mover, scene: Option<&dyn Scene<P>>) -> bool {
         const HEIGHTS: f32 = 0.5;
-        let z = |p: Vec2| scene.map_or(self.cell_height(p), |g| g.ground_height(p.extend(self.cell_height(p))));
-        let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
         (a.z - b.z).abs() <= HEIGHTS
             && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), WALK_SEGMENT_LIFT, self.clearance))
     }
@@ -204,26 +228,28 @@ impl WalkGrid {
     ///    0x00451A30: one of squared length 1e-6 or less is (1, 0, 0)), its z the ground under it asked from `at`'s own
     ///    z (`GetGroundHeight` 0x0073D520 at 0x0073E875: the step's z is 0), and it is the answer as it stands
     ///    (0x0073E8B1).
-    /// 2. A step not above 0 ends the search with nothing found (0x0073E8C6: the probe written out, 0 answered).
+    /// 2. A step not above 0 ends the search (0x0073E8C6: the probe written out, 0 answered).
     /// 3. The rows: for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) / step)
     ///    ([`DISTANCE_SLACK`]) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in metres (0x0073E961
     ///    to 0x0073E988), so a row is 2n + 1 points a metre apart, each tested at the grid's height there (0x0073E9C5)
     ///    and the first safe put on the ground from that height.
     /// 4. The rows exhausted (0x0073EA10 not taken), GetSafeLocation ([`Self::get_safe_location`]) within the same
-    ///    reach, snap 1 (pushed at 0x0073EA32) and a least radius of 0. Its reachable flag is NearestFree's own sixth
-    ///    argument (pushed from [EBP + 0x18] at 0x0073EA35), which every caller passes as 0 (SnapToGround at
-    ///    0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9,
-    ///    PlainApproachGoal at 0x007A32E2 and 0x007A3323).
+    ///    reach, snap 1 (pushed at 0x0073EA32) and a least radius of 0, whose answer and `out` are NearestFree's. Its
+    ///    reachable flag is NearestFree's own sixth argument (pushed from [EBP + 0x18] at 0x0073EA35), which every
+    ///    caller passes as 0 (SnapToGround at 0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F,
+    ///    PartyFollow::SlotLocation at 0x007606D9, PlainApproachGoal at 0x007A32E2 and 0x007A3323).
     ///
-    /// None where nothing within `reach` is safe.
-    pub fn nearest_free(
+    /// What it answered and wrote as GetSafeLocation's ([`SafeSearch`]): found (1, `out` written); stopped (0, `out`
+    /// written: the first probe where the step is not above 0, or the point on the ground where the last search
+    /// stopped); nothing (0, `out` untouched).
+    pub fn nearest_free<P: Probe>(
         &self,
-        scene: Option<&dyn Scene>,
+        scene: Option<&dyn Scene<P>>,
         at: Vec3,
         dir: Vec2,
         reach: f32,
-        probe: &SafeProbe,
-    ) -> Option<Vec3> {
+        probe: &P,
+    ) -> SafeSearch {
         let scene = scene.unwrap_or(&GridAlone);
         let safe = |p: Vec3| self.is_location_safe_in(Some(scene), p, probe);
         let dir = dir.normalized();
@@ -231,10 +257,10 @@ impl WalkGrid {
         let first = at.xy() + dir * step;
         let first = first.extend(scene.ground_height(first.extend(at.z)));
         if safe(first) {
-            return Some(first); // 0x0073E8B1
+            return SafeSearch::Found(first); // 0x0073E8B1
         }
         if step <= 0.0 {
-            return None;
+            return SafeSearch::Stopped(first); // 0x0073E8C6
         }
         let across = Vec2::new(dir.y, -dir.x);
         let mut d = step;
@@ -244,7 +270,7 @@ impl WalkGrid {
                 let p = at.xy() + dir * d + across * k as f32;
                 let candidate = p.extend(self.cell_height(p)); // 0x0073E9C5
                 if safe(candidate) {
-                    return Some(p.extend(scene.ground_height(candidate)));
+                    return SafeSearch::Found(p.extend(scene.ground_height(candidate)));
                 }
             }
             d += step;
@@ -255,10 +281,7 @@ impl WalkGrid {
             reachable: false,
             snap: true,
         };
-        match self.get_safe_location(Some(scene), at, ask, probe) {
-            SafeSearch::Found(found) => Some(found),
-            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
-        }
+        self.get_safe_location(Some(scene), at, ask, probe)
     }
 
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from min(step,
@@ -294,10 +317,10 @@ impl WalkGrid {
         while d <= reach {
             // The step's share of a full turn over the scaled distance, truncated (0x0073E05F to 0x0073E081) and held
             // between the two bounds (0x0073E086 to 0x0073E0A9).
-            let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
-                .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
-            // Vanilla FanSearch (0x0073DF70) mixes degree jitter with a radian sweep at 0x0073E147 and 0x0073E21D.
-            // Paragon combines both in degrees and converts the result to radians for RotateAboutAxis (#505).
+            let inc = ((step * FAN_TURN / (d * FAN_DISTANCE_SCALE)) as i32).clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
+            // Improvement over the exe (#505, a69597c6d): vanilla FanSearch (0x0073DF70) adds its degree jitter to a
+            // radian sweep (0x0073E147, 0x0073E21D), turning the fan by -45 to 14 radians; Paragon sums both in
+            // degrees and converts once for RotateAboutAxis.
             let jitter = rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET;
             let mut a = 0;
             while a < 180 {
@@ -305,7 +328,7 @@ impl WalkGrid {
                     if side == 1 && a <= FAN_MIRROR_OVER {
                         continue;
                     }
-                    let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+                    let radians = degrees_to_radians(degrees as f32);
                     let p = start + dir.extend(0.0).rotate_about_axis(Vec3::Z, radians).xy() * d;
                     if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
                         return Some(p);
@@ -354,12 +377,12 @@ impl WalkGrid {
     ///    (0x0073E5CC) and, under the reachable flag, the segment from the point as given to it clear (0x0073E575,
     ///    [`Scene::segment_clear_except_creatures`], asked only of a safe one); the first found is put on the ground
     ///    from the grid's height (0x0073E675, 0x0073E75B). None found: answer 0, nothing written.
-    pub fn get_safe_location(
+    pub fn get_safe_location<P: Probe>(
         &self,
-        scene: Option<&dyn Scene>,
+        scene: Option<&dyn Scene<P>>,
         at: Vec3,
         ask: SafeLocationAsk,
-        probe: &SafeProbe,
+        probe: &P,
     ) -> SafeSearch {
         let scene = scene.unwrap_or(&GridAlone);
         let safe = |p: Vec3| self.is_location_safe_in(Some(scene), p, probe);
@@ -369,7 +392,7 @@ impl WalkGrid {
             return SafeSearch::Found(point);
         }
         if ask.reachable {
-            let radius = probe.half.min(SAFE_SPHERE_RADIUS);
+            let radius = probe.half().min(SAFE_SPHERE_RADIUS);
             if !scene.sphere_clear(safe_sphere_centre(point, radius), radius, SAFE_SPHERE_MASK) {
                 return SafeSearch::Stopped(point);
             }
@@ -408,28 +431,37 @@ mod tests {
     }
 }
 
-/// Host-independent footprint for placement queries. The host scene answers its ray test.
-#[derive(Clone, Debug)]
-pub struct SafeProbe {
-    pub half: f32,
-    pub clear: fn(Vec2) -> bool,
+/// A mover's footprint. Core supplies controller and creature collisions without copying them into the grid.
+pub trait Probe {
+    fn half(&self) -> f32;
+    fn empty(half: f32) -> Self;
+    fn grid_ray_clear(&self, at: Vec3) -> bool;
 }
-impl Default for SafeProbe {
-    fn default() -> Self {
-        Self {
-            half: 0.0,
-            clear: |_| true,
-        }
+
+/// A radius alone has no physics scene to certify the ray (0x0067CFA0).
+impl Probe for f32 {
+    fn half(&self) -> f32 {
+        *self
+    }
+    fn empty(half: f32) -> Self {
+        half
+    }
+    fn grid_ray_clear(&self, _: Vec3) -> bool {
+        false
     }
 }
-impl SafeProbe {
-    pub fn creatures_clear(&self, at: Vec2) -> bool {
-        (self.clear)(at)
-    }
-}
+
+/// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the
+/// script command GETSAFELOCATION, 0x0065B0D0): the callers that only ask for a spot take [`SafeSearch::Found`] and
+/// nothing else.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SafeSearch {
+    /// Answer 1, `out` written: the point itself if it is safe, else the first safe point of the rings about it.
     Found(Vec3),
+    /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked
+    /// by the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell
+    /// size, returned at 0x0073E4D1).
     Stopped(Vec3),
+    /// Answer 0, `out` left as the caller had it: the rings held no safe point.
     Nothing,
 }

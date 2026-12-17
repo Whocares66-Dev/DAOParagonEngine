@@ -53,7 +53,7 @@ pub(super) fn holds_effect(w: &World, area: u32) -> bool {
 /// One step of the area list (`CCModule::UpdateAreaList` 0x005FE200 -> `CSAreaList::UpdateStep` 0x006FA700): whether an
 /// entry was stepped.
 pub(super) fn list_step(w: &mut World) -> bool {
-    crate::frame::update_step(&mut functions(w).game)
+    crate::frame::update_step(&mut functions(w).game, &mut Default::default())
 }
 
 /// The area list's step cursor (`CSAreaList` +0xC4).
@@ -88,18 +88,6 @@ pub(super) fn area_named(w: &World, tag: &str) -> Option<u32> {
     crate::world::transition::area_named(w, tag)
 }
 
-/// `areas` let go with their contents, as the swap's drop and unload let them go (`CSAreaList::~CSAreaList` 0x006FBEE0,
-/// `CCArea::DestroyContents` 0x00684760).
-pub(super) fn let_go(w: &mut World, areas: &[u32]) {
-    let mut gone: Vec<u32> = w
-        .ids()
-        .into_iter()
-        .filter(|id| w.place(*id).is_some_and(|o| areas.contains(&o.area)))
-        .collect();
-    gone.extend(areas);
-    w.unload(&gone);
-}
-
 /// The current list's entries' area tags.
 pub(super) fn list_entries(w: &World) -> Vec<String> {
     w.current_list_entries().into_iter().map(str::to_owned).collect()
@@ -120,10 +108,4 @@ pub(super) fn read_areas(
         .into_iter()
         .map(|e| (e.area, e.id, e.list))
         .collect()
-}
-
-/// The list "l" read anew from `elements` (the module's read of its file), replacing what it held.
-pub(super) fn list_read(w: &mut World, elements: &[(Option<String>, Option<u32>)]) {
-    w.module_lists_mut().list_order =
-        crate::world::transition::ListOrder(crate::world::transition::read_areas("l", elements, |_| None));
 }

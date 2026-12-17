@@ -15,18 +15,6 @@ pub(crate) const SUPER_MIDPOINT_OVER: usize = 25;
 /// The middle of a route is its index over 2 (the route goal-first, 0x00A4D8E0).
 const ROUTE_HALVES: usize = 2;
 
-/// What the coarse level says of a walk as cells, for the tests: no region or no route, one region, the route's cells,
-/// or a long second-level route's plan to its middle.
-#[cfg(test)]
-#[derive(Debug)]
-pub(crate) enum Coarse {
-    Nowhere,
-    Same,
-    Route(Vec<(i32, i32)>),
-    /// A long second-level route planned to its middle only: the cells to the entrance under that node.
-    Midway(Vec<(i32, i32)>),
-}
-
 impl WalkGrid {
     /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
     /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the square
@@ -63,7 +51,6 @@ impl WalkGrid {
             |a, b| self.map_super_abstraction_cost(place(a), place(b), b == to),
             |n| Self::octile(place(n), goal),
             m.budget,
-            &self.clock,
         )
     }
 
@@ -126,7 +113,6 @@ impl WalkGrid {
             |a, b| self.map_abstraction_cost(place(a), place(b), b.0, b == to, m),
             |n| Self::octile(place(n), to_cell),
             m.budget,
-            &self.clock,
         )
     }
 
@@ -226,53 +212,5 @@ impl WalkGrid {
             }
         }
         true
-    }
-
-    /// The setup of a path between two cells (0x00A4D8E0, its first two calls; lib-agent-2's pf3 section 2b), as cells:
-    ///
-    /// - a cell's node is its block and its region ([`Self::region_of`]); none for an end is the answer 8 and the
-    ///   same node for both ends the fine search alone (7);
-    /// - on a grid of two levels where the ends' parents differ, the second level is searched first (call 1, section 10
-    ///   of DAOLib's dev/PATHFINDING.md): no route is no path (5, with no fallback to a flat search); of more than 5
-    ///   nodes it confines the first level to the entrances whose parents it passes (the mask, 0x00A464D0);
-    /// - of 26 nodes or more the first level plans to the entrance under the route's middle node only
-    ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
-    ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
-    ///   both ends' places overwritten by their cells.
-    ///
-    /// A cell for each node, the start's and goal's own cells for the first and the last where the plan is to the goal.
-    #[cfg(test)]
-    pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
-        let m = Mover::default();
-        let Some((from, to)) = self.end_nodes(start, goal) else {
-            return Coarse::Nowhere;
-        };
-        if from == to {
-            return Coarse::Same;
-        }
-        let supers = match self.super_setup(from, to, start, goal, m) {
-            Some(None) => return Coarse::Nowhere,
-            Some(Some(route)) => route,
-            None => Vec::new(),
-        };
-        let Some(nodes) = self.first_setup(from, to, start, goal, &supers, m) else {
-            return Coarse::Nowhere;
-        };
-        let midway = supers.len() > SUPER_MIDPOINT_OVER;
-        let last = nodes.len() - 1;
-        let cells = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, &n)| match i {
-                0 if !midway => start,
-                i if i == last && !midway => goal,
-                _ => self.node_cell(n),
-            })
-            .collect();
-        if midway {
-            Coarse::Midway(cells)
-        } else {
-            Coarse::Route(cells)
-        }
     }
 }

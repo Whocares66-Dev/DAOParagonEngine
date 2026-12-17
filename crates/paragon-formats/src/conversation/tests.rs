@@ -200,12 +200,9 @@ fn a_line_gives_every_field_as_the_file_has_it() {
     assert_eq!(
         line.switches
             .iter()
-            .map(|s| (s.tag.as_deref(), s.value.and_then(Switch::of)))
+            .map(|s| (s.tag.as_deref(), s.value))
             .collect::<Vec<_>>(),
-        [
-            (Some("bhm600cr_mouse_human"), Some(Switch::ActivateAtStart)),
-            (Some(""), None)
-        ]
+        [(Some("bhm600cr_mouse_human"), Some(1)), (Some(""), Some(0))]
     );
 }
 
@@ -253,8 +250,6 @@ fn a_generic_string_element_keeps_its_index_without_becoming_a_line() {
     bytes[second + 4..second + 8].copy_from_slice(&voice_bank.to_le_bytes());
 
     let file = gff4::File::parse(&bytes).unwrap();
-    let list = file.root().unwrap().list(LINE_LIST).unwrap();
-    assert!(matches!(list.get(1), Some(gff4::Value::String(s)) if s == "bhm600_mouse"));
     let conversation = Conversation::of(&file);
     assert_eq!(conversation.lines.len(), 4);
     assert!(conversation.lines[1].is_none());
@@ -334,21 +329,6 @@ fn the_starts_the_end_and_the_voice_bank_are_read() {
         (Some("ABCDEF"), Some(9), Some(0))
     );
     assert_eq!(c.voice_bank.as_deref(), Some("bhm600_mouse"));
-}
-
-/// A switch's value shall name when and which way its object is switched, 0 and an unknown value naming none.
-#[test]
-fn a_switch_value_names_when_and_which_way() {
-    assert_eq!(
-        (1..=4).map(Switch::of).collect::<Vec<_>>(),
-        [
-            Some(Switch::ActivateAtStart),
-            Some(Switch::ActivateAfter),
-            Some(Switch::DeactivateAtStart),
-            Some(Switch::DeactivateAfter)
-        ]
-    );
-    assert_eq!((Switch::of(0), Switch::of(5), Switch::of(-1)), (None, None, None));
 }
 
 /// The reader shall refuse what the exe would not open, another type or type version, with an error and no

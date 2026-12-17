@@ -7,16 +7,18 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 /// A save's kind: the post-campaign save's, which writes the epilogue's entry (`SaveKind::PostCampaign`).
-pub(super) const POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
+pub(super) const POST_CAMPAIGN: i32 = 3;
+
+// CCModule::WriteToSave (0x005FEC00) and GameModeLoading::Worker (0x006C6520).
+const POST_GAME_SAVE: i32 = 0x120;
+const ENTRY_ROW: i32 = 1;
 
 /// The post-campaign table (post_game_save, row 1) with its list cell and its area cell, each where given.
 pub(super) fn post_campaign_names(list: Option<&str>, area: Option<&str>) -> crate::test_support::TableRows {
-    use crate::tables::post_game_save;
-    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut cells = crate::test_support::TableRows::default();
     for (column, value) in [("AreaList", list), ("Area", area)] {
         if let Some(v) = value {
-            cells = cells.text(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, v);
+            cells = cells.text(POST_GAME_SAVE, column, ENTRY_ROW, v);
         }
     }
     cells
@@ -29,8 +31,6 @@ pub(super) fn post_campaign_place(
     orientation: [f32; 3],
     missing: &[usize],
 ) -> crate::test_support::TableRows {
-    use crate::tables::post_game_save;
-    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut cells = crate::test_support::TableRows::default();
     for (k, (column, value)) in ["PositionX", "PositionY", "PositionZ"]
         .into_iter()
@@ -38,14 +38,14 @@ pub(super) fn post_campaign_place(
         .enumerate()
     {
         if !missing.contains(&k) {
-            cells = cells.float(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, value);
+            cells = cells.float(POST_GAME_SAVE, column, ENTRY_ROW, value);
         }
     }
     for (column, value) in ["OrientationX", "OrientationY", "OrientationZ"]
         .into_iter()
         .zip(orientation)
     {
-        cells = cells.float(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, value);
+        cells = cells.float(POST_GAME_SAVE, column, ENTRY_ROW, value);
     }
     cells
 }
@@ -69,7 +69,7 @@ pub(super) fn selection_put(w: &mut World, ids: &[u32]) {
     w.party_state_mut().selection.put(ids);
 }
 
-/// The module's save entry (`CCModule::WriteToSave` 0x005FEC20) for a save of `kind` over `cells`: (list, area,
+/// The module's save entry (`CCModule::WriteToSave` 0x005FEC00) for a save of `kind` over `cells`: (list, area,
 /// creature), none for the module's own entry.
 pub(super) fn save_entry(
     w: &World,
@@ -84,11 +84,8 @@ pub(super) fn save_entry(
 /// The install's post-campaign entry table (post_game_save) holding `cells`: its one row, as the shipped table has it,
 /// so the save's readers find the table.
 fn entry_table(cells: &crate::test_support::TableRows) -> crate::test_support::TableRows {
-    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut table = cells.clone();
-    table
-        .ids
-        .push((crate::tables::post_game_save::ID, vec![POST_CAMPAIGN_ENTRY_ROW]));
+    table.ids.push((POST_GAME_SAVE, vec![ENTRY_ROW]));
     table
 }
 
@@ -109,7 +106,6 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     let h = w.place_mut(hero).expect("the hero");
     h.position = at;
     h.orientation = Vec3::new(1.0, 0.0, 0.0);
-    w.get_mut(hero).expect("the hero");
     w.creature_data_mut(hero).regions.push(trigger);
     (w, trigger)
 }
@@ -124,17 +120,6 @@ pub(super) fn hero_record(
     let held = cells.map(entry_table);
     let tables: &dyn crate::world::game::Data = held.as_ref().map_or(&crate::game::NoTables, |t| t);
     crate::world::transition::game_mode_loading_worker_hero_place(w, tables, kind)
-}
-
-/// The quaternion an object facing along `facing` is saved with.
-pub(super) fn saved_turn(facing: Vec3) -> [f32; 4] {
-    let mut w = bare_world();
-    let hero = w.hero();
-    w.place_mut(hero).expect("the hero").orientation = facing;
-    w.place(hero)
-        .expect("the hero")
-        .saved_rotation(w.get(hero).expect("the hero"), w.placeable(hero))
-        .to_array()
 }
 
 /// `id`'s orientation vector.

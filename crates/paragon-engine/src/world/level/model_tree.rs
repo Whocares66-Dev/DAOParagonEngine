@@ -9,10 +9,11 @@ mod nodes;
 pub(super) use morph::{MorphNodeParameters, MorphValue, morph_node_parameters};
 
 use crate::world::level::lights::ObjectLighting;
-use crate::world::level::loader::{DrawModel, Loader, ascii_lowercase};
+use crate::world::level::loader::{DrawModel, Loader};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_formats::ascii_lowercase;
 use std::sync::Arc;
 
 /// A structural non-mesh, non-hook `'node'` already spawned on this figure, keyed by lowercase name

@@ -1,22 +1,6 @@
-use super::presets::{
-    FACE_NODE, FACIAL_HAIR_COLOUR, FACIAL_HAIR_WEIGHTS, HEAD_PRESET_HEADER_SIZE, HEAD_PRESET_MAGIC,
-    HEAD_PRESET_VERSION, load_head_preset,
-};
-use super::recipe::{
-    BEARD_PART, BEARD_TARGET_THRESHOLD, BEARDLESS, RESET_FACIAL_HAIR_COLOUR, RESET_FACIAL_HAIR_COMPONENT,
-    beard_takes_out,
-};
-use super::sliders::{
-    BEARD_SLIDER, BEARD_THRESHOLD, BEARD_ZEROED, EXPRESSION_MAX, NO_EYEBROWS, RECIPE_COMPONENT_SET,
-    RECIPE_INTENSITY_DEFAULT,
-};
-use super::targets::{
-    EYE_SHAPE_SLIDER, EYE_SHAPES, NOSE_SHAPE_SLIDER, NOSE_SHAPES, PAIRS, get_nose_shape_count, slider_side_weight,
-};
-use super::tattoos::{
-    RACIAL_DWARF, RACIAL_ELF, RACIAL_HUMAN, TATTOO_DEFAULT_COMPONENT, TATTOO_MASK, TATTOO_WORN_THRESHOLD,
-};
-use super::view::BEARD_GROUPS;
+use super::presets::{FACE_NODE, FACIAL_HAIR_COLOUR, FACIAL_HAIR_WEIGHTS, load_head_preset};
+use super::targets::get_nose_shape_count;
+use super::tattoos::{RACIAL_DWARF, RACIAL_ELF, RACIAL_HUMAN, TATTOO_MASK};
 use super::*;
 
 /// A tattoo list of plain entries whose components are 10, 11, 12, ... by place.
@@ -33,33 +17,23 @@ fn colours() -> Vec<String> {
     vec!["c0".to_owned(), "c1".to_owned()]
 }
 
-/// Every edit the reset makes on an empty recipe, in its order (0x00808040).
-fn reset_all(colour: &str) -> Vec<Edit> {
-    let mut want: Vec<Edit> = TATTOO_TINT_SLOTS
-        .iter()
-        .map(|s| Edit::Tint(*s, colour.to_owned()))
-        .collect();
-    for k in 1..=4 {
-        for c in 0..4 {
-            want.push(Edit::Value(FACE_NODE, TATTOO_PARAMETERS, 4 * k + c, 1.0));
-        }
-    }
-    for (c, v) in [0.08, 0.04, 0.05, 1.0].into_iter().enumerate() {
-        want.push(Edit::Value(FACE_NODE, FACIAL_HAIR_COLOUR, c as i32, v));
-    }
-    want.push(Edit::Value(FACE_NODE, FACIAL_HAIR_WEIGHTS, 4, 0.0));
-    want
-}
-
-/// With no preset file the reset's every write stands: tints 6 to 9 the first tattoo colour (`SetTattooColor(0)` at
-/// 0x0080812D takes the list's first entry into each of the slots, an empty list gives ""), the tattoo vectors 1 to
-/// 4 (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else:
-/// the three base targets added at 0 (0x0080815C, 0x00808198, 0x008081D4) are erased within 0.001 of 0
-/// (0x00807EEC), so no morph target and no texture is written.
+/// ResetMorphEditor (0x00808040) sets four tints, tattoo vectors 1 through 4, facial hair colour
+/// and stubble. The three zero-weight base targets leave no edit.
 #[test]
 fn reset_morph_editor_with_no_file_gives_every_write() {
-    assert_eq!(reset_morph_editor(None, &colours()), reset_all("c0"));
-    assert_eq!(reset_morph_editor(None, &[]), reset_all(""));
+    for (palette, colour) in [(colours(), "c0"), (vec![], "")] {
+        let edits = reset_morph_editor(None, &palette);
+        let mut expected: Vec<_> = (6..=9).map(|slot| Edit::Tint(slot, colour.to_owned())).collect();
+        expected.extend((4..20).map(|i| Edit::Value("FaceM1", "mml_vTattooParameters", i, 1.0)));
+        expected.extend([
+            Edit::Value("FaceM1", "g_vFacialHairColour", 0, 0.08),
+            Edit::Value("FaceM1", "g_vFacialHairColour", 1, 0.04),
+            Edit::Value("FaceM1", "g_vFacialHairColour", 2, 0.05),
+            Edit::Value("FaceM1", "g_vFacialHairColour", 3, 1.0),
+            Edit::Value("FaceM1", "g_vFacialHairWeights", 4, 0.0),
+        ]);
+        assert_eq!(edits, expected);
+    }
 }
 
 /// A tint slot of 6 to 9 the file fills is the file's; one it leaves empty takes the reset's colour.
@@ -98,18 +72,6 @@ fn reset_morph_editor_leaves_the_files_tattoo_tints() {
 /// three vectors keeps 1 and 2 and takes 3 and 4.
 #[test]
 fn reset_morph_editor_tattoo_vectors_one_to_four() {
-    let edits = reset_morph_editor(None, &[]);
-    let comps: Vec<i32> = edits
-        .iter()
-        .filter_map(|e| match e {
-            Edit::Value(n, p, c, v) if *n == FACE_NODE && *p == TATTOO_PARAMETERS => {
-                assert_eq!(*v, 1.0);
-                Some(*c)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(comps, (4..20).collect::<Vec<_>>());
     let vectors = vec![(TATTOO_PARAMETERS.to_owned(), vec![[0.5; 4]; 3])];
     let file = PresetHead {
         face_vectors: &vectors,
@@ -129,11 +91,6 @@ fn reset_morph_editor_tattoo_vectors_one_to_four() {
 /// has none.
 #[test]
 fn reset_morph_editor_facial_hair_colour() {
-    let edits = reset_morph_editor(None, &[]);
-    for (c, v) in RESET_FACIAL_HAIR_COLOUR.into_iter().enumerate() {
-        assert!(edits.contains(&Edit::Value(FACE_NODE, FACIAL_HAIR_COLOUR, c as i32, v)));
-    }
-    assert_eq!(RESET_FACIAL_HAIR_COLOUR, [0.08, 0.04, 0.05, 1.0]);
     let vectors = vec![("G_VFACIALHAIRCOLOUR".to_owned(), vec![[0.2, 0.2, 0.2, 1.0]])];
     let file = PresetHead {
         face_vectors: &vectors,
@@ -156,14 +113,7 @@ fn reset_morph_editor_stubble_component_four() {
             .filter(|e| matches!(e, Edit::Value(_, p, _, _) if *p == FACIAL_HAIR_WEIGHTS))
             .collect()
     };
-    let want = vec![Edit::Value(
-        FACE_NODE,
-        FACIAL_HAIR_WEIGHTS,
-        RESET_FACIAL_HAIR_COMPONENT,
-        0.0,
-    )];
-    assert_eq!(RESET_FACIAL_HAIR_COMPONENT, 4);
-    assert_eq!(only(None), want);
+    let want = [Edit::Value(FACE_NODE, FACIAL_HAIR_WEIGHTS, 4, 0.0)];
     let one = vec![(FACIAL_HAIR_WEIGHTS.to_owned(), vec![[1.0, 0.0, 0.0, 0.0]])];
     let file = PresetHead {
         face_vectors: &one,
@@ -201,12 +151,12 @@ fn reset_morph_editor_gives_way_to_a_full_file() {
 fn set_tattoo_intensity_takes_the_entrys_component() {
     let rows: [(&str, usize, f32, Option<i32>); 15] = [
         ("0x00803CC2: a value below the threshold writes nothing", 3, 0.0, None),
-        ("below the threshold", 3, TATTOO_WORN_THRESHOLD / 2.0, None),
+        ("below the threshold", 3, 1e-6 / 2.0, None),
         ("below the threshold", 3, -1.0, None),
         (
             "0x00803CBF: TEST AH,0x41 lets an equal value through",
             3,
-            TATTOO_WORN_THRESHOLD,
+            1e-6,
             Some(10),
         ),
         ("0x00803CD0, 0x00803CE1: an empty list writes nothing", 0, 1.0, None),
@@ -224,9 +174,9 @@ fn set_tattoo_intensity_takes_the_entrys_component() {
             "0x00803D26: a place at or past the end takes the default entry's component",
             3,
             3.0,
-            Some(TATTOO_DEFAULT_COMPONENT),
+            Some(0),
         ),
-        ("past the end", 3, 100.0, Some(TATTOO_DEFAULT_COMPONENT)),
+        ("past the end", 3, 100.0, Some(0)),
         (
             "0x00803CBF, 0x00803D0B: NaN goes on and its integer indefinite is entry 0",
             3,
@@ -264,7 +214,7 @@ fn mask(name: &str) -> Edit {
 /// the exe's addresses.
 #[test]
 fn set_tattoo_edits_the_old_and_the_new_tattoo() {
-    let default = || param(TATTOO_DEFAULT_COMPONENT, 0.0);
+    let default = || param(0, 0.0);
     let rows: Vec<(&str, f32, f32, Vec<Edit>)> = vec![
         (
             "0x00803AB9: the old tattoo's component is set to 0 first, then the new mask, then the intensity",
@@ -353,14 +303,14 @@ fn set_tattoo_from_the_reset_gives_the_dalish_elf_and_the_dwarf_commoner_their_m
     }
 }
 
-/// SetTattoo and SetTattooIntensity (0x00803C80) pick the same entry for a value: the intensity's component is the
-/// one SetTattoo wrote it to.
+/// SetTattoo (0x008039B0) and SetTattooIntensity (0x00803C80) both truncate the slider
+/// and use the component from its entry, even when components run out of order.
 #[test]
-fn set_tattoo_and_set_tattoo_intensity_agree_on_the_entry() {
+fn tattoo_edits_use_the_entrys_component() {
     let list = tattoos();
-    for v in [1.0, 1.7, 2.2, 3.99] {
-        let edits = set_tattoo(0.0, v, 0.5, &list);
-        assert_eq!(edits.last(), Some(&param(set_tattoo_intensity(v, &list).unwrap(), 0.5)));
+    for (value, component) in [(1.0, 2), (1.7, 2), (2.2, 3), (3.99, 1)] {
+        assert_eq!(set_tattoo_intensity(value, &list), Some(component));
+        assert_eq!(set_tattoo(0.0, value, 0.5, &list).last(), Some(&param(component, 0.5)));
     }
 }
 
@@ -408,24 +358,6 @@ fn set_tattoo_color_picks_the_entry_by_the_values_whole_part() {
     assert_eq!(set_tattoo_color(2.0, &[]), "");
 }
 
-/// The four writes at +0xA8, +0xC4, +0xE0 and +0xFC of the tints, 0x1C each: slots 6 to 9.
-#[test]
-fn set_tattoo_color_fills_tint_slots_six_to_nine() {
-    let offsets = [0xA8u32, 0xC4, 0xE0, 0xFC];
-    let slots: Vec<u32> = offsets.iter().map(|o| o / 0x1C).collect();
-    assert_eq!(TATTOO_TINT_SLOTS.to_vec(), slots);
-}
-
-/// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a
-/// beard.
-#[test]
-fn build_morph_recipe_takes_out_a_beards_targets_above_the_threshold() {
-    assert!(beard_takes_out(0.002));
-    assert!(beard_takes_out(-0.002));
-    assert!(!beard_takes_out(0.001));
-    assert!(!beard_takes_out(0.0));
-}
-
 /// `SetBlushColor` 0x00805AE0 and its two siblings: a non-empty tint takes the stored intensity into the mask, an
 /// empty one 0.
 #[test]
@@ -434,25 +366,15 @@ fn set_blush_color_writes_the_stored_intensity_for_a_tint() {
     assert_eq!(makeup_strength("", Some(0.4)), 0.0);
 }
 
-/// Fixture: slider weights, exact in binary.
-const FIRST_WEIGHT: f32 = 0.25;
-/// Fixture: a second slider's weight.
-const SECOND_WEIGHT: f32 = 0.5;
-/// Fixture: the first slider set again.
-const AGAIN_WEIGHT: f32 = 0.75;
-/// `GUIPaperdoll::SetSliderTargetWeight` 0x00807F10 (keep false, 0x00807F94): the base takes back the named
-/// target's old weight and loses the new one; two sliders in a row leave the base at minus the sum of the targets
-/// now held.
+/// SetSliderTargetWeight (0x00807F10) restores the replaced target's contribution before
+/// charging the mesh for the new weight.
 #[test]
-fn set_slider_target_weight_leaves_the_base_at_minus_the_targets_held() {
-    let (first, second) = (FIRST_WEIGHT, SECOND_WEIGHT);
-    let base = slider_base_weight(0.0, 0.0, first);
-    assert_eq!(base, -first);
-    let base = slider_base_weight(base, 0.0, second);
-    assert_eq!(base, -(first + second));
-    // The first target set again: its old weight comes back to the base before the new one goes.
-    let again = AGAIN_WEIGHT;
-    assert_eq!(slider_base_weight(base, first, again), -(again + second));
+fn replacing_one_slider_preserves_the_other_sliders_weight() {
+    let base = slider_base_weight(0.0, 0.0, 0.25);
+    assert_eq!(base, -0.25);
+    let base = slider_base_weight(base, 0.0, 0.5);
+    assert_eq!(base, -0.75);
+    assert_eq!(slider_base_weight(base, 0.25, 0.75), -1.25);
 }
 
 /// The models a run of slider writes leaves, from `start`, each write as `SetSliderTargetWeight` 0x00807F10 makes
@@ -489,52 +411,69 @@ fn applied_for(rg: u8, start: &[(&str, f32)], values: &[(u8, f32)]) -> Vec<(Stri
     run_writes(start, &writes)
 }
 
-/// `SetSliderTargetWeight` 0x00807F10 (0x00807F38 to 0x00807F71): a positive value goes onto the positive side and
-/// the negative side takes 0; slider 0's positive side is UH_MTH_14a_0, its negative UH_MTH_05a_0 (0x00808564,
-/// 0x008085AE).
+/// Face targets (positive, negative) used in ApplySliderValues (0x00808510) and
+/// ReadSlidersFromRecipe (0x00805F20).
+const FACE_PAIRS: [(u8, &str, &str); 27] = [
+    (0, "UH_MTH_14a_0", "UH_MTH_05a_0"),
+    (1, "UH_MTH_07a_0", "UH_MTH_08a_0"),
+    (2, "UH_MTH_17a_0", "UH_MTH_11a_0"),
+    (3, "UH_MTH_13a_0", "UH_MTH_12a_0"),
+    (4, "UHM_EYE_08a_0", "UHM_EYE_03a_0"),
+    (5, "UHM_EYE_20a_0", "UHM_EYE_19a_0"),
+    (6, "UHM_EYE_06a_0", "UHM_EYE_09a_0"),
+    (0xB, "UH_CHK_06a_0", "UH_CHK_01a_0"),
+    (0xC, "UH_CHK_03a_0", "UH_CHK_02a_0"),
+    (0xE, "UH_CHK_08a_0", "UH_CHK_13a_0"),
+    (0x10, "UH_BRW_01a_0", "UH_BRW_02a_0"),
+    (0x11, "UH_BRW_04a_0", "UH_BRW_05a_0"),
+    (0x12, "UH_JAW_06a_0", "UH_JAW_02a_0"),
+    (0x13, "UH_JAW_04a_0", "UH_JAW_03a_0"),
+    (0x14, "UH_JAW_07a_0", "UH_JAW_05a_0"),
+    (0x15, "UH_JAW_10a_0", "UH_JAW_09a_0"),
+    (0x16, "UH_NOS_08a_0", "UH_NOS_07a_0"),
+    (0x17, "UH_NOS_10a_0", "UH_NOS_09a_0"),
+    (0x18, "UH_NOS_18a_0", "UH_NOS_11a_0"),
+    (0x19, "UH_NOS_35a_0", "UH_NOS_36a_0"),
+    (0x1A, "UH_NOS_15a_0", "UH_NOS_13a_0"),
+    (0x1B, "UH_NOS_34a_0", "UH_NOS_33a_0"),
+    (0x1C, "UH_NOS_37a_0", "UH_NOS_38a_0"),
+    (0x1D, "UH_NOS_01a_0", "UH_NOS_02a_0"),
+    (0x1F, "UH_EAR_06a_0", "UH_EAR_01a_0"),
+    (0x20, "UH_EAR_03a_0", "UH_EAR_05a_0"),
+    (0x21, "UH_NEC_03a_0", "UH_NEC_02a_0"),
+];
+
+/// SetSliderTargetWeight (0x00807F10) applies magnitude only to the chosen side.
 #[test]
-fn apply_slider_values_puts_a_positive_value_on_the_positive_side() {
-    assert_eq!(slider_side_weight(0.5, true), 0.5);
-    assert_eq!(slider_side_weight(0.5, false), 0.0);
-    let m = applied(&[(0, 0.5)]);
-    assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.5);
-    assert_eq!(weight_of(&m, "UH_MTH_05a_0"), 0.0);
+fn apply_slider_values_uses_the_side_selected_by_the_sign() {
+    for (value, positive, negative) in [(0.5, 0.5, 0.0), (-0.5, 0.0, 0.5)] {
+        let m = applied(&[(0, value)]);
+        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), positive);
+        assert_eq!(weight_of(&m, "UH_MTH_05a_0"), negative);
+    }
 }
 
-/// A negative value goes, made positive, onto the negative side; the positive side takes 0.
-#[test]
-fn apply_slider_values_puts_a_negative_value_made_positive_on_the_negative_side() {
-    assert_eq!(slider_side_weight(-0.5, false), 0.5);
-    assert_eq!(slider_side_weight(-0.5, true), 0.0);
-    let m = applied(&[(0, -0.5)]);
-    assert_eq!(weight_of(&m, "UH_MTH_05a_0"), 0.5);
-    assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.0);
-}
-
-/// The sliders 0x00808510 reads, by their offsets into the values (4 * id): 0 to 6, 0xB to 0x1D and 0x1F to 0x21,
-/// the cheek's 0xD (0x00808EBA) and 0xF (0x00808F6C) with a positive side alone; each moves its PAIRS targets.
+/// 0x00808510 writes both halves of each pair. The cheeks at 0xD and 0xF have only a positive side.
 #[test]
 fn apply_slider_values_reads_each_slider_by_its_id() {
-    let ids: Vec<u8> = PAIRS.iter().map(|(id, _, _)| *id).collect();
-    let want: Vec<u8> = (0..=6).chain(0xB..=0x1D).chain(0x1F..=0x21).collect();
-    assert_eq!(ids, want);
-    let only_positive: Vec<(u8, &[&str])> = PAIRS
-        .iter()
-        .filter(|(_, n, _)| n.is_empty())
-        .map(|(id, _, p)| (*id, *p))
-        .collect();
-    assert_eq!(
-        only_positive,
-        vec![(0xD, &["UH_CHK_07a_0"][..]), (0xF, &["UH_CHK_04a_0"][..])]
-    );
-    let values: Vec<(u8, f32)> = PAIRS.iter().map(|(id, _, _)| (*id, f32::from(*id) + 1.0)).collect();
-    let m = applied(&values);
-    for (id, negative, positive) in &PAIRS {
-        for name in *positive {
-            assert_eq!(weight_of(&m, name), f32::from(*id) + 1.0, "{name}");
+    for (id, plus, minus) in FACE_PAIRS.into_iter().chain([
+        (4, "UEM_EYE_08a_0", "UEM_EYE_03a_0"),
+        (4, "ULM_EYE_08a_0", "ULM_EYE_03a_0"),
+        (5, "UEM_EYE_20a_0", "UEM_EYE_19a_0"),
+        (5, "ULM_EYE_20a_0", "ULM_EYE_19a_0"),
+        (6, "UEM_EYE_06a_0", "UEM_EYE_09a_0"),
+        (6, "ULM_EYE_06a_0", "ULM_EYE_09a_0"),
+    ]) {
+        for (value, positive, negative) in [(0.5, 0.5, 0.0), (-0.5, 0.0, 0.5), (0.0, 0.0, 0.0)] {
+            let m = applied_for(0, &[(plus, 0.3), (minus, 0.4)], &[(id, value)]);
+            assert_eq!(weight_of(&m, plus), positive, "slider {id:#x} {plus}");
+            assert_eq!(weight_of(&m, minus), negative, "slider {id:#x} {minus}");
         }
-        for name in *negative {
-            assert_eq!(weight_of(&m, name), 0.0, "{name}");
+    }
+    for (id, name) in [(0xD, "UH_CHK_07a_0"), (0xF, "UH_CHK_04a_0")] {
+        for value in [0.0, 0.5] {
+            let m = applied_for(0, &[(name, 0.3)], &[(id, value)]);
+            assert_eq!(weight_of(&m, name), value);
         }
     }
 }
@@ -563,107 +502,31 @@ fn apply_slider_values_keeps_the_base_at_minus_the_targets_set() {
     assert_eq!(weight_of(&m, "UH_UHM_BASa_0"), 1.0 + 0.75 - 0.25 - 0.5);
 }
 
-/// Every eye shape is set to 0 (0x00808C21), then the value n picks shape n - 1's face and lashes targets with its
-/// weight (0x00808D3F).
-#[test]
-fn apply_slider_values_sets_the_chosen_eye_shape() {
-    let [first, second, ..] = EYE_SHAPES[0];
-    let start = [(first.0, 0.5), (first.1, 0.5)];
-    let m = applied_for(0, &start, &[(EYE_SHAPE_SLIDER, 2.0)]);
-    assert_eq!(weight_of(&m, first.0), 0.0);
-    assert_eq!(weight_of(&m, first.1), 0.0);
-    assert_eq!(weight_of(&m, second.0), second.2);
-    assert_eq!(weight_of(&m, second.1), second.2);
-}
-
-/// Every nose shape of the race and gender (`GetNoseShapeCount` 0x007FE610) is set to 0 (0x008096D0), then the
-/// value n picks shape n - 1 with its weight (0x00809792).
-#[test]
-fn apply_slider_values_sets_the_chosen_nose_shape() {
-    let noses = NOSE_SHAPES[1];
-    assert_eq!(noses.len(), get_nose_shape_count(1));
-    let start = [(noses[0].0, 0.5)];
-    let m = applied_for(1, &start, &[(NOSE_SHAPE_SLIDER, 3.0)]);
-    assert_eq!(weight_of(&m, noses[0].0), 0.0);
-    assert_eq!(weight_of(&m, noses[2].0), noses[2].1);
-}
-
 /// The shape values are cut toward zero, not rounded (`FISTP` under a truncating control word, 0x00808CE3): 1.9
 /// picks the first shape, 0.9 none.
 #[test]
 fn apply_slider_values_cuts_the_shape_values() {
-    let first = EYE_SHAPES[0][0];
-    let m = applied(&[(EYE_SHAPE_SLIDER, 1.9)]);
-    assert_eq!(weight_of(&m, first.0), first.2);
-    assert_eq!(weight_of(&m, EYE_SHAPES[0][1].0), 0.0);
-    let m = applied(&[(EYE_SHAPE_SLIDER, 0.9), (NOSE_SHAPE_SLIDER, 0.9)]);
-    for (face, lashes, _) in &EYE_SHAPES[0] {
-        assert_eq!(weight_of(&m, face), 0.0);
-        assert_eq!(weight_of(&m, lashes), 0.0);
-    }
-    for (face, _) in NOSE_SHAPES[0] {
-        assert_eq!(weight_of(&m, face), 0.0);
-    }
+    let m = applied(&[(0xA, 1.9)]);
+    assert_eq!(weight_of(&m, "UHM_CHM_09a_0"), 1.0);
+    assert_eq!(weight_of(&m, "UHM_CHM_10a_0"), 0.0);
+    let m = applied(&[(0xA, 0.9), (0x1E, 0.9)]);
+    assert!(m.iter().all(|(_, w)| *w == 0.0));
 }
 
-/// With keep, the recipe starts from the preset's own targets, the sliders' taken out (`KeepNonSliderTargets`
-/// 0x0080AB30): a preset holding a slider target composes the same head as one that never held it.
+/// KeepNonSliderTargets (0x0080AB30) starts the next build with all slider contributions removed.
+/// Check the rebuilt model including the untouched head target and the bases of the face and lashes.
 #[test]
-fn apply_slider_values_takes_the_presets_slider_targets_out() {
-    let held = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3)];
-    let values = [(0, -0.5), (EYE_SHAPE_SLIDER, 1.0)];
-    let from_held = applied_for(0, &held, &values);
-    let from_clean = applied_for(0, &[], &values);
-    for (name, w) in &from_clean {
-        assert_eq!(weight_of(&from_held, name), *w, "{name}");
-    }
-    assert_eq!(weight_of(&from_held, "UH_MTH_14a_0"), 0.0);
-}
-
-/// `KeepNonSliderTargets` 0x0080AB30: `ApplySliderValues` with every value 0 (the 200 bytes cleared at 0x0080AB4B)
-/// and keep false (0x0080AB53), from a preset's targets `start`.
-fn kept(rg: u8, start: &[(&str, f32)]) -> Vec<(String, f32)> {
-    let zeros: Vec<(u8, f32)> = PAIRS
-        .iter()
-        .map(|(id, _, _)| (*id, 0.0))
-        .chain([(EYE_SHAPE_SLIDER, 0.0), (NOSE_SHAPE_SLIDER, 0.0)])
-        .collect();
-    applied_for(rg, start, &zeros)
-}
-
-#[test]
-fn keep_non_slider_targets_sets_every_slider_target_to_zero() {
-    let start: Vec<(&str, f32)> = PAIRS
-        .iter()
-        .flat_map(|(_, n, p)| n.iter().chain(p.iter()))
-        .map(|name| (*name, 0.5))
-        .collect();
-    let m = kept(0, &start);
-    for (name, _) in &start {
-        assert_eq!(weight_of(&m, name), 0.0, "{name}");
-    }
-}
-
-#[test]
-fn keep_non_slider_targets_sets_every_eye_and_nose_shape_to_zero() {
-    for rg in 0..6u8 {
-        let mut start: Vec<(&str, f32)> = Vec::new();
-        for (face, lashes, _) in &EYE_SHAPES[usize::from(rg)] {
-            start.push((*face, 0.5));
-            start.push((*lashes, 0.5));
-        }
-        for (face, _) in NOSE_SHAPES[usize::from(rg)] {
-            start.push((*face, 0.5));
-        }
-        let m = kept(rg, &start);
-        for (name, _) in &start {
-            assert_eq!(weight_of(&m, name), 0.0, "{rg} {name}");
-        }
-        // A shape value of 0 picks no shape: none is given its weight.
-        let clean = kept(rg, &[]);
-        for (name, _) in &start {
-            assert_eq!(weight_of(&clean, name), 0.0, "{rg} {name}");
-        }
+fn slider_values_replace_preset_targets_without_doubling_their_weights() {
+    let start = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3), ("UH_HED_01a_0", 0.4)];
+    for (shape, lip, eye) in [(1.0, 0.0, "UHM_CHM_09a_0"), (2.0, 0.25, "UHM_CHM_10a_0")] {
+        let m = applied_for(0, &start, &[(0, -0.5), (1, lip), (0xA, shape)]);
+        assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.0);
+        assert_eq!(weight_of(&m, "UH_MTH_05a_0"), 0.5);
+        assert_eq!(weight_of(&m, "UH_MTH_07a_0"), lip);
+        assert_eq!(weight_of(&m, eye), 1.0);
+        assert_eq!(weight_of(&m, "UH_UHM_BASa_0"), -1.5 - lip);
+        assert_eq!(weight_of(&m, "UH_ULM_BASa_0"), -1.0);
+        assert_eq!(weight_of(&m, "UH_HED_01a_0"), 0.4);
     }
 }
 
@@ -678,49 +541,10 @@ fn keep_non_slider_targets_gives_the_slider_weights_back_to_their_bases() {
         ("UEM_EYE_08a_0", 0.125),
         ("ULM_EYE_08a_0", 0.75),
     ];
-    let m = kept(0, &start);
+    let m = applied_for(0, &start, &[]);
     assert_eq!(weight_of(&m, "UH_UHM_BASa_0"), 1.0 + 0.25 + 0.5);
     assert_eq!(weight_of(&m, "UH_UEM_BASa_0"), 2.0 + 0.125);
     assert_eq!(weight_of(&m, "UH_ULM_BASa_0"), 3.0 + 0.75);
-}
-
-#[test]
-fn keep_non_slider_targets_leaves_the_presets_other_targets() {
-    let start = [("UH_HED_01a_0", 0.4), ("UH_MTH_14a_0", 0.25)];
-    let m = kept(0, &start);
-    assert_eq!(weight_of(&m, "UH_HED_01a_0"), 0.4);
-}
-
-/// The build after the keep: `ApplySliderValues` with keep true copies the kept targets back (0x0080855F) and
-/// writes with `SetSliderTargetWeight` keep true, which skips the give-back (0x00807F9D) but lowers the base by the
-/// new weight (0x00808001). That is the head Paragon makes by writing with keep false from the preset itself.
-#[test]
-fn keep_non_slider_targets_then_a_keep_true_build_makes_the_head_of_a_clean_preset() {
-    let start = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3), ("UH_HED_01a_0", 0.4)];
-    let values = [(0, -0.5), (1, 0.25), (EYE_SHAPE_SLIDER, 2.0)];
-    let mut exe = kept(0, &start);
-    let writes = apply_slider_values(0, |id| values.iter().find(|(i, _)| *i == id).map(|(_, v)| *v));
-    for (name, w) in &writes {
-        let base = slider_base_of(name);
-        let held = weight_of(&exe, base);
-        match exe.iter_mut().find(|e| e.0 == base) {
-            Some(e) => e.1 = held - w,
-            None => exe.push((base.to_owned(), -w)),
-        }
-        match exe.iter_mut().find(|e| e.0 == *name) {
-            Some(e) => e.1 = *w,
-            None => exe.push(((*name).to_owned(), *w)),
-        }
-    }
-    let paragon = applied_for(0, &start, &values);
-    for (name, w) in &paragon {
-        assert!((weight_of(&exe, name) - w).abs() < 1e-6, "{name}");
-    }
-    for (name, w) in &exe {
-        assert!((weight_of(&paragon, name) - w).abs() < 1e-6, "{name}");
-    }
-    assert_eq!(weight_of(&exe, "UH_HED_01a_0"), 0.4);
-    assert_eq!(weight_of(&exe, "UH_MTH_14a_0"), 0.0);
 }
 
 /// A morph config's lists as paragon-assets's `MorphConfig` keeps them: by kind, the race and gender for the lists kept
@@ -810,7 +634,6 @@ fn the_sets_by_race_and_gender() {
 /// for every race, gender and background, the slider running up from 0.
 #[test]
 fn get_portrait_expression_max_tops_the_expression_slider() {
-    assert_eq!(EXPRESSION_MAX, 0.133_333_34_f32);
     let c = config();
     for (race, gender, background) in [(3, 1, 5), (3, 2, 5), (2, 1, 1), (2, 2, 3), (1, 1, 4), (1, 2, 2)] {
         let built = built(&c, race, gender, background, 0.0);
@@ -819,7 +642,7 @@ fn get_portrait_expression_max_tops_the_expression_slider() {
             .find(|s| s.id == 0x39)
             .expect("the expression slider is built");
         assert_eq!(
-            expression.max, EXPRESSION_MAX,
+            expression.max, 0.133_333_34,
             "race {race} gender {gender} background {background}"
         );
         assert_eq!(expression.min, 0.0);
@@ -871,10 +694,11 @@ fn get_tattoo_count_is_zero_only_for_a_list_never_built() {
 /// (0x007FDBF0) reads back: the Preset slider stands at 1.7, not 2 or 1.
 #[test]
 fn load_head_preset_keeps_the_value_unrounded() {
-    let s = built(&config(), 3, 1, 5, 1.7);
-    let p = s.iter().find(|s| s.id == 0x28).unwrap();
-    assert_eq!(p.stored, 1.7);
-    assert_eq!(p.value, 1.7);
+    for at in [1.7, 2.0] {
+        let s = built(&config(), 3, 1, 5, at);
+        let p = entry(&s, 0x28);
+        assert_eq!((p.stored, p.value), (at, at));
+    }
 }
 
 /// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the
@@ -1018,18 +842,6 @@ fn build_slider_entries_fixed_ranges_of_every_hero() {
                 "{case}: slider {id:#x}"
             );
         }
-    }
-}
-
-/// 0x0080B6BF: Nose Shape (0x1E) runs 0 to the race and gender's nose shape count itself (`GetNoseShapeCount`
-/// 0x007FE610), with no 1 taken off as the list sliders have.
-#[test]
-fn build_slider_entries_nose_shape_runs_to_the_shape_count() {
-    for (race, gender, background) in HEROES {
-        let s = built(&config(), race, gender, background, 0.0);
-        let count = get_nose_shape_count(race_gender(race, gender)) as f32;
-        assert!(count > 0.0);
-        assert_eq!(spec(&s, 0x1E), ("374722".into(), 0.0, count, true));
     }
 }
 
@@ -1196,24 +1008,6 @@ fn add_appearance_slider_appends_in_call_order_with_the_calls_group() {
     assert!(s.windows(2).all(|w| w[0].group <= w[1].group));
 }
 
-/// `AddAppearanceSlider` 0x00739B10: the slider takes its definition's label (+4), integral flag (+0x40), minimum
-/// (+0x44) and maximum (+0x48), and its value from the definition's getter on the paperdoll (0x00739C15): the
-/// Preset slider's getter `GetHeadPreset` returns the value kept.
-#[test]
-fn add_appearance_slider_takes_the_definitions_label_range_flag_and_getters_value() {
-    let s = built(&config(), 3, 1, 5, 2.0);
-    let of = |id: u8| s.iter().find(|s| s.id == id).unwrap();
-    let beard = of(0x2A);
-    assert_eq!(beard.name, "374705");
-    assert!(beard.integral);
-    assert_eq!((beard.min, beard.max), (0.0, 6.0));
-    let intensity = of(0x24);
-    assert_eq!(intensity.name, "374703");
-    assert!(!intensity.integral);
-    assert_eq!((intensity.min, intensity.max), (0.4, 1.0));
-    assert_eq!(of(0x28).value, 2.0);
-}
-
 /// `AddAppearanceSlider` 0x00739B10 keeps the Beard slider's (0x2A) place at +0x114 (0x00739CDD-0x00739CFA), -1
 /// with none; `CharGenUpdateBeardMessage` 0x00737050 reads the beard there. With no beard slider there is no beard,
 /// and the Mouth and Jaw / Cheeks groups stay enabled.
@@ -1230,7 +1024,7 @@ fn add_appearance_slider_keeps_the_beard_sliders_place() {
         sliders: elf_male,
         beard: false,
     };
-    for g in BEARD_GROUPS {
+    for g in [5, 6] {
         assert_eq!(
             get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).as_deref(),
             Some("1")
@@ -1238,21 +1032,9 @@ fn add_appearance_slider_keeps_the_beard_sliders_place() {
     }
 }
 
-/// `CharGenStartAppearanceScene` 0x00739D20 sets groups 5 and 6 (Mouth and Jaw / Cheeks) enabled as the page starts
-/// (slot +0x54 with 1 at 0x00739DAB and 0x00739DDF), before any beard is read; every other group is enabled too.
-#[test]
-fn char_gen_start_appearance_scene_enables_groups_five_and_six() {
-    let groups = group_enabled(false);
-    assert_eq!(BEARD_GROUPS, [5, 6]);
-    for g in BEARD_GROUPS {
-        assert_eq!(groups[g], "1");
-    }
-    assert!(groups.iter().all(|e| e == "1"));
-}
-
 fn beard_slider(value: f32) -> Slider {
     Slider {
-        id: BEARD_SLIDER,
+        id: 0x2A,
         name: "Beard".into(),
         group: 6,
         value,
@@ -1280,18 +1062,18 @@ fn handle_message_char_gen_update_beard_message() {
     // The Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are set
     // not enabled.
     assert!(bearded(&[beard_slider(1.0)], &[]));
-    assert!(bearded(&[beard_slider(BEARD_THRESHOLD * 2.0)], &[]));
+    assert!(bearded(&[beard_slider(1e-6 * 2.0)], &[]));
     let enabled = group_enabled(true);
-    for g in BEARD_GROUPS {
+    for g in [5, 6] {
         assert_eq!(enabled[g], "0");
     }
     // A value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and 6
     // are set enabled.
-    assert!(!bearded(&[beard_slider(BEARD_THRESHOLD)], &[]));
+    assert!(!bearded(&[beard_slider(1e-6)], &[]));
     assert!(!bearded(&[beard_slider(0.0)], &[]));
     assert!(!bearded(&[beard_slider(-1.0)], &[]));
     let enabled = group_enabled(false);
-    for g in BEARD_GROUPS {
+    for g in [5, 6] {
         assert_eq!(enabled[g], "1");
     }
     // It compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard) and
@@ -1299,8 +1081,8 @@ fn handle_message_char_gen_update_beard_message() {
     assert!(bearded(&[beard_slider(0.3)], &[]));
     assert!(bearded(&[beard_slider(100.0)], &[]));
     // It reads the slider's current value: one the movie moved wins over the one it was built with.
-    assert!(bearded(&[beard_slider(0.0)], &[(BEARD_SLIDER, 2.0)]));
-    assert!(!bearded(&[beard_slider(2.0)], &[(BEARD_SLIDER, 0.0)]));
+    assert!(bearded(&[beard_slider(0.0)], &[(0x2A, 2.0)]));
+    assert!(!bearded(&[beard_slider(2.0)], &[(0x2A, 0.0)]));
     assert!(!bearded(&[beard_slider(0.0)], &[(0x29, 2.0)]));
     // With +0x114 below 0 (JL at 0x0073705D): no Beard slider is no beard.
     let mut other = beard_slider(3.0);
@@ -1308,10 +1090,9 @@ fn handle_message_char_gen_update_beard_message() {
     assert!(!bearded(&[other], &[]));
     assert!(!bearded(&[], &[]));
     // It switches only groups 5 and 6.
-    assert_eq!(BEARD_GROUPS, [5, 6]);
     for beard in [false, true] {
         for (g, e) in group_enabled(beard).iter().enumerate() {
-            if !BEARD_GROUPS.contains(&g) {
+            if ![5, 6].contains(&g) {
                 assert_eq!(e, "1");
             }
         }
@@ -1360,7 +1141,7 @@ fn set_head_preset_reads_the_sliders_back_from_the_new_preset() {
     );
     let (old, new) = (mouth(&old), mouth(&new));
     assert!((new.stored - 0.2).abs() < 1e-6);
-    assert!((new.value - shown(0, 0, 0.2)).abs() < 1e-6);
+    assert!((new.value - 0.25).abs() < 1e-6); // 0x007FE9E0, human male scale 0.8
     assert!((old.stored - new.stored).abs() > 0.5);
     assert_eq!(build(&[], 1.0).iter().find(|s| s.id == 0x28).unwrap().stored, 1.0);
 }
@@ -1384,30 +1165,6 @@ fn race_gender_index_by_racial_type_and_gender() {
             assert_eq!(race_gender(race, gender), male + 1, "race {race} gender {gender}");
         }
     }
-}
-
-/// `GetNoseShapeCount` (0x007FE610) looks its count up by the hero's index (0x007FDCF0), and `BuildSliderEntries`
-/// (0x0080ADA0) makes it the Nose slider's (0x1E) top: each hero's slider runs to its own race and gender's count.
-#[test]
-fn the_nose_slider_tops_at_the_heros_own_count() {
-    let c = config();
-    for (race, gender, background) in [(3, 1, 5), (3, 2, 5), (1, 1, 4), (1, 2, 4), (2, 1, 3), (2, 2, 3)] {
-        let nose = built(&c, race, gender, background, 0.0)
-            .into_iter()
-            .find(|s| s.id == 0x1E)
-            .expect("the Nose slider is built");
-        let count = get_nose_shape_count(race_gender(race, gender)) as f32;
-        assert_eq!(nose.max, count, "race {race} gender {gender}");
-    }
-    // The heroes' counts differ (a human female's 4, an elf male's 5), so the index picks the hero's own.
-    assert_ne!(
-        get_nose_shape_count(race_gender(3, 2)),
-        get_nose_shape_count(race_gender(3, 1))
-    );
-    assert_ne!(
-        get_nose_shape_count(race_gender(2, 1)),
-        get_nose_shape_count(race_gender(2, 2))
-    );
 }
 
 /// Each listed group of ids gives its pair of scales for race and gender `rg` (0x007FDD00).
@@ -1518,7 +1275,7 @@ const ELF_WOMAN: &[(&[u8], (f32, f32))] = &[
 
 /// 0x007FDD00 stores 1 into both scales first (0x007FDD07, 0x007FDD0E): an id a table does not list, an id past
 /// 0x21 (the `JA` at each switch) and an index past 5 (0x007FDD18) leave 1 and 1. The elf man falls to the elf
-/// woman's switch, so his own unlisted ids are tested in `get_morph_slider_scales_elf_man`.
+/// woman's switch, so his own unlisted ids are tested in `get_morph_slider_scales_by_race_and_gender`.
 #[test]
 fn get_morph_slider_scales_default_one_and_one() {
     for (rg, table) in [(0, MAN), (1, WOMAN), (2, DWARF), (3, DWARF_WOMAN), (5, ELF_WOMAN)] {
@@ -1556,7 +1313,11 @@ fn get_morph_slider_scales_by_race_and_gender() {
     assert_eq!(scales(2, 2), (1.0, 1.0));
     assert_eq!(scales(2, 0x1D), (1.0, 1.0));
     for id in unlisted(ELF) {
-        assert_eq!(scales(4, id), scales(5, id), "id {id:#x}");
+        let expected = ELF_WOMAN
+            .iter()
+            .find(|(ids, _)| ids.contains(&id))
+            .map_or((1.0, 1.0), |&(_, pair)| pair);
+        assert_eq!(scales(4, id), expected, "elf fallthrough, id {id:#x}");
     }
     assert_eq!(scales(4, 0x17), (0.2, 0.5));
     assert_eq!(scales(4, 0x1E), (1.0, 1.0));
@@ -1789,154 +1550,100 @@ fn get_nose_shape_count_tops_the_nose_slider() {
         (3, 2, 5, 4.0),
         (1, 1, 4, 6.0),
         (1, 2, 4, 6.0),
+        (1, 2, 2, 6.0),
         (2, 1, 3, 5.0),
         (2, 2, 3, 6.0),
+        (2, 2, 1, 6.0),
     ] {
-        let nose = built(&c, race, gender, background, 0.0)
-            .into_iter()
-            .find(|s| s.id == 0x1E)
-            .expect("the Nose slider is built");
-        assert_eq!((nose.min, nose.max), (0.0, top), "race {race} gender {gender}");
-        assert!(nose.integral);
+        let sliders = built(&c, race, gender, background, 0.0);
+        assert_eq!(
+            spec(&sliders, 0x1E),
+            ("374722".into(), 0.0, top, true),
+            "race {race} gender {gender}"
+        );
     }
 }
 
-/// `ReadSlidersFromRecipe` (0x00805F20) and `ApplySliderValues` (0x00808510) walk as many of a race and gender's
-/// nose shapes (0x007FE650) as 0x007FE610 counts: each list holds that many, and the last of them reads back as the
-/// count.
+/// GetNoseShapeTarget (0x007FE650), by hero index (0x007FDCF0). ApplySliderValues (0x00808510)
+/// clears the preset's shapes before writing the selected target. ReadSlidersFromRecipe
+/// (0x00805F20) takes the first match, including the dwarf woman's twice-named target.
 #[test]
-fn get_nose_shape_count_bounds_the_nose_shapes() {
-    for (index, shapes) in NOSE_SHAPES.iter().enumerate() {
-        let rg = index as u8;
-        assert_eq!(shapes.len(), get_nose_shape_count(rg), "rg {rg}");
-        let (last, _) = shapes[shapes.len() - 1];
-        let read = read_back(rg, &[(last.to_owned(), 1.0)]);
-        let nose = read.iter().find(|(id, _)| *id == 0x1E).map(|(_, v)| *v);
-        assert_eq!(nose, Some(get_nose_shape_count(rg) as f32), "rg {rg}");
-    }
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the human man's (index 0) shapes 0 to 5.
-#[test]
-fn get_nose_shape_target_human_man() {
-    assert_eq!(
-        NOSE_SHAPES[0],
-        [
+fn nose_shape_targets_by_race_and_gender() {
+    let targets: [&[(&str, f32)]; 6] = [
+        &[
             ("UH_CHM_04a_0", 0.8),
             ("UH_CHM_02a_0", 0.8),
             ("UH_CHM_01a_0", 0.8),
             ("UH_CHM_03a_0", 0.8),
             ("UH_CHM_05a_0", 1.0),
             ("UH_CHM_06a_0", 1.0),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the human woman's (index 1) shapes 0 to 3.
-#[test]
-fn get_nose_shape_target_human_woman() {
-    assert_eq!(
-        NOSE_SHAPES[1],
-        [
+        ],
+        &[
             ("UH_CHF_02a_0", 0.9),
             ("UH_CHF_04a_0", 0.7),
             ("UH_CHF_01a_0", 0.8),
             ("UH_CHF_03a_0", 0.7),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the dwarf man's (index 2) shapes 0 to 5.
-#[test]
-fn get_nose_shape_target_dwarf_man() {
-    assert_eq!(
-        NOSE_SHAPES[2],
-        [
+        ],
+        &[
             ("UH_CDM_04a_0", 0.6),
             ("UH_CDM_03a_0", 0.8),
             ("UH_CDM_08a_0", 0.6),
             ("UH_CDM_09a_0", 0.7),
             ("UH_CDM_01a_0", 1.0),
             ("UH_CDM_02a_0", 0.7),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the dwarf woman's (index 3) shapes 0 to 5, UH_CDF_01a_0 named twice with two
-/// weights.
-#[test]
-fn get_nose_shape_target_dwarf_woman() {
-    assert_eq!(
-        NOSE_SHAPES[3],
-        [
+        ],
+        &[
             ("UH_CDF_06a_0", 0.1),
             ("UH_CDF_03a_0", 0.6),
             ("UH_CDF_05a_0", 0.5),
             ("UH_CDF_01a_0", 0.7),
             ("UH_CDF_01a_0", 0.5),
             ("UH_CDF_04a_0", 0.6),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the elf man's (index 4) shapes 0 to 4.
-#[test]
-fn get_nose_shape_target_elf_man() {
-    assert_eq!(
-        NOSE_SHAPES[4],
-        [
+        ],
+        &[
             ("UH_CEM_04a_0", 0.7),
             ("UH_CEM_03a_0", 0.8),
             ("UH_CEM_05a_0", 0.8),
             ("UH_CEM_02a_0", 0.8),
             ("UH_CEM_01a_0", 0.6),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650): the elf woman's (index 5) shapes 0 to 5.
-#[test]
-fn get_nose_shape_target_elf_woman() {
-    assert_eq!(
-        NOSE_SHAPES[5],
-        [
+        ],
+        &[
             ("UH_CEF_03a_0", 0.6),
             ("UH_CEF_02a_0", 0.7),
             ("UH_CEF_06a_0", 0.7),
             ("UH_CEF_01a_0", 0.8),
             ("UH_CEF_04a_0", 0.8),
             ("UH_CEF_05a_0", 0.8),
-        ]
-    );
-}
-
-/// `GetNoseShapeTarget` (0x007FE650) picks its list by the hero's race and gender index (`GetHeroRaceGenderIndex`
-/// 0x007FDCF0, at 0x007FE8B3 and 0x007FE8D8): shape 0 is a different target for each race and gender.
-#[test]
-fn get_nose_shape_target_by_hero_race_and_gender() {
-    let first = |race: i32, gender: i32| NOSE_SHAPES[usize::from(race_gender(race, gender))][0];
-    assert_eq!(first(3, 1), ("UH_CHM_04a_0", 0.8));
-    assert_eq!(first(3, 2), ("UH_CHF_02a_0", 0.9));
-    assert_eq!(first(1, 1), ("UH_CDM_04a_0", 0.6));
-    assert_eq!(first(1, 2), ("UH_CDF_06a_0", 0.1));
-    assert_eq!(first(2, 1), ("UH_CEM_04a_0", 0.7));
-    assert_eq!(first(2, 2), ("UH_CEF_03a_0", 0.6));
-}
-
-/// `ReadSlidersFromRecipe` (0x00805F20) reads the nose back as the first of 0x007FE650's shapes whose target
-/// weighs, so the dwarf woman's fifth shape, which names the fourth's target again, reads back as the fourth (4).
-#[test]
-fn get_nose_shape_target_dwarf_woman_twice_named_reads_back_first() {
-    let (name, w) = NOSE_SHAPES[3][4];
-    let read = read_back(3, &[(name.to_owned(), w)]);
-    let nose = read.iter().find(|(id, _)| *id == 0x1E).map(|(_, v)| *v);
-    assert_eq!(nose, Some(4.0));
+        ],
+    ];
+    for ((race, gender), row) in [(3, 1), (3, 2), (1, 1), (1, 2), (2, 1), (2, 2)]
+        .into_iter()
+        .zip(targets)
+    {
+        let rg = race_gender(race, gender);
+        let start: Vec<_> = row.iter().map(|&(name, _)| (name, 0.5)).collect();
+        let cleared = applied_for(rg, &start, &[(0x1E, 0.0)]);
+        for (index, &(name, expected)) in row.iter().enumerate() {
+            assert_eq!(weight_of(&cleared, name), 0.0, "{name}");
+            let choice = (index + 1) as f32;
+            let m = applied_for(rg, &start, &[(0x1E, choice)]);
+            assert_eq!(weight_of(&m, name), expected, "{name} at {choice}");
+            for &(other, _) in row {
+                if name != other {
+                    assert_eq!(weight_of(&m, other), 0.0, "{name} left {other} set");
+                }
+            }
+            let read = read_back(rg, &[(name.to_owned(), expected)]);
+            let first = if name == "UH_CDF_01a_0" { 4.0 } else { choice };
+            assert!(read.contains(&(0x1E, first)), "{name}");
+        }
+    }
 }
 
 /// `GetEyeShapeTargets` (0x007FE330) takes entry shape + index * 4 of its 24: four codes a race and gender, the
 /// face's target `UHM_<code>_0` and the lashes' `ULM_<code>_0`.
 #[test]
-fn get_eye_shape_targets_names() {
+fn eye_shape_sets_the_face_and_lashes_together() {
     let codes = [
         ["CHM_09a", "CHM_10a", "CHM_11a", "CHM_12a"],
         ["CHF_07a", "CHF_08a", "CHF_09a", "CHF_10a"],
@@ -1945,19 +1652,6 @@ fn get_eye_shape_targets_names() {
         ["CEM_03a", "CEM_04a", "CEM_05a", "CEM_06a"],
         ["CEF_02a", "CEF_03a", "CEF_04a", "CEF_05a"],
     ];
-    for (rg, row) in codes.iter().enumerate() {
-        for (shape, code) in row.iter().enumerate() {
-            let (face, lashes, _) = EYE_SHAPES[rg][shape];
-            assert_eq!(face, format!("UHM_{code}_0"), "rg {rg} shape {shape}");
-            assert_eq!(lashes, format!("ULM_{code}_0"), "rg {rg} shape {shape}");
-        }
-    }
-}
-
-/// The weights 0x007FE330 stores at 0x007FE339 to 0x007FE4D9 (1, and the floats 0.8 at 0x00AF7610, 0.7 at
-/// 0x00B03BF0, 0.6 at 0x00AF7618), four a race and gender.
-#[test]
-fn get_eye_shape_targets_weights() {
     let weights = [
         [1.0, 1.0, 1.0, 0.8],
         [0.7, 1.0, 0.7, 0.8],
@@ -1966,24 +1660,34 @@ fn get_eye_shape_targets_weights() {
         [0.7, 0.7, 0.8, 0.7],
         [0.7, 0.8, 0.8, 0.6],
     ];
-    for (rg, row) in weights.iter().enumerate() {
-        for (shape, w) in row.iter().enumerate() {
-            assert_eq!(EYE_SHAPES[rg][shape].2, *w, "rg {rg} shape {shape}");
-        }
-    }
-}
-
-/// The face's and the lashes' targets 0x007FE330 gives are one shape's (the same code, entries 2n and 2n + 1 of its
-/// names), and the one weight goes to both.
-#[test]
-fn get_eye_shape_targets_face_and_lashes_pair() {
-    for (rg, row) in EYE_SHAPES.iter().enumerate() {
-        for (shape, (face, lashes, _)) in row.iter().enumerate() {
-            assert_eq!(
-                face.strip_prefix("UHM_"),
-                lashes.strip_prefix("ULM_"),
-                "rg {rg} shape {shape}"
-            );
+    for (rg, row) in codes.iter().enumerate() {
+        // Every eye shape of the hero is set to 0 first (0x00808C21), so a preset holding another shape keeps none
+        // of it once the value picks this one (0x00808D3F).
+        let held: Vec<String> = row
+            .iter()
+            .flat_map(|c| [format!("UHM_{c}_0"), format!("ULM_{c}_0")])
+            .collect();
+        let all: Vec<(&str, f32)> = held.iter().map(|n| (n.as_str(), 0.5)).collect();
+        for (shape, code) in row.iter().enumerate() {
+            let face = format!("UHM_{code}_0");
+            let lashes = format!("ULM_{code}_0");
+            let start = [(face.as_str(), 0.5), (lashes.as_str(), 0.5)];
+            let cleared = applied_for(rg as u8, &start, &[(0xA, 0.0)]);
+            let m = applied_for(rg as u8, &start, &[(0xA, (shape + 1) as f32)]);
+            assert_eq!(m.iter().filter(|(_, w)| *w > 0.0).count(), 2, "{code}");
+            for name in [&face, &lashes] {
+                assert_eq!(weight_of(&cleared, name), 0.0, "{name}");
+                assert_eq!(weight_of(&m, name), weights[rg][shape], "{name}");
+            }
+            let m = applied_for(rg as u8, &all, &[(0xA, (shape + 1) as f32)]);
+            for name in &held {
+                let expected = if *name == face || *name == lashes {
+                    weights[rg][shape]
+                } else {
+                    0.0
+                };
+                assert_eq!(weight_of(&m, name), expected, "{code}: {name}");
+            }
         }
     }
 }
@@ -2229,67 +1933,28 @@ fn a_tattoo_entry_keeps_the_component_it_is_given() {
 /// A file headed `GFF V4.0` of `len` bytes (at least 8), the rest given by `fill`.
 fn gff(len: usize, fill: u8) -> Vec<u8> {
     let mut data = vec![fill; len];
-    data[0..4].copy_from_slice(&HEAD_PRESET_MAGIC);
-    data[4..8].copy_from_slice(&HEAD_PRESET_VERSION);
+    data[..8].copy_from_slice(b"GFF V4.0");
     data
 }
 
-/// 0x0080AB80: a name that finds no file (JZ 0x0080ABD0) loads nothing.
+/// LoadHeadPresetByName (0x0080AB80) requires more than a 0x1c-byte header
+/// and checks the first two words only. The platform and file type are immaterial.
 #[test]
-fn load_head_preset_by_name_loads_nothing_when_no_file_is_found() {
+fn head_preset_requires_data_after_an_exact_gff_v4_header() {
+    let mut other_platform = gff(0x30, 0xAB);
+    other_platform[8..16].copy_from_slice(b"X360NOPE");
     assert_eq!(load_head_preset_by_name(None), None);
-}
-
-/// 0x0080AB80: a file with no data (JZ 0x0080ABEC) loads nothing.
-#[test]
-fn load_head_preset_by_name_loads_nothing_from_an_empty_file() {
-    assert_eq!(load_head_preset_by_name(Some(&[])), None);
-}
-
-/// 0x0080AB80: a file no longer than its header (CMP ESI,0x1C; JBE 0x0080ABEE) loads nothing, headed GFF V4.0 or
-/// not; one byte more passes.
-#[test]
-fn load_head_preset_by_name_needs_more_than_the_header() {
-    assert_eq!(HEAD_PRESET_HEADER_SIZE, 0x1C);
-    assert_eq!(load_head_preset_by_name(Some(&gff(HEAD_PRESET_HEADER_SIZE, 0))), None);
-    assert_eq!(load_head_preset_by_name(Some(&gff(8, 0))), None);
-    assert_eq!(load_head_preset_by_name(Some(b"GFF ")), None);
-    let one_more = gff(HEAD_PRESET_HEADER_SIZE + 1, 0);
-    assert_eq!(load_head_preset_by_name(Some(&one_more)), Some(one_more.as_slice()));
-}
-
-/// 0x0080AB80: the first dword must be 0x20464647, `GFF ` (0x0080ABF3).
-#[test]
-fn load_head_preset_by_name_needs_the_gff_magic() {
-    assert_eq!(HEAD_PRESET_MAGIC, *b"GFF ");
-    let mut data = gff(0x40, 0);
-    data[0..4].copy_from_slice(b"GFF4");
-    assert_eq!(load_head_preset_by_name(Some(&data)), None);
-    data[0..4].copy_from_slice(b"gff ");
-    assert_eq!(load_head_preset_by_name(Some(&data)), None);
-}
-
-/// 0x0080AB80: the second dword must be 0x302E3456, `V4.0` (0x0080ABFB): a GFF V3.2 or V4.1 file loads nothing.
-#[test]
-fn load_head_preset_by_name_needs_version_4_0() {
-    assert_eq!(HEAD_PRESET_VERSION, *b"V4.0");
-    let mut data = gff(0x40, 0);
-    data[4..8].copy_from_slice(b"V3.2");
-    assert_eq!(load_head_preset_by_name(Some(&data)), None);
-    data[4..8].copy_from_slice(b"V4.1");
-    assert_eq!(load_head_preset_by_name(Some(&data)), None);
-}
-
-/// 0x0080AB80: a file that passes is loaded as it is (its root struct to LoadHeadPresetFile, 0x0080AC1B); nothing
-/// past the first eight bytes is looked at, the platform and file type included.
-#[test]
-fn load_head_preset_by_name_loads_any_gff_v4_0_file_past_the_header() {
-    let mut data = gff(0x30, 0xAB);
-    data[8..12].copy_from_slice(b"X360");
-    data[12..16].copy_from_slice(b"NOPE");
-    assert_eq!(load_head_preset_by_name(Some(&data)), Some(data.as_slice()));
-    let zeros = gff(0x30, 0);
-    assert_eq!(load_head_preset_by_name(Some(&zeros)), Some(zeros.as_slice()));
+    for data in [vec![], b"GFF ".to_vec(), gff(8, 0), gff(0x1C, 0)] {
+        assert_eq!(load_head_preset_by_name(Some(&data)), None, "length {}", data.len());
+    }
+    for header in [b"GFF4V4.0", b"gff V4.0", b"GFF V3.2", b"GFF V4.1"] {
+        let mut data = gff(0x40, 0);
+        data[..8].copy_from_slice(header);
+        assert_eq!(load_head_preset_by_name(Some(&data)), None, "{header:?}");
+    }
+    for data in [gff(0x1D, 0), other_platform, gff(0x30, 0)] {
+        assert_eq!(load_head_preset_by_name(Some(&data)), Some(data.as_slice()));
+    }
 }
 
 fn heads() -> Vec<String> {
@@ -2378,12 +2043,15 @@ fn built_slider(id: u8) -> Slider {
     }
 }
 
+// CommandCreateMorph::Execute (0x007C130E), in setter order.
+const BEARD_ZEROED: [u8; 13] = [0, 1, 2, 3, 0xB, 0xC, 0xD, 0xE, 0xF, 0x12, 0x13, 0x14, 0x15];
+
 /// Every slider a beard zeroes, then the eye spacing (4) and the beard (0x2A): none of the last two is zeroed.
 fn build_sliders() -> Vec<Slider> {
     BEARD_ZEROED
         .iter()
         .copied()
-        .chain([4, BEARD_SLIDER])
+        .chain([4, 0x2A])
         .map(built_slider)
         .collect()
 }
@@ -2406,7 +2074,7 @@ fn command_create_morph_execute_beard_zeroes_the_thirteen_sliders() {
     for (at, s) in sliders.iter().enumerate() {
         if BEARD_ZEROED.contains(&s.id) {
             assert_eq!(s.value, 0.0, "slider {:#x}", s.id);
-            assert_eq!(s.stored, weight(rg, s.id, 0.0), "slider {:#x}", s.id);
+            assert_eq!(s.stored, if s.id == 0xD { 1.0 } else { 0.0 }, "slider {:#x}", s.id);
             assert!(!written.contains_key(&slider_value_path(at)), "slider {:#x}", s.id);
         } else {
             assert_eq!(*s, built_slider(s.id));
@@ -2415,27 +2083,13 @@ fn command_create_morph_execute_beard_zeroes_the_thirteen_sliders() {
     }
 }
 
-/// 0x007C12F5, 0x007C1316 and 0x00802BF7: the building byte keeps the build's own setters from queueing another
-/// head, so the head stands made from the sliders as the build left them: no zeroed slider is in the list, and the
-/// moved sliders read again are that list.
-#[test]
-fn command_create_morph_execute_beard_setters_ask_for_no_other_head() {
-    let mut sliders = build_sliders();
-    let mut written = all_written(&sliders);
-    let before = moved(&sliders, &written);
-    assert!(before.iter().any(|(id, _)| BEARD_ZEROED.contains(id)));
-    let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
-    assert!(made.iter().all(|(id, _)| !BEARD_ZEROED.contains(id)));
-    assert_eq!(moved(&sliders, &written), made);
-}
-
 /// 0x007C130E: with no beard the build's setters are not called: no slider and no written value changes, and the
 /// head stands made from the moved sliders as they were.
 #[test]
 fn command_create_morph_execute_without_a_beard_changes_nothing() {
     let mut sliders = build_sliders();
     let mut written = all_written(&sliders);
-    let before = moved(&sliders, &written);
+    let before: Vec<_> = sliders.iter().map(|slider| (slider.id, -0.75)).collect();
     let made = command_create_morph_execute(&mut sliders, &mut written, 0, false);
     assert_eq!(sliders, build_sliders());
     assert_eq!(written, all_written(&sliders));
@@ -2450,7 +2104,8 @@ fn command_create_morph_execute_keeps_the_other_moved_sliders() {
     let mut sliders = build_sliders();
     let mut written = all_written(&sliders);
     let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
-    assert_eq!(made, vec![(4, -0.75), (BEARD_SLIDER, -0.75)]);
+    assert_eq!(made, vec![(4, -0.75), (0x2A, -0.75)]);
+    assert_eq!(moved(&sliders, &written), made);
     written.insert(slider_value_path(BEARD_ZEROED.len()), "0.3".to_string());
     assert_ne!(moved(&sliders, &written), made);
 }
@@ -2500,8 +2155,8 @@ fn build_morph_recipe_beard_takes_out_targets_above_the_threshold_either_way() {
     let models = [
         ("UH_SHP_01a_0", 0.5),
         ("UH_JAW_11a_0", -0.5),
-        ("UH_CHM_07a_0", BEARD_TARGET_THRESHOLD * 2.0),
-        ("UH_CHM_08a_0", -BEARD_TARGET_THRESHOLD * 2.0),
+        ("UH_CHM_07a_0", 0.001 * 2.0),
+        ("UH_CHM_08a_0", -0.001 * 2.0),
     ];
     let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
     assert_eq!(
@@ -2512,14 +2167,32 @@ fn build_morph_recipe_beard_takes_out_targets_above_the_threshold_either_way() {
 
 #[test]
 fn build_morph_recipe_leaves_targets_within_the_threshold() {
-    let models = [
-        ("UH_SHP_01a_0", BEARD_TARGET_THRESHOLD),
-        ("UH_SHP_02a_0", -BEARD_TARGET_THRESHOLD),
-        ("UH_CHM_07a_0", 0.0),
-    ];
+    let models = [("UH_SHP_01a_0", 0.001), ("UH_SHP_02a_0", -0.001), ("UH_CHM_07a_0", 0.0)];
     let (out, _) = build_morph_recipe("beard_a", holding(&models), true, HUMAN, &recipe_lists, no_intensity);
     assert!(out.is_empty());
 }
+
+// BuildMorphRecipe (0x00809980) removes these targets in this order.
+const BEARDLESS: [&str; 18] = [
+    "UH_SHP_01a_0",
+    "UH_SHP_02a_0",
+    "UH_CHM_07a_0",
+    "UH_CHM_08a_0",
+    "UH_CHM_09a_0",
+    "UHM_CHM_08a_0",
+    "UEM_CHM_08a_0",
+    "ULM_CHM_08a_0",
+    "UH_CHM_10a_0",
+    "UH_CHM_11a_0",
+    "UHM_CEF_01a_0",
+    "UEM_CEF_01a_0",
+    "ULM_CEF_01a_0",
+    "UH_CDM_05a_0",
+    "UH_CDM_07a_0",
+    "UH_CHF_05a_0",
+    "UH_JAW_01a_0",
+    "UH_JAW_11a_0",
+];
 
 #[test]
 fn build_morph_recipe_without_a_beard_part_takes_nothing_out() {
@@ -2607,7 +2280,7 @@ fn build_morph_recipe_man_keeps_his_beard_part() {
 #[test]
 fn build_morph_recipe_woman_has_her_beard_set_to_the_first() {
     let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &recipe_lists, no_intensity);
-    assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
+    assert_eq!(edits[0], Edit::Part(3, String::new()));
     assert!(edits.iter().all(|e| !matches!(e, Edit::Tint(..))));
     let beards_first = |kind: &str| -> &'static [String] {
         static FIRST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -2618,9 +2291,9 @@ fn build_morph_recipe_woman_has_her_beard_set_to_the_first() {
         }
     };
     let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &beards_first, no_intensity);
-    assert_eq!(edits[0], Edit::Part(BEARD_PART, "beard_x".into()));
+    assert_eq!(edits[0], Edit::Part(3, "beard_x".into()));
     let (_, edits) = build_morph_recipe("", holding(&[]), false, HUMAN, &no_lists, no_intensity);
-    assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
+    assert_eq!(edits[0], Edit::Part(3, String::new()));
 }
 
 fn stubble_edits(edits: &[Edit]) -> Vec<Edit> {
@@ -2659,7 +2332,7 @@ fn build_morph_recipe_tests_the_beard_before_a_womans_setters() {
     let models = [("UH_JAW_01a_0", 0.5)];
     let (out, edits) = build_morph_recipe("beard_a", holding(&models), false, HUMAN, &recipe_lists, no_intensity);
     assert_eq!(out, vec!["UH_JAW_01a_0"]);
-    assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
+    assert_eq!(edits[0], Edit::Part(3, String::new()));
 }
 
 /// `QueueMorphUpdate` (0x00802BF0, 0x00802C1E on): once a head is built (the create command started, +4), a setter
@@ -2799,36 +2472,7 @@ fn read_sliders_from_recipe_pairs() {
 /// second's, in the exe's order per store (+0x1F8 + 4 * id); the eyes' sliders read only the face's `UHM_` targets.
 #[test]
 fn read_sliders_from_recipe_pairs_follow_the_exe_order() {
-    let pairs: [(u8, &str, &str); 27] = [
-        (0, "UH_MTH_14a_0", "UH_MTH_05a_0"),
-        (1, "UH_MTH_07a_0", "UH_MTH_08a_0"),
-        (2, "UH_MTH_17a_0", "UH_MTH_11a_0"),
-        (3, "UH_MTH_13a_0", "UH_MTH_12a_0"),
-        (4, "UHM_EYE_08a_0", "UHM_EYE_03a_0"),
-        (5, "UHM_EYE_20a_0", "UHM_EYE_19a_0"),
-        (6, "UHM_EYE_06a_0", "UHM_EYE_09a_0"),
-        (0xB, "UH_CHK_06a_0", "UH_CHK_01a_0"),
-        (0xC, "UH_CHK_03a_0", "UH_CHK_02a_0"),
-        (0xE, "UH_CHK_08a_0", "UH_CHK_13a_0"),
-        (0x10, "UH_BRW_01a_0", "UH_BRW_02a_0"),
-        (0x11, "UH_BRW_04a_0", "UH_BRW_05a_0"),
-        (0x12, "UH_JAW_06a_0", "UH_JAW_02a_0"),
-        (0x13, "UH_JAW_04a_0", "UH_JAW_03a_0"),
-        (0x14, "UH_JAW_07a_0", "UH_JAW_05a_0"),
-        (0x15, "UH_JAW_10a_0", "UH_JAW_09a_0"),
-        (0x16, "UH_NOS_08a_0", "UH_NOS_07a_0"),
-        (0x17, "UH_NOS_10a_0", "UH_NOS_09a_0"),
-        (0x18, "UH_NOS_18a_0", "UH_NOS_11a_0"),
-        (0x19, "UH_NOS_35a_0", "UH_NOS_36a_0"),
-        (0x1A, "UH_NOS_15a_0", "UH_NOS_13a_0"),
-        (0x1B, "UH_NOS_34a_0", "UH_NOS_33a_0"),
-        (0x1C, "UH_NOS_37a_0", "UH_NOS_38a_0"),
-        (0x1D, "UH_NOS_01a_0", "UH_NOS_02a_0"),
-        (0x1F, "UH_EAR_06a_0", "UH_EAR_01a_0"),
-        (0x20, "UH_EAR_03a_0", "UH_EAR_05a_0"),
-        (0x21, "UH_NEC_03a_0", "UH_NEC_02a_0"),
-    ];
-    for (id, plus, minus) in pairs {
+    for (id, plus, minus) in FACE_PAIRS {
         let models = vec![(plus.to_owned(), 0.7), (minus.to_owned(), 0.2)];
         let read = read_back(0, &models);
         let v = read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w).unwrap();
@@ -3000,7 +2644,7 @@ fn read_sliders_from_recipe_hair_takes_its_cut() {
 }
 
 /// `ReadSlidersFromRecipe` (0x00807A18, 0x0080636F, 0x00807909): the make-up's intensities are FaceM1's
-/// `mml_vTintMaskColours` components 0 lips, 1 eye shadow and 2 blush, each [`RECIPE_INTENSITY_DEFAULT`] where the
+/// `mml_vTintMaskColours` components 0 lips, 1 eye shadow and 2 blush, each `1.0` where the
 /// recipe has none.
 #[test]
 fn read_sliders_from_recipe_make_up_intensities() {
@@ -3015,12 +2659,12 @@ fn read_sliders_from_recipe_make_up_intensities() {
     assert_eq!(read(0x2F), Some(0.4));
     let read = read_recipe(3, 2, 5, &PresetHead::default());
     for id in [0x31, 9, 0x2F] {
-        assert_eq!(read(id), Some(RECIPE_INTENSITY_DEFAULT), "slider {id:#x}");
+        assert_eq!(read(id), Some(1.0), "slider {id:#x}");
     }
 }
 
 /// `ReadSlidersFromRecipe` (0x008071F4 to 0x008072C0): the eyebrows are the first of FaceM1's
-/// `g_vFacialHairWeights` components 0 to 3 above [`RECIPE_COMPONENT_SET`], [`NO_EYEBROWS`] for none.
+/// `g_vFacialHairWeights` components 0 to 3 above `1e-6`, `-1.0` for none.
 #[test]
 fn read_sliders_from_recipe_eyebrows() {
     let brows = |w: [f32; 4]| {
@@ -3032,19 +2676,16 @@ fn read_sliders_from_recipe_eyebrows() {
         read_recipe(3, 1, 5, &head)(0x25)
     };
     assert_eq!(brows([0.0, 1e-5, 0.9, 0.0]), Some(1.0));
-    assert_eq!(brows([0.0, RECIPE_COMPONENT_SET, 0.0, 0.2]), Some(3.0));
-    assert_eq!(brows([0.0; 4]), Some(NO_EYEBROWS));
-    assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x25), Some(NO_EYEBROWS));
+    assert_eq!(brows([0.0, 1e-6, 0.0, 0.2]), Some(3.0));
+    assert_eq!(brows([0.0; 4]), Some(-1.0));
+    assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x25), Some(-1.0));
 }
 
 /// `ReadSlidersFromRecipe` (0x008072D0 to 0x008073B0): the stubble is FaceM1's `g_vFacialHairWeights` components 4
-/// to 7 above [`RECIPE_COMPONENT_SET`] as bits 0 to 3.
+/// to 7 above `1e-6` as bits 0 to 3.
 #[test]
 fn read_sliders_from_recipe_stubble_bits() {
-    let face = vectors(
-        "g_vFacialHairWeights",
-        &[[1.0; 4], [0.2, RECIPE_COMPONENT_SET, 1e-5, 0.0]],
-    );
+    let face = vectors("g_vFacialHairWeights", &[[1.0; 4], [0.2, 1e-6, 1e-5, 0.0]]);
     let head = PresetHead {
         face_vectors: &face,
         ..Default::default()
@@ -3054,7 +2695,7 @@ fn read_sliders_from_recipe_stubble_bits() {
 
 /// `ReadSlidersFromRecipe` (0x00806ED3 to 0x008070B4): with an `mml_tTattooMask` texture the tattoo is the last
 /// entry of the hero's list with that mask and the first of `mml_vTattooParameters`' components 0 to 3 above
-/// [`RECIPE_COMPONENT_SET`] (0 for none); with no texture, 0. A dwarf of background 4 takes the config's `t` twice.
+/// `1e-6` (0 for none); with no texture, 0. A dwarf of background 4 takes the config's `t` twice.
 #[test]
 fn read_sliders_from_recipe_tattoo() {
     let tattoo = |race: i32, background: i32, mask: Option<&str>, params: &[[f32; 4]]| {
@@ -3080,7 +2721,7 @@ fn read_sliders_from_recipe_tattoo() {
 }
 
 /// `ReadSlidersFromRecipe` (0x00807185): the tattoo's intensity is the chosen component of `mml_vTattooParameters`
-/// (component 0 with no mask texture), [`RECIPE_INTENSITY_DEFAULT`] where the recipe has none.
+/// (component 0 with no mask texture), `1.0` where the recipe has none.
 #[test]
 fn read_sliders_from_recipe_tattoo_intensity() {
     let intensity = |mask: bool, params: &[[f32; 4]]| {
@@ -3100,5 +2741,5 @@ fn read_sliders_from_recipe_tattoo_intensity() {
     assert_eq!(intensity(true, &[[0.3, 0.0, 0.6, 0.0]]), Some(0.3));
     assert_eq!(intensity(true, &[[0.0, 0.0, 0.6, 0.0]]), Some(0.6));
     assert_eq!(intensity(false, &[[0.3, 0.0, 0.6, 0.0]]), Some(0.3));
-    assert_eq!(intensity(true, &[]), Some(RECIPE_INTENSITY_DEFAULT));
+    assert_eq!(intensity(true, &[]), Some(1.0));
 }

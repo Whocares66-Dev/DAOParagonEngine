@@ -29,8 +29,8 @@ fn fan_candidates(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, rng: &mut Ra
 /// The point at distance `d` and turn `degrees` from a unit `dir`.
 fn fan_point(start: Vec2, dir: Vec2, d: f32, degrees: i32) -> Vec2 {
     let (s, c) = f64::from(degrees).to_radians().sin_cos();
-    let (x, y) = (f64::from(dir.x), f64::from(dir.y));
-    start + Vec2::new((c * x - s * y) as f32, (s * x + c * y) as f32) * d
+    let (s, c) = (s as f32, c as f32);
+    start + Vec2::new(c * dir.x - s * dir.y, s * dir.x + c * dir.y) * d
 }
 
 /// The open fan grid and its middle, its 0.5 m cells a 0.25 m step (`GetGridCellSize` 0x0073DE50 times 0.5).
@@ -102,7 +102,9 @@ fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
     );
 }
 
-/// Each ring draws once from the vanilla stream and centers on the normalized heading plus the jitter in degrees (#505).
+/// Improvement over the exe: `CCArea::FanSearch` (0x0073DF70, at 0x0073E147 and 0x0073E21D) adds the jitter drawn in
+/// degrees straight to the sweep in radians (#505). Each ring draws once from the vanilla stream and centers on the
+/// normalized heading plus the jitter in degrees.
 #[test]
 fn each_ring_is_turned_by_its_own_jitter_in_degrees() {
     let (g, start) = fan_grid();
@@ -144,25 +146,26 @@ fn the_fan_tries_both_jitter_limits_and_zero_at_short_reach() {
 #[test]
 fn the_fan_takes_the_first_candidate_both_tests_pass() {
     let (g, start) = fan_grid();
-    let all = fan_candidates(&g, start, Vec2::X, START_REACH, &mut Randoms::default());
-    let (asked, lined) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
+    let asked = std::cell::RefCell::new(Vec::new());
+    let lined = std::cell::RefCell::new(Vec::new());
     let found = g.fan_search_with(
         start,
         Vec2::X,
         START_REACH,
         Mover::default(),
         &mut Randoms::default(),
-        &|_| {
-            asked.set(asked.get() + 1);
-            asked.get() >= 3
+        &|p| {
+            asked.borrow_mut().push(p);
+            asked.borrow().len() >= 3
         },
         &|p| {
             lined.borrow_mut().push(p);
             lined.borrow().len() >= 2
         },
     );
+    let all = asked.into_inner();
+    assert_eq!(all.len(), 4, "no candidate is asked after the winner");
     assert_eq!(found, Some(all[3]));
-    assert_eq!(asked.get(), 4, "no candidate is asked after the winner");
     assert_eq!(*lined.borrow(), [all[2], all[3]], "the segment only of the safe ones");
     // A wall 0.01 m past the start: refused by the segment, or by the ray, the spot is on the near side.
     let wall = start.x + 0.01;

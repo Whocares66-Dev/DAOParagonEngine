@@ -2,7 +2,6 @@ use super::{Caster, Host, timing::own_cast_timing};
 use crate::scripting::ScriptTrace;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::game::approach::Approach;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
@@ -54,7 +53,6 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         ability: 90129,
         target,
         point: CoreVec3::ZERO,
-        seen: CoreVec3::ZERO,
         vector: CoreVec3::ZERO,
         item: paragon_core::scripting::value::OBJECT_INVALID,
         row: paragon_core::game::combat::ability::AbilityRow::default(),
@@ -70,14 +68,10 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: Approach::default(),
+        timeout: None,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
         // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
@@ -111,7 +105,6 @@ fn hosted<T>(
     };
     let mut host = Host {
         ground: None,
-        focus: None,
         now: world.clock().now as f32,
         ms: 16.0,
         install,
@@ -255,12 +248,12 @@ fn a_projectile_load_hands_the_cast_record_on() {
     let mut world = World::default();
     let (caster, _, mut state) = casting(&mut world);
     world.creature_mut(caster).unwrap().cast.resistance = RESISTANCE;
+    state.row.projectile = 1;
     state.load = Some(0.0);
     let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
-    assert_eq!(
-        (state.load, state.loaded.map(|r| r.resistance)),
-        (None, Some(RESISTANCE))
-    );
+    let held = world.loaded_shots(caster).unwrap().queue.first().copied();
+    let handed = held.and_then(|id| world.projectile(id)).and_then(|p| p.ability);
+    assert_eq!((state.load, handed.map(|r| r.resistance)), (None, Some(RESISTANCE)));
     assert!(
         world.loaded_shots(caster).unwrap().look_loaded,
         "the look-at's loaded set"
@@ -294,6 +287,23 @@ fn a_melee_use_out_of_striking_reach_fails_before_its_cast_start() {
         (Some(USE_ABILITY), Some(-1)),
         "the use completed"
     );
+}
+
+/// The bear's Rage marks an impact at 1.25 s. A creature whose current trees lack that clip
+/// cannot get its impact from a second lookup on the bear's appearance.
+#[test]
+fn cast_impacts_come_only_from_the_current_trees() {
+    let Some(install) = install() else { return };
+    let world = World::default();
+    let bear = crate::world::level::ClipTree {
+        appearance: 9,
+        gender: 1,
+    };
+    let rage = 2023;
+    let original = own_cast_timing(&install, None, &world, 1, rage, Some(bear), None).unwrap();
+    assert!((original.events[0].unwrap() - 1.25).abs() < 0.1);
+    let empty = paragon_core::animation::trees::TreeSet::default();
+    assert!(own_cast_timing(&install, None, &world, 1, rage, Some(bear), Some(&empty)).is_none());
 }
 
 /// #304: a hurlock with mace and shield (apr_base 16, WS.anb) has its talents' cast rows in its weapon set's tree,
@@ -415,6 +425,28 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         run(&[(7, ""), (7, "LeftHand"), (7, "|Left")]),
         [(1, None), (2, Some(0)), (3, Some(1))]
     );
-    // The projectile-load mark wins even for a cast without a projectile.
-    assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, None)]);
+    // A cast without a projectile raises its event 7 with its text, and one more at its load, which has none
+    // (`OnAnimationEvent` 0x006C0BF0; `OnAnimEventProjectileLoad` 0x006B6F60, CCCreature.cpp:9618-9619).
+    assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, Some(0)), (2, None)]);
+}
+
+/// When a body with no clips is asked to draw over its legs (SetWeaponState with its overlay set) while its weapons
+/// are sheathed, its drawn bytes shall stay as they are: with no overlay clip the handler only changes the combat
+/// trees, which the weapons' own clips' events then follow. [CSSubActionHandler::SetWeaponState 0x007A4F90
+/// (`HasAnimation` at 0x007A5002, `SetCombatTrees` at 0x007A502E-0x007A5036)]
+#[test]
+fn an_overlay_draw_with_no_clip_leaves_the_weapons_sheathed() {
+    use paragon_core::game::carrier::CarrierHost;
+    let index =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-overlay-draw"), None, None).unwrap();
+    let mut world = World::default();
+    let caster = world.add(ObjectType::Creature, "caster", "", world.module(), CoreVec3::ZERO);
+    assert!(!world.creature(caster).unwrap().combat.weapons_drawn());
+    hosted(&mut world, &index, |f, host| {
+        host.overlay_stance(f.game.world, caster, true);
+    });
+    assert!(
+        !world.creature(caster).unwrap().combat.weapons_drawn(),
+        "the weapons still sheathed"
+    );
 }

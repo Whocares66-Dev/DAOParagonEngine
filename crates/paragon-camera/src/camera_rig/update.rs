@@ -204,27 +204,13 @@ impl CameraRig {
         };
         if self.trail.step(h) {
             let turned = from_spherical(measured_radius, measured_yaw, measured_pitch);
-            yaw = turned.y.atan2(turned.x);
+            yaw = f64::from(turned.y).atan2(f64::from(turned.x)) as f32;
         }
         self.blended = lanes(centre + from_spherical(radius, yaw, pitch));
         self.measured_yaw = measured_yaw;
         self.yaw = yaw;
         self.measured_pitch = measured_pitch;
         orbit.pitch = pitch;
-    }
-
-    /// `UpdatePullIn` (0x006C3710), the close view's: with an orbit record, a capsule of 0.25 m swept from the orbit's
-    /// centre to the place the behaviours wrote, under 0x1024 (`World::SweepCapsuleNearest` 0x006490B0); a hit goes to
-    /// [`Self::apply_pull_in_hit`].
-    #[cfg(test)]
-    pub(super) fn update_pull_in(&mut self, dt: f32, around: &Around) {
-        let (Some(scene), Some(orbit)) = (around.scene, self.orbit()) else {
-            return;
-        };
-        let centre = centre_of(orbit, around);
-        if let Some(hit) = scene.camera_sweep(centre, point(self.blended), PULL_RADIUS, PULL_MASK) {
-            self.apply_pull_in_hit(hit, centre, dt, scene);
-        }
     }
 
     /// `ApplyPullInHit` (0x006C32C0): want = min(the hit's distance from the place, the centre's less 0.25). If taking

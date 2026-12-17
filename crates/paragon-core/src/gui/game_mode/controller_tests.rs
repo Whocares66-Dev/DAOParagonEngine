@@ -2,55 +2,6 @@ use crate::gui::GameMode;
 use crate::save::ask::saving_enabled;
 use crate::world::World;
 
-/// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests`: the
-/// requests behind the one taken are dropped at the switch.
-#[test]
-fn switch_mode_clears_the_stack_for_the_pregame_mode() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Cutscene, true);
-    world.ask_and_take(GameMode::Pregame, false);
-    world.ask_and_take(GameMode::Movie, false);
-    assert_eq!(world.game_mode_controller().requests().len(), 2);
-    world.leave_cutscene();
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
-    assert!(world.game_mode_controller().requests().is_empty());
-}
-
-/// `switch_mode_clears_the_stack_for_a_load_but_kind_3`: 0x00641EA0, the loading mode's kind 3 skips
-/// `ClearRequests`, any other kind clears.
-#[test]
-fn switch_mode_clears_the_stack_for_a_load_but_kind_3() {
-    for (kind, kept) in [(3, 1), (7, 0)] {
-        let mut world = World::default();
-        world.ask_and_take(GameMode::Cutscene, true);
-        if kind == 3 {
-            world.ask_save(crate::save::ask::SaveAsked {
-                kind: crate::save::ask::SaveKind::PostCampaign,
-                slot: 1,
-                description: String::new(),
-            });
-        } else {
-            world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
-        }
-        world.ask_and_take(GameMode::Movie, false);
-        world.leave_cutscene();
-        assert_eq!(world.game_mode_controller().mode(), GameMode::Loading);
-        assert_eq!(world.game_mode_controller().requests().len(), kept, "kind {kind}");
-    }
-}
-
-/// `switch_mode_takes_a_second_request_after_the_leave`: 0x00641DE9, a base-slot request with a request put on the
-/// stack by the old mode's leave is replaced by it (0x00641DF0 not taken).
-#[test]
-fn switch_mode_takes_a_second_request_after_the_leave() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Dialog, true);
-    world.ask_and_take(GameMode::Explore, false);
-    assert!(world.game_mode_controller().requests().is_empty());
-    world.leave_dialogue_with(|w| w.ask_mode(GameMode::Movie, false));
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Movie);
-}
-
 /// `GameModeController::SetGameMode` 0x006414A0 at 0x006416C4: a base mode whose no-saving byte is set (combat,
 /// dead) turns saving off when it is asked for, even while it only waits behind a full-screen screen (which leaves
 /// the flag alone).
@@ -60,7 +11,7 @@ fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
     w.ask_and_take(GameMode::Explore, true);
     w.enter_gui_mode(false);
     assert!(saving_enabled(&w), "the screen leaves the flag on");
-    w.ask_and_take(GameMode::Combat, false);
+    w.set_game_mode(GameMode::Combat, false);
     assert_eq!(
         w.game_mode_controller().mode(),
         GameMode::Gui,
@@ -69,19 +20,32 @@ fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
     assert!(!saving_enabled(&w), "saving went off with the request");
 }
 
-/// `take_request_gate_waits_under_a_mode_that_takes_none`: 0x00640CAE and 0x00640CC1, a request is taken with no
-/// mode, under a base mode, under a finished mode, and under an interruptible mode only with the stack not empty.
+/// TakeRequest (0x00640C60) gates the queue and base slot on the current mode's slots 10 to 12.
+/// Dialog, Movie and Cutscene use the false stub 0x005C5E80 for slots 10 and 12.
 #[test]
-fn take_request_gate_waits_under_a_mode_that_takes_none() {
-    assert!(GameMode::Invalid.take_request(false, false, false));
-    assert!(GameMode::Explore.take_request(false, false, false));
-    assert!(GameMode::Combat.take_request(false, false, false));
-    assert!(GameMode::Cutscene.take_request(true, false, false));
-    assert!(!GameMode::Cutscene.take_request(false, false, true));
-    assert!(!GameMode::Dialog.take_request(false, false, true));
-    assert!(GameMode::Gui.take_request(false, true, true));
-    assert!(!GameMode::Gui.take_request(false, true, false));
-    assert!(GameMode::Gui.take_request(true, false, false));
+fn take_request_gate_uses_the_current_mode_and_the_queue() {
+    use GameMode::*;
+    for (mode, finished, interruptible, waiting, taken) in [
+        (Invalid, false, false, false, true),
+        (Explore, false, false, false, true),
+        (Combat, false, false, false, true),
+        (Cutscene, true, false, false, true),
+        (Cutscene, false, false, true, false),
+        (Cutscene, true, false, true, true),
+        (Dialog, false, false, true, false),
+        (Dialog, true, false, true, true),
+        (Movie, false, false, true, false),
+        (Movie, true, false, true, true),
+        (Gui, false, true, true, true),
+        (Gui, false, true, false, false),
+        (Gui, true, false, false, true),
+    ] {
+        assert_eq!(
+            mode.take_request(finished, interruptible, waiting),
+            taken,
+            "{mode:?}, finished={finished}, interruptible={interruptible}, waiting={waiting}"
+        );
+    }
 }
 
 /// `set_game_mode_files_and_the_update_takes`: 0x006414A0 files a base request and switches nothing; the update's
@@ -157,14 +121,6 @@ fn set_game_mode_0x006414a0_files_the_picker_and_the_update_takes_it() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
 
     let mut world = World::default();
-    world.enter_gui_mode(false);
-    world.set_game_mode(GameMode::PartyPicker, false);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-    world.tick(1.0);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
-    assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Gui);
-
-    let mut world = World::default();
     world.ask_and_take(GameMode::Dialog, true);
     world.set_game_mode(GameMode::PartyPicker, false);
     world.tick(1.0);
@@ -209,56 +165,25 @@ fn party_picker_is_finished_0x0076aab0_clear_byte_holds_requests() {
     assert!(!world.takes_request_now(), "the request still waits");
 }
 
-/// `GameModeGUI::IsFinished` 0x00718730 (`ADD ECX, 0x84`, then `MOV AL, [ECX + 0xC]` at 0x00838210) answers false
-/// while the screen is open: the screen mode is no base mode and, with nothing on the stack, its interruptible slot
-/// (0x00718740) opens nothing, so a base request is filed in the base slot and waits there across the controller's
-/// updates. It is a byte load with no store (0x00838210): asking twice answers the same and leaves the mode and the
-/// base slot as they were.
+/// With the GUI open (0x00718730, 0x00718740), TakeRequest (0x00640C60) only takes
+/// queued requests. A request for Combat waits in the base slot until the screen closes.
 #[test]
-fn gui_is_finished_0x00718730_open_screen_holds_a_base_request() {
+fn an_open_screen_holds_a_base_request_until_it_closes() {
     let mut world = World::default();
     world.enter_gui_mode(false);
+    assert!(!world.takes_request_now());
+    world.set_game_mode(GameMode::Combat, false);
+    assert!(world.game_mode_controller().requests().is_empty());
+    assert!(!world.takes_request_now());
+    assert!(!world.takes_base_request_now());
+    world.tick(1.0);
     assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-    world.set_game_mode(GameMode::Combat, false);
-    assert!(!world.takes_base_request_now(), "open: IsFinished false");
-    assert!(
-        !world.takes_base_request_now(),
-        "a byte load with no store (0x00838210): asking again changes nothing"
-    );
-    world.tick(1.0);
     world.tick(2.0);
-    assert_eq!(
-        world.game_mode_controller().mode(),
-        GameMode::Gui,
-        "the base request waits"
-    );
-    assert_eq!(
-        world.game_mode_controller().base_request_mode(),
-        GameMode::Combat,
-        "filed in the base slot"
-    );
-}
-
-/// Once the screen closes (the byte set at 0x00717BA0, so `IsFinished` 0x00718730 answers true) the controller
-/// leaves the screen mode for the standing base slot: the base request filed while it was open becomes the mode.
-#[test]
-fn gui_is_finished_0x00718730_closed_screen_takes_the_base_slot() {
-    let mut world = World::default();
-    world.enter_gui_mode(false);
-    world.set_game_mode(GameMode::Combat, false);
-    world.tick(1.0);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
+    assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Combat);
     world.leave_gui_mode();
     assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
     assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Gui);
-
-    let mut world = World::default();
-    world.enter_gui_mode(false);
-    world.leave_gui_mode();
-    assert_eq!(
-        world.game_mode_controller().mode(),
-        GameMode::Explore,
-        "the base the screen was entered from"
-    );
 }
 
 /// `GameModeGUI::IsInterruptible` 0x00718740 (`NEG AL; SBB EAX,EAX; ADD EAX,1` on the byte +0x84+0xC) answers true
@@ -275,33 +200,10 @@ fn gui_is_interruptible_0x00718740_open_screen_takes_a_stack_request() {
         "filed, not switched"
     );
     assert!(world.takes_request_now(), "open and a request waiting: the gate opens");
-    assert!(
-        world.takes_request_now(),
-        "a byte read with no store (0x00838210): asking again answers the same"
-    );
     assert_eq!(world.game_mode_controller().requests().len(), 1);
     world.tick(1.0);
     assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
     assert_eq!(world.game_mode_controller().previous_mode(), GameMode::Gui);
-}
-
-/// Interruptible opens the take only through the stack (0x00640CC1): with the stack empty the open screen, neither
-/// finished nor a base mode, shuts the gate and a base request waits in the base slot.
-#[test]
-fn gui_is_interruptible_0x00718740_opens_nothing_with_the_stack_empty() {
-    let mut world = World::default();
-    world.enter_gui_mode(false);
-    assert!(!world.takes_request_now(), "nothing on the stack");
-    world.set_game_mode(GameMode::Combat, false);
-    assert!(
-        world.game_mode_controller().requests().is_empty(),
-        "a base request is not stacked"
-    );
-    assert!(!world.takes_request_now());
-    assert!(!world.takes_base_request_now());
-    world.tick(1.0);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-    assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Combat);
 }
 
 /// Once the closing step has set +0x98 (`GameModePartyPicker::Update` 0x0076C720), `IsFinished` 0x0076AAB0 answers

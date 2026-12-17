@@ -10,7 +10,7 @@ use crate::scripting::machine::Machine;
 impl Functions<'_> {
     pub(crate) fn begin_training_step(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
-        // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the
+        // (0 by default), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the
         // argument 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command
         // (-639, the jumps to 0x00663777). The step is stored only with a module (`GetModule` 0x005D4FC0 null, the jump
         // at 0x006637C8: nothing); the control's own null test (0x006637DC) is left: the control is a value of the
@@ -24,11 +24,7 @@ impl Functions<'_> {
             return Ok(());
         }
         let ui = self.game.world.interface_mut(); // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
-        ui.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
-            step,
-            kind,
-            event: (arg != 0).then_some(arg as u64),
-        });
+        ui.tutorials.waiting = crate::gui::tutorials::Waiting { step, kind, event: arg };
         ui.gui_highlights = [None; GUI_HIGHLIGHTS];
         Ok(())
     }
@@ -124,14 +120,14 @@ mod tests {
             let (mut w, _) = crate::test_support::world();
             w.interface_mut().gui_highlights[1] = Some(3);
             assert!(!begin_training_step(&mut w, &cells, 3, &[]).ok(), "{cells:?}");
-            assert!(w.interface().tutorials.waiting.is_none());
+            assert!(w.interface().tutorials.waiting == crate::gui::tutorials::Waiting::default());
             assert_eq!(w.interface().gui_highlights[1], Some(3));
         }
     }
 
     /// `BeginTrainingStep` (0x00663760): the event argument is popped only for more than 2 arguments (`JLE` at
     /// 0x006637A2), else it is 0 (0x0066379B): a cell below the step and the type stays on the stack, and the step
-    /// waits for any event of its type. The command answers 0 (`XOR EAX,EAX` at 0x00663802) and pushes nothing: the
+    /// stores zero as its argument. The command answers 0 (`XOR EAX,EAX` at 0x00663802) and pushes nothing: the
     /// script goes on.
     #[test]
     fn begin_training_step_0x00663760_pops_its_third_argument_only_for_three() {
@@ -139,12 +135,12 @@ mod tests {
         let ran = begin_training_step(&mut w, &[I(99), I(7), I(4)], 2, &[]);
         assert!(ran.ok());
         assert_eq!(ran.stack, [I(99)]);
-        let waiting = w.interface().tutorials.waiting.unwrap();
-        assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, None));
+        let waiting = w.interface().tutorials.waiting;
+        assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, 0));
         let ran = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[I(8)]);
         assert!(ran.ok());
         assert_eq!(ran.stack, [I(8)]);
-        assert_eq!(w.interface().tutorials.waiting.unwrap().event, Some(9));
+        assert_eq!(w.interface().tutorials.waiting.event, 9);
     }
 
     /// `BeginTrainingStep` (0x00663760): with no module (`GetModule` null, `JZ` at 0x006637C8) the arguments are popped
@@ -158,24 +154,23 @@ mod tests {
         let ran = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
         assert!(ran.ok());
         assert!(ran.stack.is_empty());
-        assert!(w.interface().tutorials.waiting.is_none());
+        assert!(w.interface().tutorials.waiting == crate::gui::tutorials::Waiting::default());
         assert_eq!(w.interface().gui_highlights[2], Some(5));
     }
 
     /// The step a BeginTrainingStep(step, kind, arg) leaves the tutorial control waiting on (cells pushed last first).
     fn step_after(w: &mut World, step: i32, kind: i32, arg: i32) -> Waiting {
         assert!(begin_training_step(w, &[I(arg), I(kind), I(step)], 3, &[]).ok());
-        w.interface().tutorials.waiting.expect("a step is stored")
+        w.interface().tutorials.waiting
     }
 
     /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD) stores the step given through the step
     /// attribute's setter (slot 0x54 of +0x8C, 0x006931B8), a step of 0 as given. The event type is stored (+0x9C,
-    /// 0x00693198) and the argument as the one event that counts (+0xA0, 0x006931A7); an argument of 0 is any event of
-    /// the type, as `TutorialControl::SendEvent` reads it.
+    /// 0x00693198) and the argument as the one event that counts (+0xA0, 0x006931A7); zero bypasses the comparison only on the sending side.
     #[test]
     fn for_script_begin_training_step_0x00693190_stores_the_step_the_event_type_and_argument() {
         let (mut w, _) = crate::test_support::world();
-        for (step, arg, event) in [(4, 9, Some(9)), (0, 9, Some(9)), (4, 0, None)] {
+        for (step, arg, event) in [(4, 9, 9), (0, 9, 9), (4, 0, 0)] {
             let waiting = step_after(&mut w, step, 7, arg);
             assert_eq!((waiting.step, waiting.kind, waiting.event), (step, 7, event));
         }
@@ -192,7 +187,7 @@ mod tests {
             Waiting {
                 step: 5,
                 kind: 2,
-                event: None
+                event: 0
             }
         );
     }
@@ -201,7 +196,7 @@ mod tests {
     /// (`PUSH 0x0` at 0x006931CA, 0x006931CC), which calls `SetGuiHighlight` (0x0060EA60) for every slot with the flag
     /// off and argument 0, whatever flag and argument it had; the loop (0x0060EB10..0x0060EB20) runs to the array's
     /// count, so the last slot, 0x1F, is cleared with the first. A slot highlighted after takes its new argument. The
-    /// step's event does not matter: a step waiting on any event (argument 0) clears them as one waiting on event 9.
+    /// step's event does not matter: a step with argument 0 clears them as one with argument 9.
     #[test]
     fn set_all_gui_highlights_0x0060eae0_turns_every_slot_off_under_begin_training_step() {
         for step in [[I(4), I(7), I(9)], [I(1), I(2), I(0)]] {
@@ -222,7 +217,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         w.interface_mut().training_mode = 3;
         w.interface_mut().completed_training = 0b10;
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         step_after(&mut w, 4, 7, 9);
         assert_eq!(
             (w.interface().training_mode, w.interface().completed_training),
@@ -381,8 +376,14 @@ mod tests {
     fn show_tutorial_0x00651780_changes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let before = format!("{:?}", w.interface());
+        let before = w.interface().tutorials.enabled;
+        let interface = format!("{:?}", w.interface());
         assert_eq!(call(&mut w, hero, SHOW_TUTORIAL, &[I(3)]), []);
-        assert_eq!(format!("{:?}", w.interface()), before);
+        let ui = w.interface();
+        assert_eq!(format!("{ui:?}"), interface);
+        assert!(ui.tutorials.entries.is_empty());
+        assert_eq!(ui.tutorials.enabled, before);
+        assert!(!ui.tutorials.paused);
+        assert!(ui.gui_shown.is_empty());
     }
 }

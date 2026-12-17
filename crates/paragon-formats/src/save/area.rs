@@ -27,13 +27,13 @@ use crate::gff4::Struct;
 pub struct SavedSound {
     /// -1 where the struct has none.
     pub id: u32,
-    /// SoundTag (16900), else the object's tag (16222) where that is empty.
+    /// SoundTag (16900); "" where the struct has none.
     pub tag: String,
     /// SoundName (16902), the FMOD event's path.
     pub event: String,
     /// 16903 to 16905.
     pub position: [f32; 3],
-    /// 16906 to 16909, x, y, z, w; w 1 where the struct has none.
+    /// 16906 to 16909, x, y, z, w; each 0 where the struct has none.
     pub orientation: [f32; 4],
     pub active: bool,
     /// Decibels.
@@ -53,21 +53,13 @@ impl SavedSound {
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let f = |label| fields::float(s, label).unwrap_or(0.0);
         let int = |label| fields::int(s, label).unwrap_or(0);
-        let tag = fields::text(s, l::SOUND_TAG)
-            .filter(|t| !t.is_empty())
-            .or_else(|| fields::text(s, l::OBJECT_TAG))
-            .unwrap_or_default();
         Self {
             id: fields::dword(s, l::OBJECT_ID).unwrap_or(super::NO_OBJECT),
-            tag,
+            // 0x007C2BE0 sets the tag from the sound's own field whatever it holds, "" where it is none.
+            tag: fields::text(s, l::SOUND_TAG).unwrap_or_default(),
             event: fields::text(s, l::SOUND_NAME).unwrap_or_default(),
             position: [f(l::SOUND_X), f(l::SOUND_Y), f(l::SOUND_Z)],
-            orientation: [
-                f(l::SOUND_OX),
-                f(l::SOUND_OY),
-                f(l::SOUND_OZ),
-                fields::float(s, l::SOUND_OW).unwrap_or(1.0),
-            ],
+            orientation: [f(l::SOUND_OX), f(l::SOUND_OY), f(l::SOUND_OZ), f(l::SOUND_OW)],
             active: int(l::SOUND_ACTIVE) != 0,
             volume: f(l::SOUND_VOLUME),
             pitch: f(l::SOUND_PITCH),

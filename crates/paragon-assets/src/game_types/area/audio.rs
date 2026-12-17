@@ -1,18 +1,17 @@
 use super::{AreaTrigger, objects::object};
 use crate::{AreaSound, MusicRegion};
-use paragon_formats::{area as file, gff3};
+use paragon_formats::area as file;
 
 /// A sound object as core reads it into the engine's fields (`CCSoundObject::ReadFields` 0x007C21C0): each of the four
-/// optional fields 0 where the struct lacks it, its bit in `present` clear; its id 0 (a trigger's sounds have none).
-fn sound(s: file::Sound, region: bool) -> AreaSound {
+/// optional fields 0 where the struct lacks it, its bit in `present` clear. Its id is the one its SoundList entry carries,
+/// an area's (`CCArea::ReadSoundList` 0x0067DA40) and a sounds region's (`CCTriggerAudioVolume::ReadSoundList`
+/// 0x0079A000) alike, `ReadFieldDWORD` with the default 0xFFFFFFFF: 0 for one without, which takes a new id. Its tag is
+/// its own (`CCObject::ReadFields` 0x0069AAD0), a region's sounds' too.
+pub(super) fn sound(s: file::Sound) -> AreaSound {
     AreaSound {
-        id: if region {
-            0
-        } else {
-            u32::try_from(s.object_id).unwrap_or(0)
-        },
+        id: u32::try_from(s.object_id).unwrap_or(0),
         event: s.sound,
-        tag: if region { String::new() } else { s.placed.tag },
+        tag: s.placed.tag,
         at: s.placed.at,
         turn: s.placed.turn,
         // The constructor's 1 (0x00699BA4) stays where the instance lacks Active (ReadFields 0x0069AD39).
@@ -34,21 +33,15 @@ fn sound(s: file::Sound, region: bool) -> AreaSound {
     }
 }
 
-/// An area's own sound objects: each with the id its SoundList entry carries (`CCArea::ReadSoundList` 0x0067DA40,
-/// `ReadFieldDWORD` default 0xFFFFFFFF at 0x0067DBF2), 0 for one without (-1).
-pub(super) fn area_sounds(sounds: Vec<file::Sound>) -> Vec<AreaSound> {
-    sounds.into_iter().map(|s| sound(s, false)).collect()
-}
-
-/// A placed trigger and its audio. A trigger's sounds carry neither a tag nor an object id.
-pub(super) fn trigger(t: file::Trigger, vars: Option<gff3::Struct<'_>>) -> AreaTrigger {
+/// A placed trigger and its audio.
+pub(super) fn trigger(t: file::Trigger) -> AreaTrigger {
     AreaTrigger {
-        object: object(t.placed, vars),
+        object: object(t.placed),
         kind: t.kind.unwrap_or(-1),
         script: t.script,
         outline: t.geometry,
         reverb: t.reverb_preset,
-        sounds: t.sounds.into_iter().map(|s| sound(s, true)).collect(),
+        sounds: t.sounds.into_iter().map(sound).collect(),
         music: MusicRegion {
             enter_state: t.enter_state,
             enter_delay_ms: t.enter_state_delay,

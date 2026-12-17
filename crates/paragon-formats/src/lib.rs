@@ -82,7 +82,6 @@ pub mod material_state;
 pub mod mesh;
 pub mod model;
 pub mod morph;
-pub mod morph_config;
 pub mod ncs;
 pub mod plot;
 pub mod profile;
@@ -97,3 +96,13 @@ pub mod tlk;
 pub mod walk_grid;
 pub mod wind;
 pub mod xml;
+
+/// A name with its ASCII letters lowered (`ECString::ToLowerAscii` 0x004C3970), borrowed where it has no capital: the
+/// one fold the resource keys are made with.
+pub fn ascii_lowercase(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}

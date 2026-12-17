@@ -1,5 +1,4 @@
 use super::*;
-use crate::cursor::{Early, early};
 
 /// `GUISystem::SetCursor` 0x00523960, a row each (the name, the interface's cursor, the platform's): a name that is
 /// not empty goes to the platform's set as it was given (0x005239A6), its case and its spaces kept, whatever the
@@ -89,7 +88,6 @@ fn update_0x00516760_sets_the_default_cursor() {
         let got = interface_default(under, capture.map(s), front.map(s), dragging, s(kept));
         assert_eq!(got, want, "{under} {capture:?} {front:?} {dragging} {kept:?}");
     }
-    assert_eq!(early(None, true, false, false), Early::Interface);
 }
 
 fn s(v: &str) -> String {

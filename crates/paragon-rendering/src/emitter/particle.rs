@@ -293,56 +293,26 @@ mod tests {
         (v, (draws.unit_made, draws.signed_made))
     }
 
-    /// `ApplyMovementSpread` 0x0057C340 (0x0057C34C-0x0057C39E): one unit draw; the delay times dt below it leaves the
-    /// velocity alone, with no other draw.
+    /// 0x0057C340 takes one chance draw. Equality turns, unordered skips.
     #[test]
-    fn apply_movement_spread_below_the_draw_leaves_the_velocity() {
-        let v = Vec3::new(1.0, 2.0, 3.0);
-        assert_eq!(spread_once(v, Vec3::X, 1.0, [1.0, 1.0], 0.25, 0.5, &[]), (v, (1, 0)));
-    }
-
-    /// `ApplyMovementSpread` 0x0057C340 (0x0057C34C-0x0057C385): one unit draw a call, whether it turns or not, and
-    /// with both spreads 0 no other.
-    #[test]
-    fn apply_movement_spread_makes_one_unit_draw_a_call() {
-        for (delay, spread) in [(0.0, [1.0, 1.0]), (1.0, [1.0, 1.0]), (1.0, [0.0, 0.0])] {
-            let (_, (unit, _)) = spread_once(
-                Vec3::new(1.0, 2.0, 3.0),
-                Vec3::X,
-                delay,
-                spread,
-                1.0,
-                0.5,
-                &[0.25, 0.25],
-            );
-            assert_eq!(unit, 1, "{delay} {spread:?}");
+    fn movement_spread_draws_only_for_enabled_axes_after_the_chance_test() {
+        for (delay, dt, unit, spread, signed) in [
+            (1.0, 0.25, 0.5, [1.0, 1.0], 0),
+            (f32::NAN, 0.25, 0.0, [1.0, 1.0], 0),
+            (0.0, 1.0, 0.5, [1.0, 1.0], 0),
+            (1.0, 1.0, 0.5, [1.0, 1.0], 2),
+            (1.0, 1.0, 0.5, [0.0, 0.0], 0),
+        ] {
+            let v = Vec3::new(1.0, 2.0, 3.0);
+            let (got, made) = spread_once(v, Vec3::X, delay, spread, dt, unit, &[0.25, 0.25]);
+            assert_eq!(made, (1, signed));
+            assert_eq!(got == v, signed == 0);
         }
-    }
-
-    /// `ApplyMovementSpread` 0x0057C340 (0x0057C397-0x0057C39E): a NaN delay times dt is unordered with the draw, the
-    /// `FCOMPP`'s C0 set: the velocity is left, with no other draw.
-    #[test]
-    fn apply_movement_spread_with_a_nan_delay_leaves_the_velocity() {
-        let v = Vec3::new(1.0, 2.0, 3.0);
-        assert_eq!(
-            spread_once(v, Vec3::X, f32::NAN, [1.0, 1.0], 0.25, 0.0, &[1.0, 1.0]),
-            (v, (1, 0))
-        );
-    }
-
-    /// `ApplyMovementSpread` 0x0057C340 (0x0057C397-0x0057C39E): the delay times dt equal to the draw turns.
-    #[test]
-    fn apply_movement_spread_at_the_draw_turns() {
-        let (v, made) = spread_once(Vec3::X, Vec3::X, 1.0, [RIGHT_ANGLE, 0.0], 0.5, 0.5, &[1.0, 1.0]);
-        assert!(near(v, Vec3::Y), "{v:?}");
-        assert_eq!(made, (1, 1));
-    }
-
-    /// `ApplyMovementSpread` 0x0057C340: a delay of 0 turns on a draw of exactly 0.
-    #[test]
-    fn apply_movement_spread_with_no_delay_turns_on_a_zero_draw() {
-        let (v, _) = spread_once(Vec3::X, Vec3::X, 0.0, [RIGHT_ANGLE, 0.0], 0.1, 0.0, &[1.0]);
-        assert!(near(v, Vec3::Y), "{v:?}");
+        for (delay, dt, unit) in [(1.0, 0.5, 0.5), (0.0, 0.1, 0.0)] {
+            let (v, made) = spread_once(Vec3::X, Vec3::X, delay, [RIGHT_ANGLE, 0.0], dt, unit, &[1.0]);
+            assert!(near(v, Vec3::Y), "{v:?}");
+            assert_eq!(made, (1, 1));
+        }
     }
 
     /// `ApplyMovementSpread` 0x0057C340: the first axis's turn, then the second's on its result.
@@ -371,8 +341,7 @@ mod tests {
     #[test]
     fn apply_movement_spread_angle_is_the_draw_times_the_spread_as_a_float() {
         let (v, _) = spread_once(Vec3::X, Vec3::X, 1.0, [0.3, 0.0], 1.0, 0.0, &[0.5]);
-        let angle = (0.5_f64 * f64::from(0.3_f32)) as f32;
-        assert_eq!(v, Vec3::X.rotate_about_axis(Vec3::Z, angle));
+        assert_eq!(v, Vec3::new(0.9887711, 0.14943814, 0.0));
     }
 
     /// The mesh particle's step as the exe writes it (`MeshParticle::Update` 0x005AC5E0, `ApplyMovementSpread`
@@ -380,23 +349,19 @@ mod tests {
     /// inheritance and a step over 1e-6 s) is the step's, tested there.
     mod mesh_particle {
         use super::super::*;
-        use crate::emitter::particle::{
-            FALL as MESH_PARTICLE_FALL, Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE,
-        };
-        use crate::emitter::test_frames::{MESH_PARTICLE_HALF, assert_close, sprite_particle_update};
-
-        const MESH_PARTICLE_SIGNED_SHIFT: f32 = 1.0;
+        use crate::emitter::particle::{Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE};
+        use crate::emitter::test_frames::{assert_close, sprite_particle_update};
 
         /// The draws of a closure of raw bits, as the mesh particles' stream gives them.
         struct Bits<'a, F: FnMut() -> u32>(&'a mut F);
 
         impl<F: FnMut() -> u32> crate::emitter::spawn_count::SpawnDraws for Bits<'_, F> {
             fn signed_unit(&mut self) -> f32 {
-                crate::emitter::spawn_count::random_signed_unit_float((self.0)())
+                paragon_math::random::random_signed_unit_float((self.0)())
             }
 
             fn unit(&mut self) -> f32 {
-                crate::emitter::spawn_count::random_unit_float((self.0)())
+                paragon_math::random::random_unit_float((self.0)())
             }
         }
 
@@ -410,23 +375,6 @@ mod tests {
         ) {
             let (first, second) = mesh_spread_axes(*velocity, forward);
             *velocity = apply_movement_spread(*velocity, first, second, delay, spread, dt, &mut Bits(draw));
-        }
-
-        fn mesh_particle_update_spin_and_movement_spread(
-            velocity: &mut Vec3,
-            spin: &mut f32,
-            angle: &mut f32,
-            forward: Vec3,
-            spread: [f32; 2],
-            delay: f32,
-            spin_acceleration: f32,
-            dt: f32,
-            draw: &mut impl FnMut() -> u32,
-        ) {
-            if spread != [0.0, 0.0] {
-                mesh_particle_apply_movement_spread(velocity, forward, spread, delay, dt, draw);
-            }
-            step_spin(spin, angle, spin_acceleration, dt);
         }
 
         /// One step: the position, velocity and age after.
@@ -470,21 +418,13 @@ mod tests {
             (v, used)
         }
 
-        /// The turn's share for a draw: rand x [`paragon_math::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as
-        /// a float.
-        fn share(draw: u32) -> f32 {
-            (f64::from(draw) * paragon_math::random::SIGNED_UNIT_SCALE - f64::from(MESH_PARTICLE_SIGNED_SHIFT)) as f32
-        }
-
         /// 0x005ACB09-0x005ACB5B: the first draw x [`paragon_math::random::UNIT_SCALE`] at or under delay x dt runs the
         /// spread; over it the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
         #[test]
         fn the_spread_runs_when_its_draw_is_at_or_under_the_delay_times_dt() {
             let v = Vec3::new(2.0, 0.0, 0.0);
             let forward = Vec3::new(0.0, 0.0, 1.0);
-            let under = (0.5 / paragon_math::random::UNIT_SCALE) as u32;
-            assert!(((f64::from(under) * paragon_math::random::UNIT_SCALE) as f32) <= 0.5);
-            assert!(((f64::from(under + 1) * paragon_math::random::UNIT_SCALE) as f32) > 0.5);
+            let under = 16_383;
             let (turned, used) = spread_with(v, forward, [1.0, 0.0], 1.0, 0.5, &[under, 0]);
             assert_eq!(used, 2);
             assert_ne!(turned, v);
@@ -500,9 +440,9 @@ mod tests {
             let v = Vec3::new(2.0, 0.0, 0.0);
             let forward = Vec3::new(0.0, 0.0, 1.0);
             let (x, _) = spread_with(v, forward, [0.5, 0.0], 1.0, 1.0, &[0, 30000]);
-            assert_eq!(x, v.rotate_about_axis(Vec3::new(0.0, 2.0, 0.0), share(30000) * 0.5));
+            assert_eq!(x, Vec3::new(1.8297846, 0.0, -1.6147921));
             let (y, _) = spread_with(v, forward, [0.0, 0.5], 1.0, 1.0, &[0, 30000]);
-            assert_eq!(y, v.rotate_about_axis(Vec3::new(0.0, 0.0, 4.0), share(30000) * 0.5));
+            assert_eq!(y, Vec3::new(1.8297846, 3.2295842, 0.0));
         }
 
         /// 0x005ACBEE-0x005ACC61: with spread x not 0, one draw's share s and v turned about c1 by s x spread x.
@@ -510,12 +450,15 @@ mod tests {
         fn the_x_spread_turns_about_c1_by_its_drawn_share() {
             let v = Vec3::new(1.0, 0.0, 0.0);
             let forward = Vec3::new(0.0, 0.0, 1.0);
-            for draw in [0, 9000, 32767] {
+            for (draw, want) in [
+                (0, Vec3::new(0.9689124, 0.0, 0.24740396)),
+                (9000, Vec3::new(0.9936598, 0.0, 0.1124285)),
+                (32767, Vec3::new(0.9689124, 0.0, -0.24740396)),
+            ] {
                 let (x, used) = spread_with(v, forward, [0.25, 0.0], 1.0, 1.0, &[0, draw]);
                 assert_eq!(used, 2);
-                assert_eq!(x, v.rotate_about_axis(Vec3::new(0.0, 1.0, 0.0), share(draw) * 0.25));
+                assert_eq!(x, want);
             }
-            assert_eq!(share(0), -1.0);
         }
 
         /// 0x005ACC64-0x005ACCCC: spread y's own draw turns the already turned v, about c2 made from the unturned v.
@@ -525,11 +468,7 @@ mod tests {
             let forward = Vec3::new(0.0, 0.0, 1.0);
             let (both, used) = spread_with(v, forward, [0.5, 0.75], 1.0, 1.0, &[0, 5000, 25000]);
             assert_eq!(used, 3);
-            let first = v.rotate_about_axis(Vec3::new(0.0, 1.0, 0.0), share(5000) * 0.5);
-            assert_close!(
-                both,
-                first.rotate_about_axis(Vec3::new(0.0, 0.0, 1.0), share(25000) * 0.75)
-            );
+            assert_close!(both, Vec3::new(0.8680564, 0.36133668, 0.34046128));
         }
 
         /// 0x005ACBFD, 0x005ACC6E: a spread of exactly 0 draws nothing and turns nothing; a NaN one is not 0 and turns.
@@ -543,120 +482,24 @@ mod tests {
             assert!(nan.to_array().iter().any(|c| c.is_nan()));
         }
 
-        /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the
-        /// camera's forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
-        fn spin_step(
-            velocity: Vec3,
-            spin: f32,
-            angle: f32,
-            spread: [f32; 2],
-            delay: f32,
-            spin_acceleration: f32,
-            dt: f32,
-            draws: &[u32],
-        ) -> (Vec3, f32, f32, usize) {
-            let (mut v, mut s, mut a) = (velocity, spin, angle);
-            let mut used = 0;
-            mesh_particle_update_spin_and_movement_spread(
-                &mut v,
-                &mut s,
-                &mut a,
-                Vec3::new(0.0, 0.0, 1.0),
-                spread,
-                delay,
-                spin_acceleration,
-                dt,
-                &mut || {
-                    used += 1;
-                    draws[used - 1]
-                },
-            );
-            (v, s, a, used)
-        }
-
-        /// 0x005ACCF4-0x005ACD06: with the spread exactly 0 in both x and y ApplyMovementSpread is not called: nothing
-        /// is drawn, not even its chance draw, and the velocity is left, however sure the delay makes the spread.
+        /// 0x005ACD1F..0x005ACD41 integrates the new spin, preserving negative zero
+        /// when acceleration is zero. The mesh emitter step covers the spread gate.
         #[test]
-        fn a_zero_spread_in_x_and_y_calls_no_spread_and_draws_nothing() {
-            let (v, _, _, used) = spin_step(Vec3::new(1.0, 2.0, 3.0), 0.0, 0.0, [0.0, 0.0], 1000.0, 0.0, 0.5, &[]);
-            assert_eq!(used, 0);
-            assert_eq!(v, Vec3::new(1.0, 2.0, 3.0));
-        }
-
-        /// 0x005ACD08-0x005ACD14: a spread in x or in y, a NaN one too, calls ApplyMovementSpread with the velocity,
-        /// forward, spreads, delay and dt; its velocity is the particle's, its chance draw over the delay included.
-        #[test]
-        fn a_spread_in_x_or_y_calls_the_spread_with_the_particles_values() {
-            let v = Vec3::new(1.0, 0.0, 0.0);
-            let draws = [0, 5000, 25000];
-            for spread in [[0.5, 0.0], [0.0, 0.75], [0.5, 0.75], [f32::NAN, 0.0], [0.0, f32::NAN]] {
-                let (got, _, _, used) = spin_step(v, 0.0, 0.0, spread, 1.0, 0.0, 0.5, &draws);
-                let (want, want_used) = spread_with(v, Vec3::new(0.0, 0.0, 1.0), spread, 1.0, 0.5, &draws);
-                assert_eq!(used, want_used, "{spread:?}");
-                assert_eq!(
-                    got.to_array().map(f32::to_bits),
-                    want.to_array().map(f32::to_bits),
-                    "{spread:?}"
-                );
-                assert!(used >= 1);
+        fn spin_and_angle_advance_with_the_new_rate() {
+            for (mut spin, mut angle, acceleration, dt, rate, final_angle) in [
+                (0.5, 1.0, 2.0, 0.25, 1.0_f32, 2.570_796_5),
+                (0.5, 0.0, -4.0, 0.25, -0.5, -std::f32::consts::FRAC_PI_4),
+                (-0.0, 0.0, 0.0, 0.25, -0.0, 0.0),
+                (-2.0, 0.5, 0.0, 0.5, -2.0, -5.783_185_5),
+                (0.0, 0.75, 0.0, 0.5, 0.0, 0.75),
+            ] {
+                step_spin(&mut spin, &mut angle, acceleration, dt);
+                assert_eq!(spin.to_bits(), rate.to_bits());
+                assert_eq!(angle, final_angle);
             }
-            // The chance draw over delay x dt: the one draw made, the velocity left.
-            let over = (0.6 / paragon_math::random::UNIT_SCALE) as u32;
-            assert_eq!(
-                spin_step(v, 0.0, 0.0, [0.5, 0.0], 1.0, 0.0, 0.5, &[over]),
-                (v, 0.0, 0.0, 1)
-            );
-        }
-
-        /// 0x005ACD14 before 0x005ACD1F: the spread turns the velocity as it would alone, whatever the spin and its
-        /// acceleration; the spin's step changes no velocity.
-        #[test]
-        fn the_spread_runs_first_and_the_spin_never_moves_the_velocity() {
-            let v = Vec3::new(1.0, 0.0, 0.0);
-            let draws = [0, 9000];
-            let (want, _) = spread_with(v, Vec3::new(0.0, 0.0, 1.0), [0.25, 0.0], 1.0, 0.5, &draws);
-            let (still, ..) = spin_step(v, 0.0, 0.0, [0.25, 0.0], 1.0, 0.0, 0.5, &draws);
-            let (spun, ..) = spin_step(v, 3.0, 1.0, [0.25, 0.0], 1.0, 4.0, 0.5, &draws);
-            assert_eq!(still, want);
-            assert_eq!(spun, want);
-            let (unspread, ..) = spin_step(v, 3.0, 1.0, [0.0, 0.0], 1.0, 4.0, 0.5, &[]);
-            assert_eq!(unspread, v);
-        }
-
-        /// 0x005ACD1F-0x005ACD31: an acceleration not exactly 0 (a NaN too) makes the spin acceleration x dt + spin;
-        /// one of 0 leaves it as it was, bit for bit (-0 stays -0).
-        #[test]
-        fn the_spin_gains_its_acceleration_times_dt_unless_that_is_0() {
-            let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
-            assert_eq!(spin, 1.0);
-            let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, -4.0, 0.25, &[]);
-            assert_eq!(spin, -0.5);
-            let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), -0.0, 0.0, [0.0, 0.0], 0.0, 0.0, 0.25, &[]);
-            assert_eq!(spin.to_bits(), (-0.0f32).to_bits());
-            let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, f32::NAN, 0.25, &[]);
-            assert!(spin.is_nan());
-        }
-
-        /// 0x005ACD34-0x005ACD41: the angle gains dt x the spin after its acceleration x [`TWO_PI`].
-        #[test]
-        fn the_angle_gains_dt_times_the_new_spin_times_two_pi() {
-            let (_, spin, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 1.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
-            assert_eq!(spin, 1.0);
-            let want = (0.25 * 1.0 * f64::from(TWO_PI) + 1.0) as f32;
-            assert_eq!(angle, want);
-            // With the spin before its acceleration it would be a half of that turn.
-            let old = (0.25 * 0.5 * f64::from(TWO_PI) + 1.0) as f32;
-            assert_ne!(angle, old);
-            let (_, _, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), -2.0, 0.5, [0.0, 0.0], 0.0, 0.0, 0.5, &[]);
-            assert_eq!(angle, (0.5 * -2.0 * f64::from(TWO_PI) + 0.5) as f32);
-            assert_eq!(TWO_PI, std::f32::consts::TAU);
-        }
-
-        /// 0x005ACD1F-0x005ACD41: no spin and no acceleration leave both the spin and the angle.
-        #[test]
-        fn no_spin_and_no_acceleration_leave_the_spin_and_the_angle() {
-            let (v, spin, angle, used) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.0, 0.75, [0.0, 0.0], 1.0, 0.0, 0.5, &[]);
-            assert_eq!((v, spin, angle, used), (Vec3::new(1.0, 0.0, 0.0), 0.0, 0.75, 0));
+            let (mut spin, mut angle) = (0.5, 0.0);
+            step_spin(&mut spin, &mut angle, f32::NAN, 0.25);
+            assert!(spin.is_nan() && angle.is_nan());
         }
 
         /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.
@@ -733,7 +576,7 @@ mod tests {
         #[test]
         fn gravity_drops_the_place_between_the_age_less_dt_and_the_age() {
             let (p, v, _) = step(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
-            let fall = (1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0;
+            let fall = -7.3500004;
             assert_eq!(p, Vec3::new(0.0, 0.0, fall));
             assert_eq!(v, Vec3::ZERO);
         }

@@ -69,7 +69,7 @@ impl RecordView {
         self.runs
     }
 
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670).
+    /// Whether the record held a clip when the view was taken (the record's own `is_root_motion_clip_held`).
     pub fn is_root_motion_clip_held(&self) -> bool {
         self.clip_held
     }
@@ -100,7 +100,8 @@ impl RecordView {
         self.row = Some(row);
     }
 
-    /// `RootMotion::Reset` (0x00A65CF0) queued for the creature drawn as `entity`: a clip held let go with its flags.
+    /// The record's reset ([`reset_later`]) queued for the creature drawn as `entity`, where the view holds a clip: the
+    /// clip let go with its flags.
     pub fn reset(&mut self, commands: &mut Commands, entity: Entity) {
         if self.clip_held {
             reset_later(commands, entity);
@@ -109,8 +110,8 @@ impl RecordView {
     }
 }
 
-/// `RootMotion::Reset` (0x00A65CF0) on the record of the creature drawn as `entity`: a clip held is let go with its
-/// clock, its end time and its flags; a record holding none (a lunge's) is left as it is.
+/// The record of the creature drawn as `entity` reset (the record's own `reset`) once the commands are applied: a clip
+/// held is let go with its clock, its end time and its flags; a record holding none (a lunge's) is left as it is.
 pub fn reset_later(commands: &mut Commands, entity: Entity) {
     with_record(commands, entity, Record::reset);
 }

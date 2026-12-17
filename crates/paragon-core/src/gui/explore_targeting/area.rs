@@ -4,10 +4,7 @@ use crate::{
     world::{
         World,
         game::Data,
-        state::{
-            object::{Object, ObjectType, place::Place},
-            object_table::Objects,
-        },
+        state::object::{ObjectType, place::Place},
     },
 };
 
@@ -104,7 +101,8 @@ pub struct AimedArea {
 /// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::reach::per_space_of`]).
 ///
 /// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every
-/// placeable of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a
+/// placeable of the controlled creature's area's object list (`objectIds`, 0x00710C40; the exe tests every object of it
+/// that is no creature, 0x00710C83; only a
 /// placeable can glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for
 /// those); then the creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length
 /// and [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle
@@ -131,7 +129,7 @@ pub fn mark_aimed_area(
     let Some(home) = w.place(controlled).map(|o| o.area) else {
         return Vec::new();
     };
-    let hit = |o: &crate::world::state::object::place::Place, radius: f32| match area.shape {
+    let hit = |o: &Place, radius: f32| match area.shape {
         AimShape::Cone => crate::world::objects::shapes::in_cone_2d(
             o.position,
             radius,
@@ -148,14 +146,11 @@ pub fn mark_aimed_area(
     };
     // Pass 1 (0x00710C40): the area's objects that are no creature (0x00710C83); of those only a placeable ever glows
     // (`UpdateGlow` 0x006965E0: slot 0x19C answers false for every other kind).
-    let ecs = w.ecs();
-    let mut inside: Vec<u32> = ecs
-        .resource::<Objects>()
-        .iter()
-        .filter_map(|(id, entity)| {
-            let object = ecs.get::<Object>(entity)?;
-            let place = ecs.get::<Place>(entity)?;
-            (object.kind == ObjectType::Placeable && place.area == home && hit(place, 0.0)).then_some(id)
+    let mut inside: Vec<u32> = w
+        .objects_by_x(home)
+        .into_iter()
+        .filter(|&id| {
+            w.get(id).is_some_and(|o| o.kind == ObjectType::Placeable) && w.place(id).is_some_and(|p| hit(p, 0.0))
         })
         .collect();
     // Pass 2 (0x00710DD7 to 0x00710F55): the room query's creatures.

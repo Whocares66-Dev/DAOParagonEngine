@@ -42,13 +42,14 @@ pub(crate) fn spot_of(
     g.melee_ring_spot(
         Some(patch),
         PLACE.extend(0.0),
-        facing,
+        facing.extend(0.0),
         user.extend(dz),
         ring,
         sees,
         None,
         &SafeProbe::default(),
     )
+    .map(Vec3::xy)
 }
 
 pub(crate) fn near(a: Option<Vec2>, b: Vec2) -> bool {

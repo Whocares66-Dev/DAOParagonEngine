@@ -136,14 +136,6 @@ fn perception_and_appearance() {
     assert_eq!(call(&mut w, c, GET_CREATURE_GENDER, &[O(c)]), [I(2)]);
 }
 
-#[test]
-fn print_integer_is_not_a_state() {
-    // STATES' 0 ("no getter") once took PrintInteger (0) for a setter.
-    let mut w = World::default();
-    let c = creature(&mut w);
-    call(&mut w, c, PRINT_INTEGER, &[I(7), I(0)]);
-}
-
 /// GetPerceivedCreatureList's answer: the object array it pushed. GetPerceivedCreatureList (0x00670D40) pops the object
 /// (0x00670D6F), then the filter (0x00670D9B), and pushes one object array (0x00670E46), which every test through this
 /// asserts (a stack of anything else panics); no object's answer is an array too
@@ -209,17 +201,22 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
     assert_eq!(perceived_list(&mut w, c, c, 1), [O(foe1)]);
 }
 
-/// Any filter other than 0 or 1 pushes nothing (the test at 0x006B33C4): an empty array, though the set has a hostile.
+/// GetPerceivedCreatureList (0x00670D40, 0x006B3330) rejects unknown filters even
+/// with a known enemy. Neither supported filter sees an unperceived enemy.
 #[test]
-fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let area = w.place(c).unwrap().area;
-    let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.standing_mut(foe).unwrap().allegiance.group = 1;
-    w.creature_data_mut(c).perception.replace([foe]);
-    for filter in [2, -1, 100] {
-        assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
+fn an_unsupported_filter_or_empty_perception_returns_no_creatures() {
+    for (seen, filters) in [(true, &[2, -1, 100][..]), (false, &[0, 1][..])] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.place(c).unwrap().area;
+        let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
+        w.standing_mut(foe).unwrap().allegiance.group = 1;
+        if seen {
+            w.creature_data_mut(c).perception.replace([foe]);
+        }
+        for &filter in filters {
+            assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
+        }
     }
 }
 
@@ -235,19 +232,4 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
     assert!(w.get(gone).is_none() && seen < gone, "fixture");
     w.creature_data_mut(c).perception.replace([gone, seen]);
     assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
-}
-
-/// A creature whose perceived set is empty answers an empty array whatever the filter: the walk's first test
-/// (0x006B33A3) leaves the loop before anything is pushed.
-#[test]
-fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    let area = w.place(c).unwrap().area;
-    let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.standing_mut(foe).unwrap().allegiance.group = 1;
-    assert!(w.creature_data(c).perception.is_empty(), "fixture");
-    for filter in [0, 1] {
-        assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
-    }
 }

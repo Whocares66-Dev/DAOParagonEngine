@@ -1,7 +1,7 @@
 //! Replaying the top animation after release or resume.
 
 use super::*;
-use crate::game::effects::suspend::EffectAnimationReplay;
+use crate::animation::play::Played;
 
 /// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping,
 /// Die going on to it; the pause (1) of none, and a row (10) of state 1.
@@ -192,19 +192,16 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
 fn a_resume_replays_the_top_animation_without_the_pause() {
     let (w, c) = resumed(true, false, false);
     assert_eq!(
-        w.told::<EffectAnimationReplay>(),
-        [EffectAnimationReplay { object: c, row: 148 }],
+        w.told::<Played>().iter().map(|p| (p.object, p.row)).collect::<Vec<_>>(),
+        [(c, 148)],
         "a top with a looping animation"
     );
     let (w, _) = resumed(false, false, false);
-    assert!(
-        w.told::<EffectAnimationReplay>().is_empty(),
-        "no top animation: not the pause"
-    );
+    assert!(w.told::<Played>().is_empty(), "no top animation: not the pause");
     let mut w = World::default();
     let bare = drawn(&mut w, "");
     resume(&mut w, Some(&LOOPS), bare);
-    assert!(w.told::<EffectAnimationReplay>().is_empty(), "no effect at all");
+    assert!(w.told::<Played>().is_empty(), "no effect at all");
     assert_eq!(execute_effects(&w, bare), 0, "no effect at all: no command");
 }
 

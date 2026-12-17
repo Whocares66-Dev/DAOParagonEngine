@@ -78,7 +78,7 @@ fn a_drawn_walker_stops_where_its_stop_clip_would_carry_it_to_the_end() {
             .step_frame(
                 &mut f,
                 case.stop_clip
-                    .then_some(&clips as &dyn crate::ai::movement::frame_step::StopClip<u8>),
+                    .then_some(&clips as &dyn crate::ai::movement::frame_step::StopClip),
             )
             .expect("moving");
         assert_eq!(
@@ -93,8 +93,8 @@ fn a_drawn_walker_stops_where_its_stop_clip_would_carry_it_to_the_end() {
     }
 }
 
-/// When a drawn run's stop begins, the movement controller shall stay in state 3 until its stop clip's root motion
-/// ends, then be idle in the pause. [FollowPath 0x00A64350; EnterStop 0x00A6AD50: 0x00A6AE1F; Update 0x00A644E0:
+/// When a drawn run's stop begins, the movement controller shall stay in state 3 until its stop clip's Done is heard,
+/// then be idle in the pause. [FollowPath 0x00A64350; EnterStop 0x00A6AD50: 0x00A6AE1F; Update 0x00A644E0:
 /// 0x00A64589; EndTransition 0x00A6BF70]
 #[test]
 fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
@@ -107,11 +107,7 @@ fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
     };
     let (updated, _) = update_drawn(&mut c, start, &mut clips);
     assert!(updated.clip_began && !updated.moving);
-    assert_eq!(
-        clips.stops,
-        vec![c.distance_to_end(start)],
-        "scaled to the distance at the update's head"
-    );
+    assert_eq!(clips.stops, vec![0.9], "scaled to the distance at the update's head");
     assert_eq!(
         (state_of(&c), c.anim.stop_row()),
         (3, 0),
@@ -121,6 +117,9 @@ fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
     assert!(!updated.clip_began);
     assert_eq!(state_of(&c), 3, "the clip still plays");
     clips.carried = false;
+    // The clip's Done (`OnAnimEvent` 0x00A6BFA0 case 0xD), heard before the update.
+    let done = crate::animation::clip_events::ClipEventKind::AnimationDone;
+    c.anim.on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
     update_drawn(&mut c, end, &mut clips);
     assert_eq!((state_of(&c), c.anim.held(), clips.idles), (0, None, 1));
     assert_eq!(c.anim.mode(), &Mode::Idle);
@@ -148,6 +147,7 @@ fn a_new_way_cuts_the_stop_clip_and_sets_off_in_the_same_update() {
     let far = Vec3::new(0.0, 5.0, 0.0);
     c.path = vec![Vec3::ZERO, far];
     c.next = 1;
+    c.set_moving(false);
     let (updated, _) = update_drawn(&mut c, Vec3::ZERO, &mut clips);
     assert_eq!((clips.cleared, c.anim.held()), (1, None));
     assert_eq!(c.anim.mode(), &Mode::Motion, "no start clip: the loops at once");
@@ -205,8 +205,9 @@ fn a_stop_ends_not_drawn_or_out_of_its_clip() {
     }
 }
 
-/// When the movement controller sets off, it shall immediately be in state 1 with no turn asked, the stop clip named
-/// and the start's lock forgotten. [EnterStart 0x00A6AE30; SetState(1) 0x00A63800]
+/// When the movement controller sets off, it shall immediately be in state 1 with no turn asked and the stop clip named
+/// forgotten, the start's lock kept for the clips' events. [EnterStart 0x00A6AE30; SetState(1) 0x00A63800;
+/// OnEnterStartMode 0x00A6B710 leaves +0x6E]
 #[test]
 fn setting_off_forgets_the_stop_named_and_the_turn_asked() {
     let mut c = MovementController::<()> {
@@ -218,7 +219,7 @@ fn setting_off_forgets_the_stop_named_and_the_turn_asked() {
     c.set_off();
     assert_eq!(
         (state_of(&c), look(&c).turn_asked, c.anim.stop_row, c.anim.start_locked),
-        (1, None, 0, false)
+        (1, None, 0, true)
     );
 }
 
@@ -410,15 +411,15 @@ fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops()
     /// A millisecond's update: a step far shorter than the radius.
     const SHORT_MS: i32 = 1;
     let end = Vec3::new(0.0, 1.0, 0.0);
-    let from = |off: f32| {
+    let from = |y: f32| {
         let mut c = on_path(&[Vec3::ZERO, end]);
         c.set_off();
-        let at = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS + off, 0.0);
+        let at = Vec3::new(0.0, y, 0.0);
         let (f, stepped) = step_frame(&mut c, frame(at, Vec3::Y, SHORT_MS));
         (f.position, stepped.expect("moving").stopped, look(&c).state)
     };
-    assert_eq!(from(0.01), (end, true, 3), "inside the radius");
-    let (position, stopped, _) = from(-0.01);
+    assert_eq!(from(0.96), (end, true, 3), "inside the radius");
+    let (position, stopped, _) = from(0.94);
     assert!(!stopped && position.y < end.y, "outside the radius: {position:?}");
 }
 

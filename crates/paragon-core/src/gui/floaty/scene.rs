@@ -6,7 +6,6 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects;
-use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 
 /// `Floaty::Update`: above the owner's height (0x00AE7D70).
@@ -27,6 +26,10 @@ pub struct Stats {
 }
 
 impl Stats {
+    pub(crate) fn if_changed(self, sent: [i32; 4]) -> Option<Self> {
+        (self.numbers() != sent).then_some(self)
+    }
+
     pub(super) fn numbers(&self) -> [i32; 4] {
         [self.flags, self.current, self.total, self.rank]
     }
@@ -36,8 +39,7 @@ impl Stats {
 pub trait Scene {
     /// The owner's place raised by its height and 0.1 m, in the game's axes; none where it is gone.
     fn place(&self, owner: u32) -> Option<Vec3>;
-    /// Where a place is on the stage and whether it is in front (`WorldToStage` 0x0063C0A0: the x and y are scaled
-    /// whether or not it is, and `onScreen` goes back with them, 0x0063C115); none where there is no camera.
+    /// Stage coordinates and the in-front flag from [`super::world_to_stage`], or none without a camera.
     fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)>;
     /// The place's distance from the camera.
     fn distance(&self, at: Vec3) -> f32;
@@ -46,14 +48,8 @@ pub trait Scene {
     /// An icon's or an action bar's sight of its place (`Floaty::Update` 0x00764922-0x0076497F): the owner in no room
     /// or in a room in view (+0x41C, its +0x100 at 1), and the ray from the camera to the place clear.
     fn in_sight(&self, owner: u32, at: Vec3) -> bool;
-    /// The owner's stats for its stats floaty.
-    fn stats(&self, owner: u32) -> Stats;
-    /// Return stats when their flags, current health, total health, or rank differ from `sent`, in that order.
-    /// A scene can defer reading the name until then.
-    fn stats_if_changed(&self, owner: u32, sent: [i32; 4]) -> Option<Stats> {
-        let stats = self.stats(owner);
-        (stats.numbers() != sent).then_some(stats)
-    }
+    /// Return a plate only when its flags, current health, total health or rank differ from `sent`.
+    fn stats_if_changed(&self, owner: u32, sent: [i32; 4]) -> Option<Stats>;
     /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
     /// whether it shows and its screen place.
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))>;
@@ -74,23 +70,16 @@ pub trait Frame {
     fn data(&self) -> &dyn Data;
     /// The camera is in its tactical view.
     fn tactical(&self) -> bool;
-    /// The name an owner's stats floaty shows this frame (an object's name, else its tag: 0x00764E81, 0x00765025).
-    fn name(&self, owner: u32) -> String;
-    /// Where a place is on the stage and whether it is in front (`WorldToStage` 0x0063C0A0: the x and y are scaled
-    /// whether or not it is, and `onScreen` goes back with them, 0x0063C115); none where there is no camera.
-    fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)>;
+    /// The owner's localized name, possibly empty.
+    fn name(&self, owner: &Object) -> String;
+    /// Project onto the floaty stage. Indicators use the view edge where the line from the pivot crosses it.
+    fn project(&self, at: Vec3, indicator: bool) -> Option<(f32, f32, bool)>;
     /// The place's distance from the camera.
     fn distance(&self, at: Vec3) -> f32;
-    /// `IsObjectOnScreen` (0x007C4D20) of a place, no offset or margins.
+    /// [`crate::camera::is_object_on_screen`] of a place by the host's camera, no offset or margins.
     fn on_screen(&self, at: Vec3) -> bool;
-    /// `GetOffscreenIndicatorPosition` (0x006960C0) of a place: its pixel, or the pixel of where the line to it from
-    /// the camera's pivot crosses a side of the view ([`super::edge_crossing`]).
-    fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32);
     /// The camera's place.
     fn eye(&self) -> Vec3;
-    /// An object's slot 0x19C: a creature's `CanGlow` (0x006AD200), a placeable's (`CCPlaceable::CanGlow` 0x0074BCF0,
-    /// `CCObject::CanGlow` 0x00695640: shown in its rooms, active, interactive).
-    fn can_glow(&self, id: u32) -> bool;
     /// The area is a level of rooms (`CCArea::IsCurrentAreaRoomLevel`, the layout's +0x7C == 2).
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
@@ -183,7 +172,7 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
     }
 
     fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
-        self.0.world_to_stage(at)
+        self.0.project(at, false)
     }
 
     fn distance(&self, at: Vec3) -> f32 {
@@ -210,19 +199,8 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
         room_in_view && f.ray_clear(f.eye(), at, SIGHT_MASK)
     }
 
-    fn stats(&self, owner: u32) -> Stats {
-        let mut stats = self.stats_numbers(owner);
-        stats.name = self.0.name(owner);
-        stats
-    }
-
     fn stats_if_changed(&self, owner: u32, sent: [i32; 4]) -> Option<Stats> {
-        let mut stats = self.stats_numbers(owner);
-        if stats.numbers() == sent {
-            return None;
-        }
-        stats.name = self.0.name(owner);
-        Some(stats)
+        floaty_stats::update_stats(self.0, owner, sent)
     }
 
     fn progress(&self, owner: u32) -> Option<SubActionProgress> {
@@ -234,40 +212,15 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
         let w = f.world();
         let o = w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
         let place = w.place(owner)?;
-        let (kind, shows) = creature_arrow(
-            place,
-            f.area(),
+        let (kind, shows) = arrow_kind_and_shows(
             f.members().contains(&owner),
             w.game_mode_controller().mode(),
             f.tactical(),
+            Some(place.area) == f.area(),
         );
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
         let at = place.position + Vec3::Z * height(f, o);
-        Some((kind, shows, f.offscreen_indicator_position(at)))
+        let pixel = f.project(at, true).map_or((0, 0), |(x, y, _)| (x as i32, y as i32));
+        Some((kind, shows, pixel))
     }
-}
-
-impl<F: Frame> FrameScene<'_, F> {
-    fn stats_numbers(&self, owner: u32) -> Stats {
-        let w = self.0.world();
-        let creature = w.get(owner).is_some_and(|o| o.kind == ObjectType::Creature);
-        let class_has_mana = creature && floaty_stats::class_has_mana(w, self.0.data(), owner);
-        let n = floaty_stats::stats_floaty_numbers(w, owner, self.0.members().contains(&owner), class_has_mana);
-        Stats {
-            flags: n.flags,
-            current: n.current,
-            total: n.total,
-            rank: n.rank,
-            name: String::new(),
-        }
-    }
-}
-
-/// `OffscreenIndicatorFloaty::Update` (0x00765210): a creature owner's arrow type and whether it shows, by
-/// [`arrow_kind_and_shows`]. No visible byte (+0x1AC) is read from 0x00765255 to 0x007652E6, nor in
-/// `GetOffscreenIndicatorPosition` (0x006960C0): a hidden creature's arrow shows by the same rules. Only an owner in
-/// the controlled creature's area, the one whose objects the exe has, shows.
-pub(super) fn creature_arrow(o: &Place, area: Option<u32>, party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
-    let (kind, shows) = arrow_kind_and_shows(party, mode, tactical);
-    (kind, shows && Some(o.area) == area)
 }

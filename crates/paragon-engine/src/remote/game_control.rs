@@ -6,18 +6,14 @@ use crate::remote::{
     bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
 };
-use crate::ui::hud::Selected;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::{PartyData, membership::PARTY_GROUP, selection::controlled};
-use paragon_core::game_modes::{
-    game_mode_controller::GameModeController,
-    game_mode_loading::{ArrivalPoint, LoadingRequest},
-};
-use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
+use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
     ActiveHero, ActiveModule, World as RulesWorld,
     creature::group_hostility::GroupHostility,
@@ -114,6 +110,50 @@ fn remote_quit_allows_the_save_worker_to_flush_profile_unlocks() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+
+    #[test]
+    fn remote_event_delay_uses_the_world_timers_milliseconds() {
+        let mut world = World::new();
+        let now = RulesWorld::install(&mut world).world_ms();
+        let send = |delay| In(Some(json!({"tag": "#module", "type": 101, "delay": delay})));
+        event(send(1.001), &mut world).unwrap();
+        assert_eq!(RulesWorld::from_ecs(&world).pending_events()[0].1.at, now + 1001);
+        assert!(event(send(1e30), &mut world).is_err());
+    }
+
+    /// The remote's travel asks the module as a script's DoAreaTransition does (`CCModule::ForScript_DoAreaTransition`
+    /// 0x00600A40): an area the module does not hold files nothing and is refused; one it holds files the transition.
+    #[test]
+    fn travel_files_only_an_area_the_module_holds() {
+        let mut world = World::new();
+        RulesWorld::install(&mut world);
+        let rules = RulesWorld::from_ecs_mut(&mut world);
+        let module = rules.module();
+        rules.add(
+            paragon_core::world::state::object::ObjectType::Area,
+            "far",
+            "far",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        assert!(travel(In(Some(json!({"area": "nowhere"}))), &mut world).is_err());
+        assert!(
+            RulesWorld::from_ecs(&world).area_transition_asked().is_none(),
+            "nothing filed"
+        );
+        assert!(travel(In(Some(json!({"area": "far", "waypoint": "wp"}))), &mut world).is_ok());
+        assert_eq!(
+            RulesWorld::from_ecs(&world)
+                .area_transition_asked()
+                .map(|a| a.area.as_str()),
+            Some("far")
+        );
+    }
+}
+
 /// An object made in the area shown, bare (no template read: CreateObject's own work), for trying
 /// what draws objects made after an area's load: `template` (a .utc or .utp name), `placeable`
 /// true for a placeable, `at` [x, y, z] in the game's axes (the hero's place by default).
@@ -164,26 +204,57 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     Ok(json!({ "object": id }))
 }
 
-/// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
+/// Set the explore target by id or tag, or clear it when neither is supplied. This is the
+/// selection read by targeting and quickslots, independent of the controlled creature's attack.
 pub(super) fn select(
     In(params): In<Option<Value>>,
     module: Res<ActiveModule>,
     tags: Res<TagIndex>,
-    mut selected: ResMut<Selected>,
+    mut access: ParamSet<(&World, ResMut<paragon_core::input::InputState>)>,
 ) -> BrpResult {
     let id = named_object_in(module.0, &tags, params.as_ref())?;
-    selected.0 = id;
-    Ok(json!({ "selected": id }))
+    let w = RulesWorld::from_ecs(access.p0());
+    let mut selected = w.input().explore.selected_target;
+    if let Some(line) =
+        paragon_core::gui::target_cycle::select_target(w, &mut selected, id, crate::input::target_cycle::object_name)
+    {
+        if let Some(line) = line {
+            info!("console: {line}");
+        }
+        access.p1().explore.selected_target = selected;
+    }
+    Ok(json!({ "selected": selected }))
+}
+
+#[test]
+fn remote_selection_sets_and_clears_the_explore_target_without_a_hud() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let hero = w.hero();
+    let target = w.add(
+        paragon_core::world::state::object::ObjectType::Creature,
+        "target",
+        "",
+        w.place(hero).unwrap().area,
+        paragon_core::math::Vec3::ZERO,
+    );
+    for (params, expected) in [
+        (Some(json!({"id": hero})), Some(hero)),
+        (Some(json!({"tag": "target"})), Some(target)),
+        (None, None),
+    ] {
+        let result = world.run_system_once_with(select, params).unwrap().unwrap();
+        assert_eq!(result, json!({"selected": expected}));
+        let w = RulesWorld::from_ecs(&world);
+        assert_eq!(w.input().explore.selected_target, expected);
+        assert_eq!(w.creature(hero).unwrap().combat.attack_target(), None);
+    }
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as
-/// SetLoadHint before it).
-pub(super) fn travel(
-    In(params): In<Option<Value>>,
-    install: Res<Install>,
-    mut interface: ResMut<Interface>,
-    mut modes: ResMut<GameModeController>,
-) -> BrpResult {
+/// SetLoadHint before it): refused, nothing filed, for an area the module does not hold.
+pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let area = param_str(params.as_ref(), "area").ok_or_else(|| bad("travel wants an area"))?;
     let waypoint = param_str(params.as_ref(), "waypoint").unwrap_or("");
     // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a
@@ -193,20 +264,16 @@ pub(super) fn travel(
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier
         // hint kept for a table or row not found.
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let install = world.resource::<Install>().0.clone();
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            interface.load_hint = Some(strref);
+            world.resource_mut::<Interface>().load_hint = Some(strref);
         }
     }
-    modes.set_game_mode(
-        GameMode::Loading,
-        true,
-        Some(ModeData::Loading(LoadingRequest::AreaTransition(ArrivalPoint {
-            area: area.to_owned(),
-            waypoint: waypoint.to_owned(),
-            caller: paragon_core::scripting::value::OBJECT_INVALID,
-        }))),
-    );
+    // Asked of the module as a script's DoAreaTransition asks it: an area it does not hold files nothing.
+    if !RulesWorld::from_ecs_mut(world).for_script_do_area_transition(area, waypoint, OBJECT_INVALID) {
+        return Err(bad(format!("the module has no area {area}")));
+    }
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 
@@ -287,7 +354,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("event wants a type"))?;
     let ints = param_ints(params.as_ref(), "ints");
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
-    let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0);
+    let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0) as f32;
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
     e.creator = world.resource::<ActiveHero>().0;
@@ -311,14 +378,18 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // when this answers, in a paused game and in a mode that does not run the world too.
         RulesWorld::from_ecs_mut(world).deliver_now(object, e, None);
     } else {
-        let at = world.resource::<WorldClock>().world_ms() + (delay * 1000.0) as i64;
-        RulesWorld::from_ecs_mut(world).queue_to(
+        use paragon_core::world::state::timer::{DAY_SECONDS, seconds_to_day_milliseconds, seconds_to_days};
+        // DelayEvent (0x00657F30) removes whole days before converting the remainder. Refuse
+        // out-of-range remote values that would never leave the timer's subtraction loop.
+        if delay - DAY_SECONDS == delay {
+            return Err(bad("event delay is too large"));
+        }
+        RulesWorld::from_ecs_mut(world).add_event_delta_time(
             object,
-            paragon_core::scripting::events::Queued {
-                at,
-                event: e,
-                script: None,
-            },
+            seconds_to_days(delay),
+            seconds_to_day_milliseconds(delay),
+            e,
+            None,
         );
     }
     Ok(json!({ "object": object }))
@@ -334,7 +405,7 @@ pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let asked = param_bool(params.as_ref(), "paused").unwrap_or(true);
     // Core handles training's refused unpause and the clock and tutorial updates on a change.
     if world.resource::<WorldClock>().paused() != asked {
-        RulesWorld::from_ecs_mut(world).set_paused(asked);
+        RulesWorld::from_ecs_mut(world).set_paused(asked, false);
     }
     Ok(json!({ "paused": world.resource::<WorldClock>().paused() }))
 }
