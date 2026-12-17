@@ -173,10 +173,8 @@ impl Functions<'_> {
         // 0x00658BEA); the party, a world map or a pin keeps nothing (`ObjectType::has_script_state`).
         let object = m.pop_object()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x00658B16
-        let stem = script.split('.').next().unwrap_or_default().to_owned();
         if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            o.script = stem;
-            o.script_set = true; // 0x00658BC3
+            o.set_event_script(script.split('.').next().unwrap_or_default());
         }
         Ok(())
     }

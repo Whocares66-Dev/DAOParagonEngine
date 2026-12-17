@@ -1,7 +1,8 @@
 //! An area's record for a save.
 
 use crate::save::capture::object_records::{
-    creature_of, effects_of, is_active, object_pose, placeable_of, script_variable_table_write_to_save, store_of,
+    creature_of, effects_of, is_active, object_pose, placeable_of, saved_event_script,
+    script_variable_table_write_to_save, store_of,
 };
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
@@ -90,11 +91,7 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                     position: Some(position),
                     orientation: Some(orientation),
                     active: Some(is_active(world, id)),
-                    event_script: Some(if state.script_set {
-                        state.script.clone()
-                    } else {
-                        String::new()
-                    }),
+                    event_script: Some(saved_event_script(Some(state))),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),

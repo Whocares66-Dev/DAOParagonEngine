@@ -88,6 +88,99 @@ fn over_blank(save: &Save) -> (Vec<u8>, Save) {
     (bytes, back)
 }
 
+/// Exercise the installed merchant's full stock, including infinite supplies and
+/// the merges on CloseStoreMessage (0x007EC8B0), through a published save slot.
+#[test]
+fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
+    use crate::save::savegame::{SavedObject, saved_objects, world_restore};
+    use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, with_install_data};
+    use paragon_core::game::items::inventory::create_items;
+    use paragon_core::game::store::{load, trade, visit};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "store_camp_bodahn";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let template = crate::templates::store_template(&install, SHOP).expect("Bodahn's stock");
+    let (mut world, area) = party_area();
+    world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+    let merchant = world.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+    let hero = world.hero();
+    with_install_data(&mut world, &install, |f| {
+        let game = &mut f.game;
+        assert!(load::load(
+            game,
+            merchant,
+            Some(&template),
+            load::Source::Area(&Default::default())
+        ));
+        assert!(game.world.backpack(merchant).len() > 30);
+        assert!(visit::open(game.world, merchant));
+        let mut sell = |name: &str, count, sold| {
+            let id = create_items(game, name, hero, count, "", true);
+            let sale = trade::sell(game, merchant, hero, id, sold);
+            assert_eq!((sale.count, sale.refused), (sold, None), "{name}");
+        };
+        for n in 6..=19 {
+            sell(&format!("gen_im_acc_amu_am{n}"), 1, 1);
+        }
+        for name in install
+            .names()
+            .filter(|s| s.starts_with("gen_im_cft_reg_") && s.ends_with(".uti"))
+        {
+            sell(name.trim_end_matches(".uti"), 17, 11);
+        }
+        for rank in 1..=4 {
+            sell(&format!("gen_im_qck_health_{rank}01"), 20, 13);
+        }
+        visit::close(game);
+    });
+
+    let before = captured(&world);
+    assert!(world.party_backpack().len() > 15);
+    let dir = scratch("bodahn");
+    let target = Target {
+        characters: Some(&dir),
+        hero_folder: Some("Hero"),
+        ..Target::default()
+    };
+    let made = write_slot(
+        before.clone(),
+        None,
+        Some("Slot_1"),
+        "Bulk sale",
+        &|_| false,
+        Meta::default(),
+        &target,
+    )
+    .unwrap();
+    let save = crate::savegame::parse(&std::fs::read(made.das).unwrap()).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let (mut loaded, area) = party_area();
+    let party = loaded.party();
+    let shop = loaded.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+    let record = SavedObject::Store(Box::new(area_in(&save, PARTY_AREA).stores[0].clone()));
+    with_install_data(&mut loaded, &install, |f| {
+        world_restore::restore_inventory(f, party, save.party.as_ref().unwrap());
+        saved_objects::apply_saved(f, shop, &record, None);
+    });
+    let after = captured(&loaded);
+    let (a, b) = (before.party.as_ref().unwrap(), after.party.as_ref().unwrap());
+    assert_eq!(a.money, b.money);
+    assert_eq!(a.backpack, b.backpack);
+    assert_eq!(a.plot_items, b.plot_items);
+    let (a, b) = (
+        &area_in(&before, PARTY_AREA).stores[0],
+        &area_in(&after, PARTY_AREA).stores[0],
+    );
+    assert_eq!(a.gold, b.gold);
+    assert_eq!(a.items.len(), b.items.len());
+    for (expected, actual) in a.items.iter().zip(&b.items) {
+        assert_eq!(expected, actual, "merchant item {:?}", expected.template);
+    }
+}
+
 /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it
 /// was, a replacing one swaps it, and no staging folder is left either way.
 #[test]

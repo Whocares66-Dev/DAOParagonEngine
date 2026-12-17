@@ -1,7 +1,9 @@
 //! Creature records, including equipment, properties, and quickbars.
 
 use super::items::item_of;
-use super::{effects_of, is_active, object_pose, partition_items_of, script_variable_table_write_to_save};
+use super::{
+    effects_of, is_active, object_pose, partition_items_of, saved_event_script, script_variable_table_write_to_save,
+};
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
 use paragon_formats::save::{Quickslot, SavedAppearance, SavedCreature, SavedItem, Stat};
@@ -97,11 +99,7 @@ pub(in crate::save::capture) fn creature_of(
         interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
-        event_script: Some(if state.script_set {
-            state.script.clone()
-        } else {
-            String::new()
-        }),
+        event_script: Some(saved_event_script(Some(state))),
         name_strref: o.name.strref.map(|r| r as u32),
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),

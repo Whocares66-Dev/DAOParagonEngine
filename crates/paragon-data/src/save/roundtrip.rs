@@ -174,12 +174,9 @@ fn put_area(
             paragon_core::math::Vec3::from_array(s.position.unwrap_or_default()),
         );
         let template = crate::templates::store_template(install, s_tmpl);
-        savegame::saved_objects::apply_store(
-            &mut paragon_core::scripting::delivery::functions(world),
-            id,
-            template.as_ref(),
-            s,
-        );
+        crate::save::test_support::with_install_data(world, install, |f| {
+            savegame::saved_objects::apply_store(f, id, template.as_ref(), s);
+        });
     }
     for t in &saved.triggers {
         let id = world.add_as(

@@ -38,8 +38,6 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// directly on [`SavedCreature::looping_animation`] (populated by `LoopingNow`, #571).
 ///
 /// Left of `CCObject::SaveToStruct` (0x00697EE0):
-/// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not,
-///   and a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
 /// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
 ///   state's task (+0x70, which `GameModeLoadingState::Begin` 0x006C50B0 zeroes) is 0: a save's objects are written by
 ///   `GameModeLoading::Worker` (0x006C6520) under its tasks 2 to 5, never 0.

@@ -1,6 +1,6 @@
 //! Item, inventory, and store records.
 
-use super::{effects_of, inventory_items_of, script_variable_table_write_to_save};
+use super::{effects_of, inventory_items_of, saved_event_script, script_variable_table_write_to_save};
 use paragon_core::game::items::ItemData;
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
@@ -109,12 +109,7 @@ pub(in crate::save::capture) fn store_of(world: &World, id: u32, o: &Object, pla
         template: Some(o.resref.clone()),
         tag: Some(o.tag.clone()),
         position: Some(place.position.to_array()),
-        event_script: Some(
-            world
-                .script_state(id)
-                .filter(|s| s.script_set)
-                .map_or_default(|s| s.script.clone()),
-        ),
+        event_script: Some(saved_event_script(world.script_state(id))),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,

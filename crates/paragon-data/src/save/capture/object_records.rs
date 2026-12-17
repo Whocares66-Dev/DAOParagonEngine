@@ -21,7 +21,7 @@ use paragon_core::world::World;
 use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::script_variables::{Locals, SavedVar};
+use paragon_core::world::state::script_variables::{Locals, SavedVar, ScriptState};
 use paragon_formats::save::{SavedEffect, SavedItem, SavedQuest, Var, VarValue};
 
 /// The corpse decay's total time (field 16499, `Decays::saved_total`), which every save writes.
@@ -71,6 +71,15 @@ pub(super) fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'
 
 pub(super) fn inventory_items_of(world: &World, id: u32) -> Vec<SavedItem> {
     items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..]))
+}
+
+/// The save overlay treats None as "keep the old field". Write an empty name
+/// when there is no override so a previous override cannot leak into this save.
+pub(super) fn saved_event_script(state: Option<&ScriptState>) -> String {
+    state
+        .and_then(ScriptState::event_script_override)
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub(super) fn is_active(world: &World, id: u32) -> bool {

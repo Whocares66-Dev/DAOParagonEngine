@@ -31,12 +31,7 @@ pub fn set_vars(over: &mut Locals, vars: &[Var]) {
 pub fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event_script: &str) {
     if let Some(s) = world.script_state_mut(id) {
         set_vars(&mut s.locals, vars);
-        // A script that differs from the one it has is set over it (`CCObject::LoadFromStruct` 0x00698ED0, 0x00699177 and
-        // 0x0069919B).
-        if !event_script.is_empty() && event_script != s.script {
-            event_script.clone_into(&mut s.script);
-            s.script_set = true;
-        }
+        s.restore_event_script(event_script);
     }
 }
 

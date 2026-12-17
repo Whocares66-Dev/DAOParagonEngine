@@ -1,6 +1,8 @@
 //! Placeable records, including container, lock, and trap state.
 
-use super::{effects_of, inventory_items_of, is_active, object_pose, script_variable_table_write_to_save};
+use super::{
+    effects_of, inventory_items_of, is_active, object_pose, saved_event_script, script_variable_table_write_to_save,
+};
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
@@ -39,7 +41,7 @@ pub(in crate::save::capture) fn placeable_of(
         plot: Some(standing.protection.plot),
         health: Some(h.durability.health),
         max_health: Some(h.durability.max_health),
-        event_script: Some(state.filter(|s| s.script_set).map_or_default(|s| s.script.clone())),
+        event_script: Some(saved_event_script(state)),
         items: inventory_items_of(world, id),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: Some(h.container.treasure_category),
