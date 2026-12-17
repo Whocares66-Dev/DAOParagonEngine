@@ -6,6 +6,25 @@ use std::path::{Path, PathBuf};
 use naga::back::{msl, spv};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
+pub(super) const FORWARD_IO: &str = r#"struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+};
+fn decompress_vertex(v: Vertex, _instance: u32) -> Vertex { return v; }
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
+    @location(5) color: vec4<f32>,
+    @location(6) @interpolate(flat) instance_index: u32,
+};"#;
+
 fn files_with_extensions(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
@@ -206,16 +225,7 @@ struct Lights {
             ),
             (
                 "embedded://bevy_pbr/render/forward_io.wesl",
-                r#"struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) world_position: vec4<f32>,
-    @location(1) world_normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) uv_b: vec2<f32>,
-    @location(4) world_tangent: vec4<f32>,
-    @location(5) color: vec4<f32>,
-    @location(6) @interpolate(flat) instance_index: u32,
-};"#,
+                crate::render::shader_validation::FORWARD_IO,
             ),
             (
                 "embedded://bevy_pbr/prepass/io.wesl",

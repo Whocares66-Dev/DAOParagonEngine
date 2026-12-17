@@ -783,15 +783,7 @@ fn fragment() -> @location(0) vec4<f32> {
         for (path, source) in [
             (
                 "embedded://bevy_pbr/render/forward_io.wesl",
-                r#"struct VertexOutput {
-                    @builtin(position) position: vec4<f32>,
-                    @location(0) world_position: vec4<f32>,
-                    @location(1) world_normal: vec3<f32>,
-                    @location(2) uv: vec2<f32>,
-                    @location(3) uv_b: vec2<f32>,
-                    @location(4) world_tangent: vec4<f32>,
-                    @location(6) @interpolate(flat) instance_index: u32,
-                };"#,
+                crate::render::shader_validation::FORWARD_IO,
             ),
             (
                 "embedded://bevy_pbr/prepass/io.wesl",
@@ -848,7 +840,8 @@ fn fragment() -> @location(0) vec4<f32> {
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                r#"fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
+                r#"fn sun_shadow_biased_visibility(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> vec2<f32> { return vec2<f32>(f, 1.0); }
+                   fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
                    fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
                    fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
@@ -945,7 +938,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
                     include_str!("shaders/dao_terrain.wesl"),
-                    &[17u32, 40][..],
+                    &[16u32, 17, 40][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_vista.wesl",
@@ -1008,15 +1001,16 @@ fn fragment() -> @location(0) vec4<f32> {
                 let spirv =
                     naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
                 assert_eq!(spirv[0], 0x0723_0203);
-                let (_, translation) = naga::back::msl::write_string(
-                    &module,
-                    &info,
-                    &naga::back::msl::Options::default(),
-                    &Default::default(),
-                )
-                .unwrap();
-                assert_eq!(translation.entry_point_names.len(), 1);
-                assert!(translation.entry_point_names[0].is_ok());
+                let terrain = path.ends_with("/dao_terrain.wesl");
+                let mut options = naga::back::msl::Options::default();
+                if terrain {
+                    // The terrain vertex stage uses instance_id, as does the tree vertex stage.
+                    options.lang_version = (2, 1);
+                }
+                let (_, translation) =
+                    naga::back::msl::write_string(&module, &info, &options, &Default::default()).unwrap();
+                assert_eq!(translation.entry_point_names.len(), if terrain { 2 } else { 1 });
+                assert!(translation.entry_point_names.iter().all(Result::is_ok));
             }
         }
 

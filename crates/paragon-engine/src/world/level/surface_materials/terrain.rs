@@ -22,7 +22,13 @@ impl Loader<'_> {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        let cache_key = format!("{key}|{atlas}|{place:?}|{:?}", lighting.probe);
+        // Keep distinct handles even on LowLod. A detail change can rebind each to Terrain2.vsh.
+        let lamp = lighting
+            .lamps
+            .first()
+            .copied()
+            .map(|index| (self.first_scene_light, index));
+        let cache_key = format!("{key}|{atlas}|{place:?}|{:?}|{lamp:?}", lighting.probe);
         if let Some(found) = self.cache.terrains.get(&cache_key) {
             return found.clone();
         }
@@ -79,6 +85,16 @@ impl Loader<'_> {
         };
         if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
             (params.sun_direction, params.sun_color) = (direction, colour);
+        }
+        if let Some((first, index)) = lamp {
+            // Share the room's row, including its live flicker updates.
+            let row = match first {
+                Some(first) => first + u32::try_from(index).expect("scene light index fits u32"),
+                None => self
+                    .scene_lights
+                    .append(std::iter::once(super::super::lights::draw_lamp(&self.lamps[index]))),
+            };
+            params.static_lamp = row + 1;
         }
         // The level's fog, whatever it is now: a script or a cutscene changes the scene's row, not the material.
         params.fog_scene = crate::render::material::scene_fog::FogScene::Level.uniform();

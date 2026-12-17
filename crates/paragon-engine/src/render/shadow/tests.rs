@@ -626,7 +626,8 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"));
     assert!(to_light.contains("lights.directional_lights[0].direction_to_light"));
 
-    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_taps_fallback");
+    let csm = crate::render::shader_fn_body(shadow_src, "sun_shadow_csm_visibility");
+    assert!(csm.contains("return vec2<f32>(fallback, 1.0)"));
     assert!(csm.contains("(*sun).num_cascades"));
     assert!(csm.contains("interleaved_gradient_noise"));
     assert!(csm.contains("pcf_vogel"));
@@ -637,7 +638,9 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     let main_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow");
     assert!(main_shadow.contains("VOGEL_TAPS"));
     let biased_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_fallback");
-    assert!(biased_shadow.contains("sun_shadow_csm_taps_fallback(p, normal_offset, VOGEL_TAPS, fallback)"));
+    assert!(biased_shadow.contains("sun_shadow_biased_visibility(p, geometric, to_light, fallback).x"));
+    let visibility = crate::render::shader_fn_body(shadow_src, "sun_shadow_biased_visibility");
+    assert!(visibility.contains("sun_shadow_csm_visibility(p, normal_offset, VOGEL_TAPS, fallback)"));
     assert!(pcf.contains("normal_offset * texel"));
     let foliage_shadow = crate::render::shader_fn_body(shadow_src, "sun_shadow_foliage");
     assert!(foliage_shadow.contains("VOGEL_TAPS_FOLIAGE"));
@@ -652,6 +655,10 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     let terrain_src = include_str!("../shaders/dao_terrain.wesl");
     let terrain_frag = crate::render::shader_fn_body(terrain_src, "fragment");
     assert!(terrain_frag.contains("sun_shadow_to_light()"));
+    assert!(crate::render::shader_fn_body(terrain_src, "vertex").contains("terrain_lamp("));
+    assert!(!crate::render::shader_fn_body(terrain_src, "terrain_lamp").contains("point_light_shadow("));
+    assert!(terrain_frag.contains("lamp_shadow = max(shadows.y, back_face)"));
+    assert!(terrain_frag.contains("in.static_diffuse * lamp_shadow * lightmap_raw.a * lightmap_raw.a"));
     assert!(!terrain_frag.contains("min(lightmap_raw.a, shadow)"));
     assert!(crate::render::shader_fn_body(terrain_src, "terrain_sun_shadow").contains("sun_shadow_biased_fallback("));
     assert!(crate::render::shader_fn_body(terrain_src, "terrain3").contains("point_light_shadow("));

@@ -30,7 +30,7 @@ fn draw(
         radius: 1.0,
         owner_prop: false,
         room: None,
-        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
+        kind: loader.room_mesh_inputs(name).1,
     };
     let lighting = ObjectLighting {
         lamps: lights
@@ -179,6 +179,41 @@ fn a_character_standin_and_its_original_handle_follow_the_same_semantic_on_a_rou
     assert!(matches!(fresh.vanilla, Vanilla::Standard(_)));
     detail(&mut world, 3);
     assert!(matches!(&world.get::<PathMaterials>(mesh).unwrap().vanilla, Vanilla::Character(h) if *h == original));
+}
+
+#[test]
+fn terrain_uses_the_first_static_register() {
+    use super::super::drawing::StaticLevelLamps;
+    use super::super::lights::{LevelLights, room_lights};
+
+    let Some(mut world) = scene() else { return };
+    let install = &world.resource::<Install>().0;
+    let room = paragon_assets::Room::parse(&install.read("lak300d_2_3_0.rml").unwrap()).unwrap();
+    let mut lamps = Vec::new();
+    room_lights(install, &room, None, &mut lamps, &mut Vec::new(), &mut Vec::new());
+    // Place the test draw's origin at vertex 649 of lak300d_21_0. fire_RT_1 reaches it.
+    assert_eq!(lamps.len(), 1);
+    let mut fire = lamps.pop().unwrap();
+    fire.at -= Vec3::new(130.0, 198.0, 0.011_137);
+    assert!(fire.is_static && fire.at.length() < fire.radius);
+    let mut farther = fire.clone();
+    farther.at *= 2.0;
+    let tile = |world: &mut World, lamps, first| {
+        world.insert_resource(LevelLights::of_lamps(lamps, Vec::new(), 3));
+        world.insert_resource(StaticLevelLamps { first });
+        let (_, path) = world.run_system_once_with(draw, "lak300d_21_0").unwrap();
+        let Vanilla::Terrain(handle) = path.vanilla else {
+            panic!("expected terrain")
+        };
+        let params = &world.resource::<Assets<DaoTerrain>>().get(&handle).unwrap().params;
+        assert_eq!(params.model.x, 0.0);
+        params.static_lamp
+    };
+    // The same material can occur under different lamp choices and different scene bases.
+    assert_eq!(tile(&mut world, vec![farther.clone(), fire.clone()], 7), 9);
+    assert_eq!(tile(&mut world, vec![fire.clone(), farther], 7), 8);
+    assert_eq!(tile(&mut world, vec![fire], 30), 31);
+    assert_eq!(tile(&mut world, Vec::new(), 30), 0);
 }
 
 #[test]

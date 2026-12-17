@@ -19,7 +19,7 @@
 // so its mipmaps follow the tiling and not the wrap, except that its normal is read (listing line 119, texldd
 // r8, r6, s5, r3, r3) with the x slope as both gradients; the second and third by the hardware's own slopes (texld),
 // the wrap's seams taking the smallest mipmap. The normal comes the same way from the normal palette (x in alpha,
-// y in green). The light is the sun alone plus the lightmap's colour, by the lightmap's alpha squared, and the tint
+// y in green). Terrain2.vsh lights the vertices with one static lamp. Terrain1.psh adds the lightmap and the tint
 // (Terrain2.vsh's v1, c4 + mml_vTintAddValue) added after; then the specular, then the fog.
 //
 // The specular (listing lines 165-201, 263-273): the layers' mml_vSpecularColor by the raw masks (MaskA and MaskA2),
@@ -34,18 +34,18 @@
 //
 // Departures, marked: MaskV is read as its texels are (textureLoad): a filtered layer number between two would
 // name no layer. The binormal is the tile's tangent crossed with its normal on the side the file's binormal lies
-// (Bevy keeps a tangent's w, not a binormal), so a file binormal off the right angle is squared to it. Terrain2.vsh's
-// two lights (g_vLightParams[0, 1, 9, 11], v0 and the cosine terms of v1) are taken as none: INFERRED (#169), a frame
-// capture of a terrain draw would say.
+// (Bevy keeps a tangent's w, not a binormal), so a file binormal off the right angle is squared to it. The dynamic
+// lights are evaluated per fragment instead of Terrain2.vsh's single dynamic light (c9/c11 in COLOR1).
 //
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_scene_fog, SceneFog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, dao_terrain_detail, dao_bicubic_lightmap_taps, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
-import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::{Vertex, decompress_vertex};
+import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_to_light, point_light_shadow};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_biased_fallback, sun_shadow_biased_visibility, sun_shadow_to_light, point_light_shadow};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -69,6 +69,7 @@ struct DaoTerrain {
     specular: array<vec4<f32>, 8>,    // c9 to c16, mml_vSpecularColor: the eight layers' colour, w the power
     // x: which shader: 0 Terrain1.psh, 1 Terrain3.psh, 2 SM2_Terrain3.psh
     model: vec4<f32>,
+    static_lamp: u32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
@@ -87,7 +88,46 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights: array<SceneLight>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) static_diffuse: vec3<f32>,
+    @location(4) world_tangent: vec4<f32>,
+};
+
+// Terrain2.vsh COLOR0, c0 and c1 (LightState::Fill 0x0046B260). Terrain3 has no such term.
+fn terrain_lamp(p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    if (material.model.x > 0.5 || material.static_lamp == 0u || material.static_lamp > arrayLength(&scene_lights)) {
+        return vec3<f32>(0.0);
+    }
+    let light = scene_lights[material.static_lamp - 1u];
+    let to_light = light.pos_reach.xyz - p;
+    let reach = light.pos_reach.w;
+    if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        return vec3<f32>(0.0);
+    }
+    let cosine = saturate(dot(normal, to_light) / max(length(to_light), 0.001));
+    return linear_to_authored_signed(light.color.rgb) * cosine * lamp_falloff(to_light, reach);
+}
+
+@vertex
+fn vertex(input: Vertex) -> VertexOutput {
+    let v = decompress_vertex(input, input.instance_index);
+    let world = get_world_from_local(input.instance_index);
+    var out: VertexOutput;
+    out.world_position = world * vec4<f32>(v.position, 1.0);
+    out.position = view.clip_from_world * vec4<f32>(out.world_position.xyz, 1.0);
+    out.world_normal = mesh_normal_local_to_world(v.normal, input.instance_index);
+    out.world_tangent = mesh_tangent_local_to_world(world, v.tangent, input.instance_index);
+    out.uv = v.uv;
+    out.static_diffuse = terrain_lamp(out.world_position.xyz, out.world_normal);
+    return out;
+}
 
 fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, baked: f32) -> f32 {
     return sun_shadow_biased_fallback(p, geometric, to_light, baked);
@@ -295,8 +335,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
     let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal);
 
-    // The sun, by the lightmap's alpha squared (the shadow taken as 1), and the lightmap's colour; v0 is none (the
-    // lights are taken as none), the tint (v1) is added after.
+    // Terrain1.psh lights the sun with the normal map. COLOR0 arrives already lit.
     let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
     var lit = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
@@ -313,9 +352,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let has_shadow_dir = dot(to_shadow_light, to_shadow_light) > 0.01;
     let back_face = select(0.0, 1.0 - saturate(dot(n, to_shadow_light) * 10.0), has_shadow_dir);
     var lit_shadow = lightmap_raw.a;
+    var lamp_shadow = 1.0;
     if (has_shadow_dir) {
         if (back_face < 1.0) {
-            lit_shadow = terrain_sun_shadow(p, geometric, to_shadow_light, lightmap_raw.a);
+            let shadows = sun_shadow_biased_visibility(p, geometric, to_shadow_light, lightmap_raw.a);
+            lit_shadow = shadows.x;
+            lamp_shadow = max(shadows.y, back_face);
         } else {
             lit_shadow = 0.0;
         }
@@ -350,7 +392,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let extra_darken = max(lightmap_raw.a - max(lit_shadow, back_face), 0.0);
     let lm_kept = 1.0 - 0.15 * extra_darken;
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
+    // Terrain1.psh adds COLOR0 before both lightmap-alpha multiplies and the sun's shadow.
     let irradiance_authored = lit * lit_shadow
+        + in.static_diffuse * lamp_shadow * lightmap_raw.a * lightmap_raw.a
         + lm_srgb * lm_kept * relief
         + linear_to_authored_signed(material.ambient.rgb)
         + dynamic_diffuse;

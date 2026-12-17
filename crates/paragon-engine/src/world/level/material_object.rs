@@ -463,11 +463,18 @@ impl Loader<'_> {
         self.object(&key).map_or_else(Vec::new, |o| o.later_passes.clone())
     }
 
-    /// Whether a material object is one whose shader reads the mesh's COLOR0: Water.mat's and
-    /// Lava.mat's.
-    pub(super) fn is_water(&mut self, name: &str) -> bool {
-        let key = object_key(name);
-        self.object(&key).is_some_and(|o| o.is_water())
+    /// Water and lava read the mesh's COLOR0. Terrain computes it from the first light register.
+    pub(super) fn room_mesh_inputs(&mut self, name: &str) -> (bool, u32) {
+        use paragon_core::rendering::lights::manager::{RENDERABLE_KIND_8, RENDERABLE_MESH};
+        let object = self.object(&object_key(name));
+        let colours = object.as_ref().is_some_and(|o| o.is_water());
+        // ObjectNodeTerrain::GetKind (0x005B2490).
+        let kind = if object.as_ref().is_some_and(|o| o.definition == "terrain.mat") {
+            RENDERABLE_KIND_8
+        } else {
+            RENDERABLE_MESH
+        };
+        (colours, kind)
     }
 
     /// A cloth node's draw (render/cloth.rs): its rest mesh under the material object it names, and the simulation that

@@ -234,15 +234,7 @@ mod tests {
         for (path, source) in [
             (
                 "embedded://bevy_pbr/render/forward_io.wesl",
-                r#"struct VertexOutput {
-                    @builtin(position) position: vec4<f32>,
-                    @location(0) world_position: vec4<f32>,
-                    @location(1) world_normal: vec3<f32>,
-                    @location(2) uv: vec2<f32>,
-                    @location(3) uv_b: vec2<f32>,
-                    @location(4) world_tangent: vec4<f32>,
-                    @location(6) @interpolate(flat) instance_index: u32,
-                };"#,
+                crate::render::shader_validation::FORWARD_IO,
             ),
             (
                 "embedded://bevy_pbr/render/mesh_functions.wesl",
@@ -266,7 +258,8 @@ mod tests {
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                r#"fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
+                r#"fn sun_shadow_biased_visibility(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> vec2<f32> { return vec2<f32>(f, 1.0); }
+                   fn sun_shadow_biased_fallback(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>, f: f32) -> f32 { return f; }
                    fn sun_shadow_biased(p: vec3<f32>, g: vec3<f32>, l: vec3<f32>) -> f32 { return 1.0; }
                    fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
                    fn sun_shadow_foliage(p: vec3<f32>) -> f32 { return 1.0; }
@@ -303,7 +296,7 @@ mod tests {
                 (
                     "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
                     include_str!("shaders/dao_terrain.wesl"),
-                    1usize,
+                    2usize,
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_vista.wesl",

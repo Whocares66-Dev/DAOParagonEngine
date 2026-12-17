@@ -1,7 +1,7 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
 use crate::render::material::scene_fog::SCENE_FOG;
-use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
+use crate::render::material::static_mesh::{DYNAMIC_LIGHTS, SCENE_LIGHTS};
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -31,9 +31,11 @@ pub struct DaoTerrainParams {
     pub specular: [Vec4; 8],
     /// x: which of the game's shaders, [`TerrainModel`].
     pub model: Vec4,
+    /// Terrain2.vsh c0/c1, the one-based index into SCENE_LIGHTS. Zero means no lamp.
+    pub static_lamp: u32,
 }
 
-/// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
+/// Terrain.mat's "HighLod" semantic, Terrain2.vsh and Terrain1.psh: a terrain tile's ground,
 /// painted from the level's palette by its masks. Every texture is bound as stored (not sRGB).
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoTerrain {
@@ -75,6 +77,8 @@ pub struct DaoTerrainBindings {
     #[texture(13, dimension = "cube")]
     #[sampler(14)]
     reflection: Handle<Image>,
+    #[storage(16, read_only, visibility(vertex))]
+    scene_lights: Handle<ShaderBuffer>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
     #[storage(40, read_only, visibility(fragment))]
@@ -90,6 +94,7 @@ delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
     mask_a2: m.mask_a2.clone(),
     normal_palette: m.normal_palette.clone(),
     reflection: m.reflection.clone(),
+    scene_lights: SCENE_LIGHTS,
     dynamic_lights: DYNAMIC_LIGHTS,
     scene_fog: SCENE_FOG,
 });
@@ -97,6 +102,10 @@ delegate_draw_bindings!(DaoTerrain, DaoTerrainBindings, |m| DaoTerrainBindings {
 draw_state!(DaoTerrain);
 
 impl Material for DaoTerrain {
+    fn vertex_shader() -> ShaderRef {
+        Self::fragment_shader()
+    }
+
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon_engine/render/shaders/dao_terrain.wesl".into()
     }

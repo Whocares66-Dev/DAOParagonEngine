@@ -101,8 +101,8 @@ impl SceneLights {
     }
 
     /// The lights a level renderable is drawn with: what its new light state holds after its first `ChooseForLevel`
-    /// (0x00464310), at once: the static lamps that reach it (their indices, ascending, as its instance row binds
-    /// them), its probe, and for a prop the ambient light (`ChooseLightsOf` 0x004654E0 makes it a prop by its owner's
+    /// (0x00464310), at once: the static lamps that reach it (the first register for terrain, otherwise
+    /// the ascending indices for the instance row), its probe, and for a prop the ambient light (`ChooseLightsOf` 0x004654E0 makes it a prop by its owner's
     /// flag).
     ///
     /// Chosen once, as it loads: a later frame's choice of its static, probe and ambient groups (afresh where the
@@ -139,7 +139,12 @@ impl SceneLights {
             .iter()
             .filter_map(|s| self.lamp_index(s.light))
             .collect();
-        lamps.sort_unstable();
+        if body.kind == paragon_core::rendering::lights::manager::RENDERABLE_KIND_8 {
+            // LightGroup::Sort has already ranked the slots. Terrain2.vsh reads only c0/c1.
+            lamps.truncate(1);
+        } else {
+            lamps.sort_unstable();
+        }
         let ambient = ambient
             .slots()
             .iter()

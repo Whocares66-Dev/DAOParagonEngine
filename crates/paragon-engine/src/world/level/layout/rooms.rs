@@ -233,9 +233,11 @@ pub(in crate::world::level) fn spawn(
                     entity.id()
                 };
                 if let Some(mesh) = &node.mesh
-                    && let Some((handle, low, high)) = {
-                        let colours = loader.is_water(&mesh.material);
-                        loader.chunk(&model.mesh_file, &mesh.chunk, colours)
+                    && let Some(((handle, low, high), kind)) = {
+                        let (colours, kind) = loader.room_mesh_inputs(&mesh.material);
+                        loader
+                            .chunk(&model.mesh_file, &mesh.chunk, colours)
+                            .map(|chunk| (chunk, kind))
                     }
                 {
                     let node_entity = spawn_node_entity(commands);
@@ -258,7 +260,7 @@ pub(in crate::world::level) fn spawn(
                         centre,
                         radius,
                         room: room_id,
-                        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
+                        kind,
                         owner_prop,
                     };
                     let lighting = room_lighting(scene, body, options.override_ambient);
