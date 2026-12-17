@@ -31,6 +31,14 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
     } else {
         model::read(mmh).map_or_default(|m| m.nodes)
     };
+    groups_mask_of(&shapes, &nodes)
+}
+
+/// GetGroupsMask for callers that already parsed the shapes and model hierarchy.
+pub fn groups_mask_of(shapes: &[collision::Shape], nodes: &[model::Node]) -> u32 {
+    if shapes.is_empty() {
+        return 0;
+    }
     let mut actors = vec![0u32; nodes.len()];
     let mut others: Vec<(&str, u32)> = Vec::new();
     for shape in shapes.iter().filter(|shape| shape.kind != collision::Kind::Unknown) {
@@ -46,7 +54,7 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
         .iter()
         .enumerate()
         .filter(|(_, node)| node.parent.is_none())
-        .find_map(|(at, _)| model_mask(&nodes, &actors, at))
+        .find_map(|(at, _)| model_mask(nodes, &actors, at))
         .or_else(|| others.into_iter().map(|(_, mask)| mask).find(|&mask| mask != 0))
         .unwrap_or(0)
 }

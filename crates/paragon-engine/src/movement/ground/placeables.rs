@@ -246,7 +246,7 @@ impl ParsedModel {
         }
         let nodes = model.as_ref().map_or(&[][..], |m| m.nodes.as_slice());
         Some(Self {
-            groups_mask: groups_mask_of(&shapes, nodes),
+            groups_mask: paragon_assets::groups_mask_of(&shapes, nodes),
             shapes: shapes.into(),
             model_sound: model.as_ref().map(|m| i32::from(m.sound_material())),
             mesh_key: Collision::prop_mesh_key(phy),
@@ -290,38 +290,6 @@ impl ParsedModel {
         }
         shapes
     }
-}
-
-fn groups_mask_of(shapes: &[Shape], nodes: &[paragon_formats::model::Node]) -> u32 {
-    if shapes.is_empty() {
-        return 0;
-    }
-    let mut actors = vec![0u32; nodes.len()];
-    let mut others: Vec<(&str, u32)> = Vec::new();
-    for shape in shapes.iter().filter(|s| s.kind != Kind::Unknown) {
-        if let Some(at) = nodes.iter().position(|n| n.name == shape.node) {
-            actors[at] |= shape.mask;
-        } else if let Some(other) = others.iter_mut().find(|o| o.0 == shape.node) {
-            other.1 |= shape.mask;
-        } else {
-            others.push((&shape.node, shape.mask));
-        }
-    }
-    nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.parent.is_none())
-        .find_map(|(at, _)| model_mask(nodes, &actors, at))
-        .or_else(|| others.into_iter().map(|(_, mask)| mask).find(|&mask| mask != 0))
-        .unwrap_or(0)
-}
-
-fn model_mask(nodes: &[paragon_formats::model::Node], actors: &[u32], at: usize) -> Option<u32> {
-    nodes[at]
-        .children
-        .iter()
-        .find_map(|&child| model_mask(nodes, actors, child))
-        .or_else(|| (actors[at] != 0).then_some(actors[at]))
 }
 
 /// The kinematic nodes of a placeable for the collision scene's keys `keys`, the `.phy`'s own names.

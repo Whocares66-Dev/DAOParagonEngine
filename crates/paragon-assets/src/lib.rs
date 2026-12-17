@@ -31,7 +31,7 @@ pub use effect::{
     SpawnVolume, Splat, clip_events,
 };
 mod physics;
-pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};
+pub use physics::{PhysicsShape, ShapeKind, groups_mask_of, physics_object_get_groups_mask, physics_shapes};
 
 mod game_types;
 mod install;
