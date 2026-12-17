@@ -154,7 +154,7 @@ fn ambient_rejects_theme_music() {
 fn looping_object() -> (crate::audio::mixer::Mixer, Ambience, crate::audio::mixer::Listener) {
     use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
     let mixer = crate::audio::mixer::tests::test_mixer();
-    crate::audio::effect_sounds::cache_test_sound(&mixer);
+    crate::audio::mixer::tests::cache_test_sound(&mixer);
     let mut event = mixer.bank.event("fixture/loop").unwrap();
     std::sync::Arc::make_mut(&mut event.fev).events[0].event.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
     let mut o = object("loop", None);

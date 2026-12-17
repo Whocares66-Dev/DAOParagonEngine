@@ -324,10 +324,9 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
 fn ambient_log_rolloff_survives_authored_max_distance() {
     use crate::audio::mixer::{
         spatial_gains,
-        tests::{event_named, test_mixer},
+        tests::{loop_event, test_mixer},
     };
     use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
-    use paragon_formats::fev;
     let mut mixer = test_mixer();
     let listener = Listener {
         at: Vec3::Y * 12.0,
@@ -336,54 +335,8 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     };
     let mut ambience = Ambience::default();
     for mode in [MODE_3D, MODE_3D | MODE_CUSTOM_ROLLOFF] {
-        let mut event = event_named("ambient/loop", &[]);
-        let project = Arc::make_mut(&mut event.fev);
-        let e = &mut project.events[0].event;
-        e.mode = mode;
-        e.layers.push(fev::Layer {
-            flags: 0,
-            priority: 0,
-            parameter: -1,
-            envelopes: vec![],
-            instances: vec![fev::Instance {
-                definition: 0,
-                start: 0.0,
-                length: 1.0,
-                loop_mode: 0,
-                unknown1: 0,
-                loop_count: -1,
-                unknown2: [0; 4],
-                unknown3: [1.0, -1.0, -1.0],
-                fade_in_curve: 0,
-                fade_out_curve: 0,
-            }],
-        });
-        project.project.templates.push(fev::Template {
-            play_mode: 0,
-            spawn_min: 0,
-            spawn_max: 0,
-            max_spawned: 1,
-            volume: 1.0,
-            unknown1: [0; 3],
-            volume_randomization: 0.0,
-            pitch: 0.0,
-            unknown2: [0; 3],
-            pitch_randomization: 0.0,
-            position_randomization: 0.0,
-        });
-        project.project.definitions.push(fev::SoundDefinition {
-            name: "loop".into(),
-            template: 0,
-            entries: vec![fev::Entry {
-                weight: 1,
-                sound: fev::Sound::Wave {
-                    file: "loop.wav".into(),
-                    bank: "loop".into(),
-                    sample_index: 0,
-                    length_ms: 1000,
-                },
-            }],
-        });
+        let mut event = loop_event("ambient/loop");
+        Arc::make_mut(&mut event.fev).events[0].event.mode = mode;
         let mut obj = super::tests::object("loop", None);
         obj.sound.max_distance_mult = 1.0;
         obj.event = Some(ObjectEvent::new(event, &obj.sound, false));
@@ -402,7 +355,12 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     assert!(ambience.objects.iter().all(|o| o.instance.is_some()));
     let mut gains = vec![];
     mixer.each_spatial(&Default::default(), |s, _, gain| {
-        let ([l, r, ..], ..) = spatial_gains(&listener, s, paragon_core::audio::voice::SpeakerMode::Stereo);
+        let ([l, r, ..], ..) = spatial_gains(
+            &listener,
+            s,
+            paragon_core::audio::voice::SpeakerMode::Stereo,
+            Default::default(),
+        );
         gains.push((l + r) * gain);
     });
     assert_eq!(gains.len(), 2);

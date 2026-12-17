@@ -18,6 +18,64 @@ use paragon_formats::fev;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A one-wave loop with an explicit unity-gain template, playable without the game.
+pub(crate) fn loop_event(path: &str) -> EventRef {
+    let mut event = event_named(path, &[]);
+    let project = Arc::make_mut(&mut event.fev);
+    let e = &mut project.events[0].event;
+    e.max_playbacks = 16;
+    e.layers.push(fev::Layer {
+        flags: 0,
+        priority: 0,
+        parameter: -1,
+        envelopes: vec![],
+        instances: vec![fev::Instance {
+            definition: 0,
+            start: 0.0,
+            length: 1.0,
+            loop_mode: 0,
+            unknown1: 0,
+            loop_count: -1,
+            unknown2: [0; 4],
+            unknown3: [1.0, -1.0, -1.0],
+            fade_in_curve: 0,
+            fade_out_curve: 0,
+        }],
+    });
+    project.project.templates.push(fev::Template {
+        play_mode: 0,
+        spawn_min: 0,
+        spawn_max: 0,
+        max_spawned: 1,
+        volume: 1.0,
+        unknown1: [0; 3],
+        volume_randomization: 0.0,
+        pitch: 0.0,
+        unknown2: [0; 3],
+        pitch_randomization: 0.0,
+        position_randomization: 0.0,
+    });
+    project.project.definitions.push(fev::SoundDefinition {
+        name: "loop".into(),
+        template: 0,
+        entries: vec![fev::Entry {
+            weight: 1,
+            sound: fev::Sound::Wave {
+                file: "loop.wav".into(),
+                bank: "loop".into(),
+                sample_index: 0,
+                length_ms: 1000,
+            },
+        }],
+    });
+
+    event
+}
+
+pub(crate) fn cache_test_sound(mixer: &Mixer) {
+    mixer.bank.cache_test_project("fixture", loop_event("fixture/loop").fev);
+}
+
 /// A mixer that plays, with no bank behind it (its voices stay loading).
 pub(crate) fn test_mixer() -> Mixer {
     AsyncComputeTaskPool::get_or_init(Default::default);
@@ -935,6 +993,36 @@ fn a_virtual_decoder_skips_samples_at_pitch_and_resumes_at_its_current_frame() {
     assert_eq!(decoder.next(), None);
 }
 
+/// FMOD Ex 4.24.24 measured at a right-hand emitter. Use the shipped
+/// glo_fly_fs/humanoid/large/dirt pan and speaker levels with a unit-gain fixture.
+#[test]
+fn dirt_footstep_folds_its_centre_after_applying_the_events_3d_pan() {
+    let mut mixer = test_mixer();
+    let mut event = loop_event("fixture/loop");
+    let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
+    design.mode = paragon_core::audio::event::MODE_3D;
+    design.speakers = [0.708761, 0.708761, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    design.pan_level = 0.7;
+    mixer.bank.cache_test_project("fixture", event.fev);
+    let ids = crate::audio::creature_sound::start_event(
+        &mut mixer,
+        &Listener::default(),
+        "fixture/loop",
+        Vec3::X,
+        true,
+        true,
+        EventOwner::Caller,
+        false,
+        &[],
+        "footstep",
+    );
+    let [left, right] = front_gains_for_voice(mixer, ids[0]);
+    assert!(
+        (left - 0.300351).abs() < 1e-5 && (right - 0.936958).abs() < 1e-5,
+        "{left} {right}"
+    );
+}
+
 #[test]
 fn inverse_attenuation_holds_at_max_distance_for_both_mixing_and_occlusion() {
     let s = Spatial {
@@ -942,8 +1030,9 @@ fn inverse_attenuation_holds_at_max_distance_for_both_mixing_and_occlusion() {
         ..spatial(Vec3::Y * 30.0)
     };
     let listener = Listener::default();
-    let ([l, r, ..], ..) = spatial_gains(&listener, &s, voice::SpeakerMode::Stereo);
-    assert!((l - 0.1).abs() < 1e-6 && (r - 0.1).abs() < 1e-6);
+    let ([l, r, ..], ..) = spatial_gains(&listener, &s, voice::SpeakerMode::Stereo, Default::default());
+    assert_eq!(l, r);
+    assert!((l.hypot(r) - 0.1).abs() < 1e-6);
     assert_eq!(audibility(&s, &listener, 1.0, 0.0), 0.1);
 }
 
@@ -1104,12 +1193,12 @@ fn reverb_keeps_the_same_stereo_pan_across_speaker_layouts() {
     use voice::SpeakerMode::{Stereo, Surround51, Surround71};
     let listener = Listener::default();
     let source = spatial(Vec3::new(3.0, 4.0, 0.0));
-    let ([left, right, ..], wet, distance) = spatial_gains(&listener, &source, Stereo);
+    let ([left, right, ..], wet, distance) = spatial_gains(&listener, &source, Stereo, Default::default());
     assert_eq!(distance, 5.0);
     assert!(right > left && left > 0.0);
     assert_eq!(wet, [left, right]);
     for speakers in [Surround51, Surround71] {
-        let (dry, send, _) = spatial_gains(&listener, &source, speakers);
+        let (dry, send, _) = spatial_gains(&listener, &source, speakers, Default::default());
         assert_ne!([dry[0], dry[1]], wet);
         assert_eq!(send, wet);
     }
@@ -1439,6 +1528,7 @@ fn directional_cone_attenuates_spatial_gains_and_audibility() {
         Listener {
             at: Vec3::new(rad.sin() * 5.0, rad.cos() * 5.0, 0.0),
             right: Vec3::X,
+            forward: Vec3::Y,
             placed: true,
         }
     };
@@ -1461,8 +1551,8 @@ fn directional_cone_attenuates_spatial_gains_and_audibility() {
     );
 
     let stereo = voice::SpeakerMode::Stereo;
-    let ([l_in, r_in, ..], ..) = spatial_gains(&listener_at(0.0), &s, stereo);
-    let ([l_out, r_out, ..], ..) = spatial_gains(&listener_at(180.0), &s, stereo);
+    let ([l_in, r_in, ..], ..) = spatial_gains(&listener_at(0.0), &s, stereo, Default::default());
+    let ([l_out, r_out, ..], ..) = spatial_gains(&listener_at(180.0), &s, stereo, Default::default());
     assert!(((l_out / l_in) - 0.25).abs() < 1e-5);
     assert!(((r_out / r_in) - 0.25).abs() < 1e-5);
 
@@ -1574,6 +1664,7 @@ fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_po
     let listener = Listener {
         at: Vec3::ZERO,
         right: Vec3::X,
+        forward: Vec3::Y,
         placed: true,
     };
     *app.world_mut().resource_mut::<Listener>() = listener;
@@ -1621,7 +1712,8 @@ fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_po
     let live = live(m, id);
     let [l, r, ..] = live.controls.get();
     // Dry gain must already reflect 80% occlusion (0.2 open), never 1.0.
-    assert!((l - 0.2).abs() < 1e-4 && (r - 0.2).abs() < 1e-4, "got [{l}, {r}]");
+    assert_eq!(l, r);
+    assert!((l.hypot(r) - 0.2).abs() < 1e-4, "got [{l}, {r}]");
     let expected_lp = voice::dry_lowpass_hz(0.8, 5.0);
     assert!(
         (live.controls.dry_lowpass() - expected_lp).abs() < 1e-2,
@@ -1636,6 +1728,7 @@ fn spatial_voice_step_live_sets_dry_lowpass_from_distance_air_absorption() {
     *app.world_mut().resource_mut::<Listener>() = Listener {
         at: Vec3::ZERO,
         right: Vec3::X,
+        forward: Vec3::Y,
         placed: true,
     };
     let near_id = sounding_in(&mut app, "vfx", 10.0);
@@ -2073,7 +2166,7 @@ fn ecs_proof_client_pass_already_has_the_camera_listener() {
 fn loop_walks_into_range() {
     use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
     let mut m = test_mixer();
-    crate::audio::effect_sounds::cache_test_sound(&m);
+    cache_test_sound(&m);
     let mut event = m.bank.event("fixture/loop").unwrap();
     let e = &mut Arc::make_mut(&mut event.fev).events[0].event;
     e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;

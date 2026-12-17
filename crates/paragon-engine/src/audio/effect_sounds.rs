@@ -145,49 +145,6 @@ pub(crate) fn effect_sounds(
     }
 }
 
-/// A resolvable one-wave event for testing mixer ownership without an installed game.
-#[cfg(test)]
-pub(super) fn cache_test_sound(mixer: &crate::audio::mixer::Mixer) {
-    use paragon_formats::fev;
-    let mut event = crate::audio::mixer::tests::event_named("fixture/loop", &[]);
-    let project = std::sync::Arc::make_mut(&mut event.fev);
-    let e = &mut project.events[0].event;
-    e.max_playbacks = 16;
-    e.layers.push(fev::Layer {
-        flags: 0,
-        priority: 0,
-        parameter: -1,
-        envelopes: vec![],
-        instances: vec![fev::Instance {
-            definition: 0,
-            start: 0.0,
-            length: 1.0,
-            loop_mode: 0,
-            unknown1: 0,
-            loop_count: -1,
-            unknown2: [0; 4],
-            unknown3: [1.0, -1.0, -1.0],
-            fade_in_curve: 0,
-            fade_out_curve: 0,
-        }],
-    });
-    project.project.definitions.push(fev::SoundDefinition {
-        name: "loop".into(),
-        template: 0,
-        entries: vec![fev::Entry {
-            weight: 1,
-            sound: fev::Sound::Wave {
-                file: "loop.wav".into(),
-                bank: "loop".into(),
-                sample_index: 0,
-                length_ms: 1000,
-            },
-        }],
-    });
-
-    mixer.bank.cache_test_project("fixture", event.fev);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,7 +163,7 @@ mod tests {
 
     fn sounding() -> (App, Entity, VoiceId) {
         let mixer = test_mixer();
-        cache_test_sound(&mixer);
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
         let mut app = App::new();
         app.insert_resource(mixer)
             .insert_resource(State::new(GameMode::Explore))

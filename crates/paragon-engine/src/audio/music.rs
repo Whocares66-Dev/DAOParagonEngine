@@ -400,7 +400,7 @@ mod tests {
         let orders = mixer.take_music_orders();
         assert_eq!(orders.len(), 1);
 
-        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
         let mut track = mixer.bank.event("fixture/loop").unwrap();
         let cue = &mut Arc::make_mut(&mut track.fev).events[0];
         cue.path = "music/Dwarf_Noble_Origin/treachery_revealed".into();

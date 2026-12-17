@@ -32,7 +32,7 @@ pub struct VoiceSpec {
     pub lead: f32,
     pub spatial: Option<Spatial>,
     /// The event's authored FEV speaker levels, before folding to the output layout.
-    pub speakers: [f32; voice::MAX_SPEAKERS],
+    pub pan: voice::Pan,
     /// A music voice: the music volume's, not the effects'.
     pub music: bool,
     /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
@@ -60,7 +60,7 @@ impl VoiceSpec {
             start: 0.0,
             lead: 0.0,
             spatial: None,
-            speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            pan: voice::Pan::default(),
             music: false,
             category: String::new(),
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
@@ -311,7 +311,7 @@ impl Entry {
         let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {
             let speakers = live.controls.speakers;
-            let (dry, stereo, d) = spatial_gains(listener, s, speakers);
+            let (dry, stereo, d) = spatial_gains(listener, s, speakers, spec.pan);
             // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
             // the reverb occlusion is always 0 so wet sends remain un-muffled.
             live.controls.set_speakers(dry.map(|g| g * gain * (1.0 - occ)));
@@ -319,7 +319,7 @@ impl Entry {
             wet_right *= stereo[1];
             dry_lp = voice::dry_lowpass_hz(occ, d);
         } else {
-            let dry = live.controls.speakers.event_gains(spec.speakers);
+            let dry = live.controls.speakers.event_gains(spec.pan.speakers);
             live.controls.set_speakers(dry.map(|g| g * gain));
         }
         live.controls.set_dry_lowpass(dry_lp);

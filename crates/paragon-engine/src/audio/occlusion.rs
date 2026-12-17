@@ -166,7 +166,7 @@ mod tests {
 
     fn layered_event(distance: f32) -> App {
         let mut mixer = test_mixer();
-        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
         let mut project = mixer.bank.project("fixture").unwrap();
         let event = &mut Arc::make_mut(&mut project).events[0].event;
         event.mode = MODE_3D;

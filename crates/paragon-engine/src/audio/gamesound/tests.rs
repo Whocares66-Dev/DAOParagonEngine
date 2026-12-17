@@ -384,7 +384,7 @@ fn cry_app() -> (App, u32, Entity) {
     crate::creature::face::register(&mut app);
 
     let mixer = app.world().resource::<Mixer>();
-    crate::audio::effect_sounds::cache_test_sound(mixer);
+    crate::audio::mixer::tests::cache_test_sound(mixer);
     let mut project = mixer.bank.project("fixture").unwrap();
     let event = &mut Arc::make_mut(&mut project).events[0];
     event.path = "ss_a/VO/7_m".into();

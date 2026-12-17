@@ -791,7 +791,7 @@ fn emitter(app: &mut App, entity: Entity) -> Mut<'_, CreatureEmitter> {
 #[test]
 fn first_clip_events_share_state_and_stop_all_sees_them_in_the_same_frame() {
     let (mut app, entity) = emitter_app(empty_install(), false);
-    crate::audio::effect_sounds::cache_test_sound(app.world().resource::<Mixer>());
+    crate::audio::mixer::tests::cache_test_sound(app.world().resource::<Mixer>());
     app.init_resource::<Time<Real>>()
         .init_resource::<Listener>()
         .add_message::<ClipSound>()

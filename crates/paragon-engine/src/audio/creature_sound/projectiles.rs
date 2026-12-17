@@ -97,7 +97,7 @@ fn overlapping_shots_move_and_stop_independently() {
     );
     let flight = Flight::read(&InstallData::new(&install, None), 1).unwrap();
     let mixer = test_mixer();
-    crate::audio::effect_sounds::cache_test_sound(&mixer);
+    crate::audio::mixer::tests::cache_test_sound(&mixer);
     let mut event = mixer.bank.event("fixture/loop").unwrap();
     Arc::make_mut(&mut event.fev).events[0].event.mode = paragon_core::audio::event::MODE_3D;
     mixer.bank.cache_test_project("fixture", event.fev);

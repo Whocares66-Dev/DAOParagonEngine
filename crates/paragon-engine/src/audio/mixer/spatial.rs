@@ -44,11 +44,12 @@ impl Spatial {
         voice::listener_offset(self.at.core(), listener.at.core(), self.relative).glam()
     }
 }
-/// The listener in the game's space: where FMOD's is, and which way is right.
+/// The listener in the game's space: where FMOD's is, and its right and forward axes.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Listener {
     pub at: Vec3,
     pub right: Vec3,
+    pub forward: Vec3,
     /// Whether something has placed it yet.
     pub placed: bool,
 }
@@ -58,6 +59,7 @@ impl Default for Listener {
         Self {
             at: Vec3::ZERO,
             right: Vec3::X,
+            forward: Vec3::Y,
             placed: false,
         }
     }
@@ -88,17 +90,23 @@ pub fn spatial_gains(
     listener: &Listener,
     s: &Spatial,
     speakers: voice::SpeakerMode,
+    pan: voice::Pan,
 ) -> ([f32; voice::MAX_SPEAKERS], [f32; 2], f32) {
     let to = s.offset(listener).core();
-    let right = listener.right.core();
+    let (right, forward) = if s.relative {
+        // FMOD head-relative coordinates are already in listener space (+X right, +Z forward).
+        (to.x, to.z)
+    } else {
+        (to.dot(listener.right.core()), to.dot(listener.forward.core()))
+    };
     let d = to.length();
     let level = rolloff(s, d) * voice::cone_gain(&s.cone, to);
-    let dry = voice::speaker_gains(speakers, to, right).map(|g| g * level);
+    let dry = pan.gains(speakers, right, forward).map(|g| g * level);
     let wet = if speakers == voice::SpeakerMode::Stereo {
         [dry[0], dry[1]]
     } else {
-        let (left, right) = voice::pan_gains(to, right);
-        [left * level, right * level]
+        let [l, r, ..] = pan.gains(voice::SpeakerMode::Stereo, right, forward);
+        [l * level, r * level]
     };
     (dry, wet, d)
 }
@@ -122,13 +130,12 @@ pub(super) fn place_listener(
     let _phase = paragon_assets::profile::phase("sys mixer::place_listener");
     let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
-        let right = (turn * Vec3::X)
-            .truncate()
-            .try_normalize()
-            .map_or(Vec3::X, |r| r.extend(0.0));
+        // SoundManager::SetListenerOrientationFromQuat (0x005B64C0) rotates +Y and -Z
+        // into FMOD's forward and up, giving +X as the listener's right.
         listener.set_if_neq(Listener {
             at: eye,
-            right,
+            right: turn * Vec3::X,
+            forward: turn * Vec3::Y,
             placed: true,
         });
         return;
@@ -147,15 +154,15 @@ pub(super) fn place_listener(
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
-    let right = cam
+    let (right, forward) = cam
         .filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid))
-        .map_or(listener.right, |cam| {
-            let right = to_game(cam.right().as_vec3());
-            Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X)
+        .map_or((listener.right, listener.forward), |cam| {
+            (to_game(cam.right().as_vec3()), to_game(cam.forward().as_vec3()))
         });
     listener.set_if_neq(Listener {
         at: at.glam(),
         right,
+        forward,
         placed: true,
     });
 }

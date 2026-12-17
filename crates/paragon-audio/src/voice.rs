@@ -12,13 +12,6 @@ pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
-/// The mixer's design: the distance at which a spatial voice reaches full stereo pan width, metres; nearer, a
-/// smoothstep ramp narrows it toward the centre so voices near the listener's head do not snap across ears.
-const PAN_FULL_AT: f32 = 2.0;
-
-/// The mixer's design: how far of the quarter turn between the two sides a voice wholly to one side is panned.
-const PAN_WIDTH: f32 = 0.7;
-
 /// Open (near-unoccluded) dry low-pass cutoff in Hz (INFERRED: FMOD Ex's closed software occlusion LPF curve).
 pub const OCCLUSION_LPF_OPEN_HZ: f32 = 20_000.0;
 
@@ -166,29 +159,6 @@ pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
 }
 
-/// The left and right gains of a voice `to` from the listener, whose right is `right`: equal-power cosine/sine
-/// panning preserving constant stereo power (`l^2 + r^2 == 2.0`, centred at `(1.0, 1.0)`), using full 3D direction
-/// and a smooth close-range spread ramp so voices near or overhead glide smoothly across the centre. The mixer's design
-/// (INFERRED).
-pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
-    let d = to.length();
-    let right_len = right.length();
-    let side = if d.is_finite() && d > NEAREST && right_len.is_finite() && right_len > NEAREST {
-        let t = (d / PAN_FULL_AT).clamp(0.0, 1.0);
-        let spread = t * t * (3.0 - 2.0 * t);
-        let lateral = (to.dot(right) / (d * right_len)).clamp(-1.0, 1.0);
-        (lateral * spread).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let angle = (side * PAN_WIDTH + 1.0) * std::f32::consts::FRAC_PI_4;
-    let (sin, cos) = f64::from(angle).sin_cos();
-    (
-        cos as f32 * std::f32::consts::SQRT_2,
-        sin as f32 * std::f32::consts::SQRT_2,
-    )
-}
-
 /// The output's speaker layouts: FMOD's stereo, 5.1 and 7.1 speaker modes, as [`speaker_mode`] chooses them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpeakerMode {
@@ -221,38 +191,21 @@ impl SpeakerMode {
         }
     }
 
-    /// The layout's speakers in the device's channel order (WAVEFORMATEXTENSIBLE's, which cpal and Core Audio follow:
-    /// front left, front right, centre, LFE, then the back or surround pair, then 7.1's side pair): each one's azimuth
-    /// in degrees, right positive, at ITU-R BS.775's places; none for the LFE, which no 3-D sound feeds.
-    fn speakers(self) -> &'static [Option<f32>] {
-        const FRONT: [Option<f32>; 4] = [Some(-30.0), Some(30.0), Some(0.0), None];
-        match self {
-            Self::Stereo => &[Some(-90.0), Some(90.0)],
-            Self::Surround51 => &[FRONT[0], FRONT[1], FRONT[2], FRONT[3], Some(-110.0), Some(110.0)],
-            Self::Surround71 => &[
-                FRONT[0],
-                FRONT[1],
-                FRONT[2],
-                FRONT[3],
-                Some(-150.0),
-                Some(150.0),
-                Some(-90.0),
-                Some(90.0),
-            ],
-        }
-    }
-
     /// The channels the layout's output has.
     pub fn channels(self) -> usize {
-        self.speakers().len()
+        match self {
+            Self::Stereo => 2,
+            Self::Surround51 => 6,
+            Self::Surround71 => 8,
+        }
     }
 
     /// What a channel of the layout plays of a stereo source's `pair`: a left speaker its left, a right one its right,
     /// the centre and the LFE the mean.
     pub fn source(self, channel: usize, pair: [f32; 2]) -> f32 {
-        match self.speakers().get(channel).copied().flatten() {
-            Some(a) if a < 0.0 => pair[0],
-            Some(a) if a > 0.0 => pair[1],
+        match channel {
+            0 | 4 | 6 => pair[0],
+            1 | 5 | 7 => pair[1],
             _ => (pair[0] + pair[1]) * 0.5,
         }
     }
@@ -272,55 +225,67 @@ pub fn speaker_mode(device_channels: u16, force_stereo: bool, limit_to_51: bool)
     }
 }
 
-/// The gains of a voice `to` from the listener over `mode`'s speakers, in its channel order, the listener's right being
-/// `right` (game space, Z up). Stereo uses [`pan_gains`]. Surround crossfades between adjacent speakers at
-/// constant power 2. Near the head or overhead the sound spreads evenly. The LFE stays silent.
-pub fn speaker_gains(mode: SpeakerMode, to: Vec3, right: Vec3) -> [f32; MAX_SPEAKERS] {
-    let mut out = [0.0; MAX_SPEAKERS];
-    if mode == SpeakerMode::Stereo {
-        (out[0], out[1]) = pan_gains(to, right);
-        return out;
-    }
-    let speakers = mode.speakers();
-    let ring = speakers.iter().flatten().count() as f32;
-    let (d, right_len) = (to.length(), right.length());
-    let valid = d.is_finite() && d > NEAREST && right_len.is_finite() && right_len > NEAREST;
-    let (x, y) = if valid {
-        (to.dot(right) / right_len, to.dot(Vec3::Z.cross(right)) / right_len)
-    } else {
-        (0.0, 1.0)
-    };
-    let t = if valid { (d / PAN_FULL_AT).clamp(0.0, 1.0) } else { 0.0 };
-    let spread = t * t * (3.0 - 2.0 * t) * (x.hypot(y) / d.max(NEAREST)).min(1.0);
-    let azimuth = (f64::from(x).atan2(f64::from(y)) as f32).to_degrees();
-    // The speakers either side of the azimuth: the nearest at or before it and the nearest after it, round the ring.
-    let past = |a: f32| (azimuth - a).rem_euclid(360.0);
-    let nearest = |key: &dyn Fn(f32) -> f32| {
-        (0..speakers.len())
-            .filter_map(|k| speakers[k].map(|a| (k, key(a))))
-            .min_by(|p, q| p.1.total_cmp(&q.1))
-            .unwrap_or((0, 0.0))
-    };
-    let (before, behind) = nearest(&past);
-    let (after, ahead) = nearest(&|a| (a - azimuth).rem_euclid(360.0));
-    // Each arc must reach its endpoint before the speaker pair changes. Applying stereo width here
-    // left a gain of 0.33 on the outgoing speaker, which jumped to the opposite side at the centre.
-    let share = if before == after {
-        0.0
-    } else {
-        behind / (behind + ahead)
-    };
-    let angle = share * std::f32::consts::FRAC_PI_2;
-    let mut power = [0.0; MAX_SPEAKERS];
-    let (sin, cos) = f64::from(angle).sin_cos();
-    power[before] += 2.0 * (cos as f32).powi(2);
-    power[after] += 2.0 * (sin as f32).powi(2);
-    for (k, gain) in out.iter_mut().enumerate().take(speakers.len()) {
-        if speakers[k].is_some() {
-            *gain = (spread * power[k] + (1.0 - spread) * 2.0 / ring).sqrt();
+/// Authored speaker levels and the fraction of a 3D event that follows its position.
+/// `CContent_FMOD::Set3DPanLevel` (0x005C0910) sets the latter on the event.
+#[derive(Clone, Copy, Debug)]
+pub struct Pan {
+    pub speakers: [f32; MAX_SPEAKERS],
+    pub level: f32,
+}
+
+impl Default for Pan {
+    fn default() -> Self {
+        Self {
+            speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            level: 1.0,
         }
     }
-    out
+}
+
+impl Pan {
+    /// Measured with the shipped FMOD Ex 4.24.24 mixer. At full pan the two adjacent
+    /// speakers share one unit of power. Partial pan blends amplitudes *before*
+    /// folding the centre and surrounds into a stereo output.
+    pub fn gains(self, mode: SpeakerMode, right: f32, forward: f32) -> [f32; MAX_SPEAKERS] {
+        let pan = self.level.clamp(0.0, 1.0);
+        let mut out = self.speakers.map(|v| v * (1.0 - pan));
+        let sum = right.abs() + forward.abs();
+        if sum == 0.0 || !sum.is_finite() {
+            // Coincident or directly overhead. The mixer distributes the level across
+            // the active full-range speakers, including the pre-fold stereo channels.
+            let count = if mode == SpeakerMode::Stereo {
+                2
+            } else {
+                mode.channels() - 1
+            };
+            for (i, gain) in out.iter_mut().enumerate() {
+                if i != 3 {
+                    *gain += pan * std::f32::consts::SQRT_2 / count as f32;
+                }
+            }
+        } else {
+            // FMOD's pan table advances by the ratio of the two projected axes within
+            // each quadrant. Interpolate continuously across its one-degree steps.
+            let side = usize::from(right > 0.0);
+            let fraction = right.abs() / sum;
+            let (first, second, share) = if mode == SpeakerMode::Stereo {
+                (1 - side, side, 0.5 + 0.5 * fraction)
+            } else {
+                // Centre, front (+/-45), optional side (+/-90), rear (+/-135).
+                let angle = if forward >= 0.0 { fraction } else { 2.0 - fraction };
+                match angle {
+                    a if a < 0.5 => (2, side, 2.0 * a),
+                    a if a >= 1.5 => (4 + side, 5 - side, a - 1.5),
+                    a if mode == SpeakerMode::Surround51 => (side, 4 + side, a - 0.5),
+                    a if a < 1.0 => (side, 6 + side, 2.0 * a - 1.0),
+                    a => (6 + side, 4 + side, 2.0 * a - 2.0),
+                }
+            };
+            out[first] += pan * (1.0 - share).sqrt();
+            out[second] += pan * share.sqrt();
+        }
+        mode.event_gains(out)
+    }
 }
 
 /// Maps direct occlusion in `[0, 1]` to a dry-only low-pass cutoff in Hz (`0.0` when bypassed at `<= 0.0`), sweeping
@@ -492,12 +457,12 @@ mod tests {
         let gains = |x: f32| {
             let to = Vec3::new(x, 0.0, 0.0);
             let level = rolloff(20.0, 1.0, true, None, to.length());
-            let (l, r) = pan_gains(to, Vec3::new(1.0, 0.0, 0.0));
+            let [l, r, ..] = Pan::default().gains(SpeakerMode::Stereo, to.x, to.y);
             (level * l, level * r)
         };
         let ((nl, nr), (fl, fr)) = (gains(2.0), gains(10.0));
         assert!(nr > fr && nr > nl);
-        assert!(fl < nl);
+        assert_eq!((fl, nl), (0.0, 0.0));
         assert_eq!(gains(25.0).0, 0.0);
     }
 
@@ -514,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_voice_at_the_listener_is_centred_and_occlusion_takes_its_share() {
-        let (l, r) = pan_gains(Vec3::new(0.0, 0.0, 3.0), Vec3::new(1.0, 0.0, 0.0));
+        let [l, r, ..] = Pan::default().gains(SpeakerMode::Stereo, 0.0, 0.0);
         assert!((l - r).abs() < 1e-6);
         assert_eq!(audibility(0.5, 0.5, 0.0), 0.25);
         assert_eq!(audibility(0.5, 0.5, 1.0), 0.0);
@@ -652,46 +617,34 @@ mod tests {
     }
 
     #[test]
-    fn equal_power_panning_conserves_stereo_energy_and_narrows_near_the_head() {
-        let right = Vec3::new(1.0, 0.0, 0.0);
-        // Across all azimuths, distances, and elevations, stereo power l^2 + r^2 stays constant at 2.0.
-        for deg in (-180..=180).step_by(15) {
-            let rad = (deg as f32).to_radians();
-            for dist in [0.0, 0.25, 0.5, 1.0, 2.0, 10.0] {
-                for z in [0.0, 1.5, 5.0] {
-                    let to = Vec3::new(rad.sin() * dist, rad.cos() * dist, z);
-                    let (l, r) = pan_gains(to, right);
-                    assert!(l.is_finite() && r.is_finite());
-                    assert!(
-                        (l * l + r * r - 2.0).abs() < 1e-5,
-                        "power drifted at deg={deg} dist={dist} z={z}: l={l}, r={r}"
-                    );
-                }
-            }
-        }
-        // Close-range spread: within 0.5 m of the listener's head, pan narrows gently toward centre.
-        let (l_near, r_near) = pan_gains(Vec3::new(0.4, 0.0, 0.0), right);
-        let (l_mid, r_mid) = pan_gains(Vec3::new(1.0, 0.0, 0.0), right);
-        let (l_far, r_far) = pan_gains(Vec3::new(2.5, 0.0, 0.0), right);
-        assert!(
-            (r_near - l_near) < 0.25,
-            "narrow pan within 0.5 m: ({l_near}, {r_near})"
-        );
-        assert!((r_near - l_near) < (r_mid - l_mid) && (r_mid - l_mid) < (r_far - l_far));
-
-        // High elevation narrows horizontal pan compared to ear-level.
-        let (l_high, r_high) = pan_gains(Vec3::new(0.5, 0.0, 5.0), right);
-        assert!((r_high - l_high) < (r_far - l_far) * 0.2);
-
-        // Non-finite or zero inputs fall back cleanly to centred unity.
-        for (to, axis) in [
-            (Vec3::ZERO, right),
-            (Vec3::new(f32::NAN, 0.0, 0.0), right),
-            (Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO),
-            (Vec3::new(5.0, 0.0, 0.0), Vec3::new(f32::NAN, 0.0, 0.0)),
+    fn pan_matches_fmod_42424_dirt_footstep_and_full_pan() {
+        use SpeakerMode::Stereo;
+        let dirt = Pan {
+            speakers: [0.708761, 0.708761, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            level: 0.7,
+        };
+        // glo_fly_fs/humanoid/large/dirt, one fixed sample. Amplitudes divided by
+        // the same sample at full pan on the right, at the same distance.
+        for (x, y, expected) in [
+            (0.0, 1.0, [0.73872, 0.73872]),
+            (1.0, 1.0, [0.60129, 0.84588]),
+            (3.0, 0.0, [0.30035, 0.93696]),
+            (0.01, 0.0, [0.30035, 0.93696]),
         ] {
-            let (l, r) = pan_gains(to, axis);
-            assert!((l - 1.0).abs() < 1e-6 && (r - 1.0).abs() < 1e-6);
+            let [l, r, ..] = dirt.gains(Stereo, x, y);
+            assert!(
+                (l - expected[0]).abs() < 1e-5 && (r - expected[1]).abs() < 1e-5,
+                "{l} {r}"
+            );
+        }
+        let fixed = Pan { level: 0.0, ..dirt };
+        assert_eq!(fixed.gains(Stereo, 1.0, 0.0), Stereo.event_gains(dirt.speakers));
+        let full = Pan::default();
+        assert_eq!(full.gains(Stereo, 1.0, 0.0)[..2], [0.0, 1.0]);
+        for (x, y) in [(0.0, 0.0), (f32::NAN, 1.0)] {
+            let [l, r, ..] = full.gains(Stereo, x, y);
+            assert_eq!(l, r);
+            assert!((l - 0.935414).abs() < 1e-5);
         }
     }
 
@@ -711,66 +664,35 @@ mod tests {
         assert_eq!([Stereo, Surround51, Surround71].map(SpeakerMode::channels), [2, 6, 8]);
     }
 
-    /// Each layout's mixdown: stereo is `pan_gains`; over 5.1 and 7.1 a voice ahead is the centre's, one to the left
-    /// the left speakers', one behind the rear pair's, the power is stereo's 2 wherever it is, the LFE is silent, and
-    /// at the head every speaker has the same.
     #[test]
-    fn speaker_gains_spread_each_layout() {
-        let right = Vec3::X;
-        let at = |deg: f32| Vec3::new(deg.to_radians().sin() * 10.0, deg.to_radians().cos() * 10.0, 0.0);
-        let (l, r) = pan_gains(at(60.0), right);
-        assert_eq!(speaker_gains(SpeakerMode::Stereo, at(60.0), right)[..2], [l, r]);
-        for mode in [SpeakerMode::Surround51, SpeakerMode::Surround71] {
-            let n = mode.channels();
-            let of = |deg: f32| speaker_gains(mode, at(deg), right);
-            for deg in (-180..=180).step_by(10) {
-                let g = of(deg as f32);
+    fn full_pan_shares_one_unit_of_power_between_the_speakers_fmod_reports() {
+        use SpeakerMode::*;
+        for mode in [Stereo, Surround51, Surround71] {
+            let of = |x, y| Pan::default().gains(mode, x, y);
+            for deg in -180..=180 {
+                let (x, y) = (deg as f32).to_radians().sin_cos();
+                let g = of(x, y);
                 assert!(
-                    (g.iter().map(|g| g * g).sum::<f32>() - 2.0).abs() < 1e-4,
+                    (g.iter().map(|g| g * g).sum::<f32>() - 1.0).abs() < 1e-5,
                     "{mode:?} {deg}"
                 );
-                assert_eq!(g[3], 0.0, "LFE");
-                assert!(g[n..].iter().all(|&g| g == 0.0));
+                assert_eq!(g[3], 0.0);
+                assert!(g[mode.channels()..].iter().all(|&g| g == 0.0));
             }
-            // Crossing a speaker changes the active pair. No channel should jump at the handover.
-            for &angle in mode.speakers().iter().flatten() {
-                let at_speaker = of(angle);
-                for side in [angle - 0.001, angle + 0.001] {
-                    let adjacent = of(side);
-                    for i in 0..n {
-                        assert!(
-                            (adjacent[i] - at_speaker[i]).abs() < 0.001,
-                            "{mode:?} at {side}°, channel {i}"
-                        );
-                    }
+            if mode != Stereo {
+                assert_eq!(of(0.0, 1.0)[2], 1.0);
+                assert_eq!(of(-1.0, 1.0)[0], 1.0);
+                assert_eq!(of(1.0, -1.0)[5], 1.0);
+                assert_eq!(of(0.0, -1.0)[4], of(0.0, -1.0)[5]);
+                let side = of(1.0, 0.0);
+                if mode == Surround51 {
+                    assert_eq!(side[1], side[5]);
+                } else {
+                    assert_eq!(side[7], 1.0);
                 }
+                let even = std::f32::consts::SQRT_2 / (mode.channels() - 1) as f32;
+                assert_eq!(of(0.0, 0.0)[0], even);
             }
-            let loudest = |g: [f32; MAX_SPEAKERS]| (0..n).max_by(|&a, &b| g[a].total_cmp(&g[b])).unwrap();
-            assert_eq!(loudest(of(0.0)), 2, "{mode:?}: ahead is the centre's");
-            assert_eq!(loudest(of(-30.0)), 0, "{mode:?}: front left");
-            let left = of(-100.0);
-            let on = |side: f32| -> f32 {
-                let speakers = mode.speakers().iter().enumerate();
-                speakers
-                    .filter(|(_, a)| a.is_some_and(|a| a * side > 0.0))
-                    .map(|(k, _)| left[k] * left[k])
-                    .sum()
-            };
-            assert!(
-                (on(-1.0) - 2.0).abs() < 1e-4 && on(1.0) < 1e-6,
-                "{mode:?}: the left is the left speakers'"
-            );
-            let behind = of(180.0);
-            assert!(
-                (behind[4] - behind[5]).abs() < 1e-5 && behind[4] > 0.9,
-                "{mode:?}: behind is the rear pair's"
-            );
-            let near = speaker_gains(mode, Vec3::ZERO, right);
-            let even = (2.0 / (n - 1) as f32).sqrt();
-            assert!(
-                (0..n).filter(|&k| k != 3).all(|k| (near[k] - even).abs() < 1e-6),
-                "{mode:?}: at the head"
-            );
         }
         // A 5.1 source of a stereo pair: left speakers the left, right ones the right, the centre the mean.
         let pair = [1.0, 3.0];

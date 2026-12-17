@@ -77,7 +77,8 @@ impl Timeline {
         voice.music = self.owner == EventOwner::Music;
         let event = part.event.event();
         voice.priority = event.priority;
-        voice.speakers = event.speakers;
+        voice.pan.speakers = event.speakers;
+        voice.pan.level = event.pan_level;
         let id = mixer.reserve(voice, start);
         mixer.voices.get_mut(&id).expect("reserved voice").modulation = modulation;
         self.slots.push(Slot {
@@ -442,7 +443,7 @@ fn stereo_events_deliver_their_speaker_levels_to_the_decoder() {
         (1.0, 0.0, 1.0),
     ] {
         let mut mixer = test_mixer();
-        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        crate::audio::mixer::tests::cache_test_sound(&mixer);
         let mut event = mixer.bank.event("fixture/loop").unwrap();
         let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
         design.speakers = [front, front, centre, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -457,7 +458,7 @@ fn stereo_events_deliver_their_speaker_levels_to_the_decoder() {
 fn music_waits_for_its_state_and_times_each_spawn_from_the_last_start() {
     use super::tests::{event_named, test_mixer, test_spec};
     let mut mixer = test_mixer();
-    crate::audio::effect_sounds::cache_test_sound(&mixer);
+    crate::audio::mixer::tests::cache_test_sound(&mixer);
     let mut event = mixer.bank.event("fixture/loop").unwrap();
     let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
     design.parameters = event_named("fixture/loop", &["music_state"]).event().parameters.clone();
