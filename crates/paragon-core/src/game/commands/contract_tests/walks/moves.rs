@@ -228,7 +228,7 @@ fn a_moves_walk_goes_to_its_place_on_the_ground_brought_float_1_toward_its_owner
         }
     }
     let walk = front_walk(&w, c).expect("the walk");
-    assert_eq!(walk.asked, Some(Vec3::new(4.0, 0.0, 2.0)), "the place on the ground");
+    assert_eq!(walk.goal, Some(Vec3::new(3.5, 0.0, 2.0)), "the approach on the ground");
     let band = walk.band.expect("the walk's band");
     assert_eq!(band.goal, Vec2::new(3.5, 0.0), "brought float 1 toward the owner");
     assert!((band.float2 - 1.5).abs() < 1e-6, "float 0 - float 1: {}", band.float2);
@@ -1445,4 +1445,111 @@ fn a_melee_attack_walk_stays_out_of_a_conversation() {
     assert!(matches!(steps(&w, c)[..], [SubAction::ApproachMelee(_), ..]));
     assert_eq!(host.carrying.blocked, Blocked::Waiting(i32::MAX));
     assert!(w.conversation_state().keep_out.kept.contains(&c));
+}
+
+fn resumed_follow(running: bool) -> (Bare, Vec3) {
+    // PartyFollow writes the step without changing the order (0x00761042).
+    // A save between that write and the next MoveUpdate has two different destinations.
+    let (mut w, _, c) = live();
+    let goal = Vec3::new(0.0, 3.0, 0.0);
+    let mut order = move_order(Vec3::new(3.5, 0.0, 0.0), &[]);
+    order.set_flag(FLAG_RUN, !running);
+    // A Paragon save can also have the pending redirect on the order.
+    order.set_flag(crate::game::commands::FLAG_REGOAL, !running);
+    let mut step = crate::game::commands::Subaction {
+        kind: crate::game::commands::SUBACTION_APPROACH_POINT,
+        ..Default::default()
+    };
+    step.data.set_vector(0, goal);
+    step.data.set_vector(1, goal);
+    step.data.set_flag(FLAG_RUN, i32::from(running));
+    step.data.set_flag(crate::game::commands::FLAG_REGOAL, 1);
+    w.restore_commands(c, Some(order), vec![], Some(vec![step]));
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let (_, order, steps) = w.saved_commands(c, &|_, _| None);
+    assert!(!order.unwrap().data.is_flag_set(crate::game::commands::FLAG_REGOAL));
+    assert!(!steps.unwrap()[0].data.is_flag_set(crate::game::commands::FLAG_REGOAL));
+    (host, goal)
+}
+
+#[test]
+fn a_restored_follow_uses_the_steps_destination_instead_of_the_old_order() {
+    let (host, goal) = resumed_follow(true);
+    assert_eq!(host.controller.path.last(), Some(&goal));
+}
+
+#[test]
+fn a_restored_follow_uses_the_steps_gait_instead_of_the_old_order() {
+    for running in [true, false] {
+        let (host, _) = resumed_follow(running);
+        assert_eq!(host.controller.running, running);
+    }
+}
+
+#[test]
+fn a_redirect_while_searching_consumes_the_order_once_and_keeps_the_new_band() {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+    use crate::game::commands::FLAG_REGOAL;
+    let mut grid = walled(Some((8, 20)));
+    let start = centre(&grid, 2, 1).extend(0.0);
+    let goal = centre(&grid, 2, 23).extend(0.0);
+    let (mut w, c) = mover(move_order(goal, &[]));
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        ..Default::default()
+    };
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(front_walk(&w, c).unwrap().searching.is_some());
+    let to = centre(&grid, 2, 5).extend(0.0);
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 0);
+    host.carrying.blocked = Blocked::Waiting(300);
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert!(w.under_way(c).unwrap().flag(FLAG_REGOAL));
+    assert_eq!(front_walk(&w, c).unwrap().goal, Some(goal));
+    host.carrying.blocked = Blocked::Repath;
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(!w.under_way(c).unwrap().flag(FLAG_REGOAL));
+    let walk = front_walk(&w, c).unwrap();
+    assert_eq!(walk.goal, Some(to));
+    assert_eq!(walk.band.unwrap().goal, to.xy());
+    assert_eq!(host.controller.path.last(), Some(&to));
+}
+
+#[test]
+fn a_second_click_during_the_party_delay_keeps_the_wait_but_replaces_the_goal() {
+    let mut command = move_order(Vec3::X, &[]);
+    command.set_int(crate::game::party::follow::MOVE_DELAY, 300);
+    let (mut w, c) = mover(command);
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    let to = Vec3::Y * 3.0;
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 900);
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(waiting_to_set_off(&w, c));
+    for i in 3..=8 {
+        step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+    }
+    assert_eq!(host.controller.path.last(), Some(&to));
+    assert!(host.controller.running);
+}
+
+#[test]
+fn a_new_walk_observes_a_blocker_wait_inherited_from_the_last_order() {
+    let to = Vec3::Y * 3.0;
+    let (mut w, c) = mover(move_order(to, &[]));
+    let mut host = Bare::default();
+    host.carrying.blocked = Blocked::Waiting(300);
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert_eq!(host.weapon_modes, [2]);
+    assert_eq!(host.carrying.blocked, Blocked::Waiting(300));
+    assert!(host.controller.path.is_empty());
+    assert!(!w.finished(c));
+    host.carrying.blocked = Blocked::Repath;
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert_eq!(host.controller.path.last(), Some(&to));
 }

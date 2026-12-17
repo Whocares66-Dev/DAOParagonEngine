@@ -145,9 +145,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     if !step.walk.begun {
         return first_run(cx, host, step);
     }
-    if step.walk.searching.is_none()
-        && let Some(walked) = retarget(cx, host, &mut step.walk)
-    {
+    if let Some(walked) = retarget(cx, host, step) {
         return answer(cx, walked);
     }
     let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal, MOVE_WALK);
@@ -184,16 +182,7 @@ pub(super) fn answer(cx: &StepCx<'_, '_>, walked: Walked) -> Answer {
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Answer {
     let object = cx.object;
     step.walk.begun = true;
-    let command = cx.game.world.orders_mut(object).and_then(|o| o.current.as_mut());
-    let location_move = command.as_ref().is_some_and(|c| c.kind == MOVE_TO_LOCATION);
-    let place = match (step.place, command) {
-        (Some(place), _) => Some(place),
-        (None, Some(c)) => {
-            c.set_flag(crate::game::commands::FLAG_REGOAL, false);
-            c.location().map(|l| l.position)
-        }
-        (None, None) => None,
-    };
+    let place = step.place.or_else(|| cx.current()?.vectors.first().copied());
     let Some(place) = place else {
         return Answer::Failed(carry_out::no_target_status(MOVE_TO_LOCATION));
     };
@@ -208,8 +197,6 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return arrived(cx, host, &mut step.walk);
     }
     host.set_weapon_state(cx.game.world, object, step.mode, cx.now);
-    // #34: kept for a retarget in place, as asked: the command's place is what a retarget is compared with.
-    step.walk.asked = location_move.then_some(place);
     step.walk.searching = Some(Searching::new(Search::First, place, (most, least)));
     let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
     answer(cx, walked)
@@ -227,28 +214,20 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// answers and a retarget") holds it 1 or 2 updates ([`step_search`]). Meanwhile the walker goes on to the waypoint it
 /// was walking to, its movement state kept (`HoldAtWaypoint` 0x00A62BC0 before the free, `FinishDirectPath` 0x00A62C30
 /// on the fresh call's 4). None where no new goal was given.
-fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Option<Walked> {
-    let object = cx.object;
-    if !walk.moving || matches!(host.parts().0.blocked, Blocked::Waiting(_)) || walk.asked.is_none() {
+fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Option<Walked> {
+    use crate::game::commands::FLAG_REGOAL;
+    if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
         return None;
     }
-    let to = cx
-        .game
-        .world
-        .orders_mut(object)
-        .and_then(|o| o.current.as_mut())
-        .and_then(|c| {
-            let to = c
-                .location()
-                .filter(|_| c.kind == MOVE_TO_LOCATION && c.flag(crate::game::commands::FLAG_REGOAL))?
-                .position;
-            // The request clears flag 3 (0x007A9307).
-            c.set_flag(crate::game::commands::FLAG_REGOAL, false);
-            Some(to)
-        })?;
-    walk.asked = Some(to);
-    walk.searching = Some(Searching::new(Search::Retarget, to, (0.0, 0.0)));
-    Some(step_search(cx, host, walk, Walking::ToGoal))
+    // Only an explicit request changes the goal. PartyFollow may have changed the saved
+    // step without changing the order. A pending search takes the request just like a
+    // walker already on a path, once (0x007A9227, 0x007A9307).
+    let c = cx
+        .current()
+        .filter(|c| c.kind == MOVE_TO_LOCATION && c.flag(FLAG_REGOAL))?;
+    let to = *c.vectors.first()?;
+    step.walk.searching = Some(Searching::new(Search::Retarget, to, step.range));
+    Some(step_search(cx, host, &mut step.walk, Walking::ToGoal))
 }
 
 /// Only the approaches check the countdown, on later runs before MoveUpdate (0x007AA546 and 0x007AAA25).
@@ -387,7 +366,7 @@ pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, l
 
 /// FilterMoveResult (0x007A3190) changes the answer alone. A walk through places can take -8 as a waypoint
 /// reached and continue. Only the command's end drops the walk.
-fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
+pub(in crate::game::carry_out) fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let status = queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0);
     if status == 0 {
         return Walked::GoingOn;

@@ -91,7 +91,7 @@ pub(crate) fn attack_start(
                 sight: true,
                 ..ApproachRanged::new(target, (range, spaces), false)
             };
-            walk.walk.no_run = true;
+            walk.walk.run = Some(false);
             (SubAction::ApproachRanged(walk), spaces)
         }
         None => (

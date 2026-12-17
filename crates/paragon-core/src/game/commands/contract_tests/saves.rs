@@ -1014,7 +1014,7 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
     let numbers: Vec<u32> = back.iter().map(|e| e.action.number()).collect();
     assert_eq!(numbers, [15, 4, 50, 39, 1]);
     assert!(matches!(&back[0].action, SubAction::ApproachRanged(a)
-        if a.target == 7 && a.range == (20.0, 0.8) && a.sight && a.mode == 1 && a.walk.no_run));
+        if a.target == 7 && a.range == (20.0, 0.8) && a.sight && a.mode == 1 && a.walk.run == Some(false)));
     assert!(matches!(&back[1].action, SubAction::ApproachMelee(a) if a.target == 7 && a.mode == 1));
     assert!(matches!(&back[2].action, SubAction::AttackPrepare(o) if o.ranged.is_some() && o.target == 7));
     assert!(matches!(back[3].action, SubAction::AttackTurn { turning: true, .. }));
@@ -1033,7 +1033,9 @@ fn an_attack_saved_on_its_approach_is_saved_under_way_with_its_list() {
     let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
     assert!(queue.is_empty(), "the command under way is not a queued one");
     assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
-    assert!(subs.is_some_and(|list| !list.is_empty()));
+    let steps = subs.unwrap();
+    assert_eq!(steps[0].kind, SUBACTION_APPROACH_MELEE);
+    assert!(steps[0].data.is_flag_set(FLAG_RUN));
     // One whose start has not run (its list empty) is saved under way with that empty list, the queue behind it.
     let mut world = World::default();
     let hero = world.hero();

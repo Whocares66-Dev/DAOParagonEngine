@@ -15,8 +15,9 @@ use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::cast::use_ability::{CastPhase, UseStep};
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::{
-    ATTACK, CommandData, SUBACTION_AIM_WAIT, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
-    SUBACTION_APPROACH_POINT, SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
+    ATTACK, CommandData, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_AIM_WAIT,
+    SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
+    SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
 use crate::game::data_arrays::{DataArrays, Object, Text};
 use crate::game::swing::carry_out::{Strike, StrikeKind};
@@ -153,7 +154,7 @@ impl SubAction {
             SUBACTION_APPROACH_MELEE => Self::ApproachMelee(ApproachMelee::read(record)),
             SUBACTION_APPROACH_OBJECT => {
                 let mut walk = ApproachRanged::read(record);
-                walk.walk.no_run = true;
+                walk.walk.run = Some(false);
                 Self::ApproachRanged(walk)
             }
             SUBACTION_PENDING => {
@@ -219,7 +220,15 @@ impl SubAction {
                     DrawOn::Command
                 },
             },
-            SUBACTION_APPROACH_POINT => Self::MoveToLocation(MoveToLocation::read(record)),
+            SUBACTION_APPROACH_POINT => {
+                let mut step = MoveToLocation::read(record);
+                // Native steps have their own goal and gait. Early Paragon saves omitted
+                // vector 0 on a point move and kept both values on the command.
+                if command.kind == MOVE_TO_LOCATION && step.place.is_some() {
+                    step.walk.run = Some(record.data.is_flag_set(FLAG_RUN));
+                }
+                Self::MoveToLocation(step)
+            }
             SUBACTION_APPROACH_OBJECT => Self::ApproachRanged(ApproachRanged::read(record)),
             SUBACTION_APPROACH_MELEE => Self::ApproachMelee(ApproachMelee::read(record)),
             crate::game::commands::SUBACTION_MOVE_POINTS => {
@@ -300,17 +309,35 @@ impl Entry {
         if self.write_payload {
             // MoveToLocationStart (0x007456DE) and MoveToObjectStart (0x0074703F)
             // copy the command. Other commands can build the same walks on separate data.
-            let copies_command = match &self.action {
-                SubAction::MoveToLocation(_) => command.kind == crate::game::commands::MOVE_TO_LOCATION,
-                SubAction::ApproachMelee(_) | SubAction::ApproachRanged(_) => {
-                    command.kind == crate::game::commands::MOVE_TO_OBJECT
+            let (copies_command, walk) = match &self.action {
+                SubAction::MoveToLocation(step) => (command.kind == MOVE_TO_LOCATION, Some(&step.walk)),
+                SubAction::ApproachMelee(step) => (command.kind == MOVE_TO_OBJECT, Some(&step.walk)),
+                SubAction::ApproachRanged(step) => (command.kind == MOVE_TO_OBJECT, Some(&step.walk)),
+                SubAction::MoveToMultiLocations(_) | SubAction::UseObject { .. } | SubAction::AttackPrepare(_) => {
+                    (true, None)
                 }
-                SubAction::MoveToMultiLocations(_) | SubAction::UseObject { .. } | SubAction::AttackPrepare(_) => true,
-                SubAction::Use(step) => step.step != UseStep::Turn && record.kind != SUBACTION_ANIMATION,
-                _ => false,
+                SubAction::Use(step) => (step.step != UseStep::Turn && record.kind != SUBACTION_ANIMATION, None),
+                _ => (false, None),
             };
             if self.record.kind == 0 && copies_command {
                 record.data = command.to_saved().data;
+            } else if let SubAction::MoveToLocation(step) = &self.action
+                && copies_command
+            {
+                // Retargeting a loaded walk rejoins the order. Keep unrelated slots from the save.
+                let data = &mut record.data;
+                data.set_flag(FLAG_REGOAL, i32::from(command.flag(FLAG_REGOAL)));
+                if step.place.is_none()
+                    && let Some(&to) = command.vectors.first()
+                {
+                    data.set_vector(0, to);
+                    data.set_vector(1, to);
+                    data.set_flag(FLAG_PLAYER, i32::from(command.flag(FLAG_PLAYER)));
+                    if command.flag(FLAG_PLAYER) {
+                        let delay = crate::game::party::follow::MOVE_DELAY;
+                        data.set_int(delay, command.int(delay));
+                    }
+                }
             }
             // AttackPrepare copies the forced result into Swing and ShotPending.
             if self.record.kind == 0
@@ -320,6 +347,9 @@ impl Entry {
                 record.data.set_int(2, command.int(0));
             }
             self.action.encode_payload(&mut record.data);
+            if let Some(walk) = walk {
+                record.data.set_flag(FLAG_RUN, i32::from(walk.run_requested(command)));
+            }
         }
         out.push(record.for_save());
         if let SubAction::Use(step) = &self.action

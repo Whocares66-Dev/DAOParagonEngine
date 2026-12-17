@@ -43,21 +43,11 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
                 continue;
             };
             walk.place = None;
+            walk.walk.run = None;
             if player {
                 walk.range.0 = distance;
             }
-            if step.record.kind != 0 {
-                let data = &mut step.record.data;
-                data.set_vector(0, spot.position);
-                data.set_vector(1, spot.position);
-                data.set_flag(FLAG_RUN, i32::from(run));
-                data.set_flag(FLAG_PLAYER, i32::from(player));
-                data.set_flag(FLAG_REGOAL, 1);
-                if player {
-                    data.set_int(MOVE_DELAY, delay_ms);
-                    data.set_float(0, distance);
-                }
-            }
+            step.write_payload = true;
             break;
         }
         return;
