@@ -51,11 +51,20 @@ fn scene() -> Option<(App, u32, Entity)> {
             )
                 .chain(),
         );
-    app.world_mut().spawn((LevelRoot, Transform::IDENTITY));
-    let owner = crate::scripting::objects::spawn_drawing(app.world_mut(), hero, Transform::IDENTITY);
-    app.world_mut().spawn((FigureOf(owner), ChildOf(owner)));
+    let owner = draw_level(app.world_mut(), hero);
     app.update();
     Some((app, hero, owner))
+}
+
+fn draw_level(world: &mut World, hero: u32) -> Entity {
+    let root = world.spawn((LevelRoot, Transform::IDENTITY)).id();
+    let owner = crate::scripting::objects::spawn_drawing(
+        world,
+        hero,
+        (crate::world::level::Player, Transform::IDENTITY, ChildOf(root)),
+    );
+    world.spawn((FigureOf(owner), ChildOf(owner)));
+    owner
 }
 
 fn picture(world: &mut World) -> (Entity, &VisualEffect) {
@@ -117,12 +126,14 @@ fn fitted_instant(redraw: bool) {
     remove(&mut app, hero, entity);
 }
 
-/// A creature's drawing can outlive the level. Its effect root is under that
-/// drawing, but its sprite meshes live under the outgoing level.
+/// Returning to the same area keeps the rules objects and rebuilds their drawings.
+/// Each held effect must appear once on the new level.
 #[test]
 fn repeated_level_swaps_rebuild_only_one_picture_per_held_effect() {
     use crate::render::vfx::playing::PartOf;
-    let Some((mut app, hero, owner)) = scene() else { return };
+    let Some((mut app, hero, mut owner)) = scene() else {
+        return;
+    };
     let game = &mut paragon_core::game::Game::bare(rules::rules_mut(app.world_mut()));
     let area = game.world.area(hero).unwrap();
     let attached = spawn_mod_visual_effect(game, hero, ROW, Some(0.0), None, TAG);
@@ -143,10 +154,10 @@ fn repeated_level_swaps_rebuild_only_one_picture_per_held_effect() {
                 .any(|fx| fx.key == Some((area, located)) && fx.anchor.is_some())
         );
         crate::world::transition::despawn_level(world);
-        assert!(world.get_entity(owner).is_ok());
+        assert!(world.get_entity(owner).is_err());
         assert_eq!(pictures.iter(world).count(), 0);
         assert_eq!(world.query::<&PartOf>().iter(world).count(), 0);
-        world.spawn((LevelRoot, Transform::IDENTITY));
+        owner = draw_level(world, hero);
     }
 }
 

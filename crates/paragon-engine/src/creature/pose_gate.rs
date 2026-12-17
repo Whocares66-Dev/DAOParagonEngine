@@ -30,7 +30,6 @@ use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
 use paragon_core::animation::{POSE_GATE_GRACE, pose_gate_step};
 use paragon_core::game::party::PartyData;
-use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::ObjectId;
 use std::collections::VecDeque;
@@ -92,13 +91,12 @@ pub(crate) fn register(app: &mut App) {
 /// Camera occlusion alone only gates the pose, leaving the event clock running.
 fn sync_dormant_animations(
     mut commands: Commands,
-    scene: Query<(Option<&Activity>, Option<&ModelState>)>,
+    scene: Query<&ModelState>,
     creatures: Query<&paragon_core::game::combat::CreatureData>,
     mut players: Query<
         (
             Entity,
             &mut AnimationPlayer,
-            Option<&Visibility>,
             Option<&Draws>,
             Has<crate::conversation::cutscene::Acting>,
             Has<crate::scripting::performer::play_rows::Statue>,
@@ -107,14 +105,11 @@ fn sync_dormant_animations(
         With<ClipSet>,
     >,
 ) {
-    for (entity, mut player, visibility, draws, acting, statue, dormant) in &mut players {
+    for (entity, mut player, draws, acting, statue, dormant) in &mut players {
         let should_be_dormant = !acting
             && draws
                 .and_then(|d| scene.get(d.0).ok())
-                .is_some_and(|(activity, model)| match model {
-                    Some(model) => !model.scene.in_scene(),
-                    None => visibility == Some(&Visibility::Hidden) && !activity.is_some_and(|a| a.active),
-                });
+                .is_some_and(|model| !model.scene.in_scene());
         if should_be_dormant {
             if !dormant {
                 commands.entity(entity).insert(DormantAnimation);
@@ -325,6 +320,7 @@ mod tests {
 
     use bevy::animation::{ActiveAnimation, AnimationClip, AnimationPlugin, AnimationTargetId};
     use bevy::time::TimeUpdateStrategy;
+    use paragon_core::world::state::activity::Activity;
     use std::time::Duration;
 
     /// The frame's dt the tests' app advances by.
