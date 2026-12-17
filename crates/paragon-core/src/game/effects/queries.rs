@@ -16,6 +16,7 @@ use crate::tables::{apr_base, effects};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
 
 /// `CGameEffect::ConsidersHostile` (0x00A653B0): whether an effect of type `kind` counts as hostile, its effects.gda
 /// (table 0x88) `BConsiderHostile` (column hash 0x1F420294) at the type's row not 0, through `GetEffectsTableInt`
@@ -29,15 +30,24 @@ pub fn considers_hostile(data: &dyn Data, kind: i32) -> bool {
 /// 0) with, for a creature, its base flags (0x006A9000: apr_base's `DefaultEffectFlags`, which the appearance entry's
 /// loader reads into +0xA0 at 0x0074842D-0x0074843C): 0 for an area, the module or an object not there.
 pub fn effects_flags(world: &World, data: &dyn Data, object: u32) -> i32 {
-    world
-        .get(object)
-        .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
-        .and(world.effects(object))
-        .map_or(0, |effects| {
-            effects
-                .valid()
-                .fold(default_effect_flags(world, data, object), |f, e| f | e.flags)
-        })
+    let (Some(o), Some(effects)) = (world.get(object), world.effects(object)) else {
+        return 0;
+    };
+    flags_from_parts(data, o.kind, world.model_state(object), effects)
+}
+
+/// GetEffectsFlags for both ECS queries and script calls.
+pub fn flags_from_parts(data: &dyn Data, kind: ObjectType, model: Option<&ModelState>, effects: &EffectList) -> i32 {
+    if matches!(kind, ObjectType::Area | ObjectType::Module) {
+        return 0;
+    }
+    effects.valid().fold(base_flags(data, kind, model), |f, e| f | e.flags)
+}
+
+fn base_flags(data: &dyn Data, kind: ObjectType, model: Option<&ModelState>) -> i32 {
+    model
+        .filter(|_| kind == ObjectType::Creature)
+        .map_or(0, |m| apr_base::default_effect_flags(data, m.appearance))
 }
 
 /// An object's own effect flags, with no effect's among them (`EffectsHolder`'s slot 3, +0xC, which `GetEffectsFlags`
@@ -47,9 +57,7 @@ pub fn effects_flags(world: &World, data: &dyn Data, object: u32) -> i32 {
 pub(crate) fn default_effect_flags(world: &World, data: &dyn Data, object: u32) -> i32 {
     world
         .get(object)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .and(world.model_state(object))
-        .map_or(0, |m| apr_base::default_effect_flags(data, m.appearance))
+        .map_or(0, |o| base_flags(data, o.kind, world.model_state(object)))
 }
 
 /// `CCParty::GetCommonEffectFlags` (0x0062FFC0): the flags every selected creature has, the AND of each one's

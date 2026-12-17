@@ -94,7 +94,6 @@ impl Plugin for WalkPlugin {
                 ),
             )
             // The player's steering gives its orders in the mode's update (`GameModeExplore::Update` 0x00712F90).
-            .init_resource::<crate::movement::steer::SteeringLocals>()
             .add_observer(crate::movement::steer::stop_on_unpause)
             .add_systems(
                 Update,

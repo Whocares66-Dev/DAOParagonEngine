@@ -28,6 +28,7 @@ optional_parts! {
         progress: SubActionProgress,
         pending_death: crate::world::state::death_effect::PendingDeath,
         last_move: crate::game::party::follow::LastMoveOrder,
+        steering: crate::ai::drive::steering::PlayerSteering,
     }
 }
 

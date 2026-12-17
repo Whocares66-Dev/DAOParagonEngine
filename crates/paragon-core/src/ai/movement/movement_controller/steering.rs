@@ -13,8 +13,8 @@ impl<N> MovementController<N> {
     }
 
     /// `PlayerSteering::Reset` (0x00763830, from `CCParty::SetSelection` 0x00636A61 for the creature the selection
-    /// leaves): a creature the keys drive is stopped ([`Self::stop_moving`]), as the keys let go. The camera-turn latch
-    /// it also clears (+0x3C) is the steering's own.
+    /// leaves): a creature the keys drive is stopped ([`Self::stop_moving`]), as the keys let go. Reset clears
+    /// byte +0x3C, leaving the camera-turn latch (+0x3E) and last direction on this creature.
     pub fn reset_steering(&mut self) {
         if self.driven {
             self.stop_moving();
