@@ -441,6 +441,7 @@ mod tests {
                 centre: paragon_core::math::Vec3::new(2.0, 0.0, 0.0),
                 radius: 0.5,
                 room: Some(2),
+                second_room: None,
             };
             let reaching: Vec<_> = lights.scene.figure_points(&in_room_2, None).collect();
             assert_eq!(
@@ -475,6 +476,7 @@ mod tests {
             centre: paragon_core::math::Vec3::new(2.0, 0.0, 0.0),
             radius: 0.5,
             room: Some(2),
+            second_room: None,
         };
         assert_eq!(lights.scene.figure_points(&in_room_2, None).count(), 2);
     }

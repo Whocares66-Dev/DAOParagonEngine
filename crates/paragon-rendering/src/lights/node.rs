@@ -161,7 +161,11 @@ impl SceneLight {
                 colour[2] * self.tint[2],
                 colour[3] * self.tint[3],
             ]),
-            _ if !rooms.passes(self.room, body.room) => 0.0,
+            _ if !rooms.passes(self.room, body.room)
+                && !body.second_room.is_some_and(|room| rooms.passes(self.room, Some(room))) =>
+            {
+                0.0
+            }
             LightKind::Point(point) => point_score_tinted(point, self.tint, self.place, body),
             LightKind::Probe => probe_score(self.place, body.centre),
         }
@@ -176,6 +180,10 @@ pub struct Body {
     pub radius: f32,
     /// None for a body in no room (-1), which every light passes.
     pub room: Option<i32>,
+    /// A placeable spanning two rooms (owner flag 0x100000, ChooseForLevel 0x0046437E).
+    /// Score tries the second room only if the first failed (0x0053D32D). An absent
+    /// second room must never turn a failed first check into an unrestricted one.
+    pub second_room: Option<i32>,
 }
 
 impl Body {
@@ -185,7 +193,12 @@ impl Body {
     /// 0x0054F8C0, over its w) and a radius of 0.
     pub fn of_object(object: &mut ObjectBounds, room: Option<i32>) -> Self {
         let (centre, radius) = object.world_bounding_sphere().unwrap_or((object.place, 0.0));
-        Self { centre, radius, room }
+        Self {
+            centre,
+            radius,
+            room,
+            second_room: None,
+        }
     }
 }
 
@@ -306,9 +319,7 @@ const PROBE_LEAST_DISTANCE: f32 = 1e-5;
 ///   may rank either way);
 /// - any other version scores nothing (the node's stored score, 0 from the constructor, is left as it is).
 ///
-/// A body exactly at the reach's edge is within it. The second room the exe tries where the first fails (0x0053D32D) is
-/// -1 from every caller but a placeable set across two rooms (the owner's flag 0x100000, 0x0046437E), which Paragon's
-/// bodies do not carry: such a placeable is tested by the room it stands in.
+/// A body exactly at the reach's edge is within it. [`SceneLight::score`] checks room membership first.
 pub fn point_score(light: &PointLight, colour: [f32; 4], place: Vec3, body: &Body) -> f32 {
     let reach = light.radius + body.radius;
     let squared = place.distance_squared(body.centre);
@@ -392,6 +403,7 @@ mod tests {
                 centre: Vec3::new(3.0, 4.0, 0.0),
                 radius: 0.0,
                 room: None,
+                second_room: None,
             }
         );
     }

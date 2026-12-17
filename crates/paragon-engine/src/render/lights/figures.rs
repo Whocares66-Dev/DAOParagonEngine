@@ -380,6 +380,7 @@ pub(super) fn light_figures(
                 centre: centre.core(),
                 radius,
                 room,
+                second_room: None,
             }
         };
         bodies.push(FigureBody {

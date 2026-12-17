@@ -136,15 +136,28 @@ impl LevelLights {
     /// What lights an object of that centre and radius (the game's space): the lamps and the probe its first choice
     /// gives it in its room, and the ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of
     /// its place raised by its height; the callers give a metre above the place.
-    pub(super) fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
-        let room = crate::movement::ground::current().map(|g| g.room_at(centre.to_array()));
-        let LevelChoice { lamps, probe, .. } = self.scene.level_choice(LevelBody {
+    pub(super) fn for_object(
+        &self,
+        centre: Vec3,
+        radius: f32,
+        ambient: Vec3,
+        rooms: Option<(i32, i32)>,
+    ) -> ObjectLighting {
+        let (room, second_room) = match rooms {
+            Some((a, b)) if a >= 0 && b >= 0 && a != b => (Some(a), Some(b)),
+            _ => (
+                crate::movement::ground::current().map(|g| g.room_at(centre.to_array())),
+                None,
+            ),
+        };
+        let body = LevelBody {
             centre,
             radius,
             room,
             kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
             owner_prop: false,
-        });
+        };
+        let LevelChoice { lamps, probe, .. } = self.scene.level_choice_with_second_room(body, second_room);
         ObjectLighting {
             lamps,
             figure_roles: Vec::new(),
