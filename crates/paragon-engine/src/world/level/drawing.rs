@@ -174,9 +174,11 @@ impl Drawing<'_, '_, '_, '_> {
             &mut own,
             true,
         );
-        self.commands
-            .entity(entity)
-            .insert(crate::world::doors::PlaceableRest(own.translations));
+        self.commands.entity(entity).insert(placeable_parts(
+            entity,
+            model,
+            crate::world::doors::PlaceableRest(own.translations),
+        ));
         (entity, drawn)
     }
 
@@ -245,6 +247,20 @@ impl Drawing<'_, '_, '_, '_> {
             .insert(DrawnAs(built.appearance.unwrap_or(0)));
         (entity, built)
     }
+}
+
+/// A placeable has a single model. Its effect emitters use that model's physics shapes on
+/// the same animated nodes as its state clips (for example, the body and lid of a chest).
+pub(crate) fn placeable_parts(owner: Entity, model: &str, rest: crate::world::doors::PlaceableRest) -> impl Bundle {
+    (
+        rest,
+        crate::creature::model_parts::PhysicsPart {
+            model: model.to_owned(),
+            scope: owner,
+            order: 0,
+            item: false,
+        },
+    )
 }
 
 /// The first GPU `SceneLights` index of the current level's lamps, shared with models drawn after

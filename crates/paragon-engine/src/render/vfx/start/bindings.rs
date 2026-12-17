@@ -37,8 +37,9 @@ fn bind_shapes(
     children: &Query<&Children>,
     physics: &OwnerParts,
 ) -> Vec<BoundShape> {
-    let mut parts: Vec<&PhysicsPart> = children
-        .iter_descendants(owner)
+    // A placeable carries its one part directly. A figure carries its parts under its body.
+    let mut parts: Vec<&PhysicsPart> = std::iter::once(owner)
+        .chain(children.iter_descendants(owner))
         .filter_map(|e| physics.parts.get(e).ok())
         .filter(|p| p.item == item)
         .collect();
@@ -168,4 +169,37 @@ pub(super) fn is_followed_actor_emitter(item: &paragon_assets::EffectItem) -> bo
     item.emitter
         .as_ref()
         .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == super::FOLLOWED_ACTOR_ATTACHMENT))
+}
+
+/// Loot Shimmer (1147) emits on the owner's shapes. Both pieces of the installed iron chest
+/// allow emitter spawn, and the lid must keep following its own animated node.
+#[test]
+fn placeable_emitter_binds_the_chest_body_and_lid() {
+    use crate::world::doors::PlaceableRest;
+    use crate::world::level::drawing::placeable_parts;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let model = crate::world::area::placeable_model(&install, "genip_chest_iron").unwrap();
+    let bytes = install.read(&format!("{}.mmh", model.to_ascii_lowercase())).unwrap();
+    let mut world = World::new();
+    world.init_resource::<MoveMarkers>();
+    let owner = world.spawn_empty().id();
+    world
+        .entity_mut(owner)
+        .insert(placeable_parts(owner, &model, PlaceableRest(HashMap::new())));
+    for node in paragon_assets::Model::parse(&bytes).unwrap().nodes() {
+        world.spawn((Name::new(node.name), ChildOf(owner)));
+    }
+    let mut state = bevy::ecs::system::SystemState::<(Query<&Children>, OwnerParts)>::new(&mut world);
+    let (children, physics) = state.get_mut(&mut world).unwrap();
+    let shapes = bind_shapes(&install, owner, false, &children, &physics);
+    let mut nodes: Vec<_> = shapes
+        .iter()
+        .map(|s| physics.names.get(s.node).unwrap().as_str().to_ascii_lowercase())
+        .collect();
+    nodes.sort();
+    assert_eq!(nodes, ["body", "lid"]);
+    assert!(bind_shapes(&install, owner, true, &children, &physics).is_empty());
 }
