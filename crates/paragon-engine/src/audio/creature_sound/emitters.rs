@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bevy::camera::primitives::Aabb;
-use bevy::ecs::entity_disabling::Disabled;
+use bevy::ecs::{entity_disabling::Disabled, query::Allow};
 use bevy::prelude::*;
 use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
 use paragon_core::audio::movement_sound_state::EmitterReverb;
@@ -16,7 +16,7 @@ use crate::audio::mixer::{Mixer, VoiceId};
 use crate::coords::to_game;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::objects::Drawing;
+use crate::scripting::objects::{Drawing, Drawings};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 
@@ -60,6 +60,14 @@ impl CreatureEmitter {
     /// `PlayOnEmitter` started on it.
     fn held_by_body(&self) -> impl Iterator<Item = VoiceId> + '_ {
         self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
+    }
+
+    fn stop_all(&mut self, mixer: &mut Mixer) {
+        for id in self.held_by_body().chain(self.weapon.iter().copied()) {
+            mixer.stop_event(id, false);
+        }
+        self.body.clear();
+        self.weapon.clear();
     }
 
     /// Whether either emitter currently holds at least one live voice in the mixer.
@@ -108,14 +116,28 @@ pub(crate) fn stop_all_sounds(
 ) {
     for StopAllSounds(entity) in stops.read() {
         if let Ok(mut voice) = voices.get_mut(*entity) {
-            for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
-                mixer.stop_event(id, false);
-            }
-            voice.body.clear();
-            voice.weapon.clear();
+            voice.stop_all(&mut mixer);
         }
     }
 }
+
+/// ~CCCreature stops both emitters (0x006BB3BD, 0x006BB3C8) while the object still owns them.
+/// A redraw alone leaves the creature alive, so observe the object rather than the drawing.
+pub(super) fn stop_destroyed_creature(
+    despawn: On<Despawn<Drawings>>,
+    objects: Query<&Drawings, Allow<Disabled>>,
+    mut voices: Query<&mut CreatureEmitter, Allow<Disabled>>,
+    mut mixer: ResMut<Mixer>,
+) {
+    if let Ok(drawings) = objects.get(despawn.entity) {
+        for drawing in drawings.iter() {
+            if let Ok(mut voice) = voices.get_mut(drawing) {
+                voice.stop_all(&mut mixer);
+            }
+        }
+    }
+}
+
 /// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the
 /// exe's box is the model's cached static one (`Object::GetWorldBoundingBoxCorners` 0x00543010 reads the box fields it
 /// holds), so a node an animation moves later does not move it.

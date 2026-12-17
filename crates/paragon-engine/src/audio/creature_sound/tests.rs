@@ -283,6 +283,38 @@ fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
     assert_eq!(app.world().get::<CreatureEmitter>(b).unwrap().body, vec![other]);
 }
 
+#[test]
+fn destroying_a_creature_stops_its_emitters_but_redrawing_it_does_not() {
+    use crate::scripting::Draws;
+
+    let mut mixer = test_mixer();
+    let mut voice = CreatureEmitter::default();
+    let [body, weapon, foot, foley, other] = hold_four(&mut mixer, &mut voice);
+    let mut app = App::new();
+    app.insert_resource(mixer)
+        .add_observer(emitters::stop_destroyed_creature);
+    let world = app.world_mut();
+    let creature = world.spawn_empty().id();
+    let drawing = world
+        .spawn((
+            Draws(creature),
+            CreatureEmitter {
+                body: vec![other],
+                ..default()
+            },
+        ))
+        .id();
+    world.despawn(drawing);
+    assert!(!world.resource::<Mixer>().is_stopping(other));
+    world.spawn((Draws(creature), voice));
+    world.despawn(creature);
+    let mixer = world.resource::<Mixer>();
+    for v in [body, weapon, foot, foley] {
+        assert!(mixer.is_stopping(v), "{v}");
+    }
+    assert!(!mixer.is_stopping(other));
+}
+
 /// `SoundEmitter::SetReverbPresetName` (0x005B76B0, CALL 0x005B76F5): every sound the emitters hold is given the
 /// name, the body's movement slots and the weapon's sounds with the body's own; another creature's sounds are not.
 #[test]
