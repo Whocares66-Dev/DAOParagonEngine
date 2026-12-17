@@ -207,7 +207,7 @@ pub(super) fn new_game_due(
 
 /// The creation screen's voice list's first set for the race and gender, which the list gives the paper creature as it
 /// is made with none chosen (chargen.gfx, AppearanceSoundSetScene.as's `SoundSetList_mc` init: the rows of
-/// `playersoundsets`, m2da 212, from index 1 whose `Gender` and `Race` are the page's, the first one's `SoundSet`): the
+/// `playersoundsets`, m2da 212, from index 1 whose `Gender` and `Race` are the page's, the first usable `SoundSet`): the
 /// remote control's creation's set where it names none, and `PARAGON_NEW_GAME`'s. Empty where the table has none.
 pub(crate) fn first_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) -> String {
     sound_sets(install, race, gender).into_iter().next().unwrap_or_default()
@@ -230,14 +230,15 @@ pub(crate) fn sound_sets(install: &paragon_assets::Index, race: i32, gender: i32
     rows.into_iter()
         .skip(1)
         .filter(|&row| number(row, "Gender") == Some(gender) && number(row, "Race") == Some(race))
-        .filter_map(|row| {
-            install
-                .worksheet_cell(PLAYER_SOUNDSETS, row, "SoundSet")
-                .ok()?
-                .text()
-                .map(str::to_owned)
-        })
+        .filter_map(|row| install.worksheet_cell(PLAYER_SOUNDSETS, row, "SoundSet").ok())
+        .filter_map(sound_set_name)
         .collect()
+}
+
+// A null GDA string reads as empty. The creation message takes one resource name.
+fn sound_set_name(cell: paragon_assets::Cell) -> Option<String> {
+    cell.into_text()
+        .filter(|name| !name.is_empty() && !name.contains(char::is_whitespace))
 }
 
 /// Make the hero from PARAGON_NEW_GAME and run the origin's scripts.
@@ -698,6 +699,20 @@ pub(crate) mod chargen_tests {
             assert_eq!(h.party, [world.hero()], "{}", at("party"));
             assert_eq!(h.appearance, o.appearance, "{}", at("appearance"));
         }
+    }
+
+    #[test]
+    fn voice_choices_skip_unusable_cells_in_table_order() {
+        use paragon_assets::Cell::{Number, Text};
+        let rows = [
+            Text(String::new()),
+            Number(0.0),
+            Text("bad name".into()),
+            Text("mod_z".into()),
+            Text("mod_a".into()),
+        ];
+        let voices: Vec<_> = rows.into_iter().filter_map(sound_set_name).collect();
+        assert_eq!(voices, ["mod_z", "mod_a"]);
     }
 
     #[test]
