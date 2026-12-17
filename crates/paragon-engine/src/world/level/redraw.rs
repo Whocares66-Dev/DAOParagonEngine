@@ -43,10 +43,12 @@ pub fn redraw_changed(
 #[derive(Component)]
 pub struct DrawnWorn(Option<i32>);
 
-/// Sorted by slot. A shield can change its heraldry without changing its item ID or slot.
-/// Assembly reads the low byte of the heraldry row and ignores items without a template.
+/// The same item can be recoloured without changing slots or IDs. Holdings is
+/// already sorted by slot. Stack counts do not affect the model.
+type WornSlot = (i32, u32, Option<(i32, u8)>);
+
 #[derive(Component, PartialEq, Eq, Debug)]
-pub struct DrawnEquipped(Vec<(i32, u32, Option<u8>)>);
+pub struct DrawnEquipped(Vec<WornSlot>);
 
 /// What an area's creature wore when its template's read had equipped it, for a figure drawn from that template alone
 /// before the creature was made, or when a save (or the save tree of an area left before) restored it, for a figure
@@ -194,18 +196,17 @@ pub fn redraw_worn(
         let was = drawn.and_then(|d| d.0);
         let mut preserve = false;
         let equipment_changed = if needs_snapshot || holdings_changed {
-            let mut equipped_now: Vec<_> = worn
+            let equipped_now: Vec<_> = worn
                 .equipped
                 .iter()
                 .map(|(&slot, &id)| {
-                    let heraldry = table
+                    let colours = table
                         .entity(id)
                         .and_then(|entity| items.get(entity).ok())
-                        .and_then(|(_, item)| (item.heraldry >= 0).then_some(item.heraldry as u8));
-                    (slot, id, heraldry)
+                        .map(|(_, item)| (item.material, item.heraldry as u8));
+                    (slot, id, colours)
                 })
                 .collect();
-            equipped_now.sort_unstable();
             let snapshot = DrawnEquipped(equipped_now);
             let diff = prev_equipped.is_some_and(|prev| *prev != snapshot);
             preserve = now == was
@@ -540,12 +541,30 @@ mod redraw_worn_tests {
     const DRAWN: i32 = 1;
 
     /// The equipped snapshot a drawn creature's figure was last seen with, none before its first frame.
-    fn equipped(app: &App, entity: Entity) -> Option<&[(i32, u32, Option<u8>)]> {
+    fn equipped(app: &App, entity: Entity) -> Option<&[super::WornSlot]> {
         app.world().get::<DrawnEquipped>(entity).map(|worn| worn.0.as_slice())
     }
 
     #[test]
     fn same_item_heraldry_redresses_npc_once() {
+        use paragon_core::scripting::commands::names::SET_ITEM_HERALDRY;
+
+        check_shield_change(SET_ITEM_HERALDRY, 2, |shield| {
+            assert_eq!(shield.heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
+        });
+    }
+
+    /// SetItemMaterialType reloads the worn slot (0x00756629) even if the shield and heraldry stay the same.
+    #[test]
+    fn same_item_material_redresses_npc_once() {
+        use paragon_core::scripting::commands::names::SET_ITEM_MATERIAL_TYPE;
+
+        check_shield_change(SET_ITEM_MATERIAL_TYPE, 51, |shield| {
+            assert_eq!(shield.tint.as_deref(), Some("T3_SHD_HST.tnt"));
+        });
+    }
+
+    fn check_shield_change(command: u16, value: i32, check: impl FnOnce(&crate::creature::character::WeaponPart)) {
         use crate::scripting::{install_data::with_install_data, rules::rules_mut};
         use paragon_core::game::items::{ItemData, ItemTemplate, SLOT_OFFHAND};
         use paragon_core::scripting::{
@@ -578,28 +597,36 @@ mod redraw_worn_tests {
         app.update();
         assert!(app.world().get::<Redress>(entity).is_none());
         let script = std::sync::Arc::new(Script::assemble(
-            "heraldry",
+            "change_shield",
             vec![
-                Op::Const(Value::Int(2)),
+                Op::Const(Value::Int(value)),
                 Op::Const(Value::Object(shield)),
-                Op::Action {
-                    command: SET_ITEM_HERALDRY,
-                    args: 2,
-                },
+                Op::Action { command, args: 2 },
                 Op::Retn,
             ],
         ));
+        let expected = if command == SET_ITEM_HERALDRY {
+            (50, value)
+        } else {
+            (value, 1)
+        };
         with_install_data(rules_mut(app.world_mut()), &install, |f| {
             let mut vm = Machine::default();
             vm.caller = npc;
             vm.run(&script, f).unwrap();
-            assert_eq!(f.game.world.item(shield).unwrap().heraldry, 2);
+            let item = f.game.world.item(shield).unwrap();
+            assert_eq!((item.material, item.heraldry), expected);
         });
         app.update();
-        let look = &app.world().get::<Redress>(entity).expect("same shield, new heraldry").0;
-        assert_eq!(look.equipment[0].heraldry, 2);
+        let look = &app
+            .world()
+            .get::<Redress>(entity)
+            .expect("same shield, changed appearance")
+            .0;
+        let worn = &look.equipment[0];
+        assert_eq!((worn.material, worn.heraldry), expected);
         let parts = crate::creature::character::assemble_look(&install, look, None).unwrap();
-        assert_eq!(parts.weapons[0].heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
+        check(&parts.weapons[0]);
         app.world_mut().entity_mut(entity).remove::<Redress>();
         app.update();
         assert!(app.world().get::<Redress>(entity).is_none());
