@@ -210,6 +210,18 @@ class KitTests(unittest.TestCase):
             game.run_dialogue()
         self.assertEqual(game.choose.call_count, 6)
 
+    @patch.object(kit.time, "sleep")
+    def test_chargen_waits_for_the_creation_movie_then_refuses_other_errors(self, _):
+        game = self.game
+        early = kit.PlaythroughError("chargen failed (the creation movie has not begun creation yet)")
+        game.rpc = Mock(side_effect=[early, early, {"id": 1, "messages": []}])
+        self.assertEqual(game.chargen(race=2, gender=2, preset=1), {"id": 1, "messages": []})
+        self.assertEqual(game.rpc.call_args_list, [call("chargen", race=2, gender=2, preset=1)] * 3)
+        game.rpc = Mock(side_effect=kit.PlaythroughError("chargen failed (character creation is not open)"))
+        with self.assertRaisesRegex(kit.PlaythroughError, "not open"):
+            game.chargen()
+        game.rpc.assert_called_once_with("chargen")
+
     def test_first_levelup_opens_training_screen_before_spending(self):
         game = self.game
         game.journal = Mock(return_value={"party": [{"id": 3, "class": 2, "can_level_up": True}]})

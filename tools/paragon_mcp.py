@@ -676,14 +676,17 @@ TOOLS = {
     ),
     "paragon_chargen": (
         forward("paragon/chargen"),
-        "Make the hero as character creation does: race (1 dwarf, 2 elf, 3 human), gender (1, 2), class (1 "
-        "warrior, 2 mage, 3 rogue), background (1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble), name, "
-        "soundSet, attributes [[property, points]], abilities [id]. The origin's area loads after.",
+        "Create a hero in the open creation screen (requires GUI and paragon_campaign). "
+        "Choose race (1 dwarf, 2 elf, 3 human), gender (1 male, 2 female), class (1 warrior, 2 mage, 3 rogue), "
+        "background (1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble), preset (zero-based head index for that "
+        "race and gender), name and soundSet. Supply attributes [[property, points]] or abilities [id] for "
+        "advanced creation, or omit both for Quick Play. Returns the hero and the messages sent.",
         {
-            "race": "number",
-            "gender": "number",
-            "class": "number",
-            "background": "number",
+            "race": "integer",
+            "gender": "integer",
+            "class": "integer",
+            "background": "integer",
+            "preset": "integer",
             "name": "string",
             "soundSet": "string",
             "attributes": "array",

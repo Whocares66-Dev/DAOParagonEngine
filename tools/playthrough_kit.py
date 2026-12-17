@@ -126,6 +126,17 @@ class ParagonClient:
         except RuntimeError as exc:
             raise PlaythroughError(f"{method} failed ({exc})") from exc
 
+    def chargen(self, *, timeout=30, **params):
+        """Make the hero at the open creation screen, asking again while its movie has not begun."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return self.rpc("chargen", **params)
+            except PlaythroughError as exc:
+                if "has not begun" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.2)
+
     def pin(self, pin=None, *, travel=False, **params):
         """Travel dispatches the active primary pin's click while the map is open."""
         if pin is not None:

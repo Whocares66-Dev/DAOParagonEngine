@@ -36,7 +36,7 @@ pub(crate) fn request_module(
 }
 
 /// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
-/// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
+/// GUICharGen sends each to the module as the CHARGEN_* events).
 #[derive(Resource, Default)]
 pub(crate) struct CharGenState {
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
@@ -71,6 +71,39 @@ pub(crate) struct CharGenState {
     /// The review page's Save has come (`CharGenSaveInfo`, 0x007371C0) and is not answered yet: the portraits' studio,
     /// which has the game's hero folder and the paperdoll's pictures, answers it (portrait.rs's `creation_files`).
     pub(crate) save_info_due: bool,
+    /// The creation movie has begun creation (its `CharGenStart <creature> 0`, CharGen.as `StartScene`, handled) since
+    /// the screen opened: its pages take choices from here on. The remote control's creation waits for it
+    /// (`remote_hooks::create_hero`), so a choice is not undone by the start's `Chargen_InitializeCharacter`.
+    pub(crate) movie_started: bool,
+    /// Preserve the first handler failure for the remote caller draining these messages.
+    pub(super) dispatch_error: Option<String>,
+}
+
+impl CharGenState {
+    fn report_error(&mut self, message: String) {
+        warn!("character creation: {message}");
+        self.dispatch_error.get_or_insert(message);
+    }
+
+    fn ensure_morph_config(&mut self, install: &paragon_assets::Index) {
+        self.morph_config.get_or_insert_with(|| {
+            // Load (0x00802290) makes the lists even if the file is missing.
+            let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
+                warn!("character creation: chargenmorphcfg.xml: {e}");
+                Vec::new()
+            });
+            paragon_assets::MorphConfig::load(&bytes)
+        });
+    }
+
+    #[cfg(any(feature = "remote", test))]
+    pub(super) fn preset_count(&mut self, install: &paragon_assets::Index, race: i32, gender: i32) -> usize {
+        self.ensure_morph_config(install);
+        let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
+        self.morph_config
+            .as_ref()
+            .map_or(0, |config| config.list("heads", rg).len())
+    }
 }
 
 /// The front end's and character creation's messages. True where it was one.

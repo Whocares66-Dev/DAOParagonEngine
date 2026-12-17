@@ -21,7 +21,7 @@ pub use tattoos::{
 };
 pub use view::{AppearanceView, GROUPS, Slider, count, get, groups};
 
-pub(super) use sliders::slider_value_path;
+pub use sliders::slider_value_path;
 
 #[cfg(test)]
 mod tests;

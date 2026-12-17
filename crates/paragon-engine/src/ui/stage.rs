@@ -270,23 +270,27 @@ fn open_creation(
     let hero = hero.0;
     let install = install.0.clone();
     // Loading equipment creates rules objects, and the start script can change the hero before keep_figure.
-    commands.queue(move |world: &mut World| {
-        dress_as_default_player(paragon_core::world::World::from_ecs_mut(world), &install, hero);
-        let started = rules::with_scripts(world, |rules, install, cache, talks| {
-            crate::scripting::chargen::chargen_event(
-                rules,
-                install,
-                cache,
-                talks,
-                paragon_core::game_modes::chargen::CHARGEN_START,
-                vec![0],
-                Vec::new(),
-            )
-        });
-        if let Some(Err(e)) = started {
-            warn!("character creation: {e}");
-        }
+    commands.queue(move |world: &mut World| start_creation(world, &install, hero));
+}
+
+/// Creation's opening on the rules' world, as [`open_creation`] has it run when the screen opens: the hero dressed as
+/// default_player and CHARGEN_START raised.
+pub(crate) fn start_creation(world: &mut World, install: &paragon_assets::Index, hero: u32) {
+    dress_as_default_player(paragon_core::world::World::from_ecs_mut(world), install, hero);
+    let started = rules::with_scripts(world, |rules, install, cache, talks| {
+        crate::scripting::chargen::chargen_event(
+            rules,
+            install,
+            cache,
+            talks,
+            paragon_core::game_modes::chargen::CHARGEN_START,
+            vec![0],
+            Vec::new(),
+        )
     });
+    if let Some(Err(e)) = started {
+        warn!("character creation: {e}");
+    }
 }
 
 /// The figure as the hero's looks stand while creation is up ([`open_creation`] has said so this frame): made when they

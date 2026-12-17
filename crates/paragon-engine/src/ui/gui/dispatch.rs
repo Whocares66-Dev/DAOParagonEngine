@@ -242,6 +242,20 @@ pub(super) fn actions(messages: Option<Res<Messages>>, ready: Option<DispatchRea
     }
 }
 
+/// The posted messages delivered now, by the frame's own drain ([`actions`]' system): for the remote control's
+/// creation, which posts the creation movie's messages and needs each handled before it posts the next
+/// (`remote_hooks::create_hero`).
+#[cfg(any(feature = "remote", test))]
+pub(super) fn deliver_posted(world: &mut World) -> Result<(), String> {
+    world
+        .run_system_cached(deliver_actions)
+        .map_err(|e| format!("gui: posted messages not delivered: {e}"))?;
+    if let Some(error) = world.resource_mut::<CharGenState>().dispatch_error.take() {
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSet<String>>) {
     let messages = world.resource::<Messages>();
     if messages.0.lock().unwrap().is_empty() {

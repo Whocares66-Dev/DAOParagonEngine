@@ -90,14 +90,7 @@ pub(super) fn build_sliders(
     if looks.race == 0 {
         return;
     }
-    if state.morph_config.is_none() {
-        // `Load` (0x00802290) makes the lists whether or not the file is found: with none, each only its empty entry.
-        let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
-            warn!("character creation: chargenmorphcfg.xml: {e}");
-            Vec::new()
-        });
-        state.morph_config = Some(paragon_assets::MorphConfig::load(&bytes));
-    }
+    state.ensure_morph_config(install);
     let Some(config) = &state.morph_config else { return };
     let Looks {
         race,
@@ -204,6 +197,17 @@ pub(super) fn make_appearance_head(
     make_appearance_head_with(state, looks, t, install, talks, morphs, crate::ui::appearance::compose)
 }
 
+impl CharGenState {
+    /// A failed composition leaves the last usable preview on screen. Never save that
+    /// preview as the result of the failed slider change.
+    pub(super) fn head_for_commit(&self, morphs: &crate::creature::character::HeroMorphs) -> Option<Vec<u8>> {
+        if self.last_head_error.is_some() {
+            return None;
+        }
+        morphs.made_head_file().filter(|file| !file.is_empty())
+    }
+}
+
 fn make_appearance_head_with(
     state: &mut CharGenState,
     looks: Looks,
@@ -235,6 +239,8 @@ fn make_appearance_head_with(
     }
     let key = (looks, state.preset_at, now);
     if state.head_made.as_ref() == Some(&key) && morphs.made_head().is_some() {
+        // The player may have returned to the previous selection after a failed edit.
+        state.last_head_error = None;
         return false;
     }
     let Some(config) = &state.morph_config else {
@@ -521,6 +527,7 @@ mod tests {
         assert_eq!(morphs.made_head().as_deref(), Some(first_head.as_str()));
         assert_eq!(state.head_made, Some((looks, 0.0, Vec::new())));
 
+        assert!(state.head_for_commit(&morphs).is_none());
         // 3. Preset becomes readable again: retrying WITHOUT moving any slider succeeds and updates the head.
         state.preset = empty_mop_preset();
         make_appearance_head_with(
@@ -534,6 +541,7 @@ mod tests {
         );
         let second_head = morphs.made_head().expect("retried head composed");
         assert_ne!(second_head, first_head);
+        assert_eq!(state.head_for_commit(&morphs), Some(vec![1, 2, 3]));
         assert_eq!(state.head_made, Some((looks, 0.0, vec![(0x05, 0.5)])));
         assert!(state.last_head_error.is_none());
 

@@ -1,7 +1,7 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
-//! script commands sent, a placeable used, the hero made.
+//! script commands sent, a placeable used.
 
-use crate::remote::inspection::{object_component, object_component_mut, object_json};
+use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
@@ -408,41 +408,6 @@ pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         RulesWorld::from_ecs_mut(world).set_paused(asked, false);
     }
     Ok(json!({ "paused": world.resource::<WorldClock>().paused() }))
-}
-
-/// Makes the hero as character creation does: `race` (1 dwarf, 2 elf, 3 human), `gender` (1 male, 2
-/// female), `class` (1 warrior, 2 wizard, 3 rogue), `background` (1 Dalish, 2 commoner, 3 city, 4
-/// magi, 5 noble), `name`, `soundSet`, `attributes` [[property, points], ...], `abilities` [id, ...].
-/// Answers what the scripts logged and the hero after.
-pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let int = |name: &str, default: i32| param_i64(params.as_ref(), name).map_or(default, |v| v as i32);
-    let c = paragon_core::game_modes::chargen::Chargen {
-        gender: int("gender", 1),
-        race: int("race", 3),
-        class: int("class", 2),
-        background: int("background", 4),
-        sound_set: param_str(params.as_ref(), "soundSet").unwrap_or("").to_owned(),
-        attributes: param_attributes(params.as_ref()),
-        abilities: param_ints(params.as_ref(), "abilities"),
-        name: param_str(params.as_ref(), "name").unwrap_or("").to_owned(),
-        exit: None,
-    };
-    let log = scripts(world, |rules, install, cache, talks| {
-        crate::scripting::chargen::make_character(rules, install, cache, talks, &c)
-    })?;
-    let log = log.map_err(bad)?;
-    // Remote creation can also finish a campaign started with the actual creation screen open.
-    #[cfg(feature = "gui")]
-    if let Some(shared) = world.get_resource::<crate::ui::gui::SharedTree>() {
-        let mut tree = shared.lock();
-        if tree.close_creation() {
-            tree.chargen_creature = None;
-        }
-    }
-    let hero = world.resource::<ActiveHero>().0;
-    let mut answer = object_json(world, hero);
-    answer["log"] = json!(log);
-    Ok(answer)
 }
 
 /// The integer entries of a JSON array, ignoring malformed entries.

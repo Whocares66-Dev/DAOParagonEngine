@@ -10,6 +10,12 @@ use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowEvent};
 use paragon_gui::player::{ExternalValue, Gui};
 
+// The remote control's creation (remote.rs's `paragon/chargen`) and the tests'.
+#[cfg(any(feature = "remote", test))]
+mod creation;
+#[cfg(feature = "remote")]
+pub(crate) use creation::create_hero;
+
 /// What the remote control gives the movies in place of a person at the window (paragon/gui).
 #[derive(Resource, Default)]
 pub struct GuiInput {

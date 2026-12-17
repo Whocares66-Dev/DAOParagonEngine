@@ -205,26 +205,31 @@ pub(super) fn new_game_due(
     settings.is_some_and(|s| s.startup.new_game.is_some())
 }
 
-/// First player sound set matching `(race, gender)` in `playersoundsets` (worksheet 212), for `PARAGON_NEW_GAME` when
-/// no sound set is named explicitly.
-fn default_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) -> String {
+/// The creation screen's voice list's first set for the race and gender, which the list gives the paper creature as it
+/// is made with none chosen (chargen.gfx, AppearanceSoundSetScene.as's `SoundSetList_mc` init: the rows of
+/// `playersoundsets`, m2da 212, from index 1 whose `Gender` and `Race` are the page's, the first one's `SoundSet`): the
+/// remote control's creation's set where it names none, and `PARAGON_NEW_GAME`'s. Empty where the table has none.
+pub(crate) fn first_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) -> String {
     use paragon_data::tables::Tables;
     const PLAYER_SOUNDSETS: i32 = 212;
     let Ok(rows) = install.worksheet_rows(PLAYER_SOUNDSETS) else {
         return String::new();
     };
+    let number = |row, column| {
+        install
+            .worksheet_cell(PLAYER_SOUNDSETS, row, column)
+            .ok()?
+            .number()
+            .map(|n| n as i32)
+    };
     rows.into_iter()
-        .find_map(|row| {
-            let r = install.worksheet_cell(PLAYER_SOUNDSETS, row, "Race").ok()?.number()? as i32;
-            let g = install.worksheet_cell(PLAYER_SOUNDSETS, row, "Gender").ok()?.number()? as i32;
-            if r != race || g != gender {
-                return None;
-            }
+        .skip(1)
+        .find(|&row| number(row, "Gender") == Some(gender) && number(row, "Race") == Some(race))
+        .and_then(|row| {
             install
                 .worksheet_cell(PLAYER_SOUNDSETS, row, "SoundSet")
                 .ok()?
                 .text()
-                .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         })
         .unwrap_or_default()
@@ -246,7 +251,7 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     let explicit_sound_set = parts.next().map_or_else(String::new, str::to_owned);
     match rules::with_scripts(world, |rules, install, cache, talks| {
         let sound_set = if explicit_sound_set.is_empty() {
-            default_sound_set(install, race, gender)
+            first_sound_set(install, race, gender)
         } else {
             explicit_sound_set
         };
@@ -317,7 +322,7 @@ pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
 }
 
 #[cfg(test)]
-mod chargen_tests {
+pub(crate) mod chargen_tests {
     use super::*;
     use crate::scripting::install_data::InstallData;
     use crate::scripting::{InstallScripts, world_of_campaign};
@@ -325,7 +330,7 @@ mod chargen_tests {
     use crate::test_support::game;
 
     /// The hero a creation makes, its world kept.
-    fn made(c: &Chargen) -> Option<(World, std::sync::Arc<paragon_assets::Index>)> {
+    pub(crate) fn made(c: &Chargen) -> Option<(World, std::sync::Arc<paragon_assets::Index>)> {
         let game = game()?;
         let install = crate::test_support::install()?;
         let mut world = world_of_campaign(&game, &install);
@@ -338,15 +343,19 @@ mod chargen_tests {
             cache: cache.clone(),
         }));
         make_character(&mut world, &install, &cache, None, c).expect("made");
-        // What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
-        // origin's area), delivered as the frame's dispatcher does.
+        deliver_queued(&mut world, &install, &cache);
+        Some((world, install))
+    }
+
+    /// What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
+    /// origin's area), delivered as the frame's dispatcher does.
+    pub(crate) fn deliver_queued(world: &mut World, install: &paragon_assets::Index, cache: &ScriptCache) {
         let mut scripts = InstallScripts {
-            install: &install,
+            install,
             cache: &cache.0,
         };
-        let data = InstallData::new(&install, None);
-        paragon_core::scripting::events::dispatch(&mut world, &mut scripts, &data);
-        Some((world, install))
+        let data = InstallData::new(install, None);
+        paragon_core::scripting::events::dispatch(world, &mut scripts, &data);
     }
 
     fn base(world: &World, property: i32) -> f32 {
@@ -359,7 +368,7 @@ mod chargen_tests {
 
     /// What a made hero is, to compare.
     #[derive(Debug, PartialEq)]
-    struct Hero {
+    pub(crate) struct Hero {
         attributes: [f32; 6],
         health: f32,
         mana: f32,
@@ -381,7 +390,7 @@ mod chargen_tests {
         appearance: i32,
     }
 
-    fn hero_of(world: &World) -> Hero {
+    pub(crate) fn hero_of(world: &World) -> Hero {
         let w = world;
         let hero = w.hero();
         let o = w.get(hero).unwrap();
@@ -683,13 +692,13 @@ mod chargen_tests {
     }
 
     #[test]
-    fn default_sound_set_resolves_for_every_playable_race_and_gender() {
+    fn first_sound_set_resolves_for_every_playable_race_and_gender() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
         for race in 1..=3 {
             for gender in 1..=2 {
-                let set = default_sound_set(&install, race, gender);
+                let set = first_sound_set(&install, race, gender);
                 assert!(
                     set.to_ascii_lowercase().starts_with("ss_pc_"),
                     "race {race} gender {gender}: {set:?}"
@@ -779,7 +788,7 @@ mod chargen_tests {
         assert_eq!(arrival.waypoint, "");
     }
 
-    fn chargen(
+    pub(crate) fn chargen(
         race: i32,
         gender: i32,
         class: i32,

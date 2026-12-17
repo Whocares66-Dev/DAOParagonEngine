@@ -319,8 +319,9 @@ fn write_slider_value_path(at: usize, buffer: &mut [u8; SLIDER_PATH_CAPACITY]) -
     std::str::from_utf8(&path.into_inner()[..len]).expect("slider path is ASCII")
 }
 
-/// Tree path of appearance slider `at`'s written value.
-pub(in crate::gui::panels) fn slider_value_path(at: usize) -> String {
+/// Tree path of appearance slider `at`'s written value: where the movie writes a slider it moves
+/// (AppearanceSoundSetScene.as `MakeSliderChangedFunc`, `SetValue <attribute>.Value`).
+pub fn slider_value_path(at: usize) -> String {
     write_slider_value_path(at, &mut [0; SLIDER_PATH_CAPACITY]).to_owned()
 }
 

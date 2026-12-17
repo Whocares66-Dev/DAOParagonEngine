@@ -36,7 +36,7 @@ pub(super) fn select(
                 if let Err(e) =
                     crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
                 {
-                    warn!("character creation: event {kind}: {e}");
+                    state.report_error(format!("event {kind}: {e}"));
                 }
             }
             // `RebuildPaperCreature` (0x007356F0, core's `rebuild_paper_creature`): the screen's creature is the
@@ -180,6 +180,7 @@ pub(super) fn event_message(
             let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             drop(tree);
+            state.movie_started |= mode == 0;
             for step in paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_start_message(
                 world, creature, mode, true,
             ) {
@@ -188,7 +189,7 @@ pub(super) fn event_message(
                     if let Err(e) =
                         crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
                     {
-                        warn!("character creation: event 44: {e}");
+                        state.report_error(format!("event 44: {e}"));
                     }
                 }
             }
@@ -204,7 +205,7 @@ pub(super) fn event_message(
             let event = assign.handle_message(module);
             let kind = event.kind;
             if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
-                warn!("character creation: event {kind}: {e}");
+                state.report_error(format!("event {kind}: {e}"));
             }
         }
         // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60, `AssignAbility::handle_message`):
@@ -221,7 +222,7 @@ pub(super) fn event_message(
             };
             let kind = event.kind;
             if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, event, None) {
-                warn!("character creation: event {kind}: {e}");
+                state.report_error(format!("event {kind}: {e}"));
             }
         }
         // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10,
@@ -242,7 +243,7 @@ pub(super) fn event_message(
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::DeliverNow(event) => {
                         let (kind, module) = (event.kind, event.creator);
                         if let Err(e) = crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None) {
-                            warn!("character creation: event {kind}: {e}");
+                            state.report_error(format!("event {kind}: {e}"));
                         }
                     }
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar => {}
@@ -261,12 +262,14 @@ pub(super) fn event_message(
                                 hero.is_some(),
                                 || {
                                     make_appearance_head(state, looks, &mut shared.lock(), install, talks, &mut morphs);
-                                    morphs.made_head_file()
+                                    state.head_for_commit(&morphs)
                                 },
                                 Some(&mut saved),
                                 hero,
                             ) {
                                 morphs.set_saved_morph(saved);
+} else {
+ state.report_error("could not commit the selected head".to_owned());
                             }
                         });
                         world.ecs_mut().insert_resource(morphs);
@@ -295,7 +298,7 @@ pub(super) fn event_message(
                         if let Err(e) =
                             crate::scripting::event_now_with(world, install, cache, Some(talks), module, *event, None)
                         {
-                            warn!("character creation: event 49: {e}");
+                            state.report_error(format!("event 49: {e}"));
                         }
                     }
                     SelectNameStep::SetHero(hero) => {
@@ -333,7 +336,7 @@ pub(super) fn event_message(
             if let Err(e) =
                 crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host)
             {
-                warn!("front end: {e}");
+                state.report_error(format!("end: {e}"));
             }
             state.character_portrait_due |= portrait_due;
             state.hero_stats_due |= stats_due;
