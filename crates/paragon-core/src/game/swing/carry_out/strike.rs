@@ -273,15 +273,21 @@ pub(super) fn melee_swing(
     // 0x006A8F47).
     if seconds > 0.0 {
         let tables = f.tables;
-        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f.world, object, |world| {
-            crate::game::combat::attack::swing::swing_lunge(
-                world,
-                tables,
-                object,
-                target,
-                crate::game::combat::melee_ring::RingFit::WalkGrid,
-            )
-        })?;
+        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(
+            f.world,
+            tables,
+            object,
+            host.stamps_soft(),
+            |world| {
+                crate::game::combat::attack::swing::swing_lunge(
+                    world,
+                    tables,
+                    object,
+                    target,
+                    crate::game::combat::melee_ring::RingFit::WalkGrid,
+                )
+            },
+        )?;
         if let Some(to) = lunge {
             host.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
         }

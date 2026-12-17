@@ -66,11 +66,8 @@ impl CreatureStamp {
     /// still. The stamp is written by `MovementPath::SetObstacle` (0x00A629F0, [`WalkGrid::place_creature`]), which
     /// lifts the old one first; its owner, the creature's area (`+0x254`), is the grid it is placed on.
     ///
-    /// Left: the callers that lift a stamp about a search and call this to put it back (`CCObject::RequestPath`
-    /// 0x0073EA80, `CCCreature::MeleeRingSpot` 0x006A8EE0, `CSSubActionHandler::ChooseAwayGoal` 0x007A5450) write the
-    /// lifted stamp again as it was ([`WalkGrid::with_lifted`]), where the exe's is made anew from the state then: a
-    /// stamp left soft by a cancelled walk turns hard there. The movement state is the controller's, which those calls
-    /// do not hold for the walk-to target.
+    /// RequestPath (0x0073EA80), MeleeRingSpot (0x006A8EE0) and ChooseAwayGoal (0x007A5450)
+    /// all use the creature's state after the search.
     pub fn place_obstacle(dead: bool, active: bool, stamp: Self) -> Option<Self> {
         (!dead && active).then_some(stamp)
     }
@@ -234,13 +231,16 @@ impl WalkGrid {
     }
 
     /// Lift (0x00A627D0): the creature's stamp taken out, if it has one.
-    pub fn lift_creature(&mut self, object: u32) {
+    pub fn lift_creature(&mut self, object: u32) -> bool {
         if let Some(mut footprint) = self.creatures.placed.remove(&object) {
             self.unstamp_footprint(&footprint);
             if footprint.cells.capacity() > self.creatures.spare_cells.capacity() {
                 footprint.cells.clear();
                 self.creatures.spare_cells = footprint.cells;
             }
+            true
+        } else {
+            false
         }
     }
 
@@ -254,12 +254,8 @@ impl WalkGrid {
         self.creatures.placed.keys().copied()
     }
 
-    /// Runs `f` over the grid with a creature's own stamp lifted in place, then puts the stamp back as it was:
-    /// RequestPath's `LiftObstacle` before its search (0x00A627D0 at 0x0073ED63) and `PlaceObstacle` after it whatever
-    /// the answer (0x006A3BC0 at 0x0073EF7B), and the away goal's the same about its candidates (0x007A553C,
-    /// 0x007A596D, 0x007A59A3). The stamp written again is the one lifted: where the call moved the creature
-    /// (RequestPath's NearestFree start), the stamps' sync moves it after (`crate::ai::movement::creature_stamps`), as
-    /// the engine's SetPosition does.
+    /// A grid-only probe has no world or controller changes to apply.
+    #[cfg(test)]
     pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&Self) -> T) -> T {
         let Some(stamp) = self.creatures.placed.get(&object).map(|p| p.stamp) else {
             return f(self);

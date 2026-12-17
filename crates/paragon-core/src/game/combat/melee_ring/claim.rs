@@ -129,17 +129,21 @@ fn ring_fits(grid: Option<&WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
 /// stamp lifted from its area's grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at
 /// 0x006A8F30) and put back after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make
 /// the places about it unfit; as it is where the area has no grid.
-pub fn with_own_stamp_lifted<T>(world: &mut World, attacker: u32, claim: impl FnOnce(&mut World) -> T) -> T {
-    let lifted = world.walk_grid_of_mut(attacker).and_then(|g| {
-        let stamp = g.creature_stamp(attacker).copied()?;
-        g.lift_creature(attacker);
-        Some(stamp)
-    });
+pub fn with_own_stamp_lifted<T>(
+    world: &mut World,
+    tables: &dyn Data,
+    attacker: u32,
+    soft: bool,
+    claim: impl FnOnce(&mut World) -> T,
+) -> T {
+    let lifted = world
+        .walk_grid_of_mut(attacker)
+        .is_some_and(|g| g.lift_creature(attacker));
     let out = claim(world);
-    if let Some(stamp) = lifted
-        && let Some(g) = world.walk_grid_of_mut(attacker)
-    {
-        g.place_creature(attacker, stamp);
+    // The branch at 0x006A8F7D skips PlaceObstacle if the attacker had no stamp.
+    if lifted {
+        let space = reach::per_space(world, tables, attacker);
+        crate::ai::movement::creature_stamps::place_obstacle(world, attacker, space, soft);
     }
     out
 }
@@ -147,8 +151,8 @@ pub fn with_own_stamp_lifted<T>(world: &mut World, attacker: u32, claim: impl Fn
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp
 /// lifted), each place fitted to its area's walk grid with the attacker's own personal space: the space the melee
 /// approach hands the query (its float 3, read at 0x007AA5FD) is never read. None where the ring has no room.
-pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: u32) -> Option<Vec3> {
-    with_own_stamp_lifted(world, attacker, |world| {
+pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: u32, soft: bool) -> Option<Vec3> {
+    with_own_stamp_lifted(world, tables, attacker, soft, |world| {
         melee_ring_place(world, tables, attacker, target, true, RingFit::WalkGrid)
     })
 }

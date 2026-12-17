@@ -22,7 +22,7 @@ fn ends(g: &WalkGrid) -> (Vec2, Vec2) {
 fn stamp_at(at: Vec2) -> CreatureStamp {
     CreatureStamp {
         position: at,
-        personal_space: 0.5,
+        personal_space: crate::game::combat::attack::reach::APPEARANCE_RADIUS,
         ghost: false,
         soft: false,
     }
@@ -32,6 +32,7 @@ fn stamp_at(at: Vec2) -> CreatureStamp {
 fn path_call(object: u32, from: Vec2, to: Vec2) -> PathCall {
     PathCall {
         object,
+        soft: false,
         follower: 0,
         level: None,
         from: from.extend(0.0),
@@ -151,11 +152,11 @@ fn a_far_goal_ends_the_search_with_its_legs() {
     assert!(!answers(false).iter().any(done), "near: held for the walker");
 }
 
-/// Open item W2: when a creature's path is requested, the path request shall lift its and its target's stamps for the
+/// When a creature's path is requested, the path request shall lift its and its target's stamps for the
 /// search and put both back as they were before the call returns. [RequestPath 0x0073EA80: 0x0073ED63-0x0073ED87,
 /// 0x0073EF7B-0x0073EF98; the target the command's first object, a creature]
 #[test]
-fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
+fn a_search_lifts_and_replaces_the_stamps_of_unchanged_actors() {
     // Over the grid alone: the search walks out of the cell it stands on, the grid the same after each call.
     let mut g = walled(Some((8, 20)));
     let (a, b) = ends(&g);
@@ -183,6 +184,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     let (mut w, area) = crate::test_support::world();
     let mover = crate::test_support::creature(&mut w, area, 0, a.extend(0.0));
     let target = crate::test_support::creature(&mut w, area, 0, g.centre(10, 9));
+    w.set_dead_for_test(target, false);
     let stamp = stamp_at(g.centre(10, 9).xy());
     g.place_creature(target, stamp);
     let ctx = walk_context();
@@ -200,6 +202,62 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     let lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     assert!(straight(&lifted), "{lifted:?}");
     assert_eq!(g.creature_stamp(target), Some(&stamp));
+}
+
+/// RequestPath places both obstacles from live state after the search (0x0073EF7B, 0x0073EF98).
+#[test]
+fn a_path_request_restamps_the_mover_and_target_in_their_current_states() {
+    use crate::ai::movement::Motion;
+    struct Host(Motion);
+    impl crate::world::game::Data for Host {
+        fn controller_motion(&self, _: &World, _: u32) -> Option<Motion> {
+            Some(self.0)
+        }
+    }
+
+    let mut g = WalkGrid::test_grid(vec![0; 400], 20);
+    let (a, b, middle) = (g.centre(10, 2), g.centre(10, 17), g.centre(10, 9));
+    let (mut w, area) = crate::test_support::world();
+    let mover = crate::test_support::creature(&mut w, area, 0, a);
+    let target = crate::test_support::creature(&mut w, area, 1, middle);
+    w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData {
+        objects: vec![target],
+        ..Default::default()
+    });
+    for (id, at) in [(mover, a), (target, middle)] {
+        w.set_dead_for_test(id, false);
+        w.activity_mut(id).unwrap().active = true;
+        g.place_creature(
+            id,
+            CreatureStamp {
+                soft: true,
+                ..stamp_at(at.xy())
+            },
+        );
+    }
+    let call = path_call(mover, a.xy(), b.xy());
+    let ctx = walk_context();
+    let straight = |grid: &WalkGrid| grid.direct(a.xy(), b.xy(), Mover::default());
+    assert!(g.with_lifted(mover, straight), "a moving target allows a straight path");
+    request_on(&mut w, &Host(Motion::Stopping), &ctx, &mut g, &mut None, call);
+    assert!(
+        !g.with_lifted(mover, straight),
+        "the next walk sees the stationary target"
+    );
+    assert!(!g.creature_stamp(mover).unwrap().soft, "cancelled walk");
+    assert!(!g.creature_stamp(target).unwrap().soft, "stopping target");
+
+    let moved = g.centre(14, 9);
+    w.place_mut(target).unwrap().position = moved;
+    request_on(&mut w, &Host(Motion::Moving), &ctx, &mut g, &mut None, call);
+    let stamp = g.creature_stamp(target).unwrap();
+    assert_eq!(stamp.position, moved.xy());
+    assert!(stamp.soft);
+    w.set_dead_for_test(target, true);
+    w.activity_mut(mover).unwrap().active = false;
+    request_on(&mut w, &Host(Motion::Moving), &ctx, &mut g, &mut None, call);
+    assert!(g.creature_stamp(mover).is_none());
+    assert!(g.creature_stamp(target).is_none());
 }
 
 /// When the path request moves a creature whose start is not free to the spot NearestFree finds, the path request shall
@@ -222,6 +280,7 @@ fn a_creature_moved_to_a_free_start_is_stamped_there() {
     }
     let (mut w, area) = crate::test_support::world();
     let mover = crate::test_support::creature(&mut w, area, 0, start.extend(0.0));
+    w.set_dead_for_test(mover, false);
     g.place_creature(mover, stamp_at(start));
     let ctx = walk_context();
     let call = path_call(mover, start, goal);

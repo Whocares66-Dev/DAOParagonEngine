@@ -429,7 +429,16 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
         if grid {
             let mut g = WalkGrid::test_grid(vec![OPEN_CELL; (SIDE * SIDE) as usize], SIDE);
             if own {
-                g.place_creature(a, stamp(want_at));
+                world.set_dead_for_test(a, false);
+                world.activity_mut(a).unwrap().active = true;
+                // A cancelled walk leaves the old stamp soft until MeleeRingSpot places it again.
+                g.place_creature(
+                    a,
+                    CreatureStamp {
+                        soft: true,
+                        ..stamp(want_at)
+                    },
+                );
             }
             if other {
                 g.place_creature(target + 1000, stamp(want_at));
@@ -441,7 +450,7 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
                 std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
             );
         }
-        let got = melee_place(&mut world, &Book, a, target).map(Vec3::xy);
+        let got = melee_place(&mut world, &Book, a, target, false).map(Vec3::xy);
         let given = got.map_or(Given::Nothing, |p| Given::Place(place_of(p, c.xy())));
         match want {
             Given::NotPlace(p) => assert!(given != Given::Place(p) && given != Given::Nothing, "{case}: {given:?}"),

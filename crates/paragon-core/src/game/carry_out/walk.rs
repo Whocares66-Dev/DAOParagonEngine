@@ -348,9 +348,14 @@ pub(super) fn step_search<N>(
     if first && matches!(search.kind, Search::First | Search::Regoal) {
         match walking {
             Walking::Away(distance) => {
-                let Some(goal) =
-                    crate::game::approach::away_goal::for_creature(cx.game, object, here, search.goal, distance)
-                else {
+                let Some(goal) = crate::game::approach::away_goal::for_creature(
+                    cx.game,
+                    object,
+                    host.parts().1.stamps_soft(),
+                    here,
+                    search.goal,
+                    distance,
+                ) else {
                     return Walked::Failed(super::step::move_to_location::INVALID_PATH);
                 };
                 search.goal = goal;
@@ -489,6 +494,7 @@ impl Walk {
         let w = host.controller_mut();
         let call = PathCall {
             object,
+            soft: w.stamps_soft(),
             follower: w.next,
             level: w.model_lod,
             from,

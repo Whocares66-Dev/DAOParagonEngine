@@ -173,6 +173,9 @@ pub(crate) mod recorded {
     }
 
     impl crate::game::swing::carry_out::AttackHost for Recorded {
+        fn stamps_soft(&self) -> bool {
+            false
+        }
         fn built_dual_wield(&self) -> bool {
             false
         }

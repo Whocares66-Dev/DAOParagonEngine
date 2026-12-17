@@ -79,6 +79,10 @@ impl Host<'_, '_, Shown<'_>> {
 }
 
 impl AttackHost for Host<'_, '_, Shown<'_>> {
+    fn stamps_soft(&self) -> bool {
+        self.body.walker.controller.stamps_soft()
+    }
+
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }

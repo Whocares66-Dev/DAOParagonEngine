@@ -217,7 +217,13 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let here = host.here();
     let creature = is_creature(cx.game.world, step.target);
     let spot = if creature {
-        let Some(place) = melee_ring::melee_place(cx.game.world, cx.game.tables, object, step.target) else {
+        let Some(place) = melee_ring::melee_place(
+            cx.game.world,
+            cx.game.tables,
+            object,
+            step.target,
+            host.parts().1.stamps_soft(),
+        ) else {
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
         if melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, step.target, place.xy()) {
@@ -352,7 +358,13 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// the first run alone (0x007AA749).
 fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let (object, target) = (cx.object, step.target);
-    let Some(place) = melee_ring::melee_place(cx.game.world, cx.game.tables, object, target) else {
+    let Some(place) = melee_ring::melee_place(
+        cx.game.world,
+        cx.game.tables,
+        object,
+        target,
+        host.parts().1.stamps_soft(),
+    ) else {
         fail_walk(cx, host, "finds no place on its target's melee ring");
         return Some(Answer::Failed(crate::game::swing::NO_SPACE));
     };

@@ -25,7 +25,7 @@
 //! gone has its stamp lifted, and a `PersonalSpace` change on a placed creature cleanly lifts its old footprint and
 //! re-stamps at the new radius ([`crate::ai::pathfinding::grid::WalkGrid::set_radius`]) with zero corruption of
 //! neighboring creatures' cells. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the state to
-//! 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's
+//! 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature moves or a path search places it again, as the state's
 //! change places nothing. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its stamp until it moves, as the
 //! engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
@@ -72,14 +72,67 @@ pub struct StampComponents {
     pub creature: Option<&'static CreatureData>,
 }
 
-struct StampBody<'a> {
-    object: &'a Object,
-    place: &'a Place,
-    model: &'a ModelState,
-    properties: Option<&'a CreatureProperties>,
-    activity: Option<&'a Activity>,
-    effects: Option<&'a Effects>,
-    creature: Option<&'a CreatureData>,
+impl<'a> StampComponentsItem<'a, 'static> {
+    fn of(world: &'a World, id: u32) -> Option<Self> {
+        world
+            .ecs()
+            .get_entity(world.entity_of(id)?)
+            .ok()?
+            .get_components::<StampComponents>()
+            .ok()
+    }
+}
+
+/// A drawn creature's stamp inputs. The walker borrow ends before the next drawing is queried.
+pub struct StampInput<'a, 's> {
+    body: StampComponentsItem<'a, 's>,
+    stopped: bool,
+    soft: bool,
+}
+
+impl<'a, 's> StampComponentsItem<'a, 's> {
+    /// Consume the stop request once, even if the creature has since died or become inactive.
+    pub fn for_sync<N>(self, mut walker: Option<&mut MovementController<N>>) -> Option<StampInput<'a, 's>> {
+        if self.object.kind != ObjectType::Creature {
+            return None;
+        }
+        Some(StampInput {
+            body: self,
+            stopped: walker.as_mut().is_some_and(|w| std::mem::take(&mut w.obstacle_due)),
+            soft: walker.is_some_and(|w| w.stamps_soft()),
+        })
+    }
+
+    // SimulateDeath lifts the stamp in the death hook (0x006B3620). Inferred (#169): a later move
+    // while the effect is held also places none.
+    fn lying(&self) -> bool {
+        health_from_properties(self.properties) <= 0
+            || self
+                .effects
+                .is_some_and(|e| crate::game::effects::death::has_simulate_death(e))
+    }
+
+    fn stamp(&self, personal_space: f32, soft: bool) -> Option<CreatureStamp> {
+        CreatureStamp::place_obstacle(
+            self.lying(),
+            self.activity.is_some_and(|a| a.active),
+            CreatureStamp {
+                position: self.place.position.xy(),
+                personal_space,
+                ghost: self.creature.is_some_and(|c| c.controller.is_ghost()),
+                soft,
+            },
+        )
+    }
+}
+
+/// PlaceObstacle after a search reads the creature again. The caller has already lifted any old stamp.
+pub(crate) fn place_obstacle(world: &mut World, id: u32, personal_space: f32, soft: bool) {
+    if let Some(stamp) = StampComponentsItem::of(world, id).and_then(|body| body.stamp(personal_space, soft))
+        && let Some(grid) = world.walk_grid_of_mut(id)
+    {
+        grid.place_creature(id, stamp);
+    }
 }
 
 /// The sync's keeping from one frame to the next: the apr_base rows read so far, by appearance, and the creatures seen
@@ -109,107 +162,44 @@ impl StampSync {
                     return 0;
                 };
                 let world = World::from_ecs(ecs);
-                sync_stamps_inner(
+                sync_stamps(
                     self,
                     grid,
                     data,
-                    creatures.into_iter().filter_map(|(id, walker)| {
-                        let entity = ecs.get_entity(world.entity_of(id)?).ok()?;
-                        let body = StampBody {
-                            object: entity.get::<Object>()?,
-                            place: entity.get::<Place>()?,
-                            model: entity.get::<ModelState>()?,
-                            properties: entity.get::<CreatureProperties>(),
-                            activity: entity.get::<Activity>(),
-                            effects: entity.get::<Effects>(),
-                            creature: entity.get::<CreatureData>(),
-                        };
-                        Some((id, body, walker))
-                    }),
+                    creatures
+                        .into_iter()
+                        .filter_map(|(id, walker)| StampComponentsItem::of(world, id)?.for_sync(walker)),
                 )
             })
     }
 }
 
 /// Syncs stamps on a grid using the host's drawn creatures and their rule components in input order.
-pub fn sync_stamps<'a, 'c, N: 'c>(
+pub fn sync_stamps<'a, 's>(
     sync: &mut StampSync,
     grid: &mut WalkGrid,
     data: &dyn Data,
-    creatures: impl IntoIterator<Item = (u32, StampComponentsItem<'a, 'a>, Option<&'c mut MovementController<N>>)>,
-) -> u64 {
-    sync_stamps_inner(
-        sync,
-        grid,
-        data,
-        creatures.into_iter().map(|(id, body, walker)| {
-            (
-                id,
-                StampBody {
-                    object: body.object,
-                    place: body.place,
-                    model: body.model,
-                    properties: body.properties,
-                    activity: body.activity,
-                    effects: body.effects,
-                    creature: body.creature,
-                },
-                walker,
-            )
-        }),
-    )
-}
-
-fn sync_stamps_inner<'a, 'c, N: 'c>(
-    sync: &mut StampSync,
-    grid: &mut WalkGrid,
-    data: &dyn Data,
-    creatures: impl IntoIterator<Item = (u32, StampBody<'a>, Option<&'c mut MovementController<N>>)>,
+    creatures: impl IntoIterator<Item = StampInput<'a, 's>>,
 ) -> u64 {
     let mut placed_now = 0;
     sync.seen.clear();
-    for (id, body, mut walker) in creatures {
-        if body.object.kind != ObjectType::Creature {
-            continue;
-        }
+    for StampInput { body, stopped, soft } in creatures {
+        let id = body.object.id;
         sync.seen.insert(id);
         let appearance = body.model.appearance;
         let row = *sync.rows.entry(appearance).or_insert_with(|| Row {
             personal_space: crate::game::combat::attack::reach::per_space_of(data, appearance),
             decay: data.decay_behaviour(appearance).unwrap_or(0),
         });
-        let position = body.place.position.xy();
-        let dead = health_from_properties(body.properties) <= 0;
-        // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it:
-        // the dead and the inactive are refused by its gates.
-        let stopped = walker.as_mut().is_some_and(|w| std::mem::take(&mut w.obstacle_due));
-        // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook
-        // (`SEffectsHolder_OnDeath` 0x006B3620, `LiftObstacle`); INFERRED (#169): that a later move of it places
-        // none, as a dead creature's.
-        let playing_dead = body
-            .effects
-            .is_some_and(|e| crate::game::effects::death::has_simulate_death(e));
-        let lying = dead || playing_dead;
-        // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or
-        // runs.
-        let stands = CreatureStamp {
-            position,
-            personal_space: row.personal_space,
-            ghost: body.creature.is_some_and(|c| c.controller.is_ghost()),
-            soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
-        };
-        // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending
-        // (+0x421, on its way out) is active still and places.
-        let want = CreatureStamp::place_obstacle(dead, body.activity.is_some_and(|a| a.active), stands)
-            .filter(|_| !playing_dead);
+        let want = body.stamp(row.personal_space, soft);
         let placed = grid.creature_stamp(id).copied();
         let Some(want) = want else {
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts
             // anyway and the IsDead gate refuses the new stamp. SetActive off lifts. The hook's DecayBehaviour test
             // (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
-            let kept = lying // CALL 0x007A1284
-                    && row.decay == DECAY_KEPT
-                    && placed.is_some_and(|p| p.position == position);
+            let kept = row.decay == DECAY_KEPT
+                && body.lying()
+                && placed.is_some_and(|p| p.position == body.place.position.xy());
             if placed.is_some() && !kept {
                 grid.lift_creature(id);
             }

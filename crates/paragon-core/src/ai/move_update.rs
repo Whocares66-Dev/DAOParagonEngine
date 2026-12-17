@@ -35,7 +35,7 @@ pub struct PathContext<'a> {
 /// ([`crate::game::approach::search_limit`]).
 pub fn mover_of(world: &World, tables: &dyn Data, object: u32) -> Mover {
     Mover {
-        size: reach::per_space_of(tables, world.model_state(object).map_or(0, |m| m.appearance)),
+        size: reach::per_space(world, tables, object),
         class: u8::from(is_ghost(world, object)),
         budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,
@@ -47,6 +47,8 @@ pub fn mover_of(world: &World, tables: &dyn Data, object: u32) -> Mover {
 #[derive(Clone, Copy, Debug)]
 pub struct PathCall {
     pub object: u32,
+    /// The caller holds the mover's controller while the search runs.
+    pub soft: bool,
     /// The walker's next waypoint along the path the last call gave it (the path's +0x88), which the search's smoothing
     /// works just ahead of.
     pub follower: usize,

@@ -48,6 +48,8 @@ use crate::world::World;
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
 /// sub-action handler drives it, its swings' clips, and the scene its arrows are shown and heard in.
 pub trait AttackHost: CarrierHost {
+    /// Whether the attacker's movement controller is walking or running during the melee ring search.
+    fn stamps_soft(&self) -> bool;
     /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
     /// equipped in the world.
     fn built_dual_wield(&self) -> bool;

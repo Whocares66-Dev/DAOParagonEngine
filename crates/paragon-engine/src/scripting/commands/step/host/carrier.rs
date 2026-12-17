@@ -257,6 +257,7 @@ impl UseHost for Carrier<'_, '_, ()> {
 
 impl AttackHost for Carrier<'_, '_, Shown<'_>> {
     delegate! {
+        fn stamps_soft([&] self) -> bool;
         fn built_dual_wield([&] self) -> bool;
         fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
     }
