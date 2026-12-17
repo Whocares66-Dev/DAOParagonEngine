@@ -162,26 +162,12 @@ pub(super) fn melee_swing(
     swing: Swing,
 ) -> Result<Option<i32>, i32> {
     let now = host.now();
-    // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its
-    // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with
-    // nothing equipped in the world, is taken in the style it was built in.
-    let armed = f.world.holdings(object).is_some_and(|h| !h.equipped.is_empty());
-    let style = f
+    // GetSwingResults (0x006A412B) reads the attacker's current combat style
+    // even if the drawing has not caught up with a weapon switch.
+    let (style, duration) = f
         .world
-        .get(object)
-        .map_or(crate::game::combat::combat_data::WeaponStyle::None, |_| {
-            if armed {
-                f.world
-                    .creature(object)
-                    .map_or(crate::game::combat::combat_data::WeaponStyle::None, |c| {
-                        c.combat.weapon_style()
-                    })
-            } else if host.built_dual_wield() {
-                crate::game::combat::combat_data::WeaponStyle::DualWield
-            } else {
-                crate::game::combat::combat_data::WeaponStyle::None
-            }
-        });
+        .creature(object)
+        .map_or_default(|c| (c.combat.weapon_style(), c.combat.attack_duration_ms()));
     let forced = crate::game::combat::attack::swing::forced_result(f.world, object);
     let (result, mask) = crate::game::combat::attack::swing::swing_key(&swing, forced, style);
     if result == 0 {
@@ -200,11 +186,12 @@ pub(super) fn melee_swing(
     let row = swing_rows.pick(tables, object, result, mask, f.world.random_mut());
     *f.world.swing_rows_mut() = swing_rows;
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
-    let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };
-    let clip = host.clip(row);
+    let (row, clip) = match host.clip(row) {
+        None if row != ATTACK_SWING => (ATTACK_SWING, host.clip(ATTACK_SWING)),
+        clip => (row, clip),
+    };
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
-    let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     let timing = crate::game::combat::attack::swing::swing_timing(duration, clip);
     let seconds = crate::ai::movement::ms_seconds(timing.length_ms);
     // `Play(row, speed, 1000 / blend, 1)` (0x006A41A0): the fade's rate, at once for a fade of nothing (a clip with no

@@ -270,7 +270,6 @@ pub(super) fn animate_hero(
         for (row, stamp, clip) in action_clips {
             performer.clips.insert_for(stamp, row, clip);
         }
-        performer.set_weapon_set(built.record);
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).
         let walk_rate = state.walk_speed / state.clip_speed.max(0.01);

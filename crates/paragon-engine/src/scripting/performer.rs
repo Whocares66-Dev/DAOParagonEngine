@@ -66,8 +66,6 @@ pub struct Performer {
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
     pub(super) stance_known: bool,
-    /// Whether it fights with two weapons (each hand's swing has its own rows).
-    pub dual_wield: bool,
     /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or
     /// override by their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the
     /// additive layer, an override clip at its share of the pose on the override layer, and any other as a ratio of the
@@ -142,7 +140,6 @@ impl Performer {
             fighting: None,
             stance_wanted: false,
             stance_known: false,
-            dual_wield: false,
             layers: None,
             kinds: Default::default(),
             pose: None,
@@ -182,7 +179,6 @@ impl Performer {
         self.run = figure.run;
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
-        self.dual_wield = figure.dual_wield;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
         // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
@@ -192,12 +188,6 @@ impl Performer {
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);
         changed
-    }
-
-    /// Whether the model was built with two weapons.
-    pub fn set_weapon_set(&mut self, record: paragon_core::game::combat::combat_data::WeaponSet) {
-        use paragon_core::game::combat::combat_data::WeaponSet;
-        self.dual_wield = record == WeaponSet::DualWield;
     }
 
     /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree),

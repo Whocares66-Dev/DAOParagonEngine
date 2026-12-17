@@ -311,7 +311,6 @@ fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() 
         rest_rotations: default(),
         animation_scale: Vec3::ONE,
         bind: default(),
-        record: default(),
         arrangements: default(),
         look_bones: default(),
         face: None,

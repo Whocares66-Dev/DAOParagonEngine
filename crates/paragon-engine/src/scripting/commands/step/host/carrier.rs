@@ -36,7 +36,6 @@ impl CarrierAnimation {
         performer.walk = source.walk;
         performer.run = source.run;
         performer.stance_wanted = source.stance_wanted;
-        performer.dual_wield = source.dual_wield;
         let rows = world.get::<PlayingRows>(holder)?.clone();
         Some(Self {
             performer,
@@ -226,7 +225,6 @@ impl UseHost for Carrier<'_, '_> {
 impl AttackHost for Carrier<'_, '_> {
     delegate! {
         fn stamps_soft([&] self) -> bool;
-        fn built_dual_wield([&] self) -> bool;
     }
 }
 

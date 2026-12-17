@@ -8,7 +8,6 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::trees::TreeSet;
-use paragon_core::game::combat::combat_data::WeaponSet;
 use paragon_core::rendering::model_node::LodUndrawn;
 use paragon_data::tables::Tables;
 
@@ -148,7 +147,7 @@ pub(super) fn draw_weapons(
     gender: i32,
     weapons: Vec<WeaponPart>,
     lods: &mut Vec<(Entity, u8)>,
-) -> (WeaponSet, [TreeSet; 5], usize) {
+) -> ([TreeSet; 5], usize) {
     const CHEST: i32 = 4;
     let install = loader.install;
     let no_undrawn = LodUndrawn::default();
@@ -324,7 +323,7 @@ pub(super) fn draw_weapons(
         commands.entity(body_node).insert(Weapons(wielded));
     }
 
-    (record, arrangements, drawn)
+    (arrangements, drawn)
 }
 
 #[cfg(test)]

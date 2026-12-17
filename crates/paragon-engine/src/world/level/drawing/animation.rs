@@ -269,7 +269,6 @@ impl Drawing<'_, '_, '_, '_> {
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
         performer.kinds = kinds;
-        performer.set_weapon_set(built.record);
         for (row, stamp, at) in action_clips {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
         }

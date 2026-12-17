@@ -50,9 +50,6 @@ use crate::world::World;
 pub trait AttackHost: CarrierHost {
     /// Whether the attacker's movement controller is walking or running during the melee ring search.
     fn stamps_soft(&self) -> bool;
-    /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
-    /// equipped in the world.
-    fn built_dual_wield(&self) -> bool;
 }
 
 /// A step's failure with `status`: the trace told; the runner ends the command with the answer

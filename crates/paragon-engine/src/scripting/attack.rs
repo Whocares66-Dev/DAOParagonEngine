@@ -56,11 +56,6 @@ impl AttackHost for Host<'_, '_> {
     fn stamps_soft(&self) -> bool {
         self.body.walker.controller.stamps_soft()
     }
-
-    fn built_dual_wield(&self) -> bool {
-        let performer = self.body.performer.as_deref().expect("an attacker has a performer");
-        performer.dual_wield
-    }
 }
 
 /// The installed rules force a finisher against a rank 4 target under 4% health.

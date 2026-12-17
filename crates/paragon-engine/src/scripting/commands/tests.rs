@@ -40,8 +40,8 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         .init_resource::<crate::creature::anim::ClipCache>()
         .init_resource::<AddedSeen>()
         .add_message::<crate::audio::creature_sound::ProjectileSound>();
-    let mut performer = Performer::new(AnimationNodeIndex::new(0), Default::default());
-    performer.dual_wield = true;
+    let pause = AnimationNodeIndex::new(3);
+    let performer = Performer::new(pause, Default::default());
     let walker = crate::world::level::Walker {
         run: Some(AnimationNodeIndex::new(RUN)),
         ..Default::default()
@@ -82,7 +82,7 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         "added at the spawn, not by the step"
     );
     let body = app.world().entity(creature);
-    assert!(body.get::<Performer>().unwrap().dual_wield);
+    assert_eq!(body.get::<Performer>().unwrap().pause, pause);
     assert_eq!(
         body.get::<crate::world::level::Walker>().and_then(|w| w.run),
         Some(AnimationNodeIndex::new(RUN))

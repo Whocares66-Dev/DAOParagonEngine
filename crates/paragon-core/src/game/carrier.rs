@@ -164,9 +164,6 @@ pub(crate) mod recorded {
         fn stamps_soft(&self) -> bool {
             false
         }
-        fn built_dual_wield(&self) -> bool {
-            false
-        }
     }
 
     impl crate::game::cast::use_ability::UseHost for Recorded {
