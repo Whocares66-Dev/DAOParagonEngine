@@ -54,12 +54,26 @@ enum Step {
 #[derive(Debug)]
 pub(crate) struct Creation {
     pub(crate) hero: u32,
+    head: String,
     exit: i32,
     messages: Vec<String>,
 }
 
+// Reopening the editor clears the saved morph, even when it reuses the same preview.
+// Each newly composed preview has a unique name for the lifetime of this game.
+fn committed_head(world: &World) -> Option<String> {
+    let morphs = world.get_resource::<crate::creature::character::HeroMorphs>()?;
+    if morphs.hero_morph_bytes().is_empty() {
+        return None;
+    }
+    morphs.made_head()
+}
+
 impl Creation {
     pub(crate) fn finish(mut self, world: &mut World) -> Result<Vec<String>, String> {
+        if committed_head(world).as_ref() != Some(&self.head) {
+            return Err("character appearance changed during export".into());
+        }
         for message in [
             "GUI.HideFullScreenGUI".to_owned(),
             format!("GUICharGen.CharGenEnd {} 0 {}", self.hero, self.exit),
@@ -180,12 +194,7 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
             "GUICharGen.CharGenSelectAppearanceAndSoundSet {hero} 0 {sound_set}"
         )),
     )?;
-    if world
-        .get_resource::<crate::creature::character::HeroMorphs>()
-        .is_none_or(|m| m.hero_morph_bytes().is_empty())
-    {
-        return Err("no head was saved for the selected appearance".into());
-    }
+    let head = committed_head(world).ok_or("no head was saved for the selected appearance")?;
     if exit != EXIT_BASIC {
         run(world, Step::Send("Paperdoll.SetCameraPreset 0".to_owned()))?;
         for &(attribute, points) in &c.attributes {
@@ -212,6 +221,7 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
     run(world, Step::Send(format!("GUICharGen.CharGenSelectName {hero}")))?;
     Ok(Creation {
         hero,
+        head,
         exit,
         messages: made,
     })
@@ -257,14 +267,11 @@ mod tests {
     use crate::scripting::chargen::chargen_tests::{chargen, deliver_queued, hero_of, made};
     use crate::scripting::{ScriptCache, refresh_script_host_now, world_of_campaign};
 
-    /// A campaign's world with the interface's resources, its creation screen opened as a new campaign opens it (the
-    /// stage's opening, then the movie's `CharGenStart`), and the hero made there by [`create_hero`], what the end
-    /// queued delivered.
-    fn made_at_the_screen(
+    fn open_screen(
         c: &Chargen,
         preset: u32,
         install: &std::sync::Arc<paragon_assets::Index>,
-    ) -> (paragon_core::world::World, SharedTree, Vec<String>) {
+    ) -> (paragon_core::world::World, SharedTree) {
         let game = crate::test_support::game().unwrap();
         let mut rules_world = world_of_campaign(&game, install);
         let world = rules_world.ecs_mut();
@@ -288,6 +295,35 @@ mod tests {
         let hero = rules::rules(world).hero();
         crate::ui::stage::start_creation(world, install, hero);
         super::super::send(world, &format!("GUICharGen.CharGenStart {hero} 0"));
+        (rules_world, tree)
+    }
+
+    #[test]
+    fn restarting_appearance_during_export_cancels_the_previous_request() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let c = chargen(2, 2, 3, 3, &[], &[]);
+        let (mut rules, tree) = open_screen(&c, 1, &install);
+        let world = rules.ecs_mut();
+        let creation = create_hero(world, &c, 1).unwrap();
+        super::super::send(world, "GUICharGen.CharGenStartAppearanceScene 1");
+        deliver_posted(world).unwrap();
+        assert!(world.resource::<HeroMorphs>().hero_morph_bytes().is_empty());
+        assert!(creation.finish(world).is_err());
+        assert_eq!(tree.lock().front_end, 1);
+    }
+
+    /// A campaign's world with the interface's resources, its creation screen opened as a new campaign opens it (the
+    /// stage's opening, then the movie's `CharGenStart`), and the hero made there by [`create_hero`], what the end
+    /// queued delivered.
+    fn made_at_the_screen(
+        c: &Chargen,
+        preset: u32,
+        install: &std::sync::Arc<paragon_assets::Index>,
+    ) -> (paragon_core::world::World, SharedTree, Vec<String>) {
+        let (mut rules_world, tree) = open_screen(c, preset, install);
+        let world = rules_world.ecs_mut();
         assert!(create_hero(world, c, u32::MAX).unwrap_err().contains("out of range"));
         let creation = create_hero(world, c, preset).expect("made at the screen");
         assert_eq!(tree.lock().front_end, 1, "the stage stays open for the two renders");
