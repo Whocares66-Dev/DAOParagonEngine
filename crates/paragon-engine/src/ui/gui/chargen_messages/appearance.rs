@@ -428,6 +428,7 @@ pub(super) fn appearance_message(
                 match step {
                     ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
                     ResetCreatureStep::RefreshPaperdoll(hero) => {
+                        super::sound_set_messages::refresh_paper_voice(world, &mut state.paper_voice);
                         state.preset_at = 0.0;
                         appearance_sliders(state, Looks::of_hero(world), tree, install, talks);
                         info!("character creation: the hero made again ({hero})");
@@ -446,6 +447,36 @@ pub(super) fn appearance_message(
 mod tests {
     use super::*;
     use paragon_core::gui::panels::appearance::Slider;
+
+    #[test]
+    fn reset_auditions_the_fresh_hero_instead_of_the_previous_preview() {
+        use paragon_core::game_modes::chargen::sound_set_messages::handle_message_set_sound_set;
+        use paragon_core::world::creature::set_sound_set::sound_set;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = crate::scripting::world_of_campaign(&crate::test_support::game().unwrap(), &install);
+        let mut state = CharGenState::default();
+        assert!(handle_message_set_sound_set(
+            &mut world,
+            true,
+            Some(&mut state.paper_voice),
+            "preview"
+        ));
+        assert!(appearance_message(
+            "GUICharGen.CharGenResetCreature",
+            &[],
+            &mut state,
+            &mut Tree::default(),
+            &mut world,
+            &install,
+            &Talks::default(),
+        ));
+        assert!(world.creature(world.hero()).is_some());
+        assert_eq!(state.paper_voice.sound_set, sound_set(&world, world.hero()));
+        assert_ne!(state.paper_voice.sound_set, "preview");
+    }
 
     fn empty_mop_preset() -> Vec<u8> {
         let mut out = Vec::with_capacity(44);
