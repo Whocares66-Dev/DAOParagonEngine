@@ -115,7 +115,7 @@ impl CommandHost<()> for Bare {
     }
     fn use_spot(
         &self,
-        _: &WalkGrid,
+        grid: &WalkGrid,
         _: &World,
         _: u32,
         _: Vec3,
@@ -123,7 +123,7 @@ impl CommandHost<()> for Bare {
         _: f32,
         retry: bool,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Vec2> {
+    ) -> Option<Vec3> {
         self.asked_radius.set(Some(radius));
         self.spot_retries.borrow_mut().push(retry);
         if retry && let Some(over) = self.retry_spot {
@@ -131,6 +131,7 @@ impl CommandHost<()> for Bare {
         } else {
             self.spot
         }
+        .map(|p| p.extend(grid.cell_height(p)))
     }
     fn sees(&self, _: Option<crate::game::combat::attack::line_of_sight::SightRay>, _: u32) -> bool {
         true

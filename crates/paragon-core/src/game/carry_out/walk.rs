@@ -110,8 +110,7 @@ impl Sight {
 /// block, 0x007A9240, and the sub-actions' first runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Search {
-    /// The walk's first run (flag 0 clear): the auto-cancel modes switched off, the goal chosen (but a use spot's,
-    /// which is the spot), the controller's stop asked.
+    /// The walk's first run (flag 0 clear): the auto-cancel modes switched off, the goal chosen, the controller's stop asked.
     First,
     /// A new goal given in place, the move update's own fresh search (flag 3) with nothing of a first run's: a move to
     /// a location's (the follow's write of its vectors and flag 3, a click's), and each goal of a walk through places
@@ -181,16 +180,13 @@ pub struct Growing {
     pub goal: Vec3,
 }
 
-/// Which walking step a walk is, for what its search's first call does: only a walk to a place or to an object chooses
-/// its goal (a use spot's is the spot itself; a walk through places' goals are chosen by its own first run).
+/// How SetApproachGoal chooses the goal of a new approach.
 #[derive(Clone, Copy, Debug)]
 pub enum Walking {
-    /// Sub-action 14 or 15 (and 52, whose searches are no first run's).
+    /// A move to a location, an object or a melee spot.
     ToGoal,
     /// Sub-action 15 with a nonzero distance away from the target (float 4).
     Away(f32),
-    /// Sub-action 4.
-    ToUseSpot,
 }
 
 /// What a walk's run came to, for its step to answer: going on, at its goal (the step done), failed with a status, or
@@ -289,6 +285,17 @@ impl Walk {
     }
 }
 
+/// The plain branch of SetApproachGoal (0x007A6CA0). A refreshed melee spot needs this same adjustment
+/// before the caller can decide whether to shorten the current path or request a new one.
+pub(super) fn approach_goal(cx: &StepCx<'_, '_>, here: Vec3, goal: Vec3, range: (f32, f32)) -> Vec3 {
+    let game = &cx.game;
+    let Some(grid) = game.world.walk_grid_of(cx.object) else {
+        return goal;
+    };
+    let probe = placement::safe_probe(game.world, game.tables, cx.object, false);
+    plain_goal(game.tables, grid, &probe, goal, here.xy(), range)
+}
+
 /// One update of a walk's search: the move update 0x007A9130 calls RequestPath 0x0073EA80 once (DAOLib
 /// dev/PATHFINDING.md, "The move update's calls of RequestPath"), which runs one slice of the search kept on the
 /// controller. While it answers 4 the walker stands, its standing not counted, and asks again on the next update with
@@ -348,13 +355,7 @@ pub(super) fn step_search<N>(
                 };
                 search.goal = goal;
             }
-            Walking::ToGoal => {
-                let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
-                if let Some(grid) = cx.game.world.walk_grid_of(object) {
-                    search.goal = plain_goal(cx.game.tables, grid, &probe, search.goal, here.xy(), search.range);
-                }
-            }
-            Walking::ToUseSpot => {}
+            Walking::ToGoal => search.goal = approach_goal(cx, here, search.goal, search.range),
         }
     }
     // Both ways of changing vector 1 move the arrival band and the recovery goal together.

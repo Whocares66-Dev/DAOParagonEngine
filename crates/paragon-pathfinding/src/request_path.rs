@@ -213,7 +213,7 @@ impl WalkGrid {
             done: true,
         };
         let mut stepped = false;
-        let answer = if self.direct(start.xy(), goal.xy(), m) {
+        let answer = if self.straight_walk(start, goal, m.size, m.class, false, false) {
             straight()
         } else {
             stepped = true;

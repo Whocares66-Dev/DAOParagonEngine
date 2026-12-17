@@ -21,7 +21,7 @@ pub fn use_spot(
     eye: f32,
     retry: bool,
     probe: &paragon_core::world::placement::SafeProbe,
-) -> Option<Vec2> {
+) -> Option<Vec3> {
     let (target_place, target_model) = (world.place(target)?, world.model_state(target)?);
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has
     // the field), else the constructor's 0.

@@ -144,7 +144,7 @@ impl WalkGrid {
         sees: &dyn Fn(Vec2) -> bool,
         scene: Option<&dyn Scene<SafeProbe>>,
         probe: &SafeProbe,
-    ) -> Option<Vec2> {
+    ) -> Option<Vec3> {
         let (answer, half_diagonal_squared) = match patch {
             Some(patch) => Self::get_patch_use_spot(patch, at, facing, user, ring),
             // No patch: GetPatchUseSpot answers 0 before it writes the half diagonal (0x0074DFB0), which stays 0.
@@ -152,7 +152,7 @@ impl WalkGrid {
         };
         let ring_spot;
         let (spots, space) = match &answer {
-            PatchUseSpot::Stay => return Some(user.xy()),
+            PatchUseSpot::Stay => return Some(user),
             PatchUseSpot::Spots(spots) => (spots.as_slice(), ring.personal_space),
             PatchUseSpot::Ring => {
                 let user_on = user.xy().extend(at.z);
@@ -170,17 +170,15 @@ impl WalkGrid {
             ..Mover::default()
         }
         .stamp_radius();
-        // GetSafeLocation with reachable 0 and snap 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and
-        // the rings' (their grid heights).
-        let safe_about = |p: Vec2, z: f32, reach: f32| {
+        let safe_about = |point, reach, snap| {
             let ask = SafeLocationAsk {
                 min_radius: 0.0,
                 max_radius: reach,
                 reachable: false,
-                snap: false,
+                snap,
             };
-            match self.get_safe_location(scene, p.extend(z), ask, probe) {
-                SafeSearch::Found(found) => Some(found.xy()),
+            match self.get_safe_location(scene, point, ask, probe) {
+                SafeSearch::Found(found) => Some(found),
                 SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
             }
         };
@@ -193,17 +191,18 @@ impl WalkGrid {
             .and_then(|p| {
                 // A door's spot was given its grid height for the sight test (0x0074F430); snap 1 puts it on the ground
                 // (`GetGroundHeight` 0x0073D520).
-                let z = if ring.door { self.cell_height(p.xy()) } else { p.z };
-                let p = p.xy();
-                let z = scene.map_or(z, |s| s.ground_height(p.extend(z)));
-                safe_about(p, z, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH })
+                if ring.door {
+                    safe_about(p.xy().extend(self.cell_height(p.xy())), DOOR_SPOT_REACH, true)
+                } else {
+                    safe_about(p, SPOT_REACH, true)
+                }
             })
             .or_else(|| {
                 // `_CIsqrt` of the half diagonal squared (0x0074F5A7), at least 1 (0x0074F5B4), then 0.5 (0x00AE70F8),
                 // the PersonalSpace (or circle) and InteractRadius summed on the x87 stack (0x0074F5D4..0x0074F5E8).
                 let half_diagonal = half_diagonal_squared.sqrt().max(1.0);
                 let reach = half_diagonal + 0.5 + space + ring.interact;
-                safe_about(at.xy(), at.z, reach)
+                safe_about(at, reach, false)
             })
     }
 }

@@ -123,6 +123,7 @@ fn walker_spot(
         retry,
         &probe,
     )
+    .map(Vec3::truncate)
 }
 
 /// Steps the hero's controller one frame toward `target` over `ground`.
@@ -1052,6 +1053,7 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
             &probe,
         )
         .expect("a spot")
+        .truncate()
     };
     let sees = |from: Vec2, head: f32| {
         let feet = ground.height([from.x, from.y, origin.z + 3.0]);

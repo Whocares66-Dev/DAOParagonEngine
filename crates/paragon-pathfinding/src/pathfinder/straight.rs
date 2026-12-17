@@ -15,8 +15,8 @@ impl WalkGrid {
     /// line (0x00A4BCD8). A height step over 0.5 m between the cells of consecutive samples fails. Once, after the last
     /// sample and only if some neighbour was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is
     /// walked for 12 steps, and four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on
-    /// one side refuse the line, walls on both sides let it through. This is RequestPath's own straight walk of its
-    /// ends (`MovementPath::Direct(0, 0)` at 0x0073ED99): flags 0 and 0, the ends on one height (z 0 both), the mover's
+    /// one side refuse the line, walls on both sides let it through. This helper tests level endpoints. RequestPath
+    /// (`MovementPath::Direct(0, 0)` at 0x0073ED99) uses the actual endpoint heights, flags 0 and 0, the mover's
     /// personal space the size `CCObject::RequestPath` (0x0073EA80) has just left in the pathfinder (daodecomp
     /// `CCObjectPath.cpp:63-64`) and its ghost flag the class; [`WalkGrid::straight_walk`] is the test whole.
     pub fn direct(&self, from: Vec2, to: Vec2, m: impl Into<Mover>) -> bool {

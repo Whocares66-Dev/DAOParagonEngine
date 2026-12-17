@@ -552,6 +552,32 @@ fn geometry_proof_direct_path_keeps_a_goal_five_mm_away() {
     assert_eq!(route.points, [start.extend(0.0), goal.extend(0.0)]);
 }
 
+/// Direct samples a horizontal stride for the full 3D length (0x00A4BB80). On a steep approach it
+/// reaches a counted cell beyond the endpoint and RequestPath must try the pathfinder.
+#[test]
+fn request_path_keeps_endpoint_heights_for_direct() {
+    let mut g = open();
+    let a = centre(&g, 4, 2).extend(5.0);
+    let b = centre(&g, 4, 4);
+    g.add_counter(4, 5);
+    let asks_pathfinder = |z| {
+        g.request::<f32>(
+            &mut None,
+            a,
+            b.extend(z),
+            Mover::default(),
+            Some(0),
+            &|_| false,
+            None,
+            None,
+            &mut Randoms::default(),
+        )
+        .stepped
+    };
+    assert!(!asks_pathfinder(a.z));
+    assert!(asks_pathfinder(a.z + 3.0 * g.cell));
+}
+
 /// CCArea::RequestPath 0x0073EA80 appends the goal written by NearestFree 0x0073E7F0, including ground z.
 #[test]
 fn geometry_proof_direct_path_keeps_the_repaired_goals_height() {

@@ -28,7 +28,7 @@ use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::move_to_location::{self, approach_update, arrived, fail_walk};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, approach_goal, step_search};
 use crate::game::combat::attack::line_of_sight;
 use crate::game::combat::attack::reach;
 use crate::game::combat::attack::swing;
@@ -184,7 +184,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
     if let Some(answer) = later_run(cx, host, step) {
         return answer;
     }
-    let walked = approach_update(cx, host, &mut step.walk, Walking::ToUseSpot, step.timeout);
+    let walked = approach_update(cx, host, &mut step.walk, Walking::ToGoal, step.timeout);
     answer(cx, host, step, walked)
 }
 
@@ -215,14 +215,15 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
-    let spot = if is_creature(cx.game.world, step.target) {
+    let creature = is_creature(cx.game.world, step.target);
+    let spot = if creature {
         let Some(place) = melee_ring::melee_place(cx.game.world, cx.game.tables, object, step.target) else {
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
-        if melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, step.target, place) {
+        if melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, step.target, place.xy()) {
             return arrived(cx, host, &mut step.walk);
         }
-        place.extend(0.0)
+        place
     } else {
         step.personal_space = reach::per_space(cx.game.world, cx.game.tables, object);
         // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from
@@ -238,11 +239,11 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     host.set_weapon_state(cx.game.world, object, step.mode, now);
     cx.start_approach_timer(step.timeout);
-    step.spot = spot;
-    step.seen = there.xy();
+    step.seen = if creature { spot.xy() } else { there.xy() };
     step.renew_ms = approach::USE_SPOT_RENEW_MS;
-    step.walk.searching = Some(Searching::new(Search::First, spot.xy().extend(0.0), (0.0, 0.0)));
-    let walked = step_search(cx, host, &mut step.walk, Walking::ToUseSpot);
+    step.walk.searching = Some(Searching::new(Search::First, spot, (0.0, 0.0)));
+    let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
+    step.spot = step.walk.goal.unwrap_or(spot);
     answer(cx, host, step, walked)
 }
 
@@ -261,34 +262,13 @@ fn ask_use_spot<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, target: u32, 
     let base = objects::melee_ring_spot(t, t_place);
     match (base, cx.game.world.walk_grid_of(object)) {
         (Some(base), _) => Some(base),
-        (None, None) => Some(t_place.position.xy().extend(0.0)),
+        (None, None) => Some(t_place.position),
         (None, Some(g)) => {
             let eye = user_eye(cx.game.world, object);
             cx.game.world.script_state(target)?;
             cx.game.world.model_state(target)?;
             host.use_spot(g, cx.game.world, target, here, personal_space, eye, false, &probe)
-                .map(|s| s.extend(g.cell_height(s)))
         }
-    }
-}
-
-/// The height of a use spot at `spot`, the walk's vector 1 as a 3D point for slot 33 (0x0074D0A0): its floor the grid
-/// cell's height, as `MeleeRingSpot` gives a free spot (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object
-/// that is no placeable nor creature gives its own place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
-fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
-    let base = cx
-        .game
-        .world
-        .get(target)
-        .zip(cx.game.world.place(target))
-        .and_then(|(o, place)| crate::world::objects::melee_ring_spot(o, place));
-    match base {
-        Some(base) => base.z,
-        None => cx
-            .game
-            .world
-            .walk_grid_of(cx.object)
-            .map_or(0.0, |g| g.cell_height(spot)),
     }
 }
 
@@ -351,9 +331,9 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     }
     // A search under way searched afresh to the new spot; a walk under way has its path searched afresh to it, the
     // walker going on to the waypoint it was walking to.
-    step.spot = new;
+    step.spot = approach_goal(cx, here, new, (0.0, 0.0));
     step.seen = there;
-    step.walk.searching = Some(Searching::new(Search::Respot, new.xy().extend(0.0), (0.0, 0.0)));
+    step.walk.searching = Some(Searching::new(Search::Respot, step.spot, (0.0, 0.0)));
     None
 }
 
@@ -378,12 +358,11 @@ fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: 
     };
     let here = host.here();
     let stop_left = host.stop_left(cx.game.world, object);
-    let sent = step.walk.searching.as_ref().map(|s| s.goal).or(step.walk.goal);
-    let moved = approach::goal_moved(sent.map(Vec3::xy), here.xy(), place, stop_left);
+    let moved = approach::goal_moved(Some(step.seen), here.xy(), place.xy(), stop_left);
     let walker = host.parts().1;
     let walked_out = step.walk.searching.is_none() && walker.next >= walker.path.len();
     if (moved || walked_out || step.walk.stall.is_stalling())
-        && melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, target, place)
+        && melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, target, place.xy())
     {
         step.walk.searching = None;
         step.walk.growing = None;
@@ -393,11 +372,12 @@ fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: 
     if !moved {
         return None;
     }
-    step.spot = place.extend(0.0);
+    step.spot = approach_goal(cx, here, place, (0.0, 0.0));
+    step.seen = step.spot.xy();
     if let Some(band) = step.walk.band.as_mut() {
-        band.goal = place;
+        band.goal = step.spot.xy();
     }
-    if step.walk.moving && step.walk.searching.is_none() && look_ahead(cx, host, step.spot) {
+    if step.walk.moving && step.walk.searching.is_none() && look_ahead(cx, host, place) {
         step.walk.goal = Some(step.spot);
     } else {
         step.walk.searching = Some(Searching::new(Search::Respot, step.spot, (0.0, 0.0)));
@@ -419,13 +399,12 @@ fn look_ahead<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3)
     let area = world.place(cx.object).map(|p| p.area);
     let here = host.here();
     let walker = host.controller_mut();
-    let z = walker.path.last().map_or(here.z, |p| p.z);
     let next = walker.next;
     approach::look_ahead_approach(
         &mut walker.path,
         next,
         here,
-        goal.xy().extend(z),
+        goal,
         approach::LOOK_AHEAD_BUDGET,
         |a, b| area.is_some_and(|area| world.can_walk_straight(area, a, b, true, true)),
         grid.restarted_timer(),
@@ -467,26 +446,26 @@ fn respot_barred<N>(
         // barred spot (`!use_spot_moved`), trapping the 1500 ms timer in a livelock (#603): fall back to
         // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
         // the normal 1500 ms re-ask still fires.
-        let Some(mut spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe)
-        else {
+        let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
             step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
-        let mut moved = approach::use_spot_moved(step.spot.xy(), spot);
+        let mut goal = approach_goal(cx, here, spot, (0.0, 0.0));
+        let mut moved = approach::use_spot_moved(step.spot.xy(), goal.xy());
         if !moved
             && let Some(near) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, false, &probe)
         {
-            spot = near;
-            moved = approach::use_spot_moved(step.spot.xy(), spot);
+            goal = approach_goal(cx, here, near, (0.0, 0.0));
+            moved = approach::use_spot_moved(step.spot.xy(), goal.xy());
         }
-        step.spot = spot.extend(use_spot_floor(cx, target, spot));
+        step.spot = goal;
         if moved {
             step.renew_ms = approach::USE_SPOT_RENEW_MS;
         }
         if let Some(held) = held {
             host.controller_mut().finish_direct_path(held);
         }
-        step.walk.searching = Some(Searching::new(Search::Respot, spot.extend(0.0), (0.0, 0.0)));
+        step.walk.searching = Some(Searching::new(Search::Respot, goal, (0.0, 0.0)));
         return Answer::GoingOn;
     }
     step.walk.let_go(host);

@@ -81,6 +81,30 @@ fn a_melee_attack_at_a_placeable_walks_to_its_spot() {
     ));
 }
 
+/// SetApproachGoal adjusts a use spot on both the first run and a refresh. Its result is the
+/// command's goal, the arrival-test point and the path endpoint. [ApproachMelee 0x007AA560]
+#[test]
+fn use_spot_first_run_and_refresh_walk_to_the_safe_floor() {
+    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+    let mut host = spot_body();
+    let mut grid = open_ground();
+    for (y, z) in [(0.0, 0.25), (1.0, 0.5)] {
+        let spot = Vec2::new(2.0, y);
+        let adjusted = Vec3::new(2.125, y, z);
+        host.spot = Some(spot);
+        host.landing = Some(adjusted);
+        if let Some(walk) = use_walk_mut(&mut w, c) {
+            walk.renew_ms = 0;
+        }
+        step_on(&mut w, &mut host, c, y * 0.05, &mut grid);
+        let walk = use_walk(&w, c).unwrap();
+        assert_eq!(host.jump_asked.borrow().as_ref().unwrap().0, spot.extend(0.0));
+        assert_eq!(walk.spot, adjusted);
+        assert_eq!(walk.walk.goal, Some(adjusted));
+        assert_eq!(host.controller.path.last(), Some(&adjusted));
+    }
+}
+
 /// When a creature's use of an object starts out of reach, it shall walk to the target's use spot (its band nothing
 /// about it) and then use the target; within reach it uses it at once, EVENT_TYPE_USE queued. [UseObjectStart
 /// 0x00745970..0x00745A6C, MeleeRingSpot 0x0069A0E0, UseObject 0x007A78F0]
@@ -95,6 +119,7 @@ fn a_creatures_use_walks_to_the_use_spot_then_uses_the_target() {
         let mut grid = open_ground();
         let walk = use_walk_begun(&mut w, c, &mut Bare::default(), &mut grid).expect("a walk to the spot");
         assert_eq!((walk.target, walk.spot), (target, at), "{case}");
+        assert_eq!(walk.walk.goal, Some(at), "{case}: preserve waypoint height");
         let followed = matches!(
             steps(&w, c)[..],
             [SubAction::ApproachMelee(_), SubAction::UseObject { target: used, .. }] if *used == target

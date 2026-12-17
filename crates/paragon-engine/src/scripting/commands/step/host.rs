@@ -164,7 +164,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         eye: f32,
         retry: bool,
         probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<paragon_core::math::Vec2> {
+    ) -> Option<CoreVec3> {
         crate::world::doors::use_spot(
             self.install,
             grid,

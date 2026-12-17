@@ -441,7 +441,7 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
                 std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
             );
         }
-        let got = melee_place(&mut world, &Book, a, target);
+        let got = melee_place(&mut world, &Book, a, target).map(Vec3::xy);
         let given = got.map_or(Given::Nothing, |p| Given::Place(place_of(p, c.xy())));
         match want {
             Given::NotPlace(p) => assert!(given != Given::Place(p) && given != Given::Nothing, "{case}: {given:?}"),

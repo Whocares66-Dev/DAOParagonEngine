@@ -98,7 +98,7 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
         None,
         &SafeProbe::default(),
     );
-    assert!(near(tilted, Vec2::new(5.25, 5.95)), "{tilted:?}");
+    assert!(near(tilted.map(Vec3::xy), Vec2::new(5.25, 5.95)), "{tilted:?}");
     // Eight cells long, 4 m: 0.75 of it is 3, held to 2.5; at (1, 5) the east edge is 5.25.
     let long = WalkPatch {
         columns: 8,
@@ -118,7 +118,7 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
         None,
         &SafeProbe::default(),
     );
-    assert!(near(spot, Vec2::new(8.25, 5.25)), "{spot:?}");
+    assert!(near(spot.map(Vec3::xy), Vec2::new(8.25, 5.25)), "{spot:?}");
     // A user inside the rectangle meets no edge and stays, above or below the placeable alike.
     for dz in [0.0, 3.0, -3.0] {
         let inside = Vec2::new(5.4, 5.3);
@@ -172,6 +172,29 @@ fn ring_spot(
         None,
         probe,
     )
+    .map(Vec3::xy)
+}
+
+/// The door sight test uses the grid height, but the successful GetSafeLocation returns the actual
+/// floor. A patch that says to stay returns the user's full position. [MeleeRingSpot 0x0074F240]
+#[test]
+fn door_spot_retains_the_floor_or_the_users_height() {
+    let grid = open_of(20);
+    let spot = |user| {
+        grid.melee_ring_spot(
+            Some(&one_cell_patch()),
+            PLACE.extend(2.0),
+            Vec3::Y,
+            user,
+            door_ring(),
+            &|_| true,
+            Some(&Ground::flat(2.75)),
+            &SafeProbe::default(),
+        )
+    };
+    assert_eq!(spot(Vec3::new(9.5, 5.25, 2.0)), Some(Vec3::new(6.5, 5.25, 2.75)));
+    let inside = Vec3::new(5.4, 5.3, 3.0);
+    assert_eq!(spot(inside), Some(inside));
 }
 
 /// A door that is an area transition (its extra 0.25), for [`plain_ring`]'s user.
@@ -367,6 +390,7 @@ fn an_accepted_spot_is_made_safe_within_its_reach_else_about_the_placeable() {
             probe,
         )
         .expect("a safe spot")
+        .xy()
     };
     assert_eq!(spot(&probe), line);
     probe.others.push(Placed {

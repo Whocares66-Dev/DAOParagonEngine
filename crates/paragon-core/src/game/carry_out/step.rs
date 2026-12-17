@@ -44,7 +44,6 @@ use crate::game::commands::CommandData;
 use crate::game::commands::DEATHBLOW;
 use crate::game::commands::USE_ABILITY;
 use crate::game::swing::carry_out::AttackHost;
-use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::placement::SafeProbe;
@@ -160,7 +159,7 @@ pub trait CommandHost<N> {
         eye: f32,
         retry: bool,
         probe: &SafeProbe,
-    ) -> Option<Vec2>;
+    ) -> Option<Vec3>;
     /// `Combat::LineOfSight` (0x0067C750) along `ray`, `target` ignored; clear where the level has no collision.
     fn sees(&self, ray: Option<SightRay>, target: u32) -> bool;
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).

@@ -49,6 +49,7 @@ pub(crate) fn spot_of(
         None,
         &SafeProbe::default(),
     )
+    .map(Vec3::xy)
 }
 
 pub(crate) fn near(a: Option<Vec2>, b: Vec2) -> bool {
