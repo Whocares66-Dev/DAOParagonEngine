@@ -54,6 +54,13 @@ struct ScreenshotCopy {
 }
 
 impl CharGenScreenshot {
+    #[cfg(feature = "remote")]
+    pub(crate) fn drawn_for(&self, source: Entity) -> bool {
+        self.copy
+            .as_ref()
+            .is_some_and(|copy| copy.source == source && crate::ui::portrait::drawn(copy.frames, copy.quiet))
+    }
+
     /// The chargen renderer flushes its single request immediately. Its target is a padded RGBA texture,
     /// so the surface write needs a raw GPU readback rather than another camera draw.
     pub(crate) fn save(&self, commands: &mut Commands, request: Request) -> bool {

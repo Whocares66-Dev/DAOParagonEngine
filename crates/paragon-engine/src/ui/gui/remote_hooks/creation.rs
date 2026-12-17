@@ -49,10 +49,33 @@ enum Step {
     CloseBox,
 }
 
+/// The movie's final two messages must wait for both pictures of the selected figure.
+/// Leaving the stage earlier would export the opening human male for every hero.
+#[derive(Debug)]
+pub(crate) struct Creation {
+    pub(crate) hero: u32,
+    exit: i32,
+    messages: Vec<String>,
+}
+
+impl Creation {
+    pub(crate) fn finish(mut self, world: &mut World) -> Result<Vec<String>, String> {
+        for message in [
+            "GUI.HideFullScreenGUI".to_owned(),
+            format!("GUICharGen.CharGenEnd {} 0 {}", self.hero, self.exit),
+        ] {
+            super::send(world, &message);
+            deliver_posted(world)?;
+            self.messages.push(message);
+        }
+        Ok(self.messages)
+    }
+}
+
 /// Drive RaceGenderScene, AppearanceSoundSetScene, then Quick Play or the advanced pages.
 /// The dispatcher's GUICharGen handlers also record the paperdoll picks. There is no separate
 /// Paperdoll assignment handler. The existing difficulty setting is left unchanged.
-pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result<Vec<String>, String> {
+pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result<Creation, String> {
     let tree = world.get_resource::<SharedTree>().ok_or("no interface")?.clone();
     if !world.contains_resource::<CharGenState>() || !world.contains_resource::<Messages>() {
         return Err("creation screen is unavailable".into());
@@ -187,9 +210,11 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
     };
     run(world, Step::SetValueUnicode(format!("GUICharGen.TempCharName {name}")))?;
     run(world, Step::Send(format!("GUICharGen.CharGenSelectName {hero}")))?;
-    run(world, Step::Send("GUI.HideFullScreenGUI".to_owned()))?;
-    run(world, Step::Send(format!("GUICharGen.CharGenEnd {hero} 0 {exit}")))?;
-    Ok(made)
+    Ok(Creation {
+        hero,
+        exit,
+        messages: made,
+    })
 }
 
 /// Whether the popup layer's movie has a box up ([`POPUP_SHOWN`]).
@@ -264,8 +289,10 @@ mod tests {
         crate::ui::stage::start_creation(world, install, hero);
         super::super::send(world, &format!("GUICharGen.CharGenStart {hero} 0"));
         assert!(create_hero(world, c, u32::MAX).unwrap_err().contains("out of range"));
-        let sent = create_hero(world, c, preset).expect("made at the screen");
+        let creation = create_hero(world, c, preset).expect("made at the screen");
+        assert_eq!(tree.lock().front_end, 1, "the stage stays open for the two renders");
         assert!(world.resource::<crate::ui::stage::Stage>().reportrait);
+        let sent = creation.finish(world).unwrap();
         let cache = world.resource::<ScriptCache>().clone();
         deliver_queued(&mut rules_world, install, &cache);
         (rules_world, tree, sent)

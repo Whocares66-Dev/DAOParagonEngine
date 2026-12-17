@@ -129,6 +129,14 @@ impl Plugin for ParagonRemotePlugin {
         let remote = remote
             .with_method_main("paragon/gui", gui)
             .with_method_main("paragon/chargen", chargen);
+        #[cfg(feature = "gui")]
+        app.add_systems(
+            Last,
+            gui_input::finish_creation
+                .after(crate::frame::LastPhase::WorldLoad)
+                .before(crate::frame::LastPhase::PresentGate)
+                .run_if(resource_exists::<gui_input::Creating>),
+        );
         app.add_plugins((remote, RemoteHttpPlugin::default().with_port(port)))
             .init_resource::<Recording>()
             .init_resource::<input::PendingInput>()

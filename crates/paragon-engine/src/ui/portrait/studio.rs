@@ -52,6 +52,8 @@ pub struct Studio {
     rendered_size: u32,
     /// The active portrait's pixels once the GPU readback completes.
     done: Option<Vec<u8>>,
+    /// Stage figure used for the registered portrait. An older readback may arrive after a preset change.
+    pub(crate) paper_source: Option<Entity>,
     /// Generation of [`crate::scripting::rules::RulesReplaced`] this studio state belongs to.
     rules_generation: u32,
 }
@@ -120,6 +122,7 @@ pub(super) fn sync_generation(
     studio.asked.clear();
     studio.extra_subjects.clear();
     studio.done = None;
+    studio.paper_source = None;
     if let Some(c) = studio.current.take() {
         commands.entity(c.camera).try_despawn();
         commands.entity(c.light).try_despawn();
@@ -131,6 +134,7 @@ pub(super) fn sync_generation(
 
 struct Current {
     member: u32,
+    paper_source: Option<Entity>,
     /// The target's name, which becomes the member's `Portrait` token (`paragon_core::gui::portrait::setup`).
     name: String,
     camera: Entity,
@@ -543,6 +547,9 @@ pub(super) fn make(
             height: c.size,
             rgba: unpadded(&padded, c.size, c.size),
         };
+        if c.member == PAPERDOLL {
+            studio.paper_source = c.paper_source;
+        }
         let name = c.name;
         info!("portrait: {name} made ({}x{})", c.size, c.size);
         // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
@@ -817,6 +824,7 @@ pub(super) fn make(
         .id();
     studio.current = Some(Current {
         member,
+        paper_source: paper.iter().next().map(|(entity, _)| entity),
         name: setup.name,
         camera,
         scene,
@@ -977,6 +985,7 @@ mod tests {
             .id();
         world.resource_mut::<Studio>().current = Some(Current {
             member: 1,
+            paper_source: None,
             name: String::new(),
             camera: Entity::PLACEHOLDER,
             scene,
@@ -1041,6 +1050,7 @@ mod tests {
         }
         world.resource_mut::<Studio>().current = Some(Current {
             member: 1,
+            paper_source: None,
             name: String::new(),
             camera: Entity::PLACEHOLDER,
             scene,

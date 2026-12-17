@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import DEFAULT, call, patch
+from urllib.error import URLError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -124,6 +125,67 @@ class Compose(unittest.TestCase):
         # The same vertical field of view shows a wider view in the wider window: the two cannot be differenced.
         with self.assertRaises(RuntimeError):
             paragon_mcp.compose(Image.new("RGB", (160, 100)), Image.new("RGB", (160, 90)))
+
+
+@patch.object(paragon_mcp.time, "sleep")
+@patch.object(paragon_mcp, "_rpc_once")
+class CharacterCreation(unittest.TestCase):
+    def test_only_the_creation_id_is_polled_on_the_original_port(self, rpc, sleep):
+        ticket = 2**64 - 1
+        choices = {"race": 2, "gender": 2, "preset": 1}
+        hero = {"id": 3, "messages": ["made"]}
+        rpc.side_effect = [{"creating": ticket}, {"creating": ticket}, hero]
+        self.assertEqual(paragon_mcp.rpc("paragon/chargen", choices, timeout=3, port=16004), hero)
+        self.assertEqual(rpc.call_args_list, [
+            call("paragon/chargen", choices, 3, 16004),
+            call("paragon/chargen", {"result": ticket}, 3, 16004),
+            call("paragon/chargen", {"result": ticket}, 3, 16004),
+        ])
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_loading_the_origin_can_time_out_result_reads_before_success(self, rpc, sleep):
+        hero = {"id": 3, "messages": ["made"]}
+        rpc.side_effect = [{"creating": 7}, TimeoutError(), URLError(TimeoutError()), hero]
+        self.assertEqual(paragon_mcp.rpc("paragon/chargen", {"gender": 2}), hero)
+        self.assertEqual([c.args[1] for c in rpc.call_args_list], [{"gender": 2}] + [{"result": 7}] * 3)
+
+    def test_initial_timeout_and_non_timeout_network_errors_are_not_retried(self, rpc, sleep):
+        rpc.side_effect = [TimeoutError(), {"creating": 7}, URLError(ConnectionRefusedError())]
+        with self.assertRaises(TimeoutError):
+            paragon_mcp.rpc("paragon/chargen", {"gender": 2})
+        with self.assertRaises(URLError):
+            paragon_mcp.rpc("paragon/chargen")
+        self.assertEqual(rpc.call_count, 3)
+
+    def test_no_poll_for_immediate_results_or_other_methods(self, rpc, sleep):
+        for method, reply in [("paragon/chargen", {"id": 3}), ("paragon/status", {"creating": 3})]:
+            rpc.return_value = reply
+            self.assertEqual(paragon_mcp.rpc(method), reply)
+        self.assertEqual(rpc.call_count, 2)
+        sleep.assert_not_called()
+
+    def test_creation_failure_stops_polling(self, rpc, sleep):
+        rpc.side_effect = [{"creating": 0}, RuntimeError("portrait failed")]
+        with self.assertRaisesRegex(RuntimeError, "portrait failed"):
+            paragon_mcp.rpc("paragon/chargen")
+        self.assertEqual(rpc.call_count, 2)
+        self.assertEqual(rpc.call_args.args[1], {"result": 0})
+
+    def test_invalid_or_changed_creation_id_cannot_select_another_hero(self, rpc, sleep):
+        for pending in [True, "1", -1, 2**64, 2]:
+            with self.subTest(pending=pending):
+                rpc.return_value = {"creating": pending}
+                with self.assertRaisesRegex(RuntimeError, "creation ID"):
+                    paragon_mcp.rpc("paragon/chargen", {"result": 1})
+        sleep.assert_not_called()
+
+    @patch.object(paragon_mcp.time, "monotonic", side_effect=[0.0, 59.5, 60.1])
+    def test_poll_deadline_also_caps_the_http_timeout(self, clock, rpc, sleep):
+        rpc.side_effect = [{"creating": 7}, TimeoutError()]
+        with self.assertRaisesRegex(RuntimeError, "timed out.*7"):
+            paragon_mcp.rpc("paragon/chargen")
+        self.assertEqual(rpc.call_count, 2)
+        self.assertEqual(rpc.call_args, call("paragon/chargen", {"result": 7}, 0.5, paragon_mcp.PORT))
 
 
 class FakeProcess:

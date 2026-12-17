@@ -27,7 +27,7 @@ if state["mode"] == "explore":
 
 `game.chargen()` requires the default `gui` feature and an open creation screen. Call `campaign` and `wait_settle` first. Choose `race`, `gender`, `class`, `background`, `name` and `soundSet`. The optional head `preset` must be an integer in the list for that race and gender, starting at 0. It defaults to the first head. Omit both `attributes` and `abilities` for Quick Play. For advanced creation, supply attribute pairs `[[property, points], ...]`, ability IDs `[id, ...]`, or both.
 
-The kit retries while the movie is still starting. The response includes the hero and the `messages` sent.
+The kit retries while the movie is still starting. Once the engine accepts the choices, creation continues on its own. The kit and MCP bridge wait up to 60 seconds for the hero and the `messages` sent. Raw BRP clients that receive `{"creating": 7}` should poll `paragon/chargen` with only `{"result": 7}`, substituting the returned ID, until they receive the hero or an error. Do not resend accepted choices.
 
 Call `game.stop()` when finished. For unattended scripts use `with ParagonClient() as game:` to launch and stop even on exceptions. Start each standalone campaign from the menu. Use `game.campaign(list=True)` to check availability of Awakening (`dao_prc_ep_1`), Witch Hunt (`dao_prc_str`) and other modules. In-game DLC quests use the current campaign and its journal.
 

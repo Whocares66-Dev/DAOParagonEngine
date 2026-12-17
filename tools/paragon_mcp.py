@@ -19,6 +19,7 @@ import base64
 import json
 import math
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -60,7 +61,7 @@ def game(args, active=True):
     return g
 
 
-def rpc(method, params=None, timeout=10.0, port=PORT):
+def _rpc_once(method, params, timeout, port):
     state["id"] += 1
     body = json.dumps({"jsonrpc": "2.0", "id": state["id"], "method": method, "params": params}).encode()
     request = urllib.request.Request(
@@ -71,6 +72,42 @@ def rpc(method, params=None, timeout=10.0, port=PORT):
     if "error" in reply:
         raise RuntimeError(reply["error"].get("message", str(reply["error"])))
     return reply.get("result")
+
+
+def rpc(method, params=None, timeout=10.0, port=PORT):
+    """Wait for creation's rendered pictures without ever submitting the choices a second time."""
+    if method != "paragon/chargen":
+        return _rpc_once(method, params, timeout, port)
+
+    # The engine gives the render 40 seconds. Leave time to retrieve its result on a busy frame.
+    # On Python 3.9 socket.timeout is still distinct from TimeoutError.
+    timeouts = (TimeoutError, socket.timeout)
+    remaining = 60.0
+    deadline = time.monotonic() + remaining
+    if timeout is None:
+        timeout = remaining
+    ticket = params.get("result") if isinstance(params, dict) and len(params) == 1 else None
+    while True:
+        try:
+            reply = _rpc_once(method, params, min(timeout, remaining), port)
+        except (*timeouts, urllib.error.URLError) as exc:
+            # Loading the origin can hold a result request past its HTTP timeout. Only reads are safe to repeat.
+            if ticket is None or not isinstance(getattr(exc, "reason", exc), timeouts):
+                raise
+        else:
+            if not isinstance(reply, dict) or "creating" not in reply:
+                return reply
+            pending = reply["creating"]
+            if type(pending) is not int or not 0 <= pending < 2**64:
+                raise RuntimeError(f"paragon/chargen returned an invalid creation ID: {pending!r}")
+            if ticket is not None and pending != ticket:
+                raise RuntimeError(f"paragon/chargen changed creation ID from {ticket} to {pending}")
+            ticket = pending
+        params = {"result": ticket}
+        time.sleep(0.2)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"paragon/chargen timed out waiting for creation {ticket}")
 
 
 def has_remote(exe):
@@ -680,7 +717,7 @@ TOOLS = {
         "Choose race (1 dwarf, 2 elf, 3 human), gender (1 male, 2 female), class (1 warrior, 2 mage, 3 rogue), "
         "background (1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble), preset (zero-based head index for that "
         "race and gender), name and soundSet. Supply attributes [[property, points]] or abilities [id] for "
-        "advanced creation, or omit both for Quick Play. Returns the hero and the messages sent.",
+        "advanced creation, or omit both for Quick Play. Waits for the hero and returns the messages sent.",
         {
             "race": "integer",
             "gender": "integer",
