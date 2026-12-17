@@ -623,7 +623,8 @@ mod tests {
         let orders = ScriptWorld::from_ecs(app.world()).orders(id).unwrap();
         let current = orders.current.as_ref().unwrap();
         assert_eq!(current.id, sequence);
-        assert_ne!(current.floats[0], heading);
+        assert_eq!(current.floats[0], heading);
+        assert_ne!(orders.sub_actions.entries()[0].record.data.floats()[0], heading);
         assert!(orders.commands.is_empty());
         assert!(app.world().get::<Walker>(entity).unwrap().driving().is_none());
     }

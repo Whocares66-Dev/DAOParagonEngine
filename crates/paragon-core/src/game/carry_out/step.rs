@@ -405,7 +405,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::Drive if dead => Answer::Failed(crate::game::commands::INVALID_DATA),
-        SubAction::Drive => crate::ai::drive::drive(cx, host),
+        SubAction::Drive => crate::ai::drive::drive(cx, host, &mut entry.record.data),
         _ if dead => Answer::GoingOn,
         SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(_) => use_ability::run(cx, host, entry),

@@ -1,10 +1,9 @@
 use super::Orders;
-use crate::ai::drive;
 use crate::animation::sync_align;
 use crate::game::carry_out::sub_actions;
 use crate::game::combat::modal;
 use crate::game::commands::{
-    ATTACK, CommandData, DRIVE, EXECUTE_EFFECT, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL,
+    ATTACK, CommandData, EXECUTE_EFFECT, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL,
     Subaction, USE_ABILITY, has_start_handler,
 };
 use crate::game::effects::death;
@@ -59,7 +58,7 @@ impl World {
         if queue_empty {
             return None;
         }
-        let mut next = self.ecs_mut().get_mut::<Orders>(entity)?.commands.pop_front()?;
+        let next = self.ecs_mut().get_mut::<Orders>(entity)?.commands.pop_front()?;
         // A type with no start handler: popped and dropped, not current, not ended (0x00742DBD).
         if !has_start_handler(next.kind) {
             return None;
@@ -92,9 +91,6 @@ impl World {
             a.deactivating |= pending;
         }
         let execute_effect = next.kind == EXECUTE_EFFECT;
-        if next.kind == DRIVE {
-            drive::drive_start(self, object, &mut next);
-        }
         let o = self.orders_mut(object)?;
         o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
         o.current = Some(next);

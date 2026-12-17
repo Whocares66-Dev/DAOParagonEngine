@@ -15,7 +15,7 @@
 //!   (a player's command: the engine raises PLAYER_COMMAND_ADDED, `player_issued` here), and `QueueCommand` 0x0073CD10
 //!   at the back, override -1.
 //! - `Commands::DriveStart` (0x00745870) adds sub-action 16 and records the weapon mode in integer 2.
-//!   The steering and sub-action share the current command's floats and flags.
+//!   Steering refreshes this copy, leaving the original command intact.
 //! - `CSSubActionHandler::Drive` (0x007A8C20) runs during the creature's command step.
 
 use crate::ai::movement::{Motion, creature_stamps};
@@ -24,12 +24,12 @@ use crate::game::Game;
 pub mod steering;
 
 use crate::game::approach;
-use crate::game::carry_out::{Answer, CommandHost, StepCx};
+use crate::game::carry_out::{Answer, CommandHost, Entry, StepCx, SubAction};
 use crate::game::combat::modal;
 use crate::game::commands;
 use crate::game::commands::{CommandData, FLAG_RUN, INVALID_DATA};
+use crate::game::data_arrays::DataArrays;
 use crate::game::party::follow;
-use crate::game::party::membership;
 use crate::game::party::selection;
 use crate::math::angle::{HALF_TURN, wrap_degrees};
 use crate::math::{Vec2, Vec3};
@@ -76,16 +76,35 @@ pub const FLIP_SIDE_ANGLE: f32 = 90.0;
 /// command is begun or the one begun is not a drive (0x006ADD5E, 0x006ADD68), a new drive is queued at the back with
 /// the table's hard clear (`QueueDriveCommand` 0x006A21C0, 0x006ADE33): a drive queued and not yet begun is cleared by
 /// it and replaced.
-///
-/// Left out: the sub-action list's walk for the first type-0x10 entry (0x006ADDA7), as `DriveStart` (0x00745870) adds
-/// exactly one and the command's own data stands for it here (the module doc); and `GetParty`'s null (0x005D57C6), as
-/// the one caller (`PlayerSteering::ApplySteering` 0x007636A0) steers the controlled creature, which a game without a
-/// party does not have.
 pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: Steer) {
     steer_formation(&mut world.party_state_mut().follow, creature_facing, steer);
-    if let Some(command) = world.orders_mut(object).and_then(|orders| steer_orders(orders, steer)) {
-        commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
+    let Some(orders) = world.orders_mut(object) else { return };
+    if orders.current.as_ref().is_some_and(|c| c.kind == DRIVE) {
+        if let Some(step) = orders
+            .sub_actions
+            .entries_mut()
+            .iter_mut()
+            .find(|e| matches!(e.action, SubAction::Drive))
+        {
+            let data = &mut step.record.data;
+            data.set_float(HEADING, steer.heading);
+            data.set_float(FACING, steer.facing);
+            data.set_float(2, steer.yaw);
+            data.set_flag(FLAG_RUN, i32::from(steer.run));
+            data.set_flag(FLAG_REFRESHED, 1);
+        }
+        return;
     }
+    let Some(place) = world.place(object) else { return };
+    let command = CommandData {
+        kind: DRIVE,
+        vectors: vec![place.position],
+        floats: vec![steer.heading, steer.facing, steer.yaw],
+        flags: vec![false, steer.run],
+        player_issued: true,
+        ..CommandData::default()
+    };
+    commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
 }
 
 /// Update the party formation for a creature's steering heading.
@@ -98,28 +117,6 @@ fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, steer:
     if (facing - steer.heading).abs() > FLIP_SIDE_ANGLE {
         follow::flip_formation(state);
     }
-}
-
-/// Refresh the drive in progress, or return a drive command to queue with [`ADD_BEHAVIOUR`].
-/// A finished drive absorbs steering until its command ends.
-fn steer_orders(orders: &mut commands::queue::Orders, steer: Steer) -> Option<CommandData> {
-    if let Some(c) = orders.current.as_mut().filter(|c| c.kind == DRIVE) {
-        if !orders.sub_actions.is_empty() {
-            c.floats = vec![steer.heading, steer.facing, steer.yaw];
-            c.set_flag(FLAG_RUN, steer.run);
-            c.set_flag(FLAG_REFRESHED, true);
-        }
-        return None;
-    }
-    let mut command = CommandData {
-        kind: DRIVE,
-        floats: vec![steer.heading, steer.facing, steer.yaw],
-        ..CommandData::default()
-    };
-    command.set_flag(FLAG_STARTED, false);
-    command.set_flag(FLAG_RUN, steer.run);
-    command.player_issued = true;
-    Some(command)
 }
 
 /// `CSCommandHandler::GetMovementMode` (0x00745250) for the drive (command type 0x21, one of the six the handler's
@@ -144,16 +141,16 @@ pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
 /// `SetWeaponState` at its first run.
 pub const MOVEMENT_MODE: usize = 2;
 
-/// `Commands::DriveStart` (0x00745870), for a creature (the start adds nothing for any other object: `starts_empty`):
-/// sub-action 16 with a copy of the command's data, its integer [`MOVEMENT_MODE`] the creature's
-/// `CSCommandHandler::GetMovementMode` (0x00745250, CALL at 0x007458E0) of the drive as it is begun:
-/// [`creature_movement_mode`]. The command's own data stands for the sub-action's (the module doc), so the mode is
-/// written into it.
-///
-/// Left out: the copy's allocation and its null (`operator_new(0x20)` 0x007458AB, the JZ at 0x007458C1), as the data is
-/// a value here; and the copy itself (`CDataArrays_copy` 0x00A5B4A0, CALL 0x007458C9), as both calls share the command record.
-pub fn drive_start(world: &World, object: u32, command: &mut CommandData) {
-    command.set_int(MOVEMENT_MODE, creature_movement_mode(world, object));
+/// `Commands::DriveStart` (0x00745870) copies the order (call to `CDataArrays`'s copy
+/// constructor 0x00A5B4A0 at 0x007458C9), then sets weapon mode on sub-action 16 alone.
+/// Its record holds the live input, including across saves.
+pub(crate) fn drive_start(world: &World, object: u32, command: &CommandData) -> Entry {
+    let mut step = Entry::giving_way(SubAction::Drive);
+    step.record.data = command.to_saved().data;
+    step.record
+        .data
+        .set_int(MOVEMENT_MODE, creature_movement_mode(world, object));
+    step
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,7 +163,7 @@ pub struct Apply {
 /// `CSSubActionHandler::Drive` (0x007A8C20). Steering only queues or refreshes the command.
 /// It may be cancelled before the creature's turn, in which case it neither lifts the obstacle
 /// nor cancels modal abilities or pushes other creatures out of the way.
-pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
+pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, live: &mut DataArrays) -> Answer {
     use crate::ai::strafe;
     let object = cx.object;
     let game = &mut cx.game;
@@ -176,27 +173,22 @@ pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -
     if game.world.area(object).is_none() {
         return Answer::Failed(INVALID_DATA);
     }
-    let in_party = membership::in_party(game.world, object);
-    let controlled = !in_party || selection::controlled(game.world.party_state()) == object;
-    let Some(live) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) else {
-        return Answer::Failed(INVALID_DATA);
-    };
-    let started = live.flag(FLAG_STARTED);
-    let steer = controlled && (!started || live.flag(FLAG_REFRESHED) || host.parts().1.motion == Motion::Moving);
-    let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
-    let facing = live.floats.get(FACING).copied().unwrap_or(heading);
-    let run = live.flag(FLAG_RUN);
+    // GetParty (0x006A2CC0) reads the player's party even for an outsider.
+    let controlled = selection::controlled(game.world.party_state()) == object;
+    let started = live.is_flag_set(FLAG_STARTED);
+    let steer = controlled && (!started || live.is_flag_set(FLAG_REFRESHED) || host.parts().1.motion == Motion::Moving);
+    let heading = live.floats().get(HEADING).copied().unwrap_or(0.0);
+    let facing = live.floats().get(FACING).copied().unwrap_or(heading);
+    let run = live.is_flag_set(FLAG_RUN);
     let at = host.here();
-    live.set_flag(FLAG_REFRESHED, false);
+    live.set_flag(FLAG_REFRESHED, 0);
     if !started {
-        live.set_flag(FLAG_STARTED, true);
-        let mode = live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0);
+        live.set_flag(FLAG_STARTED, 1);
+        let mode = live.ints().get(MOVEMENT_MODE).copied().unwrap_or(0);
         creature_stamps::lift_obstacle(game.world, object); // 0x007A8DD8
         host.set_weapon_state(game.world, object, mode, cx.now);
         modal::cancel_auto_modals(game, object);
-        if in_party {
-            follow::replan(game.world);
-        }
+        follow::replan(game.world);
     }
     let direction = Vec3::from_angle(heading);
     if steer {
@@ -235,12 +227,11 @@ pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -
         &approach::is_in_combat,
         &|w, a, b| host.views(w, a, b),
     );
+    live.set_vector(0, at);
     if host.parts().1.motion != Motion::Idle {
         return Answer::GoingOn;
     }
-    if in_party {
-        follow::replan(game.world);
-    }
+    follow::replan(game.world);
     creature_stamps::place_current_obstacle(game.world, game.tables, object, Some(Motion::Idle)); // 0x007A8F74
     host.controller_mut().clear_move_target();
     Answer::Done

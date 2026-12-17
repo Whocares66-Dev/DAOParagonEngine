@@ -372,7 +372,16 @@ impl Entry {
 
     /// `SubAction::Read` (0x00744FC0). Keep the full record and decode its handler with
     /// [`SubAction::decode_payload`]. A missing handler fails at dispatch (0x007A7300).
-    fn read(command: &CommandData, record: Subaction) -> Self {
+    fn read(command: &CommandData, mut record: Subaction) -> Self {
+        // Earlier Paragon saves put Drive's weapon mode and live input on the order
+        // and left sub-action 16 empty. Migrate that layout once, at load.
+        if record.kind == SUBACTION_DRIVE
+            && command.kind == crate::game::commands::DRIVE
+            && command.ints.len() > crate::ai::drive::MOVEMENT_MODE
+            && record.data == DataArrays::default()
+        {
+            record.data = command.to_saved().data;
+        }
         let action =
             SubAction::decode_payload(command, &record).unwrap_or(SubAction::Unsupported { kind: record.kind });
         Self {

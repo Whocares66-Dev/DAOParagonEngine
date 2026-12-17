@@ -77,7 +77,7 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
             }),
             loaded: false,
         })],
-        DRIVE => vec![Entry::giving_way(SubAction::Drive)],
+        DRIVE => vec![crate::ai::drive::drive_start(world, object, command)],
         _ => Vec::new(),
     }
 }

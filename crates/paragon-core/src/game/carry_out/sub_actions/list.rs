@@ -126,8 +126,7 @@ impl SubActionList {
         Self::of(vec![Entry::new(SubAction::Drive, uninterruptible)])
     }
 
-    /// The steps waiting, to be changed by a test that sets a step's state itself.
-    #[cfg(test)]
+    /// The steps waiting, for steering and click orders to refresh a live movement step.
     pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
         &mut self.entries
     }
