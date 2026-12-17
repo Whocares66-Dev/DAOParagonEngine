@@ -3,9 +3,7 @@
 //! `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree` 0x0073E7F0) cast over the area's scene
 //! ([`crate::movement::walkgrid::SceneOf`]).
 
-use crate::movement::ground::{Ground, current};
-use crate::movement::walkgrid::SceneOf;
-use paragon_core::ai::pathfinding::grid::WalkGrid;
+use crate::movement::ground::Ground;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::placement::SafeProbe;
 
@@ -16,17 +14,6 @@ pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]
     probe.ray_clear(CoreVec3::from_array(at), |from, to| {
         ground.and_then(|g| g.segment_hit_distance(from.to_array(), to.to_array()))
     })
-}
-
-/// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe`
-/// 0x0073DE70, creatureCheck 0): the grid's IsFree at the spot with the path's radius 0.5 halved
-/// ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the level and the probe's controllers.
-pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &SafeProbe) -> bool {
-    // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06,
-    // [`ray_clear`]).
-    let ground = current();
-    let scene = SceneOf(ground.as_ref());
-    grid.is_location_safe_in(Some(&scene), CoreVec3::from_array(at), probe)
 }
 
 #[cfg(test)]

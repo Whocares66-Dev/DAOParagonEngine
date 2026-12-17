@@ -335,11 +335,10 @@ mod order_tests {
 
         let grid = shown_grid_in(&app_world).expect("world 1 grid visible");
         assert!(grid.straight_walk(from, to, 0.25, 0, false, true));
-        assert!(crate::movement::walk::safe_location::is_location_safe(
-            grid,
-            mid.to_array(),
-            &paragon_core::world::placement::SafeProbe::default(),
-        ));
+        let ground = crate::movement::ground::Ground::empty();
+        let scene = crate::movement::walkgrid::SceneOf(Some(&ground));
+        let probe = paragon_core::world::placement::SafeProbe::default();
+        assert!(grid.is_location_safe_in(Some(&scene), mid, &probe));
 
         // Stamp a creature (kind 6 = KIND_STANDING) directly onto the grid WITHOUT bumping revision.
         {
@@ -393,11 +392,7 @@ mod order_tests {
         let grid2 = shown_grid_in(&app_world).expect("world 2 grid visible");
         assert_eq!(grid2.bytes[0], 8);
         assert!(
-            !crate::movement::walk::safe_location::is_location_safe(
-                grid2,
-                mid.to_array(),
-                &paragon_core::world::placement::SafeProbe::default(),
-            ),
+            !grid2.is_location_safe_in(Some(&scene), mid, &probe),
             "world 2 blocked grid must be immediately visible to location_safe"
         );
 

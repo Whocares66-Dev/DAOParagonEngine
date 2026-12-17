@@ -400,7 +400,9 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         at: CoreVec3,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<bool> {
-        grid.map(|grid| crate::movement::walk::safe_location::is_location_safe(grid, at.to_array(), probe))
+        let ground = crate::movement::ground::current();
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        grid.map(|grid| grid.is_location_safe_in(Some(&scene), at, probe))
     }
 
     fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
