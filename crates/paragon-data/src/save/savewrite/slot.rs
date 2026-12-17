@@ -1,9 +1,10 @@
 use super::quirks;
 use paragon_assets::save::find_save;
 use paragon_core::gui::Interface;
-use paragon_core::gui::panels::saves::{hero_folder, save_file_stem};
+use paragon_core::gui::panels::saves::{FOLDER_KINDS, has_pc_v40_header, hero_folder, save_file_stem};
 use paragon_formats::save::{Meta, Save, Written};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -12,7 +13,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 /// backups outside the catalog namespace (`.`-prefixed names never match any save slot prefix).
 const STAGING_DIR: &str = ".staging";
 const BACKUP_PREFIX: &str = "backup.";
+// Remote saves accept custom slot names. Use a separate namespace for their transactions.
+const CUSTOM_BACKUP_PREFIX: &str = "paragon-custom-backup.";
 const STAGE_PREFIX: &str = "stage-";
+const WRITING: &str = ".paragon-writing";
 
 static SAVES_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -46,11 +50,8 @@ fn find_existing_slot(saves: &Path, slot: &str) -> Option<PathBuf> {
         .map(|entry| entry.path())
 }
 
-/// Recovers any interrupted save-overwrite transactions inside `saves` (both current `.staging/backup.<slot>`
-/// backups and legacy `<slot>.old` / `<slot>.new` directories):
-/// - If the live slot directory is missing or has no valid `.das` file, restores the backup to the live slot.
-/// - If the live slot directory already holds a valid `.das` file, removes the obsolete backup.
-/// - Removes abandoned legacy `<slot>.new` staging directories.
+/// Only recover our private transactions. Ordinary `*.old` and `*.new` folders in a profile
+/// can be the player's own backups, even when they happen to start with a real slot name.
 pub fn recover_saves_dir(saves: &Path) {
     if !saves.is_dir() {
         return;
@@ -60,43 +61,60 @@ pub fn recover_saves_dir(saves: &Path) {
     recover_saves_dir_locked(saves);
 }
 
+fn real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+fn game_slot_name(slot: &str) -> bool {
+    let Some((prefix, number)) = slot.rsplit_once('_') else {
+        return false;
+    };
+    FOLDER_KINDS
+        .iter()
+        .any(|(kind, _)| kind.trim_end_matches('_').eq_ignore_ascii_case(prefix))
+        && number.bytes().all(|c| c.is_ascii_digit())
+        && number.parse::<u32>().is_ok()
+}
+
 fn recover_saves_dir_locked(saves: &Path) {
     let staging_root = saves.join(STAGING_DIR);
-    if let Ok(entries) = std::fs::read_dir(&staging_root) {
-        let my_pid = std::process::id();
-        for entry in entries.filter_map(Result::ok) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(slot_name) = name.strip_prefix(BACKUP_PREFIX) {
-                if is_valid_slot_name(slot_name) {
-                    reconcile_backup(saves, slot_name, &entry.path());
-                }
-            } else if let Some(rest) = name.strip_prefix(STAGE_PREFIX)
-                && let Some((pid_str, _)) = rest.split_once('-')
-                && let Ok(pid) = pid_str.parse::<u32>()
-                && pid != my_pid
-            {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
-        let _ = std::fs::remove_dir(&staging_root);
+    if !real_dir(&staging_root) {
+        return;
     }
-
-    if let Ok(entries) = std::fs::read_dir(saves) {
+    if let Ok(entries) = std::fs::read_dir(&staging_root) {
         for entry in entries.filter_map(Result::ok) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let lower = name.to_ascii_lowercase();
-            if lower.ends_with(".old") {
-                let slot_name = &name[..name.len() - 4];
-                if is_valid_slot_name(slot_name) {
-                    reconcile_backup(saves, slot_name, &entry.path());
-                }
-            } else if lower.ends_with(".new") {
-                let slot_name = &name[..name.len() - 4];
-                if is_valid_slot_name(slot_name) {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if let Some(slot) = name
+                .strip_prefix(BACKUP_PREFIX)
+                .filter(|s| game_slot_name(s))
+                .or_else(|| {
+                    name.strip_prefix(CUSTOM_BACKUP_PREFIX)
+                        .filter(|s| is_valid_slot_name(s))
+                })
+            {
+                reconcile_backup(saves, slot, &entry.path());
+            } else if let Some((pid, seq)) = name.strip_prefix(STAGE_PREFIX).and_then(|s| s.split_once('-'))
+                && pid.parse::<u32>().is_ok_and(|id| id != std::process::id())
+                && seq.parse::<u64>().is_ok()
+            {
+                // A different PID may still be writing. Only a released lock in an incomplete
+                // stage created by this writer authorizes cleanup. Keep finished saves intact.
+                let marker = entry.path().join(WRITING);
+                if std::fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
+                    && let Ok(file) = std::fs::File::options().write(true).open(&marker)
+                    && file.try_lock().is_ok()
+                    && marker.exists()
+                    && check_slot_dir(&entry.path()) == SlotState::InvalidOrEmpty
+                {
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }
         }
+        let _ = std::fs::remove_dir(&staging_root);
     }
 }
 
@@ -105,76 +123,88 @@ enum SlotState {
     Valid,
     InvalidOrEmpty,
     Missing,
-    IoError,
+    Ambiguous,
 }
 
-/// Validates a save slot directory, distinguishing missing slots from transient I/O errors and verifying that its
-/// primary `.das` file parses as a GFF4 `SAVE` before recovery ever deletes a live or backup generation.
-fn check_slot_dir(dir: &Path) -> SlotState {
-    match std::fs::metadata(dir) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SlotState::Missing,
-        Err(_) => return SlotState::IoError,
-        Ok(m) if !m.is_dir() => return SlotState::InvalidOrEmpty,
-        Ok(_) => {}
+/// The catalog's first .das is insufficient to authorize replacement. Other files
+/// in the directory could be good saves.
+fn slot_das(dir: &Path) -> Result<PathBuf, SlotState> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(SlotState::Missing),
+        Ok(m) if m.is_dir() => {}
+        _ => return Err(SlotState::Ambiguous),
     }
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SlotState::Missing,
-        Err(_) => return SlotState::IoError,
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Err(SlotState::Ambiguous);
     };
-    let mut das_files = Vec::new();
+    let mut das = None;
     for entry in entries {
         let Ok(entry) = entry else {
-            return SlotState::IoError;
+            return Err(SlotState::Ambiguous);
         };
         if entry.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
-            let Ok(meta) = entry.metadata() else {
-                return SlotState::IoError;
-            };
-            let key = (
-                entry.file_name().to_string_lossy().to_lowercase(),
-                meta.len(),
-                meta.modified().ok(),
-            );
-            das_files.push((key, meta, entry.path()));
+            if das.is_some() || !entry.file_type().is_ok_and(|t| t.is_file()) {
+                return Err(SlotState::Ambiguous);
+            }
+            das = Some(entry.path());
         }
     }
-    das_files.sort_by(|a, b| a.0.cmp(&b.0));
-    let Some((_, meta, path)) = das_files.into_iter().next() else {
-        return SlotState::InvalidOrEmpty;
+    das.ok_or(SlotState::InvalidOrEmpty)
+}
+
+/// Require the version and campaign checks made on load, even for a valid GFF4 header.
+fn check_slot_dir(dir: &Path) -> SlotState {
+    let path = match slot_das(dir) {
+        Ok(path) => path,
+        Err(state) => return state,
     };
-    if !meta.is_file() || meta.len() == 0 {
-        return SlotState::InvalidOrEmpty;
+    let Ok(bytes) = std::fs::read(path) else {
+        return SlotState::Ambiguous;
+    };
+    if has_pc_v40_header(&bytes) && Save::parse(&bytes).is_ok_and(|s| s.supported() && !s.campaign.resource.is_empty())
+    {
+        SlotState::Valid
+    } else {
+        SlotState::InvalidOrEmpty
     }
-    match std::fs::read(&path) {
-        Ok(bytes) => match paragon_formats::gff4::File::parse(&bytes) {
-            Ok(file) if file.file_type() == "SAVE" && file.root().is_some() => SlotState::Valid,
-            _ => SlotState::InvalidOrEmpty,
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SlotState::InvalidOrEmpty,
-        Err(_) => SlotState::IoError,
+}
+
+/// Move the whole generation out of the transaction namespace. On failure it stays
+/// in place for the next recovery attempt.
+fn preserve_slot(saves: &Path, slot: &str, from: &Path) -> Option<PathBuf> {
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let kept = saves
+        .join(STAGING_DIR)
+        .join(format!("preserved-{}-{seq}", std::process::id()));
+    std::fs::create_dir(&kept).ok()?;
+    let saved = kept.join(slot);
+    if std::fs::rename(from, &saved).is_err() {
+        let _ = std::fs::remove_dir(kept);
+        return None;
     }
+    Some(saved)
 }
 
 fn reconcile_backup(saves: &Path, slot_name: &str, backup: &Path) {
     let live = find_existing_slot(saves, slot_name).unwrap_or_else(|| saves.join(slot_name));
     match check_slot_dir(&live) {
-        SlotState::Valid => {
-            let _ = std::fs::remove_dir_all(backup);
-        }
-        SlotState::IoError => {
-            // Transient I/O error inspecting the live slot: abort recovery and preserve both generations.
-        }
         SlotState::Missing => {
-            let _ = std::fs::rename(backup, saves.join(slot_name));
+            let _ = std::fs::rename(backup, live);
         }
-        SlotState::InvalidOrEmpty => {
-            // Never delete an existing live slot until the backup is verified parseable.
-            if check_slot_dir(backup) != SlotState::Valid {
+        SlotState::Ambiguous => {}
+        state => {
+            // Preserve both generations on a conflict, including sidecars and files that
+            // this version cannot read. Free the backup name for the next overwrite.
+            if state == SlotState::InvalidOrEmpty && check_slot_dir(backup) != SlotState::Valid {
                 return;
             }
-            let _ = std::fs::remove_dir_all(&live);
-            let _ = std::fs::rename(backup, saves.join(slot_name));
+            let displaced = if state == SlotState::Valid { backup } else { &live };
+            if let Some(saved) = preserve_slot(saves, slot_name, displaced)
+                && state == SlotState::InvalidOrEmpty
+                && std::fs::rename(backup, &live).is_err()
+            {
+                let _ = std::fs::rename(saved, live);
+            }
         }
     }
 }
@@ -441,8 +471,11 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     // `<saves>/.staging/` — completely outside the catalog namespace and never colliding with concurrent writers.
     let staging_root = saves.join(STAGING_DIR);
     std::fs::create_dir_all(&staging_root).map_err(|e| format!("{}: {e}", staging_root.display()))?;
+    if !real_dir(&staging_root) {
+        return Err(format!("{} is not a private staging directory", staging_root.display()));
+    }
     let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let staging = staging_root.join(format!("stage-{}-{seq}", std::process::id()));
+    let staging = staging_root.join(format!("{STAGE_PREFIX}{}-{seq}", std::process::id()));
     std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     // The save's name with what a file name cannot hold dropped (`SaveGame::Write` 0x00646377), `savegame` for an
     // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name. In
@@ -468,6 +501,9 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
         (None, None) => format!("{}.das", save_file_stem(&name)).into(),
     };
     let staged = (|| -> Result<(), String> {
+        let marker = staging.join(WRITING);
+        let writing = std::fs::File::create_new(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+        writing.try_lock().map_err(|e| format!("{}: {e}", marker.display()))?;
         write_synced(&staging.join(&file), &written.bytes)?;
         write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
         if let Some(ref cosave) = cosave {
@@ -503,6 +539,7 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
                 }
             }
         }
+        std::fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
         Ok(())
     })();
     if let Err(e) = staged {
@@ -517,12 +554,29 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     recover_saves_dir_locked(&saves);
 
     let reuse_empty = explicit_slot.is_none() && characters.is_some();
-    let slot = match explicit_slot {
-        Some(s) => s,
-        None => next_slot(&saves, !reuse_empty),
-    };
+    let mut slot = explicit_slot.unwrap_or_else(|| next_slot(&saves, !reuse_empty));
+    let mut existing = find_existing_slot(&saves, &slot);
+    let mut file = file;
+    let mut staging = staging;
+    if allow_replace && let Some(live) = existing.as_ref() {
+        match stage_replacement(live, &staging, &file, &character) {
+            Ok(Some((merged, name))) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                staging = merged;
+                file = name;
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                // The original stage is complete and independent of the destination. Publish
+                // it in a free slot if we can't safely carry the other files forward.
+                let free = next_slot(&saves, true);
+                tracing::warn!(slot, free, %reason, "saving in a new slot to preserve the existing folder");
+                slot = free;
+                existing = None;
+            }
+        }
+    }
     let folder = saves.join(&slot);
-    let existing = find_existing_slot(&saves, &slot);
 
     if !allow_replace {
         // remove_dir checks emptiness at publication, including files added since allocation.
@@ -544,7 +598,12 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
             let _ = std::fs::remove_dir_all(&staging);
             format!("{}: {e}", staging_root.display())
         })?;
-        let backup = staging_root.join(format!("{BACKUP_PREFIX}{slot}"));
+        let prefix = if game_slot_name(&slot) {
+            BACKUP_PREFIX
+        } else {
+            CUSTOM_BACKUP_PREFIX
+        };
+        let backup = staging_root.join(format!("{prefix}{slot}"));
         if let Err(e) = std::fs::rename(&existing_live, &backup) {
             let _ = std::fs::remove_dir_all(&staging);
             let _ = std::fs::remove_dir(&staging_root);
@@ -576,6 +635,86 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     })
 }
 
+/// A slot normally contains exactly one save. If there are other files, keep them
+/// with the new generation using same-volume hard links. Never modify the live slot
+/// or the new save while constructing this optional merged directory.
+fn stage_replacement(
+    live: &Path,
+    staged: &Path,
+    file: &std::ffi::OsStr,
+    character: &str,
+) -> std::io::Result<Option<(PathBuf, std::ffi::OsString)>> {
+    use std::io::Error;
+    if !real_dir(live) {
+        return Err(Error::other("not a slot directory"));
+    }
+    // Use exactly the file the catalog displays. If the first .das is empty,
+    // FindSave displays nothing and there is no safe overwrite target.
+    let active = paragon_assets::save::slot_file(live);
+    let selected = active.as_deref().and_then(Path::file_name);
+    let mut extra = Vec::new();
+    let mut target = file;
+    let portrait = format!("{character}.jpg");
+    for row in std::fs::read_dir(live)? {
+        let row = row?;
+        if !row.file_type()?.is_file() {
+            return Err(Error::other("unexpected directory or link in slot"));
+        }
+        let name = row.file_name();
+        if Some(name.as_os_str()) == selected
+            || name.eq_ignore_ascii_case(OsStr::new("screen.dds"))
+            || name.eq_ignore_ascii_case(OsStr::new(&portrait))
+        {
+            continue;
+        }
+        if let Some(old) = selected.and_then(OsStr::to_str)
+            && (name == OsStr::new(&format!("{old}.met")) || name == OsStr::new(&format!("{old}.cosave.json")))
+        {
+            continue;
+        }
+        if row
+            .path()
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("das"))
+        {
+            // Keep the selected filename in a shared folder. A new filename
+            // could sort after a sibling and make the menu open the wrong save.
+            target = selected.ok_or_else(|| Error::other("no catalogued save"))?;
+        }
+        extra.push(row);
+    }
+    if extra.is_empty() {
+        return Ok(None);
+    }
+    let merged = staged.with_extension("merged");
+    std::fs::create_dir(&merged)?;
+    let merge = || -> std::io::Result<()> {
+        for row in extra {
+            std::fs::hard_link(row.path(), merged.join(row.file_name()))?;
+        }
+        for row in std::fs::read_dir(staged)? {
+            let row = row?;
+            let mut name = row.file_name();
+            for suffix in ["", ".met", ".cosave.json"] {
+                let mut src = file.to_owned();
+                src.push(suffix);
+                if name == src {
+                    name = target.to_owned();
+                    name.push(suffix);
+                    break;
+                }
+            }
+            std::fs::hard_link(row.path(), merged.join(name))?;
+        }
+        Ok(())
+    };
+    if let Err(e) = merge() {
+        let _ = std::fs::remove_dir_all(&merged);
+        return Err(e);
+    }
+    Ok(Some((merged, target.to_owned())))
+}
+
 /// A file written and flushed to the disk.
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
@@ -594,6 +733,9 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     let exp_template = expected.hero.as_ref().and_then(|h| h.template.as_deref()).unwrap_or("");
     if !back_template.eq_ignore_ascii_case(exp_template) {
         return Err("the written save's hero is not the one given".into());
+    }
+    if back.hero.as_ref().map(|h| &h.morph) != expected.hero.as_ref().map(|h| &h.morph) {
+        return Err("the written save changed the hero's face".into());
     }
     let back_pool = back.party.as_ref().map_or(0, |p| p.pool.len());
     let exp_pool = expected.party.as_ref().map_or(0, |p| p.pool.len());

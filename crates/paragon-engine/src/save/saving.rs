@@ -395,7 +395,20 @@ fn finish_write(world: &mut World, request: &SaveAsk, result: Result<crate::save
             info!("save: {file} ({asked:?}) to {}", made.das.display());
             crate::save::profile::write_current(world);
             // The private loading worker belongs to core. Finish it at the same boundary as the write.
-            paragon_core::world::World::from_ecs_mut(world).finish_save();
+            let rules = paragon_core::world::World::from_ecs_mut(world);
+            if request.replace
+                && let Some(requested) = paragon_core::gui::panels::saves::slot_folder_of(file)
+                && !requested.eq_ignore_ascii_case(&made.slot)
+            {
+                rules
+                    .interface_mut()
+                    .floaties
+                    .push(paragon_core::gui::FloatyRequest::Status {
+                        text: format!("Saved to {}. Kept {requested} unchanged.", made.slot),
+                        colour: 0x00FF_FFFF,
+                    });
+            }
+            rules.finish_save();
             let mut saving = world.resource_mut::<Saving>();
             saving.last_outcome = Some(SaveOutcome::Saved);
             saving.screen.outro = saving.screen.movie;
@@ -666,9 +679,17 @@ mod tests {
         let made = finish_prepared_own_save(new).unwrap();
         assert_eq!(made.slot, "Slot_2");
         assert_eq!(std::fs::read(slot.join("b.das")).unwrap(), b"keep me");
-        let replaced = finish_prepared_own_save(prepare(1)).unwrap();
-        assert_eq!(replaced.slot, "Slot_1");
-        assert!(replaced.das.is_file() && !slot.join("b.das").exists());
+        let redirected = finish_prepared_own_save(prepare(1)).unwrap();
+        assert_eq!(redirected.slot, "Slot_3");
+        assert!(redirected.das.is_file());
+        assert_eq!(std::fs::read(slot.join("b.das")).unwrap(), b"keep me");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("last_played")).unwrap().trim(),
+            "own:TestHero/Slot_3"
+        );
+        let replaced = finish_prepared_own_save(prepare(2)).unwrap();
+        assert_eq!(replaced.slot, "Slot_2");
+        assert!(replaced.das.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

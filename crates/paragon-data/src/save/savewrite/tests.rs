@@ -582,21 +582,71 @@ fn interrupted_overwrite_recovers_backup_before_allocation_or_retry() {
         "interrupted backup was restored before slot allocation"
     );
 
-    // Also verify legacy `<slot>.old` recovery and `<slot>.new` cleanup.
-    let legacy_old = saves.join("Slot_3.old");
-    let legacy_new = saves.join("Slot_3.new");
-    std::fs::create_dir_all(&legacy_old).unwrap();
-    std::fs::write(legacy_old.join("Legacy.das"), b"legacy-good").unwrap();
-    std::fs::create_dir_all(&legacy_new).unwrap();
-    std::fs::write(legacy_new.join("Partial.das"), b"partial").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
+#[test]
+fn recovery_leaves_user_backups_and_non_slot_directories_alone() {
+    let saves = scratch("user-backups");
+    for name in [
+        "Slot_1.old",
+        "Slot_1.new",
+        "MyCampaign.OLD",
+        "Notes.new",
+        ".staging/backup.Notes",
+        ".staging/backup.Slot_3_Copy",
+    ] {
+        let folder = saves.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Mine.das"), b"keep").unwrap();
+        super::recover_saves_dir(&saves);
+        assert_eq!(std::fs::read(folder.join("Mine.das")).unwrap(), b"keep", "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&saves);
+}
+
+#[test]
+fn recovery_handles_each_slot_kind_and_keeps_ambiguous_live_files() {
+    let saves = scratch("multiple-save-files");
+    let staging = saves.join(".staging");
+    let mut save = hero_save();
+    save.campaign.resource = "single player".into();
+    let (bytes, _) = over_blank(&save);
+    let custom = staging.join("paragon-custom-backup.My-Remote_Save");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("Remote.das"), &bytes).unwrap();
     super::recover_saves_dir(&saves);
-    assert_eq!(
-        std::fs::read(saves.join("Slot_3").join("Legacy.das")).unwrap(),
-        b"legacy-good"
-    );
-    assert!(!legacy_old.exists());
-    assert!(!legacy_new.exists());
+    assert_eq!(std::fs::read(saves.join("My-Remote_Save/Remote.das")).unwrap(), bytes);
+    for slot in ["Slot_23", "AutoSave_3", "quickSave_1", "PostCampaign_1"] {
+        let backup = staging.join(format!("backup.{slot}"));
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("Backup.das"), &bytes).unwrap();
+        super::recover_saves_dir(&saves);
+        let live = saves.join(slot);
+        assert_eq!(std::fs::read(live.join("Backup.das")).unwrap(), bytes);
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("Other.das"), &bytes).unwrap();
+        std::fs::write(live.join("A.das"), b"").unwrap();
+        super::recover_saves_dir(&saves);
+        assert_eq!(std::fs::read(live.join("Backup.das")).unwrap(), bytes);
+        assert_eq!(std::fs::read(backup.join("Other.das")).unwrap(), bytes);
+    }
+    let _ = std::fs::remove_dir_all(&saves);
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_and_writes_do_not_follow_a_staging_symlink() {
+    let dir = scratch("redirected-staging");
+    let saves = dir.join("TestHero/Saves");
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::create_dir_all(elsewhere.join("backup.Slot_1")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, saves.join(".staging")).unwrap();
+    super::recover_saves_dir(&saves);
+    assert!(write_own(&dir, "No").is_err());
+    assert!(elsewhere.join("backup.Slot_1").exists());
+    assert!(!saves.join("Slot_1").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -651,7 +701,9 @@ fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_p
     let dir = scratch("safe-recovery");
     let saves = dir.join("TestHero").join("Saves");
     let staging = saves.join(".staging");
-    let valid_das = paragon_formats::save::blank();
+    let mut save = hero_save();
+    save.campaign.resource = "single player".into();
+    let (valid_das, _) = over_blank(&save);
 
     // 1. Live slot has a truncated/corrupt `.das`, backup has a valid GFF4 `SAVE` -> backup must replace live!
     let live_corrupt = saves.join("Slot_1");
@@ -669,12 +721,22 @@ fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_p
     std::fs::write(live_bad2.join("Bad.das"), b"corrupt1").unwrap();
     std::fs::write(backup_bad2.join("Bad.das"), b"corrupt2").unwrap();
 
-    // 3. Dead-PID staging directory is cleaned up while current-PID staging directory is preserved.
+    // 3. A released lock identifies an interrupted write. A different PID alone tells us nothing.
+    let marker = ".paragon-writing";
     let dead_pid = std::process::id().wrapping_add(1);
     let dead_stage = staging.join(format!("stage-{dead_pid}-99"));
     let live_stage = staging.join(format!("stage-{}-100", std::process::id()));
     std::fs::create_dir_all(&dead_stage).unwrap();
     std::fs::write(dead_stage.join("Partial.das"), b"abandoned").unwrap();
+    std::fs::write(dead_stage.join(marker), b"").unwrap();
+    let other_writer = staging.join(format!("stage-{dead_pid}-101"));
+    std::fs::create_dir_all(&other_writer).unwrap();
+    let lock = std::fs::File::create_new(other_writer.join(marker)).unwrap();
+    lock.try_lock().unwrap();
+    let finished = staging.join(format!("stage-{dead_pid}-102"));
+    std::fs::create_dir_all(&finished).unwrap();
+    std::fs::write(finished.join(marker), b"").unwrap();
+    std::fs::write(finished.join("Complete.das"), &valid_das).unwrap();
     std::fs::create_dir_all(&live_stage).unwrap();
     std::fs::write(live_stage.join("Active.das"), b"in-flight").unwrap();
 
@@ -690,7 +752,20 @@ fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_p
         backup_bad2.join("Bad.das").is_file(),
         "corrupt backup preserved when both invalid"
     );
-    assert!(!dead_stage.exists(), "dead-PID staging dir reclaimed");
+    assert!(!dead_stage.exists(), "interrupted stage reclaimed");
+    assert!(other_writer.join(marker).exists());
+    drop(lock);
+    assert_eq!(std::fs::read(finished.join("Complete.das")).unwrap(), valid_das);
+    let preserved = std::fs::read_dir(&staging)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("preserved-"))
+        .unwrap()
+        .path();
+    assert_eq!(
+        std::fs::read(preserved.join("Slot_1/Bad.das")).unwrap(),
+        b"GFF truncated"
+    );
     assert!(
         live_stage.join("Active.das").is_file(),
         "current-PID staging dir preserved"
@@ -781,5 +856,32 @@ fn an_empty_first_das_cannot_authorize_replacing_the_rest_of_a_slot() {
     let made = write_slot(hero_save(), None, None, "New", &|_| false, Meta::default(), &target).unwrap();
     assert_eq!(made.slot, "Slot_2");
     assert_eq!(std::fs::read(original.join("b.das")).unwrap(), b"keep-me");
+    let replacement = write_own(&dir, "Replacement").unwrap();
+    assert_eq!(replacement.slot, "Slot_3");
+    assert!(replacement.das.is_file());
+    assert_eq!(std::fs::read(original.join("b.das")).unwrap(), b"keep-me");
+    assert_eq!(std::fs::metadata(original.join("a.das")).unwrap().len(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn overwrite_replaces_only_the_catalogued_save_and_its_sidecars() {
+    let dir = scratch("shared-folder");
+    let made = write_own(&dir, "Alpha").unwrap();
+    let slot = &made.folder;
+    let kept = ["Beta.das", "Beta.das.met", "Beta.das.cosave.json", "notes.txt"];
+    for name in kept {
+        std::fs::write(slot.join(name), name.as_bytes()).unwrap();
+    }
+    std::fs::write(slot.join("Alpha.das.cosave.json"), b"stale").unwrap();
+    let replaced = write_own(&dir, "Zulu").unwrap();
+    assert_eq!(replaced.das, made.das);
+    assert_eq!(paragon_assets::save::slot_file(slot).unwrap(), replaced.das);
+    let meta = std::fs::read(slot.join("Alpha.das.met")).unwrap();
+    assert_eq!(crate::savegame::meta(&meta).unwrap().name, "Zulu");
+    assert!(!slot.join("Alpha.das.cosave.json").exists());
+    for name in kept {
+        assert_eq!(std::fs::read(slot.join(name)).unwrap(), name.as_bytes());
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
