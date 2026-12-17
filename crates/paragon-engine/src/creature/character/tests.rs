@@ -57,15 +57,35 @@ fn worn_items_are_the_item_objects() {
     );
 }
 
-/// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him
-/// with an offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his
-/// bow (#423).
+/// Daveth and Devera list their backup melee weapons before their equipped bows.
+#[test]
+fn starting_archers_show_the_bow_without_the_stored_offhand() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    for (utc, bow) in [
+        ("pre100cr_daveth", "gen_im_wep_rng_lbw_lbw"),
+        ("den360cr_devera", "gen_im_wep_rng_lbw_sun"),
+    ] {
+        let look = template_look(&install, utc, None).expect("archer template");
+        let weapons: Vec<_> = look
+            .equipment
+            .iter()
+            .filter(|item| matches!(item.slot, 0 | 1))
+            .map(|item| (item.slot, item.template.as_str()))
+            .collect();
+        assert_eq!(weapons, [(0, bow)], "{utc}");
+    }
+}
+
+/// Live equipment replaces even an active offhand. Alistair starts with a shield
+/// that would take the quiver's appearance slot if the two lists were combined (#423).
 #[test]
 fn a_look_is_the_equipment_not_the_templates_beside_it() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let template = template_look(&install, "pre100cr_daveth", None).expect("his template");
+    let template = template_look(&install, "gen00fl_alistair", None).expect("his template");
     assert!(
         template.equipment.iter().any(|i| i.slot == 1),
         "the template's own offhand"
@@ -77,10 +97,10 @@ fn a_look_is_the_equipment_not_the_templates_beside_it() {
             ..LookItem::of_template(2, "")
         },
     ];
-    let look = template_look(&install, "pre100cr_daveth", Some(worn)).expect("his look");
+    let look = template_look(&install, "gen00fl_alistair", Some(worn)).expect("his look");
     let slots: Vec<i32> = look.equipment.iter().map(|i| i.slot).collect();
     assert_eq!(slots, vec![0, 2]);
-    let naked = template_look(&install, "pre100cr_daveth", Some(Vec::new())).expect("naked look");
+    let naked = template_look(&install, "gen00fl_alistair", Some(Vec::new())).expect("naked look");
     assert!(
         naked.equipment.is_empty(),
         "live empty equipment must not fall back to template starting gear"

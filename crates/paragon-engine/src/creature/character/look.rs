@@ -1,6 +1,6 @@
 use paragon_assets::{Index, Look, LookItem};
 use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, saved_morph_name};
-use paragon_formats::template::{AppearanceData, Template};
+use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
 
 use super::morph::HeroMorphs;
 
@@ -180,6 +180,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
                 creature
                     .equip_item_list()
                     .into_iter()
+                    .filter(InventoryEntry::in_starting_set)
                     .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?)))
                     .collect()
             });

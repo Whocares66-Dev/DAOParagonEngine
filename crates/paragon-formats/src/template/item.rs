@@ -18,6 +18,12 @@ view!(
 );
 
 impl InventoryEntry<'_> {
+    /// Set one is the stored weapon set on creation. An absent or out-of-range
+    /// number resolves to the active set, initially zero (Equipment::GetItemAt).
+    pub fn in_starting_set(&self) -> bool {
+        self.set_number() != Some(1)
+    }
+
     /// The struct's id: an equipped item's INVENTORY_SLOT_*.
     pub fn id(&self) -> u32 {
         self.0.id()
