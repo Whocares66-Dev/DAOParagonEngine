@@ -290,8 +290,9 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
             quickbar::update_quickbar_usable(game, creature);
             return true;
         }
-        // From wherever it is, worn or not (0x006B776B).
-        let done = inventory::move_into(game, item, creature);
+        // Unequip has no way to put back a partial stack after the slot's removal
+        // callback. As for a purchase, check that the entire stack fits first.
+        let done = inventory::move_whole_into(game, item, creature);
         if done {
             if bitm_base::type_(game.tables, base) == TYPE_AMMO {
                 let set = resolve_set(game.world, creature, set);

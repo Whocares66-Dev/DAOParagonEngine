@@ -442,7 +442,8 @@ impl Functions<'_> {
             && crate::game::items::inventory::possessor(self.game.world, to)
         {
             for item in crate::game::items::inventory::location_items(self.game.world, from) {
-                crate::game::items::inventory::move_into(&mut self.game, item, to);
+                // As with Take All, leave the part that did not fit with its owner.
+                crate::game::items::inventory::move_items_to(&mut self.game, item, from, to);
             }
         }
         Ok(())

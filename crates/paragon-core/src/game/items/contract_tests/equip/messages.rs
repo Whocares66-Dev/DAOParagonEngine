@@ -161,6 +161,37 @@ fn a_refused_interface_unequip_flashes_the_full_overlay() {
     assert_eq!(b.slot(c, MAIN), Some(sword));
 }
 
+#[test]
+fn unequip_into_a_full_pack_keeps_the_worn_stack_when_only_some_arrows_fit() {
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let worn = b.give(c, "arrows", 5);
+    assert!(b.equip(c, worn, super::AMMO, ACTIVE));
+    let spare = b.give(c, "arrows", 98);
+    b.w.set_max_slots(c, 1);
+    let off = b.with(|f| unequip_item_gui(&mut f.game, c, worn));
+    assert!(!off.done && off.flash_full);
+    assert_eq!(b.slot(c, super::AMMO), Some(worn));
+    assert_eq!(b.data(worn).stack, 5);
+    assert_eq!(b.w.backpack(c), [spare]);
+    assert_eq!(b.data(spare).stack, 98);
+}
+
+#[test]
+fn unequip_into_a_full_pack_merges_the_worn_stack_when_all_arrows_fit() {
+    let mut b = Bench::new();
+    let c = b.stranger();
+    let worn = b.give(c, "arrows", 5);
+    assert!(b.equip(c, worn, super::AMMO, ACTIVE));
+    let spare = b.give(c, "arrows", 94);
+    b.w.set_max_slots(c, 1);
+    let off = b.with(|f| unequip_item_gui(&mut f.game, c, worn));
+    assert!(off.done && !off.flash_full);
+    assert_eq!(b.slot(c, super::AMMO), None);
+    assert_eq!(b.w.backpack(c), [spare]);
+    assert_eq!(b.data(spare).stack, 99);
+}
+
 /// If the item is made ammunition, then the creature shall finish the interface's unequip whatever the backpack holds,
 /// click, and not flash. [`CCCreature::Unequip` 0x006B7690, the done written after `DestroyMadeAmmo` at 0x006B7747]
 #[test]

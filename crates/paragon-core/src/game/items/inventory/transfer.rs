@@ -188,14 +188,14 @@ pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     with_flags(game, ADD_ITEM_TO, |game| move_item_to(game, item, to))
 }
 
-/// `ItemMove::MoveItemsTo` (0x00762FB0) for the move of one item: what the move displaced moved into `holder`
-/// ([`move_into`]). A move of one item displaces only that item, and only where its add refused the rest of a stack
-/// merged in part (`TryAddItem` 0x00762010 pushes it), which leaves it in no place; a move refused before the item left
-/// displaced nothing.
-pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32) {
-    if game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
+/// Move as much as fits. On a partial merge, `ItemMove::MoveItemsTo` (0x00762FB0)
+/// returns the displaced remainder to its holder. A refusal before removal leaves it in place.
+pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32, to: u32) -> bool {
+    let done = move_into(game, item, to);
+    if !done && game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
         move_into(game, item, holder);
     }
+    done
 }
 
 /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`move_into`] calls it (CALL 0x00762CCA)
