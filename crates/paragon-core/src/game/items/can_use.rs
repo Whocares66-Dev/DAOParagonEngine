@@ -1,6 +1,6 @@
 //! Whether a creature can use an item: `CCCreature::ForScript_CanUseItem` (0x006AE8B0, DAOLib
 //! dev/script_commands/item_prop.md, "CanUseItem"), what command 812 and the interface's `CreatureCanUseItem`
-//! (0x00715180) ask, and what it is made of, which the tooltip's lines ask too (`ui/requirements.rs`).
+//! (0x00715180) ask, and what it is made of, which the tooltip also uses ([`get_item_requirements`]).
 //!
 //! Its tail (0x006AEB7C..0x006AEC0C) asks two more things: that the item's `EquippableSlots` (0 for none, as
 //! `CItem::GetEquippableSlots` 0x00A66440 answers where the column is missing) share a bit with the creature's
@@ -38,7 +38,7 @@ pub fn ignores_requirements(tables: &dyn Data, properties: &[i32]) -> bool {
 /// 0x00752ECC and of `CCItem::ReadFields` 0x007575EF).
 pub const NO_ITEM_ABILITY: i32 = 200_000;
 /// Combat Magic (0x427F).
-const COMBAT_MAGIC: i32 = 17_023;
+pub const COMBAT_MAGIC: i32 = 17_023;
 
 /// `CCItem::GetRequirementCount` (0x007531C0): none without a first `ReqProp`, two with a second.
 pub fn requirement_count(d: &dyn Data, base_item: i32) -> usize {
@@ -57,14 +57,14 @@ const REQUIREMENTS: [(fn(&dyn Data, i32) -> i32, fn(&dyn Data, i32) -> f32); 2] 
 
 /// `CCItem::GetRequirement` (0x00755270): the base item's `ReqProp<n>` and its value, raised by the material's
 /// `materialrules` `ReqProp1Mod`, for the second requirement too (0x00755333); and strength read as magic (property 4)
-/// where the creature has Combat Magic and its strength is below its magic (0x00755411). `creature` says what it has
-/// and its properties' totals, none for the item alone.
+/// where the creature has Combat Magic and its strength is below its magic (0x00755411).
 pub fn item_requirement(
     d: &dyn Data,
     base_item: i32,
     material: i32,
     index: usize,
-    creature: Option<(&dyn Fn(i32) -> bool, &dyn Fn(i32) -> f32)>,
+    has_combat_magic: bool,
+    mut total: impl FnMut(i32) -> f32,
 ) -> (i32, f32) {
     let (property, value) = REQUIREMENTS[index];
     let (mut property, mut value) = (property(d, base_item), value(d, base_item));
@@ -72,11 +72,7 @@ pub fn item_requirement(
     if rule != 0 {
         value += materialrules::req_prop1_mod(d, rule);
     }
-    if let Some((has, total)) = creature
-        && property == 1
-        && has(COMBAT_MAGIC)
-        && total(1) < total(4)
-    {
+    if property == 1 && has_combat_magic && total(1) < total(4) {
         property = 4;
     }
     (property, value)
@@ -141,8 +137,8 @@ pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
 
 /// The tail's slot test (0x006AEB82..0x006AEB97): an item with no equippable slot is not asked; else one of them must
 /// be among the creature's available ones (`HasEquippableSlotMatch`, 0x0069F110).
-pub fn slot_fits(item_slots: i32, available: i32) -> bool {
-    item_slots == 0 || item_slots & available != 0
+pub fn slot_fits(d: &dyn Data, tag: &str, item_slots: i32) -> bool {
+    item_slots == 0 || item_slots & available_slots(d, tag) != 0
 }
 
 /// The tail's stack test (0x006AEBDD..0x006AEC0A): a stack with fewer places held than items is free to any; a full one
@@ -205,6 +201,43 @@ pub fn has_item_ability(ability: i32) -> bool {
     ability >= 0 && ability != NO_ITEM_ABILITY
 }
 
+/// The tooltip and CanUseItem read the same live totals and Combat Magic status.
+/// An absent creature gets the item's default requirements, all marked as met.
+fn requirements<'a>(
+    world: &'a mut World,
+    d: &'a dyn Data,
+    creature: Option<u32>,
+    base: i32,
+    material: i32,
+) -> impl Iterator<Item = (i32, f32, bool)> + 'a {
+    let in_pool = creature.is_some_and(|id| membership::in_pool(world, id));
+    let has_magic = creature
+        .and_then(|id| world.abilities(id))
+        .is_some_and(|a| a.holds(COMBAT_MAGIC));
+    let mut total = move |p| {
+        creature
+            .and_then(|id| life::property(world, d, id, p, TOTAL))
+            .unwrap_or(0.0)
+    };
+    (0..requirement_count(d, base)).map(move |index| {
+        let (property, value) = item_requirement(d, base, material, index, has_magic, &mut total);
+        (property, value, meets_item_requirement(total(property), value, in_pool))
+    })
+}
+
+/// A restriction script can change the item's properties while they are being checked.
+fn restrictions(world: &World, d: &dyn Data, item: u32) -> Snapshot<i32, 4> {
+    let mut result = Snapshot::new([0; 4]);
+    if let Some(i) = world.item(item) {
+        for &property in &i.props.properties {
+            if itemprps::ip_type(d, property) == RESTRICTION {
+                result.push(property);
+            }
+        }
+    }
+    result
+}
+
 /// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item,
 /// fails; an item with an ability under a locked quickbar; the base item's requirements unless the item ignores them;
 /// each restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
@@ -227,32 +260,12 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
         return false;
     }
     let d = game.tables;
-    let ignores = ignores_requirements(d, &i.props.properties);
-    if !ignores {
-        let in_pool = membership::in_pool(game.world, creature);
-        let has_magic = game.world.abilities(creature).is_some_and(|o| o.holds(COMBAT_MAGIC));
-        let strength = life::property(game.world, d, creature, 1, TOTAL).unwrap_or(0.0);
-        let magic = life::property(game.world, d, creature, 4, TOTAL).unwrap_or(0.0);
-        let has = |a: i32| a == COMBAT_MAGIC && has_magic;
-        let total = |p: i32| if p == 1 { strength } else { magic };
-        for index in 0..requirement_count(d, base) {
-            let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-            let held = life::property(game.world, d, creature, property, TOTAL).unwrap_or(0.0);
-            if !meets_item_requirement(held, value, in_pool) {
-                return false;
-            }
-        }
+    if !ignores_requirements(d, &i.props.properties)
+        && !requirements(game.world, d, Some(creature), base, material).all(|(_, _, met)| met)
+    {
+        return false;
     }
-    // A restriction script can change the property list.
-    let mut restrictions = Snapshot::new([0; 4]);
-    if let Some(i) = game.world.item(item) {
-        for &property in &i.props.properties {
-            if itemprps::ip_type(d, property) == RESTRICTION {
-                restrictions.push(property);
-            }
-        }
-    }
-    for property in restrictions.iter() {
+    for property in restrictions(game.world, d, item).iter() {
         if item_restriction_answer(game, creature, item, property) == 0 {
             return false;
         }
@@ -260,7 +273,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
     let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
     let item_slots = bitm_base::equippable_slots(d, base);
-    slot_fits(item_slots, available_slots(d, tag))
+    slot_fits(d, tag, item_slots)
         && game
             .world
             .item(item)
@@ -288,15 +301,6 @@ pub const REQUIRES: i32 = 0x5213A;
 /// 0x00B16B08, appended at 0x00715BD6).
 pub const CANNOT_EQUIP_ON_CREATURE: &str = "0;CANNOT_EQUIP_ON_CREATURE;";
 
-/// The creature `GuiFSCommand::GetItemRequirements` (0x00715440) is asked for: the party member, whether it is of its
-/// party's pool (as `MeetsItemRequirement` 0x006ACEB0 asks), and the answer of a restriction's script by the property
-/// (`MeetsItemPropertyCondition` 0x006ACF60).
-pub struct RequirementsCreature<'a> {
-    pub member: &'a crate::gui::views::Member,
-    pub in_pool: bool,
-    pub condition: &'a dyn Fn(i32) -> bool,
-}
-
 /// `GuiFSCommand::GetItemRequirements` 0x00715440's ids: the item, then the creature, each read in turn from one wide
 /// stream by `operator>>(unsigned int&)` ([`read_unsigned`], 0x00715518 and 0x0071552D) and preset 0xFFFFFFFF
 /// (0x00715501), no object, where it reads nothing; after a failed read the stream reads nothing more.
@@ -317,38 +321,23 @@ pub fn get_item_requirements_ids(args: &str) -> (u32, u32) {
 /// script's. Last, for a creature, an item with equippable slots none of which it has ([`slot_fits`],
 /// 0x00715BB7..0x00715BE2) adds [`CANNOT_EQUIP_ON_CREATURE`]. No item (`GetItemById` 0x005D5870 none, 0x007155D8) is
 /// the empty answer.
-pub fn get_item_requirements(
-    d: &dyn Data,
-    item: Option<&crate::gui::views::ItemView>,
-    creature: Option<RequirementsCreature<'_>>,
-) -> String {
-    let Some(item) = item else {
+pub fn get_item_requirements(game: &mut Game<'_>, item: u32, creature: u32) -> String {
+    // Inventory rows disappear when the screen closes. Quickbar tooltips still name
+    // the same world item, just as GetItemById (0x005D5870) does.
+    let Some(i) = game.world.item(item) else {
         return String::new();
     };
-    let total = |p: i32| {
-        creature
-            .as_ref()
-            .and_then(|c| c.member.attributes.get(&p))
-            .map_or(0.0, |a| a.1)
-    };
+    let d = game.tables;
+    let (base, material) = (i.base_item, i.material);
+    let creature = crate::game::combat::is_creature(game.world, creature).then_some(creature);
     let mut out = String::new();
-    if !ignores_requirements(d, &item.properties) {
+    if !ignores_requirements(d, &i.props.properties) {
         let names = properties::present(d);
         let requires = d.string(REQUIRES).unwrap_or_default();
-        for index in 0..requirement_count(d, item.base_item) {
-            let (property, value) = match &creature {
-                Some(c) => {
-                    let has = |a: i32| c.member.abilities.holds(a);
-                    item_requirement(d, item.base_item, item.material, index, Some((&has, &total)))
-                }
-                None => item_requirement(d, item.base_item, item.material, index, None),
-            };
+        for (property, value, ok) in requirements(game.world, d, creature, base, material) {
             if property == 0 {
                 continue;
             }
-            let ok = creature
-                .as_ref()
-                .is_none_or(|c| meets_item_requirement(total(property), value, c.in_pool));
             let _ = write!(out, "{};{requires}: {}", u8::from(ok), value as i32);
             if names {
                 let _ = match properties::name_lower_str_id(d, property) {
@@ -360,19 +349,16 @@ pub fn get_item_requirements(
         }
     }
     if itemprps::present(d) {
-        for &property in &item.properties {
-            if itemprps::ip_type(d, property) != RESTRICTION {
-                continue;
-            }
-            let ok = creature.as_ref().is_none_or(|c| (c.condition)(property));
+        for property in restrictions(game.world, d, item).iter() {
+            let ok = creature.is_none_or(|id| meets_item_property_condition(game, id, item, property));
             let _ = match itemprps::name_str_id(d, property) {
                 0 => write!(out, "{};?({});", u8::from(ok), itemprps::label(d, property)),
                 name => write!(out, "{};{};", u8::from(ok), d.string(name).unwrap_or_default()),
             };
         }
     }
-    if let Some(c) = &creature
-        && !slot_fits(item.slots, available_slots(d, &c.member.tag))
+    if let Some(c) = creature.and_then(|id| game.world.get(id))
+        && !slot_fits(d, &c.tag, bitm_base::equippable_slots(d, base))
     {
         out += CANNOT_EQUIP_ON_CREATURE;
     }

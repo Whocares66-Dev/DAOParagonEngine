@@ -82,7 +82,6 @@ pub(super) fn refresh(
         let attributes = paragon_core::world::properties::creature_attributes(w, id)?;
         let holdings = if screen_up { Some(w.holdings(id)?) } else { None };
         let orders = w.orders(id)?;
-        let abilities = w.abilities(id)?;
         let effects = w.effects(id)?;
         // Each property's mirror as the engine's producer fills it (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
         // creature's Attributes.<id>.<field> tokens").
@@ -144,7 +143,6 @@ pub(super) fn refresh(
         member.can_level_up = can_level_up;
         member.portrait_level_up = w.interface().can_level_up.contains(&id);
         member.weapon_set = c.gear.active_weapon_set;
-        member.abilities.clone_from(abilities);
         let tactics = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id);
         if member.tactics.as_ref() != tactics {
             member.tactics = tactics.cloned();

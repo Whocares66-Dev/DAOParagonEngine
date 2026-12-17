@@ -3,39 +3,11 @@
 
 use super::*;
 use crate::game::abilities::held::AbilityType;
-use crate::game::items::can_use::{CANNOT_EQUIP_ON_CREATURE, RequirementsCreature, get_item_requirements};
-use crate::gui::views::{ItemView, Member};
-use crate::tables::itemprps;
+use crate::game::items::can_use::{CANNOT_EQUIP_ON_CREATURE, get_item_requirements};
+use crate::tables::{bitm_base, itemprps};
 
-/// The item the movie names.
-fn item(base_item: i32, properties: &[i32], slots: i32) -> ItemView {
-    ItemView {
-        base_item,
-        properties: properties.to_vec(),
-        slots,
-        ..Default::default()
-    }
-}
-
-/// A party member of the tag, with these totals of properties.
-fn member(tag: &str, totals: &[(i32, f32)]) -> Member {
-    Member {
-        tag: tag.into(),
-        attributes: totals.iter().map(|&(p, t)| (p, (-1.0, t))).collect(),
-        ..Default::default()
-    }
-}
-
-/// `GetItemRequirements` for `item`, asked for `creature` (the member and whether it is of the pool) or for none. A
-/// restriction's script answers yes for [`RESTRICTION_PROPERTY`] alone.
-fn answer(d: &Sheets, item: &ItemView, creature: Option<(&Member, bool)>) -> String {
-    let condition = |p: i32| p == RESTRICTION_PROPERTY;
-    let creature = creature.map(|(member, in_pool)| RequirementsCreature {
-        member,
-        in_pool,
-        condition: &condition,
-    });
-    get_item_requirements(d, Some(item), creature)
+fn answer(g: &mut Bench, d: &Sheets, item: u32, creature: u32) -> String {
+    g.with_tables(Some(d), |f| get_item_requirements(&mut f.game, item, creature))
 }
 
 /// Both lines of [`DEMANDING_BASE`], each met.
@@ -50,7 +22,9 @@ const PLAINS: [(&str, i32, &str); 2] = [("two requirements", DEMANDING_BASE, BOT
 #[test]
 fn each_requirement_is_a_line_with_its_value_and_its_property() {
     for (case, base, text) in PLAINS {
-        assert_eq!(answer(&sheets(), &item(base, &[], 0), None), text, "{case}");
+        let mut g = usable_game();
+        let item = g.item_of(base);
+        assert_eq!(answer(&mut g, &sheets(), item, OBJECT_INVALID), text, "{case}");
     }
 }
 
@@ -61,8 +35,10 @@ fn each_requirement_is_a_line_with_its_value_and_its_property() {
 fn without_the_properties_table_a_line_ends_at_its_value() {
     let mut d = sheets();
     d.rows.remove(&crate::tables::properties::ID);
+    let mut g = usable_game();
+    let item = g.item_of(DEMANDING_BASE);
     assert_eq!(
-        answer(&d, &item(DEMANDING_BASE, &[], 0), None),
+        answer(&mut g, &d, item, OBJECT_INVALID),
         "1;Requires: 12;1;Requires: 10;"
     );
 }
@@ -125,11 +101,16 @@ fn a_requirement_is_met_as_the_creatures_rule_says() {
         text,
     } in OFS
     {
-        let mut who = member("hero", &[(STRENGTH, strength), (DEXTERITY, dexterity), (MAGIC, magic)]);
+        let mut g = usable_game();
+        let who = if in_pool { g.w.hero() } else { g.stranger() };
+        set_total(&mut g, who, STRENGTH, strength);
+        set_total(&mut g, who, DEXTERITY, dexterity);
+        set_total(&mut g, who, MAGIC, magic);
         if combat_magic {
-            who.abilities.give(AbilityType::Talent, COMBAT_MAGIC);
+            g.w.abilities_mut(who).unwrap().give(AbilityType::Talent, COMBAT_MAGIC);
         }
-        let got = answer(&sheets(), &item(DEMANDING_BASE, &[], 0), Some((&who, in_pool)));
+        let item = g.item_of(DEMANDING_BASE);
+        let got = answer(&mut g, &sheets(), item, who);
         assert_eq!(got, text, "{case}");
     }
 }
@@ -149,10 +130,13 @@ const RESTRICTIONS: [(&str, bool, &str); 2] = [
 #[test]
 fn each_restriction_is_a_line_with_its_scripts_answer() {
     for (case, with_creature, text) in RESTRICTIONS {
-        let staff = item(PLAIN_BASE, &[NOT_A_RESTRICTION, 501, RESTRICTION_PROPERTY], 0);
-        let hero = member("hero", &[]);
-        let creature = with_creature.then_some((&hero, POOL));
-        assert_eq!(answer(&sheets(), &staff, creature), text, "{case}");
+        let mut g = usable_game();
+        let staff = g.item_of(PLAIN_BASE);
+        g.data(staff).props.properties = vec![NOT_A_RESTRICTION, 501, RESTRICTION_PROPERTY];
+        let hero = g.w.hero();
+        g.scripts.add("cond_500", sets_can_use(hero, 1));
+        let creature = if with_creature { hero } else { OBJECT_INVALID };
+        assert_eq!(answer(&mut g, &sheets(), staff, creature), text, "{case}");
     }
 }
 
@@ -163,10 +147,14 @@ fn each_restriction_is_a_line_with_its_scripts_answer() {
 fn without_the_itemprps_table_no_restriction_is_listed() {
     let mut d = sheets();
     d.rows.remove(&itemprps::ID);
-    let staff = item(PLAIN_BASE, &[RESTRICTION_PROPERTY, 501], 0x10);
-    assert_eq!(answer(&d, &staff, None), "");
-    let dog = member("dog", &[]);
-    assert_eq!(answer(&d, &staff, Some((&dog, POOL))), CANNOT_EQUIP_ON_CREATURE);
+    d.ints.insert((bitm_base::ID, "EquippableSlots", PLAIN_BASE), ARMOUR);
+    let mut g = usable_game();
+    let staff = g.item_of(PLAIN_BASE);
+    g.data(staff).props.properties = vec![RESTRICTION_PROPERTY, 501];
+    assert_eq!(answer(&mut g, &d, staff, OBJECT_INVALID), "");
+    let dog = g.w.hero();
+    g.w.get_mut(dog).unwrap().tag = "dog".into();
+    assert_eq!(answer(&mut g, &d, staff, dog), CANNOT_EQUIP_ON_CREATURE);
 }
 
 const IGNORES_ROWS: [(&str, f32, i32, &str); 3] = [
@@ -184,7 +172,10 @@ fn an_item_with_the_ignoring_property_lists_no_requirement() {
     for (case, cell, held, text) in IGNORES_ROWS {
         let mut d = sheets();
         set_ignore_global(&mut d, cell);
-        assert_eq!(answer(&d, &item(DEMANDING_BASE, &[held], 0), None), text, "{case}");
+        let mut g = usable_game();
+        let item = g.item_of(DEMANDING_BASE);
+        g.data(item).props.properties = vec![held];
+        assert_eq!(answer(&mut g, &d, item, OBJECT_INVALID), text, "{case}");
     }
 }
 
@@ -194,11 +185,18 @@ fn an_item_with_the_ignoring_property_lists_no_requirement() {
 /// Lodged here, the interface's at its rollout.
 #[test]
 fn an_item_that_ignores_requirements_still_lists_its_restrictions_and_its_slot_test() {
-    let sword = item(DEMANDING_BASE, &[IGNORES, RESTRICTION_PROPERTY], 0x10);
-    assert_eq!(answer(&sheets(), &sword, None), "1;Mages only;");
-    let dog = member("dog", &[]);
+    let mut d = sheets();
+    d.ints
+        .insert((bitm_base::ID, "EquippableSlots", DEMANDING_BASE), ARMOUR);
+    let mut g = usable_game();
+    let sword = g.item_of(DEMANDING_BASE);
+    g.data(sword).props.properties = vec![IGNORES, RESTRICTION_PROPERTY];
+    assert_eq!(answer(&mut g, &d, sword, OBJECT_INVALID), "1;Mages only;");
+    let dog = g.w.hero();
+    g.w.get_mut(dog).unwrap().tag = "dog".into();
+    g.scripts.add("cond_500", sets_can_use(dog, 1));
     assert_eq!(
-        answer(&sheets(), &sword, Some((&dog, POOL))),
+        answer(&mut g, &d, sword, dog),
         format!("1;Mages only;{CANNOT_EQUIP_ON_CREATURE}")
     );
 }
@@ -246,10 +244,18 @@ fn an_item_no_slot_of_the_creature_takes_ends_with_cannot_equip() {
         text,
     } in SLOTS
     {
-        // Strength and dexterity enough for the base item's requirements.
-        let who = member(tag.unwrap_or(""), &[(STRENGTH, 20.0), (DEXTERITY, 20.0)]);
-        let creature = tag.map(|_| (&who, POOL));
-        assert_eq!(answer(&sheets(), &item(base, &[], slots), creature), text, "{case}");
+        let mut d = sheets();
+        d.ints.insert((bitm_base::ID, "EquippableSlots", base), slots);
+        let mut g = usable_game();
+        let item = g.item_of(base);
+        let creature = tag.map_or(OBJECT_INVALID, |tag| {
+            let who = g.w.hero();
+            g.w.get_mut(who).unwrap().tag = tag.into();
+            set_total(&mut g, who, STRENGTH, 20.0);
+            set_total(&mut g, who, DEXTERITY, 20.0);
+            who
+        });
+        assert_eq!(answer(&mut g, &d, item, creature), text, "{case}");
     }
 }
 
@@ -259,13 +265,8 @@ fn an_item_no_slot_of_the_creature_takes_ends_with_cannot_equip() {
 #[test]
 fn no_item_is_the_empty_answer() {
     let d = sheets();
-    let hero = member("hero", &[]);
-    let condition = |_: i32| false;
-    let creature = RequirementsCreature {
-        member: &hero,
-        in_pool: POOL,
-        condition: &condition,
-    };
-    assert_eq!(get_item_requirements(&d, None, Some(creature)), "");
-    assert_eq!(get_item_requirements(&d, None, None), "");
+    let mut g = usable_game();
+    let hero = g.w.hero();
+    assert_eq!(answer(&mut g, &d, OBJECT_INVALID, hero), "");
+    assert_eq!(answer(&mut g, &d, OBJECT_INVALID, OBJECT_INVALID), "");
 }

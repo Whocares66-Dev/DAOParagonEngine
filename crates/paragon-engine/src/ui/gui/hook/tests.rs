@@ -685,35 +685,28 @@ fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
 #[test]
 fn learn_poison_changes_the_next_item_requirements_answer() {
     use paragon_core::game::abilities::giving::{Acquisition, add_ability};
-    use paragon_core::game::items::{ItemData, ItemTemplate};
-    use paragon_core::gui::views::ItemView;
-    use paragon_core::tables::itemprps;
-    use paragon_core::world::game::Data;
-    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::game::items::inventory::create_items;
 
     let Some(install) = crate::test_support::install() else {
         return;
     };
     let (mut app, mut hook, hero, _) = party_movie();
     hook.install = install.clone();
-    let data = crate::scripting::install_data::InstallData::new(&install, None);
-    let property = (0..data.m2da_rows(itemprps::ID, "").unwrap())
-        .filter_map(|i| data.m2da_row_id(itemprps::ID, i, ""))
-        .find(|&id| itemprps::condition_script(&data, id).eq_ignore_ascii_case("ip_restrict_skpoison"))
-        .unwrap();
-    let world = rules::rules_mut(app.world_mut());
-    let item = world.add(ObjectType::Item, "poison", "", world.module(), Default::default());
-    let mut record = ItemData::of(&ItemTemplate::default());
-    record.props.properties.push(property);
-    world.insert_part(item, record);
-    hook.tree.lock().backpack_items.push(ItemView {
-        id: item,
-        properties: vec![property],
-        ..Default::default()
-    });
+    hook.talks = Talks::new(install.clone());
+    let requirement = hook.talks.string(380556).unwrap();
+    assert!(!requirement.is_empty());
     let lend = hook.lend.clone();
     let mut spare = None;
     let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    // QuickBarAbilityIcon.UpdateTooltip passes the coating's SourceItem ID with Inventory closed.
+    let item = lend
+        .with(|lent| {
+            crate::scripting::with_world_functions(&mut lent.world, &install, &lent.cache, None, |f| {
+                create_items(&mut f.game, "gen_im_qck_coating_101", hero, 1, "", true)
+            })
+        })
+        .unwrap();
+    assert!(hook.tree.lock().backpack_items.is_empty());
     let ask = |hook: &mut Hook| {
         let reply = hook
             .fscommand("GetItemRequirements", &format!("{item} {hero}"))
@@ -723,15 +716,14 @@ fn learn_poison_changes_the_next_item_requirements_answer() {
         };
         text
     };
-    let before = ask(&mut hook);
-    assert!(before.starts_with("0;"), "{before:?}");
+    assert_eq!(ask(&mut hook), format!("0;{requirement};"));
     lend.with(|lent| {
         crate::scripting::with_world_functions(&mut lent.world, &install, &lent.cache, None, |f| {
             assert!(add_ability(&mut f.game, hero, 100071, None, Acquisition::Live));
         });
     })
     .unwrap();
-    assert_eq!(ask(&mut hook), before.replacen("0;", "1;", 1));
+    assert_eq!(ask(&mut hook), format!("1;{requirement};"));
 }
 
 /// GuiFSCommand::SetValueUnicode 0x0051F6E0 passes the decoded text to the string

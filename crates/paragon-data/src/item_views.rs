@@ -38,7 +38,6 @@ struct BaseTexts {
 pub struct ItemCache {
     templates: std::collections::HashMap<String, TemplateTexts>,
     bases: std::collections::HashMap<i32, BaseTexts>,
-    restriction: std::collections::HashMap<i32, bool>,
     /// The icon a base item's variation names, by (base item, variation); empty where it names none.
     variation_icons: std::collections::HashMap<(i32, i32), String>,
 }
@@ -82,17 +81,6 @@ impl ItemCache {
             description: item.as_ref().and_then(|g| talks.text_of(g.description())),
         };
         self.templates.insert(resref.to_owned(), texts);
-    }
-
-    /// Whether an item property is a restriction (itemprps `IPType`, hash 0x4FE5E973).
-    fn is_restriction(&mut self, install: &paragon_assets::Index, property: i32) -> bool {
-        *self.restriction.entry(property).or_insert_with(|| {
-            install
-                .worksheet_cell_hashed(107, property, 0x4FE5_E973)
-                .ok()
-                .and_then(|c| c.number())
-                .is_some_and(|n| n as i32 == paragon_core::game::items::can_use::RESTRICTION)
-        })
     }
 
     /// The icon a variation of a base item names (`Items::GetVariationNames` 0x00A665C0): none for variation 0 or base
@@ -149,13 +137,6 @@ pub fn item_view(
     cache.ensure_template(install, talks, &o.resref);
     cache.ensure_base(install, talks, data.base_item);
     cache.ensure_variation_icon(install, data.base_item, data.variation);
-    let restrictions = data
-        .props
-        .properties
-        .iter()
-        .copied()
-        .filter(|&p| cache.is_restriction(install, p))
-        .collect();
     let template = &cache.templates[o.resref.as_str()];
     let base = &cache.bases[&data.base_item];
     let variation_icon = cache.variation_icons[&(data.base_item, data.variation)].as_str();
@@ -194,7 +175,6 @@ pub fn item_view(
         size,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
-        restrictions,
         indestructible: data.indestructible,
         default_ammo: data.made,
         ability: data.ability,
