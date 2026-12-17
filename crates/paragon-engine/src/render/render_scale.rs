@@ -273,11 +273,36 @@ fn set_present_hdr(commands: &mut Commands, camera: Entity, hdr: bool) {
     }
 }
 
+/// Bevy 0.20's camera_system reads resize and asset messages, but a programmatic resize can precede
+/// winit's WindowResized in Last, and changing a RenderTarget alone does not invalidate the projection.
+/// Refresh before extraction so the existing UI camera and a new present camera agree on the extent
+/// of their shared window depth texture (prepare_core_2d_depth_textures keys it by target).
+fn refresh_target_sizes(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<(&Camera, Ref<RenderTarget>, &mut Projection, Has<GameFrameEffects>)>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    for (camera, target, mut projection, game) in &mut cameras {
+        let resized = matches!(&*target, RenderTarget::Window(WindowRef::Primary))
+            && camera.physical_target_size() != Some(window.physical_size());
+        if resized || (game && target.is_changed()) {
+            projection.set_changed();
+        }
+    }
+}
+
 pub(super) fn register(app: &mut App) {
     app.init_resource::<RenderResolution>()
         .init_resource::<HdrOutputState>()
         .init_resource::<ScaledPresentState>()
-        .add_systems(PostUpdate, sync_scaled_render_target.before(CameraUpdateSystems));
+        .add_systems(
+            PostUpdate,
+            (sync_scaled_render_target, refresh_target_sizes)
+                .chain()
+                .before(CameraUpdateSystems),
+        );
 }
 
 #[cfg(test)]
@@ -287,14 +312,11 @@ mod tests {
 
     fn test_app(selected: UVec2, window_phys: UVec2, scale_factor: f32) -> (App, Entity, Entity) {
         let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .insert_resource(RenderResolution {
-                selected,
-                explicit_scale: None,
-            })
-            .init_resource::<HdrOutputState>()
-            .init_resource::<ScaledPresentState>()
-            .add_systems(Update, sync_scaled_render_target);
+        app.init_resource::<Assets<Image>>().insert_resource(RenderResolution {
+            selected,
+            explicit_scale: None,
+        });
+        register(&mut app);
         let mut resolution = WindowResolution::new(window_phys.x, window_phys.y);
         resolution.set_scale_factor_override(Some(scale_factor));
         let window = app
@@ -316,6 +338,45 @@ mod tests {
             ))
             .id();
         (app, window, game_cam)
+    }
+
+    #[test]
+    fn programmatic_resize_updates_all_targets_before_the_window_event() {
+        let native = UVec2::new(1280, 720);
+        let (mut app, window, game) = test_app(native, native, 2.0);
+        app.add_message::<bevy::window::WindowCreated>()
+            .add_message::<bevy::window::WindowResized>()
+            .add_message::<bevy::window::WindowScaleFactorChanged>()
+            .add_message::<AssetEvent<Image>>()
+            .init_resource::<bevy::render::texture::ManualTextureViews>()
+            .add_systems(
+                PostUpdate,
+                bevy::render::camera::camera_system.in_set(CameraUpdateSystems),
+            );
+        app.world_mut().entity_mut(game).insert(Camera3d::default());
+        let ui = app.world_mut().spawn(Camera2d).id();
+        app.update();
+
+        // Mutating Window.resolution directly produces no resize message before the next camera update.
+        for size in [UVec2::new(1280, 960), UVec2::new(1300, 740), native] {
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .resolution
+                .set_physical_resolution(size.x, size.y);
+            app.update();
+            let world = app.world();
+            let extent = |id| world.get::<Camera>(id).unwrap().physical_target_size();
+            assert_eq!(extent(ui), Some(size));
+            let state = world.resource::<ScaledPresentState>();
+            if size == native {
+                assert!(state.camera.is_none());
+                assert_eq!(extent(game), Some(native));
+            } else {
+                assert_eq!(extent(state.camera.unwrap()), Some(size));
+                assert_eq!(extent(game), Some(state.image.as_ref().unwrap().0));
+            }
+        }
     }
 
     #[test]
