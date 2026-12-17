@@ -102,9 +102,13 @@ impl Tree {
             // GM_CUTSCENE 5). A script's cutscene shows the Conversation scene, not the Cutscene one (0x05,
             // cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)`
             // (0x00610860), and its leave slot 0x8C, `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's
-            // subtitle is the cut's line.
+            // subtitle is the cut's line. In dialogue, BeginConversation (0x0069159A) shows exactly one of the two
+            // scenes. After the last slide the view is gone while the mode still waits to leave (0x006910D0).
+            // Opening scene 4 then would give the final SelectResponse callback a new, unstarted movie where
+            // FindMovie (0x0060ED7F) would have found none.
             "conversation" => {
-                tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
+                tree.game_mode == GameMode::Cutscene
+                    || (tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| !c.slideshow))
             }
             // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter
             // 0x006913E0: the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)).

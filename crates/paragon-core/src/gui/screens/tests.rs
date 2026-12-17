@@ -656,6 +656,21 @@ fn show_slideshow_0x00610880_shows_the_slideshow_in_the_conversations_place() {
     assert!(!t.screen_open("conversation"));
 }
 
+/// A selection posts Conversation.HandleResponseSelection even on the last slide (0x0068D168). When
+/// DialogueMode::close takes the conversation but the controller has yet to switch modes, scene 4 must
+/// still be absent, both for callback delivery and for GUI_OPENED.
+#[test]
+fn the_last_slide_does_not_open_the_conversation_movie_before_leaving_dialogue() {
+    let mut tree = dialog_tree(true);
+    assert!(tree.screen_open("slideshow"));
+    tree.conversation = None;
+    assert_eq!(tree.game_mode, GameMode::Dialog);
+    assert!(!tree.screen_open("conversation"));
+    assert!(!tree.scenes_up().iter().any(|&(id, _)| id == scenes::CONVERSATION));
+    tree.game_mode = GameMode::Cutscene;
+    assert!(tree.screen_open("conversation"), "a cut still needs its subtitles");
+}
+
 /// 0x00610880 shows scene 0x30, not 4: the scenes the scripts are told of (ShowScene's GUI_OPENED) hold the
 /// slideshow's.
 #[test]
