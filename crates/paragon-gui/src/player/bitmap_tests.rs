@@ -375,10 +375,16 @@ fn fill(device: &Device, texture: &wgpu::Texture, rgba: [u8; 4]) {
 /// made again (`Render` 0x007F46E0) is drawn in place with no reload, so the clip is never left empty.
 #[test]
 fn a_bound_picture_url_shows_what_is_drawn_into_its_target_with_no_reload() {
-    const SIDE: u32 = 146;
     let (device, _drawing) = device();
-    let files: Files = Box::new(|url| {
-        (url == "img://portrait_a0").then(|| {
+    for url in ["img://portrait_a0", "img://portrait_a0.dds?Width=146&Height=146"] {
+        check_live_picture(&device, url);
+    }
+}
+
+fn check_live_picture(device: &Device, requested: &'static str) {
+    const SIDE: u32 = 146;
+    let files: Files = Box::new(move |url| {
+        (url == requested).then(|| {
             crate::smooth::image_as_swf(
                 &paragon_assets::atlas::Image {
                     width: 2,
@@ -402,34 +408,30 @@ fn a_bound_picture_url_shows_what_is_drawn_into_its_target_with_no_reload() {
     )
     .unwrap();
     g.tick(0.0);
-    let target = solid(&device, [0xFF, 0, 0, 0xFF]);
+    let target = solid(device, [0xFF, 0, 0, 0xFF]);
     assert!(g.bind_url_bitmap("img://portrait_a0", target.clone()));
     g.invoke(
         "_root",
         "createEmptyMovieClip",
         &[ExternalValue::String("c".into()), ExternalValue::Number(5.0)],
     );
-    g.invoke(
-        "_root.c",
-        "loadMovie",
-        &[ExternalValue::String("img://portrait_a0".into())],
-    );
+    g.invoke("_root.c", "loadMovie", &[ExternalValue::String(requested.into())]);
     for _ in 0..3 {
         g.tick(33.0);
     }
     let width = |g: &mut Gui| g.get_variable("_root.c._width");
     assert_eq!(width(&mut g), ExternalValue::Number(f64::from(SIDE)));
     assert_eq!(
-        drawn(&device, &mut g, (10, 10)),
+        drawn(device, &mut g, (10, 10)),
         [0xFF, 0, 0, 0xFF],
         "the target, not the served copy"
     );
-    fill(&device, &target, [0, 0, 0xFF, 0xFF]);
+    fill(device, &target, [0, 0, 0xFF, 0xFF]);
     for _ in 0..3 {
         g.tick(33.0);
         assert_eq!(width(&mut g), ExternalValue::Number(f64::from(SIDE)), "never empty");
     }
-    assert_eq!(drawn(&device, &mut g, (10, 10)), [0, 0, 0xFF, 0xFF], "drawn in place");
+    assert_eq!(drawn(device, &mut g, (10, 10)), [0, 0, 0xFF, 0xFF], "drawn in place");
 }
 
 /// A GFX movie of `STAGE` with the exporter's gradient-images flag, one gradient image (`g.dds`, gradient 0, 256 a side)

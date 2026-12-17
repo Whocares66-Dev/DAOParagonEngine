@@ -293,6 +293,8 @@ impl Atlases {
     /// When the resolved picture has higher resolution than its logical stage size (from `?Width=<w>&Height=<h>` or
     /// `registered_stage_size` for host-registered portraits), returns `(picture, Some((stage_w, stage_h)))` so the
     /// caller can wrap the full-resolution bitmap in a stage-sized SWF instead of discarding pixels before UI scaling.
+    /// Registered targets also need the SWF at equal or larger stage sizes. Only the SWF bitmap definition binds
+    /// to the live texture in Ruffle. A plain PNG would keep the first frame.
     pub fn picture_for_stage(
         &mut self,
         name: &str,
@@ -318,7 +320,7 @@ impl Atlases {
             fallback_unregistered_stage_size
         });
         match stage {
-            Some((w, h)) if w > 0 && h > 0 && (picture.width > w || picture.height > h) => {
+            Some((w, h)) if w > 0 && h > 0 && (from_registered || picture.width > w || picture.height > h) => {
                 Some((picture, Some((w, h))))
             }
             Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => {
@@ -503,6 +505,13 @@ mod tests {
             .expect("registered portrait");
         assert_eq!((img.width, img.height), (320, 320));
         assert_eq!(stage, Some((146, 146)));
+
+        for side in [320, 480] {
+            let url = format!("portrait_player0.dds?Width={side}&Height={side}");
+            let (img, stage) = atlases.picture_for_stage(&url, Some((146, 146))).expect("live target");
+            assert_eq!((img.width, img.height), (320, 320));
+            assert_eq!(stage, Some((side, side)));
+        }
     }
 
     #[test]

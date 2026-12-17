@@ -470,6 +470,13 @@ impl Gui {
                 return false;
             };
             let handle = backend.register_texture(texture);
+            // MovieUtils.GetImageUrl appends .dds to a bare portrait token. The game looks up the texture
+            // before the first dot (0x00845E15), but Ruffle strips only the query. Bind both spellings to
+            // the same target so LoadImageFixedSize shows later draws, including changes of head preset.
+            let path = url.split_once('?').map_or(url, |(path, _)| path);
+            if path.starts_with("img://") && !path.contains('.') {
+                player.set_url_bitmap_handle(&format!("{path}.dds"), handle.clone());
+            }
             player.set_url_bitmap_handle(url, handle);
             true
         });
