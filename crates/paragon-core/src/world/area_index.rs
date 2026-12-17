@@ -72,17 +72,12 @@ pub fn nearest_objects(
     .collect()
 }
 
-/// The outward walk of `GetNearestObjectsToLocation` (0x00684DD0, 0x006850A0-0x006850CA) and `GetNearestObjects`
-/// (0x006849C0, 0x00684D71-0x00684DA3), one code: from `start` in the X-sorted list (the index itself never visited) by
-/// an offset that goes 1, -1, -2, 2, 3, -3, -4, 4 ... (it flips side while the offset's parity is the side's, else
-/// steps outward; once a side has ended it only steps outward on the other). An offset below the list's start ends the
-/// left side and goes to the same offset to the right (0x00684ED9, 0x00684B8F), one past its end ends the right side
-/// and goes to the same to the left (0x00684F01, 0x00684BB7). An id already in `held` is skipped (0x00684F33), one
-/// `wanted` gives nothing for is stepped past. Of a wanted object, at `wanted`'s position, once `count` are held and
-/// its X offset squared is above the `count`th's squared distance, its side ends (0x00684CAD; the object is still
-/// inserted, so more than `count` can come back), and it is inserted by its squared distance in three axes, after those
-/// at the same distance (0x00684D2F). `held` is what the result begins with (the source itself at distance 0, for
-/// `GetNearestObjects` with include-self); the result is (squared distance, id), nearest first.
+/// Shared by `GetNearestObjectsToLocation` (0x00684DD0) and `GetNearestObjects` (0x006849C0).
+/// Walk outward from the source index in the order +1, -1, -2, +2, +3, -3, ... to break ties
+/// (0x00684D71, 0x006850A0). The caller seeds `out` with the source for include-self.
+/// Skip duplicates and rejected candidates. Keep each accepted object in distance order
+/// (0x00684D2F), including the one whose X distance rules out the rest of its side
+/// (0x00684CAD). The caller takes the first `count` results.
 pub fn walk_nearest(
     sorted: &[u32],
     start: usize,
@@ -91,50 +86,38 @@ pub fn walk_nearest(
     mut out: Vec<(f32, u32)>,
     wanted: impl Fn(u32) -> Option<Vec3>,
 ) -> Vec<(f32, u32)> {
-    let (mut left_done, mut right_done) = (false, false);
-    let mut offset: i64 = 1;
-    while !(left_done && right_done) {
-        let index = offset + start as i64;
-        if index < 0 {
-            offset = offset.abs(); // 0x00684ED9
-            left_done = true;
-            continue;
-        }
-        if index >= sorted.len() as i64 {
-            offset = -offset.abs(); // 0x00684F01
-            right_done = true;
-            continue;
-        }
-        let id = sorted[index as usize];
-        let mut next = offset;
-        if !out.iter().any(|&(_, o)| o == id)
-            && let Some(pos) = wanted(id)
-        {
-            let Vec3 { x: ax, y: ay, z: az } = at;
-            let Vec3 { x: px, y: py, z: pz } = pos;
-            let (dx, dy, dz) = (px - ax, py - ay, pz - az);
+    // Improvement over the exe. Pruning a side at 0x00684CD9 flips the offset, then
+    // 0x00684D7D increments it, skipping the opposite candidate if it hasn't been visited.
+    // Consume the two sides independently, keeping the alternating tie order.
+    if start >= sorted.len() {
+        return out;
+    }
+    let mut left = &sorted[..start];
+    let mut right = &sorted[start + 1..];
+    let mut right_first = true;
+    while !left.is_empty() || !right.is_empty() {
+        for to_right in [right_first, !right_first] {
+            let side = if to_right { &mut right } else { &mut left };
+            let next = if to_right {
+                side.split_first()
+            } else {
+                side.split_last()
+            };
+            let Some((&id, rest)) = next else { continue };
+            *side = rest;
+            if out.iter().any(|&(_, o)| o == id) {
+                continue;
+            }
+            let Some(pos) = wanted(id) else { continue };
+            let (dx, dy, dz) = (pos.x - at.x, pos.y - at.y, pos.z - at.z);
             let d = dx * dx + dy * dy + dz * dz;
-            if out.len() >= count && count > 0 && out[count - 1].0 < dx * dx {
-                if offset < 1 {
-                    left_done = true;
-                    next = offset.abs();
-                } else {
-                    right_done = true;
-                    next = -offset.abs();
-                }
+            if count > 0 && out.len() >= count && out[count - 1].0 < dx * dx {
+                *side = &[];
             }
             let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
             out.insert(place, (d, id));
         }
-        // 0x00685090-0x006850CA: outward on the same side when the offset's parity differs from its side or a side has
-        // ended, else the other side at the same distance.
-        let side_positive = next > 0;
-        let odd = next.abs() & 1 == 1;
-        offset = if odd != side_positive || left_done || right_done {
-            next + next.signum()
-        } else {
-            -next
-        };
+        right_first = !right_first;
     }
     out
 }

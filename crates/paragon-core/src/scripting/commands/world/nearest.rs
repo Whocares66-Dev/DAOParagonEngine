@@ -227,6 +227,39 @@ mod tests {
         }
     }
 
+    /// _AI_GetEnemies asks for the five nearest living, perceived hostiles.
+    /// The fourth on the left ends that side's search. The fourth on the right is closest.
+    #[test]
+    fn pruning_one_side_keeps_the_nearest_enemy_on_the_other() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "", area, Vec3::ZERO);
+        w.standing_mut(me).unwrap().allegiance.group = 0;
+        w.set_group_hostility(0, 4, 1);
+        let enemies = [
+            (-10.0, 0.0),
+            (-7.0, 0.0),
+            (-6.0, 0.0),
+            (-5.0, 0.0),
+            (0.5, 8.0),
+            (1.0, -8.0),
+            (1.5, 5.0),
+            (2.5, 0.0),
+        ]
+        .map(|(x, y)| {
+            let id = w.add(ObjectType::Creature, "enemy", "", area, Vec3::new(x, y, 0.0));
+            w.standing_mut(id).unwrap().allegiance.group = 4;
+            crate::test_support::set_health(&mut w, id, 10.0);
+            id
+        });
+        w.creature_data_mut(me).perception.replace(enemies);
+        let args = [O(me), I(1), I(ObjectType::Creature.bit()), I(5), I(1), I(1), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_HOSTILITY, &args)),
+            [7, 3, 6, 2, 1].map(|i| O(enemies[i]))
+        );
+    }
+
     /// The handler (0x00671510) pops the source, then the command's own argument (436's group), then the type mask and
     /// the count, then living, perceived and include-self.
     #[test]

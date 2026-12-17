@@ -239,7 +239,7 @@ fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x()
     ];
     #[rustfmt::skip]
     let rows = [
-        Near { name: "one asked: 1, -1, -2 stops the left, 3 the right", points: LINE, from: (4.5, 0.0, 0.0), count: 1, found: &[4, 6, 3, 8] },
+        Near { name: "one asked: 1, -1, -2 stops the left, 2 the right", points: LINE, from: (4.5, 0.0, 0.0), count: 1, found: &[4, 6, 3, 7] },
         Near {
             name: "a circle's points by distance",
             points: &[(-5.0, 0.0, 0.0), (-4.0, 3.0, 0.0), (-3.0, 4.0, 0.0), (0.0, 5.0, 0.0), (3.0, 4.0, 0.0), (4.0, 3.0, 0.0), (5.0, 0.0, 0.0)],
@@ -250,7 +250,7 @@ fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x()
         Near { name: "height counts", points: &[(-2.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 10.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 100, found: &[0, 3, 2] },
         Near { name: "on past the left end", points: &LINE[..6], from: (0.5, 0.0, 0.0), count: 100, found: &[0, 2, 3, 4, 5] },
         Near { name: "on past the right end", points: &LINE[..6], from: (4.5, 0.0, 0.0), count: 100, found: &[4, 3, 2, 1, 0] },
-        Near { name: "after a stop only outward", points: &[(-2.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 1, found: &[3, 1, 0] },
+        Near { name: "a stop on the left keeps the opposite candidate", points: &[(-2.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 1, found: &[3, 1, 0, 4] },
         Near { name: "the start is never visited", points: &LINE[..3], from: (1.0, 0.0, 0.0), count: 100, found: &[2, 0] },
         Near { name: "every x below: none", points: &LINE[..3], from: (2.5, 0.0, 0.0), count: 5, found: &[] },
         Near { name: "no object: none", points: &[], from: (0.0, 0.0, 0.0), count: 5, found: &[] },
