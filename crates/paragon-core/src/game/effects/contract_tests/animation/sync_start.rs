@@ -285,3 +285,44 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
         assert_eq!(offset, Some(after), "{case}");
     }
 }
+
+#[test]
+fn paralysis_breaks_a_grab_and_restores_collision_before_the_command_ends() {
+    use crate::game::effects::animation::{begin_execute_effect, effect_exit_step, executing_effect, show_top_effect};
+    use crate::game::effects::sync_pair::taken_over_by_its_command;
+
+    let mut w = world_with_commands();
+    let ogre = pair_creature(&mut w, Vec3::ZERO);
+    let victim = pair_creature(&mut w, Vec3::ZERO);
+    let mut grab = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, victim);
+    grab.engine.set_int(0, UNCOLLIDE); // monster_talent_ogre.ncs, GRABBED
+    start_half(&mut w, victim, &mut grab, Notify::Told);
+    w.effects_mut(victim).unwrap().push(grab);
+    assert!(update_execute_effect(&mut w, victim));
+    assert!(begin_execute_effect(&mut w, victim));
+    let show = |w: &mut World| rule(w, Some(&PAIR_ROWS), |f| show_top_effect(&mut f.game, victim));
+    show(&mut w);
+    taken_over_by_its_command(&mut w.effects_mut(victim).unwrap().list[0], false);
+    assert_eq!(controller_counts(&w, victim), 0);
+    assert!(placed_by_root_motion(&w, victim));
+
+    let mage = pair_creature(&mut w, Vec3::X);
+    let next = EffectData {
+        priority: PARALYZE_PRIORITY,
+        ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, mage, SHOWN_ID)
+    };
+    w.effects_mut(victim).unwrap().push(next);
+    show(&mut w);
+    assert!(executing_effect(&w, victim));
+    assert!(!holds(&w, victim, VICTIMS));
+    assert_eq!(controller_counts(&w, victim), 1);
+    assert!(!placed_by_root_motion(&w, victim));
+
+    // Completing the command must not restore collision a second time.
+    let mut step = w.orders(victim).unwrap().sub_actions.kept_effect().unwrap().clone();
+    w.effects_mut(victim).unwrap().clear();
+    step.data.set_flag(0, 1);
+    assert!(effect_exit_step(&mut w, &PAIR_ROWS, victim, &mut step));
+    assert_eq!(controller_counts(&w, victim), 1);
+    assert!(!placed_by_root_motion(&w, victim));
+}

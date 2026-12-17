@@ -38,7 +38,7 @@ use super::death::{DEATH_RAISED_MARK, STEP_DEATH_RAISED};
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EffectList, LAST_NATIVE};
 use crate::game::Game;
 use crate::game::commands::{CommandData, EXECUTE_EFFECT, SUBACTION_EXECUTE_EFFECT, Subaction, queue::Orders};
-use crate::game::data_arrays::{Flag, Lists};
+use crate::game::data_arrays::{Flag, Int, Lists, Object};
 use crate::game::performing::PAUSE_ROW;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -527,8 +527,8 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
     if effect.duration_type == DURATION_DEATH || !changes_effect(prior, effect) {
         return;
     }
-    let pair = previous_pair(prior);
-    let step = change_effect(game, holder, pair);
+    let previous = previous_effect(prior);
+    let step = change_effect(game, holder, previous);
     if let Some(orders) = game.world.orders_mut(holder) {
         orders.sub_actions.remember_effect(step);
     }
@@ -541,16 +541,27 @@ fn changes_effect(prior: Option<&Subaction>, effect: &EffectData) -> bool {
     })
 }
 
-fn previous_pair(prior: Option<&Subaction>) -> Option<(u32, u32, i32)> {
-    let old = &prior.filter(|s| s.data.is_flag_set(3))?.data;
-    Some((
-        old.objects().get(2).copied().unwrap_or(u32::MAX),
-        old.objects().get(3).copied().unwrap_or(u32::MAX),
-        old.ints().get(5).copied().unwrap_or_default(),
-    ))
+/// The previous pose may own the controller even after its effect has been removed.
+struct PreviousEffect {
+    pair: Option<(u32, u32, i32)>,
+    manual: bool,
 }
 
-fn change_effect(game: &mut Game<'_>, holder: u32, previous: Option<(u32, u32, i32)>) -> Subaction {
+fn previous_effect(prior: Option<&Subaction>) -> PreviousEffect {
+    let pair = prior.filter(|s| s.data.is_flag_set(3)).map(|s| {
+        (
+            s.data.get(Object::at(2)),
+            s.data.get(Object::at(3)),
+            s.data.get(Int::at(5)),
+        )
+    });
+    PreviousEffect {
+        pair,
+        manual: prior.is_some_and(|s| s.data.get(Flag::at(5)) == 1),
+    }
+}
+
+fn change_effect(game: &mut Game<'_>, holder: u32, previous: PreviousEffect) -> Subaction {
     use crate::animation::sync_align;
     use crate::game::{effects::sync_pair, sync};
     let effect = game.world.effects(holder).and_then(top_animation_effect).unwrap();
@@ -560,14 +571,17 @@ fn change_effect(game: &mut Game<'_>, holder: u32, previous: Option<(u32, u32, i
     let mut step = effect_subaction(effect);
     step.data.set_object(2, sync_pair::partner(holder, effect));
     step.data.set_flag(3, i32::from(pair));
-    if effect.took(sync_pair::Taken::Controller) && !object_animation_loops(game.world, game.tables, holder, row) {
+    let keep_manual = previous.manual && effect.disables_physics();
+    if keep_manual
+        || (effect.took(sync_pair::Taken::Controller) && !object_animation_loops(game.world, game.tables, holder, row))
+    {
         step.data.set_flag(5, 1);
     }
     let mut next = game
         .world
         .playing_rows(holder)
         .map_or(PAUSE_ROW, crate::animation::playing::PlayingRows::next);
-    if let Some((other, creator, ability)) = previous {
+    if let Some((other, creator, ability)) = previous.pair {
         for id in [other, holder] {
             if game.world.creature(id).is_none() {
                 continue;
@@ -587,6 +601,10 @@ fn change_effect(game: &mut Game<'_>, holder: u32, previous: Option<(u32, u32, i
     if !pair {
         sync_align::reverse_if_positive(game.world, holder);
         sync_align::stop_partner_rate(game.world, holder);
+    }
+    // ExecuteEffect (0x007AAFB0): release the old pose's controller before the new pose starts.
+    if previous.manual && !keep_manual {
+        release_manual_placement(game.world, game.tables, holder);
     }
     if kind == TYPE_PARALYZE {
         restore_pose(game, holder, next);
@@ -619,7 +637,7 @@ pub(crate) fn run_death(game: &mut Game<'_>, holder: u32, entry: &mut crate::gam
         return false;
     };
     if changes_effect(kept.as_deref(), effect) {
-        let step = change_effect(game, holder, previous_pair(kept.as_deref()));
+        let step = change_effect(game, holder, previous_effect(kept.as_deref()));
         let current = game
             .world
             .playing_rows(holder)
@@ -830,10 +848,14 @@ pub(crate) fn effect_exit_step(world: &mut World, data: &dyn Data, holder: u32, 
     };
     if done && step.data.is_flag_set(5) {
         step.data.set_flag(5, 0);
-        crate::game::combat::deathblow::adjust_controller_interaction_count(world, holder, true);
-        world.end_manual_placement(data, holder);
+        release_manual_placement(world, data, holder);
     }
     done
+}
+
+fn release_manual_placement(world: &mut World, data: &dyn Data, holder: u32) {
+    crate::game::combat::deathblow::adjust_controller_interaction_count(world, holder, true);
+    world.end_manual_placement(data, holder);
 }
 
 /// Part of `CSSubActionHandler::PlayClipOnce` (0x007A5E80). The flag and deadline live on the sub-action across saves.

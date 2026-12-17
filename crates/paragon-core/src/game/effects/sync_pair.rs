@@ -188,6 +188,11 @@ impl Taken {
 }
 
 impl EffectData {
+    /// EFFECT_INTEGER_DISABLE_PHYSICS, read on apply and when ExecuteEffect changes pose.
+    pub(super) fn disables_physics(&self) -> bool {
+        self.engine.get(UNCOLLIDE_INT) == UNCOLLIDE
+    }
+
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
     /// release asks it: 0x006B9373, 0x006B93E9, 0x006B941A).
     pub fn took(&self, what: Taken) -> bool {
@@ -277,7 +282,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
     e.take(Taken::Clip);
-    if e.engine.get(UNCOLLIDE_INT) == UNCOLLIDE {
+    if e.disables_physics() {
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
         if let Some(o) = world.place_mut(holder) {
