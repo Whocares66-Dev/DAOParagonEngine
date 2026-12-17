@@ -2,7 +2,9 @@
 //! (`GameModeController::Update` 0x00641F90, [`crate::scripting::world_pass::world_frame`]): the dialogue mode's
 //! conversation (its acceptance, its start line, its deletion, core's `DialogueHost`) and the cutscene mode's player
 //! (its teardown and end script, [`CutsceneEnd`]). A cut a conversation's end action or a cut's end script loads is
-//! read inside the leave, so its request is on the queue for the switch's second take.
+//! read inside the leave, so its request is on the queue for the switch's second take. The same applies to
+//! DoAutoSave (0x00660B20). Waiting for the post-frame save pass would insert a frame of exploration and
+//! lose the mode left by the time GameModeLoading::Enter checks it (0x006C59BB).
 
 use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::cutscene::loading::{CutsceneEnd, let_go_line_into};
@@ -134,6 +136,7 @@ impl FrameHost for ModeHost<'_> {
 
     fn delete_conversation(&mut self, world: &mut World) {
         self.dialogue(world, None, |host, world| host.delete_conversation(world));
+        crate::save::capture::save_slots::autosave(world.ecs_mut());
         let_go_line_into(world.ecs_mut(), self.queue);
     }
 
@@ -187,9 +190,71 @@ impl FrameHost for ModeHost<'_> {
             talks: Some(self.talks),
         }
         .end_cutscene(world);
+        crate::save::capture::save_slots::autosave(world.ecs_mut());
     }
 
     fn data(&self) -> &dyn paragon_core::world::game::Data {
         self.data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::save::saving::Saving;
+    use paragon_core::gui::{GameMode, mode_effects::LoadKind};
+
+    // At the royal feast the final reply triggers a plot script that asks for an autosave. The loading
+    // mode must see Dialog as the mode it left to retarget the camera (0x006C59BB).
+    #[test]
+    fn a_scene_autosave_replaces_the_base_request_in_the_same_switch() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("paragon-scene-save-{}.ini", std::process::id()));
+        for (scene, asked, enabled) in [
+            (GameMode::Dialog, true, true),
+            (GameMode::Cutscene, true, true),
+            (GameMode::Dialog, false, true),
+            (GameMode::Dialog, true, false),
+        ] {
+            std::fs::write(&path, format!("[GameOptions]\nAutoSave={}\n", u8::from(enabled))).unwrap();
+            let mut world = World::default();
+            world.ecs_mut().insert_resource(crate::settings::Settings {
+                options_file: Some(path.clone()),
+                ..Default::default()
+            });
+            world.ecs_mut().init_resource::<Saving>();
+            world.ecs_mut().init_resource::<Dialogue>();
+            world.ecs_mut().init_resource::<Barks>();
+            world.ecs_mut().init_resource::<Cutscenes>();
+            world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+            world.game_mode_controller_mut().set_mode_for_test(scene);
+            if scene == GameMode::Dialog {
+                assert!(world.mark_dialogue_finished());
+            } else {
+                assert!(world.mark_cutscene_finished());
+            }
+            // Stand in for the end script's DoAutoSave. Only take the request, never write a save.
+            world.interface_mut().autosave_asked = asked;
+            let mut host = ModeHost {
+                queue: &mut CommandQueue::default(),
+                install: &install,
+                cache: &mut ScriptCache::default(),
+                talks: &Talks::default(),
+                data: &paragon_core::game::NO_TABLES,
+            };
+            let switch = world.update_game_mode(&mut host).unwrap();
+            assert_eq!(switch.left, scene);
+            if asked && enabled {
+                assert_eq!(switch.entered, GameMode::Loading);
+                assert_eq!(world.interface().load_kind(), Some(LoadKind::Save));
+            } else {
+                assert_eq!(switch.entered, GameMode::Explore);
+            }
+            assert!(!world.interface().autosave_asked);
+            assert!(!world.save_asked());
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }
