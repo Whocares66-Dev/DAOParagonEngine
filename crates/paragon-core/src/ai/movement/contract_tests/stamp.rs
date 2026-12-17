@@ -725,7 +725,7 @@ impl Data for Decay {
 }
 
 /// A creature alive and active at (5, 5) in an area of its own whose walk grid is [`ones`], and the area.
-fn alive_in_its_area() -> (World, u32, u32) {
+pub(super) fn alive_in_its_area() -> (World, u32, u32) {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::new(5.0, 5.0, 0.0));
     crate::test_support::set_health(&mut w, c, ALIVE);

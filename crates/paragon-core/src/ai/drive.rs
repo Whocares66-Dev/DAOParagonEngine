@@ -14,20 +14,20 @@
 //!   flag 1 the run (the decompile names it `playerIssued`; `Drive` reads it into `SetMoving`), the record's +0x10 set
 //!   (a player's command: the engine raises PLAYER_COMMAND_ADDED, `player_issued` here), and `QueueCommand` 0x0073CD10
 //!   at the back, override -1.
-//! - Its start is `Commands::DriveStart` 0x00745870: for a creature, sub-action 16 with a copy of the command's data
-//!   (and the weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`drive_start`], whose
-//!   mode [`drive`] hands on at the first run). The host keeps no list of sub-actions, so the command's own data stands
-//!   for its sub-action's (`CommandData::floats` and `flags`).
-//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`drive`].
+//! - `Commands::DriveStart` (0x00745870) adds sub-action 16 and records the weapon mode in integer 2.
+//!   The steering and sub-action share the current command's floats and flags.
+//! - `CSSubActionHandler::Drive` (0x007A8C20) runs during the creature's command step.
 
+use crate::ai::movement::{Motion, creature_stamps};
 use crate::game::Game;
 
 pub mod steering;
 
 use crate::game::approach;
+use crate::game::carry_out::{Answer, CommandHost, StepCx};
 use crate::game::combat::modal;
 use crate::game::commands;
-use crate::game::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
+use crate::game::commands::{CommandData, FLAG_RUN, INVALID_DATA};
 use crate::game::party::follow;
 use crate::game::party::membership;
 use crate::game::party::selection;
@@ -35,8 +35,7 @@ use crate::math::angle::{HALF_TURN, wrap_degrees};
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
-/// script.ldf's COMMAND_TYPE for the drive, commands.gda's row 33 (0x21).
-pub const DRIVE: i32 = 33;
+pub use crate::game::commands::DRIVE;
 
 /// commands.gda row 33's AddBehavior and AddBehaviorSelf: a hard clear before the drive is queued.
 pub const ADD_BEHAVIOUR: i32 = 2;
@@ -57,16 +56,6 @@ pub struct Steer {
     pub facing: f32,
     pub yaw: f32,
     pub run: bool,
-}
-
-/// The movement controller's state as the drive reads it (the creature's +0xB20): 0 idle, 1 or 2 moving, 3 stopping, 4
-/// a standing turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mover {
-    Idle,
-    Moving,
-    Stopping,
-    Turning,
 }
 
 /// How far the creature's facing may be from the heading before the formation changes its side, degrees (the float at
@@ -100,7 +89,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
 }
 
 /// Update the party formation for a creature's steering heading.
-pub fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, steer: Steer) {
+fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, steer: Steer) {
     let facing = wrap_degrees(
         creature_facing,
         steering::STEERING_WRAP_MIN,
@@ -113,7 +102,7 @@ pub fn steer_formation(state: &mut follow::FollowState, creature_facing: f32, st
 
 /// Refresh the drive in progress, or return a drive command to queue with [`ADD_BEHAVIOUR`].
 /// A finished drive absorbs steering until its command ends.
-pub fn steer_orders(orders: &mut commands::queue::Orders, steer: Steer) -> Option<CommandData> {
+fn steer_orders(orders: &mut commands::queue::Orders, steer: Steer) -> Option<CommandData> {
     if let Some(c) = orders.current.as_mut().filter(|c| c.kind == DRIVE) {
         if !orders.sub_actions.is_empty() {
             c.floats = vec![steer.heading, steer.facing, steer.yaw];
@@ -131,24 +120,6 @@ pub fn steer_orders(orders: &mut commands::queue::Orders, steer: Steer) -> Optio
     command.set_flag(FLAG_RUN, steer.run);
     command.player_issued = true;
     Some(command)
-}
-
-/// What a frame's drive asks of the host.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Step {
-    /// The direction of the heading (`FromAngle`), which the creatures in its way are asked about every frame
-    /// (0x007A8F3A).
-    pub direction: Vec2,
-    /// The controller's desired direction and facing and whether it runs, to be given it (`SetDesiredDirection`
-    /// 0x007A23C0, `SetDesiredFacing`, `SetMoving`): where the drive sets them, as it does the frame it is refreshed or
-    /// first run and while the controller moves; the controlled creature's alone where the party has it. With them the
-    /// creature is driven (+0xB24) and takes its move target (0x007A8EF9: the host's strafe rule).
-    pub apply: Option<Apply>,
-    /// The drive ended this frame: the controller was idle (the command completes with success).
-    pub ended: bool,
-    /// The first run's weapon state (`SetWeaponState` 0x007A4F90 with its overlay set, 0x007A8DC2's block): the mode
-    /// [`movement_mode`] gave the command, 1 draws, 2 sheathes. The host plays the draw or sheathe over the legs.
-    pub weapon_mode: Option<i32>,
 }
 
 /// `CSCommandHandler::GetMovementMode` (0x00745250) for the drive (command type 0x21, one of the six the handler's
@@ -180,8 +151,7 @@ pub const MOVEMENT_MODE: usize = 2;
 /// written into it.
 ///
 /// Left out: the copy's allocation and its null (`operator_new(0x20)` 0x007458AB, the JZ at 0x007458C1), as the data is
-/// a value here; and the copy itself (`CDataArrays_copy` 0x00A5B4A0, CALL 0x007458C9), as no list of sub-actions is
-/// kept and `SteerDrive`'s refresh and `Drive`'s reads both go to the command's one record.
+/// a value here; and the copy itself (`CDataArrays_copy` 0x00A5B4A0, CALL 0x007458C9), as both calls share the command record.
 pub fn drive_start(world: &World, object: u32, command: &mut CommandData) {
     command.set_int(MOVEMENT_MODE, creature_movement_mode(world, object));
 }
@@ -193,95 +163,87 @@ pub struct Apply {
     pub run: bool,
 }
 
-/// A drive that still has a sub-action to run, whether player-controlled or left stopping.
-pub fn live_drive(orders: &commands::queue::Orders) -> Option<&CommandData> {
-    orders
-        .current
-        .as_ref()
-        .filter(|c| c.kind == DRIVE && !orders.sub_actions.is_empty())
-}
-
-/// `CSSubActionHandler::Drive` (0x007A8C20), for the creature whose current command is a drive under way; none
-/// otherwise.
-/// - A creature whose moves are held back (`MoveBlockedByHoldPosition` 0x007A2AE0, at 0x007A8C89:
-///   [`commands::queue::move_blocked_by_hold_position`]; the drive's row has `RespectHoldPosition` 0, so for it only
-///   the effects' bit 0 holds) fails the command with -8.
-/// - The direction is given on a refresh (flag 2, cleared here), the first run (flag 0 clear: it is set, the modes
-///   whose AutoCancel has bit 0 are switched off, the party asked to replan) and each frame the controller is moving
-///   (state 1 or 2), where the creature is not in a party or is its controlled one.
-/// - The command ends with success when the controller is idle (state 0) and was not just set moving, the party asked
-///   to replan again (0x007A8FBC).
-///
-/// The first run (flag 0 clear) also calls `SetWeaponState` (0x007A8E06) with the command's mode ([`movement_mode`])
-/// and its overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the
-/// legs). Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk
-/// grid's own stamps are the host's). The vector 0 write of the position is never read by anything.
-pub fn drive(
-    game: &mut Game<'_>,
-    object: u32,
-    mover: Mover,
-    at: Vec3,
-    view: &dyn Fn(&World, u32, u32) -> bool,
-) -> Option<Step> {
-    let live = live_drive(game.world.orders(object)?)?;
-    let tables = game.tables;
-    if commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
-        game.world
-            .complete(tables, object, crate::game::combat::ability::DISABLED);
-        return None;
+/// `CSSubActionHandler::Drive` (0x007A8C20). Steering only queues or refreshes the command.
+/// It may be cancelled before the creature's turn, in which case it neither lifts the obstacle
+/// nor cancels modal abilities or pushes other creatures out of the way.
+pub(crate) fn drive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
+    use crate::ai::strafe;
+    let object = cx.object;
+    let game = &mut cx.game;
+    if commands::queue::move_blocked_by_hold_position(game.world, game.tables, object) {
+        return Answer::Failed(crate::game::combat::ability::DISABLED);
     }
-    let started = live.flag(FLAG_STARTED);
-    let refreshed = live.flag(FLAG_REFRESHED);
+    if game.world.area(object).is_none() {
+        return Answer::Failed(INVALID_DATA);
+    }
     let in_party = membership::in_party(game.world, object);
-    let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
-    if in_party {
-        apply &= selection::controlled(game.world.party_state()) == object;
-    }
-    let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
+    let controlled = !in_party || selection::controlled(game.world.party_state()) == object;
+    let Some(live) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) else {
+        return Answer::Failed(INVALID_DATA);
+    };
+    let started = live.flag(FLAG_STARTED);
+    let steer = controlled && (!started || live.flag(FLAG_REFRESHED) || host.parts().1.motion == Motion::Moving);
     let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
     let facing = live.floats.get(FACING).copied().unwrap_or(heading);
-    let direction = Vec3::from_angle(heading).xy();
-    let apply = apply.then(|| Apply {
-        direction,
-        facing: Vec3::from_angle(facing).xy(),
-        run: live.flag(FLAG_RUN),
-    });
-    if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
-        c.set_flag(FLAG_REFRESHED, false);
-        c.set_flag(FLAG_STARTED, true);
-    }
+    let run = live.flag(FLAG_RUN);
+    let at = host.here();
+    live.set_flag(FLAG_REFRESHED, false);
     if !started {
+        live.set_flag(FLAG_STARTED, true);
+        let mode = live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0);
+        creature_stamps::lift_obstacle(game.world, object); // 0x007A8DD8
+        host.set_weapon_state(game.world, object, mode, cx.now);
         modal::cancel_auto_modals(game, object);
         if in_party {
             follow::replan(game.world);
         }
     }
-    // Probe along the heading every frame, including while stopping (0x007A8F3A).
+    let direction = Vec3::from_angle(heading);
+    if steer {
+        let facing = Vec3::from_angle(facing);
+        // SetDesiredDirection (0x007A23C0), SetDesiredFacing and SetMoving, in the Drive call at 0x007A8E5F.
+        host.controller_mut().give_drive(&Apply {
+            direction: direction.xy(),
+            facing: facing.xy(),
+            run,
+        });
+        // IsWithinCombatApproachRange uses a point just ahead, testing the facing (0x007A8EEC).
+        let target = host
+            .strafes()
+            .then(|| {
+                strafe::within_approach_range(
+                    game.world,
+                    game.tables,
+                    object,
+                    at + facing * strafe::DRIVE_AHEAD,
+                    true,
+                    host.parts().1.move_target.is_some(),
+                )
+            })
+            .flatten();
+        host.controller_mut().take_move_target(target);
+    }
+    // Probe along the heading even while stopping (0x007A8F3A).
     crate::ai::in_way::step(
         game,
         object,
         at,
-        direction.extend(0.0),
+        direction,
         false,
         false,
         None,
         &approach::is_in_combat,
-        view,
+        &|w, a, b| host.views(w, a, b),
     );
-    // `SetMoving` (0x007A8E7E) has made the controller move in the same call where the direction was given.
-    let ended = mover == Mover::Idle && apply.is_none();
-    if ended {
-        if in_party {
-            follow::replan(game.world);
-        }
-        game.world.complete(tables, object, SUCCESSFUL);
+    if host.parts().1.motion != Motion::Idle {
+        return Answer::GoingOn;
     }
-    Some(Step {
-        direction,
-        apply,
-        ended,
-        weapon_mode,
-    })
+    if in_party {
+        follow::replan(game.world);
+    }
+    creature_stamps::place_current_obstacle(game.world, game.tables, object, Some(Motion::Idle)); // 0x007A8F74
+    host.controller_mut().clear_move_target();
+    Answer::Done
 }
 
 /// The steering's analog axes (`PlayerSteering::ReadAnalogAxes` 0x00763C10): the lateral and forward values of inputs 0

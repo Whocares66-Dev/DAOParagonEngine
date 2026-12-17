@@ -383,8 +383,8 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 /// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type,
 /// and `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for the runner
 /// ([`run_current_command`]). An attack's blow and the jumps run for a dead owner too, whose own tests fail them (a
-/// swing's -1, 0x007A8820; JumpToObject's -3, JumpToLocation's -1); the other steps after the draw do nothing for a
-/// dead creature, as its body's carriers did nothing for it before the list.
+/// swing's -1, 0x007A8820; JumpToObject's -3, JumpToLocation's -1). Drive fails with -3 before it checks
+/// movement restrictions (0x007A8C20). The remaining steps after the draw do nothing for a dead creature.
 fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
@@ -404,6 +404,8 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::Strike(_) | SubAction::AimWait => attack::run(cx, host, entry),
         // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
+        SubAction::Drive if dead => Answer::Failed(crate::game::commands::INVALID_DATA),
+        SubAction::Drive => crate::ai::drive::drive(cx, host),
         _ if dead => Answer::GoingOn,
         SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(_) => use_ability::run(cx, host, entry),
@@ -424,7 +426,6 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::Fly => fly::run(cx, host),
         SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),
         SubAction::ExecuteEffect { .. } => run_effect(cx.game, cx.object, entry),
-        SubAction::Drive => Answer::GoingOn,
         SubAction::CountedDown { .. } => counted_down(cx, host, entry.length_ms - spent_ms),
         SubAction::Wait { .. } => unreachable!("the wait is run above"),
     }

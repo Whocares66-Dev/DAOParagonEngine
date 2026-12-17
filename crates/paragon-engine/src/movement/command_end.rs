@@ -50,7 +50,7 @@ pub(crate) fn apply_command_ends(
 
 /// `ends`, a creature's, given to its walker: a turn's end or a failed move's dropped walk where any asks it, and the
 /// stop. Nothing where there are none.
-pub(super) fn end_walker(ends: &[CommandEnd], walker: &mut Walker) {
+fn end_walker(ends: &[CommandEnd], walker: &mut Walker) {
     if let Some((drop_walk, turn)) = pending_ends(ends) {
         paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
     }

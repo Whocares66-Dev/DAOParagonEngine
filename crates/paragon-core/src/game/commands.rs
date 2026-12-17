@@ -47,7 +47,7 @@ pub(crate) const SWITCH_WEAPON_SETS: i32 = 40;
 pub(crate) const TURN: i32 = 41;
 /// commands.gda's `Drive` (33, `CCObject::QueueDriveCommand` 0x006A21C0): its end is the move-to-object end
 /// (0x00746DD0).
-pub(crate) const DRIVE: i32 = 33;
+pub const DRIVE: i32 = 33;
 pub(crate) const FLY: i32 = 42;
 /// commands.gda's `ExecuteEffect` (32): the engine's own command that shows a creature's top effect, queued by the
 /// effects' `CCObject::QueueEffectAnimation` (0x006977C0) through `CCObject::QueueExecuteEffect` (0x00695F20): at the

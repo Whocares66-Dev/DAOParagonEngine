@@ -353,10 +353,10 @@ impl<N> MovementController<N> {
     }
 
     /// The soft flag `CCCreature::PlaceObstacle` (0x006A3BC0) gives the stamp it places: the creature's movement state
-    /// (+0xB20) 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::mover`] reads it.
+    /// (+0xB20) 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::motion`] records it.
     /// Stopping (3), turning (4) and standing (0) place a hard one.
     pub fn stamps_soft(&self) -> bool {
-        self.mover() == crate::ai::drive::Mover::Moving
+        self.motion == Motion::Moving
     }
 
     /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the

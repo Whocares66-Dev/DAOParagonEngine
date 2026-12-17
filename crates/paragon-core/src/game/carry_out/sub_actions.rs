@@ -95,8 +95,7 @@ pub enum SubAction {
     /// Sub-action 51, `CSSubActionHandler::ExecuteEffect` 0x007AAC10: an effect's pose, which the effects carry out and
     /// end; `kept` the record a load put back, which a save writes again while the same effect shows.
     ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
-    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each
-    /// frame and ends (`crate::ai::drive`).
+    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the drive queued by player steering.
     Drive,
     /// A swing (1), a shot (2) or a side turn attack (13) of an attack that a load put back with its set-up done
     /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`

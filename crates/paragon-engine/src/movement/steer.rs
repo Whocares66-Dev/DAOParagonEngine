@@ -9,15 +9,12 @@
 //! command 0x29 (0x006ADE40 → 0x006A22D0).
 
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::performer::combat_moves::drive_weapon_state;
-use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_input};
 use paragon_core::ai::drive::{self, Steer, camera_latch, turn_to_angle, turning_camera, turns_to_camera};
-use paragon_core::game::commands::queue::Orders;
 use paragon_core::game::party::PartyData;
 use paragon_core::input::tables::NumberedInput;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -26,7 +23,6 @@ use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties}
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
-use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward: from the
@@ -48,12 +44,8 @@ fn camera_angle(yaw: f32) -> f32 {
 /// player's KeyBindings.ini can. The latch (0x00763CD0, +0x3E) is set while the act button is down without 25 and the
 /// mouse's x (input 11) has moved this frame, or while A or D is down; once neither holds, it is cleared, and past 90
 /// degrees the creature turns if it stands with no command. While it is moving (+0xB20 not 0) the latch stays, to ask
-/// again. The drive (`ApplySteering` 0x007636A0 to `CCCreature::SteerDrive` 0x006ADCF0, which queues or refreshes the
-/// drive command, 0x21, `QueueDriveCommand` 0x006A21C0; its sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: each
-/// frame it gives the controller the desired direction and facing and `SetMoving(run)`, and ends when the controller is
-/// idle again) is core's `drive` module, called from here: the command queued or refreshed in place, the sub-action
-/// stepped each frame, the controller given its direction ([`give`]) as `StepPosition` takes it. The keys let go is
-/// `StopMoving` ([`stop_drive`]). The keys let go: `PlayerSteering::Update` (0x00764150), its steering gone to nothing
+/// again. SteerDrive (0x006ADCF0) only queues or refreshes DRIVE. The next creature command step runs its
+/// sub-action (0x007A8C20) after the client pass. With the keys released, PlayerSteering::Update (0x00764150),
 /// while the creature is driven (+0xB24), calls `StopMoving` (0x00763810), which asks the movement controller for state
 /// 3 (`SetState(3)` when it is neither 0 nor 3): the controller's own stop, with the stop clip a run names and the
 /// pause to follow, the drive's sub-action (0x007A8C20) ending when the controller is idle again. Here that is core's
@@ -64,9 +56,7 @@ fn stop_drive(walker: &mut Walker) {
     walker.stop_moving();
 }
 
-/// What the steering reads of the app and writes to it: the buttons and keys, the mouse's motion, the clock, the
-/// camera, the conversation, and the controlled creature (#34: follow.rs, not the hero alone) with the entity of its
-/// clips, for the draw or sheathe over the legs a drive's first run asks.
+/// The controlled creature's steering input and camera.
 #[derive(SystemParam)]
 pub(crate) struct Steering<'w, 's> {
     mouse: Res<'w, ButtonInput<MouseButton>>,
@@ -76,28 +66,34 @@ pub(crate) struct Steering<'w, 's> {
     time: Res<'w, Time>,
     game: ResMut<'w, crate::camera::GameCamera>,
     dialogue: Res<'w, crate::conversation::dialogue::open_conversation::Dialogue>,
-    walkers: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Transform,
-            Option<&'static crate::scripting::Draws>,
-            &'static mut Walker,
-        ),
-        With<crate::movement::follow::Controlled>,
-    >,
+    driver: Driver<'w, 's>,
     steering: Query<'w, 's, &'static mut PlayerSteering>,
-    stances: Query<
+}
+
+/// The world pass may change selection after the input pass marked the camera target.
+/// Only a walker without a script object takes its control directly from that marker.
+#[derive(SystemParam)]
+pub(crate) struct Driver<'w, 's> {
+    drawings: crate::scripting::ObjectDrawings<'w, 's>,
+    local: Query<
         'w,
         's,
         Entity,
         (
-            With<crate::scripting::performer::Performer>,
-            With<AnimationPlayer>,
             With<crate::movement::follow::Controlled>,
+            Without<crate::scripting::Draws>,
+            With<Walker>,
         ),
     >,
+    walkers: Query<'w, 's, (Option<&'static crate::scripting::Draws>, &'static mut Walker)>,
+}
+
+impl Driver<'_, '_> {
+    fn entity(&self, party: &PartyData) -> Option<Entity> {
+        self.drawings
+            .live(paragon_core::game::party::selection::controlled(party))
+            .or_else(|| self.local.single().ok())
+    }
 }
 
 /// Read-only rules components on the steered creature's object entity.
@@ -107,7 +103,6 @@ type SteeredObject = (
     Option<&'static CreatureProperties>,
     &'static Effects,
     Option<&'static ModelState>,
-    &'static Orders,
 );
 
 /// `GameModeExplore::OnPausedChanged` (0x0070B950) calls `PlayerSteering::StopIfNoInput`
@@ -115,19 +110,18 @@ type SteeredObject = (
 pub(crate) fn stop_on_unpause(
     change: On<paragon_core::world::state::timer::PauseChanged>,
     party: Option<Res<PartyData>>,
-    drawings: crate::scripting::ObjectDrawings,
+    mut driver: Driver,
     steering: Query<&PlayerSteering>,
-    mut walkers: Query<(&crate::scripting::Draws, &mut Walker)>,
 ) {
     if change.paused || !change.mode.is_explore_or_combat() {
         return;
     }
     let Some(party) = party else { return };
-    let controlled = paragon_core::game::party::selection::controlled(&party);
-    if let Some(entity) = drawings.live(controlled)
-        && let Ok((drawn, mut walker)) = walkers.get_mut(entity)
+    if let Some(entity) = driver.entity(&party)
+        && let Ok((drawn, mut walker)) = driver.walkers.get_mut(entity)
     {
-        let direction = steering.get(drawn.0).map_or(CoreVec3::ZERO, |s| s.direction);
+        let owner = drawn.map_or(entity, |drawn| drawn.0);
+        let direction = steering.get(owner).map_or(CoreVec3::ZERO, |s| s.direction);
         walker.stop_if_no_input(direction);
     }
 }
@@ -155,7 +149,10 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     if !scene.game.is_on() {
         return;
     }
-    let Ok((entity, at, drawn, mut walker)) = scene.walkers.single_mut() else {
+    let Some(entity) = scene.driver.entity(party) else {
+        return;
+    };
+    let Ok((drawn, mut walker)) = scene.driver.walkers.get_mut(entity) else {
         return;
     };
     // The explore mode does not steer through a conversation, a cut's hold, or a pause.
@@ -171,8 +168,8 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     if clock.paused() {
         return;
     }
-    let (object, flags, driving) = if let Some(drawn) = drawn {
-        let Ok((id, obj, properties, effects, model, orders)) = rules.objects.get(drawn.0) else {
+    let (object, flags) = if let Some(drawn) = drawn {
+        let Ok((id, obj, properties, effects, model)) = rules.objects.get(drawn.0) else {
             return;
         };
         if is_dead_creature(obj, properties) {
@@ -185,9 +182,9 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
             model,
             effects,
         );
-        (Some(id.0), flags, drive::live_drive(orders).is_some())
+        (Some(id.0), flags)
     } else {
-        (None, 0, false)
+        (None, 0)
     };
     let explore_or_combat = mode.mode().is_explore_or_combat();
     let free_look = scene.inputs.is_down(NumberedInput::FreeLookMode);
@@ -223,7 +220,7 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     let direction = kept.limit_turn_rate(unit, scene.time.delta_secs());
     kept.keep_direction(direction, length);
     let camera = camera_angle(scene.game.yaw());
-    let moving = walker.mover() != drive::Mover::Idle;
+    let moving = walker.motion != paragon_core::ai::movement::Motion::Idle;
     let past = turns_to_camera(camera, walker.facing());
     let turn = camera_latch(&mut kept.turning_camera, mode.steering_reset, turning, past, moving).then_some(camera);
     let steer = if direction == CoreVec3::ZERO {
@@ -241,13 +238,11 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
         commands.entity(owner).insert(kept);
     }
     if let Some(object) = object {
-        if steer.is_none() && turn.is_none() && !driving {
+        if steer.is_none() && turn.is_none() {
             return;
         }
-        let at = at.translation;
-        let stance = scene.stances.single().ok();
         commands.queue(move |world: &mut World| {
-            drive_scripted(world, entity, object, at, stance, turn, steer);
+            drive_scripted(world, entity, object, turn, steer);
         });
     } else {
         if let Some(camera) = turn {
@@ -267,166 +262,21 @@ pub(crate) fn drive_leader(scene: Option<Steering>, rules: SteeringRules, mut co
     }
 }
 
-/// Schedule [`step_drive_sub_action`] for a drawn creature outside [`drive_leader`],
-/// e.g. a companion whose control was switched away while a drive was stopping, or one restored from a save with a
-/// live `DRIVE` command. Without stepping its sub-action here, `SubAction::Drive` stays `GoingOn` forever and blocks
-/// `PartyFollow::ShouldMove` and queued commands.
-pub(crate) fn step_uncontrolled_drive(
-    pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
-    table: Option<Res<Objects>>,
-    objects: Query<(
-        &Object,
-        Option<&CreatureProperties>,
-        Option<&paragon_core::world::state::activity::Activity>,
-        Option<&Orders>,
-    )>,
-    walkers: Query<
-        (
-            &Transform,
-            Has<crate::scripting::performer::Performer>,
-            Has<AnimationPlayer>,
-        ),
-        (With<Walker>, Without<crate::movement::follow::Controlled>),
-    >,
-    mut commands: Commands,
-) {
-    let Some(pass) = pass else { return };
-    let Some(entity) = pass.entity else { return };
-    let object = pass.id;
-    let Some(obj_entity) = table.as_deref().and_then(|t| t.entity(object)) else {
-        return;
-    };
-    let Ok((obj, properties, activity, Some(orders))) = objects.get(obj_entity) else {
-        return;
-    };
-    if !activity.is_some_and(|a| a.active) || is_dead_creature(obj, properties) || drive::live_drive(orders).is_none() {
-        return;
-    }
-    let Ok((at, has_performer, has_anim)) = walkers.get(entity) else {
-        return;
-    };
-    let at = at.translation;
-    let stance = (has_performer && has_anim).then_some(entity);
-    commands.queue(move |world: &mut World| {
-        step_drive_sub_action(world, entity, object, at, stance);
-    });
-}
-
-/// Queue or refresh the scripted drive and run its sub-action. Command delivery can run arbitrary scripts.
-fn drive_scripted(
-    world: &mut World,
-    entity: Entity,
-    object: u32,
-    at: Vec3,
-    stance: Option<Entity>,
-    turn: Option<f32>,
-    steer: Option<Steer>,
-) {
+/// Command delivery can run scripts. Leave the queued command for StepCommands (0x0073D320).
+fn drive_scripted(world: &mut World, entity: Entity, object: u32, turn: Option<f32>, steer: Option<Steer>) {
     let Some(walker) = world.get::<Walker>(entity) else {
         return;
     };
     let facing = walker.facing();
-    let install = crate::world::level::Install::of(world);
-    let data = InstallData::of(install.as_deref());
-    let tables = as_data(data.as_ref());
     if let Some(camera) = turn {
+        let install = crate::world::level::Install::of(world);
+        let data = InstallData::of(install.as_deref());
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-        f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
+        f.game.tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES);
         turn_to_angle(&mut f.game, object, camera);
     }
     if let Some(steer) = steer {
-        drive::steer_formation(&mut world.resource_mut::<PartyData>().follow, facing, steer);
-        let script = ScriptWorld::from_ecs_mut(world);
-        if let Some(command) = script
-            .orders_mut(object)
-            .and_then(|orders| drive::steer_orders(orders, steer))
-        {
-            script.with_installed_tables(|f| {
-                paragon_core::game::commands::queue::queue_new_command(f, object, command, drive::ADD_BEHAVIOUR, false);
-            });
-        }
-        if script.orders(object).is_some_and(|orders| orders.current.is_none()) {
-            script.start_next(object, tables.unwrap_or(&paragon_core::game::NoTables));
-        }
-    }
-    step_drive_sub_action(world, entity, object, at, stance);
-}
-
-/// Carry out `CSSubActionHandler::Drive` (0x007A8C20) for a creature whose current command is `DRIVE`.
-fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec3, stance: Option<Entity>) {
-    // Drive runs outside the normal command step. Deliver the previous command's end
-    // before Drive reads the controller or sets the new direction (0x007A8E5F).
-    let script = ScriptWorld::from_ecs_mut(world);
-    let ends = (!script.command_ends(object).is_empty()).then(|| script.take_command_ends(object));
-    let Some(mut walker) = world.get_mut::<Walker>(entity) else {
-        return;
-    };
-    if let Some(ends) = ends {
-        super::command_end::end_walker(&ends, &mut walker);
-    }
-    let mover = walker.mover();
-    let install = crate::world::level::Install::of(world);
-    let data = InstallData::of(install.as_deref());
-    let tables = as_data(data.as_ref());
-    // The creatures' clock (`scripting::creature_clock`): the world's time.
-    let now = world.get_resource::<WorldClock>().map_or(0.0, |c| c.now as f32);
-    // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
-    let step = {
-        let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-        f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
-        drive::drive(&mut f.game, object, mover, at.core(), &|w, a, b| {
-            ground.as_ref().is_none_or(|g| g.views(w, a, b))
-        })
-    };
-    let Some(step) = step else {
-        return;
-    };
-    // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set:
-    // a creature out of combat whose template does not have its weapons drawn sheathes them over the legs as the
-    // walk begins; one in combat or whose template draws takes them out. `CheckModalAbilities` follows (core's
-    // `step`).
-    if let Some(mode) = step.weapon_mode
-        && let Some(stance) = stance
-    {
-        drive_weapon_state(world, stance, object, mode, now);
-    }
-    if let Some(apply) = &step.apply
-        && let Some(mut walker) = world.get_mut::<Walker>(entity)
-    {
-        walker.give_drive(apply);
-    }
-    // `Drive` (0x007A8EF9), where it gave the direction, asks whether the creature takes its attack target as its
-    // move target: the point a tenth of a metre ahead along its facing, the facing checked
-    // (`IsWithinCombatApproachRange` 0x006A8380); else it clears it. Only a creature with the strafe clips takes
-    // one.
-    if let Some(apply) = &step.apply
-        && let Some(walker) = world.get::<Walker>(entity)
-    {
-        let ahead = at + apply.facing.glam().extend(0.0) * paragon_core::ai::strafe::DRIVE_AHEAD;
-        let target = walker.strafe.and_then(|_| {
-            paragon_core::ai::strafe::within_approach_range(
-                ScriptWorld::from_ecs(world),
-                tables.unwrap_or(&paragon_core::game::NoTables),
-                object,
-                ahead.core(),
-                true,
-                walker.move_target.is_some(),
-            )
-        });
-        if let Some(mut walker) = world.get_mut::<Walker>(entity) {
-            let before = walker.move_target;
-            walker.bypass_change_detection().take_move_target(target);
-            if walker.move_target != before {
-                walker.set_changed();
-            }
-        }
-    }
-    if step.ended
-        && let Some(mut walker) = world.get_mut::<Walker>(entity)
-        && walker.move_target.is_some()
-    {
-        walker.clear_move_target();
+        drive::steer_drive(ScriptWorld::from_ecs_mut(world), object, facing, steer);
     }
 }
 
@@ -435,7 +285,7 @@ mod tests {
     use super::*;
     use crate::movement::follow::Controlled;
     use paragon_core::ai::movement::Motion;
-    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION, queue::Orders};
 
     /// Fixture: the explore camera on, no conversation, the world not held, the game not paused, no key down, and the
     /// steering's system.
@@ -498,6 +348,20 @@ mod tests {
         assert_eq!(app.world().get::<Walker>(other).unwrap().motion, Motion::Moving);
     }
 
+    #[test]
+    fn a_walker_without_a_script_object_takes_input_directly() {
+        let mut app = app();
+        let entity = app
+            .world_mut()
+            .spawn((Transform::default(), Walker::default(), Controlled))
+            .id();
+        app.world_mut()
+            .resource_mut::<crate::input::Inputs>()
+            .hold(NumberedInput::MoveCharacterForward);
+        app.update();
+        assert!(app.world().get::<Walker>(entity).unwrap().driving().is_some());
+    }
+
     /// Fixture: the app with a creature in its world, alive or dead (health current 0), controlled and driven.
     fn with_creature(dead: bool) -> (App, Entity) {
         let mut app = app();
@@ -509,6 +373,7 @@ mod tests {
             0,
             CoreVec3::ZERO,
         );
+        assert!(paragon_core::game::party::selection::set_selection(script, id, false));
         paragon_core::world::objects::script_commands::set_health(
             &mut paragon_core::scripting::delivery::functions(script).game,
             id,
@@ -523,13 +388,21 @@ mod tests {
         (app, controlled)
     }
 
-    // Begin a forward drive and select the hero, before the Controlled marker catches up.
+    fn queued_drive(world: &World, drawing: Entity) -> &CommandData {
+        let owner = world.get::<crate::scripting::Draws>(drawing).unwrap().0;
+        let orders = world.get::<Orders>(owner).unwrap();
+        assert!(orders.current.is_none());
+        assert_eq!(orders.commands.len(), 1);
+        let command = orders.commands.front().unwrap();
+        assert_eq!(command.kind, drive::DRIVE);
+        command
+    }
+
+    // Ask to drive forward and select the hero before the Controlled marker catches up.
     fn switch_mid_drive() -> (App, Entity, Entity) {
         use paragon_core::game::party::selection::set_selection;
         let (mut app, first) = with_creature(false);
-        let id = crate::scripting::objects::drawn_id(app.world(), first).unwrap();
         let script = ScriptWorld::from_ecs_mut(app.world_mut());
-        assert!(set_selection(script, id, false));
         let hero = script.hero();
         let second =
             crate::scripting::objects::spawn_drawing(app.world_mut(), hero, (Transform::default(), driven_walker()));
@@ -540,7 +413,6 @@ mod tests {
             .resource_mut::<crate::input::Inputs>()
             .hold(NumberedInput::MoveCharacterForward);
         app.update();
-        assert!(app.world().get::<Walker>(first).unwrap().driving().is_some());
         assert!(set_selection(ScriptWorld::from_ecs_mut(app.world_mut()), hero, false));
         (app, first, second)
     }
@@ -550,14 +422,15 @@ mod tests {
     #[test]
     fn selecting_a_companion_does_not_carry_over_the_previous_turn() {
         let (mut app, first, second) = switch_mid_drive();
-        app.world_mut().entity_mut(first).remove::<Controlled>();
-        app.world_mut().entity_mut(second).insert(Controlled);
+        // Selection changed during the world pass. The marker still belongs to the previous driver.
+        assert!(app.world().get::<Controlled>(first).is_some());
+        assert!(app.world().get::<Controlled>(second).is_none());
         let mut input = crate::input::Inputs::default();
         input.hold(NumberedInput::MoveCharacterRight);
         app.insert_resource(input);
         app.update();
-        let forward = app.world().get::<Walker>(first).unwrap().driving().unwrap();
-        let right = app.world().get::<Walker>(second).unwrap().driving().unwrap();
+        let forward = CoreVec3::from_angle(queued_drive(app.world(), first).floats[0]);
+        let right = CoreVec3::from_angle(queued_drive(app.world(), second).floats[0]);
         assert!(forward.dot(right).abs() < 0.001, "forward {forward:?}, right {right:?}");
     }
 
@@ -577,9 +450,7 @@ mod tests {
     #[test]
     fn ecs_proof_unpause_stops_an_inputless_drive_before_the_client_pass() {
         let (mut app, entity) = with_creature(false);
-        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         let w = ScriptWorld::from_ecs_mut(app.world_mut());
-        assert!(paragon_core::game::party::selection::set_selection(w, id, false));
         assert!(w.set_paused(true, false));
         app.update();
         assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Moving);
@@ -610,9 +481,7 @@ mod tests {
         let pad = app.world_mut().spawn(pad).id();
         app.update();
 
-        let walker = app.world().get::<Walker>(creature).unwrap();
-        assert!(walker.driving().is_some());
-        assert!(!walker.running);
+        assert!(!queued_drive(app.world(), creature).flag(FLAG_RUN));
         let owner = app.world().get::<crate::scripting::Draws>(creature).unwrap().0;
         assert_eq!(
             app.world().get::<PlayerSteering>(owner).unwrap().direction,
@@ -626,7 +495,7 @@ mod tests {
             .analog_mut()
             .set(GamepadAxis::LeftStickX, -1.0);
         app.update();
-        assert!(app.world().get::<Walker>(creature).unwrap().running);
+        assert!(queued_drive(app.world(), creature).flag(FLAG_RUN));
 
         let lateral = |app: &App| {
             app.world()
@@ -662,46 +531,78 @@ mod tests {
         assert_eq!(lateral(&app), 0.0);
     }
 
-    /// QueueDriveCommand hard-clears the click. Its MoveToLocationEnd must reach
-    /// the controller before Drive sets a new direction (0x007A8C20).
+    /// QueueDriveCommand hard-clears the click. Its DropWalk runs before the queued drive gets its first turn.
     #[test]
-    fn a_drive_replacing_a_click_survives_the_client_pass() {
+    fn steering_clears_the_walk_and_leaves_drive_queued_through_the_client_pass() {
+        use crate::scripting::world_pass::{ClientPass, schedule};
         let (mut app, entity) = with_creature(false);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         let w = ScriptWorld::from_ecs_mut(app.world_mut());
-        assert!(paragon_core::game::party::selection::set_selection(w, id, false));
         paragon_core::game::party::follow::group_move(&mut paragon_core::game::Game::bare(w), CoreVec3::X * 10.0, true);
         w.start_next(id, &paragon_core::game::NO_TABLES).unwrap();
         let mut walker = app.world_mut().get_mut::<Walker>(entity).unwrap();
         walker.driven = false;
         walker.path = vec![CoreVec3::ZERO, CoreVec3::X * 10.0];
 
-        app.add_systems(
-            Update,
-            crate::movement::command_end::apply_command_ends.after(drive_leader),
-        );
+        app.add_schedule(schedule(ClientPass))
+            .add_systems(ClientPass, crate::movement::command_end::apply_command_ends);
         app.world_mut()
             .resource_mut::<crate::input::Inputs>()
             .hold(NumberedInput::MoveCharacterForward);
         app.update();
-        let w = ScriptWorld::from_ecs(app.world());
-        assert!(drive::live_drive(w.orders(id).unwrap()).is_some());
-        assert!(w.command_ends(id).is_empty());
+        queued_drive(app.world(), entity);
+        assert!(
+            ScriptWorld::from_ecs(app.world())
+                .command_ends(id)
+                .iter()
+                .any(|end| end.drop_walk)
+        );
+        app.world_mut().run_schedule(ClientPass);
+        queued_drive(app.world(), entity);
+        assert!(ScriptWorld::from_ecs(app.world()).command_ends(id).is_empty());
         let walker = app.world().get::<Walker>(entity).unwrap();
-        assert!(walker.driving().is_some(), "the click's DropWalk stopped the new drive");
-        assert_eq!(walker.motion, Motion::Moving);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.motion, Motion::Idle);
+    }
+
+    /// The next input dispatch can replace a one-frame tap before StepCommands starts it.
+    #[test]
+    fn a_click_after_a_tap_cancels_the_queued_drive_without_ending_one() {
+        struct MoveTable;
+        impl paragon_core::world::game::Data for MoveTable {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 94 && column == "AddBehavior" && row == MOVE_TO_LOCATION).then_some(2)
+            }
+        }
+
+        let (mut app, entity) = with_creature(false);
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+        app.world_mut().entity_mut(entity).insert(Walker::default());
+        app.world_mut()
+            .resource_mut::<crate::input::Inputs>()
+            .hold(NumberedInput::MoveCharacterForward);
+        app.update();
+        queued_drive(app.world(), entity);
+        assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Idle);
+
+        app.insert_resource(crate::input::Inputs::default());
+        let w = ScriptWorld::from_ecs_mut(app.world_mut());
+        let mut game = paragon_core::game::Game::bare(w);
+        game.tables = &MoveTable;
+        paragon_core::game::party::follow::move_click(&mut game, CoreVec3::X * 10.0);
+        app.update();
+        let w = ScriptWorld::from_ecs(app.world());
+        let orders = w.orders(id).unwrap();
+        assert_eq!(orders.commands.len(), 1);
+        assert_eq!(orders.commands.front().unwrap().kind, MOVE_TO_LOCATION);
+        assert!(orders.previous.is_none());
+        assert!(w.command_ends(id).is_empty());
     }
 
     #[test]
-    fn scripted_steering_starts_and_refreshes_the_drive_in_the_same_frame() {
+    fn steering_refreshes_an_active_drive_without_stepping_it() {
         let (mut app, entity) = with_creature(false);
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
-        let drive_id = |world: &World| {
-            let creature = world.resource::<Objects>().entity(id).unwrap();
-            let order = world.get::<Orders>(creature).unwrap().current.as_ref().unwrap();
-            assert_eq!(order.kind, drive::DRIVE);
-            order.id
-        };
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs(1));
@@ -709,15 +610,22 @@ mod tests {
             .resource_mut::<crate::input::Inputs>()
             .hold(NumberedInput::MoveCharacterForward);
         app.update();
-        let command = drive_id(app.world());
-        let heading = app.world().get::<Walker>(entity).unwrap().driving().unwrap();
+        let command = queued_drive(app.world(), entity);
+        let (sequence, heading) = (command.id, command.floats[0]);
+        ScriptWorld::from_ecs_mut(app.world_mut())
+            .start_next(id, &paragon_core::game::NO_TABLES)
+            .unwrap();
 
         app.world_mut()
             .resource_mut::<crate::input::Inputs>()
             .hold(NumberedInput::MoveCharacterRight);
         app.update();
-        assert_eq!(drive_id(app.world()), command);
-        assert_ne!(app.world().get::<Walker>(entity).unwrap().driving(), Some(heading));
+        let orders = ScriptWorld::from_ecs(app.world()).orders(id).unwrap();
+        let current = orders.current.as_ref().unwrap();
+        assert_eq!(current.id, sequence);
+        assert_ne!(current.floats[0], heading);
+        assert!(orders.commands.is_empty());
+        assert!(app.world().get::<Walker>(entity).unwrap().driving().is_none());
     }
 
     /// `PlayerSteering::Update` (0x00764150, 0x0076415D..0x00764161): a creature whose slot 0x1D0 answers (dead) is
@@ -773,108 +681,5 @@ mod tests {
             "no steering input leaves Walker unchanged"
         );
         assert!(app.world().get::<Walker>(controlled).is_some());
-    }
-
-    /// A non-controlled party member left with a live `DRIVE` command (after switching control away mid-drive, or
-    /// restored from a save) must still step `CSSubActionHandler::Drive` (0x007A8C20) in `CreatureStep`: it stays
-    /// open while its stop plays out (`Motion::Stopping`), then completes once `Motion::Idle` so party follow can
-    /// resume. A `Controlled` creature is left to [`drive_leader`] alone.
-    #[test]
-    fn uncontrolled_drive_completes_once_idle_and_skips_controlled() {
-        use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
-        use paragon_core::game::carry_out::{Entry, SubAction, SubActionList};
-        use paragon_core::game::commands::CommandData;
-
-        let mut app = app();
-        app.add_schedule(schedule(CreatureStep))
-            .add_systems(CreatureStep, step_uncontrolled_drive);
-
-        let (hero, companion) = {
-            let script = ScriptWorld::from_ecs_mut(app.world_mut());
-            paragon_core::game::party::membership::join_new_game(script);
-            let hero = script.hero();
-            let companion = script.add(ObjectType::Creature, "gen00fl_morrigan", "Morrigan", 0, CoreVec3::ZERO);
-            paragon_core::world::objects::script_commands::set_health(
-                &mut paragon_core::scripting::delivery::functions(script).game,
-                companion,
-                5,
-            );
-            paragon_core::game::party::membership::set_follower_state(script, companion, 1);
-            let mut cmd = CommandData {
-                kind: drive::DRIVE,
-                floats: vec![317.0, 317.0, 317.0],
-                player_issued: true,
-                ..CommandData::default()
-            };
-            cmd.set_flag(0, true); // FLAG_STARTED
-            cmd.set_flag(1, true); // FLAG_RUN
-            for id in [hero, companion] {
-                let orders = script.orders_mut(id).unwrap();
-                orders.current = Some(cmd.clone());
-                orders.sub_actions = SubActionList::of(vec![Entry::new(SubAction::Drive, false)]);
-            }
-            (hero, companion)
-        };
-
-        let hero_draw = crate::scripting::objects::spawn_drawing(
-            app.world_mut(),
-            hero,
-            (Transform::default(), Walker::default(), Controlled),
-        );
-        let stopping_walker = Walker {
-            controller: paragon_core::ai::movement::movement_controller::MovementController {
-                motion: Motion::Stopping,
-                move_target: Some(99),
-                ..Default::default()
-            },
-            ..Walker::default()
-        };
-        let comp_draw = crate::scripting::objects::spawn_drawing(
-            app.world_mut(),
-            companion,
-            (Transform::default(), stopping_walker),
-        );
-
-        // 1. Controlled hero is untouched by step_uncontrolled_drive.
-        app.world_mut().insert_resource(PassCreature {
-            id: hero,
-            entity: Some(hero_draw),
-            ..Default::default()
-        });
-        app.world_mut().run_schedule(CreatureStep);
-        assert!(
-            !ScriptWorld::from_ecs(app.world()).finished(hero),
-            "Controlled creature must be left to drive_leader"
-        );
-
-        // 2. Non-controlled companion still in Motion::Stopping stays active (no premature complete, no re-drive).
-        app.world_mut().insert_resource(PassCreature {
-            id: companion,
-            entity: Some(comp_draw),
-            ..Default::default()
-        });
-        app.world_mut().run_schedule(CreatureStep);
-        assert!(
-            !ScriptWorld::from_ecs(app.world()).finished(companion),
-            "Drive must wait for Motion::Stopping to finish"
-        );
-        assert!(
-            !app.world().get::<Walker>(comp_draw).unwrap().driven,
-            "Non-controlled party member must not be re-driven"
-        );
-
-        // 3. Once the stop finishes (Motion::Idle), DRIVE completes, clears move_target, and asks follow to replan.
-        app.world_mut().get_mut::<Walker>(comp_draw).unwrap().motion = Motion::Idle;
-        app.world_mut().resource_mut::<PartyData>().follow.timer = 0.0;
-        app.world_mut().run_schedule(CreatureStep);
-        assert!(
-            ScriptWorld::from_ecs(app.world()).finished(companion),
-            "Non-controlled DRIVE must finish once Walker is Idle"
-        );
-        assert_eq!(app.world().get::<Walker>(comp_draw).unwrap().move_target, None);
-        assert!(
-            app.world().resource::<PartyData>().follow.timer > 0.0,
-            "Completing DRIVE should trigger party follow replan"
-        );
     }
 }

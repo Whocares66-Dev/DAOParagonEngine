@@ -99,13 +99,6 @@ impl Plugin for WalkPlugin {
                 Update,
                 crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
             )
-            // `CSSubActionHandler::Drive` (0x007A8C20) for any creature not currently steered by `drive_leader`
-            // (a companion control left mid-drive, or one loaded from a save with a live `DRIVE` command): without
-            // stepping its sub-action here, `SubAction::Drive` stays `GoingOn` indefinitely and blocks party follow.
-            .add_systems(
-                crate::scripting::world_pass::CreatureStep,
-                crate::movement::steer::step_uncontrolled_drive.after(crate::scripting::commands::carry_out),
-            )
             // After the placeables' clips have posed their nodes and the transforms are propagated.
             .add_systems(
                 PostUpdate,
