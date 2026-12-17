@@ -1,5 +1,5 @@
 use super::DEACTIVATED_BAND;
-use super::fade::{FadeFrame, fade_target_of, step_fade};
+use super::fade::{FadeFrame, fade_target_of, get_fade_target_alpha, step_fade};
 use crate::ai::ai_level::update_ai_level;
 use crate::game::Game;
 use crate::game::combat::is_creature;
@@ -26,16 +26,20 @@ pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f
         world.game_mode_controller().mode(),
         GameMode::Explore | GameMode::Combat
     );
-    let target = fade_target_of(world, o, shown);
     let Some(area) = world.place(o).map(|at| at.area) else {
         return;
     };
     let Some(m) = world.model_state_mut(o) else { return };
-    if !m.scene.set_target(shown) {
+    if m.scene.shown == shown {
         return;
     }
-    let applies = shown && world.get(area).is_some() && !world.object_in_dialog_or_cutscene(o);
-    if applies {
+    m.scene.shown = shown;
+    if shown {
+        m.scene.listed = true; // AddObject (0x0069A9A6) precedes the area lookup.
+        world.track_visible(o);
+    }
+    let has_area = world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
+    if shown && has_area && !world.object_in_dialog_or_cutscene(o) {
         // A shown object, whose area is found (`GetAreaById`, CALL at 0x0069A9BF, `JZ` at 0x0069A9C6 skipping all of
         // this when it is not; the area's +0x62C goes to slot 0x104) and which is not bound to the conversation or
         // cutscene running (`IsObjectInDialogOrCutscene` 0x005D5600, CALL at 0x0069A9EE, `JNZ` at 0x0069A9F5 skipping
@@ -45,29 +49,23 @@ pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f
         crate::game::effects::suspend::apply_all_effects(game, o, crate::game::effects::life::Notify::Quiet);
     }
     let world = &mut *game.world;
-    // `SetVisibilityImmediate` (0x00695C20) and `UpdateFade` (0x00695A90) both end in `SetFade` (0x00695060) with the
-    // visibility's alpha, the one writer of the stored fade (+0x190) that a corpse's end leaves at 0: a creature shown
-    // again (a pooled one taken, `SetActive` 0x00698CD0 -> `SetVisible(1)`) is drawn whole. The visibility's own alpha
-    // is `Scene::alpha`, drawn beside the stored fade, so the stored fade goes back to none.
-    if shown && let Some(cd) = world.creature_mut(o) {
-        cd.decay.fade = None;
+    if !shown || has_area {
+        if fades {
+            set_visibility_target(world, o, shown);
+        } else {
+            set_visibility_immediate(world, o, shown);
+            if !shown && let Some(m) = world.model_state_mut(o) {
+                m.scene.listed = false;
+            }
+        }
     }
-    let Some(m) = world.model_state_mut(o) else { return };
-    let scene = &mut m.scene;
-    if shown {
-        // `AddObject` (0x00649BE0, CALL at 0x0069A9A6) where it is not registered.
-        scene.listed = true;
+    let target = get_fade_target_alpha(world, o);
+    if let Some(m) = world.model_state_mut(o) {
+        step_fade(&mut m.scene, &FadeFrame::new(dt, game_dt), target);
     }
-    if fades {
-        step_fade(scene, &FadeFrame::new(dt, game_dt), target);
-    } else {
-        // `SetVisibilityImmediate` (0x00695C20): the alpha `GetFadeTargetAlpha`'s (CALL 0x00695C53); a hide then
-        // unregisters the object at once (0x0069AA2D-0x0069AA58).
-        scene.alpha = target;
-        scene.settled = !shown;
-        scene.listed = shown;
+    if !shown {
+        world.track_visible(o);
     }
-    world.track_visible(o);
     if is_creature(world, o) {
         creature_visible_changed(game, o, shown);
     }
@@ -106,7 +104,7 @@ pub fn controller_drawn(world: &World, o: u32) -> bool {
     world.model_state(o).is_some_and(|c| c.scene.controller_drawn())
 }
 
-/// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`](super::Scene::shown)), which the
+/// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::fade_target`](super::Scene::fade_target)), which the
 /// next frames' fade steps move the alpha toward; the object's own visible byte and the mode's immediacy are
 /// `SetVisible`'s ([`set_visible`]; the exe's calls it at 0x0069AA21). Where the exe's `visibilityLock` (+0x1C8) is 1
 /// it changes nothing; that lock has two writers only, `CCObject::CCObject` (0 from EBX at 0x0069986A) and
@@ -129,7 +127,7 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
 /// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade, the alpha
 /// `GetFadeTargetAlpha`'s (CALL 0x00695C53): whole or none, but whole for a creature hidden while nobody is controlled,
 /// as [`set_visible`] has it in a mode that does not fade. The target is written with the state (+0x18D, 0x00695C42 and
-/// 0x00695C4A: [`Scene::shown`](super::Scene::shown)), so the fade steps that follow hold the alpha where it was put. The alpha is stored
+/// 0x00695C4A: [`Scene::fade_target`](super::Scene::fade_target)), so the fade steps that follow hold the alpha where it was put. The alpha is stored
 /// through `SetFade` (0x00695060, CALL at 0x00695C6E), the stored fade (+0x190) a corpse's end leaves at 0: where it is
 /// whole (a show, or the hide of a creature while nobody is controlled) a creature's stored fade goes back to none, as
 /// in [`set_visible`].
@@ -146,9 +144,9 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
 pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     let alpha = fade_target_of(world, o, shown); // CALL 0x00695C53
     let Some(m) = world.model_state_mut(o) else { return };
-    m.scene.shown = shown;
+    m.scene.target = shown;
     m.scene.alpha = alpha;
-    m.scene.settled = !shown;
+    m.scene.settled = Some(shown);
     // `SetFade` with the whole alpha (0x00695C6E): the target is 1 or 0 (`FLD1`, `FLDZ` in 0x00695A60).
     if alpha > 0.0
         && let Some(cd) = world.creature_mut(o)

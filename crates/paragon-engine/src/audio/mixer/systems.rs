@@ -3,7 +3,7 @@
 use super::bus::reverb_buses;
 use super::limits::LimitScratch;
 use super::spatial::place_listener;
-use super::voice::State;
+use super::voice::{State, Step};
 use super::{Clip, Listener, Mixer, VoiceId, Volumes};
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::reverb::ReverbPresets;
@@ -11,7 +11,6 @@ use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future};
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
-use std::collections::HashSet;
 
 /// The picker's enter and leave on the categories ([`picker_categories`]), in `StateTransition` after the mode's enter
 /// hooks, as the switch is published (crate::modes).
@@ -123,8 +122,8 @@ pub struct DriveSet;
 #[derive(Default)]
 pub(super) struct DriveScratch {
     ended: Vec<VoiceId>,
-    ambient_vo: HashSet<VoiceId>,
     limits: LimitScratch,
+    channels: Vec<paragon_core::audio::mixer::Channel>,
 }
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
@@ -139,8 +138,7 @@ pub(super) struct DriveScratch {
 /// 0x005BD952, `TestOcclusion` 0x005BDBEB), the playback limits (0x005BDC26), the emitters' places handed to their
 /// sounds (creature_sound.rs, 0x005BDC7B) and the music's controller (music.rs, 0x005BDC98).
 ///
-/// A voice still loading is counted as playing: the exe's start is FMOD's own and answers `IsPlaying` at once
-/// (`Start` 0x005BAEB9 asks it), the load's delay is this mixer's.
+/// IsPlaying(true) (0x005C0590) requires active channels. A pending decode has none.
 ///
 pub(super) fn drive(
     time: Res<Time<crate::frame::Frame>>,
@@ -170,9 +168,10 @@ pub(super) fn drive(
     );
     let DriveScratch {
         ended,
-        ambient_vo,
         limits,
+        channels,
     } = &mut *scratch;
+    channels.clear();
     mixer.restore_scales();
     mixer.step_events(dt, &listener, ended);
     for id in ended.drain(..) {
@@ -180,12 +179,14 @@ pub(super) fn drive(
     }
     let Mixer {
         voices,
+        instances,
         ducks,
         pitches,
         category_volumes,
         paused_categories,
         categories,
         buses,
+        settings,
         ..
     } = &mut *mixer;
     let frame = super::voice::CategoryFrame {
@@ -195,7 +196,17 @@ pub(super) fn drive(
         paused: paused_categories,
         tree: categories,
     };
+    let occlusion = |e: &super::voice::Entry| {
+        if e.spec.spatial.is_some() {
+            instances.get(&e.instance).map_or(0.0, |i| i.occlusion.applied())
+        } else {
+            0.0
+        }
+    };
     for (&id, entry) in voices.iter_mut() {
+        if matches!(entry.state, State::Dormant) {
+            continue;
+        }
         let mut step_dt = dt;
         if let State::Loading(task) = &mut entry.state {
             let Some(done) = block_on(future::poll_once(task)) else {
@@ -209,9 +220,30 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        if let Some(entity) = entry.step_live(step_dt, &listener, &volumes, &frame, groups) {
-            commands.entity(entity).try_despawn();
-            ended.push(id);
+        match entry.step_live(id, step_dt, occlusion(entry), &listener, &volumes, &frame) {
+            Step::Dormant => {}
+            Step::Ended(entity) => {
+                commands.entity(entity).try_despawn();
+                ended.push(id);
+            }
+            Step::Playing(channel) => channels.push(channel),
+        }
+    }
+    let (mixed, silent, stolen) = settings.channels(channels);
+    for channel in mixed {
+        let entry = &voices[&channel.id];
+        entry.mix(channel.gain, occlusion(entry), &listener, groups);
+    }
+    for channel in silent {
+        if let State::Live(live) = &voices[&channel.id].state {
+            live.controls.set_virtual(true);
+        }
+    }
+    // End stolen waves through the ordinary completion path so multi-part events retain their other layers.
+    for channel in stolen {
+        if let State::Live(live) = &voices[&channel.id].state {
+            commands.entity(live.entity).try_despawn();
+            ended.push(channel.id);
         }
     }
     for id in ended.drain(..) {
@@ -228,13 +260,11 @@ pub(super) fn drive(
     if mixer.off {
         return;
     }
-    ambient_vo.clear();
-    ambient_vo.extend(mixer.voices.values().filter_map(|e| {
-        (!matches!(e.state, State::Dormant)
-            && voice::AMBIENT_VO
-                .iter()
-                .any(|category| category.eq_ignore_ascii_case(&e.spec.category)))
-        .then_some(e.instance)
-    }));
-    mixer.ambient_vo = ambient_vo.len();
+    // BTreeMap walks the IDs in reservation order. play_fev reserves each event's layers together.
+    mixer.ambient_vo = voice::update_ambient_vo_count(
+        mixer
+            .voices
+            .values()
+            .filter_map(|e| matches!(e.state, State::Live(_)).then_some((e.spec.category.as_str(), e.instance))),
+    );
 }

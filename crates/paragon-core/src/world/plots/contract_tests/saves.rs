@@ -277,6 +277,32 @@ fn codex_plot(guid: &str, resref: &str, entry_type: i32, flags: &[(i32, u32)]) -
     }
 }
 
+/// A load replays each stored flag, unlocking the entry, and leaves Updated exactly on the saved-unread ones;
+/// reading one entry clears just it and refreshes the group (PlotManager::Load 0x0075E300, MarkCodexAsRead
+/// 0x006EEA50, MarkAll 0x006ED620).
+#[test]
+fn a_load_restores_what_was_unread_and_reading_clears_it() {
+    let mut world = codex_world(&["cod_a", "cod_b", "cod_c"]);
+    load_codex(
+        &mut world,
+        vec![
+            codex_plot("A", "cod_a", CODEX_KIND, &[(0, 10), (3, 11)]),
+            codex_plot("B", "cod_b", CODEX_KIND, &[(0, 12)]),
+        ],
+        &[("A", [9, 0, 0, 0]), ("B", [1, 0, 0, 0])],
+        &["cod_a"],
+    );
+    let c = &mut world.plots_mut().journal.codex;
+    assert!(!c.groups[0].entries[0].locked && c.groups[0].entries[2].locked);
+    assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
+    assert_eq!(c.groups[0].entries[0].descriptions, [10, u32::MAX, u32::MAX, 11]);
+    c.handle_message_mark_codex_as_read_message("cod_a");
+    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated && !c.groups[0].updated);
+    c.set_entry_description("cod_b", 1, 5, true);
+    c.handle_mark_all_codex_as_read_message();
+    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated);
+}
+
 /// When a save's plots are loaded, the codex shall immediately unlock each codex plot's article from its set stored
 /// flags alone, each flag's text at its index, a flag with no text unlocking with none. [PlotManager::Load 0x0075E300:
 /// the loop 0x0075E730..0x0075E7B1, 0x0075E6D3, 0x0075E73E, 0x0075E78F; GetFlagJournalText 0x0075C720]
@@ -601,4 +627,30 @@ fn a_completed_quest_and_its_parts_round_trip_in_completed() {
         !w.plots().journal.completed[1].completed,
         "preserves child's completed flag"
     );
+}
+
+#[test]
+fn completed_parts_keep_their_titles_and_flags_without_reopening_the_quest() {
+    // Improvement over the exe (0x006F7290): replaying a part after its root can put it back in progress.
+    let mut world = World::default();
+    let rows = vec![
+        full("root", "", false),
+        JournalEntry {
+            title: Some(7),
+            completed: false,
+            ..full("child", "root", false)
+        },
+        JournalEntry {
+            title: Some(8),
+            ..full("part", "absent", false)
+        },
+    ];
+    read_journal(&mut world, [vec![], rows, vec![]], u32::MAX, "");
+    let journal = &world.plots().journal;
+    assert!(journal.in_progress.is_empty());
+    assert_eq!(done(&world), ["root", "child", "part"]);
+    assert_eq!(journal.completed[1].title, Some(7));
+    assert!(!journal.completed[1].completed);
+    assert_eq!(journal.completed[2].title, Some(8));
+    assert!(journal.completed[2].completed);
 }

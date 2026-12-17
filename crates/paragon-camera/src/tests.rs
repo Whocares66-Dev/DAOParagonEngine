@@ -28,6 +28,13 @@ fn from_spherical_pitch_is_from_above_and_yaw_from_x_toward_y() {
     assert!(near(from_spherical(5.0, 0.0, PI), Vec3::new(0.0, 0.0, -5.0)));
 }
 
+#[test]
+fn orbit_yaw_on_the_negative_x_axis_rounds_to_the_signed_half_turn() {
+    use std::f32::consts::PI;
+    assert_eq!(to_spherical(Vec3::new(-1.0, 0.0, 0.0)).1, PI);
+    assert_eq!(to_spherical(Vec3::new(-1.0, -0.0, 0.0)).1, -PI);
+}
+
 /// `Vector3::FromSpherical` (0x004D4990): the point scales with the radius (loaded once at 0x004D49E0 for all three
 /// products): none gives the origin, a negative one the point mirrored through it, and the length is the radius.
 #[test]
@@ -474,9 +481,9 @@ fn handle_message_camera_zoom_out_message_0x0070bd90_gives_way_to_the_zoom_in_ke
     }
 }
 
-/// 0x00465BB0 scales in double before storing the float pixel. 0x00465700 truncates that float for 0x007C4D20.
+/// 0x00465BB0 rounds the NDC offset before scaling to pixels. 0x00465700 truncates that float for 0x007C4D20.
 #[test]
-fn proof_camera_screen_margin_uses_the_once_rounded_viewport_pixel() {
+fn screen_margin_uses_the_float_offset_before_scaling() {
     let mut rig = CameraRig::default();
     rig.fov = 90.000_07;
     let stage = Stage {
@@ -485,7 +492,6 @@ fn proof_camera_screen_margin_uses_the_once_rounded_viewport_pixel() {
     };
     // Square viewport, unit depth and unit half-angle tangent, so x is the normalized coordinate.
     let x = 0.504_999_94_f32;
-    let pixel = ((f64::from(x) * 0.5 + 0.5) * 800.0) as f32;
-    assert_eq!(pixel, 602.0);
-    assert!(!on_screen(&rig, &stage.frame(), Vec3::new(x, 1.0, 0.0), [198.0, 0.0],));
+    assert_eq!(viewport_pixel([x, -x], stage.client), [602.0_f32.next_down(); 2]);
+    assert!(on_screen(&rig, &stage.frame(), Vec3::new(x, 1.0, 0.0), [198.0, 0.0],));
 }

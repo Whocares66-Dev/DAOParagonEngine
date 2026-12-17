@@ -183,7 +183,7 @@ mod tests {
             pitch: 0.0,
             pitch_randomization: 0.0,
             volume_randomization: 0.0,
-            unknown16: 0,
+            priority: 0,
             max_playbacks: 1,
             unknown24: 0,
             mode: 0,

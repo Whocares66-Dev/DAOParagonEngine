@@ -7,9 +7,9 @@ pub mod lod_band;
 pub mod model_lod_level;
 
 pub use paragon_rendering::{
-    atmosphere, display_gamma, frame_effects, frame_target, geodesic, lights, material_instance,
-    model_node, remote_material, render_scale, scene_camera, scene_object, shadow_maps, shadow_partition,
-    splat_object_vertex_pool, texture_manager, tree_lod, vignette, weapon_trail,
+    atmosphere, display_gamma, frame_effects, frame_target, geodesic, lights, material_instance, model_node,
+    remote_material, render_scale, scene_camera, scene_object, shadow_maps, shadow_partition, splat_object_vertex_pool,
+    texture_manager, tree_lod, vignette, weapon_trail,
 };
 
 pub mod emitter {

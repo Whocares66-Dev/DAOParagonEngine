@@ -23,7 +23,6 @@ pub mod rig;
 mod tactical;
 
 use bevy::prelude::*;
-pub(crate) use orbit::release_cursor;
 pub use rig::CameraDriver;
 
 use paragon_core::camera::{CameraController, CameraRig};
@@ -90,11 +89,6 @@ impl GameCamera {
     /// The orbit's yaw, radians (from +x toward +y, the way from the pivot to the camera).
     pub fn yaw(&self) -> f32 {
         self.rig.yaw()
-    }
-
-    /// `IsTacticalView` (0x0076EF10).
-    pub fn is_tactical_view(&self) -> bool {
-        self.controller.is_tactical_view()
     }
 
     /// Whether the explore camera has placed the rig at least once since turning on.

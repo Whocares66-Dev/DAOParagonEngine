@@ -14,8 +14,8 @@ pub trait ProjectileHost {
     /// The level's ray from `from` to `to` under `mask` (the world's ray, 0x00648C60): where it met a shape and what it
     /// struck.
     fn ray(&mut self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, Struck)>;
-    /// `World::RaycastObjectIds` (0x00648FC0): the ids of the objects whose shapes the mask meets along the segment, in
-    /// the order the scene reports them, given the world as it stands.
+    /// Shape owners in scene report order. One object may have multiple shapes. The sweep combines the rays
+    /// and filters repeated owners in [`raycast_object_ids`].
     fn objects(&mut self, world: &World, from: Vec3, to: Vec3, mask: u32) -> Vec<u32>;
     /// It met a wall at `at` whose surface has a sound row, which plays there (0x007E67F0).
     fn met_wall(&mut self, projectile: &Projectile, at: Vec3, surface: i32);
@@ -312,7 +312,7 @@ fn raycast_object_ids(
     let mut rays = [host.objects(world, from, to, DYNAMIC_MASK), Vec::new(), Vec::new()];
     // The f32 width against the double (`FLD float` / `FCOMP double` at 0x007E8D76..0x007E8D7C; not above it, or a NaN,
     // casts no side rays: `TEST AH,0x41` / `JNZ` at 0x007E8D84).
-    if f64::from(width) > SIDE_RAYS_OVER {
+    if width > SIDE_RAYS_OVER {
         // `Vector3::Normalized` (0x00451A30) of the step (0x007E8DA5), crossed with `UnitZ` (0x007E8DAA..0x007E8DF7)
         // and normalized again (0x007E8DFB): across the step, level; (1, 0, 0) where either is too short to have a
         // direction.
@@ -377,9 +377,8 @@ fn retain_hits(hits: &mut Vec<u32>, keep: &mut impl FnMut(u32, &[u32]) -> bool) 
     hits.truncate(kept);
 }
 
-/// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C with the f32 width
-/// widened: a width of 0.1f32, just above the double, casts them).
-const SIDE_RAYS_OVER: f64 = 0.1;
+/// A width equal to the widened float 0.1 at 0x00AE7D70 casts no side rays (0x007E8D7C).
+const SIDE_RAYS_OVER: f32 = 0.1;
 
 #[cfg(test)]
 #[test]
@@ -416,7 +415,8 @@ fn crowded_sweeps_remember_hits_and_keep_the_order_of_the_rays() {
     fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     for last in [139, 140] {
         world.clock_mut().now += 0.1;
-        let center = (98..135).rev().collect();
+        // An owner can have several shapes on the same ray as well as on adjacent rays.
+        let center = (98..135).rev().chain([101, 101, 131]).collect();
         let mut rays = [center, vec![123, 135, 136], vec![135, 137, 138, last]].into_iter();
         fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| rays.next().unwrap());
     }

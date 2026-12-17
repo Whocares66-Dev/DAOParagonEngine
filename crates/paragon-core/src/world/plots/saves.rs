@@ -121,7 +121,8 @@ pub fn read_journal_from_save(game: &mut Game<'_>, saved: SavedJournal) {
     }
 }
 
-/// Step 3 of a load (`PlotManager::Load` 0x0075E300): the saved words back, then the codex unlocked from the flags.
+/// `PlotManager::Load` (0x0075E300) restores flag words through [`super::manager::PlotManager::load`],
+/// then silently replays the stored flags into the codex. Only entries on the saved unread list are marked updated.
 pub fn load_plots_from_save(game: &mut Game<'_>, saved: &[(String, [u32; 4])], unread: &[String]) {
     let plots = game.world.plots_mut();
     plots.manager.load(saved);
@@ -132,10 +133,14 @@ pub fn load_plots_from_save(game: &mut Game<'_>, saved: &[(String, [u32; 4])], u
         // Every stored flag set unlocks, text or not (0x0075E78F makes no has-text test, where a set does): a flag
         // the plot does not list gives no text.
         let flags = entry.flags();
-        let set = (0..FIRST_DEFINED)
-            .filter(|&flag| flags.get(flag))
-            .map(|flag| (flag as usize, plot.flag(flag).map_or(u32::MAX, |f| f.journal)));
-        plots.journal.codex.load_plot(&plot.resref, set, unread);
+        let updated = unread.contains(&plot.resref);
+        for flag in (0..FIRST_DEFINED).filter(|&flag| flags.get(flag)) {
+            let text = plot.flag(flag).map_or(u32::MAX, |f| f.journal);
+            plots
+                .journal
+                .codex
+                .set_entry_description(&plot.resref, flag as usize, text, updated);
+        }
     }
 }
 

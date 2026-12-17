@@ -25,7 +25,6 @@ pub(crate) mod world;
 
 pub use dispatch::is_here;
 use event_delivery::EVENT;
-pub(crate) use event_delivery::EVENT_OBJECT_FILL;
 use float_format::float_to_string;
 pub(crate) use local_variables::store;
 #[cfg(test)]

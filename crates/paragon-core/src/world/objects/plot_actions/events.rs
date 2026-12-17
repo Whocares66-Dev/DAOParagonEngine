@@ -1,15 +1,9 @@
-/// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by
-/// the controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the
-/// target (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area
-/// (creature+0x254).
-pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::scripting::events::EventData {
-    crate::scripting::event_types::plot_action::use_action(controlled, id)
-}
+use crate::scripting::event_types::plot_action;
 
 /// `ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480: a click on the bar's slot `slot`. With a controlled
 /// creature (`GetControlledCreature`, 0x006FC4B5) and a slot of the shown list (ArmyControl +0x68; a slot past its end
 /// reads the null default, 0x006FC4DD, which the null test at 0x006FC4ED sends nothing for), the receiver it is
-/// delivered to at once (the creature's area, creature+0x254, 0x006FC4F7) and the event ([`use_plot_action_event`]).
+/// delivered to at once (the creature's area, creature+0x254, 0x006FC4F7) and the event (`plot_action::use_action`).
 /// An empty slot of the five is not null: `SetPlotActionSet` (0x006FDB40) pads the list with the default action
 /// (`ArmyInfo(0, 0)`), and `SetPlotActionState` (0x006FD150) writes it back on a removal, so a click on one sends the
 /// event with the action id 0.
@@ -22,5 +16,5 @@ pub fn handle_message_use_plot_action_message(
     let shown = &world.plots().actions;
     let row = *shown.shown.get(slot)?;
     let id = row.map_or(0, |r| shown.table[r].id);
-    Some((area, use_plot_action_event(controlled, id)))
+    Some((area, plot_action::use_action(controlled, id)))
 }

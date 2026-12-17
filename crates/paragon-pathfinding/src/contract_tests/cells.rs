@@ -188,6 +188,7 @@ fn a_points_cell_is_the_rounded_row_of_y_and_column_of_x_clamped_below() {
         Point { name: "1.9: row 1", at: Vec2::new(100.0, 10.8), cell: (1, 0) },
         Point { name: "2.1: row 2", at: Vec2::new(100.0, 10.9), cell: (2, 0) },
         Point { name: "0.9: column 0", at: Vec2::new(100.3, 10.0), cell: (0, 0) },
+        Point { name: "subtracting padding rounds 100.35 to 100.25", at: Vec2::new(100.35, 10.0), cell: (0, 1) },
         Point { name: "1.1: column 1", at: Vec2::new(100.4, 10.0), cell: (0, 1) },
         Point { name: "1.9: column 1", at: Vec2::new(100.8, 10.0), cell: (0, 1) },
         Point { name: "2.1: column 2", at: Vec2::new(100.9, 10.0), cell: (0, 2) },

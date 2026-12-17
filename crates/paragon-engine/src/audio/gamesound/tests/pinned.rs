@@ -26,7 +26,7 @@ fn draw(app: &mut App, creature: u32) -> String {
         .next()
         .unwrap()
         .clip
-        .name
+        .line
 }
 
 /// ActionSound::~ActionSound (0x007D91A0) pins its surviving event (0x005BAF30). The creature's unload

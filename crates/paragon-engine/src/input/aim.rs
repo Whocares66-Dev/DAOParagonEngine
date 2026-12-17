@@ -130,19 +130,6 @@ pub fn perform_ability(
     }
 }
 
-/// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none
-/// for the ground) at `point`, run at once on its receiver, and the aim ended.
-fn deliver_target_event(
-    world: &mut paragon_core::world::World,
-    request: &paragon_core::gui::explore_targeting::ScriptTarget,
-    target: u32,
-    point: Vec3,
-) {
-    let event = request.build_target_event(world, target, point.core());
-    world.deliver_now(request.receiver, event, request.own_script().map(str::to_owned));
-    world.input_mut().aim.end();
-}
-
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event
 /// delivered.
 fn pick_for_aim(
@@ -156,9 +143,8 @@ fn pick_for_aim(
 ) {
     match &aim.script {
         Some(request) => {
-            // An object's pick carries the object's position (+0x120); the ground's has none of an object.
-            let at = point.or_else(|| world.place(target).map(|o| o.position.glam()));
-            deliver_target_event(world, request, target, at.unwrap_or_default());
+            request.deliver_target_event(world, target, point.map(ToCore::core));
+            world.input_mut().aim.end();
         }
         None => use_ability(
             world,

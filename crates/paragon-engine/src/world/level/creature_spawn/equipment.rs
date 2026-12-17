@@ -37,13 +37,12 @@ impl Wielded {
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
 fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i32) -> Option<i32> {
     let item = equipment.iter().find(|i| i.slot == slot)?;
-    let bytes = install
-        .read_with_campaign_fallback(&format!("{}.uti", item.template))
-        .ok()?;
-    paragon_formats::template::Template::parse(&bytes)
-        .ok()?
-        .item()
-        .base_item()
+    install
+        .with_item_file(&item.template, |file| match file {
+            paragon_assets::ItemFile::Template(template) => template.item().base_item(),
+            paragon_assets::ItemFile::Placement { base_item, .. } => Some(base_item),
+        })
+        .ok()??
 }
 
 /// The weapon set record a figure's equipment makes, the creature's own rule (core's `WeaponSet::of_hands`,
@@ -102,7 +101,7 @@ fn built_arrangements(
 /// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti` (its TemplateResRef, else its
 /// InventoryRes, as `CCItem::LoadFromListEntry` 0x00753800 takes it).
 fn template_equipment(install: &Index, utc: &str) -> Vec<paragon_assets::LookItem> {
-    let Ok(file) = install.read(&format!("{utc}.utc")) else {
+    let Ok(file) = install.read(&paragon_core::world::area::creature_file(utc)) else {
         return Vec::new();
     };
     let Ok(template) = paragon_formats::template::Template::parse(&file) else {

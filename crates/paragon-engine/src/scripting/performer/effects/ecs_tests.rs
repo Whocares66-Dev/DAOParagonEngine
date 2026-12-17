@@ -76,8 +76,7 @@ fn pose_impacts_match_core_queue_order_without_an_install() {
     performer.pose = Some(Pose {
         kind: EFFECT_KNOCKDOWN,
         row: 148,
-        step_end: Some(now + 1.0),
-        ending: None,
+        ending: false,
         clip: PoseClip::new(
             vec![(0.0, "Left".into()), (0.0, "hit".into()), (0.0, String::new())],
             1.0,
@@ -109,6 +108,22 @@ fn pose_impacts_match_core_queue_order_without_an_install() {
         pause: false,
     });
     for tick in 0..2 {
+        if tick == 1 {
+            // The final impact still lands on the tick the owner's step finished the command.
+            let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+            performer.pose.as_mut().unwrap().clip = PoseClip::new(vec![(0.0, "Left".into())], 1.0, false, now);
+            assert!(animation_impact(
+                &mut expected,
+                &paragon_core::game::NoTables,
+                object,
+                "Left"
+            ));
+            assert!(paragon_core::game::effects::animation::end_execute_effect(
+                rules::rules_mut(app.world_mut()),
+                &paragon_core::game::NoTables,
+                object,
+            ));
+        }
         app.update();
         let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
         if tick == 0 {
@@ -358,7 +373,6 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
             },
         );
         assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
-        let now = world.clock().now as f32;
         // The body plays the knockdown's fall, whose TransitionTo is the way out (`GetPlayingAnimation` 0x006956B0).
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         rows.play(148, None);
@@ -371,11 +385,27 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
             performer.pose = Some(Pose {
                 kind: EFFECT_KNOCKDOWN,
                 row: 148,
-                step_end: None,
-                ending: None,
+                ending: false,
                 clip: default(),
             });
         }
+        let orders = rules::rules(app.world()).orders(id).unwrap();
+        let mut step = orders.sub_actions.saved(orders.current.as_ref().unwrap()).remove(0);
+        step.data.set_int(0, EFFECT_KNOCKDOWN);
+        rules::with_tables(app.world_mut(), |game| {
+            game.world.restore_commands(
+                id,
+                Some(CommandData {
+                    kind: EXECUTE_EFFECT,
+                    ..default()
+                }),
+                vec![],
+                Some(vec![step]),
+            );
+            paragon_core::game::carry_out::step_object_commands(game, id, 50.0);
+            let step = game.world.orders(id).unwrap().sub_actions.kept_effect().unwrap();
+            assert_eq!(step.length_ms, (seconds * 1000.0) as i32);
+        });
         app.update();
         // The way out is played through the creature's one play (`PlayClipOnce` 0x007A5E80 to `PlayClipTimed`
         // 0x007A4D50, its record's share 0.25: blend 3.0).
@@ -386,12 +416,7 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
         assert_eq!(played, [(152, 3.0)], "clip_sites: the way out is core's play");
         let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
         assert_eq!(pose.row, 152);
-        // The step length is whole milliseconds made seconds (core's `ms_seconds`), so within a float's step.
-        assert!(
-            pose.ending.is_some_and(|end| (end - (now + seconds)).abs() < 1e-5),
-            "{:?}",
-            pose.ending
-        );
+        assert!(pose.ending);
     }
 }
 
@@ -465,14 +490,16 @@ fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
     );
     assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
     let mut rows = paragon_core::animation::playing::PlayingRows::default();
+    // This effect has no lender. Its start releases a borrowed tree, so give the body its own rise node.
+    rows.trees_mut().add("pose");
     rows.play(paragon_core::game::performing::PAUSE_ROW, None);
     let body = world.entity_of(id).unwrap();
+    {
+        let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
+        performer.clips.follow(rows.trees(), |_, _| None);
+        performer.clips.insert(152, (AnimationNodeIndex::new(2), 1.0));
+    }
     app.world_mut().entity_mut(body).insert(rows);
-    app.world_mut()
-        .get_mut::<Performer>(drawing)
-        .unwrap()
-        .clips
-        .insert(152, (AnimationNodeIndex::new(2), 1.0));
     app.add_message::<Released>().add_systems(Update, effect_poses);
     app.update();
     let played: Vec<_> = rules::rules(app.world())

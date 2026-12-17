@@ -35,7 +35,7 @@ pub use events::{HEARTBEAT2, ROAM_DIST_EXCEEDED};
 pub(crate) use events::{check_roam_distance, heartbeat, raise};
 pub use movement_sound::{
     FOOT_DOWN_SILENT_APPEARANCE, MOVEMENT_SOUND_QUIET_LEVEL, Rustle, build_foot_down_sound_key, movement_sound_gait,
-    should_play_movement_sound, update_vegetation_sound,
+    should_play_movement_sound,
 };
 pub use turn::party_byte;
 pub(crate) use turn::{object_updates, refresh_party_byte, updates};
@@ -52,11 +52,13 @@ mod tests;
 pub struct UpdateTimers {
     /// The heartbeat's accumulator in seconds (+0xC9C); the interval is `CreatureData::heartbeat` (+0xC98).
     pub heartbeat_s: f32,
+    /// The creature's approach countdown (+0xCEC, +0xCF0), shared by melee and ranged walks.
+    pub approach: crate::game::approach::Approach,
     /// The roam check's accumulator in milliseconds (+0xCE8) and whether the creature is beyond its radius and has been
     /// told so (+0xCE4).
     pub roam_ms: f32,
     pub roam_out: bool,
-    /// The AMBIENT_CONTINUE clock in milliseconds (+0xC84, [`ambient`]).
+    /// The AMBIENT_CONTINUE clock in milliseconds (+0xC84, [`ambient()`]).
     pub ambient_ms: f32,
     /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
     pub party_byte: bool,
@@ -72,6 +74,7 @@ impl Default for UpdateTimers {
     fn default() -> Self {
         Self {
             heartbeat_s: 0.0,
+            approach: Default::default(),
             roam_ms: 0.0,
             roam_out: false,
             ambient_ms: 0.0,

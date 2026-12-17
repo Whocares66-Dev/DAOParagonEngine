@@ -86,6 +86,19 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
         let spot = spot_of(&g, &patch, case.facing, case.user, case.dz, ring, &|_| true);
         assert!(near(spot, case.spot), "{}: {spot:?}", case.name);
     }
+    // A 0.6 horizontal component projects the north edge to y = 5 + 0.75 * 0.6.
+    // The user's 0.5 m of clearance is then added in world space, giving 5.95 instead of 6.25.
+    let tilted = g.melee_ring_spot(
+        Some(&one_cell_patch()),
+        PLACE.extend(0.0),
+        Vec3::new(0.0, 0.6, 0.8),
+        Vec3::new(5.25, 9.0, 0.0),
+        plain_ring(),
+        &|_| true,
+        None,
+        &SafeProbe::default(),
+    );
+    assert!(near(tilted, Vec2::new(5.25, 5.95)), "{tilted:?}");
     // Eight cells long, 4 m: 0.75 of it is 3, held to 2.5; at (1, 5) the east edge is 5.25.
     let long = WalkPatch {
         columns: 8,
@@ -98,7 +111,7 @@ fn the_line_spot_is_the_edge_facing_the_user_pushed_out() {
     let spot = g.melee_ring_spot(
         Some(&long),
         Vec3::new(1.0, 5.0, 0.0),
-        Vec2::Y,
+        Vec3::Y,
         Vec3::new(9.5, 5.25, 0.0),
         door,
         &|_| true,
@@ -152,7 +165,7 @@ fn ring_spot(
     g.melee_ring_spot(
         patch,
         PLACE.extend(0.0),
-        Vec2::Y,
+        Vec3::Y,
         user.extend(0.0),
         ring,
         sees,
@@ -346,7 +359,7 @@ fn an_accepted_spot_is_made_safe_within_its_reach_else_about_the_placeable() {
         open.melee_ring_spot(
             Some(&one_cell_patch()),
             PLACE.extend(0.0),
-            Vec2::Y,
+            Vec3::Y,
             user.extend(0.0),
             plain_ring(),
             &|_| true,

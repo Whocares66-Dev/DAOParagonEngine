@@ -171,19 +171,18 @@ impl WeaponTrail {
                     .abs();
                 // The exe's reciprocal of `back` (`RCPSS` with a Newton step, 0x005B13B5-0x005B13FB), taken exactly; at
                 // `back` 0 it is infinite and the push NaN, as the exe's.
-                let inverse_back = f64::from(1.0 / back);
-                let back_f64 = f64::from(back);
-                let bow = -f64::from(parallel) * 0.5 + 0.5;
+                let inverse_back = 1.0 / back;
+                let bow = -parallel * 0.5 + 0.5;
                 for entry in self.entries[1..moved].iter_mut().rev() {
                     let p = old[0].lerp(a, t);
                     // The model's turn slerped (0x004CBC10) gives the edge's way, z (0x004CB6D0), and the edge's foot
                     // is pushed along it by a bow: the distance of the lerped point from `half` over `back`, times pi's
                     // float (0x00AF14C8) and a half, its cosine (0x005B1542), times `back` and the edges' turn apart.
                     let z = self.turn.slerp(turn, t).rotate(Vec3::Z);
-                    let distance = f64::from((p - half).length());
-                    let bend = (distance * inverse_back * f64::from(std::f32::consts::PI) * 0.5) as f32;
-                    let cos = f64::from(f64::from(bend).cos() as f32);
-                    let push = (bow * (0.5 * (cos * back_f64))) as f32;
+                    let distance = (p - half).length();
+                    let bend = distance * inverse_back * std::f32::consts::PI * 0.5;
+                    let cos = f64::from(bend).cos() as f32;
+                    let push = bow * (0.5 * (cos * back));
                     let foot = z * push + p;
                     *entry = [foot, foot + z * self.length];
                     t += step;

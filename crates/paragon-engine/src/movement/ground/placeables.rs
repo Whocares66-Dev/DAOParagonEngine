@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use paragon_assets::{Collision, Index};
 use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::placeable::Placeable;
-use paragon_core::world::objects::placeables::Shapes;
+use paragon_core::world::objects::placeables::{Shapes, collision_for};
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -715,7 +715,7 @@ pub(crate) fn placeable_shapes(
             }
             entry => entry,
         };
-        let shapes = shapes_for_placeable(activity, placeable, model, &data);
+        let (shapes, blocks_sight) = collision_for(activity, placeable, model, &data);
         let position = place.position.to_array();
         // Full 3-D model orientation (`CCPlaceable::OnModelReady` 0x00751FB0) so tipped props
         // (such as Redcliffe's overturned barricades) collide in their posed orientation.
@@ -781,7 +781,6 @@ pub(crate) fn placeable_shapes(
             });
             return;
         };
-        let blocks_sight = super::blocks_sight(&install.0, appearance);
         match ground.add_placeable_parsed(id.0, parsed, position, turn, shapes.in_scene(), blocks_sight) {
             Some(prop) => {
                 ground.apply_shapes_mask(prop, shapes, parsed.groups_mask);
@@ -814,24 +813,6 @@ pub(crate) fn placeable_shapes(
     }
 }
 
-fn shapes_for_placeable(
-    activity: &Activity,
-    placeable: Option<&Placeable>,
-    model: &ModelState,
-    data: &InstallData<'_>,
-) -> Shapes {
-    let base_type = placeable
-        .and_then(|p| p.base_type)
-        .unwrap_or_else(|| paragon_core::tables::placeable_types::base_type(data, model.appearance))
-        & 0xFF;
-    let door = activity.active && base_type == paragon_core::world::objects::door::DOOR_BASE_TYPE;
-    let blocks =
-        door && paragon_core::world::objects::door::door_blocks_sight(placeable, Some(activity), Some(model), data);
-    paragon_core::world::objects::placeables::placeable_shapes(placeable, activity, door, blocks, || {
-        paragon_core::world::objects::placeable::removed_when_dead(data, model.appearance)
-    })
-}
-
 /// A placeable's shapes in the scene as its state has them now (core's
 /// [`placeable_shapes`](paragon_core::world::objects::placeables::placeable_shapes)); none for an object with no
 /// activity.
@@ -847,7 +828,7 @@ pub(crate) fn shapes_now(
         appearance,
         ..w.model_state(id).cloned().unwrap_or_default()
     };
-    Some(shapes_for_placeable(activity, w.placeable(id), &model, data))
+    Some(collision_for(activity, w.placeable(id), &model, data).0)
 }
 
 struct KinematicProp {
@@ -997,12 +978,4 @@ pub fn has_collision_event(install: &Index, appearance: i32) -> bool {
     paragon_data::placeable_types::cell(install, appearance, "EnableCollisionEvent")
         .and_then(|c| c.number())
         .is_some_and(|n| n != 0.0)
-}
-
-/// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte
-/// +0x638) a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
-pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
-    paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(paragon_data::placeable_types::base_type(
-        install, appearance,
-    ))
 }

@@ -187,7 +187,7 @@ impl TreeLevels {
         let level = usize::try_from(level).ok()?.min(meshes.len().checked_sub(1)?);
         Some((
             meshes[level].as_ref()?,
-            draw_leaf_instance_alpha_ref(alpha) / ALPHA_REF_SCALE as f32,
+            draw_leaf_instance_alpha_ref(alpha) / ALPHA_REF_SCALE,
         ))
     }
 }
@@ -371,12 +371,7 @@ pub(super) fn tree_cut_fade(
     }
 }
 
-/// `SpeedTree::SetCameraAndLodFactor` (0x0052E8F0), which the exe calls when the frame's camera is applied
-/// (`ApplyCamera` 0x004597D0, `ResolveVisibilityAndDraw` 0x00467050): the squared factor [`tree_levels`] multiplies
-/// near² and far² by is [`TreeLodFactor`], core's, refreshed here from the path camera's fov and the game mode (no mode
-/// controller is mode -1 as `GetGameMode` 0x005D5E70 answers). A camera that is not a perspective one is not chosen:
-/// the factor keeps its value. The graphics detail's factor (`g_treeLodFactor`) is the one `SetGraphicsDetailLevel`
-/// (0x00458EB0) wrote for the level last applied (core's `lod_factor` of the maps' level).
+/// Supply the path camera and applied graphics detail to core's `TreeLodFactor` before selecting tree meshes.
 fn apply_tree_camera(
     cameras: Query<&Projection, With<PathCamera>>,
     mode: Option<Res<State<paragon_core::gui::GameMode>>>,
@@ -389,17 +384,12 @@ fn apply_tree_camera(
             factor.detail = detail;
         }
     }
-    let Some(projection) = cameras.iter().next() else {
-        return;
-    };
-    let fov = match projection {
+    let fov = cameras.iter().next().and_then(|projection| match projection {
         Projection::Perspective(p) => Some(p.fov),
         _ => None,
-    };
+    });
     let mode = mode.map_or(paragon_core::gui::GameMode::Invalid, |m| *m.get());
-    let mut next = factor.0;
-    next.set_camera_and_lod_factor(fov, mode);
-    if factor.squared.to_bits() != next.squared.to_bits() {
-        factor.squared = next.squared;
+    if factor.bypass_change_detection().set_camera_and_lod_factor(fov, mode) {
+        factor.set_changed();
     }
 }

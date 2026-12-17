@@ -93,7 +93,8 @@ fn long_bodybag_delay_retains_signed_death_clock() {
     let (mut loaded, id) = creature_loaded(record.clone());
     assert_eq!(loaded.creature(id).unwrap().decay.dead_ms, -32_001.0);
     for (w, corpse) in [(&mut world, npc), (&mut loaded, id)] {
-        paragon_core::world::objects::scene::set_visibility_immediate(w, corpse, false);
+        // CCCreature::Update (0x006BE4B0) tests visibility (+0x1AC), independent of the fade.
+        paragon_core::world::objects::scene::set_visible(&mut functions(w).game, corpse, false, 0.0, 0.0);
         decay::decay_corpse_hidden(&mut functions(w).game, corpse, 58.1);
         assert!(w.creature(corpse).unwrap().decay.dead_ms > 26_000.0);
         assert_eq!(decay::corpse_fade(w, corpse), None);

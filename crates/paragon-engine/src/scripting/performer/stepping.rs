@@ -83,7 +83,7 @@ pub(in crate::scripting) fn step_seconds(
 /// neither its length nor its events. Each row's length is [`node_length_ms`] (a row its trees lack but which has an
 /// AnimName is -1000 ms, not 0); `looping` is `IsAnimationLooping` of a row, `killer` the killer's deathblow and death
 /// rows.
-pub(in crate::scripting) fn step_length_ms(
+pub(crate) fn step_length_ms(
     install: &paragon_assets::Index,
     data: &InstallData,
     node: &dyn Fn(i32) -> Option<String>,
@@ -198,6 +198,24 @@ fn every_step_length_takes_a_missing_named_row_as_minus_1000_ms() {
 }
 
 #[test]
+fn a_cached_replacement_plays_and_records_the_lent_nodes_row() {
+    let (mut app, drawing, creature) = super::tests_support::pose_app();
+    let install = app.world().resource::<crate::world::level::Install>().0.clone();
+    let data = InstallData::new(&install, None);
+    // Loading the picture's substitute for 149 must not make 149 a node in the creature's trees.
+    app.world_mut()
+        .get_mut::<Performer>(drawing)
+        .unwrap()
+        .clips
+        .insert(149, (AnimationNodeIndex::new(2), 1.0));
+    let world = crate::scripting::rules::rules_mut(app.world_mut());
+    let shown = paragon_core::animation::play::played(world, &data, creature, 149, 1.0, -1.0, false).unwrap();
+    assert_eq!(shown.row, 152);
+    assert_eq!(world.playing(creature), Some(152));
+    assert_eq!(world.playing_rows(creature).unwrap().next(), 364);
+}
+
+#[test]
 fn a_lent_node_times_the_step_before_its_clip_is_loaded() {
     let (app, drawing, _) = super::tests_support::pose_app();
     let install = app.world().resource::<crate::world::level::Install>();
@@ -205,6 +223,43 @@ fn a_lent_node_times_the_step_before_its_clip_is_loaded() {
     assert!(performer.clip(152).is_none());
     let node = |r| node_file(&install.0, performer, r);
     assert_eq!(own_clip_seconds(&install.0, &node, 152), Some(1.0));
+}
+
+/// The flight handler (0x007A2B60) reads collision-off and impact from the creature's animation node,
+/// even when this is its first play. A cached replacement cannot supply either mark.
+pub(in crate::scripting) fn fly_clip(
+    install: &paragon_assets::Index,
+    performer: &Performer,
+    row: i32,
+) -> Option<paragon_core::game::carry_out::FlyClip> {
+    let file = node_file(install, performer, row)?;
+    let length = paragon_data::animation_clips::read_clip(install, &file).ok()?.length;
+    let marks = super::clips::clip_events(install, &file).unwrap_or_default();
+    let event = |id| paragon_core::animation::event_time_ms(marks.iter().map(|e| (e.id, e.time)), id).unwrap_or(-1);
+    Some(paragon_core::game::carry_out::FlyClip {
+        collision_ms: event(0x23), // 0x007A2F7A
+        impact_ms: event(0x24),    // 0x007A2F9D
+        length_ms: paragon_core::animation::get_node_length_by_id(row, Some(length), true),
+    })
+}
+
+#[test]
+fn a_flight_reads_the_tree_and_events_before_the_first_play() {
+    let (app, drawing, _) = super::tests_support::pose_app();
+    let index = &app.world().resource::<crate::world::level::Install>().0;
+    let performer = app.world().get::<Performer>(drawing).unwrap();
+    assert!(performer.clip(364).is_none());
+    index.add_virtual_file(
+        "test",
+        "die.evt",
+        super::tests_support::event_track(0x23, &[0.25, 0.75]),
+    );
+    let flight = fly_clip(index, performer, 364).unwrap();
+    assert_eq!(
+        (flight.collision_ms, flight.impact_ms, flight.length_ms),
+        (250, -1, 2000)
+    );
+    assert_eq!(fly_clip(index, performer, 148), None);
 }
 
 /// The seconds of the clip of a creature's own node for a row (`node`, [`node_file`] of its performer), none where its

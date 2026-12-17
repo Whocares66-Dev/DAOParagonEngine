@@ -17,7 +17,7 @@ pub(crate) mod play_rows;
 pub(crate) mod stepping;
 pub(crate) mod stops;
 #[cfg(test)]
-mod tests_support;
+pub(crate) mod tests_support;
 pub(crate) mod weapons;
 
 pub(super) mod effects;
@@ -225,9 +225,9 @@ impl Performer {
         self.kinds = figure.kinds;
         self.flinch = None;
         self.upper = None;
-        // `keep_through_redress` replaces `AnimationPlayer` with a fresh `PAUSE_ROW` player;
-        // clearing `pose` lets `effect_poses` cleanly replay any still-active effect on the new
-        // graph instead of leaving a stale pose that blocks `step_commands`.
+        // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
+        self.borrowed_clips.clear();
+        // BuildModel replays the effect after the new graph takes over.
         self.pose = None;
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);

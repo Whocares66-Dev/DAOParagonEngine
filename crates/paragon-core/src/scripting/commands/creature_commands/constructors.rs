@@ -1,24 +1,19 @@
 //! The script commands' handlers that make a command (CommandMoveToLocation to CommandStartConversation,
 //! InteractWithObject), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::ai::ai_slice;
 use crate::game::commands;
 use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::DEATHBLOW_DECLARED_ARGUMENTS;
 use crate::game::commands::{
     ATTACK, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
     MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
-    SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
+    SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::{opt_bool, opt_int};
 use crate::scripting::commands::names::{COMMAND_EQUIP_ITEM, COMMAND_MOVE_TO_LOCATION, COMMAND_UNSHEATHE_WEAPONS};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-
-/// The least product of seconds and 1000 that no int holds (2^31), from which `_ftol2_sse`'s CVTTSD2SI (0x008E3505)
-/// answers the lowest int, as it does for a NaN.
-const WAIT_MS_PAST_AN_INT: f64 = 2_147_483_648.0;
 
 #[expect(
     clippy::unnecessary_wraps,
@@ -52,28 +47,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
-        // CommandWait (0x0066FDB0): a time at or below 0 is 0 (`FLDZ; FCOM; TEST AH, 1` at 0x0066FE52..0x0066FE62: the
-        // time is kept where 0 is below it or the two do not compare, so a NaN is kept), and the command keeps whole
-        // milliseconds, the seconds times the double 1000.0 at 0x00AEBC00 truncated (`_ftol2_sse` at 0x0066FE79)
-        // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). The truncation is CVTTSD2SI's (0x008E3505): the lowest int
-        // for a NaN and for a product past an int, a time of 2,147,483.648 s or more. Paragon keeps the wait as
-        // seconds in float 0: those milliseconds over 1000, which a save writes back as the same int (`to_saved`).
         let seconds = m.pop_float()?;
-        let seconds = if seconds <= 0.0 { 0.0 } else { seconds };
-        let product = f64::from(seconds) * f64::from(ai_slice::MS_PER_SECOND);
-        let ms = if product < WAIT_MS_PAST_AN_INT {
-            product as i32
-        } else {
-            i32::MIN
-        };
-        self.push_command(
-            m,
-            CommandData {
-                kind: WAIT,
-                ints: vec![ms],
-                ..CommandData::default()
-            },
-        );
+        self.push_command(m, commands::command_wait(seconds));
         Ok(())
     }
 

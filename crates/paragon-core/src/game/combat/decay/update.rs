@@ -115,7 +115,7 @@ pub(super) fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     }
     let left = total - dead;
     if left < FADE_MS {
-        o.decay.fade = Some((left / FADE_MS) as f32);
+        o.decay.fade = Some(left as f32 / FADE_MS as f32);
         if left <= STEP_LEFT_MS && !stepped {
             step(game, id, false);
         }

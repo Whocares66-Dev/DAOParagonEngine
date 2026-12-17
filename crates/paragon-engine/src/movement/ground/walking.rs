@@ -6,7 +6,7 @@ use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_assets::Hit;
 use paragon_core::ai::movement::controller;
-use paragon_core::ai::pathfinding::placement::walk_segment;
+use paragon_core::ai::pathfinding::placement::walk_line;
 use paragon_core::conversation::cutscene::actor::trace_ground_height;
 use paragon_core::input::pick::NONWALKABLE;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -254,42 +254,20 @@ impl Ground {
         })
     }
 
-    /// `CCArea::WalkLine` (0x00685920; DAOLib dev/PATHFINDING.md section 1): the segment from `from` to `to` and its
-    /// two parallels half of `radius` to either side, each tested by 0x00685790; clear only where all three are, the
-    /// first that fails ending it. RequestPath's last fallback (0x0073EEFF) gives the stamp radius max(0.6 x
-    /// PersonalSpace, 0.1) (the controller's +4: the sides about 0.3 x PersonalSpace out) and the lift
-    /// [`WALK_SEGMENT_LIFT`](paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT); `UpdateController`'s move of
-    /// a creature with no controller (0x006B6880) its appearance's radius and its height. The side offset is the
-    /// flattened direction made unit (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by
-    /// 2.0 (0x004D47E0 with 0x00AE1998).
-    ///
-    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) raised by `lift`, WalkLine's fourth
-    /// argument, and climbing `clearance` at most, the area grid's (`GetGridClearance` 0x0067C950). This scene gives it
-    /// its two answers: GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0,
-    /// `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's
-    /// static geometry and the placeables (a shut door's shapes; an open one's are Items only, DAOLib
-    /// dev/COLLISION.md), as the eye-to-eye ray's: any hit of that report fails it (a hit at the segment's end is none
-    /// of it, `RaycastReportAll::onHit` 0x00828400), and a segment too short to cast ([`raycast_all_segment_casts`])
-    /// meets nothing.
+    /// Supply ground heights and the static geometry and placeable ray to the grid's three-segment walk.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
-        let side = {
-            let CoreVec3 { x, y, .. } = Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
-            // Divided by the 2.0 at 0x00AE1998 (0x004D47E0).
-            Vec2::new(x, y).perp() * radius / 2.0
-        };
-        [Vec2::ZERO, side, -side].into_iter().all(|o| {
-            walk_segment(
-                (from + o.extend(0.0)).to_array(),
-                (to + o.extend(0.0)).to_array(),
-                lift,
-                clearance,
-                |at| self.ground_height(at).map(|h| h.point[2]),
-                |start, end| {
-                    self.0.collision.read().is_ok_and(|c| {
-                        !raycast_all_segment_casts(start, end) || c.cast_all(start, end, SIGHT_MASK, 1).is_empty()
-                    })
-                },
-            )
-        })
+        walk_line(
+            from.core(),
+            to.core(),
+            radius,
+            lift,
+            clearance,
+            |at| self.ground_height(at).map(|h| h.point[2]),
+            |start, end| {
+                self.0.collision.read().is_ok_and(|c| {
+                    !raycast_all_segment_casts(start, end) || c.cast_all(start, end, SIGHT_MASK, 1).is_empty()
+                })
+            },
+        )
     }
 }

@@ -162,8 +162,8 @@ pub fn char_gen_end(
     let data = super::install_data::InstallData::new(install, talks);
     let run = |world: &mut World, step| match step {
         CharGenEndStep::DeliverNow(event) => {
-            let (kind, target) = (event.kind, event.target);
-            match event_now(world, install, cache, talks, target, *event) {
+            let (kind, module) = (event.kind, event.creator);
+            match event_now(world, install, cache, talks, module, *event) {
                 Ok(ran) => {
                     log.extend(ran);
                     if let Some(after) = after_event.take() {
@@ -284,7 +284,7 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
 }
 
 pub(super) fn auto_level_requested(interface: Option<Res<paragon_core::gui::Interface>>) -> bool {
-    interface.is_some_and(|interface| !interface.auto_level_requests.is_empty())
+    interface.is_some_and(|interface| interface.auto_level_count.is_some())
 }
 
 /// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter
@@ -294,15 +294,13 @@ pub(super) fn auto_level_requested(interface: Option<Res<paragon_core::gui::Inte
 /// once, before the next member is tested. Exclusive: each member's event runs on the whole world before the next is
 /// tested.
 pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
-    if world
-        .get_resource::<paragon_core::gui::Interface>()
-        .is_none_or(|interface| interface.auto_level_requests.is_empty())
-    {
+    let Some(count) = world
+        .get_resource_mut::<paragon_core::gui::Interface>()
+        .and_then(|mut interface| interface.auto_level_count.take())
+    else {
         return;
-    }
+    };
     rules::with_scripts(world, |world, install, cache, talks| {
-        world.interface_mut().auto_level_requests.clear();
-        let count = world.party_state().membership.active().len();
         let mut at = 0;
         while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(world, at, count) {
             at = next;

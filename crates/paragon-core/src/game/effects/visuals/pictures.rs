@@ -89,7 +89,7 @@ pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> b
 /// Left to others: a marker's visual, which its holder's first update makes; an instant effect's, which was played
 /// before the save; the visual of an effect that was never applied (one stored on an item that is not worn), which
 /// its apply makes. A loaded effect is not started (the started byte is not saved), so its holder's first update
-/// after the load fits its duration to its visual again, as the exe's does ([`start`]).
+/// after the load fits its duration to its visual again, as the exe's does ([`super::start`]).
 pub fn make_loaded(effects: &mut EffectList) {
     let dead = has_top_death_effect(effects, false);
     for e in effects.valid_mut().filter(|e| e.duration_type != DURATION_INSTANT) {

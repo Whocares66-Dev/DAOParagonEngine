@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// ACSP instances by actor and action. Two actions can play the same path on one actor.
 #[derive(Resource, Default)]
-pub(super) struct CutsceneVoices(pub(super) HashMap<(usize, usize), Vec<VoiceId>>);
+pub(super) struct CutsceneVoices(pub(super) HashMap<(usize, usize), VoiceId>);
 
 pub(super) fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
@@ -17,23 +17,17 @@ pub(super) fn cutscene_sounds(
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::cutscene_sounds");
-    kept.0.retain(|_, ids| ids.iter().any(|&v| mixer.alive(v)));
+    kept.0.retain(|_, id| mixer.alive(*id));
     if let Some(playing) = &cutscenes.playing {
         // `FlushTransformToInstances` (0x005B7710): the actor's emitter's place and facing.
-        for (&(actor, _), ids) in &kept.0 {
-            let facing = playing.emitter_facing(actor);
-            for &v in ids {
-                mixer.set_at(v, playing.emitter_position(actor));
-                if let Some(facing) = facing {
-                    mixer.set_orientation(v, facing);
-                }
-            }
+        for (&(actor, _), &id) in &kept.0 {
+            mixer.place_event(id, playing.emitter_position(actor), playing.emitter_facing(actor));
         }
     }
     for a in asked.read() {
         match a {
             CutsceneSound::Curves { actor, action, values } => {
-                if let Some(id) = kept.0.get(&(*actor, *action)).and_then(|ids| ids.first()) {
+                if let Some(id) = kept.0.get(&(*actor, *action)) {
                     mixer.set_cut_curves(*id, values);
                 }
             }
@@ -56,8 +50,8 @@ pub(super) fn cutscene_sounds(
                     &[],
                     "cutscene",
                 );
-                if !voices.is_empty() {
-                    kept.0.insert((*actor, *action), voices);
+                if let Some(&id) = voices.first() {
+                    kept.0.insert((*actor, *action), id);
                 }
             }
             // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to
@@ -75,20 +69,14 @@ pub(super) fn cutscene_sounds(
             }
             // A seek's `ActionSound::Stop` (0x007CD2D0) is `Stop(1)`, at once; the destructor's delete
             // (`~SoundEventInstance` 0x005BA350) is `Stop(false)`, by the event's fade.
-            CutsceneSound::StopAll => kept
-                .0
-                .drain()
-                .flat_map(|(_, v)| v)
-                .for_each(|v| mixer.stop_event(v, true)),
-            CutsceneSound::Release { stop: true } => {
-                kept.0
-                    .drain()
-                    .flat_map(|(_, v)| v)
-                    .for_each(|v| mixer.stop_event(v, false));
+            CutsceneSound::StopAll | CutsceneSound::Release { stop: true } => {
+                for (_, id) in kept.0.drain() {
+                    mixer.stop_event(id, matches!(a, CutsceneSound::StopAll));
+                }
             }
             CutsceneSound::Release { stop: false } => {
-                for (_, ids) in kept.0.drain() {
-                    mixer.pin_event(ids[0]);
+                for (_, id) in kept.0.drain() {
+                    mixer.pin_event(id);
                 }
             }
         }

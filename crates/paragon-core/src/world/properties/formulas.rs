@@ -23,10 +23,8 @@ const BASELINE: f32 = 10.0;
 /// `Formula_ApBonus` 0x0079CD40, 5 `Formula_SpellPower` 0x0079CDF0, 6 `Formula_Health` 0x0079CEA0, 7
 /// `Formula_ManaStamina` 0x0079CF50, 8 `Formula_ResistanceMind` 0x0079D000, 9 `Formula_ResistancePhysical` 0x0079D0F0.
 pub(crate) fn share(link: i32, total: impl Fn(i32) -> f32) -> f32 {
-    // An attribute's total above the baseline, not below 0.
-    let above = |attribute| (total(attribute) - BASELINE).max(0.0);
-    // An attribute's total as the FPU holds it.
-    let wide = |attribute| f64::from(total(attribute));
+    let offset = |attribute| total(attribute) - BASELINE;
+    let above = |attribute| offset(attribute).max(0.0);
     match link {
         1 => above(STRENGTH) * 0.5 + above(DEXTERITY) * 0.5,
         2 => above(DEXTERITY),
@@ -34,27 +32,10 @@ pub(crate) fn share(link: i32, total: impl Fn(i32) -> f32) -> f32 {
         5 => above(MAGIC),
         6 => above(CONSTITUTION) * 5.0,
         7 => above(WILLPOWER) * 5.0,
-        // The resistances: three attributes each less the baseline (the double 10.0 at 0x00AE7D48), summed on the FPU
-        // in the exe's order and made a float once (`FSTP dword` at 0x0079D0CC and 0x0079D1BA), then halved (the double
-        // 0.5 at 0x00AE70F8) and made a float again; not floored (0x0079D0B1 to 0x0079D0DA; 0x0079D1A1 to 0x0079D1C8).
-        8 => {
-            let sum = (wide(WILLPOWER) - WIDE_BASELINE) + (wide(MAGIC) - WIDE_BASELINE) + wide(CUNNING) - WIDE_BASELINE;
-            halved(sum)
-        }
-        9 => {
-            let sum = (wide(CONSTITUTION) - WIDE_BASELINE)
-                + (wide(STRENGTH) - WIDE_BASELINE)
-                + (wide(DEXTERITY) - WIDE_BASELINE);
-            halved(sum)
-        }
+        // Resistances can be negative. Keep the x87 addition order (24-bit results, 0x00865D67):
+        // mind subtracts the third baseline after adding CUN (0x0079D0B1), physical before (0x0079D1A1).
+        8 => (offset(MAGIC) + offset(WILLPOWER) + total(CUNNING) - BASELINE) * 0.5,
+        9 => (offset(STRENGTH) + offset(CONSTITUTION) + offset(DEXTERITY)) * 0.5,
         _ => 0.0,
     }
-}
-
-/// [`BASELINE`] as the resistances' formulas load it, a double.
-const WIDE_BASELINE: f64 = BASELINE as f64;
-
-/// A resistance's sum made a float, halved, and made a float again (0x0079D0CC to 0x0079D0DA).
-fn halved(sum: f64) -> f32 {
-    (f64::from(sum as f32) * 0.5) as f32
 }

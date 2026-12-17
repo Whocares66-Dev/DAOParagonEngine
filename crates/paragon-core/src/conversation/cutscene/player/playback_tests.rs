@@ -355,8 +355,9 @@ fn a_clip_linked_to_movement_0x007db400_takes_its_time_from_the_distance_keys() 
 /// 0x007DB5C6-0x007DB5CC]
 #[test]
 fn a_linked_clips_keys_are_the_float_0_033333_apart() {
-    /// Fixture: three keys far apart, so the key taken shows.
-    const KEYS: [f32; 3] = [0.0, 1.0, 5.0];
+    const KEYS: [f32; 4] = [0.0, 1.0, 5.0, 9.0];
+    // The quotient rounds up to 3 before the integer conversion.
+    assert_eq!(linked_clip_time(3.0 * 0.033_333, 1.0, &KEYS, 0.0), Some(9.0));
     assert_eq!(linked_clip_time(0.033_333, 1.0, &KEYS, 0.0), Some(1.0));
     assert_eq!(
         linked_clip_time(0.033_332, 1.0, &KEYS, 0.0).map(|t| t < 0.1),

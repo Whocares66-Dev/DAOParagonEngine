@@ -30,8 +30,6 @@ pub(crate) mod contract_support;
 mod contract_tests;
 pub mod grid;
 pub mod placeable_patch;
-pub mod placement;
-pub mod request_path;
 mod stamps;
 
 pub use crate::ai::movement::path_search::{Mover, UseRing};

@@ -83,7 +83,9 @@ pub fn step_frame_clock(clock: &mut Time<Frame>, now: std::time::Instant) {
 /// zero, is left as it was.
 pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
     time.set_relative_speed(speed);
-    let cap = world_frame_max().mul_f64(f64::from(speed));
+    // Match Time<Virtual>::advance_with_raw_delta's f64 clock arithmetic so a frame exactly
+    // at the cap takes the same Duration as one clamped to it. Gameplay reads delta_secs() as f32.
+    let cap = world_frame_max().mul_f64(time.relative_speed_f64());
     if !cap.is_zero() {
         time.set_max_delta(cap);
     }

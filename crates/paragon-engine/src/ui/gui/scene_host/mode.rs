@@ -12,7 +12,8 @@ use paragon_core::gui::full_screen::{GuiModeFollow, Screen};
 /// of the screens reported first: whether one of the twelve panels is up (`IsFullScreenPanelShown` 0x00606DB0) and
 /// whether a box is. A training mode's change runs the rule again in core's `SetTrainingMode` (0x00692E90 calls
 /// `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's change
-/// left, and nothing undoes that until the next change: that show is a scene hook ([`main_menu_on_show`]).
+/// left, and nothing undoes that until the next change. The scene hook calls
+/// [`paragon_core::world::World::gui_main_menu_on_show`].
 pub(in crate::ui::gui) fn hud_on_mode_change(tree: Option<Res<SharedTree>>, mut interface: Option<ResMut<Interface>>) {
     let (Some(tree), Some(interface)) = (tree, interface.as_deref_mut()) else {
         return;
@@ -22,14 +23,6 @@ pub(in crate::ui::gui) fn hud_on_mode_change(tree: Option<Res<SharedTree>>, mut 
     t.training = training != 0;
     t.report_screens(interface);
     t.hud = interface.hud;
-}
-
-/// `GUIMainMenu::OnShow` (0x0072E130), at each show of the Escape menu's scene: the tutorials off where there is a
-/// module ([`paragon_core::world::World::gui_main_menu_on_show`]), then the HUD hidden (the menu's +0xB8, slot +0x74,
-/// `HideHud` 0x00606D50, at 0x0072E179) whatever the mode's change left.
-pub(crate) fn main_menu_on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.world.gui_main_menu_on_show();
-    cx.world.interface_mut().hide_hud();
 }
 
 /// The GUI mode follows the full-screen stack once a frame: core's rule

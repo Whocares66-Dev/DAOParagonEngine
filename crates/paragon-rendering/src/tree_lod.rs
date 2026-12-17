@@ -23,9 +23,9 @@ pub fn build_tree_forests(room_at: Vec3, room_turn: Quat, at: Vec3, turn: Quat) 
 }
 
 /// What the camera's fov turns into: 60 degrees in radians, the double at 0x00AF70A8.
-const SIXTY_DEGREES: f64 = 1.047_196_745_872_497_6;
+const SIXTY_DEGREES: f32 = 1.047_196_7;
 /// The cap on the fov's multiplier, the double at 0x00AF0C38.
-const CAP: f64 = 3.0;
+const CAP: f32 = 3.0;
 
 /// The tree level-of-detail state: the squared factor the trees are drawn by and what it is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,42 +66,44 @@ impl TreeLodFactor {
     ///
     /// Rounded as the exe rounds it: fov / 60 degrees is stored as a float (0x0052E9F5), its reciprocal, capped, is
     /// stored as a float (0x0052EA16), times the detail factor stored as a float (0x0052EA22), and that squared.
-    pub fn set_camera_and_lod_factor(&mut self, fov: Option<f32>, mode: GameMode) {
+    pub fn set_camera_and_lod_factor(&mut self, fov: Option<f32>, mode: GameMode) -> bool {
         if self.capture_movie {
-            return;
+            return false;
         }
         let Some(fov) = fov else {
-            return;
+            return false;
         };
+        let previous = self.squared;
         self.squared = if !self.rendering_enabled {
             1.0
         } else if matches!(mode, GameMode::Explore | GameMode::Combat) {
             self.detail * self.detail
         } else {
-            let share = (f64::from(fov) / SIXTY_DEGREES) as f32;
-            let multiplier = 1.0 / f64::from(share);
-            let capped = (if CAP > multiplier || multiplier.is_nan() {
+            let share = fov / SIXTY_DEGREES;
+            let multiplier = 1.0 / share;
+            let capped = if CAP > multiplier || multiplier.is_nan() {
                 multiplier
             } else {
                 CAP
-            }) as f32;
+            };
             let factor = capped * self.detail;
             factor * factor
         };
+        previous.to_bits() != self.squared.to_bits()
     }
 }
 
 /// The double at 0x00AF6EA8 (255): `GetKindLod` (0x0052CE80) divides a part's GetLodValues alpha by it and the draws
 /// (0x0052DE10, 0x00530C20) multiply it back by it to the renderer's alpha reference, a byte.
-pub const ALPHA_REF_SCALE: f64 = 255.0;
+pub const ALPHA_REF_SCALE: f32 = 255.0;
 
 /// `SpeedTreeModel::DrawLeafInstance` (0x0052DE10; `DrawInstance` 0x00530C20 the same for the branches and fronds): the
 /// alpha reference (render state 9) a part is drawn with, from its GetLodValues alpha. `GetKindLod` (0x0052CEA2) stores
 /// alpha / 255 as a float; the draw multiplies that by 255 (0x0052DE94) and stores it as an integer with the control
 /// word set to truncate (0x0052DEA3 `OR 0xC00`, 0x0052DEB0 `FISTP`).
 pub fn draw_leaf_instance_alpha_ref(alpha: f32) -> f32 {
-    let stored = (f64::from(alpha) / ALPHA_REF_SCALE) as f32;
-    (f64::from(stored) * ALPHA_REF_SCALE).trunc() as f32
+    let stored = alpha / ALPHA_REF_SCALE;
+    (stored * ALPHA_REF_SCALE).trunc()
 }
 
 /// The MeshTag's low 16 bits: the alpha reference or billboard fade, 0 to 1, in 1/65535 (a byte's alpha is whole
@@ -203,7 +205,7 @@ pub fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
 
 /// The factor SetCameraAndLodFactor (0x0052E8F0) squares into near² and far² (0x00BF73F8) in the game modes 0 and 1,
 /// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5
-/// ([`TreeLodFactor::detail`]). Other modes also multiply by min(3, 60° / fov), in the host's `apply_tree_camera`.
+/// ([`TreeLodFactor::detail`]). Other modes also multiply by min(3, 60° / fov), in [`TreeLodFactor::set_camera_and_lod_factor`].
 pub fn lod_factor(detail: i32) -> f32 {
     match detail {
         0 => 0.5,

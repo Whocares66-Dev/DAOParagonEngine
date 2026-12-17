@@ -253,10 +253,7 @@ fn a_projectile_load_hands_the_cast_record_on() {
     let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
     let held = world.loaded_shots(caster).unwrap().queue.first().copied();
     let handed = held.and_then(|id| world.projectile(id)).and_then(|p| p.ability);
-    assert_eq!(
-        (state.load, handed.map(|r| r.resistance)),
-        (None, Some(RESISTANCE))
-    );
+    assert_eq!((state.load, handed.map(|r| r.resistance)), (None, Some(RESISTANCE)));
     assert!(
         world.loaded_shots(caster).unwrap().look_loaded,
         "the look-at's loaded set"

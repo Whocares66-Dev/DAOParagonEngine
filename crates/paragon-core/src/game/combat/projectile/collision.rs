@@ -96,21 +96,19 @@ pub type Roll<'a> = &'a mut dyn FnMut() -> u32;
 
 /// How far into what it hit a stopped projectile sits, along its forward axis (`CProjectile::ComputeStuckPosition`,
 /// 0x007E6A80): `length` (+0x46C, the model's length, `LoadModel` 0x007E7390) x (0.75 - 0.25 x `roll` / 100), `roll`
-/// being `rand() % 100`: half to three quarters of the model, a little different each time. The x87 works the part held
-/// back in extended precision, `roll` / 100 x 0.25 x `length` + 0.25 x `length`, rounding it to a float once
-/// (0x007E6AD5) before the subtraction (0x007E6AE3).
+/// being `rand() % 100`: half to three quarters of the model, a little different each time. The part held back
+/// (0x007E6AD5) is subtracted from the full length (0x007E6AE3).
 pub fn stuck_depth(length: f32, roll: u32) -> f32 {
-    let length64 = f64::from(length);
-    let fraction = f64::from(roll % STUCK_ROLL_RANGE) / STUCK_ROLL_SCALE;
-    let held_back = (STUCK_SHARE * fraction * length64 + STUCK_SHARE * length64) as f32;
-    (length64 - f64::from(held_back)) as f32
+    let fraction = (roll % STUCK_ROLL_RANGE) as f32 / STUCK_ROLL_SCALE;
+    let held_back = STUCK_SHARE * fraction * length + STUCK_SHARE * length;
+    length - held_back
 }
 
 /// What `rand()` is taken modulo in [`stuck_depth`] (the immediate 0x64 moved into ECX at 0x007E6A96 for the `IDIV` at
 /// 0x007E6A9B).
 const STUCK_ROLL_RANGE: u32 = 100;
 /// What `rand() % 100` is divided by in [`stuck_depth`] (the double 100.0 at 0x00AED110, `FDIV` at 0x007E6AB3).
-const STUCK_ROLL_SCALE: f64 = 100.0;
+const STUCK_ROLL_SCALE: f32 = 100.0;
 /// The share of the length both terms of [`stuck_depth`]'s held-back part take (the double 0.25 at 0x00AE7FE8, loaded
 /// at 0x007E6ABD).
-const STUCK_SHARE: f64 = 0.25;
+const STUCK_SHARE: f32 = 0.25;

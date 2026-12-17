@@ -17,7 +17,7 @@ const SPEED: f32 = 1.2;
 /// (0x3F847AE140000000).
 const LOW_FACTOR_SCALE: f32 = 0.01;
 /// At its start a sound farther than this times its farthest distance is not tested (the double at 0x00AFEBD0).
-const START_REACH: f64 = 1.25;
+const START_REACH: f32 = 1.25;
 /// The modulus of the roll, `rand() % 100` (0x005B7378).
 pub const ROLL_MODULUS: i32 = 0x64;
 /// `TestOcclusion::s_testPercent` (0x00BF981C holds 100): a roll of `rand() % 100` above it is not cast for.
@@ -62,12 +62,9 @@ pub enum Occluder {
 }
 
 /// A static hit's reach as `SoundOcclusionCache::Query` (0x00A2C700) works it out: the hit's position (+0x08..0x10,
-/// copied at 0x00A2C964) squared and summed on the x87 stack (0x00A2C975..0x00A2C983) and stored as a float, then its
-/// square root (`_CIsqrt` 0x00A2C98D) stored as a float: one rounding for the sum, one for the root.
+/// copied at 0x00A2C964) squared and summed (0x00A2C975..0x00A2C983), then its square root (0x00A2C98D).
 pub fn occluder_reach(point: Vec3) -> f32 {
-    let (x, y, z) = (f64::from(point.x), f64::from(point.y), f64::from(point.z));
-    let squared = (x * x + y * y + z * z) as f32;
-    f64::from(squared).sqrt() as f32
+    point.length()
 }
 
 /// The direct occlusion of the shapes a ray met (`SoundOcclusionCache::Query` 0x00A2C700's fold), in the order met:
@@ -90,15 +87,12 @@ pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
                     1.0
                 } else {
                     let slope = angle / 45.0;
-                    low.map_or(slope, |low| {
-                        (f64::from(low) * f64::from(LOW_FACTOR_SCALE) * f64::from(slope)) as f32
-                    })
+                    low.map_or(slope, |low| low * LOW_FACTOR_SCALE * slope)
                 }
             }
             Occluder::Other => 0.0,
         };
-        let occ = f64::from(occlusion);
-        occlusion = ((1.0 - occ) * f64::from(f) + occ) as f32;
+        occlusion += (1.0 - occlusion) * f;
         if occlusion >= 1.0 {
             break;
         }
@@ -174,14 +168,14 @@ impl OcclusionState {
     /// `s_testPercent` (0x005B7385) lets the ray be cast or not, `roll` the C runtime's `rand() % 100` (0x005B7378),
     /// drawn only there, past every other gate.
     pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs, roll: impl FnOnce() -> i32) -> Verdict {
-        if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
+        if at_start && i.max * START_REACH < i.start_distance {
             return Verdict::Return;
         }
         if (i.audibility.is_nan() || i.audibility <= 0.0) && i.occlusion != 1.0 && !at_start {
             self.snap = true;
             return Verdict::Return;
         }
-        if i.ray_length.is_nan() || f64::from(i.ray_length) <= f64::from(NEAR) {
+        if i.ray_length.is_nan() || i.ray_length <= NEAR {
             Verdict::Clear
         } else if TEST_PERCENT < roll() {
             Verdict::Return
@@ -212,15 +206,15 @@ impl OcclusionState {
             return;
         }
         if 0.0 < dt {
-            let step = f64::from(dt) * f64::from(SPEED);
+            let step = dt * SPEED;
             if self.applied > self.target {
-                self.applied = (f64::from(self.applied) - step) as f32;
+                self.applied -= step;
                 // 0x005B6F05: unordered, like equality, keeps the moved value.
                 if self.applied.partial_cmp(&self.target) != Some(std::cmp::Ordering::Less) {
                     return;
                 }
             } else {
-                self.applied = (step + f64::from(self.applied)) as f32;
+                self.applied += step;
                 // 0x005B6F27: only an ordered overshoot snaps to the target.
                 if self.applied.partial_cmp(&self.target) != Some(std::cmp::Ordering::Greater) {
                     return;
@@ -279,7 +273,7 @@ mod occlusion_tests {
 
     /// `Query` 0x00A2C700's fold of what the ray meets, a row each:
     /// - 0x00A2C898: no shapes on the ray, the fold is never entered and the answer is the 0 it started from;
-    /// - 0x00A2CAAE..0x00A2CABE: occ + (1 - occ) f for each shape in the order met, worked wide and stored as a float;
+    /// - 0x00A2CAAE..0x00A2CABE: occ + (1 - occ) f for each shape in the order met, in single precision;
     /// - 0x00A2C913: a placeable's factor is its OcclusionFactor; one with no object gives 0 and leaves the fold alone;
     /// - 0x00A2C92B: a tree's factor is its edge angle over 45;
     /// - 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read;
@@ -303,7 +297,7 @@ mod occlusion_tests {
             (&[tree(9.0)], 0.2),
             (&[tree(22.5)], 0.5),
             (&[wall(10.0, 22.5, None)], 0.5),
-            (&[wall(10.0, 30.0, Some(40.0))], 0.266_666_68),
+            (&[wall(10.0, 30.0, Some(40.0))], 0.266_666_65),
             (&[wall(10.0, 30.0, Some(0.0))], 0.0),
             (&[wall(10.0, 0.0, None), wall(10.4, 0.0, None)], 1.0),
             (&[wall(10.0, 0.0, None), wall(9.6, 0.0, None)], 1.0),
@@ -331,7 +325,7 @@ mod occlusion_tests {
     fn query_0x00a2c700_a_static_reach_is_the_length_of_the_hits_position() {
         assert_eq!(occluder_reach(Vec3::new(3.0, 4.0, 0.0)), 5.0);
         assert_eq!(occluder_reach(Vec3::new(0.0, -12.0, 5.0)), 13.0);
-        assert_eq!(occluder_reach(Vec3::new(1.1, 2.2, 3.3)), 4.115_823_3);
+        assert_eq!(occluder_reach(Vec3::new(1.1, 2.2, 3.3)), 4.115_823);
     }
 
     /// [`inputs`] with `change` made.

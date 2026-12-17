@@ -7,6 +7,8 @@
 //! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`), the fade
 //! 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
 //! `Decay(self, 1)` (the end) are one `step` with `atEnd` false or true.
+//!
+//! The corpse clock and its deadlines retain millisecond precision over long script-set delays.
 
 use crate::world::World;
 

@@ -1,6 +1,6 @@
 //! The mixer's settings, an event's orders and the options' volumes.
 
-use crate::categories::CategoryTree;
+use crate::categories::{CategoryTree, category_key};
 use crate::event_properties::decibels_to_gain;
 
 // --- The mixer's settings, orders and options
@@ -18,6 +18,8 @@ pub struct SoundSettings {
     /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691)
     /// applies it only when it is 0 or more.
     pub ambient_vo_limit: Option<usize>,
+    /// `internal_soundsettings.gda` row 0, "Real Channels", passed to setSoftwareChannels.
+    pub real_channels: Option<usize>,
     /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event
     /// system's maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
     pub virtual_channels: Option<usize>,
@@ -32,20 +34,56 @@ pub struct SoundSettings {
     pub limit_surround_51: bool,
 }
 
+/// A playing wave. Gain includes the category and fade, audibility also includes 3D attenuation and occlusion.
+#[derive(Debug)]
+pub struct Channel {
+    pub id: u64,
+    pub priority: u32,
+    pub gain: f32,
+    pub audibility: f32,
+}
+
 impl SoundSettings {
+    /// The channel budgets set in `CContentRenderer_FMOD::Init` (0x005C54B0). FMOD's scheduler is closed.
+    /// Keep the best priorities first, breaking ties by audibility and then age. Of those, mix only the
+    /// loudest audible channels (VOL0_BECOMES_VIRTUAL). The rest advance silently until promoted or ended.
+    pub fn channels<'a>(&self, channels: &'a mut [Channel]) -> (&'a [Channel], &'a [Channel], &'a [Channel]) {
+        let loudest = |a: &Channel, b: &Channel| b.audibility.total_cmp(&a.audibility).then(a.id.cmp(&b.id));
+        let keep = self.virtual_channels.unwrap_or(channels.len()).min(channels.len());
+        if keep < channels.len() {
+            channels.select_nth_unstable_by(keep, |a, b| a.priority.cmp(&b.priority).then_with(|| loudest(a, b)));
+        }
+        let (alive, stolen) = channels.split_at_mut(keep);
+        let real = self.real_channels.unwrap_or(keep).min(keep);
+        if real < keep {
+            alive.select_nth_unstable_by(real, loudest);
+        }
+        let mut audible = 0;
+        for i in 0..real {
+            if alive[i].audibility > 0.0 {
+                alive.swap(audible, i);
+                audible += 1;
+            }
+        }
+        let (mixed, silent) = alive.split_at(audible);
+        (mixed, silent, stolen)
+    }
+
     /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
     pub fn from_values(
-        stealth_row: Option<f64>,
-        vo_row: Option<f64>,
-        virtual_channels_row: Option<f64>,
-        conversation_row: Option<f64>,
-        listener_row: Option<f64>,
+        stealth_row: Option<f32>,
+        vo_row: Option<f32>,
+        real_channels_row: Option<f32>,
+        virtual_channels_row: Option<f32>,
+        conversation_row: Option<f32>,
+        listener_row: Option<f32>,
     ) -> Self {
         Self {
-            listener_blend: listener_row.map(|v| v as f32),
-            conversation_scale: conversation_row.map(|v| v as f32),
+            listener_blend: listener_row,
+            conversation_scale: conversation_row,
+            real_channels: real_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
-            stealth_db: stealth_row.map(|v| v as f32),
+            stealth_db: stealth_row,
             ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
             limit_surround_51: false,
         }
@@ -147,7 +185,7 @@ pub fn voice_category_gain(
     let named = |c: &str| VOICE_CATEGORIES.iter().any(|v| v.eq_ignore_ascii_case(c));
     if music {
         music_gain
-    } else if named(category) || tree.parent(&category.to_ascii_lowercase()).is_some_and(named) {
+    } else if named(category) || tree.parent(&category_key(category)).is_some_and(named) {
         dialog_gain
     } else {
         effects_gain
@@ -180,7 +218,9 @@ mod mixer_tests {
             (None, None, None, None),
             (Some(3.0), None, Some(3), None),
         ] {
-            let settings = SoundSettings::from_values(Some(-12.0), ambient, channels, Some(1.8), Some(0.17));
+            let settings =
+                SoundSettings::from_values(Some(-12.0), ambient, Some(64.0), channels, Some(1.8), Some(0.17));
+            assert_eq!(settings.real_channels, Some(64));
             assert_eq!(
                 (settings.ambient_vo_limit, settings.virtual_channels),
                 (expected_ambient, expected_channels)
@@ -195,7 +235,7 @@ mod mixer_tests {
             );
         }
         assert_eq!(
-            SoundSettings::from_values(None, Some(-1.0), None, None, None),
+            SoundSettings::from_values(None, Some(-1.0), None, None, None, None),
             SoundSettings::default()
         );
     }
@@ -293,7 +333,7 @@ mod mixer_tests {
         }
         for c in VOICE_CATEGORIES
             .into_iter()
-            .chain(["voambient", "hespith_duck", "rat_ambient"])
+            .chain(["voambient", "hespith_duck", "rat_ambient", "Rat_Ambient"])
         {
             assert_eq!(of(false, c), DIALOG, "{c}");
         }

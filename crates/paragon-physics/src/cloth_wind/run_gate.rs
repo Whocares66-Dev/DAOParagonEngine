@@ -26,8 +26,7 @@ pub fn bounding_sphere_radius(low: Vec3, high: Vec3) -> f32 {
 /// the x87 and stored as a float, is near unless it is greater than [`RUN_DISTANCE_SQUARED`] (`TEST AH, 0x41` takes
 /// less, equal and unordered alike), so a NaN is near.
 pub fn is_near(apart: Vec3) -> bool {
-    let [x, y, z] = apart.to_array().map(f64::from);
-    let squared = ((y * y + x * x) + z * z) as f32;
+    let squared = apart.dot(apart);
     squared.partial_cmp(&RUN_DISTANCE_SQUARED) != Some(std::cmp::Ordering::Greater)
 }
 

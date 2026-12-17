@@ -7,7 +7,7 @@ use crate::game::carry_out::Entry;
 
 #[test]
 fn the_command_step_arms_the_attack_countdown_from_float_five() {
-    for (seconds, timeout, ms) in [(0.7, Some(0.7), 699), (0.0, None, 0), (f32::NAN, None, 0)] {
+    for (seconds, timeout, ms) in [(0.7, Some(0.7), 700), (0.0, None, 0), (f32::NAN, None, 0)] {
         let (mut w, area, attacker) = live();
         let target = creature(&mut w, area, 0, Vec3::X * 3.0);
         set_health(&mut w, target, 10.0);
@@ -28,14 +28,13 @@ fn the_command_step_arms_the_attack_countdown_from_float_five() {
             Some(&crate::world::game::HUMAN_SPACES),
         );
         assert!(matches!(steps(&w, attacker)[..], [SubAction::ApproachMelee(a), ..] if a.target == target));
-        let timer = host.carrying.approach_timer;
-        assert_eq!(
-            timer.map(|t| (t.timeout, t.countdown_ms)),
-            timeout.map(|t| (Some(t), ms))
-        );
-        if let Some(mut timer) = timer {
-            timer.tick_in_update(699.0);
-            assert!(timer.timed_out());
+        let timer = &mut w.creature_data_mut(attacker).timers.approach;
+        assert_eq!((timer.ticking, timer.countdown_ms), (timeout.is_some(), ms));
+        if timeout.is_some() {
+            timer.tick_approach_timer(699.0);
+            assert!(!timer.timed_out(timeout));
+            timer.tick_approach_timer(1.0);
+            assert!(timer.timed_out(timeout));
         }
     }
 }
@@ -190,7 +189,7 @@ fn a_walk_to_a_placeable_is_timed_only_by_a_moves_float_5() {
         let mut host = spot_body();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(!w.finished(c), "{case}: the walk is under way");
-        assert_eq!(host.carrying.approach_timer.is_some(), timed, "{case}");
+        assert_eq!(w.creature_data(c).timers.approach.ticking, timed, "{case}");
     }
 }
 
@@ -312,6 +311,17 @@ fn in_another_area() -> Vec<(i32, i32)> {
     ended(&mut w, c)
 }
 
+#[test]
+fn an_untimed_use_ignores_an_expired_countdown_from_an_earlier_approach() {
+    let (mut w, c, _, mut host, mut grid, now) = use_walking();
+    let timer = &mut w.creature_data_mut(c).timers.approach;
+    *timer = crate::game::approach::Approach::new(0.01);
+    timer.tick_approach_timer(16.0);
+    step_on(&mut w, &mut host, c, now, &mut grid);
+    assert!(use_walk(&w, c).is_some());
+    assert!(w.creature_data(c).timers.approach.ticking);
+}
+
 /// The use's walk whose later run has movement disabled.
 fn movement_disabled_later() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = use_walking();
@@ -354,11 +364,9 @@ fn moved_no_spot() -> Vec<(i32, i32)> {
 /// A move to a placeable whose countdown has run out, its spot taken again or not.
 fn out_of_time(regoals: bool) -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 5.0));
-    host.carrying
-        .approach_timer
-        .as_mut()
-        .expect("the countdown")
-        .countdown_ms = 0;
+    let timer = &mut w.creature_data_mut(c).timers.approach;
+    assert!(timer.ticking);
+    timer.countdown_ms = 0;
     if regoals {
         use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
         host.spot = Some(Vec2::new(2.0, 1.0));
@@ -821,8 +829,8 @@ fn move_to_object_honours_use_original_position() {
 
 // The attack's and the use's approaches: the walks' own sub-actions 4 and 15.
 
-/// A live creature at the origin, auto-cancel mode 5 on, with `kind`'s command at `target` under way, its start not run
-/// and `walk` alone on its list, as `AttackStart` (0x00742FD0) or `UseAbilityStart` (0x00743F50) puts it.
+/// Isolate the requested approach, replacing the default attack's melee approach and preparation.
+/// Leave auto-cancel mode 5 on until the walk sets off.
 fn approaching(w: &mut World, c: u32, kind: i32, target: u32, walk: SubAction) {
     w.creature_data_mut(c).modal = vec![5];
     w.add_command(
@@ -835,7 +843,7 @@ fn approaching(w: &mut World, c: u32, kind: i32, target: u32, walk: SubAction) {
     );
     w.start_next(c, &NoTables);
     events(w);
-    w.orders_mut(c).unwrap().sub_actions.push(Entry::giving_way(walk));
+    w.orders_mut(c).unwrap().sub_actions = crate::game::carry_out::SubActionList::of(vec![Entry::giving_way(walk)]);
 }
 
 /// The ranged weapon's approach `AttackStart` (0x00742FD0) puts first: within `range` of `target` and both spaces, flag

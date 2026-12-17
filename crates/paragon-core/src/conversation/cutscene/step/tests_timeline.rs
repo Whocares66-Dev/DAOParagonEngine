@@ -631,11 +631,11 @@ fn actor_advance_updates_only_actions_within_the_live_window() {
     for (start, stop, t, updated) in [
         (1.0, 5.0, 1.0, true),
         (1.000_09, 5.0, 1.0, true),
-        (1.0001, 5.0, 1.0, false),
+        (1.0001, 5.0, 1.0, true),
         (2.0, 5.0, 1.0, false),
         (0.0, 1.0, 1.0, true),
         (0.0, 1.0, 1.000_09, true),
-        (0.0, 1.0, 1.0001, false),
+        (0.0, 1.0, 1.0001, true),
         (0.0, 1.0, 1.5, false),
         (f32::NAN, 5.0, 1.0, false),
         (0.0, f32::NAN, 1.0, false),

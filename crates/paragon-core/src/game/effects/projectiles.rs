@@ -166,7 +166,7 @@ pub struct Projectile {
     pub flying: Flying,
     /// The objects it has struck on its way (the hit list, +0x498): each is struck once.
     pub hits: Vec<u32>,
-    /// The game time of its last update.
+    /// The last update on the world clock, retaining sub-frame precision in long sessions.
     pub last: f64,
 }
 

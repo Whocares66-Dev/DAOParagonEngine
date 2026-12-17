@@ -25,6 +25,11 @@ mod test_helpers;
 /// the passes its schedule runs. A host with none of those parts ([`NoHost`]) accepts every conversation and does
 /// nothing else.
 pub trait FrameHost {
+    /// Current value of the cursor axis pair (input 0x2B) at the instant a mode enters.
+    fn cursor_position(&self, _world: &World) -> (i32, i32) {
+        (0, 0)
+    }
+
     /// Part of `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the
     /// conversation's file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its
     /// start line is played as a bark and the request is dropped; accepted, it is held for the mode's enter.
@@ -84,8 +89,8 @@ pub struct Switch {
 /// The published state is a view, not a second owner: the controller owns the current mode, because `bevy_state` writes
 /// `State` before any `OnExit` runs while the exe's leave runs under the old mode, the mode finally entered is chosen
 /// only after the leave (the switch's second take), and scripts run inside the take, the leave, the enter and event 60.
-/// What the switch does to the host's own state follows the published transition: the camera rig cleared and the idle
-/// cursor seeded for a mode entered ([`GameMode::has_enter`]), the party's area slots let go for a scene
+/// What the switch does to the host's own state follows the published transition: the camera rig cleared
+/// for a mode entered ([`GameMode::has_enter`]), the party's area slots let go for a scene
 /// ([`GameMode::releases_party_area_slots`]).
 pub fn publish_switch(world: &mut bevy_ecs::world::World, switch: Switch) {
     let Some(mut next) = world.get_resource_mut::<bevy_state::state::NextState<GameMode>>() else {
@@ -263,5 +268,6 @@ impl GameModeController {
 /// Whether a request is a loading request for an area transition (the kinds 4, 5 and 7 `SetGameMode` tests at
 /// 0x0064150B).
 fn is_transition(request: &crate::gui::ModeRequest) -> bool {
-    matches!(&request.data, Some(crate::gui::ModeData::Loading(loading)) if loading.is_transition())
+    request.mode == GameMode::Loading
+        && matches!(&request.data, Some(crate::gui::ModeData::Loading(loading)) if loading.kind().is_area_change())
 }

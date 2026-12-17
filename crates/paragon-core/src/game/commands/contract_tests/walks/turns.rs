@@ -192,7 +192,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         if forbidden {
             forbid_turning(&mut w, c);
         }
-        assert_eq!(turn_answer(&mut w, c, &l, facing), answer, "{case}");
+        assert_eq!(turn_answer(&w, c, &l, facing), answer, "{case}");
     }
     assert_eq!(TURN_DISABLED, -8);
     // No way to turn to: done at once, whatever the facing.
@@ -201,7 +201,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
     for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
-        assert_eq!(turn_toward_run(&mut w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
+        assert_eq!(turn_toward_run(&w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
     }
     assert_eq!(Location::empty().turn(), None);
     // A move with vector 0 alone (QueueMoveToLocation 0x0069EF30) reads GetVector's zero default as its vector 1.

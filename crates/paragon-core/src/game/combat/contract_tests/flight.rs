@@ -257,8 +257,8 @@ fn a_held_arrow_leaves_from_its_models_place_in_the_node() {
 }
 
 /// When a straight projectile flies, the projectile shall immediately take its last speed plus acceleration x dt,
-/// rounded once, floored at MinSpeed then cut to TopSpeed, toward its aim now. [UpdateFlying 0x007E9170: 0x007E91F6,
-/// 0x007E9216..0x007E92E1, 0x007E92EF]
+/// rounded at each step, floored at MinSpeed then cut to TopSpeed, toward its aim now. [UpdateFlying 0x007E9170:
+/// 0x007E91F6, 0x007E9216..0x007E92E1, 0x007E92EF]
 #[test]
 fn a_straight_projectile_flies_its_stepped_speed_at_its_aim() {
     let rising = Flight {
@@ -302,7 +302,7 @@ fn a_straight_projectile_flies_its_stepped_speed_at_its_aim() {
     let cases = [
         ("cut to the top", rising, 150.0, 0.1, 100.0),
         ("the top taken where the floor is above it", cut, 0.0, 0.1, 10.0),
-        ("the sum rounded once, wide", fine, 1.0, fine_dt, 1.0 + f32::EPSILON),
+        ("the rounded product makes a tie", fine, 1.0, fine_dt, 1.0),
     ];
     for (case, flight, speed, dt, after) in cases {
         assert_eq!(flight.step(speed, dt), after, "{case}");
@@ -657,15 +657,8 @@ fn a_stuck_projectile_sits_half_to_three_quarters_of_its_length_in() {
             "deeper at the lower roll {roll}"
         );
     }
-    // Length 1, roll 57: rounded only twice, the depth is the float just below 0.6075.
-    let depth = stuck_depth(1.0, 57);
-    assert_eq!(depth.to_bits(), 0.6075f32.to_bits() - 1);
-    let (length, roll) = (1.0f32, 57.0f32);
-    assert_ne!(
-        depth,
-        length - (length * 0.25 + length * roll / 100.0 * 0.25),
-        "not each step rounded"
-    );
+    // At roll 57, rounding each operation changes the final depth by one float.
+    assert_eq!(stuck_depth(1.0, 57).to_bits(), 0.6075_f32.to_bits());
     let (stop, _, drawn) = stopped_by(
         2.0,
         Vec3::new(10.0, 0.0, 0.0),
@@ -774,7 +767,7 @@ fn a_misss_arc_is_tested_toward_the_usual_aim() {
 #[derive(Clone, Copy, Debug)]
 enum Angle {
     /// These degrees, to 1e-3.
-    Near(f64),
+    Near(f32),
     /// Exactly 0, with no removal.
     Zero,
     /// No arc: the projectile marked for removal.
@@ -789,11 +782,11 @@ enum Angle {
 #[test]
 fn the_launch_angle_is_the_arcs_root_in_degrees() {
     /// `ComputeLaunchAngle`'s gravity, its degrees factor (0x00B23A80, 0x00AF0E50) and its least distance (0x00B23A64).
-    const G: f64 = 9.810_000_419_616_7;
-    const DEGREES: f64 = 57.29582595825195;
+    const G: f32 = 9.81;
+    const DEGREES: f32 = 57.295_826;
     const LEAST: f32 = 1e-6;
-    let low = 0.5 * (2.0 * G * 30.0 / 900.0).asin();
-    let high = std::f64::consts::FRAC_PI_2 - low;
+    let low = 0.5 * f64::from(2.0 * G * 30.0 / 900.0).asin() as f32;
+    let high = std::f32::consts::FRAC_PI_2 - low;
     // (case, speed, mass, across, height, wide, the angle)
     #[rustfmt::skip]
     let cases = [
@@ -810,16 +803,16 @@ fn the_launch_angle_is_the_arcs_root_in_degrees() {
         ("no mass, wide: the minus root's 0/0 all the same", 30.0, 0.0, 10.0, 0.0, true, Angle::Nan),
         ("no mass, an aim above", 30.0, 0.0, 10.0, 5.0, false, Angle::Nan),
         ("no mass, an aim below", 30.0, 0.0, 10.0, -5.0, false, Angle::Nan),
-        ("a square past a float's range kept wide", 1e20, 2.0, 10.0, 0.0, false, Angle::Near(90.0)),
-        ("the same, wide", 1e20, 2.0, 10.0, 0.0, true, Angle::Near(90.0)),
-        ("g x under a float's range kept wide: the flat arc", 30.0, 1e-41, 2e-6, 0.0, false, Angle::Zero),
-        ("the same, wide: the quarter turn", 30.0, 1e-41, 2e-6, 0.0, true, Angle::Near(90.0)),
+        ("speed squared overflows", 1e20, 2.0, 10.0, 0.0, false, Angle::NoArc),
+        ("overflow, wide", 1e20, 2.0, 10.0, 0.0, true, Angle::NoArc),
+        ("g x underflows to zero", 30.0, 1e-41, 2e-6, 0.0, false, Angle::Nan),
+        ("underflow, wide", 30.0, 1e-41, 2e-6, 0.0, true, Angle::Nan),
     ];
     for (case, speed, mass, x, y, wide, want) in cases {
         let got = launch_angle(speed, mass, x, y, wide);
         match want {
             Angle::Near(degrees) => {
-                let got = f64::from(got.expect(case));
+                let got = got.expect(case);
                 assert!((got - degrees).abs() < 1e-3, "{case}: {got} {degrees}");
             }
             Angle::Zero => assert_eq!(got, Some(0.0), "{case}"),

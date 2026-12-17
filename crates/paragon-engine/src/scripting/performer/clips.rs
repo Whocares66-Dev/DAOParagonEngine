@@ -280,7 +280,7 @@ pub(crate) fn load_row_with(
 }
 
 #[test]
-fn event_tracks_preserve_suffix_order_and_double_precision_until_truncation() {
+fn event_tracks_preserve_suffix_order_and_round_the_millisecond_product() {
     let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-event-track"), None, None).unwrap();
     install.add_virtual_file("test", "bad.evt", vec![0]);
     assert!(clip_events(&install, "bad.ani").is_none());
@@ -288,7 +288,8 @@ fn event_tracks_preserve_suffix_order_and_double_precision_until_truncation() {
     let times = [0.999_999_999, 0.1];
     install.add_virtual_file("test", "rise.evt", super::tests_support::event_track(7, &times));
     assert!(clip_events(&install, "rise.ANI").is_none());
-    assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(999));
+    // GetEventTimeMs (0x00A38780) rounds the product to 24 bits before truncation.
+    assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(1000));
     assert_eq!(cast_events(&install, "rise.ani"), [Some(1.0), None, None]);
     assert_eq!(clip_events(&install, "rise").unwrap()[1].time, times[1]);
 }

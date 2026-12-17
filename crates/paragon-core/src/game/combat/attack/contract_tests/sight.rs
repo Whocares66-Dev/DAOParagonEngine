@@ -325,7 +325,7 @@ fn a_hit_blocks_the_sight_unless_a_see_through_or_ignored_placeable() {
 /// 0x0067C6A1, 0x0067C6CC..0x0067C6D9, 0x0067C6DE, 0x0067C6EB]
 #[test]
 fn a_block_just_short_of_the_end_lets_the_sight_through() {
-    let reach = RAISED_END_REACH as f32;
+    let reach = RAISED_END_REACH;
     let short = f32::from_bits(reach.to_bits() - 1);
     let end = Vec3::new(1.0, 2.0, 3.0);
     // (case, the line of sight passes, the hit, the end, seen)

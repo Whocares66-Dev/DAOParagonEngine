@@ -189,7 +189,7 @@ pub fn rectangle(width: u32, height: u32) -> Option<Rectangle> {
         return None;
     }
     // Truncated, and each half on its own (0x0052742D..0x0052744F).
-    let boxed = (f64::from(height as f32) * 16.0 / 9.0) as u32;
+    let boxed = (height as f32 * 16.0 / 9.0) as u32;
     Some(Rectangle {
         x: (width >> 1) - boxed / 2,
         width: boxed,

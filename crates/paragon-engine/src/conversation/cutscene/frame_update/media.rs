@@ -73,13 +73,14 @@ pub(super) fn play_media(
                 debug!(
                     "line cut {}: voice {} ({:.2} s) at {:.2} s",
                     playing.name,
-                    clip.name,
+                    clip.line,
                     clip.seconds,
                     playing.player.time()
                 );
                 // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
                 // once.
                 dialogue.mode.cut_voice_until(line, f32::INFINITY);
+                playing.voiced = Some(text);
                 f.speak.write(crate::audio::Speak {
                     slot: crate::audio::VoiceSlot::Conversation,
                     clip,
@@ -93,7 +94,7 @@ pub(super) fn play_media(
                 info!(
                     "cutscene {}: voice {} at {:.2} s",
                     playing.name,
-                    clip.name,
+                    clip.line,
                     playing.player.time()
                 );
                 playing.voiced = Some(text);

@@ -109,6 +109,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
                     description: kind.description(name),
                 },
                 file: file.clone(),
+                replace: !manual || slot >= 0,
             };
             crate::save::saving::ask_ignoring_gate(world, what)
         } else if manual {

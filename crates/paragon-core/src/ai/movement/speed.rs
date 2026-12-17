@@ -2,7 +2,7 @@
 //! how far a frame of it steps (`StepLength`, `SlopeFactor`), and the rate the anim controller's cycles play at
 //! for it (`ComputePlayRate`, `IsRunSpeed`).
 
-use crate::ai::ai_slice::{SECONDS_PER_MS, ms_of};
+use crate::ai::ai_slice::{ms_of, secs_of_ms};
 use crate::math::{TOLERANCE, Vec3};
 use crate::tables::apr_base;
 use crate::world::World;
@@ -42,7 +42,7 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let span = game_run - game_walk;
     if span.abs() <= PLAY_RATE_SPAN_EPSILON || is_run_speed(speed, game_run) {
         speed / anim_run.max(0.01)
-    } else if speed < game_walk - TOLERANCE as f32 {
+    } else if speed < game_walk - TOLERANCE {
         speed / anim_walk.max(0.01)
     } else {
         kw + (speed - game_walk) / span * (kr - kw)
@@ -61,16 +61,16 @@ pub fn controller_ms(seconds: f32) -> i32 {
 }
 
 /// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`)
-/// times the double 0.001 at 0x00AE7118 (`ai_slice::SECONDS_PER_MS`, `FMUL double`), all on the x87 stack, rounded to a
-/// float once (`FSTP float` at 0x00A63110).
+/// times the double 0.001 at 0x00AE7118 (`ai_slice::SECONDS_PER_MS`, `FMUL double`), each product in 24-bit precision
+/// (0x00865D67), stored (`FSTP float` at 0x00A63110).
 pub fn step_length(speed: f32, ms: i32) -> f32 {
-    (f64::from(speed) * f64::from(ms) * SECONDS_PER_MS) as f32
+    secs_of_ms(speed * ms as f32)
 }
 
 /// The seconds of `ms` as the controller takes them: `ms` x 0.001 (the double 0x00AE7118, 0.001f).
 pub fn ms_seconds(ms: i32) -> f32 {
     // 0x00A63100 (`StepLength`) and 0x00A635D0 (`UpdateSpeed`) multiply by the double [0x00AE7118] (0.001f).
-    (f64::from(ms) * SECONDS_PER_MS) as f32
+    secs_of_ms(ms as f32)
 }
 
 /// The apr_base column `MovementController::GetSpeed` (0x00A63120) reads the speed a mover wants from, chosen by the
@@ -208,12 +208,12 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
 /// [`ms_of`]): a speed of 4.5 - 1e-6 as a float is not a run of 4.5. The test is `FCOMPP`, `TEST AH, 5`, `JNP`
 /// (0x00A69C7F-0x00A69C88): true only where the difference is less than the speed, so a NaN is not a run.
 pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
-    speed > run_speed - TOLERANCE as f32
+    speed > run_speed - TOLERANCE
 }
 
 /// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by
 /// (0x00A6349E).
-pub const SLOPE_CUT: f64 = 0.65;
+pub const SLOPE_CUT: f32 = 0.65;
 
 /// Part of `MovementController::SlopeFactor` (0x00A63450): the factor it finds in state 2 out of combat
 /// (0x00A63472..0x00A634E7; the controller's own part is
@@ -225,13 +225,8 @@ pub const SLOPE_CUT: f64 = 0.65;
 /// (`RefreshGroundCache` 0x006954C0, +0x1B0, the controller's +0xB0). Running straight up a slope of 30 degrees takes
 /// 0.675 of the step.
 pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
-    // y, then x, then z, in the FPU (0x00A63476..0x00A63492), stored as a float (0x00A63494); the products of floats
-    // are exact in f64.
-    let (n, h) = (normal, heading);
-    let dot =
-        (f64::from(n.y) * f64::from(h.y) + f64::from(n.x) * f64::from(h.x) + f64::from(n.z) * f64::from(h.z)) as f32;
-    // Negated and times the double, stored as a float (0x00A634A4).
-    let d = (-f64::from(dot) * SLOPE_CUT) as f32;
+    // 0x00A63476..0x00A634A4: y and x first, then z, then scale the negated dot.
+    let d = -normal.dot(heading) * SLOPE_CUT;
     if d.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return 1.0;
     }

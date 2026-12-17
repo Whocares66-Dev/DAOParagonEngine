@@ -34,8 +34,8 @@ pub(crate) use emitters::{BodyReverb, stop_all_sounds};
 pub use emitters::{ModelCentre, StopAllSounds};
 pub use events::{ClipNames, ClipSound, ClipSounds, NamedClips, add_events, add_placeable_events};
 pub(crate) use movement::movement_sound_turns;
-pub use playback::{play_event, resolve_event, start_event, start_voice};
-pub use projectiles::{ProjectilePhase, ProjectileSound};
+pub use playback::{event_allowed, play_event, resolve_event, start_event, start_voice};
+pub use projectiles::ProjectileSound;
 
 use clip_playback::{clip_sounds, release_clip_sounds};
 use emitters::{cache_model_centres, update_sound_emitters};
@@ -48,50 +48,56 @@ pub(crate) const CLIP_RELEASE_FADE: f32 = 0.4;
 
 pub struct CreatureSoundPlugin;
 
+/// Animations and scripts produce these events even when sound playback is disabled.
+pub(super) fn register_inputs(app: &mut App) {
+    app.init_resource::<ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .add_message::<ClipSound>()
+        .add_message::<ProjectileSound>()
+        .add_message::<StopAllSounds>();
+}
+
 impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ClipNames>()
-            .init_resource::<crate::creature::anim::ClipCache>()
-            .add_systems(
-                Update,
-                cache_model_centres
-                    .in_set(crate::frame::WorldLiveSet)
-                    .before(update_sound_emitters),
+        register_inputs(app);
+        app.add_systems(
+            Update,
+            cache_model_centres
+                .in_set(crate::frame::WorldLiveSet)
+                .before(update_sound_emitters),
+        )
+        .init_resource::<Flights>()
+        // The movement sounds' part of each creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL
+        // at 0x006BD53A in `AIUpdate` 0x006BD4D0), past its throttle, with the movement's position change after it:
+        // in the client pass, after the gate and the movement with its root motion, before the look-at.
+        .add_systems(
+            crate::scripting::world_pass::ClientPass,
+            movement_sound_turns
+                .after(crate::creature::update_gate::UpdateGateSet)
+                .after(crate::creature::root_motion::RootMotionSet)
+                .before(crate::creature::lookat::update_look_at),
+        )
+        .add_systems(
+            Update,
+            (
+                play_vegetation,
+                update_sound_emitters,
+                release_clip_sounds,
+                clip_sounds,
+                // A cut's bind stops them in the frame it binds (`bound_to_cut`, after the cutscene mode's enter).
+                stop_all_sounds.after(crate::scripting::performer::combat_moves::bound_to_cut),
             )
-            .init_resource::<Flights>()
-            .add_message::<ProjectileSound>()
-            .add_message::<StopAllSounds>()
-            // The movement sounds' part of each creature's client update (`UpdateMovementSoundState` 0x006AD8F0, CALL
-            // at 0x006BD53A in `AIUpdate` 0x006BD4D0), past its throttle, with the movement's position change after it:
-            // in the client pass, after the gate and the movement with its root motion, before the look-at.
-            .add_systems(
-                crate::scripting::world_pass::ClientPass,
-                movement_sound_turns
-                    .after(crate::creature::update_gate::UpdateGateSet)
-                    .after(crate::creature::root_motion::RootMotionSet)
-                    .before(crate::creature::lookat::update_look_at),
-            )
-            .add_systems(
-                Update,
-                (
-                    play_vegetation,
-                    update_sound_emitters,
-                    release_clip_sounds,
-                    clip_sounds,
-                    // A cut's bind stops them in the frame it binds (`bound_to_cut`, after the cutscene mode's enter).
-                    stop_all_sounds.after(crate::scripting::performer::combat_moves::bound_to_cut),
-                )
-                    .chain()
-                    // What the creatures' updates of the world pass asked of their emitters, in the frame they asked.
-                    .after(crate::frame::WorldPassSet)
-                    .before(crate::frame::ModeUpdateSet),
-            )
-            // In the frame the scripts launch or land a projectile (carry_out).
-            .add_systems(
-                Update,
-                projectile_sounds
-                    .after(crate::frame::WorldPassSet)
-                    .before(crate::frame::ModeUpdateSet),
-            );
+                .chain()
+                // What the creatures' updates of the world pass asked of their emitters, in the frame they asked.
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        )
+        // In the frame the scripts launch or land a projectile (carry_out).
+        .add_systems(
+            Update,
+            projectile_sounds
+                .after(crate::frame::WorldPassSet)
+                .before(crate::frame::ModeUpdateSet),
+        );
     }
 }

@@ -269,9 +269,10 @@ fn a_script_boxs_button_makes_popup_result_for_the_module() {
         let mut w = picker_world(&POOL);
         let c = id(&w, controlled);
         crate::game::party::selection::set_selection(&mut w, c, false);
-        let owner = w.module();
-        let e = popup_result(&w, owner, row, button, input).expect(case);
-        assert_eq!((e.kind, e.target, e.creator), (76, w.module(), c), "{case}");
+        let owner = w.hero();
+        let (receiver, e) = popup_result(&w, owner, row, button, input).expect(case);
+        assert_eq!(receiver, w.module());
+        assert_eq!((e.kind, e.target, e.creator), (76, OBJECT_INVALID, c), "{case}");
         assert_eq!(
             (
                 e.data.objects().to_vec(),

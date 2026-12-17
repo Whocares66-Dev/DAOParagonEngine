@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::input::InputState;
 use paragon_core::input::cursor::{
-    Early, Idle, ModeCursor, Picked, STANDARD, early, explore_pick, set_cursor, update_cursor_shape,
+    Early, ModeCursor, Picked, STANDARD, early, explore_pick, set_cursor, update_cursor_shape,
 };
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -18,7 +18,6 @@ use paragon_core::world::state::object_table::Objects;
 pub(super) struct ChooseFrame<'w, 's> {
     window: CursorWindow<'w, 's>,
     time: Res<'w, Time<crate::frame::Frame>>,
-    idle: Local<'s, Idle>,
     under: Res<'w, UnderCursor>,
     over: ResMut<'w, crate::ui::hud::PointerOverGui>,
     buttons: Res<'w, crate::input::controls::MouseButtons>,
@@ -31,7 +30,6 @@ pub(super) struct ChooseFrame<'w, 's> {
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
     resets: MessageReader<'w, 's, ResetCursor>,
-    switches: MessageReader<'w, 's, StateTransitionEvent<paragon_core::gui::GameMode>>,
 }
 
 /// What the explore and combat modes' choice (0x0070F600) reads of the inputs and the pointer.
@@ -72,15 +70,7 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
 
     let Some(mut f) = frame else { return };
     let shape = update_cursor_shape(f.mode.mode());
-    let entered = f
-        .switches
-        .read()
-        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
-        .count();
     let at = f.inputs.axis_pair(NumberedInput::CursorPosition);
-    if entered > 0 {
-        f.idle.enter(at);
-    }
     let in_client = f
         .window
         .windows
@@ -113,7 +103,12 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
     };
     let request = match shape {
         ModeCursor::Pick => pick_cursor(&f, &inputs, in_client && !held),
-        ModeCursor::Idle => f.idle.step(at, f.time.delta_secs()).map(CursorRequest::Name),
+        ModeCursor::Idle => f
+            .input
+            .bypass_change_detection()
+            .idle_cursor
+            .step(at, f.time.delta_secs())
+            .map(CursorRequest::Name),
         _ => Some(CursorRequest::Name("")),
     };
     match request {
@@ -197,6 +192,6 @@ fn apply_resolved_cursor(
 /// taken.
 pub(crate) fn panning(inputs: &crate::input::Inputs, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
     let down = inputs.is_down(paragon_core::input::tables::NumberedInput::CameraPanMode);
-    (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
+    (down && camera.is_some_and(|c| c.is_on() && c.controller.is_tactical_view()))
         .then(|| camera.is_some_and(crate::camera::GameCamera::grabbing))
 }

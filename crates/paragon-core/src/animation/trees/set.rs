@@ -28,7 +28,7 @@ pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
 
 /// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in
 /// seconds: the float at 0x00AE2E00 it stores before it looks (0x00813E61), and returns untouched when `FindNode`
-/// answers -1 (the JZ at 0x00813E82). Times 1000 it is [`crate::game::cast::MISSING_NODE_MS`].
+/// answers -1 (the JZ at 0x00813E82). Times 1000 it is [`paragon_math::time::MISSING_NODE_MS`].
 pub const NO_CLIP_LENGTH: f32 = -1.0;
 
 /// `Animation::ModelAnimationTree::GetClipLength` (0x00813E60): the length in seconds of the clip a tree plays for a

@@ -571,3 +571,44 @@ fn the_arrival_resolves_each_members_slot_before_the_final_search() {
     );
     assert_eq!(observed, Some(Some(hero)));
 }
+
+/// PlaceParty (0x006C7664) casts IsLocationSafe's ray through the destination's
+/// scene (0x0067CFA0) while the hero still belongs to the old area.
+#[test]
+fn an_arrival_checks_the_destination_occupants_before_the_member_changes_areas() {
+    use crate::ai::pathfinding::{grid::WalkGrid, placement::GridAlone};
+    use crate::world::transition::arrival_spot;
+    let (mut w, hero, _, new) = party_crossing();
+    let old = area_of(&w, hero);
+    let at = arrival().at;
+    let guard = creature(&mut w, new, "guard", at);
+    crate::test_support::give_walk_grid(&mut w, guard, WalkGrid::test_grid(vec![0; 96 * 96], 96));
+    let land = |w: &World| arrival_spot(w, &crate::game::NoTables, new, hero, at, &GridAlone).unwrap();
+    assert_ne!(land(&w).xy(), at.xy(), "the destination guard occupies the waypoint");
+    enter(&mut w, guard, old);
+    assert_eq!(land(&w), at, "the old area's guard cannot block the waypoint");
+}
+
+/// SlotLocation tests the follower's own grid (0x007606A6) before seeking free
+/// ground in the destination (0x00760703), even when that grid looks clear.
+#[test]
+fn an_arrival_with_no_departure_grid_still_seeks_free_ground_in_the_destination() {
+    use crate::ai::pathfinding::grid::WalkGrid;
+    use crate::game::party::follow::slot_location;
+    let (mut w, hero, ally, new) = party_crossing();
+    enter(&mut w, hero, new);
+    crate::test_support::give_walk_grid(&mut w, hero, WalkGrid::test_grid(vec![0; 96 * 96], 96));
+    let a = arrival();
+    let free = Vec3::new(9.0, 19.0, 0.4);
+    let ground = crate::test_support::Collision {
+        safe: Some(Some(free)),
+        walk_straight: Some(true),
+        ..Default::default()
+    };
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = &ground;
+    assert_eq!(
+        slot_location(&mut f.game, hero, (a.at, a.ahead), 0, ally, new, true),
+        free
+    );
+}

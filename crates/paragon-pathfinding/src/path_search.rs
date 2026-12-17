@@ -125,7 +125,7 @@ pub enum HeapState {
 /// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
 /// The open list's tie tolerance: the double at 0x00AE7118 (the float 0.001 widened,
 /// `SECONDS_PER_MS`'s own), loaded by `IsWorse` (0x00A52350) at 0x00A5235A.
-const HEAP_TOLERANCE: f64 = 0.001_f32 as f64;
+const HEAP_TOLERANCE: f32 = 0.001;
 
 pub struct EngineHeap {
     items: Vec<HeapItem>,
@@ -153,21 +153,20 @@ impl EngineHeap {
         }
     }
 
-    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at
+    /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), at 24-bit x87 precision (0x00865D67) against
     /// 0x00AE7118 ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at
     /// 0x00A52368); else not where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance
     /// (0x00A52390), both bounds strict; else where its g is below y's g - tolerance (0x00A523A1). Each `JP` is taken
     /// on an unordered compare too, so an f that is not a number is never worse, and a g that is not a number decides
     /// not worse.
     pub fn worse(x: &HeapItem, y: &HeapItem) -> bool {
-        let (xf, yf, xg, yg) = (f64::from(x.f), f64::from(y.f), f64::from(x.g), f64::from(y.g));
-        if xf > yf + HEAP_TOLERANCE {
+        if x.f > y.f + HEAP_TOLERANCE {
             return true;
         }
-        if !(yf - HEAP_TOLERANCE < xf && xf < yf + HEAP_TOLERANCE) {
+        if !(y.f - HEAP_TOLERANCE < x.f && x.f < y.f + HEAP_TOLERANCE) {
             return false;
         }
-        xg < yg - HEAP_TOLERANCE
+        x.g < y.g - HEAP_TOLERANCE
     }
 
     fn swap(&mut self, i: usize, j: usize) {
@@ -234,7 +233,7 @@ impl EngineHeap {
     /// `Pathfinding::AbstractSearch::RelaxOpenNode` (0x00A533C0), the generic levels' relaxation of an open key: only
     /// where the new g (the parent's g plus the step's cost, rounded to a float, 0x00A533F4) is strictly below the
     /// key's g (`FCOM`, `JP` at 0x00A53408, so a g that is not a number relaxes nothing) is the entry changed. Its f is
-    /// lowered by the g saved, f - (g - new g) rounded to the float once (0x00A5340A-0x00A53414), not recomputed from
+    /// lowered by the g saved, f - (g - new g) rounded at each subtraction (0x00A5340A-0x00A53414), not recomputed from
     /// the estimate; its g becomes the new one (0x00A53416) and it is sifted up from its place
     /// (`AStarSearch::HeapUpdate` 0x00A53290). Answers whether it was relaxed, for the caller to note the new parent
     /// (0x00A5341C) and g. The key must be open.
@@ -243,7 +242,7 @@ impl EngineHeap {
         if g.partial_cmp(&old.g) != Some(std::cmp::Ordering::Less) {
             return false;
         }
-        let f = (f64::from(old.f) - (f64::from(old.g) - f64::from(g))) as f32;
+        let f = old.f - (old.g - g);
         self.relax(HeapItem { f, g, key });
         true
     }

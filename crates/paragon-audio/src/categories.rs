@@ -1,6 +1,7 @@
 //! The categories' pauses and gains: `CContentRenderer_FMOD::SetCategory`, the game's pause, the party picker's.
 
 use paragon_types::GameMode;
+use std::borrow::Cow;
 
 // --- The game's own category pauses
 // -------------------------------------------------------------------------------------
@@ -88,16 +89,28 @@ pub fn set_category(ducks: &mut std::collections::HashMap<String, f32>, name: &s
         ducks.insert(ALL_CATEGORIES.to_owned(), gain);
         return;
     }
-    let every = ducks.get(ALL_CATEGORIES).copied().unwrap_or(1.0);
-    let held = ducks.entry(name.to_owned()).or_insert(every);
-    if gain < *held {
-        *held = gain;
+    if let Some(held) = ducks.get_mut(name) {
+        if gain < *held {
+            *held = gain;
+        }
+    } else {
+        let every = ducks.get(ALL_CATEGORIES).copied().unwrap_or(1.0);
+        ducks.insert(name.to_owned(), if gain < every { gain } else { every });
+    }
+}
+
+/// Voice keys are already normalized. Only mixed-case project or script names need a copy.
+pub(crate) fn category_key(name: &str) -> Cow<'_, str> {
+    if name.bytes().any(|c| c.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
     }
 }
 
 /// Whether a category is paused given the categories paused by name (lower case): by its own pause or its parent's.
 pub fn category_is_paused(category: &str, tree: &CategoryTree, paused: impl Fn(&str) -> bool) -> bool {
-    let lower = category.to_ascii_lowercase();
+    let lower = category_key(category);
     paused(&lower) || tree.parent(&lower).is_some_and(&paused)
 }
 

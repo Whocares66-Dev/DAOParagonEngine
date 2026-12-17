@@ -2,9 +2,6 @@ use super::*;
 use crate::input::modes::Slot;
 use crate::world::World;
 
-/// Fixture: a tutorial session's number.
-const SESSION: i32 = 3;
-
 /// Each game mode's group, the one its enter activates in slot 0 (0x00890CA0) and its leave deactivates from it
 /// (0x00890DB0), by its name:
 /// - `GameModePartyPicker::Enter` (0x0076CF40, Activate at 0x0076CF9C) and `Leave` (0x0076BEC0, Deactivate at
@@ -68,31 +65,6 @@ fn a_game_modes_leave_keeps_another_group_in_the_slot() {
             Some(Group::GameModeExplore.into())
         );
         assert_eq!(w.input().modes.slot(Slot::Interface), Some(group.into()));
-    }
-}
-
-/// SetTrainingMode (0x00692E90) pushes a new session in explore or combat,
-/// and pops a session when it ends. Explore's Enter (0x0070E820) also pushes
-/// the group for an existing session.
-#[test]
-fn training_group_tracks_sessions_and_explore_or_combat_entry() {
-    for (entered, mode, training, was, expected) in [
-        (true, GameMode::Explore, SESSION, SESSION, Some(true)),
-        (true, GameMode::Combat, SESSION, SESSION, Some(true)),
-        (true, GameMode::Explore, 0, 0, None),
-        (true, GameMode::Dialog, SESSION, SESSION, None),
-        (false, GameMode::Explore, SESSION, 0, Some(true)),
-        (false, GameMode::Combat, SESSION, 0, Some(true)),
-        (false, GameMode::Dialog, SESSION, 0, None),
-        (false, GameMode::Explore, SESSION, SESSION, None),
-        (false, GameMode::Explore, 0, SESSION, Some(false)),
-        (false, GameMode::Explore, 0, 0, None),
-    ] {
-        assert_eq!(
-            training_group(entered, mode, training, was),
-            expected,
-            "{entered} {mode:?} {training} {was}"
-        );
     }
 }
 

@@ -243,11 +243,21 @@ impl MultiMove {
     /// which is this walk's: ints 5 (the place walked to) and 6 (the look-ahead's), flags 0, 3, 4 and 14, float 2 (the
     /// arrival radius), vectors 1 (the goal), 4 (the look-ahead's start) and 5 + i (the places, each its approach goal
     /// once begun). Length 0 leaves TimeIndex 0: the runner (0x0073CB60) adds the elapsed ms only where Length > 0. The
-    /// writer then clears flag 0 (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib
+    /// writer then clears flag 0 (`Subaction::for_save`), so a load sets the walk up again from its int 5 (DAOLib
     /// dev/SAVES.md, "Moves ... always set up again"). The move update's own scratch beyond these, which that set-up
     /// writes afresh, is not modelled.
     pub fn saved(&self, command: &crate::game::commands::CommandData, mode: i32) -> crate::game::commands::Subaction {
         let mut data = command.to_saved().data;
+        self.encode_points(&mut data, mode);
+        crate::game::commands::Subaction {
+            kind: crate::game::commands::SUBACTION_MOVE_POINTS,
+            data,
+            ..crate::game::commands::Subaction::default()
+        }
+    }
+
+    /// Part of `SubAction::Write` (0x00743C70). Keep the walk's own saved data between waypoints.
+    pub(crate) fn encode_points(&self, data: &mut crate::game::data_arrays::DataArrays, mode: i32) {
         data.set_int(2, mode);
         data.set_int(5, self.current as i32);
         data.set_int(6, self.ahead as i32);
@@ -261,11 +271,6 @@ impl MultiMove {
         data.set_vector(4, self.ahead_from);
         for (i, place) in self.places.iter().enumerate() {
             data.set_vector(PLACES_FIRST_VECTOR + i, *place);
-        }
-        crate::game::commands::Subaction {
-            kind: crate::game::commands::SUBACTION_MOVE_POINTS,
-            data,
-            ..crate::game::commands::Subaction::default()
         }
     }
 

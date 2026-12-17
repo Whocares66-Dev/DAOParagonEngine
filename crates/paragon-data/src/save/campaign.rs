@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::add_ins::{find_dir_ci, find_file_ci};
 use crate::tables::Tables;
+use paragon_core::game::Game;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use tracing::{info, warn};
@@ -11,8 +12,8 @@ pub const SINGLE_PLAYER_MODULE: &str = "single player";
 
 /// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads
 /// `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose
-/// `CCCreature::Load` reads the whole template), as a new game's hero has them, creation's reset makes them again and
-/// an import lays them under the saved hero. False where the template cannot be read.
+/// `CCCreature::Load` reads the whole template) for a new game or character creation reset.
+/// Returns false when the template cannot be read.
 ///
 /// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its
 /// template's appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276:
@@ -24,32 +25,39 @@ pub fn hero_template_script(
     template: &str,
     data: &dyn paragon_core::world::game::Data,
 ) -> bool {
-    let file = format!("{template}.utc");
-    if world.get(hero).is_none() {
+    let mut game = Game::bare(world);
+    game.tables = data;
+    if !read_hero_template(&mut game, install, hero, template) {
         return false;
     }
-    let Some(t) = data.object_template(&file) else {
+    paragon_core::world::creature::model_loaded::on_created(&mut game, hero);
+    for line in game.take_printed() {
+        info!("script: {line}");
+    }
+    true
+}
+
+/// CCCreature::Load calls OnCreated once at 0x006AC060, after any saved locals and appearance
+/// have replaced the template's. A saved or imported hero finishes in restore_hero.
+pub fn read_hero_template(game: &mut Game<'_>, install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
+    let file = paragon_core::world::area::creature_file(template);
+    let Some(object) = game.world.get_mut(hero) else {
         return false;
     };
+    let Some(t) = game.tables.object_template(&file) else {
+        return false;
+    };
+    template.clone_into(&mut object.resref);
     // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet, as
     // `CCCreature::Load` (0x006ABDC0) holds its loading word over the template's lists.
-    let mut f = paragon_core::scripting::delivery::functions(world);
-    f.game.tables = data;
     paragon_core::world::objects::create::load_creature_template(
-        &mut f.game,
+        game,
         hero,
         &file,
         t,
         paragon_core::game::abilities::giving::Acquisition::FromSave,
     );
-    lay_template_looks(f.game.world, install, hero, template, data);
-    // `CCCreature::Load`'s last step (`OnCreated` 0x006C2010, called through slot 0x1D8 at 0x006AC060), with its model
-    // loaded: its melee rings built (#589: a hero with none could never be struck in melee). A save's or an import's
-    // record laid over the hero after this ends its load again (world_restore.rs, `restore_hero`).
-    paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
-    for line in f.game.take_printed() {
-        info!("script: {line}");
-    }
+    lay_template_looks(game.world, install, hero, template, game.tables);
     true
 }
 
@@ -63,7 +71,7 @@ pub fn lay_template_looks(
     template: &str,
     data: &dyn paragon_core::world::game::Data,
 ) {
-    let Ok(bytes) = install.read(&format!("{template}.utc")) else {
+    let Ok(bytes) = install.read(&paragon_core::world::area::creature_file(template)) else {
         return;
     };
     let resolved = paragon_assets::Resolved::resolve(install, &bytes).ok();

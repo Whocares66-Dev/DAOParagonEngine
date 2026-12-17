@@ -13,11 +13,12 @@ pub fn swapped_mouse_code(code: u16, swapped: bool) -> u16 {
     }
 }
 
-/// A device's answer to the state query: a bool (0x00897420) or an int (0x00897430).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A device's answer to the state query: a button (0x00897420), an integer axis (0x00897430) or a stick axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Bool(bool),
     Int(i32),
+    Float(f32),
 }
 
 /// What is held down now, as the devices know it.
@@ -26,6 +27,10 @@ pub trait Pressed {
     fn key_down(&self, scancode: u16) -> bool;
     /// Whether the mouse button the engine numbers `code` is down ([`swapped_mouse_code`] already applied).
     fn button_down(&self, code: u16) -> bool;
+    /// A gamepad button or stick, if a pad is connected.
+    fn gamepad(&self, _code: u16) -> Option<Answer> {
+        None
+    }
 }
 
 /// The devices' state this frame, as the state query reads it.
@@ -87,7 +92,7 @@ impl<P: Pressed> Devices<'_, P> {
                 1 => Some(Answer::Int(self.cursor.1)),
                 _ => None,
             },
-            Device::Gamepad => None,
+            Device::Gamepad => self.pressed.gamepad(word.code()),
         }
     }
 
@@ -118,6 +123,7 @@ impl<P: Pressed> Devices<'_, P> {
     pub fn value(&self, word: InputWord) -> i32 {
         match self.state(word) {
             Some(Answer::Int(n)) => n,
+            Some(Answer::Float(f)) => f.to_bits() as i32,
             Some(Answer::Bool(b)) => b as i32,
             None => 0,
         }

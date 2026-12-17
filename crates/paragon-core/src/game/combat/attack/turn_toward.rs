@@ -42,7 +42,7 @@ pub enum TurnRun {
     Disabled,
 }
 
-/// One run of `CSSubActionHandler::TurnToward` (0x007A51F0), every caller's (the turn to an object 39, to a point 40,
+/// `CSSubActionHandler::TurnToward` (0x007A51F0) for all turns (to an object 39, to a point 40,
 /// to a facing 42): a `way` whose squared length is under 1e-6 is done at once (0x007A522A, the float at 0x00B21168);
 /// else the angle is |Wrap(ToAngle(normalize(way.x, way.y, 0)) - `facing`, -180, 180)| (0x004EE570, 0x004EDD70),
 /// `facing` the object's in the game's degrees. Within [`TURN_TOWARD_DONE`] it is done, on the first run (0x007A52D3)
@@ -50,7 +50,15 @@ pub enum TurnRun {
 /// creature whose effects' flags have bit 2 fails (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run,
 /// else it turns on, as does an angle that is not a number (the jump at 0x007A52F5 taken on unordered, the effects not
 /// asked). The run's turn step itself (0x007A534E, a creature not drawn) is the host's.
-pub fn turn_toward_run(world: &mut World, tables: &dyn Data, object: u32, way: Vec3, facing: f32) -> TurnRun {
+pub(crate) fn turn_toward(
+    world: &World,
+    tables: &dyn Data,
+    object: u32,
+    way: Vec3,
+    facing: f32,
+    begun: &mut bool,
+    step: impl FnOnce(bool, bool),
+) -> TurnRun {
     // 0x007A521F `FCOMP float [0x00b21168]`: the squared length below it.
     if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
@@ -63,7 +71,8 @@ pub fn turn_toward_run(world: &mut World, tables: &dyn Data, object: u32, way: V
         crate::math::angle::HALF_TURN,
     )
     .abs();
-    if angle <= TURN_TOWARD_DONE {
+    let done = angle <= TURN_TOWARD_DONE;
+    if done && !*begun {
         return TurnRun::Done;
     }
     // 0x007A52F5 (`TEST AH, 0x5; JP 0x007a5311`): the effects are asked only for an angle over the degree. An angle
@@ -72,7 +81,16 @@ pub fn turn_toward_run(world: &mut World, tables: &dyn Data, object: u32, way: V
     if angle > TURN_TOWARD_DONE && turn_disabled(world, tables, object) {
         return TurnRun::Disabled;
     }
-    TurnRun::Turning
+    // Even a completed turn takes its last step if it had started (0x007A53F8).
+    *begun = true;
+    step(crate::world::objects::scene::controller_drawn(world, object), done);
+    if done { TurnRun::Done } else { TurnRun::Turning }
+}
+
+/// First-run status for the command and attack contract tests.
+#[cfg(test)]
+pub(crate) fn turn_toward_run(world: &World, tables: &dyn Data, object: u32, way: Vec3, facing: f32) -> TurnRun {
+    turn_toward(world, tables, object, way, facing, &mut false, |_, _| {})
 }
 
 /// The point `CSSubActionHandler::TurnToObject` (sub-action 39, 0x007A69E0) turns the owner toward: the target's

@@ -32,8 +32,8 @@ pub(crate) struct CreatureEmitter {
     /// it (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body
     /// emitter's, attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance`
     /// 0x005B9520 on +0x870).
-    pub(super) feet: [Vec<VoiceId>; 2],
-    pub(super) foley: [Vec<VoiceId>; 2],
+    pub(super) feet: [Option<VoiceId>; 2],
+    pub(super) foley: [Option<VoiceId>; 2],
     /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
     pub(super) foley_flip: bool,
     /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle`
@@ -85,11 +85,8 @@ impl CreatureEmitter {
     /// is the voice leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are
     /// kept, and one that has ended is no longer in the mixer, so nothing reaches it.
     pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
-        for slot in &mut self.feet {
-            slot.retain(|&v| mixer.alive(v));
-        }
-        for slot in &mut self.foley {
-            slot.retain(|&v| mixer.alive(v));
+        for slot in self.feet.iter_mut().chain(&mut self.foley) {
+            slot.take_if(|id| !mixer.alive(*id));
         }
         self.attached.retain(|&(_, v)| mixer.alive(v));
         self.body.retain(|&v| mixer.alive(v));
@@ -320,10 +317,10 @@ pub(super) fn update_sound_emitters(
             );
             state.places = Some((body, weapon));
             for v in state.held_by_body() {
-                mixer.set_at(v, body);
+                mixer.place_event(v, body, None);
             }
             for &v in &state.weapon {
-                mixer.set_at(v, weapon);
+                mixer.place_event(v, weapon, None);
             }
         }
     }

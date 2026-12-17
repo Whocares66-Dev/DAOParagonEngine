@@ -618,6 +618,7 @@ fn the_conjure_is_the_start_clip_and_its_loops_or_the_commands_time() {
         Row { case: "a loop clip looped twice", start: 1.2, loop_clip: Some(0.8), loops: 2, time: -1.0, seconds: 2.8 },
         Row { case: "a loop clip looped no times: none", start: 1.2, loop_clip: Some(0.8), loops: 0, time: -1.0, seconds: 0.0 },
         Row { case: "no loop clip, the command's time", start: 1.2, loop_clip: None, loops: 2, time: 0.5, seconds: 1.7 },
+        Row { case: "round before truncating", start: 1.2, loop_clip: None, loops: 0, time: 0.7, seconds: 1.9 },
     ];
     for row in rows {
         let seconds = conjure_seconds(row.start, row.loop_clip, row.loops, row.time);

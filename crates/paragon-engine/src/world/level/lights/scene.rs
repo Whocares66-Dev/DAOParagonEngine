@@ -148,10 +148,6 @@ impl SceneLights {
         }
     }
 
-    pub(crate) fn figure_subset(&self, index: Option<usize>) -> Option<SubsetRef<'_>> {
-        self.manager.subset_of(index)
-    }
-
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
     /// `ChooseForMoving`) plus practical local fire/VFX lights (`LevelStatic` flickering flames and
     /// visible `LevelDynamic` VFX lights not already represented by a nearby figure-domain twin)

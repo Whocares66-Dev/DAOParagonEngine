@@ -61,7 +61,7 @@ pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
         .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
 }
 
-pub(super) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
+pub(crate) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
     use paragon_formats::gff4::{LIST, Type};
     use paragon_formats::gff4_writer::{FieldSpec, Writer};
 
@@ -87,7 +87,7 @@ pub(super) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
 
 /// Row 148 exits through 152, each of a state of its own, whose event 32 adds the killer's row (364, a node of the creature's own tree, 2 s) if it
 /// occurs in the chain.
-fn pose_install() -> paragon_assets::Index {
+pub(crate) fn pose_install() -> paragon_assets::Index {
     use crate::scripting::install_data::test_table;
     use paragon_formats::gda::Cell::{Int, Text};
     use paragon_formats::gff4::{LIST, Type};
@@ -102,11 +102,14 @@ fn pose_install() -> paragon_assets::Index {
         "test",
         "anim_base.gda",
         test_table(
-            &["ID", "AnimName", "TransitionTo", "State"],
+            &["ID", "AnimName", "TransitionTo", "State", "Replacement"],
             &[
-                &[Int(148), Text("fall".into()), Int(152), Int(2)],
-                &[Int(152), Text("rise".into()), Int(364), Int(3)],
-                &[Int(364), Text("die".into()), Int(0), Int(4)],
+                &[Int(100), Text("draw".into()), Int(0), Int(0), Int(0)],
+                &[Int(110), Text("draw_unarmed".into()), Int(0), Int(0), Int(0)],
+                &[Int(148), Text("fall".into()), Int(152), Int(2), Int(0)],
+                &[Int(149), Text("absent".into()), Int(0), Int(0), Int(152)],
+                &[Int(152), Text("rise".into()), Int(364), Int(3), Int(0)],
+                &[Int(364), Text("die".into()), Int(0), Int(4), Int(0)],
             ],
         ),
     );
@@ -120,13 +123,14 @@ fn pose_install() -> paragon_assets::Index {
         ],
     );
     let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
-    for (at, name) in tree.structs(root, 4021, 2).into_iter().zip(["rise", "die"]) {
+    let clips = [("rise", 1.0), ("die", 2.0), ("draw", 1.0), ("draw_unarmed", 1.0)];
+    for (at, (name, _)) in tree.structs(root, 4021, clips.len()).into_iter().zip(clips) {
         tree.string(at, 4024, name);
         tree.string(at, 4025, &format!("{name}.ani"));
         tree.u32(at, 4027, 1);
     }
     index.add_virtual_file("test", "pose.anb", tree.save());
-    for (name, seconds) in [("rise", 1.0), ("die", 2.0)] {
+    for (name, seconds) in clips {
         let mut clip = Writer::new("ANI", "V1.0");
         let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
         clip.f32(root, 4009, seconds);

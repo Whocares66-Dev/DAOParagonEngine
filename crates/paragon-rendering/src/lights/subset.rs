@@ -66,15 +66,6 @@ impl CutActorSubset {
     }
 }
 
-/// The subset index a figure carries: the one a cut set on its model (-1, no subset, is none), else the walk grid's
-/// under it (`LightSubsetOf` 0x004622C0 reads the model's index, which the creature's place or the cut wrote).
-pub fn light_subset_of(held: Option<i32>, under: impl FnOnce() -> Option<usize>) -> Option<usize> {
-    match held {
-        Some(index) => usize::try_from(index).ok(),
-        None => under(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,11 +127,18 @@ mod tests {
     /// 0x004622C0 reads the model subset. A cut's -1 explicitly suppresses the cell lookup.
     #[test]
     fn a_subset_a_cut_set_replaces_the_one_under_the_figure() {
-        assert_eq!(light_subset_of(None, || Some(5)), Some(5));
-        assert_eq!(light_subset_of(Some(2), || panic!("cut supplied a subset")), Some(2));
+        let mut manager = crate::lights::manager::LightManager::new(3);
+        assert_eq!(manager.light_subset_of(None, || Some(5)), Some(5));
         assert_eq!(
-            light_subset_of(Some(-1), || panic!("cut explicitly disabled the subset")),
+            manager.light_subset_of(Some(2), || panic!("cut supplied a subset")),
+            Some(2)
+        );
+        assert_eq!(
+            manager.light_subset_of(Some(-1), || panic!("cut explicitly disabled the subset")),
             None
         );
+        manager.begin_cut(false);
+        assert_eq!(manager.light_subset_of(None, || panic!("occlusion is off")), None);
+        assert_eq!(manager.light_subset_of(Some(2), || None), None);
     }
 }

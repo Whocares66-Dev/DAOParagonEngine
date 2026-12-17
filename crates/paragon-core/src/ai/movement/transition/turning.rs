@@ -25,7 +25,7 @@ const COMBAT_TURN_MOST_RATE: f32 = 3.0;
 /// 0x00A38ED0) times the double at 0x00AE7118 ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS), `FMUL` at
 /// 0x00A6B0A7) times [`TURN_DEGREES_PER_SECOND`] over `angle`, so that it lasts
 /// `angle` / 120 seconds, at most [`TURN_MOST_RATE`]; with the combat byte [`COMBAT_TURN_DEGREES_PER_SECOND`] and
-/// [`COMBAT_TURN_MOST_RATE`]. The product is the FPU's, rounded to a float only as it is stored; the cap takes the rate
+/// [`COMBAT_TURN_MOST_RATE`]. The cap takes the rate
 /// only where the most is below it (`FCOM`, `TEST AH, 5`, `JP` at 0x00A6B0B3..0x00A6B0BA), so a NaN rate is kept.
 pub fn turn_rate(length_ms: i32, angle: f32, combat: bool) -> f32 {
     let (base, most) = if combat {
@@ -33,8 +33,8 @@ pub fn turn_rate(length_ms: i32, angle: f32, combat: bool) -> f32 {
     } else {
         (TURN_DEGREES_PER_SECOND, TURN_MOST_RATE)
     };
-    let rate = f64::from(length_ms) * crate::ai::ai_slice::SECONDS_PER_MS * (f64::from(base) / f64::from(angle));
-    if f64::from(most) < rate { most } else { rate as f32 }
+    let rate = crate::ai::movement::ms_seconds(length_ms) * (base / angle);
+    if most < rate { most } else { rate }
 }
 
 /// A standing turn's clip as `EnterTurnInPlace` plays it: its play rate (`PlayTransition` 0x00A6A300) and the root
@@ -65,7 +65,7 @@ pub fn enter_turn_in_place(clip: &impl root_motion::GobClip, angle: f32, combat:
 /// turn, its end yaw within the float [`TOLERANCE`] either way (the floats at 0x00B59AB8 and 0x00B0F380, 0x00A6B10F to
 /// 0x00A6B131).
 pub fn turn_yaw_scale(angle: f32, end_yaw: f32) -> f32 {
-    if end_yaw.abs() > TOLERANCE as f32 {
+    if end_yaw.abs() > TOLERANCE {
         (angle / end_yaw).abs()
     } else {
         0.0
@@ -87,7 +87,7 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
         return orientation;
     }
     let angle = wrap_degrees(toward.to_angle() - orientation.to_angle(), -HALF_TURN, HALF_TURN);
-    if angle.abs() <= TOLERANCE as f32 {
+    if angle.abs() <= TOLERANCE {
         return orientation;
     }
     let step = crate::game_modes::staging::turn_step(angle, crate::ai::movement::ms_seconds(ms));

@@ -15,14 +15,13 @@ pub use appearance::{
 };
 pub(crate) use instance::within_tolerance;
 pub use instance::{
-    CreatureTemplateBytes, InstanceReactions, InstanceValues, creature_template_state, instance_state,
+    CreatureTemplateBytes, InstanceReactions, InstanceValues, creature_file, creature_template_state, instance_state,
     load_template_dialog, names, saved_placeable_rooms, template_name,
 };
 pub use load::{
     AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, AreaLoadStep, AreaLoadSteps,
     DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME, MODULE_GETCHARSTAGE, MODULE_LOAD, MODULE_START,
-    SAVED_LOAD_STEP, area_load_special_event, area_load_steps, default_char_stage_names, enter_area, module_events_due,
-    send_module_events,
+    SAVED_LOAD_STEP, area_load_special_event, area_load_steps, enter_area, module_events_due, send_module_events,
 };
 pub(crate) use load::{area_load_drained, area_load_finish};
 pub use placed_objects::{

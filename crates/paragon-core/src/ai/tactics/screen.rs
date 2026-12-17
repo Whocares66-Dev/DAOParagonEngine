@@ -91,6 +91,7 @@ pub fn set_attribute(world: &mut World, creature: u32, rest: &[&str], value: &st
     let Some(t) = PartyTactics::of_mut(world, creature) else {
         return false;
     };
+    // The movie's Number is a double. A float would drop bits of integer tactic IDs above 2^24.
     let int = || value.trim().parse::<f64>().map_or(0, |v| v as i32);
     let unsigned = || crate::game::combat::read_unsigned(&mut { value });
     match rest {

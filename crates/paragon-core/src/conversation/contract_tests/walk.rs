@@ -5,7 +5,6 @@
 use super::*;
 use crate::conversation::globals::ConversationGlobals;
 use crate::conversation::line_rules::{Spoken, first_available, passed_over, run_action, switch};
-use crate::conversation::walk::{Answer, advance};
 
 /// Fixture: the conversation's owner where the test needs no object for it.
 const OWNER: u32 = 7;
@@ -147,20 +146,6 @@ fn taking(reply: FileLine) -> Vec<Option<FileLine>> {
     vec![Some(n(&[1])), Some(FileLine { player: true, ..reply })]
 }
 
-/// `Advance` from line 0 of `lines` by `answer`, the walk fresh: the NPC line it goes on to, and what the walk
-/// recorded.
-fn walk_on(
-    world: &mut World,
-    log: &mut Log,
-    owner: u32,
-    lines: &[Option<FileLine>],
-    answer: Answer,
-) -> (Option<u32>, Spoken) {
-    let mut said = Spoken::default();
-    let next = advance(world, log, owner, lines, &mut said, 0, answer);
-    (next, said)
-}
-
 /// A line with these switches.
 fn switching(switches: &[(&str, i32)]) -> FileLine {
     FileLine {
@@ -196,7 +181,7 @@ fn a_failed_shown_line_keeps_its_record_and_the_previous_lines_replies() {
     let mut conversation = Conversation::open(s.library.open("talk").unwrap(), s.owner, OBJECT_INVALID);
     let mut screen = Screen::default();
     s.with(|_, barks, talk| {
-        assert!(conversation.start(talk, barks));
+        assert!(conversation.start(talk, barks, StartAt::FirstAvailable));
         assert_eq!(
             conversation.play_start_line(talk, Some(&mut screen), barks),
             Played::GoesOn

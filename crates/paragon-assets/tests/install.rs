@@ -441,7 +441,6 @@ fn the_wisps_crust_effect() {
 
     // apr_base's Cn_WISPa gives Crust_Effect 3006, "Wisp Crust" (DAOLib's dev/EFFECTS.md).
     let row = index.effect_row(3006).expect("row 3006");
-    assert_eq!(row.model, "fxc_wisp_c");
     assert_eq!(row.tree, "fxc_wisp_c");
     assert_eq!(row.kind, "D");
     assert!(row.crust);
@@ -554,7 +553,7 @@ fn the_towers_rooms_by_the_ray_down() {
     for x in -40..40 {
         for y in -40..40 {
             let at = [x as f32 * 2.0, y as f32 * 2.0, 0.0];
-            if let Some(room) = scene.room_at(at) {
+            if let Some(room) = scene.first_room_hit(at) {
                 assert!(ids.contains(&room), "room {room} is not in the layout's list {ids:?}");
                 // The same ray, every hit: the first with a room is the answer.
                 let hits = scene.cast_all([at[0], at[1], at[2] + 2.0], [at[0], at[1], -1000.0], 0x20, 64);

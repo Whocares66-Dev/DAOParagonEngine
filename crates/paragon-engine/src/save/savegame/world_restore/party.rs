@@ -1,5 +1,5 @@
 use paragon_core::world::World;
-use paragon_data::save::savegame::world_restore::{restore_hero, restore_inventory, restore_plots};
+use paragon_data::save::savegame::world_restore::{CreatureLoad, restore_hero, restore_inventory, restore_plots};
 use paragon_formats::save::Save;
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
@@ -27,7 +27,9 @@ pub fn import_hero(
         // The record's template (`CreateHero` 0x0069D910 with the record), empty included.
         let template =
             paragon_core::game::party::player::hero_template(Some(hero_rec.template.as_deref().unwrap_or("")));
-        if !crate::scripting::hero_template_script(w, install, hero, &template) {
+        if !crate::scripting::install_data::with_install_data(w, install, |f| {
+            paragon_data::save::campaign::read_hero_template(&mut f.game, install, hero, &template)
+        }) {
             return false;
         }
         // Replace any prior chargen/imported head morph with the imported save's morph
@@ -36,7 +38,7 @@ pub fn import_hero(
             .get_resource_or_init::<crate::creature::character::HeroMorphs>()
             .embed_morph(hero_rec.morph.clone());
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
-            restore_hero(f, hero, hero_rec);
+            restore_hero(f, hero, hero_rec, CreatureLoad::HeroImport);
         });
         true
     };

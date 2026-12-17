@@ -46,13 +46,10 @@ pub fn played(
     blend: f32,
     fourth: bool,
 ) -> Option<Played> {
-    let replacement = super::rows::get_anim_replacement(tables, row & 0xffff);
-    let has = [row, replacement].map(|r| tables.has_animation(world, object, r).unwrap_or(true));
-    let step = tables.animation_step_length(world, object, row);
     let animation = Animation {
         base: true,
-        has: &|r| (r == row && has[0]) || (r == replacement && has[1]),
-        step_ms: &|_| step,
+        has: &|world, r| tables.has_animation(world, object, r).unwrap_or(true),
+        step_ms: &|world, r| tables.animation_step_length(world, object, r),
     };
     let played = play(world, tables, object, row, speed, blend, &animation);
     if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
@@ -151,14 +148,55 @@ pub struct Played {
     pub restart: bool,
 }
 
+/// Part of `CCObject::Play` (0x0069B3D0): the blend code at 0x0069B413 and step length at 0x0069B416.
+fn play_blend(blend: f32, step_ms: impl FnOnce() -> i32) -> f32 {
+    if blend <= crate::game::performing::BLEND_CODE_FIFTH {
+        // The rate is the double 0x00AEBC00 (1000.0) over the fade's milliseconds.
+        1000.0 / crate::game::performing::blend_length(step_ms(), blend) as f32
+    } else {
+        blend
+    }
+}
+
+fn play_speed(row: i32, speed: f32, draw: impl FnOnce() -> u32) -> f32 {
+    if row != PAUSE {
+        return speed;
+    }
+    // The draw at 0x0069B478 over 100.0 (the double 0x00AED110), less the offset, stored as a float
+    // (0x0069B499) before the speed is added: each step a float's by the game thread's 24-bit x87.
+    let share = (draw() % PAUSE_SPEED_DRAWS) as f32 / 100.0;
+    speed + (share - PAUSE_SPEED_OFFSET)
+}
+
+/// The animation base's share of [`played`] for a figure with no world object (a stage clone or a paperdoll).
+/// The host has found the row's clip. Its blend, pause speed and replay rule are the same as a creature's.
+/// There is no object to notify, move or untie. A headless player with no random stream keeps the supplied speed.
+pub fn play_body(
+    rows: &mut super::playing::PlayingRows,
+    data: Option<&dyn Data>,
+    row: i32,
+    speed: f32,
+    blend: f32,
+    step_ms: i32,
+    random: Option<&mut crate::random::Randoms>,
+) -> Played {
+    Played {
+        object: crate::scripting::value::OBJECT_INVALID,
+        row,
+        speed: random.map_or(speed, |random| play_speed(row, speed, || random.crt_rand())),
+        blend: play_blend(blend, || step_ms),
+        restart: rows.play(row, data),
+    }
+}
+
 /// What a creature's animation set answers a play call.
 pub struct Animation<'a> {
     /// The object has an animation base (+0x154).
     pub base: bool,
     /// `CCCreature::HasAnimation` (0x00694E70) of a row.
-    pub has: &'a dyn Fn(i32) -> bool,
+    pub has: &'a dyn Fn(&World, i32) -> bool,
     /// `CCCreature::AnimationStepLength` (0x006957A0) of a row, in ms, asked where the blend is a code.
-    pub step_ms: &'a dyn Fn(i32) -> i32,
+    pub step_ms: &'a dyn Fn(&World, i32) -> i32,
 }
 
 /// `CCObject::Play` (0x0069B3D0) of `row` on `object` at `speed` and `blend` (a blend at or under -2.0 is a code: the
@@ -180,13 +218,7 @@ pub fn play(
 ) -> Option<Played> {
     let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
     'object: {
-        let mut blend = blend;
-        // The float 0x00AFF63C is -2.0 (0x0069B413); the fade is made from the step length at 0x0069B416.
-        if blend <= -2.0 {
-            let fade = crate::game::performing::blend_length((animation.step_ms)(row), blend);
-            // The rate is the double 0x00AEBC00 (1000.0) over the fade's milliseconds.
-            blend = 1000.0 / fade as f32;
-        }
+        let blend = play_blend(blend, || (animation.step_ms)(world, row));
         if is_request_row(data, row) {
             // `CCObject::IsAnimationLooping` (0x00695390), which `Play` asks of a request row: the model's tree before
             // the table's Type bit.
@@ -196,25 +228,15 @@ pub fn play(
             }
             break 'object None;
         }
-        let mut played = None;
-        if (animation.has)(row) {
-            if animation.base {
-                let mut speed = speed;
-                if row == PAUSE {
-                    // The draw at 0x0069B478 over 100.0 (the double 0x00AED110), less the offset, stored as a float
-                    // (0x0069B499) before the speed is added: each step a float's by the game thread's 24-bit x87
-                    // (device flags 0x00865610, see [`crate::ai::ai_slice::ms_of`]).
-                    let share = (world.random_mut().crt_rand() % PAUSE_SPEED_DRAWS) as f32 / 100.0;
-                    speed += share - PAUSE_SPEED_OFFSET;
-                }
-                played = Some(play_on_anim_base(world, data, object, row, speed, blend));
-            }
+        let shown = super::rows::play_target(data, row, creature, |r| (animation.has)(world, r))?;
+        let played = if shown != row {
+            Some(play_on_anim_base(world, data, object, shown, speed, blend))
+        } else if animation.base {
+            let speed = play_speed(row, speed, || world.random_mut().crt_rand());
+            Some(play_on_anim_base(world, data, object, row, speed, blend))
         } else {
-            let Some(shown) = super::rows::play_target(data, row, creature, animation.has) else {
-                break 'object None;
-            };
-            played = Some(play_on_anim_base(world, data, object, shown, speed, blend));
-        }
+            None
+        };
         // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at
         // 0x006A53DB).
         if creature && let Some(look) = world.look_at(object) {

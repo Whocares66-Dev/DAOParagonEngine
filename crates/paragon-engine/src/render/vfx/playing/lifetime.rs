@@ -82,22 +82,23 @@ impl VisualEffect {
         self.phase_start_pending = true;
         self.weight = 0.0;
     }
-}
 
-/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update (core's `EffectLife::advance`).
-#[cfg(any(feature = "gui", test))]
-pub(crate) fn advance_phase(effect: &mut VisualEffect) {
-    let change = effect.life.advance();
-    effect.enter(change);
-}
+    /// Release the picker clone's crust. Opening poses immediately skip the first phase (0x0076545C).
+    /// Core's EffectLife owns both transitions and whether a playing effect can be started again.
+    #[cfg(any(feature = "gui", test))]
+    pub(crate) fn release_held(&mut self, immediate: bool) {
+        if let Some(change) = self.life.start_held() {
+            self.enter(change);
+        }
+        if immediate {
+            self.advance_playback();
+        }
+    }
 
-/// `VfxManager::StartHeldEffect` (0x0079D810, core's `EffectLife::start_held`). The mode 2 the exe writes to an effect
-/// whose load has not finished (0x0079D83A) has no case here: an effect is placed whole as it is made, so its maker
-/// starts it then (`picker_stage`'s crust).
-#[cfg(any(feature = "gui", test))]
-pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
-    if let Some(change) = effect.life.start_held() {
-        effect.enter(change);
+    #[cfg(any(feature = "gui", test))]
+    pub(super) fn advance_playback(&mut self) {
+        let change = self.life.advance();
+        self.enter(change);
     }
 }
 
@@ -120,20 +121,15 @@ pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualE
 /// A burst event's arming: the emitters core's `trigger_emitter_burst` (0x00549800) picks by their emit type and their
 /// item's name are armed (their +0x410).
 fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) -> bool {
-    let items = &asset.effect.items;
+    use paragon_core::rendering::visual_effect::clip::trigger_emitter_burst;
+    let unarmed = emitters.iter_mut().filter(|sim| !sim.is_armed()).filter_map(|sim| {
+        let item = &asset.effect.items[sim.item()];
+        Some((sim, (item.emitter.as_ref()?.kind, item.name.as_str())))
+    });
     let mut armed = false;
-    for sim in emitters {
-        let item = &items[sim.item()];
-        if !sim.is_armed()
-            && item
-                .emitter
-                .as_ref()
-                .is_some_and(|e| e.kind == paragon_core::rendering::visual_effect::clip::BURST_EMIT_TYPE)
-            && (name.is_empty() || item.name.eq_ignore_ascii_case(name))
-        {
-            sim.arm_burst();
-            armed = true;
-        }
+    for sim in trigger_emitter_burst(unarmed, name) {
+        sim.arm_burst();
+        armed = true;
     }
     armed
 }

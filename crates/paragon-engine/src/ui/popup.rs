@@ -49,7 +49,7 @@ use crate::ui::gui::dispatch::Cx;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::panels::popup::{
-    OWNER_ARG, POPUPS_TABLE, PendingShown, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message,
+    OWNER_ARG, POPUPS_TABLE, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message,
     script_dialog_result, show_popup_buttons, show_popup_layer, shows_pending,
 };
 use paragon_data::tables::Tables;
@@ -70,11 +70,7 @@ pub(crate) fn show(
     if interface.popup_pending.is_none() || !shows_pending(mode) {
         return;
     }
-    let Some(PendingShown {
-        shown: p,
-        switch_to_gui,
-    }) = interface.show_pending_dialog_box(mode)
-    else {
+    let Some(p) = interface.show_pending_dialog_box(&mut t, mode) else {
         return;
     };
     let text = |id: i32| {
@@ -83,11 +79,6 @@ pub(crate) fn show(
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
-    t.popup = true;
-    // The GUI mode's screen the popup layer, shown alone (`GameModeGUI::SetScreen(0x1E)` at 0x0060BAD9).
-    if switch_to_gui {
-        t.show_popup_layer_alone();
-    }
     // A script's box has the row's four labels, each column's, and a callback for each, numbered by its column (1 to
     // 4); the layer counts the labels up to the first without text (0x00709280). A box the engine builds itself
     // (`PopupData`) has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
@@ -164,7 +155,8 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
 }
 
 /// `GUI::GUIPopupLayer::HandleMessage_ScriptDialogResultMessage` (0x007098C0): EVENT_TYPE_POPUP_RESULT made from the
-/// message and the layer's input text (+0x108, `GUIPopupLayer.InputText`) and run on the module at once
+/// message by `paragon_core::game_modes::screens::popup_result` with the layer's input text (+0x108,
+/// `GUIPopupLayer.InputText`) and run on the module at once
 /// (`AIMaster::DeliverNow` 0x0064AD80 at 0x00709996), then the box closed (`DialogBoxClosedMessage` to the GUI system,
 /// 0x007099CA). Without a module (0x007098F8) nothing: no event, the box left up. `deliver_now` runs the event on the
 /// module inside the call (the host's `event_now` with the install's scripts and data). The box is still up (+0x1FA)
@@ -178,24 +170,18 @@ pub(crate) fn handle_message_script_dialog_result_message(
     owner: Option<i64>,
     deliver_now: impl FnOnce(&mut paragon_core::world::World, u32, paragon_core::scripting::events::EventData),
 ) -> bool {
-    let input = tree
-        .0
-        .lock()
-        .unwrap()
-        .written
-        .get("GUIPopupLayer.InputText")
-        .cloned()
-        .unwrap_or_default();
-    let owner = owner
-        .and_then(|o| u32::try_from(o).ok())
-        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    // The callback writes the full 32-bit ObjectId as signed decimal (%d), including -1 for OBJECT_INVALID.
+    let owner = owner.map_or(paragon_core::scripting::value::OBJECT_INVALID, |o| o as u32);
     info!("gui: popup row {kind}: button {button} (owner {owner})");
-    let Some(e) = paragon_core::game_modes::screens::popup_result(world, owner, kind as i32, button as i32, &input)
-    else {
+    let result = {
+        let tree = tree.lock();
+        let input = tree.written.get("GUIPopupLayer.InputText").map_or("", String::as_str);
+        paragon_core::game_modes::screens::popup_result(world, owner, kind as i32, button as i32, input)
+    };
+    let Some((module, e)) = result else {
         warn!("gui: popup result with no module: nothing done");
         return false;
     };
-    let module = world.module();
     // The event runs before the close clears the box up (+0x1FA): with it up, a box the event's scripts ask for is
     // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4).
     deliver_now(world, module, e);
@@ -225,7 +211,8 @@ mod tests {
         {
             let mut t = tree.lock();
             t.popup = true;
-            t.show_popup_layer_alone();
+            t.full_screens
+                .show_only(paragon_core::gui::full_screen::Screen::PopupLayer);
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
         }
         let mut w = World::default();
@@ -262,7 +249,10 @@ mod tests {
         let module = world.module();
         let d = press(&tree, &mut world, 1, 1, Some(-1));
         assert_eq!(d.len(), 1);
-        assert_eq!((d[0].0, d[0].1.kind, d[0].1.target), (module, POPUP_RESULT, module));
+        assert_eq!(
+            (d[0].0, d[0].1.kind, d[0].1.target),
+            (module, POPUP_RESULT, OBJECT_INVALID)
+        );
     }
 
     /// 0x0070990E..0x00709934: the creator is the controlled creature (CCPlayer+0x5C), not the hero.
@@ -291,6 +281,16 @@ mod tests {
         );
         let d = press(&tree, &mut world, 1, 1, Some(-1));
         assert_eq!(d[0].1.data.objects(), vec![OBJECT_INVALID]);
+    }
+
+    #[test]
+    fn script_dialog_callback_preserves_the_owner_high_bit() {
+        let (tree, mut world, _) = boxed("");
+        let owner = 0x8000_0123;
+        let (_, callbacks) = show_popup_buttons(3, owner, |_| String::new());
+        let args = script_dialog_result(&callbacks[0]).unwrap();
+        let delivery = press(&tree, &mut world, args[0], args[1], Some(args[OWNER_ARG]));
+        assert_eq!(delivery[0].1.data.objects(), [owner]);
     }
 
     /// 0x00709996: the event is delivered inside the handler (DeliverNow), once.

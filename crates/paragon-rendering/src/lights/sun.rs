@@ -15,7 +15,7 @@
 //! - otherwise as they last fell: straight down at the start.
 
 use paragon_math::math::Vec3;
-use paragon_math::math::vec4::{Vec4, normalize_w};
+use paragon_math::math::vec4::Vec4;
 
 /// What a terrain layout holds of its sun (`IAreaLayout` +0xB4 to +0xF0).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,9 +69,6 @@ pub const NO_SUN_COLOUR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// The way the shadows fall before anything sets it: straight down (the manager's constructor, 0x00464CF8).
 pub const STRAIGHT_DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
 
-/// The w that makes a room's dynamic shadow vector a place (`CMP` against 1.0 at 0x004623E8).
-const PLACE_W: f32 = 1.0;
-
 /// `GetSun` (0x004625D0): the sun the layout gives, a room level's falling along `shadow`.
 pub fn sun_of(layout: &SceneLayout, shadow: Vec3) -> Sun {
     match *layout {
@@ -96,25 +93,6 @@ pub fn sun_of(layout: &SceneLayout, shadow: Vec3) -> Sun {
     }
 }
 
-/// `PrepareFrame` (0x00462360), its direction: the way the shadows fall this frame, from the last (`was`), the layout,
-/// the focus room's dynamic shadow and the player's position.
-pub fn shadow_direction(was: Vec3, layout: &SceneLayout, focus: Option<DynShadow>, player: Vec3) -> Vec3 {
-    match (layout, focus) {
-        (SceneLayout::Terrain(sun), _) => sun.direction,
-        (SceneLayout::Rooms, Some(DynShadow { enabled: true, vector })) if vector[3] == PLACE_W => {
-            // `NormalizedXYZ` (0x00462060) of the player less the place, both w 1: the four-lane length counts the w,
-            // so the way is not unit (the shadow maps make it so, `SetLightDirection` 0x00452A90).
-            let way = player - Vec3::new(vector[0], vector[1], vector[2]);
-            way * (1.0 / (way.length_squared() + 1.0).sqrt())
-        }
-        (SceneLayout::Rooms, Some(DynShadow { enabled: true, vector })) => {
-            let [x, y, z, _] = normalize_w(vector);
-            Vec3::new(x, y, z)
-        }
-        _ => was,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,19 +111,12 @@ mod tests {
     #[test]
     fn a_rooms_vector_is_put_over_its_w_and_a_place_on_the_player_gives_no_way() {
         let vector = |vector| Some(DynShadow { enabled: true, vector });
-        let rooms = SceneLayout::Rooms;
-        assert_eq!(
-            shadow_direction(STRAIGHT_DOWN, &rooms, vector([0.0, 0.0, -4.0, 2.0]), Vec3::ZERO),
-            Vec3::new(0.0, 0.0, -2.0)
-        );
-        assert_eq!(
-            shadow_direction(
-                STRAIGHT_DOWN,
-                &rooms,
-                vector([1.0, 2.0, 3.0, 1.0]),
-                Vec3::new(1.0, 2.0, 3.0)
-            ),
-            Vec3::ZERO
-        );
+        let mut manager = crate::lights::manager::LightManager::new(3);
+        manager.set_layout(SceneLayout::Rooms, Default::default(), vec![]);
+        manager.prepare_frame(vector([0.0, 0.0, -4.0, 2.0]));
+        assert_eq!(manager.shadow_direction(), Vec3::new(0.0, 0.0, -2.0));
+        manager.set_player_position(Vec3::new(1.0, 2.0, 3.0));
+        manager.prepare_frame(vector([1.0, 2.0, 3.0, 1.0]));
+        assert_eq!(manager.shadow_direction(), Vec3::ZERO);
     }
 }

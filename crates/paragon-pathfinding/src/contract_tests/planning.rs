@@ -334,7 +334,9 @@ fn a_coarse_route_is_the_weighted_a_stars() {
         |_| 0.0,
     );
     assert_eq!(summed, Some(vec![s, g]), "S, A, B, G costs 3: the direct 2.5");
-    let widened = astar(
+    // HeapSiftUp calls IsWorse at 0x00A52C58. Both bounds (0x00A52360, 0x00A5237A) round to f at this
+    // magnitude. The strict tests at 0x00A52383 and 0x00A52390 skip the g comparison, so A stays on top.
+    let large_tie = astar(
         (s, g),
         |n| if n == s { vec![a, b] } else { vec![g] },
         |x, y| match (x, y) {
@@ -345,9 +347,9 @@ fn a_coarse_route_is_the_weighted_a_stars() {
         |n| if n == a { 50000.0 } else { 0.0 },
     );
     assert_eq!(
-        widened,
-        Some(vec![s, b, g]),
-        "A's f 60000.00390625 as a float ties B's: the larger g, B's"
+        large_tie,
+        Some(vec![s, a, g]),
+        "at f = 60000.00390625 the tolerance rounds away and A was pushed first"
     );
     let tied = astar(
         (s, g),

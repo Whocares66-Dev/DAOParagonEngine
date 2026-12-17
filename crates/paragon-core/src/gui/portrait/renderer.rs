@@ -119,7 +119,8 @@ pub struct RefreshClone<T> {
 /// - The clone is posed only where the creature's appearance type (+0x58, `appearance`) is its original one (+0x5A,
 ///   `original`; `CMP CX, AX` at 0x007F45F0) and it is a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x007F45FF,
 ///   `humanoid`); the clip is then [`expression_clip`] of its `gender` (0x007F4612-0x007F4623), played from its start
-///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681, [`Pose::expression`];
+///   (slot +0xB0 at 0x007F464E) and pinned at the record's expression time (+0x7C at 0x007F4681,
+///   [`super::Pose::expression`];
 ///   `AnimBase::SetAnimationTimeById` 0x00A5C980). A creature changed into another shape, or no humanoid, is given no
 ///   clip.
 ///

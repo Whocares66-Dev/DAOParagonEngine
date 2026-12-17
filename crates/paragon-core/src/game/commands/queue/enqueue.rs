@@ -52,19 +52,6 @@ impl World {
     }
 }
 
-/// `ClearAllCommands(hard, 0)` (0x0073C930; DAOLib dev/TURN_BASED.md, "A soft
-/// ClearAllCommands mid-swing"): the queued commands not static freed, with no
-/// COMMAND_COMPLETE; the command under way cleared (`ClearCurrentCommand(-2, 0, hard, 0)`,
-/// 0x0073C730: COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED) unless static, and, a
-/// soft clear, only where its running step is interruptible (`interruptible`) or there is none, a finished command's
-/// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
-/// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
-/// Whether there was anything to clear ([`World::clear_all_commands_with`]).
-pub(crate) fn clear(game: &mut Game<'_>, object: u32, hard: bool) -> bool {
-    let tables = game.tables;
-    game.world.clear_all_commands_with(tables, object, hard, false)
-}
-
 /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):
 /// AddCommand's nOverrideAddBehavior unless it is exactly -1 (WR_AddCommand passes -1, its
 /// default, so the table's; any other value, a negative one too, is the behaviour, and one
@@ -108,7 +95,7 @@ fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, 
         }),
         _ => return,
     };
-    clear(game, object, hard);
+    game.world.clear_all_commands_with(game.tables, object, hard, false);
 }
 
 /// EVENT_TYPE_PLAYER_COMMAND_ADDED (94, `0073cd94 MOV dword ptr [EAX+0x20],0x5e`) for a player's command of `kind`:
@@ -119,7 +106,8 @@ fn player_command_event(object: u32, kind: i32) -> crate::scripting::events::Eve
 
 /// A command queued at the front with an add behaviour given, as the engine's own `QueueNewCommand` does it
 /// (`0x0073D000`, then `QueueCommand` `0x0073CD10`): the behaviour's clear first, by the same `ClearAllCommands` the
-/// scripts' commands go through ([`clear`]: soft 1, hard 2; static commands stay), then the command in front. The
+/// scripts' commands go through ([`World::clear_all_commands_with`]: soft 1, hard 2; static commands stay), then the
+/// command in front. The
 /// evade's (`0x0073D150`: front, not static, override 2) is one. With no game data an override of -1 reads no row (0,
 /// nothing cleared); a caller whose exe passes -1 queues through [`queue_new_command`] with the data. False where there
 /// is no such object.
@@ -176,7 +164,7 @@ impl crate::world::game::Data for CommandsGda {
 }
 
 /// `CCObject::QueueNewCommand` (0x0073D000): the command made new, with a new id (`player_issued` its fifth argument),
-/// and handed to [`queue_command`]. False where there is no such object.
+/// and handed to [`enqueue`]. False where there is no such object.
 pub fn queue_new_command(
     game: &mut Game<'_>,
     object: u32,

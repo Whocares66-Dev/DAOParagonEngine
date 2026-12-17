@@ -26,7 +26,7 @@ const STEP_MAX: i32 = 90;
 /// The fan's reach on either side, in degrees (the loop runs while the running offset is at most 170).
 const FAN: i32 = 170;
 /// The divisor's factor on `away` (0x00B211A0).
-const ARC: f64 = 1.26;
+const ARC: f32 = 1.26;
 /// A mover on the target's own spot has no direction: it takes a random one (0x00B21168).
 const SAME_SPOT: f32 = 1e-6;
 
@@ -34,8 +34,13 @@ const SAME_SPOT: f32 = 1e-6;
 /// the quotient cut toward zero by `_ftol2_sse` (0x008E34F0), whose answer for one past the 32-bit range (a script's
 /// `away` near 0) is 0x80000000, so that the step is then the least (0x007A55CB), not the most.
 pub(crate) fn fan_step(space: f32, away: f32) -> i32 {
-    // `away` times 1.26 kept as a double (`FSTP double` at 0x007A558C), the space times 360.0 divided by it.
-    let v = crate::gui::panels::messages::int(f64::from(space) * 360.0 / (f64::from(away) * ARC));
+    let quotient = space * 360.0 / (away * ARC);
+    // CVTTSD2SI overflows at 2^31. Negative overflow and NaN also map to the minimum step.
+    let v = if quotient < -(i32::MIN as f32) {
+        quotient as i32
+    } else {
+        i32::MIN
+    };
     v.clamp(STEP_MIN, STEP_MAX)
 }
 
@@ -46,7 +51,7 @@ pub(crate) fn fan_step(space: f32, away: f32) -> i32 {
 ///
 /// Left: the compare at 0x007A54B7 takes an unordered squared offset to the spin too (`TEST AH, 0x41`); a place that is
 /// not a number is none the game gives a creature, so only the ordered compare is here.
-pub(crate) fn flee_goal(
+pub(crate) fn choose_away_goal(
     mover: Vec2,
     target: Vec2,
     away: f32,
@@ -54,11 +59,10 @@ pub(crate) fn flee_goal(
     random: &mut dyn FnMut(i32) -> i32,
     free: &dyn Fn(Vec2, bool) -> bool,
     direct: &dyn Fn(Vec2) -> bool,
-) -> Option<Vec2> {
+    ground: &dyn Fn(Vec2) -> f32,
+) -> Option<Vec3> {
     let (dx, dy) = (mover.x - target.x, mover.y - target.y);
-    // The squares summed on the x87 stack and stored as a float once (0x007A5483..0x007A54AF), then compared
-    // (0x007A54B7).
-    let squared = (f64::from(dx) * f64::from(dx) + f64::from(dy) * f64::from(dy)) as f32;
+    let squared = dx * dx + dy * dy;
     let spin = if squared <= SAME_SPOT { random(720) - 360 } else { 0 };
     // `Vector3::Normalized` (0x00451A30, called at 0x007A551F) of (dx, dy, 0): (1, 0, 0) for a squared length of 1e-6
     // or less.
@@ -69,7 +73,7 @@ pub(crate) fn flee_goal(
     let at = |degrees: i32| {
         // The whole degrees times the double at 0x00AF14C0 (`FILD`, `FMUL` at 0x007A56C8 and 0x007A5818), the direction
         // turned about `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at 0x007A56E0 and 0x007A5830).
-        let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+        let radians = degrees as f32 * RADIANS_PER_DEGREE;
         target + dir.extend(0.0).rotate_about_axis(Vec3::Z, radians).xy() * away
     };
     let mut fallback: Option<Vec2> = None;
@@ -86,35 +90,22 @@ pub(crate) fn flee_goal(
         fallback.get_or_insert(p);
         None
     };
+    // Ground only the winning point (CCArea::GroundHeight at 0x007A595D).
+    let grounded = |p: Vec2| p.extend(ground(p));
     while offset <= FAN {
         if let Some(p) = try_point(at(plus), &mut fallback) {
-            return Some(p);
+            return Some(grounded(p));
         }
         if offset > 5
             && let Some(p) = try_point(at(minus), &mut fallback)
         {
-            return Some(p);
+            return Some(grounded(p));
         }
         plus += step;
         minus -= step;
         offset += step;
     }
-    fallback
-}
-
-/// `CSSubActionHandler::ChooseAwayGoal` (0x007A5450) whole: [`flee_goal`]'s point with its z the area's ground height
-/// there (`CCArea::GroundHeight` 0x00685430 at 0x007A595D, `ground` here), or None (the answer 0) with no goal written.
-pub(crate) fn choose_away_goal(
-    mover: Vec2,
-    target: Vec2,
-    away: f32,
-    space: f32,
-    random: &mut dyn FnMut(i32) -> i32,
-    free: &dyn Fn(Vec2, bool) -> bool,
-    direct: &dyn Fn(Vec2) -> bool,
-    ground: &dyn Fn(Vec2) -> f32,
-) -> Option<Vec3> {
-    flee_goal(mover, target, away, space, random, free, direct).map(|g| g.extend(ground(g)))
+    fallback.map(grounded)
 }
 
 #[cfg(test)]
@@ -158,13 +149,23 @@ mod tests {
         assert!(!grounded.get());
     }
 
-    /// [`flee_goal`] of a mover 3 m east of a target at the origin, 13 m away, a space of 0.6.
+    /// [`choose_away_goal`] of a mover 3 m east of a target at the origin, 13 m away, a space of 0.6.
     fn east(
         random: &mut dyn FnMut(i32) -> i32,
         free: &dyn Fn(Vec2, bool) -> bool,
         direct: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        flee_goal(Vec2::new(3.0, 0.0), Vec2::ZERO, 13.0, 0.6, random, free, direct)
+        choose_away_goal(
+            Vec2::new(3.0, 0.0),
+            Vec2::ZERO,
+            13.0,
+            0.6,
+            random,
+            free,
+            direct,
+            &|_| 0.0,
+        )
+        .map(Vec3::xy)
     }
 
     /// ChooseAwayGoal (0x007A5450) clamps the truncated angle to 10..90 degrees.
@@ -225,7 +226,7 @@ mod tests {
             draws.push(n);
             n / 2 // spin 0, jitter 0
         };
-        let goal = flee_goal(
+        let goal = choose_away_goal(
             Vec2::new(0.0, 0.0009),
             target,
             5.0,
@@ -233,6 +234,7 @@ mod tests {
             &mut rng,
             &|_, _| true,
             &|_| true,
+            &|_| 0.0,
         )
         .unwrap();
         assert_eq!(draws, [720, 20]);
@@ -245,7 +247,7 @@ mod tests {
             calls += 1;
             if n == 720 { 540 } else { 10 }
         };
-        let on_the_spot = flee_goal(
+        let on_the_spot = choose_away_goal(
             Vec2::new(1.0, 1.0),
             Vec2::new(1.0, 1.0),
             5.0,
@@ -253,6 +255,7 @@ mod tests {
             &mut rng,
             &|_, _| true,
             &|_| true,
+            &|_| 0.0,
         );
         assert!(on_the_spot.is_some());
         assert_eq!(calls, 2, "a direction's draw, and the jitter's");
@@ -262,7 +265,7 @@ mod tests {
             draws.push(n);
             n / 2
         };
-        let goal = flee_goal(
+        let goal = choose_away_goal(
             Vec2::new(0.0, 0.0011),
             target,
             5.0,
@@ -270,6 +273,7 @@ mod tests {
             &mut rng,
             &|_, _| true,
             &|_| true,
+            &|_| 0.0,
         )
         .unwrap();
         assert_eq!(draws, [20]);
@@ -357,7 +361,17 @@ mod tests {
     #[test]
     fn choose_away_goal_0x007a5450_the_spin_turns_the_fan() {
         let mut rng = |n: i32| if n == 720 { 450 } else { 10 };
-        let goal = flee_goal(Vec2::ZERO, Vec2::ZERO, 5.0, 0.6, &mut rng, &|_, _| true, &|_| true).unwrap();
+        let goal = choose_away_goal(
+            Vec2::ZERO,
+            Vec2::ZERO,
+            5.0,
+            0.6,
+            &mut rng,
+            &|_, _| true,
+            &|_| true,
+            &|_| 0.0,
+        )
+        .unwrap();
         assert!(goal.x.abs() < 1e-3 && (goal.y - 5.0).abs() < 1e-3, "{goal:?}");
     }
 

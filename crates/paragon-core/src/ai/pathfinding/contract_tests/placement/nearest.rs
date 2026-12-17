@@ -13,7 +13,7 @@ fn blocked_but(free: &[(i32, i32)]) -> WalkGrid {
 }
 
 /// NearestFree about `at` (on the ground at 0) over `scene` for the default mover, in x and y where it finds one.
-fn nearest(g: &WalkGrid, scene: Option<&dyn Scene>, at: Vec2, dir: Vec2, reach: f32) -> Option<Vec2> {
+fn nearest(g: &WalkGrid, scene: Option<&dyn Scene<SafeProbe>>, at: Vec2, dir: Vec2, reach: f32) -> Option<Vec2> {
     match g.nearest_free(scene, at.extend(0.0), dir, reach, &mover_probe()) {
         crate::world::placement::SafeSearch::Found(found) => Some(found.xy()),
         _ => None,
@@ -128,7 +128,7 @@ impl Floors {
     const BETWEEN: f32 = 3.0;
 }
 
-impl Scene for Floors {
+impl Scene<SafeProbe> for Floors {
     fn ground_height(&self, at: Vec3) -> f32 {
         if at.z > Self::BETWEEN { Self::UPPER } else { 0.0 }
     }

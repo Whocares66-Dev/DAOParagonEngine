@@ -155,22 +155,9 @@ pub fn clock_position(heard: Option<f32>, sound_started: bool, ignore_voice_posi
     heard.filter(|_| sound_started && !ignore_voice_position)
 }
 
-/// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
-pub fn line_of(clip_name: &str) -> &str {
-    let tail = clip_name.rsplit('/').next().unwrap_or(clip_name);
-    tail.split(['.', ' ']).next().unwrap_or(tail)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_voice_names_its_face() {
-        assert_eq!(line_of("bhm100_jowan/36667_m.wav"), "36667_m");
-        assert_eq!(line_of("36658_m (tone)"), "36658_m");
-        assert_eq!(line_of("179932_f.wav"), "179932_f");
-    }
 
     /// GetAnimDuration (0x0084E8B0) includes the lead of a first key before zero.
     #[test]

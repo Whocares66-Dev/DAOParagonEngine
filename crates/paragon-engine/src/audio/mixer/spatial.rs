@@ -34,7 +34,7 @@ pub struct Spatial {
 }
 
 impl Spatial {
-    /// The distance the rolloff runs out at ([`voice::rolloff_reach`], `ApplyMaxDistanceScale` 0x005B6AF0).
+    /// The maximum distance for attenuation ([`voice::rolloff_reach`], `ApplyMaxDistanceScale` 0x005B6AF0).
     pub fn reach(&self) -> f32 {
         voice::rolloff_reach(self.max, self.scale, self.custom_rolloff)
     }
@@ -66,7 +66,13 @@ impl Default for Listener {
 /// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
 fn rolloff(s: &Spatial, d: f32) -> f32 {
     let curve = s.envelope.as_ref().map(|e| move |x: f32| envelope_value(e, x));
-    voice::rolloff(s.reach(), s.min, curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32), d)
+    voice::rolloff(
+        s.reach(),
+        s.min,
+        s.custom_rolloff,
+        curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32),
+        d,
+    )
 }
 
 /// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9, [`voice::audibility`]).
@@ -76,21 +82,27 @@ pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -
     voice::audibility(gain, level, occlusion)
 }
 
-/// The gains of a voice heard from `at` over the layout's speakers, and its distance ([`voice::speaker_gains`] at its
-/// rolloff and directional cone attenuation).
+/// Speaker gains, stereo reverb send and distance. Both paths share the distance and cone attenuation.
+/// Occlusion is applied to the dry speakers alone by the mixer.
 pub fn spatial_gains(
     listener: &Listener,
     s: &Spatial,
     speakers: voice::SpeakerMode,
-) -> ([f32; voice::MAX_SPEAKERS], f32) {
-    let to = s.offset(listener);
+) -> ([f32; voice::MAX_SPEAKERS], [f32; 2], f32) {
+    let to = s.offset(listener).core();
+    let right = listener.right.core();
     let d = to.length();
-    let level = rolloff(s, d) * voice::cone_gain(&s.cone, to.core());
-    (
-        voice::speaker_gains(speakers, to.core(), listener.right.core()).map(|g| g * level),
-        d,
-    )
+    let level = rolloff(s, d) * voice::cone_gain(&s.cone, to);
+    let dry = voice::speaker_gains(speakers, to, right).map(|g| g * level);
+    let wet = if speakers == voice::SpeakerMode::Stereo {
+        [dry[0], dry[1]]
+    } else {
+        let (left, right) = voice::pan_gains(to, right);
+        [left * level, right * level]
+    };
+    (dry, wet, d)
 }
+
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
 /// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way
 /// (sound_settings row 17) from the controlled creature's place 1.8 m up to the camera; in one, where a cut plays, its

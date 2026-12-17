@@ -25,8 +25,12 @@ fn restored_party(save: &Save) -> World {
         &crate::talk_tables::Talks::default(),
         save,
         (0.0, None),
-        &paragon_core::game::NoTables,
-        |world, load| load(&mut functions(world)),
+        &crate::save::test_support::PartyTemplates,
+        |world, load| {
+            let mut f = functions(world);
+            f.game.tables = &crate::save::test_support::PartyTemplates;
+            load(&mut f);
+        },
     );
     world
 }
@@ -57,6 +61,7 @@ fn approval_round_trips() {
         assert_eq!(party.approval_desc, [(ids[0] as i32, 555), (ids[1] as i32, 371)]);
     }
     let loaded = restored_party(&read);
+    assert!(ids.iter().all(|&id| membership::in_pool(&loaded, id)));
     assert_eq!(approval::approval_records(&loaded), records);
 }
 

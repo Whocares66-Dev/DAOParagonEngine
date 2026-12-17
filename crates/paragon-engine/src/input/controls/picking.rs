@@ -128,7 +128,7 @@ impl PickScene<'_, '_> {
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting`
     /// 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
-        let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
+        let tactical = self.camera.as_ref().is_some_and(|c| c.controller.is_tactical_view());
         paragon_core::gui::system::pick_skips(w, tactical, self.aiming())
     }
 }

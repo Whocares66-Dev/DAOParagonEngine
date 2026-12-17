@@ -323,6 +323,14 @@ fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() 
     };
     let models = placeable_models(&install, &restored);
     let (_, finish) = make_area_contents(&mut world, &env, &restored, &looks, &models, Some(&drawn));
+    // LoadTemplate (0x006A27B0) read Anora's .utc once, even though the saved resref carries its suffix.
+    let object = world.get(SAVED_ANORA_ID).unwrap();
+    assert_eq!(object.resref, format!("{}.utc", anora.template));
+    let row = looks[0].as_ref().unwrap().appearance;
+    assert_eq!(world.creature(SAVED_ANORA_ID).unwrap().first_appearance, Some(row));
+    let look = crate::world::level::creature_spawn::creature_look(&install, &world, SAVED_ANORA_ID).unwrap();
+    assert_eq!(look.appearance, row);
+    assert!(look.equipment.iter().any(|item| item.template == GOWN));
     let worn = finish
         .iter()
         .find_map(|f| match f {

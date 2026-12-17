@@ -68,6 +68,61 @@ pub(crate) fn as_data<'d>(data: Option<&'d InstallData<'_>>) -> Option<&'d dyn D
     data.map(|d| d as &dyn Data)
 }
 
+// The script host and ModTables must expose the same installed table reads,
+// including raw cell types, hashed columns, row enumeration and talk strings.
+macro_rules! forward_tables {
+    ($($reader:tt)+) => {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_int(table, column, row, file)
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            self.$($reader)+.m2da_float(table, column, row, file)
+        }
+
+        fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
+            self.$($reader)+.m2da_cell_is_float(table, column, row, file)
+        }
+
+        fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
+            self.$($reader)+.m2da_cell_is_float_hashed(table, column_hash, row)
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            self.$($reader)+.m2da_string(table, column, row, file)
+        }
+
+        fn string(&self, id: i32) -> Option<String> {
+            self.$($reader)+.string(id)
+        }
+
+        fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_rows(table, file)
+        }
+
+        fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+            self.$($reader)+.m2da_row_id(table, index, file)
+        }
+
+        fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+            self.$($reader)+.m2da_int_hashed(table, column_hash, row)
+        }
+
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            self.$($reader)+.m2da_float_hashed(table, column_hash, row)
+        }
+
+        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+            self.$($reader)+.m2da_string_hashed(table, column_hash, row)
+        }
+
+        fn m2da_columns(&self, table: i32) -> Option<i32> {
+            self.$($reader)+.m2da_columns(table)
+        }
+    };
+}
+pub(crate) use forward_tables;
+
 impl paragon_core::world::game::Data for InstallData<'_> {
     // -- The install's files: paragon-data's answers, handed on. Every method its `InstallData` answers is handed on
     // here; one it gains is added here too, else the running game gives the trait's default for it.
@@ -145,25 +200,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.decay_behaviour(appearance)
     }
 
-    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        self.files.m2da_int(table, column, row, file)
-    }
-
-    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
-        self.files.m2da_float(table, column, row, file)
-    }
-
-    fn m2da_cell_is_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<bool> {
-        self.files.m2da_cell_is_float(table, column, row, file)
-    }
-
-    fn m2da_cell_is_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<bool> {
-        self.files.m2da_cell_is_float_hashed(table, column_hash, row)
-    }
-
-    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
-        self.files.m2da_string(table, column, row, file)
-    }
+    forward_tables!(files);
 
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
         self.files.projectile_length(projectile)
@@ -175,34 +212,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
         self.files.projectile_model_loads(projectile)
-    }
-
-    fn string(&self, id: i32) -> Option<String> {
-        self.files.string(id)
-    }
-
-    fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
-        self.files.m2da_rows(table, file)
-    }
-
-    fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
-        self.files.m2da_row_id(table, index, file)
-    }
-
-    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        self.files.m2da_int_hashed(table, column_hash, row)
-    }
-
-    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        self.files.m2da_float_hashed(table, column_hash, row)
-    }
-
-    fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
-        self.files.m2da_string_hashed(table, column_hash, row)
-    }
-
-    fn m2da_columns(&self, table: i32) -> Option<i32> {
-        self.files.m2da_columns(table)
     }
 
     fn conversation_opens(&self, name: &str) -> bool {
@@ -277,18 +286,34 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn has_animation(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> Option<bool> {
-        // The creature's body as it is drawn: its pause, the clips its performer holds and the files its trees name.
+        if world.placeable(creature).is_some() {
+            let trees = world.playing_rows(creature)?.trees();
+            return Some(super::performer::clips::tree_clip(self.install, trees, row).is_some());
+        }
+        // A cached graph node may belong to a Replacement. Only the current trees can say whether
+        // the requested row exists. Core's play_target applies Replacement once, after this test.
         let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
         let performer = world.ecs().get::<crate::scripting::performer::Performer>(drawing)?;
-        let tree = world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
+        world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
         Some(
             row == paragon_core::game::performing::PAUSE_ROW
-                || performer.clips.contains_key(&row)
-                || crate::scripting::performer::clips::row_file(self.install, *tree, performer, row).is_some(),
+                || super::performer::stepping::node_file(self.install, performer, row).is_some(),
         )
     }
 
     fn animation_step_length(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> i32 {
+        if world.placeable(creature).is_some()
+            && let Some(rows) = world.playing_rows(creature)
+        {
+            return super::performer::stepping::step_length_ms(
+                self.install,
+                self,
+                &|r| super::performer::clips::tree_clip(self.install, rows.trees(), r),
+                row,
+                &|r| paragon_core::animation::body_animation_loops(self, Some(rows.trees()), r),
+                None,
+            );
+        }
         // The creature's body as it is drawn: its performer's own nodes; none, no model (0 at 0x006957A6).
         let Some(drawing) = crate::scripting::objects::drawing_in(world.ecs(), creature) else {
             return 0;

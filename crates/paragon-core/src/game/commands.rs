@@ -8,6 +8,7 @@
 //!
 //! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
 
+use crate::game::data_arrays::{put, put_at};
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 pub mod animation;
@@ -269,6 +270,28 @@ pub(crate) fn points_vectors(places: impl IntoIterator<Item = Vec3>) -> Vec<Vec3
         .collect()
 }
 
+/// The least product of seconds and 1000 that no int holds (2^31), from which `_ftol2_sse`'s CVTTSD2SI (0x008E3505)
+/// answers the lowest int, as it does for a NaN.
+const WAIT_MS_PAST_AN_INT: f32 = 2_147_483_648.0;
+
+/// `ScriptCommand::COMMANDWAIT` (0x0066FDB0): keep whole milliseconds in int 0 (0x0066FE83).
+/// Nonpositive seconds become zero. NaN survives the comparison (0x0066FE52) and, like an overflowing
+/// product, gives the lowest int at the CVTTSD2SI (0x008E3505) after the x87's 24-bit multiply.
+pub fn command_wait(seconds: f32) -> CommandData {
+    let seconds = if seconds <= 0.0 { 0.0 } else { seconds };
+    let product = seconds * paragon_math::time::MS_PER_SECOND;
+    let ms = if product < WAIT_MS_PAST_AN_INT {
+        product as i32
+    } else {
+        i32::MIN
+    };
+    CommandData {
+        kind: WAIT,
+        ints: vec![ms],
+        ..CommandData::default()
+    }
+}
+
 /// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
 /// 0x0066EAA3): the script facing's mirror of the engine's `Vector3::FromAngle`.
 const COMMAND_TURN_Y_SCALE: f32 = -1.0;
@@ -406,21 +429,9 @@ impl CommandData {
         self.saved_floats().get(index).copied().unwrap_or(0.0)
     }
 
-    /// Sets its float `index` (`CDataArrays::SetFloat` 0x00A5B7D0), as `SetCommandFloat` (0x0066EE60) does: the floats
-    /// before it kept or 0.0 (`std::vector<float>::resize` to index + 1 when the index is not below the size, the
-    /// compare unsigned). A negative index resizes to index + 1 as unsigned, 0 for -1: the floats are cleared and the
-    /// value, written to the shared default (`ECDynArray<float>::s_default`), is lost.
-    ///
-    /// A wait's time is its int 0's milliseconds (`CommandWait` 0x0066FDB0) and a play's speed and placement its own
-    /// ints and the step's data, so a float set on either is kept beside them and read back, as the exe's independent
-    /// arrays keep it. An index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand
-    /// million floats (`LEA EAX, [EDI + 0x1]` at 0x00A5B84B), more than its process can hold: the floats are cleared
-    /// here as for -1.
+    /// SetCommandFloat writes a separate array even on waits and animations.
     pub(crate) fn set_float(&mut self, index: i32, value: f32) {
-        match usize::try_from(index) {
-            Ok(i) => put(&mut self.floats, i, 0.0, value),
-            Err(_) => self.floats.clear(),
-        }
+        put_at(&mut self.floats, index, 0.0, value);
     }
 
     /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
@@ -436,35 +447,10 @@ impl CommandData {
         self.objects.get(index).copied().unwrap_or(OBJECT_INVALID)
     }
 
-    /// Sets its object `index` (`CDataArrays::SetObject` 0x00A5B950): an index past the end grows the list to index + 1
-    /// (`resize` at 0x00A5B9CF), the gap the id 0 (`EVENT_OBJECT_FILL`, the same `vector<unsigned int>` resize), not
-    /// OBJECT_INVALID; a jump to a location's object 0 is its area ([`Self::object`]), which the jump then goes to.
-    pub(crate) fn set_object(&mut self, index: usize, value: u32) {
-        put(
-            &mut self.objects,
-            index,
-            crate::scripting::commands::EVENT_OBJECT_FILL,
-            value,
-        );
+    /// SetCommandObject writes the jump's area at object 0. Index -1 drops the whole list.
+    pub(crate) fn set_object(&mut self, index: i32, value: u32) {
+        put_at(&mut self.objects, index, 0, value);
     }
-
-    /// `CDataArrays::SetObject` (0x00A5B950) given the index -1: the unsigned compare (`JC` at 0x00A5B9C9) takes it as
-    /// past the end, `resize(index + 1)` (0x00A5B9CF) is `resize(0)`, and the value goes to the array's static default
-    /// (0x00C313C0, at 0x00A5B9EF), so every object is lost; a jump to a location loses its area with its object 0
-    /// ([`Self::object`]), which then reads OBJECT_INVALID.
-    ///
-    /// Left: an index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand million ids
-    /// (`LEA EAX, [EDI + 0x1]` at 0x00A5B9CB), more than its process can hold: the objects are cleared here as for -1.
-    pub(crate) fn clear_objects(&mut self) {
-        self.objects.clear();
-    }
-}
-
-pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
-    if list.len() <= index {
-        list.resize(index + 1, zero);
-    }
-    list[index] = value;
 }
 
 /// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.

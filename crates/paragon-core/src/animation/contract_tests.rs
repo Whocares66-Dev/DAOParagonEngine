@@ -42,8 +42,8 @@ fn has(row: i32) -> bool {
 fn play_on(w: &mut crate::world::World, c: u32, row: i32, blend: f32) -> Option<Played> {
     let animation = Animation {
         base: true,
-        has: &has,
-        step_ms: &|_| 1000,
+        has: &|_, row| has(row),
+        step_ms: &|_, _| 1000,
     };
     play(w, &ROWS, c, row, 1.0, blend, &animation)
 }
@@ -245,7 +245,6 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
         elapsed_ms: 1,
         playing: Some(playing),
         combat_trees: false,
-        command_ended: false,
     };
     w.insert_twitch_countdown(c, 0);
     update(&mut w, c, &party, &standing(LOOP), &waits);
@@ -531,8 +530,40 @@ mod gog {
         assert_eq!(look.place_eyes(&eye, false, false), Vec3::Y);
     }
 
-    /// Cut bind ResetToNeutral at 0x007F25CB; teardown resets and resumes at
-    /// 0x007F2AB2/0x007F2AE9. The conversation retains the binding until it also ends.
+    /// ShowLine releases the previous cut's binding before enabling its two ordinary speakers.
+    #[test]
+    fn ordinary_line_takes_head_tracking_back_from_a_cut_during_dialogue() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let partner = w.hero();
+        let mut look = looker();
+        let mut heard = Heard {
+            object: Some(me),
+            acting: true,
+            talking: true,
+            playing: Some(1),
+            ..Heard::default()
+        };
+        look.hear(&w, &heard);
+        assert!(look.is_bound());
+        crate::conversation::scene_objects::release_look_at(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            me,
+            None,
+        )
+        .unwrap();
+        let writes = w.look_at(me).unwrap();
+        writes.set_conversation_target(Some(partner));
+        writes.enable();
+        writes.hold_eye_offset();
+        heard.acting = false;
+        look.hear(&w, &heard);
+        assert!(!look.is_bound());
+        assert_eq!(look.mode(), Mode::Automatic);
+        assert_eq!(look.slots()[0], Some(partner));
+    }
+
+    /// Between cuts, a participant stays bound until the conversation releases it.
     #[test]
     fn looking_cut_binding_waits_for_both_cut_and_conversation_to_end() {
         let w = crate::world::World::default();

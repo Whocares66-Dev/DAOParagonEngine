@@ -68,7 +68,7 @@ impl CharGenScreenshot {
 
 impl Paperdoll {
     /// `GUI::GUIPaperdoll::UpdateCharGenScreenshot` (0x007C0190): the picture of the paper creature's whole figure made
-    /// again. True where it was. `paper_creature` is the paperdoll's (+0x5C): with none nothing is done (`JZ` at
+    /// again. Returns the second paperdoll for rendering. `paper_creature` is the paperdoll's (+0x5C): with none nothing is done (`JZ` at
     /// 0x007C01CB).
     ///
     /// The first time (+0x30C null, 0x007C01D3) the screenshot paperdoll is made and kept:
@@ -105,9 +105,9 @@ impl Paperdoll {
         paper_creature: bool,
         index: &mut u32,
         rand: impl FnMut() -> u32,
-    ) -> bool {
+    ) -> Option<&mut CharGenScreenshot> {
         if !paper_creature {
-            return false;
+            return None;
         }
         let screenshot = self.screenshot.get_or_insert_with(|| {
             let count = *index;
@@ -119,7 +119,7 @@ impl Paperdoll {
             }
         });
         screenshot.draw_once = true;
-        true
+        Some(screenshot)
     }
 }
 

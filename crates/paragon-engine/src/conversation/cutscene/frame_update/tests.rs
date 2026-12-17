@@ -434,4 +434,27 @@ fn settle_does_not_stop_animations_of_an_acting_creature() {
         !player.is_playing_animation(pause_node),
         "settle must not play PAUSE_ROW on Acting entity"
     );
+
+    // Reapplying the ambient gesture at release starts it once. The last argument of
+    // SetCurrentAnimation (0x00A5FCC0) controls root motion, not looping.
+    app.world_mut().entity_mut(drawing).remove::<Acting>();
+    app.world_mut()
+        .get_mut::<Performer>(drawing)
+        .unwrap()
+        .clips
+        .insert(148, (pose_node, 1.0));
+    app.world_mut().write_message(ReleasePlay {
+        creature: id,
+        shown: ReleaseShown {
+            pause: false,
+            replay: None,
+        },
+        current: Some(148),
+    });
+    app.update();
+    let player = app.world().get::<AnimationPlayer>(drawing).unwrap();
+    assert_eq!(
+        player.animation(pose_node).unwrap().repeat_mode(),
+        bevy::animation::RepeatAnimation::Never
+    );
 }

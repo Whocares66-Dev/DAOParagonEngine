@@ -98,7 +98,7 @@ pub(crate) fn read_look(
     let look = down(NumberedInput::CameraControlMode);
     let pan = down(NumberedInput::CameraPanMode);
     let both = down(NumberedInput::LookAndRunForward);
-    let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
+    let tactical = camera.as_ref().is_some_and(|c| c.controller.is_tactical_view());
     orbit.look.read_input(look, pan, both, tactical, motion.delta.into());
 }
 
@@ -112,6 +112,11 @@ pub struct Pointer<'w, 's> {
 }
 
 impl Pointer<'_, '_> {
+    /// Unlike keyboard and mouse input, gamepad events also arrive while another app has focus.
+    pub(crate) fn focused(&self) -> bool {
+        self.window.single().is_ok_and(|window| window.focused)
+    }
+
     pub fn position(&self) -> Option<Vec2> {
         let window = self.window.single().ok()?;
         #[cfg(feature = "gui")]

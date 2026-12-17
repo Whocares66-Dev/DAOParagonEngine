@@ -352,18 +352,16 @@ fn a_creature_with_no_usable_ring_is_measured_from_its_position_0x006a8432() {
     assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
 }
 
-/// The range's three terms are summed before the one store as a float (0x006A8494..0x006A84AA). With both personal
-/// spaces 0.5 + 2^-23, 1.5 + s + s is 2.5 + 2^-22 exactly, where a float sum of each step is 2.5 (1.5 + s rounds
-/// down to 2.0, then 2.0 + s down to 2.5): a target 2.5 m off is within the range, one 2.5 + 2^-22 m off is at it
-/// and out.
+/// 0x006A8494..0x006A84AA: with the x87 set to 24 bits (0x00865D67), both additions round down.
+/// A target exactly 2.5 m off is excluded, one float closer is in.
 #[test]
-fn the_range_is_rounded_to_a_float_once_0x006a84aa() {
+fn the_range_rounds_after_each_addition_0x006a84aa() {
     let data = closed(0.5 + f32::EPSILON);
     let (mut w, hero, foe) = fight(Vec3::new(2.5, 0.0, 0.0));
     let point = Vec3::new(0.5, 0.0, 0.0);
-    assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
-    w.place_mut(foe).unwrap().position = Vec3::new(2.5 + 2.0 * f32::EPSILON, 0.0, 0.0);
     assert_eq!(asked(&mut w, &data, hero, point, false), None);
+    w.place_mut(foe).unwrap().position.x = 2.5f32.next_down();
+    assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
 }
 
 /// GOG objdump 0x006A84B8/DB calls the full Vector3 squared distance for both endpoints.

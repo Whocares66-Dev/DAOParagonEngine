@@ -37,8 +37,6 @@ pub mod journal;
 pub mod loadscreen;
 #[cfg(feature = "gui")]
 pub mod map;
-#[cfg(feature = "gui")]
-pub mod messages;
 pub mod options;
 #[cfg(feature = "gui")]
 pub mod options_menu;

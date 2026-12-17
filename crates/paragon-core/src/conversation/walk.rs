@@ -26,7 +26,7 @@
 mod playback;
 mod teardown;
 
-pub use playback::{Answer, ReplyOffer, advance, start_line_of_text};
+pub use playback::ReplyOffer;
 pub use teardown::{abort_conversation, conversation_end_look_ats, speaker_name_strref};
 
 use super::ambient::AmbientDialogs;
@@ -45,6 +45,13 @@ pub struct Talk<'a> {
     pub world: &'a mut World,
     pub scripts: &'a mut dyn Scripts,
     pub files: &'a dyn Files,
+}
+
+/// Start from the file, from a saved bark's text, or at a remote request's explicit line.
+pub(super) enum StartAt {
+    FirstAvailable,
+    Text(u32),
+    Line(u32),
 }
 
 /// How a conversation is played (`Conversation` +0x35).
@@ -185,45 +192,35 @@ impl Conversation {
         )
     }
 
-    /// `Start` (0x007F2210) with no start strref (+0x40 -1): `FirstAvailableStart` (0x007F14D0), then `PlayLine`
-    /// (0x007F1EF0) with no start line yet ([`Self::play`]), which keeps the first line that will show as the start
-    /// line and walks on past those passed over before it; true where a start line was found and it is not ambient,
-    /// which is the dialogue mode's acceptance. None is found where none is available, a passed-over line's action
-    /// cannot run, or the walk stops at a line passed over that offers worded replies (`OfferReplies` keeps them, shows
-    /// nothing before dialogue mode is begun, and +0x3C stays -1).
-    pub(super) fn start(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs) -> bool {
-        let first = first_available(
-            talk.world,
-            talk.scripts,
-            self.owner,
-            &self.file.lines,
-            &self.file.starts,
-            false,
-            &self.spoken,
-        );
-        if let Some(first) = first {
-            self.play(talk, first, None, barks);
+    /// `Conversation::Start` (0x007F2210) finds the start line and accepts only non-ambient lines.
+    /// With +0x40 unset it probes the first available start through PlayLine, which can walk past
+    /// skipped lines. A saved bark scans for the first matching text (+0x40, loop to 0x007F22E0),
+    /// including replies, without evaluating conditions. A remote request can specify a line directly.
+    pub(super) fn start(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, from: StartAt) -> bool {
+        match from {
+            StartAt::FirstAvailable => {
+                if let Some(first) = first_available(
+                    talk.world,
+                    talk.scripts,
+                    self.owner,
+                    &self.file.lines,
+                    &self.file.starts,
+                    false,
+                    &self.spoken,
+                ) {
+                    self.play(talk, first, None, barks);
+                }
+            }
+            StartAt::Text(strref) => {
+                self.start = self
+                    .file
+                    .lines
+                    .iter()
+                    .position(|line| line.as_ref().is_some_and(|line| line.text == strref))
+                    .map(|i| i as u32);
+            }
+            StartAt::Line(line) => self.start = Some(line),
         }
-        self.start_accepted()
-    }
-
-    /// `Start` with a start strref (+0x40), as the bark manager sets it for a bark read from a save (`Update`
-    /// 0x006FF570): the first line of the list whose text strref is it, a player's line or an NPC's alike, becomes the
-    /// start line.
-    pub(super) fn start_at_text(&mut self, strref: u32) -> bool {
-        self.start = start_line_of_text(self.file.lines.iter().map(|l| l.as_ref().map(|l| l.text)), strref);
-        self.start_accepted()
-    }
-
-    /// A start line given, its conditions not asked (the remote control's way to open a conversation deep in its tree):
-    /// accepted unless it is ambient, as `Start` answers.
-    pub(super) fn start_at(&mut self, line: u32) -> bool {
-        self.start = Some(line);
-        self.start_accepted()
-    }
-
-    /// `Start`'s answer: a start line found and not ambient, the dialogue mode's acceptance.
-    fn start_accepted(&self) -> bool {
         self.start
             .is_some_and(|line| !self.file.line(line).is_some_and(|l| l.ambient))
     }

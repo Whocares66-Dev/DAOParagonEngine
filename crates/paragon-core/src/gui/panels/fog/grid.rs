@@ -115,7 +115,7 @@ impl Grid {
         let axis = |p: f32, min: f32, max: f32, n: usize| {
             let fraction = (p - min) / (max - min);
             // `FILD` loads the count whole; the product is rounded once to a float.
-            let sum = f64::from(n as f32 * fraction + CELL_ROUND);
+            let sum = n as f32 * fraction + CELL_ROUND;
             let truncated = if (-2_147_483_648.0..2_147_483_648.0).contains(&sum) {
                 sum as i32
             } else {
@@ -147,8 +147,8 @@ impl Grid {
     /// which is not `2 * x / W - 1` rounded once.
     pub fn cell_to_clip(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
         let clip = |i: i64, n: usize| {
-            let fraction = (i as f64 / n as f64) as f32;
-            (CLIP_SCALE * f64::from(fraction) - 1.0) as f32
+            let fraction = i as f32 / n as f32;
+            CLIP_SCALE * fraction - 1.0
         };
         (clip(ix, self.w), clip(iy, self.h))
     }
@@ -186,7 +186,7 @@ impl Grid {
     /// edge.
     pub fn cell_to_world(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
         let world = |i: i64, n: usize, min: f32, max: f32| {
-            let fraction = (i as f64 / n as f64) as f32;
+            let fraction = i as f32 / n as f32;
             (max - min) * fraction + min
         };
         (

@@ -46,6 +46,8 @@ pub struct CutscenePlayer {
     end_script: String,
     animatic: String,
     play_until_voice: bool,
+    /// The shadow radius and area effects switch, consumed by the renderer at the next change of cut.
+    pending_render: Option<(f32, bool)>,
     /// The skip markers' start times, ascending (+0x190).
     skip_markers: Vec<f32>,
     /// Skipped to its end by the player's skip (+0x1B4): as the cut is let go its sounds stop instead of playing out,
@@ -62,9 +64,10 @@ pub struct CutscenePlayer {
 }
 
 impl CutscenePlayer {
-    /// A player of a loaded cut (`CutscenePlayer::CutscenePlayer` 0x007E26E0 then `Load` 0x007E1910), its actors not
-    /// yet bound. `skip_markers` are its `SkipMarker` actions' starts, in any order: each is kept or not as its
-    /// constructor decides ([`keeps_skip_marker`]).
+    /// `CutscenePlayer::Load` (0x007E1910): initialize the clock, script, movie and skip markers for a file
+    /// that passed [`loads`]. Actor binding follows in the host. The renderer takes the loaded overrides
+    /// once through [`Self::apply_render_load`], after restoring any previous cut's globals. That step
+    /// delegates the shadow radius to `ShadowReach::begin_cut` and the area switch to `FrameEffects::set_level_effects`.
     pub fn new(
         name: String,
         header: CutHeader,
@@ -90,12 +93,29 @@ impl CutscenePlayer {
             end_script: header.end_script,
             animatic: header.animatic,
             play_until_voice: header.play_until_voice,
+            pending_render: Some((header.shadow_radius, header.enable_level_fbes)),
             skip_markers,
             skipped_to_end: false,
             played_through: false,
             stage,
             binds: Vec::new(),
         }
+    }
+
+    /// A newly loaded player replaces the previous cut's settings, even when it plays the same file.
+    pub fn render_pending(&self) -> bool {
+        self.pending_render.is_some()
+    }
+
+    /// Apply this load's settings once and return the previous shadow override for teardown.
+    pub fn apply_render_load(
+        &mut self,
+        reach: &mut crate::rendering::shadow_maps::ShadowReach,
+        effects: &mut crate::rendering::frame_effects::FrameEffects,
+    ) -> Option<f32> {
+        let (radius, enabled) = self.pending_render.take()?;
+        effects.set_level_effects(enabled);
+        Some(reach.begin_cut(radius))
     }
 
     pub fn name(&self) -> &str {

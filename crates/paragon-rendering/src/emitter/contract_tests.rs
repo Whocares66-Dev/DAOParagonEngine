@@ -159,8 +159,14 @@ fn a_rate_not_above_zero_bears_nothing() {
 #[test]
 fn a_burst_event_arms_the_named_burst_emitters_which_bear_once() {
     let emitters = [(1, "Sparks"), (0, "sparks"), (1, "smoke")];
-    assert_eq!(trigger_emitter_burst(emitters, "SPARKS").collect::<Vec<_>>(), [0]);
-    assert_eq!(trigger_emitter_burst(emitters, "").collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(
+        trigger_emitter_burst(emitters.into_iter().enumerate(), "SPARKS").collect::<Vec<_>>(),
+        [0]
+    );
+    assert_eq!(
+        trigger_emitter_burst(emitters.into_iter().enumerate(), "").collect::<Vec<_>>(),
+        [0, 2]
+    );
     let mut running = Running::new(burst(5.7, 10.0));
     assert_eq!(running.update(frame(0.1)), 0, "unarmed");
     running.sim.arm_burst();

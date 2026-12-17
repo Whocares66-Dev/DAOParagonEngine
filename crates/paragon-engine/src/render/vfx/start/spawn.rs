@@ -45,7 +45,7 @@ fn spawn_hidden_mesh(
 }
 
 /// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
-/// the owner's GOB, [`super::hooks::attach_effect_object`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
+/// the owner's GOB, [`super::hooks::bind_effect_root`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
 /// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
 /// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40). Where the pairing is refused
 /// ([`hooks_pair`]) no copy is given a dependency (0x0056302C skips them all), and each stays in the effect where

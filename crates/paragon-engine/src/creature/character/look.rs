@@ -140,7 +140,7 @@ pub fn hero_look_from_parts(
 /// A creature's looks from its `.utc` template: when `equipment` is `None`, uses the template's own starting
 /// equipment list; when `Some`, uses the creature's live equipped items (which may be empty when unequipped).
 pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>>) -> Option<Look> {
-    let bytes = install.read(&format!("{utc}.utc")).ok()?;
+    let bytes = install.read(&paragon_core::world::area::creature_file(utc)).ok()?;
     let file = Template::parse(&bytes).ok()?;
     let creature = file.creature();
     let look = creature.appearance_data();

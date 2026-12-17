@@ -266,18 +266,19 @@ fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finis
                         .entity(entity)
                         .insert(crate::world::level::redraw::DrawnIn(worn));
                 }
-                if let Some(row) = row {
-                    d.commands
-                        .entity(entity)
-                        .insert(crate::scripting::performer::play_rows::StartRow(row));
-                }
                 d.commands
                     .entity(entity)
                     .queue(crate::scripting::objects::drawing_of(object));
                 if !placed.active {
                     d.commands.entity(entity).insert(Visibility::Hidden);
                 }
-                d.animate_creature(entity, placed, &built);
+                d.animate_body(
+                    entity,
+                    placed.at,
+                    placed.turn,
+                    &built,
+                    Some(row.unwrap_or(crate::creature::clipset::PAUSE_ROW)),
+                );
             }
         }
     }

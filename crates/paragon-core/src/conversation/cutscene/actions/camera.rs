@@ -67,16 +67,12 @@ pub struct PitchPlaces {
 /// `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less that lift
 /// (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
-/// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434). As
-/// on the x87: `heightB - 1.75 + groundDeltaB` is rounded to a float only once it is whole (0x007DE3B9), and the lift
-/// is taken from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt`
-/// (0x007DE3D7), and the double vertical over it rounded to a float before `_CIatan` (0x007DE3F0), which works it wide
-/// and whose answer is rounded to a float (0x007DE3FD). The places come in as world positions: the caller puts each
+/// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
+/// The places come in as world positions: the caller puts each
 /// stage place by the stage's pose with [`set_stage_place`](crate::conversation::cutscene::actor::set_stage_place),
 /// this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC, 0x007DE2E8) is summed
 /// and never read, and the z's `FLDZ` square (0x007DE3D1) adds nothing: neither is written here.
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
-    let wide = f64::from;
     let Vec3 { x: px, y: py, z: pz } = position;
     let Vec3 {
         x: _,
@@ -89,10 +85,10 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
     let v = Vec3::new(bx - px, by - py, bz - pz);
     let forward = orientation.y_axis();
     let Vec3 { x: hx, y: hy, z: _ } = v.project_onto(forward);
-    let horizontal = ((wide(hx) * wide(hx) + wide(hy) * wide(hy)) as f32).sqrt();
-    let rise = (wide(p.height_b) - wide(LOOK_AT_HEIGHT) + wide(p.ground_delta_b)) as f32;
-    let vertical = wide(rise) - wide(lift);
-    let angle = wide((vertical / wide(horizontal)) as f32).atan() as f32;
+    let horizontal = (hx * hx + hy * hy).sqrt();
+    let rise = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b;
+    let vertical = rise - lift;
+    let angle = f64::from(vertical / horizontal).atan() as f32;
     let right = orientation.x_axis();
     let turned = Quat::from_axis_angle(right, angle) * orientation;
     (Vec3::new(px, py, pz + lift), turned)

@@ -48,7 +48,7 @@ impl<'a> ByRay<'a> {
     }
 }
 
-impl Scene for ByRay<'_> {
+impl Scene<SafeProbe> for ByRay<'_> {
     fn ground_height(&self, at: Vec3) -> f32 {
         at.z
     }

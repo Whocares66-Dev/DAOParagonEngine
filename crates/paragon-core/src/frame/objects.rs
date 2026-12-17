@@ -33,7 +33,7 @@ pub fn object_update(f: &mut Game<'_>, frame: &Frame, id: u32, done: &mut Dispat
                 f.world,
                 f.tables,
                 id,
-                (f64::from(frame.frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32,
+                crate::ai::ai_slice::secs_of_ms(frame.frame_ms),
             );
             crate::game::effects::age::age_effects(f, id);
         }

@@ -278,7 +278,7 @@ fn a_legs_cells_are_appended_start_first_short_of_its_end() {
         centre(&route, 2, 23) - Vec2::new(0.05, 0.1),
     );
     let traced = route
-        .find_route_with(a, b, Mover::default(), false, None, &mut Randoms::default())
+        .find_route_with::<f32>(a, b, Mover::default(), false, None, &mut Randoms::default())
         .expect("a route");
     let points: Vec<Vec2> = traced.points.iter().map(|p| p.xy()).collect();
     assert!(traced.barred.is_none() && points.len() > 2, "{points:?}");
@@ -423,7 +423,7 @@ fn a_cell_path_goes_round_walls_and_through_a_door_at_a_cost() {
         g.set_kind(r, 5, WALL);
     }
     let path = g
-        .find_path(centre(&g, 8, 1), centre(&g, 8, 8), None, &mut Randoms::default())
+        .find_path::<f32>(centre(&g, 8, 1), centre(&g, 8, 8), None, &mut Randoms::default())
         .expect("round the wall");
     assert!(path.len() > 2);
     let mut door = single_region(open());
@@ -436,7 +436,7 @@ fn a_cell_path_goes_round_walls_and_through_a_door_at_a_cost() {
         "a wall of 8 is not crossed"
     );
     let foot = door
-        .find_path(a, b, None, &mut Randoms::default())
+        .find_path::<f32>(a, b, None, &mut Randoms::default())
         .expect("as near as it goes");
     assert_eq!(
         door.cell_of(foot.last().unwrap().xy()).1,
@@ -453,7 +453,7 @@ fn a_cell_path_goes_round_walls_and_through_a_door_at_a_cost() {
     assert!(route.points.is_empty());
     assert_eq!(route.barred.map(|p| door.cell_of(p)), Some((5, 5)));
     assert_eq!(route.call, 1, "one region: the 6 on the first call");
-    assert!(door.find_path(a, b, None, &mut Randoms::default()).is_none());
+    assert!(door.find_path::<f32>(a, b, None, &mut Randoms::default()).is_none());
     let mut round = door.clone();
     round.set_kind(5, 5, WALL);
     round.set_kind(0, 5, OPENED);

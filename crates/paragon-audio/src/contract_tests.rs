@@ -578,8 +578,8 @@ fn movement_slot_replacement_and_clip_release_share_handles_by_clip() {
     let walk: Arc<str> = Arc::from("walk");
     let turn: Arc<str> = Arc::from("turn");
     let mut attached = vec![];
-    let mut slot = vec![1];
-    let mut stopped = vec![];
+    let mut slot = Some(1);
+    let mut stopped = None;
     assert!(!play_movement_sound_instance(
         &mut slot,
         &mut attached,
@@ -587,18 +587,19 @@ fn movement_slot_replacement_and_clip_release_share_handles_by_clip() {
         0.0,
         |old, _| {
             stopped = old;
-            vec![]
+            None
         }
     ));
-    assert_eq!(stopped, [1]);
-    assert!(slot.is_empty() && attached.is_empty());
+    assert_eq!(stopped, Some(1));
+    assert!(slot.is_none() && attached.is_empty());
     assert!(play_movement_sound_instance(
         &mut slot,
         &mut attached,
         &walk,
         0.0,
-        |_, _| vec![2, 3]
+        |_, _| Some(2)
     ));
+    keep_clip_event_handle(&mut attached, &walk, 3);
     keep_clip_event_handle(&mut attached, &Arc::from("walk"), 2);
     keep_clip_event_handle(&mut attached, &turn, 2);
     assert_eq!(attached.len(), 3);
@@ -1112,8 +1113,8 @@ fn reverb_region_ranking_and_point_selection_have_distinct_rules() {
     );
 }
 
-/// ActionSound::Update 0x007D3193..0x007D31CF: normalize in double,
-/// round once, clamp maximum then minimum, leave unordered unchanged.
+/// ActionSound::Update 0x007D3193..0x007D31CF: normalize the curve,
+/// clamp maximum then minimum, leave unordered unchanged.
 #[test]
 fn cutscene_parameter_curve_clamps_in_executable_order() {
     use crate::event_parameters::cut_curve_value;
@@ -1141,7 +1142,7 @@ fn cutscene_parameter_curve_clamps_in_executable_order() {
 
 /// SoundManager::Update 0x005BDA82 keeps silent instances strictly
 /// before range end; 0x005BDB57..0x005BDB6A stops playing at max+3
-/// in double, including equality but excluding unordered.
+/// including equality but excluding unordered.
 #[test]
 fn time_parameter_lifetime_uses_distinct_silent_and_playing_boundaries() {
     use crate::event_parameters::{is_time_parameter, keeps_silent_instance, stops_playing_instance};
@@ -1160,8 +1161,7 @@ fn time_parameter_lifetime_uses_distinct_silent_and_playing_boundaries() {
         assert!(!keeps_silent_instance(seconds, Some(f32::NAN)));
         assert!(!stops_playing_instance(seconds, Some(f32::NAN)));
     }
-    // At 2^25 the f32 sum would round max+3 up to max+4. The binary
-    // compares the unrounded double sum, so this still stops only at +4.
+    // At 2^25 the f32 sum rounds max+3 up to max+4.
     let max = 33_554_432.0_f32;
     assert!(!stops_playing_instance(max, Some(max)));
     assert!(stops_playing_instance(max.next_up(), Some(max)));

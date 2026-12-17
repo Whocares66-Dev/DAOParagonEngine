@@ -14,7 +14,6 @@ use crate::test_support::Tables;
 
 // The use's host and its situations.
 
-
 /// An aim's phase with its loop, Fire and Withdraw steps due at `steps` (none for a step let go), its impact at 10 s
 /// and its end at 20 s.
 fn aimed(steps: (Option<f32>, Option<f32>, Option<f32>)) -> CastPhase {
@@ -758,4 +757,87 @@ fn proof_ability_cast_follows_transition_to() {
         panic!("the cast clip should be running");
     };
     assert_eq!(then.map(|(_, row, ..)| row), Some(291));
+}
+
+/// UseAbility (0x007A7440) queues 37 after CAST_START. Saving then must not
+/// leave an 8 capable of charging the spell's cost or firing CAST_START again.
+#[test]
+fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
+    use crate::game::carry_out::sub_actions::{Entry, SubAction, SubActionList, loaded};
+    use crate::game::cast::use_ability::{UseAbility, UseStep};
+    use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CAST};
+    let mut world = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([0.4]),
+        until: 1.0,
+        then: None,
+    };
+    let (caster, _, mut state) = casting(&mut world, phase);
+    state.row.cast_anim = CAST_ROW;
+    let command = world.orders(caster).unwrap().current.as_ref().unwrap();
+    let mut entry = Entry::new(
+        SubAction::Use(Box::new(UseAbility {
+            step: UseStep::Cast,
+            casting: state,
+        })),
+        true,
+    );
+    entry.length_ms = 1000;
+    entry.count(0, 470);
+    let mut saved = SubActionList::of(vec![entry]).saved(command);
+    assert_eq!(saved[0].kind, SUBACTION_ANIMATION);
+    assert_eq!(saved[0].data.ints(), [CAST_ROW, 0, 0, 0]);
+    assert_eq!(saved[0].data.flags(), [1, 0, 0, 1]);
+    assert!(saved[0].data.objects().is_empty());
+    let back = SubActionList::of(loaded(command, saved.clone()));
+    assert_eq!(back.conjuring(), Some(1));
+    assert_eq!(back.entries()[0].remaining_ms(), 530);
+    assert!(matches!(&back.entries()[0].action, SubAction::PlayAnimation(play) if play.playing.phase() == Some(0)));
+
+    // Older engine saves marked the already paid 8 with flag 0.
+    saved[0].kind = SUBACTION_CAST;
+    let old = loaded(command, saved);
+    assert!(matches!(old[0].action, SubAction::CountedDown { .. }));
+}
+
+/// UseAbilityStart (0x00743F50) saves the ability at int 1 and the held effect at int 3.
+/// A load resumes from the step data without running eligibility checks or creating another effect.
+#[test]
+fn a_saved_use_recovers_its_own_target_item_and_conjure() {
+    use crate::game::carry_out::SubActionList;
+    use crate::game::cast::use_ability::UseAbility;
+    use crate::game::commands::CommandData;
+    let mut world = World::default();
+    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+    state.ability = 1;
+    state.row.ability_type = 2;
+    state.row.conjure_anim = 63;
+    state.conjure = 0.7;
+    state.conjure_speed = 1.25;
+    state.conjure_effect = 345;
+    state.item = 789;
+    state.stance = Some(false);
+    state.vector = RECORD_POINT;
+    let command = CommandData {
+        kind: USE_ABILITY,
+        ints: vec![91],
+        ..Default::default()
+    };
+    let list = SubActionList::of(UseAbility::queued_by_pending(state).to_vec());
+    let saved = list.saved(&command);
+    for step in &saved {
+        assert_eq!(step.data.ints(), [USE_ABILITY, 1, 16, 345, 700, 63, 2]);
+        assert_eq!(step.data.objects(), [target, 789]);
+        assert_eq!(step.data.vectors(), [RECORD_POINT]);
+    }
+    let rows = TableRows::default().with(&SPELL_ROW);
+    let resumed = rule_with(&mut world, &rows, |f| {
+        Casting::from_step(&mut f.game, caster, &command, &saved[0].data).unwrap()
+    });
+    assert_eq!((resumed.ability, resumed.target, resumed.item), (1, target, 789));
+    assert_eq!(
+        (resumed.conjure, resumed.conjure_effect, resumed.conjure_speed),
+        (0.7, 345, 1.25)
+    );
+    assert_eq!(resumed.stance, Some(false));
 }

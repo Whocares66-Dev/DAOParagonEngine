@@ -61,8 +61,8 @@ pub enum LimitOrder {
 /// A farther instance than the nth one's is stopped only by more than this (metres; 0x00AE7104).
 const LIMIT_STOP_MARGIN: f32 = 0.5;
 /// An instance within its maximum distance times this, plus [`LIMIT_START_SLACK`], is started (0x00AFEDB0, 0x00AE7108).
-const LIMIT_START_SCALE: f64 = 1.1;
-const LIMIT_START_SLACK: f64 = 2.0;
+const LIMIT_START_SCALE: f32 = 1.1;
+const LIMIT_START_SLACK: f32 = 2.0;
 
 /// The per-event maximum playbacks, by distance (`UpdatePlaybackLimits`, once per event name's group each frame): each
 /// instance's distance to the listener is taken, the group is ordered nearest first (`LessByDistance`: `a` before `b`
@@ -78,15 +78,12 @@ const LIMIT_START_SLACK: f64 = 2.0;
 /// [`LimitedVoice::key`] names the instance. The sort is the exe's own `std::sort` (`std::_Sort` 0x007C51D0,
 /// [`crate::msvc_sort`]), so which of two instances at exactly the same distance is nearer is the exe's: the group's
 /// order up to 32 instances, the introsort's beyond. The distance (instance +0xC4) is the square root of the squared
-/// offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD) and stored as a float (0x005BC0FF) before
-/// `_CIsqrt`.
+/// offsets summed in single precision (0x005BC0E3..0x005BC0FF).
 pub fn update_playback_limits(group: &mut [LimitedVoice], listener: Vec3) -> Vec<LimitOrder> {
     let mut limit = 0;
     let mut by_distance: Vec<(f32, LimitedVoice)> = Vec::with_capacity(group.len());
     for v in group.iter() {
-        let [dx, dy, dz] = (v.at - listener).to_array().map(f64::from);
-        let squared = (dx * dx + dy * dy + dz * dz) as f32;
-        by_distance.push((squared.sqrt(), *v));
+        by_distance.push(((v.at - listener).length(), *v));
         if v.max_playbacks > 0 {
             limit = v.max_playbacks;
         }
@@ -106,10 +103,7 @@ pub fn update_playback_limits(group: &mut [LimitedVoice], listener: Vec3) -> Vec
             if !v.stopped && distance - nth > LIMIT_STOP_MARGIN && v.valid {
                 orders.push(LimitOrder::Stop(i));
             }
-        } else if !v.playing
-            && !v.stopped
-            && f64::from(distance) < f64::from(v.max_distance) * LIMIT_START_SCALE + LIMIT_START_SLACK
-        {
+        } else if !v.playing && !v.stopped && distance < v.max_distance * LIMIT_START_SCALE + LIMIT_START_SLACK {
             orders.push(LimitOrder::Start(i));
         }
     }
@@ -402,7 +396,7 @@ mod tests {
     // maximum distance times 1.1 plus 2 m.
     #[test]
     fn within_the_limit_a_silent_instance_starts_only_inside_its_widened_maximum_distance() {
-        let mut v = on_x(LIMIT_START_SLACK as f32, 1, false);
+        let mut v = on_x(LIMIT_START_SLACK, 1, false);
         v.max_distance = 0.0;
         assert!(update_playback_limits(&mut [v], Vec3::ZERO).is_empty());
         v.at = Vec3::new(1.9, 0.0, 0.0);

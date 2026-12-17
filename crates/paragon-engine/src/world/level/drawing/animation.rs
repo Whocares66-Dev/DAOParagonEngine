@@ -11,18 +11,19 @@ use paragon_data::tables::Tables;
 use std::sync::Arc;
 
 impl Drawing<'_, '_, '_, '_> {
-    /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
-    /// whether it plays an ambient pattern.
-    pub(in crate::world::level) fn animate_creature(
-        &mut self,
-        entity: Entity,
-        placed: &crate::world::area::Placed,
-        built: &Creature,
-    ) {
-        self.animate_figure(entity, placed.at, placed.turn, built);
+    /// A figure without a new creature to start (paperdoll, cutscene or redress).
+    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
+        self.animate_body(entity, at, turn, built, None);
     }
 
-    pub(in crate::world::level) fn animate_figure(&mut self, entity: Entity, at: Vec3, turn: Quat, built: &Creature) {
+    pub(in crate::world::level) fn animate_body(
+        &mut self,
+        entity: Entity,
+        at: Vec3,
+        turn: Quat,
+        built: &Creature,
+        start: Option<i32>,
+    ) {
         let _phase = paragon_assets::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
@@ -279,29 +280,28 @@ impl Drawing<'_, '_, '_, '_> {
                 (h, sampling)
             }),
         );
-        let mut draw = crate::creature::ambient::Draw((u64::from(at.x.to_bits()) << 32) ^ u64::from(at.y.to_bits()));
         let mut player = AnimationPlayer::default();
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
-        // A body's first rows (`AnimBase::AnimBase` 0x00A60B50) with the trees its model was built with (`BuildModel`
-        // 0x006BDC70), the pause's play recorded in them; the set brings them to the creature's object (`ClipSet`'s
-        // hooks).
         let mut rows = paragon_core::animation::playing::PlayingRows::default();
         *rows.trees_mut() = base.clone();
-        // A pause the trees lack has no clip to seek in.
-        let start = pause_length.map_or(0.0, |length| {
-            let phase = draw.pause_phase();
-            if phase < 0.0 { length + phase } else { phase }
-        });
-        transitions
-            .play(
-                &mut rows,
-                &mut player,
-                crate::creature::clipset::PAUSE_ROW,
-                pause_node,
-                std::time::Duration::ZERO,
-            )
-            .repeat()
-            .seek_to(start.max(0.0));
+        if let Some(row) = start {
+            // ChooseAmbientIdle (0x006A26D0) sets next before BuildModel plays it. A saved
+            // animation can still take its place before the first world pass.
+            rows.set_next(row);
+            self.commands
+                .entity(entity)
+                .insert(crate::scripting::performer::play_rows::StartRow);
+        } else {
+            transitions
+                .play(
+                    &mut rows,
+                    &mut player,
+                    crate::creature::clipset::PAUSE_ROW,
+                    pause_node,
+                    std::time::Duration::ZERO,
+                )
+                .repeat();
+        }
         // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the
         // others.
         let clips_by_id = pause_length.map(|length| (1, (pause_node, length))).into_iter().chain(

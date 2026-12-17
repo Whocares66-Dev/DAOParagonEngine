@@ -143,11 +143,12 @@ impl FullScreenStack {
         &self.closed
     }
 
-    /// `ShowScene` (0x0060AEB0) of a full-screen scene: nothing for one shown already. The stack is not touched: a
+    /// Part of `GUI::DragonAgeGUISystem::ShowScene` (0x0060AEB0). Record the OnShow transition for the host.
+    /// [`crate::gui::system::gui_opened`] handles script delivery for all scenes. The stack is not touched: a
     /// scene shown so alone (the party picker's cover, 0x22, `GameModePartyPicker::Enter` 0x0076CF40) is up but on no
     /// stack, so it asks for no GUI mode ([`super::Tree::follow_gui_mode`]).
     pub fn show(&mut self, screen: Screen) {
-        if !self.shown.contains(&screen) {
+        if screen != Screen::None && !self.shown.contains(&screen) {
             self.shown.push(screen);
             self.changes.push((screen, true));
         }
@@ -174,6 +175,7 @@ mod changes_tests {
     #[test]
     fn each_show_and_close_is_told_in_order_a_reopen_of_the_scene_up_included() {
         let mut s = FullScreenStack::default();
+        s.show(Screen::None);
         s.show_and_push(Screen::Options);
         s.show(Screen::Options);
         assert_eq!(

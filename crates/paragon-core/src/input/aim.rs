@@ -16,7 +16,6 @@
 //!    (`GameModeExplore::Leave` 0x00711480). Every end sets the interface's cursor to "standard" (`EndTargeting`
 //!    0x007113F0), which the host takes before the mode's own cursor ([`CursorTarget::take_ended_cursor`]).
 
-use crate::game::Game;
 use crate::gui::explore_targeting::{AimShape, ScriptTarget, ability_target_shape};
 use crate::scripting::value::OBJECT_INVALID;
 
@@ -174,20 +173,6 @@ impl CursorTarget {
     pub fn take_ended_cursor(&mut self) -> Option<&'static str> {
         self.ended_cursor.take()
     }
-
-    /// The aim taken out for a rule that ends it while it runs on the world (`UseAbility`, `CheckTargeting`), to be
-    /// given back with [`Self::put_back`].
-    pub(crate) fn take(&mut self) -> Option<Aim> {
-        self.aim.take()
-    }
-
-    /// The aim as the rule left it, and the cursor its end set, if it ended the aim.
-    pub(crate) fn put_back(&mut self, aim: Option<Aim>, ended_cursor: Option<&'static str>) {
-        self.aim = aim;
-        if ended_cursor.is_some() {
-            self.ended_cursor = ended_cursor;
-        }
-    }
 }
 
 /// An aim of `shape`, its size, length and the mark's scale; where the scale is 0, the size and length
@@ -211,16 +196,6 @@ fn sized(shape: AimShape, size: f32, length: f32, scale: f32) -> Aim {
         generation: 0,
         script: None,
     }
-}
-
-/// `GameModeExplore::CheckTargeting` (0x00711E80, at the head of the explore mode's update): an ability's aim ends
-/// where the controlled creature is not its caster or the caster can no longer use it (core's
-/// [`crate::gui::explore_targeting::check_targeting`], `CanUseAbility` asked with the install's tables `f` carries); a
-/// script's request is left alone.
-pub fn check_targeting(game: &mut Game<'_>) {
-    let mut aim = game.world.input_mut().aim.take();
-    let ended = crate::gui::explore_targeting::check_targeting(game, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
-    game.world.input_mut().aim.put_back(aim, ended);
 }
 
 #[cfg(test)]

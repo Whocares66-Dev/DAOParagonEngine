@@ -1,12 +1,10 @@
 //! ECS writes to the rules objects while effect clips play.
 
-use crate::scripting::ScriptTrace;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::looking::LookAtWrites;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::queue::Orders;
-use paragon_core::game::effects::animation::{effect_command_running, has_pose_effect};
 use paragon_core::world::resources::{EventQueue, SyncRequests};
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::{Object, ObjectType};
@@ -17,13 +15,12 @@ use paragon_core::world::state::object_table::Objects;
 pub(in crate::scripting) struct PoseObjects<'w, 's> {
     pub(super) objects: Query<'w, 's, &'static Object>,
     pub(super) effects: Query<'w, 's, &'static mut Effects>,
-    pub(super) orders: Query<'w, 's, (Entity, &'static Object, &'static mut Orders)>,
+    pub(super) orders: Query<'w, 's, &'static Orders>,
     pub(super) creatures: Query<'w, 's, &'static mut CreatureData>,
     looks: Query<'w, 's, &'static mut LookAtWrites>,
     items: Query<'w, 's, &'static mut paragon_core::game::items::ItemData>,
     pub(super) sync: ResMut<'w, SyncRequests>,
     events: ResMut<'w, EventQueue>,
-    pub(super) trace: Option<ResMut<'w, ScriptTrace>>,
 }
 
 impl PoseObjects<'_, '_> {
@@ -47,24 +44,6 @@ impl PoseObjects<'_, '_> {
                 .entry::<LookAtWrites>()
                 .or_default()
                 .and_modify(move |mut look| write(&mut look));
-        }
-    }
-
-    pub(super) fn shows_effect(&self, holder: Entity) -> bool {
-        self.effects
-            .get(holder)
-            .is_ok_and(|effects| has_pose_effect(&effects.0))
-    }
-
-    // Successful completion releases sub-action 51. The next command step still owns EndShared and its event.
-    pub(super) fn end_effect(&mut self, holder: Entity, object: u32, now: f32) {
-        if let Ok((_, _, mut orders)) = self.orders.get_mut(holder)
-            && effect_command_running(&orders)
-        {
-            orders.sub_actions.release();
-            if let Some(trace) = self.trace.as_deref_mut() {
-                trace.push_with(|| format!("{now:.2} s: object {object} finishes command 32"));
-            }
         }
     }
 

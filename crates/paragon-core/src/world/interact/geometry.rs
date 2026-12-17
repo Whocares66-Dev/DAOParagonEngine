@@ -25,9 +25,9 @@ pub fn point_in_polygon_2d(point: Vec2, polygon: &[Vec2]) -> bool {
         .sum();
     // FCOMP of the float |sum| with the double at 0x00AF14C8, then TEST AH, 0x5 / JNP (0x004EB218 to 0x004EB223): only
     // a sum below it is outside, so a NaN sum (unordered) is inside.
-    f64::from(sum.abs()).partial_cmp(&POINT_IN_POLYGON_HALF_TURN) != Some(std::cmp::Ordering::Less)
+    sum.abs().partial_cmp(&POINT_IN_POLYGON_HALF_TURN) != Some(std::cmp::Ordering::Less)
 }
 
 /// The double holding pi's float (0x00AF14C8) that [`point_in_polygon_2d`] compares the summed angles with
 /// (0x004EB218).
-pub(super) const POINT_IN_POLYGON_HALF_TURN: f64 = 3.141_592_741_012_573_2;
+pub(super) const POINT_IN_POLYGON_HALF_TURN: f32 = std::f32::consts::PI;

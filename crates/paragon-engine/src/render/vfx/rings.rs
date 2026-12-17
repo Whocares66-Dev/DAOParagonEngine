@@ -263,7 +263,7 @@ pub(crate) fn ring_creatures(
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
         && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,
-            camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
+            camera.is_some_and(|c| c.is_on() && c.controller.is_tactical_view()),
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
@@ -358,10 +358,9 @@ pub(crate) fn aim_ring(
         *placed = None;
     }
     let Some(mark) = wanted else { return };
-    let rotation = mark
-        .direction
-        .filter(|d| *d != Vec2::ZERO)
-        .map_or(Quat::IDENTITY, |d| Quat::from_rotation_z((-d.x).atan2(d.y)));
+    let rotation = mark.direction.filter(|d| *d != Vec2::ZERO).map_or(Quat::IDENTITY, |d| {
+        Quat::from_rotation_z(f64::from(-d.x).atan2(f64::from(d.y)) as f32)
+    });
     if let Some((_, anchor, _, _)) = *placed {
         if let Ok(mut place) = anchors.get_mut(anchor)
             && (place.translation != mark.at || place.rotation != rotation)

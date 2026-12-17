@@ -12,12 +12,12 @@ use paragon_math::math::angle::degrees_to_radians;
 /// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch`
 /// from straight above (+z): r (sin p cos y, sin p sin y, cos p). The orbit's place about its pivot.
 pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
-    let (sin_yaw, cos_yaw) = yaw.sin_cos();
-    let (sin_pitch, cos_pitch) = pitch.sin_cos();
+    let (sin_yaw, cos_yaw) = f64::from(yaw).sin_cos();
+    let (sin_pitch, cos_pitch) = f64::from(pitch).sin_cos();
     Vec3::new(
-        radius * cos_yaw * sin_pitch,
-        sin_yaw * radius * sin_pitch,
-        radius * cos_pitch,
+        radius * cos_yaw as f32 * sin_pitch as f32,
+        sin_yaw as f32 * radius * sin_pitch as f32,
+        radius * cos_pitch as f32,
     )
 }
 
@@ -25,9 +25,9 @@ pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
 /// at the origin has a pitch of 0.
 pub fn to_spherical(point: Vec3) -> (f32, f32, f32) {
     let radius = point.length();
-    let yaw = point.y.atan2(point.x);
+    let yaw = f64::from(point.y).atan2(f64::from(point.x)) as f32;
     let pitch = if radius > 0.0 {
-        (point.z / radius).clamp(-1.0, 1.0).acos()
+        f64::from((point.z / radius).clamp(-1.0, 1.0)).acos() as f32
     } else {
         0.0
     };
@@ -101,7 +101,7 @@ pub fn party_height(members: &[Member]) -> Option<f32> {
         sum += z;
     }
     let mean = sum / members.len() as f32;
-    let vertical = degrees_to_radians(crate::TACTICAL_PITCH).cos() * crate::FAR_RADIUS;
+    let vertical = f64::from(degrees_to_radians(crate::TACTICAL_PITCH)).cos() as f32 * crate::FAR_RADIUS;
     Some((top - (vertical - PARTY_HEIGHT_KEEP * vertical).max(0.0)).max(mean))
 }
 
@@ -147,7 +147,7 @@ impl ScreenProjector {
             up: view.z_axis(),
             near: frame.near,
             client: frame.client,
-            half: (degrees_to_radians(rig.fov) / 2.0).tan(),
+            half: f64::from(degrees_to_radians(rig.fov) / 2.0).tan() as f32,
             aspect: frame.client[0] / frame.client[1].max(1.0),
         }
     }
@@ -160,17 +160,20 @@ impl ScreenProjector {
             from_eye.dot(self.up),
             from_eye.dot(self.forward),
         );
-        // In front where at least the near plane away along the view (its clip z at 0x00465C5A); x = (ndc.x x 0.5 +
-        // 0.5) x width, y = (0.5 - ndc.y x 0.5) x height in double (0x00465C8F-0x00465CCB), stored as a float.
+        // The near-plane test uses clip z (0x00465C5A).
         let ndc = [x / (depth * self.half * self.aspect), y / (depth * self.half)];
-        let ([ndc_x, ndc_y], half, [w, h]) = (ndc.map(f64::from), f64::from(NDC_HALF), self.client.map(f64::from));
-        let pixel = [((ndc_x * half + half) * w) as f32, ((half - ndc_y * half) * h) as f32];
+        let pixel = viewport_pixel(ndc, self.client);
         is_object_on_screen(
             (!depth.is_nan()).then_some((pixel, depth >= self.near)),
             self.client,
             margin,
         )
     }
+}
+
+/// ProjectToScreen (0x00465C8F-0x00465CCB) rounds each viewport operation to 24 bits before pixel truncation.
+pub fn viewport_pixel([x, y]: [f32; 2], [width, height]: [f32; 2]) -> [f32; 2] {
+    [(x * NDC_HALF + NDC_HALF) * width, (NDC_HALF - y * NDC_HALF) * height]
 }
 
 /// `World::IsObjectOnScreen` (0x007C4D20): a place as a camera projects it (`ICameraInternal::ProjectToScreen`

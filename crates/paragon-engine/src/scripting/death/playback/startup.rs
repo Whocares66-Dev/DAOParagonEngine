@@ -1,21 +1,15 @@
-//! A death's first tick: the creature's movement stopped, core's sub-action 51 played, the clip's controller-off event
-//! timed.
+//! A death's first tick: the creature's movement stopped and core's sub-action 51 played.
 
-use super::super::{ControllerOffAt, DeathBodies, controller::CONTROLLER_OFF_EVENT};
+use super::super::DeathBodies;
 use super::Dying;
-use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{clip_event_ms, row_file};
 use bevy::prelude::*;
-use paragon_core::game::effects::death::{self, DeathPlay};
-use paragon_core::world::state::timer::WorldClock;
+use paragon_core::game::effects::death;
 
 /// The first tick of a creature's death sub-action (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its death case),
 /// core's [`death::death_step`], which picks the row, plays it through the creature's one play and times the death, from
 /// the body's current row. Before it the creature's movement controller is hard-stopped: the death notice does
 /// (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0, state 0 at once), so a death
-/// in a start clip does not become a stop clip over the corpse. After it the row's clip event 0x23 (35) is timed, which
-/// turns the controller off when the clip reaches it (`OnAnimationEvent` 0x006C0BF0); a step that plays nothing (the
-/// effect's flag 0) has none.
+/// in a start clip does not become a stop clip over the corpse. The clip itself raises controller-off (35) in the client pass.
 pub(super) fn start_death(
     access: &mut ParamSet<(&World, DeathBodies)>,
     commands: &mut Commands,
@@ -37,28 +31,9 @@ pub(super) fn start_death(
     };
     commands.entity(entity).insert(Dying);
     commands.queue(move |world: &mut World| {
-        let step = crate::scripting::rules::with_tables(world, |game| {
-            death::death_step(game.world, game.tables, object, current)
+        crate::scripting::rules::with_tables(world, |game| {
+            death::death_step(game.world, game.tables, object, current);
         });
-        let Some((row, _)) = step.filter(|&(_, play)| play != DeathPlay::Held) else {
-            return;
-        };
-        let install = crate::world::level::Install::of(world);
-        let (Some(install), Some(performer), Some(tree), Some(clock)) = (
-            install,
-            world.get::<Performer>(entity),
-            world.get::<crate::world::level::ClipTree>(entity),
-            world.get_resource::<WorldClock>(),
-        ) else {
-            return;
-        };
-        let off = row_file(&install, *tree, performer, row)
-            .and_then(|(file, _)| clip_event_ms(&install, &file, CONTROLLER_OFF_EVENT))
-            .map(|ms| ControllerOffAt(clock.now as f32 + paragon_core::ai::movement::ms_seconds(ms)));
-        if let Some(off) = off {
-            world.entity_mut(entity).insert(off);
-        }
-        debug!("object {object} dies: animation {row}");
     });
 }
 
@@ -125,6 +100,7 @@ mod tests {
 fn deathblow_merge_counts_off_chain_row() {
     use crate::creature::clipset::{ClipSet, PAUSE_ROW};
     use crate::scripting::install_data::InstallData;
+    use crate::scripting::performer::Performer;
     use crate::scripting::{
         objects::spawn_drawing,
         rules::{rules, rules_mut},

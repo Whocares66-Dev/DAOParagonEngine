@@ -36,8 +36,10 @@
 //! into `SetOrientation`), its turn applied to +y (checked against the picture: vanilla's figure faces the camera at
 //! first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
+use crate::creature::clip_events::ClipEventCrossed;
 use crate::creature::clipset::ClipSet;
-use crate::scripting::performer::Performer;
+use crate::scripting::install_data::InstallData;
+use crate::scripting::performer::{ClipCache, Performer};
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
@@ -45,7 +47,9 @@ use crate::world::level::{AreaToShow, figures::Paperdoll};
 use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::effects::DURATION_INSTANT;
+use paragon_core::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::random::Randoms;
 use paragon_core::world::ActiveHero;
@@ -72,8 +76,6 @@ pub struct Stage {
     doll: paragon_core::gui::paperdoll::Paperdoll,
     /// The creation screen is up: this frame's once [`open_creation`] has run, last frame's before.
     was_open: bool,
-    /// The twitch under way: the seconds left of it, when the pause is put back.
-    twitching: Option<f32>,
 }
 
 /// Made as the exe's `GUIPaperdoll` is (0x007BFE10), its first twitch's wait drawn from the world's C runtime `rand`.
@@ -81,11 +83,7 @@ impl FromWorld for Stage {
     fn from_world(world: &mut World) -> Self {
         let mut random = world.resource_mut::<Randoms>();
         let doll = paragon_core::gui::paperdoll::Paperdoll::new(|| random.crt_rand());
-        Self {
-            doll,
-            was_open: false,
-            twitching: None,
-        }
+        Self { doll, was_open: false }
     }
 }
 
@@ -119,21 +117,11 @@ impl Stage {
     /// wait drawn from `rand`.
     pub fn construct(&mut self, rand: impl FnMut() -> u32) {
         self.doll = paragon_core::gui::paperdoll::Paperdoll::new(rand);
-        self.twitching = None;
     }
 
     /// The figure's turn: its first, then the buttons' and the drag's about the vertical.
     pub fn turn(&self) -> Quat {
         self.doll.orientation.glam()
-    }
-
-    /// The book's figure's turn about the vertical, degrees (`Quaternion::Yaw` 0x004EE310 of its orientation): the
-    /// constructor's ([`paragon_core::gui::paperdoll::CONSTRUCTED_YAW`], which the book's `Setup` 0x007BB890 in mode 0
-    /// leaves and `RefreshPaperCreature` hands the paper creature's model, 0x007B8762), then the buttons' and the
-    /// drag's. The book's page makes its paperdoll as it shows ([`Stage::construct`]), so creation's turn is never
-    /// read.
-    pub fn yaw(&self) -> f32 {
-        self.doll.orientation.yaw()
     }
 }
 
@@ -373,20 +361,17 @@ fn keep_figure(
     ));
 }
 
-/// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the object flag bit 0 cleared of the models wielded in
-/// appearance slots 3 and 4 ([`paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag`]), and
-/// `Object::OnFlagsChanged` (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's
-/// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor 0x00A66880
-/// sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always set).
-/// Nothing calls it with true: the weapons are shown again only by the figure made anew.
+/// Apply the slots selected by core to the figure's holders. A rebuilt figure starts visible.
 fn set_model_parts_3_and_4_hidden(
     wielded: &crate::world::level::creature_spawn::Weapons,
     visibility: &Query<&Visibility>,
     commands: &mut Commands,
 ) {
-    for weapon in &wielded.0 {
-        if matches!(weapon.slot, 3 | 4) && visibility.get(weapon.holder) != Ok(&Visibility::Hidden) {
-            commands.entity(weapon.holder).insert(Visibility::Hidden);
+    let slots = wielded.0.iter().map(|weapon| weapon.slot);
+    for i in paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag(slots) {
+        let holder = wielded.0[i].holder;
+        if visibility.get(holder) != Ok(&Visibility::Hidden) {
+            commands.entity(holder).insert(Visibility::Hidden);
         }
     }
 }
@@ -455,49 +440,109 @@ fn twitch_figure(
     tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
     mut random: ResMut<paragon_core::random::Randoms>,
-    mut figures: Query<(Entity, &Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
-    mut bodies: crate::creature::clipset::RowsMut,
+    install: Res<crate::world::level::Install>,
+    mut marks: MessageReader<ClipEventCrossed>,
+    mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet, &mut PlayingRows), With<Paperdoll>>,
 ) {
-    let dt = time.delta_secs();
-    let mut figure = figures.single_mut().ok();
-    if let Some(left) = stage.twitching {
-        let remaining = left - dt;
-        if remaining <= 0.0 {
-            stage.twitching = None;
-            if let Some((entity, performer, player, transitions)) = figure.as_mut()
-                && let Some(mut recorded) = bodies.of_mut(*entity)
-            {
-                transitions
-                    .play(
-                        &mut recorded,
-                        player,
-                        crate::creature::clipset::PAUSE_ROW,
-                        performer.pause,
-                        crate::creature::clipset::DONE_BLEND,
-                    )
-                    .repeat();
-            }
-        } else if remaining != left {
-            stage.twitching = Some(remaining);
-        }
-    }
     if !paragon_core::gui::paperdoll::update_runs(&tree.lock()) {
         return;
     }
-    let Some(row) = stage.twitch(dt, || random.crt_rand()) else {
+    if let Some(row) = stage.twitch(time.delta_secs(), || random.crt_rand())
+        && let Ok((performer, mut player, mut set, mut rows)) = figures.single_mut()
+    {
+        play_on_stage(
+            &install.0,
+            &mut random,
+            &performer.clips,
+            Some(performer.pause),
+            &mut rows,
+            &mut player,
+            &mut set,
+            row,
+            BLEND_CODE_FIFTH,
+        );
+    }
+    // The paper creature dispatches its own events after Play (0x007B4BB0). No client pass runs in creation.
+    for mark in marks.read() {
+        if let Ok((performer, _, mut set, rows)) = figures.get_mut(mark.entity) {
+            stage_blend_start(mark, &performer.clips, &mut set, &rows);
+        }
+    }
+}
+
+/// Paper creatures and stage clones have animation bases of their own, with no script-world object.
+/// They use the same Play and Done as a creature, including the pause's random speed and the clip's BlendStart.
+pub(super) fn play_on_stage(
+    install: &paragon_assets::Index,
+    random: &mut Randoms,
+    clips: &ClipCache,
+    pause: Option<AnimationNodeIndex>,
+    rows: &mut PlayingRows,
+    player: &mut AnimationPlayer,
+    set: &mut ClipSet,
+    row: i32,
+    blend: f32,
+) {
+    use paragon_core::animation::{body_animation_loops, play::play_body, rows::play_target};
+    let data = InstallData::new(install, None);
+    let node_of = |r| {
+        if r == PAUSE_ROW {
+            pause
+        } else {
+            clips.get(&r).map(|c| c.0)
+        }
+    };
+    let Some(shown) = play_target(&data, row, true, |r| node_of(r).is_some()) else {
         return;
     };
-    if let Some((entity, performer, player, transitions)) = figure.as_mut()
-        && let Some(&(node, seconds)) = performer.clips.get(&row)
-        && let Some(mut recorded) = bodies.of_mut(*entity)
+    let Some(node) = node_of(shown) else { return };
+    let trees = rows.trees().clone();
+    let loops = |r| body_animation_loops(&data, Some(&trees), r);
+    let step = if blend <= BLEND_CODE_FIFTH {
+        crate::scripting::performer::stepping::step_length_ms(
+            install,
+            &data,
+            &|r| crate::scripting::performer::clips::tree_clip(install, &trees, r),
+            row,
+            &loops,
+            None,
+        )
+    } else {
+        0
+    };
+    let played = play_body(
+        rows,
+        Some(&data),
+        shown,
+        1.0,
+        blend,
+        step,
+        (row == shown).then_some(random),
+    );
+    let fade = if played.blend > 0.0 {
+        Duration::from_secs_f32(1.0 / played.blend)
+    } else {
+        Duration::ZERO
+    };
+    let active = set.show(player, shown, node, fade, played.restart);
+    active.set_speed(played.speed);
+    if loops(shown) {
+        active.repeat();
+    } else if let Some(next) = node_of(rows.next()) {
+        // A one-shot with no TransitionTo keeps the body's previous next row.
+        set.then(crate::creature::clipset::Next {
+            node: next,
+            row: rows.next(),
+            repeat: loops(rows.next()),
+        });
+    }
+}
+
+pub(super) fn stage_blend_start(mark: &ClipEventCrossed, clips: &ClipCache, set: &mut ClipSet, rows: &PlayingRows) {
+    if mark.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32
+        && let Some(&(node, _)) = clips.file_clip(&mark.clip)
     {
-        // Played with the blend code -2.0 (0x00AFF63C, loaded at 0x007B4C16): a fade over a fifth of the clip.
-        let step_ms = i32::try_from(Duration::from_secs_f32(seconds).as_millis()).unwrap_or(i32::MAX);
-        let fade_ms =
-            paragon_core::game::performing::blend_length(step_ms, paragon_core::game::performing::BLEND_CODE_FIFTH);
-        let fade = Duration::from_millis(u64::try_from(fade_ms).unwrap_or(0));
-        transitions.play(&mut recorded, player, row, node, fade); // 0x007B4C35
-        stage.twitching = Some((seconds - 0.2).max(0.1));
+        set.end_at_blend_start(node, rows);
     }
 }
 

@@ -44,20 +44,17 @@ pub const WALK_RUN_PARAMETER: &str = "walk/run";
 /// 0x006AAA3F wrote), and the answer is true (0x006AAA5B); else the slot is left empty and the answer is false
 /// (0x006AAA70).
 pub fn play_movement_sound_instance<V: Copy + PartialEq>(
-    slot: &mut Vec<V>,
+    slot: &mut Option<V>,
     attached: &mut Vec<(std::sync::Arc<str>, V)>,
     name: &std::sync::Arc<str>,
     gait: f32,
-    play: impl FnOnce(Vec<V>, &[(&'static str, f32)]) -> Vec<V>,
+    play: impl FnOnce(Option<V>, &[(&'static str, f32)]) -> Option<V>,
 ) -> bool {
-    let started = play(std::mem::take(slot), &[(WALK_RUN_PARAMETER, gait)]);
-    if started.is_empty() {
+    let Some(started) = play(slot.take(), &[(WALK_RUN_PARAMETER, gait)]) else {
         return false;
-    }
-    for &v in &started {
-        keep_clip_event_handle(attached, name, v);
-    }
-    *slot = started;
+    };
+    keep_clip_event_handle(attached, name, started);
+    *slot = Some(started);
     true
 }
 
@@ -68,11 +65,11 @@ mod clip_sound_tests {
 
     /// The host's play of a slot, recording what it was handed to stop and the parameters, and starting `next`.
     fn play_into(
-        slot: &mut Vec<u32>,
+        slot: &mut Option<u32>,
         attached: &mut Vec<(std::sync::Arc<str>, u32)>,
-        next: Vec<u32>,
-    ) -> (bool, Vec<u32>) {
-        let mut stopped = Vec::new();
+        next: Option<u32>,
+    ) -> (bool, Option<u32>) {
+        let mut stopped = None;
         let walk = clip_name("mh_walk");
         let started = play_movement_sound_instance(slot, attached, &walk, 0.75, |old, parameters| {
             assert_eq!(
@@ -90,19 +87,19 @@ mod clip_sound_tests {
     // starts.
     #[test]
     fn the_slots_old_sound_is_stopped_first_even_when_nothing_new_starts() {
-        let (mut slot, mut attached) = (vec![1u32, 2], Vec::new());
-        assert_eq!(play_into(&mut slot, &mut attached, Vec::new()), (false, vec![1, 2]));
-        assert!(slot.is_empty() && attached.is_empty());
+        let (mut slot, mut attached) = (Some(1u32), Vec::new());
+        assert_eq!(play_into(&mut slot, &mut attached, None), (false, Some(1)));
+        assert!(slot.is_none() && attached.is_empty());
         assert_eq!(
-            play_into(&mut slot, &mut attached, vec![3]),
-            (true, vec![]),
+            play_into(&mut slot, &mut attached, Some(3)),
+            (true, None),
             "an empty slot has nothing to stop"
         );
         assert_eq!(
-            play_into(&mut slot, &mut attached, vec![4]),
-            (true, vec![3]),
+            play_into(&mut slot, &mut attached, Some(4)),
+            (true, Some(3)),
             "the one before goes first"
         );
-        assert_eq!(slot, vec![4]);
+        assert_eq!(slot, Some(4));
     }
 }

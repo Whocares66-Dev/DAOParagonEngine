@@ -595,6 +595,23 @@ fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
     }
 }
 
+/// PlayAnimation (0x007A4390) skips setup when the saved flag 0 is set. The object's loader has already
+/// started its looping animation, so only the remaining time and the exit belong to this command.
+#[test]
+fn a_restored_loop_runs_to_its_exit_without_a_second_play() {
+    let (mut before, c) = player();
+    script_play(&mut before, c, PRAY, 3, true, true);
+    before.frame(TICK_MS);
+    before.frame(100.0);
+    let (queue, current, steps) = before.w.saved_commands(c, &|_, _| None);
+    let (mut after, restored) = player();
+    after.w.load_commands(restored, current.as_ref(), &queue, steps);
+    assert_eq!(after.current(restored), PLAY_ANIMATION);
+    let result = shown(&mut after, restored);
+    assert_eq!(result.result, SUCCESSFUL);
+    assert_eq!(rows(&result), [(RISE, Blend::ExitClip, false)]);
+}
+
 /// When a load gives back a play under way, the PlayAnimation sub-action shall go on with the lead its record holds: a
 /// one-shot saved with its lead cleared hands on whole at 3.0. [`CurrentActionQueue::Read` 0x00747100; 0x007A4390 reads
 /// int 5 each step]
@@ -610,7 +627,7 @@ fn a_loaded_play_goes_on_with_its_records_lead() {
         .into(),
         ..Subaction::default()
     };
-    let mut p = PlayingAnimation::read(&record);
+    let mut p = PlayingAnimation::decode_play(&record.data);
     assert_eq!((p.phase(), p.lead()), (Some(0), 0));
     let clip = |row: i32| CLIPS.iter().find(|r| r.0 == row).map_or(0.0, |r| r.1);
     let step = |row: i32| CLIPS.iter().find(|r| r.0 == row).map_or(0.0, |r| r.2);
@@ -1152,8 +1169,11 @@ fn an_interactions_enter_alone_is_placed_against_its_partner() {
             (GET_UP, Blend::ExitClip, false)
         ]
     );
-    assert_eq!(body.placed.iter().map(|(row, ..)| *row).collect::<Vec<_>>(), [SIT_DOWN]);
-    assert!(body.partner_played.is_empty());
+    assert_eq!(
+        s.w.creature(c).unwrap().root_motion.end_ms(),
+        101,
+        "the placed enter's minimum duration"
+    );
 }
 
 /// When InteractWithObject changes an interaction under way, the sync animation shall take the change at its next run:
@@ -1237,11 +1257,11 @@ fn an_actors_step_plays_the_other_sides_clip_on_a_creature_partner() {
     );
     s.frames(2);
     assert_eq!(rows_played(&s, giver), [EMBRACE_GIVEN]);
-    let on_partner: Vec<(u32, i32)> = s.bodies[&giver]
-        .partner_played
-        .iter()
-        .map(|(partner, row, ..)| (*partner, *row))
-        .collect();
+    let on_partner: Vec<_> =
+        s.w.told_iter::<crate::animation::play::Played>()
+            .filter(|p| p.object == taker)
+            .map(|p| (p.object, p.row))
+            .collect();
     assert_eq!(on_partner, [(taker, EMBRACE_TAKEN)]);
 }
 
@@ -1261,7 +1281,7 @@ fn an_actor_already_showing_its_clip_plays_neither_side_again() {
     );
     let time = lasted(&mut s, taker);
     assert!(s.bodies[&taker].played.is_empty());
-    assert!(s.bodies[&taker].partner_played.is_empty());
+    assert!(rows_played(&s, giver).is_empty());
     assert!((EMBRACE_SECONDS..=EMBRACE_SECONDS + slack(1)).contains(&time), "{time}");
     assert_eq!(s.completes(taker), [(INTERACT, SUCCESSFUL)]);
 }

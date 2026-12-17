@@ -58,6 +58,8 @@ fn a_node_is_worse_by_a_higher_f_or_among_equal_f_a_lower_g() {
         Compare { name: "the next float over the tolerance is worse, whatever the g", first: (0.001_000_000_2, 10.0), second: (0.0, 0.0), worse: true },
         Compare { name: "within the tolerance: the higher g is not worse", first: (0.0005, 10.0), second: (0.0, 0.0), worse: false },
         Compare { name: "within the tolerance: the lower g is worse", first: (0.0005, 0.0), second: (0.0, 10.0), worse: true },
+        Compare { name: "1.001 at the rounded upper bound", first: (1.001, 0.0), second: (1.0, 1.0), worse: false },
+        Compare { name: "equal f with both bounds rounded to f", first: (60000.0, 0.0), second: (60000.0, 60000.0), worse: false },
         Compare { name: "a higher f, a far higher g", first: (2.0, 100.0), second: (1.0, 0.0), worse: true },
         Compare { name: "f 0.002 over", first: (1.002, 100.0), second: (1.0, 0.0), worse: true },
         Compare { name: "f 0.0005 over: g decides", first: (1.0005, 100.0), second: (1.0, 0.0), worse: false },

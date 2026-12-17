@@ -23,7 +23,7 @@ use crate::world::{World, placement::SafeProbe, placement::SafeSearch};
 #[derive(Clone, Copy)]
 pub struct PathContext<'a> {
     /// The physics scene's answers (`GroundHeight`, the rays), none where the level has no collision.
-    pub scene: Option<&'a dyn Scene>,
+    pub scene: Option<&'a dyn Scene<SafeProbe>>,
     /// The camera rig's focus, which with a creature's model level gives a call's far-goal byte.
     pub focus: Option<Vec3>,
 }

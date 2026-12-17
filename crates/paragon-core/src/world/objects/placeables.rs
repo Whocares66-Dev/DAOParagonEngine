@@ -16,7 +16,7 @@ pub use actions::{
     can_perform_placeable_action, is_pickable, placeable_should_show_interactive_effect, refresh_action_labels,
 };
 pub use collision::{
-    DOOR_OPEN_MASK, Shapes, covers, patch_covers, placeable_shapes, set_collision_blocking, shapes_of,
+    DOOR_OPEN_MASK, Shapes, collision_for, covers, placeable_shapes, set_collision_blocking, shapes_of,
 };
 pub use container::{
     IS_BODY_BAG, TREASURE_CATEGORY, TREASURE_RANK, is_inventory_empty, set_is_body_bag, set_placeable_current_health,

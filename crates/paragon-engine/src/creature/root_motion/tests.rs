@@ -384,6 +384,27 @@ fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_
         (pos_paused - expected).length() < 1e-4,
         "paused sync must not move attacker, got {pos_paused:?}"
     );
+
+    // ApplyRootMotion (0x006A3150) passes a sync destination to MoveTo too. A path along Y takes
+    // the step along Y even when the hook moved along X and the animation has no gob translation.
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(false, false);
+    world.insert_resource(crate::movement::ground::Ground::empty_static());
+    let walker = crate::world::level::hero::Walker {
+        controller: paragon_core::ai::movement::movement_controller::MovementController {
+            motion: paragon_core::ai::movement::Motion::Moving,
+            path: vec![expected, expected + CoreVec3::Y * 20.0],
+            next: 1,
+            ..default()
+        },
+        ..default()
+    };
+    world.entity_mut(attacker_draw).insert(walker);
+    schedule.run(&mut world);
+    let walked = world.get::<Place>(attacker_obj).unwrap().position;
+    assert!(
+        (walked.x - expected.x).abs() < 1e-4 && walked.y > expected.y,
+        "{walked:?}"
+    );
     let _ = victim_obj;
 }
 

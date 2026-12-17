@@ -151,14 +151,12 @@ fn run_chargen(
     }
 }
 
-/// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's
-/// creature, the screens' selected one (+0x15C: the tree's, else the controlled creature), by
-/// `paragon_core::gui::adjacent_character::gui_character_record_on_show`. The paperdoll it makes anew is the paperdoll
-/// system's (ui/paperdoll.rs).
+/// Deliver core's character record event after releasing the tree lock so scripts can access the UI.
 pub(crate) fn character_record_show(cx: &mut Cx) {
     let selected = cx.tree.lock().selected_char;
-    let event = paragon_core::gui::adjacent_character::gui_character_record_on_show(cx.world, selected);
-    run_event(cx.world, cx.install, cx.cache, cx.talks, event);
+    if let Some(event) = paragon_core::gui::adjacent_character::gui_character_record_on_show(cx.world, selected) {
+        run_event(cx.world, cx.install, cx.cache, cx.talks, event);
+    }
 }
 
 /// A screen's event a core rule made, run at once on its module, its errors logged.

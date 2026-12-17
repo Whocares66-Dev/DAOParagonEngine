@@ -12,7 +12,7 @@
 //! and [`Growing`], a path still being made longer.
 //!
 //! What happens, in order, in one update of a walk's search ([`step_search`]): a goal that moved under the search
-//! starts it again; a later call of an approach's search is timed out by the approach's countdown; the first call of a
+//! starts it again; the first call of a
 //! fresh search switches off the auto-cancel modes, chooses the goal (made safe), stops the walker and settles its
 //! blocked state; then RequestPath runs once. A 4 leaves the walker standing on what it had, to ask again next update;
 //! a path is set walking (a partial one made longer by [`grow_path`]); a 6 or a 5 is the walk's to answer
@@ -37,7 +37,7 @@ use crate::game::combat::modal;
 use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::performing::{run_flag, runs};
 use crate::math::Vec3;
-use crate::world::placement;
+use crate::world::{objects::scene, placement};
 
 /// How far (m, on the ground) the command's place must be from the one its search was asked for to be a new goal: a
 /// move to a location retargeted while its search runs (the follow's write of vectors 0 and 1 and flag 3) searches
@@ -223,16 +223,38 @@ impl Walk {
         }
     }
 
-    /// Decide the gait again when taking a path (#277). The search block owns the standing count.
-    fn set_walking<N>(&self, cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
+    /// MoveUpdate (0x007A935F) decides the gait on a fresh path, at waypoint zero, or when the controller
+    /// is no longer moving. Growing a path keeps the follower's waypoint even when the gait changes.
+    fn set_walking<N>(
+        &self,
+        cx: &StepCx<'_, '_>,
+        host: &mut dyn CommandHost<N>,
+        points: Vec<Vec3>,
+        goal: Vec3,
+        growing: bool,
+    ) {
         let object = cx.object;
-        let (flag, fighting) = cx.current().map_or((false, false), |c| {
-            (run_flag(c) && !self.no_run, fighting(cx.game.world, object))
-        });
         let w = host.controller_mut();
-        w.running = runs(flag, fighting, points[0], goal, &points);
+        let first = PathSearch::first_waypoint(w.search.as_ref());
+        let decide = !growing
+            || w.next == 0
+            || !w.is_moving(
+                cx.game.world.movement_enabled(object),
+                scene::controller_drawn(cx.game.world, object),
+            );
+        if decide {
+            let (flag, fighting) = cx.current().map_or((false, false), |c| {
+                (run_flag(c) && !self.no_run, fighting(cx.game.world, object))
+            });
+            w.driven = false;
+            w.running = runs(flag, fighting, points[0], goal, &points);
+        }
+        w.next = if growing {
+            movement::grown_path_next(w.next, points.len(), first)
+        } else {
+            first
+        };
         w.path = points;
-        w.next = PathSearch::first_waypoint(w.search.as_ref());
     }
 
     /// The move update's end of a walk at `here` (0x007A964C to 0x007A9770): within its band (`WithinBand` of vector 1
@@ -301,13 +323,6 @@ pub(super) fn step_search<N>(
         search.goal = to;
         search.calls = 0;
     }
-    // ApproachMelee's and ApproachRanged's later runs give -10 for a countdown run out before the move update
-    // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it. A use spot asked
-    // again is a later run's fresh search (0x007AAA25 after 0x007AA9BD; the run after 0x007AA841's).
-    let later = search.calls > 0 || search.kind == Search::Respot;
-    if later && host.approach_timed_out() {
-        return Walked::Failed(crate::game::approach::TIMEOUT);
-    }
     search.calls += 1;
     // A new search replaces the walk's path, and the growth of the last.
     walk.growing = None;
@@ -361,7 +376,7 @@ pub(super) fn step_search<N>(
             walk.stall.restart();
         }
     }
-    let answer = request_path(cx, host, search.from.unwrap_or(here), search.goal);
+    let answer = walk.search_leg(cx, host, search.from.unwrap_or(here), search.goal);
     if answer == Answer::Searching {
         // The answer 4 returns 0 with the movement state as it was (0x007A9130 at the answer's branch; DAOLib
         // dev/PATHFINDING.md): nothing stops the walker. A new walk's creature stands because its walk was dropped when
@@ -384,12 +399,7 @@ pub(super) fn step_search<N>(
     // (RequestPath 0x0073EA80 answers 3 with the path object as the call left it, which the move update walks,
     // 0x007A935F); the later calls make it longer, one a update ([`grow_path`]).
     let points = match answer {
-        Answer::Path { points, done } => {
-            if !done {
-                walk.growing = Some(Growing { goal: search.goal });
-            }
-            points
-        }
+        Answer::Path { points, .. } => points,
         // The 4 is above. A 1 at the head is not met here: a fresh search's first call cleared the walker's search (its
         // stop, `MovementPath::Clear`).
         Answer::Searching | Answer::Found => return Walked::GoingOn,
@@ -410,7 +420,7 @@ pub(super) fn step_search<N>(
     if points.len() < 2 {
         Walk::nothing_to_walk(host);
     } else {
-        walk.set_walking(cx, host, points, goal);
+        walk.set_walking(cx, host, points, goal, false);
         if starts || search.kind == Search::Repath {
             host.begin_move(cx.game.world);
         }
@@ -431,19 +441,14 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         return None;
     }
     let here = host.here();
-    match request_path(cx, host, here, growing.goal) {
-        Answer::Path { points, done } => {
-            if points.len() > 1 && host.parts().1.path.len() < 2 {
-                walk.set_walking(cx, host, points, growing.goal);
-                host.begin_move(cx.game.world);
-            } else if points.len() > 1 {
-                let w = host.controller_mut();
-                let first = PathSearch::first_waypoint(w.search.as_ref());
-                w.next = movement::grown_path_next(w.next, points.len(), first);
-                w.path = points;
-            }
-            if !done {
-                walk.growing = Some(growing);
+    match walk.search_leg(cx, host, here, growing.goal) {
+        Answer::Path { points, .. } => {
+            if points.len() > 1 {
+                let starting = host.parts().1.path.len() < 2;
+                walk.set_walking(cx, host, points, growing.goal, !starting);
+                if starting {
+                    host.begin_move(cx.game.world);
+                }
             }
             None
         }
@@ -461,25 +466,35 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     }
 }
 
-/// One RequestPath call ([`crate::ai::move_update::request_path`], `CCObject::RequestPath` 0x0073EA80) for the
-/// creature, from `from` to `goal`, its search the movement controller's; no path where the area has no walk grid.
-fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, from: Vec3, goal: Vec3) -> Answer {
-    let object = cx.object;
-    let w = host.controller_mut();
-    let call = PathCall {
-        object,
-        follower: w.next,
-        level: w.model_lod,
-        from,
-        to: goal,
-    };
-    let tables = cx.game.tables;
-    let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
-    if let Answer::Barred(barred) = &answer {
-        let blocker = cx.game.world.path_blocker(object);
-        host.debug(&format!(
-            "object {object}: path to {goal:?} barred at {barred:?}, blocker {blocker:?}"
-        ));
+impl Walk {
+    /// Both a new search and a growing path keep the goal for the next leg of a partial result.
+    /// The controller owns the search across calls to [`move_update::request_path`].
+    fn search_leg<N>(
+        &mut self,
+        cx: &mut StepCx<'_, '_>,
+        host: &mut dyn CommandHost<N>,
+        from: Vec3,
+        goal: Vec3,
+    ) -> Answer {
+        let object = cx.object;
+        let w = host.controller_mut();
+        let call = PathCall {
+            object,
+            follower: w.next,
+            level: w.model_lod,
+            from,
+            to: goal,
+        };
+        let tables = cx.game.tables;
+        let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
+        if let Answer::Path { done: false, .. } = &answer {
+            self.growing = Some(Growing { goal });
+        } else if let Answer::Barred(barred) = &answer {
+            let blocker = cx.game.world.path_blocker(object);
+            host.debug(&format!(
+                "object {object}: path to {goal:?} barred at {barred:?}, blocker {blocker:?}"
+            ));
+        }
+        answer
     }
-    answer
 }

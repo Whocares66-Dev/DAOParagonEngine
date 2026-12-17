@@ -6,7 +6,7 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 }
 
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,
-/// [`crate::game::approach::away_goal::flee_goal`]) at `away` (float 4) from the target rather than
+/// [`crate::game::approach::away_goal::choose_away_goal`]) at `away` (float 4) from the target rather than
 /// `PlainApproachGoal`'s (0x007A31C0, [`crate::ai::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks
 /// the away goal, a NaN too (`FUCOM` unordered, `TEST AH, 0x44; JP` at 0x007A6D12). A goal found, either way, is vector
 /// 1 and sets flag 3 (0x007A6D77, 0x007A6D82); an away goal not found writes neither and answers 0 (0x007A6D6C).

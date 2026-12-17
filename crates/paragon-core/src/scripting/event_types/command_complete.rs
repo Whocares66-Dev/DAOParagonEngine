@@ -21,10 +21,10 @@ pub const FIRST_OBJECT: Object = Object::at(1);
 /// The path blocker object on `PATH_ACTION_REQUIRED`, else `OBJECT_INVALID` (`SetObject(2, ..)`).
 pub const BLOCKER: Object = Object::at(2);
 
-/// `EndShared` (0x00746900): creator and target the owner, ints `(kind, status, extra)`, objects
-/// `(owner, first_object, third_object)`.
+/// `SendCommandComplete` (0x00743DD0): the owner is the creator and object 0. The event is
+/// delivered to the owner immediately or queued with its target still unset.
 pub fn end_shared(object: u32, kind: i32, status: i32, extra: i32, first_object: u32, third_object: u32) -> EventData {
-    let mut e = EventData::for_self(KIND, object);
+    let mut e = EventData::from_creator(KIND, object);
     e.data.set(COMMAND, kind);
     e.data.set(STATUS, status);
     e.data.set(EXTRA, extra);

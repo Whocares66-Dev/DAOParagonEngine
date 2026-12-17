@@ -7,7 +7,6 @@ use crate::conversation::ambient::{
     end_entry_look_ats, near_hero, play_line_look_ats, restore_order, speaker_in_dialogue,
 };
 use crate::conversation::tags::listener_of;
-use crate::conversation::walk::start_line_of_text;
 use crate::scripting::commands::names::CLEAR_AMBIENT_DIALOGS;
 use crate::scripting::value::Value::{Int, Object};
 use crate::test_support::{as_heard, call, conversation_written, creature};
@@ -693,11 +692,8 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     assert_eq!(s.bark_events().0, [12]);
     // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same
     // rule. A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
-    let lines = [Some(npc(4, &[1])), Some(reply(9, &[2])), Some(npc(9, &[]))];
-    assert_eq!(
-        start_line_of_text(lines.iter().map(|l| l.as_ref().map(|l| l.text)), 9),
-        Some(1)
-    );
+    let lines = vec![Some(npc(4, &[1])), Some(reply(9, &[2])), Some(npc(9, &[]))];
+    assert_eq!(saved_start(lines, 9), Some(1));
 }
 
 /// After a load, the bark manager shall start the saved barks in this order: the first saved, then each time the last

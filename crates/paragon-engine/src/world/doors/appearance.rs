@@ -1,200 +1,109 @@
 use super::PlaceableRest;
+use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
-use bevy::ecs::system::{Command, SystemParam};
+use crate::scripting::install_data::InstallData;
+use crate::scripting::performer::clips::tree_clip;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::world::objects::placeable::Placeable;
+use paragon_core::animation::body_animation_loops;
+use paragon_core::animation::play::Played;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::state::object::Object;
-use paragon_core::world::state::object::model_state::ModelState;
-use std::sync::Arc;
+use std::time::Duration;
 
-/// The look a placeable's model plays (the count of the core's ask, `Placeable::look`), and the idle that follows a
-/// transition under way.
-#[derive(Component)]
-struct Shown {
-    asked: u32,
-    idle: Option<AnimationNodeIndex>,
-    transition: Option<AnimationNodeIndex>,
+/// The nodes of this drawing's graph, loaded as the placeable plays each row.
+#[derive(Component, Default)]
+pub(super) struct Shown {
+    plays: u32,
+    nodes: HashMap<i32, AnimationNodeIndex>,
 }
 
-/// A placeable's clip for an animation, as Bevy's against its nodes' rest; with `sounds`, its PlaceableSound events (a
-/// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen`
-/// does, so only the change sounds; inferred).
-fn clip_of(
-    install: &paragon_assets::Index,
-    tree: &str,
-    animation: i32,
-    rest: &HashMap<String, Vec3>,
-    sounds: bool,
-) -> Option<AnimationClip> {
-    let file = install.anim_clip_in_tree(tree, animation)?;
-    let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
-    let mut made = crate::creature::anim::bevy_clip(&clip, rest);
-    if sounds {
-        crate::audio::creature_sound::add_placeable_events(install, &file, &mut made);
-    }
-    Some(made)
-}
-
-/// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play
-/// calls of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end
-/// of a transition is told back (`OnAnimEventAnimationDone` 0x0074D200) after all looks have been played.
+/// Show the row core played, including the one handed on by Done (0x0074D200).
+/// ClipSet raises that event from an actual one-shot, even when no idle follows.
+/// Neither a missing transition nor an assignment of the next row is a play.
 pub(super) fn placeable_looks(
-    Looks {
-        mut commands,
-        install,
-        objects,
-        mut clips,
-        mut graphs,
-        mut placeables,
-        mut kinds,
-    }: Looks,
-    mut ended: Local<Vec<u32>>,
+    mut commands: Commands,
+    install: Res<crate::world::level::Install>,
+    mut clips: ResMut<Assets<AnimationClip>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    objects: Query<(&Object, &PlayingRows)>,
+    mut told: MessageReader<Played>,
+    mut latest: Local<HashMap<u32, Played>>,
+    mut placeables: Query<(
+        Entity,
+        &Draws,
+        &PlaceableRest,
+        Option<(
+            &mut Shown,
+            &mut ClipSet,
+            &mut AnimationPlayer,
+            &mut AnimationGraphHandle,
+        )>,
+    )>,
 ) {
-    // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
-    // each.
-    for (entity, drawn, rest, shown, player) in &mut placeables {
-        let Ok((object, model, placeable)) = objects.get(drawn.0) else {
+    latest.clear();
+    latest.extend(told.read().map(|&p| (p.object, p)));
+    let data = InstallData::new(&install.0, None);
+    for (entity, drawn, rest, current) in &mut placeables {
+        let Ok((object, rows)) = objects.get(drawn.0) else {
             continue;
         };
-        let appearance = model.appearance;
-        let object = object.id;
-        let Some((asked, look)) = placeable.look() else {
+        if rows.plays() == 0 || current.as_ref().is_some_and(|(s, ..)| s.plays == rows.plays()) {
             continue;
-        };
-        let first = shown.is_none();
-        // The ask already played: a transition played out goes on to the idle it leads to.
-        if let (Some(mut shown), Some(mut player)) = (shown, player)
-            && shown.asked == asked
-        {
-            // A transition with no idle after it (`SetNextAnimation` not called for a state with no animation) holds
-            // its last frame, and ends all the same.
-            if let Some(transition) = shown.transition
-                && player
-                    .animation(transition)
-                    .is_none_or(bevy::animation::ActiveAnimation::is_finished)
-            {
-                if let Some(idle) = shown.idle {
-                    player.stop(transition).play(idle).repeat();
+        }
+        let row = rows.current();
+        // A model can be drawn several frames after its load. Its current row
+        // survives the play message and is shown at full weight on arrival.
+        let play = latest.get(&object.id).filter(|p| p.row == row);
+        let blend = play
+            .filter(|p| p.blend > 0.0)
+            .map_or(Duration::ZERO, |p| Duration::from_secs_f32(1.0 / p.blend));
+        let looping = body_animation_loops(&data, Some(rows.trees()), row);
+        let mut show = |shown: &mut Shown,
+                        set: &mut ClipSet,
+                        player: &mut AnimationPlayer,
+                        graph: &mut AnimationGraphHandle,
+                        graphs: &mut Assets<AnimationGraph>| {
+            shown.plays = rows.plays();
+            let node = if let Some(&node) = shown.nodes.get(&row) {
+                node
+            } else {
+                let Some(file) = tree_clip(&install.0, rows.trees(), row) else {
+                    return;
+                };
+                let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
+                    return;
+                };
+                let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
+                // Door idles also name the opening sound at time zero.
+                if !looping {
+                    crate::audio::creature_sound::add_placeable_events(&install.0, &file, &mut made);
                 }
-                shown.transition = None;
-                ended.push(object);
+                let Some(mut graph) = graphs.get_mut(&graph.0) else {
+                    return;
+                };
+                let root = graph.root;
+                let node = graph.add_clip(clips.add(made), 1.0, root);
+                shown.nodes.insert(row, node);
+                node
+            };
+            let active = set.show(player, row, node, blend, play.is_none_or(|p| p.restart));
+            active.set_speed(play.map_or(1.0, |p| p.speed));
+            if looping {
+                active.repeat();
             }
-            continue;
-        }
-        // The state table is the type's StateController; a type with no blend tree (the area transitions', #586) has no
-        // clip to play, so its changes end where they are made (below).
-        let Some((controller, tree)) = kinds
-            .entry(appearance)
-            .or_insert_with(|| {
-                paragon_data::placeable_types::state_controller_of(&install.0, appearance).map(|controller| {
-                    let tree = paragon_data::placeable_types::blend_tree_of(&install.0, appearance).map(|mut tree| {
-                        if !tree.ends_with(".anb") {
-                            tree.push_str(".anb");
-                        }
-                        tree
-                    });
-                    (controller, tree)
-                })
-            })
-            .as_ref()
-        else {
-            continue;
         };
-        let state = placeable.state();
-        let mut graph = AnimationGraph::new();
-        let mut add = |animation: Option<i32>, sounds: bool| {
-            animation
-                .and_then(|a| clip_of(&install.0, tree.as_deref()?, a, &rest.0, sounds))
-                .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
-        };
-        let idle = add(
-            paragon_data::placeable_types::animation_of(&install.0, controller, state, state),
-            false,
-        );
-        // A model drawn for the first time shows its state's idle at once, whatever was asked before it was drawn.
-        let from = match look {
-            paragon_core::world::objects::placeable::Look::Transition { from, .. } if !first => Some(from),
-            _ => None,
-        };
-        let transition = from.and_then(|from| {
-            add(
-                paragon_data::placeable_types::animation_of(&install.0, controller, from, state),
-                true,
-            )
-        });
-        let mut player = AnimationPlayer::default();
-        match (transition, idle) {
-            (Some(t), _) => _ = player.play(t),
-            (_, Some(i)) => _ = player.play(i).repeat(),
-            _ => {}
-        }
-        // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the
-        // state's own animation's end events, which this host does not raise), so the change itself is taken as its
-        // end.
-        // A state change made before the placeable was first drawn plays no transition here, so its transition byte
-        // (+0x6CC) is cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from
-        // being picked.
-        if (from.is_some() && transition.is_none()) || (first && placeable.transition_playing()) {
-            ended.push(object);
-        }
-        commands.entity(entity).insert((
-            player,
-            AnimationGraphHandle(graphs.add(graph)),
-            Shown {
-                asked,
-                idle,
-                transition,
-            },
-        ));
-    }
-    if !ended.is_empty() {
-        commands.queue(FinishedAnimations {
-            ids: std::mem::take(&mut *ended),
-            install: install.0.clone(),
-        });
-    }
-}
-
-struct FinishedAnimations {
-    ids: Vec<u32>,
-    install: Arc<paragon_assets::Index>,
-}
-
-impl Command for FinishedAnimations {
-    type Out = ();
-
-    fn apply(self, world: &mut World) {
-        // The completion rule clears private transition flags and can fade and queue a dead placeable for removal.
-        let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-        let rules = paragon_core::world::World::from_ecs_mut(world);
-        for id in self.ids {
-            paragon_core::world::objects::placeable::placeable_animation_done(rules, &data, id);
+        if let Some((mut shown, mut set, mut player, mut graph)) = current {
+            show(&mut shown, &mut set, &mut player, &mut graph, &mut graphs);
+        } else {
+            let mut shown = Shown::default();
+            let mut set = ClipSet::new();
+            let mut player = AnimationPlayer::default();
+            let mut graph = AnimationGraphHandle(graphs.add(AnimationGraph::new()));
+            show(&mut shown, &mut set, &mut player, &mut graph, &mut graphs);
+            commands.entity(entity).insert((shown, set, player, graph));
         }
     }
-}
-
-/// What the placeables' looks read and play: the install's clips, the objects' asks, the drawn placeables and the
-/// kinds' state controllers read so far.
-#[derive(SystemParam)]
-pub(super) struct Looks<'w, 's> {
-    commands: Commands<'w, 's>,
-    install: Res<'w, crate::world::level::Install>,
-    objects: Query<'w, 's, (&'static Object, &'static ModelState, &'static Placeable)>,
-    clips: ResMut<'w, Assets<AnimationClip>>,
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    placeables: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Draws,
-            &'static PlaceableRest,
-            Option<&'static mut Shown>,
-            Option<&'static mut AnimationPlayer>,
-        ),
-    >,
-    kinds: Local<'s, HashMap<i32, Option<(String, Option<String>)>>>,
 }
 
 #[cfg(test)]
@@ -202,7 +111,10 @@ mod tests {
     use super::*;
     use paragon_core::scripting::machine::{Machine, Op, Script};
     use paragon_core::scripting::value::Value;
+    use paragon_core::world::objects::placeable::Placeable;
+    use paragon_core::world::objects::placeables::on_model_ready;
     use paragon_core::world::state::object::ObjectType;
+    use std::sync::Arc;
 
     /// When a placeable's transition that does not loop has played out and its new state has no idle to follow it, the
     /// transition shall end all the same: the placeable is usable again. [CCPlaceable::ForScript_SetPlaceableState
@@ -219,6 +131,7 @@ mod tests {
         // A door of appearance 7 (StateCnt_Door: row 0 closed, row 2 open), closed.
         rules.model_state_mut(door).unwrap().appearance = 7;
         crate::scripting::install_data::with_install_data(rules, &install, |f| {
+            on_model_ready(&mut f.game, door, false);
             let open = [
                 Op::Const(Value::Int(2)),
                 Op::Const(Value::Object(door)),
@@ -237,27 +150,23 @@ mod tests {
             placeable.transition_playing(),
             "the transition is under way: {placeable:?}"
         );
-        let shown = Shown {
-            asked: placeable.look().unwrap().0,
-            idle: None,
-            transition: Some(AnimationGraph::new().root),
-        };
         let object = rules.entity_of(door).unwrap();
-        let drawing = app
-            .world_mut()
-            .spawn((
-                Draws(object),
-                PlaceableRest(default()),
-                shown,
-                AnimationPlayer::default(),
-            ))
-            .id();
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), door, PlaceableRest(default()));
         app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<Time>()
             .init_resource::<Assets<AnimationClip>>()
             .init_resource::<Assets<AnimationGraph>>()
-            .add_systems(Update, placeable_looks);
+            .add_systems(Update, (placeable_looks, crate::creature::clipset::advance).chain());
+        app.update();
+        assert!(app.world().get::<Placeable>(object).unwrap().transition_playing());
+        let rows = app.world().get::<PlayingRows>(object).unwrap();
+        assert_ne!(rows.current(), rows.next(), "the first draw must show the transition");
+        let node = app.world().get::<ClipSet>(drawing).unwrap().main().unwrap();
+        // Remove the follow-up clip, then end the actual transition.
+        app.world_mut().get_mut::<PlayingRows>(object).unwrap().set_next(0);
+        app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap().stop(node);
         app.update();
         assert!(!app.world().get::<Placeable>(object).unwrap().transition_playing());
-        assert!(app.world().get::<Shown>(drawing).unwrap().transition.is_none());
+        assert!(!app.world().get::<Placeable>(object).unwrap().door_moving());
     }
 }

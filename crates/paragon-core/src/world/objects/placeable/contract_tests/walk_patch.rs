@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::world::area_objects::Entry;
+use crate::world::objects::placeables::covers;
 use crate::world::objects::placeables::on_model_ready;
 use crate::world::objects::placeables::set_placeable_current_health;
-use crate::world::objects::placeables::{covers, patch_covers};
 use crate::world::objects::walk_patch::PatchWrite;
 
 /// The states of the patched type: shut (its patch kind 7) and open (kind 1); and one past its two patches.
@@ -124,9 +124,7 @@ fn only_a_door_or_a_model_without_items_shapes_stamps() {
     for case in cases {
         let (mut w, area) = patched_area(false);
         let p = unplaced(&mut w, SHUT_STATE, case.door);
-        if let Some(mask) = case.mask {
-            words(&mut w, p).take_collision_mask(mask);
-        }
+        words(&mut w, p).collision_mask = case.mask;
         w.add_object(p, area, Entry::Arrival);
         assert_eq!(cell_under(&w, area).0 == SHUT_KIND, case.stamps, "{}", case.name);
     }
@@ -392,6 +390,11 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
         ("no rows, its first cell", 3, NORTH, v(5.25, 0.25), false),
         ("no columns", 4, NORTH, FAR_END, false),
         ("no columns, its first cell", 4, NORTH, v(5.25, 0.25), false),
+        ("2 by 1 inside", 5, NORTH, v(0.2, 0.1), true),
+        ("angle sum includes 0.3 m past the margin", 5, NORTH, v(0.0, 0.8), true),
+        ("2 by 1 outside", 5, NORTH, v(0.0, 3.0), false),
+        ("2 by 1 turned inside", 5, EAST, v(0.0, -1.0), true),
+        ("2 by 1 turned outside", 5, EAST, v(4.0, 0.0), false),
         ("no patch for the appearance", 9, NORTH, FAR_END, false),
         ("faced +x: (x, y) to (y, -x)", 1, EAST, v(0.25, -13.25), true),
         ("faced +x: not unturned", 1, EAST, FAR_END, false),
@@ -450,16 +453,4 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
         ),
         "height is not looked at"
     );
-    // A 2 by 1 patch of 1 m cells: the angle sum of PointInPolygon2D takes a point 0.3 m past the margin as inside.
-    let corners = [v(0.0, 0.0), v(1.0, 0.0), v(1.0, 0.0), v(0.0, 0.0)];
-    let at = v(10.0, 10.0);
-    #[rustfmt::skip]
-    let points = [(NORTH, v(10.2, 10.1), true), (NORTH, v(10.0, 10.8), true), (NORTH, v(10.0, 13.0), false), (EAST, v(10.0, 9.0), true), (EAST, v(14.0, 10.0), false)];
-    for (orientation, point, covered) in points {
-        assert_eq!(
-            patch_covers(&corners, 1.0, orientation, at, point),
-            covered,
-            "{point:?}"
-        );
-    }
 }

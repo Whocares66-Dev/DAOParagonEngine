@@ -27,18 +27,14 @@ use paragon_core::world::state::object_table::ObjectId;
 /// the last call of `CCCreature::Update`), after the step's head has ended a finished success
 /// (`paragon_core::scripting::events::end_finished_command`, in the turn). The step's rule is core's; this gives it the
 /// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
-/// projectiles the uses launched are made, the root motions the attacks asked for are put on their creatures, and the
-/// clips the interactions asked for on their partners.
+/// side turn attacks are placed.
 pub(crate) fn carry_out(
     world: &mut World,
     bodies: &mut QueryState<StepBody>,
     clips: &mut SystemState<StepClips<'static, 'static>>,
     mut output: Local<super::StepOutput>,
 ) {
-    if !rules::has_rules(world)
-        || !world.contains_resource::<Install>()
-        || !world.contains_resource::<Messages<crate::audio::creature_sound::ProjectileSound>>()
-    {
+    if !rules::has_rules(world) || !world.contains_resource::<Install>() {
         return;
     }
     let (Some(pass), Some(time)) = (
@@ -52,18 +48,8 @@ pub(crate) fn carry_out(
     let now = creature_clock(rules::rules(world));
     let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
-    let area = crate::scripting::route::Area::new();
-    let scene = area.scene();
-    let StepOutput {
-        shots,
-        motions,
-        launched,
-        lines,
-        queue,
-    } = &mut *output;
-    shots.clear();
+    let StepOutput { motions, lines, queue } = &mut *output;
     motions.clear();
-    launched.clear();
     lines.clear();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
     // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
@@ -111,7 +97,7 @@ pub(crate) fn carry_out(
         } = body;
         let rules = rules::rules(world);
         let stepping = rules.activity(object).is_some_and(|activity| activity.active)
-            && performer.pose.is_none()
+            && (performer.pose.is_none() || paragon_core::game::effects::animation::executing_effect(rules, object))
             && rules.orders(object).is_some_and(|orders| {
                 if orders.current.is_some() {
                     !orders.sub_actions.is_empty()
@@ -120,10 +106,7 @@ pub(crate) fn carry_out(
                 }
             });
         let carrying_and_clips = stepping.then(|| {
-            let carrying = paragon_core::game::carry_out::Carrying {
-                approach_timer: performer.carrying.approach_timer,
-                blocked: performer.carrying.blocked,
-            };
+            let carrying = performer.carrying;
             let clips = (walker.walk, walker.pause, walker.run, walker.run_lean, walker.strafe);
             (carrying, clips)
         });
@@ -135,7 +118,8 @@ pub(crate) fn carry_out(
         };
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
-        let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+        let area = crate::scripting::route::Area::new(world);
+        let scene = area.scene();
         rules::with_scripts(world, |rules, install, cache, talks| {
             // The creature as the rules have it: its step reads its place and facing there (`here`,
             // `forward`), and its controller turns from its orientation vector as the rules last left it (a
@@ -184,20 +168,17 @@ pub(crate) fn carry_out(
                 walker_changed: false,
                 at,
                 walker,
-                commands: queue,
                 entity,
                 clip_tree: clip_tree.as_ref(),
                 install,
                 talks,
-                ground: ground.as_ref(),
+                ground: scene.0,
                 lines,
                 log,
                 clips,
                 figure: graph.as_ref().zip(rest.as_ref()),
                 blow_target,
                 motions,
-                shots,
-                launched,
             };
             with_world_functions(rules, install, cache, talks, |f| {
                 let mut cx = StepCx {
@@ -235,25 +216,22 @@ pub(crate) fn carry_out(
             }
         });
         write_trace(world, lines);
-    }
-    // The projectiles the uses launched, loosed from their casters' hold nodes by core (`launch_projectile`), heard
-    // leaving.
-    let rules = rules::rules(world);
-    for (projectile, launched) in launched.drain(..) {
-        crate::scripting::abilities::projectile_launched_sound(rules, shots, projectile, &launched);
+    } else if paragon_core::game::effects::animation::executing_effect(rules::rules(world), pass_id) {
+        // The creature lost its drawing. A running effect still gets the owner's step.
+        let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
+        rules::with_tables(world, |game| {
+            paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);
+        });
     }
     if !motions.is_empty() {
         let _ = world.run_system_cached_with(apply_motions, (motions, &mut *queue));
     }
-    world.write_message_batch(shots.drain(..));
     queue.apply(world);
 }
 
 #[derive(Default)]
 pub(crate) struct StepOutput {
-    shots: Vec<crate::audio::creature_sound::ProjectileSound>,
     motions: Vec<MotionAsk>,
-    launched: Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
     lines: Vec<String>,
     /// Commands recorded during the turn and applied after core releases the world.
     queue: CommandQueue,
@@ -275,12 +253,11 @@ pub(crate) struct StepBody {
     rest: Option<&'static ClipRest>,
 }
 
-/// What the command step needs to put clips and root motions on other creatures.
+/// What the command step needs to place a side turn attack.
 #[derive(SystemParam)]
 pub(crate) struct StepFrame<'w, 's> {
     install: Res<'w, Install>,
     creatures: Query<'w, 's, StepBody>,
-    rows: crate::creature::clipset::RowsMut<'w, 's>,
     objects: crate::scripting::ObjectDrawings<'w, 's>,
 }
 
@@ -289,52 +266,28 @@ fn apply_motions(
     StepFrame {
         install,
         mut creatures,
-        mut rows,
         objects,
     }: super::StepFrame,
 ) {
-    for ask in motions.drain(..) {
+    for MotionAsk {
+        object,
+        row,
+        seconds,
+        placement,
+    } in motions.drain(..)
+    {
         let Some(StepBodyItem {
             entity,
             performer,
-            mut player,
-            mut transitions,
             at,
             walker,
             tree,
             ..
-        }) = objects.entity(ask.object()).and_then(|e| creatures.get_mut(e).ok())
+        }) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok())
         else {
             continue;
         };
-        let (row, seconds, placement) = match ask {
-            MotionAsk::PartnerClip {
-                row,
-                blend,
-                looping,
-                placement,
-                ..
-            } => {
-                let (Some((node, length)), Some(mut recorded)) =
-                    (performer.clips.get(&row).copied(), rows.of_mut(entity))
-                else {
-                    continue;
-                };
-                let fade = std::time::Duration::from_secs_f32(blend.seconds(length));
-                let played = transitions.play(&mut recorded, &mut player, row, node, fade);
-                if looping {
-                    played.repeat();
-                }
-                (row, length, placement)
-            }
-            MotionAsk::Placed {
-                row,
-                seconds,
-                placement,
-                ..
-            } => (row, seconds, Some(placement)),
-        };
-        if let (Some(placement), Some(tree)) = (placement, tree) {
+        if let Some(tree) = tree {
             queue.push(crate::scripting::performer::effects::start_motion(
                 entity,
                 &install.0,

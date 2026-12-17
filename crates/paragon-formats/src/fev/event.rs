@@ -131,8 +131,9 @@ pub struct Event {
     pub pitch: f32,
     pub pitch_randomization: f32,
     pub volume_randomization: f32,
-    /// 41 in nearly every event; 128, 20 or 0 in some.
-    pub unknown16: u32,
+    /// FMOD_EVENTPROPERTY_PRIORITY (11, fmod_event.dll 0x1000FAA6), lower numbers first.
+    /// The shipped VOnarration uses 0 and ambient loops reach 230.
+    pub priority: u32,
     /// 1 mostly.
     pub max_playbacks: u32,
     /// 10000.
@@ -287,7 +288,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
     let pitch = input.f32(what)?;
     let pitch_randomization = input.f32(what)?;
     let volume_randomization = input.f32(what)?;
-    let unknown16 = input.u32(what)?;
+    let priority = input.u32(what)?;
     let max_playbacks = input.u32(what)?;
     let unknown24 = input.u32(what)?;
     let mode = input.u32(what)?;
@@ -355,7 +356,7 @@ fn read_event(input: &mut Cursor<'_>) -> Result<Event, ReadError> {
         pitch,
         pitch_randomization,
         volume_randomization,
-        unknown16,
+        priority,
         max_playbacks,
         unknown24,
         mode,

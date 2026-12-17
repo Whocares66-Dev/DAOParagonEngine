@@ -225,7 +225,7 @@ fn string_to_float_reads_as_wcstod() {
         ReadFloat { text: "+2", float: 2.0 },
         ReadFloat { text: "  -3.25", float: -3.25 },
         ReadFloat { text: "\t+2", float: 2.0 },
-        ReadFloat { text: "0.1", float: 0.1_f64 as f32 },
+        ReadFloat { text: "0.1", float: 0.1 },
         ReadFloat { text: "16777217", float: 16_777_216.0 },
         ReadFloat { text: "1e999", float: f32::INFINITY },
         ReadFloat { text: "-1e999", float: f32::NEG_INFINITY },

@@ -69,7 +69,7 @@ impl Quat {
         // component's two products and their sum at 0x004CBBDF to 0x004CBC09.
         let d = bx * ax + ay * by + az * bz + aw * bw;
         let size = d.abs();
-        let far = 1.0 - size > TOLERANCE as f32;
+        let far = 1.0 - size > TOLERANCE;
         let (from_weight, mut to_weight) = if far {
             let sine_squared = 1.0 - size * size;
             let inverse_sine = 1.0 / sine_squared.sqrt();

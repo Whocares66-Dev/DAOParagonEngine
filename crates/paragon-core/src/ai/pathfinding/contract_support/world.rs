@@ -142,7 +142,7 @@ pub(crate) fn way_step(
         delta,
         false,
         fighting,
-        blocked,
+        Some(blocked),
         &|_, _| fighting,
         &|_, _, _| true,
     )

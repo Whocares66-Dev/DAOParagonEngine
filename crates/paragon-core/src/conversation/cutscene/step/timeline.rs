@@ -171,12 +171,11 @@ pub fn update_between_categories(
         // figure), the neutral reset from a previous pose (0x007D866F to 0x007D86B7), then for a head tracking the
         // flags at the cut's start and by `RealignCont`, then `RealignOrientation`, whose placement is due.
         let actor = &ctx.actors[a];
-        let t64 = f64::from(t);
         let (mut has_headtracking, mut realign_cont_at) = (false, false);
         for x in &actor.actions {
             if x.kind_type == ActionKind::Headtracking as u8 {
                 has_headtracking = true;
-                realign_cont_at |= is_realign_cont_at(x.realign_continue, x.start, x.stop, t64);
+                realign_cont_at |= is_realign_cont_at(x.realign_continue, x.start, x.stop, t);
             }
         }
         let crossed = state.realign.crossing(

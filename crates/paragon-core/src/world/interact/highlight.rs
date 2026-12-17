@@ -84,7 +84,7 @@ pub struct GlowMarks {
     pub aimed_area: bool,
 }
 
-/// `CCObject::UpdateGlow` (0x006965E0): [`GlowLevel::None`] unless slot 0x19C (`can_glow`, the object's `CanGlow`) and
+/// The level decision in [`object_glow_colour`]. [`GlowLevel::None`] unless slot 0x19C (`can_glow`, the object's `CanGlow`) and
 /// slot 0x1A4 (`in_view`: a placeable's rooms in view, +0x6E4 == 1, 0x0074CA70; a creature's true) answer true;
 /// [`GlowLevel::Trapped`] when slot 0x24's object has its detected-trap word (+0x5EC) set (a placeable is its own,
 /// 0x0079AF30; any other's is `Stub::ReturnZero` 0x004137B0, none); else [`GlowLevel::Lit`] with any of `marks`; else
@@ -186,23 +186,29 @@ pub fn object_glow_colour(
     id: u32,
 ) -> [f32; 3] {
     let Some(o) = world.get(id) else { return [0.0; 3] };
+    let (placeable, eligible, in_view) = match o.kind {
+        ObjectType::Placeable => {
+            let p = world.placeable(id);
+            let shown = world.model_state(id).is_some_and(|m| m.shown_in_room);
+            (
+                p,
+                can_glow(world, id, shown),
+                crate::world::rooms::placeable_room_in_view(p),
+            )
+        }
+        ObjectType::Creature => (None, creature_can_glow(world, data, id), true),
+        _ => return [0.0; 3],
+    };
     let marks = GlowMarks {
         key,
         mouse_over: hover.is_some_and(|h| set_mouse_over(world, h, id)),
         drag_select: set_drag_select_highlight(world, drag, id),
         aimed_area: aimed.contains(&id),
     };
-    match o.kind {
-        ObjectType::Placeable => {
-            let placeable = world.placeable(id);
-            let in_view = crate::world::rooms::placeable_room_in_view(placeable);
-            let shown = world.model_state(id).is_some_and(|m| m.shown_in_room);
-            placeable_set_glow(update_glow(placeable, can_glow(world, id, shown), in_view, marks))
-        }
-        ObjectType::Creature => {
-            let level = update_glow(world.placeable(id), creature_can_glow(world, data, id), true, marks);
-            set_glow(level, crate::gui::explore_actions::is_hostile(world, id)).unwrap_or([0.0; 3])
-        }
-        _ => [0.0; 3],
+    let level = update_glow(placeable, eligible, in_view, marks);
+    if o.kind == ObjectType::Placeable {
+        placeable_set_glow(level)
+    } else {
+        set_glow(level, crate::gui::explore_actions::is_hostile(world, id)).unwrap_or([0.0; 3])
     }
 }

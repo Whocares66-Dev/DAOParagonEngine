@@ -1,3 +1,4 @@
+use crate::gui::floaty::{Frame, Stats};
 use crate::world::World;
 
 /// The stats flag every creature's plate has, its name (`StatsFloaty::Update` 0x00764E40: the 1 stored at 0x00764EB0).
@@ -16,7 +17,7 @@ const STATS_IN_PARTY: i32 = 0x40;
 
 /// What `StatsFloaty::Update` (0x00764E40) reads of a creature for its plate's flags.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct StatsFlagInputs {
+struct StatsFlagInputs {
     /// The cached IsHostile byte (+0x4E8, read at 0x00764F88 and 0x00764FFE).
     pub hostile: bool,
     /// The in-party byte (+0x4F8, read at 0x00764F97 and 0x00764FD6).
@@ -29,10 +30,10 @@ pub struct StatsFlagInputs {
     pub dead: bool,
 }
 
-/// `StatsFloaty::Update` (0x00764E40): a creature's stats flags (0x00764EB0-0x00765016). The name always; the health
+/// A creature's stats flags (0x00764EB0-0x00765016). The name always; the health
 /// bar too for one hostile, in the party or in combat (each tested in that order, the first set deciding); then each of
 /// the class's mana, dead, hostile and in the party adds its own bit.
-pub fn stats_flags(i: StatsFlagInputs) -> i32 {
+fn stats_flags(i: StatsFlagInputs) -> i32 {
     let mut flags = if i.hostile || i.in_party || i.in_combat {
         STATS_NAME_AND_HEALTH
     } else {
@@ -51,19 +52,10 @@ pub fn stats_flags(i: StatsFlagInputs) -> i32 {
     flags
 }
 
-/// The numbers a stats plate sends and compares (`StatsFloaty::Update` 0x00764E40, kept at +0x50..+0x5C).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StatsNumbers {
-    pub flags: i32,
-    pub current: i32,
-    pub total: i32,
-    pub rank: i32,
-}
-
-/// `StatsFloaty::Update` (0x00764E40): the name a plate sends. The owner's localized name (its LocString +0xD4, read at
+/// The name a plate sends. The owner's localized name (its LocString +0xD4, read at
 /// 0x00764E81-0x00764E9B); where that is empty (the length tested at 0x00765025), the owner's tag (+0x78, assigned at
 /// 0x0076503C), for a creature and any other owner alike.
-pub fn stats_floaty_name(mut name: String, tag: &str) -> String {
+fn stats_floaty_name(mut name: String, tag: &str) -> String {
     if name.is_empty() {
         name.push_str(tag);
     }
@@ -73,7 +65,7 @@ pub fn stats_floaty_name(mut name: String, tag: &str) -> String {
 /// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C,
 /// which `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
 /// `GetClass` 0x0071B010) as its base.
-pub fn class_has_mana(world: &World, data: &dyn crate::world::game::Data, creature: u32) -> bool {
+fn class_has_mana(world: &World, data: &dyn crate::world::game::Data, creature: u32) -> bool {
     let class = world.property(
         creature,
         crate::game::abilities::gate::CURRENT_CLASS,
@@ -82,20 +74,32 @@ pub fn class_has_mana(world: &World, data: &dyn crate::world::game::Data, creatu
     crate::game::abilities::gate::uses_mana(data, class as i32)
 }
 
-/// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros
+/// `StatsFloaty::Update` (0x00764E40). Only the four numbers at +0x50..+0x5C trigger a send
+/// (0x00765041). Resolve the localized name only when sending the plate.
+pub(crate) fn update_stats(frame: &impl Frame, owner: u32, sent: [i32; 4]) -> Option<Stats> {
+    let world = frame.world();
+    let mana = world.creature(owner).is_some() && class_has_mana(world, frame.data(), owner);
+    let mut stats = stats_floaty_numbers(world, owner, frame.members().contains(&owner), mana).if_changed(sent)?;
+    if let Some(object) = world.get(owner) {
+        stats.name = stats_floaty_name(frame.name(object), &object.tag);
+    }
+    Some(stats)
+}
+
+/// The owner's plate numbers. An owner that is not a creature has flags 1 and zeros
 /// (0x00764ECA). A creature's health is property 7's current (slot 0x24) and total (slot 0xC), truncated
 /// (`_ftol2_sse`), 0 for one it lacks; its rank the attribute +0x4B0 (state `rank`); its flags [`stats_flags`] of the
 /// cached IsHostile, the in-party byte (given, `in_party`), the combat word, the class's mana (given: the class table's
 /// BUsesMana) and dead.
-pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has_mana: bool) -> StatsNumbers {
+fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has_mana: bool) -> Stats {
     let Some(o) = world.creature(owner) else {
-        return StatsNumbers {
+        return Stats {
             flags: STATS_NAME,
-            ..StatsNumbers::default()
+            ..Stats::default()
         };
     };
     let health = |kind| world.property(owner, crate::game::combat::HEALTH, kind) as i32;
-    StatsNumbers {
+    Stats {
         flags: stats_flags(StatsFlagInputs {
             hostile: o.hostility.is_hostile,
             in_party,
@@ -106,6 +110,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
         current: health(crate::world::properties::CURRENT),
         total: health(crate::world::properties::TOTAL),
         rank: o.profile.rank,
+        name: String::new(),
     }
 }
 
@@ -179,9 +184,9 @@ mod tests {
     fn stats_floaty_update_0x00764e40_a_non_creature_sends_the_name_and_zeros() {
         let mut world = World::default();
         let placeable = world.add(ObjectType::Placeable, "p", "", 1, Vec3::ZERO);
-        let none = StatsNumbers {
+        let none = Stats {
             flags: STATS_NAME,
-            ..StatsNumbers::default()
+            ..Stats::default()
         };
         assert_eq!(stats_floaty_numbers(&world, placeable, true, true), none);
         assert_eq!(stats_floaty_numbers(&world, 9999, true, true), none);

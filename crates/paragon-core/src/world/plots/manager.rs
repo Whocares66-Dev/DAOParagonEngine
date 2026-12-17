@@ -15,10 +15,12 @@
 //! 0x0062EBC0): `LoadPlotResources` 0x0075DB80, `Load` 0x0075E300, `WriteToSave` 0x0075CE00, `FindPlot` 0x0075E850,
 //! `GetRootPlotName` 0x0075EE60, `GetRootPlotResRef` 0x0075F160, `HasFlag` 0x0075F640 and the script backends
 //! `GetPlotGuidByResRef` 0x0075CB30 and `GetPlotResRef` 0x0075F070. The exe keeps the entries in a hash map keyed by
-//! GUID, whose order is the order of a save's list and of the resref scan: here the entries are walked in that order
-//! ([`crate::world::pool::string_map_order`] over the GUIDs as they were entered; inferred: `ECHashMap<ECString>`'s
-//! insert 0x0075D150 hashes and splits as the `StringMap`'s does). The exe reads the files again for each party; they
-//! never change while the game runs, so a new party here takes the files the first one was given.
+//! GUID. The save (0x0075CE84) and both resref scans walk its list, as reproduced by
+//! [`crate::world::pool::string_map_order`]. The constructor sets mask and bucket count to 1 (0x0075D12B).
+//! Insert splits a bucket per four existing keys (0x0075D15F), hashes both moved and incoming GUIDs with
+//! `Crc32Wide` (0x0075D26B, 0x0075D470), folds buckets beyond the count (0x0075D486), and compares UTF-16
+//! units within the bucket (0x0075D550). The exe reads the files again for each party. They never change
+//! while the game runs, so a new party here takes the files the first one was given.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -104,7 +106,7 @@ impl PlotManager {
         self.reindex();
     }
 
-    /// A save's plots back (`PlotManager::Load` 0x0075E300): each saved GUID's words over its entry, found exactly; a
+    /// Part of `PlotManager::Load` (0x0075E300): apply saved words before replaying codex flags. A
     /// GUID the table lacks becomes a save-only plot. A plot the save does not name keeps its file's words.
     pub fn load(&mut self, saved: &[(String, [u32; 4])]) {
         for (guid, words) in saved {

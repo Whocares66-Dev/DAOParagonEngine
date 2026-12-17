@@ -3,7 +3,7 @@
 
 /// Tolerance above the selected pixel budget (1%) before engaging offscreen downscaling, avoiding
 /// unnecessary offscreen blit targets for minor window-frame rounding differences.
-const NATIVE_AREA_TOLERANCE: f64 = 1.01;
+const NATIVE_AREA_TOLERANCE: f32 = 1.01;
 
 /// Minimum clamp for explicit `PARAGON_RENDER_SCALE` overrides.
 pub const MIN_RENDER_SCALE: f32 = 0.25;
@@ -26,7 +26,7 @@ pub fn effective_render_size(window_physical: [u32; 2], selected: [u32; 2], expl
     }
 
     let scale = if let Some(s) = explicit_scale {
-        let clamped = f64::from(s.clamp(MIN_RENDER_SCALE, 1.0));
+        let clamped = s.clamp(MIN_RENDER_SCALE, 1.0);
         if clamped >= 0.999 {
             return window_physical;
         }
@@ -36,29 +36,29 @@ pub fn effective_render_size(window_physical: [u32; 2], selected: [u32; 2], expl
         if sel_w == 0 || sel_h == 0 {
             return window_physical;
         }
-        let target_pixels = f64::from(sel_w) * f64::from(sel_h);
-        let window_pixels = f64::from(win_w) * f64::from(win_h);
+        let target_pixels = sel_w as f32 * sel_h as f32;
+        let window_pixels = win_w as f32 * win_h as f32;
         if window_pixels <= target_pixels * NATIVE_AREA_TOLERANCE {
             return window_physical;
         }
         (target_pixels / window_pixels).sqrt()
     };
 
-    let out_w = round_even((f64::from(win_w) * scale).round() as u32).clamp(2.min(win_w), win_w);
-    let out_h = round_even((f64::from(win_h) * scale).round() as u32).clamp(2.min(win_h), win_h);
+    let out_w = round_even((win_w as f32 * scale).round() as u32).clamp(2.min(win_w), win_w);
+    let out_h = round_even((win_h as f32 * scale).round() as u32).clamp(2.min(win_h), win_h);
     [out_w, out_h]
 }
 
 /// Maps a point in window physical pixels into effective render physical pixels.
-pub fn window_to_render_point(point: [f64; 2], window_physical: [u32; 2], render_physical: [u32; 2]) -> [f64; 2] {
+pub fn window_to_render_point(point: [f32; 2], window_physical: [u32; 2], render_physical: [u32; 2]) -> [f32; 2] {
     let [win_w, win_h] = window_physical;
     let [ren_w, ren_h] = render_physical;
     if win_w == 0 || win_h == 0 || (win_w == ren_w && win_h == ren_h) {
         return point;
     }
     [
-        point[0] * f64::from(ren_w) / f64::from(win_w),
-        point[1] * f64::from(ren_h) / f64::from(win_h),
+        point[0] * ren_w as f32 / win_w as f32,
+        point[1] * ren_h as f32 / win_h as f32,
     ]
 }
 
@@ -88,7 +88,7 @@ mod tests {
         ] {
             let size = effective_render_size(window, selected, scale);
             assert_eq!(size, expected, "{window:?}, {selected:?}, {scale:?}");
-            let aspect = |[w, h]: [u32; 2]| f64::from(w) / f64::from(h);
+            let aspect = |[w, h]: [u32; 2]| w as f32 / h as f32;
             assert!((aspect(window) - aspect(size)).abs() < 0.005);
             assert!(size.iter().all(|n| n.is_multiple_of(2)));
         }

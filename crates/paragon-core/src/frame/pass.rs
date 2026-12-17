@@ -109,7 +109,8 @@ pub fn update_creatures(
     let perceives = game.world.game_mode_controller().mode() != crate::gui::GameMode::Dialog;
     let runs = crate::ai::ai_slice::world_update_runs(game.world, loading);
     if runs {
-        game.world.clock_mut().now += f64::from(frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS;
+        // Keep the accumulated world clock in double precision.
+        game.world.clock_mut().now += f64::from(frame_ms) * f64::from(crate::ai::ai_slice::SECONDS_PER_MS);
     }
     let Some(mut pass) = Pass::begin(game, host, frame_ms, loading, perceives, runs) else {
         return done;

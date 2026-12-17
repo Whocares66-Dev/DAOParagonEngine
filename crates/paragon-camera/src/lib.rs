@@ -40,7 +40,7 @@ pub use controller::{CameraController, Told};
 pub use projection::{
     contains_point_with_margin, edge_pan, from_spherical, get_roof_cutoff_height, get_view_blend,
     is_camera_above_roof_cutoff, is_object_on_screen, on_screen, party_height, substeps, to_spherical, turn_behind,
-    wheel_notch,
+    viewport_pixel, wheel_notch,
 };
 pub use types::{Frame, Input, Member, Options, Party, Sweeps, Target};
 

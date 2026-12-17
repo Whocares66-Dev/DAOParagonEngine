@@ -200,7 +200,12 @@ mod tests {
         let switch = |activate, at_start| Some(Switch { activate, at_start });
         assert_eq!(
             (1..=4).map(Switch::of).collect::<Vec<_>>(),
-            [switch(true, true), switch(true, false), switch(false, true), switch(false, false)]
+            [
+                switch(true, true),
+                switch(true, false),
+                switch(false, true),
+                switch(false, false)
+            ]
         );
         assert_eq!((Switch::of(0), Switch::of(5), Switch::of(-1)), (None, None, None));
     }

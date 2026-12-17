@@ -72,6 +72,11 @@ pub enum AnimationDone {
 /// flag of the root motion's flags (`CreatureData::root_motion`) is cleared; the fade of a clip played over the body is
 /// the host's.
 pub fn clip_done(game: &mut Game<'_>, object: u32, clip: EndedClip, playing: i32) -> AnimationDone {
+    // CCPlaceable::OnAnimEventAnimationDone (0x0074D200) releases the placeable
+    // before delegating to the normal Done rule, even if its next row has no clip.
+    if game.world.placeable(object).is_some() {
+        crate::world::objects::placeable::placeable_animation_done(game.world, game.tables, object);
+    }
     if clip.looping {
         return AnimationDone::Handled;
     }

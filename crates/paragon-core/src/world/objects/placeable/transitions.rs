@@ -64,11 +64,19 @@ pub fn base_type(world: &World, data: &dyn Data, o: u32) -> i32 {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return 0;
     }
-    let byte = world.placeable(o).and_then(|h| h.base_type).unwrap_or_else(|| {
-        let appearance = world.model_state(o).map_or(0, |m| m.appearance);
-        crate::tables::placeable_types::base_type(data, appearance)
-    });
-    byte & 0xFF
+    base_type_of(world.placeable(o), data, || {
+        world.model_state(o).map_or(0, |m| m.appearance)
+    })
+    .unwrap_or(0)
+}
+
+/// Use the byte cached at load time. Only objects without it need an appearance lookup.
+/// ReadFields stores the low byte of GetIntByRowId, including when the raw word exceeds 255.
+pub fn base_type_of(placeable: Option<&Placeable>, data: &dyn Data, appearance: impl FnOnce() -> i32) -> Option<i32> {
+    placeable
+        .and_then(|p| p.base_type)
+        .or_else(|| crate::tables::placeable_types::base_type(data, appearance()))
+        .map(|word| word & 0xFF)
 }
 
 /// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte
@@ -147,16 +155,38 @@ pub(crate) fn for_script_set_placeable_state(game: &mut Game<'_>, o: u32, state:
     {
         placeable.set_door_moving(true);
     }
+    let idle = game.tables.placeable_transition(appearance, state, state);
+    let has_body = game.world.playing_rows(o).is_some();
     let (look, loops) = if at_once {
+        if has_body && let Some(idle) = idle {
+            crate::animation::play::played(
+                game.world,
+                game.tables,
+                o,
+                idle.animation,
+                1.0,
+                crate::game::performing::BLEND_CODE_FIFTH,
+                true,
+            );
+        }
         if game.world.health_of(o) <= 0 && removed_when_dead(game.tables, appearance) {
             crate::world::destroy::queue(game.world, o, 0);
         }
         (Look::Idle { state }, None)
     } else {
-        let loops = game
-            .tables
-            .placeable_transition(appearance, old, state)
-            .map(|t| crate::animation::is_animation_looping(game.tables, t.animation, t.tree_loops));
+        let transition = game.tables.placeable_transition(appearance, old, state);
+        if has_body && let Some(t) = transition {
+            crate::animation::play::played(game.world, game.tables, o, t.animation, 1.0, -1.0, true);
+        }
+        let loops = transition.map(|t| crate::animation::is_animation_looping(game.tables, t.animation, t.tree_loops));
+        if let Some(idle) = idle
+            && let Some(next) = crate::animation::next_animation(idle.animation, |row| {
+                crate::animation::is_animation_looping(game.tables, row, idle.tree_loops)
+            })
+            && let Some(rows) = game.world.part_mut::<crate::animation::playing::PlayingRows>(o)
+        {
+            rows.set_next(next);
+        }
         (Look::Transition { from: old, to: state }, loops)
     };
     let area = game.world.place(o).map(|p| p.area);
@@ -204,10 +234,4 @@ pub(crate) fn placeable_action_result(game: &mut Game<'_>, o: u32, action: i32, 
     if let Some(to) = to.filter(|_| success) {
         set_placeable_state(game, o, to);
     }
-}
-
-/// SETTRAPDETECTED (0x0065A740 over `ForScript_SetTrapDetected(detected, 0)` 0x0074FBD0): the word stored when it
-/// changes, the glow drawn from it, and the trap's patch counted on the walk grid or the count taken off.
-pub(crate) fn set_trap_detected(game: &mut Game<'_>, o: u32, detected: i32) {
-    game.world.for_script_set_trap_detected(o, detected, false);
 }

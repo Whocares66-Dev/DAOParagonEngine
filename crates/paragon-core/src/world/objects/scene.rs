@@ -9,8 +9,7 @@ mod tests;
 mod visibility;
 
 pub use fade::{
-    MS_PER_SECOND, apply_visible_changes, draw_alpha, get_fade_target_alpha, scene_alpha, set_fade, step_scene_fades,
-    tick_scene,
+    apply_visible_changes, draw_alpha, get_fade_target_alpha, scene_alpha, set_fade, step_scene_fades, tick_scene,
 };
 pub use lod::{creature_show_distance, scene_controlled_list, shown_at};
 pub use visibility::{active_changed, controller_drawn, set_visibility_immediate, set_visibility_target, set_visible};
@@ -26,8 +25,10 @@ pub(crate) const DEACTIVATED_BAND: i32 = 3;
 /// are its sound's, `CCPlaceable::OnAnimationEvent` 0x0074C360 and the base's).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scene {
-    /// What the pass last asked: shown, or hidden (`CCObject::SetVisible` 0x0069A950's +0x1A8 and the fade's target).
+    /// The visible byte (+0x1AC), changed only by SetVisible (0x0069A950).
     shown: bool,
+    /// The independent fade target (+0x18D, SetVisibilityTarget 0x00695C00).
+    target: bool,
     /// The fade's alpha, 1 shown and 0 gone (`CCObject::UpdateFade` 0x00695A90).
     alpha: f32,
     /// The seconds spent out of the scene in all: an animation's clock does not run there, so what a command waits on
@@ -40,11 +41,9 @@ pub struct Scene {
     /// fade is stepped (`ClientAIMaster::Update` 0x0064A2D0 walks the list). [`World::track_visible`] keeps the list's
     /// order.
     listed: bool,
-    /// A hidden object whose fade has ended (`UpdateFade`'s else branch: the target alpha is not below the alpha, so
-    /// the alpha is set to the target, the object unregistered and taken out of the scene) and is not shown again.
-    /// Usually at alpha 0; at 1 for a creature hidden while nobody is controlled (`fade_target`), which then stays
-    /// drawn but unlisted.
-    settled: bool,
+    /// Visibility state (+0x18C). UpdateFade (0x00695A90) treats both directions
+    /// in progress alike, and only skips a settled state matching the target.
+    settled: Option<bool>,
     /// A creature's byte +0xAA4, its movement controller's +0x74 ("drawn"): `CCCreature::SetVisible` (0x006AA890)
     /// stores its argument there at 0x006AA8E2 on a change of the visible byte, and nothing else writes it but the
     /// controller's constructor (0 at 0x00A6331F) and `MovementController::ReleaseAnimController` (0 at 0x00A630D9,
@@ -66,10 +65,11 @@ impl Default for Scene {
     fn default() -> Self {
         Self {
             shown: true,
+            target: true,
             alpha: 1.0,
             away: 0.0,
             listed: true,
-            settled: false,
+            settled: Some(true),
             controller_drawn: true,
             always_visible: false,
         }
@@ -82,10 +82,11 @@ impl Scene {
     pub fn gone() -> Self {
         Self {
             shown: false,
+            target: false,
             alpha: 0.0,
             away: 0.0,
             listed: false,
-            settled: true,
+            settled: Some(false),
             controller_drawn: false,
             always_visible: false,
         }
@@ -100,6 +101,10 @@ impl Scene {
     /// The visible byte (+0x1AC) `SetVisible` 0x0069A950 writes: shown, as the pass last asked.
     pub fn shown(&self) -> bool {
         self.shown
+    }
+
+    pub fn fade_target(&self) -> bool {
+        self.target
     }
 
     /// The stored fade alpha (+0x190).
@@ -125,11 +130,10 @@ impl Scene {
     }
 
     fn set_target(&mut self, shown: bool) -> bool {
-        if self.shown == shown {
+        if self.target == shown {
             return false;
         }
-        self.shown = shown;
-        self.settled = false;
+        self.target = shown;
         true
     }
 

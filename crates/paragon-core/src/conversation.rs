@@ -56,15 +56,26 @@ pub trait Scripts {
     /// A script run at once for `owner` (OBJECT_SELF): the int it returns, if it returns one; an error where RunScript
     /// (0x00A31E70) answers 0 (no such script, the run aborted).
     fn run(&mut self, world: &mut World, name: &str, owner: u32) -> Result<Option<i32>, String>;
-    /// A plot's flag as the engine reads it (`GetPlotFlag`).
-    fn plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, owner: u32) -> bool;
-    /// A plot's flag set as the engine sets it (`SetPlotFlag` 0x0075F7E0).
-    fn set_plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, value: bool, owner: u32);
+    /// Conditions and actions use the same plot rules as script commands, with the plot script enabled.
+    fn plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, owner: u32) -> bool {
+        let mut result = false;
+        self.with_game(world, &mut |game| {
+            result = crate::world::plots::flags::plot_flag(game, plot, flag, owner, true);
+        });
+        result
+    }
+    fn set_plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, value: bool, owner: u32) {
+        self.with_game(world, &mut |game| {
+            crate::world::plots::flags::set_plot_flag(game, plot, flag, value, owner, true);
+        });
+    }
     /// A participant's release (`Conversation::ReleaseParticipant` 0x007F0790 to `ReleaseObjectFromScene` 0x007F2800),
     /// made inside the call that lets it go: [`scene_objects::release_look_at`] with the install's data and scripts.
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<scene_objects::ReleaseShown>;
-    /// An event delivered at once (`AIMaster::DeliverNow` 0x0064AD80): the receiver's event script run inside the call.
-    fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::scripting::events::EventData);
+    /// Scene binding uses the world's installed script machine. Test hosts can observe the event inside the bind.
+    fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::scripting::events::EventData) {
+        world.deliver_now(receiver, event, None);
+    }
     /// `rule` run inside the call over a game of `world` with the install's tables and scripts, as
     /// [`Self::release_look_at`] is: what a line's switch, a cut's bind, a conversation's begin and its abort do to an
     /// object's effects (`CCObject::SetActive` 0x00698CD0, `SetVisible` 0x0069A950, `ResumeEffects` 0x006978F0) reads

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::game::combat::aoe::{
-    attach_to_object, enter_regions, leave_areas_of_effect, move_linked_objects, owned_areas_of_effect, position_set,
+    attach_to_object, enter_regions, leave_areas_of_effect, move_linked_objects, owned_areas_of_effect,
     refresh_trigger_membership, regions_at, scan_area_of_effect,
 };
 use crate::game::combat::contract_support::Listing::*;
@@ -297,8 +297,7 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     ];
     for (case, x, dead, inside, events) in walks {
         w.set_dead_for_test(walker, dead);
-        let was = std::mem::replace(&mut w.place_mut(walker).unwrap().position, xyz(x, 0.0, 0.0));
-        position_set(&mut w, walker, was);
+        crate::world::placement::set_position(&mut w, &crate::game::NO_TABLES, walker, xyz(x, 0.0, 0.0), false);
         assert_eq!(listed(&w, walker, aoe), inside, "{case}");
         assert_eq!(told(&mut w), events, "{case}");
     }
@@ -802,6 +801,15 @@ fn proof_ability_attached_aura_event_order() {
         .map(|(id, _, _)| id)
         .collect();
     assert_eq!(entered, [newer, older]);
+    // Drawn walks batch their region updates. They must use the same attachment order.
+    w.place_mut(c).unwrap().position = Vec3::ZERO;
+    crate::game::combat::aoe::creatures_moved_subset(&mut w, &[c]);
+    let exited: Vec<_> = crossings(&mut w)
+        .into_iter()
+        .filter(|&(_, kind, who)| kind == EXIT && who == other)
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(exited, [newer, older]);
 }
 
 /// When the controlled creature crosses a music region, the region shall immediately ask the music for its enter state

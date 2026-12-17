@@ -1,4 +1,4 @@
-use super::hooks::{attach_effect_object, copy_counts};
+use super::hooks::{bind_effect_root, copy_counts};
 use super::plan::VisualLook;
 use super::*;
 use crate::render::vfx::asset::EffectAsset;
@@ -1260,7 +1260,7 @@ fn attached_to(names: &[&str], parents: &[Option<usize>]) -> (World, VisualEffec
     let mut state = bevy::ecs::system::SystemState::<(Commands, Query<&Children>, Query<&Name>)>::new(&mut ecs);
     {
         let (mut commands, children, named) = state.get_mut(&mut ecs).expect("the queries");
-        attach_effect_object(&mut commands, &made, &children, &named, level_root);
+        bind_effect_root(&mut commands, &made, &children, &named, level_root);
     }
     state.apply(&mut ecs);
     (ecs, made, nodes, level_root)

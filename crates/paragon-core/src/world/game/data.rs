@@ -148,9 +148,8 @@ pub trait Data {
     fn visual_clip_seconds(&self, _row: i32) -> Option<crate::rendering::visual_effect::phases::ClipLengths> {
         None
     }
-    /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
-    /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
-    /// placeable: unless it blocks sight). None where the host has no collision.
+    /// Script sight between the points as given, with eye height already added.
+    /// Return None when the host has no collision scene.
     fn line_of_sight(&self, _from: Vec3, _to: Vec3) -> Option<bool> {
         None
     }

@@ -21,16 +21,5 @@ pub fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
     })
 }
 
-/// What the tutorial's input group does this frame (`Some(true)` push, `Some(false)` pop): `SetTrainingMode`
-/// (0x00692E90) pushes `TrainingTutorialMode` when a session begins (`was` 0, `training` not) in explore or combat (the
-/// game mode 0 or 1, 0x00692F7B), Explore's Enter (`entered`) pushes it while the mode is set, and a session ending
-/// (`training` 0 after one) pops it.
-pub fn training_group(entered: bool, mode: GameMode, training: i32, was: i32) -> Option<bool> {
-    if training == 0 {
-        return (was != 0).then_some(false);
-    }
-    (mode.is_explore_or_combat() && (entered || was == 0)).then_some(true)
-}
-
 #[cfg(test)]
 mod tests;

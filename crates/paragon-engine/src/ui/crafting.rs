@@ -24,7 +24,8 @@ use crate::ui::gui::dispatch::{Cx, numeric_args};
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
-    BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display, recipe_types,
+    BITM_BASE_TABLE, ItemDisplay, TemplateFields, gui_crafting_on_show, handle_message_count_ingredients_message,
+    read_display, recipe_types,
 };
 use paragon_data::tables::Tables;
 use paragon_formats::template::Template;
@@ -89,21 +90,13 @@ pub(crate) fn read_template_display(
     );
 }
 
-/// The scene's recipes from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates read
-/// from the install.
-fn recipes(
-    f: &paragon_core::scripting::commands::Functions<'_>,
-    install: &paragon_assets::Index,
-    talks: &crate::conversation::dialogue::talks::Talks,
-) -> Vec<RecipeView> {
-    gui_crafting_on_show(f.game.world, f.game.tables, |resref| template(install, talks, resref)).unwrap_or_default()
-}
-
-/// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
-/// ShowCraftingGUI set (core's panels/openers.rs).
+/// Supply the install's templates to core's `gui_crafting_on_show` and publish the resulting rows to Flash.
 pub(crate) fn on_show(cx: &mut Cx) {
     let (made, types) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        let made = recipes(f, cx.install, cx.talks);
+        let made = gui_crafting_on_show(f.game.world, f.game.tables, |resref| {
+            template(cx.install, cx.talks, resref)
+        })
+        .unwrap_or_default();
         let types = recipe_types(Some(f.game.tables), &made);
         (made, types)
     });
@@ -134,17 +127,18 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
     let (Some(recipe), Some(character)) = (numbers.next(), numbers.next()) else {
         return true;
     };
-    let (made, listed) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+    let made = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         let made = paragon_core::game::crafting::craft_item(&mut f.game, recipe as i32, character as u32);
-        (made, recipes(f, cx.install, cx.talks))
+        // 0x00726518 recounts the existing list after the craft event. Only OnShow builds rows.
+        let mut t = cx.tree.lock();
+        if t.up(Screen::Crafting) {
+            handle_message_count_ingredients_message(f.game.world, f.game.tables, &mut t.crafting.recipes);
+        }
+        made
     });
     info!(
         "gui: craft {recipe} by {character}: {}",
         if made { "made" } else { "refused" }
     );
-    let mut t = cx.tree.lock();
-    if t.up(Screen::Crafting) {
-        t.crafting.recipes = listed;
-    }
     true
 }

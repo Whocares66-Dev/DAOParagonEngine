@@ -62,7 +62,7 @@ pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String
         conversation::dialogue::talks::Talks::new(index.clone())
     };
     let new_game = area.is_some() && !start.start_menu;
-    let script_world = script_world(&game, &index, &talks, loaded.as_ref(), new_game, &options, &settings);
+    let script_world = script_world(&game, &index, &talks, loaded.as_ref(), new_game, &options, &settings)?;
     if paragon_assets::profile::enabled() {
         eprintln!(
             "the app begun {:.2} s after the index began",
@@ -175,11 +175,7 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
             Some(Vec2::new(h_pos[0], h_pos[1])),
             Some(save::savegame::saved_objects::hero_turn(h_ori)),
         ));
-        // The save's restore sent the module's load events (`CCModule::Load` 0x00605430, the game load's step 8).
-        app.insert_resource(world::level::module_events::ModuleLoaded {
-            sent: true,
-            held: false,
-        });
+        app.insert_resource(world::level::module_events::ModuleLoaded::RESTORED);
         let tree = match l.raw.clone() {
             Some(raw) => save::savegame::SaveTree::of_file(l.save.clone(), raw),
             None => save::savegame::SaveTree::of(l.save.clone()),

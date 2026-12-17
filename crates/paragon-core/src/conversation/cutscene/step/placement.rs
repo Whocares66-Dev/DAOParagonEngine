@@ -29,13 +29,14 @@ pub fn snap_to_walkmesh(place: Vec3, trace: impl Fn(Vec3, f32) -> Option<f32>) -
         .map(|z| Vec3::new(place.x, place.y, z))
 }
 
-/// `Action::GetGroundDelta` (0x007DC890): how far [`snap_to_walkmesh`] moves a stage place's world position in z (the
+/// `Action::GetGroundDelta` (0x007DC890): a place's world position and how far [`snap_to_walkmesh`] moves it in z (the
 /// snapped z less the place's, 0x007DC913), 0 where it meets no ground (0x007DC927). The world position is the stage's
 /// position plus the stage-local place turned by the stage's orientation (`RotateVector` 0x007DC8D0, `ADDPS`
 /// 0x007DC8DB).
-pub fn get_ground_delta(local: Vec3, stage: (Vec3, Quat), trace: impl Fn(Vec3, f32) -> Option<f32>) -> f32 {
+pub fn get_ground_delta(local: Vec3, stage: (Vec3, Quat), trace: impl Fn(Vec3, f32) -> Option<f32>) -> (Vec3, f32) {
     let at = set_stage_place(local, stage.0, stage.1);
-    snap_to_walkmesh(at, trace).map_or(0.0, |snapped| snapped.z - at.z)
+    let delta = snap_to_walkmesh(at, trace).map_or(0.0, |snapped| snapped.z - at.z);
+    (at, delta)
 }
 
 /// `Actor::SetModelPlace` (0x007CF450), its light subset: what the actions that call it do after they put the actor's

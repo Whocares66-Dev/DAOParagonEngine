@@ -52,36 +52,14 @@ impl Codex {
         }
     }
 
-    /// `Journal::UpdateCodexEntry` (0x006F42D0), the codex's part: the first group holding the resref has the
-    /// description set at `flag`, and with `updated` the group's and the journal's Updated are raised. With `notify`
-    /// the alert is chosen as the exe does: an entry that was open gets [`CodexAlert::Entry`]; one that was locked gets
-    /// the banner if `uber`, else the plain alert. (The exe also sends a telemetry notice for `cod_aow_spellcombo`
-    /// entries; that is the online plumbing, not kept.) Gating on the party existing is the host's. None if no group
-    /// holds the entry.
-    pub fn update_entry(
+    /// Shared by live codex updates and silent flag replay during a save load. Only the first matching entry changes.
+    pub(super) fn set_entry_description(
         &mut self,
         resref: &str,
         flag: usize,
         text: u32,
         updated: bool,
-        notify: bool,
-        uber: bool,
-    ) -> Option<CodexUpdate> {
-        let (was_locked, name) = self.set_entry_description(resref, flag, text, updated)?;
-        let alert = notify.then_some(if was_locked && uber {
-            CodexAlert::Banner
-        } else {
-            CodexAlert::Entry
-        });
-        Some(CodexUpdate {
-            resref: resref.to_owned(),
-            was_locked,
-            name,
-            alert,
-        })
-    }
-
-    fn set_entry_description(&mut self, resref: &str, flag: usize, text: u32, updated: bool) -> Option<(bool, u32)> {
+    ) -> Option<(bool, u32)> {
         let (group, at) = self.groups.iter_mut().find_map(|group| {
             let at = group.find_entry(resref)?;
             Some((group, at))
@@ -174,19 +152,6 @@ impl Codex {
                 })
                 .collect(),
             updated: false,
-        }
-    }
-
-    /// `PlotManager::Load` (0x0075E300) for one plot of a codex type (`Plots::IsCodexType`), after `add_entry` made its
-    /// entry (`PlotManager::LoadPlotResources` 0x0075DB80: group = the plot's entry type, resref = its field 3, name =
-    /// its PlotName): every stored flag 0 to 127 of the plot (`stored`, with its journal text) is replayed through
-    /// `UpdateCodexEntry` with notify and banner off and `updated` whether the entry's resref is in the save's unread
-    /// list (PLMR 0x4089, exact). So after a load the unlocked entries are those with a flag set, and exactly the
-    /// listed ones are Updated.
-    pub fn load_plot(&mut self, resref: &str, stored: impl IntoIterator<Item = (usize, u32)>, saved_unread: &[String]) {
-        let updated = saved_unread.iter().any(|n| n == resref);
-        for (flag, text) in stored {
-            self.set_entry_description(resref, flag, text, updated);
         }
     }
 

@@ -18,7 +18,7 @@ use crate::math::Vec3;
 /// times (an actor's follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor
 /// 0x007DFC60, and its clip's length, which `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a
 /// positive length: 0x007D8CED; `actor::follower_pose_end`), the whole sorted ascending, and `t` itself added when
-/// there is none or the last is more than 1e-4 ([`SEEK_NEAR`], a double, the sum not rounded to a float) below it.
+/// there is none or the last is more than 1e-4 ([`SEEK_NEAR`]) below it.
 /// `before` is the window's start (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, 0x007DA145..0x007DA154): the time
 /// less the step's seconds (`Step`'s `dt`, the clock's
 /// [`ClockStep::dt`](crate::conversation::cutscene::clock::ClockStep::dt)), rounded to a float, which each actor's
@@ -46,12 +46,9 @@ pub fn step_times(
     }
     extra.into_iter().for_each(&mut add);
     times.sort_unstable_by(f32::total_cmp);
-    // `FADD double [0x00B10B98]` at 0x007DA1B7, the sum compared unrounded with `t` (`FCOMPP`, `TEST AH, 0x41` at
+    // `FADD double [0x00B10B98]` at 0x007DA1B7, the rounded sum compared with `t` (`FCOMPP`, `TEST AH, 0x41` at
     // 0x007DA1C6).
-    if times
-        .last()
-        .is_none_or(|&last| f64::from(last) + SEEK_NEAR < f64::from(t))
-    {
+    if times.last().is_none_or(|&last| last + SEEK_NEAR < t) {
         times.push(t);
     }
     times

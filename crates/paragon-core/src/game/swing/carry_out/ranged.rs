@@ -1,22 +1,13 @@
 //! Shot planning and the arrow's load and launch events.
 
-use super::super::{AIM, AIM_LOOP, FIRE, Shot, ShotClips, ShotEvents, ShotPlan, SwingState, WITHDRAW, plan_shot};
+use super::super::{Shot, SwingState, begin_aim};
 use super::AttackHost;
 use crate::game::Game;
-use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::effects::projectiles::{CONSTRUCTED_POINT, launch_projectile, load_projectile};
-use crate::math::Vec3;
 
 /// Runs the projectile events when their shot clips reach them.
-pub(super) fn advance_projectile(
-    f: &mut Game<'_>,
-    host: &mut dyn AttackHost,
-    object: u32,
-    target: u32,
-    s: &mut SwingState,
-    now: f32,
-) {
+pub(super) fn advance_projectile(f: &mut Game<'_>, object: u32, target: u32, s: &mut SwingState, now: f32) {
     let Some(shot) = s.shot.as_mut() else {
         return;
     };
@@ -28,15 +19,10 @@ pub(super) fn advance_projectile(
     // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40, `CCObject::RaiseProjectileLaunched`
     // 0x006985A0): the oldest loaded projectile loosed and popped, nothing where none was loaded (a shot whose clips
     // have no load event makes no arrow and lands no blow).
-    if now >= shot.launch_at {
-        let (row, seconds) = (shot.row, shot.seconds);
+    if shot.launch_at.is_some_and(|t| now >= t) {
         s.shot = None;
         if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {
             launch_projectile(f, id);
-        }
-        let at = |id: u32| f.world.place(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
-        if let (Some(from), Some(to)) = (at(object), at(target)) {
-            host.arrow_launched(object, target, row, from, to, seconds);
         }
     }
 }
@@ -64,62 +50,27 @@ pub(super) fn shoot(
         host.say(format!("{now:.2} s: object {object} does not see {target}: no shot"));
         return None;
     }
-    // A cast or shot clip's events as the host has them: the projectile's load (9) second, its launch (10) third.
-    let (load, launch) = (1, 2);
-    // The scripts' times as the combat record holds them after COMMAND_PENDING (+0x64, +0x60).
-    let (attack_duration_ms, aim_loop_ms) = f
-        .world
-        .creature(object)
-        .map_or((0, 0), |o| (o.combat.attack_duration_ms(), o.combat.aim_loop_ms()));
-    let ShotPlan {
-        aim_seconds,
-        aim_speed,
-        wait,
-        fire_at,
-        fire_seconds,
-        launched,
-        load_at,
-        steps,
-    } = plan_shot(
-        now,
-        attack_duration_ms,
-        aim_loop_ms,
-        &ShotClips {
-            aim: host.clip(AIM),
-            aim_loop: host.clip(AIM_LOOP).is_some(),
-            fire: host.clip(FIRE),
-            withdraw: host.clip(WITHDRAW),
-        },
-        &ShotEvents {
-            aim_load: host.cast_events(AIM)[load],
-            fire_load: host.cast_events(FIRE)[load],
-            fire_launch: host.cast_events(FIRE)[launch],
-        },
-    );
-    // How long the arrow is heard to fly (prj_base's flight of the weapon's projectile), for its launch's sound.
-    let flight = crate::game::combat::attack::reach::ranged_flight_seconds(f, object, target);
+    let plan = begin_aim(f, host, object);
     let row = crate::game::combat::attack::reach::ranged_projectile(f, object);
-    // The aim's PlayAnimation (`QueueAimFireIfSeen` 0x007A4DD0: row 0xF9 at its length over the attack's duration,
-    // float 3), its play `Play(0xF9, speed, 2.5, 1)` (0x007A4390, the default blend).
-    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
-    crate::animation::play::played(f.world, f.tables, object, AIM, aim_speed, blend, true);
     let results = swing.hands.map(|h| h.result);
     host.say(format!(
-        "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {aim_seconds:.2} s, wait {wait:.2} s, fire {fire_seconds:.2} s"
+        "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {:.2} s, wait {:.2} s, fire {:.2} s",
+        plan.aim_seconds,
+        plan.wait.1 - plan.wait.0,
+        plan.until - plan.wait.1
     ));
     Some(SwingState {
         swing,
         is_swing: false,
         melee: false,
-        until: fire_at + fire_seconds,
-        steps,
+        until: plan.until,
+        steps: plan.steps(),
         away: crate::world::objects::scene::away(f.world, object),
-        aim_wait: Some((now + aim_seconds, fire_at)),
+        aim_wait: Some(plan.wait),
         shot: row.map(|row| Shot {
             row,
-            load_at,
-            launch_at: fire_at + launched,
-            seconds: flight,
+            load_at: plan.load_at,
+            launch_at: plan.launch_at,
             projectile: None,
         }),
     })

@@ -9,12 +9,12 @@ pub const SEGMENT_MIN_SQUARED: f32 = 1e-6;
 /// Whether `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420) casts the segment from `from` to `to` at all: its
 /// squared length is above [`SEGMENT_MIN_SQUARED`] (0x0082E4BD-0x0082E4C4), else nothing is cast and the hits stay as
 /// they were. The ends' f32 differences (`SUBPS` at 0x0082E485) are squared and summed on the x87 stack and the sum
-/// stored as an f32 (0x0082E4A9) before the compare: one rounding, as the f64 sum's here. An unordered compare (a NaN
+/// stored as an f32 (0x0082E4A9) before the compare. An unordered compare (a NaN
 /// length) takes the `JP` at 0x0082E4C0 and is cast. The length's own test against the same float (0x0082E4E4) then
 /// always passes: a squared length above 1e-6 has a root above 1e-3.
 pub fn raycast_all_segment_casts(from: [f32; 3], to: [f32; 3]) -> bool {
-    let [x, y, z]: [f64; 3] = std::array::from_fn(|i| f64::from(to[i] - from[i]));
-    let squared = (z * z + x * x + y * y) as f32;
+    let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
+    let squared = z * z + x * x + y * y;
     // The exe's compare sends a NaN on to the cast.
     squared > SEGMENT_MIN_SQUARED || squared.is_nan()
 }

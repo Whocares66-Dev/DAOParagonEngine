@@ -289,7 +289,7 @@ fn stage_line(
     }
     let participants = dialogue.participants_mut()?;
     for id in std::iter::once(speaker).chain((partner != speaker).then_some(partner)) {
-        participants.add_participant(id);
+        participants.add_participant(id, None);
         if let Some(entity) = context.objects.entity(id)
             && context.entities.get(entity).is_ok_and(|frozen| !frozen)
         {

@@ -102,7 +102,7 @@ fn a_floats_attributes_give_its_value() {
         (&[("value", "5D-1")], 0.5),
         (&[("value", "2d")], 2.0),
         // __wtof's double is stored as a float (FSTP float at 0x0045DE08).
-        (&[("value", "0.1")], 0.1f64 as f32),
+        (&[("value", "0.1")], 0.1f32),
         (&[("value", "1e300")], f32::INFINITY),
         // `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, and a
         // missing or unreadable second sets only the low end. Both ends kept: 1 3 still clamps.

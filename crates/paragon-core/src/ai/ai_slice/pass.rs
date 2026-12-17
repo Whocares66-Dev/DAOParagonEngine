@@ -118,7 +118,8 @@ pub fn next_creature(world: &mut World) -> Option<u32> {
 pub fn run_pass(world: &mut World, frame_ms: f32, loading: bool, run: &mut dyn FnMut(&mut World, u32)) {
     let runs = world_update_runs(world, loading);
     if runs {
-        world.clock_mut().now += f64::from(frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS;
+        // The world clock accumulates over the entire session.
+        world.clock_mut().now += f64::from(frame_ms) * f64::from(crate::ai::ai_slice::SECONDS_PER_MS);
     }
     if !begin_frame(world, loading, runs) {
         return;

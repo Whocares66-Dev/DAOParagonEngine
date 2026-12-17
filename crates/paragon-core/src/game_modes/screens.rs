@@ -37,7 +37,7 @@
 //! ShowPopup (0x00663810) builds a callback per button, `GUIPopupLayer.ScriptDialogResult <row> <button> <owner>`, and
 //! the popup layer's handler (0x007098C0, checked) makes EVENT_TYPE_POPUP_RESULT (76): object 0 the owner, int 0 the
 //! row, int 1 the button, string 0 `GUIPopupLayer.InputText`, creator the main controlled creature
-//! (`GetControlledCreatureId` 0x005D5CA0: CCPlayer+0x5C, which is not always the hero), target the module, and delivers
+//! (`GetControlledCreatureId` 0x005D5CA0: CCPlayer+0x5C, which is not always the hero), target left unset, and delivers
 //! it **at once** (0x0064AD80, SignalEvent's bProcessImmediate path: the target's script runs before the handler
 //! returns), then tells the GUI system the box is done. [`popup_result`] makes the event; the host runs it on the
 //! module.
@@ -326,19 +326,18 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     queue_event(world, PARTYPICKER_CLOSED, None);
 }
 
-/// A script box's button (the popup layer's ScriptDialogResultMessage handler, 0x007098C0): EVENT_TYPE_POPUP_RESULT for
-/// the module, delivered at once by the host (`event_now`), not queued. None without a module (`GetModule` 0x005D4FC0
+/// Supply the receiver and EVENT_TYPE_POPUP_RESULT for the popup layer's script dialog handler (0x007098C0).
+/// The host delivers the event at once on the module. None without a module (`GetModule` 0x005D4FC0
 /// null, the JZ at 0x007098F8): the handler then does nothing at all, neither the event nor the box's closing
 /// (`DialogBoxClosedMessage`, sent only after the delivery, 0x007099CA).
-pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &str) -> Option<EventData> {
+pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &str) -> Option<(u32, EventData)> {
     let module = world.module();
     if module == OBJECT_INVALID || world.get(module).is_none() {
         return None;
     }
     let creator = crate::game::party::selection::controlled(world.party_state());
-    Some(crate::scripting::event_types::popup_result::script_dialog_result(
-        creator, module, owner, row, button, input,
-    ))
+    let event = crate::scripting::event_types::popup_result::script_dialog_result(creator, owner, row, button, input);
+    Some((module, event))
 }
 
 /// What entering `mode` does to the save proxy's saving flag (`SaveLoadProxy` +0x58), read from each mode's

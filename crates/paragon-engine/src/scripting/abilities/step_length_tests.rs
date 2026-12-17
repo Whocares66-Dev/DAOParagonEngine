@@ -14,3 +14,18 @@ fn the_arcane_horrors_own_nodes() {
     assert!(!tree_clip(&install, &horror, 291).is_some());
     assert!(!tree_clip(&install, &horror, 149).is_some());
 }
+
+/// OnAnimationEvent (0x00694EE0) loads at 9 and fires at 10. Neither
+/// the bow nor the crossbow needs a substitute release halfway through Fire.
+#[test]
+fn installed_archery_clips_mark_both_the_load_and_the_release() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    for (tree, load, fire) in [("bow.anb", 0.57, 0.03), ("cbow.anb", 0.53, 0.13)] {
+        let aim = install.anim_clip_in_tree(tree, 249).unwrap();
+        let release = install.anim_clip_in_tree(tree, 243).unwrap();
+        assert_eq!(super::cast_events(&install, &aim)[1], Some(load), "{tree}");
+        assert_eq!(super::cast_events(&install, &release)[2], Some(fire), "{tree}");
+    }
+}

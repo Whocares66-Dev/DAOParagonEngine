@@ -10,13 +10,14 @@ fn main() {
     let row = match arg.parse::<i64>() {
         Ok(id) => index.effect_row(id).unwrap(),
         Err(_) => paragon_assets::EffectRow {
-            model: arg.clone(),
-            tree: arg.clone(),
+            sizes: vec![(arg.clone(), 0.0)],
+            tree: arg,
             ..Default::default()
         },
     };
     println!("{row:?}");
-    let model = row.model.trim().to_ascii_lowercase();
+    let (name, _) = row.sizes.first().expect("a model in slot 1");
+    let model = name.trim().to_ascii_lowercase();
     let effect = Effect::parse(&index.read(&format!("{model}.mmh")).unwrap()).unwrap();
     println!("presimulate {} s", effect.presimulate_time);
     for (i, item) in effect.items.iter().enumerate() {

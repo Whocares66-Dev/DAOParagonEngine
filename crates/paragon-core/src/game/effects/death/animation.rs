@@ -16,7 +16,8 @@ use crate::world::game::Data;
 ///
 /// The row is read as it is given. `Commands::DeathblowStart` asks for any row but 0 (`TEST EBP, EBP` / `JZ` at
 /// 0x007462FE and 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there
-/// (`crate::game::combat::deathblow::deathblow_start`, [`deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`,
+/// (`crate::game::combat::deathblow::deathblow_start`, [`super::deathblow_death`]); -1, Paragon's own
+/// `DEATHBLOW_REFUSED`,
 /// reaches neither.
 pub(crate) fn get_death_animation(data: &dyn Data, row: i32, unsync: bool, cast: bool) -> i32 {
     if !data.has_install() {

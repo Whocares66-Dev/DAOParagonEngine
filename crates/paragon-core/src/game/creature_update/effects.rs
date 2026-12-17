@@ -90,17 +90,14 @@ pub(super) fn refresh_pool_member_state_entity(
 /// [`crate::game::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push`
 /// 0x00890D40 at 0x0069F2C3) and `Effect_DisableMovement` for
 /// [`crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at 0x0069F2D5, the push at
-/// 0x0069F2FC). The host's modes are handed in.
-pub fn refresh_input_effect_groups(
-    world: &World,
-    data: &dyn crate::world::game::Data,
-    id: u32,
-    modes: &mut crate::input::modes::InputModes,
-) {
+/// 0x0069F2FC). The host drains the party's requests in order.
+pub fn refresh_input_effect_groups(world: &mut World, data: &dyn crate::world::game::Data, id: u32) {
     use crate::input::tables::Group;
+    let modes = &mut world.input_mut().modes;
     modes.pop(Group::EffectDisableInput);
     modes.pop(Group::EffectDisableMovement);
     let flags = crate::game::effects::queries::effects_flags(world, data, id);
+    let modes = &mut world.input_mut().modes;
     if flags & crate::game::effects::FLAG_DISABLE_INPUT != 0 {
         modes.push(Group::EffectDisableInput);
     }

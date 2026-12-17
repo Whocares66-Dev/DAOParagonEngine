@@ -53,7 +53,8 @@ fn controlled_driver(w: &mut World) -> u32 {
 
 /// One run of `c`'s drive with the controller in `mover`'s state.
 fn run(w: &mut World, c: u32, mover: Driven) -> Option<Step> {
-    on_game(w, None, |f| drive(&mut f.game, c, mover))
+    let at = w.place(c).map_or(Vec3::ZERO, |p| p.position);
+    on_game(w, None, |f| drive(&mut f.game, c, mover, at, &|_, _, _| true))
 }
 
 /// A drive steered, begun and run once (its first run) with the controller idle.
@@ -513,8 +514,9 @@ fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     let stranger = creature(&mut w, Vec3::new(0.05, 0.3, 0.0));
     rebuild_trees(&mut w);
     let tables = PushTables::even();
+    steered(&mut w, walker, steer(0.0, false));
     on_game(&mut w, Some(&tables), |f| {
-        crate::ai::in_way::drive(&mut f.game, walker, at, Vec3::Y, &|_, _| false, &|_, _, _| true);
+        drive(&mut f.game, walker, Driven::Idle, at, &|_, _, _| true).unwrap();
     });
     assert_eq!(queued_kinds(&w, one), [MOVE_TO_LOCATION]);
     assert!(

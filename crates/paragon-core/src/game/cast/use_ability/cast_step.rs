@@ -1,13 +1,12 @@
 use super::{CastPhase, Casting, Launched, PROPERTY_MANA_STAMINA, UseHost, current_of};
-use crate::ai::movement;
 use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, plan_aimed, sub_action_begin};
+use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, impact_event, sub_action_begin};
 use crate::game::combat::attack::line_of_sight;
 use crate::game::commands::{SUBACTION_ANIMATION, SUCCESSFUL};
 use crate::game::performing::CASTS;
-use crate::game::swing::{self, AIM, AIM_LOOP, FIRE, WITHDRAW};
+use crate::game::swing::{self, AIM_LOOP, FIRE, WITHDRAW};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -50,7 +49,7 @@ impl Casting {
     /// A later run of the use's cast, by its phase.
     fn cast_phase(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
         let now = host.now();
-        match self.phase.clone() {
+        match self.phase {
             // Its sub-actions done, the command finished: nothing runs it again.
             CastPhase::Done { .. } | CastPhase::Approach | CastPhase::Conjure { .. } => (Answer::Done, None),
             CastPhase::Aimed {
@@ -121,16 +120,16 @@ impl Casting {
                 self.cast_clip(game, host, object, 0.0)
             }
             CastPhase::Cast {
-                mut impacts,
+                ref mut impacts,
                 until,
                 then,
             } => {
+                let due = impacts.due(now);
                 let mut launched = None;
                 let mut then = then;
-                for _ in 0..impacts.due(now) {
+                for _ in 0..due {
                     launched = self.impact(game, host, object).or(launched);
                 }
-                self.phase = CastPhase::Cast { impacts, until, then };
                 // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of
                 // the clip set when the cast clip began (`cast_clip`); here only that it has begun is noted.
                 if let Some((at, row, length, false)) = then
@@ -206,8 +205,7 @@ impl Casting {
         // The aim steps the pending step queued (`QueueAimFireIfSeen` 0x007A4DD0) whatever clips the body has: an Aim,
         // a Fire it lacks plays nothing and raises no event.
         if self.aim_fire {
-            let aim_length = host.clip(AIM).unwrap_or(0.0);
-            return self.aimed(game, host, object, aim_length);
+            return self.aimed(game, host, object);
         }
         let cast_anim = self.row.cast_anim;
         if cast_anim == 0 {
@@ -306,60 +304,19 @@ impl Casting {
         self.cast_phase(game, host, object)
     }
 
-    /// An aimed ability's shot ([`CastPhase::Aimed`]), its steps as a ranged attack's (`QueueAimFireIfSeen`
-    /// 0x007A4DD0): Aim for the scripts' attack time where they set one, else at its own length
-    /// ([`crate::game::swing::aim_step`]; the command's end zeroes that time, so a talent's plays at speed 1.0 unless
-    /// its own scripts set one), the aim's loop for SetAimLoopDuration's seconds where the talent's scripts set one,
-    /// Fire, its impact at Fire's ProjectileFire event (else half of it), then Withdraw.
-    fn aimed(
-        &mut self,
-        game: &mut Game<'_>,
-        host: &mut dyn UseHost,
-        object: u32,
-        aim_length: f32,
-    ) -> (Answer, Option<Launched>) {
-        let now = host.now();
-        let combat = game.world.creature(object).map(|o| &o.combat);
-        let wait = movement::ms_seconds(
-            combat
-                .map_or(0, crate::game::combat::combat_data::CombatData::aim_loop_ms)
-                .max(0),
-        );
-        // The Aim step's float 3 (0x007A4E7C..0x007A4EA6) from the combat data's attack time, +0x64.
-        let (aim_seconds, aim_speed) = swing::aim_step(
-            aim_length,
-            combat.map_or(0, crate::game::combat::combat_data::CombatData::attack_duration_ms),
-        );
-        let fire = host.clip(FIRE);
-        let fire_length = fire.unwrap_or(0.0);
-        let withdraw = host.clip(WITHDRAW).filter(|_| fire.is_some());
-        let [_, fire_load, fire_launch] = host.cast_events(FIRE);
-        let plan = plan_aimed(
-            now,
-            aim_seconds,
-            wait,
-            fire,
-            withdraw,
-            host.clip(AIM_LOOP).is_some(),
-            fire_launch,
-        );
-        // The shot's projectile is made at Aim's ProjectileLoad (event 9), played at the Aim's speed, else at Fire's
-        // (`swing::plan_shot`'s arrow, 0x006B6F60), else nowhere.
-        let [_, aim_load, _] = host.cast_events(AIM);
-        self.load = aim_load
-            .map(|at| now + at / aim_speed)
-            .or_else(|| fire_load.zip(plan.fire_at).map(|(at, fire)| fire + at));
-        // Fire's launch launches only a projectile loaded (`RaiseProjectileLaunched` 0x006AFA40); with no load event, or
-        // no launch event, the shot raises nothing.
-        let impact_at = plan.impact_at.filter(|_| self.load.is_some());
-        // The Aim's PlayAnimation (`QueueAimFireIfSeen` 0x007A4DD0, float 3 its speed): `Play(AIM, speed, 2.5, 1)`
-        // (0x007A4390, the default blend).
-        let blend = crate::game::commands::animation::Blend::DEFAULT.code();
-        crate::animation::play::played(game.world, game.tables, object, AIM, aim_speed, blend, true);
+    /// Aimed abilities use the same Aim, wait, Fire and Withdraw as attacks (0x007A4DD0).
+    fn aimed(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+        let plan = swing::begin_aim(game, host, object);
+        // With no projectile, the load itself raises the impact (0x006B6F60).
+        self.load = self.flight.and(plan.load_at);
+        let impact_at = impact_event(self.flight.is_some(), [None, plan.load_at, plan.launch_at]);
         host.say(format!(
-            "{now:.2} s: object {object} aims ability {}: aim {aim_seconds:.2} s, wait {wait:.2} s, fire {:.2} s",
+            "{:.2} s: object {object} aims ability {}: aim {:.2} s, wait {:.2} s, fire {:.2} s",
+            host.now(),
             self.ability,
-            fire_length + withdraw.unwrap_or(0.0)
+            plan.aim_seconds,
+            plan.wait.1 - plan.wait.0,
+            plan.until - plan.wait.1
         ));
         self.phase = CastPhase::Aimed {
             wait: plan.wait,

@@ -14,6 +14,7 @@ use bevy::prelude::*;
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
     let held = walker.anim.held().map(|h| (h.node, h.row));
     stop_controller_hard(walker);
+    let enter_idle = walker.anim.take_enter() == Some(paragon_core::ai::movement::transition::EndsIn::Idle);
     if let Some((_, row)) = held {
         crate::creature::root_motion::with_record(commands, entity, move |record| {
             if record.clip_row() == Some(row) {
@@ -25,6 +26,24 @@ pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut cr
     // (0x00A60740): stop all active locomotion leaves immediately so a dead or bound creature never keeps playing a
     // walk, run, lean, or strafe leaf underneath `DIE`/`DEAD` or a cutscene pose.
     commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+        // A cut or death can stop a creature that gets no further movement updates. Apply the controller's
+        // one idle enter here, before StopLeafClips. The existing row guard leaves a cast or death row alone.
+        if enter_idle
+            && let Some(pause) = e
+                .get::<super::Performer>()
+                .map(|p| p.pause)
+                .or_else(|| e.get::<crate::world::level::Walker>()?.pause)
+            && let Some(mut rows) = crate::creature::clipset::rows_in(e.world(), entity).cloned()
+            && let Ok((mut player, mut set)) =
+                e.get_components_mut::<(&mut AnimationPlayer, &mut crate::creature::clipset::ClipSet)>()
+            && let Some(active) = set.enter_idle(&mut rows, &mut player, pause, super::MOVE_BLEND)
+        {
+            active.repeat();
+            let holder = crate::creature::clipset::rows_holder(entity, e.get::<crate::scripting::Draws>());
+            e.world_scope(|world| {
+                world.entity_mut(holder).insert(rows);
+            });
+        }
         let mut nodes = e
             .get::<crate::world::level::Walker>()
             .map_or_default(|w| w.locomotion_nodes(e.get::<crate::scripting::performer::Performer>()));
@@ -95,12 +114,14 @@ mod run_tests {
     #[test]
     fn hard_stop_stops_active_locomotion_leaves_and_clears_shares() {
         let mut app = App::new();
+        let pause = AnimationNodeIndex::new(1);
         let walk = AnimationNodeIndex::new(2);
         let strafe_f = AnimationNodeIndex::new(10);
         let strafe_b = AnimationNodeIndex::new(13);
         let die = AnimationNodeIndex::new(30);
 
         let mut walker = crate::world::level::Walker {
+            pause: Some(pause),
             walk: Some(walk),
             strafe: Some(crate::world::level::hero::StrafeClips {
                 nodes: [
@@ -116,6 +137,9 @@ mod run_tests {
             }),
             ..Default::default()
         };
+        walker
+            .anim
+            .set_mode(paragon_core::ai::movement::anim_controller::Mode::Motion);
         walker
             .anim
             .add_share(walk, paragon_core::ai::movement::MoveShare::Walk { blended: false });
@@ -144,6 +168,10 @@ mod run_tests {
         let walker = app.world().get::<crate::world::level::Walker>(entity).unwrap();
         assert!(walker.anim.shares().is_empty(), "hard_stop clears movement shares");
         let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+        assert!(
+            player.animation(pause).is_some(),
+            "the stop plays its pause without a walk update"
+        );
         assert!(player.animation(strafe_f).is_none(), "strafe_f stopped");
         assert!(player.animation(strafe_b).is_none(), "strafe_b stopped");
         assert!(player.animation(walk).is_none(), "walk stopped");

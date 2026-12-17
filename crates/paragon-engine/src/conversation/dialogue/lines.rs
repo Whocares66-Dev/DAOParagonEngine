@@ -249,7 +249,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     let timing = voice
         .as_ref()
         .filter(|_| !by_cut)
-        .and_then(|v| s.faces.timing(speaker, &v.name));
+        .and_then(|v| s.faces.timing(speaker, &v.line));
     let length = speaks.then(|| {
         let voice = voice.as_ref().map_or(0.0, |v| {
             paragon_core::game_modes::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
@@ -258,7 +258,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     });
     let has_voice = voice.is_some();
     if let Some(clip) = voice.filter(|_| !by_cut) {
-        info!("voice {} ({:.1} s)", clip.name, clip.seconds);
+        info!("voice {} ({:.1} s)", clip.line, clip.seconds);
         out.speak = Some(Speak {
             slot: VoiceSlot::Conversation,
             clip,

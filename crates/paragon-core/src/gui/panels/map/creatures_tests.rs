@@ -2,6 +2,20 @@ use super::*;
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
+fn shared_map_batch_due(sum: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
+    let mut batches = SharedMapBatches {
+        since: *sum,
+        ..Default::default()
+    };
+    let mut elapsed = None;
+    batches.update(dt, minimap, |step| {
+        elapsed = Some(step);
+        Built::default()
+    });
+    *sum = batches.since;
+    elapsed
+}
+
 /// ClampToMapRadius (0x0060BDE0) skips nonpositive or unordered radii. With a positive radius
 /// the icon keeps its unscaled position and zero heading strictly inside the five-pixel margin.
 #[test]

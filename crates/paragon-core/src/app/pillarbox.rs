@@ -56,7 +56,7 @@ impl Pillarbox {
     /// the cut's and the conversation's cameras writing their field of view from the aspect every frame.
     fn set_viewport(&mut self, width: u32, height: u32) {
         if width != 0 && height != 0 {
-            self.aspect = Some((f64::from(width) / f64::from(height)) as f32);
+            self.aspect = Some(width as f32 / height as f32);
         }
     }
 

@@ -48,12 +48,7 @@ pub(crate) fn end(commands: &mut Commands, entity: Entity) {
     }
 }
 
-/// `VfxManager::SyncEffectToOwner` (0x0079D580) each update, for every effect that follows its owner
-/// ([`VisualEffect::follows`]): core's `follow_owner` gives its place in the level, its owner's position and, unless
-/// its row is `FixedOrientation`, its owner's orientation (a fixed one keeps the orientation an effect is made with,
-/// `UNTURNED`). The owner's place is its model's, which Paragon draws from the object's own; but for an item the exe
-/// takes only the position from the model it is drawn on (`GetModelObject`'s `GetPlace`) and the orientation from the
-/// item itself (`CCObject` +0x130), not from the weapon model, which swings with its wielder's hand. The effect's root stays its
+/// Supply model transforms and any item orientation to core's `follow_owner`. The effect's root stays its
 /// owner's child, so it moves with its owner in the same frame; it is given the local transform that puts it at that
 /// place at its own scale, so neither the owner's scale nor a turn of a fixed row's owner reaches it. Run before the
 /// transforms are propagated, after everything that moves an owner.
@@ -69,7 +64,7 @@ pub(crate) fn follow_owners(
     mut placed: Local<Vec<(Entity, Transform)>>,
 ) {
     use crate::vector::{ToCore, ToGlam};
-    use paragon_core::rendering::visual_effect::placement::{Place, UNTURNED, follow_owner};
+    use paragon_core::rendering::visual_effect::placement::{Place, follow_owner};
     use paragon_core::world::state::object::ObjectType;
     let Ok(level_root) = roots.single() else { return };
     {
@@ -94,15 +89,11 @@ pub(crate) fn follow_owners(
                 .and_then(|id| objects.get(table.entity(id)?).ok())
                 .filter(|(object, _)| object.kind == ObjectType::Item)
                 .map(|(_, place)| place.orientation);
-            let owner_place = Place {
+            let model = Place {
                 position: at.core(),
-                orientation: item_facing.unwrap_or(model_facing),
+                orientation: model_facing,
             };
-            let made = Place {
-                position: owner_place.position,
-                orientation: UNTURNED,
-            };
-            let place = follow_owner(made, owner_place, fixed_orientation);
+            let place = follow_owner(model, item_facing, fixed_orientation);
             let rotation = if place.orientation == model_facing {
                 turn
             } else {

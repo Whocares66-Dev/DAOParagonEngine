@@ -135,15 +135,15 @@ fn which_effects_draw_and_in_what_order() {
         ],
         "da_fine's floor of 3 is above the detail level of 2"
     );
-    e.apply_changed_options(true, 3);
+    e.store_settings(true, 3);
     assert!(e.running_names().contains(&"da_fine"));
-    e.apply_changed_options(false, 3);
+    e.store_settings(false, 3);
     assert_eq!(
         e.running_names(),
         ["da_always"],
         "with the option off, the available effect alone"
     );
-    e.apply_changed_options(true, 2);
+    e.store_settings(true, 2);
     e.set_level_effects(false);
     assert_eq!(e.running_names(), ["da_distortion", "da_copybackbuffer", "da_dof"]);
     e.set_level_effects(true);
@@ -355,7 +355,7 @@ fn the_clocks_move_only_while_an_effect_runs() {
     assert!((time(&e) - 0.75).abs() < 1e-6, "off: it stands");
     e.set_effect_enabled("da_bloom", true);
     assert_eq!(time(&e), 0.0, "switched on: from 0");
-    e.apply_changed_options(false, 2);
+    e.store_settings(false, 2);
     e.begin_frame(1.0, false);
     assert_eq!(time(&e), 0.0, "the option off: it stands");
 }

@@ -156,7 +156,8 @@ impl World {
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710) and `CanWalkStraightInArea` (0x00A46760): the straight walk
-    /// ([`WalkGrid::straight_walk`]) on the grid of `area` (`AreaGridMap::Find` 0x00A486A0; none answers false,
+    /// ([`paragon_pathfinding::grid::WalkGrid::straight_walk`]) on the grid of `area` (`AreaGridMap::Find` 0x00A486A0;
+    /// none answers false,
     /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the
     /// last search left it ([`PathfinderMover`]), not the asker's.
     pub fn can_walk_straight(&self, area: u32, from: Vec3, to: Vec3, flag_a: bool, ignore_counter: bool) -> bool {
@@ -165,13 +166,6 @@ impl World {
         grids
             .get(area)
             .is_some_and(|g| g.straight_walk(from, to, m.size, m.class, flag_a, ignore_counter))
-    }
-
-    /// `CCArea::GetGridClearance` (0x0067C950, through `Pathfinding::World::GetClearance` 0x00A46830): the clearance of
-    /// `area`'s grid (+0x34, [`WalkGrid::clearance`]) where the map holds one with columns and rows, else
-    /// [`NO_GRID_CLEARANCE`]: the climb `CCArea::WalkSegment` (0x00685790) allows each segment of a walk line.
-    pub fn grid_clearance(&self, area: u32) -> f32 {
-        self.area_grids().clearance(area)
     }
 
     /// The walk grid of the area `object` is in (its area id, +0x254, as `ApplyWalkPatch` 0x0074DBA0 and `RequestPath`
@@ -295,7 +289,7 @@ mod tests {
         const CLEARANCE: f32 = 2.5;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        assert_eq!(w.grid_clearance(area), 1.0, "no grid");
+        assert_eq!(w.area_grids().clearance(area), 1.0, "no grid");
         let grid = |columns| {
             WalkGrid::new(Grid {
                 columns,
@@ -308,8 +302,8 @@ mod tests {
             })
         };
         w.set_walk_grid(area, grid(0), Arc::new(NoTypes));
-        assert_eq!(w.grid_clearance(area), 1.0, "a grid of no columns");
+        assert_eq!(w.area_grids().clearance(area), 1.0, "a grid of no columns");
         w.set_walk_grid(area, grid(1), Arc::new(NoTypes));
-        assert_eq!(w.grid_clearance(area), CLEARANCE);
+        assert_eq!(w.area_grids().clearance(area), CLEARANCE);
     }
 }

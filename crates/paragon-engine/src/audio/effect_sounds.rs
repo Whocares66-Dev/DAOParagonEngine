@@ -19,7 +19,7 @@ use paragon_core::rendering::visual_effect::phases::{Phase, PhaseSound, plays_ph
 #[component(on_discard = discard)]
 pub(crate) struct EffectAudio {
     seen: Option<Phase>,
-    duration: Vec<VoiceId>,
+    duration: Option<VoiceId>,
 }
 
 /// Disposal can happen outside PostUpdate or with the mixer off. Deliver stops in the
@@ -34,8 +34,8 @@ fn discard(mut world: DeferredWorld, context: HookContext) {
 pub(crate) fn release(world: &mut DeferredWorld, entity: Entity) {
     if let Some(mut audio) = world.get_mut::<EffectAudio>(entity) {
         let old = std::mem::take(&mut *audio);
-        if !old.duration.is_empty() {
-            world.resource_mut::<DurationStops>().0.extend(old.duration);
+        if let Some(id) = old.duration {
+            world.resource_mut::<DurationStops>().0.push(id);
         }
     }
 }
@@ -60,8 +60,8 @@ pub(crate) fn effect_sounds(
         let at = globals
             .get(effect.root)
             .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
-        for &v in voice.iter() {
-            mixer.set_at(v, at);
+        if let Some(v) = *voice {
+            mixer.place_event(v, at, None);
         }
         // An unstarted effect has entered no phase (SetPhase 0x007EAB50 sounds a phase as it sets it). A phase already
         // sounded, and any in the Loading mode, sound nothing and leave the duration's instance playing; any other
@@ -76,7 +76,7 @@ pub(crate) fn effect_sounds(
         if !plays {
             continue;
         }
-        for v in voice.drain(..) {
+        if let Some(v) = voice.take() {
             mixer.stop_event(v, false);
         }
         // Which sound, and none for a phase whose clip the tree lacks, is core's (`EffectLife::sound`).
@@ -133,12 +133,12 @@ pub(crate) fn effect_sounds(
         };
         mixer.apply_play_params(&started, &params);
         if sound.follows_the_effect() {
-            *voice = started;
+            *voice = started.first().copied();
         }
     }
     for mut audio in &mut disabled {
         audio.seen = None;
-        stops.0.append(&mut audio.duration);
+        stops.0.extend(audio.duration.take());
     }
     for id in stops.0.drain(..) {
         mixer.stop_event(id, false);
@@ -230,7 +230,7 @@ mod tests {
             app.update();
         }
         let audio = app.world().get::<EffectAudio>(entity).unwrap();
-        assert_eq!(audio.duration, [2], "each phase starts only once");
+        assert_eq!(audio.duration, Some(2), "each phase starts only once");
         (app, entity, 2)
     }
 
@@ -272,7 +272,7 @@ mod tests {
         app.world_mut().get_mut::<VisualEffect>(entity).unwrap().life.advance();
         app.update();
         assert!(app.world().resource::<Mixer>().is_stopping(id));
-        assert!(app.world().get::<EffectAudio>(entity).unwrap().duration.is_empty());
+        assert!(app.world().get::<EffectAudio>(entity).unwrap().duration.is_none());
     }
 
     #[test]

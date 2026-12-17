@@ -6,8 +6,9 @@ use std::f32::consts::{PI, TAU};
 /// The yaw from the creature's `facing` (radians about z) and the pitch to the point `p` seen from `eye`.
 pub fn angles(eye: Vec3, facing: f32, p: Vec3) -> (f32, f32) {
     let d = [p.x - eye.x, p.y - eye.y, p.z - eye.z];
-    let yaw = (f32::atan2(-d[0], d[1]) - facing + PI).rem_euclid(TAU) - PI;
-    (yaw, f32::atan2(d[2], d[0].hypot(d[1])))
+    let atan2 = |y: f32, x: f32| f64::from(y).atan2(f64::from(x)) as f32;
+    let yaw = (atan2(-d[0], d[1]) - facing + PI).rem_euclid(TAU) - PI;
+    (yaw, atan2(d[2], d[0].hypot(d[1])))
 }
 
 /// `Lod::IsModelLevelAtMost2OrNull` (0x007C4970): whether `LookAt::Update` runs in full. `level` is the creature's
@@ -36,11 +37,11 @@ pub enum Mode {
 pub(super) const RESET_TO_NEUTRAL_DT: f32 = 9999.0;
 /// The `LookAt::Apply` tail's bound on the leftover rotation's x (the double 0x00B10B98: 0.0001, as
 /// [`super::WRITE_THRESHOLD`]); the float x is compared with it in double (0x006CAA68).
-pub(super) const RETURN_DONE_ABOVE: f64 = 0.0001;
+pub(super) const RETURN_DONE_ABOVE: f32 = super::WRITE_THRESHOLD;
 /// The lower bound on the leftover rotation's w (the double 0x00AFF3D0: 0.9999), compared in double (0x006CAA9A).
-pub(super) const RETURN_DONE_W_MIN: f64 = 0.9999;
+pub(super) const RETURN_DONE_W_MIN: f32 = 0.9999;
 /// The upper bound on the leftover rotation's w (the double 0x00B10B90: 1.0001), compared in double (0x006CAA8D).
-pub(super) const RETURN_DONE_W_MAX: f64 = 1.0001;
+pub(super) const RETURN_DONE_W_MAX: f32 = 1.0001;
 
 /// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
 pub const AIM_LIMIT_DEGREES: f32 = 90.0;
@@ -231,7 +232,7 @@ impl Aim {
     /// the mode as it is (the unordered compare exits, 0x006CAA8D's JP, and 0x006CAA75's JNZ on C3). The x compare is
     /// made three times on the same two registers (0x006CAA6E, 0x006CAA77, 0x006CAA80): one test.
     pub fn finish_apply(&mut self, rest: Quat) {
-        let (x, w) = (f64::from(rest.x), f64::from(rest.w));
+        let (x, w) = (rest.x, rest.w);
         if self.mode == Mode::Returning && x < RETURN_DONE_ABOVE && RETURN_DONE_W_MIN < w && w < RETURN_DONE_W_MAX {
             self.mode = Mode::Off;
         }

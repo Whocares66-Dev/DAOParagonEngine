@@ -45,10 +45,10 @@ const SOFT_LIMIT_CEIL: f32 = 0.999;
 pub const DEFAULT_CONE_DIRECTION: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 
 /// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: a vector whose length
-/// is above the double 1.001 or below the double 0.9999 falls back to `(0, -1, 0)`; any other, a NaN included (both
+/// is above 1.001 or below 0.9999 falls back to `(0, -1, 0)`; any other, a NaN included (both
 /// compares false), is made unit by `Vector3::Normalized` (0x00451A30), which leaves a NaN all NaNs.
 pub fn cone_direction(forward: Vec3) -> Vec3 {
-    let len = f64::from(forward.length());
+    let len = forward.length();
     if len > 1.001 || len < 0.9999 {
         DEFAULT_CONE_DIRECTION
     } else {
@@ -123,7 +123,7 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     let dir = cone_direction(cone.direction);
     // `to` is emitter - listener, so `-to / d` points from the emitter toward the listener.
     let cos_half = ((-to).dot(dir) / d).clamp(-1.0, 1.0);
-    let angle_deg = 2.0 * cos_half.acos().to_degrees();
+    let angle_deg = 2.0 * (f64::from(cos_half).acos() as f32).to_degrees();
     // A NaN axis (`Set3DOrientation` keeps a NaN forward as NaNs) makes no angle: unattenuated, as a NaN cone field is.
     if angle_deg.is_nan() || angle_deg <= inside {
         1.0
@@ -135,13 +135,10 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     }
 }
 
-/// The distance a voice's rolloff runs out at: for a custom rolloff its own curve's, the instance's max distance
-/// widened by the scale (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers
-/// whether that took, 0x005B6B13; without a content, 0x005B6AF7, it does nothing); any other kind (log, linear) by the
-/// usual law from the nearest, which fades but does not end. The max distance itself stays the instance's, which the
-/// occlusion and the playback limits read.
+/// The distance at which the curve ends or inverse attenuation levels off. `ApplyMaxDistanceScale` (0x005B6AF0)
+/// calls `SetCustomRolloffMaxDistance` (0x005C0790), which only scales events with FMOD_3D_CUSTOMROLLOFF.
 pub fn rolloff_reach(max: f32, scale: f32, custom_rolloff: bool) -> f32 {
-    if custom_rolloff { max * scale } else { f32::MAX }
+    if custom_rolloff { max * scale } else { max }
 }
 
 /// The listener's offset to a sound, as FMOD takes it: the position itself when it is head-relative (the occlusion
@@ -150,22 +147,20 @@ pub fn listener_offset(at: Vec3, listener: Vec3, relative: bool) -> Vec3 {
     if relative { at } else { at - listener }
 }
 
-/// The level a voice's distance gives it: its own curve over the distance (`curve`, asked at the distance over the
-/// reach), or FMOD's rolloff (1 within `min`, `min` over the distance beyond); nothing at the reach and past it. The
-/// mixer's design.
-pub fn rolloff(reach: f32, min: f32, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
-    if d >= reach {
+/// Custom events end at their reach, even if a layer has no envelope. Inverse rolloff holds its final level.
+pub fn rolloff(reach: f32, min: f32, custom: bool, curve: Option<&dyn Fn(f32) -> f32>, d: f32) -> f32 {
+    if (custom || curve.is_some()) && d >= reach {
         return 0.0;
     }
-    match curve {
-        Some(curve) => curve(d / reach.max(f32::EPSILON)),
-        None if d <= min.max(NEAREST) => 1.0,
-        None => min.max(NEAREST) / d,
+    if let Some(curve) = curve {
+        return curve(d / reach.max(f32::EPSILON));
     }
+    let min = min.max(NEAREST);
+    min / d.min(reach).max(min)
 }
 
 /// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance,
-/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond its reach or fully occluded. The
+/// the rolloff at its distance (`level`) and what its occlusion lets through; 0 beyond a custom curve or fully occluded. The
 /// mixer's design: FMOD's own is closed.
 pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
@@ -187,9 +182,10 @@ pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
         0.0
     };
     let angle = (side * PAN_WIDTH + 1.0) * std::f32::consts::FRAC_PI_4;
+    let (sin, cos) = f64::from(angle).sin_cos();
     (
-        angle.cos() * std::f32::consts::SQRT_2,
-        angle.sin() * std::f32::consts::SQRT_2,
+        cos as f32 * std::f32::consts::SQRT_2,
+        sin as f32 * std::f32::consts::SQRT_2,
     )
 }
 
@@ -258,10 +254,8 @@ pub fn speaker_mode(device_channels: u16, force_stereo: bool, limit_to_51: bool)
 }
 
 /// The gains of a voice `to` from the listener over `mode`'s speakers, in its channel order, the listener's right being
-/// `right` (game space, Z up). Stereo is [`pan_gains`]. Over a surround layout the same law is spread round the ring
-/// (FMOD Ex's own panner is closed; this is Paragon's choice): the voice's azimuth falls between two speakers, which
-/// share it by the equal-power crossfade and width of [`pan_gains`] (total power 2, as stereo's), and near the head or
-/// overhead it glides toward an even spread over every speaker as stereo's narrows to the centre. The LFE stays silent.
+/// `right` (game space, Z up). Stereo uses [`pan_gains`]. Surround crossfades between adjacent speakers at
+/// constant power 2. Near the head or overhead the sound spreads evenly. The LFE stays silent.
 pub fn speaker_gains(mode: SpeakerMode, to: Vec3, right: Vec3) -> [f32; MAX_SPEAKERS] {
     let mut out = [0.0; MAX_SPEAKERS];
     if mode == SpeakerMode::Stereo {
@@ -279,7 +273,7 @@ pub fn speaker_gains(mode: SpeakerMode, to: Vec3, right: Vec3) -> [f32; MAX_SPEA
     };
     let t = if valid { (d / PAN_FULL_AT).clamp(0.0, 1.0) } else { 0.0 };
     let spread = t * t * (3.0 - 2.0 * t) * (x.hypot(y) / d.max(NEAREST)).min(1.0);
-    let azimuth = x.atan2(y).to_degrees();
+    let azimuth = (f64::from(x).atan2(f64::from(y)) as f32).to_degrees();
     // The speakers either side of the azimuth: the nearest at or before it and the nearest after it, round the ring.
     let past = |a: f32| (azimuth - a).rem_euclid(360.0);
     let nearest = |key: &dyn Fn(f32) -> f32| {
@@ -289,12 +283,19 @@ pub fn speaker_gains(mode: SpeakerMode, to: Vec3, right: Vec3) -> [f32; MAX_SPEA
             .unwrap_or((0, 0.0))
     };
     let (before, behind) = nearest(&past);
-    let (after, ahead) = nearest(&|a| (a - azimuth).rem_euclid(360.0).max(f32::EPSILON));
-    let share = behind / (behind + ahead);
-    let angle = ((2.0 * share - 1.0) * PAN_WIDTH + 1.0) * std::f32::consts::FRAC_PI_4;
+    let (after, ahead) = nearest(&|a| (a - azimuth).rem_euclid(360.0));
+    // Each arc must reach its endpoint before the speaker pair changes. Applying stereo width here
+    // left a gain of 0.33 on the outgoing speaker, which jumped to the opposite side at the centre.
+    let share = if before == after {
+        0.0
+    } else {
+        behind / (behind + ahead)
+    };
+    let angle = share * std::f32::consts::FRAC_PI_2;
     let mut power = [0.0; MAX_SPEAKERS];
-    power[before] += 2.0 * angle.cos().powi(2);
-    power[after] += 2.0 * angle.sin().powi(2);
+    let (sin, cos) = f64::from(angle).sin_cos();
+    power[before] += 2.0 * (cos as f32).powi(2);
+    power[after] += 2.0 * (sin as f32).powi(2);
     for (k, gain) in out.iter_mut().enumerate().take(speakers.len()) {
         if speakers[k].is_some() {
             *gain = (spread * power[k] + (1.0 - spread) * 2.0 / ring).sqrt();
@@ -310,7 +311,7 @@ pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
         return 0.0;
     }
     let o = occlusion.clamp(0.0, 1.0);
-    OCCLUSION_LPF_OPEN_HZ * (OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(o)
+    OCCLUSION_LPF_OPEN_HZ * f64::from(OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(f64::from(o)) as f32
 }
 
 /// Maps 3D listener-to-source distance (metres) to a gentle air-absorption low-pass cutoff in Hz (`0.0` within
@@ -324,7 +325,7 @@ pub fn air_absorption_lowpass_hz(distance: f32) -> f32 {
         return 0.0;
     }
     let t = ((distance - AIR_ABSORPTION_START_M) / (AIR_ABSORPTION_END_M - AIR_ABSORPTION_START_M)).clamp(0.0, 1.0);
-    OCCLUSION_LPF_OPEN_HZ * (AIR_ABSORPTION_FAR_HZ / OCCLUSION_LPF_OPEN_HZ).powf(t)
+    OCCLUSION_LPF_OPEN_HZ * f64::from(AIR_ABSORPTION_FAR_HZ / OCCLUSION_LPF_OPEN_HZ).powf(f64::from(t)) as f32
 }
 
 /// Combined dry-only low-pass cutoff in Hz from direct occlusion and 3D distance air absorption (`0.0` when neither is
@@ -375,15 +376,19 @@ pub fn ambient_vo_full(limit: Option<usize>, playing: usize) -> bool {
 /// `SoundManager::Update`'s recount (0x005BD880) of the ambient VO playing, the manager's +0x58: zeroed before the walk
 /// over the instances (0x005BD8EE), then one more for each instance that is playing whose category is one of
 /// [`AMBIENT_VO`] (`ADD [EBX + 0x58], EBP` at 0x005BDBC1, EBP holding 1). It counts instances, not what each sounds:
-/// `playing` gives, for every voice playing, its category and the instance it is of, and an instance of several voices
-/// is counted once. The mixer holds its categories lower-cased, so they are compared in any case here; the game's
-/// projects spell these three as the exe does, so the count is the same.
+/// `playing` supplies active voices in instance ID order. The mixer reserves each event's layers together
+/// and walks the ordered voice map, so the previous ID suffices even when some layers are dormant.
 pub fn update_ambient_vo_count<'a, I: Ord>(playing: impl Iterator<Item = (&'a str, I)>) -> usize {
-    playing
-        .filter(|(category, _)| AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)))
-        .map(|(_, instance)| instance)
-        .collect::<std::collections::BTreeSet<I>>()
-        .len()
+    let mut previous = None;
+    let mut count = 0;
+    for (category, instance) in playing {
+        debug_assert!(previous.as_ref().is_none_or(|id| id <= &instance));
+        if previous.as_ref() != Some(&instance) && AMBIENT_VO.iter().any(|a| a.eq_ignore_ascii_case(category)) {
+            count += 1;
+            previous = Some(instance);
+        }
+    }
+    count
 }
 
 /// Whether an event is refused at its start (`SoundEventInstance::Resolve` 0x005BA530, 0x005BA66C..0x005BA691,
@@ -432,7 +437,7 @@ mod tests {
     #[test]
     fn the_scale_widens_a_custom_rolloff_and_a_relative_position_is_the_offset() {
         let (at, listener) = (Vec3::new(105.0, 0.0, 0.0), Vec3::new(100.0, 0.0, 0.0));
-        assert_eq!(rolloff_reach(10.0, 1.8, false), f32::MAX);
+        assert_eq!(rolloff_reach(10.0, 1.8, false), 10.0);
         assert!((rolloff_reach(10.0, 1.8, true) - 18.0).abs() < 1e-5);
         assert_eq!(listener_offset(at, listener, false), Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(listener_offset(at, listener, true), at);
@@ -442,7 +447,7 @@ mod tests {
     fn a_voice_is_louder_near_and_silent_beyond_its_distance_and_panned_to_its_side() {
         let gains = |x: f32| {
             let to = Vec3::new(x, 0.0, 0.0);
-            let level = rolloff(20.0, 1.0, None, to.length());
+            let level = rolloff(20.0, 1.0, true, None, to.length());
             let (l, r) = pan_gains(to, Vec3::new(1.0, 0.0, 0.0));
             (level * l, level * r)
         };
@@ -455,10 +460,12 @@ mod tests {
     #[test]
     fn a_curve_is_asked_at_the_distance_over_the_reach_and_ends_at_it() {
         let curve = |x: f32| 1.0 - x;
-        assert_eq!(rolloff(10.0, 1.0, Some(&curve), 5.0), 0.5);
-        assert_eq!(rolloff(10.0, 1.0, Some(&curve), 10.0), 0.0);
-        assert_eq!(rolloff(10.0, 4.0, None, 2.0), 1.0, "within the nearest distance");
-        assert_eq!(rolloff(10.0, 4.0, None, 8.0), 0.5);
+        assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 5.0), 0.5);
+        assert_eq!(rolloff(10.0, 1.0, true, Some(&curve), 10.0), 0.0);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 2.0), 1.0, "within the nearest distance");
+        assert_eq!(rolloff(10.0, 4.0, false, None, 8.0), 0.5);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 30.0), 0.4);
+        assert_eq!(rolloff(10.0, 4.0, false, None, 10.0), 0.4);
     }
 
     #[test]
@@ -680,6 +687,19 @@ mod tests {
                 );
                 assert_eq!(g[3], 0.0, "LFE");
                 assert!(g[n..].iter().all(|&g| g == 0.0));
+            }
+            // Crossing a speaker changes the active pair. No channel should jump at the handover.
+            for &angle in mode.speakers().iter().flatten() {
+                let at_speaker = of(angle);
+                for side in [angle - 0.001, angle + 0.001] {
+                    let adjacent = of(side);
+                    for i in 0..n {
+                        assert!(
+                            (adjacent[i] - at_speaker[i]).abs() < 0.001,
+                            "{mode:?} at {side}°, channel {i}"
+                        );
+                    }
+                }
             }
             let loudest = |g: [f32; MAX_SPEAKERS]| (0..n).max_by(|&a, &b| g[a].total_cmp(&g[b])).unwrap();
             assert_eq!(loudest(of(0.0)), 2, "{mode:?}: ahead is the centre's");

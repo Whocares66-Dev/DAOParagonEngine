@@ -777,6 +777,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
     #[rustfmt::skip]
     let cases = [
         TargetRow("a live door in sight", the_door, true, Ok(true)),
+        TargetRow("a module is no CCObject", |w, _, _| w.module(), true, Err(USE_INVALID_DATA)),
         TargetRow("a live door out of sight", the_door, false, Err(FAILED)),
         TargetRow("a target gone", gone, true, Err(USE_INVALID_DATA)),
         TargetRow("a target gone, before the sight is asked", gone, false, Err(USE_INVALID_DATA)),
@@ -798,7 +799,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 
 /// When a creature uses a placeable whose TrapFlag is 1, the use shall queue TRAP_TRIGGERED to it, creator the user,
 /// the event's target left invalid, where enabled, queue no USE, and be done; a user that is no creature uses it.
-/// [CSSubActionHandler::UseObject 0x007A78F0 (0x007A7A4C, +0x628), `trap_on_use`; CScriptEvent 0x0069BAC0]
+/// [CSSubActionHandler::UseObject 0x007A78F0 (0x007A7A4C, +0x628); CScriptEvent 0x0069BAC0]
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();

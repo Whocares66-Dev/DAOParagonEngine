@@ -51,7 +51,7 @@ impl Functions<'_> {
         // (10): neither the queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its
         // handler, slot 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the
         // script of its string 0, the object's switched-off types and its listeners not consulted
-        // (`events::event_handler_runs_named_script`).
+        // (`events::deliver`).
         let caster = m.pop_object()?;
         let target = m.pop_object()?;
         let ability = m.pop_int()?;

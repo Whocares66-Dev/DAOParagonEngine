@@ -6,14 +6,14 @@ use super::*;
 /// goes on, so an off hand alone is still hidden, and no weapons at all hides nothing.
 #[test]
 fn set_model_parts_3_and_4_flag_hides_the_weapons_of_slots_3_and_4_alone() {
-    assert_eq!(set_model_parts_3_and_4_flag([3, 4]), vec![0, 1]);
-    assert_eq!(set_model_parts_3_and_4_flag([4, 3]), vec![0, 1]);
-    assert_eq!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]), Vec::<usize>::new());
-    assert_eq!(set_model_parts_3_and_4_flag([2, 3, 5]), vec![1]);
-    assert_eq!(set_model_parts_3_and_4_flag([5, 4]), vec![1]);
-    assert_eq!(set_model_parts_3_and_4_flag([4]), vec![0]);
-    assert_eq!(set_model_parts_3_and_4_flag([3]), vec![0]);
-    assert_eq!(set_model_parts_3_and_4_flag([]), Vec::<usize>::new());
+    assert!(set_model_parts_3_and_4_flag([3, 4]).eq([0, 1]));
+    assert!(set_model_parts_3_and_4_flag([4, 3]).eq([0, 1]));
+    assert!(set_model_parts_3_and_4_flag([0, 1, 2, 5, 6, -1]).next().is_none());
+    assert!(set_model_parts_3_and_4_flag([2, 3, 5]).eq([1]));
+    assert!(set_model_parts_3_and_4_flag([5, 4]).eq([1]));
+    assert!(set_model_parts_3_and_4_flag([4]).eq([0]));
+    assert!(set_model_parts_3_and_4_flag([3]).eq([0]));
+    assert!(set_model_parts_3_and_4_flag([]).next().is_none());
 }
 
 /// Fixture: the waypoint `char_chargen`'s orientation vector, its turn of 30 degrees applied to +y.
@@ -62,11 +62,13 @@ fn the_left_button_is_the_positive_turn() {
 const SECOND_TURN: f32 = 25.000_002;
 
 /// While a turn button is held, the paper doll shall turn by the frame's milliseconds times its speed (+0x11C)
-/// times the double at 0x00AE7118, the float 0.001 widened, on the x87 stack, rounded to a float once: a second's
+/// times the double at 0x00AE7118, the float 0.001 widened, on the single-precision x87 stack: a second's
 /// frame turns 25.000002, not the 25 the double nearest 0.001 would give. [RotatePaperdollLeft 0x007B2310:
 /// 0x007B2327, 0x007B233A, 0x007B2340]
 #[test]
-fn rotate_paperdoll_left_0x007b2310_turns_the_time_times_the_speed_rounded_once() {
+fn rotate_paperdoll_left_0x007b2310_rounds_each_product() {
+    // At 60 Hz the first product rounds up before conversion to seconds.
+    assert_eq!(button_turn(1000.0 / 60.0).to_bits(), 0x3ED5_5556);
     assert_eq!(button_turn(1000.0), SECOND_TURN);
     assert_eq!(button_turn(-1000.0), -SECOND_TURN, "Right's FCHS first (0x007B23B7)");
     assert_eq!(button_turn(0.0), 0.0);

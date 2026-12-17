@@ -6,7 +6,6 @@
 use crate::rendering::model_lod_level::LEVEL_1_UNAVAILABLE;
 use crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED;
 use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
-use crate::rendering::model_lod_level::forced_unavailable_levels;
 use crate::world::World;
 use crate::world::objects::scene::Scene;
 use crate::world::state::object::ObjectType;
@@ -34,7 +33,7 @@ pub struct ModelState {
     /// (`CCCreature::SetAppearance` 0x006C1551).
     pub lod_class: i32,
     /// Its model holder's unavailable levels (`AnimBase` +0x15C, written by `AnimBase::SetUnavailableLevels`
-    /// 0x00A5CAE0): the levels the band's choice passes over (0x00A5D5D0). 0 as made; [`forced_unavailable_levels`]
+    /// 0x00A5CAE0): the levels the band's choice passes over (0x00A5D5D0). 0 as made; [`crate::rendering::model_node::force_model_level`]
     /// while a cut holds it (`ForceModelLevel` 0x007CD160), restored to its pre-cut state by `RestoreLodState`
     /// (0x006952C0) on release (#467); 0 again where it leaves the party or the non-party followers (`CCParty::Remove`
     /// 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
@@ -146,26 +145,6 @@ impl ModelState {
     pub fn save_lod_state(&mut self, model_level: i32) {
         self.saved_unavailable_levels = self.get_unavailable_levels();
         self.saved_model_level = model_level;
-    }
-
-    /// The object's own part of `CCObject::RestoreLodState` (0x006952C0, whole in [`World::restore_lod_state`]): the
-    /// kept levels set back (`SetUnavailableLevels` at 0x006952CA), +0x424 cleared to 0 (0x006952E2) and +0x428 to
-    /// [`NO_MODEL_LEVEL`] (0x006952EC). Answers the model level that was kept (+0x428, read at 0x006952D1), which the
-    /// function hands to slot 0x144.
-    pub fn restore_lod_state(&mut self) -> i32 {
-        let model_level = self.saved_model_level;
-        self.unavailable_levels = self.saved_unavailable_levels;
-        self.saved_unavailable_levels = 0;
-        self.saved_model_level = NO_MODEL_LEVEL;
-        model_level
-    }
-
-    /// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) on the model `GetEntity` (0x007CF410) gives, here the bound
-    /// creature's: every level but the actor's `lod` made unavailable (`SetUnavailableLevels`, 0x00A5CAE0). Its slot
-    /// 0x44 call with the lod (the band's choice, 0x00A5D5D0, given the lod as a band) is the next band pass's choice
-    /// in Paragon.
-    pub fn force_model_level(&mut self, lod: i32) {
-        self.unavailable_levels = forced_unavailable_levels(lod);
     }
 }
 

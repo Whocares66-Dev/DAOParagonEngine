@@ -1,12 +1,9 @@
-//! The idle twitch's contracts (`CCCreature::UpdateIdleTwitch` 0x006AB6E0): the countdown rules the engine's idle_countdown
-//! and play_rows systems use, which twitch an expired countdown plays and how the C runtime's `rand()` stream is drawn
+//! The idle twitch's contracts (`CCCreature::UpdateIdleTwitch` 0x006AB6E0): the countdown rules, which twitch an expired countdown plays and how the C runtime's `rand()` stream is drawn
 //! for it, which later draws of the same stream depend on.
 
 use super::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, run as update};
 use super::{TwitchCountdown, can_tick_countdown, tick_countdown};
-use crate::game::combat::CreatureData;
 use crate::game::combat::combat_data::CombatState;
-use crate::game::commands::queue::Orders;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, WAIT};
 use crate::gui::GameMode;
 use crate::math::Vec3;
@@ -26,22 +23,40 @@ fn only_an_idle_creature_in_the_pause_ticks() {
         (Some(1), true, false, false),
         (Some(1), false, true, false),
     ] {
-        let mut creature = CreatureData::default();
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         if combat {
-            creature.combat.set_state(CombatState::InCombat);
+            w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
         }
-        let orders = Orders {
-            current: busy.then(|| CommandData {
-                kind: WAIT,
-                ..Default::default()
-            }),
+        w.orders_mut(c).unwrap().current = busy.then(|| CommandData {
+            kind: WAIT,
             ..Default::default()
-        };
+        });
         assert_eq!(
-            can_tick_countdown(Some(&creature), Some(&orders), playing),
+            can_tick_countdown(&w, c, playing),
             ticks,
             "{playing:?}, combat {combat}, busy {busy}"
         );
+    }
+}
+
+#[test]
+fn held_and_running_countdowns_skip_the_table_cache() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let party = Party {
+        controlled: w.hero(),
+        mode: GameMode::Explore,
+    };
+    w.insert_twitch_countdown(c, 100);
+    for (playing, left) in [(None, 100), (Some(1), 84)] {
+        let frame = Frame {
+            elapsed_ms: 16,
+            playing,
+            combat_trees: false,
+        };
+        super::update_with(&mut w, c, &party, &frame, || panic!("unexpected table lookup"));
+        assert_eq!(w.twitch_countdown(c), Some(&TwitchCountdown(left)));
     }
 }
 
@@ -93,12 +108,12 @@ fn expire(mode: GameMode) -> Expired {
         elapsed_ms: 1,
         playing: Some(crate::game::performing::PAUSE_ROW),
         combat_trees: false,
-        command_ended: false,
     };
     let base = base_ms(&no_tables(), mode, false, crate::game::combat::hostile_to(&w, c, hero));
     let before = *w.random();
     let mut countdown = Some(0);
-    update(&mut w, c, party, &frame, &mut countdown, &no_tables());
+    let data = no_tables();
+    update(&mut w, c, party, &frame, &mut countdown, || &data);
     let rows = w
         .orders(c)
         .unwrap()
@@ -200,7 +215,6 @@ fn pass(
         elapsed_ms,
         playing: Some(crate::game::performing::PAUSE_ROW),
         combat_trees,
-        command_ended: false,
     };
     let base = base_ms(
         &no_tables(),
@@ -210,7 +224,7 @@ fn pass(
     );
     let before = *w.random();
     let mut countdown = Some(countdown);
-    update(&mut w, c, party, &frame, &mut countdown, data);
+    update(&mut w, c, party, &frame, &mut countdown, || data);
     Pass {
         world: w,
         creature: c,

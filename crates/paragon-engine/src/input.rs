@@ -57,8 +57,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         contexts::add_mode_hooks(app);
         bindings::add_systems(app);
-        app.init_resource::<contexts::ModeContext>()
-            .init_resource::<contexts::ContextCommands>()
+        app.init_resource::<contexts::ContextCommands>()
             .add_systems(
                 Update,
                 (
@@ -87,12 +86,7 @@ impl Plugin for InputPlugin {
             .add_systems(PreUpdate, clicks::handle.in_set(clicks::ClickMessages))
             .add_systems(
                 PreUpdate,
-                (
-                    contexts::interface,
-                    contexts::training,
-                    contexts::effect_groups,
-                    contexts::cursor,
-                )
+                (contexts::interface, contexts::effect_groups, contexts::cursor)
                     .chain()
                     .in_set(InputSet::Contexts),
             )
@@ -164,26 +158,29 @@ fn user_pause(
     pause_gate: Option<Res<paragon_plugin::hooks::ModPauseGate>>,
     mut pause_pressed: Option<MessageWriter<paragon_plugin::hooks::PauseKeyPressed>>,
 ) {
-    let toggles = messages.read().filter(|m| **m == KeyMessage::UserTogglePause).count();
-    if toggles != 0 {
-        if pause_gate.is_some_and(|g| g.intercept_pause_key) {
-            if let Some(ref mut writer) = pause_pressed {
-                for _ in 0..toggles {
+    let intercept = pause_gate.is_some_and(|g| g.intercept_pause_key);
+    for message in messages.read() {
+        match message {
+            KeyMessage::UserTogglePause if intercept => {
+                if let Some(writer) = &mut pause_pressed {
                     writer.write(paragon_plugin::hooks::PauseKeyPressed);
                 }
             }
-            return;
+            KeyMessage::UserTogglePause => commands.queue(|world: &mut World| {
+                if world.contains_resource::<paragon_core::world::ActiveModule>() {
+                    let pause = !world.resource::<WorldClock>().paused();
+                    rules::with_game(world, |f| user_set_paused(&mut f.game, pause));
+                    info!("user pause: {}", world.resource::<WorldClock>().paused());
+                }
+            }),
+            // GameModeController::HandleMessage (0x00640120) on the pad's targeting shoulder press.
+            KeyMessage::Other("UnpauseMessage") if !intercept => commands.queue(|world: &mut World| {
+                if world.contains_resource::<paragon_core::world::ActiveModule>() {
+                    rules::rules_mut(world).set_paused(false, false);
+                }
+            }),
+            _ => {}
         }
-        commands.queue(move |world: &mut World| {
-            if !world.contains_resource::<paragon_core::world::ActiveModule>() {
-                return;
-            }
-            for _ in 0..toggles {
-                let pause = !world.resource::<WorldClock>().paused();
-                rules::with_game(world, |f| user_set_paused(&mut f.game, pause));
-                info!("user pause: {}", world.resource::<WorldClock>().paused());
-            }
-        });
     }
 }
 
@@ -217,6 +214,19 @@ mod tests {
         app.world_mut().write_message(KeyMessage::UserTogglePause);
         app.world_mut().run_schedule(Update);
         app.world_mut().run_schedule(Update);
+    }
+
+    #[test]
+    fn targeting_shoulder_unpauses_without_toggling_a_running_world() {
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_message::<KeyMessage>().add_systems(Update, user_pause);
+        assert!(rules::rules_mut(app.world_mut()).set_paused(true, false));
+        for _ in 0..2 {
+            app.world_mut().write_message(KeyMessage::Other("UnpauseMessage"));
+            app.update();
+            assert!(!app.world().resource::<WorldClock>().paused());
+        }
     }
 
     #[test]

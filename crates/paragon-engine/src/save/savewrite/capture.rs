@@ -1,5 +1,5 @@
 use super::metadata::prepare;
-use super::{Made, PreparedSlotWrite, Target, execute_slot_write, make_new_hero_folder_name, prepare_slot_write};
+use super::{Made, PreparedSlotWrite, Target, execute_slot_write, new_hero_folder, prepare_slot_write};
 use bevy::ecs::world::World;
 use paragon_assets::save::find_save;
 use paragon_core::gui::panels::saves::slot_folder_of;
@@ -45,15 +45,18 @@ pub struct PreparedOwnSave {
 
 /// Captures world state for an own save on the main thread and returns a [`PreparedOwnSave`] whose
 /// `.das` serialization and disk writes can run off-thread via [`finish_prepared_own_save`].
+/// New Save has no replacement target. The writer selects its manual slot at publication.
 pub fn prepare_own_with_screenshot(
     world: &mut World,
-    file: &str,
+    replace_file: Option<&str>,
     name: &str,
     save_kind: i32,
     screenshot: Option<&[u8]>,
 ) -> Result<PreparedOwnSave, String> {
-    let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
-    prepare_own_slot_inner(world, Some(&slot), name, save_kind, true, screenshot)
+    let slot = replace_file
+        .map(|file| slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name")))
+        .transpose()?;
+    prepare_own_slot_inner(world, slot.as_deref(), name, save_kind, slot.is_some(), screenshot)
 }
 
 /// Executes the off-thread GFF4 serialization, atomic slot publish, and `last_played` update for a
@@ -147,7 +150,7 @@ fn prepare_own_slot_inner(
         .map_or_else(paragon_assets::save::own_characters_dir, |d| d.join("Characters"));
     // CreateSlotFolder (0x006460E0) assigns a name before the write, and the game keeps it even if the write fails.
     if world.resource::<HeroFolder>().0.is_none() {
-        let folder = current_hero_folder(world).unwrap_or_else(|| make_new_hero_folder_name(&root, &meta.character));
+        let folder = current_hero_folder(world).unwrap_or_else(new_hero_folder(&root, &meta.character));
         world.resource_mut::<HeroFolder>().0 = Some(folder);
     }
     let cosave = crate::mods::cosave::encode_cosave(world);

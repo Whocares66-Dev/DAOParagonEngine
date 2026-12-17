@@ -122,6 +122,7 @@ pub(crate) fn load_preset(
     gender: i32,
     background: i32,
     config: &MorphConfig,
+    apply_race_rule: bool,
 ) -> LoadedPreset {
     let rg = race_gender(race, gender);
     let mut parsed = HeadPreset::parse(preset).ok();
@@ -129,7 +130,7 @@ pub(crate) fn load_preset(
     let file = made.as_ref().map(preset_head);
     let mut edits = reset_morph_editor(file.as_ref(), config.list("tattoo_colors", rg));
     let tattoos = tattoo_list(race, background, config.list("tattoos", rg));
-    if default_tattoo(race, background) {
+    if apply_race_rule && default_tattoo(race, background) {
         edits.extend(set_tattoo(
             RESET_TATTOO,
             DEFAULT_TATTOO,

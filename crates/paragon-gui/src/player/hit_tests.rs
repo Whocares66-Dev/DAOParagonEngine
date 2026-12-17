@@ -486,6 +486,30 @@ fn proof_bridge_fscommand_answer_survives_a_second_read() {
     assert_eq!(movie.get_variable("_root.fsc_retval"), Value::Number(3.0));
 }
 
+#[test]
+fn unresolved_normal_set_logs_and_pending_set_waits_for_clip_creation() {
+    use crate::sticky::SetType;
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    let path = "_root.panel.mark";
+    movie.shared.traces.borrow_mut().clear();
+    assert!(!movie.set_variable_typed(path, Value::Number(1.0), SetType::Normal));
+    assert!(movie.shared.sticky.borrow().is_empty());
+    assert!(!movie.set_variable_typed(path, Value::Number(2.0), SetType::Pending));
+    assert_eq!(
+        movie.shared.traces.borrow().as_slice(),
+        [r#"Error: SetVariable failed: can't resolve the path "_root.panel.mark""#]
+    );
+    movie.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[Value::String("panel".into()), Value::Number(5.0)],
+    );
+    movie.tick(1.0);
+    assert_eq!(movie.get_variable(path), Value::Number(2.0));
+    assert!(movie.shared.sticky.borrow().is_empty());
+}
+
 /// GFxMovieRoot::SetVariable 0x0095A3B0 keeps a permanent set even on success.
 /// ResolveStickyVariables 0x00958480 applies it to every new clip at that path.
 #[test]

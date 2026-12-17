@@ -189,7 +189,7 @@ pub fn held_animation_weight(
 /// 0x007DB5CC): its bytes are 0x3FA11105E0000000, the float 0.033333 widened (0.03333299979567528), a little under 1/30
 /// s, so the key index and the time past it drift from a thirtieth's as the action's time grows (at 60 s the key is
 /// still 1800, 0.0006 s past it).
-const LINK_KEY_STEP: f64 = 0.033_333_f32 as f64;
+const LINK_KEY_STEP: f32 = 0.033_333;
 
 /// The clip time of an animation action linked to movement (`ActionPlayAnimation::Update` 0x007DB400,
 /// 0x007DB5AD-0x007DB642): where `link` (`CutsceneActionAnimLinkToMovement`, 5407, +0x6C) is above 0 (the `FCOMP` at
@@ -208,8 +208,8 @@ pub fn linked_clip_time(local: f32, link: f32, distances: &[f32], start_offset: 
         return None;
     }
     let last = distances.len().checked_sub(1)?;
-    let i = (f64::from(local) / LINK_KEY_STEP) as i64;
-    let f = (f64::from(local) - i as f64 * LINK_KEY_STEP) as f32;
+    let i = (local / LINK_KEY_STEP) as i64;
+    let f = local - i as f32 * LINK_KEY_STEP;
     let key = |n: i64| distances[usize::try_from(n).unwrap_or(0).min(last)];
     Some(link * ((1.0 - f) * key(i) + f * key(i + 1)) + start_offset)
 }

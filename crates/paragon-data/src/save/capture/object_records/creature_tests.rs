@@ -10,6 +10,22 @@ use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{SavedAppearance, SavedCreature};
 
+/// CCObject::SaveToStruct (0x00697EE0) writes the loaded resource independently of the pool name.
+#[test]
+fn a_restored_creature_keeps_its_template_when_saved_again() {
+    let (mut world, area) = party_area();
+    let id = world.add(ObjectType::Creature, "wolf", "wolf", area, Vec3::ZERO);
+    let saved = SavedCreature {
+        template: Some("wolf.utc".into()),
+        pool_name: Some("other.utc".into()),
+        ..Default::default()
+    };
+    savegame::saved_objects::apply_creature(&mut functions(&mut world), id, &saved);
+    let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
+    assert_eq!(again.template, saved.template);
+    assert_eq!(again.pool_name, saved.pool_name);
+}
+
 /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's
 /// restore has cleared them.
 #[test]

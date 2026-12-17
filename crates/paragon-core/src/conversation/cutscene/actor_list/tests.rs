@@ -110,14 +110,14 @@ fn collect_step_times_0x007da0f0_adds_its_time_only_past_1e4_above_the_last() {
     assert_eq!(times_of(TIME, TIME), [TIME], "the time itself, once");
 }
 
-/// 0x007DA1B7..0x007DA1C2: the 1e-4 is the double at 0x00B10B98 and the sum is not rounded to a float. 0.9999 plus
-/// 1e-4 is below 1 in double, so 1 is added, where the float sum rounds up to 1 and would leave it out.
+/// 0x007DA1B7..0x007DA1C2 rounds the sum to 24 bits before comparing.
 #[test]
-fn collect_step_times_0x007da0f0_tests_the_margin_in_double() {
+fn collect_step_times_0x007da0f0_omits_a_step_at_the_rounded_margin() {
     let last = 0.9999_f32;
-    assert!(f64::from(last) + SEEK_NEAR < 1.0);
-    assert!(last + 0.0001_f32 >= 1.0, "the float sum would leave the time out");
-    assert_eq!(step_times([(last, last)], [], 0.5, 1.0), [last, 1.0]);
+    assert_eq!(last + SEEK_NEAR, 1.0);
+    assert_eq!(step_times([(last, last)], [], 0.5, 1.0), [last]);
+    let t = 1.0_f32.next_up();
+    assert_eq!(step_times([(last, last)], [], 0.5, t), [last, t]);
 }
 
 /// 0x007D8CED..0x007D8D48: an actor with a pose and a length above 0 adds its pose's end, its start plus its

@@ -61,7 +61,7 @@ pub(super) fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
     } else {
         let mut scientific = [0; SCIENTIFIC_CAPACITY];
         let mut writer = Cursor::new(scientific.as_mut_slice());
-        write!(writer, "{:.*e}", CRT_SIGNIFICANT_DIGITS - 1, f64::from(f).abs()).expect("f32 scientific notation fits");
+        write!(writer, "{:.*e}", CRT_SIGNIFICANT_DIGITS - 1, f.abs()).expect("f32 scientific notation fits");
         let len = writer.position() as usize;
         let scientific = std::str::from_utf8(&scientific[..len]).expect("scientific notation is ASCII");
         let (mantissa, exponent) = scientific.split_once('e').expect("{:e} writes an exponent");

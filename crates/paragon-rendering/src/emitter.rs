@@ -78,7 +78,10 @@ pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(&str, f32)>
         1.0
     };
     // The name cut of spaces and tabs at its ends only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x007EA817).
-    Some((paragon_math::parse::trim(name, &paragon_math::parse::SPACE_AND_TAB), ratio))
+    Some((
+        paragon_math::parse::trim(name, &paragon_math::parse::SPACE_AND_TAB),
+        ratio,
+    ))
 }
 
 /// The cutoff opacity (+0x4E0) of an effect's emitters, the emitters of its emitter groups among them

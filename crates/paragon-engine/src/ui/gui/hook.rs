@@ -65,14 +65,24 @@ pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
 }
 
 /// `GuiExternal::SendMessage` 0x0051C800: with a value and the first a string (0x0051C829, 0x0051C832), the message
-/// `BuildSendMessage` makes of them (0x0051C83B; messages.rs `from_values`), if it makes one (0x0051C855, 0x0051C859),
+/// `BuildSendMessage` makes of them (0x0051C83B; core's `messages::from_values`), if it makes one (0x0051C855, 0x0051C859),
 /// is handed to `send` before the call returns (`Messages::Send` 0x004D20C0 at 0x0051C85D, which runs the handler
 /// inside the call); the function is void, so nothing is answered. Left: the release of the exe's message (0x0051C87C;
 /// the text is dropped here), and `BuildSendMessage`'s token for the path before the last dot (0x00524EEB..0x00524F08:
 /// no message without a token and its target), which Paragon's handlers do not have: they take their target from the
 /// text.
 pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnce(&str)) -> ExternalValue {
-    if let Some(message) = crate::ui::messages::from_values(args) {
+    use paragon_core::gui::panels::messages::{Value, from_values};
+    let values: Vec<_> = args
+        .iter()
+        .map(|arg| match arg {
+            ExternalValue::String(s) => Value::String(s.clone()),
+            ExternalValue::Bool(b) => Value::Bool(*b),
+            ExternalValue::Number(n) => Value::Number(*n),
+            _ => Value::Other,
+        })
+        .collect();
+    if let Some(message) = from_values(&values) {
         send(&message);
     }
     ExternalValue::Undefined

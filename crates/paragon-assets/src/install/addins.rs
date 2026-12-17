@@ -98,7 +98,7 @@ pub fn check_game_version(needed: &str, executable_version: &str) -> bool {
         .find('.')
         .and_then(|first| executable_version[first + 1..].find('.').map(|at| first + 1 + at))
         .unwrap_or(executable_version.len());
-    f64::from(wcstod_f32(needed)) <= f64::from(wcstod_f32(&executable_version[..second_point]))
+    wcstod_f32(needed) <= wcstod_f32(&executable_version[..second_point])
 }
 
 /// The type of an add-in of content (`AddInRecord::addInType` 1; 2 is a campaign of its own).

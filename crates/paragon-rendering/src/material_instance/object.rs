@@ -67,8 +67,7 @@ pub trait MaterialObjectManager {
     type Object: Clone;
     /// `Find` 0x004F7230: the object held under `name`, if any.
     fn find(&self, name: &str) -> Option<Self::Object>;
-    /// `Load` 0x004F72D0: the object read from `name`'s resource ([`material_object_resource`]); `None` when there is
-    /// no resource or it does not parse.
+    /// Host callback to build an object from the selected resource. Both rendering paths use `read_mao`.
     fn load(&mut self, name: &str) -> Option<Self::Object>;
     /// `Register` 0x004F7830: holds a loaded object under `name`.
     fn register(&mut self, name: &str, object: Self::Object);

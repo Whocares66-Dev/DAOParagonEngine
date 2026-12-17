@@ -230,10 +230,10 @@ impl FrameEffects {
         self.detail
     }
 
-    /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370), given the two options as they now
+    /// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370), given the two frame options as they now
     /// stand: a changed `EnableFrameBufferEffects` is stored as the option (0x005E1A23), a changed
     /// `GraphicsDetailLevel` through `SetGraphicsDetailLevel` (0x00458ED3). True where either was stored.
-    pub fn apply_changed_options(&mut self, on: bool, detail: i32) -> bool {
+    pub fn store_settings(&mut self, on: bool, detail: i32) -> bool {
         if on == self.on && detail == self.detail {
             return false;
         }
@@ -291,9 +291,14 @@ impl FrameEffects {
 
     /// `Renderer::CacheFrameParameters` (0x00455D50) with a scene camera: its far plane is `scene_focalplane`; Paragon
     /// keeps its near plane beside it for its depth of field. A frame with no camera leaves both.
-    pub fn cache_camera(&mut self, near: f32, far: f32) {
+    /// Returns whether the host needs to publish changed parameters.
+    pub fn cache_camera(&mut self, near: f32, far: f32) -> bool {
+        if self.engine.near.to_bits() == near.to_bits() && self.engine.focal_plane.to_bits() == far.to_bits() {
+            return false;
+        }
         self.engine.near = near;
         self.engine.focal_plane = far;
+        true
     }
 
     /// The scene's focal plane as last cached.

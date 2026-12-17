@@ -67,6 +67,8 @@ impl Playing {
             end_script: cut.end_script.clone(),
             animatic: cut.movie.clone(),
             play_until_voice: cut.play_until_vo_completes,
+            shadow_radius: cut.shadow_radius,
+            enable_level_fbes: cut.enable_level_fbes,
         };
         let mut player = CutscenePlayer::new(name.clone(), header, holder, (stage.0.core(), stage.1.core()), markers);
         player.start();
@@ -128,7 +130,6 @@ impl Playing {
             henchmen: Default::default(),
             paired: Vec::new(),
             camera: None,
-            render_loaded: false,
             frame_effects: Vec::new(),
             incoming: Vec3::ZERO,
             offset: Vec3::ZERO,

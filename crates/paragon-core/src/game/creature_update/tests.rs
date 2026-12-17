@@ -1,7 +1,6 @@
 use super::ambient::{AMBIENT_ENABLED, AMBIENT_RANGE_SQUARED, AMBIENT_RUNNING, AMBIENT_SPAWNSTART, TABLE_AMBIENT};
 use super::effects::{FLAG_EQUIPMENT_LOCK_SHIFT, FLAG_QUICKBAR_LOCK_SHIFT};
 use super::events::ROAM_CHECK_MS;
-use super::movement_sound::{RUSTLE_BASE, RUSTLE_DRAWS, RUSTLE_STEP};
 use super::*;
 use crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED;
 use crate::game::commands::Location;
@@ -9,7 +8,6 @@ use crate::game::effects::{EffectData, FLAG_DISABLE_INPUT};
 use crate::game::party::membership::{in_party, set_follower_state};
 use crate::game::party::selection::take_input_group_refreshes;
 use crate::gui::GameMode;
-use crate::input::modes::InputModes;
 use crate::input::tables::Group;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -482,112 +480,6 @@ fn init_members_0x006b4070_begins_the_rustle_and_marks_the_effects_dirty() {
     assert!(UpdateTimers::default().effects_dirty);
 }
 
-/// The table's answer in these tests: row 2 has a sound, others none.
-fn vegetation_sound(row: i32) -> Option<String> {
-    (row == 2).then(|| format!("veg/{row}"))
-}
-
-/// `UpdateVegetationSound` (0x006A5510): a refused movement sound (0x006A5557 `JZ`) ends the call with nothing
-/// renewed and no `rand()` drawn.
-#[test]
-fn update_vegetation_sound_0x006a5510_a_refused_movement_sound_does_nothing() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    let at = Vec3::new(5.0, 0.0, 0.0);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, false, vegetation_sound),
-        None
-    );
-    assert_eq!(r, fresh_rustle());
-    assert_eq!(random, before);
-}
-
-/// The squared 3-D distance must be strictly above the threshold (0x006A55C9): equal, under or unordered ends the
-/// call; a height alone counts.
-#[test]
-fn update_vegetation_sound_0x006a5510_needs_the_squared_3d_distance_past_the_threshold() {
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    for at in [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.5, 0.5, 0.0),
-        Vec3::new(f32::NAN, 0.0, 0.0),
-    ] {
-        let mut r = fresh_rustle();
-        assert_eq!(
-            update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound),
-            None
-        );
-        assert_eq!(r, fresh_rustle());
-    }
-    assert_eq!(random, before);
-    // 0.9 m along and 0.5 m up: 1.06 squared, past 1.0.
-    let mut r = fresh_rustle();
-    let at = Vec3::new(0.9, 0.0, 0.5);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
-        Some("veg/2")
-    );
-}
-
-/// A row of 0 or less (0x006A55DA `JLE`) ends the call with nothing renewed and no draw; the next step into
-/// vegetation rustles.
-#[test]
-fn update_vegetation_sound_0x006a5510_a_row_of_0_or_less_renews_nothing() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let before = random;
-    let at = Vec3::new(5.0, 0.0, 0.0);
-    for row in [0, -1] {
-        assert_eq!(
-            update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound),
-            None
-        );
-    }
-    assert_eq!(r, fresh_rustle());
-    assert_eq!(random, before);
-    assert_eq!(
-        update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
-        Some("veg/2")
-    );
-}
-
-/// Past the gates the row is looked up (0x006A5629) and its event answered to be played at the creature
-/// (0x006A5644).
-#[test]
-fn update_vegetation_sound_0x006a5510_looks_the_row_up_and_answers_its_sound() {
-    let mut r = fresh_rustle();
-    let mut random = crate::random::Randoms::default();
-    let mut asked = None;
-    let path = update_vegetation_sound(&mut r, Vec3::new(5.0, 0.0, 0.0), 3, &mut random, true, |row| {
-        asked = Some(row);
-        Some("veg/three".to_owned())
-    });
-    assert_eq!(asked, Some(3));
-    assert_eq!(path.as_deref(), Some("veg/three"));
-}
-
-/// Past the gates the place and the threshold are renewed with one `rand()` (0x006A5655), `0.8 + 0.004 * (rand() %
-/// 100)`, whether or not the table had a sound for the row.
-#[test]
-fn update_vegetation_sound_0x006a5510_renews_with_one_draw_sound_or_not() {
-    for row in [2, 3] {
-        let mut r = fresh_rustle();
-        let mut random = crate::random::Randoms::default();
-        let mut expected = random;
-        let draw = expected.crt_rand();
-        let at = Vec3::new(5.0, 0.0, 1.0);
-        let path = update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound);
-        assert_eq!(path.is_some(), row == 2);
-        assert_eq!(random, expected, "exactly one draw");
-        assert_eq!(r.last, at);
-        let threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
-        assert_eq!(r.threshold, threshold);
-        assert!((0.8..1.2).contains(&r.threshold));
-    }
-}
-
 #[test]
 fn a_statue_a_non_combatant_or_a_creature_in_no_level_list_runs_nothing() {
     let (mut w, c) = setup();
@@ -672,8 +564,9 @@ fn with_flags(w: &mut World, id: u32, flags: i32) {
 }
 
 /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).
-fn groups(w: &World, data: Option<&dyn crate::world::game::Data>, id: u32, modes: &mut InputModes) -> (bool, bool) {
-    refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id, modes);
+fn groups(w: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) -> (bool, bool) {
+    refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id);
+    let modes = &w.input().modes;
     (
         modes.is_pushed(Group::EffectDisableInput),
         modes.is_pushed(Group::EffectDisableMovement),
@@ -699,12 +592,12 @@ fn refresh_input_effect_groups_0x0069f200_pushes_each_group_by_its_flag() {
     ] {
         let (mut w, c) = setup();
         with_flags(&mut w, c, flags);
-        let mut modes = InputModes::default();
         if pushed_before {
+            let modes = &mut w.input_mut().modes;
             modes.push(Group::EffectDisableInput);
             modes.push(Group::EffectDisableMovement);
         }
-        assert_eq!(groups(&w, None, c, &mut modes), pushed, "flags {flags:#x}");
+        assert_eq!(groups(&mut w, None, c), pushed, "flags {flags:#x}");
     }
 }
 
@@ -725,9 +618,9 @@ fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and
     let (mut w, c) = setup();
     with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
     let data = default_flags(FLAG_DISABLE_INPUT);
-    assert_eq!(groups(&w, Some(&data), c, &mut InputModes::default()), (true, true));
+    assert_eq!(groups(&mut w, Some(&data), c), (true, true));
     w.effects_mut(c).unwrap()[0].invalid = true;
-    assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
+    assert_eq!(groups(&mut w, None, c), (false, false));
 }
 
 /// 0x0069F24A, 0x0069F281: a refresh for another creature replaces the groups by its flags: what the first pushed
@@ -738,9 +631,8 @@ fn refresh_input_effect_groups_0x0069f200_a_later_refresh_replaces_the_groups() 
     let hero = w.hero();
     with_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
     with_flags(&mut w, hero, FLAG_MOVEMENT_DISABLED);
-    let mut modes = InputModes::default();
-    assert_eq!(groups(&w, None, c, &mut modes), (true, true));
-    assert_eq!(groups(&w, None, hero, &mut modes), (false, true));
+    assert_eq!(groups(&mut w, None, c), (true, true));
+    assert_eq!(groups(&mut w, None, hero), (false, true));
 }
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) runs on events, not each frame: from `SetSelection`
@@ -986,7 +878,7 @@ fn choose_ambient_idle_0x006a26d0_a_looping_row_is_set_as_it_is() {
 }
 
 /// 0x006A2774 `CMP EDI, 5; JGE`: TransitionTo is followed to the first looping row, five steps at most; with none
-/// looping the row after the fifth step is set.
+/// looping, SetNextAnimation (0x006956D0) rejects the row reached after step five.
 #[test]
 fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
     let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
@@ -996,10 +888,10 @@ fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
     assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 805, &next), Some(805));
     assert_eq!(
         ambient_idle_row(&w, &data, c, &|r| r == 806, &next),
-        Some(805),
+        None,
         "five steps, no sixth"
     );
-    assert_eq!(ambient_idle_row(&w, &data, c, &|_| false, &next), Some(805));
+    assert_eq!(ambient_idle_row(&w, &data, c, &|_| false, &next), None);
 }
 
 /// 0x006A2793 `TEST ESI, ESI; JZ`: a row of 0 at the end is not set.
@@ -1249,12 +1141,16 @@ fn box_selection_replaces_the_previous_controllers_effect_input_groups() {
         mark_effects_dirty(&mut w, id);
         refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);
     }
-    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    for id in take_input_group_refreshes(&mut w) {
+        refresh_input_effect_groups(&mut w, &crate::game::NO_TABLES, id);
+    }
     assert!(w.input().modes.is_pushed(Group::EffectDisableMovement));
     assert!(!w.input().modes.allows_input(MoveCharacterForward));
     assert!(set_selection_list(&mut w, &[other], true));
     assert_eq!(controlled(w.party_state()), other);
-    w.refresh_input_effect_groups(&crate::game::NO_TABLES);
+    for id in take_input_group_refreshes(&mut w) {
+        refresh_input_effect_groups(&mut w, &crate::game::NO_TABLES, id);
+    }
     let modes = &w.input().modes;
     assert!(!modes.is_pushed(Group::EffectDisableInput));
     assert!(!modes.is_pushed(Group::EffectDisableMovement));

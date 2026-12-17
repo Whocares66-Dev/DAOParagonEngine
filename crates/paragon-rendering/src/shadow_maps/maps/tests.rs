@@ -36,9 +36,9 @@ fn options(shadows: &str, detail: &str) -> TestOptions {
 fn client_options_apply_changed_options_0x005e1370_flips_the_flag_with_the_shadows_option() {
     let mut maps = ShadowMaps::at_start(&options("1", "2"));
     assert!(maps.enabled());
-    maps.apply_changed_options(&options("0", "2"));
+    maps.sync_settings(false, 2);
     assert!(!maps.enabled(), "0x00451805: EnableShadows turned off clears the flag");
-    maps.apply_changed_options(&options("1", "2"));
+    maps.sync_settings(true, 2);
     assert!(maps.enabled(), "0x00451807: turned on sets it");
 }
 
@@ -49,19 +49,19 @@ fn client_options_apply_changed_options_0x005e1370_flips_the_flag_with_the_shado
 fn set_graphics_detail_level_0x00458eb0_sets_the_flag_by_the_level_not_the_option() {
     let mut maps = ShadowMaps::at_start(&options("0", "0"));
     assert!(!maps.enabled());
-    maps.apply_changed_options(&options("0", "3"));
+    maps.sync_settings(false, 3);
     assert!(
         maps.enabled(),
         "the level changed to 3: shadows on though the option says off"
     );
     assert_eq!(maps.detail(), DETAIL_MOST);
-    maps.apply_changed_options(&options("0", "0"));
+    maps.sync_settings(false, 0);
     assert!(!maps.enabled());
     assert_eq!(maps.detail(), 0);
-    maps.apply_changed_options(&options("1", "0"));
+    maps.sync_settings(true, 0);
     assert!(maps.enabled(), "only the option changed: it decides");
     // Both changed at once: the level's store is the later one.
-    maps.apply_changed_options(&options("0", "2"));
+    maps.sync_settings(false, 2);
     assert!(maps.enabled(), "both changed: the level's flag wins");
 }
 
@@ -70,7 +70,7 @@ fn set_graphics_detail_level_0x00458eb0_sets_the_flag_by_the_level_not_the_optio
 fn client_options_apply_changed_options_0x005e1370_leaves_unchanged_options_alone() {
     let mut maps = ShadowMaps::at_start(&options("1", "2"));
     maps.set_enabled(false);
-    maps.apply_changed_options(&options("1", "2"));
+    maps.sync_settings(true, 2);
     assert!(!maps.enabled());
 }
 

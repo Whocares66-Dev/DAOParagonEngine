@@ -107,9 +107,9 @@ pub fn create_hero_from_chargen(
     if world.get(module).is_none() {
         return true;
     }
-    let event = crate::scripting::event_types::import_hero::create_hero(hero, module);
+    let event = crate::scripting::event_types::import_hero::create_hero(hero);
     // `AIMaster::AddEventDeltaTime(0, 0, .., module, 10, event)` (0x0069E0F3): due now, behind the events due with it,
     // and waiting while the world is held.
-    world.add_event_now(module, event);
+    world.add_event_now_by(crate::game::party::player::PLAYER_ID, module, event);
     true
 }

@@ -8,11 +8,9 @@ use crate::math::Vec3;
 /// Whether an action is live at a time, as `Actor::Advance` (0x007DA1E0) tests it before its update: its start no later
 /// than the time plus the double [`SEEK_NEAR`] (`FADD double ptr [0x00B10B98]` at 0x007DA388, `FCOMPP`, the C0 test at
 /// 0x007DA392) and its stop no earlier than the time less it (`FSUB` at 0x007DA3C8, `TEST AH, 0x41` at 0x007DA3D2:
-/// equal counts). The sums are the x87's, of a float and a double, not the float's: a time a hair past the edge in
-/// float arithmetic is out. A NaN anywhere is not live (both compares unordered).
+/// equal counts). Each sum rounds to 24 bits before the comparison.
 pub fn live(start: f32, stop: f32, t: f32) -> bool {
-    let t = f64::from(t);
-    f64::from(start) <= t + SEEK_NEAR && t - SEEK_NEAR <= f64::from(stop)
+    start <= t + SEEK_NEAR && t - SEEK_NEAR <= stop
 }
 
 /// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops
@@ -258,17 +256,18 @@ mod tests {
         assert!(!near(local, quarter.conjugate().rotate(world) - stage));
     }
 
-    /// Actor::Advance (0x007DA388, 0x007DA3C8) compares against time ± 1e-4 before rounding to float.
+    /// Actor::Advance (0x007DA388, 0x007DA3C8) compares against time ± 1e-4 after rounding to float.
     #[test]
-    fn actor_advance_includes_both_ends_with_a_double_precision_margin() {
+    fn actor_advance_includes_both_ends_with_a_single_precision_margin() {
         for (start, stop, time, expected) in [
             (1.0, 5.0, 1.0, true),
             (1.000_09, 5.0, 1.0, true),
-            (1.0001, 5.0, 1.0, false),
-            (1.0, 5.0, 0.9999, false),
+            (1.0001, 5.0, 1.0, true),
+            (1.0, 5.0, 0.9999, true),
+            (1.0001_f32.next_up(), 5.0, 1.0, false),
             (0.0, 1.0, 1.0, true),
             (0.0, 1.0, 1.000_09, true),
-            (0.0, 1.0, 1.0001, false),
+            (0.0, 1.0, 1.0001, true),
             (0.0, 1.0, 1.01, false),
             (0.0, 1e30, 1e30, true),
             (f32::NAN, 1.0, 0.5, false),

@@ -43,6 +43,7 @@ pub mod plot_files;
 pub mod save;
 pub mod saved_effects;
 pub mod savegame;
+pub mod seeded_characters;
 pub mod sound_files;
 pub mod tables;
 pub mod talk_tables;

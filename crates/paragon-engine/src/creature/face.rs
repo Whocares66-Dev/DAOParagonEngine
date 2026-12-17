@@ -48,7 +48,7 @@ use bevy::transform::TransformSystems;
 use paragon_assets::{FaceActor, FaceSet, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
-    face_duration, head_base_subtree, line_of, step,
+    face_duration, head_base_subtree, step,
 };
 use paragon_formats::gff4;
 use std::sync::{Arc, Mutex};
@@ -130,11 +130,6 @@ impl FacePlay {
     /// Whether it plays a voice's face, what `AnimBase::IsVoiceFinished` (0x00A5D440) asks of the face player.
     pub fn plays_voice(&self) -> bool {
         self.slot.is_some() && self.instance.is_playing()
-    }
-
-    /// Whether it is a conversation's voice, playing or run to its end.
-    pub fn is_conversation_voice(&self) -> bool {
-        self.slot == Some(VoiceSlot::Conversation)
     }
 
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9),
@@ -373,12 +368,11 @@ pub struct FaceLookup<'w, 's> {
 impl FaceLookup<'_, '_> {
     /// The face a voice clip of this speaker gets, as `begin` would start it: none for a speaker with no face rig or a
     /// line with no `.fxe` animation of its exact name (the voice then sounds at once and is the line's length).
-    pub fn timing(&self, speaker: u32, clip_name: &str) -> Option<FaceTiming> {
+    pub fn timing(&self, speaker: u32, line: &str) -> Option<FaceTiming> {
         let figure = self.speakers.get(self.objects.entity(speaker)?).ok()?;
         if !self.rigs.contains(figure.entity()) {
             return None;
         }
-        let line = line_of(clip_name);
         let set = set_of(&self.install.0, line)?;
         let anim = set.find(line)?;
         Some(FaceTiming {
@@ -471,7 +465,7 @@ fn begin(
         // face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine`
         // still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
         let Some(speaker) = s.speaker else { continue };
-        let line = line_of(&s.clip.name);
+        let line = s.clip.line.as_str();
         let face = speaker_entity
             .and_then(|e| speakers.get(e).ok())
             .filter(|(_, figure)| rigs.contains(figure.entity()))
@@ -695,6 +689,33 @@ pub(crate) fn apply(
 }
 
 #[cfg(test)]
+pub(crate) fn attach_line_face(world: &mut World, creature: Entity, install: &Index) {
+    let actor = actor(install, "humanmale.fxa").expect("actor");
+    let set = set_of(install, "36454_m").expect("line");
+    let anim = set.find("36454_m").expect("animation");
+    let bone_count = actor.bone_names().len();
+    world.spawn((
+        FigureOf(creature),
+        FaceRig {
+            actor,
+            bones: vec![None; bone_count],
+            pose: FacePose::new(vec![Some(0); bone_count]),
+            head_base: vec![false; bone_count],
+            applied: Vec::new(),
+        },
+    ));
+    world.entity_mut(creature).insert(FacePlay {
+        instance: Instance::play(-0.15, set.anim_end(anim)),
+        end: set.anim_end(anim),
+        voice_pending: true,
+        set,
+        anim,
+        slot: Some(VoiceSlot::Conversation),
+        looping: false,
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -859,10 +880,6 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let actor = actor(&install, "humanmale.fxa").expect("actor");
-        let set = set_of(&install, "36454_m").expect("line");
-        let anim = set.find("36454_m").expect("animation");
-        let bone_count = actor.bone_names().len();
         let mut app = App::new();
         app.init_resource::<Time<Virtual>>()
             .init_resource::<Time<Real>>()
@@ -874,25 +891,7 @@ mod tests {
         // The line before, still sounding in the slot: a sink gives it a position (0 s, which is not none).
         let (player, _queue) = rodio::Player::new();
         app.world_mut().spawn((Speaking(slot), AudioSink::new(player)));
-        app.world_mut().spawn((
-            FigureOf(creature),
-            FaceRig {
-                actor,
-                bones: vec![None; bone_count],
-                pose: FacePose::new(vec![Some(0); bone_count]),
-                head_base: vec![false; bone_count],
-                applied: Vec::new(),
-            },
-        ));
-        app.world_mut().entity_mut(creature).insert(FacePlay {
-            instance: Instance::play(-0.15, set.anim_end(anim)),
-            end: set.anim_end(anim),
-            voice_pending: true,
-            set,
-            anim,
-            slot: Some(slot),
-            looping: false,
-        });
+        attach_line_face(app.world_mut(), creature, &install);
         app.update();
         assert!(
             app.world().resource::<Messages<StartVoice>>().is_empty(),

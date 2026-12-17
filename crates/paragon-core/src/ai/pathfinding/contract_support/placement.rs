@@ -110,7 +110,7 @@ impl Ground {
     }
 }
 
-impl Scene for Ground {
+impl Scene<SafeProbe> for Ground {
     fn ground_height(&self, _: Vec3) -> f32 {
         self.ground
     }
@@ -135,12 +135,6 @@ pub(crate) fn disc(id: u32, x: f32, y: f32) -> Disc {
         centre: Vec2::new(x, y),
         radius: 0.3,
     }
-}
-
-/// `IsSegmentClearOfCreatures` (0x0073D780) for a mover of 0.3 m from `from` to `to` against `discs`: whether none
-/// blocks.
-pub(crate) fn segment_clear(from: Vec2, to: Vec2, discs: &[Disc]) -> bool {
-    crate::world::placement::segment_clear_of_creatures(from, to, 0.3, discs)
 }
 
 /// Which of `among`, in that order, `mover`'s probe with the creature check lists as discs.

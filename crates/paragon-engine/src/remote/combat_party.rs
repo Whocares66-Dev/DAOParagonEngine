@@ -175,12 +175,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             ints: vec![num("draw").unwrap_or(1.0) as i32, num("delay").unwrap_or(0.0) as i32],
             ..CommandData::default()
         },
-        "wait" => CommandData {
-            kind: paragon_core::game::commands::WAIT,
-            // `CommandWait` (0x0066FDB0) keeps whole milliseconds in int 0.
-            ints: vec![(num("seconds").unwrap_or(1.0) * 1000.0) as i32],
-            ..CommandData::default()
-        },
+        "wait" => paragon_core::game::commands::command_wait(num("seconds").unwrap_or(1.0) as f32),
         // S5: CommandAttack(target, nForcedResult) as `ScriptCommand::COMMANDATTACK` (0x0066E710) makes it: the forced
         // result is the command's int 2 there (`SetInteger(2, ..)` at 0x0066E7F3), the first int here, 0 without
         // `result`. With a result the swing rolls nothing: it runs no COMMAND_PENDING, plays the row of that result for
@@ -468,6 +463,18 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_wait_has_the_scripts_whole_milliseconds() {
+        for (seconds, expected) in [(1.001, 1001), (-0.5, 0)] {
+            let mut world = World::new();
+            let id = RulesWorld::install(&mut world).hero();
+            let args = json!({"tag": format!("#{id}"), "kind": "wait", "seconds": seconds});
+            command(In(Some(args)), &mut world).unwrap();
+            let orders = RulesWorld::from_ecs(&world).orders(id).unwrap();
+            assert_eq!(orders.commands.back().unwrap().ints, [expected]);
+        }
+    }
 
     #[test]
     fn a_benched_follower_keeps_tactics_when_a_preset_is_requested() {

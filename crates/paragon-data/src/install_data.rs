@@ -505,12 +505,20 @@ mod tests {
         ] {
             let mut w = Writer::new("G2DA", "V0.2");
             let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
-            let rows = w.add_template("rows", &[F::scalar(10005, Type::S32), F::scalar(10006, kind)]);
+            let rows = w.add_template(
+                "rows",
+                &[
+                    F::scalar(10005, Type::S32),
+                    F::scalar(10006, kind),
+                    F::scalar(10007, Type::S32),
+                ],
+            );
             let fields = [F::of_struct(10002, cols, LIST), F::of_struct(10003, rows, LIST)];
             let root = w.root("gtop", &fields);
-            let columns = w.structs(root, 10002, 2);
+            let columns = w.structs(root, 10002, 3);
             w.u32(columns[0], 10001, gda::ID);
             w.u32(columns[1], 10001, gda::hash(column));
+            w.u32(columns[2], 10001, gda::hash("BaseType"));
             let row = w.structs(root, 10003, 1)[0];
             if file == "m2da_base.gda" {
                 w.i32(row, 10005, 93);
@@ -518,6 +526,7 @@ mod tests {
             } else {
                 w.i32(row, 10005, 7);
                 w.f32(row, 10006, 0.5);
+                w.i32(row, 10007, 0x101);
             }
             index.add_virtual_file("test", file, w.save());
         }
@@ -525,6 +534,8 @@ mod tests {
         let sheet = tables.worksheet(&index, 93).unwrap();
         assert_eq!(sheet.int_by_id(7, 0x1dea_a1ea), Some(0x3f00_0000));
         let data = super::InstallData::new(&index, None);
+        // ReadFields stores the low byte. A saturating conversion would give 255 instead of a door.
+        assert_eq!(crate::placeable_types::base_type(&index, 7), Some(1));
         let grid = paragon_core::world::objects::walk_patch::PlaceableTypes::removed_when_dead(
             &crate::placeable_types::InstallPlaceableTypes::new(index.clone()),
             7,
@@ -571,6 +582,54 @@ mod tests {
     }
 
     #[test]
+    fn proof_uti_uses_the_objects_event_script() {
+        // CCItem::ReadFields (0x007572D0) calls CCObject::ReadFields (0x0069AAD0).
+        // Only the nonempty EventScript ResRef sets the object's event script.
+        let mut uti = b"UTI V3.2".to_vec();
+        let words: &[u32] = &[
+            56,
+            1,
+            68,
+            3,
+            104,
+            3,
+            152,
+            12,
+            164,
+            12,
+            176,
+            0, // sections
+            u32::MAX,
+            0,
+            3,
+            5,
+            0,
+            27,
+            11,
+            1,
+            0,
+            11,
+            2,
+            6, // root and fields
+        ];
+        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        for label in ["BaseItem", "EventScript", "Script"] {
+            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
+        }
+        uti.extend_from_slice(b"\x05event\x05other");
+        uti.extend([0u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+        let game = std::env::temp_dir().join("proof_uti_event");
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "probe.uti", uti);
+        let t = super::templates::item_template(&index, "probe").unwrap();
+        assert_eq!(t.script, "event");
+        assert_eq!(
+            crate::templates::template_script(&index, "probe.uti").unwrap().script,
+            "event"
+        );
+    }
+
+    #[test]
     fn an_item_imported_into_a_dlc_campaign_finds_its_template_in_single_player() {
         // Improvement over the exe (cb02f63b0): `CCItem::LoadTemplate` (0x00755820) fails on a resource the mounted
         // campaign lacks, so an Origins item carried into a standalone DLC campaign has no template in vanilla.
@@ -589,6 +648,126 @@ mod tests {
         let found = super::templates::item_template(&index, "probe");
         std::fs::remove_dir_all(game).unwrap();
         assert_eq!(found.map(|t| t.base_item), Some(27));
+    }
+
+    #[test]
+    fn proof_uti_load_template_accepts_gff4_placement() {
+        // CCItem::LoadTemplate (0x00755820) dispatches valid GFF4 to LoadPlacementFromStruct
+        // (0x007545F0). Base 27 exists in worksheet 6 and the placement supplies stack and variation.
+        use paragon_formats::gff4::Type;
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let mut writer = Writer::new("UTI ", "V0.1");
+        let fields = [
+            FieldSpec::scalar(1000, Type::U32),
+            FieldSpec::scalar(1002, Type::U32),
+            FieldSpec::scalar(1007, Type::U8),
+        ];
+        let root = writer.root("ITEM", &fields);
+        writer.u32(root, 1000, 27);
+        writer.u32(root, 1002, 7);
+        writer.u8(root, 1007, 2);
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        assert!(crate::tables::Tables::worksheet_row(&index, 6, 27).is_ok());
+        index.add_virtual_file("test", "probe.uti", writer.save());
+        let found = super::templates::item_template(&index, "probe");
+        assert_eq!(found.map(|t| (t.base_item, t.stack, t.variation)), Some((27, 7, 2)));
+    }
+
+    #[test]
+    fn proof_uti_read_fields_preserves_stack_and_on_hit() {
+        // CCItem::ReadFields (0x007572D0) reads StackSize and appends the on-hit pair
+        // after PropertiesList, including when the list exists but has zero entries.
+        use paragon_core::game::items::ItemData;
+
+        let mut uti = b"UTI V3.2".to_vec();
+        let words: &[u32] = &[
+            56,
+            1,
+            68,
+            5,
+            128,
+            5,
+            208,
+            0,
+            208,
+            20,
+            228,
+            4, // section offsets and lengths
+            u32::MAX,
+            0,
+            5, // root
+            5,
+            0,
+            27,
+            5,
+            1,
+            7,
+            5,
+            2,
+            4001,
+            5,
+            3,
+            4,
+            15,
+            4,
+            0, // fields
+        ];
+        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        for label in ["BaseItem", "StackSize", "OnHitEffectID", "OnHitPower", "PropertiesList"] {
+            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
+        }
+        uti.extend([0u32, 1, 2, 3, 4, 0].into_iter().flat_map(u32::to_le_bytes));
+        let game = std::env::temp_dir().join("proof_uti_fields");
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "probe.uti", uti.clone());
+        let template = super::templates::item_template(&index, "probe").unwrap();
+        let item = ItemData::of(&template);
+        assert_eq!(
+            (item.stack, item.props.properties, item.props.powers),
+            (7, vec![4001], vec![4])
+        );
+
+        // An absent list suppresses the on-hit pair. An explicit StackSize of zero overrides the constructor.
+        uti[128 + 4 * 16] = b'X';
+        uti[88..92].copy_from_slice(&0_i32.to_le_bytes());
+        index.add_virtual_file("test", "probe.uti", uti);
+        let template = super::templates::item_template(&index, "probe").unwrap();
+        let item = ItemData::of(&template);
+        assert_eq!(item.stack, 0);
+        assert!(item.props.properties.is_empty());
+    }
+
+    #[test]
+    fn installed_items_keep_on_hit_after_ordinary_properties() {
+        use paragon_core::game::items::inventory::create_items;
+        use paragon_core::world::{World, state::object::ObjectType};
+
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let tables = super::InstallData::new(&index, None);
+        let mut world = World::default();
+        let holder = world.add(ObjectType::Creature, "holder", "", 0, paragon_core::math::Vec3::ZERO);
+        let mut f = paragon_core::scripting::delivery::functions(&mut world);
+        f.game.tables = &tables;
+        for (name, expected) in [
+            ("gen_im_wep_rng_amm_exp", &[(4001, 4)][..]),
+            ("gen_im_wep_mel_gsw_yus", &[(1410, 20), (1512, 5)][..]),
+        ] {
+            let id = create_items(&mut f.game, name, holder, 1, "", false);
+            let props = &f.game.world.item(id).unwrap().props;
+            let pairs: Vec<_> = props
+                .properties
+                .iter()
+                .copied()
+                .zip(props.powers.iter().copied())
+                .collect();
+            assert_eq!(pairs, expected, "{name}");
+        }
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub fn release_clip_attachments<V>(
     length_seconds: f32,
 ) -> Vec<V> {
     let gone = release_named(attached, name);
-    let length_ms = (f64::from(length_seconds) * f64::from(paragon_math::time::MS_PER_SECOND)) as i32;
+    let length_ms = paragon_math::time::ms_of(length_seconds) as i32;
     if length_ms > 0 { gone } else { Vec::new() }
 }
 

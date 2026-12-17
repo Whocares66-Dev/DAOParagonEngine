@@ -21,7 +21,7 @@ fn strip_calls(n: usize, far: &dyn Fn(Vec2) -> bool) -> (Vec<Answer>, Option<Pat
     let mut rng = Randoms::default();
     let answers = (0..n)
         .map(|_| {
-            g.request(
+            g.request::<f32>(
                 &mut search,
                 a.extend(0.0),
                 b.extend(0.0),
@@ -55,7 +55,7 @@ impl Scene for Lines {
         self.cast.set(self.cast.get() + 1);
         self.clear
     }
-    fn location_ray_clear(&self, _: &SafeProbe, _: Vec3) -> bool {
+    fn location_ray_clear(&self, _: &f32, _: Vec3) -> bool {
         true
     }
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
@@ -214,10 +214,7 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
         }
     }
     let goal = centre(&walled, 40, 40);
-    let probe = SafeProbe {
-        half: m.stamp_radius(),
-        ..SafeProbe::default()
-    };
+    let probe = m.stamp_radius();
     assert_eq!(
         walled.nearest_free(None, goal.extend(0.0), Vec2::X, GOAL_REACH, &probe),
         SafeSearch::Nothing
@@ -246,10 +243,7 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         g.is_free(route.points[0].xy(), m.stamp_radius()),
         "the path starts on free ground"
     );
-    let probe = SafeProbe {
-        half: m.stamp_radius(),
-        ..SafeProbe::default()
-    };
+    let probe = m.stamp_radius();
     let SafeSearch::Found(near) =
         g.nearest_free(Some(&ground), blocked.extend(0.0), open - blocked, START_REACH, &probe)
     else {
@@ -567,11 +561,8 @@ fn geometry_proof_direct_path_keeps_the_repaired_goals_height() {
     g.set_kind(4, 7, WALL);
     let m = Mover::default();
     let ground = Ground::flat(0.125);
-    let probe = SafeProbe {
-        half: m.stamp_radius(),
-        ..SafeProbe::default()
-    };
-    assert!(!g.is_free(goal, probe.half));
+    let probe = m.stamp_radius();
+    assert!(!g.is_free(goal, probe));
     let SafeSearch::Found(repaired) = g.nearest_free(Some(&ground), goal.extend(0.0), -Vec2::X, GOAL_REACH, &probe)
     else {
         panic!("the goal repaired");
@@ -588,10 +579,7 @@ fn geometry_proof_direct_path_keeps_the_repaired_goals_height() {
 fn geometry_proof_no_scene_cannot_certify_a_safe_location() {
     let g = open();
     let p = centre(&g, 5, 5);
-    let probe = SafeProbe {
-        half: 0.3,
-        ..SafeProbe::default()
-    };
-    assert!(g.is_free(p, probe.half));
+    let probe = 0.3_f32;
+    assert!(g.is_free(p, probe));
     assert!(!g.is_location_safe_in(None, p.extend(0.0), &probe));
 }

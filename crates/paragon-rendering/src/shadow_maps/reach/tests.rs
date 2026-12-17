@@ -94,9 +94,8 @@ fn update_splits_0x00453740_widens_past_the_cameras_blend() {
     let (near, far) = CREATED_REACHES;
     let (level_near, level_far) = reaches_of_level(1).unwrap();
     // The float one step under the float nearest 0.4.
-    let nearest = SPLIT_BLEND_FROM as f32;
+    let nearest = SPLIT_BLEND_FROM;
     let just_under = f32::from_bits(nearest.to_bits() - 1);
-    assert!(f64::from(just_under) < SPLIT_BLEND_FROM);
     let d = (SPLIT_BLEND_REACH - near) * nearest;
     for (near, far, blend, widened) in [
         // `UpdateSplits` 0x00453789 to 0x004537B1: a camera float above 0.4 moves both reaches out by float x

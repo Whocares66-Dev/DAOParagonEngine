@@ -382,6 +382,29 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
     }
 }
 
+/// A participant with no cut snapshot reapplies its ambient row before an effect replaces it (0x007F2800).
+#[test]
+fn ambient_release_keeps_the_row_from_before_the_replay() {
+    use crate::animation::playing::PlayingRows;
+    use crate::conversation::scene_objects::ReleasePlay;
+    let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
+    let mut rows = PlayingRows::default();
+    rows.play(652, None);
+    w.insert_part(npc, rows);
+    set_ambient_state(&mut w, npc, AMBIENT_ENABLED);
+    w.script_state_mut(npc)
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
+    let shown = let_go_of(&mut w, npc).unwrap();
+    assert!(!shown.pause);
+    assert_eq!(shown.replay, Some(1));
+    assert_eq!(w.told::<ReleasePlay>()[0].current, Some(652));
+    let rows = w.playing_rows(npc).unwrap();
+    assert_eq!((rows.previous(), rows.current(), rows.plays()), (652, 1, 4));
+}
+
 /// A host whose ground rises with x (z = x / 2) west of x = 10 and has none from there, and whose `GetSafeLocation`
 /// answers `safe` (none: no spot; a spot it finds is on that ground), noting the radius it was asked with; nothing
 /// overlaps.

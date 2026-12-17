@@ -37,7 +37,7 @@ pub use rules::{
 };
 
 use super::file::FileLine;
-use super::walk::{Conversation, Played, Talk};
+use super::walk::{Conversation, Played, StartAt, Talk};
 use crate::game::combat::is_creature;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -313,7 +313,7 @@ impl AmbientDialogs {
                 continue;
             };
             let mut conversation = Conversation::open(file, saved.owner, saved.speaker);
-            conversation.start_at_text(saved.line_text);
+            conversation.start(talk, self, StartAt::Text(saved.line_text));
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, self) {
                 self.start_ambient(talk, conversation, line);
             }

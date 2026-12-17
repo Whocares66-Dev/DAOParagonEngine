@@ -74,9 +74,12 @@ fn a_whole_import_queues_enter_then_import_hero_to_the_module() {
         waiting,
         [
             (module, ENTER, hero, OBJECT_INVALID),
-            (module, IMPORT_HERO, hero, module)
+            (module, IMPORT_HERO, hero, OBJECT_INVALID)
         ]
     );
+    // CreateHeroFromChargen (0x0069E0F3) uses the player's id as caller, separate from the hero creator.
+    let callers: Vec<_> = w.write_event_queue().iter().map(|e| e.caller).collect();
+    assert_eq!(callers, [crate::game::party::player::PLAYER_ID; 2]);
 
     let mut w = world();
     let module = w.module();

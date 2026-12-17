@@ -72,6 +72,14 @@ pub const SLOT_INVALID: i32 = 255;
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).
 const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
+/// Part of `CCCreature::OnItemEquipped` (0x006C16E0) and `OnItemUnequipped` (0x006C19F0):
+/// a model rebuilt for a hand or ammunition change keeps the animation. For several changes
+/// in the same frame, any other changed slot calls for a fresh play.
+pub fn preserves_animation<T: Eq>(before: &[T], after: &[T], slot: impl Fn(&T) -> i32) -> bool {
+    let body = |item: &&T| !WEAPON_SLOTS.contains(&slot(item));
+    before != after && before.iter().filter(body).eq(after.iter().filter(body))
+}
+
 /// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch
 /// to one not below it returns at once (`SwitchToSet` 0x0079780C).
 const SETS: i32 = 2;

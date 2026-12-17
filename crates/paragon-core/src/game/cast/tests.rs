@@ -72,20 +72,32 @@ fn a_casts_impacts_fall_due_once_each() {
 /// (`plan_shot`'s steps for a talent, DAOLib dev/ABILITIES.md).
 #[test]
 fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
-    let plan = plan_aimed(10.0, 1.0, 0.5, Some(0.8), Some(0.4), true, Some(0.6));
+    use crate::game::swing::{ShotClips, ShotEvents, plan_shot};
+    let clips = ShotClips {
+        aim: Some(1.0),
+        aim_loop: true,
+        fire: Some(0.8),
+        withdraw: Some(0.4),
+    };
+    let events = ShotEvents {
+        aim_load: Some(0.3),
+        fire_load: None,
+        fire_launch: Some(0.6),
+    };
+    let plan = plan_shot(10.0, 0, 500, &clips, &events);
     assert_eq!(plan.wait, (11.0, 11.5));
     assert_eq!(plan.loop_at, Some(11.0));
     // QueueAimFireIfSeen (0x007A4DD0) queues Fire after the wait. Its launch event
     // is 600 ms into the 800 ms clip, followed by a 400 ms Withdraw.
     assert_eq!(plan.fire_at, Some(11.5));
-    assert!(plan.impact_at.is_some_and(|at| (at - 12.1).abs() < 1e-5));
+    assert!(plan.launch_at.is_some_and(|at| (at - 12.1).abs() < 1e-5));
     assert!((plan.withdraw_at.unwrap() - 12.3).abs() < 1e-5);
     assert!((plan.until - 12.7).abs() < 1e-5);
-    let no_fire = plan_aimed(10.0, 1.0, 0.5, None, Some(0.4), true, None);
+    let no_fire = plan_shot(10.0, 0, 500, &ShotClips { fire: None, ..clips }, &events);
     assert_eq!((no_fire.fire_at, no_fire.withdraw_at), (None, None));
     assert!((no_fire.until - 11.5).abs() < 1e-5);
     // No wait, no loop clip to hold it.
-    assert_eq!(plan_aimed(10.0, 1.0, 0.0, Some(0.8), None, true, None).loop_at, None);
+    assert_eq!(plan_shot(10.0, 0, 0, &clips, &events).loop_at, None);
 }
 
 /// A cast's impacts fall where the clip puts them: each event 7 of a creature's own clip, else the one event of a
@@ -116,6 +128,7 @@ fn an_ability_with_no_projectile_raises_its_impact_at_the_load_event() {
     // A projectile with no launch event is never launched, and one with no load has none to launch.
     assert_eq!(impact_event(true, [Some(0.2), Some(0.5), None]), None);
     assert_eq!(impact_event(true, [Some(0.2), None, Some(0.9)]), None);
+    assert_eq!(impact_event(true, [None, Some(0.9), Some(0.5)]), None);
     // The load's impact beside the clip's event 7.
     let now = 20.0;
     let none = cast_impacts(None, false, events, now);

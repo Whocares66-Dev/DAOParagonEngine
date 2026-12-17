@@ -120,9 +120,12 @@ fn get_ground_delta_is_the_snapped_z_less_the_places_world_z() {
     let stage = (Vec3::new(10.0, 20.0, 5.0), Quat::IDENTITY);
     let local = Vec3::new(1.0, 2.0, 0.5);
     // The world place is at z 5.5.
-    assert!((get_ground_delta(local, stage, |_, _| Some(7.0)) - 1.5).abs() < 1e-5);
-    assert!((get_ground_delta(local, stage, |_, _| Some(3.0)) + 2.5).abs() < 1e-5);
-    assert_eq!(get_ground_delta(local, stage, |_, _| Some(5.5)), 0.0);
+    assert!((get_ground_delta(local, stage, |_, _| Some(7.0)).1 - 1.5).abs() < 1e-5);
+    assert!((get_ground_delta(local, stage, |_, _| Some(3.0)).1 + 2.5).abs() < 1e-5);
+    assert_eq!(
+        get_ground_delta(local, stage, |_, _| Some(5.5)),
+        (Vec3::new(11.0, 22.0, 5.5), 0.0)
+    );
 }
 
 /// 0x007DC8D0/0x007DC8DB: the place is turned by the stage's orientation and moved by its position before the snap,
@@ -132,13 +135,13 @@ fn get_ground_delta_snaps_the_place_turned_and_moved_by_the_stage() {
     // A quarter turn about x lifts the local +y place to +z: (0, 2, 0) is (10, 0, 3) in the world.
     let stage = (Vec3::new(10.0, 0.0, 1.0), Quat::from_rotation_x(FRAC_PI_2));
     let ground = |p: Vec3, _: f32| near(p, Vec3::new(10.0, 0.0, 3.0)).then_some(4.0);
-    assert!((get_ground_delta(Vec3::new(0.0, 2.0, 0.0), stage, ground) - 1.0).abs() < 1e-5);
+    assert!((get_ground_delta(Vec3::new(0.0, 2.0, 0.0), stage, ground).1 - 1.0).abs() < 1e-5);
     // A quarter turn about z moves the local +x place to +y: ground under (11, 0) is not under (10, 1).
     let turned = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(FRAC_PI_2));
     let under = |p: Vec3, _: f32| near(p, Vec3::new(10.0, 1.0, 0.0)).then_some(2.0);
-    assert!((get_ground_delta(Vec3::new(1.0, 0.0, 0.0), turned, under) - 2.0).abs() < 1e-5);
+    assert!((get_ground_delta(Vec3::new(1.0, 0.0, 0.0), turned, under).1 - 2.0).abs() < 1e-5);
     let elsewhere = |p: Vec3, _: f32| near(p, Vec3::new(11.0, 0.0, 0.0)).then_some(2.0);
-    assert_eq!(get_ground_delta(Vec3::new(1.0, 0.0, 0.0), turned, elsewhere), 0.0);
+    assert_eq!(get_ground_delta(Vec3::new(1.0, 0.0, 0.0), turned, elsewhere).1, 0.0);
 }
 
 /// 0x007DC90D -> 0x007DC927: neither of `SnapToWalkmesh`'s rays meets ground, the delta is exactly 0, however far
@@ -146,7 +149,7 @@ fn get_ground_delta_snaps_the_place_turned_and_moved_by_the_stage() {
 #[test]
 fn get_ground_delta_is_zero_with_no_ground() {
     let stage = (Vec3::new(0.0, 0.0, 50.0), Quat::IDENTITY);
-    assert_eq!(get_ground_delta(Vec3::new(3.0, 4.0, -7.0), stage, |_, _| None), 0.0);
+    assert_eq!(get_ground_delta(Vec3::new(3.0, 4.0, -7.0), stage, |_, _| None).1, 0.0);
 }
 
 /// 0x007D3600 under 0x007DC890: a place the stage lacks is the stage-local origin (the out vector zeroed), so the
@@ -155,7 +158,7 @@ fn get_ground_delta_is_zero_with_no_ground() {
 fn get_ground_delta_of_a_place_the_stage_lacks_is_the_grounds_at_the_stage() {
     let stage = (Vec3::new(4.0, -6.0, 2.0), Quat::from_rotation_x(FRAC_PI_2));
     let ground = |p: Vec3, _: f32| near(p, Vec3::new(4.0, -6.0, 2.0)).then_some(2.75);
-    assert!((get_ground_delta(Vec3::ZERO, stage, ground) - 0.75).abs() < 1e-5);
+    assert!((get_ground_delta(Vec3::ZERO, stage, ground).1 - 0.75).abs() < 1e-5);
 }
 
 /// 0x007DC720: with no stage file the pose is the constructor's, the origin unmoved and the stage's turn alone.

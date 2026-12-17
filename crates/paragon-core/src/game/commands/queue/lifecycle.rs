@@ -36,8 +36,8 @@ impl World {
     /// first, tells the object its type, and runs the type's start handler, which puts the command's steps on the
     /// object's list ([`crate::game::carry_out::sub_actions::started`], `tables` the game's tables a talk's and an
     /// interaction's start read). A command whose start adds no step for the object is current with an empty list, so
-    /// it ends with COMMAND_SUCCESSFUL at the next step, and None is answered; an attack or a use of an ability by a
-    /// creature is answered, its steps added by its start in the creature's step
+    /// it ends with COMMAND_SUCCESSFUL at the next step, and None is answered. A creature's use of an ability
+    /// has its steps added by its start in the creature's step
     /// ([`crate::game::carry_out::step_commands`]), which reads the scripts' functions and the body.
     pub fn start_next(&mut self, object: u32, tables: &dyn Data) -> Option<&CommandData> {
         let entity = self.entity_of(object)?;
@@ -71,13 +71,12 @@ impl World {
         if creature {
             sync_align::on_command_started(self, object, next.kind);
         }
-        let deferred_start = matches!(next.kind, ATTACK | USE_ABILITY);
-        let steps = if deferred_start {
-            Vec::new()
-        } else {
-            sub_actions::started(self, tables, object, &next)
+        let steps = match next.kind {
+            ATTACK => crate::game::swing::attack_start(self, tables, object, &next),
+            USE_ABILITY => Vec::new(),
+            _ => sub_actions::started(self, tables, object, &next),
         };
-        let started_in_step = deferred_start && creature;
+        let started_in_step = next.kind == USE_ABILITY && creature;
         if steps.is_empty() && !started_in_step {
             let o = self.orders_mut(object)?;
             o.sub_actions = crate::game::carry_out::SubActionList::default();
@@ -89,9 +88,6 @@ impl World {
         // inactive while it walks (Activity::is_active).
         let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
         self.get(object)?;
-        if next.kind == ATTACK {
-            self.bind_attack_target(object, next.object(0));
-        }
         if let Some(a) = self.activity_mut(object) {
             a.deactivating |= pending;
         }
@@ -260,17 +256,6 @@ impl World {
         }
         o.commands = commands;
         true
-    }
-
-    /// AttackStart's target write (0x00742FD0, `combatData->attackTargetId = id`). A load runs no start
-    /// (`CurrentActionQueue::Read` 0x00747100 appends the saved records) and saves no target: a resumed attack's
-    /// target stays none, as `CCCombatData` is made (`Game/CCCombatData.cpp:183`).
-    fn bind_attack_target(&mut self, object: u32, target: u32) {
-        if self.get(target).is_some()
-            && let Some(c) = self.creature_mut(object)
-        {
-            c.combat.set_attack_target(Some(target));
-        }
     }
 
     /// Whether an object is doing nothing and has nothing queued.

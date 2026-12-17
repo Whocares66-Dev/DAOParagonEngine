@@ -46,7 +46,7 @@ pub fn step_position(
 
 /// The step length a frame's blend counts in (`AdvanceAlongPath` 0x00A63F40, the double at 0x00AF70B8, divided into the
 /// step at 0x00A63FDA).
-const BLEND_STEP: f64 = 0.075;
+const BLEND_STEP: f32 = 0.075;
 
 /// What is kept of the last heading per [`BLEND_STEP`] of the step (`AdvanceAlongPath` 0x00A63F40, the float at
 /// 0x00AF91D0, raised to the count by `std::_Pow_int<float>` at 0x00A6400B).
@@ -58,7 +58,7 @@ const BLEND_KEEP: f32 = 0.9;
 /// truncation; `_Pow_int` squares and multiplies in floats as `powi` does. The heading of a path is a moving average of
 /// the directions to its waypoints with a time constant of a few frames.
 pub fn heading_blend(step: f32) -> f32 {
-    let n = ((f64::from(step) / BLEND_STEP) as f32).ceil() as i32;
+    let n = (step / BLEND_STEP).ceil() as i32;
     1.0 - BLEND_KEEP.powi(n)
 }
 
@@ -325,7 +325,7 @@ pub fn follow_path<P: PathPoint + Copy>(input: FollowPathInput<'_, P>) -> Follow
         Some(guard) if guard < remaining => input.travel_left,
         _ => 0.0,
     };
-    let banded = f64::from(remaining) < f64::from(counted) + TOLERANCE;
+    let banded = remaining < counted + TOLERANCE;
     if remaining.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return FollowPath {
             stop: banded,

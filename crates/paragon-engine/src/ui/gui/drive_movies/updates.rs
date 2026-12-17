@@ -2,7 +2,7 @@
 
 use super::Kept;
 use crate::ui::gui::SharedTree;
-use crate::ui::gui::movies::{GUI_MOVIE_CURSOR, Movies, stop_movie};
+use crate::ui::gui::movies::{GUI_MOVIE_CURSOR, Movies};
 use bevy::ecs::system::InRef;
 use bevy::prelude::*;
 use paragon_gui::player::{ExternalValue, Gui};
@@ -189,7 +189,7 @@ pub(super) fn deliver_callbacks(
     invokes.extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
     for stop in invokes.drain(..) {
         if let Some(movie) = movies.list.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
-            stop_movie(movie, at);
+            movie.stop(at);
         } else {
             debug!("gui: no movie {} to stop", stop.movie);
         }

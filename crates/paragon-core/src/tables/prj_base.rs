@@ -21,6 +21,8 @@ table! { prj_base = 1006 {
     dynamic_collisions: Bool "DynamicCollisions" 0x97CA5911, absent false;
     /// ProjectileEntry::Load (0x007E68C0) keeps the constructor's 0 where absent.
     impact_timeout: Float "ImpactTimeout" 0x0796E13B, absent 0.0;
+    /// CProjectile::Launch (0x007E80E0) starts the flight event only for a nonempty path.
+    sound_flying: Text "SoundFlying" 0xE9D96D07, absent by reader;
     /// The impact (0x007E912A) plays no sound when this cell cannot be read.
     sound_mat_type: Int "SoundMatType" 0x35DB27AA, absent by reader;
 } }

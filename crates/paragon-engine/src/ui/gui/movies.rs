@@ -680,32 +680,25 @@ pub(super) fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool;
     (*held, *double) = pointer::after_mouse_up(*held, *double);
 }
 
-/// `StopMovie` 0x00511940 on a movie: applies the calls [`pointer::stop_movie`] gives, in its order. `at` is the
-/// pointer in the viewport (`MouseToViewport` 0x00510850's answer); a movie with no player is not found, and nothing is
-/// done.
-pub(super) fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
-    let mask = pointer::held_mask(movie.held, movie.double);
-    let calls = pointer::stop_movie(movie.gui.is_some(), mask, at);
-    let Some(gui) = movie.gui.as_mut() else { return };
-    for call in calls {
-        match call {
-            StopCall::Up { button, at } => {
-                button_up(
-                    gui,
-                    &mut movie.held,
-                    &mut movie.double,
-                    button,
-                    f64::from(at.0),
-                    f64::from(at.1),
-                );
-            }
+impl Movie {
+    /// Apply the lifecycle calls from [`pointer::stop_movie`] directly to the live Flash player.
+    pub(super) fn stop(&mut self, at: (i32, i32)) {
+        let mask = pointer::held_mask(self.held, self.double);
+        pointer::stop_movie(self.gui.as_mut(), mask, at, |gui, call| match call {
+            StopCall::Up { button, at } => button_up(
+                gui,
+                &mut self.held,
+                &mut self.double,
+                button,
+                f64::from(at.0),
+                f64::from(at.1),
+            ),
             StopCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
             StopCall::Invoke => {
                 gui.invoke("_root", "FinishSceneFromGame", &[]);
             }
-            // The outro byte cleared and state 1, `finished`, which the manager's moves read as the off-screen point.
-            StopCall::Finished => pointer::finish_scene_from_game(&mut movie.outro_played, &mut movie.finished),
-        }
+            StopCall::Finished => pointer::finish_scene_from_game(&mut self.outro_played, &mut self.finished),
+        });
     }
 }
 
@@ -737,7 +730,7 @@ mod playback {
                 match call {
                     HideCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
                     HideCall::Step(seconds) => {
-                        gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
+                        gui.tick(crate::ui::gui::drive_movies::movie_ms(seconds));
                         gui.process_observer_batches();
                     }
                     HideCall::Inactive => self.hid = true,
@@ -781,7 +774,7 @@ mod playback {
             // closed is dropped below.
             if closed.iter().any(|screen| screen.movie() == movie.name) {
                 if movie.started && !movie.finished {
-                    stop_movie(movie, at);
+                    movie.stop(at);
                 }
                 if tree.lock().screen_open(&movie.name) {
                     movie.reset_session_state(false);
@@ -829,7 +822,7 @@ mod playback {
                             // A movie the closing above has told is not told again.
                             pointer::CloseCall::Stop => {
                                 if movie.started && !movie.finished {
-                                    stop_movie(movie, at);
+                                    movie.stop(at);
                                 }
                             }
                             pointer::CloseCall::Remove { .. } => {

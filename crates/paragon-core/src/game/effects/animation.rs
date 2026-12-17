@@ -480,7 +480,14 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         return None;
     }
     let shown = top_animation_effect(world.effects(object)?)?;
-    let mut step = kept_effect_step(world.orders(object)?, shown)
+    let orders = world.orders(object)?;
+    if let Some(step) = orders.sub_actions.kept_effect()
+        && step.data.ints().get(2).copied().unwrap_or_default() > animation_priority(shown)
+    {
+        // An instant clip outranks the listed effect. Save the actual running step and its deadline.
+        return None;
+    }
+    let mut step = kept_effect_step(orders, shown)
         .cloned()
         .unwrap_or_else(|| effect_subaction(shown));
     if shown.duration_type == DURATION_DEATH {
@@ -533,6 +540,9 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
     let mut step = effect_subaction(effect);
     step.data.set_object(2, sync_pair::partner(holder, effect));
     step.data.set_flag(3, i32::from(pair));
+    if effect.took(sync_pair::Taken::Controller) && !object_animation_loops(game.world, game.tables, holder, row) {
+        step.data.set_flag(5, 1);
+    }
     let mut next = game
         .world
         .playing_rows(holder)
@@ -675,51 +685,108 @@ pub fn effect_first_tick(world: &mut World, data: &dyn Data, holder: u32, kind: 
     Some(play_first_tick(world, data, holder, kind, row, play))
 }
 
-/// The row sub-action 51 plays on a creature whose broken sync pair it shows the way out of (0x107,
-/// `Game/CSSubActionHandler.cpp:4125`).
-const SYNC_EXIT_ROW: i32 = 0x107;
-
-/// Sub-action 51's first tick once the effect it showed is gone (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its
-/// record's type set and flag 0 clear, `Game/CSSubActionHandler.cpp:4111-4152`): the way out, played. For a paralysis
-/// the holder's current row again (the pause lifted first, the host's); for a sync pair whose rates both stopped
-/// (`AreBothRatesStopped`) the row 0x107; else the TransitionTo of the playing row, once more past a loop, the pause
-/// where none is had ([`pose_exit_row`] and `HasAnimation` 0x00694E70). A one-shot is played once on the ground under
-/// the holder (`PlayClipOnce(action, owner, anim, -1, 0, 1, 0)` 0x007A5E80: [`crate::game::sync::play_clip_once`],
-/// [`crate::game::sync::play_clip_timed`]) and its step's milliseconds answered; a loop is played at the code -2.0 with
-/// its fourth argument and answers none (the sub-action is done at once). Answers the row and its step.
-///
-/// Not ported: the later ticks' replay of 0x107 (0x007AB6E0..0x007AB71C), which the record's flag 3 is cleared
-/// against: the way out is played once here.
-pub fn play_effect_exit(world: &mut World, data: &dyn Data, holder: u32, paralysis: bool) -> (i32, Option<i32>) {
-    let playing = world
-        .playing_rows(holder)
-        .map(crate::animation::playing::PlayingRows::current);
-    let sync = world
-        .orders(holder)
-        .and_then(|o| o.sub_actions.kept_effect())
-        .is_some_and(|s| s.data.flags().get(3) == Some(&1));
-    let row = if paralysis {
-        playing.unwrap_or(PAUSE_ROW)
-    } else if sync && crate::animation::sync_align::are_both_rates_stopped(world, holder) {
-        SYNC_EXIT_ROW
+/// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10, 0x007AB5D8..0x007AB7F0): a command with no
+/// matching effect left plays its instant clip or the way out of the pose it showed. The runner counts the
+/// creature's own milliseconds before this call. A loop or a spent step finishes the sub-action immediately.
+pub(crate) fn effect_exit_step(world: &mut World, data: &dyn Data, holder: u32, step: &mut Subaction) -> bool {
+    let priority = step.data.ints().get(2).copied().unwrap_or_default();
+    if world
+        .effects(holder)
+        .and_then(top_animation_effect)
+        .is_some_and(|e| animation_priority(e) >= priority)
+    {
+        return false;
+    }
+    let started = step.data.is_flag_set(0);
+    if priority > 0 {
+        if !started {
+            let row = step.data.ints().get(1).copied().unwrap_or_default();
+            let creator = step.data.objects().get(1).copied().unwrap_or(OBJECT_INVALID);
+            play_once(world, data, holder, step, row, creator, false);
+        }
+        return step.elapsed_ms >= step.length_ms;
+    }
+    let kind = step.data.ints().first().copied().unwrap_or_default();
+    if kind == 0 {
+        return true;
+    }
+    let paralysis = kind == TYPE_PARALYZE;
+    if paralysis {
+        crate::world::creature::setters::set_animation_paused(world, holder, false);
+    }
+    let mut checks = step.data.ints().get(4).copied().unwrap_or_default();
+    // Integer 4 starts at three and is decremented on the first tick too. A pair still separating gets
+    // two more chances to switch to 0x107. That switch restarts PlayClipOnce, with a fresh duration.
+    let row = if !paralysis
+        && (!started || checks > 0)
+        && step.data.flags().get(3) == Some(&1)
+        && crate::animation::sync_align::are_both_rates_stopped(world, holder)
+    {
+        step.data.set_flag(3, 0);
+        Some(SYNC_RESTORE_ROW)
+    } else if started {
+        None
     } else {
-        let row = pose_exit_row(data, crate::animation::play::get_playing_animation(playing), |r| {
-            object_animation_loops(world, data, holder, r)
-        });
-        if data.has_animation(world, holder, row).unwrap_or(true) {
-            row
+        let playing = world
+            .playing_rows(holder)
+            .map(crate::animation::playing::PlayingRows::current);
+        if paralysis {
+            Some(playing.unwrap_or(PAUSE_ROW))
         } else {
-            PAUSE_ROW
+            checks = 3;
+            let row = pose_end_row(
+                world,
+                data,
+                holder,
+                crate::animation::play::get_playing_animation(playing),
+            );
+            Some(if data.has_animation(world, holder, row).unwrap_or(true) {
+                row
+            } else {
+                PAUSE_ROW
+            })
         }
     };
-    if object_animation_loops(world, data, holder, row) {
-        let fifth = crate::game::performing::BLEND_CODE_FIFTH;
-        crate::animation::play::played(world, data, holder, row, 1.0, fifth, true);
-        return (row, None);
+    step.data.set_int(4, checks.saturating_sub(1).max(0));
+    let done = if let Some(row) = row
+        && object_animation_loops(world, data, holder, row)
+    {
+        crate::animation::play::played(
+            world,
+            data,
+            holder,
+            row,
+            1.0,
+            crate::game::performing::BLEND_CODE_FIFTH,
+            true,
+        );
+        true
+    } else {
+        if let Some(row) = row {
+            play_once(world, data, holder, step, row, OBJECT_INVALID, true);
+        }
+        step.elapsed_ms >= step.length_ms
+    };
+    if done && step.data.is_flag_set(5) {
+        step.data.set_flag(5, 0);
+        crate::game::combat::deathblow::adjust_controller_interaction_count(world, holder, true);
+        world.end_manual_placement(data, holder);
     }
-    let placed = crate::game::sync::play_clip_once(world, data, holder, OBJECT_INVALID, false, true);
-    (
-        row,
-        Some(crate::game::sync::play_clip_timed(world, data, holder, row, placed)),
-    )
+    done
+}
+
+/// Part of `CSSubActionHandler::PlayClipOnce` (0x007A5E80). The flag and deadline live on the sub-action across saves.
+fn play_once(
+    world: &mut World,
+    data: &dyn Data,
+    holder: u32,
+    step: &mut Subaction,
+    row: i32,
+    partner: u32,
+    ground: bool,
+) {
+    step.data.set_flag(0, 1);
+    let placed = crate::game::sync::play_clip_once(world, data, holder, partner, false, ground);
+    let ms = crate::game::sync::play_clip_timed(world, data, holder, row, placed);
+    step.length_ms = step.elapsed_ms.saturating_add(ms);
 }

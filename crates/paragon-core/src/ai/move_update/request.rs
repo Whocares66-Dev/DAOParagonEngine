@@ -13,9 +13,9 @@ use crate::world::placement;
 
 /// How near a placeable must be to a barred position for `CCCreature::PathBlocker` to test it, squared: the double at
 /// 0x00B0F858 (25, 5 m), compared at 0x006A7EDA.
-const PATH_BLOCKER_REACH_SQUARED: f64 = 25.0;
+const PATH_BLOCKER_REACH_SQUARED: f32 = 25.0;
 
-/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`crate::ai::pathfinding::grid::WalkGrid::request`]) for a
+/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`paragon_pathfinding::grid::WalkGrid::request`]) for a
 /// creature, its search kept in `search` (the controller's, or a path slot's) between calls: the mover's own stamp
 /// lifted in place before the call and put back after, whatever the answer (`LiftObstacle` 0x00A627D0 at 0x0073ED63,
 /// `PlaceObstacle` 0x006A3BC0 at 0x0073EF7B), so the search reads the live grid without it. A start that was not free
@@ -182,14 +182,8 @@ fn placeable_blocks(world: &World, tables: &dyn Data, id: u32, barred: Vec3) -> 
         return false;
     };
     // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
-    let (dx, dy, dz) = (
-        f64::from(barred.x - at.position.x),
-        f64::from(barred.y - at.position.y),
-        f64::from(barred.z - at.position.z),
-    );
-    let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
     // A NaN is unordered and fails (the JP at 0x006A7EE5).
-    f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
+    barred.distance_squared(at.position) <= PATH_BLOCKER_REACH_SQUARED
         && world
             .model_state(id)
             .is_some_and(|model| placeables::covers(tables, world.placeable(p.id), at, model, barred.xy()))

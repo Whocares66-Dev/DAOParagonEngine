@@ -146,11 +146,12 @@ pub(super) fn read_install(
     // voice's (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them
     // against the install before any file is read, and saves them (with the subtitles it may turn on) where they
     // changed. The campaign stays "Single Player" (core's default) until a module says otherwise.
+    let installed = paragon_core::app::language::installed_code(paragon_assets::setup_language);
     let settled = paragon_assets::settled_languages(
         game,
         options.locale(),
         options.vo_language(),
-        paragon_core::app::language::locale_name(&paragon_assets::setup_language()).unwrap_or_default(),
+        paragon_core::app::language::locale_name(&installed).unwrap_or_default(),
     );
     if options.settle_languages(&settled.locale, &settled.voice) {
         ui::options::commit_to(options, settings.options_file.as_deref());
@@ -242,12 +243,15 @@ pub(super) fn script_world(
     new_game: bool,
     options: &paragon_core::gui::panels::options::Options,
     settings: &crate::settings::Settings,
-) -> paragon_core::world::World {
+) -> Result<paragon_core::world::World, String> {
     let profile = save::profile::profile_file_from(settings.saves_dir.as_deref());
     let mut world = if let Some(l) = loaded {
         // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
         // built ([`super::take_the_load`]): the area's build is the load's routine, in the loading mode.
         let mut world = l.world_with_profile(game, index, talks, (0.0, None), &profile);
+        if world.interface().loading_error != 0 {
+            return Err(format!("PARAGON_LOAD: failed to restore the hero of {}", l.name));
+        }
         world.ask_game_load();
         world
     } else {
@@ -266,5 +270,5 @@ pub(super) fn script_world(
     // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with
     // the controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
     world.interface_mut().movie.disabled = options.disable_movies();
-    world
+    Ok(world)
 }

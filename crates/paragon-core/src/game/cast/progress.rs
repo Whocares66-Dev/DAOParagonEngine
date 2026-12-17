@@ -45,15 +45,6 @@ impl SubActionProgress {
         }
     }
 
-    /// `CSSubActionHandler::UseAbilityPending` (0x007A83F0, sub-action 50) once it has queued sub-actions 7 and 8: the
-    /// record is zeroed, kind, value and held byte (0x007A8744 region: `*p = 0`, `SetValue(0.0)`, the byte at +0x14 =
-    /// 0), whatever an earlier use left on it.
-    pub fn clear(&mut self) {
-        self.kind = 0;
-        self.set(0.0);
-        self.held = false;
-    }
-
     /// `Execute` after a step, for the kinds that keep a bar: `CSSubActionHandler::StoreProgress` (0x007A3130), the
     /// sub-action's own progress (`SubAction::GetProgress` 0x00742160: time spent over its length, 1 for an untimed
     /// one) while it goes on (result 0), full when done (1), empty on any failure.
@@ -108,10 +99,10 @@ pub(crate) fn sub_action_end(world: &mut World, creature: u32, kind: u32, spent_
     }
 }
 
-/// `UseAbilityPending` (0x007A83F0) done on a creature: its progress record cleared ([`SubActionProgress::clear`]).
+/// Reset kind, value and the held byte together when the pending step succeeds (0x007A8744).
 pub(crate) fn sub_action_pending_done(world: &mut World, creature: u32) {
     if let Some(o) = world.progress_mut(creature) {
-        o.clear();
+        *o = SubActionProgress::default();
     }
 }
 

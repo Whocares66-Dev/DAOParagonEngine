@@ -121,8 +121,8 @@ impl MusicController {
         self.pending_state = Some(order);
     }
 
-    /// `Update` (0x005BB630), once a frame with the sound manager's mode: nothing without a theme. The module's head
-    /// gives the order.
+    /// `MusicController::Update` (0x005BB630), once a frame with the sound manager's mode. The host supplies
+    /// the frame clock and follows the resulting theme events on its mixer.
     pub fn update(&mut self, mode: GameMode, dt: f32, host: &mut impl MusicHost) {
         let Some(theme) = &mut self.theme else { return };
         if mode != GameMode::Loading

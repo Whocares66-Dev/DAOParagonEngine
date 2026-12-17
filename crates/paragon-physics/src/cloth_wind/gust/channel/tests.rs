@@ -32,7 +32,7 @@ fn elapsed_cap_and_unlimited_response() {
 
 // 0x00586291–0x0058629E stores the step as a float after the x87 product.
 #[test]
-fn the_step_is_rounded_once() {
+fn the_step_uses_the_clamped_frame_and_current_difference() {
     let mut c = Channel {
         target: 1.1,
         current: 0.3,

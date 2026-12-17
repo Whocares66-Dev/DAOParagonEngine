@@ -417,7 +417,7 @@ fn primitive_rays_keep_room_and_sound_metadata_without_faceted_proxies() {
     assert_eq!(hit.sound, 9);
     assert_eq!(hit.prop, None);
     assert!(hit.normal[2] > 0.99);
-    assert_eq!(scene.room_at([0.0, 0.0, 1.5]), Some(7));
+    assert_eq!(scene.first_room_hit([0.0, 0.0, 1.5]), Some(7));
     assert_eq!(scene.triangle_count(), 0, "analytic boxes have no proxy triangles");
     assert!(scene.level_meets(32));
     assert!(!scene.level_meets(4));
@@ -430,7 +430,7 @@ fn area_layout_room_at_skips_a_placeables_shape() {
     <NxGroupsMask bits0="36"/></NxShapeDesc></NxBoxShapeDesc>"#;
     let scene = level_with_record("", PLACEABLE_BOX, IDENTITY, Some([-1, 0, 7, 9]));
     assert_eq!(scene.room_hits([0.0, 0.0, 1.5]), Vec::<i32>::new());
-    assert_eq!(scene.room_at([0.0, 0.0, 1.5]), None);
+    assert_eq!(scene.first_room_hit([0.0, 0.0, 1.5]), None);
     let scene = level_with_record("", BOX, IDENTITY, Some([-1, 0, 7, 9]));
     let hits = scene.room_hits([0.0, 0.0, 1.5]);
     assert!(!hits.is_empty() && hits.iter().all(|r| *r == 7), "{hits:?}");
@@ -478,7 +478,7 @@ fn room_at_is_the_first_of_room_hits_where_two_rooms_floors_meet_at_one_distance
         .iter()
         .find_map(|h| h.room);
     assert_eq!(first, Some(7));
-    assert_eq!(scene.room_at(at), Some(7));
+    assert_eq!(scene.first_room_hit(at), Some(7));
 }
 
 /// `PhysicsScene::RaycastAllSegment` (0x0082E420) asks each shape as the closest ray does: a box where the ray enters

@@ -19,15 +19,12 @@
 
 use crate::ai::drive;
 use crate::ai::in_way::Blocked;
-use crate::ai::multi_move::MOVE_WALK;
 use crate::game::approach;
-use crate::game::approach::Approach;
 use crate::game::approach::Band;
-use crate::game::approach::TIMEOUT;
 use crate::game::approach::away_goal;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{SIGHT_FLAG, answer, arrived, fail_walk, move_update};
+use crate::game::carry_out::step::move_to_location::{SIGHT_FLAG, answer, approach_update, arrived, fail_walk};
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walking, step_search};
@@ -102,23 +99,17 @@ impl ApproachRanged {
         }
     }
 
-    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flags 5, 7 and 13; flag 0 written cleared
-    /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
-    pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.data.set_objects(vec![self.target]);
-        record.data.set_ints(vec![0; MODE_INT + 1]);
-        record.data.set_int(MODE_INT, self.mode);
-        record.data.set_floats(vec![0.0; TIMEOUT_FLOAT + 1]);
-        record.data.set_float(0, self.range.0);
-        record.data.set_float(1, self.range.1);
-        record.data.set_float(AWAY_FLOAT, self.away);
-        record.data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
-        record.data.set_flags(vec![0; FLAG_ALLOW_DEAD + 1]);
-        record
-            .data
-            .set_flag(FLAG_ORIGINAL_POSITION, i32::from(self.use_original_position));
-        record.data.set_flag(SIGHT_FLAG, i32::from(self.sight));
-        record.data.set_flag(FLAG_ALLOW_DEAD, i32::from(self.allow_dead));
+    /// Part of `SubAction::Write` (0x00743C70). Update this walk's slots, preserving unrelated command data.
+    pub(in crate::game::carry_out) fn encode_ranged(&self, data: &mut crate::game::data_arrays::DataArrays) {
+        data.set_object(0, self.target);
+        data.set_int(MODE_INT, self.mode);
+        data.set_float(0, self.range.0);
+        data.set_float(1, self.range.1);
+        data.set_float(AWAY_FLOAT, self.away);
+        data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
+        data.set_flag(FLAG_ORIGINAL_POSITION, i32::from(self.use_original_position));
+        data.set_flag(SIGHT_FLAG, i32::from(self.sight));
+        data.set_flag(FLAG_ALLOW_DEAD, i32::from(self.allow_dead));
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
@@ -174,7 +165,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     if let Some(answer) = follow(cx, host, step) {
         return answer;
     }
-    let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal, MOVE_WALK);
+    let walked = approach_update(cx, host, &mut step.walk, Walking::ToGoal, step.timeout);
     answer(cx, host, &mut step.walk, walked)
 }
 
@@ -197,7 +188,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let here = host.here();
     let (range, least) = approach::clamp_range(step.range.0, step.range.1);
     step.range = (range, least);
-    host.carrying_mut().approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
+    cx.start_approach_timer(step.timeout);
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
     let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables, object));
     step.walk.sight = step.sight.then_some(Sight::Object(step.target));
@@ -299,12 +290,6 @@ fn follow<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut Appr
     let there = cx.game.world.place(step.target).map(|t| t.position)?;
     if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
         return None;
-    }
-    // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update
-    // (ApproachTimedOut 0x007A2210).
-    if host.approach_timed_out() {
-        fail_walk(cx, host, "times out");
-        return Some(Answer::Failed(TIMEOUT));
     }
     step.seen = Some(there.xy());
     // A walk under way re-goals in place; a first search not yet answered starts again with what it was for (the first

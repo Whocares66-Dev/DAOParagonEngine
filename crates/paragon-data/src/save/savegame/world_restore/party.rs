@@ -1,4 +1,4 @@
-use crate::save::savegame::saved_objects::{apply_creature, item_of};
+use crate::save::savegame::saved_objects::{CreatureLoad, apply_creature, item_of, read_creature};
 use paragon_core::game::{items::ItemData, party::PartyData};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
@@ -35,19 +35,17 @@ pub(super) fn read_party(f: &mut Functions<'_>, save: &Save) {
     let saved_party = save.party.as_ref().unwrap_or(&default_party);
     // The pool: each member where it was, in the party or out of it.
     for m in &saved_party.pool {
-        let m_template = m.template.as_deref().unwrap_or("");
-        let m_tag = m.tag.as_deref().unwrap_or("");
-        let tag = if m_tag.is_empty() { m_template } else { m_tag };
-        let utc = format!("{m_template}.utc");
         // `CCParty::Load` (0x00637D50) makes a member only under an id no creature has (`GetCreatureById` at
         // 0x00637E3A), and deletes it when `CCCreature::Load` (0x006ABDC0) fails, which its template's read
         // (`LoadTemplate` 0x006A27B0, the file not loaded) makes it do: no creature is left for either.
-        let Some(template) = f
-            .game
-            .tables
-            .object_template(&utc)
-            .filter(|_| m.id.is_none_or(|id| f.game.world.get(id).is_none()))
-        else {
+        if m.id.is_some_and(|id| f.game.world.get(id).is_some()) {
+            continue;
+        }
+        let m_template = m.template.as_deref().unwrap_or("");
+        let m_tag = m.tag.as_deref().unwrap_or("");
+        let tag = if m_tag.is_empty() { m_template } else { m_tag };
+        let utc = paragon_core::world::area::creature_file(m_template);
+        let Some(template) = f.game.tables.object_template(&utc) else {
             continue;
         };
         let id = f.game.world.add_as(
@@ -140,7 +138,7 @@ pub fn restore_plots(f: &mut Functions<'_>, party: &SavedParty) {
 }
 
 /// The hero's saved creature laid over the hero: its follower state and its record.
-pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
+pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature, load: CreatureLoad) {
     // A hero saved with no follower state is outside the pool, which its `RestoreState` (0x006A8AC0) joins ACTIVE; a
     // saved one is the creature read's (`apply_creature`, SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of
     // the active party, as Fort Drakon's rescue and the Fade leave it (#240).
@@ -156,7 +154,7 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was
     // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
     // 0x006BEA6D).
-    apply_creature(f, hero, h);
+    read_creature(f, hero, h, load);
     // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
     // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
     // record gave it, its drawn weapons and statue byte given again, a dead hero's marker (#589).

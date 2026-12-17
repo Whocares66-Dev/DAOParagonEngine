@@ -40,7 +40,7 @@
 use super::ambient::{AmbientDialogs, BarkEvent, BarkSave};
 use super::dialogue_mode::{DialogueHost, DialogueMode, Reply};
 use super::file::{Check, ConversationFile, FileLine};
-use super::walk::{Conversation, Talk};
+use super::walk::{Conversation, StartAt, Talk};
 use super::{Files, Scripts, scene_objects::ReleaseShown};
 use crate::gui::{ConversationRequest, GameMode};
 use crate::math::Vec3;
@@ -179,6 +179,48 @@ fn file(lines: Vec<Option<FileLine>>, starts: &[u32]) -> ConversationFile {
         end: script("end"),
         ..ConversationFile::default()
     }
+}
+
+enum Answer {
+    Reply(u32),
+    Continue,
+    ByItself,
+}
+
+/// A fresh dialogue or bark walking on from line 0.
+fn walk_on(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    owner: u32,
+    lines: &[Option<FileLine>],
+    answer: Answer,
+) -> (Option<u32>, super::line_rules::Spoken) {
+    let mut conversation = Conversation::open(Arc::new(file(lines.to_vec(), &[])), owner, OBJECT_INVALID);
+    let mut talk = Talk {
+        world,
+        scripts,
+        files: &Library::default(),
+    };
+    conversation.start(&mut talk, &mut AmbientDialogs::default(), StartAt::Line(0));
+    let reply = match answer {
+        Answer::Reply(i) => Some(i),
+        Answer::Continue => None,
+        Answer::ByItself => {
+            conversation.become_bark(&mut talk);
+            None
+        }
+    };
+    let next = conversation.advance(&mut talk, reply);
+    (next, std::mem::take(conversation.spoken_mut()))
+}
+
+fn saved_start(lines: Vec<Option<FileLine>>, text: u32) -> Option<u32> {
+    let mut stage = Stage::new(file(lines, &[]));
+    let mut conversation = Conversation::open(stage.library.open("talk").unwrap(), stage.owner, OBJECT_INVALID);
+    stage.with(|_, barks, talk| {
+        conversation.start(talk, barks, StartAt::Text(text));
+    });
+    conversation.start_line()
 }
 
 /// A world with the hero (the party's leader and the controlled creature) at the origin and the conversation's owner a

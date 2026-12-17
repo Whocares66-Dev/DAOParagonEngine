@@ -224,7 +224,7 @@ pub(super) fn external_drag(tree: &SharedTree, name: &str, gui: &mut Gui, cursor
                     }
                     StartDraggingCall::Move => gui.mouse_move(x, y),
                     StartDraggingCall::Step(dt) => {
-                        gui.tick(f64::from(dt));
+                        gui.tick(super::movie_ms(dt));
                         gui.process_observer_batches();
                     }
                     StartDraggingCall::Invoke([a, b]) => {

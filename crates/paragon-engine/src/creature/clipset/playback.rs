@@ -299,12 +299,25 @@ impl ClipSet {
     /// `GetNextAnimation` at 0x00696CEB): the body's next row as the clip ends played at the blend 3.0, its clip the
     /// one [`then`](Self::then) or [`follow`](Self::follow) gave for that row; the rest of the chain kept for the clips
     /// after it.
-    pub(super) fn play_next(&mut self, rows: &mut PlayingRows, player: &mut AnimationPlayer) {
+    pub(super) fn play_next(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &mut AnimationPlayer,
+        random: Option<&mut paragon_core::random::Randoms>,
+    ) {
         if self.next.is_empty() || !self.done(player) {
             return;
         }
         let row = rows.next();
-        let restart = rows.play(row, self.table_ref());
+        let play = paragon_core::animation::play::play_body(
+            rows,
+            self.table_ref(),
+            row,
+            1.0,
+            paragon_core::animation::clip_end::DONE_BLEND,
+            0,
+            random,
+        );
         let Some(at) = self.next.iter().position(|n| n.row == row) else {
             self.next.clear();
             return;
@@ -314,7 +327,8 @@ impl ClipSet {
         if next.row != MOVEMENT_ANIMATION {
             self.release_movement_leaves(player, next.node, DONE_BLEND);
         }
-        let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND, restart);
+        let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND, play.restart);
+        active.set_speed(play.speed);
         if next.repeat {
             active.repeat();
         }

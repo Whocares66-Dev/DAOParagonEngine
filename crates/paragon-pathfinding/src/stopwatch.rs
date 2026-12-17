@@ -4,6 +4,7 @@ use crate::grid::WalkGrid;
 use std::sync::Arc;
 
 /// The time the look-ahead's timer reads ([`WalkGrid::restarted_timer`]): seconds on a clock that only goes forward.
+/// Absolute seconds stay in f64 to preserve short intervals late in a session.
 /// Vanilla measures real time, so the host supplies it ([`WalkGrid::with_clock`]); the rules read no clock of their
 /// own, and with none given (a grid alone, as in a test) time stands still. The A* calls are timed apart
 /// ([`SECONDS_PER_LOOK`]).

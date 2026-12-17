@@ -62,8 +62,8 @@ pub enum StopCall {
     Finished,
 }
 
-/// `GUI::ScaleformManager::StopMovie` 0x00511940: the calls it makes, in its order. `found` is whether `FindMovie`
-/// 0x00511730 answered a movie for the name; with none nothing is done (0x00511952). `at` is the pointer in the
+/// `GUI::ScaleformManager::StopMovie` 0x00511940: invoke `send` on the result of `FindMovie`
+/// 0x00511730 in the order below. With no movie nothing is done (0x00511952). `at` is the pointer in the
 /// viewport, `MouseToViewport` 0x00510850's answer (0x00511959), `OUTSIDE` too.
 ///
 /// On a movie found: the first held button, in the order left, middle, right, is released at `at` (`SyncButtons` with
@@ -74,21 +74,16 @@ pub enum StopCall {
 /// Not here: the name on the stack and `RET 0x4` (0x0051197E), the 8-byte local `MouseToViewport` writes (0x00511944),
 /// its cdecl pop (0x0051195E) and the saved ESI (0x00511947) are the exe's calling convention; the host gives the point
 /// and the movie.
-pub fn stop_movie(found: bool, held_mask: u8, at: (i32, i32)) -> Vec<StopCall> {
-    if !found {
-        return Vec::new();
+pub fn stop_movie<M>(movie: Option<&mut M>, held_mask: u8, at: (i32, i32), mut send: impl FnMut(&mut M, StopCall)) {
+    let Some(movie) = movie else { return };
+    for call in sync_buttons(held_mask, [false; 3]) {
+        if let ButtonCall::Up(button) = call {
+            send(movie, StopCall::Up { button, at });
+        }
     }
-    let mut calls: Vec<StopCall> = sync_buttons(held_mask, [false; 3])
-        .into_iter()
-        .filter_map(|call| match call {
-            ButtonCall::Up(button) => Some(StopCall::Up { button, at }),
-            ButtonCall::Down(_) => None,
-        })
-        .collect();
-    calls.push(StopCall::Move(mouse_move_target((0, 0), false, STATE_SHOWN)));
-    calls.push(StopCall::Invoke);
-    calls.push(StopCall::Finished);
-    calls
+    send(movie, StopCall::Move(mouse_move_target((0, 0), false, STATE_SHOWN)));
+    send(movie, StopCall::Invoke);
+    send(movie, StopCall::Finished);
 }
 
 /// A call `ScaleformManager::HideMovie` 0x00511990 makes on the movie it hides.
@@ -111,7 +106,7 @@ pub const HIDE_INSIDE: bool = false;
 /// 0x005119CF).
 pub const HIDE_STEP: f32 = 0.0;
 
-/// `GUI::ScaleformManager::HideMovie` 0x00511990: the calls it makes, in its order. `found` is whether `FindMovie`
+/// `GUI::ScaleformManager::HideMovie` 0x00511990: invoke `send` on the result of `FindMovie`
 /// 0x00511730 answered a movie for the name; with none nothing is done (0x005119A2).
 ///
 /// On a movie found: the move at `HIDE_POINT` with `HIDE_INSIDE`, which `SendMouseMove` sends to `OFF_SCREEN` so every

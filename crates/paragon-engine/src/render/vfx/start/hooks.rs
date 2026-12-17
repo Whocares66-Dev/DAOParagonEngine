@@ -47,28 +47,20 @@ pub(super) fn hook_bones(
         .collect()
 }
 
-/// `Object::AttachEffectObject` (0x00543BD0), the owner model's slot 0xDC, which `AttachToOwnerModel` (0x0079D690)
-/// calls for a crust-attached effect ([`crate::render::vfx::remote::crust_attached`]): the effect's root is moved from
-/// the owner to the owner's node named GOB
-/// ([`paragon_core::rendering::visual_effect::placement::attach_effect_object`], over the owner's nodes depth first,
-/// each before its children), a child of it with no offset; where the owner has no such node the effect is attached to
-/// nothing and stays in the level's space. Its hooks are already paired with the owner's by [`super::spawn_effect`].
-pub(super) fn attach_effect_object(
+/// Bind the root to the node selected by core's `attach_effect_object`, falling back to level space.
+/// Hook copies have already been paired by [`super::spawn_effect`].
+pub(super) fn bind_effect_root(
     commands: &mut Commands,
     effect: &VisualEffect,
     children: &Query<&Children>,
     names: &Query<&Name>,
     level_root: Entity,
 ) {
-    use paragon_core::rendering::visual_effect::placement::EFFECT_OBJECT_NODE;
-    let parent = children
+    use paragon_core::rendering::visual_effect::placement::attach_effect_object;
+    let nodes = children
         .iter_descendants_depth_first(effect.owner)
-        .find(|&node| {
-            names
-                .get(node)
-                .is_ok_and(|name| name.as_str().eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
-        })
-        .unwrap_or(level_root);
+        .filter_map(|node| Some((node, names.get(node).ok()?.as_str())));
+    let parent = attach_effect_object(nodes).unwrap_or(level_root);
     commands.entity(effect.root).insert(ChildOf(parent));
 }
 
@@ -88,11 +80,11 @@ pub(super) fn hooks_pair(items: &[paragon_assets::EffectItem], owner_hooks: &[(u
     if owner_hooks.is_empty() {
         return true;
     }
-    let mut seen = [false; 256];
-    items
+    let copies = items
         .iter()
         .filter_map(|item| item.crust_hook)
-        .all(|id| !std::mem::replace(&mut seen[usize::from(id)], true) || !owner_hooks.iter().any(|h| h.0 == id))
+        .flat_map(|id| hooks_of(owner_hooks, id).map(move |_| id));
+    paragon_core::rendering::visual_effect::placement::has_same_node_counts(copies, owner_hooks.iter().map(|h| h.0))
 }
 
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner

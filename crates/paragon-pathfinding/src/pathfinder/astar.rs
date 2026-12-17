@@ -9,7 +9,7 @@ use crate::stopwatch::Stopwatch;
 
 /// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394):
 /// 1.2000000476837158, the float 1.2 widened, not the double nearest 1.2.
-pub(crate) const ESTIMATE_WEIGHT: f64 = 1.2f32 as f64;
+pub(crate) const ESTIMATE_WEIGHT: f32 = 1.2;
 
 /// The direction code of the fine search's start word: 4, "no step" (`3 dx + dy + 4` of no step; the start's word made
 /// at 0x00A55680, `OR EAX, 0xFFFE8000` then `SHL EAX, 0xD` setting bit 28 of the code's bits 26 to 29).
@@ -385,11 +385,11 @@ where
                 parent.push(top.key as u32);
                 // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as
                 // a float (0x00A5337A); f is the cost from the node to the goal (the same environment call, the
-                // goal's, 0x00A53392) times the weight plus that g, rounded to the float once as it is stored
-                // (0x00A5339F); the parent is noted (0x00A533A4) and the node pushed (`AStarSearch::HeapPush`
+                // goal's, 0x00A53392) times the weight plus that g, rounding at each operation
+                // (0x00A53394-0x00A5339F); the parent is noted (0x00A533A4) and the node pushed (`AStarSearch::HeapPush`
                 // 0x00A53200).
                 open.push(HeapItem {
-                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
+                    f: g_next + ESTIMATE_WEIGHT * estimate(next),
                     g: g_next,
                     key,
                 });

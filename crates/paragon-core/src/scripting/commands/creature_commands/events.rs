@@ -1,9 +1,10 @@
 //! The script commands' handlers of an event's script, location and listeners (HandleEvent_String, SetEventScript,
 //! RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::Location;
 use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name};
-use crate::game::commands::{Location, put};
+use crate::game::data_arrays::put;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::event_delivery::{event_data, pop_event_handle};

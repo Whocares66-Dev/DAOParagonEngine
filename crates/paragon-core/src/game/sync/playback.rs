@@ -13,7 +13,7 @@ pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
 /// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, which the
 /// record's float share is compared with as a double (`FCOMP double ptr` at 0x007A4D75), so the float nearest 0.01,
 /// just under it, does not reach it.
-pub const PLACED_FADE_SHARE: f64 = 0.01;
+pub const PLACED_FADE_SHARE: f32 = 0.01_f32.next_up();
 
 /// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at
 /// blend 3.0 (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0
@@ -24,7 +24,7 @@ pub fn placed_clip_fades(p: &Placement) -> bool {
 
 /// The compare of [`placed_clip_fades`] on a record's share (+0x24 of the record, 0x007A4D72..0x007A4D83).
 fn share_fades(share: f32) -> bool {
-    f64::from(share) >= PLACED_FADE_SHARE
+    share >= PLACED_FADE_SHARE
 }
 
 /// How `PlayEffectOneShotPlaced` plays an effect's clip: [`super::play_effect_one_shot_placed`]'s answer.

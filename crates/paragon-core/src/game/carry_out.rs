@@ -46,9 +46,7 @@ pub(crate) use use_object::use_check;
 pub use use_object::use_object;
 pub use walk::{Growing, Search, Searching, Walk};
 
-use crate::game::commands::{
-    CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL,
-};
+use crate::game::commands::{CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUCCESSFUL};
 use crate::math::Vec3;
 
 /// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that
@@ -110,24 +108,4 @@ pub(crate) fn test_move_command(x: f32, y: f32) -> CommandData {
         vectors: vec![Vec3::new(x, y, 0.0)],
         ..CommandData::default()
     }
-}
-
-/// The types whose flag 0 `SubAction::Write` (0x00743C70) writes cleared (0x00743C9F..0x00743CB9: `iVar1 == 0xE, 0xF, 4
-/// or 0x34`, then `SetFlag(0, 0)` before `WriteToSave` and the old value put back after, 0x00743D6A): a move to an
-/// object (4), the animation (14, 15) and the move through places (52, [`SUBACTION_MOVE_POINTS`]) are set up again on a
-/// load.
-const FLAG_0_CLEARED_ON_SAVE: [u32; 4] = [0xE, 0xF, 4, SUBACTION_MOVE_POINTS];
-
-/// A sub-action's flags as `SubAction::Write` (0x00743C70) writes them, as the save's ints: flag 0 cleared for a type
-/// of [`FLAG_0_CLEARED_ON_SAVE`], the live sub-action keeping it.
-pub fn saved_subaction_flags(kind: u32, flags: &[i32]) -> Vec<i32> {
-    let mut bools: Vec<i32> = flags.to_vec();
-    if FLAG_0_CLEARED_ON_SAVE.contains(&kind) {
-        // `CDataArrays::SetFlag(0, 0)`: the array reaches flag 0 if it did not, as every setter of the arrays does.
-        match bools.first_mut() {
-            Some(flag) => *flag = 0,
-            None => bools.push(0),
-        }
-    }
-    bools
 }

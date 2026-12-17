@@ -3,11 +3,11 @@
 //! CHARGEN_END, the story so far, the portrait and stats, the drain and the token, in the exe's order.
 
 use super::*;
-use crate::gui::levelup::CHARGEN_END;
 use crate::game_modes::chargen::gui_char_gen_base::{
     CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND, CHAR_GEN_END_TELEMETRY_VALUE,
     CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message,
 };
+use crate::gui::levelup::CHARGEN_END;
 
 /// The steps without the event's data, to compare orders.
 fn names(steps: &[End]) -> Vec<&'static str> {
@@ -188,7 +188,11 @@ fn an_end_delivers_one_chargen_end_with_the_messages_words() {
             "{case}"
         );
         let e = end_event(&mut w, &m);
-        assert_eq!((e.kind, e.creator, e.target), (CHARGEN_END, module, module), "{case}");
+        assert_eq!(
+            (e.kind, e.creator, e.target),
+            (CHARGEN_END, module, OBJECT_INVALID),
+            "{case}"
+        );
         assert_eq!(e.data.objects(), [m.creature], "{case}");
         assert_eq!(e.data.ints(), [m.mode, m.exit], "{case}");
         assert!(e.data.strings().is_empty(), "{case}");

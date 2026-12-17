@@ -9,18 +9,13 @@ pub const BURST_EMIT_TYPE: u32 = 1;
 /// Only a burst emitter ([`BURST_EMIT_TYPE`]) is armed. An empty name (0x00549808) arms every one; another name every
 /// one whose name equals it with ASCII case ignored (`EqualsNoCase` 0x004C0AA0), each match and not only the first. An
 /// emitter armed before stays armed.
-pub fn trigger_emitter_burst<'a>(
-    emitters: impl IntoIterator<Item = (u32, &'a str)>,
+pub fn trigger_emitter_burst<'a, T>(
+    emitters: impl IntoIterator<Item = (T, (u32, &'a str))>,
     name: &str,
-) -> impl Iterator<Item = usize> {
-    let name = name.to_owned();
-    emitters
-        .into_iter()
-        .enumerate()
-        .filter(move |(_, (emit_type, own))| {
-            *emit_type == BURST_EMIT_TYPE && (name.is_empty() || own.eq_ignore_ascii_case(&name))
-        })
-        .map(|(at, _)| at)
+) -> impl Iterator<Item = T> {
+    emitters.into_iter().filter_map(move |(handle, (kind, own))| {
+        (kind == BURST_EMIT_TYPE && (name.is_empty() || own.eq_ignore_ascii_case(name))).then_some(handle)
+    })
 }
 
 #[cfg(test)]
@@ -57,11 +52,11 @@ mod tests {
         ];
         for &(name, expected) in cases {
             assert_eq!(
-                trigger_emitter_burst(emitters, name).collect::<Vec<_>>(),
+                trigger_emitter_burst(emitters.into_iter().enumerate(), name).collect::<Vec<_>>(),
                 expected,
                 "{name:?}"
             );
-            assert_eq!(trigger_emitter_burst([], name).next(), None, "{name:?}");
+            assert_eq!(trigger_emitter_burst::<usize>([], name).next(), None, "{name:?}");
         }
     }
 }

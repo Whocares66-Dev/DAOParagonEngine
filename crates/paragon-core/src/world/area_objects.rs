@@ -46,9 +46,10 @@ use crate::scripting::events;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::area::creature_tree::CreatureTree;
-use crate::world::area_index::{TeamMaps, find_index_by_x};
+use crate::world::area_index::find_index_by_x;
 use crate::world::game::Data;
 use crate::world::state::object::{Object, ObjectType, place::Place};
+use std::collections::HashMap;
 
 mod x_order;
 
@@ -111,7 +112,7 @@ pub struct Area {
     /// Every object of the area in ascending x (+0x690), as of the last carry ([`World::objects_by_x`]).
     by_x: Vec<u32>,
     /// The teams, by object type then team id, each in the order of its joins (`GetTeamMapForType` 0x006863C0).
-    teams: TeamMaps,
+    teams: HashMap<(u8, i32), Vec<u32>>,
     /// The creature tree as the controlled creature's last frame here built it (+0x584).
     pub(crate) tree: Option<CreatureTree>,
     /// The placeables the area's read made, waiting to enter (+0x244, `CCArea::ReadPlaceableList` 0x00683380).
@@ -175,7 +176,7 @@ impl Area {
 
     /// The members of `team` whose type byte is `type_byte` ([`ObjectType::type_byte`]), in the order of their joins.
     pub fn team(&self, type_byte: u8, team: i32) -> &[u32] {
-        self.teams.members(type_byte, team)
+        self.teams.get(&(type_byte, team)).map_or(&[], Vec::as_slice)
     }
 
     /// An id the load gave another: each list's entry, team membership, and creature-tree leaf follow.
@@ -194,7 +195,9 @@ impl Area {
                 }
             }
         }
-        self.teams.rekey(old, new);
+        for id in self.teams.values_mut().flatten().filter(|id| **id == old) {
+            *id = new;
+        }
         if let Some(tree) = &mut self.tree {
             tree.rekey(old, new);
         }
@@ -432,8 +435,12 @@ impl World {
         else {
             return;
         };
-        if area != OBJECT_INVALID {
-            self.area_entry(area).teams.add(kind.type_byte(), team, object);
+        if team != NO_TEAM && area != OBJECT_INVALID {
+            self.area_entry(area)
+                .teams
+                .entry((kind.type_byte(), team))
+                .or_default()
+                .push(object);
         }
     }
 
@@ -441,11 +448,21 @@ impl World {
     /// dropped once empty.
     pub(crate) fn remove_from_team(&mut self, object: u32, area: u32) {
         let team = self.team_of(object);
-        let Some(kind) = self.get(object).map(|o| o.kind) else {
+        if team == NO_TEAM {
+            return;
+        }
+        let Some(kind) = self.get(object).map(|o| o.kind.type_byte()) else {
             return;
         };
-        if let Some(a) = self.area_objects_mut().0.get_mut(&area) {
-            a.teams.remove(kind.type_byte(), team, object);
+        let Some(a) = self.area_objects_mut().0.get_mut(&area) else {
+            return;
+        };
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = a.teams.entry((kind, team)) {
+            let list = entry.get_mut();
+            list.retain(|&o| o != object);
+            if list.is_empty() {
+                entry.remove();
+            }
         }
     }
 

@@ -278,7 +278,11 @@ fn clip_sites_a_raised_creatures_way_out_is_deads_transition() {
     rows.play(DEAD, None);
     let body = w.entity_of(c).unwrap();
     w.ecs_mut().entity_mut(body).insert(rows);
-    let exit = crate::game::effects::animation::play_effect_exit(&mut w, &ROWS, c, false);
+    let mut step = crate::game::commands::Subaction::default();
+    step.data.set_int(0, crate::game::effects::TYPE_DEATH);
+    assert!(crate::game::effects::animation::effect_exit_step(
+        &mut w, &ROWS, c, &mut step
+    ));
     let told: Vec<_> = w.told_iter::<Played>().map(|p| (p.row, p.blend)).collect();
-    assert_eq!((exit, told), ((RISE, Some(0)), vec![(RISE, 3.0)]));
+    assert_eq!((step.length_ms, told), (0, vec![(RISE, 3.0)]));
 }

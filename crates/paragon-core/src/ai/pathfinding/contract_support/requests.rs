@@ -8,7 +8,7 @@ pub(crate) fn request_once(
     search: &mut Option<PathSearch>,
     from: Vec2,
     to: Vec2,
-    scene: Option<&dyn Scene>,
+    scene: Option<&dyn Scene<SafeProbe>>,
 ) -> Request {
     PathAsk {
         scene,
@@ -25,7 +25,7 @@ pub(crate) struct PathAsk<'a> {
     pub(crate) mover: Mover,
     pub(crate) follower: Option<usize>,
     pub(crate) far: &'a dyn Fn(Vec2) -> bool,
-    pub(crate) scene: Option<&'a dyn Scene>,
+    pub(crate) scene: Option<&'a dyn Scene<SafeProbe>>,
     pub(crate) probe: Option<&'a SafeProbe>,
 }
 

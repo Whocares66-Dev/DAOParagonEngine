@@ -1,4 +1,4 @@
-use super::regions::{creatures_in, enter_regions, enter_withheld, list_in, region_event, regions_at, set_position};
+use super::regions::{creatures_in, enter_regions, enter_withheld, list_in, region_event, regions_at};
 use super::{
     AoeData, AreaOfEffectApplied, ENTER, EXIT, HEARTBEAT, attach_to_object, owned_areas_of_effect, scan_area_of_effect,
 };
@@ -290,7 +290,7 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// The walk grid's part of a stationary area of effect's placement (`CCAreaOfEffectObject::SetLocation`, slot 62,
 /// 0x007E60D0, 0x007E6286-0x007E63B5): the cells round its centre that it holds (its own containment,
 /// [`AoeData::contains`] at its position, slot 0x180 at 0x007E6365) counted into their placeable counters on its area's
-/// grid ([`crate::ai::pathfinding::grid::WalkGrid::mark_area_of_effect`]; `AreaGridMap::Find` 0x00A486A0 for the area's
+/// grid ([`paragon_pathfinding::grid::WalkGrid::mark_area_of_effect`]; `AreaGridMap::Find` 0x00A486A0 for the area's
 /// id), the counter the pathfinder's cost and the counted free test read. Nothing for an area of effect on an object
 /// (stationary +0x4A4 clear), an area whose grid is not loaded (0x007E62C3), or one counted already (the placement is
 /// refused while the area lists it, 0x007E6100).
@@ -312,7 +312,7 @@ fn count_on_walk_grid(world: &mut World, aoe: u32) {
 }
 
 /// The walk grid's part of its removal from its area (slot 64, `RemoveFromArea` 0x007E5670, 0x007E56BB..0x007E573D):
-/// the cells it counted given back ([`crate::ai::pathfinding::grid::WalkGrid::unmark_area_of_effect`]).
+/// the cells it counted given back ([`paragon_pathfinding::grid::WalkGrid::unmark_area_of_effect`]).
 fn give_back_on_walk_grid(world: &mut World, aoe: u32) {
     let Some(area) = world.place(aoe).map(|o| o.area) else {
         return;
@@ -432,9 +432,7 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
         return;
     }
     remove_from_area(game, aoe);
-    if let Some(o) = game.world.place_mut(aoe) {
-        o.position = at;
-    }
+    crate::world::placement::set_position(game.world, game.tables, aoe, at, true);
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
     let facing = game
@@ -498,7 +496,7 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
             // the removal is made whole.
             list_in(game.world, creature, aoe, false);
             exit_listed_inside(game, aoe);
-            set_position(game.world, aoe, at);
+            crate::world::placement::set_position(game.world, game.tables, aoe, at, false);
             list_in(game.world, creature, aoe, true);
             scan_area_of_effect(game.world, aoe, None, None);
         }

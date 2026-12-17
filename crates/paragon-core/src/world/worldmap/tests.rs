@@ -390,7 +390,7 @@ fn poll_at_step_7(motion: Option<(bool, bool)>) -> (bool, bool) {
         .invokes
         .iter()
         .any(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify");
-    (world.world_map_holds_load(), notified)
+    (world.world_map().holds_load(), notified)
 }
 
 /// The load waits on the movie (`GUIWorldMap::PollTravelDone` 0x0072EDC0): no movie or one not travelling is done;

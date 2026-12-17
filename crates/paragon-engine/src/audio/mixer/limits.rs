@@ -65,8 +65,7 @@ impl Mixer {
             // `Stop(false)` (0x005B9330): `OnStop` and the count, then the content silenced; the instance's +0xC0 cleared
             // again, so it stays wanted for a later pass to start.
             self.on_stop(instance);
-            self.count_stop(instance);
-            for e in self.voices.values_mut().filter(|e| e.instance == instance) {
+            for e in self.instance_voices(instance) {
                 e.limited = true;
                 if let State::Live(l) = &mut e.state {
                     l.target = 0.0;

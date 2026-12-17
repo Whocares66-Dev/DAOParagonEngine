@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::conversation::cutscene::follower_ani_hack::PoseRecord;
-use crate::conversation::participants::{admit, erase, let_go};
+use crate::conversation::participants::{erase, let_go};
 
 /// One call a caller makes on the list: the cut (`BindParticipant`, `MarkParticipantForRemoval`, the actor's pattern),
 /// the dialogue mode and the conversation (`AddParticipant`, the releases and removals).
@@ -38,7 +38,7 @@ fn apply(list: &mut Participants, op: Op) -> Answer {
     let released = |r: Vec<Released>| r.iter().map(|r| (r.id, r.ambient)).collect();
     match op {
         Add(id) => {
-            list.add_participant(id);
+            list.add_participant(id, None);
             Answer::default()
         }
         Bind(id) => Answer {
@@ -548,7 +548,13 @@ fn a_dialogue_holds_a_participant_from_its_add_until_its_record_is_erased() {
     type Step = fn(&mut World, &mut Participants, u32);
     let cases: [(&str, Step, bool); 6] = [
         ("added", |_, _, _| {}, true),
-        ("added again", |w, l, a| admit(w, l, a), true),
+        (
+            "added again",
+            |w, l, a| {
+                l.add_participant(a, Some(w));
+            },
+            true,
+        ),
         ("bound", |_, l, a| assert!(l.bind_participant(a)), true),
         (
             "bound, then released",
@@ -584,8 +590,8 @@ fn a_dialogue_holds_a_participant_from_its_add_until_its_record_is_erased() {
         let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
         w.ask_and_take(GameMode::Dialog, true);
         let mut list = Participants::default();
-        admit(&mut w, &mut list, a);
-        admit(&mut w, &mut list, b);
+        list.add_participant(a, Some(&mut w));
+        list.add_participant(b, Some(&mut w));
         step(&mut w, &mut list, a);
         assert_eq!((w.is_participant(a), w.is_frozen(a)), (held, held), "{case}");
         assert!(w.is_participant(b), "{case}: the other participant");

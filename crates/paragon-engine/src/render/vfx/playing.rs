@@ -12,8 +12,6 @@ mod tests;
 
 pub(crate) use channels::{CutsceneClipSample, CutsceneVfxDrive, VfxMeshNode, advance_effects};
 pub(crate) use lifetime::{Leaving, clip_of_phase, fitted_duration, kept_life_of, life_of, object_delta, stop};
-#[cfg(any(feature = "gui", test))]
-pub(crate) use lifetime::{advance_phase, start_held_effect};
 pub(crate) use placement::{end, follow_owners, node_of, spawn_visual};
 
 use super::lights::EffectLightHandles;

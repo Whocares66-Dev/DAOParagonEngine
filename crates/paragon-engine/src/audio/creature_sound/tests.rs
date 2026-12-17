@@ -235,8 +235,8 @@ fn hold_four(mixer: &mut Mixer, voice: &mut CreatureEmitter) -> [VoiceId; 5] {
     let voices = std::array::from_fn(|_| test_voice(mixer, Vec3::ZERO));
     voice.body.push(voices[0]);
     voice.weapon.push(voices[1]);
-    voice.feet[0].push(voices[2]);
-    voice.foley[1].push(voices[3]);
+    voice.feet[0] = Some(voices[2]);
+    voice.foley[1] = Some(voices[3]);
     voices
 }
 
@@ -442,7 +442,7 @@ fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_re
     let mut state = emitter(&mut app, entity);
     state.body.push(body);
     state.weapon.push(weapon);
-    state.feet[1].push(foot);
+    state.feet[1] = Some(foot);
     turn(&mut app, entity);
     step(&mut app);
     let expected = Vec3::new(10.0, 20.0, height * 0.5);
@@ -581,10 +581,10 @@ fn flush_transform_to_instances_0x005b7710_moves_a_3d_sound_and_no_other() {
     let held = test_voice(&mut mixer, Vec3::ZERO);
     let flat = mixer.play(test_spec());
     let to = Vec3::new(1.0, 2.0, 3.0);
-    mixer.set_at(held, to);
-    mixer.set_at(flat, to);
+    mixer.place_event(held, to, None);
+    mixer.place_event(flat, to, None);
     let ended: VoiceId = 9999;
-    mixer.set_at(ended, to);
+    mixer.place_event(ended, to, None);
     assert_eq!(mixer.place_and_preset(held).expect("alive").0, Some(to));
     assert_eq!(mixer.place_and_preset(flat).expect("alive").0, None);
     assert!(mixer.place_and_preset(ended).is_none());
@@ -603,10 +603,10 @@ fn flush_transform_to_instances_0x005b7710_every_sound_an_emitter_holds_follows_
     let mut mixer = app.world_mut().resource_mut::<Mixer>();
     let [left, right, foley_a, foley_b, body, weapon] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
     let mut state = emitter(&mut app, entity);
-    state.feet[0].push(left);
-    state.feet[1].push(right);
-    state.foley[0].push(foley_a);
-    state.foley[1].push(foley_b);
+    state.feet[0] = Some(left);
+    state.feet[1] = Some(right);
+    state.foley[0] = Some(foley_a);
+    state.foley[1] = Some(foley_b);
     state.body.push(body);
     state.weapon.push(weapon);
     step(&mut app);
@@ -891,4 +891,19 @@ fn idle_movement_slot_keeps_reverb() {
         app.world().resource::<Mixer>().place_and_preset(foot).unwrap().1,
         "cave"
     );
+}
+
+#[test]
+fn voice_playback_obeys_the_same_music_group_rule_as_other_instances() {
+    use crate::audio::mixer::tests::event_named;
+
+    for (path, allowed) in [("music/theme/main", false), ("music/cutscene/switch", true)] {
+        let mut mixer = test_mixer();
+        let mut event = event_named(path, &["#duck:movement,1,0,1,-6"]);
+        Arc::make_mut(&mut event.fev).events[0].event.category = "music".into();
+        mixer.bank.cache_test_project("music", event.fev);
+        let event = mixer.bank.event(path).expect("the theme can load both events");
+        let voice = start_voice(&mut mixer, &Listener::default(), Some(&event), Vec3::ZERO, "");
+        assert_eq!(voice.is_some(), allowed, "{path}");
+    }
 }

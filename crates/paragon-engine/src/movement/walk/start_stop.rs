@@ -140,7 +140,7 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
 /// Part of `EnterStart` (0x00A6AE30) (the host's play): the start entered (mode 4), the clip core's `start_clip`
 /// chooses by the move direction this frame's step has left and the facing, played with its root motion, its
 /// translation shortened to the distance left; with no clip (a walk, a fight: `PlayTransition` 0x00A6A300 falls to
-/// `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a clip's `MvmtSetOffset` said. The run's start or the
+/// `EndTransition` 0x00A6BF70, mode 2) core requests the cycle via `resume_loops`. The run's start or the
 /// walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of `target_speed`, the frame's target speed the anim
 /// controller's input holds (+0x138: the pace, a follower's catch-up included), not by the run flag. `remaining` is the
 /// distance to the path's end as the frame's step began (the input's +0x130, `FollowPath` 0x00A64350's
@@ -148,7 +148,7 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
 pub(super) fn enter_start(
     commands: &mut Commands,
     entity: Entity,
-    walker: &mut MovementController<AnimationNodeIndex>,
+    walker: &MovementController<AnimationNodeIndex>,
     at: &Transform,
     root: &mut RecordView,
     remaining: f32,
@@ -188,17 +188,6 @@ pub(super) fn enter_start(
                 row,
                 node,
             })
-        }
-        (None, Some(player), Some((transitions, rows))) => {
-            if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
-                let phase = walker.anim.restart_loops_phase();
-                transitions
-                    .play_movement(rows, player, cycle, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate)
-                    .set_seek_time(phase);
-            }
-            None
         }
         _ => None,
     }
@@ -462,8 +451,8 @@ mod play_transition_tests {
             .id();
         let began = world
             .run_system_once(
-                move |mut commands: Commands, mut walkers: Query<(&mut Walker, &mut AnimationPlayer, &mut ClipSet)>| {
-                    let (mut walker, mut player, transitions) = walkers.get_mut(entity).unwrap();
+                move |mut commands: Commands, mut walkers: Query<(&Walker, &mut AnimationPlayer, &mut ClipSet)>| {
+                    let (walker, mut player, transitions) = walkers.get_mut(entity).unwrap();
                     let mut rows = PlayingRows::default();
                     let at = Transform::default();
                     let mut root = RecordView::default();
@@ -471,7 +460,7 @@ mod play_transition_tests {
                         enter_stop(
                             &mut commands,
                             entity,
-                            &walker,
+                            walker,
                             &at,
                             &mut root,
                             None,
@@ -483,7 +472,7 @@ mod play_transition_tests {
                         enter_start(
                             &mut commands,
                             entity,
-                            &mut walker,
+                            walker,
                             &at,
                             &mut root,
                             0.0,

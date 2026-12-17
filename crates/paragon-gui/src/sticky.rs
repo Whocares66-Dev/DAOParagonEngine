@@ -1,5 +1,4 @@
-//! `GFxMovieRoot::SetVariable` (0x0095A3B0) and the variables it keeps for a clip that is not there yet, with no player
-//! behind it.
+//! Storage for the variables `Gui::set_variable_typed` keeps for clips created later.
 //!
 //! The exe: `SetVariable(path, value, setType)` (0 normal, 1 pending, 2 permanent) tries the set (0x0093DA90, which
 //! logs an error for an unresolved path only when `setType` is 0, 0x0095A4AA) and answers whether it took. When it
@@ -154,48 +153,4 @@ pub fn keeps(took: bool, set_type: SetType) -> bool {
     } else {
         set_type != SetType::Normal
     }
-}
-
-/// Whether a set of `path` needs a clip to resolve: a path with a ':', a '/' or a '.' does (`FUN_00930D20`,
-/// 0x0093DA90's branch); the rest is a plain variable set that cannot fail.
-pub fn needs_clip(path: &str) -> bool {
-    path.contains([':', '/', '.'])
-}
-
-/// What `SetVariable` (0x0095A3B0) answers and logs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SetResult {
-    /// Whether the set took: the answer (the success byte, 0x0095A4AA).
-    pub took: bool,
-    /// The error logged for a normal set that did not take (0x0093DA90's text).
-    pub log: Option<String>,
-    /// Whether the value was kept for a clip made later.
-    pub kept: bool,
-}
-
-/// `SetVariable(path, value, setType)` (0x0095A3B0): `resolves` says whether the clip a path names is there, `set` sets
-/// the value (0x0093DA90). A path needing a clip that does not resolve does not take; a plain name always does
-/// (`needs_clip`). The path is never null here: a Rust string cannot be (the exe's 0x0095A3CC test logs "NULL pathToVar
-/// passed to SetVariable/SetDouble()"), and the movie being there (0x0095A3BA) is the caller's, which has no movie to
-/// call it on without one.
-pub fn set_variable<V: Clone>(
-    store: &mut Sticky<V>,
-    path: &str,
-    value: V,
-    set_type: SetType,
-    resolves: impl FnOnce(&str) -> bool,
-    set: impl FnOnce(&str, &V),
-) -> SetResult {
-    let took = split_path(path).is_none_or(|(target, _)| resolves(target));
-    let mut log = None;
-    if took {
-        set(path, &value);
-    } else if set_type == SetType::Normal {
-        log = Some(format!("Error: SetVariable failed: can't resolve the path \"{path}\""));
-    }
-    let kept = keeps(took, set_type);
-    if kept {
-        store.keep(path, value, set_type);
-    }
-    SetResult { took, log, kept }
 }

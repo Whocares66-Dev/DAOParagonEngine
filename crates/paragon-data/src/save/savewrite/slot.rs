@@ -179,18 +179,15 @@ fn reconcile_backup(saves: &Path, slot_name: &str, backup: &Path) {
     }
 }
 
-/// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its
-/// folders' names): a folder counts only where it holds a save, the first of its `*.das` a file not empty
-/// (`SaveLoadProxy::GatherSaves` 0x006D0A50, 0x006D0D1B and 0x006D0D25; [`paragon_assets::save::slot_file`]), so an
-/// empty or interrupted slot's number is taken again. With `every_folder` each folder counts, a save or not: a
-/// collection Paragon only adds to (A34) has a new save's folder made, never one it finds there replaced.
+/// GatherSaves (0x006D0A50) omits unreadable folders and those with an empty first .das.
+/// Only a completely empty directory can safely be reclaimed for an automatic save.
 pub(super) fn next_slot(saves: &Path, every_folder: bool) -> String {
     paragon_core::gui::panels::saves::next_slot(
         std::fs::read_dir(saves)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .filter(|e| every_folder || paragon_assets::save::slot_file(&e.path()).is_some())
+            .filter(|e| every_folder || !std::fs::read_dir(e.path()).is_ok_and(|mut entries| entries.next().is_none()))
             .map(|e| e.file_name().to_string_lossy().into_owned()),
     )
 }
@@ -254,21 +251,20 @@ pub struct PreparedSlotWrite {
     screenshot: Option<Vec<u8>>,
 }
 
-/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a
-/// name is taken where `<characters>\<name>` is there (the search at 0x00645BAD) with a `Saves` folder (0x00645C27) or
-/// a `*.gff` (0x00645C8D).
-pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
-    let taken = |name: &str| {
-        let folder = characters.join(name);
-        folder.exists()
-            && (folder.join("Saves").exists()
+/// Lazy name callback for character and slot creation. Only probe the filesystem when core
+/// needs a new name. A Saves directory or a .gff reserves the name (0x00645C27, 0x00645C8D).
+pub fn new_hero_folder<'a>(characters: &'a Path, hero_name: &'a str) -> impl FnOnce() -> String + 'a {
+    move || {
+        paragon_core::gui::panels::saves::make_new_hero_folder_name(hero_name, |name| {
+            let folder = characters.join(name);
+            folder.join("Saves").exists()
                 || std::fs::read_dir(&folder)
                     .into_iter()
                     .flatten()
                     .filter_map(Result::ok)
-                    .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff"))))
-    };
-    paragon_core::gui::panels::saves::make_new_hero_folder_name(hero_name, taken)
+                    .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff")))
+        })
+    }
 }
 
 /// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder`
@@ -520,19 +516,19 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     recover_saves_dir_locked(&saves);
 
-    // A slot chosen in Paragon's own characters folder may be one whose folder holds no save, which the write then
-    // replaces through its backup like any replacement (A35); anywhere else only a folder not there is taken (A34).
-    let own = characters.is_some();
-    let allow_replace = allow_replace || (explicit_slot.is_none() && own);
+    let reuse_empty = explicit_slot.is_none() && characters.is_some();
     let slot = match explicit_slot {
         Some(s) => s,
-        None => next_slot(&saves, !own),
+        None => next_slot(&saves, !reuse_empty),
     };
     let folder = saves.join(&slot);
     let existing = find_existing_slot(&saves, &slot);
 
     if !allow_replace {
-        if existing.is_some() {
+        // remove_dir checks emptiness at publication, including files added since allocation.
+        if let Some(path) = existing
+            && (!reuse_empty || std::fs::remove_dir(path).is_err())
+        {
             let _ = std::fs::remove_dir_all(&staging);
             let _ = std::fs::remove_dir(&staging_root);
             return Err(format!("the slot {slot} exists: a write goes only to a new one"));

@@ -5,7 +5,6 @@ use super::client_options::client_options;
 use super::client_options::tutorial_option;
 use super::clocks::{game_time_scale, step_animation};
 use super::dispatch::ensure_script_host;
-use super::idle_countdown::{TwitchNeedsRules, tick_idle_countdown, twitch_needs_rules};
 use super::trace::log_notes;
 use super::{
     ScriptCache, ScriptTrace, abilities, ambient, body_overlay, chargen, commands, death, objects, performer, rules,
@@ -18,7 +17,7 @@ use chargen::new_game;
 use commands::{
     active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
 };
-use death::{controller_off, corpse_fades, death_hooks, death_noticed, death_restarted, die, die_needed, fade_corpses};
+use death::{corpse_fades, death_hooks, death_noticed, death_restarted, die, die_needed, fade_corpses};
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
@@ -69,6 +68,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<HostOrders>()
             .init_resource::<crate::creature::character::HeroMorphs>()
             .init_resource::<performer::play_rows::LoopingRows>()
+            .init_resource::<performer::play_rows::Shown>()
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
             .add_systems(First, crate::frame::follow_pause.before(bevy::time::TimeSystems))
@@ -130,12 +130,12 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (
                     mark_named_nodes.before(places_to_world),
-                    start_rows.before(play_rows).after(effect_poses),
                     // A restored creature's saved looping row is its load's, before the world's frame resumes its
                     // commands; a row kept while a creature was not drawn is given to its drawing first.
                     (
                         give_kept_rows,
                         saved_animations.run_if(resource_exists::<crate::world::level::Install>),
+                        start_rows,
                     )
                         .chain()
                         .before(world_pass::world_frame),
@@ -146,7 +146,7 @@ impl Plugin for ScriptPlugin {
                     // clip's root motion queued by `start_death`.
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
                     death_hooks.after(world_pass::world_frame).before(die),
-                    (controller_off, clear_paths, hard_stops, setup_movement_paths)
+                    (clear_paths, hard_stops, setup_movement_paths)
                         .chain()
                         .after(die)
                         .before(chargen::auto_level_party),
@@ -178,12 +178,7 @@ impl Plugin for ScriptPlugin {
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
             .add_schedule(world_pass::schedule(world_pass::CreatureStep))
-            .init_resource::<TwitchNeedsRules>()
-            .add_systems(
-                world_pass::CreatureTwitch,
-                (tick_idle_countdown, idle_twitch.run_if(twitch_needs_rules)).chain(),
-            )
-            .add_systems(world_pass::CreatureStatue, abilities::tick_approach)
+            .add_systems(world_pass::CreatureTwitch, idle_twitch)
             .add_systems(
                 world_pass::CreatureStep,
                 (

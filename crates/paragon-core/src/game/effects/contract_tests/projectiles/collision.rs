@@ -147,7 +147,7 @@ fn the_object_ray_runs_along_the_step() {
     assert!(near(a, Vec3::ZERO) && near(b, Vec3::new(1.0, 0.0, 0.0)), "{a:?} {b:?}");
 }
 
-/// When a DynamicCollisions row's model is wider than the double 0.1, the projectile shall immediately ask two more
+/// When a DynamicCollisions row's model is wider than the float 0.1, the projectile shall immediately ask two more
 /// object rays a step, beside its own. [SweepCollision 0x007E8C10: the double 0x00AE7D70 compared at 0x007E8D7C]
 #[test]
 fn a_wide_model_asks_two_side_rays() {
@@ -157,9 +157,10 @@ fn a_wide_model_asks_two_side_rays() {
         rays: usize,
     }
     #[rustfmt::skip]
-    const CASES: [Case; 5] = [
+    const CASES: [Case; 6] = [
         Case { case: "half a metre", width: 0.5, rays: 3 },
-        Case { case: "0.1f32, just above the double", width: 0.1, rays: 3 },
+        Case { case: "just over the limit", width: 0.1_f32.next_up(), rays: 3 },
+        Case { case: "at the limit", width: 0.1, rays: 1 },
         Case { case: "under it", width: 0.099, rays: 1 },
         Case { case: "none", width: 0.0, rays: 1 },
         Case { case: "a NaN", width: f32::NAN, rays: 1 },

@@ -250,17 +250,17 @@ fn update_of_a_zero_ms_frame_targets_a_full_lean() {
     assert_eq!(full.rate, 0.0);
 }
 
-/// 0x00A6E0B2..0x00A6E0BF: the cross's z is taken from products not rounded to floats. Here they differ by 2^-46
-/// (a float's products are equal): above 0, so a left turn.
+/// 0x00A6E0B2..0x00A6E0BF: the cross products differ by 2^-46, equal at x87 precision (0x00865D67).
+/// The difference is zero, so the sign is not reversed.
 #[test]
-fn update_cross_is_taken_from_unrounded_products() {
+fn update_cross_subtracts_rounded_products() {
     let e = f32::EPSILON;
     let mut lean = Lean {
         heading: Some(Vec2::new(-(1.0 + e), 1.0)),
         value: 0.0,
         rate: 0.0,
     };
-    assert_eq!(lean.update(20, Vec2::new(1.0 + 2.0 * e, -(1.0 + e))), -0.02);
+    assert_eq!(lean.update(20, Vec2::new(1.0 + 2.0 * e, -(1.0 + e))), 0.02);
 }
 
 /// Update (0x00A6DEE0) uses the quarter turn at 0x00B59BF0, 1.5707951784133911 rad/s.

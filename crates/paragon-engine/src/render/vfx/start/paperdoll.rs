@@ -1,6 +1,6 @@
 //! Duplicate attached effects onto character creation and party picker figures.
 use super::OwnerParts;
-use super::hooks::{attach_effect_object, collect_owner_hooks, hook_bones};
+use super::hooks::{bind_effect_root, collect_owner_hooks, hook_bones};
 use super::spawn::spawn_effect;
 use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::asset::EffectLibrary;
@@ -83,7 +83,7 @@ pub(crate) fn start_paperdoll_effects(
                 scale,
                 assets.settings.as_deref(),
             );
-            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+            bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
             let items = &effect.asset.effect.items;
             effect.emitters.retain(|sim| {
                 let hide = items[sim.item()]

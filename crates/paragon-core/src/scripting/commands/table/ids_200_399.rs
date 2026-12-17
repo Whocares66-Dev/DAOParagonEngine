@@ -25,7 +25,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::IS_IMMORTAL as usize] = Some(|f, m, _, _| f.is_immortal(m));
     t[n::ENGINE_SET_IMMORTAL as usize] = Some(|f, m, _, _| f.engine_set_immortal(m));
     t[n::GET_AI_LEVEL as usize] = Some(|f, m, _, _| f.get_ai_level(m));
-    t[n::SET_AI_LEVEL as usize] = Some(|f, m, _, _| f.set_ai_level(m));
+    t[n::SET_AI_LEVEL as usize] = Some(|f, m, command, _| f.set_behavior(m, command));
     t[n::GET_AREA as usize] = Some(|f, m, _, _| f.get_area(m));
     t[n::GET_MODULE as usize] = Some(|f, m, _, _| f.get_module(m));
     // IsItemIdentified (226) through IsCreatureSkillSuccessful (232): `InitializeCommands` (0x00675210) registers

@@ -17,7 +17,6 @@ use paragon_core::gui::Interface;
 use paragon_core::world::state::object_table::Objects;
 
 pub(super) use front_end::{chargen_left, front_end};
-pub(crate) use mode::main_menu_on_show;
 pub(super) use mode::{explore_select_default, hud_on_mode_change, pop_full_screens_on_leave, screen_pause};
 pub(super) use scenes::{book_blur, book_message, book_scene, quit_asked, saving_scene, scene_events, screens};
 

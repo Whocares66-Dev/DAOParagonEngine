@@ -149,7 +149,9 @@ fn cccreature_on_position_changed_0x006b5ef0_carries_its_areas_of_effect() {
             ..crate::game::combat::aoe::AoeData::default()
         },
     );
+    w.take_placed();
     let at = moved(&mut w, c, Vec3::new(8.0, 0.0, 0.0));
+    assert_eq!(w.take_placed(), [c], "only the owner needs a host teleport");
     assert_eq!(at, Vec3::new(8.0, 0.0, GROUND_Z));
     assert_eq!(w.place(aoe).unwrap().position, at);
 }

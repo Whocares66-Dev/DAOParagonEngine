@@ -40,46 +40,52 @@ impl Vec2 {
         Vec3::new(self.x, self.y, z)
     }
 
-    /// `Vector3::Dot3` (0x008D8B60) with both z 0: y*y' + x*x'.
+    /// Ground-plane operations use the same three-component arithmetic as the exe.
+    #[inline]
+    fn on_ground(self) -> Vec3 {
+        self.extend(0.0)
+    }
+
+    /// The ground-plane projection of [`Vec3::dot`].
+    #[inline]
     pub fn dot(self, o: Self) -> f32 {
-        self.extend(0.0).dot(o.extend(0.0))
+        self.on_ground().dot(o.on_ground())
     }
 
-    /// The z of `Vector3::Cross` (0x00451AF0) of the two with z 0: o.y*x - o.x*y, as
-    /// `Vector3::SignedAngleBetweenRadians` takes it for the side one vector is on of another (0x004D4CD5 to
-    /// 0x004D4CE4). Over 0 where `o` is counterclockwise.
+    /// The z component of [`Vec3::cross`], positive for a counterclockwise turn (0x004D4CD5).
+    #[inline]
     pub fn cross(self, o: Self) -> f32 {
-        self.extend(0.0).cross(o.extend(0.0)).z
+        self.on_ground().cross(o.on_ground()).z
     }
 
-    /// `Vector3::Normalized` (0x00451A30) of the vector with z 0, as `Vector3::AngleBetweenRadians` normalises its
-    /// copies (0x004D4C5B): the unit vector, (1, 0) for one whose squared length is 1e-6 or less.
+    /// [`Vec3::normalized`] on the ground, including its X-axis fallback.
+    #[inline]
     pub fn normalized(self) -> Self {
-        self.extend(0.0).normalized().xy()
+        self.on_ground().normalized().xy()
     }
 
-    /// `Vector3::LengthSquared2D` (0x004EADB0): y*y + x*x (`FADDP` at 0x004EADD7), plus the square of a zero z
-    /// (0x004EADD9), stored as a float.
+    /// `Vector3::LengthSquared2D` (0x004EADB0) takes the squared length with z zero.
+    #[inline]
     pub fn length_squared(self) -> f32 {
-        self.y * self.y + self.x * self.x
+        self.on_ground().length_squared()
     }
 
-    /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the
-    /// length on the ground (0x004EE5A0).
+    /// The horizontal [`Vec3::length`].
+    #[inline]
     pub fn length(self) -> f32 {
-        self.extend(0.0).length()
+        self.on_ground().length()
     }
 
-    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0): the difference in single precision (`SUBPS` at 0x004EAE05),
-    /// then dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
+    /// `Math::Vector4f::DistanceSquaredXY` (0x004EADF0) squares the difference with z zero.
+    #[inline]
     pub fn distance_squared(self, o: Self) -> f32 {
-        let d = self - o;
-        d.x * d.x + d.y * d.y
+        self.on_ground().distance_squared(o.on_ground())
     }
 
-    /// `Math::Vector4f::Distance` (0x004519D0) with both z equal: the square root of [`Self::distance_squared`]'s sum.
+    /// The horizontal [`Vec3::distance`].
+    #[inline]
     pub fn distance(self, o: Self) -> f32 {
-        self.extend(0.0).distance(o.extend(0.0))
+        self.on_ground().distance(o.on_ground())
     }
 
     /// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `self` and one of `rb` about `b`
@@ -88,9 +94,8 @@ impl Vec2 {
     /// the radii's sum (0x004EB365 to 0x004EB389). In when the sum is at most that square (`FCOMPP`, `TEST AH, 0x41`,
     /// `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
     pub fn within_radius(self, ra: f32, b: Self, rb: f32) -> bool {
-        let (dx, dy) = (self.x - b.x, self.y - b.y);
         let reach = ra + rb;
-        dy * dy + dx * dx <= reach * reach
+        self.distance_squared(b) <= reach * reach
     }
 }
 

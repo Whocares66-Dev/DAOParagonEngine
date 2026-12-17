@@ -124,7 +124,8 @@ impl WalkGrid {
 
     /// The cells the stamper visits for a stamp (0x00A469C0), each with what it writes there: the cells of the box
     /// about the point to the radius plus the ring's width, its corners and the point's own cell by `RowOfPoint` and
-    /// `ColumnOfPoint` ([`Self::point_cell`]). The point's own cell is the core whatever its distance (0x00A46B15);
+    /// `ColumnOfPoint` ([`paragon_pathfinding::grid::WalkGrid::point_cell`]). The point's own cell is the core whatever
+    /// its distance (0x00A46B15);
     /// another is the core where its middle is within r of the point or less than cell^2/2 past r^2 (0x00A46B7B,
     /// strict), given the kind for a hard stamp and a counter step for a soft one; one past it and within r + band is
     /// the ring, for a creature that is not a ghost. Placing and lifting walk the same cells. The box's cells off the

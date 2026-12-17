@@ -60,11 +60,7 @@ pub fn get_nearest_point_on_outline(outline: &[Vec3], point: Vec3) -> Vec3 {
         let (a, b) = (outline[i], outline[if i == n - 1 { 0 } else { i + 1 }]);
         let ap = point - a;
         let ab = b - a;
-        let [ax, ay, az] = ab.to_array().map(f64::from);
-        let [px, py, pz] = ap.to_array().map(f64::from);
-        let along = (ay * py + ax * px + az * pz) as f32;
-        let length = (ay * ay + ax * ax + az * az) as f32;
-        let t = along / length;
+        let t = ab.dot(ap) / ab.length_squared();
         let candidate = if t > 1.0 {
             a + ab
         } else if t < 0.0 {
@@ -135,8 +131,8 @@ impl Pannable {
         if mode == GameMode::Loading {
             return None;
         }
-        let reach = f64::from((region.at - listener).length()) - f64::from(max_distance);
-        if f64::from(region.radius) < reach {
+        let reach = (region.at - listener).length() - max_distance;
+        if region.radius < reach {
             return None;
         }
         if inside {
@@ -148,7 +144,7 @@ impl Pannable {
             return None;
         }
         let step = rand() % PANNABLE_JITTER_STEPS;
-        self.timer = (f64::from(step) * f64::from(PANNABLE_JITTER_STEP_S) - f64::from(PANNABLE_JITTER_OFFSET_S)) as f32;
+        self.timer = step as f32 * PANNABLE_JITTER_STEP_S - PANNABLE_JITTER_OFFSET_S;
         // 0x007C3070: `FLD 0.25; FCOMP moved; TEST AH,5; JP` places only for 0.25 < moved (a NaN move does not).
         let moved_enough = PANNABLE_MIN_MOVE < moved;
         if !moved_enough {

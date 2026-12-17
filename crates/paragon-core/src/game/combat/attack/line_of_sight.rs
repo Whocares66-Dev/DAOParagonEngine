@@ -169,7 +169,7 @@ pub fn ranged_sight_offset(game: &mut Game<'_>, creature: u32) -> f32 {
 
 /// A placeable's BaseType (`placeable_types.BaseType`, the byte +0x638) of a door, which blocks sight (the compare at
 /// 0x0067A676).
-pub const SIGHT_BLOCKING_DOOR: i32 = 1;
+pub const SIGHT_BLOCKING_DOOR: i32 = crate::world::objects::door::DOOR_BASE_TYPE;
 
 /// The other placeable BaseType that blocks sight (the compare at 0x0067A67A).
 pub const SIGHT_BLOCKING_BASE_TYPE: i32 = 8;
@@ -193,7 +193,7 @@ pub fn line_of_sight_passes(placeable_shape: bool, object_id: u32, blocks_sight:
 
 /// How near the unraised end a blocking hit lets the sight through anyway (the double 0.1 at 0x00AE7D70, `FCOMP` at
 /// 0x0067C6CC), metres.
-pub const RAISED_END_REACH: f64 = 0.1;
+pub const RAISED_END_REACH: f32 = 0.1;
 
 /// `CCArea::LineOfSightRaised` (0x0067C610): the sight `CCArea::LineOfSight` (0x0067C3F0) answers along the raised ray
 /// (`passes`), or seen anyway where the point that ray hit (`hit`) is strictly within [`RAISED_END_REACH`] of `end`,
@@ -202,7 +202,7 @@ pub const RAISED_END_REACH: f64 = 0.1;
 /// only where it blocks (0x0067C4DD); the zero the point starts as (0x0067C619) is measured only where `passes` already
 /// decides.
 pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
-    f64::from(hit.distance(end)) < RAISED_END_REACH || passes
+    hit.distance(end) < RAISED_END_REACH || passes
 }
 
 /// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the

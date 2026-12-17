@@ -68,8 +68,7 @@ pub enum Device {
     Mouse,
     /// 0x30000000: the axes (0 and 1, the held cursor's point).
     Axis,
-    /// 0x40000000: the gamepad's buttons (`InputCode::IsGamepadButton` 0x00880670), which no device Paragon reads
-    /// gives.
+    /// 0x40000000: the gamepad's buttons (`InputCode::IsGamepadButton` 0x00880670) and sticks.
     Gamepad,
 }
 
@@ -98,6 +97,10 @@ impl InputWord {
 
     pub const fn mouse(code: u16) -> Self {
         Self(MOUSE_DEVICE | code as u32)
+    }
+
+    pub const fn gamepad(code: u16) -> Self {
+        Self(GAMEPAD_DEVICE | code as u32)
     }
 
     pub const fn device(self) -> Option<Device> {

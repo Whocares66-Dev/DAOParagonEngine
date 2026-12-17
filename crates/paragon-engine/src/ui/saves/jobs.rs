@@ -1,16 +1,13 @@
 //! Save screen messages and execution of deferred save, load, and delete jobs.
 
-use super::catalog::{
-    Choose, choose_hero_and_refresh_saves, handle_message_refresh_heroes_for_import_message,
-    handle_message_refresh_heroes_message, hero_class_id, last_played, list_saves, loadable, playing_hero, refresh,
-    refresh_saves,
-};
+use super::catalog::{Choose, handle_message_refresh_heroes_for_import_message, last_played, party_listing, refresh};
 use super::into_game;
 use super::screens::close_screens;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::stem;
+use paragon_data::save::catalog::{heroes, loadable, save_listing};
 
 /// What a save or a load is asked to do; the exclusive system takes it, for both need the whole world.
 #[derive(Resource, Default)]
@@ -53,14 +50,12 @@ pub fn message(
             // SetMode (0x006D1A50, `SaveView::set_mode`): modes 1 and 2 choose the hero and list again, mode 0 empties
             // the list, another does nothing.
             let mut t = tree.lock();
-            let t = &mut *t;
-            let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
-            return t.saves.handle_message_set_save_load_mode_message(mode, hero, |saves| {
-                list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
-            });
+            let (hero, list) = party_listing(&t, world, install, talks);
+            return t.saves.handle_message_set_save_load_mode_message(mode, hero, list);
         }
         "SaveLoad.RefreshHeroes" => {
-            handle_message_refresh_heroes_message(tree, install, talks);
+            let heroes = heroes(install, talks, None);
+            return tree.lock().handle_message_refresh_heroes_message(heroes);
         }
         "SaveLoad.RefreshHeroesForImport" => {
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks);
@@ -69,8 +64,9 @@ pub fn message(
         "SaveLoad.SaveKeyFrame" => tree.lock().saving_key_frame = true,
         // 0x006D1790: the hero chosen, then its saves listed again (the hero list is not made again).
         "SaveLoad.SelectHero" => {
-            tree.lock()
-                .handle_message_select_hero_message(message, |t| refresh_saves(t, world, install, talks));
+            let mut t = tree.lock();
+            let list = save_listing(&t, world, install, talks);
+            return t.handle_message_select_hero_message(message, |t| list(&mut t.saves));
         }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it:
         // nothing while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen
@@ -84,7 +80,9 @@ pub fn message(
             let ask = paragon_core::save::ask::load_game_message(world, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
-                choose_hero_and_refresh_saves(tree, world, install, talks);
+                let mut t = tree.lock();
+                let (hero, list) = party_listing(&t, world, install, talks);
+                t.saves.choose_hero_and_refresh_saves(hero, list);
             }
             match ask.ask {
                 paragon_core::save::ask::LoadGameAsk::Nothing => return true,
@@ -156,15 +154,12 @@ pub fn message(
         // chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
         "SaveLoad.ResumeGame" => {
             let mut t = tree.lock();
-            let t = &mut *t;
-            let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
+            let (hero, list) = party_listing(&t, world, install, talks);
             let load = paragon_core::save::ask::resume_game(
                 world,
                 &mut t.saves,
                 hero,
-                |saves| {
-                    list_saves(saves, class_id, world.play_time(), install, talks);
-                }, // RefreshSaves 0x006D1160
+                list,
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
             );
@@ -220,53 +215,11 @@ pub fn run_jobs(
     }
 }
 
-/// Part of `GameModePregame::Enter` (0x0064CB50): the host's `UnloadModule` (0x005D6A50 at 0x0064CB9F,
-/// [`paragon_core::game_modes::game_mode_controller::FrameHost::pregame_unload`]), made inside the switch into mode 8
-/// whoever asked for it (the Escape menu's and creation's exits, the script's ShowStartMenu, a failed load): the
-/// screens closed (the GUI's unload), the game let go and the start menu's world made again
-/// ([`crate::save::savegame::loading::start_over`]), the front end back at the start menu. The pregame data's scene,
-/// credits and music flag are the mode's: kept in the tree for the start menu's enter (ui/credits.rs). Nothing at the
-/// start menu itself (front end 0), whose world holds no game.
-pub(crate) fn pregame_unload(world: &mut World) {
-    let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
-        return;
-    };
-    {
-        let mut t = tree.lock();
-        if t.front_end == 0 {
-            return;
-        }
-        let i = world.resource::<paragon_core::gui::Interface>();
-        info!(
-            "front end: the pregame mode unloads the game (credits music {}, scene {})",
-            i.end_credits_music, i.pregame.scene
-        );
-        t.end_credits = i.end_credits_music;
-        t.pregame_scene = paragon_core::gui::full_screen::Screen::of_id(i.pregame.scene);
-        t.pregame_credits_module = i.pregame.credits_module.clone();
-    }
-    close_screens(world);
-    match crate::save::savegame::loading::start_over(world) {
-        Ok(()) => {
-            let mut t = tree.lock();
-            t.front_end = 0;
-            t.saves.hero.clear();
-            t.saves.hero_name = None;
-            info!("front end: back to the start menu");
-        }
-        Err(e) => error!("{e}"),
-    }
-    if world.contains_resource::<crate::ui::stage::Stage>() {
-        let stage = crate::ui::stage::Stage::from_world(world);
-        world.insert_resource(stage);
-    }
-}
-
 /// Full-world transitions and catalog refreshes requested by [`run_jobs`].
 fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     if back {
         // `ExitToStartMenuMessage`'s handlers call `ReturnToStartMenu` (0x005DD310) and nothing else: the pregame mode
-        // it files unloads the game as it is entered ([`pregame_unload`]), after the old mode has left.
+        // it files unloads the game through FrameHost::pregame_unload after the old mode has left.
         rules::rules_mut(world).return_to_start_menu(false);
     }
     if let Some(load) = job.delete {

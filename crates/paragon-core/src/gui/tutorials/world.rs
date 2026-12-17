@@ -18,12 +18,12 @@ impl World {
     /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial
     /// control (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. With
     /// no module (`GetModule` 0x005D4FC0 null, the jump at 0x0072E140) the flag is left as it was. The control's own
-    /// null test (0x0072E14D) is left: the control here is a value of the world's interface, always there. The host's:
-    /// the HUD's hide (the menu's +0xB8, slot +0x74, 0x0072E179), done with or without a module, and the scene's own
-    /// show (`GUIScene::OnShow`, 0x0072E17E).
+    /// null test (0x0072E14D) is left: the control here is a value of the world's interface, always there.
+    /// The menu always hides the HUD (slot +0x74 at 0x0072E179), even without a module.
     pub fn gui_main_menu_on_show(&mut self) {
         if self.get(self.module()).is_some() {
             self.interface_mut().tutorials.enabled = false;
         }
+        self.interface_mut().hide_hud();
     }
 }

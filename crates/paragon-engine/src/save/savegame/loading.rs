@@ -540,7 +540,7 @@ pub(crate) fn teardown_and_level_from_save(
     area: Area,
     grade: Option<crate::render::grade::AreaGrade>,
     level_assets: Option<crate::world::level::layout::PreparsedLevel>,
-) -> Result<(), String> {
+) -> Result<(), (i32, String)> {
     use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
 
     let install = world.resource::<Install>().0.clone();
@@ -549,13 +549,19 @@ pub(crate) fn teardown_and_level_from_save(
     // behind its opening cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's
     // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode
     // was entered (`GameModeController::SwitchMode` 0x00641D30), so a line's cut is all that can remain.
-    teardown_session(world, "load");
     let now = world.resource::<Time>().elapsed_secs_f64();
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let game = &world.resource::<GameDir>().0;
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
     let profile = crate::save::profile::profile_file_in(world);
     let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &profile);
+    // A failed player load (UpdateGameLoad 0x006C76F0, step 0xB) must reach the running controller and
+    // the load tracker. Never install the incomplete world or advance it to the area-list step.
+    let code = script.interface().loading_error;
+    if code != 0 {
+        return Err((code, format!("failed to restore the hero of {}", loaded.name)));
+    }
+    teardown_session(world, "load");
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // Step 0xD (`LoadPhase::AreaList`, 0x006C7F9F): ensure interruptible is clear as area loading begins.
@@ -564,10 +570,7 @@ pub(crate) fn teardown_and_level_from_save(
     // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
     clear_area_list(world);
-    world.insert_resource(ModuleLoaded {
-        sent: false,
-        held: false,
-    });
+    world.insert_resource(ModuleLoaded::RESTORED);
     let h_pos = save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
     let h_ori = save
         .hero
@@ -595,9 +598,12 @@ pub(crate) fn teardown_and_level_from_save(
     if let Some(level_assets) = level_assets {
         world.insert_resource(level_assets);
     }
-    let result = world
-        .run_system_cached(crate::world::level::spawn_level)
-        .map_err(|e| format!("load: level: {e}"));
+    let result = world.run_system_cached(crate::world::level::spawn_level).map_err(|e| {
+        (
+            paragon_core::gui::mode_effects::FAIL_LOAD_AREA,
+            format!("load: level: {e}"),
+        )
+    });
     world.remove_resource::<crate::world::level::layout::PreparsedLevel>();
     result
 }

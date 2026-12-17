@@ -5,8 +5,7 @@ pub const MS_PER_SECOND: f32 = 1000.0;
 
 /// The double at 0x00AE7118, by which the engine makes seconds of milliseconds: its bytes are 0x3F50624DE0000000, the
 /// float 0.001 widened.
-/// `f64` for now only because paragon-core, -audio and -pathfinding still read it as one; math reads it `as f32`.
-pub const SECONDS_PER_MS: f64 = 0.001_f32 as f64;
+pub const SECONDS_PER_MS: f32 = 0.001;
 
 /// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's:
 /// the double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3, then `ftol` at 0x006BB8B9 (truncated toward zero). The
@@ -21,7 +20,7 @@ pub fn ms_of(secs: f32) -> f32 {
 /// (`FILD` the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at
 /// 0x006AB6A3: the milliseconds times [`SECONDS_PER_MS`].
 pub fn secs_of_ms(ms: f32) -> f32 {
-    ms * SECONDS_PER_MS as f32
+    ms * SECONDS_PER_MS
 }
 
 /// Sentinel returned by `GetNodeLengthByName` (0x00A5EE50) when a named animation row is not in any tree (`-1000` ms).

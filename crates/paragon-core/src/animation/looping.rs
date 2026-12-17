@@ -40,6 +40,12 @@ pub fn body_animation_loops(data: &dyn Data, trees: Option<&trees::TreeSet>, row
     is_animation_looping(data, row, trees.and_then(|t| data.clip_loops(t, row)))
 }
 
+/// CCObject::SetNextAnimation (0x006956D0) accepts only a looping row.
+/// A rejected request leaves the animation base's previous next row alone.
+pub(crate) fn next_animation(row: i32, loops: impl FnOnce(i32) -> bool) -> Option<i32> {
+    loops(row).then_some(row)
+}
+
 /// The state of an animation row (`GdaTables::GetAnimState`, anim_base's `State`), and a row's looping and
 /// TransitionTo, as the transition walks below read them.
 pub struct StateRows<'a> {

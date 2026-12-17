@@ -187,18 +187,20 @@ fn create_reads_its_template_and_spawns() {
     let area = area_with(&mut world);
     let waiting = world.queue_len();
     let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
-    // CCCreature::LoadTemplate (0x006A27B0) keeps the template name for GetResRef (0x006594E0).
+    // CREATEOBJECT (0x00669550) passes the whole resource to LoadTemplate (0x006A27B0).
+    // GetResRef (0x006594E0) reads it with the extension, as ToCString (0x00A29F40) left it.
     let answer = call(
         &mut world,
         demon,
         crate::scripting::commands::names::GET_RES_REF,
         &[O(demon)],
     );
-    assert_eq!(answer, [Value::String("bhm600cr_demon".into())]);
+    assert_eq!(answer, [Value::String("bhm600cr_demon.utc".into())]);
     let o = world.get(demon).unwrap();
     assert_eq!(o.kind, ObjectType::Creature);
     let s = world.script_state(demon).unwrap();
-    assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
+    assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon.utc"));
+    assert_eq!(world.creature_data(demon).first_appearance, Some(27));
     assert_eq!(
         (
             s.script.as_str(),

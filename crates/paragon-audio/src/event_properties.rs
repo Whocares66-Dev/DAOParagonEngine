@@ -46,7 +46,7 @@ fn decibel_factor(db: f32) -> Option<f32> {
 /// quotient stored as a float), rounded to a float (pow 0x008E8C50); a gain at or below the float 0.001 (0x00AE7110,
 /// `TEST AH,0x41`) is 0, one above 1 (`FLD1; FCOM; TEST AH,5`) is 1. NaN fails both tests and comes back as it is.
 pub fn decibels_to_gain(db: f32) -> f32 {
-    let exponent = (f64::from(db) / DECIBELS_PER_DECADE) as f32;
+    let exponent = db / DECIBELS_PER_DECADE;
     let gain = DECIBEL_BASE.powf(f64::from(exponent)) as f32;
     if gain <= SILENT_FACTOR {
         0.0
@@ -61,7 +61,7 @@ pub fn decibels_to_gain(db: f32) -> f32 {
 const DECIBEL_BASE: f64 = 10.0;
 
 /// The double 20 at 0x00AFEBA8 a decibel value is divided by (`FDIV double`, 0x007C25D5 and 0x007C2684).
-const DECIBELS_PER_DECADE: f64 = 20.0;
+const DECIBELS_PER_DECADE: f32 = 20.0;
 
 /// The float 0.001 at 0x00AE7110: a decibel factor not above it becomes 0 (0x007C25FA and 0x007C26A9).
 const SILENT_FACTOR: f32 = 0.001;
@@ -309,7 +309,7 @@ mod tests {
         }
     }
 
-    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles. 0x005B6149: a gain
+    /// 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 stored as a float. 0x005B6149: a gain
     /// at or below the float 0.001 (0x00AE7110) is 0, so -60 dB and quieter are silent. 0x005B615D: a gain above 1 is
     /// 1, so a positive dB never amplifies. 0x005B614C, 0x005B6166: NaN is unordered, fails both tests and comes back.
     #[test]

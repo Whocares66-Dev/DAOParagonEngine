@@ -42,7 +42,7 @@ pub(crate) fn spot_of(
     g.melee_ring_spot(
         Some(patch),
         PLACE.extend(0.0),
-        facing,
+        facing.extend(0.0),
         user.extend(dz),
         ring,
         sees,

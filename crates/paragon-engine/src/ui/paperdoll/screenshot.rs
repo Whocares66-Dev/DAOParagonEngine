@@ -9,7 +9,7 @@ use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use paragon_core::app::screenshot::Request;
+use paragon_core::app::screenshot::{Queue, Request, Save};
 use paragon_core::gui::paperdoll::{
     CHAR_GEN_SCREENSHOT_CLEAR_COLOR, CHAR_GEN_SCREENSHOT_KEEPS_ALPHA, CHAR_GEN_SCREENSHOT_SIZE,
 };
@@ -54,19 +54,24 @@ struct ScreenshotCopy {
 }
 
 impl CharGenScreenshot {
-    /// `Renderer::SaveQueuedScreenshots` (0x0045A500) of the screenshot paperdoll's renderer, as
-    /// `UpdateCharacterPortrait` has it write the request it queues (0x007B2D22): the renderer's own surface written
-    /// as it stands, here the target read back and encoded once the read is done. False with no target made.
+    /// The chargen renderer flushes its single request immediately. Its target is a padded RGBA texture,
+    /// so the surface write needs a raw GPU readback rather than another camera draw.
     pub(crate) fn save(&self, commands: &mut Commands, request: Request) -> bool {
-        let Some(made) = &self.made else {
-            return false;
-        };
-        commands.spawn(ReadbackOnce::texture(made.image.clone())).observe(
-            move |event: On<ReadbackComplete>, mut commands: Commands| {
-                write_surface(&event.data, &request.path);
-                commands.entity(event.entity).try_despawn();
-            },
-        );
+        let mut queue = Queue::default();
+        queue.queue_screenshot(request);
+        let image = self.made.as_ref().map(|made| &made.image);
+        for save in queue.save_queued_screenshots(image) {
+            // A missing paperdoll cannot substitute a screenshot of the game window.
+            let Save::Surface(surface, request) = save else {
+                return false;
+            };
+            commands.spawn(ReadbackOnce::texture(surface)).observe(
+                move |event: On<ReadbackComplete>, mut commands: Commands| {
+                    write_surface(&event.data, &request.path);
+                    commands.entity(event.entity).try_despawn();
+                },
+            );
+        }
         true
     }
 }
@@ -121,7 +126,7 @@ fn write_surface(padded: &[u8], path: &std::path::Path) {
     }
 }
 
-/// `GUIPaperdoll::UpdateCharGenScreenshot` (0x007C0190) in the app. Its callers are the creation screen's first
+/// Render the screenshot paperdoll returned by core (0x007C0190). Its callers are the first
 /// appearance scene (0x00739D20) and the two commands that make the paper creature's figure and make it again
 /// (`CommandCreateCreature::Execute` 0x007C0BF0, `CommandApplyMorph::Execute` 0x007C1390): here it runs once each
 /// figure the stage makes is drawn. Core makes the screenshot paperdoll and puts its draw flag up; the app then
@@ -196,37 +201,35 @@ pub(crate) fn char_gen_screenshot(
     });
     if let Some(figure) = drawn
         && screenshot.figure != Some(figure)
+        && let Some(held) = stage.update_char_gen_screenshot(true, &mut screenshot.index, || random.crt_rand())
     {
+        let doll = &held.doll;
         let screenshot = &mut *screenshot;
         screenshot.figure = Some(figure);
         let root = figure.0;
-        if stage.update_char_gen_screenshot(true, &mut screenshot.index, || random.crt_rand())
-            && let Some(doll) = stage.screenshot.as_ref().map(|s| &s.doll)
-        {
-            if let Some(old) = screenshot.copy.take() {
-                commands.entity(old.entity).try_despawn();
-            }
-            let entity = copy_of(&mut commands, root, &locals);
-            let scale = locals.get(root).map_or(Vec3::ONE, |t| t.scale);
-            commands.entity(entity).insert((
-                Transform {
-                    translation: SCREENSHOT_SCENE + doll.position.glam(),
-                    rotation: doll.orientation.glam(),
-                    scale,
-                },
-                RenderLayers::layer(SCREENSHOT_LAYER),
-            ));
-            screenshot.copy = Some(ScreenshotCopy {
-                source: root,
-                entity,
-                dressed: false,
-                materials: Vec::new(),
-                frames: 0,
-                quiet: 0,
-            });
-            // The copy's entities are there from the next frame.
-            return;
+        if let Some(old) = screenshot.copy.take() {
+            commands.entity(old.entity).try_despawn();
         }
+        let entity = copy_of(&mut commands, root, &locals);
+        let scale = locals.get(root).map_or(Vec3::ONE, |t| t.scale);
+        commands.entity(entity).insert((
+            Transform {
+                translation: SCREENSHOT_SCENE + doll.position.glam(),
+                rotation: doll.orientation.glam(),
+                scale,
+            },
+            RenderLayers::layer(SCREENSHOT_LAYER),
+        ));
+        screenshot.copy = Some(ScreenshotCopy {
+            source: root,
+            entity,
+            dressed: false,
+            materials: Vec::new(),
+            frames: 0,
+            quiet: 0,
+        });
+        // The copy's entities are there from the next frame.
+        return;
     }
     let Some(held) = stage.screenshot.as_ref() else {
         return;

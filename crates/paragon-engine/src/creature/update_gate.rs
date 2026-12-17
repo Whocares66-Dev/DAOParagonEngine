@@ -173,7 +173,7 @@ pub(crate) fn gate(
     // Stores remain pending while required resources are absent, just as the old query state did.
     let last_run = previous.replace(ticks.this_run()).unwrap_or(ticks.last_run());
     // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-    let dt = secs_of_ms(f.client.timer.update(f.clock.world_timer()) as f32);
+    let dt = secs_of_ms(f.client.timer.update(f.clock.world_timer()));
     // The clocks' byte (0x0064A2E9: a pause or a cut's hold): `UpdateObjectsPaused` (0x0064A100) and return, no
     // object's slot 0x160 (`CCCreature::AIUpdate` 0x006BD4D0), so no throttle's turn either.
     let held = f.clock.world_clocks_stopped();

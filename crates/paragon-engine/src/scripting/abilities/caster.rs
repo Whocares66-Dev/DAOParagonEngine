@@ -46,19 +46,17 @@ impl Caster<'_> {
     /// trees set to match, where the combat flag +0xB29 is not already the wanted state (0x007A509F, once
     /// `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
     /// 0x007A50CC, [`paragon_core::game::performing::as_asked_trees`]).
-    pub(super) fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, combat_state, has_weapon_set) = world.creature(object).map_or(
-            (drawn, paragon_core::game::combat::combat_data::CombatState::Out, false),
-            |o| {
-                (
-                    o.combat.weapons_drawn(),
-                    o.combat.state(),
-                    // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`.
-                    o.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None,
-                )
-            },
-        );
-        if was == drawn {
+    pub(super) fn full_stance(
+        &mut self,
+        world: &mut World,
+        data: &dyn paragon_core::world::game::Data,
+        object: u32,
+        drawn: bool,
+        now: f32,
+    ) -> Option<f32> {
+        let combat = &world.creature(object)?.combat;
+        if combat.weapons_drawn() == drawn {
+            let has_weapon_set = combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None;
             // 0x007A509F, 0x007A50CC: weapons as asked leave the trees alone where the combat flag already is
             // (`stance_wanted`) or the creature has a weapon set record, else the combat trees follow.
             if let Some(performer) = self.performer.as_deref_mut()
@@ -69,30 +67,8 @@ impl Caster<'_> {
             }
             return None;
         }
-        let overlay = self
-            .performer
-            .as_ref()
-            .and_then(|p| p.upper.and(p.drawing.map(|d| d.1)));
-        if paragon_core::game::performing::stance_already(drawn, was, overlay) {
-            return None;
-        }
-        if let (Some(performer), Some(player), Some(transitions), Some(rows)) = (
-            self.performer.as_deref_mut(),
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) {
-            return play_stance(
-                world,
-                performer,
-                player,
-                transitions,
-                rows,
-                object,
-                drawn,
-                combat_state,
-                now,
-            );
+        if let Some(performer) = self.performer.as_deref_mut() {
+            return play_stance(world, data, performer, object, drawn, now);
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat

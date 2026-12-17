@@ -148,6 +148,50 @@ fn the_runner_calls_the_lists_front_for_the_steps_time() {
     }
 }
 
+/// RunCurrentCommand (0x0073CB60) spends start delay independently of elapsed time.
+#[test]
+fn a_loaded_delay_ages_before_its_handler_runs_and_survives_a_resave() {
+    use crate::game::carry_out::sub_actions::loaded;
+    use crate::game::commands::{SUBACTION_WAIT, Subaction};
+    let command = CommandData {
+        kind: WAIT,
+        ..Default::default()
+    };
+    let record = Subaction {
+        kind: SUBACTION_WAIT,
+        delay_ms: 150,
+        elapsed_ms: 25,
+        length_ms: 500,
+        last_ms: 15,
+        ..Default::default()
+    };
+    let mut s = scripted(loaded(&command, vec![record]), vec![Answer::GoingOn]);
+    let object = s.object;
+    run_current_command(&mut s, object, 50);
+    assert!(s.ran.is_empty());
+    let saved = s.world.orders(object).unwrap().sub_actions.saved(&command);
+    assert_eq!(
+        (saved[0].delay_ms, saved[0].elapsed_ms, saved[0].last_ms),
+        (100, 25, 15)
+    );
+    run_current_command(&mut s, object, 125);
+    assert_eq!(s.ran, [(SUBACTION_WAIT, 50)]);
+}
+
+#[test]
+fn queued_delays_age_while_the_front_step_is_running() {
+    let mut later = wait_step(500, 500);
+    later.record.delay_ms = 120;
+    let mut s = scripted(
+        vec![nearly_out(350), later],
+        vec![Answer::GoingOn, Answer::Done, Answer::GoingOn],
+    );
+    let object = s.object;
+    run_current_command(&mut s, object, 100);
+    run_current_command(&mut s, object, 100);
+    assert_eq!(s.ran, [(36, 450), (36, 500), (36, 50)]);
+}
+
 /// If a command is cleared while one of its sub-actions runs, then the runner shall immediately stop, the command ended
 /// once by the clear, and call nothing more of its list. [RunCurrentCommand 0x0073CB60 at 0x0073CC4B..0x0073CC5A;
 /// ReleaseSubActions 0x00745B10]
@@ -181,7 +225,7 @@ fn a_command_cleared_under_a_run_ends_once_and_the_runner_stops() {
 fn a_soft_clear_reads_the_running_sub_action_or_else_the_front() {
     let mut running = SubActionList::of(vec![draw_step(), wait_step(0, 0)]);
     assert!(
-        running.take_front().is_some_and(|e| e.uninterruptible),
+        running.take_ready(&mut 0, 1).is_some_and(|(_, e)| e.uninterruptible),
         "the draw is running"
     );
     #[rustfmt::skip]

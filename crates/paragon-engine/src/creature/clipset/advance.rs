@@ -83,7 +83,15 @@ pub fn advance(
             });
             continue;
         }
-        advance_set(entity, &mut set, &mut frame.rows, &mut player, kinds, dt);
+        advance_set(
+            entity,
+            &mut set,
+            &mut frame.rows,
+            &mut player,
+            kinds,
+            dt,
+            frame.random.as_deref_mut(),
+        );
     }
 }
 
@@ -98,6 +106,7 @@ fn finish_done(In((entity, dt)): In<(Entity, f32)>, mut frame: super::Advancing)
             &mut player,
             performer.map_or(&*frame.plain, |p| &p.kinds),
             dt,
+            frame.random.as_deref_mut(),
         );
     }
 }
@@ -107,6 +116,7 @@ fn finish_done(In((entity, dt)): In<(Entity, f32)>, mut frame: super::Advancing)
 #[derive(SystemParam)]
 pub struct Advancing<'w, 's> {
     time: Res<'w, Time>,
+    random: Option<ResMut<'w, paragon_core::random::Randoms>>,
     plain: Local<'s, ClipKinds>,
     rows: RowsMut<'w, 's>,
     sets: Query<
@@ -133,12 +143,13 @@ fn advance_set(
     player: &mut Mut<'_, AnimationPlayer>,
     kinds: &ClipKinds,
     dt: f32,
+    random: Option<&mut paragon_core::random::Randoms>,
 ) {
     if !set.next.is_empty()
         && set.done(player)
         && let Some(mut body_rows) = rows.of_mut(entity)
     {
-        set.play_next(&mut body_rows, player);
+        set.play_next(&mut body_rows, player, random);
     }
     advance_weights_mut(set, player, kinds, dt);
     if !set.shares.is_empty() {

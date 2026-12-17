@@ -1,19 +1,16 @@
 //! `EC::Cutscene::Actor`'s look-at realign: `RealignOrientation` and the head-tracking flags.
 
 /// `Actor::HasRealignContAt` (0x007D0A50), for one action: whether a head-tracking action with RealignCont (+0x31) holds
-/// the time, from `start <= time + 1e-4` to `time - 1e-4 <= stop`. The sums are the x87's, in double with the double 1e-4
-/// ([`SEEK_NEAR`]) and never rounded to a float (`FCOMPP` at 0x007D0AEF, the stop's at 0x007D0AFF). The step's
-/// crossing (step/timeline.rs) walks the actor's actions with it, as `HasHeadtrackingAction` (0x007D09C0) and
-/// `HasRealignContAt` walk them.
-pub(super) fn is_realign_cont_at(realign: bool, start: f32, stop: f32, time: f64) -> bool {
-    realign && f64::from(start) <= time + SEEK_NEAR && time - SEEK_NEAR <= f64::from(stop) // 0x007D0AEF
+/// the time, from `start <= time + 1e-4` to `time - 1e-4 <= stop`. The comparisons match Actor::Advance.
+pub(super) fn is_realign_cont_at(realign: bool, start: f32, stop: f32, time: f32) -> bool {
+    realign && super::actor::live(start, stop, time)
 }
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687,
 /// 0x007D86D0), the margin a step's own time must clear past its last other time to be added
 /// (`CutscenePlayer::CollectStepTimes` 0x007DA1B7), and an action's liveness margin either side of its interval
 /// (`Actor::Advance` 0x007DA388 and 0x007DA3C8, [`live`](crate::conversation::cutscene::actor::live)).
-pub const SEEK_NEAR: f64 = 1e-4;
+pub const SEEK_NEAR: f32 = 1e-4;
 
 /// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the
 /// exe's image, read by `FLD` at 0x007D095B and written by nothing in the exe).
@@ -21,12 +18,12 @@ pub const REALIGN_LIMIT_DEGREES: f32 = 10.0;
 
 /// The double 0.5 at 0x00AE70F8 the limit is multiplied by (`FMUL` at 0x007D0967), a quaternion's dot being the cosine
 /// of half the angle between two turns.
-pub const REALIGN_HALF: f64 = 0.5;
+pub const REALIGN_HALF: f32 = 0.5;
 
 /// The cosine `RealignOrientation` compares the offsets' dot with (0x007D095B to 0x007D0974): the limit times the
 /// degrees' double at 0x00AF14C0 (0x007D0961, [`crate::math::angle::RADIANS_PER_DEGREE`]) times 0.5, `_CIcos` of it.
 pub fn realign_cos_limit() -> f32 {
-    let angle = (f64::from(REALIGN_LIMIT_DEGREES) * crate::math::angle::RADIANS_PER_DEGREE * REALIGN_HALF) as f32;
+    let angle = REALIGN_LIMIT_DEGREES * crate::math::angle::RADIANS_PER_DEGREE * REALIGN_HALF;
     f64::from(angle).cos() as f32
 }
 
@@ -118,7 +115,9 @@ impl Realign {
         if !has_look_at {
             return Crossed::default();
         }
-        let reset_to_neutral = pose.is_none() && previous_pose.is_some() && f64::from(time) < SEEK_NEAR;
+        // The nearest float to 1e-4 is below the double used in both strict comparisons.
+        let at_start = time <= SEEK_NEAR;
+        let reset_to_neutral = pose.is_none() && previous_pose.is_some() && at_start;
         if reset_to_neutral {
             self.update();
         }
@@ -128,7 +127,7 @@ impl Realign {
                 realign: false,
             };
         }
-        if f64::from(time) < SEEK_NEAR {
+        if at_start {
             self.offset = true;
             self.start = true;
         }
@@ -386,13 +385,13 @@ mod tests {
         );
     }
 
-    /// HasRealignContAt (0x007D0A50) compares both edges in double precision with a margin of 1e-4.
+    /// HasRealignContAt (0x007D0A50) compares both edges with a margin of 1e-4.
     #[test]
     fn realign_cont_requires_the_flag_and_an_inclusive_window() {
         let under = 1e-4_f32;
         let over = under.next_up();
         for (enabled, start, stop, time, expected) in [
-            (true, 1.0001, 2.0, 1.0, false),
+            (true, 1.0001, 2.0, 1.0, true),
             (false, 1.0, 2.0, 1.5, false),
             (true, 1.0, 2.0, 1.5, true),
             (true, 1.0, 2.0, 1.0, true),
@@ -406,7 +405,7 @@ mod tests {
             (true, -1.0, 0.0, over, false),
         ] {
             assert_eq!(
-                is_realign_cont_at(enabled, start, stop, f64::from(time)),
+                is_realign_cont_at(enabled, start, stop, time),
                 expected,
                 "{enabled} {start}..{stop} at {time}"
             );

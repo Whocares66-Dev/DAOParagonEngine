@@ -71,6 +71,8 @@ pub enum List {
     StoreBackpack,
     /// `Client.ModuleInfoList`: non-base modules and enabled Type 2 add-in campaigns.
     ModuleInfoList,
+    /// The creation screen's pre-release characters.
+    SeededCharacters,
     /// `Conversation.Responses`.
     Responses,
     /// The roots filed for the object a screen is open on: `Container` (`RegisterToken` in
@@ -336,6 +338,7 @@ impl Tree {
                         ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
                         ("GUIStore", "StoreView") => Some(List::StoreItems),
                         ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
+                        ("Paperdoll", "SeededCharacters") => Some(List::SeededCharacters),
                         ("Client", "ModuleInfoList") => Some(List::ModuleInfoList),
                         ("Conversation", "Responses") => Some(List::Responses),
                         _ => None,

@@ -48,9 +48,8 @@ use crate::game::commands::interact::Step;
 use crate::game::commands::interact::Turn;
 use crate::game::effects::animation::object_animation_loops;
 use crate::game::sync::ClipRequest;
-use crate::game::sync::Placement;
 use crate::game::sync::compute_clip_placement;
-use crate::game::sync::placed_clip_fades;
+use crate::game::sync::play_clip_timed;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -89,7 +88,7 @@ pub(in crate::game::carry_out) fn interact_start(
     steps
 }
 
-/// One run of the sync animation (sub-action 53, `CSSubActionHandler::InteractWithObject` 0x007A6EA0). The partner is
+/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0), sub-action 53. The partner is
 /// looked up on every run: gone, the command fails with TARGET_DESTROYED (0x007A6EED). The first run takes the
 /// controller out of the way (interaction count 0, +0x778; +0x420, manual placement: [`interact::controller_off`]).
 /// Then the phase sequence says what this run does ([`interact::Interaction::step`], on the interaction, pose, loops
@@ -102,10 +101,10 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
     };
     let (id, pose, loops, play_exit) = interact::asks(command);
     let initiator = command.flag(interact::FLAG_INITIATOR);
-    let partner_is_creature = match interact::interact_with_object_partner(cx.game.world, st.partner) {
-        Ok(creature) => creature,
-        Err(status) => return Answer::Failed(status),
+    let Some(partner) = cx.game.world.get(st.partner) else {
+        return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
+    let partner_is_creature = partner.kind == crate::world::state::object::ObjectType::Creature;
     if !std::mem::replace(&mut st.playing, true) {
         interact::controller_off(cx.game.world, object);
     }
@@ -161,40 +160,19 @@ fn play_phase<N>(
         host.playing_row(cx.game.world),
     )?;
     let row = clips.row;
-    let looping = object_animation_loops(cx.game.world, data, object, row);
-    let length = host.played_clip_seconds(cx.game.world, row);
-    let step_length = if looping {
-        length.unwrap_or(0.0)
+    // InteractWithObject (0x007A6EA0) times a loop by AnimationLength, even before the drawing has loaded it.
+    // Its visual replacement, if any, cannot set the duration of the command.
+    let seconds = if object_animation_loops(cx.game.world, data, object, row) {
+        host.clip_seconds(cx.game.world, row).unwrap_or(0.0) * loops as f32
     } else {
         host.step_seconds(cx.game.world, object, row)
     };
-    st.ends = now + interact::phase_seconds(looping, length.unwrap_or(0.0), step_length, loops);
-    if let (Some(length), Some(own)) = (length, clips.own) {
-        let placement = own
-            .placed
-            .then_some(ClipRequest::new(st.partner, own.initiator, table, id))
-            .and_then(|r| compute_clip_placement(cx.game.world, data, object, &r));
-        // `PlayClipWithPlacement` (0x007A6C10): `Play(row, 1.0, -2.0, 1)`, or placed `PlayClipTimed` (0x007A4D50)'s
-        // `Play(row, 1.0, rate, resetSyncRate)`, the placement's byte the constructor leaves 0 (0x007A23F0) and only
-        // `PlayClipOnce` (0x007A5E80) sets: a placed interaction keeps its pair.
-        let blend = placed_blend(placement.as_ref()).code();
-        crate::animation::play::played(cx.game.world, cx.game.tables, object, row, 1.0, blend, !own.placed);
-        if let Some(placement) = placement {
-            host.clip_placed(cx.game.world, row, length, placement);
-        }
+    st.ends = now + seconds.max(0.0);
+    if let Some(own) = clips.own {
+        play_clip_with_placement(cx.game.world, data, object, st.partner, table, id, own);
     }
     if let Some(other) = clips.partner {
-        let placement = other
-            .placed
-            .then_some(ClipRequest::new(object, other.initiator, table, id))
-            .and_then(|r| compute_clip_placement(cx.game.world, data, st.partner, &r));
-        host.play_on_partner(
-            st.partner,
-            other.row,
-            placed_blend(placement.as_ref()),
-            object_animation_loops(cx.game.world, data, st.partner, other.row),
-            placement,
-        );
+        play_clip_with_placement(cx.game.world, data, st.partner, object, table, id, other);
     }
     host.say(format!(
         "{now:.2} s: object {object} interacts: phase {phase}, animation {row}, {:.2} s",
@@ -203,14 +181,22 @@ fn play_phase<N>(
     Ok(())
 }
 
-/// The blend `PlayClipWithPlacement` (0x007A6C10) plays a phase's clip at. A placed clip goes through `PlayClipTimed`
-/// (0x007A4D50), which fades it in at 3.0 where its placement's share reaches a hundredth and shows it at once below
-/// that (0x007A4D83, [`placed_clip_fades`]); a clip not placed is played plain with the code -2.0, a fade over a fifth
-/// of its length.
-fn placed_blend(placement: Option<&Placement>) -> Blend {
-    match placement {
-        Some(p) if placed_clip_fades(p) => Blend::TRANSITION,
-        Some(_) => Blend::Instant,
-        None => Blend::ExitClip,
+/// CSSubActionHandler::PlayClipWithPlacement (0x007A6C10). Each side uses its own step length, including when
+/// the command runs on the other creature. Only the plain play releases the sync pair.
+fn play_clip_with_placement(
+    world: &mut World,
+    data: &dyn Data,
+    actor: u32,
+    partner: u32,
+    table: i32,
+    id: i32,
+    clip: interact::PhaseClip,
+) {
+    if clip.placed {
+        let request = ClipRequest::new(partner, clip.initiator, table, id);
+        let placement = compute_clip_placement(world, data, actor, &request);
+        play_clip_timed(world, data, actor, clip.row, placement.into());
+    } else {
+        crate::animation::play::played(world, data, actor, clip.row, 1.0, Blend::ExitClip.code(), true);
     }
 }

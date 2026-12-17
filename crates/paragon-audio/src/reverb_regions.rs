@@ -167,11 +167,17 @@ impl AreaReverb {
         &self.stack
     }
 
-    /// `CCArea::SetCurrent` (0x006880E0): the player's three reverbs take the area's presets (`SetReverbPresets`), then
+    /// Part of `CCArea::SetCurrent` (0x006880E0): the player's three reverbs take the area's presets (`SetReverbPresets`), then
     /// the listener the area's own at once (`ApplyReverbPreset(0)` 0x0067A080), the regions not looked at.
     pub fn make_current(&self, groups: &mut ReverbGroups) {
         groups.set_reverb_presets(&self.presets);
-        groups.set_reverb(&self.own, 0.0);
+        self.apply_reverb_preset(groups, 0.0);
+    }
+
+    /// `CCArea::ApplyReverbPreset` (0x0067A080) applies the area's own preset on entry and
+    /// when the listener leaves the last active region.
+    fn apply_reverb_preset(&self, groups: &mut ReverbGroups, fade: f32) {
+        groups.set_reverb(&self.own, fade);
     }
 
     /// `CCArea::UpdateTriggersAtListener` (0x00682020) with the listener's place: the regions newly holding it are
@@ -218,8 +224,11 @@ impl AreaReverb {
     /// stack gives its preset, else the area's own (`ApplyReverbPreset(-1)`), cross-faded in.
     fn leave(&mut self, id: u32, groups: &mut ReverbGroups) {
         self.stack.retain(|&r| r != id);
-        let preset = self.stack.last().map_or(self.own.as_str(), |&id| self.preset_of(id));
-        groups.set_reverb(preset, CROSS_FADE);
+        if let Some(&id) = self.stack.last() {
+            groups.set_reverb(self.preset_of(id), CROSS_FADE);
+        } else {
+            self.apply_reverb_preset(groups, CROSS_FADE);
+        }
     }
 
     fn preset_of(&self, id: u32) -> &str {

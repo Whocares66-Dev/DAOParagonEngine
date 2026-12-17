@@ -83,10 +83,10 @@ pub fn update_runs(tree: &Tree) -> bool {
 /// The degrees a turn button turns the figure in a frame of `frame_ms` milliseconds (the graphics' +0x48, a double the
 /// handler stores as a float, 0x007B231C): `HandleMessage_RotatePaperdollLeftMessage` (0x007B2310) multiplies it by the
 /// speed [`TURN_SPEED`] (+0x11C, `FMUL float` at 0x007B2327) and by the double 0.001 at 0x00AE7118 ([`SECONDS_PER_MS`],
-/// `FMUL double` at 0x007B233A) on the x87 stack, rounded to a float once (`FSTP float` at 0x007B2340). `Right`
+/// `FMUL double` at 0x007B233A) on the single-precision x87 stack (`FSTP float` at 0x007B2340). `Right`
 /// (0x007B23A0) negates the time first (`FCHS` at 0x007B23B7): its turn is this of the negated time.
 fn button_turn(frame_ms: f32) -> f32 {
-    (f64::from(frame_ms) * f64::from(TURN_SPEED) * SECONDS_PER_MS) as f32
+    frame_ms * TURN_SPEED * SECONDS_PER_MS
 }
 
 /// The wait to a twitch from a draw of the C runtime's `rand`: the draw modulo [`TWITCH_WAIT_SPAN`], whole seconds, and
@@ -112,13 +112,12 @@ const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
 /// own; a slot with no weapon is passed over (0x007B2DBC) and the walk goes on. Its callers all pass false
 /// (`UpdateCamera` pushes 0 at 0x007B3A66, `CommandApplyMorph::Execute` at 0x007C14B5): the weapons are shown again
 /// only by the figure made anew.
-pub fn set_model_parts_3_and_4_flag(slots: impl IntoIterator<Item = i32>) -> Vec<usize> {
+pub fn set_model_parts_3_and_4_flag(slots: impl IntoIterator<Item = i32>) -> impl Iterator<Item = usize> {
     slots
         .into_iter()
         .enumerate()
         .filter(|(_, slot)| HIDDEN_SLOTS.contains(slot))
         .map(|(i, _)| i)
-        .collect()
 }
 
 /// The paperdoll's own state in mode 1: its camera preset and camera, its figure's place and turn, its twitch's wait.

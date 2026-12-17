@@ -207,13 +207,7 @@ pub(crate) fn drive_leader(
                     };
                     effects.valid().fold(base, |f, e| f | e.flags)
                 });
-            let driving = orders.is_some_and(|orders| {
-                !orders.sub_actions.is_empty()
-                    && orders
-                        .current
-                        .as_ref()
-                        .is_some_and(|command| command.kind == drive::DRIVE)
-            });
+            let driving = orders.and_then(drive::live_drive).is_some();
             (flags, driving)
         } else {
             (0, false)
@@ -230,6 +224,11 @@ pub(crate) fn drive_leader(
         input => down(input),
     };
     let wanted = read_input(keys, party.run, flags);
+    let analog = drive::analog_axes(
+        down(NumberedInput::DisableMovement),
+        scene.inputs.float_value(NumberedInput::AccelerateCharacterLateral),
+        scene.inputs.float_value(NumberedInput::AccelerateCharacterForward),
+    );
     let turning = self::turning_camera(
         look,
         free_look,
@@ -238,7 +237,7 @@ pub(crate) fn drive_leader(
         down(NumberedInput::MoveCameraRight),
     );
     let mut trail = scene.game.rig.trail;
-    let (unit, length) = read_direction(wanted, &mut trail);
+    let (unit, length) = read_direction(wanted, analog, &mut trail);
     if trail != scene.game.rig.trail {
         scene.game.rig.trail = trail;
     }
@@ -286,7 +285,7 @@ pub(crate) fn drive_leader(
     }
 }
 
-/// `CSSubActionHandler::Drive` (0x007A8C20) for any drawn creature not currently steered by [`drive_leader`]:
+/// Schedule [`step_drive_sub_action`] for a drawn creature outside [`drive_leader`],
 /// e.g. a companion whose control was switched away while a drive was stopping, or one restored from a save with a
 /// live `DRIVE` command. Without stepping its sub-action here, `SubAction::Drive` stays `GoingOn` forever and blocks
 /// `PartyFollow::ShouldMove` and queued commands.
@@ -318,14 +317,7 @@ pub(crate) fn step_uncontrolled_drive(
     let Ok((obj, properties, activity, Some(orders))) = objects.get(obj_entity) else {
         return;
     };
-    if !activity.is_some_and(|a| a.active)
-        || is_dead_creature(obj, properties)
-        || orders.sub_actions.is_empty()
-        || !orders
-            .current
-            .as_ref()
-            .is_some_and(|command| command.kind == drive::DRIVE)
-    {
+    if !activity.is_some_and(|a| a.active) || is_dead_creature(obj, properties) || drive::live_drive(orders).is_none() {
         return;
     }
     let Ok((at, has_performer, has_anim)) = walkers.get(entity) else {
@@ -386,9 +378,6 @@ fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref());
-    // `CSSubActionHandler::Drive` (0x007A8C20), each frame the creature's current command is a drive. `IsInCombat`
-    // (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
-    let in_combat = |w: &ScriptWorld, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
     // The creatures' clock (`scripting::creature_clock`): the world's time.
     let now = world.get_resource::<WorldClock>().map_or(0.0, |c| c.now as f32);
     // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
@@ -396,7 +385,9 @@ fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec
     let step = {
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
         f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
-        paragon_core::ai::drive::drive(&mut f.game, object, mover)
+        drive::drive(&mut f.game, object, mover, at.core(), &|w, a, b| {
+            ground.as_ref().is_none_or(|g| g.views(w, a, b))
+        })
     };
     let Some(step) = step else {
         return;
@@ -415,19 +406,6 @@ fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec
     {
         walker.give_drive(apply);
     }
-    let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-    f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
-    // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame:
-    // a party member there is pushed aside (a move to a safe spot beside the line), as for a move's walk
-    // (`in_way::judge`).
-    paragon_core::ai::in_way::drive(
-        &mut f.game,
-        object,
-        at.core(),
-        step.direction.extend(0.0),
-        &in_combat,
-        &|w, a, b| ground.as_ref().is_none_or(|g| g.views(w, a, b)),
-    );
     // `Drive` (0x007A8EF9), where it gave the direction, asks whether the creature takes its attack target as its
     // move target: the point a tenth of a metre ahead along its facing, the facing checked
     // (`IsWithinCombatApproachRange` 0x006A8380); else it clears it. Only a creature with the strafe clips takes
@@ -568,6 +546,77 @@ mod tests {
         assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Moving);
         assert!(ScriptWorld::from_ecs_mut(app.world_mut()).set_paused(false, false));
         assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Stopping);
+    }
+
+    /// Drive through real input registration and ECS schedules, including a frame without the pad.
+    #[test]
+    fn stick_drives_the_controlled_creature_through_the_numbered_inputs() {
+        use bevy::window::PrimaryWindow;
+        use paragon_core::input::{InputState, tables::Group};
+
+        let (mut app, creature) = with_creature(false);
+        crate::input::bindings::test_bindings(&mut app);
+        let window = app
+            .world_mut()
+            .spawn((
+                Window {
+                    focused: true,
+                    ..default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        let mut pad = Gamepad::default();
+        pad.analog_mut().set(GamepadAxis::LeftStickX, -0.5);
+        let pad = app.world_mut().spawn(pad).id();
+        app.update();
+
+        let walker = app.world().get::<Walker>(creature).unwrap();
+        assert!(walker.driving().is_some());
+        assert!(!walker.running);
+        assert_eq!(app.world().resource::<SteeringLocals>().kept.direction, -CoreVec3::X);
+        assert_eq!(app.world().resource::<crate::camera::GameCamera>().rig.trail.wait, 0.5);
+
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, -1.0);
+        app.update();
+        assert!(app.world().get::<Walker>(creature).unwrap().running);
+
+        let lateral = |app: &App| {
+            app.world()
+                .resource::<crate::input::Inputs>()
+                .float_value(NumberedInput::AccelerateCharacterLateral)
+        };
+        app.world_mut()
+            .resource_mut::<InputState>()
+            .modes
+            .push(Group::EffectDisableMovement);
+        app.update();
+        assert_eq!(lateral(&app), 0.0);
+        assert_eq!(app.world().resource::<SteeringLocals>().kept.length, 0.0);
+        app.world_mut()
+            .resource_mut::<InputState>()
+            .modes
+            .pop(Group::EffectDisableMovement);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        assert_eq!(lateral(&app), 0.0);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::LeftTrigger);
+        app.update();
+        assert_eq!(lateral(&app), -1.0);
+        assert_eq!(app.world().resource::<SteeringLocals>().kept.length, 0.0);
+
+        app.world_mut().despawn(pad);
+        app.update();
+        assert_eq!(lateral(&app), 0.0);
     }
 
     #[test]

@@ -104,6 +104,51 @@ fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
     assert_eq!(look(&w, p), Some(Look::Transition { from: 1, to: 3 }));
 }
 
+/// ForScript_SetPlaceableState (0x0074F9D0) can change the next row without
+/// playing anything. Only an immediate change plays a non-looping destination.
+#[test]
+fn a_clipless_change_only_files_a_looping_destination() {
+    use crate::animation::play::Played;
+    use crate::animation::playing::PlayingRows;
+    use crate::world::game::PlaceableTransition;
+
+    struct States;
+    impl Data for States {
+        fn placeable_state_count(&self, _: i32) -> Option<i32> {
+            Some(3)
+        }
+        fn placeable_transition(&self, _: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+            (from == to).then_some(PlaceableTransition {
+                animation: 30 + to,
+                tree_loops: None,
+            })
+        }
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 0 && column == "Type" && row == 31).then_some(1)
+        }
+        fn animation_step_length(&self, _: &World, _: u32, _: i32) -> i32 {
+            1000
+        }
+    }
+
+    let mut w = World::default();
+    let p = standing(&mut w, 1, 0);
+    let rows = w.insert_part(p, PlayingRows::default()).unwrap();
+    rows.play(30, None);
+    words(&mut w, p).set_transition_playing(true);
+    for state in [1, 2] {
+        for_script_set_placeable_state(&mut functions(&mut w, &States, None).game, p, state, false);
+        let rows = w.playing_rows(p).unwrap();
+        assert_eq!((rows.current(), rows.next()), (30, 31));
+        assert!(transition_playing(&w, p));
+        assert!(w.take_told::<Played>().is_empty());
+    }
+    for_script_set_placeable_state(&mut functions(&mut w, &States, None).game, p, 2, true);
+    let plays = w.take_told::<Played>();
+    assert_eq!(plays.len(), 1);
+    assert_eq!((plays[0].row, plays[0].blend), (32, 5.0));
+}
+
 /// SetPlaceableState compares the low 16 bits at 0x0074F9ED. Naming the current state produces no
 /// transition, no labels, no interactive byte. [ForScript_SetPlaceableState 0x0074F9D0: 0x0074F9F0, 0x0074F9F7;
 /// SETPLACEABLESTATE 0x0065EEAC]
@@ -479,7 +524,11 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
         super::super::placeable_animation_done(&mut w, &Looping, p);
         assert!(!transition_playing(&w, p), "{case}");
         assert_eq!(destroy_due(&w, p), due, "{case}");
-        assert_eq!(w.model_state(p).unwrap().scene.shown(), due.is_none(), "{case}: faded");
+        assert_eq!(
+            w.model_state(p).unwrap().scene.fade_target(),
+            due.is_none(),
+            "{case}: faded"
+        );
         if due.is_some() {
             w.clock_mut().now = ENDED_AT + 1.0;
             super::super::placeable_animation_done(&mut w, &Looping, p);

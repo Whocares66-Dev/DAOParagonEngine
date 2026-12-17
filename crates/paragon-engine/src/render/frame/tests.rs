@@ -179,9 +179,17 @@ fn frame_buffer_effects_option(value: &str) -> paragon_core::gui::panels::option
 fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effects_option_as_the_switch() {
     let mut effects = FrameEffects::default();
     assert!(effects.frame_effects_enabled());
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("0")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("0")
+    ));
     assert!(!effects.frame_effects_enabled(), "turned off: the switch cleared");
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("1")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("1")
+    ));
     assert!(effects.frame_effects_enabled(), "turned on: the switch set");
 }
 
@@ -189,9 +197,13 @@ fn client_options_apply_changed_options_0x005e1370_stores_a_changed_frame_effect
 #[test]
 fn client_options_apply_changed_options_0x005e1370_leaves_the_switch_for_an_unchanged_frame_effects_option() {
     let mut effects = FrameEffects::default();
-    assert!(apply_changed_options(&mut effects, &frame_buffer_effects_option("0")));
+    assert!(apply_changed_options(
+        &mut effects,
+        None,
+        &frame_buffer_effects_option("0")
+    ));
     assert!(
-        !apply_changed_options(&mut effects, &frame_buffer_effects_option("0")),
+        !apply_changed_options(&mut effects, None, &frame_buffer_effects_option("0")),
         "unchanged: no store"
     );
     assert!(!effects.frame_effects_enabled());
@@ -211,18 +223,22 @@ fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_cha
         )
     };
     let mut effects = FrameEffects::default();
-    apply_changed_options(&mut effects, &options("1", "2"));
+    let mut maps = ShadowMaps::at_start(&options("1", "3"));
+    apply_changed_options(&mut effects, Some(&mut maps), &options("1", "2"));
+    assert_eq!(maps.detail(), effects.detail());
     assert_eq!(effects.detail(), 2);
-    assert!(apply_changed_options(&mut effects, &options("1", "3")));
+    assert!(apply_changed_options(&mut effects, None, &options("1", "3")));
     assert_eq!(effects.detail(), 3, "the level changed: stored");
     assert!(effects.frame_effects_enabled(), "the switch unchanged");
     assert!(
-        !apply_changed_options(&mut effects, &options("1", "3")),
+        !apply_changed_options(&mut effects, None, &options("1", "3")),
         "unchanged: no store"
     );
-    assert!(apply_changed_options(&mut effects, &options("0", "3")));
+    assert!(apply_changed_options(&mut effects, None, &options("0", "3")));
     assert_eq!(effects.detail(), 3, "only the switch changed: the level stays");
-    assert!(apply_changed_options(&mut effects, &options("0", "0")));
+    assert!(apply_changed_options(&mut effects, Some(&mut maps), &options("0", "0")));
+    assert_eq!(maps.detail(), 0);
+    assert!(!maps.enabled());
     assert_eq!(effects.detail(), 0);
     assert!(!effects.frame_effects_enabled());
 }

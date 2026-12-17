@@ -308,21 +308,23 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree
         // (`rows.current() == MOVEMENT_ANIMATION`), play the pause over `MOVE_BLEND`; leave casts, swings,
         // scripted rows, and an already-playing pause untouched.
-        let pause = self.performer.map(|p| p.pause).or(self.clips.pause);
-        if let (Some(pause), Some(player), Some(transitions), Some(rows)) = (
-            pause,
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) && let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND)
-        {
-            active.repeat();
+        let Some(pause) = self.performer.map(|p| p.pause).or(self.clips.pause) else {
+            return;
+        };
+        let Some(player) = self.player.as_deref_mut() else {
+            return;
+        };
+        if let (Some(transitions), Some(rows)) = (self.transitions.as_deref_mut(), self.rows.as_deref_mut()) {
+            if let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND) {
+                active.repeat();
+            }
+        } else if self.performer.is_none() {
+            player.play(pause).repeat();
         }
     }
 
     fn play_loops(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
         let other_stance = self.other_stance_nodes();
-        let idle_pause = self.performer.map(|p| p.pause).or(self.clips.pause);
         let strafe_clips = self.strafe_clips;
         let clips = self.clips;
         let (strafe, run) = (self.strafe, self.run);
@@ -330,7 +332,6 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // creature's trees: the weights and the lean read it (`UpdateMotionWeights` 0x00A6B7A0, `ComputeRunLean`
         // 0x00A6A9A0).
         let combat = controller.anim.combat();
-        let has_performer = self.performer.is_some();
         let Some(player) = self.player.as_deref_mut() else {
             return;
         };
@@ -433,15 +434,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                         }
                     }
                 }
-                LocomotionMode::None
-                    if controller.motion == Motion::Idle
-                        && controller.anim.held().is_none()
-                        && let Some(pause) = idle_pause
-                        && let Some(active) = clip_set.enter_idle(rows, player, pause, MOVE_BLEND) =>
-                {
-                    active.repeat();
-                }
-                _ => {}
+                LocomotionMode::None => {}
             }
         }
 
@@ -565,17 +558,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 }
             }
         }
-        // The pause stops while walking (once any outgoing crossfade from `ClipSet::play_movement`
-        // finishes). A creature that carries out commands (the hero) has its pause back from them,
-        // not from here: its cast, its swing, its stance are not to be stood over by the pause.
-        if let Some(pause) = clips.pause {
-            if walking || strafing {
-                if !is_releasing(transitions.as_deref(), pause) {
-                    player.stop(pause);
-                }
-            } else if !has_performer && !player.is_playing_animation(pause) {
-                player.play(pause).repeat();
-            }
+        if (walking || strafing)
+            && let Some(pause) = clips.pause
+            && !is_releasing(transitions.as_deref(), pause)
+        {
+            player.stop(pause);
         }
         if let Some(set) = transitions {
             set.set_shares(&shares[..share_count]);
@@ -881,37 +868,36 @@ mod strafe_and_stance_handoff_tests {
                 in_combat,
                 run: self.controller.running,
             };
-            anim.play_loops(&mut self.controller, input, flags, 16);
+            if self.controller.motion == Motion::Moving {
+                // This fixture plays its chosen loops directly.
+                self.controller.anim.take_enter();
+                anim.play_loops(&mut self.controller, input, flags, 16);
+            } else {
+                // Stops must be delivered by the real controller, including those requested outside its update.
+                let mut frame = paragon_core::ai::movement::frame_step::Frame {
+                    ms: 16,
+                    position: CoreVec3::ZERO,
+                    orientation: CoreVec3::Y,
+                    ground_normal: CoreVec3::Z,
+                    pace: speed,
+                    in_combat,
+                    drawn: true,
+                    aim: &|_| None,
+                };
+                self.controller.update(&mut frame, Some(&mut anim));
+            }
         }
+    }
 
-        fn run_enter_idle(&mut self, in_combat: bool) {
-            self.performer = make_performer(in_combat);
-            let strafe_all = Some(strafe_clips());
-            let mut world = World::new();
-            let entity = world.spawn_empty().id();
-            let mut queue = CommandQueue::default();
-            let mut commands = Commands::new(&mut queue, &world);
-            let mut anim = WalkerAnimation {
-                commands: &mut commands,
-                entity,
-                at: Transform::IDENTITY,
-                install: None,
-                tree: None,
-                performer: Some(&self.performer),
-                motions: &mut self.motions,
-                player: Some(&mut self.player),
-                transitions: Some(&mut self.transitions),
-                rows: Some(&mut self.rows),
-                root: &mut self.root,
-                record: None,
-                clips: move_clips(in_combat),
-                strafe_clips: strafe_all,
-                strafe: None,
-                in_combat,
-                run: self.controller.running,
-            };
-            anim.enter_idle();
-        }
+    /// A fresh body has row zero, like a walking body, but has never entered motion. An ordinary idle
+    /// frame only checks the fade (UpdateNoMotion 0x00A6BCC0), it does not request a new pause.
+    #[test]
+    fn already_idle_does_not_play_the_pause_over_a_fresh_body() {
+        let mut rig = Rig::new(false);
+        assert_eq!(rig.rows.current(), MOVEMENT_ANIMATION);
+        rig.step_loops(false, false, 0.0, MoveFlags::NONE);
+        assert_eq!(rig.rows.plays(), 0);
+        assert_eq!(rig.transitions.main(), None);
     }
 
     /// When a creature strafing in combat loses its move target (e.g. target dies) and stops,
@@ -935,7 +921,6 @@ mod strafe_and_stance_handoff_tests {
 
         // Target dies and combat ends: move_target clears, speed drops to 0, motion goes idle.
         rig.controller.set_state(Motion::Idle);
-        rig.run_enter_idle(false);
         rig.step_loops(false, false, 0.0, MoveFlags::NONE);
 
         assert_eq!(
@@ -990,6 +975,7 @@ mod strafe_and_stance_handoff_tests {
     fn hard_stop_returns_strafe_to_pause_but_leaves_cast_alone() {
         let mut rig = Rig::new(true);
         rig.controller.set_state(Motion::Moving);
+        rig.controller.anim.set_mode(Mode::Motion);
         rig.step_loops(true, true, 2.0, forward_flags());
         assert_eq!(rig.transitions.main(), Some(node(STRAFE[0])));
 
@@ -1001,6 +987,7 @@ mod strafe_and_stance_handoff_tests {
 
         // Now start strafing again, then start a cast clip before stopping.
         rig.controller.set_state(Motion::Moving);
+        rig.controller.anim.set_mode(Mode::Motion);
         rig.step_loops(true, true, 2.0, forward_flags());
         rig.transitions
             .play(&mut rig.rows, &mut rig.player, 120, node(CAST), MOVE_BLEND);
@@ -1019,6 +1006,7 @@ mod strafe_and_stance_handoff_tests {
     fn stance_switch_mid_run_releases_previous_stance_cycle() {
         let mut rig = Rig::new(true);
         rig.controller.set_state(Motion::Moving);
+        rig.controller.anim.set_mode(Mode::Motion);
         rig.controller.running = true;
         // Moving in combat without a move target: main is combat run.
         rig.transitions
@@ -1034,7 +1022,6 @@ mod strafe_and_stance_handoff_tests {
 
         // Then stops: returns to exploring pause cleanly.
         rig.controller.set_state(Motion::Idle);
-        rig.run_enter_idle(false);
         rig.step_loops(false, false, 0.0, MoveFlags::NONE);
         assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
     }

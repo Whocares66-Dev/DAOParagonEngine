@@ -1,20 +1,24 @@
 //! Opening poses, animation transitions, and their sound and crust events.
 
 use super::{PickerClone, clones::Revealed, entries::entry_row};
+use crate::creature::clip_events::ClipEventCrossed;
+use crate::creature::clipset::ClipSet;
+use crate::scripting::performer::ClipCache;
 use crate::ui::gui::SharedTree;
+use crate::ui::stage::{play_on_stage, stage_blend_start};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-use paragon_core::game::party::{
-    PartyData,
-    picker_stage::{crust_step, event_passed},
-};
+use paragon_core::animation::play::BLEND_AT_ONCE;
+use paragon_core::animation::playing::PlayingRows;
+use paragon_core::game::party::{PartyData, picker_stage::crust_step};
+use paragon_core::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use paragon_core::gui::{Interface, panels::party::PickerView};
+use paragon_core::random::Randoms;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::{
     object::{Object, ObjectType},
     object_table::Objects,
 };
-use paragon_data::tables::Tables;
 
 /// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's
 /// `build_entries`) gave it, and the animations and sounds [`entry_row`] (`ReadEntryRows` 0x00767830, the module's
@@ -34,63 +38,15 @@ struct Row {
     vfx: i32,
 }
 
-/// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none.
-fn transition_to(install: &paragon_assets::Index, animation: i32) -> i32 {
-    match install.table_number("anim_base.gda", animation, "TransitionTo") {
-        Ok(n) if n as i32 != 0 => n as i32,
-        _ => 1,
-    }
-}
-
-/// How an animation is faded in: the play call's blend argument (DAOLib dev/ANIMATION.md, "Blend"): -1.0 at once, -2.0
-/// over a fifth of the clip's length, a positive number a rate (weight a second).
-#[derive(Clone, Copy)]
-enum Blend {
-    Instant,
-    Fifth,
-    Rate(f32),
-}
-
-/// The Done handler's blend when a one-shot's TransitionTo takes over (0x00696C50, 3.0).
-const DONE_BLEND: f32 = 3.0;
-
-/// One animation of a clone's mix: its weight going to a target, and its own clock.
-struct Layer {
-    node: bevy::animation::graph::AnimationNodeIndex,
-    weight: f32,
-    to: f32,
-    rate: f32,
-    t: f32,
-    len: f32,
-    repeat: bool,
-}
-
-/// A clip of a clone: its node, length and whether it loops.
-type Clip = (bevy::animation::graph::AnimationNodeIndex, f32, bool);
-
-/// A clone's poses (the engine's, FUN_00766AB0, FUN_00766040 and FUN_007661B0): its entry's state, the clips it can
-/// play by anim_base row (the pause 1 and the party poses 673 to 676 of its `pp_<name>.anb`), and the mix now.
-///
-/// The clones' animation runs on the real clock, here by hand (the engine updates the clones every frame whatever the
-/// world does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own
-/// advance and transitions run on it).
+/// The clone's own animation base advances on the animation clock, as the paperdoll's does. Its clips
+/// have no connection to the follower's player in the area.
 #[derive(Component)]
 pub(super) struct PickerPose {
     id: u32,
     /// The entry's state now: 1 chosen, 2 available, 3 unavailable, 7 locked.
     pub(super) state: i32,
     row: Row,
-    clips: std::collections::HashMap<i32, Clip>,
-    layers: Vec<Layer>,
-    /// The TransitionTo a one-shot goes on to, and the seconds until its clip is done.
-    then: Option<(i32, f32)>,
-    /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent`
-    /// 0x006C0BF0 files the string's integer at the creature's +0xCF4).
-    crust_events: std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, Vec<f32>>,
-    /// By clip node: its sound events (`Event 20` PLAY_SOUND, `Event 14` footsteps/scuffs, `Event 17` foley, etc.),
-    /// swept manually because `PickerPose` drives `AnimationPlayer` via `set_seek_time` with speed 0.
-    sound_events:
-        std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, crate::audio::creature_sound::ClipSounds>,
+    clips: ClipCache,
     /// +0xCF4 is set: an event 8 has played since the entry's update last took it (0x007658D4).
     crust_flag: bool,
     /// The entry's effect (+0x30): the entity of the placed effect, none for -1.
@@ -100,101 +56,18 @@ pub(super) struct PickerPose {
 }
 
 impl PickerPose {
-    fn play(&mut self, animation: i32, blend: Blend) {
-        let Some(&(node, len, repeat)) = self.clips.get(&animation) else {
-            return;
-        };
-        // A looping clip asked again neither restarts nor blends (`PlayCurrentAnimation` 0x00A5F9C0's return at
-        // 0x00A5FA21, for a looping row only); a one-shot starts again.
-        if repeat && self.layers.iter().any(|l| l.node == node && l.to == 1.0) {
-            return;
-        }
-        let seconds = match blend {
-            Blend::Instant => 0.0,
-            Blend::Fifth => 0.2 * len,
-            Blend::Rate(r) => 1.0 / r,
-        };
-        let rate = if seconds > 0.0 { 1.0 / seconds } else { 1.0e6 };
-        let from = self.layers.iter().find(|l| l.node == node).map_or(0.0, |l| l.weight);
-        self.layers.retain(|l| l.node != node);
-        for l in &mut self.layers {
-            l.to = 0.0;
-            l.rate = rate;
-            if seconds == 0.0 {
-                l.weight = 0.0;
-            }
-        }
-        self.layers.push(Layer {
-            node,
-            weight: if seconds == 0.0 { 1.0 } else { from },
-            to: 1.0,
-            rate,
-            t: 0.0,
-            len,
-            repeat,
-        });
-    }
-
-    /// A play of a one-shot row, its TransitionTo to take over when the clip is done.
-    fn play_then(&mut self, install: &paragon_assets::Index, animation: i32, blend: Blend) {
-        self.play(animation, blend);
-        if let Some(&(_, len, repeat)) = self.clips.get(&animation)
-            && !repeat
-        {
-            self.then = Some((transition_to(install, animation), len));
-        }
-    }
-
-    fn tick(
-        &mut self,
-        dt: f32,
-        entity: Entity,
+    fn play(
+        &self,
+        install: &paragon_assets::Index,
+        random: &mut Randoms,
+        rows: &mut PlayingRows,
         player: &mut AnimationPlayer,
-        out_sounds: &mut Vec<crate::audio::creature_sound::ClipSound>,
+        set: &mut ClipSet,
+        row: i32,
+        blend: f32,
     ) {
-        for l in &mut self.layers {
-            let before = l.t;
-            let step = l.rate * dt;
-            l.weight = if l.weight < l.to {
-                (l.weight + step).min(l.to)
-            } else {
-                (l.weight - step).max(l.to)
-            };
-            l.t = if l.repeat {
-                (l.t + dt) % l.len.max(1e-3)
-            } else {
-                (l.t + dt).min((l.len - 1e-3).max(0.0))
-            };
-            if let Some(at) = self.crust_events.get(&l.node)
-                && at.iter().any(|&e| event_passed(before, l.t, l.len, l.repeat, e))
-            {
-                self.crust_flag = true;
-            }
-            if crate::creature::anim::sampling::marks_raised(l.weight)
-                && l.t != before
-                && let Some(sounds) = self.sound_events.get(&l.node)
-            {
-                out_sounds.extend(sounds.crossed(before, l.t).map(|e| sounds.sound(entity, e, l.weight)));
-            }
-        }
-        self.layers.retain(|l| {
-            let keep = l.weight > 0.0 || l.to > 0.0;
-            if !keep {
-                player.stop(l.node);
-            }
-            keep
-        });
-        for l in &self.layers {
-            if !player.is_playing_animation(l.node) {
-                let active = player.play(l.node);
-                if l.repeat {
-                    active.repeat();
-                }
-            }
-            if let Some(active) = player.animation_mut(l.node) {
-                active.set_weight(l.weight).set_speed(0.0).set_seek_time(l.t);
-            }
-        }
+        let pause = self.clips.get(&PAUSE_ROW).map(|c| c.0);
+        play_on_stage(install, random, &self.clips, pause, rows, player, set, row, blend);
     }
 }
 
@@ -285,6 +158,7 @@ pub(super) fn animate(
     >,
     mut clips: crate::audio::creature_sound::NamedClips,
     mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut random: ResMut<Randoms>,
     mut commands: Commands,
 ) {
     let Some(CloneStates { table, mut of }) = read else {
@@ -307,20 +181,22 @@ pub(super) fn animate(
             row.add_sound = read.add_sound;
             row.remove_sound = read.remove_sound;
         }
+        let mut recorded = PlayingRows::default();
+        *recorded.trees_mut() = crate::creature::trees::appearance_set(&install.0, look.appearance, look.gender);
+        recorded
+            .trees_mut()
+            .apply(paragon_core::animation::trees::APPLY_FIRST, &row.blend_tree, None);
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         let mut handles = Vec::new();
         let mut rows = Vec::new();
-        let mut events8: Vec<Vec<f32>> = Vec::new();
-        let mut clip_sound_lists: Vec<crate::audio::creature_sound::ClipSounds> = Vec::new();
-        let mut add = |animation: i32, file: Option<String>| {
-            let Some(file) = file else { return };
+        let mut add = |animation: i32| {
+            let Some(file) = crate::scripting::performer::clips::tree_clip(&install.0, recorded.trees(), animation)
+            else {
+                return;
+            };
             let Ok(clip) = paragon_data::animation_clips::read_clip(&install.0, &file) else {
                 return;
             };
-            let repeat = install
-                .0
-                .table_number("anim_base.gda", animation, "Type")
-                .is_ok_and(|t| t as i32 & 1 != 0);
-            // Its crust and sound events are timed from the file itself, not raised by Bevy's player.
             handles.push(crate::creature::anim::figure_clip(
                 &mut clips,
                 &install.0,
@@ -328,32 +204,28 @@ pub(super) fn animate(
                 &clip,
                 &rest.0,
                 rest.1,
-                crate::creature::anim::Marks::Left,
+                crate::creature::anim::Marks::Raised,
             ));
-            rows.push((animation, clip.length, repeat));
-            events8.push(crust_event_times(&install.0, &file));
-            clip_sound_lists.push(crate::audio::creature_sound::ClipSounds::read(&install.0, &file));
+            rows.push((animation, clip.length, file));
         };
-        add(1, install.0.anim_clip(look.appearance, look.gender, 1));
-        if !row.blend_tree.is_empty() {
-            for animation in 673..=676 {
-                add(animation, install.0.anim_clip_in_tree(&row.blend_tree, animation));
+        // The table can also name the creature's own animations (e.g. 100 in SetOpeningPoses).
+        let mut needed = vec![PAUSE_ROW];
+        for first in [row.add_animation, row.remove_animation] {
+            let mut animation = first;
+            while animation > 0 && !needed.contains(&animation) {
+                needed.push(animation);
+                animation = paragon_core::game::performing::row_transition(&data, animation);
             }
+        }
+        for animation in needed {
+            add(animation);
         }
         if handles.is_empty() {
             continue;
         }
         let (graph, nodes) = AnimationGraph::from_clips(handles);
         let state = object.state;
-        let crust_events = nodes
-            .iter()
-            .copied()
-            .zip(events8)
-            .filter(|(_, e)| !e.is_empty())
-            .collect();
-        let sound_events = nodes.iter().copied().zip(clip_sound_lists).collect();
         // `SetOpeningPoses` (0x00766AB0, core's `set_opening_poses`).
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         let opening = paragon_core::game::party::picker_stage::set_opening_poses(
             &data,
             state,
@@ -366,30 +238,34 @@ pub(super) fn animate(
             row.blend_tree,
             rows.iter().map(|r| r.0).collect::<Vec<_>>()
         );
-        let mut pose = PickerPose {
+        let mut cache = ClipCache::default();
+        for ((animation, length, file), node) in rows.into_iter().zip(nodes) {
+            cache.insert(animation, (node, length));
+            cache.insert_file(&file, (node, length));
+        }
+        let pose = PickerPose {
             id: *id,
             state,
             row,
-            clips: rows
-                .iter()
-                .zip(&nodes)
-                .map(|(&(a, len, repeat), &n)| (a, (n, len, repeat)))
-                .collect(),
-            layers: Vec::new(),
-            then: None,
-            crust_events,
-            sound_events,
+            clips: cache,
             crust_flag: false,
             effect: None,
             crust_picked: None,
         };
-        pose.play(opening, Blend::Instant);
-        // The clone's bones are this figure's player's (its draw made them its targets).
-        commands.entity(figure).insert((
-            AnimationPlayer::default(),
-            AnimationGraphHandle(graphs.add(graph)),
-            pose,
-        ));
+        let mut player = AnimationPlayer::default();
+        let mut set = ClipSet::of_install(&install.0);
+        pose.play(
+            &install.0,
+            &mut random,
+            &mut recorded,
+            &mut player,
+            &mut set,
+            opening,
+            BLEND_AT_ONCE,
+        );
+        commands
+            .entity(figure)
+            .insert((player, AnimationGraphHandle(graphs.add(graph)), pose, recorded, set));
     }
 }
 
@@ -405,7 +281,7 @@ pub(super) fn pose_states(
     party: Res<PartyData>,
     tree: Res<SharedTree>,
     figures: Query<(Entity, &PickerPose)>,
-) -> Option<std::collections::HashMap<Entity, i32>> {
+) -> Option<Vec<(Entity, i32)>> {
     let tree = tree.lock();
     // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`).
     if !tree.picker_phase.runs() {
@@ -427,50 +303,54 @@ pub(super) fn pose_states(
 /// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go
 /// the RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS). The states are [`pose_states`]'s.
 pub(super) fn poses(
-    In(states): In<Option<std::collections::HashMap<Entity, i32>>>,
+    In(states): In<Option<Vec<(Entity, i32)>>>,
     time: Res<Time<Real>>,
     install: Res<Install>,
     mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
-    mut clip_sounds: MessageWriter<crate::audio::creature_sound::ClipSound>,
-    mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
+    mut marks: MessageReader<ClipEventCrossed>,
+    mut random: ResMut<Randoms>,
+    mut figures: Query<(&mut PickerPose, &mut AnimationPlayer, &mut ClipSet, &mut PlayingRows)>,
     (table, creatures): (
         Res<paragon_core::world::state::object_table::Objects>,
         Query<&paragon_core::game::combat::CreatureData>,
     ),
     mut last_sound: Local<f64>,
-    mut raised_sounds: Local<Vec<crate::audio::creature_sound::ClipSound>>,
 ) {
     let Some(states) = states else {
         return;
     };
-    let dt = time.delta_secs();
-    let now = time.elapsed_secs_f64();
-    raised_sounds.clear();
-    for (figure, mut pose, mut player) in &mut figures {
-        let before = pose.state;
-        let state = states.get(&figure).copied().unwrap_or(before);
-        pose.state = state;
-        let picked = |s: i32| matches!(s, 1 | 7);
-        let sound = if picked(state) && !picked(before) {
-            let animation = pose.row.add_animation;
-            pose.play_then(&install.0, animation, Blend::Fifth);
-            Some(pose.row.add_sound)
-        } else if !picked(state) && picked(before) {
-            let animation = pose.row.remove_animation;
-            pose.play_then(&install.0, animation, Blend::Fifth);
-            Some(pose.row.remove_sound)
-        } else {
-            None
+    // StageEntry::Update (0x00765880) dispatches the clone's events. Sounds are already raised by the clip.
+    for mark in marks.read() {
+        let Ok((mut pose, _, mut set, rows)) = figures.get_mut(mark.entity) else {
+            continue;
         };
-        if let Some(entry) = sound {
-            info!(
-                "party picker: stage: {} {before} -> {state}, sound entry {entry}",
-                pose.id
-            );
+        if mark.id == CRUST_EVENT && paragon_core::scripting::strings::wcstol(&mark.text) != 0 {
+            pose.crust_flag = true;
         }
-        if let Some(entry) = sound
-            && now - *last_sound > SOUND_GAP
-        {
+        stage_blend_start(mark, &pose.clips, &mut set, &rows);
+    }
+    let now = time.elapsed_secs_f64();
+    for (figure, state) in states {
+        let Ok((mut pose, mut player, mut set, mut rows)) = figures.get_mut(figure) else {
+            continue;
+        };
+        let before = std::mem::replace(&mut pose.state, state);
+        let picked = |s: i32| matches!(s, 1 | 7);
+        let (animation, entry) = match (picked(before), picked(state)) {
+            (false, true) => (pose.row.add_animation, pose.row.add_sound),
+            (true, false) => (pose.row.remove_animation, pose.row.remove_sound),
+            _ => continue,
+        };
+        pose.play(
+            &install.0,
+            &mut random,
+            &mut rows,
+            &mut player,
+            &mut set,
+            animation,
+            BLEND_CODE_FIFTH,
+        );
+        if now - *last_sound > SOUND_GAP {
             *last_sound = now;
             // The follower's set as the select's `PlaySoundSet` (0x007660F2) reads it.
             let creature = table.entity(pose.id).and_then(|e| creatures.get(e).ok());
@@ -482,18 +362,6 @@ pub(super) fn poses(
                 force: false,
             });
         }
-        if let Some((next, left)) = pose.then {
-            if left - dt <= 0.0 {
-                pose.then = None;
-                pose.play(next, Blend::Rate(DONE_BLEND));
-            } else {
-                pose.then = Some((next, left - dt));
-            }
-        }
-        pose.tick(dt, figure, &mut player, &mut raised_sounds);
-    }
-    if !raised_sounds.is_empty() {
-        clip_sounds.write_batch(raised_sounds.drain(..));
     }
 }
 
@@ -501,17 +369,6 @@ pub(super) fn poses(
 /// string to an integer by `ForScript_StringToInt`). The entry's update (`PartyPickerEntry::Update` 0x007658D4) takes a
 /// non-zero one and ends its effect.
 const CRUST_EVENT: u32 = 8;
-
-/// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
-fn crust_event_times(install: &paragon_assets::Index, file: &str) -> Vec<f32> {
-    crate::scripting::performer::clips::clip_events(install, file)
-        .unwrap_or_default()
-        .into_iter()
-        // The text read as `_wcstol(str, &end, 0)` reads it (0x004C0975).
-        .filter(|e| e.id == CRUST_EVENT && paragon_core::scripting::strings::wcstol(&e.text) != 0)
-        .map(|e| e.time as f32)
-        .collect()
-}
 
 /// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX
 /// 3042 and
@@ -534,7 +391,7 @@ pub(super) fn crust(
     mut figures: Query<(Entity, &mut PickerPose)>,
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
-    use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
+    use crate::render::vfx::playing::{end, spawn_visual};
     // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's
     // `runs`).
     if !tree.lock().picker_phase.runs() {
@@ -603,10 +460,7 @@ pub(super) fn crust(
         let immediate = opening && picked;
         if let Some(mut effect) = placed {
             if step.start {
-                start_held_effect(&mut effect);
-                if immediate {
-                    advance_phase(&mut effect);
-                }
+                effect.release_held(immediate);
             }
             let name = Name::new(format!("vfx {} on picker clone {}", pose.row.vfx, pose.id));
             pose.effect = Some(spawn_visual(&mut commands, name, effect));
@@ -617,10 +471,7 @@ pub(super) fn crust(
             } else if step.start
                 && let Ok(mut effect) = effects.get_mut(e)
             {
-                start_held_effect(&mut effect);
-                if immediate {
-                    advance_phase(&mut effect);
-                }
+                effect.release_held(immediate);
             }
         }
     }
@@ -629,90 +480,211 @@ pub(super) fn crust(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::creature_sound::{ClipSound, ClipSounds};
-    use bevy::animation::graph::AnimationNodeIndex;
+    use crate::audio::creature_sound::ClipSound;
+    use crate::scripting::install_data::test_table;
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_formats::gda::Cell::{Int, Text};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn install() -> Arc<paragon_assets::Index> {
+        let game = std::env::temp_dir().join("paragon-picker-poses");
+        let install = paragon_assets::Index::build(&game, None, None).unwrap();
+        install.add_virtual_file(
+            "test",
+            "m2da_base.gda",
+            test_table(&["ID", "Worksheet"], &[&[Int(0), Text("anim_base".into())]]),
+        );
+        install.add_virtual_file(
+            "test",
+            "anim_base.gda",
+            test_table(
+                &["ID", "AnimName", "TransitionTo", "Type"],
+                &[
+                    &[Int(1), Text("pause".into()), Int(0), Int(1)],
+                    &[Int(640), Text("twitch".into()), Int(0), Int(0)],
+                    &[Int(673), Text("select".into()), Int(674), Int(0)],
+                    &[Int(674), Text("chosen".into()), Int(0), Int(1)],
+                ],
+            ),
+        );
+        Arc::new(install)
+    }
+
+    /// SelectEntry / DeselectEntry use the companion's actual blend tree. Its loop rows have their
+    /// own TransitionTo values too. Done must stay on a loop until another selection changes it.
+    #[test]
+    fn a_shipped_companions_picker_poses_hand_to_their_loops() {
+        use paragon_core::gui::panels::party::STAGE_BLEND_TREE_COLUMN;
+        use paragon_data::tables::Tables;
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        let tree = install
+            .table_rows("partypicker.gda")
+            .unwrap()
+            .into_iter()
+            .find_map(|id| {
+                let row = install.table_row("partypicker.gda", id).ok()?;
+                let name = row.hashed(STAGE_BLEND_TREE_COLUMN)?.text()?;
+                install.anim_clip_in_tree(name, 673).map(|_| name.to_owned())
+            })
+            .expect("a companion's party_enter tree");
+        let mut rows = PlayingRows::default();
+        rows.trees_mut()
+            .apply(paragon_core::animation::trees::APPLY_FIRST, &tree, None);
+        for (action, idle) in [(673, 674), (675, 676)] {
+            let mut clips = ClipCache::default();
+            for row in [action, idle] {
+                let file = crate::scripting::performer::clips::tree_clip(&install, rows.trees(), row).unwrap();
+                let clip = paragon_data::animation_clips::read_clip(&install, &file).unwrap();
+                clips.insert(row, (AnimationNodeIndex::new(row as usize), clip.length));
+            }
+            let mut player = AnimationPlayer::default();
+            let mut set = ClipSet::of_install(&install);
+            play_on_stage(
+                &install,
+                &mut Randoms::default(),
+                &clips,
+                None,
+                &mut rows,
+                &mut player,
+                &mut set,
+                action,
+                BLEND_CODE_FIFTH,
+            );
+            assert_eq!((rows.current(), rows.next()), (action, idle));
+            assert!(rows.play(idle, Some(&data)));
+            assert_eq!(rows.next(), idle);
+        }
+    }
 
     /// AnimBase::PlayCurrentAnimation 0x00A5F9C0 returns early only for a loop.
     #[test]
     fn clip_sites_picker_restarts_the_same_one_shot() {
-        let node = AnimationNodeIndex::new(1);
-        let mut pose = PickerPose {
-            id: 1,
-            state: 1,
-            row: Row::default(),
-            clips: [(673, (node, 1.0, false))].into_iter().collect(),
-            layers: Vec::new(),
-            then: None,
-            crust_events: default(),
-            sound_events: default(),
-            crust_flag: false,
-            effect: None,
-            crust_picked: None,
-        };
-        pose.play(673, Blend::Fifth);
-        pose.tick(
-            0.5,
-            Entity::PLACEHOLDER,
-            &mut AnimationPlayer::default(),
-            &mut Vec::new(),
-        );
-        pose.play(673, Blend::Fifth);
-        assert_eq!(pose.layers[0].t, 0.0);
+        let install = install();
+        let mut set = ClipSet::of_install(&install);
+        let mut rows = PlayingRows::default();
+        let mut player = AnimationPlayer::default();
+        let mut random = Randoms::default();
+        let first = AnimationNodeIndex::new(1);
+        let second = AnimationNodeIndex::new(2);
+        let clips = ClipCache::new([(673, (first, 1.0)), (674, (second, 1.0))]);
+        for (row, node, seek) in [(673, first, 0.0), (674, second, 0.5)] {
+            for _ in 0..2 {
+                play_on_stage(
+                    &install,
+                    &mut random,
+                    &clips,
+                    None,
+                    &mut rows,
+                    &mut player,
+                    &mut set,
+                    row,
+                    BLEND_CODE_FIFTH,
+                );
+                assert_eq!(rows.next(), 674);
+                let playing = player.animation_mut(node).unwrap();
+                if rows.previous() == row {
+                    assert_eq!(playing.seek_time(), seek);
+                }
+                playing.set_seek_time(0.5);
+            }
+        }
     }
 
+    /// The stage's actual animation player crosses each mark once and Done hands the play on, even with no
+    /// world object. The twitch stays on until its end, the picker selection ends early at its BlendStart.
     #[test]
     fn picker_pose_tick_emits_clip_sounds_on_cross_without_double_firing_at_end() {
-        let node = AnimationNodeIndex::new(1);
-        let sounds = ClipSounds::new(
-            "c_dog.pp_rst_p".into(),
-            vec![
-                paragon_assets::ClipEvent {
-                    time: 0.0,
-                    id: 20,
-                    text: "vfx_spells/vfx_new/custom/drum_hit_1".into(),
-                    ..Default::default()
-                },
-                paragon_assets::ClipEvent {
-                    time: 0.07,
-                    id: 20,
-                    text: "glo_dog/dog/ss/ss_new_dog_slow_pant".into(),
-                    ..Default::default()
-                },
-            ],
+        #[derive(Resource, Default)]
+        struct Heard(Vec<Entity>);
+        let install = install();
+        install.add_virtual_file(
+            "test",
+            "pose.evt",
+            crate::scripting::performer::tests_support::event_track(20, &[0.0, 0.07]),
         );
-        let mut pose = PickerPose {
-            id: 9697,
-            state: 1,
-            row: Row::default(),
-            clips: [(673, (node, 1.0, false))].into_iter().collect(),
-            layers: Vec::new(),
-            then: None,
-            crust_events: Default::default(),
-            sound_events: [(node, sounds)].into_iter().collect(),
-            crust_flag: false,
-            effect: None,
-            crust_picked: None,
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            AnimationPlugin,
+            crate::creature::clipset::ClipSetPlugin,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(50)))
+        .init_resource::<Heard>()
+        .init_resource::<Randoms>()
+        .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
+        .add_systems(
+            Last,
+            |mut sounds: MessageReader<ClipSound>, mut heard: ResMut<Heard>| {
+                heard.0.extend(sounds.read().filter(|s| s.id == 20).map(|s| s.entity));
+            },
+        );
+
+        let mut clip = AnimationClip::default();
+        clip.set_duration(0.5);
+        crate::audio::creature_sound::add_events(&install, "pose.ani", &mut clip);
+        let mut rest = AnimationClip::default();
+        rest.set_duration(1.0);
+        let mut assets = app.world_mut().resource_mut::<Assets<AnimationClip>>();
+        let (graph, nodes) = AnimationGraph::from_clips([assets.add(clip), assets.add(rest)]);
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let mut clips = ClipCache::new([(640, (nodes[0], 0.5)), (673, (nodes[0], 0.5)), (674, (nodes[1], 1.0))]);
+        clips.insert_file("pose.ani", (nodes[0], 0.5));
+        let [paper, picker] = [640, 673].map(|row| {
+            let mut set = ClipSet::of_install(&install);
+            let mut rows = PlayingRows::default();
+            let mut player = AnimationPlayer::default();
+            play_on_stage(
+                &install,
+                &mut Randoms::default(),
+                &clips,
+                Some(nodes[1]),
+                &mut rows,
+                &mut player,
+                &mut set,
+                row,
+                BLEND_AT_ONCE,
+            );
+            app.world_mut()
+                .spawn((set, rows, player, AnimationGraphHandle(graph.clone())))
+                .id()
+        });
+        for _ in 0..5 {
+            app.update();
+        }
+        let mark = ClipEventCrossed {
+            entity: picker,
+            id: paragon_core::animation::clip_end::EVENT_BLEND_START as u32,
+            clip: "pose.ani".into(),
+            text: "".into(),
         };
-        pose.play(673, Blend::Fifth);
-        let mut player = AnimationPlayer::default();
-        let mut out: Vec<ClipSound> = Vec::new();
-
-        // First frame (0.0 -> 0.05): weight rises above 0 and t=0.0 event fires.
-        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].id, 20);
-        assert_eq!(out[0].text, "vfx_spells/vfx_new/custom/drum_hit_1");
-
-        // Second frame (0.05 -> 0.10): t=0.07 event fires.
-        out.clear();
-        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].text, "glo_dog/dog/ss/ss_new_dog_slow_pant");
-
-        // Advance to end and tick again while clamped at clip end: no duplicate fires.
-        out.clear();
-        pose.tick(2.0, Entity::PLACEHOLDER, &mut player, &mut out);
-        pose.tick(0.05, Entity::PLACEHOLDER, &mut player, &mut out);
-        assert!(out.is_empty());
+        let rows = app.world().get::<PlayingRows>(picker).unwrap().clone();
+        stage_blend_start(
+            &mark,
+            &clips,
+            &mut app.world_mut().get_mut::<ClipSet>(picker).unwrap(),
+            &rows,
+        );
+        app.update();
+        let current = |app: &App, e| app.world().get::<PlayingRows>(e).unwrap().current();
+        assert_eq!(current(&app, picker), 674);
+        assert_eq!(current(&app, paper), 640);
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(current(&app, paper), PAUSE_ROW);
+        assert_eq!(current(&app, picker), 674);
+        for e in [paper, picker] {
+            assert_eq!(
+                app.world().resource::<Heard>().0.iter().filter(|&&id| id == e).count(),
+                2
+            );
+        }
     }
 }

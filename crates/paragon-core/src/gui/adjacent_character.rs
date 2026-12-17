@@ -60,20 +60,30 @@ pub fn char_record_opened(
     record_up: bool,
     selected: u32,
 ) -> Option<crate::scripting::events::EventData> {
-    record_up.then(|| gui_character_record_on_show(world, Some(selected)))
+    if !record_up {
+        return None;
+    }
+    gui_character_record_on_show(world, Some(selected))
 }
 
 /// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
 /// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked
 /// apart from the controlled one, else the controlled creature. `EVENT_TYPE_CHAR_RECORD_OPENED` (0x0073C2AD) goes to
-/// the module at once, created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1):
+/// the module when present (`DeliverNow` 0x0073C2D1). `char_record_opened::on_show` fills the event with
+/// that module as creator and the creature in object 0 (`SetObject` 0x0073C2B7). This is
 /// the same event the arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll
 /// made anew, refreshed with the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs,
 /// ui/stage.rs).
-pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
+pub fn gui_character_record_on_show(
+    world: &World,
+    selected_char: Option<u32>,
+) -> Option<crate::scripting::events::EventData> {
     let module = world.module();
-    crate::scripting::event_types::char_record_opened::on_show(module, selected)
+    world.get(module)?;
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
+    Some(crate::scripting::event_types::char_record_opened::on_show(
+        module, selected,
+    ))
 }
 
 #[cfg(test)]
@@ -247,9 +257,17 @@ mod tests {
         let (w, _, a, _) = party_of_three();
         let event = char_record_opened(&w, true, a).unwrap();
         assert_eq!(event.kind, 95);
-        assert_eq!((event.creator, event.target), (w.module(), w.module()));
+        assert_eq!((event.creator, event.target), (w.module(), OBJECT_INVALID));
         assert_eq!(event.data.objects(), vec![a]);
         assert!(char_record_opened(&w, false, a).is_none());
+    }
+
+    #[test]
+    fn no_record_event_without_a_module() {
+        let (mut w, hero, _, _) = party_of_three();
+        w.destroy(w.module());
+        assert!(gui_character_record_on_show(&w, None).is_none());
+        assert!(char_record_opened(&w, true, hero).is_none());
     }
 
     /// GUICharacterRecord::OnShow (0x0073C1D0) sends event 0x5F from the module to itself.
@@ -267,10 +285,10 @@ mod tests {
             (a, None, a),
         ] {
             assert!(set_selection_list(&mut w, &[controlled], true));
-            let event = gui_character_record_on_show(&w, picked);
+            let event = gui_character_record_on_show(&w, picked).unwrap();
             assert_eq!(
                 (event.kind, event.creator, event.target),
-                (0x5F, w.module(), w.module())
+                (0x5F, w.module(), OBJECT_INVALID)
             );
             assert_eq!(
                 event.data.objects(),

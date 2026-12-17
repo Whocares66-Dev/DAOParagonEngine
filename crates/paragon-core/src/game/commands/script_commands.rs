@@ -171,6 +171,7 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     let tables = game.tables;
     let cleared = in_area && game.world.clear_all_commands_hard(tables, creature); // CALL 0x006B6EB6
     aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    game.world.destroy_physics_controller(creature);
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip
     // held.
     if let Some(c) = game.world.creature_mut(creature) {
@@ -394,16 +395,8 @@ fn creature_set_location(game: &mut Game<'_>, object: u32, area: u32, position: 
         game.world.create_physics_controller(game.tables, object);
         let loading = game.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
         let built = game.world.place(object).map_or(position, |o| o.position);
-        let snaps = placement::on_position_changed(game.world, game.tables, object, position, built, true);
-        if snaps && !loading {
-            let landed = placement::snap_placement(game.world, game.tables, object, built);
-            if landed != built {
-                if let Some(o) = game.world.place_mut(object) {
-                    o.position = landed;
-                }
-                game.world.after_set_location(object); // kept for the host to move what shows it
-                aoe::position_set(game.world, object, built);
-            }
+        if !loading && placement::should_snap_controller(game.world, game.tables, object, position, built, true) {
+            placement::put_with_snap(game.world, game.tables, object, built);
         }
         aoe::move_linked_objects(game.world, object);
     }

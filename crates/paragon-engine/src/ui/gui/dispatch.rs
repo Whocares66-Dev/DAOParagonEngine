@@ -42,8 +42,12 @@ pub(crate) fn numeric_args(args: &str) -> impl Iterator<Item = i64> {
 /// (`actions`). What needs the Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is
 /// queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
-    // The paperdoll's, which `actions` takes with the stage.
-    if message.starts_with("Paperdoll.") {
+    // The movie counts the seeded characters on the very next line. Only the stage's
+    // paperdoll messages need to wait for `actions`.
+    if message.starts_with("Paperdoll.")
+        && !message.starts_with("Paperdoll.LoadSeededCharacters")
+        && !message.starts_with("Paperdoll.UpdatePaperDollFromSeededCharacter")
+    {
         return false;
     }
     // A selection's change an earlier message made has set the screens' creature before this one is handled

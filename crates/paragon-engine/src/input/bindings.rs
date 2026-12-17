@@ -11,10 +11,11 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::WindowEvent;
 use paragon_core::input::bindings::{
-    Bindings, Devices, KeyMessage, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point,
-    swapped_mouse_code,
+    Answer, Bindings, Devices, Event as InputEvent, KeyMessage, Mapper, Pressed, RawInput, Record, WHEEL_DELTA,
+    held_cursor_point, swapped_mouse_code,
 };
-use paragon_core::input::tables::NumberedInput;
+use paragon_core::input::tables::{NumberedInput, Trigger};
+use paragon_core::input::word::InputWord;
 use paragon_data::tables::Tables;
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
@@ -128,15 +129,35 @@ fn engine_mouse_code(button: MouseButton, swapped: bool) -> Option<u16> {
     mouse_code(button).map(|code| swapped_mouse_code(code, swapped))
 }
 
+// RegisterActions (0x006E30D0) uses the two shoulders for DisableMovement while targeting.
+const SHOULDERS: [(u16, GamepadButton); 2] = [(8, GamepadButton::LeftTrigger), (9, GamepadButton::RightTrigger)];
+
 /// Bevy's keys and buttons as the state query's devices.
 struct Held<'a> {
     keys: &'a ButtonInput<KeyCode>,
     buttons: &'a ButtonInput<MouseButton>,
+    pad: Option<&'a Gamepad>,
     /// `SwapMouseButtons`.
     swapped: bool,
 }
 
 impl Pressed for Held<'_> {
+    fn gamepad(&self, code: u16) -> Option<Answer> {
+        let pad = self.pad?;
+        // InputWord gamepad codes (0x00882680): ThumbLX, ThumbLY, ThumbRX, ThumbRY.
+        let axis = match code {
+            32 => GamepadAxis::LeftStickX,
+            33 => GamepadAxis::LeftStickY,
+            34 => GamepadAxis::RightStickX,
+            35 => GamepadAxis::RightStickY,
+            _ => {
+                let (_, button) = SHOULDERS.iter().find(|(id, _)| *id == code)?;
+                return Some(Answer::Bool(pad.pressed(*button)));
+            }
+        };
+        pad.get(axis).map(Answer::Float)
+    }
+
     fn key_down(&self, code: u16) -> bool {
         self.keys.get_pressed().any(|k| scancode(*k) == Some(code))
     }
@@ -151,6 +172,7 @@ impl Pressed for Held<'_> {
 #[derive(Resource, Debug, Default)]
 pub struct Inputs {
     down: HashSet<NumberedInput>,
+    floats: Vec<(NumberedInput, f32)>,
     /// Each pair-bound input's `AxisPair` this frame.
     pairs: HashMap<NumberedInput, (i32, i32)>,
     /// Custom/mod action names whose chord is currently held this frame.
@@ -161,6 +183,10 @@ impl Inputs {
     /// `IsDown` (0x00892340).
     pub fn is_down(&self, input: NumberedInput) -> bool {
         self.down.contains(&input)
+    }
+
+    pub fn float_value(&self, input: NumberedInput) -> f32 {
+        self.floats.iter().find(|(i, _)| *i == input).map_or(0.0, |&(_, f)| f)
     }
 
     /// Whether a registered custom/mod action (e.g. `"PhotoCamForward"`) is currently held down this frame.
@@ -272,6 +298,7 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
+    pads: Query<&Gamepad>,
     mut window: MessageReader<WindowEvent>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time<Real>>,
@@ -308,7 +335,35 @@ pub fn read(
     // The wheel's and the motion's words take no modifiers, and an axis that did not move makes no event.
     let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
     let raw = &mut registered.raw;
-    let events = raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32);
+    let mut events = raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32);
+    // The Win32 poll has no gamepad. Supply the registered stick axes and their targeting modifiers
+    // from one Bevy device, with Bevy's dead zones applied, only while the game owns focus.
+    let pad = if pointer.focused() {
+        pads.iter().find(|pad| {
+            pad.left_stick() != Vec2::ZERO
+                || pad.right_stick() != Vec2::ZERO
+                || SHOULDERS.iter().any(|&(_, b)| pad.pressed(b) || pad.just_released(b))
+        })
+    } else {
+        None
+    };
+    if let Some(pad) = pad {
+        for (code, button) in SHOULDERS {
+            let word = InputWord::gamepad(code);
+            if pad.just_pressed(button) {
+                events.push(InputEvent {
+                    word,
+                    trigger: Trigger::Press,
+                });
+            }
+            if pad.just_released(button) {
+                events.push(InputEvent {
+                    word,
+                    trigger: Trigger::Release,
+                });
+            }
+        }
+    }
     // `RefreshDeviceStates` (0x0087DDC0), `Poll`'s end: the state as Bevy's keys and buttons hold it after the frame's.
     raw.refresh_device_states(
         keys.get_pressed().filter_map(|k| scancode(*k)),
@@ -336,6 +391,7 @@ pub fn read(
     let pressed = Held {
         keys: &keys,
         buttons: &buttons,
+        pad,
         swapped,
     };
     let moved = motion.delta.as_ivec2();
@@ -362,7 +418,9 @@ pub fn read(
         if modal_active
             && matches!(
                 input,
-                NumberedInput::MoveCharacterForward
+                NumberedInput::AccelerateCharacterLateral
+                    | NumberedInput::AccelerateCharacterForward
+                    | NumberedInput::MoveCharacterForward
                     | NumberedInput::MoveCharacterBackward
                     | NumberedInput::MoveCharacterLeft
                     | NumberedInput::MoveCharacterRight
@@ -382,6 +440,7 @@ pub fn read(
         }
         modes.allows_input(input)
     });
+    inputs.floats = frame.floats;
     inputs.down = frame.down.into_iter().collect();
     inputs.pairs = frame.pairs.into_iter().collect();
 }
@@ -402,6 +461,7 @@ mod tests {
             let pressed = Held {
                 keys: &keys,
                 buttons: &buttons,
+                pad: None,
                 swapped,
             };
             Devices {

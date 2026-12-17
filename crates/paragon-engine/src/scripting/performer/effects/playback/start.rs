@@ -8,27 +8,9 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::clips::TABLE_APPEARANCE_ROWS;
 use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::sync_align::SyncRequest;
-use paragon_core::animation::trees::NO_TREES;
-use paragon_core::game::effects::animation::{PoseClip, TYPE_PARALYZE, pose_start_row};
+use paragon_core::game::effects::animation::{PoseClip, TYPE_PARALYZE, effect_start_row};
 use paragon_core::world::game::Data;
-use paragon_core::world::state::effects_holder::Effects;
-use paragon_core::world::state::object::model_state::ModelState;
-use paragon_core::world::state::object::{Object, ObjectType};
-
-fn effects_flags_of(object: Option<&Object>, model: Option<&ModelState>, effects: &Effects, data: &InstallData) -> i32 {
-    let Some(object) = object.filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module)) else {
-        return 0;
-    };
-    let default_flags = (object.kind == ObjectType::Creature)
-        .then(|| {
-            model.and_then(|m| data.m2da_int(paragon_core::TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, ""))
-        })
-        .flatten()
-        .unwrap_or(0);
-    effects.valid().fold(default_flags, |flags, e| flags | e.flags)
-}
 
 pub(super) fn start_pose(
     access: &mut PoseAccess,
@@ -39,33 +21,17 @@ pub(super) fn start_pose(
     object: u32,
     holder: Entity,
     now: f32,
-    playing_row: i32,
     replacing_paralysis: bool,
     top: (i32, i32, i32, u32, u32),
 ) -> Option<()> {
     let (kind, animation, ability, partner, creator) = top;
-    // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's
-    // flag 0 is 0 (0x007AACFD).
-    let animation = {
-        let world = access.p0();
-        let object_data = world.get::<Object>(holder);
-        let model = world.get::<ModelState>(holder);
-        let trees = object_data
-            .zip(model)
-            .map(|_| world.get::<PlayingRows>(holder).map_or(&*NO_TREES, PlayingRows::trees));
-        world
-            .get::<Effects>(holder)
-            .and_then(|effects| {
-                pose_start_row(
-                    effects,
-                    data,
-                    playing_row,
-                    |row| paragon_core::animation::body_animation_loops(data, trees, row),
-                    || effects_flags_of(object_data, model, effects, data),
-                )
-            })
-            .unwrap_or(animation)
-    };
+    // ExecuteEffect (0x007AACFD) asks SkipToStateLoop about GetNextAnimation.
+    let world = paragon_core::world::World::from_ecs(access.p0());
+    let next = world.playing_rows(object).map_or(
+        paragon_core::game::performing::PAUSE_ROW,
+        paragon_core::animation::playing::PlayingRows::next,
+    );
+    let animation = effect_start_row(world, object, data, next).unwrap_or(animation);
     if replacing_paralysis {
         let mut p = access.p1();
         let Ok((_, _, _, mut player, ..)) = p.creatures.get_mut(entity) else {
@@ -160,8 +126,7 @@ pub(super) fn start_pose(
             performer.pose = Some(Pose {
                 kind,
                 row: 0,
-                step_end: None,
-                ending: None,
+                ending: false,
                 clip: PoseClip::default(),
             });
         }
@@ -193,8 +158,7 @@ pub(super) fn start_pose(
             performer.pose = Some(Pose {
                 kind,
                 row: animation,
-                step_end: (!repeat).then_some(now + length),
-                ending: None,
+                ending: false,
                 clip,
             });
             debug!("{now:.2} s: object {object} shows effect {kind}: row {animation} ({length:.2} s)");

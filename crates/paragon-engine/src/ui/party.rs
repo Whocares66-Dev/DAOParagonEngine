@@ -105,9 +105,7 @@ pub(crate) fn open_step(
 /// built and the picker's view made.
 fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets::Index) {
     let module = world.resource::<ActiveModule>().0;
-    let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
-    e.creator = module;
-    e.target = module;
+    let e = paragon_core::scripting::event_types::module_event::module_event(module, PARTYPICKER_INIT, vec![], vec![]);
     let ran = rules::with_scripts(world, |w, install, cache, talks| {
         crate::scripting::event_now_with(w, install, cache, talks, module, e, None)
     });

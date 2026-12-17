@@ -295,9 +295,9 @@ fn a_move_that_deactivates_spares_the_party_and_other_objects() {
         world.orders(chest).unwrap().previous.as_ref().map(|p| p.kind),
         Some(crate::game::commands::MOVE_TO_LOCATION)
     );
-    let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given())
-        .filter(|q| q.event.kind == crate::game::commands::COMMAND_COMPLETE && q.event.target == chest)
-        .map(|q| q.event.data.ints().to_vec())
+    let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given_to())
+        .filter(|(to, q)| q.event.kind == crate::game::commands::COMMAND_COMPLETE && *to == chest)
+        .map(|(_, q)| q.event.data.ints().to_vec())
         .collect();
     assert_eq!(
         completions,

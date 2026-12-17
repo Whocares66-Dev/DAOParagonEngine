@@ -428,8 +428,9 @@ pub(crate) fn spawn_with_baker(
             paragon_core::math::Vec3::from_array(tree.at),
             paragon_core::math::Quat::from_array(tree.turn),
         );
-        let (at, q) = (at.glam(), q.glam());
-        let heading = (-2.0 * (q.x * q.y - q.w * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+        let at = at.glam();
+        let forward = q.y_axis();
+        let heading = f64::from(-forward.x).atan2(f64::from(forward.y)) as f32;
         let rotation = paragon_core::math::Quat::from_yaw_pitch_roll_radians(0.0, 0.0, heading).glam();
         // The instance's turn (`SpeedTreeInstance::UpdateRenderTransform` 0x005317A0): its yaw alone.
         let transform = Transform {

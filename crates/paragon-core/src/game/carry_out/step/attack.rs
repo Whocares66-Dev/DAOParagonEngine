@@ -4,50 +4,13 @@
 //!
 //! For the game: a creature told to attack walks into reach, draws, turns and strikes once; the rule of each step is
 //! the attack's ([`crate::game::swing::carry_out`]), but the approach's, which is the walks' own (sub-action 4 or 15). In
-//! order: the command's start puts the approach and the preparation on the list ([`attack_start`]); each run of one of
+//! order: the command's start puts the approach and the preparation on the list ([`crate::game::swing::attack_start`]); each run of one of
 //! its other steps asks the attacker's body through the host's
 //! attack questions ([`run`]).
 
-use crate::game::carry_out::step::approach_ranged::ApproachRanged;
-use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::step::{CommandHost, StepCx};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::swing::carry_out::{prepare_run, strike_run, turn_run};
-
-/// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its approach (`SetInteger(2, 1)` on sub-action 4's
-/// and 15's data): the weapons drawn over the legs on the walk's first run (`SetWeaponState` 0x007A4F90, any mode but 0
-/// and 2).
-const ATTACK_APPROACH_DRAWS: i32 = 1;
-
-/// `Commands::AttackStart` (0x00742FD0) for the creature's command: the approach and the preparation (50) put on its
-/// list, each with byte 0 (`PUSH 0` at 0x00743134, 0x007431D4, 0x0074322B); none for a target id naming no object, so
-/// the command, with no step, ends with success at its next step. The approach is the walks' own: for a ranged weapon
-/// sub-action 15 ([`ApproachRanged`]) with float 0 the weapon's range, float 1 both personal spaces and flag 7 its
-/// sight (0x00743110); else 4 ([`ApproachMelee`]), the walker's place on a creature's melee ring or another object's
-/// spot. Int 2 draws (1), float 5 the command's timeout.
-pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, target: u32, timeout: Option<f32>) {
-    let object = cx.object;
-    let Some(order) = crate::game::swing::attack_start(cx.game.world, cx.game.tables, object, target) else {
-        return;
-    };
-    let approach = match order.ranged {
-        Some(range) => {
-            let mut walk = ApproachRanged {
-                mode: ATTACK_APPROACH_DRAWS,
-                timeout,
-                sight: true,
-                ..ApproachRanged::new(target, (range, order.spaces), false)
-            };
-            walk.walk.no_run = true;
-            SubAction::ApproachRanged(walk)
-        }
-        None => SubAction::ApproachMelee(ApproachMelee::new(target, timeout, ATTACK_APPROACH_DRAWS)),
-    };
-    if let Some(o) = cx.game.world.orders_mut(object) {
-        o.sub_actions.push(Entry::giving_way(approach));
-        o.sub_actions.push(Entry::giving_way(SubAction::AttackPrepare(order)));
-    }
-}
 
 /// One run of an attack's step by its kind, its questions of the body asked of the host's attack side
 /// ([`CommandHost::attacking`]).

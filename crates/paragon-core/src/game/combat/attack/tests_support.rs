@@ -356,12 +356,29 @@ pub(crate) const KIT: Kit = Kit { range: 45.0 };
 /// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`: the attack's order and its
 /// approach's timeout (`Commands::AttackStart` 0x00742FD0).
 pub(crate) fn start_with(
-    w: &World,
+    w: &mut World,
     data: &dyn Data,
     attacker: u32,
     target: u32,
     command: &CommandData,
 ) -> Option<(crate::game::swing::AttackOrder, Option<f32>)> {
-    let order = crate::game::swing::attack_start(w, data, attacker, target)?;
-    Some((order, crate::game::approach::approach_timeout(command)))
+    use crate::game::carry_out::SubAction;
+    let command = CommandData {
+        objects: vec![target],
+        ..command.clone()
+    };
+    let steps = crate::game::swing::attack_start(w, data, attacker, &command);
+    let [walk, prepare] = steps.as_slice() else {
+        assert!(steps.is_empty());
+        return None;
+    };
+    let timeout = match &walk.action {
+        SubAction::ApproachRanged(w) => w.timeout,
+        SubAction::ApproachMelee(w) => w.timeout,
+        _ => unreachable!(),
+    };
+    let SubAction::AttackPrepare(order) = prepare.action else {
+        unreachable!()
+    };
+    Some((order, timeout))
 }

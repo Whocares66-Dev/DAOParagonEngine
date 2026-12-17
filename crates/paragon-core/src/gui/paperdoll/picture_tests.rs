@@ -146,7 +146,7 @@ fn update_char_gen_screenshot_0x007c0190_does_nothing_with_no_paper_creature() {
         draws += 1;
         0
     });
-    assert!(!asked);
+    assert!(asked.is_none());
     assert!(doll.screenshot.is_none());
     assert_eq!((index, draws), (7, 0));
 }
@@ -161,18 +161,20 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
     let mut doll = Paperdoll::new(|| 0);
     assert!(doll.screenshot.is_none(), "0x007C0141: none as constructed");
     let mut index = 12;
-    assert!(doll.update_char_gen_screenshot(true, &mut index, || 0));
-    let screenshot = doll.screenshot.as_ref().expect("made");
+    let screenshot = doll.update_char_gen_screenshot(true, &mut index, || 0).expect("made");
     assert_eq!(screenshot.target, "CharGenScreenshot12");
     assert_eq!(index, 13);
 
     let mut doll = Paperdoll::new(|| 0);
     let (mut index, mut draws) = (0, 0);
     for _ in 0..3 {
-        assert!(doll.update_char_gen_screenshot(true, &mut index, || {
-            draws += 1;
-            0
-        }));
+        assert!(
+            doll.update_char_gen_screenshot(true, &mut index, || {
+                draws += 1;
+                0
+            })
+            .is_some()
+        );
     }
     assert_eq!(doll.screenshot.as_ref().expect("made").target, "CharGenScreenshot0");
     assert_eq!((index, draws), (1, 1), "later calls keep the one paperdoll");
@@ -181,7 +183,7 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
     let names: Vec<String> = (0..3)
         .map(|_| {
             let mut doll = Paperdoll::new(|| 0);
-            doll.update_char_gen_screenshot(true, &mut index, || 0);
+            doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
             doll.screenshot.expect("made").target
         })
         .collect();
@@ -198,11 +200,13 @@ fn update_char_gen_screenshot_0x007c0190_makes_the_paperdoll_named_by_the_counte
 fn update_char_gen_screenshot_0x007c0190_constructs_the_second_paperdoll() {
     let mut doll = Paperdoll::new(|| 0);
     let (mut index, mut draws) = (0, 0);
-    doll.update_char_gen_screenshot(true, &mut index, || {
-        draws += 1;
-        45
-    });
-    let second = &doll.screenshot.as_ref().expect("made").doll;
+    let second = &doll
+        .update_char_gen_screenshot(true, &mut index, || {
+            draws += 1;
+            45
+        })
+        .expect("made")
+        .doll;
     assert_eq!(draws, 1);
     assert_eq!(second.position, Vec3::ZERO);
     assert_eq!(second.orientation, Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0));
@@ -217,16 +221,15 @@ fn update_char_gen_screenshot_0x007c0190_constructs_the_second_paperdoll() {
 fn update_char_gen_screenshot_0x007c0190_draws_the_scene_once_a_call() {
     let mut doll = Paperdoll::new(|| 0);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
-    let screenshot = doll.screenshot.as_mut().expect("made");
+    let screenshot = doll.update_char_gen_screenshot(true, &mut index, || 0).expect("made");
     assert!(screenshot.is_active());
     screenshot.clear_draw_flag();
     assert!(!screenshot.is_active(), "+0x10 is clear: drawn once, not each frame");
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
+    doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
     assert!(doll.screenshot.as_ref().expect("kept").is_active());
     // A call with no paper creature leaves the flag as it is.
     doll.screenshot.as_mut().expect("kept").clear_draw_flag();
-    doll.update_char_gen_screenshot(false, &mut index, || 0);
+    assert!(doll.update_char_gen_screenshot(false, &mut index, || 0).is_none());
     assert!(!doll.screenshot.as_ref().expect("kept").is_active());
 }
 
@@ -246,8 +249,10 @@ fn update_char_gen_screenshot_0x007c0190_target_is_256_by_512_cleared_transparen
 fn update_char_gen_screenshot_0x007c0190_frames_the_figure_in_the_middle() {
     let mut doll = Paperdoll::new(|| 0);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
-    let camera = doll.screenshot.as_ref().expect("made").camera();
+    let camera = doll
+        .update_char_gen_screenshot(true, &mut index, || 0)
+        .expect("made")
+        .camera();
     let stage = target_of(Vec3::ZERO, 0, None).expect("preset 0 has a target");
     assert_eq!(camera.orientation, stage.orientation);
     assert_eq!(camera.pivot, stage.pivot);
@@ -267,7 +272,7 @@ fn update_char_gen_screenshot_0x007c0190_gives_update_character_portrait_its_jpg
     let (before, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
     assert_eq!(before.screenshot, None);
     let mut index = 0;
-    doll.update_char_gen_screenshot(true, &mut index, || 0);
+    doll.update_char_gen_screenshot(true, &mut index, || 0).unwrap();
     let (after, ..) = portrait(Some("Tabris"), true, true, doll.screenshot.is_some(), true);
     assert_eq!(after.screenshot.expect("asked").format, ImageFormat::Jpg);
 }

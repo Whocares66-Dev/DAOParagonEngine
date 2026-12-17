@@ -28,6 +28,9 @@ fn a_creature_is_pickable_when_interactive_and_unseen_or_in_the_party() {
         case("an outsider", false, 0, 1, true),
         case("an outsider in stealth", false, 1, 1, false),
         case("an outsider not interactive", false, 0, 0, false),
+        case("an outsider in stealth, not interactive", false, 1, 0, false),
+        case("a member", true, 0, 1, true),
+        case("a member not interactive", true, 0, 0, true),
         case("a member in stealth", true, 1, 1, true),
         case("a member in stealth, not interactive", true, 1, 0, true),
     ];

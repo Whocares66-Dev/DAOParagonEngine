@@ -20,6 +20,16 @@ pub struct ScriptTarget {
 }
 
 impl ScriptTarget {
+    /// `GameModeExplore::DeliverTargetEvent` (0x0070D8D0) delivers the pick immediately, including the
+    /// request's own script. The caller ends the aim after delivery.
+    pub fn deliver_target_event(&self, world: &mut World, target: u32, point: Option<Vec3>) {
+        let at = point
+            .or_else(|| world.place(target).map(|o| o.position))
+            .unwrap_or_default();
+        let event = self.build_target_event(world, target, at);
+        world.deliver_now(self.receiver, event, self.own_script().map(str::to_owned));
+    }
+
     /// Part of `GameModeExplore::DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none
     /// for the ground) at `point`. Its number is the request's (+0x5C, 0x0070D943), its creator the controlled creature
     /// (`GetControlledCreature` 0x00694990, its id at 0x0070D939), its target the receiver (`DeliverNow`'s, +0x64),
@@ -27,9 +37,16 @@ impl ScriptTarget {
     /// 0x00A5A9B0 at 0x0070D954): a position alone, no area or facing, as an event's vector is (`GetEventLocation`
     /// 0x00658470 puts the creator's area to it). No ints, floats or strings; the request's string is the event's own
     /// script ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
-    pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
-        let creator = crate::game::party::selection::controlled(world.party_state());
-        crate::scripting::event_types::script_target::pick(self.event, creator, self.receiver, target, point)
+    pub(super) fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
+        use crate::scripting::event_types::script_target::{POINT, TARGET};
+        let mut event = EventData::from_creator(
+            self.event,
+            crate::game::party::selection::controlled(world.party_state()),
+        );
+        event.target = self.receiver;
+        event.data.set(TARGET, target);
+        event.data.set(POINT, point);
+        event
     }
 
     /// Part of `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request

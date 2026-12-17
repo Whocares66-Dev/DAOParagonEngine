@@ -8,23 +8,19 @@ use crate::world::game::Data;
 /// place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not below 0) to `most` plus
 /// 0.05 (the double at `0x00AF70B0`).
 ///
-/// The exe's arithmetic: the squared distance is summed on the x87 and stored as a float, its root stored as a float;
-/// both bounds are taken against the double slack and compared unrounded, so they are kept in `f64` here (0.05 as a
-/// float is a hair above the double, and a distance of exactly that float is out of a band of most 0). A NaN `least` is
+/// The x87 rounds both bounds to 24 bits (0x00865D67) before the inclusive comparisons. A NaN `least` is
 /// kept, not clamped (the clamp is taken only where 0 is above it), so nothing is within it.
 pub fn within_band(a: Vec2, b: Vec2, most: f32, least: f32) -> bool {
     /// The band's slack, the double at `0x00AF70B0`.
-    const SLACK: f64 = 0.05;
-    let (dx, dy) = (f64::from(b.x - a.x), f64::from(b.y - a.y));
-    let squared = (dx * dx + dy * dy) as f32;
-    let d = f64::from(f64::from(squared).sqrt() as f32);
-    let low = f64::from(least) - SLACK;
+    const SLACK: f32 = 0.05;
+    let d = (b - a).length();
+    let low = least - SLACK;
     let low = if low < 0.0 { 0.0 } else { low };
-    d <= f64::from(most) + SLACK && low <= d
+    d <= most + SLACK && low <= d
 }
 
 /// Whether a melee approach's walk has arrived: the move update (`0x007A9130`) answers 1 by `WithinBand` of
-/// the goal (vector 1: the ring place as last chosen, [`crate::game::approach::Approach::melee_goal`]), with the
+/// the goal (vector 1: the ring place as last chosen, [`super::melee_ring_place`]), with the
 /// sub-action's float 2, never set by AttackStep so 0, as `most`.
 pub fn on_place(here: Vec2, place: Vec2) -> bool {
     within_band(here, place, 0.0, 0.0)

@@ -125,6 +125,18 @@ fn each_frame_the_gains_come_only_from_the_ducks_stepped() {
     assert!(d.running.is_empty());
 }
 
+#[test]
+fn continuing_sources_keep_their_attack_and_do_not_reload_orders() {
+    let mut d = Ducking::default();
+    let source = [(ON_DEATH, ())];
+    let gains = d.step_sources(source, 0.25, |_, _| {
+        vec![parse_duck_order("#duck:music,1000,0,1000,-60").unwrap()]
+    });
+    assert_eq!(gains.get("music"), Some(&0.75));
+    let gains = d.step_sources(source, 0.25, |_, _| panic!("reloaded a running duck"));
+    assert_eq!(gains.get("music"), Some(&0.5));
+}
+
 // 0x005B9170 → 0x005B6240: a source started again revives its own ducks by OnStart; a new one takes its event's
 // orders.
 #[test]

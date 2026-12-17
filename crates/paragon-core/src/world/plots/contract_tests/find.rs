@@ -61,6 +61,35 @@ fn a_shared_resref_finds_the_first_guid_in_map_order() {
     );
 }
 
+/// A save-only plot that splits a bucket changes both resref lookups and the saved list (0x0075CE84).
+/// For AAA1 through AAA9 the two low bits of Crc32Wide (0x004CA9A0) are 1,2,3,0,1,2,3,0,1.
+/// Insert five separates even and odd. Insert nine moves 2 to a new bucket and still folds 3 into 1
+/// (0x0075D1D8, 0x0075D26B, 0x0075D470..0x0075D48F).
+#[test]
+fn a_loaded_plot_splits_the_bucket_walked_by_both_resref_lookups_and_the_save() {
+    let mut w = plot_world([
+        named("AAA1", "shared"),
+        named("AAA6", "six"),
+        named("AAA2", "shared"),
+        named("AAA8", "eight"),
+        named("AAA4", "shared"),
+        named("AAA7", "seven"),
+        named("AAA3", "three"),
+        named("AAA5", "five"),
+    ]);
+    assert_eq!(found(&w, "shared").as_deref(), Some("AAA2"));
+    assert_eq!(w.plots().manager.guid_by_resref("shared"), Some("AAA2"));
+
+    w.plots_mut().manager.load(&[("AAA9".to_owned(), [0; 4])]);
+    assert_eq!(found(&w, "shared").as_deref(), Some("AAA4"));
+    assert_eq!(w.plots().manager.guid_by_resref("shared"), Some("AAA4"));
+    let saved = w.plots().manager.write_to_save();
+    assert_eq!(
+        saved.iter().map(|(guid, _)| guid.as_str()).collect::<Vec<_>>(),
+        ["AAA4", "AAA8", "AAA1", "AAA3", "AAA5", "AAA7", "AAA9", "AAA2", "AAA6"]
+    );
+}
+
 /// When a plot's root is asked, the plot manager shall immediately answer the name and resref of the topmost plot up
 /// its parents that is not a heading, the walk ending at a parent it lacks. [GetRootPlotName 0x0075EE60,
 /// GetRootPlotResRef 0x0075F160; IsPlotGroupType 0x0075BCA0]

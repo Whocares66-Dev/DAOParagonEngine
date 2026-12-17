@@ -129,6 +129,11 @@ impl<'f> Struct<'f> {
         self.file.bytes.get(self.slot(self.field(label)?)?).copied()
     }
 
+    /// `Gff4::StructReader::ReadDword` (0x004E4300) reads the four bytes at the slot regardless of signedness.
+    pub fn read_dword(&self, label: u32) -> Option<u32> {
+        self.file.u32(self.slot(self.field(label)?)?)
+    }
+
     pub fn u8(&self, label: u32) -> Option<u8> {
         bytes::u8_at(self.file.bytes, self.scalar(label, Type::U8)?, "GFF4 U8").ok()
     }

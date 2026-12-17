@@ -291,48 +291,33 @@ impl PlayingAnimation {
         if self.speed > 0.0 { self.speed } else { 1.0 }
     }
 
-    /// The play as its sub-action's data holds it, which a save writes (`SubAction::Write` 0x00743C70): the animation
-    /// now playing (int 0), nLoops (int 2), the phase (int 3), the explicit next and the lead (ints 4 and 5), the first
-    /// clip's blend (int 7: 1 the 3.0 fade, 2 at once); the placement's share and yaw (floats 1 and 2), the first
-    /// clip's speed (float 3) and place (vector 1); flag 0 the set-up done, flags 1 and 2 the placement's place and yaw given, flag 4 play next, flag 5
-    /// the controller counted out. These are the indices `CSSubActionHandler::PlayAnimation` (0x007A4390) reads them
-    /// from and `Commands::PlayAnimationStart` (0x00744870) copies a command's into.
-    pub fn write(&self, record: &mut crate::game::commands::Subaction) {
-        record.data.set_ints(self.saved_ints(0).to_vec());
+    /// Part of `SubAction::Write` (0x00743C70). Update only the slots read by PlayAnimation (0x007A4390).
+    pub(crate) fn encode_play(&self, data: &mut crate::game::data_arrays::DataArrays) {
+        let ints = self.saved_ints(0);
+        for i in [0, 2, 3, 4, 5, 7] {
+            data.set_int(i, ints[i]);
+        }
         let placement = self.placement.unwrap_or(crate::game::sync::Placement {
             position: None,
             facing: None,
             percentage: 0.0,
         });
-        record.data.set_floats(vec![
-            0.0,
-            placement.percentage,
-            placement.facing.unwrap_or(0.0),
-            self.speed,
-        ]);
-        record.data.set_flags(
-            [
-                self.phase.is_some(),
-                placement.position.is_some(),
-                placement.facing.is_some(),
-                false,
-                self.next,
-                self.counted_out,
-            ]
-            .map(i32::from)
-            .to_vec(),
-        );
-        record
-            .data
-            .set_vectors(vec![crate::math::Vec3::ZERO, placement.position.unwrap_or_default()]);
+        data.set_float(1, placement.percentage);
+        data.set_float(2, placement.facing.unwrap_or(0.0));
+        data.set_float(3, self.speed);
+        data.set_flag(0, i32::from(self.phase.is_some()));
+        data.set_flag(1, i32::from(placement.position.is_some()));
+        data.set_flag(2, i32::from(placement.facing.is_some()));
+        data.set_flag(4, i32::from(self.next));
+        data.set_flag(5, i32::from(self.counted_out));
+        data.set_vector(1, placement.position.unwrap_or_default());
     }
 
-    /// The play a save's record holds ([`Self::write`]'s indices; `CurrentActionQueue::Read` 0x00747100 puts it back as
-    /// written): set up where its flag 0 is, at the animation and the phase the record names.
-    pub fn read(record: &crate::game::commands::Subaction) -> Self {
-        let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
-        let flag = |i: usize| record.data.is_flag_set(i);
-        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
+    /// Part of `SubAction::Read` (0x00744FC0). Resume the saved phase without playing the opening clip again.
+    pub(crate) fn decode_play(data: &crate::game::data_arrays::DataArrays) -> Self {
+        let int = |i: usize| data.ints().get(i).copied().unwrap_or(0);
+        let flag = |i: usize| data.is_flag_set(i);
+        let float = |i: usize| data.floats().get(i).copied().unwrap_or(0.0);
         let placed = flag(1) || flag(2);
         Self {
             animation: int(0),
@@ -345,7 +330,7 @@ impl PlayingAnimation {
             phase: flag(0).then(|| int(3).clamp(0, 2) as u8),
             counted_out: flag(5),
             placement: placed.then(|| crate::game::sync::Placement {
-                position: flag(1).then(|| record.data.vectors().get(1).copied().unwrap_or_default()),
+                position: flag(1).then(|| data.vectors().get(1).copied().unwrap_or_default()),
                 facing: flag(2).then(|| float(2)),
                 percentage: float(1),
             }),

@@ -97,6 +97,8 @@ pub struct StoreView {
 
 #[derive(Clone, Debug, Default)]
 pub struct PaperdollView {
+    /// Character files listed by the creation screen (0x007BB090).
+    pub seeded: Vec<crate::game_modes::chargen::gui_paperdoll::CharData>,
     pub camera_mode: i32,
     /// The picture of the figure's head, once there is one.
     pub portrait: Option<String>,

@@ -10,15 +10,15 @@
 /// The bytes `ReadInstalledCode` gives `RegQueryValueExW` for the value (cbData set to 0x100 at 0x00402270).
 pub const INSTALLED_CODE_BYTES: usize = 0x100;
 
-/// What `Language::ReadInstalledCode` (0x00402270) makes of the registry's answer: `value` is the data
-/// `RegQueryValueExW` returned (`None` if the key or the value could not be opened or read: the string stays empty,
-/// 0x00402308 and 0x0040233A) and `cb_data` the byte size it returned. A size of 0 or over 0x100 bytes
-/// (`cbData - 1 > 0xFF`, 0x00402349) leaves the code empty (a longer value fails with ERROR_MORE_DATA at 0x0040233A);
-/// else the buffer is assigned as a C string, up to its first NUL.
-pub fn installed_code(value: Option<&[u16]>, cb_data: usize) -> String {
-    let Some(value) = value else { return String::new() };
-    // Language::ReadInstalledCode 0x00402270: the test at 0x00402349, (cbData - 1) > 255 unsigned.
-    if cb_data.wrapping_sub(1) > 255 {
+/// `EclipseGame::ReadInstalledCode` (0x00402270). Give the registry reader the original byte limit.
+/// The key or value may be missing, or too large for that buffer (0x00402308 and 0x0040233A).
+/// A successful read assigns the wide C string up to its first NUL (0x00402352).
+pub fn installed_code(read: impl FnOnce(&mut [u16]) -> Option<usize>) -> String {
+    let mut value = [0; INSTALLED_CODE_BYTES / size_of::<u16>()];
+    let Some(bytes) = read(&mut value) else {
+        return String::new();
+    };
+    if !(1..=INSTALLED_CODE_BYTES).contains(&bytes) {
         return String::new();
     }
     let end = value.iter().position(|&u| u == 0).unwrap_or(value.len());
@@ -136,8 +136,17 @@ mod tests {
             (Some(en.as_slice()), 1, "en"),
         ];
         for (value, cb_data, code) in rows {
-            assert_eq!(installed_code(value, cb_data), code, "{cb_data} bytes");
+            let actual = installed_code(|buffer| {
+                assert_eq!(size_of_val(buffer), 0x100);
+                buffer.copy_from_slice(&value?[..UNITS]);
+                Some(cb_data)
+            });
+            assert_eq!(actual, code, "{cb_data} bytes");
         }
-        assert_eq!(locale_name(&installed_code(Some(&wide("DE", UNITS)), 6)), Some("de-de"));
+        let installed = installed_code(|buffer| {
+            buffer[..3].copy_from_slice(&wide("DE", 3));
+            Some(6)
+        });
+        assert_eq!(locale_name(&installed), Some("de-de"));
     }
 }

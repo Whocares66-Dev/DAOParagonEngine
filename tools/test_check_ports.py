@@ -1,4 +1,4 @@
-"""Tests of tools/check_ports.py: what counts as a port, and the baseline's ratchet."""
+"""Tests of tools/check_ports.py: port ownership and delegation."""
 import os
 from pathlib import Path
 import sys
@@ -43,26 +43,6 @@ class Claims(unittest.TestCase):
             })
 
 
-class Baseline(unittest.TestCase):
-    def test_duplicate_ports_can_only_decrease(self):
-        for found, baseline, duplicates, stale in [
-            (1, {}, 0, 0),
-            (2, {}, 1, 0),
-            (2, {0x10: 2}, 0, 0),
-            (3, {0x10: 2}, 1, 0),
-            (1, {0x10: 2}, 0, 1),
-            (0, {0x10: 2}, 0, 1),
-        ]:
-            with self.subTest(found=found, baseline=baseline):
-                ports = {0x10: [("F", f"f{i}", f"a.rs:{i}") for i in range(found)]} if found else {}
-                errors, outdated = cp.judge(ports, baseline)
-                self.assertEqual((len(errors), len(outdated)), (duplicates, stale))
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Parts(unittest.TestCase):
     def test_a_piece_names_its_exe_function(self):
         src = "/// Part of `CCObject::Play` (0x0069B3D0): the body's half.\nfn half() {}\n"
@@ -73,7 +53,21 @@ class Parts(unittest.TestCase):
         parts = {0x10: [("half", "a.rs:3"), ("half", "b.rs:3")], 0x20: [("lone", "c.rs:1")]}
         self.assertEqual({"0x00000010:half": 2, "0x00000020:noport": 1}, cp.part_faults(ports, parts))
 
-    def test_the_parts_baseline_ratchets(self):
-        self.assertEqual(([], []), cp.judge_parts({"k": 1}, {"k": 1}))
-        self.assertEqual(1, len(cp.judge_parts({"k": 2}, {"k": 1})[0]))
-        self.assertEqual(1, len(cp.judge_parts({}, {"k": 1})[1]))
+    def test_even_a_pair_of_old_ports_or_missing_owners_fails_the_gate(self):
+        from unittest.mock import patch
+
+        single = [("F", "f", "a.rs:1")]
+        for found, parts, result in [
+            (single, {}, 0),
+            (single * 2, {}, 1),
+            ([], {16: [("helper", "b.rs:1")]}, 1),
+            (single, {16: [("helper", "b.rs:1"), ("helper", "c.rs:1")]}, 1),
+        ]:
+            ports = {16: found} if found else {}
+            with self.subTest(found=found, parts=parts):
+                with patch.object(cp, "inventory", return_value=(ports, parts)), patch("builtins.print"):
+                    self.assertEqual(cp.main([]), result)
+
+
+if __name__ == "__main__":
+    unittest.main()

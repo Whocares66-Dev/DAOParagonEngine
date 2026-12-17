@@ -1,20 +1,15 @@
 use super::{clear_ai_level, request_ai_level_update, store_ai_level};
 use crate::world::World;
 
-/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40), on the object `GetObjectById` finds
-/// (0x00659E80): -1 clears the lock (+0x2B4, 0x00659E9E) and runs the object's own `UpdateAILevel` (slot 0x154, `CALL
-/// EDX` at 0x00659EA8: [`request_ai_level_update`], a creature's or a placeable's, nothing for another class). Any
-/// other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is then set whatever it answered: it does
-/// nothing while the lock is already set (a second pin is ignored), nothing for the level already held, and
-/// `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4 (an unsigned compare: another value stores nothing, though the
-/// lock is set). The exe's five level lists are this stored level (`LevelList::AddUnique` 0x0064B2B0, `Remove`
-/// 0x0064B210, `ClearAILevel` 0x0064B240 are the store and its undo).
+/// Script command 222 (ScriptCommand::SETAILEVEL 0x00659E40). A -1 unlocks the object and asks its
+/// own UpdateAILevel. Any other value pins it after [for_script_set_ai_level], even if the level was
+/// already pinned or invalid. Only [store_ai_level] moves the object into a level list.
 pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
     if world.object(o).is_none() {
         return; // JZ at 0x00659E89
     }
-    let Some(c) = world.activity_mut(o) else { return };
     if level == -1 {
+        let Some(c) = world.activity_mut(o) else { return };
         c.ai_level.lock = false; // 0x00659E9E
         request_ai_level_update(world, o); // slot 0x154, CALL EDX at 0x00659EA8
         return;

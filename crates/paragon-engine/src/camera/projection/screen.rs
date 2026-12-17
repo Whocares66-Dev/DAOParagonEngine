@@ -1,6 +1,6 @@
 use super::clip::SceneClip;
 use bevy::prelude::*;
-use paragon_core::camera::NDC_HALF;
+use paragon_core::camera::viewport_pixel;
 use paragon_core::rendering::scene_camera::plane;
 
 /// The pixel-aspect factor of the area's camera (`D3DGraphicsDriver` +0x7368): 1.0 unless a stretched fullscreen mode
@@ -72,11 +72,7 @@ pub fn cursor_segment(
 /// not for a point behind the camera, whose pixel is still given.
 pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
     let ndc = camera.world_to_ndc(eye, at)?;
-    // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height, in double (0x00465C8F-0x00465CCB).
-    let px = Vec2::new(
-        ((f64::from(ndc.x) * f64::from(NDC_HALF) + f64::from(NDC_HALF)) * f64::from(size.x)) as f32,
-        ((f64::from(NDC_HALF) - f64::from(ndc.y) * f64::from(NDC_HALF)) * f64::from(size.y)) as f32,
-    );
+    let px = Vec2::from_array(viewport_pixel([ndc.x, ndc.y], size.to_array()));
     // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past the far
     // plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at
     // 0x00465C79), so a point behind the camera is never in front. Bevy's depth is reversed and infinite, near /

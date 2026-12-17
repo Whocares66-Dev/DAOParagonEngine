@@ -10,22 +10,15 @@ use bevy_ecs::prelude::Mut;
 
 /// The double 500.0 at 0x00B03AA8, which `CCObject::UpdateFade` (0x00695A90, `FDIV` at 0x00695B0F and 0x00695B9F)
 /// divides the frame's milliseconds by: a fade's length in milliseconds.
-const FADE_MILLISECONDS: f64 = 500.0;
+const FADE_MILLISECONDS: f32 = 500.0;
 
-/// The double 1000.0 at 0x00AEBC00, by which `EC::ITimer::GetDeltaMilliseconds` (0x004CB240, at 0x004CB243) makes the
-/// timer's seconds milliseconds.
-pub const MS_PER_SECOND: f64 = 1000.0;
-
-/// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the timer's frame delta (`ITimer` +0x10, a float of seconds) in
-/// whole milliseconds. The float is loaded onto the x87 stack and multiplied by the double 1000.0 there
-/// (0x004CB240-0x004CB243), so the product is exact (24 bits by 10), and `_ftol2_sse` (0x008E34F0) truncates it toward
-/// zero.
+/// EC::ITimer::GetDeltaMilliseconds (0x004CB240) truncates after the x87's 24-bit multiply (0x00865D67).
 fn get_delta_milliseconds(delta: f32) -> i32 {
-    (f64::from(delta) * MS_PER_SECOND) as i32
+    paragon_math::time::ms_of(delta) as i32
 }
 
 pub(super) struct FadeFrame {
-    step: f64,
+    step: f32,
     game_dt: f32,
 }
 
@@ -33,7 +26,7 @@ impl FadeFrame {
     pub(super) fn new(dt: f32, game_dt: f32) -> Self {
         let ms = get_delta_milliseconds(dt) as u32;
         Self {
-            step: f64::from(ms) / FADE_MILLISECONDS,
+            step: ms as f32 / FADE_MILLISECONDS,
             game_dt,
         }
     }
@@ -47,8 +40,8 @@ impl FadeFrame {
 /// is reached settles on it, the alpha moving by nothing.
 ///
 /// The step is the exe's x87 arithmetic: the milliseconds, read unsigned (`FILD` with 2^32 added to a negative,
-/// 0x00695B03-0x00695B09), over the double 500 ([`FADE_MILLISECONDS`]), added to or taken from the alpha in double
-/// precision and rounded to a float once (`FSTP float` at 0x00695BAE). Whatever the branch, the alpha handed to
+/// 0x00695B03-0x00695B09), over the double 500 ([`FADE_MILLISECONDS`]). The game thread rounds both the division
+/// and the addition or subtraction to 24 bits (0x00865D67). Whatever the branch, the alpha handed to
 /// `SetFade` is then held to 0..1, 0 for one at or below 0 (0x00695BB2-0x00695BD7).
 ///
 /// The step that brings a hidden object's alpha to 0 leaves it registered and in the scene, drawn at nothing, and the
@@ -56,29 +49,31 @@ impl FadeFrame {
 /// master's list is not stepped: `ClientAIMaster::Update` (0x0064A2D0) walks the list alone.
 pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
     let FadeFrame { step, game_dt, .. } = *frame;
-    if scene.settled || !scene.listed {
+    if scene.settled == Some(scene.target) || !scene.listed {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
-        if scene.alpha <= 0.0 {
+        if !scene.listed && scene.alpha <= 0.0 {
             scene.away += f64::from(game_dt);
         }
         return;
     }
-    let alpha = if scene.shown {
+    scene.settled = None;
+    let alpha = if scene.target {
         // Toward the target while it is above the alpha (`JP` at 0x00695AE8), else the alpha is the target
         // (UpdateFade's shown branch, 0x00695AEC).
         if target > scene.alpha {
-            (f64::from(scene.alpha) + step) as f32
+            scene.alpha + step
         } else {
+            scene.settled = Some(true);
             target
         }
     } else if target < scene.alpha {
         // Below the alpha (`TEST AH, 0x1` at 0x00695B42): the alpha falls by the step (0x00695BAC).
-        (f64::from(scene.alpha) - step) as f32
+        scene.alpha - step
     } else {
         // The hidden branch's end: the alpha is the target, and the object is unregistered and out of the scene
         // (0x00695B47-0x00695B85, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the
         // alpha is 0.
-        scene.settled = true;
+        scene.settled = Some(false);
         scene.listed = false;
         if target <= 0.0 {
             scene.away += f64::from(game_dt);
@@ -90,13 +85,13 @@ pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
 
 /// `CCObject::GetFadeTargetAlpha` (0x00695A60): the alpha a fade goes toward. A creature, with nobody controlled
 /// (`CClientExoApp::GetControlledCreature` null: before the hero joins, between games), is wholly there whatever was
-/// asked, 1; else 1 for the object asked shown (the byte +0x18D, [`Scene::shown`]) and 0 for one asked hidden.
+/// asked, 1; else 1 for the object asked shown (the byte +0x18D, [`Scene::target`]) and 0 for one asked hidden.
 /// `UpdateFade` 0x00695A90 reads it for each step. (The exe asks the object's creature cast, slot 0x10, which only a
 /// creature answers.)
 pub fn get_fade_target_alpha(world: &World, o: u32) -> f32 {
     world
         .model_state(o)
-        .map_or(1.0, |c| fade_target_of(world, o, c.scene.shown))
+        .map_or(1.0, |c| fade_target_of(world, o, c.scene.target))
 }
 
 pub(super) fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
@@ -125,7 +120,7 @@ pub fn step_scene_fades<'a>(
     unlisted.extend(models.into_iter().filter_map(|(id, object, mut model)| {
         let mut scene = model.scene;
         if let Some(object) = object.filter(|o| o.kind.is_object()) {
-            let target = if (object.kind == ObjectType::Creature && nobody_controlled) || scene.shown {
+            let target = if (object.kind == ObjectType::Creature && nobody_controlled) || scene.target {
                 1.0
             } else {
                 0.0
@@ -135,7 +130,7 @@ pub fn step_scene_fades<'a>(
         let unregistered = model.scene.listed && !scene.listed;
         if scene != model.scene {
             let only_away = scene.alpha == model.scene.alpha
-                && scene.shown == model.scene.shown
+                && scene.target == model.scene.target
                 && scene.settled == model.scene.settled
                 && scene.listed == model.scene.listed;
             if only_away {

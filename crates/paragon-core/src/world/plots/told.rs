@@ -209,7 +209,8 @@ fn is_board_visible_flag(game: &Game<'_>, resref: &str, flag: i32) -> bool {
     })
 }
 
-/// `Journal::CompletePlot` (0x006F5380): a quest completed ([`Journal::complete_plot`]); with `fire_event`, a quest that moved to the completed
+/// `Journal::CompletePlot` (0x006F5380): a quest completed ([`super::journal::Journal::complete_plot`]); with
+/// `fire_event`, a quest that moved to the completed
 /// ones tells the module: `EVENT_TYPE_PLOT_COMPLETED`, its name text as string 0, queued with no delay, the module
 /// its creator and target (0x006F56FB..0x006F5726). A flag's set asks for the event; a script's CloseQuestGroup and
 /// a load do not.

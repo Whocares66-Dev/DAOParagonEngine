@@ -204,7 +204,7 @@ impl CameraRig {
         };
         if self.trail.step(h) {
             let turned = from_spherical(measured_radius, measured_yaw, measured_pitch);
-            yaw = turned.y.atan2(turned.x);
+            yaw = f64::from(turned.y).atan2(f64::from(turned.x)) as f32;
         }
         self.blended = lanes(centre + from_spherical(radius, yaw, pitch));
         self.measured_yaw = measured_yaw;

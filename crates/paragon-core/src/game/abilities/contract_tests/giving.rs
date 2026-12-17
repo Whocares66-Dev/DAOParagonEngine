@@ -397,6 +397,12 @@ fn an_items_ability_is_held_and_told_once() {
     let (mut w, c) = scene();
     let potion = item(&mut w, "pot", 0);
     give_with_item(&mut w, c, POTION, potion);
+    let (to, queued) = w
+        .pending_events()
+        .into_iter()
+        .find(|(_, q)| q.event.kind == ABILITY_ACQUIRED)
+        .unwrap();
+    assert_eq!((to, queued.event.creator, queued.event.target), (c, c, OBJECT_INVALID));
     let first = told_of(&mut w, ABILITY_ACQUIRED);
     give_with_item(&mut w, c, POTION, potion);
     let second = told_of(&mut w, ABILITY_ACQUIRED);

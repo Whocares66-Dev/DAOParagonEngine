@@ -454,6 +454,16 @@ fn a_corner_exactly_the_radius_away_is_not_near() {
     assert!(!g.no_explored_cell_near(0.0, under));
 }
 
+/// At 0x007C9B89 each squared component has already rounded. Widening the products
+/// makes the first point land on the radius and hides a visible map pin.
+#[test]
+fn a_map_pin_just_inside_the_diagonal_boundary_is_visible() {
+    let mut g = Grid::new(0.0, 0.0, 60.0, 60.0);
+    assert!(g.mark_position(0.0, 0.0));
+    assert!(!g.no_explored_cell_near(18.0, f32::from_bits(0x41E8_A39D)));
+    assert!(g.no_explored_cell_near(18.0, f32::from_bits(0x41E8_A39E)));
+}
+
 /// 0x007C9AD2-0x007C9B06: the cells searched are kept inside the grid, so a place outside the rectangle still finds
 /// the explored cells at its edge.
 #[test]

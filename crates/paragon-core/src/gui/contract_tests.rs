@@ -335,10 +335,12 @@ fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
         notice: None,
         argument: None,
     });
-    let shown = w.interface_mut().show_pending_dialog_box(GameMode::Explore).unwrap();
-    assert!(shown.switch_to_gui && w.interface().popup_up);
-    t.popup = true;
-    t.show_popup_layer_alone();
+    let shown = w
+        .interface_mut()
+        .show_pending_dialog_box(&mut t, GameMode::Explore)
+        .unwrap();
+    assert_eq!(shown.message, 7);
+    assert!(t.popup && w.interface().popup_up);
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
     w.tick(0.0);
@@ -433,7 +435,7 @@ fn the_popup_layer_is_up_from_the_start_and_asks_for_no_mode() {
 fn a_popup_layer_popped_is_shown_again_by_the_next_box() {
     let mut t = in_game(&[]);
     t.client_initialize_scenes();
-    t.show_popup_layer_alone();
+    t.full_screens.show_only(Screen::PopupLayer);
     t.pop_full_screens();
     assert!(!t.screen_open("popuplayer"));
     assert_eq!(t.full_screens.take_closed(), [Screen::PopupLayer]);

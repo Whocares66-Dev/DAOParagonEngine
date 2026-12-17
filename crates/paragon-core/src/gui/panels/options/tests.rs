@@ -838,11 +838,11 @@ fn an_ok_on_the_options_screen_tells_the_module() {
     let mut w = World::default();
     let module = w.module();
     let mut o = Options::from_texts(None, None);
-    let heard = |w: &World| -> Vec<(u32, i32, u32)> {
+    let heard = |w: &World| -> Vec<_> {
         w.pending_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == 96)
-            .map(|(to, q)| (to, q.event.kind, q.event.creator))
+            .map(|(to, q)| (to, q.event.kind, q.event.creator, q.event.target))
             .collect()
     };
     o.set("GameOptions.DifficultyLevel", "2");
@@ -854,7 +854,10 @@ fn an_ok_on_the_options_screen_tells_the_module() {
     if o.take_options_changed() {
         raise_options_changed(&mut w);
     }
-    assert_eq!(heard(&w), [(module, 96, module)]);
+    assert_eq!(
+        heard(&w),
+        [(module, 96, module, crate::scripting::value::OBJECT_INVALID)]
+    );
     assert!(!o.take_options_changed(), "one OK, one event");
 }
 

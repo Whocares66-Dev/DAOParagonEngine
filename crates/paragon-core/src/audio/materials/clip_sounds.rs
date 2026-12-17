@@ -72,8 +72,8 @@ pub fn weapon_action(data: &dyn Data, m: &Materials, left: bool, column: &str) -
 
 /// The vegetation's rustle (`CCCreature::UpdateVegetationSound` 0x006A5510): the vegetation's row under the creature's
 /// size.
-pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<String> {
-    cell_text(data, "sound_vegetation_type", vegetation, &m.size)
+pub fn vegetation(data: &dyn Data, size: &str, vegetation: i32) -> Option<String> {
+    cell_text(data, "sound_vegetation_type", vegetation, size)
 }
 
 /// A placeable's own sound (clip event 27, `CCPlaceable::OnAnimationEvent` 0x0074C360): its placeable_types row under

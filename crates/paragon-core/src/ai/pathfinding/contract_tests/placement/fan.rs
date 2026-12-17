@@ -29,8 +29,8 @@ fn fan_candidates(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, rng: &mut Ra
 /// The point at distance `d` and turn `degrees` from a unit `dir`.
 fn fan_point(start: Vec2, dir: Vec2, d: f32, degrees: i32) -> Vec2 {
     let (s, c) = f64::from(degrees).to_radians().sin_cos();
-    let (x, y) = (f64::from(dir.x), f64::from(dir.y));
-    start + Vec2::new((c * x - s * y) as f32, (s * x + c * y) as f32) * d
+    let (s, c) = (s as f32, c as f32);
+    start + Vec2::new(c * dir.x - s * dir.y, s * dir.x + c * dir.y) * d
 }
 
 /// The open fan grid and its middle, its 0.5 m cells a 0.25 m step (`GetGridCellSize` 0x0073DE50 times 0.5).

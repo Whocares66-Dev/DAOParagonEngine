@@ -85,7 +85,8 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32> {
-        self.body.full_stance(world, object, drawn, self.now)
+        let data = crate::scripting::install_data::InstallData::new(self.install, self.talks);
+        self.body.full_stance(world, &data, object, drawn, self.now)
     }
 
     fn stop_left(&self, world: &World, object: u32) -> f32 {
@@ -100,7 +101,6 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
-        self.body.walker.turning = Some(way);
         self.body.walker.turn_toward_update(drawn, way, ms as i32); // 0x007A534E
     }
 

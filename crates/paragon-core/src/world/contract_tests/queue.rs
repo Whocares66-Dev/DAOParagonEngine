@@ -171,6 +171,8 @@ fn a_queued_event_is_due_its_delay_after_the_world_timers_reading() {
 fn delay_event_files_the_event_its_seconds_later() {
     for (seconds, due) in [
         (0.0, (1_000, 0)),
+        // The 24-bit multiply before truncation (0x00865D67) gives 700, not 699.
+        (0.7, (1_000, 700)),
         (0.5, (1_000, 500)),
         (1.5, (1_000, 1_500)),
         (0.000_976_562_5, (1_000, 0)),

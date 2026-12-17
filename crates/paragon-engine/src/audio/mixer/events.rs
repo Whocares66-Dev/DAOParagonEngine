@@ -9,13 +9,16 @@ use paragon_core::audio::mixer::pause_names;
 use paragon_core::audio::music_ducks::stop_sound_matches;
 use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 use paragon_core::audio::voice;
-use std::sync::Arc;
 
 /// An event instance (`SoundEventInstance`), by its first voice or silent timeline: its event, the `#pause:`
 /// categories it holds (+0x88, which `OnStop` clears), whether it has `#duck:` orders, and whether it is between its
 /// `OnStart` and its `OnStop`, when its ducks run (ducking.rs).
 pub(super) struct Instance {
     event: EventRef,
+    /// TestOcclusion and SmoothOcclusion operate once per event, across layer changes.
+    pub(super) occlusion: paragon_core::audio::occlusion::OcclusionState,
+    /// GetEventPath (0x005B6860) uses the loaded folder and line name for template VO.
+    pub(super) path: String,
     pauses: Vec<String>,
     ducks: bool,
     started: bool,
@@ -48,7 +51,7 @@ impl Mixer {
     /// Part of `SoundEventInstance::Resolve` (0x005BA530), then the instance's first `Start` ([`Mixer::start`]), for an
     /// event started on these voices, whatever started it (an effect, a creature, a sound object, a script, a cut, a
     /// line): the instance is made ([`Instance`]); with no voice, its track alone is handed to the music, as `Start`
-    /// hands it whether or not the event then sounds (0x005BACD7..0x005BAD02). Each voice takes the instance's name, which
+    /// hands it whether or not the event then sounds (0x005BACD7..0x005BAD02). The instance keeps the name that
     /// [`Mixer::stop_sound`] compares ([`EventRef::event_path`]). A voice line played through a template first stops
     /// every other instance of the asked path (`StopByPath` 0x005BA100 in `Resolve`'s fallback, 0x005BA530), here where
     /// the instance starts, as each caller resolves and starts in one call.
@@ -58,37 +61,31 @@ impl Mixer {
         }
         let e = event.event();
         if let Some(&instance) = voices.first() {
-            let event_path: Arc<str> = event.event_path().into();
             // `Resolve` registers the instance for its event's limit (its fade-in is the voices' own,
             // `EventRef::properties`).
             let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
             for &v in voices {
                 if let Some(entry) = self.voices.get_mut(&v) {
-                    entry.event = Some(event_path.clone());
                     entry.instance = instance;
                 }
             }
-            if let Some(first) = self.voices.get_mut(&instance) {
-                if limited {
-                    self.limit_groups.entry(event.asked.clone()).or_default().push(instance);
-                    first.limit = Some(PlaybackLimit {
-                        path: event.asked.clone(),
-                        max_playbacks: e.max_playbacks as i32,
-                        // The instance's own maximum (+0x10), a sound object's overridden one included.
-                        max_distance: first
-                            .spec
-                            .spatial
-                            .as_ref()
-                            .map_or_else(|| event.effective_max_distance(), |s| s.max),
-                    });
-                }
-                // Counted by `Start` ([`Mixer::start`]).
-                if !e.category.is_empty() {
-                    first.counted = Some((e.category.clone(), false));
-                }
+            if limited && let Some(first) = self.voices.get_mut(&instance) {
+                self.limit_groups.entry(event.asked.clone()).or_default().push(instance);
+                first.limit = Some(PlaybackLimit {
+                    path: event.asked.clone(),
+                    max_playbacks: e.max_playbacks as i32,
+                    // The instance's own maximum (+0x10), a sound object's overridden one included.
+                    max_distance: first
+                        .spec
+                        .spatial
+                        .as_ref()
+                        .map_or_else(|| event.effective_max_distance(), |s| s.max),
+                });
             }
             let instance_record = Instance {
                 event: event.clone(),
+                occlusion: Default::default(),
+                path: event.event_path(),
                 pauses: pause_orders(event),
                 ducks: has_duck_orders(event),
                 started: false,
@@ -112,13 +109,7 @@ impl Mixer {
             .get(&id)
             .and_then(|i| start_track(i.event.event().parameters.iter().map(|p| p.name.as_str())));
         self.music.extend(track);
-        self.count_start(id);
-        for e in self
-            .voices
-            .range_mut(id..)
-            .map(|(_, e)| e)
-            .filter(|e| e.instance == id && e.limited)
-        {
+        for e in self.instance_voices(id).filter(|e| e.limited) {
             e.limited = false;
             if let super::voice::State::Live(l) = &mut e.state {
                 l.restart(&e.spec);
@@ -128,11 +119,11 @@ impl Mixer {
 
     /// The instances whose ducks run, between their `OnStart` and `OnStop`, each by its first voice: a stopped or ended
     /// one's are ducking.rs's to hold and release (`SoundDuck::OnStop`).
-    pub fn ducking_events(&self) -> Vec<(VoiceId, EventRef)> {
+    pub fn ducking_events(&self) -> Vec<(VoiceId, &EventRef)> {
         self.instances
             .iter()
             .filter(|(_, i)| i.started && i.ducks)
-            .map(|(&id, i)| (id, i.event.clone()))
+            .map(|(&id, i)| (id, &i.event))
             .collect()
     }
 
@@ -172,7 +163,10 @@ impl Mixer {
         let Some(instance) = self.instances.get_mut(&id) else {
             return;
         };
-        instance.started = true;
+        if !instance.started {
+            self.category_ducking.started(&instance.event.event().category);
+            instance.started = true;
+        }
         for category in instance.pauses.clone() {
             self.set_category_paused(&category, true);
         }
@@ -184,7 +178,11 @@ impl Mixer {
         let Some(instance) = self.instances.get_mut(&id) else {
             return;
         };
-        instance.started = false;
+        // Stop (0x005B93D0) releases the count once, even if a fade ends after an explicit stop.
+        if instance.started {
+            self.category_ducking.stopped(&instance.event.event().category);
+            instance.started = false;
+        }
         for category in std::mem::take(&mut instance.pauses) {
             self.set_category_paused(&category, false);
         }
@@ -197,36 +195,22 @@ impl Mixer {
         if let Some(project) = self.instances.remove(&id).and_then(|i| i.project) {
             self.projects.unload_project(&project); // ~SoundEventInstance 0x005BA350
         }
-        if let Some(entry) = self.voices.remove(&id) {
-            if let Some(limit) = &entry.limit
-                && let Some(group) = self.limit_groups.get_mut(&limit.path)
-            {
-                group.retain(|&v| v != id);
-                if group.is_empty() {
-                    self.limit_groups.remove(&limit.path);
-                }
-            }
-            // The instance's deletion stops it (`~SoundEventInstance` 0x005BA350 calls `Stop`), which lowers the count
-            // only if this voice is still counted active (not already stopped or limited).
-            if let Some((category, true)) = entry.counted {
-                self.category_ducking.stopped(&category);
+        if let Some(limit) = self.voices.remove(&id).and_then(|entry| entry.limit)
+            && let Some(group) = self.limit_groups.get_mut(&limit.path)
+        {
+            group.retain(|&v| v != id);
+            if group.is_empty() {
+                self.limit_groups.remove(&limit.path);
             }
         }
     }
 
-    /// Raises an instance's category ducking count once, on a `false -> true` transition.
-    pub(super) fn count_start(&mut self, id: VoiceId) {
-        if let Some(category) = self.voices.get_mut(&id).and_then(Entry::mark_counted_start) {
-            self.category_ducking.started(category);
-        }
-    }
-
-    /// A stop asked of an instance (`SoundEventInstance::Stop` 0x005B9330) lowers its category's ducking count
-    /// (0x005B93D0) once, on a `true -> false` transition.
-    pub(super) fn count_stop(&mut self, id: VoiceId) {
-        if let Some(category) = self.voices.get_mut(&id).and_then(Entry::mark_counted_stop) {
-            self.category_ducking.stopped(category);
-        }
+    /// play_fev reserves all layers together. A finished layer remains dormant until the whole event ends.
+    pub(super) fn instance_voices(&mut self, id: VoiceId) -> impl Iterator<Item = &mut Entry> {
+        self.voices
+            .range_mut(id..)
+            .map(|(_, e)| e)
+            .take_while(move |e| e.instance == id)
     }
 
     /// `SoundEventInstance::Stop` (0x005B9330), asked of any voice of the instance: `OnStop` (0x005B9250,
@@ -236,16 +220,15 @@ impl Mixer {
     pub fn stop_event(&mut self, id: VoiceId, immediate: bool) {
         let instance = self.voices.get(&id).map_or(id, |e| e.instance);
         self.on_stop(instance);
-        self.count_stop(instance);
-        let voices: Vec<VoiceId> = (self.voices.range(instance..))
-            .filter_map(|(&v, e)| (e.instance == instance).then_some(v))
-            .collect();
-        for v in voices {
-            let fade = if immediate { 0.0 } else { self.voices[&v].spec.fade_out };
-            self.fade_out(v, fade);
+        self.fade_layers(instance, immediate.then_some(0.0));
+    }
+
+    pub(super) fn fade_layers(&mut self, instance: VoiceId, fade: Option<f32>) {
+        for entry in self.instance_voices(instance) {
+            entry.fade_out(fade.unwrap_or(entry.spec.fade_out));
         }
-        if !self.voices.contains_key(&instance) {
-            self.fade_out(instance, 0.0);
+        if !self.voices.contains_key(&instance) && self.timelines.remove(&instance).is_some() {
+            self.end_voice(instance);
         }
     }
 
@@ -253,17 +236,15 @@ impl Mixer {
     /// whose name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade
     /// (`Stop(false)`, 0x005BA1D9: [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
-        let mut matched: Vec<_> = self
-            .timelines
+        let matched: Vec<_> = self
+            .instances
             .iter()
-            .filter_map(|(&id, t)| t.stops_silent_path(name).then_some(id))
+            .filter_map(|(&id, instance)| {
+                (stop_sound_matches(&instance.path, name)
+                    && (instance.started || self.voices.get(&id).is_some_and(|e| e.limited)))
+                .then_some(id)
+            })
             .collect();
-        matched.extend(self.voices.values().filter_map(|e| {
-            (e.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)) && !e.is_stopping())
-                .then_some(e.instance)
-        }));
-        matched.sort_unstable();
-        matched.dedup();
         for id in matched {
             self.stop_event(id, false);
         }

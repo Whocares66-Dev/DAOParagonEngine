@@ -28,21 +28,27 @@ pub(in crate::scripting) fn play_rows(mut commands: Commands, mut asked: Message
     }
 }
 
+/// The world pass and a model rebuilt after it show the same stream of plays. A shared cursor keeps
+/// a rebuilt figure's clip from restarting at the next world pass. Doors read this stream separately.
+#[derive(Resource, Default)]
+pub(crate) struct Shown(bevy::ecs::message::MessageCursor<Played>);
+
 /// Part of `CCObject::PlayOnAnimBase` (0x006958F0): what core's plays handed the animation base ([`Played`]), in the
 /// order told, shown on the bodies: the row's clip (the pause's own node for row 1) taken up over the blend (a rate
 /// per second, 1000 over the fade's milliseconds; one not over 0 the weight jumping at once), started again where core
 /// says so ([`ClipSet::show`]), at the play's speed. A looping row repeats; a one-shot is handed to its TransitionTo
 /// when it is done (Done, 0x00696C50), and on from a one-shot of its own (an enter clip on to its loop, 800 to 802). A
 /// row the body has no clip for shows nothing.
-pub(in crate::scripting) fn show_played(
+pub(crate) fn show_played(
     install: Option<Res<crate::world::level::Install>>,
-    mut told: MessageReader<Played>,
+    told: Res<Messages<Played>>,
+    mut shown: ResMut<Shown>,
     mut b: ShowBodies,
 ) {
     let Some(install) = install else { return };
     let install = install.0.as_ref();
     let data = InstallData::new(install, None);
-    for played in told.read() {
+    for played in shown.0.read(&told) {
         let Some(entity) = b.drawings.entity(played.object) else {
             continue;
         };
@@ -97,7 +103,7 @@ pub(in crate::scripting) fn show_played(
 
 /// What [`show_played`] shows the plays on: the drawings, their clips and their bodies' rows.
 #[derive(SystemParam)]
-pub(in crate::scripting) struct ShowBodies<'w, 's> {
+pub(crate) struct ShowBodies<'w, 's> {
     drawings: crate::scripting::objects::ObjectDrawings<'w, 's>,
     assets: RowAssets<'w>,
     creatures: Query<

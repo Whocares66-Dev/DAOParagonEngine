@@ -32,7 +32,6 @@ mod campaign;
 mod client_options;
 mod clocks;
 mod dispatch;
-mod idle_countdown;
 mod plugin;
 mod trace;
 

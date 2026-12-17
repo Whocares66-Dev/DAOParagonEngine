@@ -148,13 +148,13 @@ impl View {
     /// slots 0x30 and 0x34 summed (0x006960C0 at its `Camera` reads: `GetFocus` and `GetPivotOffset`), [`View::pivot`];
     /// with the free camera, which has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681,
     /// a thug behind the camera at 1.75 m.)
-    fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
+    fn get_offscreen_indicator_position(&self, game: Vec3) -> Option<(f32, f32, bool)> {
         let at = self.bevy(game);
         let from = self
             .pivot
             .map_or(self.eye.translation() + *self.eye.forward(), |p| self.bevy(p));
         let point = edge_crossing(from.core(), at.core(), &self.planes).map_or(at, ToGlam::glam);
-        self.stage_point(point).map_or((0, 0), |(x, y, _)| (x as i32, y as i32))
+        self.stage_point(point)
     }
 }
 
@@ -165,8 +165,7 @@ struct Frame<'a> {
     tactical: bool,
     members: Vec<u32>,
     area: Option<u32>,
-    /// This frame's stats floaties' names, by owner.
-    names: HashMap<u32, String>,
+    talks: &'a Talks,
     install: &'a paragon_assets::Index,
     data: InstallData<'a>,
     /// The apr_base heights read, by appearance and whether a woman's.
@@ -201,12 +200,16 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
         self.tactical
     }
 
-    fn name(&self, owner: u32) -> String {
-        self.names.get(&owner).cloned().unwrap_or_default()
+    fn name(&self, owner: &paragon_core::world::state::object::Object) -> String {
+        owner.name.get_text(|id| self.talks.string(id))
     }
 
-    fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
-        self.view.stage_point(self.view.bevy(at.glam()))
+    fn project(&self, at: paragon_core::math::Vec3, indicator: bool) -> Option<(f32, f32, bool)> {
+        if indicator {
+            self.view.get_offscreen_indicator_position(at.glam())
+        } else {
+            self.view.stage_point(self.view.bevy(at.glam()))
+        }
     }
 
     fn distance(&self, at: paragon_core::math::Vec3) -> f32 {
@@ -217,32 +220,12 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
         self.view.on_screen(at.glam())
     }
 
-    fn offscreen_indicator_position(&self, at: paragon_core::math::Vec3) -> (i32, i32) {
-        self.view.get_offscreen_indicator_position(at.glam())
-    }
-
     fn eye(&self) -> paragon_core::math::Vec3 {
         self.view
             .level
             .inverse()
             .transform_point3(self.view.eye.translation())
             .core()
-    }
-
-    fn can_glow(&self, id: u32) -> bool {
-        let Some(o) = self.w.get(id) else { return false };
-        match o.kind {
-            // `CCCreature::CanGlow` 0x006AD200 (slot 0x19C at 0x006A532D).
-            paragon_core::world::state::object::ObjectType::Creature => {
-                crate::render::glow::creature_can_glow(self.w, self.install, id)
-            }
-            // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B) of its +0x23C.
-            _ => paragon_core::world::interact::can_glow(
-                self.w,
-                id,
-                self.w.model_state(id).is_some_and(|m| m.shown_in_room),
-            ),
-        }
     }
 
     fn room_level(&self) -> bool {
@@ -417,13 +400,13 @@ fn update(
     let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     let members = paragon_core::game::party::membership::members(w);
     let area = w.place(controlled).or_else(|| w.place(w.hero())).map(|o| o.area);
-    let mut frame = Frame {
+    let frame = Frame {
         w,
         view: &view,
-        tactical: game_camera.is_tactical_view(),
+        tactical: game_camera.controller.is_tactical_view(),
         members,
         area,
-        names: HashMap::new(),
+        talks: &talks,
         install: &install.0,
         data: InstallData::new(&install.0, None),
         heights: &names.heights,
@@ -453,15 +436,6 @@ fn update(
     }
     if !ready {
         return;
-    }
-    // Each stats floaty's name, read at each update (0x00764E81) though sent only with a changed number (0x00765041).
-    for owner in layer.stats_owners().collect::<Vec<_>>() {
-        if let Some(o) = w.get(owner) {
-            let name = o.name.get_text(|id| talks.string(id));
-            frame
-                .names
-                .insert(owner, paragon_core::gui::floaty_stats::stats_floaty_name(name, &o.tag));
-        }
     }
     let batch = layer.pass(time.delta_secs(), &FrameScene(&frame));
     if !batch.is_empty() {
@@ -530,13 +504,18 @@ mod tests {
         // From the pivot (0, 0, -10) the line to the place crosses the side at (1, 0, -10).
         let pivoted = view(Some(Vec3::new(0.0, 0.0, -10.0)));
         assert_eq!(
-            pivoted.get_offscreen_indicator_position(target),
+            pivoted
+                .get_offscreen_indicator_position(target)
+                .map(|(x, y, _)| (x as i32, y as i32))
+                .unwrap(),
             pixel(&pivoted, Vec3::new(1.0, 0.0, -10.0))
         );
         // With no controller, from (0, 0, -1), a metre down the look: it crosses at (1, 0, -4), another pixel.
         let free = view(None);
         assert_eq!(
-            free.get_offscreen_indicator_position(target),
+            free.get_offscreen_indicator_position(target)
+                .map(|(x, y, _)| (x as i32, y as i32))
+                .unwrap(),
             pixel(&free, Vec3::new(1.0, 0.0, -4.0))
         );
         assert_ne!(
@@ -591,7 +570,8 @@ mod tests {
             raw.x > 1280.0 && raw.y > 800.0,
             "raw physical pixel overflows 1280x800: {raw:?}"
         );
-        let (sx, sy) = view.get_offscreen_indicator_position(on_screen);
+        let (sx, sy, _) = view.get_offscreen_indicator_position(on_screen).unwrap();
+        let (sx, sy) = (sx as i32, sy as i32);
         assert_eq!((sx, sy), ((raw.x * 0.5) as i32, (raw.y * 0.5) as i32));
         assert!(
             sx > 640 && sx < 1280 && sy > 400 && sy < 800,
@@ -600,7 +580,8 @@ mod tests {
 
         // Off-screen point far to the right: edge crossing projects to the right edge of the stage (x ≈ 1280), not 2560.
         let off_right = Vec3::new(40.0, 0.0, -10.0);
-        let (rx, ry) = view.get_offscreen_indicator_position(off_right);
+        let (rx, ry, _) = view.get_offscreen_indicator_position(off_right).unwrap();
+        let (rx, ry) = (rx as i32, ry as i32);
         assert!((rx - 1280).abs() <= 1, "right edge in stage coords: rx={rx}");
         assert!((ry - 400).abs() <= 1, "vertical midpoint in stage coords: ry={ry}");
     }
@@ -627,11 +608,15 @@ mod tests {
         fn tactical(&self) -> bool {
             false
         }
-        fn name(&self, owner: u32) -> String {
-            format!("Demon {owner}")
+        fn name(&self, owner: &paragon_core::world::state::object::Object) -> String {
+            format!("Demon {}", owner.id)
         }
-        fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
-            Some((at.x * 100.0 + 300.0, at.y * 100.0 + 200.0, true))
+        fn project(&self, at: paragon_core::math::Vec3, indicator: bool) -> Option<(f32, f32, bool)> {
+            if indicator {
+                Some((100.0, 200.0, true))
+            } else {
+                Some((at.x * 100.0 + 300.0, at.y * 100.0 + 200.0, true))
+            }
         }
         fn distance(&self, _at: paragon_core::math::Vec3) -> f32 {
             10.0
@@ -639,14 +624,8 @@ mod tests {
         fn on_screen(&self, _at: paragon_core::math::Vec3) -> bool {
             false
         }
-        fn offscreen_indicator_position(&self, _at: paragon_core::math::Vec3) -> (i32, i32) {
-            (100, 200)
-        }
         fn eye(&self) -> paragon_core::math::Vec3 {
             paragon_core::math::Vec3::ZERO
-        }
-        fn can_glow(&self, _id: u32) -> bool {
-            true
         }
         fn room_level(&self) -> bool {
             false

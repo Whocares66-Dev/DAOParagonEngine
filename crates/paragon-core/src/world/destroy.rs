@@ -22,7 +22,7 @@ pub fn queue(world: &mut World, id: u32, delay_ms: i32) {
     if std::mem::replace(&mut o.destroy_pending, true) {
         return;
     }
-    let event = plain::destroy(id);
+    let event = plain::event(DESTROY_EVENT, id, id);
     world.add_event_delta_time(id, 0, delay_ms, event, None);
 }
 

@@ -227,10 +227,14 @@ fn show_scene(w: &mut crate::world::World, scene: i32, container: bool) -> Vec<S
     f.game.take_printed()
 }
 
-/// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator and target.
+/// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator, no target (0x0060B023).
 fn opened_lines(w: &crate::world::World, int0: i32) -> Vec<String> {
-    let module = w.module().to_string();
-    vec!["84".to_owned(), int0.to_string(), module.clone(), module]
+    vec![
+        "84".to_owned(),
+        int0.to_string(),
+        w.module().to_string(),
+        "-1".to_owned(),
+    ]
 }
 
 /// 0x0060AEB0: scene -1 is no scene (`CMP EBP,-1`, `JZ 0x0060b169` at 0x0060AEF2): nothing is raised, not even a
@@ -912,7 +916,11 @@ fn set_value_commands_split_at_the_first_space_without_trimming() {
         ("", "", ""),
     ] {
         assert_eq!(gui_fs_command_set_value(args), (path, value), "{args:?}");
-        assert_eq!(gui_fs_command_set_value_unicode(args), (path.into(), value.into()), "{args:?}");
+        assert_eq!(
+            gui_fs_command_set_value_unicode(args),
+            (path.into(), value.into()),
+            "{args:?}"
+        );
     }
 }
 
@@ -925,7 +933,11 @@ fn set_value_unicode_0x0051f6e0_reads_up_to_the_first_nul() {
         ("GUI.X\0 2", "GUI.X", "GUI.X"),
         ("\0GUI.X 2", "", ""),
     ] {
-        assert_eq!(gui_fs_command_set_value_unicode(args), (path.into(), value.into()), "{args:?}");
+        assert_eq!(
+            gui_fs_command_set_value_unicode(args),
+            (path.into(), value.into()),
+            "{args:?}"
+        );
     }
 }
 

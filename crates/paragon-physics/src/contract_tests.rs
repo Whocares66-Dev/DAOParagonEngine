@@ -113,9 +113,11 @@ fn cloth_distance_gate_includes_boundary_and_uses_all_axes() {
         assert!(wind::is_near(axis * 100.0));
         assert!(!wind::is_near(axis * f32::from_bits(100.0f32.to_bits() + 1)));
     }
-    // One small square rounds away at 10000. Two together exceed half an ulp.
+    // Each small square rounds away when added to 10000 separately. With the
+    // long axis last, x² + y² together exceed half an ulp before adding z².
     assert!(wind::is_near(Vec3::new(100.0, 0.0175, 0.0)));
-    assert!(!wind::is_near(Vec3::new(100.0, 0.0175, 0.0175)));
+    assert!(wind::is_near(Vec3::new(100.0, 0.0175, 0.0175)));
+    assert!(!wind::is_near(Vec3::new(0.0175, 0.0175, 100.0)));
     assert!(wind::is_near(Vec3::new(f32::NAN, 0.0, 0.0)));
     assert!(!wind::is_near(Vec3::new(f32::INFINITY, 0.0, 0.0)));
 }

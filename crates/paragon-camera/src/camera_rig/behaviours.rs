@@ -433,7 +433,7 @@ impl CameraRig {
         let angle = if rate == 0.0 || in_seconds {
             0.0
         } else {
-            self.orientation.dot(to).min(1.0).acos() * 57.295_826
+            f64::from(self.orientation.dot(to).min(1.0)).acos() as f32 * paragon_math::math::angle::DEGREES_PER_RADIAN
         };
         self.behaviours[at].data = Data::Rotation {
             to,

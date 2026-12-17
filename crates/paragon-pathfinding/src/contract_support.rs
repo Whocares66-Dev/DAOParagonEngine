@@ -2,7 +2,7 @@
 pub(crate) use crate::Mover;
 pub(crate) use crate::grid::{Grid, WalkGrid};
 pub(crate) use crate::map_abstraction::{Entrance, GridLevel};
-pub(crate) use crate::placement::{SafeProbe, SafeSearch, Scene};
+pub(crate) use crate::placement::{SafeSearch, Scene};
 pub(crate) use crate::request_path::{Answer, PathSearch, Request};
 pub(crate) use crate::stopwatch::Clock;
 pub(crate) use paragon_math::math::{Vec2, Vec3};
@@ -315,7 +315,7 @@ pub(crate) struct PathAsk<'a> {
     pub(crate) follower: Option<usize>,
     pub(crate) far: &'a dyn Fn(Vec2) -> bool,
     pub(crate) scene: Option<&'a dyn Scene>,
-    pub(crate) probe: Option<&'a SafeProbe>,
+    pub(crate) probe: Option<&'a f32>,
 }
 
 pub(crate) fn upper(range: std::ops::RangeInclusive<u32>) -> Vec<(u32, u8)> {
@@ -386,8 +386,8 @@ impl Scene for Ground {
     fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32, _: f32) -> bool {
         self.walks
     }
-    fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        probe.creatures_clear(at.xy())
+    fn location_ray_clear(&self, _: &f32, _: Vec3) -> bool {
+        true
     }
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
         self.sphere_clear

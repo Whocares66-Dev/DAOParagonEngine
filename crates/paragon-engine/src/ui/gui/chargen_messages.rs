@@ -47,6 +47,8 @@ pub(crate) struct CharGenState {
     /// whose whole part is its place in the race and gender's `heads` (0x0080AC50), and its file.
     preset_at: f32,
     preset: Vec<u8>,
+    /// The editor is working on a character's own embedded recipe, even at preset index zero.
+    seeded_head: bool,
     /// What the editor's reset and the preset's load add to it (`appearance::load_preset`), made as the preset is
     /// loaded.
     loaded: Vec<paragon_core::gui::panels::appearance::Edit>,
@@ -67,7 +69,7 @@ pub(crate) struct CharGenState {
     /// `write_hero_stats_xml`).
     pub(crate) hero_stats_due: bool,
     /// The review page's Save has come (`CharGenSaveInfo`, 0x007371C0) and is not answered yet: the portraits' studio,
-    /// which has the game's hero folder and the paperdoll's pictures, answers it (portrait.rs's `char_gen_save_info`).
+    /// which has the game's hero folder and the paperdoll's pictures, answers it (portrait.rs's `creation_files`).
     pub(crate) save_info_due: bool,
 }
 
@@ -92,6 +94,22 @@ pub(super) fn chargen_message(
     if let Some(select) = select {
         events::select(select, state, shared, world, install, cache, talks);
         return true;
+    }
+    if name.starts_with("Paperdoll.") {
+        let folder = paragon_assets::profile_folder().map(|dir| dir.join("Pre-release Characters"));
+        return match name {
+            "Paperdoll.LoadSeededCharacters" => {
+                paragon_data::seeded_characters::load(&mut shared.lock(), folder.as_deref());
+                true
+            }
+            "Paperdoll.UpdatePaperDollFromSeededCharacter" => {
+                let Some(index) = tokens[0].parse().ok() else {
+                    return false;
+                };
+                events::update_seeded(index, folder.as_deref(), state, shared, world, install, cache, talks)
+            }
+            _ => false,
+        };
     }
     let mut tree = shared.lock();
 
@@ -178,7 +196,7 @@ pub(super) fn chargen_message(
         }
 
         // `CharGenSaveInfo` (0x007371C0, core's `handle_message_char_gen_save_info_message`), the review page's Save:
-        // the hero's folder and pictures are the studio's to make (portrait.rs's `char_gen_save_info`, which has the
+        // the hero's folder and pictures are the studio's to make (portrait.rs's `creation_files`, which has the
         // game's hero folder), so the message is kept for it. Handled whatever comes of it (`MOV AL,1` at 0x0073742A).
         "GUICharGen.CharGenSaveInfo" => state.save_info_due = true,
         // `CharGenGoBack` (GameModeCharGen, 0x007192A0, core's `handle_message_char_gen_go_back_message`):

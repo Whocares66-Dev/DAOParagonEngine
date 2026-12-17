@@ -4,7 +4,7 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
     HUD, MovieView, Movies, PAPERDOLL_ART, Scene, advance_outro, blank_image, button_down, button_up,
-    create_movie_view, outro_waiting_to_be_stopped, stop_movie, sync_buttons,
+    create_movie_view, outro_waiting_to_be_stopped, sync_buttons,
 };
 use crate::ui::gui::remote_hooks::GuiInput;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
@@ -61,6 +61,12 @@ fn tick_until_stopped(total_ms: f64, slice_ms: f64, mut tick_and_check: impl FnM
     }
 }
 
+/// Keep the game's frame delta in float through the unit conversion. Ruffle's clock takes double
+/// milliseconds, including fractions, and its frame slices above are in that clock's units.
+pub(super) fn movie_ms(seconds: f32) -> f64 {
+    f64::from(seconds * paragon_core::ai::ai_slice::MS_PER_SECOND)
+}
+
 /// `GuiMovie::Step` (0x0051ADA0) of a movie that runs: its view advanced by the frame's `dt` times its time scale
 /// (`FMUL` of +0x30, 0x0051AE26; accelerated during `load_town`'s Outro fade, A40, and sliced so the outro stops on its
 /// final frame), then the `AdvanceFrame`s asked since its last step (`advances`, the view's `Advance` 0x0051CD11
@@ -70,7 +76,7 @@ fn tick_until_stopped(total_ms: f64, slice_ms: f64, mut tick_and_check: impl FnM
 /// `_root.WaitingToBeStopped` (`advance_outro`).
 fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32, advances: &mut Vec<f32>) {
     let scaled = movie_step_dt(name, outro_played, dt, time_scale);
-    let total_ms = f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND);
+    let total_ms = movie_ms(scaled);
     if outro_played {
         if !outro_waiting_to_be_stopped(gui, true) {
             tick_until_stopped(total_ms, OUTRO_STEP_SLICE_MS, |slice_ms| {
@@ -85,7 +91,7 @@ fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32,
         if outro_waiting_to_be_stopped(gui, outro_played) {
             continue;
         }
-        gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
+        gui.tick(movie_ms(dt));
     }
     gui.process_observer_batches();
 }
@@ -845,7 +851,7 @@ fn drive_movies(
                 gui.invoke(&call.object, &call.method, args.as_slice());
             }
             if stopped {
-                stop_movie(movie, at);
+                movie.stop(at);
             }
             let Some(gui) = movie.gui.as_mut() else { continue };
             // A travel's leg: the load's step 7 asks the world map's movie whether it is still travelling and
@@ -986,6 +992,13 @@ mod tests {
         assert!(is_loading_cover_movie("load_town"));
         assert!(is_loading_cover_movie("load_light"));
         assert!(!is_loading_cover_movie("worldmap"));
+    }
+
+    #[test]
+    fn movie_time_reaches_a_frame_boundary_without_losing_fractional_steps() {
+        // Widening the seconds first leaves a 33 ms step just shy of 33. Truncating loses sub-ms steps.
+        assert_eq!(super::movie_ms(0.033), 33.0);
+        assert_eq!(super::movie_ms(0.0005), 0.5);
     }
 
     #[test]

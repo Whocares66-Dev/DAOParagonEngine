@@ -27,13 +27,13 @@ pub fn get_controller_height(height: f32) -> f32 {
 pub const LEAST_RADIUS: f32 = 0.1;
 /// The double at 0x00B0F500, by which `CreatePhysicsController` makes s of the personal space (0x006B2028): the float
 /// 0.6 widened (0x3FE3333340000000), not the double 0.6.
-const SPACE_SHARE: f64 = 0.600_000_023_841_857_9;
+const SPACE_SHARE: f32 = 0.6;
 /// The double at 0x00AE7D70 (0x3FB99999A0000000), the float 0.1 widened: what `CreatePhysicsController` adds to the
 /// radius for the least cylinder and to the centre's height, and the step of `UpdateControllerExtents` (0x006B12FD,
 /// 0x006B147B).
-const TENTH: f64 = 0.100_000_001_490_116_12;
+const TENTH: f32 = 0.1;
 /// The double at 0x00AF7608 (0x3FC99999A0000000), the float 0.2 widened: what the cylinder is shortened by.
-const CYLINDER_TRIM: f64 = 0.200_000_002_980_232_24;
+const CYLINDER_TRIM: f32 = 0.2;
 /// The radius and the height `CreatePhysicsController` (0x006B1ED0) gives the capsule it makes, before
 /// `UpdateControllerExtents` grows it.
 pub const EXTENTS_AS_MADE: f32 = 1e-6;
@@ -62,21 +62,18 @@ impl Controller {
     /// 0.6 PerSpace (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the
     /// cylinder h - 2 s - 0.2, at least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder /
     /// 2 + 0.1 over the feet (+0x784, 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor
-    /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's
-    /// constants are doubles (0.6 at 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8; the first
-    /// three are floats widened: [`SPACE_SHARE`], [`TENTH`], [`CYLINDER_TRIM`]) and each of s, the cylinder and the
-    /// centre is rounded to a float where it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in
-    /// f64 here.
+    /// is the exe's compare: a NaN keeps the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099).
+    /// The game thread rounds each x87 operation to 24 bits (0x00865D67).
     pub fn new(height: f32, personal_space: f32) -> Self {
-        let s = (f64::from(personal_space) * SPACE_SHARE) as f32;
+        let s = personal_space * SPACE_SHARE;
         let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
-        let least = f64::from(radius) + TENTH;
-        let cylinder = f64::from(height) - (f64::from(s) + f64::from(s)) - CYLINDER_TRIM;
-        let cylinder = (if cylinder < least { least } else { cylinder }) as f32;
+        let least = radius + TENTH;
+        let cylinder = height - (s + s) - CYLINDER_TRIM;
+        let cylinder = if cylinder < least { least } else { cylinder };
         Self {
             radius,
             height: cylinder,
-            above: (f64::from(s) + f64::from(cylinder) * 0.5 + TENTH) as f32,
+            above: s + cylinder * 0.5 + TENTH,
         }
     }
 
@@ -270,6 +267,12 @@ impl<'a> ControllerState<'a> {
 
     /// Component-ref form of [`controller_wanted`].
     pub fn controller_wanted(&self, tables: &dyn Data) -> Controller {
+        self.creature
+            .and_then(|c| c.controller.built)
+            .unwrap_or_else(|| self.size_for_creation(tables))
+    }
+
+    fn size_for_creation(&self, tables: &dyn Data) -> Controller {
         let height = self.object.map_or(0.0, |object| {
             objects::object_height(tables, object, self.place, self.model, self.creature, None, true)
         });
@@ -289,44 +292,54 @@ impl<'a> ControllerState<'a> {
             .map_or(wanted, |extents| wanted.with_extents(extents))
     }
 
+    /// CreatePhysicsController's gates and dimensions, independent of any capsule it is replacing.
+    pub(crate) fn for_creation(world: &World, tables: &dyn Data, creature: u32) -> Option<Controller> {
+        let state = ControllerState::from_world(world, creature);
+        (state.can_stand() && state.alive_or_preserved(tables) && state.creation_allowed())
+            .then(|| state.size_for_creation(tables))
+    }
+
+    fn alive_or_preserved(&self, tables: &dyn Data) -> bool {
+        !self.object.is_some_and(|o| is_dead_creature(o, self.properties))
+            || decay::behaviour_of(tables, self.model) == 2
+    }
+
     /// Component-ref form of [`has_controller`].
     pub fn has_controller(&self, tables: &dyn Data) -> bool {
-        if self.object.is_some_and(|o| is_dead_creature(o, self.properties))
-            && decay::behaviour_of(tables, self.model) != 2
-        {
-            return false;
-        }
-        self.has_controller_but_for_death()
+        self.has_controller_but_for_death() && self.alive_or_preserved(tables)
     }
 
     /// Component-ref form of [`controller_stands`].
     pub fn controller_stands(&self, tables: &dyn Data) -> bool {
-        if self.dying {
-            return self.has_controller_but_for_death();
-        }
-        self.has_controller(tables)
+        self.has_controller_but_for_death() && (self.dying || self.alive_or_preserved(tables))
+    }
+
+    fn can_stand(&self) -> bool {
+        self.in_area
+            && self.movement_enabled
+            && self.object.is_some_and(|o| o.kind == ObjectType::Creature)
+            && self.activity.is_some_and(|a| a.active)
+            && self.creature.is_some_and(|c| !c.controller.is_ghost())
     }
 
     fn has_controller_but_for_death(&self) -> bool {
-        let Some(o) = self.object else {
-            return false;
-        };
-        if o.kind != ObjectType::Creature
-            || !self.movement_enabled
-            || !self.activity.is_some_and(Activity::is_active)
-            || self.effects.is_some_and(death::has_simulate_death)
-        {
-            return false;
-        }
+        // A pending deactivation (+0x421) prevents creation but only SetActive(false) destroys the
+        // existing controller (0x006B5ED7). A held SimulateDeath likewise blocks creation only.
+        self.can_stand()
+            && self
+                .creature
+                .is_some_and(|c| !c.controller.released && (c.controller.built.is_some() || self.creation_allowed()))
+    }
+
+    fn creation_allowed(&self) -> bool {
         // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at
         // 0x006B1F5F, called at 0x006B1F67).
         let disabled = self
             .script_state
             .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
-        if disabled.unwrap_or(0) != 0 {
-            return false;
-        }
-        self.in_area && self.creature.is_some_and(|c| !c.controller.is_ghost())
+        disabled.unwrap_or(0) == 0
+            && self.activity.is_some_and(Activity::is_active)
+            && !self.effects.is_some_and(death::has_simulate_death)
     }
 }
 
@@ -338,16 +351,13 @@ pub fn controller_of(world: &World, tables: &dyn Data, object: u32) -> Controlle
 }
 
 /// One extent stepped toward the creature's own as `UpdateControllerExtents` steps it (0x006B1334..0x006B1379 the
-/// radius, 0x006B1396..0x006B13EA the height): by [`TENTH`] up or down, not past its own; the sum is the FPU's, in
-/// double, and rounded to a float as it is kept. `None` where it is its own already, or either is a NaN (both compares
-/// are false).
+/// radius, 0x006B1396..0x006B13EA the height): by [`TENTH`] up or down, not past its own. `None` where it is its own already,
+/// or either is a NaN (both compares are false).
 fn extent_stepped(now: f32, own: f32) -> Option<f32> {
     if own > now {
-        let next = f64::from(now) + TENTH;
-        Some((if f64::from(own) < next { f64::from(own) } else { next }) as f32)
+        Some((now + TENTH).min(own))
     } else if own < now {
-        let next = f64::from(now) - TENTH;
-        Some((if f64::from(own) > next { f64::from(own) } else { next }) as f32)
+        Some((now - TENTH).max(own))
     } else {
         None
     }
@@ -366,13 +376,10 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
 /// keeps a smaller capsule until it stands clear.
 ///
 /// A creature with no controller ([`has_controller`]) has no extents kept, so the next controller starts as made. The
-/// controller made again while it has one (a conversation's release, a revival, an appearance set) starts as made in
-/// the exe too; here the last accepted size goes on toward the creature's own, which differs only where a size it had
-/// passed is blocked now. Before a creature's first update here its controller is taken at its own extents
-/// ([`controller_of`]): the exe grows it inside the creation.
+/// creation call itself grows a fresh capsule immediately, including on a revival between two client updates.
 pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32) {
     let (world, tables) = (&*game.world, game.tables);
-    if !has_controller(world, tables, creature) {
+    if !controller_stands(world, tables, creature) {
         if let Some(c) = game.world.creature_mut(creature) {
             c.controller.extents = None;
         }
@@ -386,6 +393,8 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
     if let Some(accepted) = grow_controller_extents(tables, own, was)
         && let Some(c) = game.world.creature_mut(creature)
     {
+        // A loaded creature may reach its first client update before any scripted placement.
+        c.controller.built = Some(own.controller);
         c.controller.extents = Some(accepted);
     }
 }

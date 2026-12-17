@@ -21,6 +21,15 @@ impl paragon_core::world::game::Data for AnyItem {
     }
 }
 
+/// Empty creature templates for save tests whose hero and companions need no installed data.
+pub(super) struct PartyTemplates;
+
+impl paragon_core::world::game::Data for PartyTemplates {
+    fn object_template(&self, file: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
+        file.ends_with(".utc").then(Default::default)
+    }
+}
+
 /// The area the party stands in in [`party_area`].
 pub(super) const PARTY_AREA: &str = "tst100ar";
 

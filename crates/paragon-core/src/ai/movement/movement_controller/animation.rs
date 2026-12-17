@@ -121,11 +121,8 @@ impl<N> MovementController<N> {
             self.speed = 0.0;
         } else if moving {
             self.target_speed = pace;
-            // 0x00A63639: y x y + x x x (+ z x z, 0 for a move direction on the ground), each product and the sum in
-            // the FPU's wider registers, rounded once to a float (0x00A63661); only its sign is tested, which
-            // per-product rounding could lose where the two products nearly cancel.
-            let alignment = (f64::from(self.move_dir.y) * f64::from(self.desired_facing.y)
-                + f64::from(self.move_dir.x) * f64::from(self.desired_facing.x)) as f32;
+            // 0x00A63639..0x00A63661: test the sign after rounding the horizontal dot's products.
+            let alignment = self.move_dir.dot(self.desired_facing.xy());
             self.speed = movement::update_speed(self.speed, pace, ms, starting, alignment);
         }
     }

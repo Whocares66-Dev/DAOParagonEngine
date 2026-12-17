@@ -17,8 +17,8 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 }
 
 /// `GameModeExplore::CheckTargeting` (0x00711E80), the explore mode's update's check of the aim (0x00712F90): the
-/// cursor [`end_targeting`] set where it ended the aim, none where it left it. `key` reads the aim's caster
-/// (`g_abilityTargeting_caster` 0x00C35FB0) and ability (`g_abilityTargeting_ability` 0x00C35FA0).
+/// Read the active caster and ability directly from the world's aim. End it through the same
+/// cursor state as a manual cancel, leaving any earlier pending cursor change alone when kept.
 ///
 /// No aim up (the attribute 0x00C35F60 off, 0x00711E8F) and an aim with no ability (a script's request, 0x00711E98) are
 /// left alone. Any other aim ends where the controlled creature (`GetControlledCreatureId` 0x005D5CA0, -1 with no party
@@ -29,19 +29,18 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 /// Left: the exe's second `EndTargeting` (0x00711F05) after a first (0x00711EC7) for a caster no longer controlled,
 /// which finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7),
 /// how the exe reaches the creature's stats; the saved register (ESI), the compiler's.
-pub fn check_targeting<A>(
-    f: &mut Game<'_>,
-    aim: &mut Option<A>,
-    key: impl Fn(&A) -> (u32, i32),
-) -> Option<&'static str> {
-    let (caster, ability) = key(aim.as_ref()?);
-    if ability == 0 {
-        return None;
+pub fn check_targeting(f: &mut Game<'_>) {
+    let Some(aim) = f.world.input().aim.aim() else {
+        return;
+    };
+    let (caster, ability) = (aim.caster, aim.ability);
+    if ability != 0
+        && (crate::game::party::selection::controlled(f.world.party_state()) != caster
+            || f.world.get(caster).is_none()
+            || crate::game::combat::ability::usable(f, caster, ability).is_err())
+    {
+        f.world.input_mut().aim.end();
     }
-    let keeps = crate::game::party::selection::controlled(f.world.party_state()) == caster
-        && f.world.get(caster).is_some()
-        && crate::game::combat::ability::usable(f, caster, ability).is_ok();
-    (!keeps).then(|| end_targeting(aim))
 }
 
 /// What the cancel ([`handle_message_cancel_ability_targeting_message`]) has the host do: the interface sound played

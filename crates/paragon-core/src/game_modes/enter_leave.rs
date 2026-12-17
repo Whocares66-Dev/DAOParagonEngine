@@ -96,7 +96,7 @@ impl World {
         if !mode.has_enter() {
             return;
         }
-        self.enter_any_mode(mode);
+        self.enter_any_mode(mode, host);
         match mode {
             GameMode::Explore | GameMode::Combat => self.game_mode_explore_enter(mode),
             GameMode::Gui => self.gui_mode_enter(),
@@ -114,13 +114,15 @@ impl World {
 
     /// `GameMode::Enter` (0x00694AE0), which every mode's enter runs: the level-of-detail band pass asked at once
     /// (0x00694B99) and the save proxy's saving flag set or cleared where the mode has an opinion (its bytes +0x68 and
-    /// +0x69). Its third act, the mode's idle cursor seeded (0x00694BD6 to 0x00694C08), is the host's, which holds the
-    /// cursor and seeds it as the switch is published ([`crate::input::cursor::Idle::enter`]).
-    fn enter_any_mode(&mut self, mode: GameMode) {
+    /// +0x69). Finally [`crate::input::cursor::Idle::enter`] stores the current pointer and idle time
+    /// (0x00694BD6 to 0x00694C08) before the derived mode runs.
+    fn enter_any_mode(&mut self, mode: GameMode, host: &dyn FrameHost) {
         self.tell(crate::game::performing::BandPassAsked);
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface_mut().saving_flag = on;
         }
+        let at = host.cursor_position(self);
+        self.input_mut().idle_cursor.enter(at);
     }
 
     /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear; the host's start line

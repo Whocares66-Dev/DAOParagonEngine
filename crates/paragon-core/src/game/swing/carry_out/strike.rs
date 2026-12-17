@@ -152,7 +152,7 @@ fn swinging(game: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, target:
         host.play(row, repeat, blend);
     }
 
-    advance_projectile(game, host, object, target, s, now);
+    advance_projectile(game, object, target, s, now);
     if now >= s.until {
         host.say(format!("{now:.2} s: object {object}'s blow at {target} is over"));
         return Answer::Done;

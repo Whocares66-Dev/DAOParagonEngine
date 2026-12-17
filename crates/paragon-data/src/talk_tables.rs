@@ -30,17 +30,8 @@ impl Talks {
     /// [`Self::set_gender`] reorders them. If an individual table fails to read, every other readable table is still
     /// kept and the failed path(s) and error(s) are returned alongside the loaded tables.
     pub fn new(index: Arc<Index>) -> (Self, Option<paragon_assets::Error>) {
-        let (strings, errors) = Strings::load_with_errors(&index);
-        let unread = if errors.is_empty() {
-            None
-        } else {
-            let combined = errors.into_iter().map(|e| e.0).collect::<Vec<_>>().join("; ");
-            Some(paragon_assets::Error(combined))
-        };
-        let talks = Self(Arc::new(Mutex::new(TalkState {
-            index: Some(index),
-            strings: Some(Arc::new(strings)),
-        })));
+        let talks = Self::default();
+        let unread = talks.reload(index);
         (talks, unread)
     }
 
@@ -68,21 +59,13 @@ impl Talks {
         })))
     }
 
-    /// Reorders the loaded tables for `female` (`CTlkTable::SetGender` 0x004E5CF0): walks the list once and moves each
-    /// table of that gender to the front (`RemoveAt(index)`, `InsertAt(entry, 0)`) on every call — as a campaign or
-    /// save loads (0x006C7B7C), on `SetPartyLeader` (0x006361D5), and on leader `CCCreature::SetGender` (0x006A68C0).
-    ///
-    /// A repeated call for the same gender reverses that gender's tables again, while the other gender's tables keep
-    /// the order left by prior calls. Publishes a new `Arc<Strings>` (cloning only the small `Vec` of `Arc<tlk::Table>`
-    /// handles, with no disk I/O) so caches keyed on `Arc::ptr_eq` invalidate.
+    /// Publish the leader's search order through [Strings::set_gender]. Snapshot readers and
+    /// weak-pointer caches retain their previous identity, even on repeated calls for the same gender.
     pub fn set_gender(&self, female: bool) {
         let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(current) = state.strings.as_ref() else {
-            return;
-        };
-        let mut next = (**current).clone();
-        next.set_gender(female);
-        state.strings = Some(Arc::new(next));
+        if let Some(strings) = &mut state.strings {
+            Arc::make_mut(strings).set_gender(female);
+        }
     }
 
     /// The install the tables were read through; none for tables made empty.

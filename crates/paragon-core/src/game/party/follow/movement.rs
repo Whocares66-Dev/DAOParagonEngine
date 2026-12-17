@@ -23,7 +23,7 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
         // The new goal in vector 0 alone, the command's vector 1 kept: the click's writes the command's (0x006ADF70, its
         // last `SetVector(0, ..)`), the follow's its sub-action's, which the walk here reads off the command.
-        crate::game::commands::put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
+        crate::game::data_arrays::put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
         if c.ints.is_empty() {
             c.ints.push(0);
         }

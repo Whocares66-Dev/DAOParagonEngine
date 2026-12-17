@@ -113,6 +113,7 @@ pub(crate) fn mark_controlled(
     objects: crate::scripting::ObjectDrawings,
     mut walkers: Query<&mut Walker>,
     marked: Query<(Entity, &Transform), With<Controlled>>,
+    mut pending_switch: Local<Option<(u32, Vec3)>>,
 ) {
     // Each `SetSelection` whose first creature left (0x00636A61) resets its steering (`PlayerSteering::Reset`
     // 0x00763830), in the calls' order.
@@ -122,28 +123,33 @@ pub(crate) fn mark_controlled(
         }
     }
     let controlled = paragon_core::game::party::selection::controlled(&party);
-    // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
-    // nothing is the one the camera follows or the orders move.
     if controlled == paragon_core::scripting::value::OBJECT_INVALID {
+        *pending_switch = None;
         for (e, _) in &marked {
             commands.entity(e).remove::<Controlled>();
         }
         return;
     }
-    // Its entity where it is drawn as a walker; not yet drawn, the mark waits for it.
-    let Some(entity) = objects.entity(controlled).filter(|&e| walkers.contains(e)) else {
-        return;
-    };
-    let mut was = None;
+    let entity = objects.entity(controlled).filter(|&e| walkers.contains(e));
+    let mut was = pending_switch
+        .take()
+        .filter(|(id, _)| *id == controlled)
+        .map(|(_, from)| from);
     let mut already_marked = false;
     for (e, at) in &marked {
-        if e == entity {
+        if Some(e) == entity {
             already_marked = true;
         } else {
             commands.entity(e).remove::<Controlled>();
             was = Some(at.translation);
         }
     }
+    let Some(entity) = entity else {
+        // Drop the old driver's marker immediately. Keep only its position for SetTarget's
+        // camera transition (0x007EE840) when the selected walker is drawn.
+        *pending_switch = was.map(|from| (controlled, from));
+        return;
+    };
     if !already_marked {
         commands.entity(entity).insert(Controlled);
         // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game
@@ -217,12 +223,10 @@ fn party_after_talk(
     *talking = playing;
 }
 
-/// What the party's update reads of the app: the clock, the creature whose turn it is, the walkers as they stand and
-/// the camera that shows them.
+/// What the party's update reads of the app: the clock, the walkers as they stand and the camera that shows them.
 #[derive(SystemParam)]
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
-    pass: Res<'w, crate::scripting::world_pass::PassCreature>,
     walkers: Query<
         'w,
         's,
@@ -254,9 +258,6 @@ fn follow_party(
     let (Some(scene), Some(mut party)) = (scene, party) else {
         return;
     };
-    if !scene.pass.turn.party_update() {
-        return;
-    }
     // IsObjectOnScreen checks the object's own place against the camera last drawn.
     let view = scene
         .camera
@@ -359,7 +360,9 @@ mod tests {
                 Transform::default(),
             ),
         );
-        {
+        app.update();
+        assert!(app.world().get::<Controlled>(hero_drawn).is_some());
+        let follower = {
             let w = crate::scripting::rules::rules_mut(app.world_mut());
             let area = w.module();
             let follower = w.add(
@@ -371,9 +374,20 @@ mod tests {
             );
             paragon_core::game::party::membership::set_follower_state(w, follower, 1);
             paragon_core::game::party::selection::set_selection_list(w, &[follower], true);
-        }
+            follower
+        };
         app.update();
         assert!(app.world().get::<Controlled>(hero_drawn).is_none());
+        app.update();
+        let drawn = spawn_drawing(
+            app.world_mut(),
+            follower,
+            (Walker::default(), InheritedVisibility::VISIBLE, Transform::default()),
+        );
+        app.update();
+        assert!(app.world().get::<Controlled>(drawn).is_some());
+        let target = app.world_mut().resource_mut::<Messages<CameraTarget>>().drain().last();
+        assert!(matches!(target, Some(CameraTarget::Switched { from }) if from == Vec3::ZERO));
     }
 
     /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the

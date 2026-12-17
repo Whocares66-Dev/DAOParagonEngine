@@ -55,9 +55,6 @@ pub const DAY_MS: i64 = HOUR_LENGTH.day_ms as i64;
 /// (`WorldTimer` +0x50, the float the two conversions below divide by).
 pub const DAY_SECONDS: f32 = HOUR_LENGTH.day_seconds as f32;
 
-/// The milliseconds of a second the timer's conversions multiply by (the double 1000.0 at 0x00AEBC00).
-const SECOND_MS_F: f64 = 1000.0;
-
 /// What `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers for a NaN: the integer indefinite, 0x80000000.
 const FTOL_INDEFINITE: i32 = i32::MIN;
 
@@ -78,7 +75,7 @@ pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
     if rest.is_nan() {
         return FTOL_INDEFINITE;
     }
-    (f64::from(rest) * SECOND_MS_F) as i32
+    paragon_math::time::ms_of(rest) as i32
 }
 
 /// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time, the rest
@@ -245,7 +242,7 @@ pub fn subtract_times(now: (i32, i32), then: (i32, i32)) -> Option<(i32, i32)> {
 /// stamp, 0 where the world time is now earlier than it (SubtractTimes' -2 leaves the result 0), and stamps the time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjectTimer {
-    stamp: Option<(i32, i32)>,
+    stamp: (i32, i32),
     /// The milliseconds the last update gave (+8), which the object's effects read as their step of time
     /// (`EffectsManager::AgeEffect` 0x007A0B10 through the holder's slot 0x2C).
     step_ms: u32,
@@ -254,11 +251,13 @@ pub struct ObjectTimer {
 impl ObjectTimer {
     /// `ObjectTimer::Update` (0x006FA1D0) at the world time `now` (`WorldTimer::WorldTime` 0x00A35AF0): the
     /// milliseconds since the last update.
-    pub fn update(&mut self, now: (i32, i32)) -> u32 {
-        // The first update only stamps (0x006FA211): +8 keeps the 0 the timer was made with.
-        let Some(then) = self.stamp.replace(now) else { return 0 };
-        self.step_ms = subtract_times(now, then).map_or(0, |(_, ms)| ms as u32);
-        self.step_ms
+    pub fn update(&mut self, now: (i32, i32)) -> f32 {
+        // Both words zero means unstamped, even if the timer already ran at day zero, midnight.
+        let then = std::mem::replace(&mut self.stamp, now);
+        if then != (0, 0) {
+            self.step_ms = subtract_times(now, then).map_or(0, |(_, ms)| ms as u32);
+        }
+        self.step_ms as f32
     }
 
     /// The milliseconds the last update gave (+8): 0 for a timer updated once or never.
@@ -565,22 +564,13 @@ impl World {
         self.clock_mut().set_held(held);
     }
 
-    /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
-    /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: at
-    /// the head of the object's update ([`crate::ai::ai_slice::next_creature`]), at each change of its
-    /// active byte (`CCObject::SetActive` 0x00698CD0, at 0x00698E17) and at its release from a conversation
-    /// (`Conversation::ReleaseObjectFromScene` 0x007F2800, at 0x007F2B0B and 0x007F2B50); the last two so that the time
-    /// an object spent inactive or held is not in the step of its next update. Answers the step (+8), what the update
-    /// reads (0x006BE59A): the one timer its commands, its AI and its effects are given.
+    /// Resolve an object's Activity without marking it changed by the clock. Like the client timer, it
+    /// advances through [ObjectTimer::update]. Activation and scene release also stamp it to exclude held time.
     pub(crate) fn update_object_timer(&mut self, object: u32) -> f32 {
         let now = self.world_timer();
-        let Some(mut o) = self
-            .entity_of(object)
+        self.entity_of(object)
             .and_then(|e| self.0.get_mut::<crate::world::state::activity::Activity>(e))
-        else {
-            return 0.0;
-        };
-        o.bypass_change_detection().timer.update(now) as f32
+            .map_or(0.0, |mut o| o.bypass_change_detection().timer.update(now))
     }
 
     /// The app's byte +0x100 ([`WorldClock::world_clocks_stopped`]): the world's clocks are stopped, by a pause or a

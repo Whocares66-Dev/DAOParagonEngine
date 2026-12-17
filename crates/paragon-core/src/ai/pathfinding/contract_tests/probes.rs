@@ -3,6 +3,7 @@
 //! against (`IsSegmentClearOfCreatures` 0x0073D780), and which creatures a probe lists.
 
 use super::*;
+use crate::world::placement::segment_clear_of_creatures;
 
 /// The mover's radius every segment here is tested with, and each creature's disc's.
 const RADIUS: f32 = 0.3;
@@ -77,7 +78,12 @@ fn a_segment_of_no_length_is_clear_of_every_creature() {
     for row in rows {
         let to = Vec2::new(row.to.0, row.to.1);
         let on = [disc(1, 0.0, 0.0), disc(2, 0.2, 0.0)];
-        assert_eq!(segment_clear(Vec2::ZERO, to, &on), row.clear, "{}", row.name);
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::ZERO, to, RADIUS, &on),
+            row.clear,
+            "{}",
+            row.name
+        );
     }
 }
 
@@ -128,7 +134,12 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
     for row in rows {
         let (from, to) = (Vec2::new(row.from.0, row.from.1), Vec2::new(row.to.0, row.to.1));
         let one = [disc(1, row.centre.0, row.centre.1)];
-        assert_eq!(!segment_clear(from, to, &one), row.met, "{}", row.name);
+        assert_eq!(
+            !segment_clear_of_creatures(from, to, RADIUS, &one),
+            row.met,
+            "{}",
+            row.name
+        );
     }
 }
 
@@ -153,7 +164,7 @@ fn a_segment_is_blocked_by_any_creature_it_meets() {
     ];
     for row in rows {
         assert_eq!(
-            segment_clear(Vec2::ZERO, Vec2::new(4.0, 0.0), row.discs),
+            segment_clear_of_creatures(Vec2::ZERO, Vec2::new(4.0, 0.0), RADIUS, row.discs),
             row.clear,
             "{}",
             row.name

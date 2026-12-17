@@ -23,7 +23,7 @@ pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time
         _ => 0,
     };
     if command_time > 0.0 {
-        ms = start_ms + (command_time as f64 * 1000.0) as i32;
+        ms = start_ms + (command_time * MS_PER_SECOND) as i32;
     }
     ms as f32 / 1000.0
 }

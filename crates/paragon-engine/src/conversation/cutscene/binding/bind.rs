@@ -95,7 +95,7 @@ pub(in super::super) fn bind(
             // Applied after `bind_object`, the pre-cut state is saved and restored (pinned by
             // `actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release`).
             if mapped && let Some(m) = world.model_state_mut(object) {
-                m.force_model_level(actor.lod);
+                m.unavailable_levels = paragon_core::rendering::model_node::force_model_level(actor.lod).unavailable;
             }
             // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL
             // at 0x007D4358, 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose
@@ -189,7 +189,7 @@ pub(in super::super) fn bind(
                 // `ForceModelLevel` (0x007CD160 at 0x007E39C6) on the model `GetEntity` gives: the template's figure,
                 // not a bare model.
                 level: (own == rules::player::OwnModel::Figure)
-                    .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod)),
+                    .then(|| paragon_core::rendering::model_node::force_model_level(actor.lod).level),
                 scale: rules::player::bind_model_scale(actor.scale),
                 bare_model: own == rules::player::OwnModel::Model,
             },

@@ -11,14 +11,17 @@ use crate::world::World;
 use crate::world::worldmap::WorldMap;
 
 impl WorldMap {
-    /// `SetWorldMapPlayerLocation` (0x00664EF0, `MapObject::SetPlayerLocationByPinId` 0x007C68E0): the pin becomes the
-    /// map's player pin only if it is one of that map's own.
-    pub fn set_player_location(&mut self, map: u32, pin: u32) {
+    /// `MapObject::SetPlayerLocationByPinId` (0x007C68E0) accepts a live location on this map.
+    /// Both the VM command and area refresh use this check.
+    pub fn set_player_location(&mut self, map: u32, pin: u32) -> bool {
         if let Some(m) = self.maps.get_mut(&map)
+            && self.pins.contains_key(&pin)
             && m.pins.contains(&pin)
         {
             m.player = Some(pin);
+            return true;
         }
+        false
     }
 
     /// `ScriptBackend::ForScript_SetWorldMapGuiStatus` (0x006FFB00): stored as given.

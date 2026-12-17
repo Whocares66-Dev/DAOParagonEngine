@@ -20,7 +20,7 @@ use crate::world::state::object::ObjectType;
 /// [`crate::game::items::loot::lootable_body_bag`]); else none (0x0070D29A), the placeable test not reached. Its
 /// interactive byte (+0x42C) is not asked. Where it is no creature, or the pointer is over the interface: a placeable
 /// (`GetPlaceableById` 0x005D5B40) with the pointer not over the interface, +0x23C set, active, and its interactive
-/// byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
+/// byte (+0x42C, [`super::interactive`]) set, as [`can_glow`]; else none.
 ///
 /// The creature's two tests are asked a second time at 0x0070D209 to choose between its own id (+0x4, 0x0070D224) for a
 /// corpse with a bag and the cursor id (0x0070D238): the creature was found by the cursor id, so both are the one id.

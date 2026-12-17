@@ -299,7 +299,7 @@ fn the_leader_and_female_event_choose_the_voice_path() {
             },
             "",
         );
-        assert_eq!(voice.event, event);
+        assert_eq!(voice.name.event, event);
         assert_eq!(asked.into_inner(), probes);
     }
 }
@@ -316,7 +316,10 @@ fn play_sound_set_voice_0x0069fe50_plays_as_the_creatures_voice_ungated() {
             for reverb in ["hall", ""] {
                 let v = play_sound_set_voice("ss_y", 1, force, false, |_| exists, reverb);
                 let want = SoundSetVoice {
-                    event: "ss_y/VO/1_m".into(),
+                    name: crate::voice_play::VoiceOverName {
+                        event: "ss_y/VO/1_m".into(),
+                        line: "1_m".into(),
+                    },
                     stop_previous: force,
                     reverb: reverb.into(),
                 };

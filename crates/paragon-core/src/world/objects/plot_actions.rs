@@ -6,7 +6,7 @@ mod events;
 mod save;
 
 pub use cooldowns::{Cooldown, update_module};
-pub use events::{handle_message_use_plot_action_message, use_plot_action_event};
+pub use events::handle_message_use_plot_action_message;
 
 /// The plot actions control (ArmyControl, 0x006FD5C2): which set it shows (0 hides it), whether the player can use it
 /// (`Enabled`, true until a script says otherwise: the constructor's bool at +0x48 is made 1), its actions and the list

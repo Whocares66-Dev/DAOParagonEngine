@@ -2,79 +2,48 @@
 //! `cargo run -p paragon-data --example event -- bhm100cr_templar 3` (a template, the event's
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
-use paragon_assets::{Index, Ncs};
-use paragon_core::scripting::decode::Fields;
-use paragon_core::scripting::decode::op_of;
-use paragon_core::scripting::events::EventData;
-use paragon_core::scripting::events::Queued;
-use paragon_core::scripting::events::Scripts;
-use paragon_core::scripting::events::dispatch;
-use paragon_core::scripting::machine::Instruction;
+use paragon_assets::Index;
+use paragon_core::scripting::delivery::ScriptHost;
+use paragon_core::scripting::events::{EventData, Queued, Scripts, dispatch};
 use paragon_core::scripting::machine::Script;
 use paragon_core::world::World;
 use paragon_core::world::game::Data;
 use paragon_core::world::state::object::ObjectType;
-use paragon_data::tables::Tables as _;
+use paragon_data::install_data::InstallData;
+use paragon_data::save::campaign::load_script;
+use paragon_data::talk_tables::Talks;
 use paragon_formats::template::{Template, Variable};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-struct Install<'a>(&'a Index, HashMap<String, Option<Arc<Script>>>);
+struct Install {
+    index: Arc<Index>,
+    talks: Talks,
+    cache: Mutex<HashMap<String, Option<Arc<Script>>>>,
+}
 
-impl Scripts for Install<'_> {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        let key = name.to_ascii_lowercase();
-        if let Some(s) = self.1.get(&key) {
-            return s.clone();
-        }
-        let ncs = self.0.read(&format!("{key}.ncs")).and_then(|b| Ncs::parse(&b)).ok();
-        let script = ncs.and_then(|n| {
-            n.code
-                .iter()
-                .map(|i| {
-                    op_of(&Fields {
-                        opcode: i.opcode,
-                        kind: i.kind,
-                        value: i.value,
-                        second: i.second,
-                        third: i.third,
-                        real: i.real,
-                        text: &i.text,
-                    })
-                    .map(|op| Instruction { offset: i.offset, op })
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .ok()
-        });
-        let made = script.map(|code| Arc::new(Script::new(key.clone(), code)));
-        self.1.insert(key, made.clone());
-        made
+impl Install {
+    fn tables(&self) -> InstallData<'_> {
+        InstallData::new(&self.index, Some(&self.talks))
     }
 }
 
-struct Tables<'a>(&'a Index);
+impl Scripts for &Install {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.cache
+            .lock()
+            .unwrap()
+            .entry(name.to_ascii_lowercase())
+            .or_insert_with_key(|key| load_script(&self.index, key).ok().map(Arc::new))
+            .clone()
+    }
+}
 
-impl Data for Tables<'_> {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        self.0
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .number()
-            .map(|n| n as i32)
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        self.0
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .number()
-            .map(|n| n as f32)
-    }
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        self.0
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .text()
-            .map(str::to_owned)
+// Command start and completion can deliver events synchronously between queue drains.
+impl ScriptHost for Install {
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+        let mut scripts = self;
+        run(&mut scripts, &self.tables());
     }
 }
 
@@ -164,8 +133,19 @@ fn main() {
         event,
         script: None,
     });
-    let mut scripts = Install(&index, HashMap::new());
-    let tables = Tables(&index);
+    let index = Arc::new(index);
+    let (talks, unread) = Talks::new(index.clone());
+    if let Some(error) = unread {
+        eprintln!("Unread talk tables: {error}");
+    }
+    let install = Arc::new(Install {
+        index,
+        talks,
+        cache: Mutex::default(),
+    });
+    world.set_script_host(install.clone());
+    let mut scripts = install.as_ref();
+    let tables = install.tables();
     for step in 0..20 {
         world.clock_mut().now = f64::from(step) * 0.5;
         let done = dispatch(&mut world, &mut scripts, &tables);
@@ -178,9 +158,9 @@ fn main() {
                 world.clock().now
             );
         }
-        if let Some(c) = world.start_next(creature, &paragon_core::game::NoTables).cloned() {
+        if let Some(c) = world.start_next(creature, &tables).cloned() {
             println!("command: {} {:?} {:?}", c.kind, c.ints, c.floats);
-            world.complete(&paragon_core::game::NoTables, creature, 1);
+            world.complete(&tables, creature, 1);
         }
     }
 }

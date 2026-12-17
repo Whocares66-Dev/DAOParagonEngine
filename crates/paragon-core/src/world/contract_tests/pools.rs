@@ -144,7 +144,7 @@ fn the_loads_pool_creatures_are_parked_inactive_and_available_in_each_empty_slot
         for &id in &slots {
             assert_eq!(
                 game_object(&w, id).map(|(_, kind)| (kind, resref_of(&w, id))),
-                Some((ObjectType::Creature, "wolf".to_owned())),
+                Some((ObjectType::Creature, "wolf.utc".to_owned())),
                 "{}",
                 row.name
             );

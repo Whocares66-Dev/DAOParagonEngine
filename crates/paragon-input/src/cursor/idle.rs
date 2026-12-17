@@ -6,9 +6,8 @@ use super::STANDARD;
 /// of its GameMode), seeded by every enter (`GameMode::Enter` 0x00694AE0: +0x74 the 3.0 at 0x00B0EB34, 0x00694BE0;
 /// +0x78 and +0x7C the pointer, `Input::AxisPair` of input 0x2B, 0x00694C02 and 0x00694C08): idle for the 3 s already
 /// and the pointer where it is, so a still pointer is hidden on the mode's first frame (the still path, 0x0069490E,
-/// over 3.0). The host seeds it ([`Self::enter`]) on each switch into a mode as it is published
-/// (`GameMode::has_enter`).
-#[derive(Default)]
+/// over 3.0). Core seeds it ([`Self::enter`]) as the mode enters.
+#[derive(Debug, Default)]
 pub struct Idle {
     at: Option<(i32, i32)>,
     still: f32,
@@ -20,7 +19,7 @@ pub struct Idle {
 pub const IDLE_HIDE_TIME: f32 = 3.0;
 
 impl Idle {
-    /// The state `GameMode::Enter` (0x00694AE0) leaves, `at` the pointer then.
+    /// Part of `GameMode::Enter` (0x00694AE0), storing the sampled pointer and idle time.
     pub fn enter(&mut self, at: (i32, i32)) {
         *self = Self {
             at: Some(at),

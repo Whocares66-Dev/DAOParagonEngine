@@ -754,7 +754,7 @@ fn update_corpse_decay_fades_by_the_time_left_and_leaves_the_list() {
     w.creature_data_mut(c).decay.dead_ms = TOTAL_MS - 1800.0;
     update_corpse_decay(&mut w, c, 0.0);
     let d = &w.creature_data(c).decay;
-    assert_eq!(d.fade, Some((1800.0 / FADE_MS) as f32));
+    assert_eq!(d.fade, Some(1800.0 / FADE_MS as f32));
     assert!(!d.stepped, "more than the step time left");
     assert!(w.deaths().decay.pending.is_empty());
 }

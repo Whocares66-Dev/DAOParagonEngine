@@ -99,7 +99,7 @@ impl Quat {
         let ([fx, fy, fz], [tx, ty, tz]) = (f.to_array(), t.to_array());
         let d = (ty * fy + tx * fx) + tz * fz;
         // Within TOLERANCE of -1 either way (false for NaN, matching the exe's two comparisons).
-        if d + TOLERANCE as f32 >= FROM_TO_OPPOSITE_DOT && d - TOLERANCE as f32 <= FROM_TO_OPPOSITE_DOT {
+        if d + TOLERANCE >= FROM_TO_OPPOSITE_DOT && d - TOLERANCE <= FROM_TO_OPPOSITE_DOT {
             return if from == Vec3::Y {
                 Self::from_xyzw(0.0, 0.0, 1.0, 0.0)
             } else {

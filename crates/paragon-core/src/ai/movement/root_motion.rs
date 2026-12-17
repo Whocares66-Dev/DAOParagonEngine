@@ -157,7 +157,7 @@ impl<C: GobClip> RootMotion<C> {
     /// `start_row`) frames by the base.
     fn set_yaw_scale(&mut self, scale: f32) {
         self.yaw_scale = scale;
-        if (scale - 1.0).abs() > crate::math::TOLERANCE as f32 {
+        if (scale - 1.0).abs() > crate::math::TOLERANCE {
             if let Some(clip) = self.clip.as_ref() {
                 let end = rotation_ms(clip, length_ms(clip));
                 self.frame = scaled(end, scale - 1.0) * self.base;
@@ -242,6 +242,22 @@ impl<C> RootMotion<C> {
         self.clip = None;
         self.end_ms = 0;
         self.clear_flags();
+    }
+
+    /// AnimBase::StopTreeAnimations (0x00A60FC0) calls StopAnimation for each node with a clip.
+    /// Only the held row's name can match, even when another tree currently supplies that row.
+    pub fn stop_tree_animations(&mut self, data: &dyn crate::world::game::Data, tree: &paragon_formats::anb::Tree) {
+        let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
+            return;
+        };
+        let name = crate::animation::rows::name_or_empty(data, row);
+        if let Some(node) = tree
+            .nodes
+            .iter()
+            .find(|node| !node.file.is_empty() && node.name == name)
+        {
+            self.stop_animation(data, &node.name);
+        }
     }
 
     /// Part of `AnimBase::StopAnimation` (0x00A606B0): its root motion's half, for the stopped clip named `clip` (its

@@ -3,11 +3,9 @@
 use crate::creature::body_shapes::PosedBodyShape;
 use crate::scripting::Draws;
 use bevy::prelude::*;
-use paragon_assets::GdaTables;
-use paragon_formats::gda;
 use std::cell::RefCell;
 use std::ops::Range;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 /// The creatures the pick looks at: entity, the object it draws, place, visibility.
 pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static GlobalTransform, &'static Visibility)>;
@@ -210,35 +208,18 @@ pub(super) fn active_creature(
         })
 }
 
-/// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
+/// CreateCoarseSelectionActor (0x006A1730) uses the appearance radius and GetHeight(false)
+/// (0x006A1A30). The latter reads the stored height, even when a save has since changed gender.
 pub(crate) fn body_size(
     install: &paragon_assets::Index,
     creature: Option<&paragon_core::game::combat::CreatureData>,
     model: &paragon_core::world::state::object::model_state::ModelState,
 ) -> (f32, f32) {
-    static COLUMNS: LazyLock<[u32; 3]> = LazyLock::new(|| ["PerSpace", "Height", "Height_F"].map(gda::hash));
-    let tables = GdaTables::of(install);
-    let Some(appearance) = tables.worksheet(install, 2) else {
-        return (0.4, 1.8);
-    };
-    let Some(row) = appearance.find_row(model.appearance) else {
-        return (0.4, 1.8);
-    };
-    let number = |hash| {
-        let cell = appearance.cell(row, appearance.find_column(hash)?)?;
-        let value = match cell {
-            gda::Cell::Int(n) => n as f64,
-            gda::Cell::Float(n) => n,
-            gda::Cell::Text(_) => return None,
-        } as f32;
-        (value > 0.0).then_some(value)
-    };
-    let female =
-        paragon_core::world::creature::appearance::gender(creature) == paragon_core::gui::portrait::GENDER_FEMALE;
-    let [per_space, height, height_female] = *COLUMNS;
-    let radius = number(per_space).unwrap_or(0.4);
-    let height = number(if female { height_female } else { height }).unwrap_or(1.8);
-    (radius, height)
+    let data = paragon_data::install_data::InstallData::new(install, None);
+    (
+        paragon_core::game::combat::attack::reach::per_space_of(&data, model.appearance),
+        paragon_core::world::creature::appearance::creature_height(creature),
+    )
 }
 
 /// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by
@@ -369,6 +350,18 @@ mod tests {
     use crate::vector::ToCore;
     use paragon_core::world::World;
     use paragon_core::world::state::object::ObjectType;
+
+    #[test]
+    fn the_pick_uses_the_appearance_height_kept_on_load_and_the_rules_radius() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = paragon_assets::Index::build(&path, None, None).unwrap();
+        let (mut world, hero, _) = with_hero();
+        let creature = world.creature_mut(hero).unwrap();
+        creature.appearance_height = Some(1.55);
+        creature.identity.gender = 1;
+        let (radius, height) = body_size(&install, world.creature(hero), world.model_state(hero).unwrap());
+        assert_eq!((radius, height), (0.6, 1.55));
+    }
 
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {

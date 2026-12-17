@@ -22,13 +22,11 @@
 //! 0x007A59C0, the placeable's `GetUseSpot` 0x0074F240 and slot 33's arrival 0x0074D0A0), `UseObject` 0x007A78F0.
 
 use crate::ai::drive;
-use crate::ai::multi_move::MOVE_WALK;
 use crate::game::approach;
-use crate::game::approach::Approach;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{self, arrived, fail_walk, move_update};
+use crate::game::carry_out::step::move_to_location::{self, approach_update, arrived, fail_walk};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
 use crate::game::combat::attack::line_of_sight;
@@ -88,25 +86,25 @@ impl ApproachMelee {
         }
     }
 
-    /// The data a save writes: object 0, int 2, float 5; flag 0 written cleared (`SubAction::Write` 0x00743C70 at
-    /// 0x00743C9F), so a load sets the walk up again and asks its spot afresh.
-    pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.data.set_objects(vec![self.target]);
-        record.data.set_ints(vec![0; RENEW_INT + 1]);
-        record.data.set_int(MODE_INT, self.mode);
-        record.data.set_int(RENEW_INT, self.renew_ms);
-        record.data.set_floats(vec![0.0; TIMEOUT_FLOAT + 1]);
-        record.data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
-        record.data.set_flags(vec![0]);
+    /// Part of `SubAction::Write` (0x00743C70). Update this walk's slots, preserving unrelated command data.
+    pub(in crate::game::carry_out) fn encode_melee(&self, data: &mut crate::game::data_arrays::DataArrays) {
+        data.set_object(0, self.target);
+        data.set_int(MODE_INT, self.mode);
+        data.set_int(RENEW_INT, self.renew_ms);
+        data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
-        Self::new(
+        let mut step = Self::new(
             record.data.get(Object::at(0)),
             record.data.floats().get(TIMEOUT_FLOAT).copied().filter(|t| *t > 0.0),
             record.data.ints().get(MODE_INT).copied().unwrap_or(0),
-        )
+        );
+        if let Some(&renew) = record.data.ints().get(RENEW_INT) {
+            step.renew_ms = renew;
+        }
+        step
     }
 }
 
@@ -134,7 +132,7 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
 /// ([`crate::game::carry_out::use_check`]); a target that is not a placeable is done with no event; a body bag whose
 /// creature is still there is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the step's own
 /// action (its int 0, 0x007A7A2D) must be one the placeable's state offers (-1 else), is kept as its +0x68C, and
-/// EVENT_TYPE_USE (14) or the trap follows ([`crate::game::carry_out::use_object`]).
+/// EVENT_TYPE_USE (14) or the trap follows ([`crate::game::carry_out::use_object()`]).
 ///
 /// The sight is asked once, of every target, from where the user stands (`Combat::LineOfSight(user, target, the
 /// target's id, no start)`, `CALL 0x0067c750` at 0x007A79BC; false is -1, `OR EAX, 0xffffffff` at 0x007A79C8), and
@@ -186,7 +184,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
     if let Some(answer) = later_run(cx, host, step) {
         return answer;
     }
-    let walked = move_update(cx, host, &mut step.walk, Walking::ToUseSpot, MOVE_WALK);
+    let walked = approach_update(cx, host, &mut step.walk, Walking::ToUseSpot, step.timeout);
     answer(cx, host, step, walked)
 }
 
@@ -239,7 +237,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         spot
     };
     host.set_weapon_state(cx.game.world, object, step.mode, now);
-    host.carrying_mut().approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
+    cx.start_approach_timer(step.timeout);
     step.spot = spot;
     step.seen = there.xy();
     step.renew_ms = approach::USE_SPOT_RENEW_MS;
@@ -296,13 +294,14 @@ fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
 
 /// The later runs' own tests (`ApproachMelee` 0x007AA560 with its flag 0 set, toward an object that is no creature: a
 /// search under way or a path walked), before the move update's and in the exe's order: the target tested valid, else
-/// -7 ([`use_target_gone`], 0x007AA5D3); a creature whose effects stop its movement fails -8 (0x007AA870, `TEST AL,
+/// -7 ([`crate::game::combat::attack::TARGET_DESTROYED`], 0x007AA5D3); a creature whose effects stop its movement fails
+/// -8 (0x007AA870, `TEST AL,
 /// 0x1`); slot 33's arrival at the walk's spot (vector 1) answers 1 for a placeable that is no door
 /// ([`approach::use_arrived`], 0x007AA893..0x007AA8D7); the spot asked again where it is due
 /// ([`approach::use_spot_due`]: each 1500 ms, or the target moved from where the spot became the goal), none found -5
 /// (0x007AA970); a spot more than 0.1 m from the walk's own is the new goal (vector 1, SetApproachGoal 0x007A6CA0 and
 /// its flag 3: searched afresh from where the walker is, no stop asked) and the target's place now is vector 3
-/// (0x007AAA1A). The timeout after them (0x007AAA25) is the move update's and the search's. Some where the run ends
+/// (0x007AAA1A). The timeout after them (0x007AAA25) precedes the move update. Some where the run ends
 /// here.
 ///
 /// Left out: the -3 for a null creature, sub-action or data (0x007AA585, 0x007AA5A1) and for a creature in no area
@@ -410,7 +409,7 @@ fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: 
 /// budget 0.003 s, [`approach::look_ahead_approach`]), the walker's path cut to join `goal` from a waypoint ahead it
 /// can walk straight from (`Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1: the creature stamps,
 /// kinds 5 and 6, and the placeable counter not minded), the budget read against the pathfinding world's timer
-/// restarted at the call ([`crate::ai::pathfinding::grid::WalkGrid::restarted_timer`]). Whether it was cut; an uncut
+/// restarted at the call ([`paragon_pathfinding::grid::WalkGrid::restarted_timer`]). Whether it was cut; an uncut
 /// path is left as it was.
 fn look_ahead<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3) -> bool {
     let world = &*cx.game.world;

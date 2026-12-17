@@ -49,28 +49,15 @@ pub struct Bare {
     pub(crate) ran_out: Vec<Option<i32>>,
     /// A row's step length where its clip runs on into another: longer than the clip's own seconds.
     pub(crate) step_lengths: std::collections::HashMap<i32, f32>,
-    /// The clips it was asked to place: the row, the seconds and the placement.
-    pub(crate) placed: Vec<(i32, f32, crate::game::sync::Placement)>,
     /// What a deathblow's start reads of its figure and its target's.
     pub(crate) figures: super::DeathblowFigures,
     /// The row it shows: 0 by default.
     pub(crate) showing: i32,
-    /// The clips it was asked to play on a partner: the partner, the row, the blend, whether looping, the
-    /// placement.
-    pub(crate) partner_played: Vec<(
-        u32,
-        i32,
-        crate::game::commands::animation::Blend,
-        bool,
-        Option<crate::game::sync::Placement>,
-    )>,
     /// What an attack's and a use's steps asked of the body (their hosts' questions, recorded), told the step's
     /// clock and standing where the body is drawn.
     pub(crate) carrier: crate::game::carrier::recorded::Recorded,
     /// Simulate a use callback clearing this caster's command and starting the next one.
     pub(crate) replace_use: Option<u32>,
-    /// The projectiles its uses launched, as the world objects made for them.
-    pub(crate) launched: Vec<u32>,
 }
 
 impl Bare {
@@ -120,9 +107,6 @@ impl CommandHost<()> for Bare {
     fn clip_seconds(&self, _: &World, row: i32) -> Option<f32> {
         self.clips.get(&row).copied()
     }
-    fn played_clip_seconds(&self, _: &World, row: i32) -> Option<f32> {
-        self.clips.get(&row).copied()
-    }
     fn playing_row(&self, _: &World) -> i32 {
         self.showing
     }
@@ -161,20 +145,6 @@ impl CommandHost<()> for Bare {
     fn let_clip_run_out(&mut self, _: &mut World, row: Option<i32>) {
         self.ran_out.push(row);
     }
-    fn play_looping(&mut self, _: &mut World, _: i32) {}
-    fn clip_placed(&mut self, _: &World, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
-        self.placed.push((row, seconds, placement));
-    }
-    fn play_on_partner(
-        &mut self,
-        partner: u32,
-        row: i32,
-        blend: crate::game::commands::animation::Blend,
-        looping: bool,
-        placement: Option<crate::game::sync::Placement>,
-    ) {
-        self.partner_played.push((partner, row, blend, looping, placement));
-    }
     fn fetch_clips(&mut self, _: &mut World, _: i32) {}
     fn deathblow_figures(&self, _: &World, _: u32) -> super::DeathblowFigures {
         self.figures
@@ -192,7 +162,6 @@ impl CommandHost<()> for Bare {
         // The draw's clip runs a second.
         Some(DRAW_SECONDS)
     }
-    fn controller_off_at(&mut self, _: f32) {}
     fn end_commands(&mut self, _: &mut World, _: u32) {}
     fn attacking(
         &mut self,
@@ -215,9 +184,6 @@ impl CommandHost<()> for Bare {
             assert!(game.world.clear_current_command(game.tables, caster, true, false));
             game.world.start_next(caster, game.tables);
         }
-    }
-    fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
-        self.launched.push(projectile);
     }
     fn say(&mut self, _: String) {}
     fn log(&mut self, _: &str) {}

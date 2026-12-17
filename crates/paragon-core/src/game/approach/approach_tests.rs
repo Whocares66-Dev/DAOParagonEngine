@@ -114,11 +114,11 @@ fn move_update_gives_up_the_sight_only_at_the_personal_spaces() {
 /// walker that walks is never failed for standing, however long the walk.
 #[test]
 fn a_walking_approach_has_no_end_but_its_arrival() {
-    let mut approach = Approach::new(0.0, None);
+    let mut approach = Approach::default();
     for _ in 0..10_000 {
-        approach.tick_approach_timer(16);
+        approach.tick_approach_timer(16.0);
     }
-    assert!(!approach.timed_out(), "no float 5, no timeout");
+    assert!(!approach.timed_out(None), "no float 5, no timeout");
 
     let mut walking = Stall::default();
     walking.restart();

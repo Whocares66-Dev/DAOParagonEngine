@@ -180,9 +180,7 @@ pub(super) fn script_requests(
                 debug!("sound object {o}: played ({n} objects)");
             }
             SoundRequest::StopObject(o) => {
-                for v in output.ambience.stop(*o) {
-                    output.mixer.stop_event(v, false);
-                }
+                output.ambience.stop(*o, &mut output.mixer);
                 debug!("sound object {o}: stopped");
             }
         }
@@ -272,24 +270,12 @@ fn play_sound_set_request(
             }
         }
     }
-    let resolved_event = output.mixer.bank.event(&voice.event);
-    // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its own,
-    // `<set>/VO/<strref>_m`, whose definition draws one of several waves (corpse_attack_01..05), not a wave of the
-    // line's name. Either way the voice goes through `PlayVoice` (`audio::speak`, keeping the previous voice: the 1
-    // pushed at 0x0069FF40), which a forced line stopped above (an unforced one was turned away while it played,
-    // 0x006B57B6).
-    let clip = r.voices.voice(&set, strref, female).or_else(|| {
-        resolved_event.is_some().then(|| crate::audio::VoiceClip {
-            name: voice.event.replacen("/VO/", "/", 1),
-            seconds: 0.0,
-            tone: None,
-        })
-    });
+    let clip = r.voices.0.sound_set_voice(&output.mixer.bank, &set, voice.name);
     let Some(clip) = clip else {
         debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
         return;
     };
-    debug!("sound set: {creature} entry {entry}: {}", clip.name);
+    debug!("sound set: {creature} entry {entry}: {}", clip.line);
     output.speak.write(Speak {
         slot: creature_voice,
         clip,

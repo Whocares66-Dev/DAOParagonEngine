@@ -11,7 +11,7 @@ const MUSIC_CATEGORY: &str = "music";
 /// The one group a `music` event may be played from as a sound (the string at 0x00AFEC68).
 const CUTSCENE_GROUP: &str = "cutscene";
 
-/// `SoundEventInstance::Resolve` (0x005BA530) refuses an event of the `music` category (0x005BABC3) whose group is not
+/// Part of `SoundEventInstance::Resolve` (0x005BA530). Reject a `music` event (0x005BABC3) whose group is not
 /// `cutscene` (0x005BABF8; the refusal at 0x005BAC30): the music plays through the theme, and a sound of it only as a
 /// cutscene's switch event. Both names are compared exactly. The group is the event's own, the folder its path names
 /// last.
@@ -72,7 +72,7 @@ pub struct TemplateLine {
     pub line: String,
 }
 
-/// `SoundEventInstance::Resolve` (0x005BA530)'s fallback for a path with no event of its own: a voice line's path
+/// Part of `SoundEventInstance::Resolve` (0x005BA530). For a path with no event of its own, a voice line's path
 /// (`voice_folder`) is looked for in its folder's templates in [`VOICE_TEMPLATES`]' order, and the first template that
 /// loads, has an `all_lines_list` and holds the line ([`line_index`]) plays it. `all_lines_list` answers a template
 /// event's path with its list, none where the project has no such event or the event no such text property (each then

@@ -36,12 +36,12 @@ pub fn frame_update_split_blend(mode: paragon_types::GameMode, orbit_zoom: Optio
 
 /// How far from 1 the pixel-aspect ratio must be to be kept: the double 0.05 at 0x00AF70B0, which
 /// `UpdateAspectCorrection` compares the float distance against unrounded (0x0086A6DB); 0.05 as a float is a hair above
-/// it.
-pub const PIXEL_ASPECT_BAND: f64 = 0.05;
+/// it, so the nearest float is the first distance to keep.
+pub const PIXEL_ASPECT_BAND: f32 = 0.05;
 
 /// `UpdateAspectCorrection` (0x0086A500): the factor for the primary display's registry mode of `display` pixels (w, h)
 /// under a back buffer of `back`. 1.0 windowed, with `DisableAspectRatioCorrection` set, or when the ratio's distance
-/// from 1 is at most [`PIXEL_ASPECT_BAND`] (kept only when strictly over it, a NaN not). Else (display w / back w) /
+/// from 1 is below [`PIXEL_ASPECT_BAND`] or NaN. Else (display w / back w) /
 /// (display h / back h). A display of no mode (0 pixels, `EnumDisplaySettingsW` failing or lacking its sizes) gives
 /// 1.0.
 ///
@@ -55,7 +55,7 @@ pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, dis
         return 1.0;
     }
     let ratio = (display.0 as f32 / back.0 as f32) / (display.1 as f32 / back.1 as f32);
-    if f64::from((1.0 - ratio).abs()) > PIXEL_ASPECT_BAND {
+    if (1.0 - ratio).abs() >= PIXEL_ASPECT_BAND {
         ratio
     } else {
         1.0
@@ -134,7 +134,7 @@ mod tests {
             // primary display.
             ((1920, 1080), (1024, 768), true, false, stretched),
             ((1080, 1920), (768, 1024), true, false, upright),
-            // 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
+            // 0x0086A6E3: a ratio less than [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
             // mode: 1280x1024 (1.25) against 1200x1000 (1.2) is 1.0417, within the band; 0.96 below 1 too.
             ((1280, 1024), (1200, 1000), true, false, 1.0),
             ((960, 1000), (1000, 1000), true, false, 1.0),
@@ -156,6 +156,5 @@ mod tests {
         }
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
         assert_eq!(PIXEL_ASPECT_BAND, 0.05);
-        assert!(f64::from(1.0 - 0.95_f32) > PIXEL_ASPECT_BAND);
     }
 }

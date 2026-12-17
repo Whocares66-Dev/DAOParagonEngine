@@ -255,7 +255,7 @@ fn ensure_configs_loaded_0x007f62f0_and_get_part_config_0x007f6350() {
     assert_eq!([parts.eyes.config, parts.head.config, parts.body.config], config);
     assert_eq!(body.min_yaw, degrees_to_radians(-45.0));
     assert_eq!(body.allowed_yaw, degrees_to_radians(30.0));
-    let half = (f64::from(degrees_to_radians(10.0)) * 0.5) as f32;
+    let half = degrees_to_radians(10.0) * 0.5;
     assert_eq!(body.cos_slow, f64::from(half).cos() as f32);
 }
 
@@ -1092,7 +1092,7 @@ fn apply_part_0x006ca150_leaves_a_part_that_is_off_at_neutral() {
     for at in [Quat::IDENTITY, near] {
         let mut p = body_alone(false, at);
         let before = p.body;
-        assert!(f64::from(before.current().w.abs()) >= AT_NEUTRAL_W);
+        assert!(before.current().w.abs() >= AT_NEUTRAL_W);
         let rest = p.apply(target, 0.1);
         assert_eq!(p.body, before, "not updated");
         assert_eq!(rest, target, "nothing taken from the target");
@@ -1125,9 +1125,9 @@ fn apply_part_0x006ca150_sends_a_part_that_is_off_back_and_takes_it_from_the_tar
 /// not at neutral and is sent back.
 #[test]
 fn apply_part_0x006ca150_tests_neutral_against_the_double() {
-    let nearest = AT_NEUTRAL_W as f32;
-    assert!(f64::from(nearest) < AT_NEUTRAL_W);
-    let half = (AT_NEUTRAL_W.acos() * 2.0) as f32;
+    let nearest = 0.9999_f32;
+    assert!(nearest < AT_NEUTRAL_W);
+    let half = 0.9999_f64.acos() as f32 * 2.0;
     let at = (-20_000..20_000)
         .map(|i| controller_at(Quat::from_yaw_pitch(half + i as f32 * 1e-8, 0.0)))
         .find(|c| c.current().w.abs() == nearest)
@@ -1806,7 +1806,7 @@ fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
     let d = Vec3::new(0.0, 5.0, 2.0).normalized();
     let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
     let (yaw, pitch) = yaw_pitch(want);
-    let degrees = |r: f32| (f64::from(r) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
+    let degrees = |r: f32| r * crate::math::angle::DEGREES_PER_RADIAN;
     let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
     assert_eq!(aim.recompute_target_rotation(), expected);
     let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
@@ -3077,15 +3077,16 @@ fn look_at_apply_0x006ca990_sends_a_part_that_is_off_to_neutral() {
 fn look_at_apply_0x006ca990_ends_returning_at_a_leftover_near_neutral_in_double() {
     for (x, yz, w, ends) in [
         (0.0, 0.0, 1.0, true),
-        (RETURN_DONE_ABOVE as f32, 0.0, 1.0, true),
+        (0.0001_f32, 0.0, 1.0, true),
+        (RETURN_DONE_ABOVE, 0.0, 1.0, false),
         (-0.5, 0.0, 1.0, true),
         (0.0, 0.0, 0.99995, true),
         (0.0, 0.0, 1.00005, true),
         (0.0, 0.5, 1.0, true),
         (0.00011, 0.0, 1.0, false),
         (0.0, 0.0, 0.9998, false),
-        (0.0, 0.0, RETURN_DONE_W_MIN as f32, false),
-        (0.0, 0.0, RETURN_DONE_W_MAX as f32, false),
+        (0.0, 0.0, RETURN_DONE_W_MIN, false),
+        (0.0, 0.0, RETURN_DONE_W_MAX, false),
         (0.0, 0.0, 1.0002, false),
         (f32::NAN, 0.0, 1.0, false),
         (0.0, 0.0, f32::NAN, false),
@@ -3404,14 +3405,10 @@ fn part_look_at_controller_update_0x007f53e0_a_step_reaching_the_target_snaps_an
 /// turns; the next float snaps.
 #[test]
 fn part_look_at_controller_update_0x007f53e0_the_snap_step_is_the_float_right_angle() {
-    assert_eq!(SNAP_STEP.to_bits(), 0x3FF9_21FB_6000_0000);
+    assert_eq!(SNAP_STEP.to_bits(), 0x3fc9_0fdb);
     let right = std::f32::consts::FRAC_PI_2;
-    assert!(f64::from(right) <= SNAP_STEP);
-    assert!(
-        f64::from(right) > std::f64::consts::FRAC_PI_2,
-        "the double right angle would have snapped it"
-    );
-    assert!(f64::from(f32::from_bits(right.to_bits() + 1)) > SNAP_STEP);
+    assert!(right <= SNAP_STEP);
+    assert!(right.next_up() > SNAP_STEP);
 }
 
 /// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the
@@ -3518,8 +3515,8 @@ fn part_look_at_controller_update_0x007f53e0_the_time_is_the_yaws_place_in_its_r
 #[test]
 fn part_look_at_controller_update_0x007f53e0_the_pose_is_written_when_any_of_it_moved_by_the_threshold() {
     // The changes are compared with the double, which the float nearest it lies under.
-    assert!(f64::from(0.0001_f32) < WRITE_THRESHOLD);
-    let moved = |a: f32, b: f32| f64::from((a - b).abs()) >= WRITE_THRESHOLD;
+    assert_eq!(0.0001_f32.next_up(), WRITE_THRESHOLD);
+    let moved = |a: f32, b: f32| (a - b).abs() >= WRITE_THRESHOLD;
     let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
     let held = c.pose();
     assert_eq!(held.weights, [1.0, 0.0, 0.0]);
@@ -3562,7 +3559,7 @@ fn part_look_at_controller_update_0x007f53e0_a_forced_update_writes_whatever_the
     let forced = c.pose();
     assert!(forced.time > held.time && forced.weights[1] > 0.0, "{forced:?}");
     assert!(
-        f64::from(forced.time - held.time) < WRITE_THRESHOLD && f64::from(forced.weights[1]) < WRITE_THRESHOLD,
+        forced.time - held.time < WRITE_THRESHOLD && forced.weights[1] < WRITE_THRESHOLD,
         "{forced:?}"
     );
 }

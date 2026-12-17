@@ -7,7 +7,7 @@ use crate::ai::movement::controller::{
     FALL, Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
 };
 use crate::world::placement::{
-    NEAREST_FREE_REACH, SNAP_REACH, on_position_changed, set_position, snap_placement, snap_placement_forced,
+    NEAREST_FREE_REACH, SNAP_REACH, set_position, should_snap_controller, snap_placement, snap_placement_forced,
 };
 
 /// The slide's growth a second on ground too steep, its most and the least that pushes (0x006B6940..0x006B6986,
@@ -194,14 +194,14 @@ fn a_long_move_is_snapped_to_the_ground() {
     let c = in_area(&mut w, Vec3::ZERO);
     for case in cases {
         assert_eq!(
-            on_position_changed(&w, &crate::game::NoTables, c, Vec3::ZERO, case.to, case.flag),
+            should_snap_controller(&w, &crate::game::NoTables, c, Vec3::ZERO, case.to, case.flag),
             case.snaps,
             "{}",
             case.name
         );
     }
     let flagged =
-        |w: &World| on_position_changed(w, &crate::game::NoTables, c, Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), true);
+        |w: &World| should_snap_controller(w, &crate::game::NoTables, c, Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), true);
     w.place_mut(c).unwrap().placement.manual = true;
     assert!(!flagged(&w), "manual placement");
     w.place_mut(c).unwrap().placement.manual = false;

@@ -25,11 +25,12 @@ impl World {
     }
 
     /// Part of `CCPlayer::CreateHero` (0x0069D910) (the world's new creature) as far as the world holds it, before its
-    /// template is laid over: a new creature (`CCCreature(-1, 1, 1)`, the next free id), made the hero, with CharType 1
+    /// template is laid over: a new creature (`CCCreature(id, 1, 1)`, the saved id or the next free id), made the hero, with CharType 1
     /// (`SetIsPlayerCharacter(true)` 0x0069E480, the call at 0x0069DA05). Its template (default_player, or the save
     /// record's resref) is the host's to load.
-    pub(crate) fn create_hero(&mut self) -> u32 {
-        let hero = self.add(
+    pub(crate) fn create_hero(&mut self, id: Option<u32>) -> u32 {
+        let hero = self.add_as(
+            id,
             ObjectType::Creature,
             "player",
             "default_player",

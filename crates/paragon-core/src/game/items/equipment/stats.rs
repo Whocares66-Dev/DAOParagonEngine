@@ -77,7 +77,8 @@ pub(crate) fn item_stat(world: &World, tables: &dyn Data, item: u32, stat: i32) 
         .map_or(0.0, |i| stat_of(tables, i.base_item, i.material, stat))
 }
 
-/// `CCCreatureStats::ApplyItemStats` (0x0071B3C0): each of an equipped item's stats ([`super::super::stats_of`], worked out from the
+/// `CCCreatureStats::ApplyItemStats` (0x0071B3C0): each of an equipped item's stats ([`for_each_stat`], worked out from
+/// the
 /// item as it is at the call) times `scale` added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with
 /// the flag 1 (`PUSH 0x1` at 0x0071B582), in itemstatdefines' order. Nothing is kept of what was added: the scale -1
 /// takes off what the scale 1 put on because the item's base and material are as they were, the material's change

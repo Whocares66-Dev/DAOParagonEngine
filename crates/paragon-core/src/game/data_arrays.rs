@@ -56,7 +56,7 @@ impl From<DataArrays> for Lists {
 
 /// The setters' rule for an index taken as given (`usize`): the list grown to the index with `zero`, then the value
 /// put.
-fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     match index.cmp(&list.len()) {
         std::cmp::Ordering::Less => list[index] = value,
         std::cmp::Ordering::Equal => list.push(value),
@@ -69,7 +69,7 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 }
 
 /// The setters' rule for an index a script gave (`i32`): -1 empties the list and loses the value; below -1 nothing.
-fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
+pub(crate) fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
     match usize::try_from(index) {
         Ok(i) => put(list, i, zero, value),
         Err(_) if index == -1 => list.clear(),
@@ -137,7 +137,7 @@ impl DataArrays {
     pub fn set_int(&mut self, index: usize, value: i32) {
         put(&mut self.0.ints, index, 0, value);
     }
-    /// `SetFloat` (0x00A5B7D0).
+    /// `CDataArrays::SetFloat` (0x00A5B7D0). Commands share the indexed write via `put_at` and `put`.
     pub fn set_float(&mut self, index: usize, value: f32) {
         put(&mut self.0.floats, index, 0.0, value);
     }
@@ -145,7 +145,7 @@ impl DataArrays {
     pub fn set_flag(&mut self, index: usize, value: i32) {
         put(&mut self.0.flags, index, 0, value);
     }
-    /// `SetObject` (0x00A5B950): the gap the id 0, the resize's zero.
+    /// `CDataArrays::SetObject` (0x00A5B950). Commands share the zero-filled resize via `put_at` and `put`.
     pub fn set_object(&mut self, index: usize, value: u32) {
         put(&mut self.0.objects, index, 0, value);
     }
@@ -315,7 +315,7 @@ impl Slot for Float {
         block.0.floats.get(self.0).copied().unwrap_or(0.0)
     }
     fn set(self, block: &mut DataArrays, value: f32) {
-        put(&mut block.0.floats, self.0, 0.0, value);
+        block.set_float(self.0, value);
     }
 }
 
@@ -338,7 +338,7 @@ impl Slot for Object {
         block.0.objects.get(self.0).copied().unwrap_or(NO_OBJECT)
     }
     fn set(self, block: &mut DataArrays, value: u32) {
-        put(&mut block.0.objects, self.0, 0, value);
+        block.set_object(self.0, value);
     }
 }
 

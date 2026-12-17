@@ -105,10 +105,10 @@ impl ShadowReach {
     }
 }
 
-/// The camera's blend above which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, which the camera's
+/// The lowest float blend at which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, which the camera's
 /// float is compared with at 0x0045377C (`FCOM double ptr`). It is a double: the float nearest 0.4 is a little above
 /// it, and so widens.
-pub const SPLIT_BLEND_FROM: f64 = 0.4;
+pub const SPLIT_BLEND_FROM: f32 = 0.4;
 
 /// The reach the near map's far end goes toward as the camera's blend goes to 1 (`s_splitBlendReach`, the float 20.0 at
 /// 0x00BF20D0, loaded at 0x00453789).
@@ -117,11 +117,11 @@ pub const SPLIT_BLEND_REACH: f32 = 20.0;
 /// The part of `Renderer::ShadowMaps::UpdateSplits` (0x00453740) at 0x00453778 to 0x004537B1: the camera's float +0x138
 /// (its slot 0x98, `ICameraInternal::GetFloat138` 0x004656A0), which `CClientExoApp::FrameUpdate` (0x005D7560) sets
 /// from the explore camera's zoom (`rendering::scene_camera::frame_update_split_blend`), moves both reaches out by the
-/// same length once it is above [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d.
-/// At or under it the reaches stand (the float is widened to the double for the compare, as the x87 does). Both reaches
+/// same length once it reaches [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d.
+/// Below it the reaches stand. Both reaches
 /// take the same d, so holding the far to the near ([`update_splits_slices`]) before or after it gives the same pair.
 pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
-    if f64::from(blend) > SPLIT_BLEND_FROM {
+    if blend >= SPLIT_BLEND_FROM {
         let d = (SPLIT_BLEND_REACH - near) * blend;
         (near + d, far + d)
     } else {

@@ -114,12 +114,11 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
         at: paragon_core::math::Vec3,
         surface: i32,
     ) {
-        self.output.sounds.push(ProjectileSound {
-            shooter: p.owner,
-            target: p.target,
-            row: p.kind,
-            phase: crate::audio::creature_sound::ProjectilePhase::Wall { at: at.glam(), surface },
-        });
+        let data = crate::scripting::install_data::InstallData::new(self.install, None);
+        let material = paragon_core::tables::prj_base::sound_mat_type(&data, p.kind);
+        if let Some(path) = paragon_core::audio::materials::wall_impact(&data, material, surface) {
+            self.output.sounds.push(ProjectileSound { path, at: at.glam() });
+        }
     }
 
     /// Its flight sound stopped and its impact heard on what it ended on (`Arrive` 0x007E90B0 at 0x007E9147); a
@@ -134,13 +133,11 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
     ) {
         let at = arrival.as_ref().map_or(p.flying.at, |a| a.at);
         let on = arrival.and_then(|a| a.on);
-        self.output.sounds.push(ProjectileSound {
-            shooter: p.owner,
-            target: p.target,
-            row: p.kind,
-            phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
-                ended: on.as_ref().map(|(object, _)| (*object, at.glam())),
-            },
+        let target = on.and_then(|(object, hit)| {
+            if let Some(path) = hit.impact_sound {
+                self.output.sounds.push(ProjectileSound { path, at: at.glam() });
+            }
+            hit.stick.then_some(object)
         });
         if !world
             .get(p.owner)
@@ -159,33 +156,11 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
             phase: crate::render::arrows::ArrowPhase::Arrived {
                 at: at.glam(),
                 heading,
-                target: on.filter(|(_, arrival)| arrival.stick).map(|(object, _)| object),
+                target,
                 kept: p.blocked_or_missed(),
                 // A hook of 0 is none picked: the model's CrustHook1 is the one aimed at (0x007E6F4A).
                 hook: if p.hook == 0 { 1 } else { p.hook },
             },
         });
     }
-}
-
-/// The launch of a projectile a use launched heard: from where it left (its caster's hold node, core's
-/// `launch_projectile`) to where it was aimed. Its flight and its drawing are the world object's
-/// (`abilities_frame`, render/arrows.rs).
-pub(in crate::scripting) fn projectile_launched_sound(
-    world: &World,
-    sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    projectile: u32,
-    launched: &paragon_core::game::cast::use_ability::Launched,
-) {
-    let from = world.place(projectile).map_or(launched.start, |at| at.position);
-    sounds.push(crate::audio::creature_sound::ProjectileSound {
-        shooter: launched.caster,
-        target: launched.target,
-        row: launched.row,
-        phase: crate::audio::creature_sound::ProjectilePhase::Launched {
-            from: from.glam(),
-            to: launched.to.glam(),
-            seconds: launched.arrives - launched.launched,
-        },
-    });
 }

@@ -37,7 +37,7 @@ pub(super) use screen::{begin_conversation, show_line};
 
 use super::ambient::AmbientDialogs;
 use super::file::ConversationFile;
-use super::walk::{Conversation, Played, Talk};
+use super::walk::{Conversation, Played, StartAt, Talk};
 use super::{Files, Scripts};
 use crate::game_modes::staging::{CancelFade, EntryStep, LineTimer, Lockout};
 use crate::gui::ConversationRequest;
@@ -163,10 +163,7 @@ impl DialogueMode {
             return false;
         };
         let mut conversation = Conversation::open(file, request.owner, request.other);
-        let accepted = match open_at {
-            Some(line) => conversation.start_at(line),
-            None => conversation.start(talk, barks),
-        };
+        let accepted = conversation.start(talk, barks, open_at.map_or(StartAt::FirstAvailable, StartAt::Line));
         if !accepted && !request.forced {
             if let Played::BecameBark { line } = conversation.play_start_line(talk, None, barks) {
                 barks.start_ambient(talk, conversation, line);

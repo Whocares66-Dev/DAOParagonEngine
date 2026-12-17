@@ -138,7 +138,8 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 /// their creator, the record's target theirs); a use's cast record, the shooter's reset (0x0069EBF0, 0x00695420), its
 /// attack record the constructor's. Its target and point are the command's object 0 and vector 0 ([`load_target`]):
 /// the player's attack order (`Orders::Attack` 0x007F6410) writes the command's object 0 alone, so an attack's vector
-/// 0 is the empty one, the constructor's ([`CONSTRUCTED_POINT`]). It is queued on the shooter (0x006B72A9) with the
+/// 0 is the empty one, the constructor's ([`super::CONSTRUCTED_POINT`]). It is queued on the shooter (0x006B72A9) with
+/// the
 /// look-at's loaded set, and added in the shooter's area (0x006B7311); its load's end picks the target's hook it sticks
 /// to by its attack record's result (`StartProjectile` 0x00679B10,
 /// [`crate::game::combat::projectile_manager::start_hook`]). Its place until the launch is its hold node's, the host's:

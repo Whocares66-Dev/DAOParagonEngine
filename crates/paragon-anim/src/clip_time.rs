@@ -5,18 +5,18 @@
 
 /// The steps of a clip's length in its play position: `SetTime` multiplies by the double 65535 (0x00813670), and
 /// `Advance` holds a clip that does not loop at 0xFFFF, its end (0x00811BE0).
-const PLAYHEAD_STEPS: f64 = 65535.0;
+const PLAYHEAD_STEPS: f32 = 65535.0;
 
 /// The play position `SetTime` (0x00813670) makes of `seconds` into a clip `length` seconds long: `(u16)(int)(seconds *
-/// 65535 / length)`, the product and quotient in double, truncated to an int and that int's low 16 bits kept, so a time
+/// 65535 / length)`, the product and quotient rounded to 24 bits, truncated to an int and that int's low 16 bits kept, so a time
 /// past the length wraps every 65536/65535 lengths and exactly the length is the last pose.
 pub fn playhead(seconds: f32, length: f32) -> u16 {
-    (f64::from(seconds) * PLAYHEAD_STEPS / f64::from(length)) as i32 as u16
+    (seconds * PLAYHEAD_STEPS / length) as i32 as u16
 }
 
 /// The time into the clip a play position stands for, in seconds: its fraction of 0xFFFF steps of the length.
 fn playhead_seconds(playhead: u16, length: f32) -> f32 {
-    (f64::from(playhead) / PLAYHEAD_STEPS * f64::from(length)) as f32
+    f32::from(playhead) / PLAYHEAD_STEPS * length
 }
 
 /// The time a clip sought to `seconds` shows: the play position `SetTime` keeps (0x00813670), as seconds into the clip;
@@ -44,6 +44,7 @@ mod tests {
             (65536.5 * step, 1.0, 0),
             (-1.5 * step, 1.0, 0xFFFF),
             (1.5, 1.0, 32766),
+            (1.457, 2.3, 41515), // 24-bit arithmetic reaches the next whole step
         ] {
             assert_eq!(playhead(seconds, length), expected, "{seconds}s of {length}s");
         }

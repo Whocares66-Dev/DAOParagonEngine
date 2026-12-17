@@ -35,7 +35,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::math::Vec3;
 use crate::scripting::event_types::{placeable_collision, trap_triggered};
-use crate::scripting::events::gated;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeable::Placeable;
@@ -58,24 +57,6 @@ pub const TRIGGER_MARGIN: f32 = 0.2;
 /// The groups-mask bit a trigger box needs for the collision branch of `CPhysicsTriggerReport::OnTrigger`
 /// (0x007E96B0): the trigger shape is the placeable's (mask 0x04, the `.phy` box's own).
 pub const PLACEABLE_MASK: u32 = 0x04;
-
-/// `CSSubActionHandler::UseObject` (0x007A78F0), the trap's part: a creature using a placeable whose TrapFlag is 1
-/// queues EVENT_TYPE_TRAP_TRIGGERED (creator the user, no object, int or vector) where the event is enabled on the
-/// placeable, and sends nothing where it is not; either way the use returns without sending USE. True where the use
-/// is taken so (the caller sends no USE). A user that is not a creature, or a placeable with TrapFlag 0, is left to
-/// the use.
-pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
-    if !world.placeable(target).is_some_and(|h| h.trap.flag == 1)
-        || !world.get(user).is_some_and(|u| u.kind == ObjectType::Creature)
-    {
-        return false;
-    }
-    if !gated(world, target, TRAP_TRIGGERED) {
-        // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
-        world.add_event_now(target, trap_triggered::on_use(user));
-    }
-    true
-}
 
 /// The share of a controller's radius and height its kinematic actor's capsule has, the capsule PhysX's trigger
 /// reports are made for (NxCharacter 2.8.1, `CapsuleController`'s constructor: `capsuleDesc.radius = radius * 0.8f`,
@@ -233,11 +214,9 @@ pub fn still_door(world: &World, data: &dyn Data, placeable: u32) -> bool {
     if placeable_data.is_some_and(Placeable::door_moving) {
         return false;
     }
-    let byte = placeable_data.and_then(|h| h.base_type).unwrap_or_else(|| {
-        let appearance = entity_ref.get::<ModelState>().map_or(0, |m| m.appearance);
-        crate::tables::placeable_types::base_type(data, appearance)
-    });
-    (byte & 0xFF) == crate::world::objects::door::DOOR_BASE_TYPE
+    crate::world::objects::placeable::base_type_of(placeable_data, data, || {
+        entity_ref.get::<ModelState>().map_or(0, |m| m.appearance)
+    }) == Some(crate::world::objects::door::DOOR_BASE_TYPE)
 }
 
 /// The report's stay (0x007E96B0, status bit 2 at 0x007E9740): while a creature's capsule stays in a shape of a door
@@ -269,7 +248,9 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     let Some(at) = entity_ref.get::<Place>().map(|c| c.position) else {
         return false;
     };
-    if !still_door(world, tables, placeable) || !placement::on_position_changed(world, tables, creature, at, at, true) {
+    if !still_door(world, tables, placeable)
+        || !placement::should_snap_controller(world, tables, creature, at, at, true)
+    {
         return false;
     }
     placement::put_with_snap(world, tables, creature, at);
@@ -300,11 +281,11 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
 /// place and facing now; nothing where its area has no grid or its state no patch), its detected flag left as it is;
 /// then EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at
 /// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: to the placeable, its creator
-/// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0
-/// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints.
-pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, position: Vec3) {
+/// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and the velocity its vector 0
+/// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints. [`trap_triggered::triggered`] fills those slots.
+pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, velocity: Vec3) {
     world.count_trap_patch(placeable, crate::world::objects::walk_patch::PatchWrite::Lift);
-    world.add_event_now(placeable, trap_triggered::triggered(placeable, object, position));
+    world.add_event_now(placeable, trap_triggered::triggered(placeable, object, velocity));
 }
 
 #[cfg(test)]

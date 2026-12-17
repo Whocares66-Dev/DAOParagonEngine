@@ -1,5 +1,5 @@
-use super::clip_sounds::SPIDER_FOOTSTEP_TYPE;
 use super::appearance::{CHEST_APPEARANCE_SLOT, DEFAULT_VARIATION_SHEET};
+use super::clip_sounds::SPIDER_FOOTSTEP_TYPE;
 use super::impacts::{INVALID_LABEL, NO_ATTACK};
 use super::*;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
@@ -10,8 +10,8 @@ use crate::game::combat::projectile::RESULT_NO_TARGET;
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::{Object, ObjectType};
 use std::collections::HashMap;
 
 /// Cells by (table file or worksheet number, row, column in lower case).
@@ -168,9 +168,10 @@ fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
     let m = materials(&t, &creature(None, 0, 0xFF));
     assert_eq!(m.footstep, "Humanoid Large");
     assert_eq!(m.size, "Large\n");
-    let blank = tables()
-        .text("2", APPEARANCE, "Sound_Footstep_Type", " \t ")
-        .text("2", APPEARANCE, "Sound_Monster_Size", "");
+    let blank =
+        tables()
+            .text("2", APPEARANCE, "Sound_Footstep_Type", " \t ")
+            .text("2", APPEARANCE, "Sound_Monster_Size", "");
     let m = materials(&blank, &creature(None, 0, 0xFF));
     assert_eq!((m.footstep.as_str(), m.size.as_str()), ("", ""));
 }
@@ -525,7 +526,7 @@ fn a_clips_sound_events_name_their_tables_rows_and_columns() {
     );
     assert_eq!(weapon_action(&t, &m, false, "Swish").as_deref(), Some("sword/swish"));
     assert_eq!(weapon_action(&t, &m, true, "Swish").as_deref(), Some("fist/swish"));
-    assert_eq!(vegetation(&t, &m, 2).as_deref(), Some("veg/grass"));
+    assert_eq!(vegetation(&t, &m.size, 2).as_deref(), Some("veg/grass"));
     assert_eq!(placeable_sound(&t, 40, " ClosedToOpened").as_deref(), Some("door/open"));
     assert_eq!(footstep(&t, &m, 6, ""), None, "a surface the table has no row for");
 }
@@ -644,6 +645,10 @@ fn hit_tables() -> Cells {
         .text("placeable_types", 40, "Sword", "crate/hit")
 }
 
+fn hit_target(world: &World, target: u32) -> Option<(&Object, &ModelState, Option<&CreatureData>)> {
+    Some((world.get(target)?, world.model_state(target)?, world.creature(target)))
+}
+
 /// A melee blow that lands shall sound as the weapon against what the struck creature's body is made of, its
 /// appearance's own hide where it wears no armour, and as the struck placeable's own sound for the weapon; a hand
 /// that made no attack, missed or had no target shall ask for no sound (`BuildAttackImpactSoundKey` 0x006A04A0).
@@ -662,7 +667,15 @@ fn a_blows_impact_sounds_by_the_struck_creatures_body_or_the_struck_placeable() 
     let mut struck = |target: u32, result: i32| {
         let hand = &mut world.creature_data_mut(attacker).attack.hands[0];
         (hand.target, hand.result) = (target, result);
-        hit(&t, &world, attacker, &m, EVENT_IMPACT, "", false)
+        hit(
+            &t,
+            world.creature_data(attacker),
+            attacker,
+            &m,
+            EVENT_IMPACT,
+            "",
+            |id| hit_target(&world, id),
+        )
     };
     assert_eq!(struck(armoured, HIT), Some(Some("hits/sword/chain".into())));
     assert_eq!(
@@ -682,6 +695,26 @@ fn a_blows_impact_sounds_by_the_struck_creatures_body_or_the_struck_placeable() 
     }
 }
 
+/// SwingIsMainHand (0x0069E690) selects both the attack record and the weapon material.
+#[test]
+fn a_left_hit_uses_the_left_hands_record_and_material() {
+    let t = hit_tables().text("sound_weapon_hits", 9, "Fur", "hits/unarmed/fur");
+    let mut world = World::default();
+    let beast = creature_in(&mut world, None, 0, 0xFF);
+    let attacker = creature_in(&mut world, Some(SWORD), 0, 0xFF);
+    let hand = &mut world.creature_data_mut(attacker).attack.hands[1];
+    (hand.target, hand.result) = (beast, 1);
+    let records = world.creature_data(attacker);
+    let m = materials(&t, records);
+    let strike = |text| {
+        hit(&t, records, attacker, &m, EVENT_IMPACT, text, |id| {
+            hit_target(&world, id)
+        })
+    };
+    assert_eq!(strike("x|Left"), Some(Some("hits/unarmed/fur".into())));
+    assert_eq!(strike("x"), None);
+}
+
 /// A cast's hit shall sound only where its clip event says `|PlayHit`, as the caster's weapon against the body of
 /// the creature its cast record names, against material 0 where that names no creature, and not at all where the
 /// caster cast on itself; whom its hand last attacked shall play no part (`MakeAbilityCastSoundKey` 0x006A5B00).
@@ -699,12 +732,12 @@ fn a_casts_hit_sounds_by_the_cast_records_target_and_never_for_a_cast_on_oneself
         world.creature_data_mut(caster).cast.target = target;
         hit(
             &t,
-            &world,
+            world.creature_data(caster),
             caster,
             &materials(&t, world.creature_data(caster)),
             EVENT_CAST,
             text,
-            false,
+            |id| hit_target(&world, id),
         )
     };
     assert_eq!(cast_at(beast, "x|PlayHit"), Some(Some("hits/sword/fur".into())));

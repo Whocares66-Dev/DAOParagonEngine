@@ -46,9 +46,7 @@ impl WalkGrid {
                     }
                     // x*x + y*y + 0*0 on the x87 stack, stored as a float (0x00A47172), `_CIsqrt` stored as a float
                     // (0x00A4717F).
-                    let d = c - p;
-                    let squared = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32;
-                    let distance = f64::from(squared).sqrt() as f32;
+                    let distance = c.distance(p);
                     if distance < self.cell {
                         return false; // 0x00A47192
                     }
@@ -98,10 +96,8 @@ impl WalkGrid {
 }
 
 /// `Geometry::PointWithinRadius2D` (0x004EB010): whether `a` is within `r` of `b` in x and y. The squared distance,
-/// y*y + x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r unrounded (0x004EB058):
+/// y*y + x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r (0x004EB058):
 /// at most r * r is within (0x004EB05F, the JP taking greater and not a number to false).
 pub(super) fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
-    let d = a - b;
-    let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
-    f64::from(squared) <= f64::from(r) * f64::from(r)
+    a.distance_squared(b) <= r * r
 }

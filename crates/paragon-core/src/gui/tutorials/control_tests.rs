@@ -102,6 +102,8 @@ fn with_no_module_the_escape_menus_show_leaves_the_tutorials() {
     assert!(world.get(module).is_none());
     world.gui_main_menu_on_show();
     assert!(world.interface().tutorials.enabled);
+    assert_eq!(world.interface().hud, crate::gui::views::Hud::Down);
+    assert!(!world.interface().hud_closed);
 }
 
 /// `GUIMainMenu::OnShow` 0x0072E130 writes only the enabled flag (`SetEnabled` 0x00692E60: the control's +0x74):

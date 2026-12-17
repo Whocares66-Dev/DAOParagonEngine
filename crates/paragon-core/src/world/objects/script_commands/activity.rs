@@ -31,9 +31,6 @@ use crate::world::state::object::ObjectType;
 ///   creature already active, which the exe stamps again, places none until its next move or stop.
 /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
 ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
-/// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
-///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
-///   ([`crate::world::placement::has_controller`]), an inactive creature having none.
 /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
 ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
 ///   objects' activity when they are read (gui/panels/map.rs).
@@ -130,12 +127,13 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     }
     // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
     // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0
-    // at 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
-    // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790)
-    // outside the loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
-    if active && changed && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-        let data = game.tables;
-        game.world.create_physics_controller(data, o);
+    // at 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7).
+    if changed && game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        if active {
+            game.world.create_physics_controller(game.tables, o);
+        } else {
+            game.world.destroy_physics_controller(o);
+        }
     }
 }
 

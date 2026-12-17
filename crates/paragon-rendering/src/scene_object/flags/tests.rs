@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn frame_delta_0x005502d0() {
-    const SPEED: f64 = ANIMATION_SPEED;
+    const SPEED: f32 = ANIMATION_SPEED;
     let nan = f32::NAN;
     for (flags, game, real, speed, delta) in [
         // Without flag 0x2000 the inverted bit is 1 (0x005502E3..0x005502E8), so `AnimationManager::GetFrameDelta`

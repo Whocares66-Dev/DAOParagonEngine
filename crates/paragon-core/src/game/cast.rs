@@ -81,7 +81,12 @@ impl Impacts {
 /// load: CCCreature.cpp:7617-7639); with none, its load, where `OnAnimEventProjectileLoad` (0x006B6F60,
 /// CCCreature.cpp:9618-9619) raises the impact itself for want of a projectile.
 pub fn impact_event(flight: bool, events: [Option<f32>; 3]) -> Option<f32> {
-    if flight { events[1].and(events[2]) } else { events[1] }
+    if flight {
+        let load = events[1]?;
+        events[2].filter(|&launch| launch >= load)
+    } else {
+        events[1]
+    }
 }
 
 /// The impacts of a cast clip begun at `now`, from its events alone (`CCObject::OnAnimationEvent` 0x00694EE0 and
@@ -93,53 +98,14 @@ pub fn impact_event(flight: bool, events: [Option<f32>; 3]) -> Option<f32> {
 /// Not ported: an event 7 of a projectile's cast clip before its load, which would raise an impact from the cast record
 /// still the caster's (the shipped cast clips with a projectile mark no event 7, inferred).
 pub(crate) fn cast_impacts(marks: Option<&[f32]>, flight: bool, events: [Option<f32>; 3], now: f32) -> Impacts {
-    let marks = if flight { &[][..] } else { marks.unwrap_or(events[0].as_slice()) };
+    let marks = if flight {
+        &[][..]
+    } else {
+        marks.unwrap_or(events[0].as_slice())
+    };
     let mut times: Vec<f32> = marks.iter().copied().chain(impact_event(flight, events)).collect();
     times.sort_by(f32::total_cmp);
     Impacts::at(times.into_iter().map(|t| now + t))
-}
-
-/// An aimed ability's shot (abi_base `Flags` & 1, a bow talent), its steps as a ranged attack's (`swing::plan_shot`):
-/// Aim for its step's seconds ([`crate::game::swing::aim_step`], `QueueAimFireIfSeen` 0x007A4DD0), the aim's loop for
-/// SetAimLoopDuration's seconds (`wait`) where the talent's scripts set one, Fire, its impact at Fire's ProjectileFire
-/// event (`fire_launch`), then Withdraw. Each of the aim's loop, Fire and Withdraw begins at a time,
-/// none where the creature has no clip. Its impact is Fire's ProjectileFire event alone: a Fire with none, or no Fire,
-/// launches nothing (`CCObject::OnAnimationEvent` 0x00694EE0 dispatches the launch on event 10 only).
-#[derive(Debug, PartialEq)]
-pub struct AimedPlan {
-    /// The aim's wait, sub-action 6, from when until when.
-    pub wait: (f32, f32),
-    pub loop_at: Option<f32>,
-    pub fire_at: Option<f32>,
-    pub withdraw_at: Option<f32>,
-    pub impact_at: Option<f32>,
-    pub until: f32,
-}
-
-/// The plan of an aimed ability begun at `now`: the Aim step's seconds (`aim_length`,
-/// [`crate::game::swing::aim_step`]), the wait, and Fire's and Withdraw's lengths (none: no clip; a Withdraw counts
-/// only with a Fire), whether the creature has the aim's loop clip.
-pub(crate) fn plan_aimed(
-    now: f32,
-    aim_length: f32,
-    wait: f32,
-    fire: Option<f32>,
-    withdraw: Option<f32>,
-    has_loop: bool,
-    fire_launch: Option<f32>,
-) -> AimedPlan {
-    let wait = wait.max(0.0);
-    let fire_at = now + aim_length + wait;
-    let fire_length = fire.unwrap_or(0.0);
-    let withdraw = withdraw.filter(|_| fire.is_some());
-    AimedPlan {
-        wait: (now + aim_length, fire_at),
-        loop_at: (wait > 0.0 && has_loop).then_some(now + aim_length),
-        fire_at: fire.map(|_| fire_at),
-        withdraw_at: withdraw.map(|_| fire_at + fire_length),
-        impact_at: fire.and(fire_launch).map(|launch| fire_at + launch),
-        until: fire_at + fire_length + withdraw.unwrap_or(0.0),
-    }
 }
 
 /// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter

@@ -31,13 +31,6 @@ pub struct MovieMode {
 }
 
 impl MovieMode {
-    /// `GameModeMovie::Finish` (0x006DC040) with its queue empty clears the not-finished byte (+0x84, 0x006DC0F9):
-    /// `IsFinished` (0x006DC3A0) answers true, and the controller's update (`World::tick`, CALL 0x00641F9A) takes the
-    /// request waiting.
-    pub fn finish(&mut self) {
-        self.active = false;
-    }
-
     /// `GameModeMovie::HandleMessage_SkipMovieMessage` (0x006DC130): whether a skip finishes the movie playing
     /// (`Finish` 0x006DC040, which stops it: the next queued one starts, or with none the mode ends). Refused while
     /// `[Movies] FirstRun` is set (`ClientOptions`+0x540, the JNZ at 0x006DC146; `Options::first_run`). The message is

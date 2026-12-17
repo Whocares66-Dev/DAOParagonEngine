@@ -65,7 +65,7 @@ fn the_apps_dialog_result_closes_the_box() {
     for (answer, add_in) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
         let (mut t, mut w) = (Tree::default(), crate::world::World::default());
         t.popup = true;
-        t.show_popup_layer_alone();
+        t.full_screens.show_only(crate::gui::full_screen::Screen::PopupLayer);
         assert_eq!(handle_message_gui_dialog_result_message(&mut t, &mut w, answer), add_in);
         assert!(!t.popup && !t.any_screen(), "answer {answer}");
     }

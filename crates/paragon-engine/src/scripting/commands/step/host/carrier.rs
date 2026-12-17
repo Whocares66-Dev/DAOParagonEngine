@@ -104,10 +104,8 @@ impl CommandBody<'_> {
         let mut animation = CarrierAnimation::read(world, self.entity, self.holder)?;
         let seconds = crate::scripting::performer::weapons::sheathing(
             world,
+            &crate::scripting::install_data::InstallData::new(self.install, self.talks),
             &mut animation.performer,
-            &mut animation.player,
-            &mut animation.transitions,
-            &mut animation.rows,
             object,
             command,
             now,
@@ -171,17 +169,7 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn AttackHost),
     ) {
-        with_carrier!(
-            self,
-            game,
-            now,
-            ms,
-            Shown {
-                shots: self.shots,
-                motions: self.motions
-            },
-            run
-        );
+        with_carrier!(self, game, now, ms, Shown { motions: self.motions }, run);
     }
 
     pub(super) fn use_ability(
@@ -272,7 +260,6 @@ impl AttackHost for Carrier<'_, '_, Shown<'_>> {
     delegate! {
         fn built_dual_wield([&] self) -> bool;
         fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
-        fn arrow_launched([&mut] self, shooter: u32, target: u32, row: i32, from: CoreVec3, to: CoreVec3, seconds: f32);
     }
 
     fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {

@@ -51,6 +51,15 @@ fn each_stamp_reseeds_the_crt_and_takes_whole_degrees() {
     }
 }
 
+#[test]
+fn stamp_rounds_the_product_before_seeding_the_world_stream() {
+    // Cell (1, 8) seeds the CRT with 0xC11CCCCC. A widened product gives 0xC11CCCCD.
+    let (x, y) = Grid::new(0.0, 0.0, 180.0, 180.0).cell_to_clip((1, 8));
+    let mut random = Randoms::default();
+    assert_eq!(stamp_angle(x, y, &mut random), 122);
+    assert_eq!(random.crt_rand(), 24_621);
+}
+
 /// `MinimapRefreshOperation::Execute` (0x007C9C60) stamps the explored cells x outer and y inner (0x007C9C9E,
 /// 0x007C9CAC), and each stamp reseeds the process's CRT stream (`srand` at 0x0072F08B) and draws it once (`rand`
 /// at 0x0072F099): the world's stream after the mask is the last stamp's, the explored cell of the greatest x and
@@ -320,7 +329,7 @@ fn the_stamp_is_sized_by_the_brush_scale_of_the_width() {
     for width in [180.0_f32, 360.0] {
         let mut g = Grid::new(0.0, 0.0, width, width);
         assert!(g.mark_position(width / 2.0, width / 2.0));
-        let side = f64::from(RADIUS / width * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) * (MASK as f64 / CLIP_SCALE);
+        let side = f64::from(RADIUS / width * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD * (MASK as f32 / CLIP_SCALE));
         let area = lit(&g.mask(&[255; 16], 4, 4, &mut Randoms::default())).len() as f64;
         assert!(
             (area - side * side).abs() < side * side * 0.03,

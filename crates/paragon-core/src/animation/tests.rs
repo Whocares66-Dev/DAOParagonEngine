@@ -446,6 +446,8 @@ fn event_time_ms_0x00a38780() {
     for (events, id, ms) in [
         (vec![(7, 1.5)], 7, Some(1500)),
         (vec![(7, 0.2349)], 7, Some(234)),
+        (vec![(7, 0.251)], 7, Some(251)), // rounding the file input first loses a millisecond
+        (vec![(7, 1.001)], 7, Some(1001)), // truncating the unrounded product loses a millisecond
         (vec![(7, 2.0009)], 7, Some(2000)),
         (vec![(3, 0.5), (3, 0.25)], 3, Some(500)),
         (vec![(3, 0.9), (4, 0.1), (3, 0.05)], 3, Some(900)),

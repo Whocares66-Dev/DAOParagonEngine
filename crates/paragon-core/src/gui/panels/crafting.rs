@@ -7,7 +7,7 @@ mod recipes;
 use std::collections::HashMap;
 
 pub use display::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
-pub use recipes::{gui_crafting_on_show, recipe_types};
+pub use recipes::{gui_crafting_on_show, handle_message_count_ingredients_message, recipe_types};
 
 /// One ingredient of a recipe, as the movie reads it (`GUICrafting.Recipes.<i>.Ingredients.<k>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

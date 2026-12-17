@@ -157,7 +157,7 @@ impl World {
 }
 
 /// `GameModeExplore::Update` (0x00712F90, which the combat mode's update 0x0076E6C0 runs first), its rules in the exe's
-/// order: the aim checked (0x00711E80, [`super::aim::check_targeting`] with the tables `game` carries); the filter's time
+/// order: the aim checked (0x00711E80, [`crate::gui::explore_targeting::check_targeting`] with the tables `game` carries); the filter's time
 /// run down by the mode's `dt` seconds, the game's pause not stopping it; the party's common attack target marked
 /// (`UpdateSelectedTargetMarker` 0x00712700, at 0x007130B5); the controlled creature's attack target kept as the
 /// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4); and `SetPaused(1, 0)` (0x00713135) where
@@ -173,7 +173,7 @@ impl World {
 /// members' pixels), the steering (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80, core's
 /// `update_aim` and `mark_aimed_area`).
 pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32, pausing: bool) {
-    super::aim::check_targeting(game);
+    crate::gui::explore_targeting::check_targeting(game);
     game.world.input_mut().run_down_filter(dt);
     crate::gui::explore_target_marker::update_selected_target_marker(game.world, game.tables);
     game.world.store_pending_target();
@@ -228,24 +228,6 @@ impl super::InputState {
             self.modes.pop(Group::PostCutsceneInputFilter);
             self.explore.filter_left = 0.0;
         }
-    }
-}
-
-impl World {
-    /// `CCCreature::RefreshInputEffectGroups` (0x0069F200,
-    /// [`crate::game::creature_update::refresh_input_effect_groups`]) on the gate for each creature the party asked it
-    /// of since the last call ([`crate::game::party::selection::take_input_group_refreshes`]); `data` the install's
-    /// tables.
-    pub fn refresh_input_effect_groups(&mut self, data: &dyn crate::world::game::Data) {
-        let refreshes = crate::game::party::selection::take_input_group_refreshes(self);
-        if refreshes.is_empty() {
-            return;
-        }
-        let mut modes = std::mem::take(&mut self.input_mut().modes);
-        for id in refreshes {
-            crate::game::creature_update::refresh_input_effect_groups(self, data, id, &mut modes);
-        }
-        self.input_mut().modes = modes;
     }
 }
 

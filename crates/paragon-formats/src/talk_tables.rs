@@ -10,9 +10,10 @@
 //!
 //! As DAOLib read the loader's callers: `Core` at start; each enabled add-in's `<uid>_c` as the add-ins are enabled,
 //! then each offer's; as a campaign loads, each package its `.cif` lists, each add-in's and offer's `<uid>` that
-//! extends the campaign, and last the campaign's own name. Leaving the campaign unloads its tables by name
-//! ([`TalkTables::unload`]). The hero's gender is set ([`TalkTables::set_gender`]) as a game loads, as the party's
-//! leader changes and as a creature's appearance is set to a gender.
+//! extends the campaign, and last the campaign's own name. Vanilla unloads tables by name ([`TalkTables::unload`]).
+//! Paragon replaces the entire list on campaign changes through `paragon_data::talk_tables::Talks::reload`.
+//! The hero's gender is set ([`TalkTables::set_gender`]) as a game loads, as the party's leader changes and as a
+//! creature's appearance is set to a gender.
 //!
 //! # Where DAOLib differs
 //!

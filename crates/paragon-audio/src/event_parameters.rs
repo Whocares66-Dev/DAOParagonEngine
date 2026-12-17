@@ -22,11 +22,11 @@ pub const TIME_PARAMETER: &str = "time";
 
 /// How long past the end of its `time` parameter's range a playing instance the manager owns is let play before the
 /// manager stops it, seconds (the double 3.0 at 0x00AF0C38, `FADD` at 0x005BDB57).
-pub const TIME_STOP_SLACK_SECONDS: f64 = 3.0;
+pub const TIME_STOP_SLACK_SECONDS: f32 = 3.0;
 
 /// What `ActionSound::Update` adds to a curve's value and then divides by (the double at 0x00AED110, loaded at
 /// 0x007D3193): a curve of -100 to 0 is a parameter of 0 to 1.
-const CURVE_UNIT: f64 = 100.0;
+const CURVE_UNIT: f32 = 100.0;
 
 /// The bit of a parameter's flags word in a project file that is set on the parameters that cycle (`demon_spacialize`,
 /// `Spatialization Time`, `ogre on/off`, a `Time` of eight events: 401 parameters) and on no other; the word is 3 on an
@@ -184,13 +184,13 @@ impl ParameterState {
 
 /// The value a cutscene's sound action sets on its event's parameter `i` from its curve `i` (`ActionSound::Update`
 /// 0x007D3100, for each curve that has vertices while the action has an instance): the curve's value plus 100, over 100
-/// (in double, 0x007D318F..0x007D319B, rounded to a float at 0x007D319D), then brought down to the parameter's most
+/// (0x007D318F..0x007D319D), then brought down to the parameter's most
 /// where it is above it (0x007D31A1..0x007D31B4) and up to its least where below (0x007D31BC..0x007D31CD), in that
 /// order. A value that is not a number passes both tests and is set as it is. The set is by index
 /// (`SetParameterByIndex` 0x005BF820), with the parameter's own seek speed and velocity handed back unchanged:
 /// [`ParameterState::set`] not at once.
 pub fn cut_curve_value(curve: f32, min: f32, max: f32) -> f32 {
-    let mut value = ((f64::from(curve) + CURVE_UNIT) / CURVE_UNIT) as f32;
+    let mut value = (curve + CURVE_UNIT) / CURVE_UNIT;
     if value > max {
         value = max;
     }
@@ -211,11 +211,11 @@ pub fn keeps_silent_instance(seconds_since_start: f32, time_range_max: Option<f3
 
 /// Whether the manager stops a playing instance it owns (+0xBE), for its `time` parameter (`SoundManager::Update`
 /// 0x005BD880, 0x005BDB2F..0x005BDB6A, then `Stop(0)` 0x005B9330): the seconds since its start have reached the end of
-/// the `time` parameter's range and [`TIME_STOP_SLACK_SECONDS`] more (the sum in double, the compare unordered-safe:
+/// the `time` parameter's range and [`TIME_STOP_SLACK_SECONDS`] more (the compare is unordered-safe:
 /// `JP` at 0x005BDB64, so a time that is not a number stops nothing). An event that would sound on (a loop) is thereby
 /// cut 3 s after its `time` has run out; one with no `time` parameter plays as long as it does.
 pub fn stops_playing_instance(seconds_since_start: f32, time_range_max: Option<f32>) -> bool {
-    time_range_max.is_some_and(|max| f64::from(seconds_since_start) >= f64::from(max) + TIME_STOP_SLACK_SECONDS)
+    time_range_max.is_some_and(|max| seconds_since_start >= max + TIME_STOP_SLACK_SECONDS)
 }
 
 /// Whether a layer's instance begins to play as its parameter goes from `was` to `now`: it did not take the old value

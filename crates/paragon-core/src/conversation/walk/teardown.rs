@@ -19,14 +19,6 @@ impl Conversation {
         }
     }
 
-    /// `AddParticipant` (0x007F19E0): listed, and frozen where the conversation is the mode's.
-    pub(super) fn admit(&mut self, world: &mut World, id: u32) {
-        self.participants.add_participant(id);
-        if self.freezes {
-            world.insert_frozen(id);
-        }
-    }
-
     /// The participants of a staged line with no cut (`GameModeDialog::ShowLine` 0x0068E3F1 to 0x0068E43F): the speaker
     /// and the camera partner added, the marked participants (the last cut's actors this line did not bind again)
     /// released and taken off the list (`RemoveMarkedParticipants` 0x007F12E0), then every bound one released
@@ -37,9 +29,11 @@ impl Conversation {
         speaker: u32,
         partner: Option<u32>,
     ) {
-        self.admit(talk.world, speaker);
+        self.participants
+            .add_participant(speaker, self.freezes.then_some(&mut *talk.world));
         if let Some(partner) = partner {
-            self.admit(talk.world, partner);
+            self.participants
+                .add_participant(partner, self.freezes.then_some(&mut *talk.world));
         }
         let (released, erased) = self.participants.remove_marked();
         release_effects(talk.world, talk.scripts, &released);
@@ -53,7 +47,7 @@ impl Conversation {
     /// The first ambient line of a dialogue (`PlayLine` 0x007F2019 to 0x007F2033): the player taken off the list
     /// (`RemoveParticipant` 0x007F1370) and forgotten, the conversation a bark. Its participants are no longer the
     /// mode's (`GameModeDialog::EndConversation` 0x0068F640 lets the conversation go), so none of them is frozen by it.
-    pub(super) fn become_bark(&mut self, talk: &mut Talk<'_>) {
+    pub(in crate::conversation) fn become_bark(&mut self, talk: &mut Talk<'_>) {
         let player = std::mem::replace(&mut self.player, OBJECT_INVALID);
         let (released, listed) = self.participants.remove(player);
         release_effects(talk.world, talk.scripts, released.as_slice());

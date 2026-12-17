@@ -114,9 +114,7 @@ pub enum ClipEventKind {
     /// attacker's.
     VictimAttach,
     AttackerAttach,
-    /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0). Not handed out
-    /// here: a death's play and a flight time it from the clip's file (the flight as the exe's own sub-action does,
-    /// `CSSubActionHandler::Fly` 0x007A2B60) and call `ai/movement/controller.rs` `disable_controller_collision`.
+    /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0).
     ControllerOff,
     /// 36: the creature's controller meets others again.
     ControllerOn,
@@ -341,7 +339,9 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
         ClipEventKind::DeathblowAttack | ClipEventKind::DeathblowDieMerge => {
             return on_deathblow_clip_event(game, creature, event.kind);
         }
-        // `EnableControllerCollision` 0x006A0E10.
+        // 0x006C0CC6 and 0x006C0CCF: the two marks are read from the same playhead. A death or
+        // flight interrupted before mark 35 must not disable its controller after it has ended.
+        ClipEventKind::ControllerOff => movement::disable_controller_collision(game.world, creature),
         ClipEventKind::ControllerOn => movement::enable_controller_collision(game.world, game.tables, creature),
         // 0x006A0605-0x006A0640 constructs the lookup name from the complete event
         // value. Whitespace is part of the node name, not argument padding.
@@ -637,13 +637,17 @@ mod tests {
     fn a_mark_changes_the_creature_as_the_reader_of_its_kind_says() {
         let mut s = Stage::new();
         let c = shown_creature(&mut s);
-        crate::ai::movement::disable_controller_collision(&mut s.w, c);
+        s.raise(c, ClipEventKind::ControllerOff.id(), "");
+        s.frame(FRAME_MS);
+        assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 0);
+        assert!(s.w.place(c).unwrap().placement.manual);
         s.raise(c, DECAPITATE, "");
         s.raise(c, CONTROLLER_ON, "");
         s.frame(FRAME_MS);
         assert!(s.w.creature_data(c).decapitated);
         assert!(s.heard.order.contains(&"head"));
         assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 1);
+        assert!(!s.w.place(c).unwrap().placement.manual);
     }
 
     /// A shooting placeable (such as a ballista playing `prp_ballista_01.fire.ani`) loads its bolt on

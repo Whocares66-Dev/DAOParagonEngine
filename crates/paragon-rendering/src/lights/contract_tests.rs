@@ -11,7 +11,6 @@ use super::flicker::{Wave, WaveSeed};
 use super::manager::{Flicker, LightManager, ListKind, NewLight};
 use super::node::{Body, Domain, LightKind, PointLight, RoomLights, SceneLight};
 use super::state::LightState;
-use super::subset::light_subset_of;
 use super::sun::{DynShadow, LayoutSun, NO_SUN_COLOUR, SceneLayout};
 use paragon_math::math::Vec3;
 use std::collections::HashMap;
@@ -435,9 +434,9 @@ fn a_figure_is_shaded_by_the_subset_of_its_cell_or_its_cut() {
         manager.choose_for_figure(&mut figure, &body(0.0), subset, FRAME);
         figure.sun_share()
     };
-    assert_eq!(share(light_subset_of(None, || Some(1))), 0.1, "the cell's");
-    assert_eq!(share(light_subset_of(Some(0), || Some(1))), 1.0, "the cut's");
-    assert_eq!(share(light_subset_of(Some(-1), || Some(1))), 1.0, "-1: none");
+    assert_eq!(share(manager.light_subset_of(None, || Some(1))), 0.1, "the cell's");
+    assert_eq!(share(manager.light_subset_of(Some(0), || Some(1))), 1.0, "the cut's");
+    assert_eq!(share(manager.light_subset_of(Some(-1), || Some(1))), 1.0, "-1: none");
 }
 
 /// Contract 8, a cutscene (exact). As a cut begins to play the subset switch is its light occlusion (off: no figure

@@ -1,5 +1,5 @@
+use super::super::door;
 use super::super::placeable::{for_script_set_placeable_state, state_of};
-use super::super::{door, walk_patch};
 use super::collect_node_points;
 use crate::game::Game;
 use crate::game::effects::projectiles;
@@ -11,7 +11,7 @@ use crate::world::objects::script_commands;
 
 /// `CCPlaceable::FinishLoad` (0x007528D0), the end of every load of a placeable (its template's,
 /// `InitFromTemplate` 0x0074BB30; an area instance's or a save's, `LoadFromAreaInstance` 0x0074EFE0): its action
-/// labels made again (`RefreshActionLabels(true)` at 0x0075298B, [`refresh_action_labels`]), then its model asked
+/// labels made again (`RefreshActionLabels(true)` at 0x0075298B, [`super::refresh_action_labels`]), then its model asked
 /// for. A placeable that is a body bag (+0x600) asks for none; one holding a corpse's loot (+0x664 not -1) asks for
 /// the corpse's (`GetBodyBagModelName` 0x0074CB80, never empty); any other for its appearance's `ModelName`
 /// (placeable_types, hash 0xFD8403D5). Where no model is loading (none asked for, an empty name), what its model's
@@ -60,16 +60,23 @@ pub fn finish_load(game: &mut Game<'_>, o: u32) {
 /// sets is read by nothing but the copy (0x007525A4).
 ///
 /// The model's entry to the scene (`AddToScene` 0x0074F7A0) comes with it: its collision mask taken and its patch
-/// stamped the first time ([`walk_patch::add_to_scene_walk_patch`]) before the state is applied and the activity
+/// stamped the first time ([`World::add_to_scene_walk_patch`]) before the state is applied and the activity
 /// set, so an inactive placeable's stamp is lifted again by its `SetActive(0)`; its door collision and fade last.
 pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
     if failed {
         return;
     }
-    walk_patch::add_to_scene_walk_patch(game, o);
+    game.world.add_to_scene_walk_patch(game.tables, o);
     let Some(state) = game.world.get(o).map(|_| state_of(game.world.placeable(o))) else {
         return;
     };
+    let appearance = game.world.model_state(o).map_or(0, |m| m.appearance);
+    let tree = crate::tables::placeable_types::blend_tree(game.tables, appearance);
+    if !tree.is_empty()
+        && let Some(rows) = game.world.made_part(o, crate::animation::playing::PlayingRows::default)
+    {
+        rows.trees_mut().apply(crate::animation::trees::APPLY, &tree, None);
+    }
     // 0x00752071 `PUSH 0x1`: at once.
     for_script_set_placeable_state(game, o, state, true);
     collect_node_points(game, o); // 0x0075207D

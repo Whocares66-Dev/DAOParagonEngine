@@ -155,16 +155,13 @@ fn get_res_ref_answers_what_the_object_was_made_from() {
 }
 
 /// GetResRef (0x006594E0) reads wsA (+0x1CC), which a save restores from TemplateResRef (`CCObject::LoadFromStruct`
-/// 0x00698ED0) apart from the pool reference's name (0x006BE980). Both were written from what `CreatePoolCreatures`
-/// (0x00687570) made the creature with, the pool's resource as given: `LoadTemplate`'s wsA (0x006A27B0,
-/// `ResRef::ToCString` 0x00A29F40 keeps the extension) and `CreaturePoolRef::Ensure(name)`; nothing else sets either
-/// for a pooled creature, so a saved pooled creature answers that name, extension and all, though its template is
-/// read by the name without it. (The cleanup's proof gave the two different names, which no save can hold.)
+/// 0x00698ED0) apart from the pool reference's name (0x006BE980). The two normally match. Deliberately
+/// distinguish them here to pin which one the script reads.
 #[test]
 fn get_res_ref_of_a_restored_pooled_creature_answers_its_saved_template() {
     let (mut w, area) = world();
-    let wolf = object_from(&mut w, area, ObjectType::Creature, "wolf", "wolf");
-    w.ensure_pool_ref(wolf, "wolf.utc");
+    let wolf = object_from(&mut w, area, ObjectType::Creature, "wolf", "wolf.utc");
+    w.ensure_pool_ref(wolf, "other.utc");
     w.set_pool_available(wolf, false);
     assert_eq!(ask_of(&mut w, area, GET_RES_REF, wolf), text("wolf.utc"));
 }

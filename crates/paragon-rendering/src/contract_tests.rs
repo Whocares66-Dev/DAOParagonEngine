@@ -67,15 +67,15 @@ fn shadow_detail_rebuilds_only_on_change() {
 #[test]
 fn shadow_option_changes_preserve_call_order_and_latches() {
     let mut maps = shadows::ShadowMaps::at_start(&Options(3.0, 1.0));
-    maps.apply_changed_options(&Options(2.0, 0.0));
+    maps.sync_settings(false, 2);
     assert!(maps.enabled());
     maps.set_enabled(false);
-    maps.apply_changed_options(&Options(2.0, 0.0));
+    maps.sync_settings(false, 2);
     assert!(!maps.enabled());
-    maps.apply_changed_options(&Options(0.0, 1.0));
+    maps.sync_settings(true, 0);
     assert!(!maps.enabled());
-    maps.apply_changed_options(&Options(0.0, 0.0));
-    maps.apply_changed_options(&Options(0.0, 1.0));
+    maps.sync_settings(false, 0);
+    maps.sync_settings(true, 0);
     assert!(maps.enabled());
     assert_eq!(maps.maps(), None); // Enabled does not create level-zero maps.
 }

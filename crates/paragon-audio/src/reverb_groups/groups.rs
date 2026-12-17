@@ -84,9 +84,9 @@ impl ReverbGroups {
     /// How far the group's fade has come, 1 less its +0x198 (0 just set, 1 done), while one runs; `None` when none
     /// does, the group then holding its target (`ReverbChannelGroup_UpdateFade` copies it at the fade's end,
     /// 0x005C0CE7).
-    pub fn fade_progress(&self, group: usize) -> Option<f64> {
+    pub fn fade_progress(&self, group: usize) -> Option<f32> {
         let remaining = *self.remaining.get(group)?;
-        (remaining > 0.0).then_some(1.0 - f64::from(remaining))
+        (remaining > 0.0).then_some(1.0 - remaining)
     }
 
     /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
@@ -156,23 +156,22 @@ impl ReverbGroups {
     }
 
     /// `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame. Only a group whose +0x198 is above 0
-    /// runs (0x005C09B0). It loses `dt / 0.33` (the group's +0x19C), worked at the x87's double precision and rounded
-    /// to a float once as it is stored (0x005C09DD). Then either it is still above 0 and the fields are blended at
+    /// runs (0x005C09B0). It loses `dt / 0.33` (the group's +0x19C), in single precision
+    /// (0x005C09DD). Then either it is still above 0 and the fields are blended at
     /// `1 - remaining` (0x005C0A10), or the fade is over: +0x198 becomes 0 and the group takes its target whole
     /// (0x005C0CE7). Either way the group goes to FMOD this frame (0x005C0D42). Returns those groups and how far each
-    /// has come: 0 at the start, 1 when done. The progress stays unrounded, as on the x87 stack the blends read it
-    /// from; see [`super::blend`].
-    pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f64)> {
+    /// has come: 0 at the start, 1 when done.
+    pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f32)> {
         let mut sent = Vec::new();
         for (g, slot) in self.remaining.iter_mut().enumerate().skip(1) {
             // 0x005C09B0: the ordered positive gate skips NaN as well as <=0.
             if slot.is_nan() || *slot <= 0.0 {
                 continue;
             }
-            let remaining = (f64::from(*slot) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
+            let remaining = *slot - dt / REVERB_BLEND_S;
             // 0x005C0A10: only an ordered positive remainder blends; anything else, NaN included, ends the fade.
             *slot = if remaining > 0.0 { remaining } else { 0.0 };
-            sent.push((g, 1.0 - f64::from(*slot)));
+            sent.push((g, 1.0 - *slot));
         }
         sent
     }

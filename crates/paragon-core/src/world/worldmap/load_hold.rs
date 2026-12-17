@@ -30,14 +30,14 @@ impl LoadHold {
     pub(super) fn forget_movie(&mut self) {
         self.movie_travelling = false;
     }
-
-    /// The map is the load's screen and its movie is travelling (the two tests at 0x006C91F2 and 0x006C9233).
-    fn holding(&self) -> bool {
-        self.load_screen && self.movie_travelling
-    }
 }
 
 impl WorldMap {
+    /// Step 7 waits while the map is the load screen and the movie is travelling (0x006C91F2 to 0x006C9233).
+    pub fn holds_load(&self) -> bool {
+        self.load_hold.load_screen && self.load_hold.movie_travelling
+    }
+
     /// The movie's last answer: still travelling its route.
     pub fn movie_travelling(&self) -> bool {
         self.load_hold.movie_travelling
@@ -58,12 +58,6 @@ impl World {
     /// The movie's answer to `GetTravelling`, asked each frame by the host while a leg is under way.
     pub fn set_world_map_movie_travelling(&mut self, travelling: bool) {
         self.world_map_mut().load_hold.movie_travelling = travelling;
-    }
-
-    /// Whether step 7 of the area's load holds it: the map is the load's screen and its movie is travelling
-    /// (0x006C91F2 to 0x006C9233). A journey the movie never drew, or a screen gone, holds nothing.
-    pub(crate) fn world_map_holds_load(&self) -> bool {
-        self.world_map().load_hold.holding()
     }
 
     /// Whether an area's load has come to its step 7, where the engine asks the movie and tells it the area is loaded

@@ -255,10 +255,9 @@ pub fn names(template: &str, tag: &str) -> (String, String) {
     )
 }
 
-/// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
-/// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
-/// `CreateObject` strips the extension the same way (`create::create_object`). Left on, its model and template are
-/// not found: a body of no model, whose commands nothing carries out (#411).
+/// File stem for a template lookup. A creature created from a script resource (directly or from a pool)
+/// keeps the extension in its resref, and therefore in a save (#411). Appending a second extension would
+/// leave it without a model and unable to carry out commands.
 pub fn template_name(saved: &str) -> &str {
     let stem = saved.len().saturating_sub(4);
     match saved.get(stem..) {
@@ -267,11 +266,15 @@ pub fn template_name(saved: &str) -> &str {
     }
 }
 
+/// The file read for a creature's script, appearance, or equipment, whether its resref has an extension or not.
+pub fn creature_file(resref: &str) -> String {
+    format!("{}.utc", template_name(resref))
+}
+
 /// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on
-/// the x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
+/// the x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, each sum rounded to 24 bits (0x00865D67).
 pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
-    let (a, b, t) = (f64::from(a), f64::from(b), f64::from(tolerance));
-    b <= a + t && b >= a - t
+    b <= a + tolerance && b >= a - tolerance
 }
 
 /// A restored placeable's rooms (RoomID1, RoomID2), which a save does not keep: those of the first placeable of the
@@ -281,6 +284,6 @@ pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
 /// its save branch, 0x0068354F-0x00683633). `file` is the .are's placeables' (X, Y) and rooms, in the list's order.
 pub fn saved_placeable_rooms(at: Vec2, file: impl IntoIterator<Item = (Vec2, (i32, i32))>) -> (i32, i32) {
     file.into_iter()
-        .find(|(p, _)| within_tolerance(p.x, at.x, TOLERANCE as f32) && within_tolerance(p.y, at.y, TOLERANCE as f32))
+        .find(|(p, _)| within_tolerance(p.x, at.x, TOLERANCE) && within_tolerance(p.y, at.y, TOLERANCE))
         .map_or((-1, -1), |(_, rooms)| rooms)
 }

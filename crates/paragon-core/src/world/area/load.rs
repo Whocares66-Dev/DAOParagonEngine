@@ -32,8 +32,10 @@ pub const AREALOAD_SPECIAL: i32 = area_load_events::SPECIAL;
 /// the client's player, which the load always has.
 pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    let creator = world.get(controlled).map(|_| controlled);
-    area_load_events::special(saved, creator)
+    let creator = world
+        .get(controlled)
+        .map_or(crate::scripting::value::OBJECT_INVALID, |_| controlled);
+    EventData::from_creator(AREALOAD_SPECIAL + i32::from(saved), creator)
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_PRELOADEXIT`: the area load's step 4, `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA).
@@ -147,7 +149,7 @@ fn queue_load_step_event(world: &mut World, kind: i32, saved: bool) {
         return;
     };
     let kind = kind + SAVED_LOAD_STEP * i32::from(saved);
-    let e = area_load_events::load_step(kind, crate::game::party::selection::controlled(world.party_state()));
+    let e = EventData::from_creator(kind, crate::game::party::selection::controlled(world.party_state()));
     world.add_event_now(area, e);
 }
 
@@ -192,7 +194,7 @@ pub(crate) fn area_load_finish(game: &mut crate::game::Game<'_>, done: &mut crat
     game.world.set_loading_lod();
     game.world.set_paused(false, false);
     // Step 7: the load held, the game paused, while the map is the load's screen and its movie travels (0x006C922E).
-    if game.world.world_map_holds_load() {
+    if game.world.world_map().holds_load() {
         game.world.set_paused(true, false);
         return;
     }
@@ -228,58 +230,50 @@ pub const MODULE_START: i32 = module_load_events::START;
 /// script.ldf's `EVENT_TYPE_MODULE_GETCHARSTAGE`: `CCModule::Load` builds it with 0x3F (0x0060576A's block).
 pub const MODULE_GETCHARSTAGE: i32 = module_load_events::GETCHARSTAGE;
 
-/// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for
+/// `CCModule::Load` (0x00605430) raises MODULE_LOAD (20) and, for
 /// a new game (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the
 /// module's switched-off set holds no entry for it (the `equal_range` count on +0x178 at 0x006055FE and 0x006056F8 must
 /// be 0; `EnablevEvent`'s set, the module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but
 /// run at once on the module's script (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and
-/// target: the event is answered for the caller to run at once, after the two are queued.
+/// target. The callback restores any saved module state and runs the event before the stage defaults are applied.
 ///
 /// MODULE_LOAD and MODULE_START carry their type alone: `CCModule::Load` writes no creator and no target into them
 /// (both stay the -1 `CScriptEvent`'s constructor gives), the module being the queue entry's caller and target
 /// (`AddEventDeltaTime(0, 0, module, module, 10, event)`), and the module's handler runs its script with the event as
 /// it came (`CCModule::EventHandler` 0x005FF850). GetEventCreator and GetEventTarget answer OBJECT_INVALID in them;
 /// only MODULE_GETCHARSTAGE has the two set (0x0060576A's block).
-pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
+pub fn send_module_events<R>(
+    world: &mut World,
+    from_save: bool,
+    run_stage: impl FnOnce(&mut World, u32, EventData) -> R,
+) -> R {
     let module = world.module();
     let kinds: &[i32] = if from_save {
         &[MODULE_LOAD]
     } else {
         &[MODULE_LOAD, MODULE_START]
     };
-    let off = |world: &World, kind: i32| {
-        world
-            .script_state(module)
-            .is_some_and(|m| m.disabled_events.contains(&kind))
-    };
     for &kind in kinds {
-        if off(world, kind) {
+        if crate::scripting::events::gated(world, module, kind) {
             continue;
         }
-        let e = module_load_events::queued(kind);
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
-        world.add_event_now_by(module, module, e);
+        world.add_event_now_by(module, module, EventData::new(kind));
     }
-    module_load_events::get_char_stage(module)
+    let result = run_stage(world, module, EventData::for_self(MODULE_GETCHARSTAGE, module));
+    // 0x006057DF checks the area alone. An empty area resets both names, even if the table was given.
+    let ui = world.interface_mut();
+    if ui.party_picker_area.is_empty() {
+        ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
+        ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();
+    }
+    result
 }
 
 /// The shared character stage's default area name, `Load::s_defaultCharStageName` (0x00C35E00).
 pub const DEFAULT_CHAR_STAGE_NAME: &str = "char_stage";
 /// The party picker's default table name, `g_partyPickerName` (0x00C35E1C).
 pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
-
-/// `CCModule::Load` (0x00605430) after its MODULE_GETCHARSTAGE has run (0x006057DF): where the module's stage area name
-/// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the
-/// party picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
-/// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module
-/// +0x388) is then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
-pub fn default_char_stage_names(world: &mut World) {
-    let ui = world.interface_mut();
-    if ui.party_picker_area.is_empty() {
-        ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
-        ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();
-    }
-}
 
 /// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start
 /// menu holds the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).

@@ -456,18 +456,21 @@ fn move_drawn(
     clips: &mut HashMap<u32, StageClips>,
     ms: f32,
 ) {
-    let ends = f.world.take_all_command_ends();
+    // The engine's apply_command_ends runs on every walker before the visible pass. An undrawn
+    // creature has a movement controller too, even though the stage gives it no movement clips.
+    for (&o, body) in bodies.iter_mut() {
+        let ended = f.world.take_command_ends(o);
+        if !ended.is_empty() {
+            let (drop_walk, turn_end) = (ended.iter().any(|e| e.drop_walk), ended.iter().any(|e| e.turn_end));
+            crate::game::end_shared::end_controller(&mut body.controller, drop_walk, turn_end);
+        }
+    }
     for o in f.world.visible_order().to_vec() {
         let (Some(body), Some(anim)) = (bodies.get_mut(&o), clips.get_mut(&o)) else {
             continue;
         };
         if f.world.creature_dead(o) {
             continue;
-        }
-        let ended: Vec<_> = ends.iter().filter(|e| e.object == o).collect();
-        if !ended.is_empty() {
-            let (drop_walk, turn_end) = (ended.iter().any(|e| e.drop_walk), ended.iter().any(|e| e.turn_end));
-            crate::game::end_shared::end_controller(&mut body.controller, drop_walk, turn_end);
         }
         let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
         body.carrying.movement_tick(&mut body.controller, whole_ms);
@@ -760,9 +763,7 @@ impl Stage {
         f.game.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
         f.game.tables = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
         hand_out_clip_events(&mut f.game, &mut self.heard);
-        if !self.clips.is_empty() {
-            move_drawn(&mut f.game, bodies, &mut self.clips, ms);
-        }
+        move_drawn(&mut f.game, bodies, &mut self.clips, ms);
         crate::frame::update_creatures(&mut f.game, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             step_body(f, bodies, fighters, id, now, ms);
         });
@@ -826,9 +827,7 @@ impl Stage {
                 match part {
                     crate::frame::HostPart::Client => {
                         hand_out_clip_events(f, heard);
-                        if !clips.is_empty() {
-                            move_drawn(f, bodies, clips, ms);
-                        }
+                        move_drawn(f, bodies, clips, ms);
                     }
                     crate::frame::HostPart::Step(turn) => step_body(f, bodies, fighters, turn.id, now, ms),
                     _ => {}

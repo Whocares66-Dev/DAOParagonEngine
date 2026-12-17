@@ -33,7 +33,7 @@ fn near(a: f32, b: f32) -> bool {
 /// An angle in degrees, in quarter turns, as `Vector3::ToAngle` (0x004EE570) gives it: by the exe's factor (the
 /// double at 0x00AF0E50, a little over 180 / pi), so a quarter turn is 90.00008.
 fn degrees(quarter_turns: f32) -> f32 {
-    (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
+    std::f32::consts::FRAC_PI_2 * quarter_turns * crate::math::angle::DEGREES_PER_RADIAN
 }
 
 /// effects.gda's rows for the sync effects: each effect type's `Priority` and `Animation`.
@@ -545,7 +545,7 @@ fn play_effect_one_shot_placed_0x007a4d83_fades_in_by_the_placements_share() {
         facing: None,
         percentage,
     };
-    let nearest = PLACED_FADE_SHARE as f32;
+    let nearest = 0.01_f32;
     assert!(!placed_clip_fades(&share(nearest)));
     assert!(placed_clip_fades(&share(f32::from_bits(nearest.to_bits() + 1))));
     assert!(!placed_clip_fades(&share(nearest * 0.5)));

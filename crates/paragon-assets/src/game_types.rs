@@ -117,8 +117,8 @@ impl GdaTables {
     }
 }
 
-/// A data table's cell: a number (an int, a bool or a float, as a float) or a text; the one view the assets' and the
-/// data's readers take of a [`gda::Cell`].
+/// A data table's cell. The common numeric type preserves both GFF4 F64 fields and all 32-bit IDs and bitmasks.
+/// Game rules convert to their field's type before doing arithmetic.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
     Number(f64),

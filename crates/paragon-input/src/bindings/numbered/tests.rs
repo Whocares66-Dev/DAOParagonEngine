@@ -419,6 +419,44 @@ fn bind_with_modifier_variants_0x00892850_binds_an_axis_or_numbered_word_or_pair
         (InputWord(0x3000_0000), InputWord(0x3000_0001)),
         (InputWord(0x4000_0000), InputWord(0x4000_0001)),
     ] {
-        assert_eq!(bind_pair_with_modifier_variants(first, second, true), vec![(first, second)]);
+        assert_eq!(
+            bind_pair_with_modifier_variants(first, second, true),
+            vec![(first, second)]
+        );
     }
+}
+
+/// FloatValue (0x008925B0) only reads the first binding and only through the gate.
+#[test]
+fn stick_axes_are_signed_and_never_count_as_buttons() {
+    struct Pad;
+    impl Pressed for Pad {
+        fn key_down(&self, _: u16) -> bool {
+            false
+        }
+        fn button_down(&self, _: u16) -> bool {
+            false
+        }
+        fn gamepad(&self, code: u16) -> Option<Answer> {
+            match code {
+                32 => Some(Answer::Float(-0.5)),
+                33 => Some(Answer::Float(0.375)),
+                _ => None,
+            }
+        }
+    }
+    let devices = Devices {
+        pressed: &Pad,
+        modifiers: Modifiers::NONE,
+        motion: (0, 0),
+        cursor: (0, 0),
+    };
+    let mut bindings = Bindings::build(&ActionKeys::default());
+    let x = NumberedInput::AccelerateCharacterLateral;
+    let y = NumberedInput::AccelerateCharacterForward;
+    bindings.add_binding(x, InputWord::gamepad(33));
+    let frame = bindings.read(&devices, |input| input == x);
+    assert_eq!(frame.floats, [(x, -0.5)]);
+    assert!(frame.down.is_empty());
+    assert_eq!(bindings.read(&devices, |input| input == y).floats, [(y, 0.375)]);
 }

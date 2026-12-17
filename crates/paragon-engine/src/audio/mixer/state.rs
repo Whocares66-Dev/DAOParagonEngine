@@ -83,14 +83,15 @@ pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
             .worksheet_cell(table, row, "Value")
             .ok()
             .and_then(|c| c.number())
+            .map(|v| v as f32)
     };
-    // Row 1 of INTERNAL_TABLE is the virtual channels (0x005B5F20); row 14 into +0x2C, row 17 into +0x38 and row 20
-    // into +0x3C.
+    // Internal rows 0 and 1 are the real and total channel counts (0x005B5F20).
     SoundSettings {
         limit_surround_51: value(TABLE, 20).is_some_and(|v| v > 0.0),
         ..SoundSettings::from_values(
             value(TABLE, 0),
             value(TABLE, 1),
+            value(INTERNAL_TABLE, 0),
             value(INTERNAL_TABLE, 1),
             value(TABLE, 14),
             value(TABLE, 17),
@@ -245,42 +246,30 @@ impl Mixer {
         }
     }
 
-    /// Every started spatial event instance (both loading and live voices, skipping dormant timeline layers) with its
-    /// occlusion and the gain it has before distance and occlusion: its volume, its fade, its category's options volume
-    /// and duck (occlusion.rs). `TestOcclusion` (0x005B7220) tests an instance, not a channel: the instance's first
-    /// started voice is visited and its occlusion given to the instance's other voices. Visiting `State::Loading` voices
-    /// ensures newly started spatial sounds are ray-tested on frame 1 before playback begins, preventing a 1-frame
-    /// un-occluded pop.
+    /// TestOcclusion (0x005B7220) samples the first active layer, including a loading one so the
+    /// first frame is already occluded. All layers share the event's smoothing and first-test flag.
     pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
-        let mut tested: Option<(VoiceId, OcclusionState)> = None;
-        for e in self.voices.values_mut() {
-            let fade = match &e.state {
-                State::Live(l) => l.fade,
-                State::Loading(_) => {
-                    if e.spec.fade_in > 0.0 {
-                        0.0
-                    } else {
-                        1.0
-                    }
-                }
-                State::Dormant => continue,
-            };
-            let Some(s) = &e.spec.spatial else { continue };
-            // An instance's voices are consecutive (`play_fev` reserves them together).
-            if let Some((_, state)) = tested.filter(|(instance, _)| *instance == e.instance) {
-                e.occlusion = state;
-                continue;
+        let frame = super::voice::CategoryFrame {
+            ducks: &self.ducks,
+            pitches: &self.pitches,
+            volumes: &self.category_volumes,
+            paused: &self.paused_categories,
+            tree: &self.categories,
+        };
+        for (&id, instance) in &mut self.instances {
+            let layers = self.voices.range(id..).map(|(_, e)| e).take_while(|e| e.instance == id);
+            for e in layers {
+                let Some(spatial) = &e.spec.spatial else { continue };
+                let fade = match &e.state {
+                    State::Live(l) => l.fade,
+                    State::Loading(_) if e.spec.fade_in > 0.0 => 0.0,
+                    State::Loading(_) => 1.0,
+                    State::Dormant => continue,
+                };
+                let gain = e.spec.gain * e.modulation.gain * fade * e.category_gain(volumes, &frame);
+                f(spatial, &mut instance.occlusion, gain);
+                break;
             }
-            let frame = super::voice::CategoryFrame {
-                ducks: &self.ducks,
-                pitches: &self.pitches,
-                volumes: &self.category_volumes,
-                paused: &self.paused_categories,
-                tree: &self.categories,
-            };
-            let category = e.category_gain(volumes, &frame); // the gain SetCategory stores, 0x005B6224
-            f(s, &mut e.occlusion, e.spec.gain * e.modulation.gain * fade * category);
-            tested = Some((e.instance, e.occlusion));
         }
     }
 
@@ -295,7 +284,7 @@ impl Mixer {
         id
     }
 
-    pub(super) fn reserve(&mut self, spec: VoiceSpec, start: bool) -> VoiceId {
+    pub(super) fn reserve(&mut self, mut spec: VoiceSpec, start: bool) -> VoiceId {
         let id = self.allocate_id();
         if self.off {
             return id;
@@ -305,24 +294,18 @@ impl Mixer {
         } else {
             State::Dormant
         };
+        // A single key for authored volumes, gains, pitches and pauses. The instance keeps the FEV spelling.
+        spec.category.make_ascii_lowercase();
         self.voices.insert(
             id,
             Entry {
-                pause_key: spec
-                    .category
-                    .bytes()
-                    .any(|c| c.is_ascii_uppercase())
-                    .then(|| spec.category.to_ascii_lowercase()),
                 spec,
-                occlusion: OcclusionState::default(),
                 state,
                 modulation: Default::default(),
                 stop_after: None,
-                event: None,
                 instance: id,
                 paused: false,
                 volume: 1.0,
-                counted: None,
                 limit: None,
                 limited: false,
             },
@@ -335,13 +318,10 @@ impl Mixer {
         self.voices.contains_key(&id) || self.timelines.contains_key(&id)
     }
 
-    /// Fades the voice out over `secs` and ends it.
+    /// ReleaseClipAttachments (0x00A603C0) stops the FMOD event directly. A clip release
+    /// overrides every layer's fade while the instance keeps its orders until playback ends.
     pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
-        if let Some(e) = self.voices.get_mut(&id) {
-            e.fade_out(secs);
-        } else if self.timelines.remove(&id).is_some() {
-            self.end_voice(id);
-        }
+        self.fade_layers(id, Some(secs));
     }
 
     /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB,
@@ -377,22 +357,16 @@ impl Mixer {
         }
     }
 
-    /// Moves a voice that is heard from a place.
-    pub fn set_at(&mut self, id: VoiceId, at: Vec3) {
-        if let Some(e) = self.voices.get_mut(&id)
-            && let Some(s) = e.spec.spatial.as_mut()
-        {
+    /// FlushTransformToInstances (0x005B7710) moves every layer of the event together.
+    /// Set3DOrientation (0x005B67F0) also sets the cone axis when the emitter has a facing.
+    pub fn place_event(&mut self, id: VoiceId, at: Vec3, facing: Option<Vec3>) {
+        let direction =
+            facing.map(|axis| paragon_core::audio::voice::cone_direction(crate::vector::ToCore::core(axis)));
+        for s in self.instance_voices(id).filter_map(|e| e.spec.spatial.as_mut()) {
             s.at = at;
-        }
-    }
-
-    /// Sets the directional cone forward axis of a 3D voice (`SoundEventInstance::Set3DOrientation` 0x005B67F0,
-    /// `CContent_FMOD::Set3DOrientation` 0x005BF660).
-    pub fn set_orientation(&mut self, id: VoiceId, forward: Vec3) {
-        if let Some(e) = self.voices.get_mut(&id)
-            && let Some(s) = e.spec.spatial.as_mut()
-        {
-            s.cone.direction = paragon_core::audio::voice::cone_direction(crate::vector::ToCore::core(forward));
+            if let Some(direction) = direction {
+                s.cone.direction = direction;
+            }
         }
     }
 
@@ -400,7 +374,7 @@ impl Mixer {
     /// content (slot +0x8C), whose send follows it from the next frame
     /// ([`paragon_core::audio::reverb_groups::reverb_send`]).
     pub fn set_reverb_preset_name(&mut self, id: VoiceId, name: &str) {
-        if let Some(e) = self.voices.get_mut(&id) {
+        for e in self.instance_voices(id) {
             name.clone_into(&mut e.spec.reverb_preset);
         }
     }

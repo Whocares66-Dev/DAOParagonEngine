@@ -1,4 +1,4 @@
-use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
+use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
 use crate::tables::look_at;
 use crate::world::game::Data;
@@ -57,11 +57,10 @@ impl PartConfig {
     /// 0x00AF14C0); the slow and fast angles to cos(a / 2); then the most allowed is held to the least of itself (not
     /// under 0), the range's end and the range's start negated (0x007F5E43 to 0x007F5F9F), for yaw and for pitch.
     pub fn from_row(r: RawRow) -> Self {
-        let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
+        let rad = degrees_to_radians;
         // The degree multiply (0x007F5DED, the double at 0x00AF14C0) is stored as a float, the 0.5 multiply (the double
         // at 0x00AE70F8) is stored as a float again (0x007F5DFB), and only then is _CIcos (0x007F5E03) taken.
-        let cos_half = |d: f32| (f64::from(rad(d)) * 0.5) as f32;
-        let cos_half = |d: f32| f64::from(cos_half(d)).cos() as f32;
+        let cos_half = |d: f32| f64::from(rad(d) * 0.5).cos() as f32;
         let (min_yaw, max_yaw, min_pitch, max_pitch) =
             (rad(r.min_yaw), rad(r.max_yaw), rad(r.min_pitch), rad(r.max_pitch));
         // The range's end is held to not under 0 again after the min with it (0x007F5E92 to 0x007F5E99), before the min
@@ -151,12 +150,12 @@ pub struct Pose {
 /// The least a weight or the time must have moved from what was written for the clips to be written again (the double
 /// at 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C). Each change is stored as a float and
 /// compared with the double as it is, so a change of the float nearest 0.0001, just under it, is still too small.
-pub const WRITE_THRESHOLD: f64 = 0.0001;
+pub const WRITE_THRESHOLD: f32 = 0.0001_f32.next_up();
 
 /// The step above which a part snaps to its target (the qword at 0x00AFFE90, compared at 0x007F5637):
 /// 0x3FF921FB60000000, the float pi/2 widened (1.5707963705062866), not the double pi/2, so a step of exactly the float
 /// pi/2 still turns.
-pub const SNAP_STEP: f64 = std::f32::consts::FRAC_PI_2 as f64;
+pub const SNAP_STEP: f32 = std::f32::consts::FRAC_PI_2;
 
 /// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's
 /// time runs from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
@@ -305,15 +304,11 @@ impl Controller {
         let cfg = self.config;
         let q = limit_target(target, &cfg);
         let dot = self.current.dot(q).abs();
-        // Worked wide and stored as a float once (0x007F55BA to 0x007F55CD).
-        let t = (1.0 - (f64::from(dot) - f64::from(cfg.cos_fast)) / (f64::from(cfg.cos_slow) - f64::from(cfg.cos_fast)))
-            as f32;
+        let t = 1.0 - (dot - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast);
         // Held to 0..1 by two compares (0x007F55D7, 0x007F55E4): not above 0, a NaN with it, is 0; then not below 1
         // is 1.
         let t = if t > 0.0 { t.min(1.0) } else { 0.0 };
-        // Wide again, one store (0x007F55F9 to 0x007F5606).
-        let candidate =
-            ((f64::from(self.max_speed) - f64::from(self.min_speed)) * f64::from(t) + f64::from(self.min_speed)) as f32;
+        let candidate = (self.max_speed - self.min_speed) * t + self.min_speed;
         // The speed only rises while a turn lasts: the one held is kept only where the candidate is below it
         // (0x007F5611, the `jp` after `test ah, 5`), so a NaN candidate replaces it.
         if candidate.partial_cmp(&self.speed) != Some(std::cmp::Ordering::Less) {
@@ -322,7 +317,7 @@ impl Controller {
         let step = self.speed * dt;
         // The step is a float (stored at 0x007F562F), so its half (0x007F5648, stored as a float at 0x007F564E) is
         // exact.
-        if f64::from(step) > SNAP_STEP || (f64::from(step) * 0.5).cos() as f32 <= dot {
+        if step > SNAP_STEP || f64::from(step * 0.5).cos() as f32 <= dot {
             self.current = q;
             self.speed = -1.0;
         } else {
@@ -347,16 +342,14 @@ impl Controller {
         } else {
             (0.0, pitch / cfg.min_pitch)
         };
-        // The yaw's place in its range, worked wide and stored as a float once (0x007F587D to 0x007F588C).
-        let sweep =
-            ((f64::from(yaw) - f64::from(cfg.min_yaw)) / (f64::from(cfg.max_yaw) - f64::from(cfg.min_yaw))) as f32;
+        // The yaw's place in its range (0x007F587D to 0x007F588C).
+        let sweep = (yaw - cfg.min_yaw) / (cfg.max_yaw - cfg.min_yaw);
         let now = Pose {
             weights: [1.0 - (up + down), up, down],
             time: normalized_to_clip_time(sweep_length, sweep),
         };
         // Kept only where every change is below the threshold (0x007F58D5 to 0x007F593C): a NaN change writes.
-        let moved =
-            |a: f32, b: f32| f64::from((a - b).abs()).partial_cmp(&WRITE_THRESHOLD) != Some(std::cmp::Ordering::Less);
+        let moved = |a: f32, b: f32| (a - b).abs().partial_cmp(&WRITE_THRESHOLD) != Some(std::cmp::Ordering::Less);
         if force
             || moved(self.written.weights[0], now.weights[0])
             || moved(self.written.weights[1], now.weights[1])
@@ -387,11 +380,9 @@ pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
     let ahead = target.y_axis().normalized();
     let axis = Vec3::Y.cross(ahead).normalized();
     let a = axis.z.abs();
-    // Worked wide and stored as a float once (0x007F54D9 to 0x007F54E9).
-    let limit =
-        ((1.0 - f64::from(a)) * f64::from(cfg.allowed_pitch) + f64::from(cfg.allowed_yaw) * f64::from(a)) as f32;
+    let limit = (1.0 - a) * cfg.allowed_pitch + cfg.allowed_yaw * a;
     // Kept unless |w| is below the cosine (0x007F5528: `jp` after `test ah, 5`, so a NaN keeps it too).
-    let cos = (f64::from(limit) * 0.5).cos() as f32;
+    let cos = f64::from(limit * 0.5).cos() as f32;
     if target.w.abs().partial_cmp(&cos) != Some(std::cmp::Ordering::Less) {
         return target;
     }
@@ -441,9 +432,8 @@ impl Switches {
 }
 
 /// The |w| from which a part that is off counts as at neutral and is left as it is (`ApplyPart` 0x006CA150: the double
-/// at 0x00AFF3D0, 0.9999, that the part's float |w| is compared with at 0x006CA1C3, so the test is made in double; a
-/// NaN is left too).
-pub(super) const AT_NEUTRAL_W: f64 = 0.9999;
+/// at 0x00AFF3D0, 0.9999, compared at 0x006CA1C3). This is the first float at or above that bound.
+pub(super) const AT_NEUTRAL_W: f32 = 0.9999_f32.next_up();
 
 /// The body, the head and the eyes of a creature: the three controllers `LookAt::Apply` (0x006CA990) runs in turn, each
 /// handed what the one before left: the target times the conjugate of where that part now is (`ApplyPart` 0x006CA150).
@@ -510,7 +500,7 @@ impl Parts {
         ] {
             if on {
                 c.update(dt, rest);
-            } else if f64::from(c.current.w.abs()) < AT_NEUTRAL_W {
+            } else if c.current.w.abs() < AT_NEUTRAL_W {
                 c.update(dt, Quat::IDENTITY);
             } else {
                 continue;

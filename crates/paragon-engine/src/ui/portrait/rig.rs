@@ -14,11 +14,17 @@ use paragon_core::gui::portrait::{PORTRAIT_LIGHT_PROBE, PORTRAIT_LIGHT_RIG, Pose
 #[derive(Component)]
 pub(crate) struct Rig;
 
-/// `PlaceCamera` (0x007F3130) for the studio's figure `sitter` in its scene `scene`: the head read as
-/// `CCCreature::HeadTransform` (0x006A1EF0) reads it, after the clone's pose and turn are set (`RefreshClone`'s clip
-/// time, then `SetOrientation` at 0x007F35CD), its transforms brought up to date ([`head_transform`]). The studio runs
-/// before the frame's propagation: the sitter's nodes, drawn earlier in the frame (`draw_sitters`), and the pose
-/// expression clip has just written are not in their `GlobalTransform`s yet. None where the scene is gone.
+/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's
+/// space; none for a figure with no such node), in a scene whose root is `scene` (the game's axes, the figure at its
+/// origin).
+pub(super) struct Shot {
+    pub(super) camera: Transform,
+    /// The rig's figure lights: place (Bevy's space), radius, colour.
+    pub(super) lights: [(Vec3, f32, Vec3); 3],
+}
+
+/// Turn the core camera placement and rig into Bevy world transforms. The clone's pose
+/// was just applied, so read its head through TransformHelper before propagation.
 pub(super) fn shoot(
     sitter: Entity,
     scene: Entity,
@@ -30,19 +36,6 @@ pub(super) fn shoot(
 ) -> Option<Shot> {
     let scene = crate::transforms::world_transform(transforms, scene)?;
     let head = head_transform(sitter, children, names, transforms);
-    Some(place_camera(&scene, head, pose, rig))
-}
-
-/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's
-/// space; none for a figure with no such node), in a scene whose root is `scene` (the game's axes, the figure at its
-/// origin).
-pub(super) struct Shot {
-    pub(super) camera: Transform,
-    /// The rig's figure lights: place (Bevy's space), radius, colour.
-    pub(super) lights: [(Vec3, f32, Vec3); 3],
-}
-
-fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &PortraitRig) -> Shot {
     let (_, turn, _) = scene.to_scale_rotation_translation();
     let to_scene = scene.affine().inverse();
     let head = head.map(|head| to_scene.transform_point3(head).core());
@@ -53,11 +46,11 @@ fn place_camera(scene: &GlobalTransform, head: Option<Vec3>, pose: &Pose, rig: &
     let lights = rig
         .lights
         .map(|(colour, radius, local)| (scene.transform_point(pose.light.glam() + local), radius, colour));
-    Shot {
+    Some(Shot {
         camera: Transform::from_translation(scene.transform_point(place.eye.glam()))
             .with_rotation(turn * place.view.conjugate().glam()),
         lights,
-    }
+    })
 }
 
 /// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and
@@ -222,15 +215,15 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        let rig = PortraitRig::default();
-        // The head stands its height up the scene's z, Bevy's y.
-        let head_at = SCENE_AT + Vec3::Y * (NECK + HEAD_OVER_NECK);
-        let expected = place_camera(&GlobalTransform::from(scene_at), Some(head_at), &Pose::DEFAULT, &rig);
+        // Compare directly with the core camera at the local head. The earlier GlobalTransform
+        // still places it at zero, which would frame the sitter at foot height.
+        let head = paragon_core::math::Vec3::new(0.0, 0.0, NECK + HEAD_OVER_NECK);
+        let place = paragon_core::gui::portrait::place_camera(&Pose::DEFAULT, Some(head));
+        let expected = scene_at.transform_point(place.eye.glam());
         assert!(
-            shot.camera.translation.distance(expected.camera.translation) < 1e-3,
-            "{:?} against {:?}",
-            shot.camera.translation,
-            expected.camera.translation
+            shot.camera.translation.distance(expected) < 1e-3,
+            "{:?} against {expected:?}",
+            shot.camera.translation
         );
     }
 }

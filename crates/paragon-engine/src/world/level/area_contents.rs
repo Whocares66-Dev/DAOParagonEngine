@@ -226,8 +226,13 @@ fn load_area(
             .ecs()
             .get_resource::<crate::conversation::dialogue::talks::Talks>()
             .cloned();
-        // A save's load sent them, with the hero's entry, in its restore (paragon-data's `restore_world`).
         send_module_events(world, from_save, install, cache, talks.as_ref()); // CALL 0x00605430 at 0x006C7B83
+        // A direct area start goes straight to AreaLoadSteps after this build. It owes the same hero
+        // ENTER as the menu's New Game and save restoration (UpdateGameLoad 0x006C76F0, step 0xB).
+        if !paragon_core::game::party::player::load_from_savegame(world) {
+            world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+            return;
+        }
     }
     // An area in the list already in memory keeps its objects, including its script triggers.
     let mut arrived = kept;

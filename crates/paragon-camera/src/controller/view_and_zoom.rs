@@ -19,7 +19,7 @@ impl CameraController {
         let z = self.zoom(rig);
         if z < CLOSE_VIEW_ZOOM && self.setting < CLOSE_VIEW_ZOOM && !self.tactical {
             if self.kept_pitch.is_none() {
-                self.kept_pitch = Some(rig.measured_pitch() * DEGREES_PER_RADIAN as f32);
+                self.kept_pitch = Some(rig.measured_pitch() * DEGREES_PER_RADIAN);
             }
             self.setting = -1.0;
         } else if z < CLOSE_VIEW_ZOOM && self.setting > -1.0 && self.tactical {

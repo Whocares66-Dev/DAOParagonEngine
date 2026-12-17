@@ -21,7 +21,7 @@ impl Rays {
     }
 }
 
-impl Scene for Rays {
+impl Scene<SafeProbe> for Rays {
     fn ground_height(&self, at: Vec3) -> f32 {
         at.z
     }

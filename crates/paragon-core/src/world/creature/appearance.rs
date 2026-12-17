@@ -43,6 +43,30 @@ pub fn create_anim_base(world: &mut crate::world::World, creature: u32, template
     }
 }
 
+/// `CCCreature::ForScript_EnableWeaponTrail` (0x006A01B0): only a creature with an animation base
+/// (virtual 0x60 at 0x006A01BC) stores the flag at +0xB6D. Its first appearance determines the base even
+/// after a change of form. Every call tells the renderer, including a repeat after a weapon swap.
+/// [`TrailsEnabled`](crate::rendering::weapon_trail::TrailsEnabled) delegates the object lookup to
+/// `ask_trails` and both hand models' switches to `creatures_trails`.
+pub(crate) fn enable_weapon_trail(
+    world: &mut crate::world::World,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+    on: bool,
+) {
+    let Some(appearance) = world.model_state(creature).map(|m| m.appearance) else {
+        return;
+    };
+    let Some(body) = world.creature_mut(creature) else {
+        return;
+    };
+    let first = body.first_appearance.unwrap_or(appearance);
+    if data.model_takes_appearance(first, first).is_some() {
+        body.weapon_trail = on;
+        world.tell(crate::rendering::weapon_trail::TrailsEnabled { creature, on });
+    }
+}
+
 /// Part of `CAppearance::SizeFromAprBase` (0x00748A40) ([`crate::world::area::size_from_apr_base`] stored on a
 /// creature) for a creature: its appearance sized to its row (+0x58) as it now stands, the height stored from the
 /// gender the appearance has at this call (`CMP byte [ECX+0x50], 2` at 0x00748A7C;

@@ -9,6 +9,70 @@ use crate::save::capture::game_record::events_of;
 use crate::save::test_support::{captured, empty_save, party_area, through_das};
 use paragon_core::game::party::stored_items::StoredItem;
 
+#[test]
+fn only_a_saved_game_resumes_the_heros_cast_and_heartbeat_and_skips_spawn() {
+    use super::CreatureLoad::{HeroImport, SavedGame};
+    use paragon_core::game::commands::{USE_ABILITY, WAIT};
+    use paragon_core::scripting::event_types::spawn;
+    use paragon_formats::save::{SavedCommand, SavedSubaction};
+
+    let effect = crate::save::test_support::saved_effect();
+    let saved = SavedCreature {
+        heartbeat_interval: Some(4.5),
+        effects: vec![effect.clone()],
+        current_command: Some(SavedCommand {
+            kind: USE_ABILITY as u8,
+            ..Default::default()
+        }),
+        current_subactions: Some(vec![SavedSubaction {
+            kind: 8,
+            delay_ms: 15,
+            ..Default::default()
+        }]), // Cast
+        commands: vec![SavedCommand {
+            kind: WAIT as u8,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for load in [SavedGame, HeroImport] {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.creature_mut(hero).unwrap().heartbeat = Some(2.0);
+        super::restore_hero(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            hero,
+            &saved,
+            load,
+        );
+        let effects = crate::saved_effects::saved_effects(world.effects(hero).unwrap());
+        assert!(
+            effects
+                .iter()
+                .any(|e| e.id == effect.id && e.elapsed_ms == effect.elapsed_ms)
+        );
+        let (queue, current, steps) = crate::save::savecommand::commands_of(&world, hero, &|_, _| None);
+        let heartbeat = world.creature(hero).unwrap().heartbeat;
+        if load == SavedGame {
+            assert_eq!(heartbeat, Some(4.5));
+            assert_eq!(current.unwrap().kind, USE_ABILITY as u8);
+            assert_eq!(steps.unwrap()[0].delay_ms, 15);
+            assert_eq!(queue[0].kind, WAIT as u8);
+        } else {
+            assert_eq!(heartbeat, Some(2.0));
+            assert!(current.is_none() && steps.is_none() && queue.is_empty());
+        }
+        world.add_to_area(hero);
+        world.add_to_area(hero);
+        let spawns = world
+            .pending_events()
+            .into_iter()
+            .filter(|(to, q)| *to == hero && q.event.kind == spawn::KIND)
+            .count();
+        assert_eq!(spawns, usize::from(load == HeroImport));
+    }
+}
+
 /// When a hero's record is read before its party's inventory, as an import and a load read them, an item slot of its
 /// quick bars shall find its item, by its ability and tag, once the inventory is there; the bars are the new hero's,
 /// not the record's id's. [`CreatureAbilities::LoadQuickbars` 0x0062C3D0 keeps the slot's tag and template only (the
@@ -44,7 +108,7 @@ fn an_imported_heros_item_slot_finds_its_item_by_tag_after_the_inventory() {
     };
     let mut f = paragon_core::scripting::delivery::functions(&mut world);
     f.game.tables = &crate::save::test_support::AnyItem;
-    super::restore_hero(&mut f, hero, &saved);
+    super::restore_hero(&mut f, hero, &saved, super::CreatureLoad::HeroImport);
     super::restore_inventory(&mut f, party, &pack);
     let potion = world.backpack(party)[0];
     let bars = &world.interface().quickbars;
@@ -408,34 +472,47 @@ fn a_loaded_creature_has_its_templates_animation_base() {
             })
         }
     }
-    let load = |template: &str| {
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let saved = SavedCreature {
-            template: Some(template.to_owned()),
-            appearance: paragon_formats::save::SavedAppearance {
-                kind: Some(SHAPE_ROW),
-                original: Some(TEMPLATE_ROW),
+    for template in ["hero", "hero.UTC"] {
+        let (mut world, _) = party_area();
+        let mut save = empty_save();
+        let id = 9001;
+        save.party = Some(SavedParty {
+            pool: vec![SavedCreature {
+                id: Some(id),
+                template: Some(template.into()),
+                appearance: paragon_formats::save::SavedAppearance {
+                    kind: Some(SHAPE_ROW),
+                    original: Some(TEMPLATE_ROW),
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
+            }],
             ..Default::default()
-        };
+        });
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
         f.game.tables = &Templates;
-        apply_creature(&mut f, id, &saved);
-        (
-            world.model_state(id).unwrap().appearance,
-            world.creature(id).unwrap().first_appearance,
-        )
+        super::party::read_party(&mut f, &save);
+        assert_eq!(world.get(id).unwrap().resref, template);
+        assert_eq!(world.model_state(id).unwrap().appearance, SHAPE_ROW);
+        assert_eq!(world.creature(id).unwrap().first_appearance, Some(TEMPLATE_ROW));
+    }
+    let (mut world, _) = party_area();
+    let id = world.hero();
+    let saved = SavedCreature {
+        template: Some("unknown".into()),
+        appearance: paragon_formats::save::SavedAppearance {
+            kind: Some(SHAPE_ROW),
+            ..Default::default()
+        },
+        ..Default::default()
     };
-    assert_eq!(load("hero"), (SHAPE_ROW, Some(TEMPLATE_ROW)));
-    assert_eq!(load("unknown"), (SHAPE_ROW, None), "no template read, no base made");
+    apply_creature(
+        &mut paragon_core::scripting::delivery::functions(&mut world),
+        id,
+        &saved,
+    );
+    assert_eq!(world.model_state(id).unwrap().appearance, SHAPE_ROW);
+    assert_eq!(world.creature(id).unwrap().first_appearance, None, "no template read");
 }
 
 #[test]
@@ -459,6 +536,68 @@ fn audit_save_failed_pool_template_does_not_leave_a_follower() {
 }
 
 #[test]
+fn a_saved_physics_override_is_applied_before_hero_creation_finishes() {
+    use paragon_core::gui::PHYSICS_DISABLED;
+    use paragon_core::world::game::{Data, ObjectTemplate};
+    use paragon_formats::save::{Var, VarValue};
+
+    struct Templates;
+    impl Data for Templates {
+        fn object_template(&self, _: &str) -> Option<ObjectTemplate> {
+            let mut t = ObjectTemplate::default();
+            t.locals.ints.declare(PHYSICS_DISABLED.into(), 1);
+            Some(t)
+        }
+    }
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("hero-physics"), None, None).unwrap();
+    let mut save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    save.hero.as_mut().unwrap().vars.push(Var {
+        name: PHYSICS_DISABLED.into(),
+        value: VarValue::Int(0),
+    });
+    super::restore_world(
+        &mut world,
+        &install,
+        &crate::talk_tables::Talks::default(),
+        &save,
+        (0.0, None),
+        &Templates,
+        |w, call| call(&mut paragon_core::scripting::delivery::functions(w)),
+    );
+    // OnCreated only lowers the interaction count. An early call would leave it at zero.
+    assert_eq!(world.creature(world.hero()).unwrap().controller.interaction_count, 1);
+}
+
+#[test]
+fn failed_hero_template_aborts_before_party_restore_and_entry() {
+    // CCPlayer::CreateHero (0x0069D910) deletes the creature under its saved id on failure.
+    // GameModeLoading::UpdateGameLoad (0x006C76F0) stops at the player step.
+    let mut world = World::default();
+    let mut save = crate::save::test_support::hero_save();
+    let id = 9001;
+    save.hero.as_mut().unwrap().id = Some(id);
+    save.party.as_mut().unwrap().seen_lines = Some(vec![99]);
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("missing-hero"), None, None).unwrap();
+    super::restore_world(
+        &mut world,
+        &install,
+        &crate::talk_tables::Talks::default(),
+        &save,
+        (0.0, None),
+        &paragon_core::game::NoTables,
+        |w, call| call(&mut paragon_core::scripting::delivery::functions(w)),
+    );
+    assert!(world.get(id).is_none() && world.get(world.hero()).is_none());
+    assert_eq!(
+        world.interface().loading_error,
+        paragon_core::gui::mode_effects::FAIL_CHARACTER
+    );
+    assert!(!world.conversation_state().lines_spoken.contains(&99));
+    assert!(!world.has_queued(paragon_core::scripting::event_types::enter::KIND));
+}
+
+#[test]
 fn audit_save_seen_lines_are_installed_after_party_inventory() {
     // CCParty::Load 0x00637D50 reads seenLines only after the pool, plots and Inventory::Load.
     use paragon_core::conversation::state::ConversationState;
@@ -466,9 +605,9 @@ fn audit_save_seen_lines_are_installed_after_party_inventory() {
     std::fs::create_dir_all(root.join("packages/core/data")).unwrap();
     let install = std::sync::Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
     let talks = crate::talk_tables::Talks::new(install.clone()).0;
-    let data = crate::install_data::InstallData::new(&install, None);
+    let data = crate::save::test_support::PartyTemplates;
     let mut save = crate::save::test_support::hero_save();
-    let (mut world, _) = crate::save::test_support::party_area();
+    let mut world = World::default();
     save.party = Some(SavedParty {
         id: world.party(),
         seen_lines: Some(vec![99]),
@@ -481,7 +620,7 @@ fn audit_save_seen_lines_are_installed_after_party_inventory() {
         call(&mut paragon_core::scripting::delivery::functions(w));
     });
     assert!(seen(&world));
-    assert_eq!(before, [false, false]);
+    assert_eq!(before, [false, false, false]); // module, hero, party
 }
 
 #[test]
@@ -494,10 +633,13 @@ fn audit_save_hero_inherits_the_template_named_by_its_record() {
     let template = crate::templates::template_script(&install, "bhm600cr_wispwraith.utc").unwrap();
     let talks = crate::talk_tables::Talks::new(install.clone()).0;
     let mut save = crate::save::test_support::hero_save();
-    save.hero.as_mut().unwrap().template = Some("bhm600cr_wispwraith".into());
-    let world =
-        crate::save::test_support::world_from_save(&crate::test_support::game().unwrap(), &install, &talks, &save);
-    assert_eq!(world.script_state(world.hero()).unwrap().script, template.script);
+    for name in ["bhm600cr_wispwraith", "bhm600cr_wispwraith.utc"] {
+        save.hero.as_mut().unwrap().template = Some(name.into());
+        let world =
+            crate::save::test_support::world_from_save(&crate::test_support::game().unwrap(), &install, &talks, &save);
+        assert_eq!(world.script_state(world.hero()).unwrap().script, template.script);
+        assert_eq!(world.get(world.hero()).unwrap().resref, name);
+    }
 }
 
 #[test]

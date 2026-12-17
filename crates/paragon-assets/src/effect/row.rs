@@ -8,8 +8,6 @@ pub struct EffectRow {
     pub label: String,
     /// "D" duration, "F" fire and forget, "T", "C".
     pub kind: String,
-    /// ModelName: the .mmh without its extension, as written (one has a leading space).
-    pub model: String,
     /// BlendTreeName: the .anb without its extension.
     pub tree: String,
     pub crust: bool,
@@ -118,32 +116,14 @@ fn take_text(cells: &mut Row, column: &str) -> String {
 
 impl EffectRow {
     fn from_cells(id: i64, mut cells: Row) -> Self {
-        let mut sizes: Vec<(String, f32)> = Vec::new();
-        for (model_col, size_col) in [
-            ("ModelName1", "Size1"),
-            ("ModelName2", "Size2"),
-            ("ModelName3", "Size3"),
-        ] {
-            if sizes.first().is_some_and(|(_, size)| *size <= 0.0) {
-                break;
-            }
-            let mut name = take_text(&mut cells, model_col);
-            name.truncate(name.trim_end_matches([' ', '\t']).len());
-            if name.is_empty() {
-                break;
-            }
-            let start = name.len() - name.trim_start_matches([' ', '\t']).len();
-            name.drain(..start);
-            let size = cells.hashed(gda::hash(size_col)).and_then(Cell::number).unwrap_or(0.0);
-            sizes.push((name, size as f32));
-        }
-        // The model the engine takes for no owner size (core's ModelFor(0.0): ModelName was never read,
-        // DAOLib #193); a creature's own is chosen by size from `sizes`.
-        let model = sizes.first().map_or_default(|(name, _)| name.clone());
+        let sizes = paragon_formats::effect::model_slots(|model, size| {
+            let name = take_text(&mut cells, model);
+            let size = cells.hashed(gda::hash(size)).and_then(Cell::number).unwrap_or(0.0);
+            (name, size as f32)
+        });
         let cell_number = |column: &str| cells.hashed(gda::hash(column)).and_then(Cell::number).unwrap_or(0.0);
         let mut row = Self {
             id,
-            model,
             crust: cell_number("CrustEffect") != 0.0,
             fixed_orientation: cell_number("FixedOrientation") != 0.0,
             align_to_ground: cell_number("AlignToGround") != 0.0,

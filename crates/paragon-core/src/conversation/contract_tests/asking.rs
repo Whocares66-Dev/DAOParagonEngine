@@ -6,7 +6,6 @@ use super::*;
 use crate::conversation::asking::{begin_conversation_initiator, conversation_name, conversation_to_open};
 use crate::conversation::file::open;
 use crate::conversation::line_rules::Spoken;
-use crate::conversation::walk::start_line_of_text;
 use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
 
 /// `l` with its condition the script `name`.
@@ -396,7 +395,7 @@ fn probe(world: &mut World, owner: u32, lines: &[Option<FileLine>], passed: u32)
         scripts: &mut book,
         files: &library,
     };
-    conversation.start(&mut talk, &mut AmbientDialogs::default());
+    conversation.start(&mut talk, &mut AmbientDialogs::default(), StartAt::FirstAvailable);
     let said = conversation.spoken_mut().clone();
     (conversation.start_line(), book, said)
 }
@@ -550,7 +549,8 @@ fn a_start_at_a_text_takes_the_first_line_of_that_text() {
         ("an empty list", vec![], None),
     ];
     for (case, texts, start) in cases {
-        assert_eq!(start_line_of_text(texts, 9), start, "{case}");
+        let lines = texts.into_iter().map(|t| t.map(|id| npc(id, &[]))).collect();
+        assert_eq!(saved_start(lines, 9), start, "{case}");
     }
 }
 

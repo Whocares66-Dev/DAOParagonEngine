@@ -142,16 +142,13 @@ fn survival_and_sense_darkspawn_only_count_as_skills() {
     assert_eq!((s.rank, s.detect, s.range, s.darkspawn), (0, -1, 0.0, false));
 }
 
-/// When the party works out its tracking, perception shall immediately store the range as the rank's Range times
-/// PrimaryRange worked in double, divided by 100 and rounded to a float once. [UpdateSurvival 0x00631F30: `range =
-/// (double)skillRange * scale`, then `(float)(range / 100.0)` at 0x0063222C; decomp CCParty.cpp:1543-1558]
+/// UpdateSurvival (0x00631F30, 0x0063222C): the game thread rounds the product and the division
+/// to 24 bits (0x00865D67). A single rounding after both gives the next float up for this range.
 #[test]
-fn the_tracking_range_is_rounded_to_a_float_once() {
-    /// A PrimaryRange whose product with a Range of 60, over 100, rounds one way in double and another in float steps.
+fn the_tracking_range_rounds_the_product_before_dividing() {
     const PRIMARY_UNEVEN: f32 = 71.3;
     const RANGE: i32 = 60;
-    /// 60 * 71.3f32 / 100 worked in double and rounded once; float steps give the float below it, 0x422B_1EB8.
-    const ROUNDED_ONCE: u32 = 0x422B_1EB9;
+    const EXPECTED: u32 = 0x422B_1EB8;
     let mut tables = crate::test_support::TableRows::default().float(134, "PrimaryRange", 16, PRIMARY_UNEVEN);
     for row in 1..=4 {
         tables = tables.int(112, "Range", row, RANGE).int(112, "DetectLevel", row, 0);
@@ -162,7 +159,7 @@ fn the_tracking_range_is_rounded_to_a_float_once() {
         .unwrap()
         .give(crate::game::abilities::held::AbilityType::Skill, S1);
     crate::game::combat::perception::refresh_survival(&mut w, &tables);
-    assert_eq!(survival(&w).range.to_bits(), ROUNDED_ONCE);
+    assert_eq!(survival(&w).range.to_bits(), EXPECTED);
 }
 
 /// A script command run by `caller` with [`tables`] at hand, as the game always has them: the party's tracking reads

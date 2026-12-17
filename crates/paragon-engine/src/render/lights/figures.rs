@@ -16,7 +16,6 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
 use paragon_core::rendering::lights::manager::{SHADED_SUN, SubsetRef};
 use paragon_core::rendering::lights::node::Body;
-use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
 use paragon_core::rendering::scene_object::ObjectBounds;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
@@ -220,7 +219,7 @@ pub(super) fn light_figures(
     bodies.clear();
     locations.clear();
     let mut topology_dirty = topology.is_dirty();
-    let (Some(_), Ok(root)) = (lights, roots.single()) else {
+    let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         mesh_cache.valid = false;
         mesh_cache.entries.clear();
         return Arc::clone(&scratch);
@@ -339,7 +338,7 @@ pub(super) fn light_figures(
                     _ => Some(g.room_at(at.to_array())),
                 }
             });
-            let subset = light_subset_of(held_subset.map(|h| h.0), || {
+            let subset = lights.scene.manager.light_subset_of(held_subset.map(|h| h.0), || {
                 grid.and_then(|g| g.light_subset(at.truncate().core()))
             });
             (room, subset)
@@ -415,7 +414,7 @@ fn compute_figure_light(
 ) -> (FigureLit, bool, Vec4, Vec4, Option<usize>, [Vec4; 12], u32) {
     let scene = &lights.scene;
     let body = &figure.body;
-    let subset = scene.figure_subset(figure.subset);
+    let subset = figure.subset.map(|i| scene.manager.subset(i));
     let target_canopy_sun = if let (Some(canopies), Some(to_sun)) = (canopies, to_sun_game)
         && to_sun.z > 0.0
     {

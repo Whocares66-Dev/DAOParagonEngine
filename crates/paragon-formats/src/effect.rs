@@ -19,7 +19,7 @@ pub use self::emitter::{AgeKey, Attachment, Emitter, SpawnVolume, Splat};
 pub use self::fields::{Raw, RawValue};
 pub use self::hierarchy::{Driven, Effect, Item, Light, Part, RemoteMaterial, read};
 pub use self::parameter::Parameter;
-pub use self::table::{Row, SizedModel, Sound, row_of};
+pub use self::table::{Row, SizedModel, Sound, model_slots, row_of};
 
 /// The tree's nodes that are an effect's phases, each a clip.
 pub const IMPACT: &str = "vfximpact";

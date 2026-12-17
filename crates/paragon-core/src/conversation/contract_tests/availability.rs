@@ -8,7 +8,6 @@ use crate::conversation::globals::ConversationGlobals;
 use crate::conversation::line_rules::{
     PASS_LIMIT, Spoken, first_available, is_line_available, plot_holds, script_holds, spoken,
 };
-use crate::conversation::walk::{Answer, advance};
 
 /// The conversation's owner in these tests.
 const OWNER: u32 = 7;
@@ -673,15 +672,7 @@ fn a_search_answers_the_first_available_line_of_its_kind_in_list_order() {
     lines[2].as_mut().unwrap().children = vec![3];
     let mut world = World::default();
     let mut probe = Probe::default();
-    let next = advance(
-        &mut world,
-        &mut probe,
-        OWNER,
-        &lines,
-        &mut said(&[], 0),
-        0,
-        Answer::ByItself,
-    );
+    let (next, _) = walk_on(&mut world, &mut probe, OWNER, &lines, Answer::ByItself);
     assert_eq!(next, Some(3), "the reply's child");
     assert!(probe.ran().is_empty(), "the NPC child's condition not run");
 }
@@ -761,10 +752,6 @@ fn a_reply_leads_to_its_first_available_npc_child_in_listed_order() {
         let mut world = World::default();
         let mut probe = Probe::default();
         let answer = taken.map_or(Answer::Continue, Answer::Reply);
-        assert_eq!(
-            advance(&mut world, &mut probe, OWNER, &lines, &mut said(&[], 0), 0, answer),
-            next,
-            "{case}"
-        );
+        assert_eq!(walk_on(&mut world, &mut probe, OWNER, &lines, answer).0, next, "{case}");
     }
 }

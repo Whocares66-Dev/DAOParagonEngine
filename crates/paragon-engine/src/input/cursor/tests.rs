@@ -384,6 +384,11 @@ fn paused_cut_hides_cursor_on_switch_and_after_motion() {
     );
     app.insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
         .insert_resource(cursors)
+        .init_resource::<crate::scripting::ScriptCache>()
+        .init_resource::<crate::conversation::dialogue::Dialogue>()
+        .init_resource::<crate::conversation::dialogue::barks::Barks>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::OpenAt>()
+        .init_resource::<crate::conversation::cutscene::Cutscenes>()
         .init_resource::<crate::ui::hud::PointerOverGui>()
         .init_resource::<Time>()
         .init_resource::<Time<Virtual>>()
@@ -392,7 +397,20 @@ fn paused_cut_hides_cursor_on_switch_and_after_motion() {
     let world = app.world_mut();
     world.resource_mut::<Time<Virtual>>().pause();
     let window = world.spawn((PrimaryWindow, Window::default())).id();
-    crate::modes::enter_for_test(world, GameMode::Cutscene);
+    // GameMode::Enter reads the last polled cursor. Publish a real switch after the
+    // pointer sample, since forcing the controller's state skips the enter entirely.
+    world
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::splat(50.0)));
+    world.run_schedule(PreUpdate);
+    paragon_core::world::World::from_ecs_mut(world).load_cutscene("cut".into(), Vec::new());
+    let switch = crate::conversation::mode_host::begin_frame(world, 0.0, 0.0, 0.0)
+        .unwrap()
+        .switched()
+        .unwrap();
+    assert_eq!(switch.entered, GameMode::Cutscene);
+    crate::modes::publish_switch(world, switch);
     let mut step = |x, ms| {
         world
             .get_mut::<Window>(window)

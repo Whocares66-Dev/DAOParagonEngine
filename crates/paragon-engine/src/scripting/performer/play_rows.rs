@@ -11,11 +11,12 @@ mod tests;
 use bevy::prelude::*;
 
 pub(in crate::scripting) use idle_twitch::idle_twitch;
-pub(in crate::scripting) use playback::{play_rows, show_played};
+pub(in crate::scripting) use playback::play_rows;
+pub(crate) use playback::{Shown, show_played};
 pub(in crate::scripting) use requests::animation_requests;
-pub(crate) use saved::keep_drawn_rows;
 pub use saved::{LoopingRows, StartRow};
 pub(in crate::scripting) use saved::{give_kept_rows, saved_animations, start_rows};
+pub(crate) use saved::{keep_drawn_rows, start_drawn_bodies};
 pub(in crate::scripting) use statues::{freeze_statues, statues};
 
 /// The row a creature restored from a save was saved looping (SavegameObjectLoopingAnimation,

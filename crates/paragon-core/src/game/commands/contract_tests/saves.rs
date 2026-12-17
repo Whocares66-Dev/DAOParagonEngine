@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::game::carry_out::sub_actions::{loaded, started};
-use crate::game::carry_out::{Entry, SubAction, SubActionList, Toward, Turning, saved_subaction_flags};
+use crate::game::carry_out::{Entry, SubAction, SubActionList, Toward, Turning};
 use crate::game::commands::animation::{BLOCK_BLEND_FOLLOW_ON, PlayingAnimation, block_ints};
 use crate::game::commands::saved::SavedCommand;
 use crate::game::commands::{
@@ -263,7 +263,7 @@ fn a_saved_animation_holds_the_exes_layout() {
 fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
     let written = |c: &CommandData| {
         let mut r = Subaction::default();
-        PlayingAnimation::new(c).write(&mut r);
+        PlayingAnimation::new(c).encode_play(&mut r.data);
         r
     };
     let twitch = crate::animation::idle_twitch::queued_commands(false, 640).remove(0);
@@ -679,6 +679,11 @@ fn a_save_writes_a_walks_flag_0_clear() {
         SUBACTION_APPROACH_MELEE,
         SUBACTION_MOVE_POINTS,
     ];
+    let saved_subaction_flags = |kind, flags: &[i32]| {
+        let mut record = sub(kind, 0, 0);
+        record.data.set_flags(flags.to_vec());
+        record.for_save().data.flags().to_vec()
+    };
     for kind in WALKS {
         let live = [true, true, false, true];
         assert_eq!(
@@ -833,7 +838,7 @@ fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
         .into(),
         ..sub(SUBACTION_ANIMATION, 0, 0)
     };
-    let playing = PlayingAnimation::read(&saved_record);
+    let playing = PlayingAnimation::decode_play(&saved_record.data);
     assert_eq!(playing.phase(), Some(2));
     let mut steps = started(&World::default(), &crate::game::NoTables, 0, &play);
     let SubAction::PlayAnimation(step) = &mut steps[0].action else {
@@ -996,10 +1001,11 @@ fn queued_ability_timeout_survives_save_restore() {
     s.w.load_commands(c, current.as_ref(), &queue, subs);
     let loaded = &s.w.orders(c).unwrap().commands[0];
     for order in [&command, loaded] {
-        let mut approach = Approach::new(0.0, approach_timeout(order));
-        assert!(!approach.timed_out());
-        approach.tick_approach_timer(250);
-        assert!(approach.timed_out(), "the approach expires at 250 ms");
+        let timeout = approach_timeout(order);
+        let mut approach = Approach::new(timeout.unwrap());
+        assert!(!approach.timed_out(timeout));
+        approach.tick_approach_timer(250.0);
+        assert!(approach.timed_out(timeout), "the approach expires at 250 ms");
     }
     assert_eq!(loaded.floats, command.floats);
     assert_eq!(loaded.objects, command.objects);
@@ -1113,4 +1119,37 @@ fn audit_ai_play_retains_script_float() {
     let mut play = of(PLAY_ANIMATION);
     play.set_float(2, 0.75);
     assert_eq!(play.get_float(2), 0.75);
+}
+
+/// CurrentActionQueue::Read (0x00747100) appends all records. Handler lookup is deferred until dispatch.
+#[test]
+fn an_unknown_saved_step_is_not_replaced_with_a_fresh_wait_or_sheathing() {
+    for kind in [WAIT, SHEATHING] {
+        let mut command = of(kind);
+        command.ints = vec![450, 100];
+        let mut unknown = sub(0xfeed, 40, 100);
+        unknown.data.set_ints(vec![91]);
+        let steps = loaded(&command, vec![unknown.clone()]);
+        assert_eq!(SubActionList::of(steps).saved(&command), [unknown]);
+    }
+}
+
+/// An immediate resave preserves sparse arrays, including slots that a typed step does not consume.
+#[test]
+fn resaving_a_loaded_queue_only_clears_walk_setup() {
+    let command = of(PLAY_ANIMATION);
+    let mut walk = sub(SUBACTION_APPROACH_OBJECT, 3, 40);
+    walk.data.set_flags(vec![1, 3, 2]);
+    walk.data.set_ints(vec![17, 19]);
+    walk.data.set_floats(vec![1.0, 0.25, 36.0, 99.0]);
+    let mut play = sub(SUBACTION_ANIMATION, 500, 700);
+    play.data.set_flags(vec![2, 0, 0, 7]);
+    play.data.set_ints(vec![9, 33, 1, 2, 0, 0, 17, 1]);
+    play.data.set_floats(vec![42.0]);
+    play.data.set_vectors(vec![Vec3::Z]);
+    let steps = loaded(&command, vec![walk.clone(), play.clone()]);
+    let list = SubActionList::of(steps);
+    walk.data.set_flag(0, 0);
+    assert_eq!(list.saved(&command), [walk, play]);
+    assert!(list.entries()[0].record.data.is_flag_set(0));
 }

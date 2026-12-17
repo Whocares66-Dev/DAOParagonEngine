@@ -90,7 +90,7 @@ pub(in crate::save::capture) fn creature_of(
     Some(SavedCreature {
         plot_giver: Some(standing.map_marker.plot_giver),
         id: Some(id),
-        template: Some(c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone())),
+        template: Some(o.resref.clone()),
         tag: Some(o.tag.clone()),
         position: Some(position),
         orientation: Some(orientation),

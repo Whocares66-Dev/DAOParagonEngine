@@ -503,8 +503,14 @@ mod tests {
     /// chosen model and scale are `LoadFromRow`'s (0x007EA550, core's `model_for_size`).
     #[test]
     fn model_slots_preserve_model_choice_and_scale() {
-        let sized = [(" small\t", 1.0), ("large", 2.0), ("LARGE", 4.0), ("", 8.0), ("ignored", 16.0)]
-            .map(|(name, size)| (name.to_owned(), size));
+        let sized = [
+            (" small\t", 1.0),
+            ("large", 2.0),
+            ("LARGE", 4.0),
+            ("", 8.0),
+            ("ignored", 16.0),
+        ]
+        .map(|(name, size)| (name.to_owned(), size));
         assert_eq!(sized_model(&sized, 4.0), Some((1, "LARGE", 1.0)));
         assert_eq!(sized_model(&sized, 0.5), Some((0, "small", 0.5)));
         // A name of only spaces and tabs is the empty one (`ECString::Trim` 0x004C3310), kept by its own slot.

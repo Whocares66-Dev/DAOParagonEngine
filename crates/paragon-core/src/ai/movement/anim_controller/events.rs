@@ -31,7 +31,7 @@ impl LeafPhase {
     /// Event 26's text (`ForScript_StringToInt`: no number is 0).
     pub fn set_from_text(&mut self, text: &str) {
         let frames = crate::scripting::strings::wcstol(text);
-        self.0 = (frames as f64 / 30.0) as f32;
+        self.0 = frames as f32 / 30.0;
     }
 
     /// The mode-4 enter (0x00A6B710) sets the phase to 0.0 before the start clip plays.

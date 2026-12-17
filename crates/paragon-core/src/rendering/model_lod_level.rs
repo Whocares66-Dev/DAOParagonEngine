@@ -1,7 +1,6 @@
 //! `CCObject`'s model level of detail: `GetModelLodLevel`, `RestoreLodState` and the levels a cutscene forces.
 
 use crate::world::World;
-use crate::world::state::object::model_state::ModelState;
 
 /// The LOD class a `CCObject` is constructed with (+0x240, 0x00699AB2), and the two it is later given: a member of the
 /// party or the non-party followers (0x00637760, 0x00634352), and a former one or one given an appearance (0x0063791A,
@@ -44,7 +43,7 @@ impl World {
     }
 
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's
-    /// kept levels set back and its keeping cleared ([`ModelState::restore_lod_state`]), and between the two the kept
+    /// saved mask is restored, both saved fields cleared and the previous
     /// model level handed to slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature,
     /// which hands it to the model as a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The
     /// model level comes back on the restored levels; an object with no model (no [`ModelLevel`]) takes nothing (the
@@ -57,9 +56,11 @@ impl World {
     /// ([`crate::rendering::lod_band::set_band`] stores a creature's only, as in
     /// [`crate::world::objects::scene::active_changed`]) and draws its model at one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
-        let Some(model_level) = self.model_state_mut(object).map(ModelState::restore_lod_state) else {
+        let Some(model) = self.model_state_mut(object) else {
             return;
         };
+        model.unavailable_levels = std::mem::take(&mut model.saved_unavailable_levels);
+        let model_level = std::mem::replace(&mut model.saved_model_level, NO_MODEL_LEVEL);
         if self.model_level(object).is_some() {
             let band = (model_level != NO_MODEL_LEVEL).then_some(model_level);
             crate::rendering::lod_band::set_band(self, object, band);
@@ -72,6 +73,7 @@ mod lod_state_tests {
     use super::*;
     use crate::conversation::scene_objects;
     use crate::math::Vec3;
+    use crate::rendering::model_node::force_model_level;
     use crate::world::state::object::ObjectType;
 
     /// `SaveLodState` (0x006952A0) before `ForceModelLevel` (0x007CD160) preserves the creature's pre-cut unavailable
@@ -86,13 +88,15 @@ mod lod_state_tests {
             let o = w.model_state_mut(hero).unwrap();
             assert_eq!(o.unavailable_levels, 0);
             o.save_lod_state(2);
-            o.force_model_level(cut_lod);
+            o.unavailable_levels = force_model_level(cut_lod).unavailable;
             assert_eq!(
                 o.unavailable_levels, mask,
                 "cutscene forces actor lod {cut_lod} while bound"
             );
             assert_eq!(o.saved_unavailable_levels, LEVEL_1_UNAVAILABLE);
-            assert_eq!(o.restore_lod_state(), 2);
+            assert_eq!(o.saved_model_level, 2);
+            w.restore_lod_state(hero);
+            let o = w.model_state(hero).unwrap();
             assert_eq!(
                 o.unavailable_levels, LEVEL_1_UNAVAILABLE,
                 "release restores pre-cut levels for cut lod {cut_lod}"
@@ -144,11 +148,12 @@ mod lod_state_tests {
         let placeable = w.add(ObjectType::Placeable, "q", "q", w.module(), Vec3::ZERO);
         let o = w.model_state_mut(placeable).unwrap();
         // Forced to level 1, the one level the force leaves free and the answer takes away again.
-        o.force_model_level(1);
+        o.unavailable_levels = force_model_level(1).unavailable;
         assert_eq!(o.unavailable_levels, 0xd);
         o.save_lod_state(NO_MODEL_LEVEL);
         assert_eq!(o.saved_unavailable_levels, MODEL_LEVELS);
-        o.restore_lod_state();
+        w.restore_lod_state(placeable);
+        let o = w.model_state(placeable).unwrap();
         assert_eq!(o.unavailable_levels, MODEL_LEVELS);
     }
 
@@ -242,10 +247,10 @@ mod lod_state_tests {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 0);
         let o = w.model_state_mut(c).unwrap();
-        o.force_model_level(2);
+        o.unavailable_levels = force_model_level(2).unavailable;
         o.save_lod_state(0);
         // Held at level 3 alone during the conversation.
-        o.force_model_level(3);
+        o.unavailable_levels = force_model_level(3).unavailable;
         w.restore_lod_state(c);
         let o = w.model_state(c).unwrap();
         let drawn = crate::rendering::model_node::lod_of_band_unavailable(

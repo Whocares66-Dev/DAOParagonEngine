@@ -1,4 +1,4 @@
-use super::{AoeData, ENTER, EXIT, scan_area_of_effect};
+use super::{AoeData, ENTER, EXIT};
 use crate::game::combat::CreatureData;
 use crate::gui::GameMode;
 use crate::gui::sound::SoundRequest;
@@ -235,50 +235,6 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     world.ecs_mut().insert_resource(scratch);
 }
 
-/// A creature's position set (`OnPositionChanged`, called by `SetPosition(p, 0)`): where the second argument is 0 the
-/// creature's regions are refreshed inside the call, so a script that reads `IsInTrigger` straight after `SetPosition`
-/// sees the new set and the EXIT and ENTER are queued by then. Before that, for any kind of object,
-/// `CCObject::OnPositionChanged` (0x00697AE0, which each kind's own runs: CCCreature 0x006B5EF0, CCPlaceable
-/// 0x0074BB70, CCSoundObject 0x007C2010, CCAreaOfEffectObject 0x007E64A0) takes the areas of effect attached to it to
-/// its new place inside the call ([`move_linked_objects`], CALL at 0x00697AE3); a placeable's does not follow it, as no
-/// list but a creature's holds any (`AttachToObject` 0x007E64D0). The rest of it is kept elsewhere: the area's list by
-/// x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area` finds one) is
-/// [`crate::world::World::objects_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
-/// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Place::position` itself.
-///
-/// `left` is the place the object was at before the move (`SetPosition` pushes it to slot 31, 0x00695540). For an area
-/// of effect, `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) runs the base and then, where the object's area id
-/// (+0x254) is not -1 (the `JZ` at 0x007E64BA), its enter and exit scan (`ScanCreatures` 0x007E5950, CALL at
-/// 0x007E64C6) from its current centre (+0x120, pushed at 0x007E64C3) with the centre it left as the override:
-/// [`scan_area_of_effect`]. The scan's own test for no area (`GetArea` null, 0x007E5977) covers the gate.
-pub(crate) fn position_set(world: &mut World, object: u32, left: Vec3) {
-    move_linked_objects(world, object); // CALL 0x006969F0 at 0x00697AE3
-    match world
-        .get(object)
-        .zip(world.place(object))
-        .map(|(o, place)| (o.kind, place.position))
-    {
-        Some((ObjectType::Creature, _)) => {
-            refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
-        }
-        Some((ObjectType::AreaOfEffect, at)) => {
-            scan_area_of_effect(world, object, Some(at), Some(left)); // CALL 0x007E5950 at 0x007E64C6
-        }
-        _ => {}
-    }
-}
-
-/// `CCObject::SetPosition(aoe, at, false)` (0x00695540) of an area of effect: nothing where it stands at `at`
-/// already, else its position set and its own scan run with the centre it is at and the one it left (slot 31).
-pub(super) fn set_position(world: &mut World, aoe: u32, at: Vec3) {
-    if let Some(left) = world.place(aoe).map(|o| o.position).filter(|&p| p != at) {
-        if let Some(o) = world.place_mut(aoe) {
-            o.position = at;
-        }
-        scan_area_of_effect(world, aoe, Some(at), Some(left)); // the current centre and the one it left
-    }
-}
-
 /// The areas of effect a creature holds (its lists +0xB98 and +0x10C, which `ReattachAreasOfEffect` 0x006B3070 and
 /// `MoveLinkedObjects` 0x006969F0 walk): those whose owner it is, in the order they were attached
 /// ([`AoeData::attached`]: `AddAttachedObject` 0x00698C70 appends, a re-attach goes to the end), id order among any
@@ -323,7 +279,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     fill_owned_areas_of_effect(world, owner, &mut scratch.owned);
     // The scans only queue events, so the buffer can stay out for the full pass.
     for &aoe in &scratch.owned {
-        set_position(world, aoe, at); // CALL 0x00696A4C
+        crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false); // CALL 0x00696A4C
     }
     world.ecs_mut().insert_resource(scratch);
 }
@@ -340,7 +296,7 @@ fn creature_position(world: &World, creature: u32) -> Option<Vec3> {
 struct RegionScratch {
     creatures: Vec<u32>,
     membership: Vec<u32>,
-    attached: Vec<(u32, u32)>,
+    attached: Vec<(u32, u64, u32)>,
     owned: Vec<u32>,
 }
 
@@ -407,20 +363,23 @@ fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
     if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
         scratch
             .attached
-            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, id.0)));
+            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, aoe.attached, id.0)));
     }
     scratch.attached.sort_unstable();
     for &creature in &scratch.creatures {
         // OnPositionChanged moves the owner's effects before checking its own crossings.
-        let first = scratch.attached.partition_point(|&(owner, _)| owner < creature);
-        if scratch.attached.get(first).is_some_and(|&(owner, _)| owner == creature)
+        let first = scratch.attached.partition_point(|&(owner, _, _)| owner < creature);
+        if scratch
+            .attached
+            .get(first)
+            .is_some_and(|&(owner, _, _)| owner == creature)
             && let Some(at) = creature_position(world, creature)
         {
-            for &(_, aoe) in scratch.attached[first..]
+            for &(_, _, aoe) in scratch.attached[first..]
                 .iter()
-                .take_while(|&&(owner, _)| owner == creature)
+                .take_while(|&&(owner, _, _)| owner == creature)
             {
-                set_position(world, aoe, at);
+                crate::world::placement::set_position(world, &crate::game::NO_TABLES, aoe, at, false);
             }
         }
         fill_regions_at(world, creature, &mut scratch.membership);

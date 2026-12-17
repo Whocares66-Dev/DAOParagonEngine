@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use paragon_core::audio::movement_sound_state::{
-    MovementSoundHost, VegetationSound, position_changed, update_movement_sound_state,
+    MovementSoundHost, VegetationSound, update_movement_sound_state, update_position_sound,
 };
 use paragon_core::world::World as RulesWorld;
 
@@ -24,7 +24,7 @@ pub(crate) struct TurnFrame<'w, 's> {
 /// before the next's (#577): core's `UpdateMovementSoundState` (0x006AD8F0, [`update_movement_sound_state`]) with what
 /// the host holds of it ([`MovementSoundHost`]: its drawing's place, which is its animation's, and its walker's state
 /// byte), then, where the steps the host's walk wrote moved its place since the place last heard, core's
-/// `OnPositionChanged` part ([`position_changed`]); a SetPosition of the rules hears its change inside the call. The
+/// `OnPositionChanged` part ([`update_position_sound`]); a SetPosition of the rules hears its change inside the call. The
 /// rules run once the client pass's systems have read the drawings, in the turns' order.
 pub(crate) fn movement_sound_turns(
     mut commands: Commands,
@@ -64,7 +64,7 @@ pub(crate) fn movement_sound_turns(
             if let Some(place) = place
                 && rules.movement_sound_state(id).is_none_or(|s| s.heard != Some(place))
             {
-                position_changed(rules, data, id, place);
+                update_position_sound(rules, data, id, place);
             }
         }
     });

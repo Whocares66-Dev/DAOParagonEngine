@@ -4,7 +4,6 @@
 //! id still names one) as closures.
 
 use crate::math::Vec3;
-use std::collections::HashMap;
 
 /// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00): a binary search over
 /// the list at +0x690 between 0 and the last index, both inclusive, probing the middle `(lo + hi) / 2`. An object the
@@ -115,7 +114,7 @@ pub fn walk_nearest(
             let Vec3 { x: px, y: py, z: pz } = pos;
             let (dx, dy, dz) = (px - ax, py - ay, pz - az);
             let d = dx * dx + dy * dy + dz * dz;
-            if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
+            if out.len() >= count && count > 0 && out[count - 1].0 < dx * dx {
                 if offset < 1 {
                     left_done = true;
                     next = offset.abs();
@@ -284,48 +283,6 @@ impl CreatureSelection {
 /// passed it by.
 pub fn saved_creature_is_made(world: &crate::world::World, id: u32) -> bool {
     world.get(id).is_none()
-}
-
-/// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType`
-/// 0x006863C0, `AddObjectToTeam` 0x00687980, `RemoveObjectFromTeam` 0x00687A50). Team -1 is none and is never kept.
-#[derive(Clone, Default, Debug)]
-pub struct TeamMaps {
-    teams: HashMap<(u8, i32), Vec<u32>>,
-}
-
-impl TeamMaps {
-    pub fn add(&mut self, kind: u8, team: i32, id: u32) {
-        if team != -1 {
-            self.teams.entry((kind, team)).or_default().push(id);
-        }
-    }
-
-    /// `CCArea::RemoveObjectFromTeam` (0x00687A50): team -1 is none and nothing is done (0x00687A55); else every entry
-    /// of the object on its type's team goes (`VectorRemoveValue` 0x004E9640, a `std::remove` and erase), and a team
-    /// left empty is dropped (0x00687A9D, 0x00680DE0). A team the map lacks is left as it is (0x00687A7A).
-    pub fn remove(&mut self, kind: u8, team: i32, id: u32) {
-        if team == -1 {
-            return;
-        }
-        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.teams.entry((kind, team)) {
-            let list = entry.get_mut();
-            list.retain(|&o| o != id);
-            if list.is_empty() {
-                entry.remove();
-            }
-        }
-    }
-
-    pub fn members(&self, kind: u8, team: i32) -> &[u32] {
-        self.teams.get(&(kind, team)).map_or(&[], Vec::as_slice)
-    }
-
-    /// An object given another id (a load's rekey): its entries follow.
-    pub fn rekey(&mut self, old: u32, new: u32) {
-        for id in self.teams.values_mut().flatten().filter(|id| **id == old) {
-            *id = new;
-        }
-    }
 }
 
 /// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by

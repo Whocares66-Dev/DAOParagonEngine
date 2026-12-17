@@ -11,4 +11,5 @@ pub mod events;
 pub(crate) mod list_scripts;
 pub mod machine;
 pub mod strings;
+pub mod trace;
 pub mod value;

@@ -777,7 +777,7 @@ fn oriented(v: Vec3) -> Location {
 }
 
 /// What the move's last turn (`Turn` 0x007A6BA0) answers for `c` facing `facing` toward `l`'s orientation.
-fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
+fn turn_answer(w: &World, c: u32, l: &Location, facing: f32) -> TurnRun {
     match l.turn() {
         Some(way) => turn_toward_run(w, &NoTables, c, way, facing),
         None => TurnRun::Done,

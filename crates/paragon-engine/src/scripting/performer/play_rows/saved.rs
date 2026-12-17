@@ -11,31 +11,40 @@ use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
 use super::SavedAnimation;
-use paragon_core::animation::play::RowPlay;
 
-/// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played
-/// at once by [`start_rows`] when its performer is there.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct StartRow(pub i32);
+/// A newly built creature awaiting its first play.
+#[derive(Component)]
+pub struct StartRow;
 
-/// Each placed creature's [`StartRow`] asked of [`super::play_rows`] once its clips are in, the weight at the clip at
-/// once.
+/// BuildModel (0x006BDC70) plays GetNextAnimation before scripts and effects take over.
+/// A successful restore has already started its own row through SetCurrentAnimation.
 pub(in crate::scripting) fn start_rows(
     mut commands: Commands,
-    placed: Query<(Entity, &Draws, &StartRow), With<Performer>>,
-    ids: Query<&ObjectId>,
-    mut rows: MessageWriter<RowPlay>,
+    placed: Query<(Entity, &Draws), With<StartRow>>,
+    objects: Query<(&ObjectId, &paragon_core::animation::playing::PlayingRows)>,
 ) {
-    for (entity, draws, row) in &placed {
-        if let Ok(&ObjectId(object)) = ids.get(draws.0) {
-            rows.write(RowPlay {
-                blend: paragon_core::animation::play::BLEND_AT_ONCE,
-                object,
-                row: row.0,
-            });
-        }
+    for (entity, draws) in &placed {
+        let Ok((&ObjectId(object), rows)) = objects.get(draws.0) else {
+            continue;
+        };
         commands.entity(entity).remove::<StartRow>();
+        let preserve = rows.plays() != 0;
+        commands.queue(move |world: &mut World| {
+            crate::scripting::rules::with_tables(world, |game| {
+                paragon_core::animation::playing::model_rebuilt(game, object, preserve);
+            });
+        });
     }
+}
+
+/// Drawings made by the world's scripts after the normal startup pass must
+/// start before cutscenes bind them, in the same frame they appear.
+pub(crate) fn start_drawn_bodies(world: &mut World) -> Result {
+    world.run_system_cached(give_kept_rows)?;
+    world.run_system_cached(saved_animations)?;
+    world.run_system_cached(start_rows)?;
+    world.run_system_cached(super::show_played)?;
+    Ok(())
 }
 
 /// The next rows of the creatures not drawn (core's [`KeptRows`](paragon_core::animation::playing::KeptRows)): given

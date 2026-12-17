@@ -21,11 +21,19 @@ impl World {
         self.game_mode_controller().runs_world() && !self.world_held() && !self.paused()
     }
 
-    /// A mode asked for (`GameModeController::SetGameMode` 0x006414A0 with no data): the request filed
-    /// ([`super::GameModeController::set_game_mode`]) and, for a base mode that turns saving off, the save proxy's flag
-    /// cleared in the call (`SaveLoadProxy` +0x58 := 0 at 0x006416B6, `PublishSavingEnabled` 0x006CB6F0 at 0x006416C4).
+    /// A request without mode data. The switch happens in the controller's update.
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
-        if self.game_mode_controller_mut().set_game_mode(mode, force, None) {
+        self.request_game_mode(mode, force, None);
+    }
+
+    /// Apply the controller's save proxy write in the same call (0x006416B6).
+    pub(in crate::game_modes) fn request_game_mode(
+        &mut self,
+        mode: GameMode,
+        force: bool,
+        data: Option<crate::gui::ModeData>,
+    ) {
+        if self.game_mode_controller_mut().set_game_mode(mode, force, data) {
             self.interface_mut().saving_flag = false;
         }
     }
@@ -115,11 +123,7 @@ impl World {
     }
 
     fn insert_forced(&mut self, mode: GameMode, data: crate::gui::ModeData) {
-        self.game_mode_controller_mut().insert_request(crate::gui::ModeRequest {
-            mode,
-            force: true,
-            data: Some(data),
-        });
+        self.request_game_mode(mode, true, Some(data));
     }
 
     /// A conversation asked for (`GameModeController::SetGameMode(4, 1, data)`, 0x006414A0): the request joins the

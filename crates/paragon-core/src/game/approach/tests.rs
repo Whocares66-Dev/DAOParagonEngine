@@ -6,12 +6,13 @@ use crate::math::{Vec2, Vec3};
 use super::*;
 
 /// An approach whose command carries `seconds` in its float 5 ([`approach_timeout`]).
-fn timed(seconds: f32) -> Approach {
+fn timed(seconds: f32) -> (Approach, Option<f32>) {
     let command = CommandData {
         floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, seconds],
         ..CommandData::default()
     };
-    Approach::new(0.0, approach_timeout(&command))
+    let timeout = approach_timeout(&command);
+    (timeout.map_or_else(Approach::default, Approach::new), timeout)
 }
 
 /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out
@@ -19,40 +20,38 @@ fn timed(seconds: f32) -> Approach {
 /// either.
 #[test]
 fn the_approach_times_out_on_a_millisecond_countdown() {
-    let mut a = Approach::new(0.0, Some(1.0));
+    let mut a = Approach::new(1.0);
     assert_eq!((a.countdown_ms, a.ticking), (1000, true));
-    assert!(!a.timed_out());
+    assert!(!a.timed_out(Some(1.0)));
     for _ in 0..62 {
-        a.tick_approach_timer(16);
+        a.tick_approach_timer(16.0);
     }
     // 1000 - 62 x 16 = 8: not yet.
-    assert!(!a.timed_out());
-    a.tick_approach_timer(8);
+    assert!(!a.timed_out(Some(1.0)));
+    a.tick_approach_timer(8.0);
     assert_eq!(a.countdown_ms, 0);
-    assert!(a.timed_out(), "0 is under 1");
+    assert!(a.timed_out(Some(1.0)), "0 is under 1");
     assert!(!a.ticking, "and the flag drops with it");
-    a.tick_approach_timer(16);
+    a.tick_approach_timer(16.0);
     assert_eq!(a.countdown_ms, 0, "a countdown that is out stops counting");
-    let mut none = Approach::new(0.0, None);
-    none.tick_approach_timer(5000);
-    assert!(!none.timed_out());
-    let mut idle = Approach::new(0.0, Some(0.5));
-    assert!(!idle.timed_out());
+    let mut none = Approach::default();
+    none.tick_approach_timer(5000.0);
+    assert!(!none.timed_out(None));
+    let mut idle = Approach::new(0.5);
+    assert!(!idle.timed_out(Some(0.5)));
     assert_eq!(idle.countdown_ms, 500);
 }
 
 /// `ApproachRanged` (0x007AA200) arms the countdown at its first run as `ftol(float 5 x 1000.0)`, the float times
-/// the double on the x87 (0x007AA312) and truncated, the flag its being above 0 (0x007AA31F): 0.7 (a float of
-/// 0.69999999) is 699. A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310): no countdown runs and the
-/// approach never times out.
+/// the double on the x87 (0x007AA312) at 24-bit precision (0x00865D67). 0.7 seconds gives 700 ms.
 #[test]
-fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
+fn approach_ranged_arms_the_countdown_by_truncating_the_float_product() {
     // (float 5, the countdown, its flag)
     #[rustfmt::skip]
     let rows = [
         (1.0, 1000, true),
         (0.25, 250, true),
-        (0.7, 699, true),
+        (0.7, 700, true),
         (2.5, 2500, true),
         (0.0004, 0, false),
         (0.0, 0, false),
@@ -61,24 +60,24 @@ fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
         (f32::NAN, 0, false),
     ];
     for (seconds, ms, ticking) in rows {
-        let a = timed(seconds);
+        let (a, _) = timed(seconds);
         assert_eq!((a.countdown_ms, a.ticking), (ms, ticking), "{seconds}");
     }
     for seconds in [0.0, -0.0, -2.0, f32::NAN] {
-        let mut a = timed(seconds);
-        a.tick_approach_timer(10_000);
-        assert!(!a.timed_out(), "{seconds}: never times out");
+        let (mut a, timeout) = timed(seconds);
+        a.tick_approach_timer(10_000.0);
+        assert!(!a.timed_out(timeout), "{seconds}: never times out");
     }
 }
 
 /// A later run answers -10 (0x007AA528) once the armed countdown is under 1 ms (`ApproachTimedOut` 0x007A2210).
 #[test]
 fn approach_ranged_times_out_once_the_countdown_runs_out() {
-    let mut a = timed(0.05);
-    a.tick_approach_timer(49);
-    assert!(!a.timed_out());
-    a.tick_approach_timer(1);
-    assert!(a.timed_out());
+    let (mut a, timeout) = timed(0.05);
+    a.tick_approach_timer(49.0);
+    assert!(!a.timed_out(timeout));
+    a.tick_approach_timer(1.0);
+    assert!(a.timed_out(timeout));
     assert_eq!(TIMEOUT, -10);
 }
 
@@ -103,21 +102,23 @@ fn approach_timed_out_answers_the_countdown_under_one_only_with_a_timeout() {
         ("a NaN float 5", f32::NAN, 0, true, false, true),
     ];
     for (case, seconds, ms, ticking, out, after) in rows {
-        let mut a = timed(seconds);
+        let (mut a, timeout) = timed(seconds);
         a.countdown_ms = ms;
         a.ticking = ticking;
-        assert_eq!(a.timed_out(), out, "{case}");
+        assert_eq!(a.timed_out(timeout), out, "{case}");
         assert_eq!(a.ticking, after, "{case}: the flag");
         assert_eq!(
-            (a.timed_out(), a.ticking, a.countdown_ms),
+            (a.timed_out(timeout), a.ticking, a.countdown_ms),
             (out, after, ms),
             "{case}: asked again"
         );
     }
-    let mut none = Approach::new(0.0, None);
-    none.ticking = true;
+    let mut none = Approach {
+        countdown_ms: 0,
+        ticking: true,
+    };
     assert!(
-        !none.timed_out() && none.ticking,
+        !none.timed_out(None) && none.ticking,
         "no timeout at all, on a countdown of 0"
     );
 }
@@ -139,10 +140,10 @@ fn tick_approach_timer_takes_the_milliseconds_off_while_ticking() {
         ("the milliseconds truncated", 1000, true, 16.9, 984),
     ];
     for (case, ms, ticking, update_ms, after) in rows {
-        let mut a = Approach::new(0.0, Some(1.0));
+        let mut a = Approach::new(1.0);
         a.countdown_ms = ms;
         a.ticking = ticking;
-        a.tick_in_update(update_ms);
+        a.tick_approach_timer(update_ms);
         assert_eq!((a.countdown_ms, a.ticking), (after, ticking), "{case}");
     }
 }
@@ -151,16 +152,16 @@ fn tick_approach_timer_takes_the_milliseconds_off_while_ticking() {
 /// (0x0069F150) drops it, which then stops the count.
 #[test]
 fn tick_approach_timer_leaves_the_flag_to_update_approach_timeout() {
-    let mut a = Approach::new(0.0, Some(1.0));
+    let mut a = Approach::new(1.0);
     a.countdown_ms = 10;
-    a.tick_approach_timer(10);
+    a.tick_approach_timer(10.0);
     assert!(a.ticking, "0 left, but the tick does not drop the flag");
-    a.tick_approach_timer(10);
+    a.tick_approach_timer(10.0);
     assert_eq!(a.countdown_ms, -10, "still counting");
     assert!(a.ticking);
-    assert!(a.timed_out());
+    assert!(a.timed_out(Some(1.0)));
     assert!(!a.ticking);
-    a.tick_approach_timer(10);
+    a.tick_approach_timer(10.0);
     assert_eq!(a.countdown_ms, -10, "the flag dropped, the count stops");
 }
 
@@ -216,10 +217,9 @@ fn the_band_is_float_two_and_five_centimetres_about_the_goal() {
     // Float 2 is the difference of the floats, and 0 where float 1 is the greater (raised, so 0).
     assert!((Band::ranged(Vec2::ZERO, 5.0, 2.0).float2 - 3.0).abs() < 1e-6);
     assert_eq!(Band::ranged(Vec2::ZERO, 1.0, 3.0).float2, 0.0);
-    // A band of most 0 holds within the double slack (0x00AF70B0); 0.05 as a float is a hair above it, so out
-    // (WithinBand 0x007A3090, [`crate::game::combat::melee_ring::within_band`]).
+    // WithinBand (0x007A3090) rounds the bounds to 24 bits and includes both endpoints.
     assert!(Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.04, 0.0)));
-    assert!(!Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
+    assert!(Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
 }
 
 const ORIGIN: Option<Vec2> = Some(Vec2::new(0.0, 0.0));
@@ -253,7 +253,7 @@ fn goal_moved_measures_the_walker_against_where_it_was_sent() {
         ("near, past the slack", v(3.0, 0.0), v(0.1, 0.0), 0.0, true),
         ("near, within the slack", v(3.0, 0.0), v(0.0, 0.04), 0.0, false),
         ("at the near range, past the slack", v(REPATH_NEAR, 0.0), v(0.1, 0.0), 0.0, true),
-        ("0.05 as a float, a hair past the double slack", v(3.0, 0.0), v(0.05, 0.0), 0.0, true),
+        ("at the slack", v(3.0, 0.0), v(0.05, 0.0), 0.0, false),
         ("far, within the tolerance", v(4.5, 0.0), v(0.1, 0.0), 0.0, false),
         ("far, short of 1.55", v(10.0, 0.0), v(1.54, 0.0), 0.0, false),
         ("far, past 1.55", v(10.0, 0.0), v(1.56, 0.0), 0.0, true),

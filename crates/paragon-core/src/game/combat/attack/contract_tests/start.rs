@@ -48,6 +48,12 @@ fn an_attacks_start_writes_its_target_as_the_attack_target() {
             },
         );
         w.start_next(me, &crate::game::NoTables);
+        // The target and both steps must be visible as soon as the command becomes current.
+        assert_eq!(
+            w.orders(me).unwrap().sub_actions.entries().len(),
+            if written { 2 } else { 0 },
+            "{case}"
+        );
         let expected = written.then_some(foe);
         assert_eq!(w.creature_data(me).combat.attack_target(), expected, "{case}");
     }
@@ -93,7 +99,7 @@ fn an_attacks_start_adds_its_approach_to_the_target() {
             },
             id(target),
         );
-        let step = start_with(&w, &KIT, from, at, &CommandData::default());
+        let step = start_with(&mut w, &KIT, from, at, &CommandData::default());
         assert_eq!(step.is_some(), starts, "{case}");
         if let Some((order, _)) = step {
             assert_eq!(order.target, at, "{case}");
@@ -141,7 +147,7 @@ fn a_ranged_weapon_is_a_humanoids_main_hand_bow_or_staff() {
     let foe = armed(&mut w, area, WIDE, None);
     for (item, ranged_approach) in [(Some(BOW), true), (Some(SWORD), false), (None, false)] {
         let c = armed(&mut w, area, HUMAN, item);
-        let order = start_with(&w, &KIT, c, foe, &CommandData::default()).unwrap().0;
+        let order = start_with(&mut w, &KIT, c, foe, &CommandData::default()).unwrap().0;
         assert_eq!(order.ranged.is_some(), ranged_approach, "{item:?}");
     }
 }
@@ -161,7 +167,7 @@ fn a_ranged_attacks_range_is_the_weapons_capped_at_60() {
         let (mut w, area) = world();
         let foe = armed(&mut w, area, WIDE, None);
         let c = armed(&mut w, area, HUMAN, Some(item));
-        let order = start_with(&w, &Kit { range }, c, foe, &CommandData::default())
+        let order = start_with(&mut w, &Kit { range }, c, foe, &CommandData::default())
             .unwrap()
             .0;
         assert_eq!(order.ranged, Some(expected), "{case}");
@@ -188,7 +194,7 @@ fn an_attacks_approach_takes_its_spaces_at_the_start() {
         let foe = armed(&mut w, area, WIDE, None);
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::X);
         let target = if creature_target { foe } else { chest };
-        let (order, _) = start_with(&w, &KIT, me, target, &CommandData::default()).unwrap();
+        let (order, _) = start_with(&mut w, &KIT, me, target, &CommandData::default()).unwrap();
         assert!((order.spaces - expected).abs() < TOLERANCE, "{case}: {}", order.spaces);
         // An appearance changed under the command changes nothing taken.
         for c in [me, foe] {
@@ -212,9 +218,13 @@ fn an_attacks_approach_times_out_at_the_commands_float_5() {
     };
     for item in [BOW, SWORD] {
         let c = armed(&mut w, area, HUMAN, Some(item));
-        assert_eq!(start_with(&w, &KIT, c, foe, &timed).unwrap().1, Some(TIMEOUT), "{item}");
         assert_eq!(
-            start_with(&w, &KIT, c, foe, &CommandData::default()).unwrap().1,
+            start_with(&mut w, &KIT, c, foe, &timed).unwrap().1,
+            Some(TIMEOUT),
+            "{item}"
+        );
+        assert_eq!(
+            start_with(&mut w, &KIT, c, foe, &CommandData::default()).unwrap().1,
             None,
             "{item}"
         );

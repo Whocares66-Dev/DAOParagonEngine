@@ -11,7 +11,6 @@ use crate::world::World;
 use crate::world::objects::placeable::Placeable;
 use crate::world::objects::placeable::placeable_action_result;
 use crate::world::objects::placeable::set_placeable_state;
-use crate::world::objects::placeable::set_trap_detected;
 use crate::world::objects::placeables::object_field_word;
 use crate::world::objects::script_commands;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
@@ -76,7 +75,7 @@ impl Functions<'_> {
         }
         match (command, key) {
             (SET_PLACEABLE_STATE, _) => set_placeable_state(&mut self.game, o, v),
-            (SET_TRAP_DETECTED, _) => set_trap_detected(&mut self.game, o, v),
+            (SET_TRAP_DETECTED, _) => self.game.world.for_script_set_trap_detected(o, v, false),
             (_, Some(crate::world::objects::script_commands::HEALTH_PATH)) => {
                 script_commands::set_health(&mut self.game, o, v);
             }

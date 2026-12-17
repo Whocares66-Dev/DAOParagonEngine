@@ -246,7 +246,7 @@ fn each_place_reached_runs_its_event_at_once_in_order() {
     for (i, event) in run.iter().enumerate() {
         assert_eq!(
             (event.creator, event.target, event.data.ints().to_vec()),
-            (42, 42, vec![i as i32, 3])
+            (42, crate::scripting::value::OBJECT_INVALID, vec![i as i32, 3])
         );
     }
 }
@@ -585,7 +585,8 @@ fn a_walk_is_saved_as_its_sub_action() {
         (walk.radius, walk.goal)
     );
     assert_eq!(saved.data.vectors()[PLACES_FIRST_VECTOR..], walk.places[..]);
-    let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, saved.data.flags());
+    let saved = saved.for_save();
+    let flags = saved.data.flags();
     assert_eq!(flags[0], 0, "set up again on a load");
 }
 

@@ -4,6 +4,7 @@ use super::Ground;
 use super::walking::WALK_MASK;
 use bevy::prelude::*;
 use paragon_assets::Hit;
+use paragon_core::game::combat::attack::line_of_sight as sight;
 use paragon_core::input::pick::SELECTION;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
@@ -13,7 +14,7 @@ use paragon_core::world::placement::Controller;
 /// 0x0067D038 leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
 pub(super) const SAFE_FLAG_MASK: u32 = 0x0201_1124;
 /// The mask of the eye-to-eye ray: placeables and static geometry.
-pub const SIGHT_MASK: u32 = 0x24;
+pub const SIGHT_MASK: u32 = sight::CREATURE_SIGHT_MASK;
 /// The cursor's ray (`GameModeExplore::CastCursorRay` 0x0070B590): `World::Raycast` (0x006497A0) with mask 0x2607 and
 /// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
@@ -235,32 +236,44 @@ impl Ground {
     /// shapes under [`SAFE_FLAG_MASK`] (0x0067D038) blocks it. The mover's own controller, the one hit that passes
     /// (0x0067D0C9), is in no mask that leaves creatures out.
     pub fn segment_clear_except_creatures(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        let lift = |[x, y, z]: [f32; 3]| [x, y, z + paragon_core::world::placement::RAY_LIFT];
-        // The ray's origin is the function's second point and its end the first (0x0067D091..0x0067D09F).
-        self.first_cast(lift(to), lift(from), SAFE_FLAG_MASK).is_none()
+        paragon_core::world::placement::segment_clear_except_mover(
+            CoreVec3::from_array(from),
+            CoreVec3::from_array(to),
+            None,
+            |origin, end| {
+                self.first_cast(origin.to_array(), end.to_array(), SAFE_FLAG_MASK)
+                    .map(|hit| hit.distance)
+            },
+        )
     }
 
-    /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
-    /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides, as
-    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes`] says, with no object ignored
-    /// (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None: seen (0x0067C4AB). Creatures are outside the mask.
+    /// Script sight ignores no object (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1).
     pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
+        self.sight(from, to, SIGHT_MASK, sight::NO_IGNORE, None)
+    }
+
+    /// Combat casts the raised ray with the target ignored. A blocker close enough to the
+    /// unraised end also passes the test.
+    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
+        self.sight(from, to, mask, ignore, Some(CoreVec3::from_array(end)))
+    }
+
+    /// `CCArea::LineOfSight` (0x0067C3F0) uses only the closest hit. A clear ray passes
+    /// (0x0067C4AB). GetActorObjectId returns OBJECT_INVALID when no owner is known.
+    fn sight(&self, from: [f32; 3], to: [f32; 3], mask: u32, ignore: u32, end: Option<CoreVec3>) -> bool {
+        let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
         };
-        self.sight_passes(&hit, paragon_core::scripting::value::OBJECT_INVALID)
-    }
-
-    /// Part of `CCArea::LineOfSight` (0x0067C3F0): what its hit does to the sight, the hit's object id its placeable's
-    /// owner, else `OBJECT_INVALID` (`GetActorObjectId` 0x0081C970; a level actor record's first word is always -1).
-    fn sight_passes(&self, hit: &Hit, ignore: u32) -> bool {
-        let owner = self.owner_of(hit);
-        paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes(
-            hit.bits0 & 0x4 != 0,
+        let owner = self.owner_of(&hit);
+        let passes = sight::line_of_sight_passes(
+            hit.bits0 & sight::PLACEABLE_SIGHT_MASK != 0,
             owner.map_or(paragon_core::scripting::value::OBJECT_INVALID, |(id, _)| id),
             owner.map(|(_, blocks)| blocks),
             ignore,
-        )
+        );
+        end.map_or(passes, |end| {
+            sight::line_of_sight_raised(passes, CoreVec3::from_array(hit.point), end)
+        })
     }
 
     /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose
@@ -365,11 +378,8 @@ impl Ground {
         paragon_core::input::pick::raycast(met, CURSOR_HITS, true, |(hit, owner)| (*owner, hit.bits0))
     }
 
-    /// The scene's half of `World::RaycastObjectIds` (0x00648FC0 over `RaycastAllSegment`, slot 0x18): each object
-    /// whose shape the segment meets under `mask`, with how far along it (`Hit::distance`) and the object's id, one for
-    /// each object (the id appended only where `VectorIndexOf` does not find it, 0x00648FC0); level shapes carry no id
-    /// and give none. The scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the
-    /// host's other half (input/controls.rs `CreatureShapes`).
+    /// Placeable shape hits for the projectile host, with their distance for merging with creature hits.
+    /// The core sweep filters repeated owners across all shapes and all three rays in one pass.
     pub fn object_ids(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Vec<(f32, u32)> {
         if !raycast_all_segment_casts(from, to) {
             return Vec::new();
@@ -383,7 +393,7 @@ impl Ground {
         let mut out = Vec::new();
         for hit in c.cast_all(from, to, mask, usize::MAX) {
             let owner = hit.prop.and_then(|p| props.get(&p)).map(|prop| prop.owner);
-            if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
+            if let Some(owner) = owner {
                 out.push((hit.distance, owner));
             }
         }
@@ -416,22 +426,6 @@ impl Ground {
                 (hit, owner)
             })
             .collect()
-    }
-
-    /// `Combat::LineOfSight`'s ray (0x0067C750 over `CCArea::LineOfSightRaised` 0x0067C610 and `CCArea::LineOfSight`
-    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask
-    /// `paragon_core::game::combat::attack::line_of_sight::SightRay`'s): the closest hit under `mask` (0x24 at a
-    /// creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a
-    /// placeable that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1
-    /// m of `end` (the target's unraised point,
-    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised`]). Clear with no hit.
-    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
-        let Some(hit) = self.first_cast(from, to, mask) else {
-            return true;
-        };
-        let passes = self.sight_passes(&hit, ignore);
-        let point = CoreVec3::from_array;
-        paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised(passes, point(hit.point), point(end))
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each

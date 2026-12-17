@@ -195,9 +195,21 @@ pub fn forced_unavailable_levels(lod: i32) -> u8 {
     (!1u32.wrapping_shl(lod as u32) & u32::from(MODEL_LEVELS)) as u8
 }
 
-/// The level `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) leaves a model holder drawing.
-pub fn force_model_level(lod: i32) -> usize {
-    lod_of_band_unavailable(Some(lod), forced_unavailable_levels(lod))
+/// A bound creature retains the holder mask for subsequent band changes. A standalone
+/// figure draws the selected level directly.
+pub struct ForcedModelLevel {
+    pub unavailable: u8,
+    pub level: usize,
+}
+
+/// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) sets the unavailable mask
+/// (0x00A5CAE0), then asks slot 0x44 (0x00A5D5D0) for the actor's lod as a band.
+pub fn force_model_level(lod: i32) -> ForcedModelLevel {
+    let unavailable = forced_unavailable_levels(lod);
+    ForcedModelLevel {
+        unavailable,
+        level: lod_of_band_unavailable(Some(lod), unavailable),
+    }
 }
 
 /// `AnimBase::LodLevelFromBand` (slot 0x44, 0x00A5D5D0): the level a model holder takes for a band with its unavailable
@@ -233,10 +245,10 @@ mod tests {
     /// none free and the choice keeps the band it was asked with (0x00A5D606), 1.
     #[test]
     fn actor_bind_0x007e36b0_forces_its_model_to_the_actors_level() {
-        assert_eq!(force_model_level(0), 0);
-        assert_eq!(force_model_level(2), 2);
-        assert_eq!(force_model_level(3), 3);
-        assert_eq!(force_model_level(1), 1);
+        assert_eq!(force_model_level(0).level, 0);
+        assert_eq!(force_model_level(2).level, 2);
+        assert_eq!(force_model_level(3).level, 3);
+        assert_eq!(force_model_level(1).level, 1);
     }
 
     /// Through `CreateModelNode` (0x005275C0): its retry with the extension asks the same blueprint again, so a crust

@@ -45,7 +45,7 @@ enum Shape {
 pub const BLEND_IMMEDIATE: f32 = -1.0;
 
 /// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
-const SMOOTHSTEP_THREE: f64 = 3.0;
+const SMOOTHSTEP_THREE: f32 = 3.0;
 
 impl WeightTween {
     /// The weight a node has at its entry's making.
@@ -152,13 +152,8 @@ impl WeightTween {
                 if u >= 1.0 {
                     self.set_immediate(self.target);
                 } else if u > 0.0 || u.is_nan() {
-                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u, worked in double and stored as a float.
-                    let u = if eased {
-                        let wide = f64::from(u);
-                        (wide * wide * (SMOOTHSTEP_THREE - 2.0 * wide)) as f32
-                    } else {
-                        u
-                    };
+                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u.
+                    let u = if eased { u * u * (SMOOTHSTEP_THREE - 2.0 * u) } else { u };
                     // 0x0081546D: (1 - u) start + u target.
                     self.weight = (1.0 - u) * start + self.target * u;
                 }

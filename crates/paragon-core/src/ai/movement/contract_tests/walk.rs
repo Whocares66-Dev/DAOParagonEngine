@@ -478,7 +478,17 @@ fn the_away_goal_is_the_first_free_candidate_the_straight_walk_reaches() {
     let ahead = Vec2::new(4.0, 0.0);
     let barred = |p: Vec2| p.distance(ahead) > 0.01;
     let flee = |direct: &dyn Fn(Vec2) -> bool| {
-        crate::game::approach::away_goal::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, direct)
+        crate::game::approach::away_goal::choose_away_goal(
+            mover,
+            target,
+            4.0,
+            0.5,
+            &mut |n| n / 2,
+            &|_, _| true,
+            direct,
+            &|_| 0.0,
+        )
+        .map(Vec3::xy)
     };
     let goal = flee(&barred).expect("a candidate the straight walk reaches");
     assert!(barred(goal), "the first candidate, free, is barred: {goal:?}");

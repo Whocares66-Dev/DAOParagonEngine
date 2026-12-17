@@ -1,24 +1,14 @@
 use super::markers::{CAMERA_RANGE, PLACEABLE_RANGE};
 use super::messages::{AMBIENT_DURATION, HIT_SECONDS, MESSAGE_EXTRA, MESSAGES_PER_OWNER, WHITE};
-use super::scene::{ABOVE, SIGHT_MASK, creature_arrow};
+use super::scene::{ABOVE, SIGHT_MASK};
 use super::*;
 use crate::game::cast::SubActionProgress;
-use crate::gui::floaty_stats::{ARROW_OTHER, ARROW_PARTY, arrow_kind_and_shows, distance_scale, near_alpha};
+use crate::gui::floaty_stats::{ARROW_OTHER, ARROW_PARTY, distance_scale, near_alpha};
 use crate::gui::tree::Tree;
 use crate::gui::{FloatyRequest, GameMode};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
-
-const MODES: [GameMode; 7] = [
-    GameMode::Invalid,
-    GameMode::Explore,
-    GameMode::Combat,
-    GameMode::Dead,
-    GameMode::Gui,
-    GameMode::Dialog,
-    GameMode::Cutscene,
-];
 
 /// A scene: every owner at its id's x on a 1000-pixel line, 10 m away, on screen, alive.
 struct Still {
@@ -41,7 +31,7 @@ impl Scene for Still {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, _owner: u32) -> Stats {
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
         Stats {
             flags: 3,
             name: "Genlock".into(),
@@ -49,6 +39,7 @@ impl Scene for Still {
             total: 50,
             rank: 2,
         }
+        .if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         Some((1, true, (-5, 300)))
@@ -77,7 +68,7 @@ impl Scripted {
         let still = Still { shows };
         Self {
             camera: true,
-            stats: std::cell::RefCell::new(still.stats(0)),
+            stats: std::cell::RefCell::new(still.stats_if_changed(0, [0; 4]).unwrap()),
             arrow: std::cell::Cell::new(still.arrow(0)),
             progress: std::cell::Cell::new(still.progress(0)),
             still,
@@ -143,8 +134,8 @@ impl Scene for Scripted {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, _owner: u32) -> Stats {
-        self.stats.borrow().clone()
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        self.stats.borrow().clone().if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         self.arrow.get()
@@ -1244,39 +1235,16 @@ fn offscreen_indicator_floaty_update_0x00765210_an_untimed_arrow_is_not_counted(
 /// which the exe would not have, does not show.
 #[test]
 fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
-    let mut w = crate::world::World::default();
-    let c = area_creatures(&mut w, 1)[0];
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.1,
-        0.1,
-    );
-    assert!(!w.model_state(c).unwrap().scene.shown());
-    for party in [false, true] {
-        for mode in MODES {
-            for tactical in [false, true] {
-                assert_eq!(
-                    creature_arrow(w.place(c).unwrap(), Some(1), party, mode, tactical),
-                    arrow_kind_and_shows(party, mode, tactical),
-                    "{party} {mode:?} {tactical}"
-                );
-            }
-        }
-    }
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(1), false, GameMode::Combat, false),
-        (ARROW_OTHER, true)
-    );
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(1), true, GameMode::Combat, true),
-        (ARROW_PARTY, true)
-    );
-    assert_eq!(
-        creature_arrow(w.place(c).unwrap(), Some(2), false, GameMode::Combat, false),
-        (ARROW_OTHER, false)
-    );
+    let (mut h, ids) = host(1);
+    let c = ids[0];
+    h.w.ask_and_take(GameMode::Combat, true);
+    show(&mut h.w, c, false);
+    assert!(!h.w.model_state(c).unwrap().scene.shown());
+    let (kind, shows, _) = FrameScene(&h).arrow(c).unwrap();
+    assert_eq!((kind, shows), (ARROW_OTHER, true));
+    h.w.place_mut(c).unwrap().area = 2;
+    let (kind, shows, _) = FrameScene(&h).arrow(c).unwrap();
+    assert_eq!((kind, shows), (ARROW_OTHER, false));
 }
 
 /// 0x00765259: an owner that is not a creature gets nothing: a shown arrow is not hidden and nothing is sent.
@@ -1690,10 +1658,12 @@ fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
 }
 
 /// 0x006A52C0: a plate the creature has goes when it becomes inactive or has a deactivation pending (0x006A52F0),
-/// dies (0x006A530D) or is no longer seen by the party (slot 0x1A0, 0x006A5355), though it is still hovered.
+/// dies (0x006A530D), loses pickability or glow, or is no longer seen by the party (slot 0x1A0, 0x006A5355).
 #[test]
 fn update_interaction_marker_0x006a52c0_a_failed_test_destroys_the_plate() {
-    let fails: [fn(&mut Host, u32); 4] = [
+    let fails: [fn(&mut Host, u32); 6] = [
+        |h, c| h.w.creature_data_mut(c).concealment.stealth_mode = 1,
+        |h, c| h.w.model_state_mut(c).unwrap().shown_in_room = false,
         |h, c| h.w.activity_mut(c).unwrap().active = false,
         |h, c| h.w.activity_mut(c).unwrap().deactivating = true,
         |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
@@ -2245,8 +2215,6 @@ struct Host {
     rooms: HashMap<u32, i32>,
     heights: HashMap<i32, f32>,
     name_reads: std::cell::Cell<usize>,
-    /// The objects whose slot 0x19C (`CanGlow`) answers false; every other answers true.
-    unlit: Vec<u32>,
     /// The places `IsObjectOnScreen` refuses; every other is on the screen.
     off_screen: Vec<Vec3>,
     /// The rooms' states (+0x100) the test gives; a room without one has none.
@@ -2273,12 +2241,12 @@ impl Frame for Host {
     fn tactical(&self) -> bool {
         false
     }
-    fn name(&self, owner: u32) -> String {
+    fn name(&self, owner: &crate::world::state::object::Object) -> String {
         self.name_reads.set(self.name_reads.get() + 1);
-        format!("name {owner}")
+        format!("name {}", owner.id)
     }
-    fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)> {
-        Some((at.x, at.y, true))
+    fn project(&self, at: Vec3, indicator: bool) -> Option<(f32, f32, bool)> {
+        Some((at.x, if indicator { at.z } else { at.y }, true))
     }
     fn distance(&self, _at: Vec3) -> f32 {
         10.0
@@ -2286,14 +2254,8 @@ impl Frame for Host {
     fn on_screen(&self, at: Vec3) -> bool {
         !self.off_screen.contains(&at)
     }
-    fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32) {
-        (at.x as i32, at.z as i32)
-    }
     fn eye(&self) -> Vec3 {
         Vec3::ZERO
-    }
-    fn can_glow(&self, id: u32) -> bool {
-        !self.unlit.contains(&id)
     }
     fn room_level(&self) -> bool {
         self.room_level
@@ -2319,6 +2281,7 @@ fn host(n: usize) -> (Host, Vec<u32>) {
     let ids = area_creatures(&mut h.w, n);
     for &id in &ids {
         show(&mut h.w, id, true);
+        h.w.model_state_mut(id).unwrap().shown_in_room = true;
     }
     (h, ids)
 }
@@ -2416,6 +2379,7 @@ fn near_focus_placeable() -> (Host, u32) {
     let area = h.w.place(hero).unwrap().area;
     let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
     show(&mut h.w, p, true);
+    h.w.model_state_mut(p).unwrap().shown_in_room = true;
     (h, p)
 }
 
@@ -2624,6 +2588,7 @@ fn placeable_host() -> (Host, u32, u32, u32) {
     let (mut h, ids) = host(2);
     let p = h.w.add(ObjectType::Placeable, "chest", "", 1, Vec3::ZERO);
     show(&mut h.w, p, true);
+    h.w.model_state_mut(p).unwrap().shown_in_room = true;
     (h, p, ids[0], ids[1])
 }
 
@@ -2801,7 +2766,9 @@ fn update_interaction_marker_0x0074ca80_reads_the_byte_update_highlighted_object
 fn update_interaction_marker_0x0074ca80_a_placeable_failing_a_test_has_none() {
     // (case, the highlight key, what makes the test fail)
     let fails: [(&str, bool, fn(&mut Host, u32)); 7] = [
-        ("cannot glow", true, |h, p| h.unlit = vec![p]),
+        ("cannot glow", true, |h, p| {
+            h.w.model_state_mut(p).unwrap().shown_in_room = false;
+        }),
         ("out of camera range", false, |h, _| h.room_level = true),
         ("not interactive", false, |h, p| {
             h.w.standing_mut(p).unwrap().interaction.interactive = false;
@@ -2929,8 +2896,8 @@ impl Scene for Sight {
         self.asked.borrow_mut().push(owner);
         self.sight.get()
     }
-    fn stats(&self, _owner: u32) -> Stats {
-        Stats::default()
+    fn stats_if_changed(&self, _owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        Stats::default().if_changed(sent)
     }
     fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
         None
@@ -3270,7 +3237,10 @@ fn update_0x00765210_the_arrow_points_at_the_creatures_height() {
     assert_eq!(kind, ARROW_PARTY);
     assert_eq!(z, 2);
     assert_eq!(scene.arrow(u32::MAX), None, "no such owner");
-    assert_eq!(scene.stats(ids[0]).name, format!("name {}", ids[0]));
+    assert_eq!(
+        scene.stats_if_changed(ids[0], [0; 4]).unwrap().name,
+        format!("name {}", ids[0])
+    );
 }
 
 #[test]
@@ -3331,7 +3301,7 @@ fn get_0x00523880_the_one_layer_starts_empty_and_is_shared() {
     }
     {
         let mut layer = FloatyLayer::default();
-        assert_eq!(layer.stats_owners().count(), 0);
+        assert!(layer.stats.is_empty());
         assert!(layer.pass(0.1, &Scripted::plate(true)).is_empty(), "nothing queued");
         assert_eq!(layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None), Some(1));
     }
@@ -3511,8 +3481,8 @@ impl Scene for Origin {
     fn mode_shows(&self) -> bool {
         true
     }
-    fn stats(&self, owner: u32) -> Stats {
-        Still { shows: true }.stats(owner)
+    fn stats_if_changed(&self, owner: u32, sent: [i32; 4]) -> Option<Stats> {
+        Still { shows: true }.stats_if_changed(owner, sent)
     }
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
         Still { shows: true }.arrow(owner)

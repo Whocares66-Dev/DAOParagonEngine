@@ -12,7 +12,7 @@ pub struct Sound {
 /// A model a row takes at a size.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SizedModel {
-    /// `ModelNameN` trimmed of spaces and tabs, as the engine loads it, without `.mmh`.
+    /// `ModelNameN` without `.mmh`. The loader trims the chosen slot only.
     pub model: String,
     /// `SizeN`.
     pub size: f32,
@@ -49,13 +49,16 @@ pub fn row_of(effects: &m2da::Merged, id: i32) -> Option<Row> {
     let row = effects.find_row(id)?;
     let number = |column: &str| cell_number(effects, row, column);
     let text = |column: &str| cell_text(effects, row, column);
-    let mut out = Row {
+    Some(Row {
         id,
         label: text("Label"),
         kind: text("Type"),
         fixed_orientation: number("FixedOrientation") != 0.0,
         align_to_ground: number("AlignToGround") != 0.0,
-        sizes: Vec::new(),
+        sizes: model_slots(|model, size| (text(model), number(size) as f32))
+            .into_iter()
+            .map(|(model, size)| SizedModel { model, size })
+            .collect(),
         tree: text("BlendTreeName"),
         crust: number("CrustEffect") != 0.0,
         impact: sound_of(effects, row, ["SoundImpact", "SoundImpactVolume", "SoundImpactPitch"]),
@@ -74,26 +77,29 @@ pub fn row_of(effects: &m2da::Merged, id: i32) -> Option<Row> {
         pause_animate: number("PauseAnimate") != 0.0,
         priority: number("Priority") as i64,
         show_in_paper_doll: number("ShowInPaperDoll") != 0.0,
-    };
-    for (model_col, size_col) in [
+    })
+}
+
+/// VisualEffectEntry::LoadRow (0x007E9E00) only loads more slots when Size1 is positive.
+/// LoadFromRow (0x007EA550) counts nonempty slots before trimming the chosen name, so a name
+/// made only of spaces and tabs can still be followed by a valid larger model.
+pub fn model_slots(mut read: impl FnMut(&str, &str) -> (String, f32)) -> Vec<(String, f32)> {
+    let mut slots = Vec::new();
+    for (model, size) in [
         ("ModelName1", "Size1"),
         ("ModelName2", "Size2"),
         ("ModelName3", "Size3"),
     ] {
-        let mut name = text(model_col);
-        let start = name.len() - name.trim_start_matches([' ', '\t']).len();
-        let end = name.trim_end_matches([' ', '\t']).len();
-        if start >= end || out.sizes.first().is_some_and(|model| model.size <= 0.0) {
+        let slot = read(model, size);
+        if slot.0.is_empty() {
             break;
         }
-        name.truncate(end);
-        name.drain(..start);
-        out.sizes.push(SizedModel {
-            model: name,
-            size: number(size_col) as f32,
-        });
+        slots.push(slot);
+        if slots.len() == 1 && slots[0].1 <= 0.0 {
+            break;
+        }
     }
-    Some(out)
+    slots
 }
 
 fn cell_text(table: &m2da::Merged, row: usize, column: &str) -> String {

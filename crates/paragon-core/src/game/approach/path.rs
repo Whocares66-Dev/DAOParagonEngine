@@ -20,16 +20,12 @@ pub(super) const REPATH_EPSILON: f32 = 1e-6;
 /// beyond, a move of more than 1.55 m. So a walker near its goal re-goals on every update its target moves, and far off
 /// once each 1.55 m.
 ///
-/// The exe's arithmetic: the differences are floats (`SUBPS`), their squares summed on the x87 and stored as a float,
-/// the root stored as a float, and `stop_left` taken off it as a float; the sum is kept in `f64` here, which rounds to
-/// the same float. A NaN distance moves nothing (`FCOM` unordered, `TEST AH, 0x41` at 0x007A5184).
+/// A NaN distance moves nothing (`FCOM` unordered, `TEST AH, 0x41` at 0x007A5184).
 pub(crate) fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> bool {
     let Some(sent) = sent else {
         return true;
     };
-    let (dx, dy) = (f64::from(here.x - sent.x), f64::from(here.y - sent.y));
-    let squared = (dx * dx + dy * dy) as f32;
-    let d = f64::from(squared).sqrt() as f32 - stop_left;
+    let d = (here - sent).length() - stop_left;
     if d.is_nan() || d <= REPATH_EPSILON {
         return false;
     }

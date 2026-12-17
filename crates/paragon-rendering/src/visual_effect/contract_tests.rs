@@ -208,13 +208,11 @@ fn an_effect_follows_its_owner_and_a_fixed_one_does_not_turn() {
         position: Vec3::new(4.0, 5.0, 0.5),
         orientation: Vec3::new(1.0, 0.0, 0.0),
     };
-    let effect = Place {
-        position: Vec3::ZERO,
-        orientation: UNTURNED,
-    };
-    assert_eq!(follow_owner(effect, owner, false), owner);
+    assert_eq!(follow_owner(owner, None, false), owner);
+    let item = follow_owner(owner, Some(Vec3::Z), false);
+    assert_eq!((item.position, item.orientation), (owner.position, Vec3::Z));
     assert_eq!(
-        follow_owner(effect, owner, true),
+        follow_owner(owner, Some(Vec3::Z), true),
         Place {
             position: owner.position,
             orientation: UNTURNED

@@ -692,8 +692,13 @@ fn finish_save_load_job(
         return;
     };
     // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
+    if let Err((code, message)) =
+        teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets)
+    {
+        fail(world, code, message);
+        return;
+    }
     let install = |world: &mut World| {
-        teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade, prepared.level_assets)?;
         let area = install_area(world, prepared.walk_grid, prepared.area_assets)?;
         area_contents::finish_arrival(world, area);
         finish_save_load(world, name, cosave_path)
@@ -809,40 +814,6 @@ fn area_teardown_and_level(
     Some(prepared.walk_grid)
 }
 
-/// Part of `GameModeLoading::PlaceParty` (0x006C73C0): its `GetSafeLocation(position, 20, path, 1, &safe, 1, 0, 0)`
-/// (0x006C7664) about a member's slot, over the shown walk grid and the area's scene; the point it writes, found or
-/// where it stopped.
-///
-/// Not the exe's: where the search writes nothing the exe keeps the slot's point, at the waypoint's height
-/// (0x006C766B), and its physics controller grounds the creature at its first move after the load (PhysX's
-/// character controller, which Paragon does not run for a creature standing still). Paragon takes the ground under
-/// the slot instead, so a follower whose slot lies on a slope off the walk grid does not stand inside the slope
-/// (`dalish_camp_arrival_keeps_the_uphill_follower_on_the_ground`, `6eabee68e`).
-fn arrival_spot(
-    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
-    ground: Option<&crate::movement::ground::Ground>,
-    spot: paragon_core::math::Vec3,
-    probe: &paragon_core::world::placement::SafeProbe,
-) -> Option<paragon_core::math::Vec3> {
-    use paragon_core::ai::pathfinding::placement::{ARRIVAL_REACH, SafeLocationAsk};
-    use paragon_core::world::placement::SafeSearch;
-
-    let ask = SafeLocationAsk {
-        min_radius: 0.0,
-        max_radius: ARRIVAL_REACH,
-        reachable: true,
-        snap: true,
-    };
-    let scene = crate::movement::walkgrid::SceneOf(ground);
-    match grid.get_safe_location(Some(&scene), spot, ask, probe) {
-        SafeSearch::Found(point) | SafeSearch::Stopped(point) => Some(point),
-        SafeSearch::Nothing => {
-            let height = ground?.ground_height(spot.to_array())?.point[2];
-            Some(spot.xy().extend(height))
-        }
-    }
-}
-
 /// For a campaign that starts directly in its `.cif` entry area without a waypoint tag (e.g. `dao_prc_lel`,
 /// `dao_prc_drk`), resolve the arrival point and facing from the `.cif`'s entry position/orientation.
 fn campaign_entry_start(rules: &paragon_core::world::World, tag: &str, waypoint: &str) -> Option<(Vec3, Quat)> {
@@ -902,13 +873,9 @@ fn area_spawn_hero_and_place_party(
         ahead: (turn * Vec3::Y).core(),
         facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
     };
-    let mut safe = |rules: &paragon_core::world::World, member: u32, spot: paragon_core::math::Vec3| {
-        let grid = crate::movement::walk::shown_grid_in(rules.ecs())?;
-        // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
-        // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
-        // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
-        let probe = paragon_core::world::placement::safe_probe(rules, tables, member, false);
-        arrival_spot(grid, ground.as_ref(), spot, &probe)
+    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+    let mut safe = |rules: &paragon_core::world::World, member, spot| {
+        paragon_core::world::transition::arrival_spot(rules, tables, area, member, spot, &scene)
     };
     let played = area_contents::party_arrives(world, area, PartyPlacing::Arrival(arrival, &mut safe));
     let rules = rules::rules_mut(world);

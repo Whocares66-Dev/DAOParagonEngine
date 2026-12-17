@@ -50,6 +50,43 @@ fn a_creatures_twitch_pass_takes_the_roll_its_command_end_owes_it() {
     );
 }
 
+/// GetCurrentCommandType (0x0073C600) reads the current action, not the queue. While the creature is
+/// still paused an order waiting for its first step does not stop the countdown (0x006AB738).
+#[test]
+fn an_idle_twitch_follows_an_order_that_has_not_started() {
+    use crate::scripting::world_pass::PassCreature;
+    use paragon_core::game::commands::PLAY_ANIMATION;
+    let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+    app.insert_resource(PassCreature {
+        id,
+        entity: Some(drawing),
+        ..default()
+    })
+    .init_resource::<Time>()
+    .add_systems(Update, idle_twitch);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(20));
+    let w = rules::rules_mut(app.world_mut());
+    w.activity_mut(id).unwrap().ai_level.level = 2;
+    w.insert_twitch_countdown(id, 20);
+    w.add_command(
+        id,
+        CommandData {
+            kind: WAIT,
+            ..default()
+        },
+    );
+    rules::with_tables(app.world_mut(), |game| {
+        paragon_core::animation::play::played(game.world, game.tables, id, 1, 1.0, -1.0, true);
+    });
+    app.update();
+    let w = rules::rules(app.world());
+    let queue = &w.orders(id).unwrap().commands;
+    assert_eq!(queue.iter().map(|c| c.kind).collect::<Vec<_>>(), [WAIT, PLAY_ANIMATION]);
+    assert!(queue[1].silent);
+}
+
 /// The statue byte a test's script sets in the next frame.
 #[derive(Resource, Default)]
 struct Asked(Option<bool>);
@@ -345,13 +382,14 @@ fn clip_sites_repeated_line_restarts_and_rebases_a_gesture() {
     let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
     app.add_message::<paragon_core::animation::play::RowPlay>()
         .add_message::<paragon_core::animation::play::Played>()
+        .init_resource::<crate::scripting::performer::play_rows::Shown>()
         .add_systems(Update, (play_rows, show_played).chain());
     let node = AnimationNodeIndex::new(2);
-    let row = 148;
+    let row = 152;
     app.world_mut()
         .get_mut::<Performer>(drawing)
         .unwrap()
-        .clips
+        .borrowed_clips
         .insert(row, (node, 1.0));
     app.world_mut().write_message(paragon_core::animation::play::RowPlay {
         object,
@@ -439,4 +477,50 @@ fn clip_sites_pooled_idle_rebases_an_unchanged_pause() {
         .root_motion
         .origin();
     assert_eq!(origin, Vec3::ZERO);
+}
+
+/// BuildModel (0x006BDC70) takes the next row exactly once, unless the saved body
+/// has already started its own animation.
+#[test]
+fn a_new_body_plays_its_next_row_without_overwriting_a_restored_pose() {
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    let (first, a) = creature(&mut app);
+    let (saved, b) = creature(&mut app);
+    for body in [first, saved] {
+        app.world_mut().entity_mut(body).insert(StartRow);
+        let object = app.world().get::<crate::scripting::Draws>(body).unwrap().0;
+        let mut rows = app
+            .world_mut()
+            .get_mut::<paragon_core::animation::playing::PlayingRows>(object)
+            .unwrap();
+        rows.set_next(802);
+        if body == saved {
+            rows.load_saved(3, None);
+        }
+    }
+    app.add_systems(Update, start_rows);
+    app.update();
+    app.update();
+    let w = rules::rules(app.world());
+    for (id, row) in [(a, 802), (b, 3)] {
+        let rows = w.playing_rows(id).unwrap();
+        assert_eq!((rows.current(), rows.plays()), (row, 1));
+    }
+}
+
+/// A drawing built after the world pass starts before binding, at time zero.
+/// CCObject::Play (0x0069B3D0) varies the pause speed with one CRT draw.
+#[test]
+fn a_spawned_creature_starts_its_pause_at_zero_with_the_play_speed() {
+    let (mut app, drawing, _) = crate::scripting::performer::tests_support::pose_app();
+    app.init_resource::<Shown>().init_resource::<LoopingRows>();
+    app.world_mut().entity_mut(drawing).insert(StartRow);
+    let mut expected = *rules::rules(app.world()).random();
+    let speed = 1.0 + ((expected.crt_rand() % 90) as f32 / 100.0 - 0.45);
+    start_drawn_bodies(app.world_mut()).unwrap();
+    let player = app.world().get::<AnimationPlayer>(drawing).unwrap();
+    let pause = player.animation(AnimationNodeIndex::new(1)).unwrap();
+    assert_eq!((pause.seek_time(), pause.speed()), (0.0, speed));
+    assert_eq!(*rules::rules(app.world()).random(), expected);
 }

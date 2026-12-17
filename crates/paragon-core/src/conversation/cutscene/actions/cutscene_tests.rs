@@ -374,20 +374,16 @@ fn apply_look_at_pitch_0x007de220_with_nothing_to_rise_keeps_the_turn() {
     assert_eq!(position, Vec3::new(0.0, 0.0, 0.0));
 }
 
-/// 0x007DE3AB..0x007DE3FD: `heightB - 1.75 + groundDeltaB` is worked wide and rounded to a float once (0x007DE3B9),
-/// not after each step; the vertical over the float horizontal is rounded to a float (0x007DE3F0) and its
-/// arctangent, worked wide, to a float (0x007DE3FD). A height of 0.1 and a ground delta of 1.65: as floats 0.1 -
-/// 1.75 rounds to -1.65 and the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by
-/// that over the 10 m.
+/// 0x007DE3AB..0x007DE3FD rounds 0.1 - 1.75 to -1.65, exactly cancelling the ground delta.
 #[test]
-fn apply_look_at_pitch_0x007de220_rounds_bs_rise_once_and_the_quotient_before_the_arctangent() {
+fn apply_look_at_pitch_0x007de220_rounds_the_height_difference_before_adding_ground_delta() {
     let places = PitchPlaces {
         ground_delta_b: 1.65,
         height_b: 0.1,
         ..pitch_places()
     };
     let (_, turn) = apply_look_at_pitch(Vec3::ZERO, Quat::IDENTITY, &places);
-    assert_eq!((turn.x, turn.w), (-1.117_587_1e-9, 1.0));
+    assert_eq!((turn.x, turn.w), (0.0, 1.0));
 }
 
 /// CutscenePlayer::ApplyHenchmanActions 0x007DF120, the first loop: the henchman's animations from the last down to

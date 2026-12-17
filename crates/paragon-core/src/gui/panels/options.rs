@@ -142,8 +142,8 @@ pub fn raise_options_changed(world: &mut World) {
     if world.get(module).is_none() {
         return;
     }
-    let event = options_changed::commit_options(module);
-    world.add_event_now(event.target, event);
+    let event = crate::scripting::events::EventData::from_creator(options_changed::KIND, module);
+    world.add_event_now(module, event);
 }
 
 /// The client options a script's getter or a rule reads at its call, each the engine's one options object's attribute
@@ -224,7 +224,8 @@ impl Options {
     /// save (`SaveToDragonAgeIni` 0x005E6280, called at 0x005E6B89, which applies the screen's choices), then
     /// `ApplyChangedOptions` (0x005E1370, called at 0x005E6B90) against the options as last kept, whose display part is
     /// [`Self::changed_display`] (the change it asks for is held for the app, [`Self::take_display_change`]), then
-    /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). Paragon's file's text is answered.
+    /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). The host calls
+    /// [`raise_options_changed`] after applying these values. Paragon's file's text is answered.
     pub fn commit_options_message(&mut self) -> String {
         self.apply_video_selections();
         let text = self.ini_text();

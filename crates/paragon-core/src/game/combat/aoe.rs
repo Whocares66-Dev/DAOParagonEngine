@@ -11,9 +11,7 @@ pub(crate) use lifecycle::{
 };
 pub use lifecycle::{carry_attached, read_fields, update_area_of_effect};
 mod regions;
-pub(crate) use regions::{
-    creatures_in, listed, move_linked_objects, owned_areas_of_effect, position_set, trigger_entered_or_exited,
-};
+pub(crate) use regions::{creatures_in, listed, move_linked_objects, owned_areas_of_effect, trigger_entered_or_exited};
 pub use regions::{
     creatures_moved, creatures_moved_subset, enter_regions, refresh_trigger_membership, regions_at, regions_found_again,
 };

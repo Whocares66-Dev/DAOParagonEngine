@@ -65,40 +65,20 @@ impl HeroMorphs {
         self.make_head(None);
     }
 
-    /// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's
-    /// [`paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph`] over the head the sliders made:
-    /// `run_queued` makes the head the sliders stand on where it is not made yet (the paperdoll's queued commands),
-    /// the made head's morph file is the paper model's head, and the save's morph field for the hero takes it. The
-    /// made head stays the figure's. True where a head was committed.
+    /// Bytes from the last slider composition, before the creation page saves the head.
     #[cfg(feature = "gui")]
-    pub fn commit_head_morph(
-        &mut self,
-        f: &mut paragon_core::scripting::commands::Functions<'_>,
-        paper_creature: bool,
-        run_queued: impl FnOnce(&mut Self),
-        hero: Option<u32>,
-    ) -> bool {
-        let mut saved = Vec::new();
-        let paper_head = || {
-            run_queued(self);
-            self.made_head.as_ref().map(|m| m.file.clone())
-        };
-        let committed = paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph(
-            &mut f.game,
-            paper_creature,
-            paper_head,
-            Some(&mut saved),
-            hero,
-        );
-        if committed {
-            self.embedded = (!saved.is_empty()).then(|| Arc::new((EMBEDDED_MORPH_NAME.to_owned(), saved)));
-        }
-        committed
+    pub(crate) fn made_head_file(&self) -> Option<Vec<u8>> {
+        self.made_head.as_ref().map(|head| head.file.clone())
     }
 
-    /// Keeps a morph file the save held for the hero, drawn as the game's morph resource of that name.
+    /// Loading a save replaces both the working head and the saved file.
     pub fn embed_morph(&mut self, bytes: Vec<u8>) {
         self.make_head(None);
+        self.set_saved_morph(bytes);
+    }
+
+    /// Replace just the save field, keeping the working head on the figure.
+    pub(crate) fn set_saved_morph(&mut self, bytes: Vec<u8>) {
         self.embedded = (!bytes.is_empty()).then(|| Arc::new((EMBEDDED_MORPH_NAME.to_owned(), bytes)));
     }
 

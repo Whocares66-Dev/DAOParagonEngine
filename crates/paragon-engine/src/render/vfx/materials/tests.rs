@@ -472,7 +472,8 @@ fn installed_aura_planes_and_arcane_shield_keep_their_native_blends() {
     let mut library = EffectLibrary::default();
     let (aura, ratio) = library.effect(&install, &definitions, &mut assets, 90088, 1.).unwrap();
     assert_eq!(ratio, 1.);
-    assert!(aura.row.model.eq_ignore_ascii_case("fxa_aura_p"));
+    let (model, _) = paragon_core::rendering::emitter::model_for_size(&aura.row.sizes, 1.).unwrap();
+    assert!(model.eq_ignore_ascii_case("fxa_aura_p"));
     assert_eq!(aura.meshes.len(), 2);
     assert!(
         aura.effect

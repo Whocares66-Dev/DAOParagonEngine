@@ -25,17 +25,19 @@ pub const DEFAULT_UI_REFERENCE_HEIGHT: f64 = 960.0;
 /// Original executable's `ResizeView` (0x005111B0) scale factor: `1.0` from 1024×768 up, and scaled down on smaller
 /// viewports so the stage stays at least 1024×768.
 pub fn legacy_view_scale(size: (u32, u32)) -> f64 {
-    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let s = if size.0 >= 1024 && size.1 >= 768 {
         1.0
     } else if size.0 as f32 / size.1.max(1) as f32 <= 1.333_333_4_f32 {
-        MIN_STAGE_WIDTH / w
+        MIN_STAGE_WIDTH as f32 / w
     } else {
-        MIN_STAGE_HEIGHT / h
+        MIN_STAGE_HEIGHT as f32 / h
     };
-    1.0 / s
+    f64::from(1.0 / s)
 }
 
+/// Automatic scaling and stage dimensions use Ruffle’s native f64 viewport units for drawing and hit testing.
+///
 /// Resolution-independent UI scale factor (`ViewportDimensions::scale_factor`) for a physical viewport `size` and user
 /// scale multiplier `user_scale` (default `1.0`).
 ///

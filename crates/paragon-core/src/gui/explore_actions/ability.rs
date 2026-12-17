@@ -58,7 +58,7 @@ pub fn use_ability(
     }
     let process = abi_base::process_with_event(f.tables, ability);
     if process != 0 {
-        let event = process_with_event::use_ability(process, creature, ability, item);
+        let event = process_with_event::use_ability(process, ability, item);
         crate::scripting::delivery::run_event_script(f, creature, event);
         return AbilityOrder::Event;
     }

@@ -10,6 +10,7 @@ mod appearance;
 mod clip_sounds;
 mod impacts;
 
+pub(super) use appearance::sound_size;
 pub use appearance::{Materials, set_sound_materials};
 pub use clip_sounds::{
     SCUFF_MARK, bodyfall, foley, footstep, placeable_sound, steps_take_new_instances, surface_of, vegetation,

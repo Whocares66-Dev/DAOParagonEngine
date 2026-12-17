@@ -1,4 +1,4 @@
-use super::frame::SteppedRecords;
+use super::frame::{Creature, SteppedRecords};
 use super::sync::sync_running;
 use crate::movement::ground::Ground;
 use crate::movement::walk::walk_system::{StepInput, step_and_snap, write_place};
@@ -210,6 +210,53 @@ pub(super) struct Placement<'w, 's> {
 }
 
 impl Placement<'_, '_> {
+    /// The common placement in CCCreature::ApplyRootMotion (0x006A3150). Both directions of sync alignment
+    /// change the destination, but MoveTo still measures the step from the root motion's origin along the path.
+    pub(super) fn place_motion(
+        &mut self,
+        c: &Creature,
+        mut walker: Option<Mut<'_, Walker>>,
+        tables: &dyn Data,
+        sweep: &mut Sweep,
+        dt: f32,
+        origin: CoreVec3,
+        goal: Vec3,
+        orientation: CoreVec3,
+    ) -> Vec3 {
+        let ground = self.ground.as_deref();
+        let at = c.at.translation;
+        let placed = if self.plain(c.object, c.held) {
+            if self.spawn_dead(c.object) {
+                if walker.is_some() {
+                    turn_walker(walker.as_mut(), orientation);
+                    self.write(c.held, None, orientation);
+                }
+                return at;
+            }
+            let placed = self.step_plain(c.object, c.held, at, goal);
+            Some(placed)
+        } else if let (Some(ground), Some(walker)) = (ground, walker.as_deref_mut()) {
+            let facing = walker.orientation;
+            walker.move_to(origin, at.core(), goal.core(), facing).map(|target| {
+                let step = Move {
+                    ground,
+                    tables,
+                    object: c.object,
+                    at,
+                    dt,
+                };
+                step.feet(self, sweep, walker, target.glam().truncate())
+            })
+        } else {
+            Some(goal)
+        };
+        turn_walker(walker.as_mut(), orientation);
+        self.write(c.held, placed, orientation);
+        let feet = placed.unwrap_or(at);
+        sweep.positions.insert(c.object, feet.core());
+        feet
+    }
+
     pub(super) fn write(&mut self, entity: Entity, position: Option<Vec3>, orientation: CoreVec3) {
         if let Ok(place) = self.places.get_mut(entity) {
             write_place(place, position, Some(orientation));

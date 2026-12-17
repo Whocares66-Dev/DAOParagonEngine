@@ -453,6 +453,7 @@ struct Step {
 fn an_objects_timer_steps_by_the_milliseconds_since_its_last_step() {
     #[rustfmt::skip]
     let rows = [
+        Step { name: "both stamp words zero are still unset", readings: &[(0, 0), (0, 200), (0, 250)], steps: &[0, 0, 50] },
         Step { name: "the first only stamps", readings: &[(10, 1_000), (10, 1_300)], steps: &[0, 300] },
         Step { name: "since the stamp, stamped again", readings: &[(10, 1_000), (10, 1_250), (10, 1_250), (10, 2_000)], steps: &[0, 250, 0, 750] },
         Step { name: "whole days drop out", readings: &[(10, 1_000), (12, 1_500), (13, 1_500)], steps: &[0, 500, 0] },

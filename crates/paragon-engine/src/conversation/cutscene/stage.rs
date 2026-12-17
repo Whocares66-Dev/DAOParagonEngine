@@ -73,33 +73,13 @@ impl StageView<'_> {
             .map(|k| self.order[k])
     }
 
-    /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and
-    /// place (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is
-    /// at its origin (the out vector is zeroed first). The sum is core's
-    /// [`paragon_core::conversation::cutscene::actor::set_stage_place`], as `ApplyLookAtPitch` makes it
-    /// (0x007DE2E3..0x007DE329).
+    /// `Actor::GetStagePlacePosition` (0x007D3600) reads the local place, zero where absent.
+    /// The camera asks core for its transformed coordinates and ground delta together.
     fn get_stage_place_position(&self, tag: &str) -> paragon_core::math::Vec3 {
-        paragon_core::conversation::cutscene::actor::set_stage_place(
-            self.stage_local_place(tag).core(),
-            self.stage.0.core(),
-            self.stage.1.core(),
-        )
-    }
-
-    /// The stage file's place of a tag, in the stage's frame; the origin where the stage lacks it.
-    fn stage_local_place(&self, tag: &str) -> Vec3 {
         self.file
-            .and_then(|f| f.place(tag))
-            .map_or(Vec3::ZERO, |p| Vec3::from_array(p.position))
-    }
-
-    /// `Action::GetGroundDelta` (0x007DC890), core's [`step::get_ground_delta`] over the area's ground (none meets
-    /// nothing).
-    fn get_ground_delta(&self, tag: &str) -> f32 {
-        let stage = (self.stage.0.core(), self.stage.1.core());
-        step::get_ground_delta(self.stage_local_place(tag).core(), stage, |p, range| {
-            self.ground.and_then(|g| g.cut_ground_height(p.to_array(), range))
-        })
+            .and_then(|file| file.place(tag))
+            .map_or(Vec3::ZERO, |place| Vec3::from_array(place.position))
+            .core()
     }
 
     /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at
@@ -122,22 +102,30 @@ impl StageView<'_> {
             self.jumped_to(tag, time)
                 .map(|a| paragon_core::conversation::cutscene::actor::get_height(self.heights.get(a).copied()))
         };
+        let stage = (self.stage.0.core(), self.stage.1.core());
+        let ground = |tag: &str| {
+            step::get_ground_delta(self.get_stage_place_position(tag), stage, |p, range| {
+                self.ground.and_then(|g| g.cut_ground_height(p.to_array(), range))
+            })
+        };
         match camera.looking_at_type {
             2 => {
                 let (a, b) = (camera.looking_from.as_str(), camera.looking_at_primary.as_str());
                 let (Some(height_b), Some(height_a)) = (height_of(b), height_of(a)) else {
                     return (position, orientation);
                 };
+                let (place_a, ground_delta_a) = ground(a);
+                let (place_b, ground_delta_b) = ground(b);
                 let (position, turn) = paragon_core::conversation::cutscene::actions::apply_look_at_pitch(
                     position.core(),
                     orientation.core(),
                     &paragon_core::conversation::cutscene::actions::PitchPlaces {
                         height_a,
-                        ground_delta_a: self.get_ground_delta(a),
-                        ground_delta_b: self.get_ground_delta(b),
+                        ground_delta_a,
+                        ground_delta_b,
                         height_b,
-                        place_a: self.get_stage_place_position(a),
-                        place_b: self.get_stage_place_position(b),
+                        place_a,
+                        place_b,
                     },
                 );
                 (position.glam(), turn.glam())
@@ -149,7 +137,7 @@ impl StageView<'_> {
                             &camera.looking_at_secondary,
                         ))
                         .map(|tag| paragon_core::conversation::cutscene::actions::LookPlace {
-                            ground_delta: self.get_ground_delta(tag),
+                            ground_delta: ground(tag).1,
                             actor_height: height_of(tag),
                         })
                         .collect();

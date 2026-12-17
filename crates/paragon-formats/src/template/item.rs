@@ -57,8 +57,14 @@ fields!(Item<'a> {
     tag: text("Tag") -> String;
     /// TemplateResRef. Taken only where present (`CCObject::ReadFields`).
     template_res_ref: resref("TemplateResRef") -> String;
-    /// Script. No read of it was found in the item's readers (its events go to `EventScript`).
-    script: resref("Script") -> String;
+    /// EventScript, the nonempty ResRef taken by `CCObject::ReadFields` (0x0069AAD0).
+    event_script: resref("EventScript") -> String;
+    /// StackSize. A new item starts with one.
+    stack_size: int("StackSize") -> i32;
+    /// Droppable, tested against 0.
+    droppable: byte("Droppable") -> u8;
+    /// Stealable, tested against 0.
+    stealable: byte("Stealable") -> u8;
     /// Icon, its extension cut at the last '.'. The exe takes "" and keeps the item's icon for an empty one
     /// (`CCItem::ReadFields`).
     icon: text("Icon") -> String;
@@ -100,6 +106,13 @@ fields!(Item<'a> {
 });
 
 impl<'a> Item<'a> {
+    /// The on-hit pair is read only for a PropertiesList, even an empty one.
+    pub fn has_properties_list(&self) -> bool {
+        self.0
+            .field("PropertiesList")
+            .is_some_and(|f| f.kind == gff3::Type::List as u32)
+    }
+
     /// PropertiesList, in the file's order.
     pub fn properties_list(&self) -> Vec<PropertyEntry<'a>> {
         self.0.list("PropertiesList").into_iter().map(PropertyEntry).collect()

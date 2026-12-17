@@ -76,8 +76,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
 pub(crate) fn script_from_template(install: &Index, file: &Template<'_>, kind: &str) -> TemplateScript {
     match kind {
         "utc" => creature_script(install, &file.creature()),
-        // An item's template carries a VarTable and nothing else of what the script world takes.
-        "uti" => TemplateScript::of_script(String::new(), locals_of(&file.item().var_table())),
+        "uti" => item_script(&file.item()),
         "utp" => placeable_script(&file.placeable()),
         "utm" => {
             // A store's template carries a script and a VarTable and nothing else of what the script world takes.
@@ -86,6 +85,10 @@ pub(crate) fn script_from_template(install: &Index, file: &Template<'_>, kind: &
         }
         _ => trigger_script(&file.trigger()),
     }
+}
+
+pub(crate) fn item_script(item: &paragon_formats::template::Item<'_>) -> TemplateScript {
+    TemplateScript::of_script(item.event_script().unwrap_or_default(), locals_of(&item.var_table()))
 }
 
 /// A VarTable's variables as the game's scripts read them (`ScriptVariableTable::ReadFromGff3` 0x00704240, read by

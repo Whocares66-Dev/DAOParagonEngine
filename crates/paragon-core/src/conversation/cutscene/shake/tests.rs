@@ -47,7 +47,7 @@ fn the_other_noises_agree_with_the_readers_transcription() {
 /// At x = 0 the cosine is 1 and the weight on the second value 0: the first value comes back whole. At x = 1 the
 /// angle is pi's float, whose cosine stored as a float is -1: the second value comes back. At x = 0.5 the weights
 /// are a half each (to what pi's float leaves): the mean. x is not clamped: past 1 the cosine goes on, back to the
-/// first value at 2 through the mean at 1.5. At 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
+/// first value at 2 through the mean at 1.5. At 0.5 the subtraction rounds the weight to exactly a half.
 #[test]
 fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
     for (x, want, slack) in [
@@ -65,8 +65,7 @@ fn the_interpolation_runs_from_the_first_value_to_the_second_and_on() {
         let got = cutscene_shake_cosine_interpolate(2.0, 4.0, x);
         assert!((got - 3.0).abs() < slack, "{x}: {got}");
     }
-    let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
-    assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), cos);
+    assert_eq!(cutscene_shake_cosine_interpolate(1.0, -1.0, 0.5), 0.0);
 }
 
 /// CosineInterpolate (0x00A3C0C0) rounds the angle to float. The last angle rounds from 39530385 to 39530384.
@@ -88,7 +87,7 @@ fn the_fractal_noise_reads_its_coarse_values_by_the_interpolation() {
     let table = noise(2.0, 7, 1.0, 1, false, 0.0, 0.0, 0.0, &mut Randoms::default()).expect("smooth");
 
     assert_eq!(table[0], -0.985_534_25);
-    assert_eq!(table[25], -0.916_036_1);
+    assert_eq!(table[25], -0.916_036_2);
 }
 
 fn make(duration: f32, seed: u32, freq: f32, correlated: bool, roughness: f32, octaves: usize, n: usize) -> Vec<f32> {
@@ -118,20 +117,20 @@ fn octave_samples_follow_frequency_persistence_and_smoothing() {
     // (duration, seed, Hz, smooth, persistence, last octave, sample count, index, expected)
     for (duration, seed, hz, smooth, persistence, last, count, at, expected) in [
         (2.0, 7, 1.0, false, 1.0, 0, 201, 0, -0.985_534_25),
-        (2.0, 7, 1.0, false, 1.0, 1, 201, 0, -0.510_696_77),
-        (2.0, 7, 1.0, false, 1.0, 1, 201, 100, -0.267_708_4),
+        (2.0, 7, 1.0, false, 1.0, 1, 201, 0, -0.510_696_7),
+        (2.0, 7, 1.0, false, 1.0, 1, 201, 100, -0.267_708_42),
         // At half a second the second octave has reached its next key.
-        (2.0, 5, 1.0, false, 1.0, 1, 201, 50, 0.913_998_9),
-        (1.0, 9, 0.1, false, 0.7, 3, 101, 0, -0.701_003_43),
+        (2.0, 5, 1.0, false, 1.0, 1, 201, 50, 0.913_998_96),
+        (1.0, 9, 0.1, false, 0.7, 3, 101, 0, -0.701_003_55),
         // Smoothing uses the original neighbours, including the extra coarse sample.
         (2.0, 3, 1.0, true, 0.0, 0, 201, 200, 0.468_230_25),
-        (1.0, 4, 1.0, true, 0.0, 0, 151, 0, -0.508_423_1),
+        (1.0, 4, 1.0, true, 0.0, 0, 151, 0, -0.508_423_15),
         (1.0, 4, 1.0, true, 0.0, 0, 151, 100, 0.193_456_84),
-        (1.0, 4, 1.0, true, 0.0, 0, 151, 150, 0.176_740_32),
+        (1.0, 4, 1.0, true, 0.0, 0, 151, 150, 0.176_740_33),
         (1.0, 4, 1.0, false, 0.0, 0, 101, 0, -0.987_487_44),
         (1.0, 4, 1.0, false, 0.0, 0, 101, 100, 0.928_769_8),
         // At 3 Hz the rounded period puts this just short of halfway between keys 1 and 2.
-        (1.0, 8, 3.0, false, 0.0, 0, 101, 50, -0.232_337_45),
+        (1.0, 8, 3.0, false, 0.0, 0, 101, 50, -0.232_337_42),
     ] {
         let table = make(duration, seed, hz, smooth, persistence, last, count);
         assert_eq!(
@@ -148,7 +147,7 @@ fn each_octave_is_reseeded_from_the_seeds_draws() {
     let table = make(2.0, 11, 1.0, false, 1.0, 1, 201);
     assert_eq!(table, make(2.0, 11, 1.0, false, 1.0, 1, 201));
     assert_ne!(table, make(2.0, 12, 1.0, false, 1.0, 1, 201));
-    assert_eq!(table[200], 0.366_466_28);
+    assert_eq!(table[200], 0.366_466_22);
 }
 
 /// With one octave the persistence does nothing: octave 0's amplitude is 1.
@@ -172,12 +171,29 @@ fn crt(seed: u32) -> impl FnMut() -> u32 {
 /// `count` white values from srand(seed): rand() / 16383.5 - 1 (0x00A3C030).
 fn crt_white(seed: u32, count: usize) -> Vec<f32> {
     let mut rand = crt(seed);
-    (0..count).map(|_| (f64::from(rand()) / 16383.5 - 1.0) as f32).collect()
+    (0..count).map(|_| rand() as f32 / 16383.5 - 1.0).collect()
 }
 
-/// 0x00A3C53B..0x00A3C553: n = trunc(duration / DT) + 1 samples, DT the float 0.01 widened (the double at
-/// 0x00B58D30, 0xBF847AE140000000, negated): 0.7 s is 70.0000004 of them, so 71 samples, where the decimal 0.01
-/// would give 70.
+/// A rounded last sample can land on the next coarse key. Read that key without an extra RNG draw.
+#[test]
+fn rounded_duration_includes_the_last_coarse_key() {
+    let table = noise(
+        0.25_f32.next_down(),
+        7,
+        4.0,
+        1,
+        false,
+        0.0,
+        0.0,
+        0.0,
+        &mut Randoms::default(),
+    )
+    .expect("smooth");
+    assert_eq!(table.len(), 26);
+    assert_eq!(table[25], crt_white(crt(7)(), 2)[1]);
+}
+
+/// 0x00A3C53B..0x00A3C553 takes trunc(duration / DT) + 1 samples.
 #[test]
 fn make_noise_0x00a3c530_has_a_sample_every_hundredth_and_one_more() {
     for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2), (0.7, 71)] {
@@ -257,6 +273,7 @@ fn octave_count_uses_rounded_logs_and_clamps_to_three_through_one_hundred() {
     for (hz, expected) in [
         (12.5, 4),
         (12.500_001, 4),
+        (12.500_002, 3),
         (1.0, 7),
         (0.1, 10),
         (25.0, 3),
@@ -291,33 +308,29 @@ fn correlated_half_width_is_at_least_one_sample() {
     );
 }
 
-/// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 (the double) is under
-/// rampIn. With a ramp of 0.05 that is samples 0 to 5, for 5 x 0.01 is 0.0499999988, under the float 0.05's
+/// 0x00A3C6F5..0x00A3C816: sample k is multiplied by float(k x 0.01) / rampIn while k x 0.01 is under
+/// rampIn. With a ramp of 0.05 that is samples 0 to 5, for 5 x 0.01 is 0.049999997, under the float 0.05's
 /// 0.0500000007.
 #[test]
 fn make_noise_0x00a3c530_ramps_in_over_its_first_samples() {
     let white = crt_white(2, 101);
     let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.05, 0.0, &mut Randoms::default()).expect("white");
     for k in 0..=5 {
-        assert_eq!(table[k], (k as f64 * DT) as f32 / 0.05 * white[k], "sample {k}");
+        assert_eq!(table[k], k as f32 * DT / 0.05 * white[k], "sample {k}");
     }
     assert_eq!(table[6..], white[6..]);
 }
 
 /// 0x00A3C831..0x00A3C977: from the end, while k x 0.01 > duration - rampOut, sample k is multiplied by
-/// float((duration - float(k x 0.01)) / rampOut), the difference not rounded first. A ramp of 0.6 over a second.
+/// (duration - k x 0.01) / rampOut. A ramp of 0.6 over a second.
 #[test]
 fn make_noise_0x00a3c530_ramps_out_over_its_last_samples() {
     let white = crt_white(2, 101);
     let table = noise(1.0, 2, 10.0, 0, false, 0.0, 0.0, 0.6, &mut Randoms::default()).expect("white");
-    let from = 1.0 - f64::from(0.6f32);
+    let from = 1.0 - 0.6;
     for (k, (got, v)) in table.iter().zip(&white).enumerate() {
-        let at = k as f64 * DT;
-        let want = if at > from {
-            ((1.0 - f64::from(at as f32)) / f64::from(0.6f32)) as f32 * v
-        } else {
-            *v
-        };
+        let at = k as f32 * DT;
+        let want = if at > from { (1.0 - at) / 0.6 * v } else { *v };
         assert_eq!(*got, want, "sample {k}");
     }
     assert_eq!(table[100], 0.0, "the last sample is at the run's end");
@@ -333,9 +346,9 @@ fn make_noise_0x00a3c530_a_ramp_longer_than_the_run_stops_at_the_tables_end() {
     let ramped_out = noise(0.025, 8, 10.0, 0, false, 0.0, 0.0, 0.5, &mut Randoms::default()).expect("white");
     assert_eq!((ramped_in.len(), ramped_out.len()), (3, 3));
     for k in 0..3 {
-        let at = (k as f64 * DT) as f32;
+        let at = k as f32 * DT;
         assert_eq!(ramped_in[k], at / 0.5 * white[k], "in, sample {k}");
-        let out = ((f64::from(0.025f32) - f64::from(at)) / 0.5) as f32;
+        let out = (0.025 - at) / 0.5;
         assert_eq!(ramped_out[k], out * white[k], "out, sample {k}");
     }
 }
@@ -347,9 +360,9 @@ fn make_noise_0x00a3c530_a_sample_under_both_ramps_takes_both() {
     let white = crt_white(4, 101);
     let table = noise(1.0, 4, 10.0, 0, false, 0.0, 0.7, 0.7, &mut Randoms::default()).expect("white");
     let k = 50;
-    let at = (k as f64 * DT) as f32;
+    let at = k as f32 * DT;
     let ramped_in = at / 0.7 * white[k];
-    let want = ((1.0 - f64::from(at)) / f64::from(0.7f32)) as f32 * ramped_in;
+    let want = (1.0 - at) / 0.7 * ramped_in;
     assert_eq!(table[k], want);
 }
 
@@ -418,7 +431,7 @@ fn action_shake_0x007da990_multiplies_sample_k_by_the_curve_at_k_hundredths() {
     let base = crt_white(7, 101);
     let tables = action_shake(2.0, 3.0, 1, &white_shake(), &mut Randoms::default(), |_, local| local);
     for (k, (got, v)) in tables[0].iter().zip(&base).enumerate() {
-        assert_eq!(*got, v * (k as f64 * DT) as f32, "sample {k}");
+        assert_eq!(*got, v * (k as f32 * DT), "sample {k}");
     }
     assert_eq!(tables[0][0], 0.0);
 }

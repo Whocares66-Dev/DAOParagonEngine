@@ -136,7 +136,7 @@ impl<N> MovementController<N> {
         }
     }
 
-    /// `CSSubActionHandler::TurnToward` (0x007A51F0) runs one `MovementController::Update` (0x00A644E0) itself on a
+    /// Store the requested way and run one `MovementController::Update` (0x00A644E0) on a
     /// copy of the creature's frame, and sets the creature's orientation from it, when the byte at the movement
     /// controller's +0x74 is clear (`CMP byte ptr [EDI+0x74], 0` at 0x007A534A). That is the creature's +0xAA4 (the
     /// controller sits at creature +0xA30), the byte `CCCreature::SetVisible` stores its argument in (0x006AA8E2); the
@@ -148,6 +148,7 @@ impl<N> MovementController<N> {
     /// the exe's is. A creature moving (states 1, 2) or stopping (3) is turned toward its way by its own update, not
     /// toward the facing asked.
     pub fn turn_toward_update(&mut self, drawn: bool, toward: Vec3, ms: i32) {
+        self.turning = Some(toward);
         if drawn || !matches!(self.motion, Motion::Idle | Motion::Turning) {
             return;
         }

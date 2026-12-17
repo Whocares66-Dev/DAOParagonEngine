@@ -536,15 +536,34 @@ impl super::VoiceSource for SoundBank {
         if bank.is_empty() || strref == u32::MAX {
             return None;
         }
-        let samples = self.bank(bank)?;
         // `BuildVoiceOverName` (0x007F2B70) asks `SoundManager::EventExists` (0x005BBBD0), not the sample bank.
         let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
             self.event(event).is_some()
         });
-        let sample = samples.bank.find(&chosen.line)?;
+        self.voice_clip(bank, chosen, false)
+    }
+}
+
+impl SoundBank {
+    pub(super) fn voice_clip(
+        &self,
+        bank: &str,
+        chosen: super::VoiceOverName,
+        sound_set: bool,
+    ) -> Option<super::VoiceClip> {
+        let event = self.event(&chosen.event).map(Arc::new);
+        let seconds = self
+            .bank(bank)
+            .and_then(|samples| samples.bank.find(&chosen.line).map(paragon_data::sound_files::seconds));
+        // Dialogue timing can be read from an isolated sample. A monster's sound set
+        // can instead have only an event, which picks its own wave at playback.
+        if seconds.is_none() && (!sound_set || event.is_none()) {
+            return None;
+        }
         Some(super::VoiceClip {
-            name: format!("{bank}/{}.wav", chosen.line),
-            seconds: paragon_data::sound_files::seconds(sample),
+            line: chosen.line,
+            event,
+            seconds: seconds.unwrap_or_default(),
             tone: None,
         })
     }

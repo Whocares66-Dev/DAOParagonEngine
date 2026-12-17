@@ -85,7 +85,7 @@ impl BinkHeader {
 /// 0.5` at 0x0046864D, truncated by the round-toward-zero control word at 0x0046865C).
 fn frame_due(header: &BinkHeader, external: f32) -> u32 {
     let rate = header.frame_rate as f32 * external / header.frame_rate_div as f32; // 0x00468626..0x00468646
-    (f64::from(rate) + 0.5) as i64 as u32 // FISTP qword, low dword at 0x0046866D
+    (rate + 0.5) as i64 as u32 // FISTP qword, low dword at 0x0046866D
 }
 
 /// `MoviePlayerInternal::Update` 0x004685A0 on a step that shows a frame (its `BinkWait` let it through): none where

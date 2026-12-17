@@ -12,7 +12,7 @@
 //! What happens, in order, in the walk's runs ([`run`]): the first run puts the place on the ground, has arrived where
 //! the creature stands within the walk's band already, else sets the weapon state and asks its search; a later run
 //! takes a new goal given in place (a follow's, a click's: [`retarget`]), then runs the move update ([`move_update`]):
-//! the search still answering, the approach's countdown, a creature in the way, the path made longer, the walk part
+//! the search still answering, a creature in the way, the path made longer, the walk part
 //! (the move target, the step of a creature not drawn, who is in the way, a conversation's space kept), and the walk's
 //! end in its band or at its path's end, a walker that stood too long failing.
 //!
@@ -91,15 +91,15 @@ impl MoveToLocation {
         }
     }
 
-    /// The data a save writes: int 2 the mode, floats 0 and 1, vector 0 an own place, flag 7 the sight; flag 0 written
-    /// cleared (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
-    pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.data.set_ints(vec![0; MODE_INT + 1]);
-        record.data.set_int(MODE_INT, self.mode);
-        record.data.set_floats(vec![self.range.0, self.range.1]);
-        record.data.set_vectors(self.place.into_iter().collect());
-        record.data.set_flags(vec![0; SIGHT_FLAG + 1]);
-        record.data.set_flag(SIGHT_FLAG, i32::from(self.sight));
+    /// Part of `SubAction::Write` (0x00743C70). Update this walk's slots, preserving unrelated command data.
+    pub(in crate::game::carry_out) fn encode_location(&self, data: &mut crate::game::data_arrays::DataArrays) {
+        data.set_int(MODE_INT, self.mode);
+        data.set_float(0, self.range.0);
+        data.set_float(1, self.range.1);
+        if let Some(place) = self.place {
+            data.set_vector(0, place);
+        }
+        data.set_flag(SIGHT_FLAG, i32::from(self.sight));
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
@@ -200,10 +200,6 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let Some(place) = place else {
         return Answer::Failed(carry_out::no_target_status(MOVE_TO_LOCATION));
     };
-    // A walk to a place arms no approach countdown (only the approaches read it, `ApproachTimedOut` 0x007A2210).
-    if host.parts().0.approach_timer.is_some() {
-        host.carrying_mut().approach_timer = None;
-    }
     let place = place
         .xy()
         .extend(cx.game.tables.ground_height(place).unwrap_or(place.z));
@@ -258,10 +254,31 @@ fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mu
     Some(step_search(cx, host, walk, Walking::ToGoal))
 }
 
+/// Only the approaches check the countdown, on later runs before MoveUpdate (0x007AA546 and 0x007AAA25).
+/// A walk to a location or through places neither checks nor resets a previous approach's timer.
+pub(super) fn approach_update<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    walk: &mut Walk,
+    walking: Walking,
+    timeout: Option<f32>,
+) -> Walked {
+    if cx
+        .game
+        .world
+        .creature_mut(cx.object)
+        .is_some_and(|c| c.timers.approach.timed_out(timeout))
+    {
+        fail_walk(cx, host, "times out");
+        return Walked::Failed(TIMEOUT);
+    }
+    move_update(cx, host, walk, walking, MOVE_WALK)
+}
+
 /// `CSSubActionHandler::MoveUpdate` (0x007A9130) of a walk under way over the path its controller holds, as every
 /// walking sub-action runs it after its own tests (14, `MoveToLocation`; 15, `ApproachRanged`; 4, `ApproachMelee`, for
 /// a move, a use, an attack and a use of an ability alike; 52, `MoveToMultiLocations`, on the path slot it makes
-/// current): its search while one is under way ([`step_search`]); its timeout; the creature in its way; the re-path;
+/// current): its search while one is under way ([`step_search`]); the creature in its way; the re-path;
 /// the path still growing; with the parameter `flags`' bit 2 ([`WALK_PART`]) the walk part, then the band (with flag
 /// 7's sight, [`Walk::ends_in_band`]) or the path's end and the standing count (bit 4's, which every caller passes with
 /// bit 2: 7). Bit 8, the search's start from vector 4, is its [`Searching::from`]. Arrived when its path is walked and
@@ -278,27 +295,17 @@ pub(super) fn move_update<N>(
     // `crate::ai::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head (0x007A9190):
     // nothing searched, nothing walks, no standing is counted, no arrival.
     let blocked = host.parts().0.blocked;
-    let waiting = matches!(blocked, Blocked::Waiting(_));
-    // A walk whose path search answered 4 on its last call asks again (the move update 0x007A9130 calls RequestPath
-    // once an update, the search keeping its ends): neither walking nor counting the standing until it answers. A door
-    // opened meanwhile (the use before it, whose USE the door's script answers at the next update's event pass) is open
-    // to it (#259, #263). A fresh search its caller hands it (flag 3 set before the call, not yet called: a walk
-    // through places') that gives a path goes on to the walk part in the same update, as the exe's does (0x007A935F to
-    // 0x007A93D5); the walk steps call their fresh searches' first calls themselves and answer on them.
-    if let Some(search) = walk.searching.as_ref().filter(|_| !waiting) {
-        let fresh = search.calls == 0;
+    if matches!(blocked, Blocked::Waiting(_)) {
+        return hold_fails(cx, host);
+    }
+    // A 4 waits for another call. As soon as a path comes back, even after a 4, walk it in this update
+    // (0x007A935F to 0x007A93D5). A door opened between calls is open to that search (#259, #263).
+    if walk.searching.is_some() {
         let walked = step_search(cx, host, walk, walking);
-        if !fresh || walked != Walked::GoingOn || walk.searching.is_some() {
+        if walked != Walked::GoingOn || walk.searching.is_some() {
             return walked;
         }
     } else {
-        if host.approach_timed_out() {
-            fail_walk(cx, host, "times out");
-            return Walked::Failed(TIMEOUT);
-        }
-        if waiting {
-            return hold_fails(cx, host);
-        }
         // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing count
         // kept (0x007A9250 resets it only for another state). So is a walk whose path a stop from outside its command
         // dropped (a hard stop, an effect's pose, a conversation's start: departure, the exe's `HardStop` 0x00A63AF0
@@ -383,16 +390,15 @@ pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, l
     host.say(format!("{now:.2} s: object {object} {line}"));
 }
 
-/// The move update's answer 0 (going on) is -8 where hold position blocks the creature (FilterMoveResult 0x007A3190 at
-/// 0x007A9190, 0x007A96B5 and 0x007A9894; [`crate::game::commands::queue::filter_move_result`]): the walk ends as a
-/// stall's does.
+/// FilterMoveResult (0x007A3190) changes the answer alone. A walk through places can take -8 as a waypoint
+/// reached and continue. Only the command's end drops the walk.
 fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
-    let disabled = crate::game::combat::ability::DISABLED;
-    if queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0) != disabled {
+    let status = queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0);
+    if status == 0 {
         return Walked::GoingOn;
     }
-    fail_walk(cx, host, "is held in position");
-    Walked::Failed(disabled)
+    announce(host, format!("{} s: object {} is held in position", cx.now, cx.object));
+    Walked::Failed(status)
 }
 
 /// A walk ended in its band, at its path's end or on the controlled creature: the step is done, and what follows it on
@@ -403,9 +409,6 @@ fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
 fn arrived_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Walked {
     walk.moving = false;
     walk.band = None;
-    if host.parts().0.approach_timer.is_some() {
-        host.carrying_mut().approach_timer = None;
-    }
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} arrives"));
     Walked::Arrived
@@ -482,7 +485,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
         next - here,
         follow,
         in_combat,
-        &mut blocked,
+        Some(&mut blocked),
         &|w, o| approach::is_in_combat(w, o),
         // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
         &|w, a, b| host.views(w, a, b),
@@ -519,7 +522,10 @@ fn stands<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk
     let w = host.parts().1;
     let walking = w.next < w.path.len();
     if (walk.band.is_some() || walking) && walk.stall.stood(here.xy(), cx.update_ms, quick, level) {
-        fail_walk(cx, host, "stood too long");
+        // The standing failure asks for a stop (0x007A9894). DropWalk belongs to the command end,
+        // which a walk through places need not reach at an intermediate waypoint.
+        host.controller_mut().stop_movement(true);
+        announce(host, format!("{} s: object {object} stood too long", cx.now));
         return Some(Walked::Failed(INVALID_PATH));
     }
     let w = host.parts().1;

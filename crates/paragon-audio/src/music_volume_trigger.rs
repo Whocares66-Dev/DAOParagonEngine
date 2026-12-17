@@ -36,7 +36,7 @@ impl MusicVolumeTrigger {
     /// ([`SECONDS_PER_MS`](paragon_math::time::SECONDS_PER_MS), 0x00AE7118) rounded to a float (`FILD`, `FMUL double`,
     /// `FSTP float` at 0x00799B29 and 0x00799B56).
     pub fn from_file(enter_state: i32, exit_state: i32, enter_delay_ms: i32, exit_delay_ms: i32) -> Self {
-        let seconds = |ms: i32| (f64::from(ms) * paragon_math::time::SECONDS_PER_MS) as f32;
+        let seconds = |ms: i32| paragon_math::time::secs_of_ms(ms as f32);
         Self {
             enter_state,
             exit_state,
@@ -107,20 +107,20 @@ mod tests {
     }
 
     // 0x00799B00 and 0x00799B1A: EnterState and ExitState are stored as read, negatives too. 0x00799B29 and 0x00799B56:
-    // each delay is its milliseconds times the double 0.001 (0x00AE7118), rounded once to a float. 0x00799B42 and
+    // each delay is its milliseconds times the float 0.001 (0x00AE7118). 0x00799B42 and
     // 0x00799B60: each delay comes from its own field and touches nothing else.
     #[test]
     fn a_music_trigger_reads_its_states_as_they_are_and_its_delays_in_milliseconds() {
         let t = MusicVolumeTrigger::from_file(-2, 7, 0, 0);
         assert_eq!((t.enter_state, t.exit_state), (-2, 7));
-        // Golden float words for 0x00799AD0. The 2^24 + 1 case catches narrowing the integer before FMUL.
+        // Golden float words for 0x00799AD0. The 2^24 + 1 case checks the single-precision input.
         for (ms, bits) in [
             (0, 0),
             (1, 0x3a83_126f),
             (3, 0x3b44_9ba6),
             (500, 0x3f00_0000),
             (1234, 0x3f9d_f3b7),
-            (16_777_217, 0x4683_1270),
+            (16_777_217, 0x4683_126f),
             (i32::MAX, 0x4a03_126f),
             (-250, 0xbe80_0000),
         ] {

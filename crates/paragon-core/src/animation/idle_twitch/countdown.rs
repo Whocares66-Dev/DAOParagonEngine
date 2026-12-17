@@ -14,7 +14,7 @@ pub struct TwitchCountdown(pub i32);
 
 /// A creature one of whose commands ended since its last twitch pass (`EndShared` 0x00746900 calls
 /// `ResetTwitchCountdown` 0x006A59D0 at 0x00746A90): its next pass rolls the countdown again first
-/// ([`super::Frame::command_ended`]). The exe rolls it inside the end; the roll reads the tables (the countdown's base) that
+/// ([`super::update`]). The exe rolls it inside the end; the roll reads the tables (the countdown's base) that
 /// the end's world does not hold, so the pass does it. A marker of the creature's entity until that pass takes it
 /// ([`World::take_twitch_reset`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]

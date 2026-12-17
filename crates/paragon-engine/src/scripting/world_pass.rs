@@ -10,7 +10,7 @@
 //!   blocked tick, the walk, the root motion, the movement sounds (audio/creature_sound.rs), the tilt and the look-at;
 //! - [`ClientProjectiles`], the projectiles' flight over the level's rays, the client pass's last call;
 //! - a creature's update's three, at its turn: [`CreatureTwitch`], the idle twitch, at whichever of its two places the
-//!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the approach timer, and the party's
+//!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the party's
 //!   update for the controlled creature, movement/follow.rs); [`CreatureStep`], the host's command step (the combat
 //!   trees a state change asks for, the place a script set, the abilities, the cast filed, the clips a PlayAnimation
 //!   needs, the command carried out, and a 32 begun).
@@ -27,10 +27,7 @@ use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::objects::door::door_blocks_sight;
-use paragon_core::world::state::death_effect::PendingDeath;
 use paragon_core::world::state::object::Object;
-use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
@@ -61,7 +58,7 @@ pub(crate) struct ClientProjectiles;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureTwitch;
 
-/// The host's part of a creature's statue block, run at its turn (after the rings, before the twitch's second place).
+/// The party update at the controlled creature's turn (after the rings, before the twitch's second place).
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureStatue;
 
@@ -118,8 +115,6 @@ fn begin(world: &mut World) -> FrameRun {
 #[derive(Default)]
 pub(crate) struct FrameTrace {
     done: Dispatched,
-    dying: Vec<(u64, u32)>,
-    finished: Vec<(u32, String)>,
 }
 
 /// The level's rooms and sight, as core's parts ask them.
@@ -186,13 +181,8 @@ impl CreatureHost for Host<'_> {
 }
 
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
-/// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
-/// events are.
+/// and the level's rooms and sight. Core traces synchronous deaths at dispatch.
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
-    let tracing = world.get_resource::<ScriptTrace>().is_some_and(ScriptTrace::is_enabled);
-    if tracing {
-        rules::rules_mut(world).snapshot_pending_deaths(&mut trace.dying);
-    }
     // The area's scene and install, shared (`Arc`), held for the call.
     let install = crate::world::level::Install::of(world);
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
@@ -207,31 +197,8 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
         debug!("script: {line}");
     }
     let now = world.resource::<WorldClock>().now;
-    if tracing {
-        // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued
-        // ones are.
-        let objects = world.resource::<Objects>();
-        trace.finished.clear();
-        trace.finished.extend(trace.dying.iter().filter_map(|&(_, id)| {
-            let entity = objects.entity(id);
-            if entity.is_some_and(|e| world.get::<PendingDeath>(e).is_some()) {
-                return None;
-            }
-            let script = entity
-                .and_then(|e| world.get::<ScriptState>(e))
-                .map_or_default(|state| state.script.clone());
-            Some((id, script))
-        }));
-        let mut lines = world.get_resource_mut::<ScriptTrace>();
-        if let Some(lines) = lines.as_deref_mut() {
-            for (id, script) in trace.finished.drain(..) {
-                lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
-            }
-        }
-        trace_ran(lines.as_deref_mut(), now, trace.done.ran.drain(..));
-    } else {
-        trace_ran(None, now, trace.done.ran.drain(..));
-    }
+    let mut lines = world.get_resource_mut::<ScriptTrace>();
+    trace_ran(lines.as_deref_mut(), now, trace.done.ran.drain(..));
     part
 }
 

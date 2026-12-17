@@ -5,7 +5,7 @@ use paragon_formats::clip as fmt_clip;
 /// that fires.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipEvent {
-    /// Seconds into the clip.
+    /// Seconds into the clip, stored as F64 in .evt field 4016.
     pub time: f64,
     pub id: u32,
     pub target: u32,

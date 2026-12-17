@@ -14,8 +14,7 @@ pub use capture::{
     save_own_with_screenshot,
 };
 pub use paragon_data::save::savewrite::{
-    Made, PreparedSlotWrite, Target, execute_slot_write, make_new_hero_folder_name, prepare_slot_write, quirks,
-    write_slot,
+    Made, PreparedSlotWrite, Target, execute_slot_write, new_hero_folder, prepare_slot_write, quirks, write_slot,
 };
 
 /// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a

@@ -83,6 +83,8 @@ pub struct LookAtWrites {
     asked: Vec<bool>,
     /// The resumes asked.
     resumes: u32,
+    /// ReleaseLookAt returned this creature to its own updates, even if the dialogue continues.
+    released: bool,
     /// Slot 1's writes, in the order of the calls: the object to look at, none for the -1 that clears it.
     conversation: Vec<Option<u32>>,
     /// The eye offset cleared, and whether it is kept so after: the last such write.
@@ -118,6 +120,11 @@ impl LookAtWrites {
     /// row, which is its body's: heard at the look-at's update with that row ([`Heard::playing`]).
     pub fn resume(&mut self) {
         self.resumes += 1;
+    }
+
+    /// ReleaseLookAt (0x007F2AB2..0x007F2AE9) runs before a following ordinary line's Enable.
+    pub(crate) fn release_from_scene(&mut self) {
+        self.released = true;
     }
 
     /// `CCCreature::SetLookAtTarget(id, 1)` (0x0069EAA0), the conversation's slot: `target` the object to look at, none
@@ -463,7 +470,14 @@ pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots
     // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play`
     // 0x0069B3D0), the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go
     // (0x007F2800).
-    let mut resume = written.is_some_and(|w| w.resumes > 0);
+    if written.is_some_and(|w| w.released) || (look.is_bound() && !heard.acting && !heard.talking) {
+        look.cut = Cut::Free;
+        look.aim.reset_to_neutral(&mut look.parts);
+        look.aim.clear_eye_offset_rotation();
+        look.parts.set_turn_speed_multiplier(1.0);
+        look.resume(heard);
+    }
+    let resume = written.is_some_and(|w| w.resumes > 0);
     if let (Some(me), Some(written)) = (heard.object, written) {
         look.apply_writes(me, written);
         // `LookAt::Disable` (0x006C9E60: a twitch queued at 0x006AB8D7, a pause at 0x0069F5AC) and `LookAt::Enable`
@@ -481,21 +495,10 @@ pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots
             look.aim.set_look_at_enabled(enabled, &mut look.parts);
         }
     }
-    // Bound by a cut: back to neutral at once (`ResetToNeutral` 0x006CAB90 at 0x007F25CB) and its own update off;
-    // let go (the cut over, and its conversation): from neutral at a multiplier of 1 (0x007F2AB2), then resumed
-    // (CALL 0x006A0040 at 0x007F2AE9).
-    match look.cut {
-        Cut::Free if heard.acting => {
-            look.cut = Cut::Bound { track: None };
-            look.aim.reset_to_neutral(&mut look.parts);
-        }
-        Cut::Bound { .. } if !heard.acting && !heard.talking => {
-            look.cut = Cut::Free;
-            look.aim.reset_to_neutral(&mut look.parts);
-            look.parts.set_turn_speed_multiplier(1.0);
-            resume = true;
-        }
-        _ => {}
+    // A new binding can follow a release within the same frame (StageAtCurrentLocation).
+    if !look.is_bound() && heard.acting {
+        look.cut = Cut::Bound { track: None };
+        look.aim.reset_to_neutral(&mut look.parts);
     }
     if resume {
         look.resume(heard);

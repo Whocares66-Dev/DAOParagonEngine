@@ -545,9 +545,12 @@ fn use_ability_0x007f6690_delivers_process_with_event_at_once_with_the_item() {
     let foe = creature(&mut w, "foe", 5);
     let kit = an_item(&mut w, false);
     assert_eq!(order(&mut w, CRAFT, hero, kit, foe, None), AbilityOrder::Event);
-    let events = due(&mut w);
-    let e = events.iter().find(|e| e.kind == IMMEDIATE).expect("the event");
-    assert_eq!((e.creator, e.target), (hero, hero));
+    let (to, e) = w
+        .take_due_for_test()
+        .into_iter()
+        .find(|(_, e)| e.kind == IMMEDIATE)
+        .expect("the event");
+    assert_eq!((to, e.creator, e.target), (hero, OBJECT_INVALID, OBJECT_INVALID));
     assert_eq!(e.data.ints(), [CRAFT]);
     assert_eq!(e.data.objects(), [kit]);
     assert!(kinds(&w, hero).is_empty());

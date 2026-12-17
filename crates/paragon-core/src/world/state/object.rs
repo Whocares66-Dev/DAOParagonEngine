@@ -119,7 +119,7 @@ pub struct Object {
     pub id: u32,
     pub kind: ObjectType,
     pub tag: String,
-    /// Its template's name (a `.utc`, `.utp`, ... without the extension).
+    /// Its template resref (+0x1CC). A creature's may include the .utc suffix, as passed to LoadTemplate.
     pub resref: String,
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.

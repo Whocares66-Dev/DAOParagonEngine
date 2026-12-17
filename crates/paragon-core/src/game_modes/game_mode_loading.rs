@@ -72,24 +72,6 @@ impl LoadingRequest {
             Self::AreaTransition(_) => LoadKind::AreaTransition,
         }
     }
-
-    /// The request as `AcceptData`'s test reads it ([`crate::gui::mode_effects::accepts_load_request`]).
-    fn accepted_as(&self) -> crate::gui::mode_effects::LoadRequest {
-        use crate::gui::mode_effects::LoadRequest;
-        match self {
-            Self::Game { .. } => LoadRequest::Game,
-            Self::Save(asked) => LoadRequest::Save {
-                save_kind: asked.kind.number(),
-            },
-            Self::AreaTransition(_) => LoadRequest::Area,
-        }
-    }
-
-    /// Whether the request is one of the transition kinds a newer one replaces on the queue (4, 5 and 7: the test at
-    /// 0x0064150B).
-    pub(crate) fn is_transition(&self) -> bool {
-        matches!(self, Self::AreaTransition(_))
-    }
 }
 
 /// What the loading mode keeps of the request it took, for its routine: the arrival point (`GameModeLoading`'s
@@ -175,11 +157,7 @@ impl World {
 
     /// The request filed, forced (`SetGameMode(9, 1, data)` 0x006414A0).
     fn ask_loading(&mut self, request: LoadingRequest) {
-        self.game_mode_controller_mut().set_game_mode(
-            GameMode::Loading,
-            true,
-            Some(crate::gui::ModeData::Loading(request)),
-        );
+        self.request_game_mode(GameMode::Loading, true, Some(crate::gui::ModeData::Loading(request)));
     }
 
     /// The arrival of the area transition waiting on the controller's queue, the newest first: none where no transition
@@ -210,10 +188,16 @@ impl World {
     /// kept: a game's from-a-save flag into the state's +0x68, a save's slot and kind (the worker, at its wait, with
     /// the being-written mark of its step), a transition's arrival point. Answers whether it was taken.
     pub(crate) fn accept_loading(&mut self, request: LoadingRequest) -> bool {
-        if !crate::gui::mode_effects::accepts_load_request(request.accepted_as(), self.game_mode_controller()) {
+        use crate::gui::mode_effects::{LoadRequest, accepts_load_request};
+        let kind = request.kind() as i32;
+        let save_kind = match &request {
+            LoadingRequest::Save(asked) => asked.kind.number(),
+            _ => 0,
+        };
+        if !accepts_load_request(LoadRequest::for_kind(kind, save_kind), self.game_mode_controller()) {
             return false;
         }
-        self.set_load_kind(request.kind() as i32);
+        self.set_load_kind(kind);
         match request {
             LoadingRequest::Game { from_save } => {
                 if from_save {
@@ -397,11 +381,7 @@ impl World {
             credits_module: None,
         };
         // CALL 0x005D5E90 at 0x006C5BD5
-        self.game_mode_controller_mut().set_game_mode(
-            GameMode::Pregame,
-            false,
-            Some(crate::gui::ModeData::Pregame(data)),
-        );
+        self.request_game_mode(GameMode::Pregame, false, Some(crate::gui::ModeData::Pregame(data)));
         failure
     }
 

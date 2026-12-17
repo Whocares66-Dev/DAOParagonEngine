@@ -12,7 +12,6 @@ use crate::game::effects::death;
 use crate::game::items::can_use;
 use crate::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use crate::scripting::event_types::command_complete;
-use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::setters;
@@ -48,7 +47,7 @@ impl World {
         self.finish_command_owned(tables, object, done.clone(), status, immediate);
     }
 
-    /// [`Self::command_ended`] taking an owned `CommandData` so the hot path moves `done` into
+    /// Finish an owned [`CommandData`] so the hot path moves `done` into
     /// `Orders::previous` without cloning its data arrays.
     pub(crate) fn finish_command_owned(
         &mut self,
@@ -338,12 +337,7 @@ impl World {
         if immediate {
             self.deliver_now(object, event, None); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
         } else {
-            let queued = Queued {
-                at: self.world_ms(),
-                event,
-                script: None,
-            };
-            self.queue(queued); // CALL 0x0064ACE0 at 0x00743F2C
+            self.add_event_now(object, event); // CALL 0x0064ACE0 at 0x00743F2C
         }
     }
 }

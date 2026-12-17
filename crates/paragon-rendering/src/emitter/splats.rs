@@ -64,7 +64,8 @@ pub fn spawn_splat(
     if records.len() >= MOST_SPLATS || columns < 2 || rows < 2 {
         return;
     }
-    let (sin, cos) = a.sin_cos();
+    let (sin, cos) = f64::from(a).sin_cos();
+    let (sin, cos) = (sin as f32, cos as f32);
     let (x_axis, y_axis) = (Vec3::new(cos, -sin, 0.0), Vec3::new(-sin, -cos, 0.0));
     let (step_x, step_y) = (splat.width / (columns - 1) as f32, splat.height / (rows - 1) as f32);
     let (across, down) = (x_axis * step_x, y_axis * step_y);

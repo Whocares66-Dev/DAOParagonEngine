@@ -41,15 +41,12 @@ use crate::world::game::Data;
 
 /// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, its playing
 /// animation (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement
-/// controller's 0 while it moves, a death's row once dead), whether its combat trees are on, whether a command of it
-/// ended since the last pass ([`TwitchReset`]). Which of its two calls this is (the ambient branch's or the statue
-/// block's) is the turn's (`crate::world_update::Turn`), not the twitch's.
+/// controller's 0 while it moves, a death's row once dead), and whether its combat trees are on.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
     pub playing: Option<i32>,
     pub combat_trees: bool,
-    pub command_ended: bool,
 }
 
 /// The controlled creature and the game mode, which every creature's twitch reads. The party's members are read from
@@ -91,22 +88,37 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
 /// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub fn update(world: &mut World, object: u32, party: &Party, frame: &Frame, data: &dyn Data) {
-    let mut countdown = world.twitch_countdown(object).map(|c| c.0);
+    update_with(world, object, party, frame, || data);
+}
+
+/// Like [`update`], acquiring the tables only for an initial roll, reset or expiry.
+pub fn update_with<'a>(world: &mut World, object: u32, party: &Party, frame: &Frame, data: impl Fn() -> &'a dyn Data) {
+    let before = world.twitch_countdown(object).map(|c| c.0);
+    let mut countdown = before;
     run(world, object, *party, frame, &mut countdown, data);
-    if let Some(left) = countdown {
+    if let Some(left) = countdown
+        && countdown != before
+    {
         world.insert_twitch_countdown(object, left);
     }
 }
 
 /// [`update`] over the creature's countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll).
-fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &mut Option<i32>, data: &dyn Data) {
+fn run<'a>(
+    world: &mut World,
+    object: u32,
+    party: Party,
+    frame: &Frame,
+    countdown: &mut Option<i32>,
+    data: impl Fn() -> &'a dyn Data,
+) {
     // The countdown's base (`ResetTwitchCountdown` 0x006A59D0): the mode, the party membership and the hostility to the
     // controlled creature, read where a countdown is rolled.
     let base = |world: &World| {
         let hostile = crate::game::combat::hostile_to(world, object, party.controlled);
         (
             base_ms(
-                data,
+                data(),
                 party.mode,
                 crate::game::party::membership::in_party(world, object),
                 hostile,
@@ -118,9 +130,9 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     if countdown.is_none() {
         let (base, hostile) = base(world);
         // `rand()` is drawn for one not hostile alone (0x006C20E9); a hostile's offset is its row's (0x006C20F9).
-        *countdown = Some(initial_countdown(data, base, hostile, world.random_mut()).0);
+        *countdown = Some(initial_countdown(data(), base, hostile, world.random_mut()).0);
     }
-    if frame.command_ended {
+    if world.twitch_reset_due(object) && world.take_twitch_reset(object) {
         let (base, _) = base(world);
         *countdown = Some(reset_countdown(base, world.random_mut()).0);
     }
@@ -130,7 +142,7 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no
     // command.
-    if !can_tick_countdown(world.creature(object), world.orders(object), frame.playing) {
+    if !can_tick_countdown(world, object, frame.playing) {
         return;
     }
     // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL
@@ -151,7 +163,7 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     }
     let Some(o) = world.creature(object) else { return };
     let drawn = o.combat.weapons_drawn();
-    let blend_tree = has_blend_tree_ability(&o.modal, |a| Some(crate::tables::abi_base::blend_tree(data, a)));
+    let blend_tree = has_blend_tree_ability(&o.modal, |a| Some(crate::tables::abi_base::blend_tree(data(), a)));
     // 0x006AB7B8 no blend-tree ability; 0x006AB7C9 `0x006A8580(0, 0)`, the weapons brought back to the template's state
     // (the twitch waits for the next countdown); 0x006AB7DC no weapon drawn. Then the queuing, the twitch's pick drawn
     // after the 111 is queued and before the reload (0x006AB83F).
@@ -179,12 +191,8 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
 
 /// Whether the creature's combat, animation and orders let its idle countdown run.
 /// The caller also checks range for creatures at low AI levels.
-pub fn can_tick_countdown(
-    creature: Option<&crate::game::combat::CreatureData>,
-    orders: Option<&crate::game::commands::queue::Orders>,
-    playing: Option<i32>,
-) -> bool {
-    !creature.is_some_and(|c| c.combat.state().is_in_combat())
+fn can_tick_countdown(world: &World, object: u32, playing: Option<i32>) -> bool {
+    world.creature(object).is_some_and(|c| !c.combat.state().is_in_combat())
         && playing == Some(crate::game::performing::PAUSE_ROW)
-        && orders.is_some_and(|q| q.current.is_none() && q.commands.is_empty())
+        && crate::game::commands::current_command_type(world, object) == 0
 }

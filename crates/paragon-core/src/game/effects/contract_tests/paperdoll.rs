@@ -104,7 +104,7 @@ fn a_paperdoll_copy_hides_its_burst_emitters_and_presimulates_the_rest() {
     assert_eq!(BURST_EMIT_TYPE, 1, "the emit type +0x414 compared at 0x007B8C7A");
     assert_eq!(PAPER_PRESIMULATE, 2.0, "the float at 0x00AE1998");
     let types = [0u32, 1, 2, 1];
-    let armed: Vec<usize> = trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "").collect();
+    let armed: Vec<usize> = trigger_emitter_burst(types.iter().map(|&t| (t, "spark")).enumerate(), "").collect();
     let hidden: Vec<usize> = (0..types.len())
         .filter(|&at| paper_emitter(types[at]) == PaperEmitter::Hidden)
         .collect();

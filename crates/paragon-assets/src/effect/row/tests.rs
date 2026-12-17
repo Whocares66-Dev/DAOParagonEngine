@@ -8,10 +8,9 @@ fn number(column: &str, value: f64) -> (u32, Cell) {
     (gda::hash(column), Cell::Number(value))
 }
 
-/// VisualEffectEntry::Load (0x007E9E00) only reads extra models when Size1 is
-/// positive. LoadFromRow (0x007EA550) trims spaces and tabs off the chosen model.
+/// VisualEffectEntry::Load (0x007E9E00) keeps the raw names and reads extra models only for positive Size1.
 #[test]
-fn row_keeps_the_trimmed_model_and_the_untrimmed_sound() {
+fn row_keeps_untrimmed_model_and_sound_names() {
     let row = EffectRow::from_cells(
         10,
         Row(vec![
@@ -27,13 +26,29 @@ fn row_keeps_the_trimmed_model_and_the_untrimmed_sound() {
         ]),
     );
     assert_eq!((row.id, row.tree.as_str(), row.crust), (10, "tree", true));
-    assert_eq!(row.model, "peer");
-    assert_eq!(row.sizes, [("peer".to_owned(), 0.0)]);
+    assert_eq!(row.sizes, [(" \tpeer\t ".to_owned(), 0.0)]);
     assert_eq!(row.sound_impact, " impact ");
     assert_eq!(
         (row.sound_impact_volume, row.sound_impact_pitch),
         (Some(0.5), Some(2.0))
     );
+}
+
+#[test]
+fn a_whitespace_slot_does_not_hide_a_larger_model() {
+    let row = EffectRow::from_cells(
+        10,
+        Row(vec![
+            text("ModelName1", "small"),
+            number("Size1", 1.0),
+            text("ModelName2", " \t"),
+            number("Size2", 2.0),
+            text("ModelName3", "large"),
+            number("Size3", 3.0),
+        ]),
+    );
+    assert_eq!(row.sizes.len(), 3);
+    assert_eq!(row.sizes[2].0, "large");
 }
 
 /// VisualEffectEntry::Load (0x007E9E00) reads volume and pitch only for a

@@ -6,7 +6,7 @@
 use super::*;
 use crate::game::traps::{
     PLACEABLE_COLLISION, PlaceableShape, ShapePair, TRAP_TRIGGERED, TRIGGER_MARGIN, TriggerReport, controller_entered,
-    on_trigger, raise_placeable_collision_event, raise_trap_triggered_event, still_door, trap_on_use,
+    on_trigger, raise_placeable_collision_event, raise_trap_triggered_event, still_door,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
 use crate::world::objects::placeables::placeable_ai_update;
@@ -52,19 +52,23 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     #[rustfmt::skip]
     let cases = [("no flag", None, false), ("flag 0", Some(0), false), ("a user that is no creature", Some(1), true)];
     for (case, flag, other_user) in cases {
-        let (mut w, p, hero) = trap_and_hero();
-        if let Some(f) = flag
-            && let Some(h) = w.placeable_mut(p)
-        {
-            h.trap.flag = f;
+        let (mut w, p, hero) = stage(CHEST, CLOSED);
+        if let Some(f) = flag {
+            words(&mut w, p).trap.flag = f;
         }
         let user = if other_user {
             w.add(ObjectType::Placeable, "o", "o", 0, Vec3::ZERO)
         } else {
             hero
         };
-        assert!(!trap_on_use(&mut w, p, user), "{case}: used as before");
-        assert_eq!(w.queue_len(), 0, "{case}");
+        assert_eq!(use_object(&mut w, &DOORS, p, user, OPEN), 1, "{case}");
+        let due = w.take_due_for_test();
+        assert_eq!(due.len(), 1, "{case}");
+        assert_eq!(
+            (due[0].0, due[0].1.kind, due[0].1.creator),
+            (p, EVENT_USE, user),
+            "{case}"
+        );
     }
 }
 

@@ -93,7 +93,7 @@ pub(crate) fn create_in_area(
         return id;
     }
     // The factory is called on `this` with the type, the template and the position (the CALL at 0x0068793B).
-    make_object(game, kind, template, Location { area, ..l }, script, active)
+    make_object(game, kind, &name, Location { area, ..l }, script, active)
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0) with its read (`CCCreature::ReadFields` 0x006C06F0): the template `t`, read
@@ -127,6 +127,8 @@ pub fn load_creature_template(
     if let Some(m) = game.world.model_state_mut(id) {
         m.appearance = t.appearance;
     }
+    // ReadFields creates the base from the template before a saved form can replace the row (0x006C0738).
+    crate::world::creature::appearance::create_anim_base(game.world, id, t.appearance);
     for (key, v) in t.state {
         game.world
             .set_object_field(id, key, crate::world::state::record::Value::Int(v));
@@ -158,33 +160,30 @@ pub fn load_creature_template(
 /// for inactive has no controller when it is placed, so is not snapped then, where the exe's, made active, is snapped
 /// and then deactivated; its activation snaps it either way.
 fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, script: &str, active: bool) -> u32 {
-    let name = template.strip_suffix(".utc").or_else(|| template.strip_suffix(".utp"));
-    let name = name.unwrap_or(template).to_ascii_lowercase();
+    let name = crate::world::area::template_name(template);
     match kind_of(kind) {
         Some(k) if game.world.get(l.area).is_some() => {
             // The factory (0x006861F0) makes only a creature (type 6) and a placeable (10), and nothing when the
             // template does not load (its loaders 0x006A2900 and 0x0074BB30 answering 0): the script then gets
             // OBJECT_INVALID (objects.md, CreateObject).
-            let extension = match k {
-                ObjectType::Creature => "utc",
-                ObjectType::Placeable => "utp",
+            // CREATEOBJECT (0x00669550) hands the resource through unchanged, just as CreatePoolCreatures
+            // does. LoadTemplate (0x006A27B0) keeps its ToCString (+0x1CC), including any .utc suffix.
+            let (resref, file) = match k {
+                ObjectType::Creature => (template, format!("{name}.utc")),
+                ObjectType::Placeable => (name, format!("{name}.utp")),
                 _ => return OBJECT_INVALID,
             };
-            let Some(t) = game.tables.object_template(&format!("{name}.{extension}")) else {
+            let Some(t) = game.tables.object_template(&file) else {
                 return OBJECT_INVALID;
             };
-            let tag = if t.tag.is_empty() {
-                name.as_str()
-            } else {
-                t.tag.as_str()
-            };
+            let tag = if t.tag.is_empty() { name } else { t.tag.as_str() };
             // The factory (0x006861F0) takes only the location's x and y: its z is the
             // ground's (GroundHeight, 0x00685430).
             let mut position = l.position;
             if let Some(z) = game.tables.ground_height(position) {
                 position.z = z;
             }
-            let id = game.world.add(k, tag, &name, OBJECT_INVALID, position);
+            let id = game.world.add(k, tag, resref, OBJECT_INVALID, position);
             // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
             // default location's.
             if let Some(at) = game.world.place_mut(id) {
@@ -199,7 +198,6 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if made_active {
                 game.world.make_unshown(id);
             }
-            let file = format!("{name}.{extension}");
             if k == ObjectType::Creature {
                 load_creature_template(game, id, &file, t, crate::game::abilities::giving::Acquisition::Live);
             } else {
@@ -231,9 +229,9 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // placeables from `.utp` (`ItemList`, matching `CCPlaceable::ReadFields` 0x00750370 / 0x007503A0).
             // A placeable's template load ends in `FinishLoad` (`InitFromTemplate` 0x0074BB30), before it has an area.
             match k {
-                ObjectType::Creature => inventory::load_items_from_template(game, id, &name, true),
+                ObjectType::Creature => inventory::load_items_from_template(game, id, name, true),
                 ObjectType::Placeable => {
-                    crate::game::items::give_placeable_items(game, id, &name);
+                    crate::game::items::give_placeable_items(game, id, name);
                     crate::world::objects::placeables::finish_load(game, id);
                 }
                 _ => {}

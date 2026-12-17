@@ -4,13 +4,11 @@
 use super::{Conversation, Kind, Played, Talk};
 use crate::conversation::ambient::{AmbientDialogs, BarkClear};
 use crate::conversation::dialogue_mode::{self, Screen};
-use crate::conversation::file::{FileLine, line_at};
 use crate::conversation::line_rules::{
-    self, Spoken, first_available, is_line_available, passed_over, run_action, spoken, switch,
+    self, first_available, is_line_available, passed_over, run_action, spoken, switch,
 };
 use crate::conversation::participants::release_effects;
-use crate::conversation::{Scripts, tags};
-use crate::world::World;
+use crate::conversation::tags;
 
 /// What `OfferReplies` (0x007F1A40, [`Conversation::offer_replies`]) did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,17 +18,6 @@ pub enum ReplyOffer {
     /// The line is passed over with no reply that has text: the walk goes on through `Advance` (0x007F1910) with this
     /// reply, the first empty one available, none for the -1 of a line with none.
     PassedOn(Option<u32>),
-}
-
-/// What `Advance` (0x007F1910) goes on with: the reply taken, or -1, which a dialogue and a bark read two ways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// A reply taken in a dialogue.
-    Reply(u32),
-    /// A dialogue's continue with no reply behind it: the current line's own NPC children are searched, no reply acted.
-    Continue,
-    /// A bark's walk: the first available reply child taken by itself, acted with DialogIsAmbient 1.
-    ByItself,
 }
 
 impl Conversation {
@@ -62,8 +49,10 @@ impl Conversation {
         barks: &mut AmbientDialogs,
     ) -> Played {
         self.player = crate::game::party::membership::leader(talk.world.party_state());
-        self.admit(talk.world, self.owner);
-        self.admit(talk.world, self.player);
+        self.participants
+            .add_participant(self.owner, self.freezes.then_some(&mut *talk.world));
+        self.participants
+            .add_participant(self.player, self.freezes.then_some(&mut *talk.world));
         match self.start {
             Some(line) => self.play(talk, line, screen, barks),
             None => Played::Ends,
@@ -140,7 +129,8 @@ impl Conversation {
         switch(talk.world, talk.scripts, self.owner, l, true);
         let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
         let ambient = l.ambient;
-        self.admit(talk.world, speaker);
+        self.participants
+            .add_participant(speaker, self.freezes.then_some(&mut *talk.world));
         if ambient {
             let released = self.participants.release_all(false);
             release_effects(talk.world, talk.scripts, &released);
@@ -261,70 +251,33 @@ impl Conversation {
         ReplyOffer::Shown
     }
 
-    /// `Advance` (0x007F1910) from the current line by the reply taken, none for the continue with no reply behind it:
-    /// the NPC line to play next, none where the walk ends ([`advance`]).
+    /// `Conversation::Advance` (0x007F1910) applies the current line's phase 1 switches,
+    /// acts the chosen reply and finds its first available NPC child. A dialogue continue
+    /// looks directly under the current line (0x007F197E). A bark chooses its own reply
+    /// and re-enters Advance (0x007F1974), so the same switches run twice.
     pub(in crate::conversation) fn advance(&mut self, talk: &mut Talk<'_>, reply: Option<u32>) -> Option<u32> {
-        let cur = self.current.or(self.start)?;
-        advance(
-            talk.world,
-            talk.scripts,
-            self.owner,
-            &self.file.lines,
-            &mut self.spoken,
-            cur,
-            match (reply, self.kind) {
-                (Some(reply), _) => Answer::Reply(reply),
-                (None, Kind::Dialogue) => Answer::Continue,
-                (None, Kind::Bark) => Answer::ByItself,
-            },
-        )
-    }
-}
-
-/// `Conversation::Advance` (0x007F1910) from the NPC line `cur`: the NPC line it plays next, or none where it answers
-/// false:
-/// 1. `cur`'s switches of phase 1 (0x007F1939);
-/// 2. [`Answer::Continue`]: `cur`'s own NPC children are searched (0x007F197E), no reply acted; [`Answer::ByItself`]:
-///    its first available reply child taken (`FirstAvailableReply` 0x007F11F0), none answering false, and Advance
-///    starts again (0x007F1974) with `cur` unchanged, so its switches of phase 1 apply twice;
-/// 3. a reply: marked seen (0x007F1700, 0x007F1640), then its action, DialogIsAmbient whether the walk is a bark's; one
-///    that cannot be run answers false at once (0x007F199D), the marks staying;
-/// 4. the first available NPC child of the reply (`FirstAvailable` at 0x007F19B9), which the caller plays.
-///
-/// The reply's own switches are never applied.
-pub fn advance(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    owner: u32,
-    lines: &[Option<FileLine>],
-    said: &mut Spoken,
-    cur: u32,
-    answer: Answer,
-) -> Option<u32> {
-    let left = line_at(lines, cur)?;
-    switch(world, scripts, owner, left, false);
-    let reply = match answer {
-        Answer::Reply(reply) => reply,
-        Answer::Continue => {
-            return first_available(world, scripts, owner, lines, &left.children, false, said);
+        let left = self.file.line(self.current.or(self.start)?)?;
+        let lines = &self.file.lines;
+        let owner = self.owner;
+        let world = &mut *talk.world;
+        let scripts = &mut *talk.scripts;
+        switch(world, scripts, owner, left, false);
+        let automatic = reply.is_none() && self.kind == Kind::Bark;
+        let reply = match reply {
+            Some(index) => index,
+            None if automatic => {
+                let index = first_available(world, scripts, owner, lines, &left.children, true, &self.spoken)?;
+                switch(world, scripts, owner, left, false);
+                index
+            }
+            None => return first_available(world, scripts, owner, lines, &left.children, false, &self.spoken),
+        };
+        let line = self.file.line(reply)?;
+        // The mark survives a failed action (0x007F199D). A reply's own switches never run.
+        spoken(world, &mut self.spoken.used, reply, line);
+        if !run_action(world, scripts, owner, &line.action, automatic) {
+            return None;
         }
-        Answer::ByItself => {
-            let reply = first_available(world, scripts, owner, lines, &left.children, true, said)?;
-            switch(world, scripts, owner, left, false);
-            reply
-        }
-    };
-    let r = line_at(lines, reply)?;
-    spoken(world, &mut said.used, reply, r);
-    if !run_action(world, scripts, owner, &r.action, answer == Answer::ByItself) {
-        return None;
+        first_available(world, scripts, owner, lines, &line.children, false, &self.spoken)
     }
-    first_available(world, scripts, owner, lines, &r.children, false, said)
-}
-
-/// `Conversation::Start` (0x007F2210) with a start strref (+0x40 not -1): the first line of the list whose text strref
-/// is it (`GetLineText` at each index in turn, the loop to 0x007F22E0); none where no line has that text. `texts` is
-/// each line's text strref in the list's order, none for a line the list does not hold.
-pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: u32) -> Option<u32> {
-    texts.into_iter().position(|t| t == Some(strref)).map(|i| i as u32)
 }

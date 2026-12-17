@@ -111,7 +111,9 @@ pub(crate) fn set_ghost(game: &mut Game<'_>, creature: u32, ghost: i32) {
     if let Some(c) = game.world.creature_mut(creature) {
         c.controller.ghost = ghost;
     }
-    if !had && ghost == 0 {
+    if had && ghost != 0 {
+        game.world.destroy_physics_controller(creature);
+    } else if !had && ghost == 0 {
         game.world.create_physics_controller(game.tables, creature);
     }
 }

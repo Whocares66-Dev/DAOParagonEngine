@@ -124,7 +124,7 @@ fn a_choice_delivers_the_old_value_unselected_then_the_new_selected() {
         assert_eq!(delivered(&steps), want, "{case}");
         for step in &steps {
             if let SelectStep::DeliverNow(e) = step {
-                assert_eq!((e.creator, e.target), (MODULE, MODULE), "{case}: on the module");
+                assert_eq!((e.creator, e.target), (MODULE, OBJECT_INVALID), "{case}: on the module");
             }
         }
     }
@@ -331,7 +331,6 @@ fn an_attribute_assigned_delivers_assign_attributes_with_the_points_as_given() {
     for Case { case, words, ints } in CASES {
         let mut want = EventData::new(CHARGEN_ASSIGN_ATTRIBUTES);
         want.creator = MODULE;
-        want.target = MODULE;
         want.data.set_objects(vec![130]);
         want.data.set_ints(ints.to_vec());
         assert_eq!(AssignAttribute::parse(&words).handle_message(MODULE), want, "{case}");
@@ -362,7 +361,6 @@ fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
     for Case { case, words, ints } in CASES {
         let mut want = EventData::new(CHARGEN_ASSIGN_ABILITIES);
         want.creator = w.module();
-        want.target = w.module();
         want.data.set_objects(vec![130]);
         want.data.set_ints(ints.to_vec());
         assert_eq!(AssignAbility::parse(&words).handle_message(&w), Some(want), "{case}");
@@ -383,7 +381,7 @@ fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
 #[test]
 fn an_auto_level_up_delivers_chargen_autolevel_for_the_creature() {
     let e = handle_message_auto_level_up_message(7, 42);
-    assert_eq!((e.kind, e.creator, e.target), (CHARGEN_AUTOLEVEL, 7, 7));
+    assert_eq!((e.kind, e.creator, e.target), (CHARGEN_AUTOLEVEL, 7, OBJECT_INVALID));
     assert_eq!(e.data.objects(), [42]);
     assert!(e.data.ints().is_empty() && e.data.floats().is_empty() && e.data.strings().is_empty());
 }
@@ -393,7 +391,10 @@ fn an_auto_level_up_delivers_chargen_autolevel_for_the_creature() {
 #[test]
 fn the_level_up_screens_start_and_class_are_one_event_each() {
     let start = level_up_handle_message_char_gen_start_message(7, 42, 1);
-    assert_eq!((start.kind, start.creator, start.target), (CHARGEN_START, 7, 7));
+    assert_eq!(
+        (start.kind, start.creator, start.target),
+        (CHARGEN_START, 7, OBJECT_INVALID)
+    );
     assert_eq!((start.data.objects(), start.data.ints()), (&[42][..], &[1][..]));
     let class = level_up_handle_message_char_gen_select_levelup_class_message(7, 42, 3);
     assert_eq!(
@@ -441,7 +442,11 @@ fn creations_events_are_on_the_module_or_on_object_invalid_without_one() {
             ("name", name, CHARGEN_NAME),
             ("voice", voice, CHARGEN_VOICE),
         ] {
-            assert_eq!((e.kind, e.creator, e.target), (kind, on, on), "{case}: {what}");
+            assert_eq!(
+                (e.kind, e.creator, e.target),
+                (kind, on, OBJECT_INVALID),
+                "{case}: {what}"
+            );
         }
     }
 }
@@ -454,7 +459,6 @@ fn creations_start_refreshes_the_paperdoll_then_delivers_chargen_start() {
     let w = world();
     let mut e = EventData::new(CHARGEN_START);
     e.creator = w.module();
-    e.target = w.module();
     e.data.set_objects(vec![42]);
     e.data.set_ints(vec![0]);
     assert_eq!(
@@ -488,7 +492,6 @@ fn a_name_chosen_is_delivered_then_its_creature_made_the_hero() {
     let event = |name: &str| {
         let mut e = EventData::new(CHARGEN_NAME);
         e.creator = w.module();
-        e.target = w.module();
         e.data.set_objects(vec![42]);
         e.data.set_strings(vec![name.into()]);
         SelectNameStep::DeliverNow(Box::new(e))

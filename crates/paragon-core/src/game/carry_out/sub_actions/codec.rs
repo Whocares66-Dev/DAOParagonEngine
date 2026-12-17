@@ -10,13 +10,15 @@ use crate::game::carry_out::step::interact::Interacting;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
 use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
-use crate::game::carry_out::step::turn::Turning;
+use crate::game::carry_out::step::turn::{Toward, Turning};
 use crate::game::carry_out::step::use_object::ApproachMelee;
+use crate::game::cast::use_ability::{CastPhase, UseStep};
+use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::{
     CommandData, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
-use crate::game::data_arrays::Object;
+use crate::game::data_arrays::{DataArrays, Object, Text};
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::{Strike, StrikeKind};
 use crate::world::properties::TreeOrder;
@@ -26,80 +28,113 @@ use crate::world::properties::TreeOrder;
 const ATTACK_SHOT_CHOICE: i32 = 1;
 
 impl SubAction {
-    /// The step's data as a save writes it (`SubAction::Write` 0x00743C70 then `CDataArrays::WriteToSave`): each kind's
-    /// own fields at the indices its handler reads them from; the steps that read only their command's data have none.
-    pub(super) fn write(&self, command: &CommandData, record: &mut Subaction) {
+    /// Part of `SubAction::Write` (0x00743C70). Update the handler's slots in place, including
+    /// the movement and animation data supplied by their respective handlers.
+    fn encode_payload(&self, data: &mut DataArrays) {
         match self {
-            Self::Wait { ms } => record.data.set_ints(vec![*ms]),
+            Self::Wait { ms } => data.set_int(0, *ms),
             Self::DrawOrSheathe { begun, on } => {
-                record.data.set_flags(vec![i32::from(*begun)]);
+                data.set_flag(0, i32::from(*begun));
                 if *on == DrawOn::Draw {
-                    record
-                        .data
-                        .set_ints(vec![crate::game::carry_out::step::sheathing::DRAW]);
+                    data.set_int(0, crate::game::carry_out::step::sheathing::DRAW);
                 }
             }
-            Self::MoveToLocation(step) => step.write(record),
-            Self::ApproachRanged(step) => step.write(record),
-            Self::ApproachMelee(step) => step.write(record),
-            Self::MoveToMultiLocations(walk) => *record = walk.saved(command),
-            Self::Turn(turning) => turning.write(record),
+            Self::MoveToLocation(step) => step.encode_location(data),
+            Self::ApproachRanged(step) => step.encode_ranged(data),
+            Self::ApproachMelee(step) => step.encode_melee(data),
+            Self::MoveToMultiLocations(walk) => {
+                walk.points.walk.encode_points(data, walk.points.mode);
+            }
+            Self::Turn(turning) => {
+                match turning.toward {
+                    Toward::Facing(v) | Toward::Point(v) => data.set_vector(0, v),
+                    Toward::Object(o) => data.set_object(0, o),
+                }
+                data.set_flag(0, i32::from(turning.begun));
+            }
             Self::UseObject { target, action } => {
-                record.data.set_objects(vec![*target]);
-                record.data.set_ints(vec![*action]);
+                data.set_object(0, *target);
+                data.set_int(0, *action);
             }
             Self::Talk { target, waited } => {
-                record.data.set_objects(vec![*target]);
-                record.data.set_flags(vec![i32::from(*waited)]);
+                data.set_object(0, *target);
+                data.set_flag(0, i32::from(*waited));
             }
-            Self::InteractWithObject(st) => st.write(record),
-            Self::PlayAnimation(step) => step.playing.write(record),
-            // `ApplyOrRemoveAnimationTree` (0x007A2110) reads the kind at int 1 and the name at string 0.
+            Self::InteractWithObject(st) => data.set_object(0, st.partner),
+            Self::PlayAnimation(step) => step.playing.encode_play(data),
             Self::ApplyTree(TreeOrder::Apply { kind, name }) => {
-                record.data.set_ints(vec![0, *kind]);
-                record.data.set_strings(vec![name.clone()]);
+                data.set_int(1, *kind);
+                data.set(Text::at(0), name.clone());
             }
-            // Flag 0, the branch the handler takes (`GetFlag(0) == 1`, 0x007A2110), set by `DrawOrSheathe`
-            // (0x007A26E0, `SetFlag(0, 1)`).
-            Self::RemoveTemporaryTrees => record.data.set_flags(vec![1]),
-            Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
-            Self::ExecuteEffect { kept: Some(kept), .. } => *record = (**kept).clone(),
-            Self::CountedDown { .. } => record.data.set_flags(vec![1]),
-            // `AttackStart` (0x00742FD0): object 0 the target; 50's int 1 the choice, 2 the shot (read by
-            // `AttackPrepare` 0x007A6150 at 0x007A61FE).
+            Self::RemoveTemporaryTrees | Self::CountedDown { .. } => data.set_flag(0, 1),
+            Self::SwitchWeaponSet { set } => data.set_int(0, *set),
+            Self::ExecuteEffect { kept: Some(kept), .. } => data.clone_from(&kept.data),
             Self::AttackPrepare(order) => {
-                record.data.set_objects(vec![order.target]);
-                record
-                    .data
-                    .set_ints(vec![0, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE]);
-                record.data.set_floats(order.ranged.map_or_default(|range| vec![range]));
+                data.set_object(0, order.target);
+                data.set_int(1, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE);
+                if let Some(range) = order.ranged {
+                    data.set_float(0, range);
+                }
             }
             Self::AttackTurn { order, turning } => {
-                record.data.set_objects(vec![order.target]);
-                record.data.set_flags(vec![i32::from(*turning)]);
+                data.set_object(0, order.target);
+                data.set_flag(0, i32::from(*turning));
             }
             Self::Strike(strike) => {
-                record.data.set_objects(vec![strike.order.target]);
-                record.data.set_flags(vec![i32::from(strike.swing.is_some())]);
+                data.set_object(0, strike.order.target);
+                data.set_flag(0, i32::from(strike.swing.is_some()));
             }
-            // A use's step: object 0 its target, int 0 its ability, flag 0 set once the conjure or the use is set up.
             Self::Use(step) => {
-                record.data.set_objects(vec![step.casting.target]);
-                record.data.set_ints(vec![step.casting.ability]);
-                record.data.set_flags(vec![i32::from(match step.step {
-                    crate::game::cast::use_ability::UseStep::Conjure => {
-                        matches!(
-                            step.casting.phase,
-                            crate::game::cast::use_ability::CastPhase::Conjure { .. }
-                        )
+                let cast = &step.casting;
+                if step.number() == SUBACTION_ANIMATION {
+                    // A new animation block, independent of the use's command data
+                    // (0x007A7440). Only a cast row has the shortened duration flag.
+                    let row = match cast.phase {
+                        CastPhase::Aimed { fire_at: Some(_), .. } => crate::game::swing::AIM,
+                        CastPhase::Aimed { .. } => crate::game::swing::FIRE,
+                        _ => {
+                            data.set_flag(3, 1);
+                            cast.row.cast_anim
+                        }
+                    };
+                    data.set_int(0, row);
+                    if !matches!(cast.phase, CastPhase::Stance { .. }) {
+                        data.set_int(3, 0);
+                        data.set_flag(0, 1);
                     }
-                    crate::game::cast::use_ability::UseStep::Cast => !matches!(
-                        step.casting.phase,
-                        crate::game::cast::use_ability::CastPhase::Approach
-                            | crate::game::cast::use_ability::CastPhase::Conjure { .. }
-                    ),
-                    _ => false,
-                })]);
+                    return;
+                }
+                if step.step == UseStep::Turn {
+                    if cast.target == crate::scripting::value::OBJECT_INVALID {
+                        data.set_vector(0, cast.point);
+                    } else {
+                        data.set_object(0, cast.target);
+                    }
+                    data.set_flag(0, i32::from(cast.turning));
+                    return;
+                }
+                // UseAbilityStart (0x00743F50) copies this block to pending. Pending copies it
+                // to both conjure and cast (0x007A86BD), with flag 1 selecting a direct impact.
+                data.set_int(0, crate::game::commands::USE_ABILITY);
+                data.set_int(1, cast.ability);
+                data.set_int(2, crate::game::combat::ability::disabled_mask(cast.row.ability_type));
+                if cast.row.conjure_anim != 0 {
+                    data.set_int(3, cast.conjure_effect);
+                    data.set_int(4, (cast.conjure * crate::ai::ai_slice::MS_PER_SECOND).round() as i32);
+                    data.set_int(5, cast.row.conjure_anim);
+                    data.set_float(0, cast.conjure_speed);
+                }
+                data.set_int(6, cast.weapon_mode());
+                data.set_vector(0, cast.vector);
+                data.set_object(0, cast.target);
+                data.set_object(1, cast.item);
+                if step.step == UseStep::Cast {
+                    data.set_flag(1, i32::from(cast.row.flags & 1 == 0));
+                }
+                data.set_flag(
+                    0,
+                    i32::from(step.step == UseStep::Conjure && matches!(cast.phase, CastPhase::Conjure { .. })),
+                );
             }
             Self::ApplyTree(TreeOrder::WeaponTrees { .. })
             | Self::Fly
@@ -107,12 +142,13 @@ impl SubAction {
             | Self::JumpToLocation
             | Self::ExecuteEffect { kept: None, .. }
             | Self::Drive
+            | Self::Unsupported { .. }
             | Self::Resume { .. } => {}
         }
     }
 
     /// An attack's step read back from a save's record (`CurrentActionQueue::Read` 0x00747100), its order from the
-    /// record's own data as [`Self::write`] wrote it; a blow set up (flag 0) comes back counting down what is left of
+    /// record's own data as [`Self::encode_payload`] wrote it; a blow set up (flag 0) comes back counting down what is left of
     /// it. The approach is the walks' own, a ranged one with no flag 1 (`AttackStart` 0x00742FD0 sets none on 15).
     fn read_attack(record: &Subaction) -> Option<Self> {
         use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
@@ -156,17 +192,25 @@ impl SubAction {
         })
     }
 
-    /// A step read back from a save's record of `kind` for `command` (`CurrentActionQueue::Read` 0x00747100 appends it
-    /// as saved, no start run); none for a type this list has no handler of.
-    pub(super) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
-        if command.kind == crate::game::commands::ATTACK {
-            return Self::read_attack(record);
+    /// Part of `SubAction::Read` (0x00744FC0). Decode handler state without modifying the saved record.
+    fn decode_payload(command: &CommandData, record: &Subaction) -> Option<Self> {
+        if command.kind == crate::game::commands::ATTACK
+            && let Some(step) = Self::read_attack(record)
+        {
+            return Some(step);
         }
         // A use's own steps each as saved, its state made again at the first one's run; its approach is a walk's.
-        if command.kind == crate::game::commands::USE_ABILITY
-            && crate::game::cast::use_ability::UseStep::of(record.kind).is_some()
-        {
-            return Some(Self::Resume { kind: record.kind });
+        if command.kind == crate::game::commands::USE_ABILITY {
+            let begun = record.data.is_flag_set(0);
+            // Older engine saves kept 8 after CAST_START. Only its timer can remain.
+            if record.kind == crate::game::commands::SUBACTION_CAST && begun {
+                return Some(Self::CountedDown { kind: record.kind });
+            }
+            if UseStep::of(record.kind).is_some()
+                || (record.kind == SUBACTION_ANIMATION && !begun && record.data.is_flag_set(3))
+            {
+                return Some(Self::Resume { kind: record.kind });
+            }
         }
         let object = record.data.get(Object::at(0));
         let flag = record.data.is_flag_set(0);
@@ -196,7 +240,10 @@ impl SubAction {
                 waited: flag,
             },
             SUBACTION_INTERACT => Self::InteractWithObject(Interacting::new(object)),
-            SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::read(record, added_by(command)))),
+            SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::new(
+                PlayingAnimation::decode_play(&record.data),
+                added_by(command),
+            ))),
             SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             SUBACTION_APPLY_TREE => Self::ApplyTree(TreeOrder::Apply {
                 kind: int(1),
@@ -221,53 +268,71 @@ fn added_by(command: &CommandData) -> PlayAddedBy {
     match command.kind {
         crate::game::commands::DEATHBLOW => PlayAddedBy::Deathblow,
         crate::game::commands::FLY => PlayAddedBy::Flight,
+        crate::game::commands::USE_ABILITY => PlayAddedBy::Ability(command.int(0)),
         _ => PlayAddedBy::Command,
     }
 }
 
+/// `CurrentActionQueue::Read` (0x00747100). The owner restores the current command separately.
+/// Decode every saved step in order with [`Entry::read`], without calling any command start.
+pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
+    saved.into_iter().map(|record| Entry::read(command, record)).collect()
+}
+
 impl Entry {
-    /// The step as a save writes it (`SubAction::Write` 0x00743C70, each field on its own): the type, the +4 byte, the
-    /// time spent and the length the step keeps; the interruptable byte, the last time and the start delay as its
-    /// record holds them; the data its record holds with what the step writes of its own over it, element by element.
+    /// `SubAction::Write` (0x00743C70). Keep both bytes and all four times independent.
+    /// [`SubAction::encode_payload`] updates handler slots on the copy, then only the four
+    /// walk types clear their setup flag for the next load.
     pub(super) fn saved(&self, command: &CommandData) -> Subaction {
-        let mut written = Subaction::default();
-        self.action.write(command, &mut written);
-        let (kept, own) = (self.record.data.to_lists(), written.data.to_lists());
-        let data = crate::game::data_arrays::Lists {
-            ints: over(&kept.ints, own.ints),
-            floats: over(&kept.floats, own.floats),
-            flags: over(&kept.flags, own.flags),
-            objects: over(&kept.objects, own.objects),
-            strings: over(&kept.strings, own.strings),
-            vectors: over(&kept.vectors, own.vectors),
-            quaternions: over(&kept.quaternions, own.quaternions),
-        };
-        Subaction {
-            kind: self.action.number(),
-            flag: self.uninterruptible,
-            elapsed_ms: self.spent_ms,
-            length_ms: self.length_ms,
-            data: data.into(),
-            ..self.record.clone()
+        let mut record = self.record.clone();
+        record.kind = self.action.number();
+        record.flag = self.uninterruptible;
+        record.elapsed_ms = self.spent_ms;
+        record.length_ms = self.length_ms;
+        if self.write_payload {
+            if self.record.kind == 0
+                && matches!(
+                    &self.action,
+                    SubAction::MoveToMultiLocations(_) | SubAction::UseObject { .. } | SubAction::Use(_)
+                )
+                && !matches!(&self.action, SubAction::Use(step) if step.step == UseStep::Turn || record.kind == SUBACTION_ANIMATION)
+            {
+                record.data = command.to_saved().data;
+            }
+            self.action.encode_payload(&mut record.data);
         }
+        record.for_save()
     }
 
-    /// The step a save's record holds (`CurrentActionQueue::Read` 0x00747100), its byte, time and record as saved.
-    pub(super) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
-        Some(Self {
-            action: SubAction::read(command, record)?,
+    /// `SubAction::Read` (0x00744FC0). Keep the full record and decode its handler with
+    /// [`SubAction::decode_payload`]. A missing handler fails at dispatch (0x007A7300).
+    fn read(command: &CommandData, record: Subaction) -> Self {
+        let action =
+            SubAction::decode_payload(command, &record).unwrap_or(SubAction::Unsupported { kind: record.kind });
+        Self {
+            action,
             uninterruptible: record.flag,
             spent_ms: record.elapsed_ms,
             length_ms: record.length_ms,
-            record: record.clone(),
-        })
+            write_payload: false,
+            record,
+        }
     }
 }
 
-/// A list of a step's data as written: `own`, then what `kept` holds past it.
-fn over<T: Clone>(kept: &[T], mut own: Vec<T>) -> Vec<T> {
-    if kept.len() > own.len() {
-        own.extend_from_slice(&kept[own.len()..]);
+impl Subaction {
+    /// Part of `SubAction::Write` (0x00743C70). The writer temporarily clears flag 0
+    /// (0x00743C9F..0x00743CB9) on the four walks. Apply this only to the saved copy.
+    pub fn for_save(mut self) -> Self {
+        if matches!(
+            self.kind,
+            SUBACTION_APPROACH_MELEE
+                | SUBACTION_APPROACH_POINT
+                | SUBACTION_APPROACH_OBJECT
+                | crate::game::commands::SUBACTION_MOVE_POINTS
+        ) {
+            self.data.set_flag(0, 0);
+        }
+        self
     }
-    own
 }

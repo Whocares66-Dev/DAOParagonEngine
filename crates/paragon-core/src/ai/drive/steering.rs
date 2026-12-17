@@ -17,7 +17,7 @@
 
 use crate::input::tables::NumberedInput;
 use crate::math::Vec3;
-use crate::math::angle::{HALF_TURN, RADIANS_PER_DEGREE, wrap_degrees};
+use crate::math::angle::{HALF_TURN, degrees_to_radians, wrap_degrees};
 
 /// The walk's scale of a pressed way (0x00AE7104); a run's is 1.0.
 pub const WALK_SCALE: f32 = 0.5;
@@ -63,18 +63,15 @@ pub fn read_input(down: impl Fn(NumberedInput) -> bool, run: bool, effects_flags
     Vec3::new(each(right) - each(left), each(forward) - each(back), 0.0)
 }
 
-/// `UpdateDirection`'s read (0x00763CD0): the keys' direction `wanted` as the steering takes it, with its length
-/// (0x00763D99 to 0x00763DCA). Above [`UNIT_LENGTH`] it is `Vector3::Normalized` (0x00451A30, the call at 0x00763DE9),
-/// which answers its (1, 0, 0) for a length up to a thousandth; at or under it the direction is kept as read (the jump
-/// at 0x00763DDD). Any key direction puts the camera rig's trail back to the rigid yaw (rig +0 = 0, +4 = -1.0,
-/// 0x00763D89..0x00763D92). Left out: with no key direction the exe takes the analog axes instead (`ReadAnalogAxes`
-/// 0x00763C10, inputs 0 and 1 through `Input::FloatValue` 0x008925B0, at 0x00763D2D), and one that is not zero, with
-/// `s_skipRamp` (0x00C371B9) clear, starts the trail's 0.5 s countdown where there is none and the trail is off
-/// (0x00763D64..0x00763D82). Paragon's inputs carry no float value for a numbered input, so the axes have no source
-/// here; [`super::steering_input`] and [`super::analog_axes`] hold the rule for when one exists.
-pub fn read_direction(wanted: Vec3, trail: &mut crate::camera::Trail) -> (Vec3, f32) {
-    if wanted != Vec3::ZERO {
+/// `UpdateDirection` (0x00763CD0) uses the stick only when the keys cancel or give no direction. A key
+/// clears the camera trail, a stick starts its countdown once (`s_skipRamp` is zero). Keep the original
+/// length for gait selection before normalizing the heading (0x00763D99..0x00763DF4).
+pub fn read_direction(keys: Vec3, analog: Vec3, trail: &mut crate::camera::Trail) -> (Vec3, f32) {
+    let wanted = super::steering_input(keys, analog);
+    if keys != Vec3::ZERO {
         trail.clear();
+    } else if wanted != Vec3::ZERO {
+        trail.arm();
     }
     let length = wanted.length();
     let unit = if length > UNIT_LENGTH {
@@ -117,7 +114,7 @@ impl PlayerSteering {
             return new;
         }
         let dot = previous.dot(new);
-        let snap = f64::from((f64::from(SNAP_ANGLE) * RADIANS_PER_DEGREE) as f32).cos() as f32;
+        let snap = f64::from(degrees_to_radians(SNAP_ANGLE)).cos() as f32;
         if dot <= snap || dot >= 1.0 {
             return new;
         }

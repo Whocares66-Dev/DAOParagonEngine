@@ -6,8 +6,8 @@
 //! COMMAND_COMPLETE runs `AI_DetermineCombatRound`. No event of Paragon's own wakes it.
 
 use crate::save::test_support::{InstallHost, InstallScripts, world_from_save};
-use paragon_core::game::carry_out::tests::{Bare, step_in};
 use paragon_core::frame::{OpenHost, update_creatures};
+use paragon_core::game::carry_out::tests::{Bare, step_in};
 use paragon_core::game::commands::queue::queue_player_command;
 use paragon_core::game::commands::{ATTACK, CommandData, MOVE_TO_LOCATION, SHEATHING, WAIT};
 use paragon_core::game::party::{membership, selection};
@@ -23,7 +23,10 @@ const FRAME_SECONDS: f64 = 0.05;
 
 fn commands(world: &World, id: u32) -> (Option<i32>, Vec<i32>) {
     world.orders(id).map_or((None, Vec::new()), |o| {
-        (o.current.as_ref().map(|c| c.kind), o.commands.iter().map(|c| c.kind).collect())
+        (
+            o.current.as_ref().map(|c| c.kind),
+            o.commands.iter().map(|c| c.kind).collect(),
+        )
     })
 }
 
@@ -36,7 +39,8 @@ fn a_follower_joins_the_fight_once_the_player_attacks() {
         return;
     };
     // The world's script machine lives as long as the world: the install, its talk tables and its data with it.
-    let talks: &'static crate::talk_tables::Talks = Box::leak(Box::new(crate::talk_tables::Talks::new(install.clone()).0));
+    let talks: &'static crate::talk_tables::Talks =
+        Box::leak(Box::new(crate::talk_tables::Talks::new(install.clone()).0));
     let install: &'static paragon_assets::Index = Box::leak(Box::new(install));
     let mut world = world_from_save(&game, install, talks, &file.save);
     let data: &'static crate::install_data::InstallData<'static> =
@@ -97,7 +101,11 @@ fn a_follower_joins_the_fight_once_the_player_attacks() {
         frame(&mut world, &mut scripts);
     }
     assert_eq!(world.game_mode_controller().mode(), paragon_core::gui::GameMode::Combat);
-    assert_eq!(commands(&world, follower), (None, Vec::new()), "the follower stands, not yet allowed to attack");
+    assert_eq!(
+        commands(&world, follower),
+        (None, Vec::new()),
+        "the follower stands, not yet allowed to attack"
+    );
 
     // The player orders the attack: its COMMAND_PENDING allows the party to attack (`AI_SetPartyAllowedToAttack`,
     // ai_main_h_2.nss:3357-3370), whose Wait's completion gives the follower its round.

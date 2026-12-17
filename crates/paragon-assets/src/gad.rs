@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn geometry_proof_gad_yaw_uses_the_exes_degree_scale() {
         let yaw = paragon_math::math::Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw();
-        let expected = (f64::from(std::f32::consts::PI) * 57.295_825_958_251_95) as f32;
+        let expected = std::f32::consts::PI * 57.295_826;
         assert_eq!(yaw.abs(), expected);
     }
 }

@@ -118,9 +118,8 @@ pub(crate) fn override_is_controlled(world: &World, caller: u32, target: u32) ->
     event.kind == COMMAND_COMPLETE && event.data.ints().get(1).copied() != Some(PATH_ACTION_REQUIRED)
 }
 
-/// If `creature` is an eligible controlled party member (with controlled tactics enabled) or a recently
-/// deselected party member standing completely idle in combat, delivers a synthetic
-/// `EVENT_TYPE_COMMAND_COMPLETE` so `rules_core`'s tactics loop kicks in immediately.
+/// An idle, selected party member with controlled tactics enabled gets a synthetic
+/// `EVENT_TYPE_COMMAND_COMPLETE` in combat. Deselection sends no event.
 pub(crate) fn poke_if_idle(game: &mut Game<'_>, creature: u32, done: &mut Dispatched) {
     if !is_active_for(game.world, creature) {
         return;

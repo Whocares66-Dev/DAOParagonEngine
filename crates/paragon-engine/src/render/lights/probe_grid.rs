@@ -65,7 +65,8 @@ fn build_sh_tables() -> ShTables {
         let z = 1.0 - (2.0 * i as f32 + 1.0) / DIRS_COUNT as f32;
         let r = (1.0 - z * z).max(0.0).sqrt();
         let phi = i as f32 * GOLDEN_ANGLE;
-        *d = Vec3::new(r * phi.cos(), r * phi.sin(), z).normalize();
+        let (sin, cos) = f64::from(phi).sin_cos();
+        *d = Vec3::new(r * cos as f32, r * sin as f32, z).normalize();
     }
 
     // Normalized cosine-hemisphere convolution weights across the 20 sphere directions.
@@ -83,15 +84,9 @@ fn build_sh_tables() -> ShTables {
         }
     }
 
-    // Build B (20×9) and solve (B^T B)^{-1} B^T via Gauss-Jordan elimination in f64.
-    let mut b = [[0.0f64; SH_COEFFS]; DIRS_COUNT];
-    for i in 0..DIRS_COUNT {
-        let row = basis9(dirs[i]);
-        for c in 0..SH_COEFFS {
-            b[i][c] = f64::from(row[c]);
-        }
-    }
-    let mut gram = [[0.0f64; SH_COEFFS]; SH_COEFFS];
+    // Build B (20×9) and solve (B^T B)^{-1} B^T via Gauss-Jordan elimination.
+    let b = dirs.map(basis9);
+    let mut gram = [[0.0f32; SH_COEFFS]; SH_COEFFS];
     for r in 0..SH_COEFFS {
         for c in 0..SH_COEFFS {
             let mut s = 0.0;
@@ -101,7 +96,7 @@ fn build_sh_tables() -> ShTables {
             gram[r][c] = s;
         }
     }
-    let mut inv = [[0.0f64; SH_COEFFS]; SH_COEFFS];
+    let mut inv = [[0.0f32; SH_COEFFS]; SH_COEFFS];
     for (i, row) in inv.iter_mut().enumerate() {
         row[i] = 1.0;
     }
@@ -137,7 +132,7 @@ fn build_sh_tables() -> ShTables {
             for k in 0..SH_COEFFS {
                 s += inv[r][k] * b[j][k];
             }
-            pinv[r][j] = s as f32;
+            pinv[r][j] = s;
         }
     }
 
@@ -545,6 +540,7 @@ pub(super) fn update_probe_grid(
 
     if !grid.logged_ready && grid.ready_count >= TOTAL_PROBES {
         grid.logged_ready = true;
+        // Retain microsecond precision for cumulative profiling times.
         let total_ms = grid.total_bake_us as f64 / 1000.0;
         let avg_us = grid.total_bake_us as f64 / grid.total_baked.max(1) as f64;
         info!(

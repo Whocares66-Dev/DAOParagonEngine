@@ -6,7 +6,7 @@ use crate::ai::pathfinding::placement::walk_segment;
 /// A level whose physics walk line is clear, keeping the lift and the clearance each cast is given.
 struct Climbs(std::cell::RefCell<Vec<(f32, f32)>>);
 
-impl Scene for Climbs {
+impl Scene<SafeProbe> for Climbs {
     fn ground_height(&self, at: Vec3) -> f32 {
         at.z
     }

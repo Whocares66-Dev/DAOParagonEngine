@@ -53,30 +53,23 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of
     /// the event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own: the answer, in
     /// order, for the host's manager. Then, every frame, the music's ducks ([`MusicDucks::update_ducks`], 0x005BD481).
-    /// The rest of the frame is [`Ducking::step`].
-    ///
-    /// Then the category ducking events (0x005BD486..0x005BD52C) are the host's to play while
-    /// [`super::CategoryDucking::sounding`] names them, as the sources it hands [`Ducking::step`].
+    /// The host applies these commands before handing the resulting active categories and instances to
+    /// [`Ducking::step_sources`].
     pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) -> Vec<DuckSound> {
-        let mut sounds = Vec::new();
+        let mut sounds = self.music.apply_volume_options(music_gain);
         let last = std::mem::replace(&mut self.last_mode, mode);
         if last != mode {
-            let entered = match mode {
+            let mode_event = |m| match m {
                 GameMode::Dead => Some(ON_DEATH),
-                GameMode::Dialog if last != GameMode::Cutscene => Some(ON_CUTSCENE),
-                GameMode::Cutscene if last != GameMode::Dialog => Some(ON_CUTSCENE),
+                GameMode::Dialog | GameMode::Cutscene => Some(ON_CUTSCENE),
                 GameMode::Loading => Some(ON_GAME_LOADING),
                 _ => None,
             };
-            sounds.extend(entered.map(DuckSound::Play));
-            let left = match last {
-                GameMode::Dead => Some(ON_DEATH),
-                GameMode::Dialog if mode != GameMode::Cutscene => Some(ON_CUTSCENE),
-                GameMode::Cutscene if mode != GameMode::Dialog => Some(ON_CUTSCENE),
-                GameMode::Loading => Some(ON_GAME_LOADING),
-                _ => None,
-            };
-            sounds.extend(left.map(DuckSound::Stop));
+            let (entered, left) = (mode_event(mode), mode_event(last));
+            if entered != left {
+                sounds.extend(entered.map(DuckSound::Play));
+                sounds.extend(left.map(DuckSound::Stop));
+            }
         }
         sounds.extend(self.music.update_ducks(track, music_gain));
         sounds
@@ -155,6 +148,26 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
         }
     }
 
+    /// Part of `SoundManager::UpdateDucking` (0x005BD220). Only a new source needs its orders read.
+    /// A continuing source keeps advancing, and a returning source revives its existing envelopes.
+    pub fn step_sources<E>(
+        &mut self,
+        sources: impl IntoIterator<Item = (K, E)>,
+        dt: f32,
+        mut orders: impl FnMut(&K, E) -> Vec<DuckOrder>,
+    ) -> HashMap<String, f32> {
+        let on: Vec<_> = sources
+            .into_iter()
+            .map(|(source, event)| {
+                if !self.is_playing(&source) {
+                    self.start(source.clone(), || orders(&source, event));
+                }
+                source
+            })
+            .collect();
+        self.step(&on, dt)
+    }
+
     /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1
     /// (`SetCategory` of the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
     /// (`SoundEventInstance::UpdateDucks` 0x005B90E0, called at 0x005BD5C8), the sources in `on` playing and the others
@@ -187,15 +200,7 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
                     if pitch.abs() < e.pitch().abs() {
                         *pitch = e.pitch(); // `ApplyCategoryVolumeAndPitch`'s `fabs` compare
                     }
-                    if category != ALL_CATEGORIES
-                        && let Some(held) = gains.get_mut(category)
-                    {
-                        if g < *held {
-                            *held = g;
-                        }
-                    } else {
-                        set_category(&mut gains, category, g);
-                    }
+                    set_category(&mut gains, category, g);
                 }
             }
             still || any_unfinished

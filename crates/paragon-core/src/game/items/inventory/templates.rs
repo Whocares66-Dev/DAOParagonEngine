@@ -38,17 +38,9 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::reco
 /// - where bitm_base is not there or has no row for the base item it stops after Description and InvSubgroup and
 ///   answers 0 (0x0075744B, 0x00757468); what `CCItem::LoadTemplate` (0x00755820) hands on to its callers, whose code
 ///   says what becomes of such an item, not the load's. Here the item is made with all its fields;
-/// - Droppable, Stealable (0x00757884, 0x007578A3, default 0) and StackSize (0x007574FE, default the item's own): no
-///   item template of the install has the fields (DAOLib's `dev/gff3_schema_uti.csv`, the fields of all 1,275), so the
-///   defaults are what is read;
 /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, its label the
 ///   string at 0x00B1C864): `ItemTemplate` holds neither: the views read the icon from the template's file
-///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468;
-/// - the on-hit property's two fields in the install's templates: the load's rule for them is `ItemData::of`'s, but
-///   their labels are the strings at 0x00B1C840 and 0x00B1C834, which the load's code does not hold, so the install's
-///   reader gives the reads' defaults (`ItemTemplate::on_hit`);
-/// - a template with no PropertiesList, which gets no on-hit property either (0x0075768E): every item template of
-///   the install has the list.
+///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468.
 pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
     let resref: std::borrow::Cow<'_, str> = if resref.bytes().any(|b| b.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(resref.to_ascii_lowercase())

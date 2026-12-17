@@ -1,7 +1,6 @@
 //! Creatures as drawn: a character's models from its template, its figure, animation clips, the face and the look-at,
 //! the body's tilt, levels of detail, the marks on a model's nodes, standing about.
 
-pub mod ambient;
 pub mod anim;
 pub mod body_shapes;
 pub mod character;

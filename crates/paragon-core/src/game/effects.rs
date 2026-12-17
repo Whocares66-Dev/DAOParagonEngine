@@ -54,8 +54,8 @@ pub use record::{
     FLAG_DISABLE_TALENTS, TYPE_AOE, TYPE_VISUAL_EFFECT, effect_counter, restore_effect_counter,
 };
 pub(crate) use record::{
-    DURATION_EQUIPPED, DURATION_PERMANENT, LAST_NATIVE, TYPE_DAMAGE, TYPE_DEATH, TYPE_DECREASE_PROPERTY,
-    TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_UPKEEP, creator_of,
+    DURATION_EQUIPPED, DURATION_PERMANENT, LAST_NATIVE, TYPE_DAMAGE, TYPE_DEATH, TYPE_DECREASE_PROPERTY, TYPE_IMPACT,
+    TYPE_MODIFY_PROPERTY, TYPE_UPKEEP, creator_of,
 };
 pub(crate) use visuals::stop_all_effect_visuals;
 pub use visuals::{

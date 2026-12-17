@@ -23,8 +23,8 @@ use crate::game::sync::Placement;
 use crate::math::Vec3;
 
 /// One run of the flight on its command's data.
-pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
-    let (object, now) = (cx.object, cx.now);
+pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Answer {
+    let object = cx.object;
     let Some(command) = cx.current() else {
         return Answer::Done;
     };
@@ -66,8 +66,6 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         } => {
             if no_collision {
                 movement::disable_controller_collision(cx.game.world, object); // CALL at 0x007A2F86
-            } else if let Some(events) = host.fly_clip(cx.game.world, clip) {
-                host.controller_off_at(now + movement::ms_seconds(events.collision_ms));
             }
             // The play's data (0x007A2F9D..0x007A3043): the clip, its placement at the place with the facing over the
             // share `fraction` (flags 1 and 2, vector 1, float 2, float 1); no next clip, no flag 5.

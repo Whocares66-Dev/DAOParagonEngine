@@ -51,9 +51,7 @@ pub fn attach_weapon_to_node(
     push: f32,
 ) -> Option<crate::math::Vec3> {
     let node = node?;
-    // Math::IsWithinTolerance(push, 0, tolerance): 0 <= push + tolerance and push - tolerance <= 0, wider than a float.
-    let (p, t) = (f64::from(push), f64::from(WEAPON_PUSH_TOLERANCE));
-    if 0.0 <= p + t && p - t <= 0.0 {
+    if push.abs() <= WEAPON_PUSH_TOLERANCE {
         return Some(crate::math::Vec3::ZERO);
     }
     Some(node.conjugate().rotate(creature.y_axis()) * push)

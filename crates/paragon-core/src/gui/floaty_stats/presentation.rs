@@ -40,9 +40,10 @@ pub const ARROW_OTHER: i32 = 1;
 
 /// `OffscreenIndicatorFloaty::Update` (0x00765210, 0x00765283-0x007652E6): a creature's arrow's type, and whether it
 /// shows. It shows only in combat (`GetGameMode` 1), and a party member's only with the tactical camera too (the
-/// explore controller's slot 0x3C, 0x0076EF50: its +0x90).
-pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool) -> (i32, bool) {
-    let combat = mode == GameMode::Combat;
+/// explore controller's slot 0x3C, 0x0076EF50: its +0x90). Only the controlled creature's area is considered.
+/// No visible byte is read (0x00765255-0x007652E6), so a hidden creature still gets its arrow.
+pub fn arrow_kind_and_shows(party: bool, mode: GameMode, tactical: bool, same_area: bool) -> (i32, bool) {
+    let combat = same_area && mode == GameMode::Combat;
     if party {
         (ARROW_PARTY, combat && tactical)
     } else {
@@ -120,21 +121,21 @@ mod tests {
         ] {
             for tactical in [false, true] {
                 assert_eq!(
-                    arrow_kind_and_shows(true, mode, tactical),
+                    arrow_kind_and_shows(true, mode, tactical, true),
                     (0, false),
                     "{mode:?} {tactical}"
                 );
                 assert_eq!(
-                    arrow_kind_and_shows(false, mode, tactical),
+                    arrow_kind_and_shows(false, mode, tactical, true),
                     (1, false),
                     "{mode:?} {tactical}"
                 );
             }
         }
-        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, false), (0, false));
-        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, true), (0, true));
+        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, false, true), (0, false));
+        assert_eq!(arrow_kind_and_shows(true, GameMode::Combat, true, true), (0, true));
         for tactical in [false, true] {
-            assert_eq!(arrow_kind_and_shows(false, GameMode::Combat, tactical), (1, true));
+            assert_eq!(arrow_kind_and_shows(false, GameMode::Combat, tactical, true), (1, true));
         }
     }
 

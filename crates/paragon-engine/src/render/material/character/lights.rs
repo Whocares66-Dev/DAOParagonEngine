@@ -1118,8 +1118,7 @@ mod growth_tests {
     use bevy::render::{
         MainWorld,
         render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
-        renderer::{RenderDevice, initialize_renderer},
-        settings::Backends,
+        renderer::RenderDevice,
     };
 
     fn full_table() -> (MainWorld, Vec<Handle<DaoCharacter>>) {

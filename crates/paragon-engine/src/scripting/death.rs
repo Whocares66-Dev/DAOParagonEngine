@@ -5,13 +5,10 @@
 //!
 //! A decaying corpse's fade (`fade_corpses`) is here too.
 
-mod controller;
 mod fade;
 mod hooks;
 mod playback;
 
-pub(crate) use controller::ControllerOffAt;
-pub(super) use controller::controller_off;
 pub(crate) use fade::{Fading, fade_part};
 pub(super) use fade::{corpse_fades, fade_corpses};
 pub(super) use hooks::{death_hooks, death_noticed, death_restarted};

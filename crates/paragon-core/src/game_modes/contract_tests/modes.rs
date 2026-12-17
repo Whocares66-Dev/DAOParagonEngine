@@ -206,9 +206,13 @@ fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     w.interface_mut().can_level_up.insert(hero);
     w.interface_mut().auto_level_up.insert(hero, 1);
     enter(&mut w, GameMode::Combat);
-    assert!(w.interface().auto_level_requests.is_empty(), "combat");
+    assert!(w.interface().auto_level_count.is_none(), "combat");
     enter(&mut w, GameMode::Explore);
-    assert_eq!(w.interface().auto_level_requests, [hero], "explore");
+    assert_eq!(
+        w.interface().auto_level_count,
+        Some(w.party_state().membership.active().len()),
+        "explore"
+    );
 }
 
 /// When Explore or Combat is entered, the camera's retarget shall set the steering's reset, which nothing clears.

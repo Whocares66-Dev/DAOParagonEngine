@@ -1,5 +1,19 @@
 use crate::{gad_keys_orientation_at, gad_keys_position_at, get_clearance};
 
+/// A step holds the old pose exactly at the upper bound; `Curve::ValueAt` (0x007D2440) tests strictly.
+#[test]
+fn a_step_curve_changes_only_inside_the_snap_window() {
+    let key = |time, value| crate::CurveVertex {
+        time,
+        value,
+        transition: 2,
+        ..Default::default()
+    };
+    let keys = [key(0.0, 1.0), key(2.0001, 9.0)];
+    assert_eq!(crate::curve_value_at(0.0, keys, 2.0), 1.0);
+    assert_eq!(crate::curve_value_at(0.0, keys, 2.0_f32.next_up()), 9.0);
+}
+
 /// A turn of `degrees` about y as (x, y, z, w).
 fn about_y(degrees: f32) -> [f32; 4] {
     let half = degrees.to_radians() / 2.0;

@@ -300,8 +300,8 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
         .collect())
 }
 
-/// How near a vertex's time a sample takes the vertex's own value: 1e-4 s, a double (0x00B10B98).
-const AT_VERTEX: f64 = 1e-4;
+/// `Curve::ValueAt` (0x007D2440) adds and subtracts the constant at 0x00B10B98 at x87's 24-bit precision.
+const AT_VERTEX: f32 = 1e-4;
 /// How near the curve's time a Bezier's bisection stops (0x00B23124).
 const BEZIER_TOLERANCE: f32 = 1e-5;
 /// The most halvings a Bezier's bisection makes (0x007CCDF0).
@@ -351,8 +351,7 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
     }
     let mut k = 0;
     for (next, vertex) in vertices.iter().enumerate().skip(1) {
-        let at = f64::from(vertex.time);
-        if at > f64::from(time) - AT_VERTEX && at < f64::from(time) + AT_VERTEX {
+        if time - AT_VERTEX < vertex.time && vertex.time < time + AT_VERTEX {
             return vertex.value;
         }
         if time < vertex.time {

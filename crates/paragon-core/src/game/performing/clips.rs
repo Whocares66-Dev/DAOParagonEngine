@@ -215,7 +215,7 @@ pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
 /// hundred the exe makes as `imul 0x51EB851F; sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as
 /// Rust's does.
 pub fn blend_length(step_ms: i32, code: f32) -> i32 {
-    let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= TOLERANCE;
+    let near = |c: f32| (code - c).abs() <= TOLERANCE;
     // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `CCObject::BlendLength` (0x00694FE0).
     let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
         0x5

@@ -3,9 +3,9 @@
 use super::{AbilityRow, target_valid};
 use crate::game::abilities::gate;
 use crate::game::combat::attack::FAILED;
-use crate::game::commands::USE_ABILITY;
 use crate::game::party::item_abilities;
 use crate::game::{Game, combat};
+use crate::gui::explore_actions::{AbilityOrder, use_ability};
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -118,9 +118,8 @@ pub fn check_use_why(
 /// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
 /// where `None` the item's own, `GetItemAbilityId`) on `target` (the caster itself where `None`), or at `point` with no
 /// target (the ground the player aimed at, #340: `Orders::UseAbility` 0x007F6690 puts the point in the command's vector
-/// 0 and target -1 in its object 0), as a `CommandUseAbility` carrying the item (object 1 and its tag), put in place of
-/// what the caster was doing. Err is the reason in words when the use is refused at once (the item not the caster's,
-/// with no ability, no stack, a cooldown, a disabling effect, a target the ability does not take); the scripts' own
+/// 0 and target -1 in its object 0). Immediate uses dispatch their event without queuing a command.
+/// Err gives the reason for an immediate refusal. The scripts' own
 /// refusals (COMMAND_PENDING) come later, as the command's status. Ok is the ability used.
 pub fn use_item(
     game: &mut Game<'_>,
@@ -130,45 +129,27 @@ pub fn use_item(
     ability: Option<i32>,
     point: Option<Vec3>,
 ) -> Result<i32, String> {
-    let (object, source) = game
-        .world
-        .get(item)
-        .zip(game.world.item(item))
-        .ok_or("that object is not an item")?;
+    let source = game.world.item(item).ok_or("that object is not an item")?;
     let ability = ability.unwrap_or(source.ability);
     if ability <= 0 {
         return Err("the item has no ability".into());
     }
-    // The command keeps the tag the item had before the gate could run restriction scripts.
-    let tag = object.tag.clone();
-    let (row, _) = check_use_why(game, caster, ability, &tag, item).map_err(|(_, why)| why)?;
-    let tables = game.tables;
-    let world = &mut *game.world;
+    let (row, _) = check_use_why(game, caster, ability, "", item).map_err(|(_, why)| why)?;
     let target = match (target, point) {
         (Some(t), _) => t,
         (None, Some(_)) => OBJECT_INVALID,
         (None, None) => caster,
     };
-    if !target_valid(world, caster, target, row.target_type) {
+    if !target_valid(game.world, caster, target, row.target_type) {
         return Err(format!(
             "the target is not valid for the ability (its TargetType is {})",
             row.target_type
         ));
     }
-    world.clear_all_commands(tables, caster);
-    world.add_command(
-        caster,
-        crate::game::commands::CommandData {
-            kind: USE_ABILITY,
-            ints: vec![ability],
-            floats: vec![-1.0],
-            objects: vec![target, item],
-            strings: vec![tag],
-            vectors: point.into_iter().collect(),
-            ..crate::game::commands::CommandData::default()
-        },
-    );
-    Ok(ability)
+    match use_ability(game, ability, caster, item, target, point) {
+        AbilityOrder::Nothing => Err("the creature cannot use that item".into()),
+        _ => Ok(ability),
+    }
 }
 
 /// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90): none for an ability with no `AbilityType`

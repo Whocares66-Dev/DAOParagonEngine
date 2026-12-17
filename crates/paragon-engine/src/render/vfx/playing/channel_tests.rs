@@ -256,7 +256,7 @@ fn a_second_clip_binds_beside_the_first() {
     assert_eq!(bound(&world, entity), impact);
     {
         let mut e = world.get_mut::<VisualEffect>(entity).unwrap();
-        advance_phase(&mut e);
+        e.advance_playback();
         e.weight = 0.5;
     }
     frame(&mut world);

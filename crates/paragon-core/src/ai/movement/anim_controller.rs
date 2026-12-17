@@ -54,7 +54,7 @@ pub use input::{MoveFlags, MoveInput, anim_move_flags, compute_move_flags};
 pub use weights::{MoveShare, MoveTweens, MoveWeights, WEIGHT_RATE};
 
 use super::motion::Lean;
-use super::transition::{AnimMode, Held, Kind};
+use super::transition::{AnimMode, EndsIn, Held, Kind, end_transition};
 
 /// `runf`'s weight where the controller has set none: all of it, the tree's rest (the lean group's straight leaf).
 pub(super) const ALL_OF_RUNF: f32 = 1.0;
@@ -90,6 +90,8 @@ impl<N> Mode<N> {
 pub struct MovementAnimController<N = ()> {
     /// The mode and its clip (+0x54, +0x5C); written by [`Self::set_mode`] alone.
     mode: Mode<N>,
+    /// The host half of an idle or motion enter. A hard stop can arrive outside the body's movement update.
+    enter: Option<EndsIn>,
     /// The combat byte (+0x6C, `SetCombat` 0x00A6BE40): the combat movement tree in use, where the creature has one.
     pub(super) combat: bool,
     /// The stop clip's row a clip's event 25 last named (+0x60), 0 for none.
@@ -138,6 +140,7 @@ impl<N> Default for MovementAnimController<N> {
     fn default() -> Self {
         Self {
             mode: Mode::Idle,
+            enter: None,
             combat: false,
             stop_row: 0,
             start_locked: false,
@@ -160,10 +163,28 @@ impl<N> MovementAnimController<N> {
         &self.mode
     }
 
-    /// `SetMode` (0x00A6BC40): the mode stored; the one left is answered, for the enter routine that follows.
+    /// `SetMode` (0x00A6BC40): dispatch the new mode's enter. Start, stop and turn come with the clip the
+    /// host just began. Idle and motion ask the host for a pause or loops once, even when the change happened
+    /// outside its update. A replacement transition supersedes an enter that has not played.
     pub fn set_mode(&mut self, to: Mode<N>) -> Mode<N> {
         self.ended = false;
-        std::mem::replace(&mut self.mode, to)
+        let old = std::mem::replace(&mut self.mode, to);
+        match self.mode {
+            Mode::Idle if !matches!(old, Mode::Idle) => {
+                // OnEnterIdleMode (0x00A6B6C0) calls EnterIdle only from modes 2, 4, 8 and 16.
+                self.lean.reset();
+                self.enter = Some(EndsIn::Idle);
+            }
+            Mode::Idle => {}
+            Mode::Motion => self.enter = Some(EndsIn::Motion),
+            Mode::Transition(_) => self.enter = None,
+        }
+        old
+    }
+
+    /// Take the one play requested by the mode change.
+    pub fn take_enter(&mut self) -> Option<EndsIn> {
+        self.enter.take()
     }
 
     /// The start, stop or turn clip under way (+0x5C), none in the pause or the loops.
@@ -183,15 +204,13 @@ impl<N> MovementAnimController<N> {
     /// start goes to the loops, a stop or a turn to the pause, and the clip is answered for the host to fade; in the
     /// pause or the loops, nothing.
     pub fn let_go(&mut self) -> Option<Held<N>> {
-        if !matches!(self.mode, Mode::Transition(_)) {
-            return None;
-        }
-        let Mode::Transition(held) = self.set_mode(Mode::Idle) else {
+        let to = match end_transition(self.held()?.kind) {
+            EndsIn::Motion => Mode::Motion,
+            EndsIn::Idle => Mode::Idle,
+        };
+        let Mode::Transition(held) = self.set_mode(to) else {
             unreachable!();
         };
-        if held.kind == Kind::Start {
-            self.mode = Mode::Motion;
-        }
         Some(held)
     }
 
@@ -259,8 +278,9 @@ impl<N> MovementAnimController<N> {
     /// and the tree's weights zeroed (`ZeroTreeWeights` 0x00A69CF0); the loops' stop (`StopLeafClips` 0x00A69AA0) is
     /// the host's. The stop row named, the start's lock, the loops' phase and the active byte are kept.
     pub fn hard_stop(&mut self) {
-        self.set_mode(Mode::Idle);
-        self.lean.reset();
+        if !matches!(self.mode, Mode::Idle) {
+            self.set_mode(Mode::Idle);
+        }
         self.weights = None;
         self.move_shares.clear();
     }

@@ -25,6 +25,18 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{ExtractSchedule, RenderApp};
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 
+/// Read the resource selected by core's `material_object_resource` for both world models and effects.
+/// Preserve the difference between a missing file and a malformed one for level diagnostics.
+pub(crate) fn read_mao(install: &paragon_assets::Index, name: &str) -> Option<Result<paragon_assets::Mao, String>> {
+    let resource = paragon_core::rendering::material_instance::material_object_resource(name, |n| install.has(n))?;
+    Some(
+        install
+            .read(&resource)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| paragon_assets::Mao::parse(&bytes).map_err(|e| e.to_string())),
+    )
+}
+
 /// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
 /// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` and
 /// `alpha_mode` are `state_pipeline!`'s.

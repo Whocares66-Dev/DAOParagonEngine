@@ -9,14 +9,14 @@ impl Vec3 {
     #[inline]
     pub fn elevation(self) -> f32 {
         let h = (self.y * self.y + self.x * self.x).sqrt();
-        f64::from(self.z).atan2(f64::from(h)) as f32 * DEGREES_PER_RADIAN as f32
+        f64::from(self.z).atan2(f64::from(h)) as f32 * DEGREES_PER_RADIAN
     }
 
     /// `Vector3::ToAngle` (0x004EE570): the bearing on the ground in degrees, atan2(-x, y) times the double at
     /// 0x00AF0E50 ([`DEGREES_PER_RADIAN`]).
     #[inline]
     pub fn to_angle(self) -> f32 {
-        f64::from(-self.x).atan2(f64::from(self.y)) as f32 * DEGREES_PER_RADIAN as f32
+        f64::from(-self.x).atan2(f64::from(self.y)) as f32 * DEGREES_PER_RADIAN
     }
 
     /// `Vector3::FromAngle` (0x004EAE30): the unit vector on the ground at the bearing `degrees`, [`Self::to_angle`]'s
@@ -43,7 +43,7 @@ impl Vec3 {
     /// times the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4C00).
     #[inline]
     pub fn angle_between_unit_degrees(self, b: Self) -> f32 {
-        self.angle_between_unit(b) * DEGREES_PER_RADIAN as f32
+        self.angle_between_unit(b) * DEGREES_PER_RADIAN
     }
 
     /// `Vector3::AngleBetweenRadians` (0x004D4C20): the unsigned angle in radians between two vectors on the ground.
@@ -62,7 +62,7 @@ impl Vec3 {
     /// ([`DEGREES_PER_RADIAN`], 0x004D4CA0).
     #[inline]
     pub fn angle_between(self, b: Self) -> f32 {
-        self.angle_between_radians(b) * DEGREES_PER_RADIAN as f32 // CALL 0x004D4C9B
+        self.angle_between_radians(b) * DEGREES_PER_RADIAN // CALL 0x004D4C9B
     }
 
     /// `Vector3::SignedAngleBetweenRadians` (0x004D4CC0) of two unit vectors: [`Self::angle_between_unit`] (CALL
@@ -83,6 +83,6 @@ impl Vec3 {
     /// times the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4D20).
     #[inline]
     pub fn signed_angle_between(self, b: Self) -> f32 {
-        self.signed_angle_between_radians(b) * DEGREES_PER_RADIAN as f32
+        self.signed_angle_between_radians(b) * DEGREES_PER_RADIAN
     }
 }

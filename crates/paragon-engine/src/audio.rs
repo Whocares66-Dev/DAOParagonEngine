@@ -34,7 +34,7 @@ pub mod soundbank;
 use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
-use paragon_core::audio::voice_play::voice_event_path;
+use paragon_core::audio::voice_play::VoiceOverName;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -116,11 +116,13 @@ impl Decodable for Pcm {
     }
 }
 
-/// A line's voice, found: its sample's name and its length (the line is played as its event, by the mixer); the test
-/// tone has its samples, played apart.
+/// The face uses the unsigned line name. The mixer uses the event selected with the signed
+/// string reference, including a template's selected line. A standalone sample can supply timing
+/// without a project, and a sound-set event can play without a matching sample.
 #[derive(Clone, Debug)]
 pub struct VoiceClip {
-    pub name: String,
+    pub line: String,
+    pub event: Option<Arc<soundbank::EventRef>>,
     pub seconds: f32,
     /// PARAGON_VOICE=tone's samples, which no event plays; none for a line of the install's banks.
     pub tone: Option<Pcm>,
@@ -130,6 +132,12 @@ pub struct VoiceClip {
 /// the female variant first when the hero is female.
 pub trait VoiceSource: Send + Sync + 'static {
     fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip>;
+
+    /// Monster cries can select any wave from an event. They use the mixer's project even
+    /// when the dialogue voice bank is disabled.
+    fn sound_set_voice(&self, bank: &soundbank::SoundBank, set: &str, name: VoiceOverName) -> Option<VoiceClip> {
+        bank.voice_clip(set, name, true)
+    }
 }
 
 /// No voice at all: every line is one without (PARAGON_VOICE=off).
@@ -147,11 +155,22 @@ pub struct Tone(pub Pcm);
 
 impl VoiceSource for Tone {
     fn voice(&self, bank: &str, strref: u32, _female: bool) -> Option<VoiceClip> {
-        (!bank.is_empty() && strref != u32::MAX).then(|| VoiceClip {
-            name: format!("{strref}_m (tone)"),
+        (!bank.is_empty() && strref != u32::MAX).then(|| self.clip(format!("{strref}_m")))
+    }
+
+    fn sound_set_voice(&self, _: &soundbank::SoundBank, _: &str, name: VoiceOverName) -> Option<VoiceClip> {
+        Some(self.clip(name.line))
+    }
+}
+
+impl Tone {
+    fn clip(&self, line: String) -> VoiceClip {
+        VoiceClip {
+            line,
+            event: None,
             seconds: self.0.seconds(),
             tone: Some(self.0.clone()),
-        })
+        }
     }
 }
 
@@ -377,10 +396,8 @@ fn stop_where(
             stopped.push(e);
             // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
             commands.entity(e).try_despawn();
-            if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
-                for &v in &m.voices {
-                    mixer.stop_event(v, false);
-                }
+            if let (Some(mixer), Some(&id)) = (mixer.as_mut(), m.and_then(|m| m.voices.first())) {
+                mixer.stop_event(id, false);
             }
         }
     }
@@ -505,11 +522,10 @@ pub(crate) fn speak(
             // refused while `sound_settings` row 1's limit play (0x005BA66C; DAOLib AUDIO.md Q10), a line played through
             // its set's template never; the count is the last frame's (the manager's +0x58, read at 0x005BA68E), so a
             // voice a forced sound set line stopped just now is still one of them.
-            let path = voice_event_path(&s.clip.name);
-            let resolves = match (mixer.as_deref(), path.as_deref()) {
-                (Some(mixer), Some(path)) => mixer.bank.event(path).is_some_and(|e| !mixer.refuses_ambient_vo(&e)),
-                _ => true,
-            };
+            let event = s.clip.event.as_deref();
+            let resolves = mixer.as_deref().is_none_or(|mixer| {
+                s.clip.tone.is_some() || event.is_some_and(|e| creature_sound::event_allowed(mixer, e, "voice"))
+            });
             let order = paragon_core::audio::voice_play::play_voice(keep_previous, previous_playing, resolves);
             if order.stop_previous {
                 stop_where(
@@ -522,8 +538,8 @@ pub(crate) fn speak(
                 state.parked.retain(|p| !matches_request(p.slot, p.speaker));
                 state.sounding.retain(|p| !matches_request(p.slot, p.speaker));
                 state.due.retain(|p| !matches_request(p.slot, p.speaker));
-                if let (Some(mixer), Some(path)) = (mixer.as_mut(), path.as_deref()) {
-                    mixer.stop_sound(path);
+                if let (Some(mixer), Some(event)) = (mixer.as_mut(), event) {
+                    mixer.stop_sound(&event.asked);
                 }
             }
             if !order.start {
@@ -604,7 +620,7 @@ pub(crate) fn sound_voices(
         }
     }
     for s in state.due.drain(..) {
-        debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
+        debug!("voice {} ({:.2} s)", s.clip.line, s.clip.seconds);
         began.write(VoiceBegan {
             slot: s.slot,
             seconds: s.clip.seconds,
@@ -613,9 +629,7 @@ pub(crate) fn sound_voices(
         // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker
         // where the event is, with the event's volume and category. A line whose event does not resolve is not heard
         // (`PlayVoice` starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
-        if let (Some(mixer), Some(listener), Some(path)) =
-            (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
-        {
+        if let (Some(mixer), Some(listener)) = (mixer.as_mut(), listener.as_ref()) {
             // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no
             // model gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its
             // `voiceAtListener` byte (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice
@@ -632,7 +646,8 @@ pub(crate) fn sound_voices(
                 paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
                     .glam();
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
-            let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
+            let started =
+                crate::audio::creature_sound::start_voice(mixer, listener, s.clip.event.as_deref(), at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
                 let mut entity = commands.spawn((
                     Speaking(s.slot),
@@ -695,9 +710,8 @@ fn follow_speakers(
         // instances with its place (`FlushTransformToInstances` 0x005B7710).
         let at = paragon_core::audio::voice_play::emitter_at(crate::coords::to_game(g.translation()).core()).glam();
         let facing = crate::coords::to_game(g.rotation() * Vec3::Y);
-        for &v in &voice.voices {
-            mixer.set_at(v, at);
-            mixer.set_orientation(v, facing);
+        if let Some(&id) = voice.voices.first() {
+            mixer.place_event(id, at, Some(facing));
         }
     }
 }
@@ -730,10 +744,8 @@ fn hush_orphans(
         {
             // Its bark's end may have hushed it this frame too (`speak`).
             commands.entity(e).try_despawn();
-            if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
-                for &v in &m.voices {
-                    mixer.stop_event(v, false);
-                }
+            if let (Some(mixer), Some(&id)) = (mixer.as_mut(), m.and_then(|m| m.voices.first())) {
+                mixer.stop_event(id, false);
             }
         }
     }
@@ -775,12 +787,12 @@ mod tests {
         };
         let voices = InstallVoices::new(&game);
         let clip = voices.voice("bhm100_jowan", 36667, false).expect("Jowan's line 0");
-        assert_eq!(clip.name, "bhm100_jowan/36667_m.wav");
+        assert_eq!(clip.line, "36667_m");
         assert!(clip.tone.is_none(), "played as its event, not apart");
         let bank = crate::audio::soundbank::SoundBank::new(&game);
-        let path = paragon_core::audio::voice_play::voice_event_path(&clip.name).expect("a voice event");
-        let event = bank.event(&path).expect("the line's event");
-        let part = &crate::audio::soundbank::parts(&event, &[("(distance)", 0.0)])[0];
+        let event = clip.event.as_deref().expect("the line's event");
+        assert_eq!(event.asked, "bhm100_jowan/VO/36667_m");
+        let part = &crate::audio::soundbank::parts(event, &[("(distance)", 0.0)])[0];
         let mut rng = crate::audio::soundbank::AudioRng::default();
         let pcm = bank
             .load(&part.entries[part.pick(None, &mut rng).expect("its entry")].0)
@@ -815,7 +827,8 @@ mod tests {
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
 
         let clip = |name: &str| VoiceClip {
-            name: name.to_owned(),
+            line: name.to_owned(),
+            event: None,
             seconds: 1.5,
             tone: Some(Pcm::tone(330.0, 1.5, 24_000)),
         };
@@ -941,7 +954,8 @@ mod tests {
             .add_systems(Update, (speak, paper_creature.pipe(sound_voices)).chain());
 
         let clip = |name: &str| VoiceClip {
-            name: name.to_owned(),
+            line: name.to_owned(),
+            event: None,
             seconds: 1.5,
             tone: Some(Pcm::tone(330.0, 1.5, 24_000)),
         };

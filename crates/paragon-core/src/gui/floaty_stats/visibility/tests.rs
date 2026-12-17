@@ -39,7 +39,7 @@ fn shown() -> StatsInputs {
         target: true,
         active: true,
         alive: true,
-        interactive: true,
+        pickable: true,
         can_glow: true,
         in_world: true,
         camera_range: true,
@@ -67,35 +67,11 @@ fn update_interaction_marker_needs_target_hover_or_force() {
     }
 }
 
-/// IsPickable (0x006BA810) accepts party members even in stealth or with interaction disabled.
-#[test]
-fn is_pickable_0x006ba810_by_interactive_stealth_and_party() {
-    for (interactive, stealthed, outside_party) in [
-        (true, false, true),
-        (false, false, false),
-        (false, true, false),
-        (true, true, false),
-    ] {
-        assert_eq!(is_pickable(interactive, stealthed, false), outside_party);
-        assert!(is_pickable(interactive, stealthed, true));
-    }
-}
-
-/// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever
-/// else.
+/// 0x006A5319: a creature that cannot be picked has no plate.
 #[test]
 fn update_interaction_marker_needs_a_pickable_creature() {
-    let not_interactive = StatsInputs {
-        interactive: false,
-        ..shown()
-    };
-    assert!(!creature_stats_floaty(not_interactive));
-    assert!(creature_stats_floaty(StatsInputs {
-        in_party: true,
-        ..not_interactive
-    }));
     assert!(!creature_stats_floaty(StatsInputs {
-        stealthed: true,
+        pickable: false,
         ..shown()
     }));
 }

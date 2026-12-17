@@ -53,10 +53,10 @@ fn controller_under(data: &crate::test_support::TableRows, gender: Option<i32>) 
 #[test]
 fn the_height_capped_is_get_height_zero() {
     // Height, Height_F, gender, and the resulting cylinder and centre at radius 0.3
-    // (0x006B2059..0x006B20CB, rounded at each float store).
+    // (0x006B2059..0x006B20CB, 24-bit arithmetic at 0x00865D67).
     for (male, female, gender, cylinder, centre) in [
         (Some(1.2), Some(1.4), None, 0.400_000_04, 0.6),
-        (Some(1.2), Some(1.4), Some(2), 0.599_999_96, 0.7),
+        (Some(1.2), Some(1.4), Some(2), 0.599_999_96, 0.700_000_05),
         (Some(0.0), None, None, 0.4, 0.6),
         (None, None, None, 0.900_000_04, 0.85),
     ] {
@@ -86,10 +86,10 @@ fn only_active_party_members_get_both_independent_floors() {
     // Input height and personal space, then the resulting radius, cylinder and centre.
     let small = (0.120_000_005, 0.56, 0.5);
     for (who, height, space, expected) in [
-        (hero, 1.0, 0.2, (0.210_000_01, 0.806, 0.713)),
-        (hero, 1.0, 0.5, (0.3, 0.626, 0.713)),
-        (hero, 1.6, 0.2, (0.210_000_01, 0.98, 0.8)),
-        (hero, 1.6, 0.5, (0.3, 0.8, 0.8)),
+        (hero, 1.0, 0.2, (0.210_000_01, 0.806_000_05, 0.713_000_06)),
+        (hero, 1.0, 0.5, (0.3, 0.626, 0.713_000_06)),
+        (hero, 1.6, 0.2, (0.210_000_01, 0.980_000_1, 0.800_000_1)),
+        (hero, 1.6, 0.5, (0.3, 0.8, 0.800_000_1)),
         (other, 1.0, 0.2, small),
     ] {
         let rows = apr(height, space);
@@ -97,10 +97,14 @@ fn only_active_party_members_get_both_independent_floors() {
         let c = controller_of(&w, &rows, who);
         assert_eq!((c.radius, c.height, c.above), expected, "{who}: {height}, {space}");
     }
-    let party = w.party();
-    w.destroy(party);
     let rows = apr(1.0, 0.2);
     size_from_apr_base(&mut w, &rows, hero);
+    w.create_physics_controller(&rows, hero);
+    let before = controller_of(&w, &rows, hero);
+    let party = w.party();
+    w.destroy(party);
+    assert_eq!(controller_of(&w, &rows, hero), before, "already built");
+    w.create_physics_controller(&rows, hero);
     let c = controller_of(&w, &rows, hero);
     assert_eq!((c.radius, c.height, c.above), small, "no party");
 }
@@ -334,4 +338,54 @@ fn a_controller_made_again_starts_as_made() {
     // Now even the first tenth overlaps: the new controller cannot grow at all.
     let new = grown(&mut world, &Walled(0.05), hero);
     assert_eq!((new.radius, new.height), (1e-6, 1e-6));
+}
+
+/// OnRevive (0x006B3690) makes a new capsule even if the client never updated while the creature was dead.
+#[test]
+fn revival_regrows_the_capsule_at_the_new_location_before_the_next_frame() {
+    let mut world = World::default();
+    let (hero, _) = hero_in_an_area(&mut world);
+    size_from_apr_base(&mut world, &Walled(0.25), hero);
+    world.create_physics_controller(&Walled(0.25), hero);
+    assert_eq!(controller_of(&world, &Walled(0.25), hero).radius, 0.200_001);
+    crate::ai::movement::set_controller_interaction_count(&mut world, hero, 0);
+    world.creature_mut(hero).unwrap().controller.included = Some(true);
+    crate::game::effects::death::on_revive(&mut world, &Walled(0.05), hero);
+    assert!(!crate::ai::movement::controller_included(&world, hero));
+    let capsule = controller_of(&world, &Walled(0.05), hero);
+    assert_eq!((capsule.radius, capsule.height), (EXTENTS_AS_MADE, EXTENTS_AS_MADE));
+}
+
+/// SetActive destroys a capsule at 0x006B5ED7, after a move scheduled to deactivate has finished.
+#[test]
+fn a_walk_to_deactivation_keeps_the_existing_capsule_until_the_walk_ends() {
+    let mut world = World::default();
+    let (_, other) = other_in_an_area(&mut world);
+    world.create_physics_controller(&NoTables, other);
+    world.activity_mut(other).unwrap().deactivating = true;
+    assert!(controller_stands(&world, &NoTables, other));
+    world.set_active(other, false);
+    assert!(!controller_stands(&world, &NoTables, other));
+}
+
+/// SetActive(false) frees the capsule. A blocked reactivation cannot bring the old capsule back.
+#[test]
+fn a_blocked_rebuild_leaves_the_creature_without_a_controller() {
+    let mut world = World::default();
+    let (_, other) = other_in_an_area(&mut world);
+    world.create_physics_controller(&NoTables, other);
+    world.set_active(other, false);
+    world
+        .effects_mut(other)
+        .unwrap()
+        .push(crate::game::effects::EffectData {
+            kind: crate::game::effects::death::TYPE_SIMULATE_DEATH,
+            ..Default::default()
+        });
+    world.set_active(other, true);
+    assert!(!has_controller(&world, &NoTables, other));
+    world.effects_mut(other).unwrap()[0].invalid = true;
+    assert!(!has_controller(&world, &NoTables, other));
+    world.create_physics_controller(&NoTables, other);
+    assert!(has_controller(&world, &NoTables, other));
 }

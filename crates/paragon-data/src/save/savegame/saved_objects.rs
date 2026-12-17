@@ -8,7 +8,8 @@ mod store;
 mod tests;
 
 pub(super) use crate::saved_effects::effect as effect_of;
-pub use creature::{apply_creature, hero_turn};
+pub(super) use creature::read_creature;
+pub use creature::{CreatureLoad, apply_creature, hero_turn};
 pub use placeable::apply_placeable;
 pub(crate) use record::set_vars;
 pub(super) use record::{apply_effects, apply_script_state, item_of, turn_of};

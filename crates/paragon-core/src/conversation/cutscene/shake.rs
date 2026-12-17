@@ -26,44 +26,39 @@
 
 use crate::math::Vec3;
 use crate::random::Randoms;
-/// A float's 0.01 as the double the engine multiplies by (0x00AE7FF0).
-pub const DT: f64 = 0.009_999_999_776_482_582;
-/// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
-const PI: f64 = 3.141_592_741_012_573_2;
+/// Time between noise samples (0x00AE7FF0).
+pub const DT: f32 = 0.01;
 
 /// The weight of the middle sample in the table's smoothing, between the two [`QUARTER`]s of its neighbours: the
 /// double 0.5 at 0x00AE70F8.
-const MIDDLE_WEIGHT: f64 = 0.5;
+const MIDDLE_WEIGHT: f32 = 0.5;
 
 /// `CutsceneShake_CosineInterpolate` (0x00A3C0C0): the value `x` of the way from `a` to `b`, eased by a half cosine:
 /// the weight (1 - cos(x pi)) / 2 on `b`, one less it on `a`. The angle `x pi` is stored as a float before `_CIcos`
 /// (0x00A3C0CA) and the cosine as a float after it (0x00A3C0D7); the weight and the blend stay on the x87 stack, and
 /// only the result is stored as a float (0x00A3C0FB). `x` is not clamped: outside 0 to 1 the cosine simply goes on.
 pub fn cutscene_shake_cosine_interpolate(a: f32, b: f32, x: f32) -> f32 {
-    let angle = (f64::from(x) * PI) as f32;
+    let angle = x * std::f32::consts::PI;
     let cosine = f64::from(angle).cos() as f32;
-    let weight = (1.0 - f64::from(cosine)) * 0.5;
-    (weight * f64::from(b) + f64::from(a) * (1.0 - weight)) as f32
+    let weight = (1.0 - cosine) * 0.5;
+    weight * b + a * (1.0 - weight)
 }
 
 /// `CutsceneShake_FillRandom` (0x00A3C030): `count` draws of the CRT's stream (`rand` at 0x00A3C041), each
 /// `rand() / 16383.5 - 1`.
 fn white(random: &mut Randoms, count: usize) -> Vec<f32> {
-    (0..count)
-        .map(|_| (f64::from(random.crt_rand()) / 16383.5 - 1.0) as f32)
-        .collect()
+    (0..count).map(|_| random.crt_rand() as f32 / 16383.5 - 1.0).collect()
 }
 
 /// The correlated filter (0x00A3C110) over `n + 2m` white values.
 fn filtered(n: usize, m: usize, noise: &[f32]) -> Vec<f32> {
-    let sigma = (f64::from(m as f32) * DT) as f32;
+    let sigma = m as f32 * DT;
     (0..n)
         .map(|k| {
             let mut sum = 0.0f32;
             for i in 0..2 * m {
                 let j = m as i64 - i as i64;
-                let x = ((j as f64 * DT) as f32) as f64 / f64::from(sigma);
-                let x = x as f32;
+                let x = j as f32 * DT / sigma;
                 let weight = (-f64::from(x * x)).exp() as f32;
                 sum += weight * noise[k + i];
             }
@@ -73,13 +68,12 @@ fn filtered(n: usize, m: usize, noise: &[f32]) -> Vec<f32> {
 }
 
 /// The smoothing's weight on each neighbour (0x00AE7FE8).
-const QUARTER: f64 = 0.25;
+const QUARTER: f32 = 0.25;
 /// The smoothing's weight on an end value itself (0x00AF7EE8).
-const THREE_QUARTERS: f64 = 0.75;
+const THREE_QUARTERS: f32 = 0.75;
 
-/// `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples. The smoothing and the
-/// fraction between coarse samples are x87 sums of floats rounded once to a float, exact in doubles. The CRT's stream
-/// is reseeded with `seed` (`srand` at 0x00A3C1EB), each octave's seed drawn from it (`rand` at 0x00A3C220), then
+/// `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples.
+/// The CRT's stream is reseeded with `seed` (`srand` at 0x00A3C1EB), each octave's seed drawn from it (`rand` at 0x00A3C220), then
 /// reseeded with each octave's in turn (`srand` at 0x00A3C268) before its coarse values are drawn.
 fn fractal(
     random: &mut Randoms,
@@ -99,22 +93,22 @@ fn fractal(
         let frequency = 2.0f32.powi(o as i32) * freq;
         let amplitude = roughness.powi(o as i32);
         let period = 1.0f32 / frequency;
-        let size = (f64::from(duration) / f64::from(period)) as usize + 2;
+        let size = (duration / period) as usize + 2;
         let mut coarse = white(random, size);
         if correlated {
-            let before: Vec<f64> = coarse.iter().map(|&v| f64::from(v)).collect();
+            let before = coarse.clone();
             for j in 1..size - 1 {
-                coarse[j] = (before[j - 1] * QUARTER + before[j] * MIDDLE_WEIGHT + before[j + 1] * QUARTER) as f32;
+                coarse[j] = before[j - 1] * QUARTER + before[j] * MIDDLE_WEIGHT + before[j + 1] * QUARTER;
             }
-            coarse[0] = (before[0] * THREE_QUARTERS + before[1] * QUARTER) as f32;
+            coarse[0] = before[0] * THREE_QUARTERS + before[1] * QUARTER;
             let last = size - 1;
-            coarse[last] = (before[last - 1] * QUARTER + before[last] * THREE_QUARTERS) as f32;
+            coarse[last] = before[last - 1] * QUARTER + before[last] * THREE_QUARTERS;
         }
-        let period_wide = f64::from(period);
         for (k, out) in table.iter_mut().enumerate() {
-            let t = f64::from((k as f64 * DT) as f32);
-            let index = (t / period_wide) as usize;
-            let fraction = ((t - index as f64 * period_wide) / period_wide) as f32;
+            let t = k as f32 * DT;
+            // Rounding duration / DT can put the final sample one ulp past duration.
+            let index = ((t / period) as usize).min(size - 2);
+            let fraction = (t - index as f32 * period) / period;
             let value = cutscene_shake_cosine_interpolate(coarse[index], coarse[index + 1], fraction);
             *out += value * amplitude;
         }
@@ -123,8 +117,8 @@ fn fractal(
 }
 
 /// What a ramp must exceed to be applied at all: the double 0.001 at 0x00B23130 (compared at 0x00A3C6E8 and
-/// 0x00A3C822).
-const RAMP_MIN: f64 = 0.001;
+/// 0x00A3C822). Its nearest float is just above that double, so qualifies.
+const RAMP_MIN: f32 = 0.001;
 
 /// The fewest octaves a type 2 noise has (0x00A3C5E3..0x00A3C5E8).
 pub const MIN_OCTAVES: usize = 3;
@@ -133,21 +127,21 @@ pub const MAX_OCTAVES: usize = 100;
 
 /// The octaves of a type 2 noise of frequency `freq` (0x00A3C597..0x00A3C5E8): trunc(log2(1 / (0.01 f))) + 1, at least
 /// [`MIN_OCTAVES`] and at most [`MAX_OCTAVES`]. The reciprocal, its log and the log of 2 (the double 2.0 at 0x00AE7108)
-/// are each stored as a float (0x00A3C59F, 0x00A3C5AC, 0x00A3C5C3) and the quotient of the two logs is taken unrounded.
+/// are each stored as a float (0x00A3C59F, 0x00A3C5AC, 0x00A3C5C3) and the quotient also rounds to 24 bits.
 /// The truncation is [`ftol`]'s: a frequency of 0 (an infinite quotient) or under 0 (the log of a negative, not a
 /// number) gives the lowest int, one more than which is still under 3, so [`MIN_OCTAVES`].
 pub fn octave_count(freq: f32) -> usize {
-    let reciprocal = (1.0 / (DT * f64::from(freq))) as f32;
+    let reciprocal = 1.0 / (DT * freq);
     let log = f64::from(reciprocal).ln() as f32;
     let log2 = 2.0f64.ln() as f32;
-    let octaves = ftol(f64::from(log) / f64::from(log2)).wrapping_add(1);
+    let octaves = ftol(log / log2).wrapping_add(1);
     octaves.clamp(MIN_OCTAVES as i32, MAX_OCTAVES as i32) as usize
 }
 
 /// `_ftol2_sse` (0x008E34F0) as this function calls it: the double truncated to an int by CVTTSD2SI (0x008E3505), which
 /// gives the lowest int (0x80000000) for what no int holds: past either end, infinite, or not a number.
-fn ftol(value: f64) -> i32 {
-    if value > -2_147_483_649.0 && value < 2_147_483_648.0 {
+fn ftol(value: f32) -> i32 {
+    if value < 2_147_483_648.0 {
         value as i32
     } else {
         i32::MIN
@@ -158,12 +152,12 @@ fn ftol(value: f64) -> i32 {
 /// (0x00A3C674..0x00A3C698): trunc(1 / (0.01 f)), at least 1. The product and the reciprocal stay on the x87 stack. A
 /// frequency of 0, under 0, or so small that the reciprocal is past an int truncates to less than 1 ([`ftol`]), so 1.
 pub fn correlated_half_width(freq: f32) -> usize {
-    ftol(1.0 / (f64::from(freq) * DT)).max(1) as usize
+    ftol(1.0 / (freq * DT)).max(1) as usize
 }
 
 /// `CutsceneShake_MakeNoise` (0x00A3C530): the noise of a shake before the curves, for `n` samples of a run of
-/// `duration` seconds, ramped in and out: n = trunc(duration / [`DT`]) + 1 (0x00A3C543..0x00A3C553), the float 0.01
-/// widened, not the decimal: a duration of 0.7 has 71 samples, not 70. Its draws are the CRT stream's of `random`,
+/// `duration` seconds, ramped in and out: n = trunc(duration / [`DT`]) + 1 (0x00A3C543..0x00A3C553), so 0.7 s
+/// has 71 samples. Its draws are the CRT stream's of `random`,
 /// reseeded with `seed` (`srand` at 0x00A3C659 for a type 0, [`fractal`]'s for types 1 and 2) and left after its last
 /// draw.
 ///
@@ -187,7 +181,7 @@ pub fn noise(
     random: &mut Randoms,
 ) -> Option<Vec<f32>> {
     // `1 - (int)(duration / -DT)` (FDIV qword [0x00B58D30] at 0x00A3C543, the double 0xBF847AE140000000).
-    let n = (f64::from(duration) / DT) as usize + 1;
+    let n = (duration / DT) as usize + 1;
     let mut table = match kind {
         0 => {
             random.crt_srand(seed); // 0x00A3C659
@@ -212,25 +206,24 @@ pub fn noise(
         ),
         _ => return None,
     };
-    let duration = f64::from(duration);
-    if f64::from(ramp_in) > RAMP_MIN {
+    if ramp_in >= RAMP_MIN {
         for (k, v) in table.iter_mut().enumerate() {
-            let at = k as f64 * DT;
-            if at >= f64::from(ramp_in) {
+            let at = k as f32 * DT;
+            if at >= ramp_in {
                 break;
             }
-            *v *= (at as f32) / ramp_in;
+            *v *= at / ramp_in;
         }
     }
-    if f64::from(ramp_out) > RAMP_MIN {
+    if ramp_out >= RAMP_MIN {
         for (k, v) in table.iter_mut().enumerate().rev() {
-            let at = k as f64 * DT;
-            if at <= duration - f64::from(ramp_out) {
+            let at = k as f32 * DT;
+            if at <= duration - ramp_out {
                 break;
             }
             // The time is stored as a float (0x00A3C871), the rest left on the x87 stack until the factor is stored
             // (0x00A3C875..0x00A3C87B).
-            *v *= ((duration - f64::from(at as f32)) / f64::from(ramp_out)) as f32;
+            *v *= (duration - at) / ramp_out;
         }
     }
     Some(table)
@@ -288,7 +281,7 @@ pub fn action_shake(
         .map(|i| {
             base.iter()
                 .enumerate()
-                .map(|(k, v)| eval_curve(i, (k as f64 * DT) as f32) * v)
+                .map(|(k, v)| eval_curve(i, k as f32 * DT) * v)
                 .collect()
         })
         .collect()
@@ -300,7 +293,7 @@ pub fn action_shake(
 /// only arise within a frame of the stop, where the engine reads whatever follows the table).
 pub fn sample(tables: &[Vec<f32>], local: f32) -> Option<Vec3> {
     let [a, b, c, ..] = tables else { return None };
-    let at = ((f64::from(local) / DT) as usize).min(a.len().checked_sub(1)?);
+    let at = ((local / DT) as usize).min(a.len().checked_sub(1)?);
     Some(Vec3::new(a[at], b[at.min(b.len() - 1)], c[at.min(c.len() - 1)]))
 }
 

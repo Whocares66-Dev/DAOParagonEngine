@@ -1,7 +1,7 @@
 //! Start scene, object, and location effects from loaded models and frame plans.
 use super::OwnerParts;
 use super::bindings::bind_emitter_attachments;
-use super::hooks::{attach_effect_object, collect_owner_hooks};
+use super::hooks::{bind_effect_root, collect_owner_hooks};
 use super::spawn::spawn_effect;
 use super::{EffectPlan, PictureStart};
 use crate::creature::model_parts::CrustHook;
@@ -201,7 +201,7 @@ fn apply_effect_plan(
         effect.objects = EffectObjects::create(object, crust, model);
         effect.follows = (!at_location && !crust_attached).then_some(effect.asset.row.fixed_orientation);
         if crust_attached {
-            attach_effect_object(commands, &effect, children, &physics.names, level_root);
+            bind_effect_root(commands, &effect, children, &physics.names, level_root);
         }
         if crust && owner_hooks.is_empty() {
             for sim in effect.emitters.drain(..) {
@@ -354,7 +354,7 @@ pub(crate) fn start_effects(
         effect.scale = cut.scale;
         effect.cutscene_actor = Some(actor);
         if crust_attached {
-            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+            bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
         }
         if crust {
             bind_emitter_attachments(
@@ -400,7 +400,7 @@ pub(crate) fn start_effects(
         );
         effect.follows = (!crust_attached).then_some(fixed_orientation);
         if crust_attached {
-            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+            bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
         }
         bind_emitter_attachments(
             &mut effect,

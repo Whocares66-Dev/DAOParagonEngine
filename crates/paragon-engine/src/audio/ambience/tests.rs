@@ -1,5 +1,5 @@
 use super::Ambience;
-use super::object::Object;
+use super::object::{Object, ObjectEvent};
 use super::reverb::ListenerReverbState;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
@@ -34,7 +34,7 @@ pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
         heard: Vec3::ZERO,
         direction: Vec3::NEG_Y,
         reverb: String::new(),
-        voices: Vec::new(),
+        instance: None,
         trigger,
         started: false,
         object: None,
@@ -160,7 +160,7 @@ fn looping_object() -> (crate::audio::mixer::Mixer, Ambience, crate::audio::mixe
     let mut o = object("loop", None);
     o.object = Some(42);
     o.sound.event = event.asked.clone();
-    o.event = Some(event);
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
     let ambience = Ambience {
         objects: vec![o],
         ..Default::default()
@@ -190,12 +190,12 @@ fn tick(ambience: &mut Ambience, mixer: &mut crate::audio::mixer::Mixer, listene
 fn ambient_boundary_does_not_retrigger() {
     let (mut mixer, mut ambience, mut listener) = looping_object();
     tick(&mut ambience, &mut mixer, &listener);
-    let first = ambience.objects[0].voices[0];
+    let first = ambience.objects[0].instance.unwrap();
     for distance in [11.0, 0.0, 11.0, 0.0] {
         listener.at = Vec3::Y * distance;
         tick(&mut ambience, &mut mixer, &listener);
     }
-    assert_eq!(ambience.objects[0].voices, [first]);
+    assert_eq!(ambience.objects[0].instance, Some(first));
     assert!(!mixer.is_stopping(first));
 }
 
@@ -204,13 +204,15 @@ fn ambient_boundary_does_not_retrigger() {
 #[test]
 fn replay_finished_sound_object() {
     let (mut mixer, mut ambience, listener) = looping_object();
-    ambience.objects[0].event = Some(crate::audio::mixer::tests::event_named("fixture/time", &["Time"]));
+    let o = &mut ambience.objects[0];
+    let event = crate::audio::mixer::tests::event_named("fixture/time", &["Time"]);
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
     tick(&mut ambience, &mut mixer, &listener);
-    let first = ambience.objects[0].voices[0];
+    let first = ambience.objects[0].instance.unwrap();
     mixer.finish_timed_event(&listener);
     assert!(!mixer.alive(first));
     ambience.play(42, &mut mixer, &listener);
-    assert!(mixer.alive(ambience.objects[0].voices[0]));
+    assert!(mixer.alive(ambience.objects[0].instance.unwrap()));
 }
 
 /// `CContent_FMOD::LoadEvent` (0x005C3390) and `SoundEventInstance::Resolve` (0x005BA530) come before the object's own
@@ -220,7 +222,7 @@ fn replay_finished_sound_object() {
 fn object_overrides_survive_registration() {
     let (mut mixer, mut ambience, listener) = looping_object();
     let o = &mut ambience.objects[0];
-    let event = o.event.as_mut().unwrap();
+    let mut event = o.event.take().unwrap().source;
     let e = &mut std::sync::Arc::make_mut(&mut event.fev).events[0].event;
     e.properties.push(paragon_formats::fev::Property {
         name: paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX.into(),
@@ -230,8 +232,9 @@ fn object_overrides_survive_registration() {
     o.sound.max_distance_mult = 2.0;
     o.sound.fade_in_ms = 5;
     o.sound.fade_out_ms = 0;
+    o.event = Some(ObjectEvent::new(event, &o.sound, false));
     tick(&mut ambience, &mut mixer, &listener);
-    let id = ambience.objects[0].voices[0];
+    let id = ambience.objects[0].instance.unwrap();
     assert_eq!(mixer.registered_fades_and_limit(id), (0.005, 0.0, max * 2.0));
 }
 
@@ -286,5 +289,48 @@ fn live_reverb_matches_area_reverb() {
         let groups = &app.world().resource::<ListenerReverbState>().groups;
         assert_eq!(groups.name(1), name);
         assert_eq!(groups.fade_progress(1), Some(0.5), "half of the 330 ms fade at x={x}");
+    }
+}
+
+/// A listener outside the original 10 m reach but within the doubled reach moves the
+/// playing region voice. Entering the region then updates only the position.
+#[test]
+fn pannable_uses_the_same_scaled_range_as_the_playing_voice() {
+    use super::object::Region;
+    use paragon_core::math::{Vec2 as Point, Vec3 as Position};
+
+    let (mut mixer, mut ambience, mut listener) = looping_object();
+    mixer.mode = paragon_core::gui::GameMode::Explore;
+    let o = &mut ambience.objects[0];
+    o.trigger = Some(0);
+    let outline = vec![
+        Point::new(-1., -1.),
+        Point::new(1., -1.),
+        Point::new(1., 1.),
+        Point::new(-1., 1.),
+    ];
+    o.region = Some(std::sync::Arc::new(Region {
+        at: Position::ZERO,
+        corners: outline.iter().map(|p| Position::new(p.x, p.y, 0.)).collect(),
+        outline,
+        radius: 6.0,
+    }));
+    let event = o.event.take().unwrap().source;
+    o.sound.max_distance_mult = 2.0;
+    o.sound.cone_volume = -60.0;
+    o.event = Some(ObjectEvent::new(event, &o.sound, true));
+    listener.at = Vec3::X * 27.0;
+    tick(&mut ambience, &mut mixer, &listener);
+    assert_eq!(ambience.objects[0].heard, Vec3::ZERO);
+    let id = ambience.objects[0].instance.unwrap();
+    for (distance, expected) in [(19.0, Vec3::X), (0.5, Vec3::X * 0.5)] {
+        listener.at = Vec3::X * distance;
+        tick(&mut ambience, &mut mixer, &listener);
+        assert_eq!(ambience.objects[0].instance, Some(id));
+        let mut heard = None;
+        mixer.each_spatial(&default(), |s, _, _| {
+            heard = Some((s.at, s.max, s.cone.direction, s.cone.outside_volume));
+        });
+        assert_eq!(heard, Some((expected, 20.0, Position::X, 1.0)));
     }
 }

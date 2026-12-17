@@ -120,6 +120,7 @@ struct GpuPassTimerInner {
     last_log: Instant,
 }
 
+/// Accumulate GPU timestamp intervals in doubles to keep sub-millisecond profiling data.
 #[derive(Default)]
 struct PassTimings {
     frames: u32,

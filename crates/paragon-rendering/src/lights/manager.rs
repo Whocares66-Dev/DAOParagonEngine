@@ -31,7 +31,7 @@ use super::choice::{Candidate, LightGroup, Pace};
 use super::flicker::{Wave, WaveSeed};
 use super::node::{Body, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
-use super::sun::{DynShadow, STRAIGHT_DOWN, SceneLayout, Sun, shadow_direction, sun_of};
+use super::sun::{DynShadow, STRAIGHT_DOWN, SceneLayout, Sun, sun_of};
 use paragon_math::math::Vec3;
 use storage::{LightStore, SubsetTable};
 
@@ -241,7 +241,19 @@ impl LightManager {
     /// and the sun from the layout.
     pub fn prepare_frame(&mut self, focus: Option<DynShadow>) {
         self.frame = self.frame.wrapping_add(1);
-        self.shadow = shadow_direction(self.shadow, &self.layout, focus, self.player);
+        self.shadow = match (self.layout, focus) {
+            (SceneLayout::Terrain(sun), _) => sun.direction,
+            (SceneLayout::Rooms, Some(DynShadow { enabled: true, vector })) if vector[3] == 1.0 => {
+                // At 0x004623E8 w=1 denotes a place. NormalizedXYZ counts w in the four-lane length.
+                let way = self.player - Vec3::new(vector[0], vector[1], vector[2]);
+                way * (1.0 / (way.length_squared() + 1.0).sqrt())
+            }
+            (SceneLayout::Rooms, Some(DynShadow { enabled: true, vector })) => {
+                let [x, y, z, _] = paragon_math::math::vec4::normalize_w(vector);
+                Vec3::new(x, y, z)
+            }
+            _ => self.shadow,
+        };
         self.sun = sun_of(&self.layout, self.shadow);
     }
 
@@ -265,11 +277,21 @@ impl LightManager {
         &self.rooms
     }
 
-    /// `LightSubsetOf` (0x004622C0): the subset a body's index names while the switch is on; a body of no subset index,
-    /// or any while the switch is off, has none. An index past the layout's table names an empty subset.
-    pub fn subset_of(&self, index: Option<usize>) -> Option<SubsetRef<'_>> {
-        let index = index.filter(|_| self.subsets_on)?;
-        Some(self.subsets.get(index))
+    /// `LightSubsetOf` (0x004622C0) reads the model's index only when occlusion is enabled.
+    /// A cut's explicit -1 suppresses the cell lookup. The host caches this index across attached meshes.
+    pub fn light_subset_of(&self, held: Option<i32>, under: impl FnOnce() -> Option<usize>) -> Option<usize> {
+        if !self.subsets_on {
+            return None;
+        }
+        match held {
+            Some(index) => usize::try_from(index).ok(),
+            None => under(),
+        }
+    }
+
+    /// Look up a resolved index in the current layout. An out-of-range index names an empty subset.
+    pub fn subset(&self, index: usize) -> SubsetRef<'_> {
+        self.subsets.get(index)
     }
 
     /// The candidates of a list for a body (`ChooseFor` 0x00463E40's scoring): every light of the list with its score;
@@ -350,7 +372,7 @@ impl LightManager {
         state.seen_frame = Some(self.frame);
         let at_once = state.seen_layout != self.layout_stamp;
         let pace = if at_once { Pace::AtOnce } else { Pace::Fading };
-        let subset = self.subset_of(subset);
+        let subset = self.light_subset_of(None, || subset).map(|i| self.subset(i));
         self.set_sun_of(state, subset, self.sun.figure_colour, at_once, dt);
         self.choose(&mut state.dynamic, ListKind::FigureDynamic, body, None, pace, false, dt);
         let need_low_detail_sun = self.wants_low_detail_sun();
@@ -410,7 +432,9 @@ impl LightManager {
     ) {
         let at_once = state.seen_layout != self.layout_stamp;
         let pace = if at_once { Pace::AtOnce } else { Pace::Fading };
-        let subset = self.subset_of(subset).filter(|_| prop);
+        let subset = self
+            .light_subset_of(None, || subset.filter(|_| prop))
+            .map(|i| self.subset(i));
         self.set_sun_of(state, subset, self.sun.level_colour, at_once, dt);
         let afresh = at_once || state.seen_lights != self.lights_stamp;
         self.choose(&mut state.dynamic, ListKind::LevelDynamic, body, None, pace, false, dt);

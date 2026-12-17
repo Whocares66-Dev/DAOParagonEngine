@@ -161,6 +161,11 @@ fn clip_file(node: &anb::Node) -> Option<String> {
 }
 
 impl Index {
+    /// The cached tree with the original node names, including their case.
+    pub fn animation_tree(&self, name: &str) -> Option<Arc<anb::Tree>> {
+        tree_named(self, name)
+    }
+
     /// An animation's clip file in one named tree (a placeable's BlendTree), without the Replacement fallback.
     pub fn anim_clip_in_tree(&self, tree: &str, animation: i32) -> Option<String> {
         let _phase = profile::phase("core anim_clip_in_tree");
@@ -372,15 +377,61 @@ pub struct Resolved {
     pub tints: [String; 7],
 }
 
+/// The two forms of an item template shared by the inventory and equipment model loaders.
+pub enum ItemFile<'a> {
+    Template(paragon_formats::template::Template<'a>),
+    Placement { base_item: i32, stack: i32, variation: i32 },
+}
+
+impl Index {
+    /// `CCItem::LoadTemplate` (0x00755820) dispatches a GFF4 image to `LoadPlacementFromStruct` (0x007545F0).
+    /// The placement needs a valid bitm_base row and supplies only the item's base, stack and model variation.
+    pub fn with_item_file<T>(&self, name: &str, read: impl FnOnce(ItemFile<'_>) -> T) -> Result<Option<T>> {
+        let name = format!("{name}.uti");
+        let Some(bytes) = self.read_optional_with_campaign_fallback(&name)? else {
+            return Ok(None);
+        };
+        let file = if let Ok(image) = paragon_formats::gff4::File::parse(&bytes) {
+            let Some(root) = image.root() else { return Ok(None) };
+            let base_item = i32::from(root.read_dword(1000).unwrap_or(0) as u16);
+            let tables = super::Tables::of(self);
+            if tables
+                .read_worksheet(self, ITEMS)?
+                .and_then(|t| t.find_row(base_item))
+                .is_none()
+            {
+                return Ok(None);
+            }
+            ItemFile::Placement {
+                base_item,
+                stack: root
+                    .read_dword(paragon_formats::save::labels::ITEM_STACK_SIZE)
+                    .unwrap_or(1) as i32,
+                variation: i32::from(root.read_byte(1007).unwrap_or(0)),
+            }
+        } else {
+            ItemFile::Template(
+                paragon_formats::template::Template::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?,
+            )
+        };
+        Ok(Some(read(file)))
+    }
+}
+
 fn read_item(index: &Index, name: &str) -> Result<Option<Item>> {
-    let name = format!("{name}.uti");
-    let Some(bytes) = index.read_optional_with_campaign_fallback(&name)? else {
-        return Ok(None);
-    };
-    let file = gff3::File::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?;
-    character::item_of(&file)
-        .map(Some)
-        .ok_or_else(|| crate::Error(format!("{name}: expected an item template")))
+    index
+        .with_item_file(name, |file| match file {
+            ItemFile::Template(template) => character::item_of(template.file())
+                .ok_or_else(|| crate::Error(format!("{name}.uti: expected an item template"))),
+            ItemFile::Placement {
+                base_item, variation, ..
+            } => Ok(Item {
+                base_item,
+                variation,
+                ..Item::default()
+            }),
+        })?
+        .transpose()
 }
 
 impl Resolved {

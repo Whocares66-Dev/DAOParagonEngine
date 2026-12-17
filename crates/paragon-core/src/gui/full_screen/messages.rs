@@ -180,13 +180,6 @@ impl Tree {
     pub fn client_initialize_scenes(&mut self) {
         self.full_screens.show(Screen::PopupLayer);
     }
-
-    /// `ShowPendingDialogBox` (0x0060BA80) outside the modes that show a box as they are (GUI, pregame, creation,
-    /// dead): the GUI mode asked for with the popup layer as its screen, whose enter shows it alone
-    /// (`GameModeGUI::SetScreen` 0x007183C0, `ShowOnlyFullScreen(0x1E)`).
-    pub fn show_popup_layer_alone(&mut self) {
-        self.full_screens.show_only(Screen::PopupLayer);
-    }
 }
 
 /// `FinishFullScreenGUIForMode` (0x0060B200): in the GUI mode, its finish (`GameModeGUI::SetFinished`); in character

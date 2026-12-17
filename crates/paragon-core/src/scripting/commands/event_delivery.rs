@@ -3,20 +3,15 @@
 use std::sync::Arc;
 
 use super::Functions;
-use crate::scripting::delivery;
 use crate::scripting::events::{self, EventData, run_event};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
+use crate::scripting::{delivery, trace};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 pub(super) const EVENT: u8 = 0x10;
-
-/// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>`
-/// by `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not
-/// OBJECT_INVALID.
-pub(crate) const EVENT_OBJECT_FILL: u32 = 0;
 
 /// engineevents.gda (m2da_base 114), the first source of a script name for an object event.
 const ENGINE_EVENTS: i32 = 114;
@@ -61,6 +56,7 @@ impl Functions<'_> {
     /// With no explicit name, borrows the receiver's script name until the loader returns.
     /// Returns `None` for an empty name, so object delivery can skip listeners too.
     fn handle_event_script(&mut self, caller: u32, e: EventData, name: Option<&str>) -> Option<Result<(), String>> {
+        let call = trace::death_call(self.game.world, caller, &e, name);
         let name = name.unwrap_or_else(|| {
             self.game
                 .world
@@ -68,17 +64,24 @@ impl Functions<'_> {
                 .map_or("", |state| state.script.as_str())
         });
         if name.is_empty() {
+            trace::outcome(self.game.world, call, "no script assigned");
             return None;
         }
         let Some(scripts) = self.game.scripts.as_deref_mut() else {
+            trace::outcome(self.game.world, call, "no script host");
             return Some(Err("HandleEvent with no scripts to run".into()));
         };
         let Some(script) = scripts.load(name) else {
             let line = format!("no script {name} for event {} of {caller}", e.kind);
             self.game.print(line);
+            trace::outcome(self.game.world, call, "script not found");
             return Some(Ok(()));
         };
         let result = delivery::nested(&mut self.game, None, |inner| run_event(inner, &script, caller, e));
+        match &result {
+            Ok(()) => trace::outcome(self.game.world, call, "ok"),
+            Err(error) => trace::outcome(self.game.world, call, format_args!("failed: {error}")),
+        }
         Some(result.map_err(|e| format!("in {e}")))
     }
 
@@ -168,7 +171,10 @@ impl Functions<'_> {
     }
 
     fn deliver_named(&mut self, object: u32, mut e: EventData, name: Option<&str>) -> Result<(), String> {
-        if self.game.world.get(object).is_none() || events::gated(self.game.world, object, e.kind) {
+        let absent = self.game.world.get(object).is_none();
+        if absent || events::gated(self.game.world, object, e.kind) {
+            let call = trace::death_call(self.game.world, object, &e, name);
+            trace::outcome(self.game.world, call, if absent { "missing object" } else { "gated" });
             return Ok(());
         }
         if e.target == OBJECT_INVALID {
@@ -283,6 +289,45 @@ mod tests {
         m.push(malformed);
         assert_eq!(Functions::pop_event_or_null(&mut m).unwrap(), None, "shared");
         assert_eq!(Functions::pop_event_or_null(&mut m).unwrap(), None, "unique");
+    }
+
+    #[test]
+    fn death_trace_reports_the_actual_dispatch_result_and_receiver() {
+        use crate::scripting::{event_types::death, trace::ScriptTrace};
+        let (mut world, area) = world();
+        let victim = creature(&mut world, area, 0, Vec3::ZERO);
+        let killer = world.hero();
+        world.ecs_mut().insert_resource(ScriptTrace::new(true));
+        world.clock_mut().now = 1.25;
+        let tables = TableRows::default();
+        let mut scripts = Book::default().with("victim", vec![Op::Retn]);
+        let mut f = Functions::new(Game::new(&mut world, &tables, Some(&mut scripts)));
+        f.run_on_object(victim, death::finished(killer)).unwrap();
+        f.game.world.script_state_mut(victim).unwrap().script = "missing".into();
+        f.run_on_object(victim, death::finished(killer)).unwrap();
+        f.game.world.script_state_mut(victim).unwrap().script = "victim".into();
+        f.run_on_object(victim, death::finished(killer)).unwrap();
+        f.game
+            .world
+            .script_state_mut(victim)
+            .unwrap()
+            .disabled_events
+            .insert(death::KIND);
+        f.run_on_object(victim, death::finished(killer)).unwrap();
+        let lines = world
+            .ecs()
+            .resource::<ScriptTrace>()
+            .since(0)
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].ends_with("no script assigned"));
+        assert!(lines[1].ends_with("script not found"));
+        assert!(lines[2].starts_with(&format!(
+            "1.25 s: event 4 to {victim}: victim creator={killer} area={area}"
+        )));
+        assert!(lines[2].ends_with(" ok"));
+        assert!(lines[3].ends_with(" gated"));
     }
 
     #[test]

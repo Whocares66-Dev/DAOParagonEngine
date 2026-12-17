@@ -45,7 +45,7 @@ pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == OBJECT_INVALID {
         return;
     }
-    let event = ambient_continue::released(creature);
+    let event = ambient_continue::event(creature, creature);
     crate::scripting::delivery::run_event_script(game, creature, event);
     frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
@@ -180,11 +180,40 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if ambient {
         send_ambient_continue(game, creature);
     }
+    // A cut remembers the row from before binding. For a dialogue participant read it off the body
+    // now, before ReplayEffectAnimation can replace it (0x007F2B22).
+    let current = current.or_else(|| game.world.playing(creature));
+    if let Some(e) = game.world.entity_of(creature)
+        && let Some(mut rows) = game
+            .world
+            .ecs_mut()
+            .get_mut::<crate::animation::playing::PlayingRows>(e)
+    {
+        if !ambient {
+            rows.play(crate::animation::playing::PAUSE, Some(game.tables)); // 0x007F29E0
+        }
+        let row = if ambient {
+            current.unwrap_or_else(|| rows.current())
+        } else {
+            rows.current()
+        };
+        rows.reapply(row, Some(game.tables));
+        // ReapplyCurrentAnimation's final argument starts the row's root motion at the new placement.
+        if row != crate::animation::playing::MOVEMENT_TREE
+            && game.tables.has_animation(game.world, creature, row) != Some(false)
+        {
+            let clip = game.tables.row_root_clip(game.world, creature, row);
+            crate::animation::play::begin_root_motion(game.world, creature, row, clip, 1.0);
+        }
+    }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which
     // found no physics controller to snap, and stopped hard (`MovementController::HardStop` 0x00A63AF0, the host's).
     game.world.set_movement_enabled(creature, true);
     game.world
         .tell(crate::world::state::movement_controller::HardStopped { creature });
+    if let Some(look) = game.world.look_at(creature) {
+        look.release_from_scene();
+    }
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x007F2B00), after the
     // look-at's resets the host makes: the bind destroyed it (0x007F25EE).
     let tables = game.tables;
@@ -193,25 +222,12 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     // counts from the release, not from before it was held.
     game.world.update_object_timer(creature);
     let play_pause = death::spawn_dead(game, creature);
+    let replay = animation::replay_effect_animation(game.world, game.tables, creature, play_pause)
+        .and_then(|row| crate::animation::play::played(game.world, game.tables, creature, row, 1.0, -1.0, true));
     let shown = ReleaseShown {
         pause: !ambient,
-        replay: animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
+        replay: replay.map(|played| played.row),
     };
-    // The pause made the current animation (`AnimBase::SetCurrentAnimation` at 0x007F29E0..0x007F2A10, the base's
-    // record, the clip the host's), then the replay, `CCCreature::Play` (0x006AA7E0) at the blend -1.0 with its fourth
-    // argument set (`PUSH 0x1` at 0x00696531 and 0x00696566).
-    if shown.pause
-        && let Some(e) = game.world.entity_of(creature)
-        && let Some(mut rows) = game
-            .world
-            .ecs_mut()
-            .get_mut::<crate::animation::playing::PlayingRows>(e)
-    {
-        rows.play(crate::animation::playing::PAUSE, Some(game.tables));
-    }
-    if let Some(row) = shown.replay {
-        crate::animation::play::played(game.world, game.tables, creature, row, 1.0, -1.0, true);
-    }
     game.world.tell(ReleasePlay {
         creature,
         shown,

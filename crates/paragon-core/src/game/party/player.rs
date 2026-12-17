@@ -130,6 +130,11 @@ pub fn hero_template(record_template: Option<&str>) -> String {
     }
 }
 
+/// Create a hero without a saved object id.
+pub fn create_hero(world: &mut World, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
+    create_hero_as(world, None, load)
+}
+
 /// `CCPlayer::CreateHero` (0x0069D910): a new creature made the hero ([`World::create_hero`]: `CCCreature(id, 1, 1)`,
 /// `SetIsPlayerCharacter(true)` at 0x0069DA05), then `load` lays its template, and the record where there is one, over
 /// it (`LoadCreatureFromTemplate` 0x0069D790, called at 0x0069DA1E), answering whether that worked. That load answers 0
@@ -139,8 +144,8 @@ pub fn hero_template(record_template: Option<&str>) -> String {
 /// (0x0069D554). The template's load ends in the creature's `RestoreState` (0x006A8AC0, from `LoadCreatureFromTemplate`
 /// 0x0069D87B), which joins a hero its record left outside the pool as ACTIVE (0x006A8B38): so a new hero leads the
 /// empty party.
-pub fn create_hero(world: &mut World, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
-    let hero = world.create_hero();
+pub fn create_hero_as(world: &mut World, id: Option<u32>, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
+    let hero = world.create_hero(id);
     if load(world, hero) {
         if !crate::game::party::membership::in_pool(world, hero) {
             crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);

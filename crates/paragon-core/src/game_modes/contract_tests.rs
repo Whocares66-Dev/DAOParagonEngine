@@ -274,7 +274,7 @@ const ENTER: i32 = 8;
 /// A new game whose hero stands at an appearance row, filed as a party member, its sound set not its default.
 fn hero_at_row(row: i32) -> (World, u32) {
     let mut w = world();
-    let hero = w.create_hero();
+    let hero = w.create_hero(None);
     let m = w.model_state_mut(hero).unwrap();
     m.appearance = row;
     m.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;

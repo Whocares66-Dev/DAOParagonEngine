@@ -1,4 +1,4 @@
-use super::placement::{CapsuleBodies, Move, Placement, Sweep, read_capsules, turn_walker};
+use super::placement::{CapsuleBodies, Placement, Sweep, read_capsules, turn_walker};
 use super::sync::{SyncRootMotionOut, apply_sync, sync_running};
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::{ToCore, ToGlam};
@@ -177,9 +177,7 @@ pub(super) fn apply(
     for (c, step) in &stepped.creatures {
         let Some((dt, pose, origin)) = *step else { continue };
         if aligns.get(c.held).is_ok_and(sync_running) {
-            output
-                .0
-                .insert(c.object, (pose.place.map(ToGlam::glam), pose.orientation));
+            output.0.insert(c.object, (pose, origin));
             continue;
         }
         let mut walker = walkers.get_mut(c.entity).ok();
@@ -193,38 +191,7 @@ pub(super) fn apply(
             frame.write(c.held, None, orientation);
             continue;
         };
-        let ground = frame.ground.as_deref();
-        let at = c.at.translation;
-        let placed = if frame.plain(c.object, c.held) {
-            if frame.spawn_dead(c.object) {
-                if walker.is_some() {
-                    turn_walker(walker.as_mut(), orientation);
-                    frame.write(c.held, None, orientation);
-                }
-                continue;
-            }
-            let placed = frame.step_plain(c.object, c.held, at, goal);
-            sweep.positions.insert(c.object, placed.core());
-            Some(placed)
-        } else if let (Some(ground), Some(walker)) = (ground, walker.as_deref_mut()) {
-            let facing = walker.orientation;
-            walker.move_to(origin, at.core(), goal.core(), facing).map(|target| {
-                let step = Move {
-                    ground,
-                    tables,
-                    object: c.object,
-                    at,
-                    dt,
-                };
-                let placed = step.feet(&frame, &mut sweep, walker, target.glam().truncate());
-                sweep.positions.insert(c.object, placed.core());
-                placed
-            })
-        } else {
-            Some(goal)
-        };
-        turn_walker(walker.as_mut(), orientation);
-        frame.write(c.held, placed, orientation);
+        frame.place_motion(c, walker, tables, &mut sweep, dt, origin, goal, orientation);
     }
 }
 

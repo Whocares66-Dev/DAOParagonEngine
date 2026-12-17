@@ -197,6 +197,7 @@ pub fn draw_made(
     }
     // OnModelReady can deliver scripts. Queue it after all of this pass's drawings and their bindings.
     let mut modelled = Vec::new();
+    let creatures_made = made.iter().any(|o| o.creature);
     {
         let fills_from = lighting.refresh(batch.figures.level_lights.as_deref());
         let (lamps, probes) = lighting.take();
@@ -230,7 +231,13 @@ pub fn draw_made(
             let entity = d.commands.spawn_empty().id();
             if creature {
                 let (_, built) = d.draw_figure(entity, &template, transform, look.as_ref());
-                d.animate_figure(entity, transform.translation, transform.rotation, &built);
+                d.animate_body(
+                    entity,
+                    transform.translation,
+                    transform.rotation,
+                    &built,
+                    Some(crate::creature::clipset::PAUSE_ROW),
+                );
             } else if let Some(model) = model.or_else(|| crate::world::area::placeable_model(install, &template)) {
                 d.draw_placeable_into(entity, &template, transform, &model);
                 d.commands.entity(entity).insert(crate::world::interact::Usable);
@@ -253,6 +260,11 @@ pub fn draw_made(
         }
         drop(d);
         lighting.reclaim(&mut loader);
+    }
+    if creatures_made {
+        batch
+            .commands
+            .queue(crate::scripting::performer::play_rows::start_drawn_bodies);
     }
     if !modelled.is_empty() {
         let install = install.clone();

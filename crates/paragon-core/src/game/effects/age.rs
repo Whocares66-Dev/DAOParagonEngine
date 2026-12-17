@@ -133,7 +133,8 @@ fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>
 /// walk whether the effect leaves the list now.
 ///
 /// Stands for `EffectsManager::AgeEffect` 0x007A0B10: an invalid effect answered 1 at 0x007A0B28; the start from
-/// 0x007A0B2E ([`start`]); a started temporary one given the step of the holder's timer (the holder's slot 0x2C at
+/// 0x007A0B2E ([`super::visuals::start`]); a started temporary one given the step of the holder's timer (the holder's
+/// slot 0x2C at
 /// 0x007A0B87, the timer's +8 to `AddElapsed` at 0x007A0B9A) and, its time used up, ended by `EndEffect` 0x007A0A90
 /// (the test at 0x007A0BA5, the call at 0x007A0BAC); the marker's step from 0x007A0BB1; the answer 1 for an effect
 /// invalid by now (0x007A0BF6) and for a started instant one (0x007A0C02), else 3.

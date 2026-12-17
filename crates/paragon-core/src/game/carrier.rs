@@ -8,7 +8,6 @@
 //! players and the install.
 
 use crate::game::Game;
-use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::math::Vec3;
 use crate::world::World;
@@ -70,7 +69,7 @@ pub trait CarrierHost {
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
 /// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is
-/// [`turn_toward_run`](crate::game::combat::attack::turn_toward::turn_toward_run)'s), `turning` the sub-action's flag
+/// [`turn_toward`](crate::game::combat::attack::turn_toward::turn_toward)'s), `turning` the sub-action's flag
 /// 0, set once a run has found the angle over a degree. A way of no length is done before anything else (0x007A522A).
 /// The angle is measured from the host's orientation vector by `Vector3::ToAngle` (0x007A5288). Within a degree on the
 /// first run it is done with nothing asked of the controller (0x007A52D3); over a degree with the effects' bit 2 it
@@ -87,32 +86,24 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     way: Vec3,
     turning: &mut bool,
 ) -> TurnRun {
-    if way.length_squared() < TURN_NO_WAY_SQUARED {
-        return TurnRun::Done;
-    }
     let mut orientation = host.orientation();
-    let run = crate::game::combat::attack::turn_toward::turn_toward_run(
+    let run = crate::game::combat::attack::turn_toward::turn_toward(
         f.world,
         f.tables,
         object,
         way,
         orientation.to_angle(),
+        turning,
+        |drawn, done| {
+            host.turn_toward(way, drawn, f.world.update_ms(object, host.ms()));
+            if done {
+                host.turn_done();
+            }
+            orientation = host.orientation();
+        },
     );
     if run == TurnRun::Disabled {
         return run;
-    }
-    let wait = run == TurnRun::Turning;
-    if wait || *turning {
-        *turning = true;
-        let (drawn, ms) = (
-            crate::world::objects::scene::controller_drawn(f.world, object),
-            f.world.update_ms(object, host.ms()),
-        );
-        host.turn_toward(way, drawn, ms);
-        if !wait {
-            host.turn_done();
-        }
-        orientation = host.orientation();
     }
     if let Some(entity) = f.world.entity_of(object)
         && f.world
@@ -162,7 +153,6 @@ pub(crate) mod recorded {
         /// How many of the world's plays it has heard ([`Self::hear_plays`]).
         pub heard: usize,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
-        pub launched: Vec<(Vec3, Vec3)>,
         /// The last ray handed to [`CarrierHost::point_sight`].
         pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
     }
@@ -192,9 +182,6 @@ pub(crate) mod recorded {
         fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
             self.placed.push((row, seconds, placement));
         }
-        fn arrow_launched(&mut self, _shooter: u32, _target: u32, _row: i32, from: Vec3, to: Vec3, _seconds: f32) {
-            self.launched.push((from, to));
-        }
     }
 
     impl crate::game::cast::use_ability::UseHost for Recorded {
@@ -214,7 +201,12 @@ pub(crate) mod recorded {
             self.asked.push("hand_back");
             self.handed_back = Some(until);
         }
-        fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<crate::game::cast::use_ability::OwnCast> {
+        fn own_cast_timing(
+            &self,
+            _world: &World,
+            _object: u32,
+            _row: i32,
+        ) -> Option<crate::game::cast::use_ability::OwnCast> {
             None
         }
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {

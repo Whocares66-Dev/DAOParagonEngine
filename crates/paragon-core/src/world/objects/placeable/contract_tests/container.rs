@@ -297,7 +297,7 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
         assert_eq!(
             (
                 drawn(&w, bag),
-                w.model_state(bag).unwrap().scene.shown(),
+                w.model_state(bag).unwrap().scene.fade_target(),
                 scene_alpha(&w, bag)
             ),
             (true, shown, alpha),

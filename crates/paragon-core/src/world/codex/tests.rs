@@ -72,9 +72,9 @@ fn get_unread_codex_entry_names_lists_the_updated_entries_group_by_group() {
     c.add_codex_entry(2, "cod_b", 6);
     c.add_codex_entry(4, "cod_last", 7);
     for resref in ["cod_a", "cod_z", "cod_m", "cod_b", "cod_last"] {
-        c.update_entry(resref, 0, 9, true, false, false);
+        c.set_entry_description(resref, 0, 9, true);
     }
-    c.update_entry("cod_read", 0, 9, false, false, false);
+    c.set_entry_description("cod_read", 0, 9, false);
     let before = c.clone();
     assert_eq!(
         c.get_unread_codex_entry_names(),
@@ -173,7 +173,7 @@ fn sort_codex_entries_moves_entries_whole() {
     let mut c = Codex::with_groups([1]);
     c.add_codex_entry(1, "cod_b", 20);
     c.add_codex_entry(1, "cod_a", 10);
-    c.update_entry("cod_b", 1, 7, true, false, false);
+    c.set_entry_description("cod_b", 1, 7, true);
     c.sort_codex_entries();
     let a = &c.groups[0].entries[0];
     let b = &c.groups[0].entries[1];
@@ -197,7 +197,7 @@ fn sort_codex_entries_then_updates_find_entries_in_their_sorted_place() {
     c.add_codex_entry(2, "cod_b", 0);
     c.add_codex_entry(2, "cod_a", 0);
     c.sort_codex_entries();
-    c.update_entry("cod_b", 0, 5, true, false, false);
+    c.set_entry_description("cod_b", 0, 5, true);
     assert_eq!(c.groups.len(), 1);
     assert_eq!(c.groups[0].id, 2);
     assert!(c.groups[0].entries[1].updated && !c.groups[0].entries[0].updated);
@@ -211,7 +211,7 @@ fn update_codex_entry_updates_the_first_group_holding_the_resref() {
     let mut c = codex();
     c.add_codex_entry(2, "cod_a", 1);
     c.add_codex_entry(3, "cod_a", 2);
-    c.update_entry("cod_a", 0, 5, true, false, false);
+    c.set_entry_description("cod_a", 0, 5, true);
     assert!(!c.groups[1].entries[0].locked && c.groups[1].entries[0].updated);
     assert!(c.groups[2].entries[0].locked && !c.groups[2].entries[0].updated);
     assert!(c.groups[2].entries[0].descriptions.is_empty());
@@ -225,16 +225,16 @@ fn update_codex_entry_updates_the_first_group_holding_the_resref() {
 fn update_codex_entry_sets_the_description_at_the_flag_and_marks_its_group_only_with_updated() {
     let mut c = codex();
     c.add_codex_entry(2, "cod_a", 10);
-    c.update_entry("cod_a", 2, 7, false, false, false);
+    c.set_entry_description("cod_a", 2, 7, false);
     let e = &c.groups[1].entries[0];
     assert_eq!(e.descriptions, [u32::MAX, u32::MAX, 7]);
     assert!(!e.locked && !e.updated);
     assert!(!c.groups[1].updated && !c.updated);
-    c.update_entry("cod_a", 1, 6, true, false, false);
+    c.set_entry_description("cod_a", 1, 6, true);
     assert!(c.groups[1].entries[0].updated);
     assert!(c.groups[1].updated && c.updated);
     assert!(!c.groups[0].updated && !c.groups[2].updated);
-    c.update_entry("cod_a", 0, 5, false, false, false);
+    c.set_entry_description("cod_a", 0, 5, false);
     assert_eq!(c.groups[1].entries[0].descriptions, [5, 6, 7]);
     assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
 }
@@ -290,27 +290,6 @@ fn codex_entry_0x006f2810_starts_locked_not_updated_at_index_0_with_no_descripti
     assert_eq!(c.groups[0].entries[0].index, 0);
     c.sort_codex_entries();
     assert_eq!(c.groups[0].entries[0].index, 1);
-}
-
-/// A load replays each stored flag, unlocking the entry, and leaves Updated exactly on the saved-unread ones;
-/// reading one entry clears just it and refreshes the group (PlotManager::Load 0x0075E300, MarkCodexAsRead
-/// 0x006EEA50, MarkAll 0x006ED620).
-#[test]
-fn a_load_restores_what_was_unread_and_reading_clears_it() {
-    let mut c = Codex::with_groups([4]);
-    c.add_codex_entry(4, "cod_a", 1);
-    c.add_codex_entry(4, "cod_b", 2);
-    c.add_codex_entry(4, "cod_c", 3);
-    c.load_plot("cod_a", [(0, 10), (3, 11)], &["cod_a".to_owned()]);
-    c.load_plot("cod_b", [(0, 12)], &["cod_a".to_owned()]);
-    assert!(!c.groups[0].entries[0].locked && c.groups[0].entries[2].locked);
-    assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
-    assert_eq!(c.groups[0].entries[0].descriptions, [10, u32::MAX, u32::MAX, 11]);
-    c.handle_message_mark_codex_as_read_message("cod_a");
-    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated && !c.groups[0].updated);
-    c.update_entry("cod_b", 1, 5, true, false, false);
-    c.handle_mark_all_codex_as_read_message();
-    assert!(c.get_unread_codex_entry_names().is_empty() && !c.updated);
 }
 
 /// A group whose entries have these Updated flags, its own Updated as given.

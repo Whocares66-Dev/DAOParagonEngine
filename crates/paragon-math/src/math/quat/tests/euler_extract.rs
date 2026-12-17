@@ -63,7 +63,7 @@ fn mixed_turns_round_trip_inside_a_quarter_turn_of_pitch() {
 /// 0x004EE420: the roll is atan2's range in degrees, a half turn at most either way.
 #[test]
 fn the_roll_is_a_half_turn_at_most() {
-    let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
+    let half = std::f32::consts::PI * DEGREES_PER_RADIAN;
     for r in [-180.0_f32, -179.0, 0.0, 179.0, 180.0, 270.0] {
         for p in [-80.0_f32, 0.0, 45.0] {
             let roll = Quat::from_yaw_pitch_roll(40.0, p, r).roll();
@@ -103,7 +103,7 @@ fn yaw_rounds_products_before_subtraction() {
 fn the_yaw_is_taken_of_the_quaternion_as_given() {
     let raw = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
     let radians = 2.0f64.atan2(-1.0) as f32;
-    assert_eq!(raw.yaw(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
+    assert_eq!(raw.yaw(), radians * DEGREES_PER_RADIAN);
     assert!((raw.normalize().yaw() - 90.0).abs() < 1e-3);
 }
 
@@ -111,7 +111,7 @@ fn the_yaw_is_taken_of_the_quaternion_as_given() {
 /// degrees.
 #[test]
 fn a_half_turn_about_z_is_minus_a_half_turn() {
-    let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
+    let half = std::f32::consts::PI * DEGREES_PER_RADIAN;
     assert_eq!(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw(), -half);
 }
 
@@ -141,15 +141,15 @@ fn the_pitch_is_the_elevation_of_the_y_axis_of_the_quaternion_as_given() {
     let raw = Quat::from_xyzw(1.0, 0.0, 0.0, 1.0);
     assert_eq!(raw.y_axis(), Vec3::new(0.0, -1.0, 2.0));
     let radians = 2.0f64.atan2(1.0) as f32;
-    assert_eq!(raw.pitch(), (f64::from(radians) * DEGREES_PER_RADIAN) as f32);
+    assert_eq!(raw.pitch(), radians * DEGREES_PER_RADIAN);
     assert!((raw.normalize().pitch() - 90.0).abs() < 1e-3);
     for q in [
         Quat::from_xyzw(0.3, -0.2, 0.5, 0.78),
         Quat::from_xyzw(-0.61, 0.13, 0.37, -0.44),
     ] {
         let axis = q.y_axis();
-        let expected = f64::from(axis.z).atan2(f64::from(axis.x).hypot(f64::from(axis.y))) * DEGREES_PER_RADIAN;
-        assert!((f64::from(q.pitch()) - expected).abs() < 1e-3, "{q:?}");
+        let expected = f64::from(axis.z).atan2(f64::from(axis.x).hypot(f64::from(axis.y))) as f32 * DEGREES_PER_RADIAN;
+        assert!((q.pitch() - expected).abs() < 1e-3, "{q:?}");
     }
 }
 

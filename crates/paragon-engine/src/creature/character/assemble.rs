@@ -43,16 +43,17 @@ pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize
     model_file_for_level(undrawn, at_lod0, lod, |file| install.has(file))
 }
 
-/// The models a creature's template (`.utc`, no extension) is drawn with.
+/// The models a creature's template is drawn with.
 pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
-    let bytes = install.read(&format!("{utc}.utc")).map_err(|e| {
-        let message = format!("{utc}.utc: {e}");
+    let file = paragon_core::world::area::creature_file(utc);
+    let bytes = install.read(&file).map_err(|e| {
+        let message = format!("{file}: {e}");
         if e.is_read_error() {
             bevy::log::error!("{message}");
         }
         message
     })?;
-    let resolved = Resolved::resolve(install, &bytes).map_err(|e| resolution_error(format!("{utc}.utc: {e}")))?;
+    let resolved = Resolved::resolve(install, &bytes).map_err(|e| resolution_error(format!("{file}: {e}")))?;
     Ok(parts_of(install, resolved, None))
 }
 
@@ -60,10 +61,11 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
 /// but could not be read (core's `ReadError`) is not absent: it is logged as an error and counts as present, so the
 /// assembly that follows fails with it rather than the creature being drawn without its look.
 pub fn has_template(install: &Index, utc: &str) -> bool {
-    match install.read(&format!("{utc}.utc")) {
+    let file = paragon_core::world::area::creature_file(utc);
+    match install.read(&file) {
         Ok(_) => true,
         Err(e) if e.is_read_error() => {
-            bevy::log::error!("{utc}.utc: {e}");
+            bevy::log::error!("{file}: {e}");
             true
         }
         Err(_) => false,

@@ -44,12 +44,6 @@ pub fn build_voice_over_name(
 /// position plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
 pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
 
-/// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
-pub fn voice_event_path(clip: &str) -> Option<String> {
-    let (bank, line) = clip.trim_end_matches(".wav").split_once('/')?;
-    Some(format!("{bank}/VO/{line}"))
-}
-
 /// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05), in the game's z.
 pub fn emitter_at(position: Vec3) -> Vec3 {
     Vec3::new(position.x, position.y, position.z + VOICE_EMITTER_HEIGHT)
@@ -189,16 +183,6 @@ mod voice_tests {
         assert_eq!(play_voice_start(true, false), VoiceStart::Face { voice: false });
         assert_eq!(play_voice_start(false, true), VoiceStart::Now);
         assert_eq!(play_voice_start(false, false), VoiceStart::Now);
-    }
-
-    // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
-    #[test]
-    fn a_clips_voice_event_is_its_banks_vo_group() {
-        assert_eq!(
-            voice_event_path("bhm100_jowan/36451_m.wav").as_deref(),
-            Some("bhm100_jowan/VO/36451_m")
-        );
-        assert_eq!(voice_event_path("36667_m (tone)"), None);
     }
 
     // AnimBase::SetPosition 0x00A5CD85: the emitter is moved with the model only while the byte is clear.

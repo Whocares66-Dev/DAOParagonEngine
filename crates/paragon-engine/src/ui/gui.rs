@@ -24,7 +24,6 @@ use crate::ui::gui::frame::{
 use crate::ui::gui::lend::Lend;
 use crate::ui::gui::movies::{Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
-pub(crate) use crate::ui::gui::scene_host::main_menu_on_show;
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
     pop_full_screens_on_leave, quit_asked, saving_scene, scene_events, screen_pause, screens,

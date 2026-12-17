@@ -3,22 +3,18 @@
 use super::ReverbGroups;
 
 /// One numeric field of a preset mid-fade (`ReverbChannelGroup_BlendFloat` 0x005BFC40): `start + (target - start) *
-/// progress`, worked on the x87 stack at double precision and rounded to a float once as it is stored (0x005BFC60).
-/// The progress is `1 - remaining`, computed on the stack and never rounded to a float (0x005BFC4C).
-/// The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
-pub fn blend(start: f32, target: f32, progress: f64) -> f32 {
-    let start = f64::from(start);
-    (start + (f64::from(target) - start) * progress) as f32
+/// progress` in single precision. The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
+pub fn blend(start: f32, target: f32, progress: f32) -> f32 {
+    // UpdateFade copies the target at completion (0x005C0CE7), avoiding cancellation on a large drop.
+    if progress == 1.0 {
+        return target;
+    }
+    start + (target - start) * progress
 }
 
-/// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero
-/// (`_ftol2_sse` 0x008E34F0). Only `start` is rounded to a float first (0x005BFC04); `target` is loaded as it is
-/// (0x005BFC12), the sum is worked at the x87's double precision and rounded to a float once (0x005BFC24) before it is
-/// truncated. The progress is `1 - remaining` as it stands on the stack (0x005BFC10).
-pub fn blend_int(start: i32, target: i32, progress: f64) -> i32 {
-    let start = f64::from(start as f32);
-    let blended = (start + (f64::from(target) - start) * progress) as f32;
-    blended as i32
+/// `ReverbChannelGroup_BlendInt` (0x005BFC00) truncates the blended value toward zero (`_ftol2_sse` 0x008E34F0).
+pub fn blend_int(start: i32, target: i32, progress: f32) -> i32 {
+    blend(start as f32, target as f32, progress) as i32
 }
 
 /// Which reverb an event sends to.

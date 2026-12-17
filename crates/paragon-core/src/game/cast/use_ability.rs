@@ -215,7 +215,7 @@ pub enum UseStep {
     Pending,
     /// The conjure, 7 ([`Casting::conjure_run`]).
     Conjure,
-    /// The use itself, 8: ABILITY_CAST_START, the cast clip and its impacts ([`Casting::cast_run`]).
+    /// The use itself, 8, followed by its animation 37 and its impacts ([`Casting::cast_run`]).
     Cast,
 }
 
@@ -260,6 +260,16 @@ impl UseAbility {
             UseStep::Turn => crate::game::combat::ability::turn_kind(ground),
             UseStep::Pending => SUBACTION_PENDING,
             UseStep::Conjure => SUBACTION_CONJURE,
+            // UseAbility (0x007A7440) finishes immediately after CAST_START. A cast clip
+            // queued behind the draw or already playing is a separate PlayAnimation.
+            UseStep::Cast
+                if matches!(
+                    self.casting.phase,
+                    CastPhase::Stance { .. } | CastPhase::Cast { .. } | CastPhase::Aimed { .. }
+                ) =>
+            {
+                crate::game::commands::SUBACTION_ANIMATION
+            }
             UseStep::Cast => SUBACTION_CAST,
         }
     }

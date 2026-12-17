@@ -19,7 +19,7 @@ const FIRST_SIDE: f32 = 10.0;
 /// A block past the first-cost grid's level.
 const OFF_LEVEL: u32 = 99;
 /// The octile distance of 3 diagonal and 2 straight steps, the diagonals times the double at 0x00B55040 (bits
-/// 0x3FF6A09E60000000, the float sqrt(2) widened), rounded to a float once (0x00A4572B, 0x00A4589C).
+/// 0x3FF6A09E60000000, the float sqrt(2) widened), rounded at each operation (0x00A4572B, 0x00A4589C).
 const OCTILE_3_2: f32 = 6.242_640_5;
 
 /// When a cell step's cost is asked, the search environment shall immediately answer 1 orthogonal or 1.5 diagonal, plus

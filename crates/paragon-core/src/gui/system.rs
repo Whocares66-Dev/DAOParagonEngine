@@ -29,7 +29,5 @@ pub use tables::{
     gui_fs_command_get_m2da_value, gui_fs_command_get_num_2da_rows,
 };
 
-pub(super) use scenes::{gui_opened_int, training_event};
-
 #[cfg(test)]
 mod tests;

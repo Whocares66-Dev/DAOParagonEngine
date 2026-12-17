@@ -16,11 +16,26 @@ fn dalish_camp_arrival_keeps_the_uphill_follower_on_the_ground() {
     // Isolate the fallback. Without the scene's doors and other actors a
     // ring search on the bare grid can instead find a distant empty cell.
     grid.bytes.fill(8);
-    let probe = paragon_core::world::placement::SafeProbe {
-        half: 0.21,
-        ..default()
-    };
-    let landed = arrival_spot(&grid, Some(&ground), spot, &probe).expect("slot grounded");
+    let mut rules = paragon_core::world::World::default();
+    let area = rules.add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "camp",
+        "",
+        rules.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let types = paragon_data::placeable_types::InstallPlaceableTypes::new(install);
+    rules.set_walk_grid(area, grid, std::sync::Arc::new(types));
+    let scene = crate::movement::walkgrid::SceneOf(Some(&ground));
+    let landed = paragon_core::world::transition::arrival_spot(
+        &rules,
+        &paragon_core::game::NoTables,
+        area,
+        rules.hero(),
+        spot,
+        &scene,
+    )
+    .expect("slot grounded");
     assert_eq!(landed.xy(), spot.xy());
     assert!((landed.z - ground.height(landed.to_array())).abs() < 0.01);
     assert!(landed.z > spot.z + 0.75, "{landed:?}");
@@ -184,6 +199,53 @@ fn preparation_failure_takes_precedence_over_missing_save_state() {
             error: "grid failed".into()
         }
     );
+}
+
+#[test]
+fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
+    use crate::save::savegame::LoadedGame;
+    use paragon_core::gui::mode_effects::FAIL_CHARACTER;
+    use paragon_formats::save::{Save, SavedCreature};
+
+    let mut app = minimal_loading_app(false);
+    let world = app.world_mut();
+    let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let index = Arc::new(paragon_assets::Index::build(&game, None, None).unwrap());
+    index.add_virtual_file("fixture", "destination.are", probe_area("destination"));
+    index.add_virtual_file("fixture", "probe_layout.arl", paragon_formats::save::blank());
+    let area = Area::read(&index, "destination").unwrap();
+    let prepared = PreparedAreaLoad::prepare_level(&index, None, area, false).unwrap();
+    world.insert_resource(GameDir(game));
+    world.insert_resource(crate::conversation::dialogue::talks::Talks::new(index.clone()));
+    world.insert_resource(Install(index));
+    world.init_resource::<Time<crate::frame::Frame>>();
+    let old_level = world.spawn(LevelRoot).id();
+    let hero = SavedCreature {
+        id: Some(9001),
+        template: Some("missing".into()),
+        ..default()
+    };
+    let loaded = LoadedGame {
+        name: "broken".into(),
+        save: Save::from_parts(default(), hero, default(), vec![], 0, 0).into(),
+        story: default(),
+        raw: None,
+    };
+    let id = world
+        .resource_mut::<LoadTracker>()
+        .queue("broken".into(), "destination".into());
+    world.resource_mut::<LoadTracker>().take_pending();
+    finish_save_load_job(world, Some(id), "broken", None, Some(loaded), Ok(prepared));
+
+    assert!(world.get_entity(old_level).is_ok());
+    assert_eq!(world.resource::<Interface>().loading_error, FAIL_CHARACTER);
+    assert!(matches!(
+        world.resource::<LoadTracker>().latest().unwrap().outcome,
+        LoadOutcome::Failed {
+            code: FAIL_CHARACTER,
+            ..
+        }
+    ));
 }
 
 fn enter_loading(app: &mut App) {
@@ -741,6 +803,71 @@ fn start_travel(app: &mut App) -> u32 {
     );
     enter_loading(app);
     dest
+}
+
+#[test]
+fn loading_a_save_in_play_sends_module_load_once_before_hero_entry() {
+    use crate::save::savegame::LoadedGame;
+    use paragon_core::scripting::event_types::{enter, module_load};
+    use paragon_formats::save::{Save, SavedCreature};
+
+    let Some(mut app) = area_app() else { return };
+    app.add_message::<crate::conversation::dialogue::StartConversation>()
+        .init_resource::<crate::conversation::dialogue::open_conversation::OpenAt>()
+        .init_resource::<crate::camera::GameCamera>()
+        .init_resource::<Time<crate::frame::Frame>>();
+    rules::rules_mut(app.world_mut()).ask_game_load();
+    enter_loading(&mut app);
+    let world = app.world_mut();
+    let install = world.resource::<Install>().0.clone();
+    world.insert_resource(crate::conversation::dialogue::talks::Talks::new(install.clone()));
+    let area = Area::read(&install, "destination").unwrap();
+    let hero = SavedCreature {
+        id: Some(9001),
+        template: Some("default_player".into()),
+        ..default()
+    };
+    let loaded = LoadedGame {
+        name: "restored".into(),
+        save: Save::from_parts(default(), hero, default(), vec![], 0, 9001).into(),
+        story: default(),
+        raw: None,
+    };
+    teardown_and_level_from_save(world, loaded, area, None, None).unwrap();
+    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.resource::<ShownArea>().0.is_some());
+    assert_eq!(module_events(world), [module_load::LOAD, enter::KIND]);
+}
+
+#[test]
+fn starting_directly_in_an_area_sends_hero_entry_after_module_start() {
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let Some(mut app) = area_app() else { return };
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+    let world = app.world_mut();
+    let area = Area::read(&world.resource::<Install>().0, "destination").unwrap();
+    world.spawn(LevelRoot);
+    world.insert_resource(LevelName(area.layout.clone()));
+    world.insert_resource(AreaToShow(Some(area)));
+    assert!(world.run_system_cached(area_contents::build_area).unwrap());
+    assert!(world.resource::<ShownArea>().0.is_some());
+    assert_eq!(
+        module_events(world),
+        [module_load::LOAD, module_load::START, enter::KIND]
+    );
+}
+
+fn module_events(world: &World) -> Vec<i32> {
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let w = rules::rules(world);
+    w.pending_events()
+        .into_iter()
+        .filter(|(to, q)| {
+            *to == w.module() && matches!(q.event.kind, module_load::LOAD | module_load::START | enter::KIND)
+        })
+        .map(|(_, q)| q.event.kind)
+        .collect()
 }
 
 #[test]

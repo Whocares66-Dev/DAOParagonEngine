@@ -341,7 +341,7 @@ fn room_hits_ignores_stacked_props_above_level_floor() {
             UNTURNED,
         );
     }
-    assert_eq!(scene.room_at([0.0, 0.0, 10.0]), Some(7));
+    assert_eq!(scene.first_room_hit([0.0, 0.0, 10.0]), Some(7));
     let hits = scene.room_hits([0.0, 0.0, 10.0]);
     assert!(!hits.is_empty() && hits.iter().all(|&r| r == 7), "{hits:?}");
 }

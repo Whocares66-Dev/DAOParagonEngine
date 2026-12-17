@@ -6,7 +6,8 @@ use crate::game::combat::projectile::RESULT_NO_TARGET;
 use crate::tables::{materialtypes, sound_events, sound_geometry_mat_types, sound_item_materials};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::{Object, ObjectType};
 use crate::{SPACE_AND_TAB, trim};
 use std::borrow::Cow;
 
@@ -124,17 +125,6 @@ fn hit_cell(data: &dyn Data, table: &str, row: i32, material: i32) -> Option<Str
     sound_events::event(data, table, row, &column).filter(|event| !event.is_empty())
 }
 
-/// What a creature is made of for a blow's sound: its body's sound material (+0x930), the armour
-/// [`super::set_sound_materials`] keeps (the default armour of its appearance, its chest's material or variation over it,
-/// Flesh for a value the tables have no row for). An object that is no creature has none.
-fn body_sound_material(data: &dyn Data, world: &World, id: u32) -> Option<i32> {
-    Some(armour_material(
-        data,
-        world.creature(id)?,
-        world.model_state(id)?.appearance,
-    ))
-}
-
 /// The event of an attack's impact ([`EVENT_IMPACT`], `CCCreature::BuildAttackImpactSoundKey` 0x006A04A0) or a cast's
 /// hit ([`EVENT_CAST`], `CCCreature::MakeAbilityCastSoundKey` 0x006A5B00), which `PlayAnimationEventSound` (0x006B6290)
 /// looks up as a hit key ([`hit_cell`]). The outer none is no sound asked for at all, the inner none an event the
@@ -154,39 +144,39 @@ fn body_sound_material(data: &dyn Data, world: &World, id: u32) -> Option<i32> {
 /// the cast record's target (+4) is the caster itself (0x006A5B2C). Otherwise it is sound_weapon_hits at the hand's
 /// weapon's row under the column of the target's body sound material where the target is a creature (`GetCreatureById`
 /// at 0x006A5B37), of material 0 where it is anything else or nothing; the hand's attack record plays no part.
-pub fn hit(
+pub fn hit<'a>(
     data: &dyn Data,
-    world: &World,
+    records: &CreatureData,
     attacker: u32,
     m: &Materials,
     event: u32,
     text: &str,
-    left: bool,
+    target: impl FnOnce(u32) -> Option<(&'a Object, &'a ModelState, Option<&'a CreatureData>)>,
 ) -> Option<Option<String>> {
-    // The records are the creature's (+0xC60): an attacker of another class asks for no sound.
-    let records = world.creature(attacker)?;
-    let weapon = m.hand(left);
-    if event == EVENT_CAST {
-        if !text.contains("|PlayHit") || records.cast.target == attacker {
-            return None;
+    let left = !crate::game::combat::attack::swing::swing_is_main_hand(text);
+    let id = match event {
+        EVENT_CAST if text.contains("|PlayHit") && records.cast.target != attacker => records.cast.target,
+        EVENT_IMPACT => {
+            let record = records.attack.hands[usize::from(left)];
+            if matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
+                return None;
+            }
+            record.target
         }
-        let struck = world
-            .get(records.cast.target)
-            .filter(|t| t.kind == ObjectType::Creature)
-            .and_then(|_| body_sound_material(data, world, records.cast.target))
-            .unwrap_or(NO_BODY_MATERIAL);
-        return Some(hit_cell(data, "sound_weapon_hits", weapon, struck));
-    }
-    let record = records.attack.hands[usize::from(left)];
-    if matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
-        return None;
-    }
-    Some(match world.get(record.target) {
-        Some(t) if t.kind == ObjectType::Creature => body_sound_material(data, world, record.target)
-            .and_then(|struck| hit_cell(data, "sound_weapon_hits", weapon, struck)),
-        Some(t) if t.kind == ObjectType::Placeable => world
-            .model_state(record.target)
-            .and_then(|m| hit_cell(data, "placeable_types", m.appearance, weapon)),
+        _ => return None,
+    };
+    let weapon = m.hand(left);
+    Some(match target(id) {
+        Some((o, model, Some(c))) if o.kind == ObjectType::Creature => hit_cell(
+            data,
+            "sound_weapon_hits",
+            weapon,
+            armour_material(data, c, model.appearance),
+        ),
+        _ if event == EVENT_CAST => hit_cell(data, "sound_weapon_hits", weapon, NO_BODY_MATERIAL),
+        Some((o, model, _)) if o.kind == ObjectType::Placeable => {
+            hit_cell(data, "placeable_types", model.appearance, weapon)
+        }
         _ => None,
     })
 }

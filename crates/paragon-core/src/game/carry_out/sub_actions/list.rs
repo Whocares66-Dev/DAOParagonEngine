@@ -97,18 +97,20 @@ impl SubActionList {
         }
     }
 
-    /// The front step taken out to run (+8 set to it); none on an empty list.
-    pub(crate) fn take_front(&mut self) -> Option<Entry> {
-        if self.entries.is_empty() {
-            return None;
-        }
-        let front = self.entries.remove(0);
+    /// Each timed start delay counts down by the whole update. The handler gets only the
+    /// time after its original delay or the preceding handler, whichever ended later.
+    pub(crate) fn take_ready(&mut self, used: &mut i32, step_ms: i32) -> Option<(usize, Entry)> {
+        let index = self.entries.iter_mut().position(|entry| {
+            *used = (*used).max(entry.spend_delay(step_ms));
+            *used < step_ms && entry.record.delay_ms == 0
+        })?;
+        let entry = self.entries.remove(index);
         self.running = Some(Running {
-            uninterruptible: front.uninterruptible,
-            number: front.action.number(),
+            uninterruptible: entry.uninterruptible,
+            number: entry.action.number(),
         });
         self.released_under_run = false;
-        Some(front)
+        Some((index, entry))
     }
 
     /// The run of the step taken out is over (+8 cleared): whether the list was released under it.
@@ -138,8 +140,15 @@ impl SubActionList {
     /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The aimed shot's wait (sub-action 6, between Aim's and
     /// Fire's 37) is answered as its 37s are: the step holds the shot whole and its run's time is not asked here.
     pub fn conjuring(&self) -> Option<i32> {
-        let SubAction::Use(step) = &self.entries.first()?.action else {
-            return None;
+        let step = match &self.entries.first()?.action {
+            SubAction::Use(step) => step,
+            SubAction::PlayAnimation(play) => {
+                return match play.added_by {
+                    crate::game::carry_out::PlayAddedBy::Ability(ability) => Some(ability),
+                    _ => None,
+                };
+            }
+            _ => return None,
         };
         let casting = &step.casting;
         match (step.step, &casting.phase) {
@@ -161,28 +170,22 @@ impl SubActionList {
         }
     }
 
-    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it; a step
-    /// a load put back ([`SubAction::Resume`]) becomes that use's step of its type.
+    /// Hand runtime state on to the next live use. Restored entries keep their own
+    /// independent copies of the command data until the runner reaches them.
     pub(crate) fn hand_on_use(&mut self, casting: &Casting) {
         for entry in &mut self.entries {
-            match &mut entry.action {
-                SubAction::Use(step) => step.casting = casting.clone(),
-                SubAction::Resume { kind } => {
-                    if let Some(step) = crate::game::cast::use_ability::UseStep::of(*kind) {
-                        entry.action = SubAction::Use(Box::new(crate::game::cast::use_ability::UseAbility {
-                            step,
-                            casting: casting.clone(),
-                        }));
-                    }
-                }
-                _ => {}
+            if let SubAction::Use(step) = &mut entry.action {
+                step.casting = casting.clone();
             }
         }
     }
 
-    /// The step that answered going on put back at the front.
-    pub fn put_back(&mut self, entry: Entry) {
-        self.entries.insert(0, entry);
+    /// A handler that continues consumes the update. Later steps still age their delays.
+    pub(super) fn resume_at(&mut self, index: usize, entry: Entry, step_ms: i32) {
+        for later in self.entries.iter_mut().skip(index) {
+            later.spend_delay(step_ms);
+        }
+        self.entries.insert(index.min(self.entries.len()), entry);
     }
 
     /// A step added at the back by a handler or a start that needs the body (`LinkSubAction` with its front flag clear:
@@ -210,6 +213,7 @@ impl SubActionList {
             if let SubAction::ExecuteEffect { kept, loaded } = &mut entry.action {
                 *kept = Some(Box::new(record));
                 *loaded = false;
+                entry.write_payload = true;
                 break;
             }
         }

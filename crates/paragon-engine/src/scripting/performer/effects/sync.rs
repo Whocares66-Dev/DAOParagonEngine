@@ -38,7 +38,8 @@ pub(super) fn release_pose<'a>(
             if performer.borrowed.as_deref() == Some(name.as_str()) {
                 let from_lent = performer.borrowed_clips.contains_key(&playing);
                 performer.borrowed = None;
-                performer.borrowed_clips.clear();
+                let nodes = performer.borrowed_clips.drain().map(|(_, (node, _))| node).collect();
+                super::super::mode_trees::stop_tree(commands, entity, name.clone(), nodes);
                 paragon_core::game::performing::lent_tree_replay(Some(playing), from_lent, |row| {
                     paragon_core::animation::body_animation_loops(data, Some(recorded.trees()), row)
                 })

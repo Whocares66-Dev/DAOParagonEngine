@@ -32,7 +32,7 @@ pub struct Clock {
 }
 
 /// The half added to the seconds' frames to take the nearest frame: the double 0.5 at 0x00AE70F8 (0x007E438C).
-const HALF_FRAME: f64 = 0.5;
+const HALF_FRAME: f32 = 0.5;
 
 /// The clock's warm-up (+0x114: 0, 1, 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,8 +119,8 @@ impl Clock {
         }
         self.jump_target = 0.0;
         // `fld [acc]; fmul [fps]; fadd qword [0x00AE70F8]; call _ftol2_sse` (0x007E4386..0x007E4392): the product and
-        // the half on the x87 stack, never rounded to a float, the sum truncated.
-        let mut frame = (f64::from(self.acc) * f64::from(self.fps) + HALF_FRAME) as i32;
+        // the sum round to 24 bits on the x87 stack before truncation.
+        let mut frame = (self.acc * self.fps + HALF_FRAME) as i32;
         if !self.ended && frame >= self.last_frame {
             frame = self.last_frame;
             self.ended = true;
@@ -157,15 +157,14 @@ mod tests {
     use crate::conversation::cutscene::tests_support::SHORT;
 
     /// `Update` 0x007E4386..0x007E4392: the frame is ftol(acc * fps + 0.5) worked on the x87 stack. At 30 frames a
-    /// second, 0.35 s (the float 0.3499999940395355) is 10.4999998 frames, so frame 10; worked in floats the product
-    /// rounds to 10.5 and the frame would be 11.
+    /// second, 0.35 s rounds to 10.5 frames before the half-frame addition.
     #[test]
-    fn update_0x007e4386_rounds_to_the_frame_unrounded_by_floats() {
+    fn update_0x007e4386_rounds_a_half_frame_up() {
         let mut clock = Clock::new(30.0, 10.0);
         clock.update(0.0);
         clock.update(0.0);
         clock.update(0.35);
-        assert_eq!(clock.time(), 10.0 / 30.0);
+        assert_eq!(clock.time(), 11.0 / 30.0);
     }
 
     /// Fixture: no seconds.

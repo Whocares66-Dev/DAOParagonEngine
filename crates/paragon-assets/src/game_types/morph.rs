@@ -196,7 +196,14 @@ pub struct HeadPreset {
 
 impl HeadPreset {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let preset = head_preset::read(bytes).map_err(|e| Error(format!("not a head preset: {e}")))?;
+        // LoadHeadFromCharFile (0x007B4210) supplies the embedded MOP to the same editor as a preset.
+        let file = gff4::File::parse(bytes).map_err(|e| Error(format!("not a head preset: {e}")))?;
+        let preset = file
+            .root()
+            .and_then(|root| root.child(0x3D0F4))
+            .map(|head| head_preset::Preset::of(&head))
+            .or_else(|| head_preset::from_file(&file))
+            .ok_or_else(|| Error("missing head preset".into()))?;
         Ok(Self { preset })
     }
 

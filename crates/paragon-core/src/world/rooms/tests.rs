@@ -87,11 +87,17 @@ fn room_at_takes_the_first_known_hit_or_the_layout_chunk() {
     ] {
         let layout = build_room_masks(rooms, |_| None, false);
         assert_eq!(
-            room_from_hits(hits, &|room| layout.contains_key(&room)),
+            room_from_hits(hits.iter().copied(), |room| layout.contains_key(&room)),
             expected,
             "{rooms:?}, {hits:?}"
         );
     }
+}
+
+#[test]
+fn a_known_nearest_room_needs_no_second_cast() {
+    let rest = std::iter::once_with(|| panic!("requested a second room cast"));
+    assert_eq!(room_from_hits(std::iter::once(4).chain(rest), |room| room == 4), 4);
 }
 
 /// `LoadExteriorChunks` 0x005C8E50: a chunked area's list makes a chunk of each number not negative,

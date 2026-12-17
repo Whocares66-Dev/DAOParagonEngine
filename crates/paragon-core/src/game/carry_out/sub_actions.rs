@@ -22,8 +22,9 @@ mod codec;
 mod list;
 mod start;
 
+pub use codec::loaded;
 pub use list::SubActionList;
-pub use start::{loaded, queue_temporary_trees_removal, started};
+pub use start::{queue_temporary_trees_removal, started};
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::interact::Interacting;
@@ -114,6 +115,8 @@ pub enum SubAction {
     /// the saved type `kind`: at its first run the use's state is made from the command under way and the step goes on
     /// as that use's [`SubAction::Use`] (`crate::game::carry_out::step::use_ability::resume`).
     Resume { kind: u32 },
+    /// Saved record without a handler. Retain it in sequence and fail when the dispatcher reaches it.
+    Unsupported { kind: u32 },
 }
 
 /// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
@@ -171,7 +174,7 @@ impl SubAction {
             Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
             Self::Strike(strike) => strike.kind.number(),
             Self::Use(step) => step.number(),
-            Self::CountedDown { kind } | Self::Resume { kind } => *kind,
+            Self::CountedDown { kind } | Self::Resume { kind } | Self::Unsupported { kind } => *kind,
         }
     }
 }
@@ -193,6 +196,8 @@ pub struct Entry {
     /// last time and the start delay no handler here writes, and the data under what the step writes of its own; a
     /// save writes them back (`SubAction::Write` 0x00743C70).
     pub record: Subaction,
+    /// Until the first run after load, preserve even absent slots and non-boolean flag words verbatim.
+    pub(crate) write_payload: bool,
 }
 
 impl Entry {
@@ -204,6 +209,7 @@ impl Entry {
             spent_ms: 0,
             length_ms: 0,
             record: Subaction::default(),
+            write_payload: true,
         }
     }
 
@@ -224,6 +230,17 @@ impl Entry {
     pub fn remaining_ms(&self) -> i32 {
         if self.length_ms > 0 {
             self.length_ms - self.spent_ms
+        } else {
+            0
+        }
+    }
+
+    /// RunCurrentCommand (0x0073CB60) spends a positive start delay only on a timed action.
+    fn spend_delay(&mut self, step_ms: i32) -> i32 {
+        let delay = self.record.delay_ms;
+        if delay > 0 && self.length_ms > 0 {
+            self.record.delay_ms = (delay - step_ms).max(0);
+            delay
         } else {
             0
         }
@@ -278,12 +295,14 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
     let mut answer = Answer::Done;
     let mut used = 0;
     loop {
-        if step_ms <= used {
-            return answer;
-        }
-        let Some(mut entry) = runs.world().orders_mut(object).and_then(|o| o.sub_actions.take_front()) else {
+        let Some((index, mut entry)) = runs
+            .world()
+            .orders_mut(object)
+            .and_then(|o| o.sub_actions.take_ready(&mut used, step_ms.max(0)))
+        else {
             return answer;
         };
+        entry.write_payload = true;
         let counted = entry.count(used, step_ms);
         let ran = runs.run(&mut entry);
         let released = runs.world().orders_mut(object).is_none_or(|o| o.sub_actions.end_run());
@@ -296,7 +315,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         match ran {
             Answer::GoingOn => {
                 if let Some(o) = runs.world().orders_mut(object) {
-                    o.sub_actions.put_back(entry);
+                    o.sub_actions.resume_at(index, entry, step_ms);
                 }
                 return Answer::GoingOn;
             }

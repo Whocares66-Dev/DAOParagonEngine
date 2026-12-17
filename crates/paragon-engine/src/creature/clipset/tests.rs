@@ -611,12 +611,17 @@ fn done_hands_a_finished_one_shot_on() {
     assert!(!set.done(&player));
     player.animation_mut(a).unwrap().set_repeat(RepeatAnimation::Count(0));
     assert!(set.done(&player));
-    set.set.play_next(&mut set.rows, &mut player);
+    set.set.play_next(&mut set.rows, &mut player, None);
     assert_eq!(set.main(), Some(b));
     assert_eq!(set.row(), ROW_B);
     assert_eq!(set.next, [Next::looping(c, PAUSE_ROW)]);
     player.animation_mut(b).unwrap().set_repeat(RepeatAnimation::Count(0));
-    set.set.play_next(&mut set.rows, &mut player);
+    let mut random = paragon_core::random::Randoms::default();
+    let mut expected = random;
+    let speed = 1.0 + ((expected.crt_rand() % 90) as f32 / 100.0 - 0.45);
+    set.set.play_next(&mut set.rows, &mut player, Some(&mut random));
+    assert_eq!(random, expected);
+    assert_eq!(player.animation(c).unwrap().speed(), speed);
     assert_eq!(set.main(), Some(c));
     assert_eq!(set.row(), PAUSE_ROW);
     assert!(set.next.is_empty());
@@ -1251,7 +1256,7 @@ fn clip_sites_done_reads_the_latest_next_row() {
     body.then(Next::looping(stale, ROW_B));
     body.rows.set_next(PAUSE_ROW);
     body.set.end_at_blend_start(gesture, &body.rows);
-    body.set.play_next(&mut body.rows, &mut player);
+    body.set.play_next(&mut body.rows, &mut player, None);
     assert_eq!(body.row(), PAUSE_ROW);
 }
 

@@ -43,8 +43,11 @@ pub fn animation_time_ms(seconds: Option<f32>) -> i32 {
 /// 0x00AEBC00, truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1
 /// in the exe).
 pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> Option<i32> {
-    // 0x00AEBC00 is 1000.0, the product truncated by 0x008E34F0.
-    events.into_iter().find(|e| e.0 == id).map(|e| (e.1 * 1000.0) as i32)
+    // ReadDouble feeds the EVT file's double directly to FMUL. Its product rounds to 24 bits before truncation.
+    events
+        .into_iter()
+        .find(|e| e.0 == id)
+        .map(|e| (e.1 * 1000.0) as f32 as i32)
 }
 
 /// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from its weapon

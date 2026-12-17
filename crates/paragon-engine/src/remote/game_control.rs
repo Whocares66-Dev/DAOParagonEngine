@@ -115,6 +115,16 @@ fn remote_quit_allows_the_save_worker_to_flush_profile_unlocks() {
 mod travel_tests {
     use super::*;
 
+    #[test]
+    fn remote_event_delay_uses_the_world_timers_milliseconds() {
+        let mut world = World::new();
+        let now = RulesWorld::install(&mut world).world_ms();
+        let send = |delay| In(Some(json!({"tag": "#module", "type": 101, "delay": delay})));
+        event(send(1.001), &mut world).unwrap();
+        assert_eq!(RulesWorld::from_ecs(&world).pending_events()[0].1.at, now + 1001);
+        assert!(event(send(1e30), &mut world).is_err());
+    }
+
     /// The remote's travel asks the module as a script's DoAreaTransition does (`CCModule::ForScript_DoAreaTransition`
     /// 0x00600A40): an area the module does not hold files nothing and is refused; one it holds files the transition.
     #[test]
@@ -309,7 +319,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("event wants a type"))?;
     let ints = param_ints(params.as_ref(), "ints");
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
-    let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0);
+    let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0) as f32;
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
     e.creator = world.resource::<ActiveHero>().0;
@@ -333,14 +343,18 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // when this answers, in a paused game and in a mode that does not run the world too.
         RulesWorld::from_ecs_mut(world).deliver_now(object, e, None);
     } else {
-        let at = world.resource::<WorldClock>().world_ms() + (delay * 1000.0) as i64;
-        RulesWorld::from_ecs_mut(world).queue_to(
+        use paragon_core::world::state::timer::{DAY_SECONDS, seconds_to_day_milliseconds, seconds_to_days};
+        // DelayEvent (0x00657F30) removes whole days before converting the remainder. Refuse
+        // out-of-range remote values that would never leave the timer's subtraction loop.
+        if delay - DAY_SECONDS == delay {
+            return Err(bad("event delay is too large"));
+        }
+        RulesWorld::from_ecs_mut(world).add_event_delta_time(
             object,
-            paragon_core::scripting::events::Queued {
-                at,
-                event: e,
-                script: None,
-            },
+            seconds_to_days(delay),
+            seconds_to_day_milliseconds(delay),
+            e,
+            None,
         );
     }
     Ok(json!({ "object": object }))

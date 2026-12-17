@@ -249,7 +249,7 @@ impl Property {
 
     /// The total with the engine link's `share`: the base, plus the share, plus the modifier (`Evaluate`'s share kept
     /// as a double at 0x0079C77E, slot 5's base on the FPU with the share added at 0x0079C79B, then +0x54 at
-    /// 0x0079C7A0), the three summed on the FPU and made a float once (`FSTP dword` at 0x0079C7A3), then held by
+    /// 0x0079C7A0), both additions at the game thread's 24-bit precision (0x00865D67), then held by
     /// `Math::Clamp` between the maximum +0x34 and the minimum +0x2C. A derived property's is its share alone
     /// (0x0079C970).
     pub(crate) fn total(&self, share: f32) -> f32 {
@@ -257,7 +257,7 @@ impl Property {
             Values::Derived => share,
             Values::Simple { base } => share + base.now,
             Values::Attribute { base, modifier } | Values::Depletable { base, modifier, .. } => {
-                (f64::from(base.now) + f64::from(share) + f64::from(modifier.now)) as f32
+                base.now + share + modifier.now
             }
         };
         clamp(sum, self.maximum.now, self.minimum.now)

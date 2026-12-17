@@ -2187,16 +2187,14 @@ fn band_distance_0x006170f0_scales_a_creature_by_its_size() {
     }
 }
 
-/// 0x00617229, 0x0061722F: the dead factor is the double 1.2 (0x00AFEBC0), the product stored as a float: 3 m gives
-/// the float nearest 3.6, where the float product by the float 1.2 is one step above it.
+/// The dead factor at 0x00617229 scales the distance in single precision.
 #[test]
-fn band_distance_0x006170f0_multiplies_the_dead_factor_as_a_double() {
+fn band_distance_0x006170f0_scales_dead_distance_in_single_precision() {
     let (mut w, area) = world();
     let other = creature(&mut w, area, 1, Vec3::ZERO);
     set_health(&mut w, other, 0.0);
     let got = band_distance(&w, other, EYE, Some(Vec3::new(3.0, 0.0, 0.0)), 0.0, false);
-    assert_eq!(got, 3.6_f32);
-    assert_ne!(got, 3.0_f32 * 1.2_f32);
+    assert_eq!(got, 3.600_000_1_f32);
 }
 
 /// 0x0061720A..0x00617229: a dead creature that is not an active party member (IsActivePartyMember 0x006A2CE0) is

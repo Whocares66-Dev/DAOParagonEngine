@@ -11,6 +11,13 @@ use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_formats::save::{SavedAppearance, SavedCreature, Stat};
 
+/// A hero import starts a new campaign using an existing character record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreatureLoad {
+    SavedGame,
+    HeroImport,
+}
+
 /// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
 /// (`paragon_core::world::state::object::place::Place::loaded_facing`, degrees), made radians for Bevy's rotation.
 pub fn hero_turn(q: [f32; 4]) -> Quat {
@@ -61,8 +68,12 @@ pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// The heartbeat interval (0x405B, +0xC98) is read (0x006BF4E5 to 0x006BF508) unless a hero is being imported: the two
 /// bytes tested before it (0x006BF4D3, 0x006BF4DC) are the save proxy's +0x180 and +0x181, which only
 /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850) sets (0x006D1960, 0x006D1957) and clears again (0x006D1A3E,
-/// 0x006D1A37), so a saved game's load restores it and the creature's HEARTBEAT2 goes on. No import calls this yet.
+/// 0x006D1A37), so a saved game's load restores it and the creature's HEARTBEAT2 goes on.
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
+    read_creature(f, id, c, CreatureLoad::SavedGame);
+}
+
+pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature, load: CreatureLoad) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
     let SavedCreature {
@@ -113,7 +124,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         current_subactions: _,
         tactics: _,
         id: _,               // the caller keys the object
-        template: _,         // the caller makes the object from it
+        template: _,         // restored by the common fields after the caller's template load
         tag: _,              // the caller names the object
         follower_state: _,   // through SetFollowerState below (0x006BEAA1), a state 0 left to the caller
         name_strref: _,      // not restored: the name is the template's unless the save has a text
@@ -140,7 +151,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // The load's first step (0x006BE980's head, before the common object read): the first-entry flag (+0xC54) set, so
     // that being put in an area sends the creature no SPAWN again (`CCCreature::SetLocation` 0x006B6BC0); a hero's
     // import alone clears it (the save proxy's +0x180 and +0x181, as for the heartbeat below).
-    f.game.world.mark_spawned(id);
+    if let Some(lifecycle) = f.game.world.lifecycle_mut(id) {
+        lifecycle.spawned = load == CreatureLoad::SavedGame;
+    }
     let queued = f.game.world.queue_len();
     // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's
     // SetLocation 0x006B6E0B adds it as it enters). The party's own pool is another thing.
@@ -228,14 +241,22 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // A death on top and health above 0: dead through the death, as the load's `SetCurrentHealth(0, 1)` makes it.
     paragon_core::world::creature::life::die_if_saved_dead(&mut f.game, id); // 0x006BEBA9
     restore_inventory(&mut f.game, id, c);
-    // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
-    crate::save::savecommand::restore_commands(
-        f.game.world,
-        id,
-        c.current_command.as_ref(),
-        &c.commands,
-        c.current_subactions.as_deref(),
-    );
+    // CCObject::LoadFromStruct (0x006993E7) resumes commands only when loading a saved game.
+    if load == CreatureLoad::SavedGame {
+        crate::save::savecommand::restore_commands(
+            f.game.world,
+            id,
+            c.current_command.as_ref(),
+            &c.commands,
+            c.current_subactions.as_deref(),
+        );
+        // Keep the template interval on import or if the field is absent (0x006BF4D3..0x006BF508).
+        if let Some(interval) = c.heartbeat_interval
+            && let Some(cd) = f.game.world.creature_mut(id)
+        {
+            cd.heartbeat = Some(interval);
+        }
+    }
     paragon_core::game::effects::death::restore_pending_death(f.game.world, id);
     if let Some(t) = &c.tactics {
         crate::save::savecommand::restore_tactics(f.game.world, id, t);
@@ -247,7 +268,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
 }
 
 fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
-    let data = game.tables;
     // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
     game.world.set_loaded_active(
         id,
@@ -288,12 +308,12 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
                 .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
         }
     }
-    // The template's read before the record (`CCCreature::Load` 0x006ABDC0: `LoadTemplate`, then `LoadFromStruct`) made
-    // the animation base for the template's row (`CCCreature::ReadFields` 0x006C06F0, `CreateAnimBase` at 0x006C0738).
-    if let Some(template) = c.template.as_deref().filter(|t| !t.is_empty())
-        && let Some(t) = data.object_template(&format!("{template}.utc"))
+    // CCObject::LoadFromStruct (0x00698ED0) restores TemplateResRef separately from the pool's name.
+    // The area overlay used the file stem to build the model. Scripts and future saves need the full name.
+    if let Some(template) = &c.template
+        && let Some(o) = game.world.get_mut(id)
     {
-        paragon_core::world::creature::appearance::create_anim_base(game.world, id, t.appearance);
+        template.clone_into(&mut o.resref);
     }
     if game.world.get(id).is_some() {
         // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only
@@ -331,11 +351,6 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             // ItemsScaled (+0xCC4), read where the save has it (0x006BEDE5; DAOLib dev/ITEMS.md).
             if let Some(scaled) = c.items_scaled {
                 cd.items_scaled = scaled;
-            }
-            // The heartbeat's interval (+0xC98), kept where the struct lacks the field (0x006BF4F3). Its running sum
-            // (+0xC9C) is neither saved nor touched here.
-            if let Some(interval) = c.heartbeat_interval {
-                cd.heartbeat = Some(interval);
             }
             // The roam centre and radius, each read where the save has it set (0x006BF530 to 0x006BF5D0).
             if let Some(radius) = c.roam_radius {

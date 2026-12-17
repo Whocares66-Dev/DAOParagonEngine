@@ -1,5 +1,5 @@
 use super::Ambience;
-use super::object::{Object, Region, fields, sound_forward};
+use super::object::{Object, ObjectEvent, Region, sound_forward};
 use super::reverb::area_reverb_preset_at;
 use crate::audio::creature_sound::resolve_event;
 use crate::audio::mixer::EventOwner;
@@ -9,7 +9,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
 use paragon_core::audio::event::{MODE_HEAD_RELATIVE, Repeat};
-use paragon_core::audio::event_properties::EventProperties;
 use paragon_core::audio::sound_object::InWorldOrder;
 use paragon_core::audio::sound_object_pannable::{Pannable, audio_volume_radius};
 use paragon_core::audio::voice::Cone;
@@ -63,7 +62,7 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
             if order != InWorldOrder::StopAndDelete {
                 continue;
             }
-            for v in o.take_voices() {
+            if let Some(v) = o.instance.take() {
                 mixer.stop_event(v, true);
             }
         }
@@ -78,14 +77,14 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
             let reverb = area_reverb_preset_at(area, Vec2::new(sound.at[0], sound.at[1])).to_owned();
             objects.push(Object {
                 sound: sound.clone(),
-                event,
+                event: event.map(|e| ObjectEvent::new(e, sound, region.is_some())),
                 trigger: region.as_ref().map(|(i, _)| *i),
                 region: region.map(|(_, region)| region),
                 pannable: Pannable::default(),
                 heard: Vec3::from_array(sound.at),
                 direction: sound_forward(sound.turn),
                 reverb,
-                voices: Vec::new(),
+                instance: None,
                 started: false,
                 object: None,
                 // The area shown puts its objects in the world; an object of the own list follows its object once
@@ -231,13 +230,12 @@ pub(super) fn play(
         // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
         // (INFERRED, #169), and nothing of it sounds until it is put back.
         if !o.in_world {
-            for v in o.take_voices() {
+            if let Some(v) = o.instance.take() {
                 mixer.stop_event(v, true);
             }
             continue;
         }
         let Some(event) = &o.event else { continue };
-        let range = o.range(event);
         // Sounds sharing a region are contiguous and use the same point-in-polygon result.
         if let Some((trigger, region)) = o.trigger.zip(o.region.as_deref()) {
             let inside = match region_at_listener {
@@ -246,11 +244,14 @@ pub(super) fn play(
             };
             region_at_listener = Some((trigger, inside));
             // Each object's timer draws its own random value.
-            o.pannable_ai_update(seconds, mixer.mode, listener_at, range, inside, || random.crt_rand());
-        }
-        for &v in &o.voices {
-            mixer.set_at(v, o.heard);
-            mixer.set_orientation(v, o.direction);
+            o.pannable_ai_update(
+                seconds,
+                mixer,
+                listener_at,
+                event.properties.max_distance,
+                inside,
+                || random.crt_rand(),
+            );
         }
         if o.state().ai_update_plays(mode) {
             play_object(o, mixer, listener);
@@ -272,32 +273,30 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
         return;
     }
     o.keep(state);
-    let Some(event) = &o.event else { return };
-    for v in o.voices.drain(..) {
+    let Some(ObjectEvent {
+        source: event,
+        properties: props,
+    }) = &o.event
+    else {
+        return;
+    };
+    if let Some(v) = o.instance.take() {
         mixer.stop_event(v, true);
     }
     let at = o.heard;
     let d = at.distance(listener.at);
-    o.voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
+    let voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
         let (wave, _, file) = &part.entries[i];
-        // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
-        let mut props = EventProperties {
-            pitch: part.pitch,
-            ..event.properties()
-        };
-        props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
         let gain = part.gain * props.volume;
-        let pitch = props.pitch;
-        let fade_in = props.fade_in_ms.max(0) as f32 / 1000.0;
         let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
-        spec.pitch = pitch;
+        spec.pitch = part.pitch + props.pitch;
         spec.reverb_path = event.path().to_owned();
         spec.reverb_preset = o.reverb.clone();
         spec.category = event.event().category.to_ascii_lowercase();
         // The object's own fades replace the resolved ones as they are (0x007C23D0): no load minimum again.
         spec.fade_out = props.fade_out_ms.max(0) as f32 / 1000.0;
         spec.looping = part.repeat == Repeat::Loop;
-        spec.fade_in = fade_in;
+        spec.fade_in = props.fade_in_ms.max(0) as f32 / 1000.0;
         spec.spatial = Some(Spatial {
             at,
             // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
@@ -317,6 +316,7 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
         });
         spec
     });
+    o.instance = voices.first().copied();
 }
 
 #[cfg(test)]
@@ -386,7 +386,7 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
         });
         let mut obj = super::tests::object("loop", None);
         obj.sound.max_distance_mult = 1.0;
-        obj.event = Some(event);
+        obj.event = Some(ObjectEvent::new(event, &obj.sound, false));
         ambience.objects.push(obj);
     }
     play(
@@ -399,10 +399,10 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     );
     // AIUpdate (0x007C2150) starts both, whatever the listener's distance, which is FMOD's: the custom rolloff's is
     // silent past its reach, the logarithmic one's is not.
-    assert!(ambience.objects.iter().all(|o| !o.voices.is_empty()));
+    assert!(ambience.objects.iter().all(|o| o.instance.is_some()));
     let mut gains = vec![];
     mixer.each_spatial(&Default::default(), |s, _, gain| {
-        let ([l, r, ..], _) = spatial_gains(&listener, s, paragon_core::audio::voice::SpeakerMode::Stereo);
+        let ([l, r, ..], ..) = spatial_gains(&listener, s, paragon_core::audio::voice::SpeakerMode::Stereo);
         gains.push((l + r) * gain);
     });
     assert_eq!(gains.len(), 2);

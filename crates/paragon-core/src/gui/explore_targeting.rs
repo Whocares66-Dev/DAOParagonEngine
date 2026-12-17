@@ -14,7 +14,7 @@
 //! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's,
 //!   whose +0x5C is 1) sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an
 //!   `AutoLevelUpMessage` to the level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event
-//!   56 ([`auto_level_up_party`]).
+//!   56 ([`auto_level_up_next`]).
 //!
 //! The string goes to the event's own script, the wstring at +0x2C (0x0070D959-0x0070D966: where the string's length,
 //! +0x7C, is not 0, `LEA ECX,[ESI+0x2C]`), which delivery runs in place of the receiver's own (DAOLib
@@ -35,7 +35,7 @@ pub use ability::{
     on_caster, order_off_caster, valid_target,
 };
 pub use area::{AIM_QUERY_MARGIN, AimPlacement, AimedArea, mark_aimed_area, update_aim};
-pub use auto_level::{auto_level_up_next, auto_level_up_party};
+pub use auto_level::auto_level_up_next;
 pub use cursor::{
     CursorPick, Pointed, aim_cursor_name, aim_good, aim_record_valid, perform_ability_on_player_message,
     perform_ability_on_target_under_cursor_message,

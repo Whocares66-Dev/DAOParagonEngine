@@ -75,7 +75,9 @@ impl Functions<'_> {
         let hard = m.pop_int()? == 1;
         let exists = self.game.world.object(object).is_some();
         if exists {
-            queue::clear(&mut self.game, object, hard);
+            self.game
+                .world
+                .clear_all_commands_with(self.game.tables, object, hard, false);
         }
         m.push(Value::Int(exists.into()));
         Ok(())
@@ -189,28 +191,21 @@ impl Functions<'_> {
     // command, object, int at 0x0066EFEB, 0x0066F00B, 0x0066F01F); a null command skips the set (`JZ` at
     // 0x0066EECC, 0x0066F02E) and is returned as it is; the set is on the handler's copy, pushed
     // (`StackPushEngineStructure` 0x00A2D920 at 0x0066EEF0, a new command here) and then released (0x0066EF0C,
-    // the drop), so the command the script passed is not changed. A negative index
-    // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
-    // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
-    // of 0 for -1: commands.md).
+    // the drop), so the command the script passed is not changed. The shared data-array setter handles index -1.
     // Left: the -0x27E of a push out of memory (0x0066EEF9, 0x0066F058): `Machine::push` cannot fail. The set
     // on a command that is there with type 0 (the exe skips only a null pointer, 0x0066F02C): `command_value`
     // and `pop_command` hold type 0 as the null command, and only CommandStartConversation run for an invalid
-    // OBJECT_SELF (0x0066E1F0) makes one. SetCommandObject's index below -1 (`CommandData::clear_objects`).
+    // OBJECT_SELF (0x0066E1F0) makes one.
     /// The handler of `SET_COMMAND_FLOAT | SET_COMMAND_OBJECT`.
     pub(crate) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut c = script_commands::pop_command(m)?;
         let value = m.pop()?;
         let index = m.pop_int()?;
         if c.kind != 0 {
-            match (command, value, usize::try_from(index)) {
-                // 0x0066EEDE: CDataArrays::SetFloat on the command's data (`CommandData::set_float`).
-                (SET_COMMAND_FLOAT, Value::Float(v), _) => c.set_float(index, v),
-                // 0x0066F03D: CDataArrays::SetObject (0x00A5B950) resizes the objects to index + 1 (0 for -1)
-                // and loses the value; past the end the gap is the id 0 (`CommandData::set_object`).
-                (SET_COMMAND_OBJECT, Value::Object(_), Err(_)) => c.clear_objects(),
-                (SET_COMMAND_OBJECT, Value::Object(v), Ok(i)) => c.set_object(i, v),
-                (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
+            match (command, value) {
+                (SET_COMMAND_FLOAT, Value::Float(v)) => c.set_float(index, v),
+                (SET_COMMAND_OBJECT, Value::Object(v)) => c.set_object(index, v),
+                (_, v) => return Err(format!("SetCommand ({command}) given {v:?}")),
             }
         }
         self.push_command(m, c);

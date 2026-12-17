@@ -4,7 +4,6 @@ use super::*;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::{Runs, run_current_command};
 use crate::game::carry_out::{Entry, SubAction, SubActionList};
-use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::combat::ability::DISABLED;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::attack_record::Hand;
@@ -12,11 +11,11 @@ use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::turn_toward::{PENDING_TURN_LEFT, PENDING_TURN_RIGHT};
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
+use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::functions;
 use crate::world::resources::ClipEvents;
 use crate::world::state::object::ObjectType;
-
 
 /// The attacker's side of the runner for these tests: its attack's steps over the recorded host, the standing draw
 /// (48) as long as the host's `stance` (none: done at once).
@@ -116,13 +115,10 @@ fn attacking(world: &mut World, forced: i32) -> (u32, u32, AttackOrder) {
         },
     );
     world.start_next(attacker, &crate::game::NoTables);
-    let order = super::super::attack_start(world, &crate::game::NO_TABLES, attacker, target).expect("an attack begins");
-    // The attack past its approach (the walks' own sub-action 4, not this runner's): its preparation.
-    list(
-        world,
-        attacker,
-        vec![Entry::giving_way(SubAction::AttackPrepare(order))],
-    );
+    let SubAction::AttackPrepare(order) = world.orders(attacker).unwrap().sub_actions.entries()[1].action else {
+        panic!("an attack queues its preparation after the approach");
+    };
+    approached(world, attacker, order);
     (attacker, target, order)
 }
 
@@ -679,8 +675,7 @@ fn shooting(target: u32, result: i32) -> SwingState {
     shot.shot = Some(Shot {
         row: 7,
         load_at: Some(1.0),
-        launch_at: 2.0,
-        seconds: 1.0,
+        launch_at: Some(2.0),
         projectile: None,
     });
     shot
@@ -729,9 +724,13 @@ fn a_shots_arrow_is_held_from_its_load_and_flies_as_its_own_object_from_its_laun
     assert!(blow(f.game.world, attacker).shot.is_none());
     let flying = f.game.world.projectile(id).cloned().unwrap();
     assert_eq!(flying.phase, Phase::Flying, "loosed at the fire");
-    // Heard from above the shooter's feet to above the target's.
-    let above = Vec3::Z * PROJECTILE_HEIGHT;
-    assert_eq!(host.launched, [(HERE + above, HERE + Vec3::X + above)]);
+    // CProjectile::UpdateFlying (0x007E9170) launches it on the next update, from its own position.
+    assert!(!flying.flying.launched());
+    assert_eq!(
+        flying.flying.at,
+        HERE + Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT
+    );
+    assert_eq!(flying.target, target);
     assert_eq!(step(&mut f, &mut host, attacker, 2.5), Answer::Done);
     assert!(f.game.world.get(id).is_some(), "the arrow flies on after the command");
 }
@@ -937,7 +936,14 @@ fn a_target_not_seen_is_not_shot_at_and_the_command_ends_in_success() {
     };
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Done);
-    assert!(host.played.is_empty() && host.launched.is_empty());
+    assert!(host.played.is_empty());
+    assert!(
+        f.game
+            .world
+            .ids()
+            .into_iter()
+            .all(|id| f.game.world.projectile(id).is_none())
+    );
     assert!(f.game.world.finished(attacker));
 }
 

@@ -167,6 +167,28 @@ fn frame(w: &mut World, ms: f32) {
     run(w, ms, &mut |_, _| {});
 }
 
+#[test]
+fn approach_timer_counts_only_the_creatures_own_updates_even_without_a_body() {
+    let mut w = world();
+    let walker = creature(&mut w, "walking", 1);
+    let frozen = creature(&mut w, "frozen", 1);
+    let statue = creature(&mut w, "statue", 1);
+    w.creature_data_mut(statue).statue.is_statue = true;
+    frame(&mut w, 16.0);
+    for id in [walker, frozen, statue] {
+        w.creature_data_mut(id).timers.approach = crate::game::approach::Approach::new(0.03);
+    }
+    w.insert_frozen(frozen);
+    frame(&mut w, 16.0);
+    assert_eq!(w.creature_data(walker).timers.approach.countdown_ms, 14);
+    assert_eq!(w.creature_data(frozen).timers.approach.countdown_ms, 30);
+    assert_eq!(w.creature_data(statue).timers.approach.countdown_ms, 30);
+    w.clear_frozen();
+    frame(&mut w, 16.0);
+    assert_eq!(w.creature_data(frozen).timers.approach.countdown_ms, -2);
+    assert!(w.creature_data_mut(walker).timers.approach.timed_out(Some(0.03)));
+}
+
 /// `CCCreature::Update` (0x006BE4B0) called on a creature directly (`Conversation::SendAmbientContinue` 0x007F26F0
 /// at 0x007F27B3) is a whole update of its own, its commands' step included (0x006BE958), given the time its
 /// `ObjectTimer` read at the call (0x006BE58D): the frames a conversation held the creature. It is not the pass's

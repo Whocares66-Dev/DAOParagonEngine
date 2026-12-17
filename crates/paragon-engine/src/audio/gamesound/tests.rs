@@ -12,6 +12,42 @@ fn queued(sounds: &InterfaceSounds) -> Vec<InterfaceSound> {
     sounds.0.lock().unwrap().clone()
 }
 
+#[test]
+fn sound_off_keeps_animation_assets_and_ui_and_script_writers_available() {
+    use crate::audio::creature_sound::{ClipSound, NamedClips, ProjectileSound, StopAllSounds};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_resource::<Assets<AnimationClip>>()
+        .insert_resource(crate::settings::Settings {
+            sound_off: true,
+            ..default()
+        })
+        .add_plugins(super::GameSoundPlugin(default()));
+    let world = app.world_mut();
+    assert!(world.resource::<crate::audio::mixer::Mixer>().off);
+    world
+        .run_system_once(
+            |_: NamedClips,
+             _: MessageWriter<ClipSound>,
+             _: MessageWriter<ProjectileSound>,
+             _: MessageWriter<StopAllSounds>,
+             mut music: MessageWriter<MusicCommand>,
+             mut sounds: MessageWriter<SoundRequest>| {
+                music.write(MusicCommand::Theme("music/_menu".into()));
+                sounds.write(SoundRequest::Gui {
+                    row: 1,
+                    column: "Click",
+                });
+            },
+        )
+        .unwrap();
+    world.resource::<InterfaceSounds>().event("gui/click");
+    world.run_schedule(Last);
+    assert!(queued(world.resource::<InterfaceSounds>()).is_empty());
+}
+
 /// `GUI::GUIManager::PlaySound` 0x00522BF0 calls the backend's PlaySound (0x005BC7F0) on each call, and that makes
 /// a new instance each time (0x005BC83A): two calls of the same path are two plays, neither taking the other's
 /// place.
@@ -386,6 +422,29 @@ fn event_only_cry_survives_its_own_hush() {
     assert!(mixer.alive(id) && !mixer.is_stopping(id));
 }
 
+/// BuildVoiceOverName formats the event with %d but names the face with FromUnsignedLong.
+#[test]
+fn high_sound_set_reference_keeps_its_signed_event_and_unsigned_face() {
+    use crate::audio::{
+        VoiceSource,
+        mixer::tests::{event_named, test_mixer},
+    };
+    let mixer = test_mixer();
+    let bank = &mixer.bank;
+    bank.cache_test_project("ss_high", event_named("ss_high/VO/-2_f", &[]).fev);
+    let voice = paragon_core::audio::sound_set::play_sound_set_voice(
+        "ss_high",
+        u32::MAX - 1,
+        false,
+        true,
+        |path| bank.event(path).is_some(),
+        "",
+    );
+    let clip = bank.sound_set_voice(bank, "ss_high", voice.name).unwrap();
+    assert_eq!(clip.line, "4294967294_f");
+    assert_eq!(clip.event.as_deref().unwrap().asked, "ss_high/VO/-2_f");
+}
+
 /// Conversation::BuildVoiceOverName 0x007F2B70 chooses the female suffix only when EventExists
 /// 0x005BBBD0 finds its path or a listing in a VO template.
 #[test]
@@ -414,7 +473,8 @@ fn orphan_female_wave_uses_male_event() {
     assert!(bank.bank("orphan").unwrap().find("7_f").is_some());
     let clip = bank.voice("orphan", 7, true).unwrap();
     fs::remove_dir_all(&game).unwrap();
-    assert_eq!((clip.name.as_str(), clip.seconds), ("orphan/7_m.wav", 3.0));
+    assert_eq!((clip.line.as_str(), clip.seconds), ("7_m", 3.0));
+    assert_eq!(clip.event.as_deref().unwrap().asked, "orphan/VO/7_m");
 }
 
 /// ActionSound::Stop (0x007CD2D0) calls SoundEventInstance::Stop (0x005B9330) with immediate set,
@@ -438,7 +498,7 @@ fn seek_immediately_stops_action_sound() {
     app.insert_resource(mixer)
         .init_resource::<Listener>()
         .init_resource::<Cutscenes>()
-        .insert_resource(CutsceneVoices(HashMap::from([((0, 1), vec![id])])))
+        .insert_resource(CutsceneVoices(HashMap::from([((0, 1), id)])))
         .add_message::<CutsceneSound>()
         .add_systems(Update, cutscene_sounds);
     app.world_mut().write_message(CutsceneSound::StopAll);

@@ -1,6 +1,6 @@
 //! Tests of the interface: its script functions, the game mode, GUIs, sounds, quickbars and the console.
 
-use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
+use super::system::{gui_closed, gui_opened};
 use super::*;
 use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
 use crate::gui::console::console_command;
@@ -55,21 +55,12 @@ fn a_scene_raises_gui_opened_once_until_closed() {
     gui_closed(f.game.world, 22);
     assert!(gui_opened(&mut f.game, 22, false));
     assert!(!gui_opened(&mut f.game, -1, false));
-    assert_eq!(
-        (
-            gui_opened_int(8, true),
-            gui_opened_int(8, false),
-            gui_opened_int(9, true)
-        ),
-        (2, 8, 9)
-    );
-    assert_eq!(training_event(8, false), Some(1063));
-    assert_eq!(training_event(8, true), None);
-    assert_eq!(
-        (training_event(46, false), training_event(23, false)),
-        (Some(1062), Some(1061))
-    );
-    assert_eq!(training_event(22, false), None);
+    // The script-facing scene IDs and the following training events run through gui_opened
+    // in gui/system/tests.rs, including inventory shown as a container.
+    let module = f.game.world.module();
+    f.game.world.destroy(module);
+    assert!(!gui_opened(&mut f.game, 8, false));
+    assert!(f.game.world.interface().gui_shown.contains(&8));
 }
 
 /// Runs `ops` on `world` (over `tables` when given): what the script printed and the stack after, or the run's error.

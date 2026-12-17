@@ -3,17 +3,17 @@
 
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
-use crate::math::angle::RADIANS_PER_DEGREE;
+use crate::math::angle::degrees_to_radians;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{ACOS, ASIN, ATAN, COS, FABS, FEET_TO_METERS, LOG, SIN, SQRT, TAN};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
 /// FeetToMeters' factor (FEETTOMETERS 0x0064FD70): the double at 0x00B07D98, the float 0.3048 widened.
-const FEET_TO_METERS_FACTOR: f64 = 0.304_800_003_767_013_55;
+const FEET_TO_METERS_FACTOR: f32 = 0.3048;
 /// YardsToMeters' factor (YARDSTOMETERS 0x0064FDD0): the double at 0x00B07DA0, the float 0.9114 widened (a yard is
 /// 0.9144 m: the exe's own error, as script.ldf's).
-const YARDS_TO_METERS_FACTOR: f64 = 0.911_400_020_122_528_1;
+const YARDS_TO_METERS_FACTOR: f32 = 0.9114;
 
 #[expect(
     clippy::unused_self,
@@ -33,9 +33,9 @@ impl Functions<'_> {
         // fabs 0x0064EBD0, cos 0x0064EC30, sin 0x0064EC90, tan 0x0064ECF0, acos 0x0064ED50 (radians, no
         // conversion); asin 0x0064EDB0 and atan 0x0064EE20 take the argument times pi/180 (k, 0x00AF14C0, though
         // script.ldf says radians), their results in radians; log 0x0064EE90 and sqrt 0x0064EFA0 answer 0.0 unless
-        // the argument is greater than 0 (a NaN too). The x87 works in double and the result is stored as a float.
+        // the argument is greater than 0 (a NaN too). Only the transcendental calls use double precision.
         let d = f64::from(f);
-        let (k, positive) = (RADIANS_PER_DEGREE, f > 0.0);
+        let positive = f > 0.0;
         m.push(Value::Float(match command {
             FABS => f.abs(),
             // cos 0x0064EC30: the float is loaded onto the x87 (`FLD float` at 0x0064EC51), `_CIcos` takes its
@@ -50,8 +50,8 @@ impl Functions<'_> {
             // acos 0x0064ED50: the float is loaded onto the x87 (`FLD float` at 0x0064ED71), `_CIacos` takes its
             // arc cosine in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED79).
             ACOS => d.acos() as f32,
-            ASIN => (f64::from((d * k) as f32)).asin() as f32,
-            ATAN => (f64::from((d * k) as f32)).atan() as f32,
+            ASIN => f64::from(degrees_to_radians(f)).asin() as f32,
+            ATAN => f64::from(degrees_to_radians(f)).atan() as f32,
             // log 0x0064EE90: `FCOM` of the argument against 0 and `TEST AH,0x41` (0x0064EEC1) skip the log when
             // C0 or C3 is set, for less, equal or a NaN; `_CIlog` (0x008E33E0) takes the natural log in double and
             // the result is rounded once to a float (`FSTP float` at 0x0064EECB).
@@ -69,10 +69,9 @@ impl Functions<'_> {
                     0.0
                 }
             }
-            // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a
-            // float.
-            FEET_TO_METERS => (d * FEET_TO_METERS_FACTOR) as f32,
-            _ => (d * YARDS_TO_METERS_FACTOR) as f32,
+            // The factors at 0x0064FD95 and 0x0064FDF5 are widened floats. The x87 rounds each product to 24 bits.
+            FEET_TO_METERS => f * FEET_TO_METERS_FACTOR,
+            _ => f * YARDS_TO_METERS_FACTOR,
         }));
         Ok(())
     }
@@ -132,7 +131,7 @@ impl Functions<'_> {
         // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y and 90
         // is -X, counter-clockwise. The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4),
         // so the angle is rounded to f32.
-        let a = f64::from((-f64::from(m.pop_float()?) * RADIANS_PER_DEGREE) as f32);
+        let a = f64::from(degrees_to_radians(-m.pop_float()?));
         m.push_vector(Vec3::new(a.sin() as f32, a.cos() as f32, 0.0));
         Ok(())
     }

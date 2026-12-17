@@ -114,7 +114,7 @@ fn play_movie_0x006dc680_sets_the_not_finished_byte() {
     w.tick(1.0);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     assert!(w.interface().movie.active, "still playing: only Finish clears it");
-    w.interface_mut().movie.finish();
+    w.finish_movie();
     assert!(!w.interface().movie.active);
 }
 

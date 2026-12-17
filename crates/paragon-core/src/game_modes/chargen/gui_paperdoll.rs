@@ -77,19 +77,29 @@ impl PortraitRecord {
     }
 
     /// `SavePortraitSettingsToPlayerChar` (0x007FECF0): the record written over the save's portrait fields, field by
-    /// field where the save has them (`HasField` 0x004D9F90 before each `WriteFloatById`). A save with no portrait (a
-    /// hero the save gives none) is left as it is; `saved` models the fields as all there or all missing, as
-    /// paragon-assets's `SavedPortrait` does. The engine tests each field alone (`HasField`'s result at 0x007FED37 for
-    /// pitch, then 0x007FED6F, 0x007FEDA7 and the rest); which of them a save's struct holds is the save's data
-    /// (INFERRED: 0x007FED37, a save made by the game has all seven or none). True where it was written.
-    pub fn save_portrait_settings_to_player_char(&self, saved: Option<&mut Self>) -> bool {
-        match saved {
-            Some(saved) => {
-                *saved = *self;
-                true
+    /// field where the save has them (`HasField` 0x004D9F90 before each `WriteFloatById`).
+    pub fn save_portrait_settings_to_player_char(
+        &self,
+        saved: Option<&mut paragon_formats::save::SavedPortrait>,
+    ) -> bool {
+        let Some(saved) = saved else { return false };
+        let fields = [
+            &mut saved.pitch,
+            &mut saved.yaw,
+            &mut saved.distance,
+            &mut saved.position_h,
+            &mut saved.position_v,
+            &mut saved.tint,
+            &mut saved.expression,
+        ];
+        let mut written = false;
+        for (field, value) in fields.into_iter().zip(self.to_list()) {
+            if let Some(slot) = field {
+                *slot = value;
+                written = true;
             }
-            None => false,
         }
+        written
     }
 }
 
@@ -281,26 +291,6 @@ impl CharData {
         })
     }
 
-    /// `UpdatePaperDollFromSeededCharacter` (0x007BB3A0): a seeded character picked in the list is put on the screen by
-    /// raising the screen's own select messages, in this order and each with no old choice: gender, race, class, and
-    /// background (the only one that asks for the paper creature to be rebuilt and the head's first preset loaded).
-    /// Each names `creature`, the paperdoll's (its +0x58 attribute, read at 0x007BB4F8 on).
-    pub fn seeded_selects(&self, creature: u32) -> [Select; 4] {
-        let pick = |kind, new: i32, update| Select {
-            kind,
-            creature,
-            old: 0,
-            new,
-            update,
-        };
-        [
-            pick(SelectKind::Gender, i32::from(self.gender), false),
-            pick(SelectKind::Race, self.race as i32, false),
-            pick(SelectKind::Class, self.class as i32, false),
-            pick(SelectKind::Background, self.background as i32, true),
-        ]
-    }
-
     /// The portrait a seeded character brings, put in the paperdoll's setters and written to the save (0x007BB3A0):
     /// only a file with more than six floats left after the reader's repeats were dropped has one.
     pub fn seeded_portrait(&self) -> Option<PortraitRecord> {
@@ -360,7 +350,7 @@ pub const SEEDED_PORTRAIT_FLOATS: usize = 7;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeededUpdate {
     /// The creation screen's own select handlers, called in turn (gender 0x00736760, race 0x00736860, class 0x007369F0,
-    /// background 0x00736C80): [`CharData::seeded_selects`] of the record read again.
+    /// background 0x00736C80): the fresh record's choices. Only the background rebuilds the paper creature.
     pub selects: [Select; 4],
     /// The file the screen's paperdoll loads its head from (`LoadHeadFromCharFile` 0x007B4210 at 0x007BB630): the
     /// listed record's `Filename` (+0x130).
@@ -394,12 +384,24 @@ pub fn handle_message_update_paper_doll_from_seeded_character(
     let creature = paperdoll?;
     let fresh = read(&listed.filename).map_or_default(CharData::from_read);
     let portrait = if fresh.portrait.len() >= SEEDED_PORTRAIT_FLOATS {
-        PortraitRecord::from_list(&listed.portrait)
+        listed.seeded_portrait()
     } else {
         None
     };
+    let pick = |kind, new, update| Select {
+        kind,
+        creature,
+        old: 0,
+        new,
+        update,
+    };
     Some(SeededUpdate {
-        selects: fresh.seeded_selects(creature),
+        selects: [
+            pick(SelectKind::Gender, i32::from(fresh.gender), false),
+            pick(SelectKind::Race, fresh.race as i32, false),
+            pick(SelectKind::Class, fresh.class as i32, false),
+            pick(SelectKind::Background, fresh.background as i32, true),
+        ],
         head_file: listed.filename.clone(),
         portrait,
     })

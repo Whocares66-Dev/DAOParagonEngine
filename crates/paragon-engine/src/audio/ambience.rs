@@ -27,7 +27,7 @@ mod tests;
 pub(crate) use reverb::listener_reverb;
 pub use reverb::{ListenerReverbState, area_reverb_preset_at};
 
-use crate::audio::mixer::{Listener, Mixer, VoiceId};
+use crate::audio::mixer::{Listener, Mixer};
 use bevy::prelude::*;
 use object::Object;
 use paragon_assets::AreaSound;
@@ -134,15 +134,15 @@ impl Ambience {
 
     /// StopSoundObject (`SoundRequest::StopObject`, `ForScript_StopSoundObject` 0x007C1FF0): the playing flag cleared
     /// and the event stopped; Active left, so the tick starts an active object again.
-    pub fn stop(&mut self, object: u32) -> Vec<VoiceId> {
-        let mut voices = Vec::new();
+    pub fn stop(&mut self, object: u32, mixer: &mut Mixer) {
         for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
             let mut state = o.state();
             state.stop_sound_object();
             o.keep(state);
-            voices.extend(o.take_voices());
+            if let Some(id) = o.instance.take() {
+                mixer.stop_event(id, false);
+            }
         }
-        voices
     }
 }
 

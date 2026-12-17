@@ -35,8 +35,8 @@ fn play_on(
         blend,
         &Animation {
             base: true,
-            has,
-            step_ms: &|_| 1000,
+            has: &|_, r| has(r),
+            step_ms: &|_, _| 1000,
         },
     )
 }
@@ -152,8 +152,8 @@ fn ccobject_play_queues_a_request_by_the_trees_loop_flag() {
         let data = Tree(rows.clone(), node);
         let animation = Animation {
             base: true,
-            has: &|_| true,
-            step_ms: &|_| 1000,
+            has: &|_, _| true,
+            step_ms: &|_, _| 1000,
         };
         assert_eq!(play(&mut w, &data, c, LOOK_CENTER, 1.0, -1.0, &animation), None);
         let r = w.animation_requests(c).unwrap();
@@ -323,6 +323,21 @@ fn update_movement_counts_down_a_once_request_and_drops_it_unstopped() {
     assert!(r.once.is_empty());
 }
 
+/// UpdateMovement rounds the frame's millisecond product to 24 bits before truncating it.
+/// A 30 ms frame would lose one millisecond in a wider product.
+#[test]
+fn a_thirty_millisecond_frame_finishes_both_request_timers() {
+    let mut r = Requests::default();
+    r.queue_play_request(20, false, 1.0);
+    r.queue_play_request(21, true, 1.0);
+    r.held[0].mode = 29;
+    r.update_movement(true, PLAYING, 0.0);
+    r.once[0].timer = 29;
+    assert_eq!(r.update_movement(true, PLAYING, 0.03), [RequestStep::Stop { row: 21 }]);
+    assert!(r.once.is_empty());
+    assert!(r.held.is_empty());
+}
+
 /// UpdateMovement copies the held duration at 0x00697E63, truncates the next 62.5 ms to 62
 /// at 0x00697E79 and stops the request only below zero at 0x00697E89.
 #[test]
@@ -393,6 +408,23 @@ fn ccobject_play_queues_the_rows_with_type_bit_2() {
     assert_eq!((played.row, played.speed, played.blend), (22, 1.0, -1.0));
 }
 
+#[test]
+fn an_ordinary_play_asks_only_for_the_requested_node() {
+    struct OwnNode;
+    impl Data for OwnNode {
+        fn has_animation(&self, _: &World, _: u32, row: i32) -> Option<bool> {
+            assert_eq!(row, 30, "unexpected replacement lookup");
+            Some(true)
+        }
+        fn animation_step_length(&self, _: &World, _: u32, _: i32) -> i32 {
+            panic!("a fixed blend needs no clip timing");
+        }
+    }
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    assert_eq!(played(&mut w, &OwnNode, c, 30, 1.0, -1.0, false).unwrap().row, 30);
+}
+
 /// 0x0069B416: the blend code -2.0 fades over a fifth of the row's step (`BlendLength` of `AnimationStepLength`),
 /// the rate being 1000 over the fade's milliseconds; -3.0 over a twentieth.
 #[test]
@@ -427,8 +459,8 @@ fn ccobject_play_falls_back_to_a_creatures_replacement() {
             -1.0,
             &Animation {
                 base,
-                has: &|r| r < 100,
-                step_ms: &|_| 0,
+                has: &|_, r| r < 100,
+                step_ms: &|_, _| 0,
             },
         )
     };

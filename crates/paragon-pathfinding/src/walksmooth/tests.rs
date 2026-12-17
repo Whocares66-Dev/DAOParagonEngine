@@ -1369,10 +1369,8 @@ fn a_done_path_never_runs_a_leg() {
     }
 }
 
-/// Pathfinder::Distance2D 0x00A4BF00 squares both float deltas in double, then stores the sum as a float.
+/// Pathfinder::Distance2D 0x00A4BF00 rounds each square on the game thread (0x00865D67).
 #[test]
-fn geometry_proof_smoothing_rounds_after_adding_both_squares() {
-    let (x, y) = (0.1_f32, 0.2_f32);
-    let sum = (f64::from(x).powi(2) + f64::from(y).powi(2)) as f32;
-    assert_eq!(distance_2d(Vec3::ZERO, Vec3::new(x, y, 0.0)), sum.sqrt());
+fn geometry_proof_smoothing_rounds_each_square() {
+    assert_eq!(distance_2d(Vec3::ZERO, Vec3::new(0.1, 0.2, 0.0)).to_bits(), 0x3e64_f92f);
 }

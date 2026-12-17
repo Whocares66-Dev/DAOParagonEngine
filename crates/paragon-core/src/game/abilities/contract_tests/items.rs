@@ -324,7 +324,7 @@ fn an_item_abilitys_cooldown_is_its_items_tag() {
 }
 
 /// When a player uses an item, the use-ability command shall immediately queue a use of the item's ability (or the one
-/// given) at the user with the item and its tag, or refuse with why. [Orders::UseAbility 0x007F6690; UseAbilityStart
+/// given) at the user with the item, or refuse with why. [Orders::UseAbility 0x007F6690; UseAbilityStart
 /// 0x00743F50]
 #[test]
 fn using_an_item_queues_its_ability_or_says_why_not() {
@@ -379,7 +379,11 @@ fn using_an_item_queues_its_ability_or_says_why_not() {
                     row.case
                 );
                 assert_eq!(cmd.objects, [user, item], "{}", row.case);
-                assert_eq!(cmd.strings, [POULTICE_TAG], "{}", row.case);
+                assert!(
+                    cmd.player_issued && cmd.strings.is_empty() && cmd.floats.is_empty(),
+                    "{}",
+                    row.case
+                );
             }
             (Err(why), Err(expected)) => assert!(why.contains(expected), "{}: {why}", row.case),
             (got, expected) => panic!("{}: {got:?} against {expected:?}", row.case),
@@ -871,4 +875,33 @@ fn tagged_item_cast_preserves_item_through_impact() {
         assert_eq!(event.data.objects()[1], item, "event {kind}");
     }
     assert!(reservations(&w, item).is_empty());
+}
+
+/// Orders::UseAbility (0x007F6690) calls QueuePlayerCommand (0x0073D060) for an ordinary item use.
+#[test]
+fn proof_ability_item_is_player_order() {
+    let (mut w, hero, item) = poultice_scene(2);
+    let result = rule_with(&mut w, &item_rows(), |f| {
+        use_item(&mut f.game, hero, item, None, None, None)
+    });
+    assert_eq!(result, Ok(POULTICE));
+    let cmd = w.orders(hero).unwrap().commands.front().unwrap();
+    assert_eq!((cmd.kind, cmd.player_issued), (USE_ABILITY, true));
+}
+
+/// Orders::UseAbility (0x007F6690) dispatches ProcessWithEvent immediately, bypassing command 25.
+#[test]
+fn proof_ability_item_immediate_event_does_not_queue() {
+    let (mut w, hero, item) = poultice_scene(2);
+    let rows = item_rows().int(abi_base::ID, "ProcessWithEvent", POULTICE, 101);
+    let result = rule_with(&mut w, &rows, |f| use_item(&mut f.game, hero, item, None, None, None));
+    assert_eq!(result, Ok(POULTICE));
+    let queued = w
+        .orders(hero)
+        .unwrap()
+        .commands
+        .iter()
+        .filter(|cmd| cmd.kind == USE_ABILITY)
+        .count();
+    assert_eq!(queued, 0);
 }

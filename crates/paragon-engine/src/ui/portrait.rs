@@ -46,7 +46,7 @@ mod sitter;
 mod studio;
 mod target;
 
-use self::chargen::{char_gen_save_info, hero_stats_taken, hero_stats_xml, save_info_steps, update_character_portrait};
+use self::chargen::{creation_files, files_due, write_creation_files};
 pub use self::studio::Studio;
 use self::studio::{ask, make, release, subject, sync_generation};
 pub(crate) use crate::ui::loadscreen::Compiling;
@@ -132,11 +132,7 @@ pub(crate) fn register(app: &mut App) {
                 release,
                 ask,
                 subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
-                save_info_steps.pipe(char_gen_save_info),
-                update_character_portrait,
-                hero_stats_xml
-                    .pipe(hero_stats_taken)
-                    .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
+                creation_files.pipe(write_creation_files).run_if(files_due),
             )
                 .chain()
                 .in_set(crate::frame::InterfacePhase::Views),

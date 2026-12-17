@@ -162,24 +162,6 @@ impl World {
         self.area_grids_mut().changed();
     }
 
-    /// `CCPlaceable::ForScript_SetTrapDetected(detected, force)` (0x0074FBD0): nothing for the flag the trap has unless
-    /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off.
-    /// The glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
-    pub(crate) fn for_script_set_trap_detected(&mut self, placeable: u32, detected: i32, force: bool) {
-        let Some(p) = self.placeable_mut(placeable) else {
-            return;
-        };
-        if !p.set_trap_detected(detected) && !force {
-            return;
-        }
-        let write = if detected != 0 {
-            PatchWrite::Stamp
-        } else {
-            PatchWrite::Lift
-        };
-        self.count_trap_patch(placeable, write);
-    }
-
     /// A grid read again for `area`, stamped by the placeables already in it, down the area's list of static objects:
     /// each active one's state patch, as its entry stamped it (0x00750B10), then its trap's flag applied with force
     /// (`CCPlaceable::RestoreState` 0x007500D0, which `CCArea::RestoreStateOnObjects` 0x0067C0D0 runs on every object
@@ -203,22 +185,6 @@ impl World {
 fn placeable_appearance(world: &World, o: u32) -> Option<i32> {
     world.placeable(o)?;
     Some(world.model_state(o)?.appearance)
-}
-
-/// `CCPlaceable::AddToScene` (0x0074F7A0), its walk grid's part: where the collision mask is still the
-/// constructor's -1 and the model has a physics object, the mask becomes the object's groups mask and the current
-/// state's patch is stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
-pub(crate) fn add_to_scene_walk_patch(game: &mut Game<'_>, o: u32) {
-    let Some(appearance) = placeable_appearance(game.world, o) else {
-        return;
-    };
-    let Some(mask) = game.tables.placeable_groups_mask(appearance) else {
-        return;
-    };
-    let first = game.world.placeable_mut(o).is_some_and(|p| p.take_collision_mask(mask));
-    if first {
-        game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
-    }
 }
 
 /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when

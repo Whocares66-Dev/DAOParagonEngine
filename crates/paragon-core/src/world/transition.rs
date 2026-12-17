@@ -307,6 +307,34 @@ pub struct Arrival {
     pub facing: f32,
 }
 
+/// Part of `GameModeLoading::PlaceParty` (0x006C73C0): its final GetSafeLocation
+/// at 0x006C7664 searches the destination before SetLocation changes the mover's area.
+pub fn arrival_spot(
+    world: &World,
+    tables: &dyn Data,
+    area: u32,
+    member: u32,
+    spot: Vec3,
+    scene: &dyn crate::ai::pathfinding::placement::Scene<placement::SafeProbe>,
+) -> Option<Vec3> {
+    use crate::ai::pathfinding::placement::{ARRIVAL_REACH, SafeLocationAsk};
+    use placement::SafeSearch;
+    let grid = world.walk_grid(area)?;
+    let probe = placement::safe_probe_in(world, tables, member, area, false);
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: ARRIVAL_REACH,
+        reachable: true,
+        snap: true,
+    };
+    Some(match grid.get_safe_location(Some(scene), spot, ask, &probe) {
+        SafeSearch::Found(point) | SafeSearch::Stopped(point) => point,
+        // Improvement over the exe (B02): ground a failed slot immediately.
+        // Paragon does not step a standing creature's controller on arrival.
+        SafeSearch::Nothing => spot.xy().extend(scene.ground_height(spot)),
+    })
+}
+
 /// How [`place_party`] finds each creature's place: the loading state's byte +0x68 (`loadedFromSave`), which
 /// `GameModeLoading::PlaceParty` (0x006C73C0) reads once (0x006C753E).
 pub enum PartyPlacing<'a> {
@@ -335,7 +363,8 @@ pub enum PartyPlacing<'a> {
 ///    facing. On a saved game's load ([`PartyPlacing::Loaded`]) each keeps its own, and nobody is deactivated.
 /// 4. On an arrival, for a creature that `IsActive` (slot 0x6C, 0x006C762F), the nearest safe place within 20 m of
 ///    that place (`GetSafeLocation`), the place itself where none is found.
-/// 5. The creature's slot 0xF8 with the area, the place and 0 ([`class_set_location`]: `CCCreature::SetLocation`
+/// 5. The creature's slot 0xF8 with the area, the place and 0
+///    ([`crate::game::commands::script_commands::class_set_location`]: `CCCreature::SetLocation`
 ///    0x006B6BC0, whole), then `SetOrientation` with the facing.
 ///
 /// Step 5 is where everything a placement does happens, per creature and in the pool's order: its first SPAWN; where

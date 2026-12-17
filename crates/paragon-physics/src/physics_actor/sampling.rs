@@ -16,7 +16,7 @@ pub enum WorldShape {
 
 /// Where the surface sampler's capsule clamps the point's place along its segment from above (the double at 0x00ADE218,
 /// `FCOMP` at 0x0081D842).
-const SEGMENT_PLACE_MAX: f64 = 1.0;
+const SEGMENT_PLACE_MAX: f32 = 1.0;
 /// The surface sampler's last box face: its jump table's bound (`CMP ECX, 0x5` at 0x0081D3D0), so six faces.
 const BOX_LAST_FACE: u32 = 5;
 
@@ -42,7 +42,7 @@ pub fn get_random_point_in_shape(
     match *shape {
         WorldShape::Box { centre, half, .. } => {
             let (first, second, third) = (draw(), draw(), draw());
-            let place = |s: f32, half: f32, centre: f32| (f64::from(s) * f64::from(half) + f64::from(centre)) as f32;
+            let place = |s: f32, half: f32, centre: f32| s * half + centre;
             Vec3::new(
                 place(random_signed_unit_float(third), half.x, centre.x),
                 place(random_signed_unit_float(second), half.y, centre.y),
@@ -87,35 +87,29 @@ pub fn get_random_point_and_normal_in_shape(
     mut draw: impl FnMut() -> u32,
     direction: impl FnOnce() -> Vec3,
 ) -> (Vec3, Vec3) {
-    // The squared length summed x, y, z on the x87 stack and rounded to a float, then `_CIsqrt` rounded to a float
-    // (0x0081D67D-0x0081D69A, 0x0081D8CE-0x0081D8F0).
-    let float_length = |v: Vec3| -> f32 {
-        let [x, y, z] = v.to_array().map(f64::from);
-        let squared = (x * x + y * y + z * z) as f32;
-        f64::from(squared).sqrt() as f32
-    };
     match *shape {
         WorldShape::Box { centre, half, axes } => {
             let first = draw();
-            let s = f64::from(random_signed_unit_float(draw()));
-            let t = f64::from(random_signed_unit_float(draw()));
+            let s = random_signed_unit_float(draw());
+            let t = random_signed_unit_float(draw());
             // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has
             // two faces, the minus one first.
             let face = first % (BOX_LAST_FACE + 1);
             let axis = (face >> 1) as usize;
             let even = face & 1 == 0;
-            let [c, h] = [centre, half].map(|v| v.to_array().map(f64::from));
+            let [c, h] = [centre, half].map(Vec3::to_array);
             let mut point = [0.0f32; 3];
-            point[axis] = if even { c[axis] - h[axis] } else { c[axis] + h[axis] } as f32;
+            point[axis] = if even { c[axis] - h[axis] } else { c[axis] + h[axis] };
             let others = (0..3).filter(|&i| i != axis);
             for (i, k) in others.zip([s, t]) {
-                point[i] = (h[i] * k + c[i]) as f32;
+                point[i] = h[i] * k + c[i];
             }
             let n = axes[axis].normalized();
             (Vec3::from_array(point), if even { -n } else { n })
         }
         WorldShape::Capsule { p0: a, p1: b, radius } => {
-            let segment = float_length(b - a); // the SUBPS at 0x0081D666
+            let span = b - a;
+            let segment = span.length(); // the SUBPS at 0x0081D666
             let u = random_unit_float(draw());
             let h = random_unit_float(draw()) * radius;
             let w = 1.0 - u;
@@ -126,13 +120,8 @@ pub fn get_random_point_and_normal_in_shape(
             if !has_length {
                 return (x, (x - a).normalized());
             }
-            // The segment and x's offsets on the x87 stack, unrounded (0x0081D7C4-0x0081D813); the place is their dot
-            // over the float length squared, rounded to a float (0x0081D81D).
-            let [a64, b64, x64] = [a, b, x].map(|v| v.to_array().map(f64::from));
-            let span: [f64; 3] = std::array::from_fn(|i| b64[i] - a64[i]);
-            let dot = (0..3).fold(0.0, |sum, i| sum + (x64[i] - a64[i]) * span[i]);
-            let length = f64::from(segment);
-            let place = f64::from((dot / (length * length)) as f32);
+            // 0x0081D7C4..0x0081D81D projects onto the segment using its stored length squared.
+            let place = (x - a).dot(span) / (segment * segment);
             let place = if place > SEGMENT_PLACE_MAX {
                 SEGMENT_PLACE_MAX
             } else if place > 0.0 {
@@ -140,10 +129,10 @@ pub fn get_random_point_and_normal_in_shape(
             } else {
                 0.0
             };
-            let k = Vec3::from_array(std::array::from_fn(|i| (a64[i] + span[i] * place) as f32));
+            let k = a + span * place;
             let off = x - k;
             let n = off.normalized(); // CALL 0x00451A30 at 0x0081D8B7
-            if radius > float_length(off) {
+            if radius > off.length() {
                 (n * radius + k, n)
             } else {
                 (x, n)

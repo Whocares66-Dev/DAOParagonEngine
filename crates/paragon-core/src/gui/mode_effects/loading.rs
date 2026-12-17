@@ -44,7 +44,7 @@ impl LoadKind {
         Self::from_i32(kind).is_some_and(Self::is_area_change)
     }
 
-    fn is_area_change(self) -> bool {
+    pub(crate) fn is_area_change(self) -> bool {
         matches!(self, Self::AreaListSwap | Self::LightLoading | Self::AreaTransition)
     }
 
@@ -211,7 +211,7 @@ impl LoadRequest {
     }
 }
 
-/// `GameModeLoading::AcceptData` (0x006C6D90): whether the loading mode takes a request. A save (kind 3) is refused
+/// The validation step of [`crate::world::World::accept_loading`] before changing the load state. A save (kind 3) is refused
 /// while other requests wait in the controller's queue (+0xA0 to +0xA4 not empty), unless it is the post-campaign save
 /// (the request's +0xD4 is 3: the CMP/JNZ at 0x006C6DEC), and refused where the mode of the controller's base request
 /// (+0x8C, read at 0x006C6DEE; stored by `SetGameMode`'s base branch at 0x00641666) does not enable saving (that

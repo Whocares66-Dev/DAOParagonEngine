@@ -329,10 +329,9 @@ pub(super) fn update_camera(
         match focus {
             paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
                 let place = place_of(id)?;
-                let rad = place.facing().to_radians();
                 Some(Target {
                     place: place.position,
-                    forward: paragon_core::math::Vec3::new(-rad.sin(), rad.cos(), 0.0),
+                    forward: paragon_core::math::Vec3::from_angle(place.facing()),
                     height: 1.7,
                     space: space_of(id),
                 })
@@ -372,9 +371,10 @@ pub(super) fn update_camera(
                     .map(|head| crate::coords::to_game(head).z - at.translation.z)
             };
             let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            let (sin, cos) = f64::from(facing).sin_cos();
             Target {
                 place: at.translation.core(),
-                forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
+                forward: paragon_core::math::Vec3::new(-sin as f32, cos as f32, 0.0),
                 height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
                 space: space_of(controlled),
             }

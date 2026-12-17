@@ -198,16 +198,21 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
         if let Some(v) = row.local {
             local_int(&mut w, c, crate::gui::PHYSICS_DISABLED, v);
         }
+        // The fixture's health transition has already made a capsule and refreshed its flag
+        // (OnRevive 0x006B3690, CreatePhysicsController 0x006B1ED0).
+        let before = w.creature_data(c).controller.included;
         on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
         assert_eq!(interaction_count(&w, c), row.count, "{}", row.case);
         if row.count == 0 {
             assert!(!controller_included(&w, c), "{}", row.case);
         } else {
-            assert!(
-                w.creature_data(c).controller.included.is_none(),
+            assert_eq!(
+                w.creature_data(c).controller.included,
+                before,
                 "{}: no flag written",
                 row.case
             );
+            assert!(controller_included(&w, c), "{}", row.case);
         }
     }
 }

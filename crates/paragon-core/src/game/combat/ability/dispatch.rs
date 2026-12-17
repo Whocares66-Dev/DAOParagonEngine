@@ -95,7 +95,8 @@ fn cast_event_payload(
 }
 
 /// Sub-action 8, the use (`0x007A7440`): −1 with no caster, no `CastAnim` cell or no row (0x007A74B6); −8 where the use's disabled flags
-/// (its int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for
+/// (its int 2, `4 << AbilityType`: [`super::disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach;
+/// −1 for
 /// a `Range` 0 ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
 /// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core` (`DeliverEventScript` 0x007A7606),
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the ability, and no location:

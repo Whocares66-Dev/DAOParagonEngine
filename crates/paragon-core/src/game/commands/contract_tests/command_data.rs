@@ -212,6 +212,7 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
         Made("a wait keeps its whole milliseconds", COMMAND_WAIT, vec![F(1.5)], rec(WAIT).ints(&[1500])),
         Made("a wait's milliseconds are truncated", COMMAND_WAIT, vec![F(1.2345)], rec(WAIT).ints(&[1234])),
         Made("a wait under two milliseconds keeps one", COMMAND_WAIT, vec![F(0.0019)], rec(WAIT).ints(&[1])),
+        Made("a wait rounds the product before truncation", COMMAND_WAIT, vec![F(0.033)], rec(WAIT).ints(&[33])),
         Made("a wait of no time keeps 0", COMMAND_WAIT, vec![F(0.0)], rec(WAIT).ints(&[0])),
         Made("a negative wait keeps 0", COMMAND_WAIT, vec![F(-2.5)], rec(WAIT).ints(&[0])),
         Made("a wait of no number keeps the lowest int", COMMAND_WAIT, vec![F(f32::NAN)], rec(WAIT).ints(&[i32::MIN])),

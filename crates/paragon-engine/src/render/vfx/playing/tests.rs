@@ -228,7 +228,7 @@ fn finish_placement_leaves_a_held_effect_in_no_phase() {
 fn start_held_effect_enters_the_first_phase_from_its_start() {
     let (mut ecs, entity) = placed([Some(bursting(0.35)), Some(clip(1.0)), None, None], true);
     run(&mut ecs, 0.1, 10);
-    start_held_effect(&mut effect(&mut ecs, entity));
+    effect(&mut ecs, entity).release_held(false);
     {
         let made = effect(&mut ecs, entity);
         assert_ne!(made.life.phase(), Phase::Unstarted);
@@ -253,7 +253,7 @@ fn start_held_effect_leaves_a_playing_effect_as_it_is() {
         let made = effect(&mut ecs, entity);
         (made.life.phase(), made.time)
     };
-    start_held_effect(&mut effect(&mut ecs, entity));
+    effect(&mut ecs, entity).release_held(false);
     let made = effect(&mut ecs, entity);
     assert_eq!((made.life.phase(), made.time), (phase, time));
     assert_eq!(phase, CAST);
@@ -267,8 +267,7 @@ fn a_held_effect_started_and_advanced_at_once_skips_its_first_phase() {
     let (mut ecs, entity) = placed([Some(bursting(1.0)), None, Some(clip(1.0)), None], true);
     {
         let mut made = effect(&mut ecs, entity);
-        start_held_effect(&mut made);
-        advance_phase(&mut made);
+        made.release_held(true);
         assert_eq!(made.life.phase(), DURATION);
         assert_eq!(made.time, 0.0);
     }
@@ -319,7 +318,7 @@ fn an_unstarted_effect_starts_at_its_cast() {
         CAST,
         true,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.0, 0.0));
     assert_ne!(e.life.phase(), Phase::Unstarted, "started");
 }
@@ -332,17 +331,17 @@ fn a_started_effect_is_left_alone() {
         DURATION,
         false,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (DURATION, 0.7, 0.5));
     let mut e = playing(
         [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
         CAST,
         true,
     );
-    start_held_effect(&mut e);
+    e.release_held(false);
     e.time = 0.3;
     e.weight = 0.9;
-    start_held_effect(&mut e);
+    e.release_held(false);
     assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.3, 0.9));
 }
 
@@ -355,19 +354,17 @@ fn an_advance_after_the_start_leaves_the_cast() {
         CAST,
         true,
     );
-    start_held_effect(&mut e);
-    advance_phase(&mut e);
+    e.release_held(true);
     assert_eq!((e.life.phase(), e.time), (IMPACT, 0.0));
     let mut e = playing([Some(clip(1.0)), None, Some(clip(2.0)), Some(clip(0.5))], CAST, true);
-    start_held_effect(&mut e);
-    advance_phase(&mut e);
+    e.release_held(true);
     assert_eq!(e.life.phase(), DURATION);
 }
 
 /// A started effect of `phases` in `from` (at 0.7 s, weight 0.5), advanced once: the phase it enters.
 fn advanced(phases: [Option<PhaseClip>; 4], from: Phase) -> VisualEffect {
     let mut e = playing(phases, from, false);
-    advance_phase(&mut e);
+    e.advance_playback();
     e
 }
 
@@ -379,7 +376,7 @@ fn advance_phase_starts_an_unstarted_effect_at_its_cast() {
         DURATION,
         true,
     );
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_eq!(e.life.phase(), CAST);
 }
 
@@ -420,7 +417,7 @@ fn advance_phase_fades_the_duration_into_the_cessation() {
 #[test]
 fn the_duration_left_by_advance_phase_fades_at_the_blend_rate() {
     let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
-    advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+    world.get_mut::<VisualEffect>(entity).unwrap().advance_playback();
     step_clocks(&mut world);
     frame(&mut world);
     let e = effect_of(&world, entity);
@@ -451,9 +448,9 @@ fn advance_phase_leaves_the_effect_started_in_the_phase_entered() {
         CAST,
         true,
     );
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_ne!(e.life.phase(), Phase::Unstarted);
-    advance_phase(&mut e);
+    e.advance_playback();
     assert_eq!(e.life.phase(), IMPACT);
 }
 
@@ -700,7 +697,7 @@ fn step_clocks(world: &mut World) {
 /// AdvancePhase 0x007EAC30), then `frames` frames of [`STEP`].
 fn entered_duration(frames: usize) -> VisualEffect {
     let (mut world, entity) = world_playing([None, Some(clip(1.0)), Some(clip(5.0)), None], IMPACT, 0.5);
-    advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
+    world.get_mut::<VisualEffect>(entity).unwrap().advance_playback();
     step_clocks(&mut world);
     for _ in 0..frames {
         frame(&mut world);

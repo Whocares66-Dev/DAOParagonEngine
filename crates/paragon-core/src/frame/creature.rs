@@ -77,7 +77,7 @@ pub struct Owed {
     pub perceives: bool,
 }
 
-/// `CCCreature::Update` (0x006BE4B0) called on a creature directly, through its slot 0x15C, and not by the pass
+/// Queue a direct slot 0x15C call for [UpdateRun::next] outside the pass order
 /// (`Conversation::SendAmbientContinue` 0x007F26F0 at 0x007F27B3). Its head is asked here, at the call: nothing for a
 /// creature that is not active (+0x2C5, 0x006BE4D9) or, in the dialogue mode, one `GameModeDialog::IsParticipant` names
 /// (0x006BE51C), which names none while the conversation is deleted or the mode left: a participant released as its
@@ -85,7 +85,7 @@ pub struct Owed {
 /// pass's and are not asked. Past the head the creature's `ObjectTimer` is read and set (0x006BE58D): the update is
 /// given all the time since its last one, and the pass's next counts from here.
 ///
-/// The update itself is owed to the world pass, whose hosts hold its parts (the twitch, the approach timer, the
+/// The update itself is owed to the world pass, whose hosts hold its parts (the twitch, the party update, the
 /// commands' step): it runs whole at the head of the next pass ([`take_owed`]), not inside the call.
 pub fn update_out_of_turn(world: &mut World, id: u32) {
     use crate::gui::GameMode;
@@ -164,8 +164,8 @@ impl UpdateRun {
         self.turn
     }
 
-    /// The core's parts of the update up to the host's next part, which it answers; none once the update is over, an
-    /// owed update then handed back to the pass. What the scripts the parts ran did is logged in `done`.
+    /// `CCCreature::Update` (0x006BE4B0) for ordinary and out-of-turn updates. Run up to the next host part,
+    /// or hand the creature back to the pass when done. What the scripts the parts ran did is logged in `done`.
     pub fn next(
         &mut self,
         f: &mut Game<'_>,
@@ -193,7 +193,7 @@ impl UpdateRun {
                         .filter(|_| self.owed.is_none_or(|owed| owed.perceives));
                     statue_block(f, frame.frame_ms, perception, turn, host);
                     self.stage = Stage::StatueEnd;
-                    if turn.statue_block {
+                    if turn.party_update() {
                         return Some(HostPart::Statue(turn));
                     }
                 }
@@ -290,6 +290,13 @@ fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>,
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
     crate::game::creature_update::refresh_party_byte(f.world, id);
     crate::game::combat::threat::threat_update(f, id, ms);
+    // 0x006BE7F5 uses this creature's ObjectTimer. Idle creatures need no time lookup or ECS change.
+    if f.world.creature(id).is_some_and(|c| c.timers.approach.ticking) {
+        let update_ms = f.world.update_ms(id, ms);
+        if let Some(creature) = f.world.creature_mut(id) {
+            creature.timers.approach.tick_approach_timer(update_ms);
+        }
+    }
     crate::game::creature_update::check_roam_distance(f.world, id, ms);
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.world, id);
     crate::world::properties::regeneration::regenerate_one(f, id, seconds);

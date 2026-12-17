@@ -315,9 +315,9 @@ impl<N> MovementController<N> {
     /// the state: the exe's run is its state 2 (the byte +0xF6, 1 in that state alone, 0x00A63883), which
     /// [`Motion::Moving`] holds with [`Self::running`]. The path is not touched (`MovementPath` is not the
     /// controller's), nor the stop row named (+0x60), the start's lock (+0x6E) or the desired facing (+0x8C). The app
-    /// ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2). Left to the app, not done: `EnterIdle`'s
-    /// pause over the movement tree (0x00A6AC81), which needs the animation player; each caller plays its own animation
-    /// after (the dialogue's pause, the death, the cut's tracks). The leaf clips' byte +0x6D and the animation
+    /// ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2). The pause over the movement tree
+    /// (0x00A6AC81) is requested through the animation controller's mode change.
+    /// The leaf clips' byte +0x6D and the animation
     /// controller's absence (+0x70 null, 0x00A63B06) have nothing here to stand for them.
     pub fn hard_stop(&mut self) {
         self.set_state(Motion::Idle);

@@ -12,8 +12,8 @@ mod lifecycle;
 
 pub use data::{Dispatched, EffectValidity, EventData, Queued, Scripts};
 pub(crate) use data::{LISTENER, SPAWN};
-pub use delivery::run_event;
-pub(crate) use delivery::{deliver, event_script, gated, next_listener, run_event_now};
+pub use delivery::{deliver, run_event};
+pub(crate) use delivery::{event_script, gated, next_listener, run_event_for_answer, run_event_now};
 pub use dispatch::dispatch;
 pub(crate) use dispatch::dispatch_budgeted;
 #[cfg(test)]
@@ -21,8 +21,6 @@ pub(crate) use lifecycle::end_finished_commands;
 pub use lifecycle::{controlled_exits_area, end_finished_command};
 
 use crate::gui::GameMode;
-use crate::world::World;
-use crate::world::game::Data;
 
 /// Whether a frame in `mode` drains the AI events, by who calls `AIMaster::Update` (0x0064AF00) in the exe's frame:
 /// - a mode that runs the world (its slot +0x48 true, [`GameMode::runs_world`]):
@@ -45,21 +43,6 @@ pub(crate) fn frame_drains(mode: GameMode, stopped: bool, held: bool, area_steps
         GameMode::Loading => area_steps && !held,
         mode => mode.runs_world() && !stopped,
     }
-}
-
-/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`], `CMP
-/// EAX, 0x1d` at 0x00698B2D): the event becomes the object's current one (`MOV [ESI+0x2A8], EDI` at 0x00698B36) and the
-/// script its string 0 names (`CDataArrays::GetString(0)`, 0x00698BDD) is run on the object at once
-/// (`CVirtualMachine::RunScript` 0x00A31E70 at 0x00698BE9).
-pub(crate) fn event_handler_runs_named_script(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: &dyn Data,
-    done: &mut Dispatched,
-    object: u32,
-    event: EventData,
-) {
-    delivery::run_named_script(world, scripts, data, done, object, event);
 }
 
 #[cfg(test)]

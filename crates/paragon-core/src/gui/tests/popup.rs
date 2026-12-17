@@ -128,6 +128,11 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     let c = physics_creature(&mut world);
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
     assert_eq!(crate::ai::movement::interaction_count(&world, c), 0);
+    assert!(!crate::world::placement::controller_stands(
+        &world,
+        &crate::game::NoTables,
+        c
+    ));
     assert_eq!(
         world.script_state(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
         None,
@@ -135,6 +140,11 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     );
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(7)]);
     assert_eq!(crate::ai::movement::interaction_count(&world, c), 1);
+    assert!(crate::world::placement::controller_stands(
+        &world,
+        &crate::game::NoTables,
+        c
+    ));
 }
 
 /// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a

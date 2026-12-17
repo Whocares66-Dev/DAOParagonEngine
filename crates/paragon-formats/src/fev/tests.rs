@@ -227,8 +227,14 @@ fn a_simple_event_is_one_layer_of_one_instance() {
     let one = &project.groups[0].groups[0].events[0];
     assert!(one.simple);
     assert_eq!(
-        (one.volume, one.max_playbacks, one.fade_in_ms, one.fade_out_ms),
-        (0.5, 3, 100, 200)
+        (
+            one.volume,
+            one.priority,
+            one.max_playbacks,
+            one.fade_in_ms,
+            one.fade_out_ms
+        ),
+        (0.5, 41, 3, 100, 200)
     );
     assert_eq!((one.min_distance, one.max_distance, one.mode), (1.0, 40.0, 0x10));
     assert_eq!(one.guid, [7; 16]);

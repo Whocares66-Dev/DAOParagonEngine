@@ -28,7 +28,7 @@ pub(super) fn creature_looks_of(install: &Index, area: &Area) -> Vec<Option<para
 fn creature_appearance(install: &Index, template: &str, look: Option<&paragon_assets::Look>) -> Option<i32> {
     look.map(|l| l.appearance).or_else(|| {
         install
-            .read(&format!("{template}.utc"))
+            .read(&paragon_core::world::area::creature_file(template))
             .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance)
@@ -80,7 +80,7 @@ pub(super) fn make_creatures(
         // part (EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction block, GroupId,
         // AILevel and Conversation, each only where the instance has it); its GroupId's `SetGroupId` (0x006C0833)
         // caches its IsHostile.
-        let utc = format!("{}.utc", placed.template);
+        let utc = paragon_core::world::area::creature_file(&placed.template);
         let template = {
             let _phase = paragon_assets::profile::phase("template_script utc");
             paragon_core::world::game::Data::object_template(&InstallData::new(install, None), &utc)

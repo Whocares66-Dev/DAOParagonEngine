@@ -1,4 +1,4 @@
-//! Command start and load dispatch (`CSCommandHandler::Initialize` 0x00747480, `CurrentActionQueue::Read` 0x00747100).
+//! Command start dispatch (`CSCommandHandler::Initialize` 0x00747480).
 
 use super::{DrawOn, Entry, SubAction};
 use crate::game::carry_out::step::approach_ranged::move_to_object_start;
@@ -38,10 +38,8 @@ use crate::world::state::object::ObjectType;
 /// - a weapon switch, the switch and the draw that follows it ([`switch_weapon_sets_start`]);
 /// - an ExecuteEffect, its pose (`Commands::ExecuteEffectStart` 0x00742B70: 51 with byte 0);
 /// - a drive, the keys' drive (`Commands::DriveStart` 0x00745870: 16 with byte 0);
-/// - a deathblow, an attack and a use of an ability nothing here: their starts read the owner's body or the scripts'
-///   functions (a deathblow's figures and generator; an attack's weapon and spaces, `Commands::AttackStart` 0x00742FD0;
-///   a use's checks and clip lengths, `Commands::UseAbilityStart` 0x00743F50) and add their steps themselves
-///   (`crate::game::carry_out::step`);
+/// - [`crate::game::swing::attack_start`] runs from [`World::start_next`] because it also sets the attack target.
+///   Deathblows and abilities need the body or scripts and run in the creature's step.
 /// - any other kind nothing (`Commands::DefaultStart` 0x007425A0 adds none, and the command ends with success).
 pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandData) -> Vec<Entry> {
     use crate::game::commands::{
@@ -67,7 +65,16 @@ pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandD
         JUMP_TO_LOCATION => vec![Entry::giving_way(SubAction::JumpToLocation)],
         SWITCH_WEAPON_SETS => switch_weapon_sets_start(world, object, command),
         EXECUTE_EFFECT => vec![Entry::giving_way(SubAction::ExecuteEffect {
-            kept: None,
+            // ExecuteEffectStart (0x00742B70) copies an instant clip's priority, row and creator.
+            kept: (command.get_integer(2) > 0).then(|| {
+                let mut data = command.to_saved().data;
+                data.set_int(0, 0);
+                Box::new(Subaction {
+                    kind: crate::game::commands::SUBACTION_EXECUTE_EFFECT,
+                    data,
+                    ..Subaction::default()
+                })
+            }),
             loaded: false,
         })],
         DRIVE => vec![Entry::giving_way(SubAction::Drive)],
@@ -111,30 +118,6 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
         vec![switch, Entry::draw_or_sheathe(DrawOn::Draw)]
     } else {
         vec![switch]
-    }
-}
-
-/// The list of a command under way put back by a load, from the sub-actions its save holds (`CurrentActionQueue::Read`
-/// 0x00747100 appends each as saved and runs no start): each step with its byte, time, data and the rest of its
-/// record (the walks' flag 0 a save writes cleared, so each walk is set up again from where its creature stands:
-/// `SubAction::Write` 0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it; a use's
-/// steps each as saved, the use's state made again at the first one's run, a conjure set up counting down what is
-/// left of it). A list with none of its steps left begins the command's steps again where that needs no world (a
-/// wait, a sheathing), else is empty.
-///
-/// An empty saved list is an empty list: the command is done and ends at its owner's first step.
-pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
-    if saved.is_empty() {
-        return Vec::new();
-    }
-    let steps: Vec<Entry> = saved.iter().filter_map(|record| Entry::read(command, record)).collect();
-    if !steps.is_empty() {
-        return steps;
-    }
-    match command.kind {
-        SHEATHING => sheathing_steps(command),
-        WAIT => vec![Entry::wait(command.get_integer(0))],
-        _ => Vec::new(),
     }
 }
 

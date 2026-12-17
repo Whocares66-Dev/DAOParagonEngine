@@ -56,13 +56,6 @@ impl PointsWalk {
 }
 
 impl PointsWalk {
-    /// The walk as a save writes it (`SubAction::Write` 0x00743C70, [`crate::ai::multi_move::MultiMove::saved`]): the
-    /// command's data with int 2 the mode and ints 5 and 6 the places walked to and searched to; flag 0 written
-    /// cleared, so a load makes the route again from where the creature stands.
-    pub(in crate::game::carry_out) fn saved(&self, command: &CommandData) -> Subaction {
-        self.points.walk.saved(command, self.points.mode)
-    }
-
     /// The walk a save's record holds: the command's walk from the place it was walking to (its int 5), with the mode
     /// it was started with (int 2, kept as saved: a load does not call the start again, DAOLib dev/SAVES.md, "The
     /// command's start handler is not called"). None for a command with no place.
@@ -75,7 +68,7 @@ impl PointsWalk {
             .copied()
             .unwrap_or(0)
             .max(0);
-        crate::game::commands::put(&mut from.ints, crate::ai::multi_move::FIRST_PLACE_INT, 0, place);
+        from.set_int(crate::ai::multi_move::FIRST_PLACE_INT, place);
         let mode = record.data.ints().get(MODE_INT).copied().unwrap_or(0);
         Points::of(&from, mode).map(Self::new)
     }
@@ -112,9 +105,6 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
         // clip in its own update (`SetMode` 0x00A6BC40).
         return Answer::Done;
     }
-    // Its end drops the walk with no stop clip (`Commands::MoveToPointsEnd` 0x00746DC0 → `CCCreature::DropWalk`
-    // 0x006A2A20: the path cleared and the controller's state 0, no clip played).
-    host.controller_mut().drop_walk();
     Answer::Failed(answer)
 }
 
@@ -132,21 +122,10 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         ..
     } = points;
     // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
-    // 0, [`first_goals`]), from where the creature stands. A walk through places arms no approach countdown, which the
-    // move update reads for the approaches (`ApproachTimedOut` 0x007A2210), as a walk to a place's first run has it.
+    // 0, [`first_goals`]), from where the creature stands.
     let goals = (!multi.begun).then(|| {
-        if host.parts().0.approach_timer.is_some() {
-            host.carrying_mut().approach_timer = None;
-        }
         let here = host.here();
-        first_goals(
-            cx.game.world,
-            cx.game.tables,
-            object,
-            here.xy(),
-            &multi.places,
-            *range,
-        )
+        first_goals(cx.game.world, cx.game.tables, object, here.xy(), &multi.places, *range)
     });
     swap_slot(slots.current(), host);
     let mut through = Through {

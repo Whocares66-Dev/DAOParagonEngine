@@ -19,6 +19,7 @@ impl Tree {
             "Journal.PlotGivers" => return self.mapview.givers.len(),
             "Journal.PlotDestinations" => return self.mapview.destinations.len(),
             "MapNoteList.MapNotes" => return self.mapview.notes.len(),
+            "Paperdoll.SeededCharacters" => return self.paperdoll.seeded.len(),
             "Client.ModuleInfoList" => return self.module_infos.len(),
             "GameModePregame.CreditEntryNames" => return self.credit_entries.len(),
             _ => {}
@@ -61,6 +62,10 @@ impl Tree {
                     Some(self.container.as_ref().map_or(0, |c| c.items.len()))
                 }
                 _ => None,
+            })
+            .or_else(|| {
+                let (index, list) = path.strip_prefix("Paperdoll.SeededCharacters.")?.split_once('.')?;
+                self.paperdoll.seeded.get(index.parse::<usize>().ok()?)?.count(list)
             })
             .or_else(|| self.chains_count(path))
             .or_else(|| match path {

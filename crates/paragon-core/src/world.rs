@@ -417,7 +417,7 @@ impl World {
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
         world.create_party();
-        let hero = world.create_hero();
+        let hero = world.create_hero(None);
         // The hero's making ends in its `RestoreState` (0x006A8AC0), whose `SetFollowerState(hero, 1)` joins it to the
         // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts
         // again from an empty party (`membership::empty_for_load`).

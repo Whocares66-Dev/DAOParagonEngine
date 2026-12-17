@@ -193,7 +193,19 @@ fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
     let mut world = paragon_core::world::World::default();
     let id = add_placed(&mut world, stairs, appearance, 0);
     let from = Vec2::new(16.0, -8.0);
-    let spot = walker_spot(&install, &grid, &world, id, None, from.extend(stairs.at.z), false).expect("a spot");
+    // IsLocationSafe casts through the area's scene even for an otherwise free grid cell.
+    // Prepare Ishal's scene locally so the test never installs it into another world's queries.
+    let ground = Ground::prepare_with_collision(&install, &area.layout, true);
+    let spot = walker_spot(
+        &install,
+        &grid,
+        &world,
+        id,
+        Some(&ground),
+        from.extend(stairs.at.z),
+        false,
+    )
+    .expect("a spot");
     assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
     let barred = route(&grid, from, spot).expect("an answer").barred.expect("answer 6");
     let (r, c) = grid.cell_of(barred);
@@ -533,7 +545,9 @@ fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
         stamp_placed(&install, &mut grid, p, p.state);
         // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
         if let Some(ground) = &ground
-            && crate::movement::ground::blocks_sight(&install, appearance)
+            && paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(
+                paragon_data::placeable_types::base_type(&install, appearance),
+            )
         {
             add_placeable_shapes(&install, &world, ground, id, appearance, true);
         }

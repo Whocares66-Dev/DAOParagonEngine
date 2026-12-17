@@ -31,9 +31,9 @@ fn east(w: &World, o: u32) -> Location {
 
 /// The events given to `o` since the last take, by kind.
 fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
-    std::iter::from_fn(|| w.next_given())
-        .filter(|q| q.event.target == o)
-        .map(|q| q.event.kind)
+    std::iter::from_fn(|| w.next_given_to())
+        .filter(|(to, _)| *to == o)
+        .map(|(_, q)| q.event.kind)
         .collect()
 }
 
@@ -304,8 +304,8 @@ fn a_queued_move_carries_what_it_was_given() {
     assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(FLAG_FOLLOW));
     assert!(follow.flag(FLAG_RUN) && !follow.flag(FLAG_PUSHED));
     assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
-    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
-        .map(|q| (q.event.target, q.event.kind))
+    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given_to())
+        .map(|(to, q)| (to, q.event.kind))
         .collect();
     assert!(raised.contains(&(f[0], PLAYER_COMMAND_ADDED)));
     assert!(!raised.iter().any(|&(o, _)| o == f[1]), "the follow's raises nothing");

@@ -4,6 +4,7 @@
 //! host, the app, which reads the creature's clips, plays them and draws the arrows.
 
 use crate::game::carrier::Blend;
+use crate::game::carry_out::{ApproachMelee, ApproachRanged, Entry, SubAction};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
@@ -22,8 +23,6 @@ pub(crate) const WITHDRAW: i32 = 248;
 /// Fire 243 for 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
 pub(crate) const AIM_LOOP: i32 = 242;
 
-/// Stand-in, for a clip with no readable event 1: the impact at this fraction of the swing.
-pub(crate) const IMPACT_AT: f32 = 0.5;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub(crate) const NO_SPACE: i32 = -5;
 
@@ -59,23 +58,52 @@ pub struct AttackOrder {
     pub spaces: f32,
 }
 
-/// `Commands::AttackStart` (0x00742FD0) of `attacker`'s attack at `target`: none for an attacker that is no creature
-/// (0x00743006) or a target id naming no object (0x0074302C), where it adds no sub-action and the command ends with
-/// success at its next step; else the attack's order, its approach decided now ([`AttackOrder::ranged`]:
-/// `HasRangedWeapon` 0x006A2AD0 at 0x0074304B, the range at 0x0074305D) and its spaces with it
-/// ([`AttackOrder::spaces`]). The sub-actions' data is a fresh `CDataArrays` each (0x007430D6, 0x00743162) or the
-/// command's copied (0x00743209), allocations that fail only out of memory.
-pub fn attack_start(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> Option<AttackOrder> {
-    if world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
-        return None;
+/// `Commands::AttackStart` (0x00742FD0) plans the approach and preparation together.
+/// A non-creature attacker or missing target adds neither (0x00743006, 0x0074302C).
+/// Both approaches draw weapons (int 2 = 1) and take the command timeout (float 5).
+/// A ranged approach additionally requires sight (flag 7 at 0x00743110).
+pub(crate) fn attack_start(
+    world: &mut World,
+    tables: &dyn Data,
+    attacker: u32,
+    command: &crate::game::commands::CommandData,
+) -> Vec<Entry> {
+    use crate::game::combat::attack::reach;
+    const DRAW: i32 = 1;
+
+    let target = command.object(0);
+    if world.get(target).is_none() {
+        return Vec::new();
     }
-    world.get(target)?;
-    let ranged = crate::game::items::equipment::ranged_attack_range(world, tables, attacker);
-    let spaces = match ranged {
-        Some(_) => crate::game::combat::attack::reach::ranged_spaces(world, tables, attacker, target),
-        None => crate::game::combat::attack::reach::per_space(world, tables, attacker),
+    let Some(creature) = world.creature_mut(attacker) else {
+        return Vec::new();
     };
-    Some(AttackOrder { target, ranged, spaces })
+    // A saved attack resumes its steps without running this start or rewriting the target.
+    creature.combat.set_attack_target(Some(target));
+    let timeout = crate::game::approach::approach_timeout(command);
+    let ranged = crate::game::items::equipment::ranged_attack_range(world, tables, attacker);
+    let (approach, spaces) = match ranged {
+        Some(range) => {
+            let spaces = reach::ranged_spaces(world, tables, attacker, target);
+            let mut walk = ApproachRanged {
+                mode: DRAW,
+                timeout,
+                sight: true,
+                ..ApproachRanged::new(target, (range, spaces), false)
+            };
+            walk.walk.no_run = true;
+            (SubAction::ApproachRanged(walk), spaces)
+        }
+        None => (
+            SubAction::ApproachMelee(ApproachMelee::new(target, timeout, DRAW)),
+            reach::per_space(world, tables, attacker),
+        ),
+    };
+    let order = AttackOrder { target, ranged, spaces };
+    vec![
+        Entry::giving_way(approach),
+        Entry::giving_way(SubAction::AttackPrepare(order)),
+    ]
 }
 
 /// The swing played: the scripts' results, when it ends, and a shot's steps and arrow.
@@ -117,22 +145,20 @@ impl SwingState {
             step.0 += lost;
         }
         if let Some(shot) = self.shot.as_mut() {
-            shot.launch_at += lost;
-            if let Some(load) = shot.load_at.as_mut() {
-                *load += lost;
+            for at in [&mut shot.load_at, &mut shot.launch_at].into_iter().flatten() {
+                *at += lost;
             }
         }
     }
 }
 
 /// A shot's arrow as its clips make and loose it: its prj_base row, when its "Projectile Load" and "Projectile Fire"
-/// events come, how long its flight is heard to take (the launch's sound), and the projectile once its load made it.
+/// events come, and the projectile once its load made it.
 #[derive(Clone, Debug)]
 pub struct Shot {
     pub row: i32,
     pub load_at: Option<f32>,
-    pub launch_at: f32,
-    pub seconds: f32,
+    pub launch_at: Option<f32>,
     /// The arrow made at the load
     /// ([`load_projectile`](crate::game::effects::projectiles::load_projectile)), its own object from
     /// then on.
@@ -207,20 +233,67 @@ pub struct ShotEvents {
     pub fire_launch: Option<f32>,
 }
 
-/// A ranged shot's timeline (the attack's sub-action 2 then the steps `0x007A4DD0` queues, DAOLib
-/// src/dao/Animation.cpp).
+/// An attack and a bow talent both queue Aim, wait and Fire (0x007A4DD0).
+/// Times are on the creature clock, except for the duration of Aim.
 #[derive(Debug)]
-pub struct ShotPlan {
+pub(crate) struct ShotPlan {
     pub aim_seconds: f32,
     pub aim_speed: f32,
-    pub wait: f32,
-    pub fire_at: f32,
-    pub fire_seconds: f32,
-    /// Seconds into Fire when the projectile leaves.
-    pub launched: f32,
+    pub wait: (f32, f32),
+    pub loop_at: Option<f32>,
+    pub fire_at: Option<f32>,
+    pub withdraw_at: Option<f32>,
     pub load_at: Option<f32>,
-    /// What follows the aim: when each begins, its row, whether it loops and its fade in.
-    pub steps: Vec<(f32, i32, bool, Blend)>,
+    pub launch_at: Option<f32>,
+    pub until: f32,
+}
+
+impl ShotPlan {
+    /// The attack carrier's plays following Aim.
+    fn steps(&self) -> Vec<(f32, i32, bool, Blend)> {
+        [
+            (self.loop_at, AIM_LOOP, true, Blend::Transition),
+            (self.fire_at, FIRE, false, Blend::Usual),
+            (self.withdraw_at, WITHDRAW, false, Blend::Transition),
+        ]
+        .into_iter()
+        .filter_map(|(at, row, repeat, blend)| Some((at?, row, repeat, blend)))
+        .collect()
+    }
+}
+
+/// After the sight gate in CSSubActionHandler::QueueAimFireIfSeen (0x007A4DD0),
+/// shared by ShotPending (0x007A6490) and UseAbilityPending (0x007A83F0).
+pub(crate) fn begin_aim(
+    game: &mut crate::game::Game<'_>,
+    host: &dyn crate::game::carrier::CarrierHost,
+    object: u32,
+) -> ShotPlan {
+    let (duration, wait) = game
+        .world
+        .creature(object)
+        .map_or((0, 0), |o| (o.combat.attack_duration_ms(), o.combat.aim_loop_ms()));
+    let [_, aim_load, _] = host.cast_events(AIM);
+    let [_, fire_load, fire_launch] = host.cast_events(FIRE);
+    let plan = plan_shot(
+        host.now(),
+        duration,
+        wait,
+        &ShotClips {
+            aim: host.clip(AIM),
+            aim_loop: host.clip(AIM_LOOP).is_some(),
+            fire: host.clip(FIRE),
+            withdraw: host.clip(WITHDRAW),
+        },
+        &ShotEvents {
+            aim_load,
+            fire_load,
+            fire_launch,
+        },
+    );
+    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
+    crate::animation::play::played(game.world, game.tables, object, AIM, plan.aim_speed, blend, true);
+    plan
 }
 
 /// The Aim step's seconds and speed, for the Aim clip's length (`CCCreature::AnimationLength` 0x00694E50, 0 for a
@@ -244,8 +317,7 @@ pub(crate) fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
 /// wait, SetAimLoopDuration's whole milliseconds (`aim_loop_ms`, none at 0 or less: the wait's `RemainingMs` below 1
 /// ends it, `AimWait` 0x007A2410); then `Fire` (243) at its own length. A creature with no clip for a step spends no
 /// time on it, the Aim too whatever the attack time. The arrow is made at the shot's ProjectileLoad event (9), Aim's
-/// (played at its speed) or else Fire's, held at Prop01 until Fire's ProjectileFire event (10; half of Fire where its
-/// clip names none), and lands its blow when it arrives (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's
+/// (played at its speed) or else Fire's, held at Prop01 until Fire's ProjectileFire event (10, 0x00694EE0), and lands its blow when it arrives (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's
 /// flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
 /// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
 /// ([`Blend::Usual`]).
@@ -261,42 +333,26 @@ pub(crate) fn plan_shot(
     let (aim_seconds, aim_speed) = aim_step(clips.aim.unwrap_or(0.0), attack_duration_ms);
     let wait = crate::ai::movement::ms_seconds(aim_loop_ms.max(0));
     let fire_at = now + aim_seconds + wait;
-    // The Fire step is the clip and its Withdraw (StepLength); the shot ends with it.
-    let fire_clip = clips.fire.unwrap_or(0.0);
-    let withdraw = if clips.fire.is_some() {
-        clips.withdraw.unwrap_or(0.0)
-    } else {
-        0.0
-    };
-    let launched = events.fire_launch.unwrap_or(fire_clip * IMPACT_AT);
-    let load_at = match (events.aim_load, events.fire_load) {
-        (Some(t), _) if clips.aim.is_some() => Some(now + t / aim_speed),
-        (_, Some(t)) => Some(fire_at + t),
-        _ => None,
-    };
-    let has_aim_loop = wait > 0.0 && clips.aim.is_some() && clips.aim_loop;
-    let has_fire = clips.fire.is_some();
-    let has_withdraw = has_fire && clips.withdraw.is_some();
-    let step_count = usize::from(has_aim_loop) + usize::from(has_fire) + usize::from(has_withdraw);
-    let mut steps = Vec::with_capacity(step_count);
-    if has_aim_loop {
-        steps.push((now + aim_seconds, AIM_LOOP, true, Blend::Transition));
-    }
-    if let Some(length) = clips.fire {
-        steps.push((fire_at, FIRE, false, Blend::Usual));
-        if has_withdraw {
-            steps.push((fire_at + length, WITHDRAW, false, Blend::Transition));
-        }
-    }
+    let fire = clips.fire.map(|_| fire_at);
+    let withdraw = clips.withdraw.filter(|_| fire.is_some());
+    let load_at = clips
+        .aim
+        .and(events.aim_load)
+        .map(|t| now + t / aim_speed)
+        .or_else(|| fire.zip(events.fire_load).map(|(at, t)| at + t));
+    // OnAnimationEvent (0x00694EE0) dispatches launch only at event 10.
+    // A load alone leaves an arrow held until EndShared clears it.
+    let launch_at = fire.zip(events.fire_launch).map(|(at, t)| at + t);
     ShotPlan {
         aim_seconds,
         aim_speed,
-        wait,
-        fire_at,
-        fire_seconds: fire_clip + withdraw,
-        launched,
+        wait: (now + aim_seconds, fire_at),
+        loop_at: (wait > 0.0 && clips.aim.is_some() && clips.aim_loop).then_some(now + aim_seconds),
+        fire_at: fire,
+        withdraw_at: withdraw.and(clips.fire).map(|length| fire_at + length),
         load_at,
-        steps,
+        launch_at,
+        until: fire_at + (clips.fire.unwrap_or(0.0) + withdraw.unwrap_or(0.0)),
     }
 }
 
@@ -478,19 +534,21 @@ mod tests {
             shot: Some(Shot {
                 row: 1,
                 load_at: Some(0.5),
-                launch_at: 1.0,
-                seconds: 0.0,
+                launch_at: Some(1.0),
                 projectile: None,
             }),
             away: 3.0,
         };
         s.wait_for_scene(4.5);
         let shot = s.shot.as_ref().unwrap();
-        assert_eq!((shot.load_at, shot.launch_at, s.steps[0].0), (Some(2.0), 2.5, 3.0));
+        assert_eq!(
+            (shot.load_at, shot.launch_at, s.steps[0].0),
+            (Some(2.0), Some(2.5), 3.0)
+        );
         assert_eq!(s.until, 2.0);
         // Asked again with no more time out, nothing moves.
         s.wait_for_scene(4.5);
-        assert_eq!(s.shot.as_ref().unwrap().launch_at, 2.5);
+        assert_eq!(s.shot.as_ref().unwrap().launch_at, Some(2.5));
     }
 
     /// `QueueAimFireIfSeen` (0x007A4DD0): float 3 is the Aim's length over the attack time (`FIDIV` at 0x007A4E95) with
@@ -553,7 +611,7 @@ mod tests {
             let plan = plan_shot(now, duration, 250, &clips, &events);
             assert_eq!(plan.aim_seconds, 0.0, "{duration:?}");
             assert_eq!(plan.aim_speed, 1.0, "{duration:?}");
-            assert_eq!(plan.fire_at, now + 0.25, "{duration:?}: the wait, then Fire");
+            assert_eq!(plan.fire_at, Some(now + 0.25), "{duration:?}: the wait, then Fire");
         }
         // With the clip, the attack time is the Aim's.
         let plan = plan_shot(
@@ -568,7 +626,7 @@ mod tests {
         );
         // 1500 ms as the exe's seconds (`ms x 0.001f`), to a tolerance.
         assert!((plan.aim_seconds - 1.5).abs() < 1e-5, "{}", plan.aim_seconds);
-        assert!((plan.fire_at - (now + 1.5)).abs() < 1e-5, "{}", plan.fire_at);
+        assert!((plan.fire_at.unwrap() - (now + 1.5)).abs() < 1e-5, "{:?}", plan.fire_at);
     }
 
     /// A shot's arrow is made at its load event (Aim's, scaled by the aim's speed, else Fire's) before the string is
@@ -594,11 +652,11 @@ mod tests {
         let plan = plan_shot(now, 2000, 500, &clips, &events);
         assert_eq!(plan.aim_speed, 0.5);
         assert!((plan.load_at.unwrap() - 5.6).abs() < 1e-5);
-        assert_eq!(plan.fire_at, 7.5);
-        assert_eq!(plan.launched, 0.5);
-        assert!((plan.fire_seconds - 1.2).abs() < 1e-5);
+        assert_eq!(plan.fire_at, Some(7.5));
+        assert_eq!(plan.launch_at, Some(8.0));
+        assert!((plan.until - 8.7).abs() < 1e-5);
         assert_eq!(
-            plan.steps,
+            plan.steps(),
             [
                 (7.0, 242, true, Blend::Transition),
                 (7.5, 243, false, Blend::Usual),
@@ -612,12 +670,33 @@ mod tests {
             ..events
         };
         let plan = plan_shot(now, 0, 0, &clips, &events);
-        assert_eq!(plan.fire_at, 6.0);
+        assert_eq!(plan.fire_at, Some(6.0));
         assert_eq!(plan.load_at, Some(6.1));
         // A creature with no Fire clip fires nothing and has no Withdraw to play.
         let none = ShotClips { fire: None, ..clips };
         let plan = plan_shot(now, 0, 0, &none, &events);
-        assert!(plan.steps.iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
-        assert_eq!(plan.fire_seconds, 0.0);
+        assert!(plan.steps().iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
+        assert_eq!(plan.until, 6.0);
+        assert_eq!((plan.load_at, plan.launch_at), (None, None));
+    }
+
+    /// CCObject::OnAnimationEvent (0x00694EE0) cannot launch on a timer.
+    #[test]
+    fn a_load_without_projectile_fire_never_releases_the_arrow() {
+        let clips = ShotClips {
+            aim: Some(1.0),
+            aim_loop: false,
+            fire: Some(0.8),
+            withdraw: None,
+        };
+        let events = ShotEvents {
+            aim_load: Some(0.57),
+            fire_load: None,
+            fire_launch: None,
+        };
+        let plan = plan_shot(0.0, 0, 0, &clips, &events);
+        assert_eq!(plan.load_at, Some(0.57));
+        assert_eq!(plan.launch_at, None);
+        assert_eq!(plan.until, 1.8);
     }
 }

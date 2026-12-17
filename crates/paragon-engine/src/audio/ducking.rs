@@ -98,11 +98,11 @@ pub(crate) fn carry_out(mixer: &mut Mixer, listener: &Listener, sound: DuckSound
     }
 }
 
-/// `SoundManager::UpdateDucking` (0x005BD220), first in the manager's update: the modes' and the music's ducking events
-/// (the track the music left sounding last frame), the categories' ducking events, then every duck stepped.
+/// Part of `SoundManager::UpdateDucking` (0x005BD220). Apply core's commands to the mixer and feed
+/// the resulting active sources back to core before the music controller advances.
 fn duck(
     time: Res<Time<crate::frame::Frame>>,
-    music: Res<crate::audio::music::Music>,
+    mut music: ResMut<crate::audio::music::Music>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
     (volumes, listener): (Res<crate::audio::mixer::Volumes>, Res<Listener>),
@@ -110,11 +110,6 @@ fn duck(
 ) {
     let _phase = paragon_assets::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
-    let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
-    // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.
-    for sound in ducking.0.music.apply_volume_options(volumes.music) {
-        carry_out(&mut mixer, &listener, sound);
-    }
     // `SoundManager::Initialize` loads the category ducking events once (`LoadCategoryDuckingEvents` 0x005BCF60).
     if !std::mem::replace(&mut *loaded, true)
         && let Some(fev) = mixer.bank.project("audio_categories")
@@ -132,34 +127,24 @@ fn duck(
         );
     }
     let mode = mixer.mode;
-    for sound in ducking.0.update_ducking(mode, music.sounding_track(), volumes.music) {
+    let track = music.sounding_track(&mut mixer);
+    for sound in ducking.0.update_ducking(mode, track, volumes.music) {
         carry_out(&mut mixer, &listener, sound);
     }
-    for path in mixer.category_ducking.sounding() {
-        on.push((Source::Category(path.to_owned()), None));
-    }
-    for (v, event) in mixer.ducking_events() {
-        on.push((Source::Event(v), Some(event)));
-    }
-    for (source, event) in &on {
-        if ducking.0.is_playing(source) {
-            continue;
-        }
-        // Started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240).
-        let event = event.clone().or_else(|| match source {
-            Source::Category(path) => mixer.bank.event(path),
-            Source::Event(_) => None,
+    let categories = mixer
+        .category_ducking
+        .sounding()
+        .map(|p| (Source::Category(p.to_owned()), None));
+    let events = mixer
+        .ducking_events()
+        .into_iter()
+        .map(|(id, event)| (Source::Event(id), Some(event)));
+    mixer.ducks = ducking
+        .0
+        .step_sources(categories.chain(events), dt, |source, event| match source {
+            Source::Category(path) => mixer.bank.event(path).as_ref().map_or_else(Vec::new, orders),
+            Source::Event(_) => event.map_or_else(Vec::new, orders),
         });
-        // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
-        let count = ducking
-            .0
-            .start(source.clone(), || event.map_or_else(Vec::new, |e| orders(&e)));
-        if count != 0 {
-            debug!("ducking: {source:?} on, {count} orders");
-        }
-    }
-    let on: Vec<Source> = on.into_iter().map(|(s, _)| s).collect();
-    mixer.ducks = ducking.0.step(&on, dt);
     mixer.pitches.clone_from(&ducking.0.pitches);
 }
 

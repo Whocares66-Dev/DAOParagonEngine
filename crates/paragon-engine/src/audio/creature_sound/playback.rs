@@ -34,32 +34,33 @@ fn listener_distance(listener: &Listener, at: Vec3) -> f32 {
     if listener.placed { at.distance(listener.at) } else { 0.0 }
 }
 
-fn refuses_ambient_vo(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, what: &str, path: &str) -> bool {
-    if mixer.refuses_ambient_vo(event) {
-        debug!(
-            "sound: {what} {path} refused, {} ambient voices playing",
-            mixer.ambient_vo
-        );
-        true
-    } else {
-        false
-    }
-}
-
-/// Part of `SoundEventInstance::Resolve` (0x005BA530), every instance's, a sound object's (`CreateEventInstance`
-/// 0x007C23D0) as well: the event of `path` ([`crate::audio::soundbank::SoundBank::event`], its own or the VO template
-/// listing it), none for a `music` event outside the group `cutscene` (0x005BAC30) or an ambient VO beyond
-/// sound_settings row 1's limit (0x005BA66C).
+/// `SoundEventInstance::Resolve` (0x005BA530) for sound objects, one-shots and voice lines, including
+/// the voice preflight. The bank tries the path and core's voice templates. Core checks the resulting
+/// event's group (0x005BAC30) and the ambient VO limit for a line with its own event (0x005BA66C).
 pub fn resolve_event(mixer: &Mixer, path: &str, what: &str) -> Option<crate::audio::soundbank::EventRef> {
     let Some(event) = mixer.bank.event(path) else {
         debug!("sound: no event {path}");
         return None;
     };
+    event_allowed(mixer, &event, what).then_some(event)
+}
+
+/// Admission can change while a voice waits for its face. Recheck the live gates on the
+/// chosen event without resolving its project or template again.
+pub fn event_allowed(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, what: &str) -> bool {
+    let path = &event.asked;
     if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), &event.event().category) {
         debug!("sound: {what} {path} refused, a music event outside a cutscene");
-        return None;
+        return false;
     }
-    (!refuses_ambient_vo(mixer, &event, what, path)).then_some(event)
+    if mixer.refuses_ambient_vo(event) {
+        debug!(
+            "sound: {what} {path} refused, {} ambient voices playing",
+            mixer.ambient_vo
+        );
+        return false;
+    }
+    true
 }
 
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
@@ -177,29 +178,32 @@ fn play_parts(
     })
 }
 
-/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) as `Resolve`
+/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event (`<bank>/VO/<strref>_m`) as `Resolve`
 /// (0x005BA530) finds it, the line's own event or, for most lines, the template of its project that lists it
 /// (`SoundBank::event`), through the mixer, at `at` when the event is 3-D (VOconversation, VOambient and VOambient_ss:
 /// mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the event's own volume, category, fade-out and rolloff. The
 /// start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses a voice for its distance: the line is timed by
 /// its clip. None where there is no such event, the line is an ambient voice of its own event beyond the limit
 /// (0x005BA66C), or the mixer is off.
-pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3, reverb: &str) -> Option<Vec<VoiceId>> {
+pub fn start_voice(
+    mixer: &mut Mixer,
+    listener: &Listener,
+    event: Option<&crate::audio::soundbank::EventRef>,
+    at: Vec3,
+    reverb: &str,
+) -> Option<Vec<VoiceId>> {
     if mixer.off {
         return None;
     }
-    let event = mixer.bank.event(path)?;
-    if refuses_ambient_vo(mixer, &event, "voice", path) {
-        return None;
-    }
+    let event = event.filter(|e| event_allowed(mixer, e, "voice"))?;
     let spatial = event.event().mode & MODE_3D != 0;
     let distance = listener_distance(listener, at);
     let heard = spatial.then_some((at, 1.0));
     let started = play_parts(
         mixer,
-        &event,
+        event,
         &[("(distance)", distance)],
-        ("voice", path),
+        ("voice", &event.asked),
         heard,
         false,
         EventOwner::Caller,

@@ -26,7 +26,7 @@ fn a_frames_fade_ends_leave_the_survivors_in_their_order() {
     assert_eq!(listed(&w), made);
     for id in [900, 800] {
         let scene = &mut w.model_state_mut(id).unwrap().scene;
-        scene.shown = false;
+        scene.set_target(false);
         scene.alpha = 0.1;
     }
     tick_scene(&mut w, 0.1, 0.1);
@@ -187,4 +187,21 @@ fn ecs_proof_zero_alpha_still_owes_the_last_client_update() {
     assert_eq!(w.client_secs(c, 0.1), Some(0.1));
     tick_scene(&mut w, 0.01, 0.01);
     assert!(!w.visible_order().contains(&c));
+}
+
+/// UpdateFade (0x00695A90) returns before touching the camera's SetFade
+/// when state and target agree, even if the target changed twice this frame.
+#[test]
+fn a_settled_show_leaves_the_camera_fade_alone() {
+    let mut w = World::default();
+    let o = w.hero();
+    set_visibility_immediate(&mut w, o, true);
+    set_fade(&mut w, o, 0.25);
+    set_visibility_target(&mut w, o, false);
+    set_visibility_target(&mut w, o, true);
+    tick_scene(&mut w, 0.1, 0.1);
+    assert_eq!(scene_alpha(&w, o), 0.25);
+    set_visibility_target(&mut w, o, false);
+    tick_scene(&mut w, 0.1, 0.1);
+    assert!(scene_alpha(&w, o) < 0.25);
 }

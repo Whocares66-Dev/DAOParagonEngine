@@ -10,7 +10,9 @@ use paragon_core::{
     game::commands::{CommandData, Subaction},
     world::World,
 };
-use paragon_formats::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
+#[cfg(test)]
+use paragon_formats::save::DataArrays;
+use paragon_formats::save::{SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 
 /// The shim's record as core's.
 fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand {
@@ -93,7 +95,6 @@ pub fn commands_of(
 }
 
 fn subaction_to_saved(s: Subaction) -> SavedSubaction {
-    let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, s.data.flags());
     SavedSubaction {
         kind: s.kind,
         flag: s.flag,
@@ -102,10 +103,7 @@ fn subaction_to_saved(s: Subaction) -> SavedSubaction {
         last_ms: s.last_ms,
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
-        data: DataArrays {
-            bools,
-            ..saved_lists(s.data.into())
-        },
+        data: saved_lists(s.data.into()),
     }
 }
 
@@ -295,7 +293,11 @@ mod tests {
             };
             let sub = subaction_from_saved(&saved);
             assert_eq!(sub.data.flags(), flags, "read {kind:#x}");
-            assert_eq!(subaction_to_saved(sub).data.bools, expected, "write {kind:#x}");
+            assert_eq!(
+                subaction_to_saved(sub.for_save()).data.bools,
+                expected,
+                "write {kind:#x}"
+            );
         }
     }
 

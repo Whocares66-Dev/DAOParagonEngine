@@ -66,7 +66,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::GET_PARTY_LIST as usize] = Some(|f, m, _, _| f.get_party_list(m));
     t[n::DO_AUTO_SAVE as usize] = Some(|f, _, _, _| f.do_auto_save());
     t[n::GET_ATTACK_TARGET as usize] = Some(|f, m, _, _| f.get_attack_target(m));
-    t[n::SET_COMBAT_STATE as usize] = Some(|f, m, _, _| f.set_combat_state(m));
+    t[n::SET_COMBAT_STATE as usize] = Some(|f, m, command, _| f.set_behavior(m, command));
     t[n::GET_COMBAT_STATE as usize] = Some(full_handler!(get_creature_int));
     t[n::GET_GAME_MODE as usize] = Some(|f, m, _, _| f.get_game_mode(m));
     t[n::SET_GAME_MODE as usize] = Some(|f, m, _, _| f.set_game_mode(m));

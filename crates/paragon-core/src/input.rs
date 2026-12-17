@@ -29,6 +29,7 @@ pub struct InputState {
     pub modes: modes::InputModes,
     pub explore: explore::ExploreInput,
     pub aim: aim::CursorTarget,
+    pub idle_cursor: cursor::Idle,
 }
 
 impl crate::world::World {
@@ -54,6 +55,7 @@ impl Default for InputState {
             modes,
             explore: Default::default(),
             aim: Default::default(),
+            idle_cursor: Default::default(),
         }
     }
 }

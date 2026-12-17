@@ -144,6 +144,13 @@ impl PlayingRows {
         !(loops == Some(true) && self.previous == row && root == self.root)
     }
 
+    /// `AnimBase::ReapplyCurrentAnimation` (0x00A5FDA0): passing through row zero makes even a
+    /// looping clip start again on the model just released by a scene.
+    pub fn reapply(&mut self, current: i32, data: Option<&dyn Data>) {
+        self.play(MOVEMENT_TREE, data);
+        self.play(current, data);
+    }
+
     /// The next row set outright, as the movement controller sets the pause when it comes to rest
     /// (`MovementAnimController::EnterIdle` 0x00A6ABF0 stores 1 at +0x140, 0x00A6ACA8).
     pub fn set_next(&mut self, row: i32) {
@@ -164,6 +171,35 @@ impl PlayingRows {
         self.set_next(row);
         let loops = data.map(|data| body_animation_loops(data, None, row));
         self.record(row, data, loops)
+    }
+}
+
+/// Part of `CCCreature::BuildModel` (0x006BDC70): where the equipment change did not preserve the
+/// clip, the new model plays the next row. In either case reapply the top effect, if any.
+pub fn model_rebuilt(game: &mut crate::game::Game<'_>, object: u32, preserve: bool) {
+    if !preserve && let Some(rows) = game.world.playing_rows(object) {
+        let next = rows.next();
+        super::play::played(
+            game.world,
+            game.tables,
+            object,
+            next,
+            1.0,
+            super::play::BLEND_AT_ONCE,
+            true,
+        );
+    }
+    if let Some(row) = crate::game::effects::animation::replay_effect_animation(game.world, game.tables, object, false)
+    {
+        super::play::played(
+            game.world,
+            game.tables,
+            object,
+            row,
+            1.0,
+            super::play::BLEND_AT_ONCE,
+            true,
+        );
     }
 }
 

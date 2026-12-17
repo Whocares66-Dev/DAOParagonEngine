@@ -10,27 +10,11 @@ use crate::scripting::value::Value;
 use crate::world::placement;
 
 impl Functions<'_> {
-    // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
+    /// `ScriptCommand::ENABLEWEAPONTRAIL` (0x0065E420): pass the VM arguments to the creature's switch.
     pub(crate) fn enable_weapon_trail(&mut self, m: &mut Machine) -> Result<(), String> {
-        // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has
-        // an animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a
-        // first appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads
-        // it: `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons'
-        // trails at each run ([`TrailsEnabled`](crate::rendering::weapon_trail::TrailsEnabled)).
-        let o = m.pop_object()?;
+        let creature = m.pop_object()?;
         let on = m.pop_int()? != 0;
-        let data = self.game.tables;
-        if let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance)
-            && let Some(cd) = self.game.world.creature_mut(o)
-        {
-            let first = cd.first_appearance.unwrap_or(appearance);
-            let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
-            if has_base {
-                cd.weapon_trail = on;
-                let told = crate::rendering::weapon_trail::TrailsEnabled { creature: o, on };
-                self.game.world.tell(told);
-            }
-        }
+        crate::world::creature::appearance::enable_weapon_trail(self.game.world, self.game.tables, creature, on);
         Ok(())
     }
 
@@ -43,13 +27,8 @@ impl Functions<'_> {
         // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
         // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
         // 0x007F457A create it), and builds or removes the controller either way.
-        // The controller is computed from the creature's state (`has_controller`), so for a creature that has the
-        // variable the destroy (0x0069EDC0 at 0x0066C088) is the variable's write; the build
-        // (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x0066C06D) is asked only of a creature that had none
-        // before the write (`CMP [ESI+0x770], 0` at 0x0066C052), its snap where its gates now let it build one.
-        // Left: the destroy for a creature with no PHYSICS_DISABLED to write. The exe frees its capsule (+0x770) all
-        // the same, until the next build; `has_controller` keeps no capsule of its own to free and goes on answering
-        // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
+        // DestroyPhysicsController (0x0069EDC0 at 0x0066C088) releases the actual capsule independently
+        // of that write. Enabling only builds one when there was none before the write (0x0066C052).
         let (o, enable) = Self::pop_object_property_value(m, args)?;
         let enable = enable != 0;
         if !self.is_creature(o) {
@@ -64,7 +43,9 @@ impl Functions<'_> {
         {
             c.locals.ints.insert(PHYSICS_DISABLED.into(), i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
         }
-        if enable && !had {
+        if !enable {
+            self.game.world.destroy_physics_controller(o);
+        } else if !had {
             self.game.world.create_physics_controller(self.game.tables, o); // CALL 0x006B1ED0 at 0x0066C06D
         }
         // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).

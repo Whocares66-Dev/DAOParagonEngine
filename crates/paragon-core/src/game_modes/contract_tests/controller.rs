@@ -119,7 +119,7 @@ fn a_switch_gives_the_module_event_60_with_the_mode_entered_and_left() {
     let module = w.module();
     let (to, q) = w.next_given_to().expect("event 60");
     assert_eq!((to, q.event.kind), (module, GAMEMODE_CHANGE));
-    assert_eq!((q.event.target, q.event.creator), (module, module));
+    assert_eq!((q.event.target, q.event.creator), (OBJECT_INVALID, module));
     assert_eq!(q.event.data.objects(), [module]);
     assert_eq!(q.event.data.ints(), [10, 0]); // script.ldf GM_MOVIE, GM_EXPLORE
 }
@@ -543,7 +543,13 @@ struct Entered {
 /// When a mode is entered, the mode shall immediately ask the band pass and count one more entry for the idle cursor;
 /// a switch to no mode shall do neither. [GameMode::Enter 0x00694AE0: 0x00694B99, +0x74 at 0x00694BE0; 0x00641E50]
 #[test]
-fn each_enter_requests_the_band_pass_and_publishes_the_switch_for_the_rig_and_cursor() {
+fn each_enter_requests_the_band_pass_and_seeds_the_idle_cursor() {
+    struct Pointer;
+    impl FrameHost for Pointer {
+        fn cursor_position(&self, _: &World) -> (i32, i32) {
+            (10, 20)
+        }
+    }
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
@@ -568,8 +574,14 @@ fn each_enter_requests_the_band_pass_and_publishes_the_switch_for_the_rig_and_cu
         let mut w = world_in(start);
         w.forget_band_pass();
         act(&mut w);
-        let switch = w.update_game_mode(&mut NoHost);
-        // The rig and cursor consume the published switch, even on forced re-entry (0x00641E7E).
+        let switch = w.update_game_mode(&mut Pointer);
+        let cursor = w.input_mut().idle_cursor.step((10, 20), 0.01);
+        assert_eq!(
+            cursor,
+            Some(if enters { "hidden_cursor" } else { "standard" }),
+            "{case}"
+        );
+        // The rig consumes the published switch, even on forced re-entry (0x00641E7E).
         assert_eq!(
             switch.map(|s| (s.entered, s.left)),
             destination.map(|to| (to, start)),

@@ -13,6 +13,67 @@ use crate::math::Vec3;
 use crate::world::objects::scene;
 
 impl Casting {
+    pub(crate) fn weapon_mode(&self) -> i32 {
+        match self.stance {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        }
+    }
+
+    /// Restore the data shared by pending, conjure and cast without repeating the start's
+    /// availability checks, combat target write or AddEffect. Old saves and turns only
+    /// have the command's ability ID.
+    pub(crate) fn from_step(
+        game: &mut Game<'_>,
+        object: u32,
+        command: &CommandData,
+        data: &crate::game::data_arrays::DataArrays,
+    ) -> Option<Self> {
+        let ability = data.ints().get(1).copied().unwrap_or_else(|| command.int(0));
+        let mut row = ability::AbilityRow::read(game.tables, ability)?;
+        row.projectile = reach::ability_projectile(game, object, &row);
+        if let Some(&anim) = data.ints().get(5) {
+            row.conjure_anim = anim;
+        }
+        let target = data.objects().first().copied().unwrap_or_else(|| command.object(0));
+        let point = command.vectors.first().copied().unwrap_or_default();
+        let stance = match data.ints().get(6) {
+            Some(0) => None,
+            Some(2) => Some(false),
+            Some(_) => Some(true),
+            None => ability::ability_stance(game.world, game.tables, object, ability),
+        };
+        Some(Self {
+            command: command.id,
+            ability,
+            target,
+            point,
+            vector: data.vectors().first().copied().unwrap_or(point),
+            item: data.objects().get(1).copied().unwrap_or_else(|| command.object(1)),
+            reach: row.reach(game.tables),
+            melee: target != object && row.range == 0 && game.world.get(target).is_some(),
+            loop_anim: row.conjure_loop_anim(game.tables),
+            flight: ability::Flight::read(game.tables, row.projectile),
+            stance,
+            moves: ability::UseMoves {
+                approach: false,
+                turn: false,
+            },
+            conjure: data.ints().get(4).copied().unwrap_or(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND,
+            conjure_effect: data.ints().get(3).copied().unwrap_or(0),
+            conjure_speed: data.floats().first().copied().unwrap_or(1.0),
+            turning: data.is_flag_set(0),
+            aim_fire: false,
+            timeout: None,
+            phase: CastPhase::Approach,
+            load: None,
+            shot: None,
+            away: scene::away(game.world, object),
+            row,
+        })
+    }
+
     /// The use begun: the checks, then its state; or the command ended at once.
     pub fn begin(game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, command: &CommandData) -> Option<Self> {
         let now = host.now();
@@ -170,7 +231,7 @@ impl Casting {
         }
     }
 
-    /// The use's pending step (sub-action 50, `CSSubActionHandler::UseAbilityPending` 0x007A83F0), its one run:
+    /// `CSSubActionHandler::UseAbilityPending` (0x007A83F0), sub-action 50. Its one run sends
     /// COMMAND_PENDING on the caster's script with the stored target, dead or gone (no test of it: that is the
     /// approach's, CSSubActionHandler.cpp:2860-2895), a refusal failing with its answer; allowed, the progress record cleared
     /// and the aim steps asked where the row's rules column 0xD97C90C5 has bit 0 and the target is seen

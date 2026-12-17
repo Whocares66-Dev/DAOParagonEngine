@@ -40,5 +40,4 @@ pub use vec3::{NO_DIRECTION_SQUARED, NORMALIZE_MIN_LENGTH_SQUARED, Vec3};
 /// float widened) and the floats at 0x00B596B8, 0x00B59720, 0x00B59AB8 and 0x00B0D94C (negated at 0x00B0F380). Its
 /// readers cite their instructions (`IsRunSpeed`, `ComputePlayRate`, `FollowPath`, `Quaternion::FromTo` and
 /// `SlerpImpl`, `Animation::BlendLength`, the walk smoothing's legs, `IsSegmentClearOfCreatures`, `GetSafeLocation`).
-/// `f64` for now only because paragon-core, -audio and -pathfinding still read it as one; math reads it `as f32`.
-pub const TOLERANCE: f64 = 1e-6_f32 as f64;
+pub const TOLERANCE: f32 = 1e-6;

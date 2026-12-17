@@ -88,9 +88,8 @@ pub fn patches(pwk: &[u8]) -> paragon_assets::Result<Vec<WalkPatch>> {
 
 /// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
 pub fn base_type(install: &Index, appearance: i32) -> Option<i32> {
-    cell(install, appearance, "BaseType")?
-        .number()
-        .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
+    let data = crate::install_data::InstallData::new(install, None);
+    paragon_core::world::objects::placeable::base_type_of(None, &data, || appearance)
 }
 
 /// The groups mask a placeable type's model's physics object answers as `CCPlaceable::AddToScene` (0x0074F7A0) takes it

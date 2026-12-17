@@ -26,11 +26,10 @@
 //! frozen from its `AddParticipant` (the owner and the party's leader as the start line plays, `PlayStartLine`
 //! 0x007F2370; every line's speaker, `PlayLine` 0x007F1EF0; a no-cut line's speaker and camera partner, `ShowLine`
 //! 0x0068E250; a line cut's actors) until its record is erased (`RemoveMarked`, `RemoveParticipant`) or the
-//! conversation ends. A release leaves it listed, so frozen. [`admit`] and [`erase`] keep `World::frozen` to the list;
+//! conversation ends. A release leaves it listed, so frozen. [`Participants::add_participant`] and [`erase`] keep `World::frozen` to the list;
 //! nothing else puts a participant in or takes it out.
 //!
-//! This file is the list and its rules, with no world in it: each call answers the creatures whose binding or release
-//! is due, for the caller to do (`bind_effects`, `release_effects`).
+//! The list answers the creatures whose binding or release is due, for the caller to do (`bind_effects`, `release_effects`).
 
 use super::Scripts;
 use super::ambient::BarkClear;
@@ -78,27 +77,34 @@ impl Participants {
         self.0.iter_mut().find(|p| p.id == id)
     }
 
-    /// `AddParticipant` (0x007F19E0).
-    pub fn add_participant(&mut self, id: u32) {
-        match self.find(id) {
-            Some(p) => p.marked = false,
-            None => self.0.push(Participant {
+    /// `AddParticipant` (0x007F19E0) reuses an existing record and clears its removal mark.
+    /// Only the active dialogue supplies a world to freeze. A cut binding freezes in bind_effects.
+    pub fn add_participant(&mut self, id: u32, freeze_in: Option<&mut World>) -> usize {
+        let index = if let Some(index) = self.0.iter().position(|p| p.id == id) {
+            self.0[index].marked = false;
+            index
+        } else {
+            self.0.push(Participant {
                 id,
                 bound: false,
                 marked: false,
                 ambient: -1,
                 pose: PoseRecord::default(),
-            }),
+            });
+            self.0.len() - 1
+        };
+        if let Some(world) = freeze_in {
+            world.insert_frozen(id);
         }
+        index
     }
 
     /// `BindParticipant` (0x007F1E90): whether the creature is to be bound now, which is on its first bind only. That
     /// bind starts the record's ambient pattern afresh (+0x10 = -1 at 0x007F1ED3); a record already bound keeps its
     /// own.
     pub fn bind_participant(&mut self, id: u32) -> bool {
-        self.add_participant(id);
-        let Some(p) = self.find(id) else { return false };
-        p.marked = false;
+        let index = self.add_participant(id, None);
+        let p = &mut self.0[index];
         if p.bound {
             return false;
         }
@@ -195,12 +201,6 @@ pub struct Released {
     pub ambient: i32,
 }
 
-/// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
-pub fn admit(world: &mut World, list: &mut Participants, id: u32) {
-    list.add_participant(id);
-    world.insert_frozen(id);
-}
-
 /// Records erased from the list: no longer participants, so no longer frozen.
 pub fn erase(world: &mut World, erased: &[u32]) {
     for &id in erased {
@@ -272,6 +272,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD),
         // so its `IsMoving` (0x00A630E0) answers false until the release.
         world.set_movement_enabled(object, false);
+        world.destroy_physics_controller(object); // 0x007F25EE
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither
     // class has none.

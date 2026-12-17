@@ -15,7 +15,7 @@
 //! rotated vector's z, the partner's for a horizontal one. The host passes the partner's +0x130 as it holds it
 //! (`Place::orientation`).
 
-use super::{CommandData, INTERACT, SUCCESSFUL, Subaction};
+use super::{CommandData, INTERACT, SUCCESSFUL};
 use crate::ai::movement;
 use crate::game::combat::attack::reach;
 use crate::game::combat::perception;
@@ -176,17 +176,7 @@ pub struct PhaseClips {
     pub partner: Option<PhaseClip>,
 }
 
-/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) at 0x007A6EE2: the partner (object 0) looked up each step;
-/// gone, the command fails with TARGET_DESTROYED (0x007A6EED), else whether it is a creature (its slot +0x10,
-/// 0x007A6F08).
-pub(crate) fn interact_with_object_partner(world: &World, partner: u32) -> Result<bool, i32> {
-    world
-        .get(partner)
-        .map(|p| p.kind == ObjectType::Creature)
-        .ok_or(crate::game::combat::attack::TARGET_DESTROYED)
-}
-
-/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) from 0x007A709D: the clips a phase plays. The actor's row is
+/// The clips a phase plays from 0x007A709D. The actor's row is
 /// its side's cell (0x007A70C0; 0 fails the command with INVALID_DATA, 0x007A70D0). With a creature partner, both plays
 /// happen only when the actor is not already playing that row (`GetPlayingAnimation`, 0x007A7198). In that case the
 /// actor's side is the initiator flag (flag 2, 0x007A71B0), and the partner plays the other side's cell of the same row
@@ -203,15 +193,12 @@ pub(crate) fn interact_with_object_clips(
     playing: i32,
 ) -> Result<PhaseClips, i32> {
     let table = table_of(partner_is_creature);
-    let row = clip_of(data, table, first_side(initiator, partner_is_creature), phase, id, pose);
+    let side = first_side(initiator, partner_is_creature);
+    let row = clip_of(data, table, side, phase, id, pose);
     if row == 0 {
         return Err(super::INVALID_DATA);
     }
-    let (plays, side) = if partner_is_creature {
-        (playing != row, initiator)
-    } else {
-        (true, true)
-    };
+    let plays = !partner_is_creature || playing != row;
     let own = plays.then_some(PhaseClip {
         row,
         placed: side && phase == ENTER,
@@ -232,7 +219,7 @@ pub(crate) fn interact_with_object_clips(
 pub enum Step {
     /// The phase playing is not over.
     Wait,
-    /// Play this phase's clip (the host times it: [`phase_seconds`]).
+    /// Play this phase’s clip for the duration determined by the interaction step.
     Play(u8),
     /// End the command with this status (1, or 2 for COMMAND_LOOPING).
     End(i32),
@@ -293,16 +280,6 @@ impl Interaction {
             POSE | EXIT => Step::End(super::SUCCESSFUL),
             _ => Step::End(super::INVALID_DATA),
         }
-    }
-}
-
-/// A phase's time: a looping clip's length times the loops, else the clip's step length; never below 0 (a negative
-/// loops count gives a negative time, which the sub-action's RemainingMs reports as 0).
-pub(crate) fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -> f32 {
-    if looping {
-        (length * loops as f32).max(0.0)
-    } else {
-        step_length.max(0.0)
     }
 }
 
@@ -389,11 +366,6 @@ impl Interacting {
             sequence: Interaction::default(),
             ends: 0.0,
         }
-    }
-
-    /// The data a save writes: object 0 the partner. Its phases begin again at a load.
-    pub(crate) fn write(&self, record: &mut Subaction) {
-        record.data.set_objects(vec![self.partner]);
     }
 }
 

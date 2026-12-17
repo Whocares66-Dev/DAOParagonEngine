@@ -65,7 +65,10 @@ fn the_installs_plots_read() {
         };
         for p in &plots {
             flags += p.flags.len();
-            if with_defined.is_none() && p.flags.len() > 3 && p.flags.iter().any(|f: &Flag| f.id.unwrap_or(0) >= FIRST_DEFINED) {
+            if with_defined.is_none()
+                && p.flags.len() > 3
+                && p.flags.iter().any(|f: &Flag| f.id.unwrap_or(0) >= FIRST_DEFINED)
+            {
                 with_defined = Some(name.clone());
             }
             if !name.to_ascii_lowercase().starts_with("plt_") {

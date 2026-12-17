@@ -737,7 +737,7 @@ pub struct Reach(pub ShadowReach);
 /// expanding smoothly when zoomed out into tactical view (`blend > SPLIT_BLEND_FROM`) and honoring
 /// any larger cutscene range override `override_far`.
 pub(crate) fn cascade_bounds_for(base_bounds: [f32; 3], blend: f32, override_far: f32) -> [f32; 3] {
-    let from = SPLIT_BLEND_FROM as f32;
+    let from = SPLIT_BLEND_FROM;
     let shift = if blend > from {
         ((blend - from) / (1.0 - from)).clamp(0.0, 1.0) * TACTICAL_SHIFT_MAX
     } else {

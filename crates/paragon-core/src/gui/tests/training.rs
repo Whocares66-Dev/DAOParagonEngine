@@ -166,6 +166,23 @@ fn set_training_mode_0x00692e90_a_session_begun_pauses_in_explore_or_combat() {
     assert_eq!(world.paused(), before, "the GUI mode's pause is not touched");
 }
 
+/// The VM call changes the input gate before returning, even if the session ends in the same frame.
+#[test]
+fn training_input_follows_each_script_call() {
+    use crate::input::tables::Group::TrainingTutorialMode;
+    for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui] {
+        let mut world = training_world();
+        world.ask_and_take(mode, true);
+        set_training(&mut world, 3, None);
+        assert_eq!(
+            world.input().modes.is_pushed(TrainingTutorialMode),
+            mode.is_explore_or_combat()
+        );
+        set_training(&mut world, 0, None);
+        assert!(!world.input().modes.is_pushed(TrainingTutorialMode));
+    }
+}
+
 /// Scripts that answer genev_tutorial with one that prints its event's type and int 0.
 struct TutorialScript;
 

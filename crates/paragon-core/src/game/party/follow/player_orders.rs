@@ -186,12 +186,8 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool) {
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
     // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances, z counted as 0), else
-    // none's. Each difference is single precision (`SUBPS`), its squares summed on the x87 stack and the sum stored as
-    // a float (0x00638B80, 0x00638BC1) before the compare, as `distance_2d` takes its sum.
-    let ground_off = |at: Vec3| {
-        let (dx, dy) = (f64::from(at.x - point.x), f64::from(at.y - point.y));
-        (dx * dx + dy * dy) as f32
-    };
+    // none's.
+    let ground_off = |at: Vec3| (at - point).xy().length_squared();
     let leader_off = ground_off(from);
     let last_off = movers
         .last()

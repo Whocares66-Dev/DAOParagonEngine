@@ -15,15 +15,10 @@ const STOP_TRAVEL_FLOOR: f32 = 0.25;
 /// [`STOP_TRAVEL_FLOOR`]) of the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
 /// (0x00A69BA0, argument
 /// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y
-/// then z on the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
+/// then z at the x87's 24-bit precision (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
 /// the quarter is taken.
 pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
-    end.map_or(0.0, |end| {
-        let (x, y, z) = (f64::from(end.x), f64::from(end.y), f64::from(end.z));
-        let squared = (x * x + y * y + z * z) as f32;
-        let length = f64::from(squared).sqrt() as f32;
-        STOP_TRAVEL_FLOOR * length
-    })
+    end.map_or(0.0, |end| STOP_TRAVEL_FLOOR * end.length())
 }
 
 /// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN

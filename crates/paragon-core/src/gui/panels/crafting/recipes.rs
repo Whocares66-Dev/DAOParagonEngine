@@ -132,7 +132,7 @@ pub fn recipe_types(data: Option<&dyn Data>, recipes: &[RecipeView]) -> std::col
 /// already returned without the `Inventory` (0x00727738 in OnShow, 0x0072646A in CraftItemMessage), and an `Inventory`
 /// always holds its backpack: the craft reads it unchecked (0x0073FF6C). The return value is read by neither caller
 /// (0x00727B9E, 0x0072651D).
-fn handle_message_count_ingredients_message(world: &World, data: &dyn Data, recipes: &mut [RecipeView]) {
+pub fn handle_message_count_ingredients_message(world: &World, data: &dyn Data, recipes: &mut [RecipeView]) {
     for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
         i.have = crate::game::crafting::backpack_count(world, data, &i.tag);
     }

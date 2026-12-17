@@ -363,10 +363,7 @@ fn update_view_switch_0x0076fbf0_the_setting_and_the_flag_by_case() {
 /// pitch already kept is not overwritten.
 #[test]
 fn update_view_switch_keeps_the_pitch_in_degrees_only_once() {
-    for (name, kept, want) in [
-        ("none kept", None, 1.0 * DEGREES_PER_RADIAN as f32),
-        ("one kept", Some(30.0), 30.0),
-    ] {
+    for (name, kept, want) in [("none kept", None, DEGREES_PER_RADIAN), ("one kept", Some(30.0), 30.0)] {
         let mut c = CameraController {
             setting: 0.3,
             tactical: false,

@@ -377,7 +377,16 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         )
     };
     #[rustfmt::skip]
-    let cases = [("the table's 220", 7, 220, None, 220), ("the low byte of 0x1FF", 7, 0x1FF, None, 0xFF), ("the low byte of 0x105", 7, 0x105, None, 5), ("-1 is 255", 7, -1, None, 255), ("no row for the appearance", 8, 220, None, 0), ("the host's byte first", 7, 220, Some(1), 1)];
+    let cases = [
+        ("the table's 220", 7, 220, None, 220),
+        ("the low byte of 0x1FF", 7, 0x1FF, None, 0xFF),
+        ("the low byte of 0x105", 7, 0x105, None, 5),
+        ("-1 is 255", 7, -1, None, 255),
+        ("no row for the appearance", 8, 220, None, 0),
+        ("the host's byte first", 7, 220, Some(1), 1),
+        ("a non-door sight blocker", 7, 0x108, None, 8),
+        ("loaded non-blocker", 7, 1, Some(2), 2),
+    ];
     for (case, appearance, cell, byte, answer) in cases {
         let (mut w, p) = made_of(appearance);
         if let Some(b) = byte
@@ -386,6 +395,19 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
             h.base_type = Some(b);
         }
         assert_eq!(ask(&mut w, &base(cell), p), [Value::Int(answer)], "{case}");
+        w.activity_mut(p).unwrap().active = true;
+        let (shapes, blocks) = crate::world::objects::placeables::collision_for(
+            w.activity(p).unwrap(),
+            w.placeable(p),
+            w.model_state(p).unwrap(),
+            &base(cell),
+        );
+        assert_eq!(blocks, matches!(answer, 1 | 8), "sight, {case}");
+        assert_eq!(
+            matches!(shapes, crate::world::objects::placeables::Shapes::Door { .. }),
+            answer == 1,
+            "door mask, {case}"
+        );
     }
     let (mut w, p) = made_of(7);
     assert_eq!(

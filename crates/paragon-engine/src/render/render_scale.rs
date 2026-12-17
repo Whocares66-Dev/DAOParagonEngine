@@ -64,15 +64,15 @@ impl RenderResolution {
         (w, h)
     }
 
-    /// Maps a point in primary-window physical pixels into effective render physical pixels.
+    /// Maps window pixels to render pixels. Ruffle's cursor interface uses doubles at both boundaries.
     pub fn window_to_render_pos(&self, window: &Window, pos: (f64, f64)) -> (f64, f64) {
         let eff = self.effective_size(window);
         let [x, y] = window_to_render_point(
-            [pos.0, pos.1],
+            [pos.0 as f32, pos.1 as f32],
             [window.physical_width(), window.physical_height()],
             [eff.0, eff.1],
         );
-        (x, y)
+        (f64::from(x), f64::from(y))
     }
 }
 

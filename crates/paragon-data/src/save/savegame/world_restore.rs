@@ -14,6 +14,7 @@ use paragon_core::world::{World, game::Data};
 use paragon_formats::save::{Save, SavedCreature, SavedParty};
 use party::{make_party, read_party, restore_map_settings};
 
+pub use super::saved_objects::CreatureLoad;
 #[cfg(test)]
 pub(crate) use events::restore_events;
 pub use events::saved_events;
@@ -44,11 +45,10 @@ pub fn restore_world(
     // Step 8, `CCModule::Load` (0x00605430, CALL at 0x006C7B83): MODULE_LOAD queued before the save's read
     // (`ReadFromSave` 0x005FF8B0), MODULE_GETCHARSTAGE run at once after it (`RunEventScripts` 0x005FEB00 at
     // 0x0060576E), then the stage's default names.
-    let stage = paragon_core::world::area::send_module_events(world, true);
-    read_module_state(world, data, save);
-    let module = world.module();
-    run(world, &mut |f| f.run_event_script(module, stage.clone()));
-    paragon_core::world::area::default_char_stage_names(world);
+    paragon_core::world::area::send_module_events(world, true, |world, module, stage| {
+        read_module_state(world, data, save);
+        run(world, &mut |f| f.run_event_script(module, stage.clone()));
+    });
     make_party(world, save);
     // Step 0xB, `CCPlayer::LoadFromSavegame` (0x0069DBB0): the hero made under its saved id from its record's template
     // (`CreateHero` 0x0069D910: default_player only with no record), the record laid over it; a template that cannot be
@@ -59,20 +59,21 @@ pub fn restore_world(
     );
     let old = world.hero();
     world.destroy(old);
-    paragon_core::game::party::player::create_hero(world, |world, hero| {
-        world.rekey(hero, hero_rec.id.unwrap_or(0));
-        let hero = world.hero();
-        if !crate::save::campaign::hero_template_script(world, install, hero, &template, data) {
+    restore_map_settings(world.interface_mut(), save);
+    let made = paragon_core::game::party::player::create_hero_as(world, hero_rec.id, |world, hero| {
+        let mut game = paragon_core::game::Game::bare(world);
+        game.tables = data;
+        if !crate::save::campaign::read_hero_template(&mut game, install, hero, &template) {
             return false;
         }
-        run(world, &mut |f| restore_hero(f, hero, hero_rec));
+        run(world, &mut |f| restore_hero(f, hero, hero_rec, CreatureLoad::SavedGame));
         true
     });
-    restore_map_settings(world.interface_mut(), save);
     // The rest of step 0xB (`CCPlayer::LoadFromSavegame` 0x0069DBB0): the hero's entry events, queued before the party
     // is read; a hero that is not the party's fails the load (`FailLoad(0x23)`).
-    if !paragon_core::game::party::player::load_from_savegame(world) {
+    if made != Some(world.hero()) || !paragon_core::game::party::player::load_from_savegame(world) {
         world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+        return;
     }
 
     // Step 0x10: the party's pool, plots, backpack, lines seen and settings.

@@ -63,7 +63,7 @@ pub struct EventData {
     /// save's script-event record (SCE1) that `CCCreature::EventHandler` (0x006A25C0) places a creature by
     /// (`World::restore_location_event`), which keeps its data. None for a script event (handler id 10). It runs no
     /// script, but for 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's
-    /// event type and which runs the script its string 0 names ([`super::event_handler_runs_named_script`]).
+    /// event type and which runs the script its string 0 names ([`super::deliver`]).
     pub plain: Option<i32>,
 }
 
@@ -74,6 +74,16 @@ impl EventData {
             creator: OBJECT_INVALID,
             target: OBJECT_INVALID,
             ..Self::default()
+        }
+    }
+
+    /// A script event whose raiser sets only its type and creator. The delivery address belongs to
+    /// CAIEvent, separate from CScriptEvent's target (0x0069BAC0). Only CCObject fills an unset target
+    /// when the script runs (0x006985F0), so it stays invalid on the queue and for module scripts.
+    pub(crate) fn from_creator(kind: i32, creator: u32) -> Self {
+        Self {
+            creator,
+            ..Self::new(kind)
         }
     }
 

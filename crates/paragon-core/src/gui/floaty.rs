@@ -297,11 +297,6 @@ impl FloatyLayer {
             _ => {}
         }
     }
-
-    /// The owners with a stats floaty, whose names the frame reads before the pass (0x00764E81).
-    pub fn stats_owners(&self) -> impl Iterator<Item = u32> + '_ {
-        self.stats.keys().copied()
-    }
 }
 
 #[cfg(test)]

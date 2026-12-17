@@ -221,6 +221,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
 /// 0x007FEE81, 0x007FEEB9]
 #[test]
 fn the_portrait_saved_writes_its_seven_values_as_held() {
+    use paragon_formats::save::SavedPortrait;
     struct Case<'a> {
         case: &'a str,
         mine: PortraitRecord,
@@ -245,13 +246,33 @@ fn the_portrait_saved_writes_its_seven_values_as_held() {
         row("values out of range", wide, PortraitRecord::default()),
         row("zeros over an old portrait", PortraitRecord::default(), DISTINCT),
     ];
+    let fields = |r: PortraitRecord| SavedPortrait {
+        pitch: Some(r.pitch),
+        yaw: Some(r.yaw),
+        distance: Some(r.distance),
+        position_h: Some(r.move_h),
+        position_v: Some(r.move_v),
+        tint: Some(r.background),
+        expression: Some(r.expression),
+    };
     for Case { case, mine, before } in cases {
-        let mut saved = before;
+        let mut saved = fields(before);
         assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)), "{case}");
-        assert_eq!(saved, mine, "{case}");
-        assert_eq!(saved.to_list(), mine.to_list(), "{case}");
+        assert_eq!(saved, fields(mine), "{case}");
     }
-    let mut absent: Option<PortraitRecord> = None;
+    let mut partial = SavedPortrait {
+        distance: Some(1.0),
+        ..Default::default()
+    };
+    assert!(DISTINCT.save_portrait_settings_to_player_char(Some(&mut partial)));
+    assert_eq!(
+        partial,
+        SavedPortrait {
+            distance: Some(DISTINCT.distance),
+            ..Default::default()
+        }
+    );
+    let mut absent: Option<SavedPortrait> = None;
     assert!(
         !DISTINCT.save_portrait_settings_to_player_char(absent.as_mut()),
         "no record"
@@ -279,7 +300,7 @@ fn the_portrait_saved_writes_its_seven_values_as_held() {
 #[test]
 fn the_portrait_background_is_written_into_the_heros_record_as_given() {
     let mut w = world();
-    let hero = w.create_hero();
+    let hero = w.create_hero(None);
     let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
     let background = |w: &World, c: u32| w.creature_data(c).portrait_background;
     assert_eq!(background(&w, hero), None, "none before");

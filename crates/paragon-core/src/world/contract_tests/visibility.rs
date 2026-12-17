@@ -58,7 +58,7 @@ struct Step {
 }
 
 /// At each client update while an object's alpha is off its target, the object shall move it toward it by the frame's
-/// whole ms over 500, rounded to a float once and held to 0..1. [`CCObject::UpdateFade` 0x00695A90: `GetAppliedFade`
+/// whole ms over 500, the step and sum each rounded to a float and held to 0..1. [`CCObject::UpdateFade` 0x00695A90: `GetAppliedFade`
 /// 0x00695AA9, 0x00695AFD-0x00695B1C up, 0x00695B8B-0x00695BAE down, 0x00695BB2-0x00695BD7 held;
 /// `EC::ITimer::GetDeltaMilliseconds` 0x004CB240]
 #[test]
@@ -86,29 +86,19 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
         fade_frame_of(&mut w, row.frame, row.frame);
         assert_eq!(alpha(&w, p), row.after, "{}", row.name);
     }
-    // Every millisecond count rounds the double difference once, not a sum of floats.
+    // The 24-bit x87 (0x00865D67) rounds the step before subtracting it from the previous alpha.
     for ms in 1..=300 {
         let (mut w, p) = fading_world();
         show(&mut w, p, false);
         fade_frame(&mut w, 100);
         fade_frame(&mut w, ms);
-        // The first step stored 0.8 as a float. Measure the remaining time in ms before
-        // converting back to alpha, so a premature float rounding of ms/500 is detectable.
-        let remaining = f64::from(0.8_f32) * FADE_MS - f64::from(ms);
-        assert_eq!(alpha(&w, p), (remaining / FADE_MS) as f32, "{ms} ms");
+        assert_eq!(alpha(&w, p), 0.8 - ms as f32 / FADE_MS, "{ms} ms");
     }
-    // The milliseconds are the seconds times the double 1000 truncated, not the float product: the largest float under
-    // a whole millisecond's seconds moves by the millisecond before.
-    for ms in 1..200u32 {
-        let mut x = (f64::from(ms) / 1000.0) as f32;
-        while f64::from(x) * 1000.0 >= f64::from(ms) {
-            x = f32::from_bits(x.to_bits() - 1);
-        }
-        let (mut w, p) = fading_world();
-        show(&mut w, p, false);
-        fade_frame_of(&mut w, x, x);
-        assert_eq!(alpha(&w, p), (501 - ms) as f32 / 500.0, "{x:e}");
-    }
+    // A 24-bit product at 0x004CB243 is 33 ms for this frame (0x00865D67).
+    let (mut w, p) = fading_world();
+    show(&mut w, p, false);
+    fade_frame_of(&mut w, 0.033, 0.033);
+    assert_eq!(alpha(&w, p), 0.934);
 }
 
 /// When an object is shown and is not on the client master's list, the client master shall immediately append it at the
@@ -279,6 +269,23 @@ fn changing_the_fade_target_does_not_relist_an_object() {
     assert!(!client_listed(&w, p));
     fade_frame(&mut w, 50);
     assert_eq!(alpha(&w, p), 0.0);
+    assert!(!shown(&w, p));
+    show(&mut w, p, true);
+    assert!(client_listed(&w, p));
+    fade_frame(&mut w, 50);
+    assert_eq!(alpha(&w, p), 0.1);
+}
+
+#[test]
+fn an_immediate_fade_does_not_preempt_the_next_set_visible() {
+    let (mut w, p) = fading_world();
+    show(&mut w, p, false);
+    fade_frame(&mut w, 600);
+    fade_frame(&mut w, 0);
+    shown_at_once(&mut w, p, true);
+    assert!(!shown(&w, p) && !client_listed(&w, p));
+    show(&mut w, p, true);
+    assert!(shown(&w, p) && client_listed(&w, p));
 }
 
 /// `SetVisibilityImmediate` (0x00695C20) changes the fade only. Removal and scene

@@ -22,15 +22,10 @@ fn one_name_is_read_for_a_duck_a_pause_and_a_music_order_alike() {
 /// ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, a row each:
 /// - from the start at 0 to the target at 1, either way round;
 /// - the blend is cut toward zero (_ftol2_sse), never rounded to the nearest;
-/// - the target is taken as the integer it is (0x005BFC12): from 0 toward 2^24 + 1 by just under 2^-24 the blend is
-///   1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0;
-/// - the blend is worked at double precision and rounded to a float once (0x005BFC24): 1 + 25165824 * (2/3 as a
-///   float) is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept
-///   at 16777216;
-/// - the start is rounded to a float before the blend (0x005BFC04): 2^24 + 1 enters as 2^24, even at progress 0.
+/// - the endpoints and each arithmetic result use the game thread's 24-bit precision.
 #[test]
 fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
-    let just_under = ((1u32 << 24) - 1) as f64 / (1u64 << 48) as f64;
+    let just_under = ((1u32 << 24) - 1) as f32 / (1u64 << 48) as f32;
     for (start, target, progress, want) in [
         (100, 200, 0.0, 100),
         (100, 200, 1.0, 200),
@@ -41,8 +36,8 @@ fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
         (0, -11, 0.5, -5),
         (0, 10, 0.99, 9),
         (0, -10, 0.99, -9),
-        (0, (1 << 24) + 1, just_under, 1),
-        (1, 1 + 3 * (1 << 23), f64::from(2.0f32 / 3.0), 16_777_218),
+        (0, (1 << 24) + 1, just_under, 0),
+        (1, 1 + 3 * (1 << 23), 2.0 / 3.0, 16_777_216),
         ((1 << 24) + 1, (1 << 24) + 1, 0.0, 1 << 24),
     ] {
         assert_eq!(blend_int(start, target, progress), want, "{start} {target} {progress}");

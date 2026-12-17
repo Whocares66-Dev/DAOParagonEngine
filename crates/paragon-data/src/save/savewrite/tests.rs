@@ -1,5 +1,5 @@
 use super::slot::next_slot;
-use super::{Made, Target, make_new_hero_folder_name, quirks, write_slot};
+use super::{Made, Target, new_hero_folder, quirks, write_slot};
 use paragon_formats::save::{Meta, Save, SavedCreature};
 use std::path::{Path, PathBuf};
 
@@ -239,18 +239,15 @@ fn save_game_write_0x00646280_copies_the_heros_picture_into_the_slot_over_an_old
 fn make_new_hero_folder_name_counts_up_past_a_character_that_has_saves() {
     let dir = std::env::temp_dir().join(format!("paragon-hero-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria");
+    let name = |hero: &str| new_hero_folder(&dir, hero)();
+    assert_eq!(name("Ana Maria"), "AnaMaria");
     std::fs::create_dir_all(dir.join("AnaMaria").join("Saves")).unwrap();
-    assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria1");
+    assert_eq!(name("Ana Maria"), "AnaMaria1");
     std::fs::create_dir_all(dir.join("AnaMaria1")).unwrap();
-    assert_eq!(
-        make_new_hero_folder_name(&dir, "Ana Maria"),
-        "AnaMaria1",
-        "no Saves, no .gff: free"
-    );
+    assert_eq!(name("Ana Maria"), "AnaMaria1", "no Saves, no .gff: free");
     std::fs::write(dir.join("AnaMaria1").join("x.gff"), b"").unwrap();
-    assert_eq!(make_new_hero_folder_name(&dir, "Ana Maria"), "AnaMaria2");
-    assert_eq!(make_new_hero_folder_name(&dir, "!!"), "Hero");
+    assert_eq!(name("Ana Maria"), "AnaMaria2");
+    assert_eq!(name("!!"), "Hero");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -753,7 +750,7 @@ fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// When a character's slot folder holds no save (none, or an empty `.das` first), its number shall be free for the next
+/// When a character's slot folder is empty, its number shall be free for the next
 /// manual save in Paragon's own characters folder; where every folder counts (a collection Paragon only adds to, A34)
 /// it stays taken. [`SaveLoadProxy::GatherSaves` 0x006D0A50 counts a folder only with a nonempty first `*.das`,
 /// 0x006D0D1B, 0x006D0D25]
@@ -765,4 +762,24 @@ fn audit_save_empty_slot_does_not_reserve_a_number() {
     std::fs::write(dir.join("Slot_2").join("a.das"), b"").unwrap();
     assert_eq!(next_slot(&dir, false), "Slot_1");
     assert_eq!(next_slot(&dir, true), "Slot_3");
+}
+
+#[test]
+fn an_empty_first_das_cannot_authorize_replacing_the_rest_of_a_slot() {
+    let dir = scratch("empty-first-das");
+    let saves = dir.join("TestHero/Saves");
+    let original = saves.join("slot_1");
+    std::fs::create_dir_all(&original).unwrap();
+    std::fs::write(original.join("a.das"), []).unwrap();
+    std::fs::write(original.join("b.das"), b"keep-me").unwrap();
+    std::fs::create_dir_all(saves.join("Slot_2")).unwrap();
+    let target = Target {
+        characters: Some(&dir),
+        hero_folder: Some("TestHero"),
+        ..Target::default()
+    };
+    let made = write_slot(hero_save(), None, None, "New", &|_| false, Meta::default(), &target).unwrap();
+    assert_eq!(made.slot, "Slot_2");
+    assert_eq!(std::fs::read(original.join("b.das")).unwrap(), b"keep-me");
+    let _ = std::fs::remove_dir_all(dir);
 }

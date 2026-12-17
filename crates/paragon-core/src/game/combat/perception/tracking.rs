@@ -41,7 +41,7 @@ pub struct Survival {
     /// The Level a Trackable creature tracked has at most (+0x428: the best level plus survival.gda's `DetectLevel`);
     /// -1 with no Survival.
     pub detect: i32,
-    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100 in double, stored as a float); 0
+    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100); 0
     /// for none.
     pub range: f32,
     /// Sense Darkspawn (flag 0x20, kept by the packing's `and 0xE0`), and Survival 4's flag 0x10 (APPEAR every update):
@@ -110,9 +110,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
             Some((_, detect, _)) if rank > 0 => detect.saturating_add(max_level),
             _ => -1,
         },
-        range: cells.map_or(0.0, |(percent, ..)| {
-            (f64::from(percent) * f64::from(primary) / PERCENT) as f32
-        }),
+        range: cells.map_or(0.0, |(percent, ..)| percent as f32 * primary / PERCENT),
         darkspawn,
         appear_every_update: rank > 0 && cells.is_some_and(|(.., stealth)| stealth),
     };
@@ -120,7 +118,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
 
 /// What survival.gda's `Range` is a percentage of: the double 100.0 at 0x00AED110 the product is divided by
 /// (0x00632230).
-const PERCENT: f64 = 100.0;
+const PERCENT: f32 = 100.0;
 
 /// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored and the
 /// creatures tracked that the leader does not perceive. One resource of the Bevy world under [`World`], which the rules reach through

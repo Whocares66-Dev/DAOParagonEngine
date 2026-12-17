@@ -143,15 +143,13 @@ impl ShadowMaps {
         self.reaches_of.and_then(reaches_of_level).unwrap_or(CREATED_REACHES)
     }
 
-    /// `CClientOptions::ApplyChangedOptions` (0x005E1370): the shadows option first (0x005E18BB), then the level
+    /// Part of `CClientOptions::ApplyChangedOptions` (0x005E1370): the shadows option first (0x005E18BB), then the level
     /// (0x005E1B77), each where it differs from the value last applied.
-    pub fn apply_changed_options(&mut self, options: &impl ShadowOptions) {
-        let shadows = shadows_option_of(options);
+    pub fn sync_settings(&mut self, shadows: bool, detail: i32) {
         if shadows != self.applied_shadows {
             self.applied_shadows = shadows;
             self.set_enabled(shadows);
         }
-        let detail = graphics_detail_of(options);
         if detail != self.applied_detail {
             self.applied_detail = detail;
             self.set_graphics_detail_level(detail);

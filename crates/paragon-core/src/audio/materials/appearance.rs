@@ -41,6 +41,15 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
     item_variations::sound_mat_type(data, sheet, i32::from(variation))
 }
 
+fn sound_label(text: String) -> String {
+    super::trim_owned(text, |c| crate::SPACE_AND_TAB.contains(&c)).unwrap_or_default()
+}
+
+/// The size label at +0x934. Vegetation needs this one column even for an equipped creature.
+pub(in crate::audio) fn sound_size(data: &dyn Data, appearance: i32) -> String {
+    sound_label(apr_base::sound_monster_size(data, appearance))
+}
+
 /// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the
 /// armour's.
 ///
@@ -76,10 +85,9 @@ pub fn set_sound_materials(data: &dyn Data, creature: &CreatureData, model: &Mod
         }
         bitm_base::inv_sound_type(data, i32::from(base_item))
     };
-    let label = |text: String| crate::trim(&text, &crate::SPACE_AND_TAB).to_owned();
     Some(Materials {
-        footstep: label(apr_base::sound_footstep_type(data, a)),
-        size: label(apr_base::sound_monster_size(data, a)),
+        footstep: sound_label(apr_base::sound_footstep_type(data, a)),
+        size: sound_size(data, a),
         armour,
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items the rule reads.
         right: hand(slot_of_inventory_slot(SLOT_MAIN)),

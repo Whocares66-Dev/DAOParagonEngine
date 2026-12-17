@@ -43,7 +43,7 @@ impl Collision {
     /// under the static geometry's mask (0x20), the first hit whose actor has a room id and whose shape is not a
     /// placeable's: the first of [`Self::room_hits`], hits at one distance in its order too. None where there is none;
     /// [`Self::room_hits`] has them all, for the room list's test.
-    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
+    pub fn first_room_hit(&self, at: [f32; 3]) -> Option<i32> {
         let room = unsafe { sys::dl_collision_room_at(self.0, at.as_ptr()) };
         (room != -1).then_some(room)
     }

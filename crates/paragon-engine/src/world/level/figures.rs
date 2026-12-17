@@ -21,7 +21,7 @@ pub fn draw_figures(
     install: Res<Install>,
     roots: Query<Entity, With<LevelRoot>>,
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
-    redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::Draws)>,
+    mut redressed: Query<(Entity, &mut Redress, &Transform, &crate::scripting::Draws)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
     objects: Query<(&Object, Option<&Activity>)>,
 ) {
@@ -96,7 +96,7 @@ pub fn draw_figures(
     // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds,
     // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
     // leave it.
-    for (entity, redress, at, object) in &redressed {
+    for (entity, mut redress, at, object) in &mut redressed {
         let Ok((object, _)) = objects.get(object.0) else {
             continue;
         };
@@ -116,8 +116,16 @@ pub fn draw_figures(
         d.animate_figure(entity, transform.translation, transform.rotation, &built);
         d.commands.entity(entity).remove::<Redress>();
         if let Some((performer, walker)) = kept {
-            d.commands
-                .queue(move |world: &mut World| keep_through_redress(world, entity, performer, walker));
+            let body = redress.1.take();
+            d.commands.queue(move |world: &mut World| {
+                keep_through_redress(world, entity, performer, walker);
+                if let Some(body) = body {
+                    // The new clip set's hooks put the initial rows on the object first.
+                    world
+                        .commands()
+                        .queue(move |world: &mut World| body.restore(world, entity));
+                }
+            });
         }
     }
 }

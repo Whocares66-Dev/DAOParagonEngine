@@ -22,7 +22,7 @@
 //!    first, on each the place under the attacker's bearing and then -1, +1, -2, +2, the first free run whose stand
 //!    point fits taken and marked.
 //! 5. The release (`CCCreature::ReleaseMeleeRingClaim` 0x006A3610, [`release_melee_ring_claim`]), from the shared end
-//!    of every command ([`World::end_shared_creature`]): the attacker's claims on the rings of the command's object 0.
+//!    of every command ([`World::finish_command_owned`]): the attacker's claims on the rings of the command's object 0.
 //! 6. The scripts' reads: GetMeleeRingPosition ([`ring_centre`]) and GetCreaturesInMeleeRing ([`creatures_in_ring`]).
 //!
 //! A creature never given its model has no rings, as in the exe (an empty vector): every creature in play is built at

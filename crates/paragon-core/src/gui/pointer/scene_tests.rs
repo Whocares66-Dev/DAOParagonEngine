@@ -22,13 +22,19 @@ fn close_screen_0x00523ff0_does_nothing_without_a_scene_or_a_manager() {
     assert!(close_screen(false, false, never).is_empty());
 }
 
+fn stop_calls(found: bool, held_mask: u8, at: (i32, i32)) -> Vec<StopCall> {
+    let mut calls = Vec::new();
+    stop_movie(found.then_some(&mut calls), held_mask, at, Vec::push);
+    calls
+}
+
 /// `StopMovie` 0x00511940 with no movie found: the branch at 0x00511952 skips everything, whatever is held and
 /// wherever the pointer is.
 #[test]
 fn stop_movie_does_nothing_without_a_movie() {
-    assert!(stop_movie(false, 0, (5, 6)).is_empty());
-    assert!(stop_movie(false, 0x11 | 0x22 | 0x44, (5, 6)).is_empty());
-    assert!(stop_movie(false, 0x01, OUTSIDE).is_empty());
+    assert!(stop_calls(false, 0, (5, 6)).is_empty());
+    assert!(stop_calls(false, 0x11 | 0x22 | 0x44, (5, 6)).is_empty());
+    assert!(stop_calls(false, 0x01, OUTSIDE).is_empty());
 }
 
 /// 0x00511940 with no button held: `SyncButtons` with all three up (the PUSH 0s at 0x00511966-0x0051196A) makes no
@@ -36,7 +42,7 @@ fn stop_movie_does_nothing_without_a_movie() {
 #[test]
 fn stop_movie_with_nothing_held_makes_no_button_call() {
     assert_eq!(
-        stop_movie(true, 0, (7, 8)),
+        stop_calls(true, 0, (7, 8)),
         vec![StopCall::Move(OFF_SCREEN), StopCall::Invoke, StopCall::Finished]
     );
 }
@@ -61,7 +67,7 @@ fn stop_movie_releases_the_first_held_button_then_finishes_the_scene() {
         (0x60, 2),
     ] {
         assert_eq!(
-            stop_movie(true, mask, (7, 8)),
+            stop_calls(true, mask, (7, 8)),
             [
                 StopCall::Up { button, at: (7, 8) },
                 StopCall::Move((-999, -999)),
@@ -87,7 +93,7 @@ fn stop_movie_releases_at_the_pointer_in_the_viewport() {
     };
     let inside = mouse_to_viewport((150, 60), Some(view));
     assert_eq!(
-        stop_movie(true, 0x01, inside)[0],
+        stop_calls(true, 0x01, inside)[0],
         StopCall::Up {
             button: 0,
             at: (50, 50)
@@ -95,7 +101,7 @@ fn stop_movie_releases_at_the_pointer_in_the_viewport() {
     );
     let outside = mouse_to_viewport((99, 60), Some(view));
     assert_eq!(
-        stop_movie(true, 0x02, outside)[0],
+        stop_calls(true, 0x02, outside)[0],
         StopCall::Up { button: 1, at: OUTSIDE }
     );
 }
@@ -139,14 +145,14 @@ fn mouse_up_sends_only_the_released_buttons_double_click_before_the_plain_up() {
 #[test]
 fn mouse_up_0x00518a50_is_at_the_callers_point() {
     assert_eq!(
-        stop_movie(true, 0x10, (12, 34))[0],
+        stop_calls(true, 0x10, (12, 34))[0],
         StopCall::Up {
             button: 0,
             at: (12, 34)
         }
     );
     assert_eq!(
-        stop_movie(true, 0x04, (-3, 9))[0],
+        stop_calls(true, 0x04, (-3, 9))[0],
         StopCall::Up { button: 2, at: (-3, 9) }
     );
 }

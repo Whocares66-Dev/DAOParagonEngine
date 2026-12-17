@@ -610,21 +610,21 @@ fn wind_of(app: &App, cloth: Entity) -> [f32; 3] {
     wind(app, cloth).get_wind_vector().to_array()
 }
 
-/// 0x00563A2E-0x00563A56: the squares are summed above float precision and only the sum is rounded to a float.
-/// A square of 0.0175 is under half a float's step at 10000 and is lost alone; two of them together pass it.
+/// 0x00563A2E-0x00563A56 adds y² to x² before adding z². At 10000 each small square
+/// is under half a float step, but the two together push the distance over the limit.
 #[test]
-fn the_squares_are_summed_before_rounding() {
-    let limit = 100.0;
-    let mut app = world_with(Some(block()));
-    bar_at(&mut app, 0.0);
-    put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0));
-    frame(&mut app, 0.05);
-    assert!(wind_ran(&app));
-    let mut app = world_with(Some(block()));
-    bar_at(&mut app, 0.0);
-    put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0175));
-    frame(&mut app, 0.05);
-    assert!(!wind_ran(&app));
+fn cloth_range_rounds_the_horizontal_sum_before_adding_height() {
+    for (eye, near) in [
+        (Vec3::new(100.0, 0.0175, 0.0), true),
+        (Vec3::new(100.0, 0.0175, 0.0175), true),
+        (Vec3::new(0.0175, 0.0175, 100.0), false),
+    ] {
+        let mut app = world_with(Some(block()));
+        bar_at(&mut app, 0.0);
+        put_eye(&mut app, eye);
+        frame(&mut app, 0.05);
+        assert_eq!(wind_ran(&app), near, "{eye:?}");
+    }
 }
 
 /// 0x005639EF, 0x00563A0A: with no camera the far byte is not written and the update goes on as last judged.

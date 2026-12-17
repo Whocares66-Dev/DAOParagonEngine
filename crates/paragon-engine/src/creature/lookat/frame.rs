@@ -101,31 +101,21 @@ pub(crate) fn update_look_at(
         let owner = object.and_then(|id| objects.table.entity(id));
         let model = owner.and_then(|e| objects.models.get(e).ok());
         let written = owner.and_then(|e| objects.writes.get(e).ok().map(|(_, written)| written));
-        if let Some(id) = object.filter(|_| !model.is_some_and(|m| m.scene.listed())) {
-            if let Some(writes) = written {
-                figure_look.look.apply_writes(id, writes);
-            }
-            continue;
-        }
-        // `CCCreature::ThrottleUpdate` (0x006A5200) gates `UpdateLookAt` in the exe; cutscene actors are never
-        // throttled. Pending script `LookAtWrites` are still applied before skipping so they are not dropped when
-        // drained at the end of the system.
-        // Where the mode runs no world (a script cut's) the client pass does not run, and only the cut's own update of
-        // its actors' looks does (`GameModeController::Update` 0x00641F90 skips `ClientAIMaster::Update` 0x0064A2D0).
-        let gated_dt = if acting {
+        // Throttling controls eye placement and turning. A queued release, enable or resume must
+        // still reach the look-at before LookAtWrites is drained, including for a hidden actor.
+        let listed = object.is_none() || model.is_some_and(|m| m.scene.listed());
+        let gated_dt = if !listed {
+            None
+        } else if acting {
             Some(frame_dt)
         } else if !world_runs {
             None
         } else {
             crate::creature::update_gate::UpdateGate::dt(gate, frame_dt)
         };
-        let Some(gated_dt) = gated_dt else {
-            if let (Some(id), Some(writes)) = (object, written) {
-                figure_look.look.apply_writes(id, writes);
-            }
+        if gated_dt.is_none() && written.is_none() && !f.resets.contains(entity) {
             continue;
-        };
-        let dt = gated_dt.min(0.1);
+        }
         let look = &mut figure_look.look;
         let animated = f.performers.get(entity).ok();
         let playing = animated
@@ -148,6 +138,8 @@ pub(crate) fn update_look_at(
         }
         let shots = owner.and_then(|e| objects.shots.get(e).ok());
         hear_look_at(look, &heard, shots, written);
+        let Some(gated_dt) = gated_dt else { continue };
+        let dt = gated_dt.min(0.1);
         let dead = owner.is_some_and(|e| {
             objects
                 .objects

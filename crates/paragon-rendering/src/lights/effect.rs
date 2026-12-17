@@ -159,7 +159,10 @@ mod tests {
     fn a_clips_channel_drives_its_items_light_colour_and_radius() {
         let mut lights = [sim(0), sim(0), sim(1)];
         assert!(drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]));
-        assert!(!drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]), "unchanged");
+        assert!(
+            !drive_lights(&mut lights, 0, tag::LIGHT_RADIUS, [7.0, 0.0, 0.0, 0.0]),
+            "unchanged"
+        );
         assert!(drive_lights(&mut lights, 0, tag::LIGHT_COLOUR, [0.1, 0.2, 0.3, 0.4]));
         assert!(!drive_lights(&mut lights, 0, 1, [9.0; 4]), "another tag is the node's");
         assert!(!lights[0].get_export_value(1, [9.0; 4]), "another tag is the node's");

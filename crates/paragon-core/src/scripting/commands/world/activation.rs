@@ -21,7 +21,7 @@ impl Functions<'_> {
         let active = m.pop_int()? != 0;
         let animation = opt_int(m, args, 3, 0)?;
         let vfx = opt_int(m, args, 4, 0)?;
-        // Awakening content compatibility. Kal'Hirol's ambient fight script places
+        // Improvement over the exe. Kal'Hirol's ambient fight script places
         // and activates the team only if the previous scene has fully retired.
         // It also forwards ENTER to trigger_core, whose generic encounter loop
         // can wake individual apparitions at their offstage positions (100 m

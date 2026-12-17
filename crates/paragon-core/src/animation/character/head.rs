@@ -42,7 +42,7 @@ pub struct HeadPartsSetup {
     /// name takes the file as its `mml_tTintMask` (0x00A5D27E), a model without the node taking nothing (0x00A5D255).
     pub masks: Vec<(&'static str, String)>,
     /// Each call of the holder's slot 0x18 (0x00A5D070): the mesh nodes the name stands for
-    /// ([`tint_mask_colour_nodes`]) take the block as their `mml_vTintMaskColours`, all ten vectors
+    /// ([`super::tint_mask_colour_nodes`]) take the block as their `mml_vTintMaskColours`, all ten vectors
     /// (`AnimBase::SetTintMaskColors` 0x00A604A0).
     pub colours: Vec<(&'static str, TintColours)>,
     /// For a body of parts, the block whose skin every body part's tint block takes (`ApplySkinTintToParts` 0x007494D0
@@ -52,13 +52,14 @@ pub struct HeadPartsSetup {
     /// 0x006BFF3E).
     pub parts_skin: Option<TintColours>,
     /// Whether the function reached its tail (0x006C041B): the model is then scaled (`ApplyModelScale` 0x006A13C0,
-    /// [`model_scale`]) and its head parts shown or hidden (`UpdateHeadPartVisibility` 0x006A6B90). Not where it left
+    /// [`super::model_scale`]) and its head parts shown or hidden (`UpdateHeadPartVisibility` 0x006A6B90). Not where it
+    /// left
     /// at 0x006BFEA5.
     pub built: bool,
 }
 
 /// `CAppearance::SetupHeadParts` (0x006BFCD0): the tints a creature's model is given once it is loaded, by its model
-/// `kind` (`GetModelKind(0)` 0x007490D0, [`get_model_kind`]).
+/// `kind` (`GetModelKind(0)` 0x007490D0, [`super::get_model_kind`]).
 ///
 /// Three blocks are made first. The body's is the body tint file whole (`TintBlock::CopyColors` 0x007481A0 copies all
 /// ten vectors) with the skin tint file's skin over it ([`copy_skin_color`]); the eyes' and the hair's are their files

@@ -3,16 +3,15 @@
 //! `paragon_core::game::carry_out`); this is the area they ask ([`Area`]): the physics scene and the camera's focus
 //! (the tables are the game's, handed beside it, with the safe-spot searches).
 
-/// The area a move update searches in, as core's `PathContext` asks it: the physics scene of the area shown
-/// ([`crate::movement::ground::current`]) and the camera rig's focus ([`crate::camera::focus`]).
+/// The command's collision scene, shared by pathfinding, interaction spots and attack sight.
 pub(crate) struct Area {
     ground: Option<crate::movement::ground::Ground>,
 }
 
 impl Area {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(world: &bevy::prelude::World) -> Self {
         Self {
-            ground: crate::movement::ground::current(),
+            ground: world.get_resource::<crate::movement::ground::Ground>().cloned(),
         }
     }
 

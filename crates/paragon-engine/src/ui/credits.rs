@@ -71,7 +71,7 @@ fn refresh_credit_entries(
 }
 
 /// The pregame mode's enter in the start menu (`GameModePregame::Enter` 0x0064CB50, after the module's unload, which
-/// the enter's host makes: `ui::saves::pregame_unload`): the theme `music/_menu` once the start-up movies are over, and
+/// the enter's host makes: `FrameHost::pregame_unload`): the theme `music/_menu` once the start-up movies are over, and
 /// the scene pushed.
 pub(crate) fn pregame(
     tree: Res<SharedTree>,

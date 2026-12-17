@@ -83,12 +83,10 @@ impl paragon_core::rendering::material_instance::MaterialObjectManager for Effec
         None
     }
 
-    /// Part of `MaterialObjectManager::Load` (0x004F72D0): the resource core's `material_object_resource` finds
-    /// (".mao.xml" before ".mao"), parsed.
     fn load(&mut self, name: &str) -> Option<Self::Object> {
-        let file = paragon_core::rendering::material_instance::material_object_resource(name, |n| self.0.has(n))?;
-        let bytes = self.0.read(&file).ok()?;
-        paragon_assets::Mao::parse(&bytes).ok().map(std::sync::Arc::new)
+        crate::render::material::read_mao(self.0, name)?
+            .ok()
+            .map(std::sync::Arc::new)
     }
 
     fn register(&mut self, _: &str, _: Self::Object) {}

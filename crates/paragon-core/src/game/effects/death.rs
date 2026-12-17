@@ -69,7 +69,7 @@ pub struct PhysicsReleased {
 }
 
 /// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
-/// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
+/// long after the death effect took it. The deadline uses the world clock so it stays precise in long sessions.
 pub(crate) const DEATH_DELAY: f64 = 2.0;
 
 /// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
@@ -237,6 +237,7 @@ fn finish_death(game: &mut Game<'_>, creature: u32, killer: u32) {
     if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::party::selection::on_death(game.world, creature);
         if crate::game::combat::decay::behaviour(game.world, game.tables, creature) != 2 {
+            game.world.destroy_physics_controller(creature);
             game.world.tell_on(creature, |entity| PhysicsReleased { entity });
         }
     }

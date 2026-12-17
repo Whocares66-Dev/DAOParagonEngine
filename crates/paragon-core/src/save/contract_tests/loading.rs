@@ -16,7 +16,7 @@ fn a_saved_games_load_raises_module_load_the_heros_enter_the_saved_events_then_t
     assert_eq!(w.module(), module);
     let hero = w.hero();
     let saved = w.save_marks().loaded_from_save();
-    let stage = crate::world::area::send_module_events(&mut w, saved);
+    let stage = crate::world::area::send_module_events(&mut w, saved, |_, _, stage| stage);
     assert_eq!(
         stage.kind,
         crate::world::area::MODULE_GETCHARSTAGE,

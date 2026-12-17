@@ -203,7 +203,7 @@ pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, 
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees
     // made radians by the double at 0x00AF14C0 (`FMUL` at 0x007A3E3F) and rounded to a float (0x007A3E45).
     let degrees = game.world.random_mut().symmetric(360);
-    let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+    let radians = crate::math::angle::degrees_to_radians(degrees as f32);
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at
@@ -271,9 +271,8 @@ const FREE_GROUND_REACH: f32 = 2.0;
 /// ([`place_in_party_formation`]) and `GameModeLoading::PlaceParty` ([`crate::world::transition::place_party`]) call
 /// it.
 ///
-/// Left: the exe's `IsFree` asks the follower's own area id (+0x254 at 0x007606A6), which for `PlaceParty` is still
-/// the area the follower leaves; the grid of `area`, the one arrived in, is asked here. A grid not loaded for `area` is
-/// not free (`CircleClear` 0x00A46FC0 refuses a grid of no cells), and a host with no grid then answers no search.
+/// The first IsFree uses the follower's area (0x007606A6). NearestFree and
+/// GetSafeLocation use the destination, before the follower changes areas.
 pub(crate) fn slot_location(
     game: &mut Game<'_>,
     leader: u32,
@@ -289,9 +288,13 @@ pub(crate) fn slot_location(
     if game.world.get(area).is_none() {
         return spot; // JZ 0x007607D2 at 0x00760699
     }
-    let grid = game.world.area_grids().get(area);
-    let probe = placement::safe_probe(game.world, game.tables, follower, false);
-    if !grid.is_some_and(|g| g.is_free(spot.xy(), probe.half)) {
+    let free = game
+        .world
+        .walk_grid_of(follower)
+        .is_some_and(|grid| grid.is_free(spot.xy(), placement::movement_radius(game.world, game.tables, follower)));
+    if !free {
+        let grid = game.world.walk_grid(area);
+        let probe = placement::safe_probe_in(game.world, game.tables, follower, area, false);
         let toward = (at - spot).xy();
         if let Some(placement::SafeSearch::Found(free) | placement::SafeSearch::Stopped(free)) =
             game.tables.nearest_free(grid, spot, toward, FREE_GROUND_REACH, &probe)
@@ -310,7 +313,7 @@ pub(crate) fn slot_location(
 /// reachable 1, snap 0 (the point keeps its z), creatureCheck 1, from radius `min` out to `max`, into the `out` the
 /// caller keeps: the point it writes, found or where the search stopped; none where it writes nothing.
 fn safe_place(game: &Game<'_>, area: u32, follower: u32, at: Vec3, min: f32, max: f32) -> Option<Vec3> {
-    let probe = placement::safe_probe(game.world, game.tables, follower, true);
+    let probe = placement::safe_probe_in(game.world, game.tables, follower, area, true);
     let ask = SafeLocationAsk {
         min_radius: min,
         max_radius: max,

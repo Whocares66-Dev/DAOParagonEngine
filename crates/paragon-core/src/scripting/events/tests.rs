@@ -415,7 +415,7 @@ fn the_exit_is_the_controlled_creatures_not_the_heros() {
 fn use_plot_action_message_0x006fc480_is_made_by_the_controlled_creature_with_no_target() {
     let (w, _) = crate::test_support::world();
     let hero = w.hero();
-    let e = crate::world::objects::plot_actions::use_plot_action_event(hero, 9);
+    let e = crate::scripting::event_types::plot_action::use_action(hero, 9);
     assert_eq!(e.kind, 0x44);
     assert_eq!(e.creator, hero, "0x006FC535");
     assert_eq!(e.target, OBJECT_INVALID);
