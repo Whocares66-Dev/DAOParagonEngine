@@ -2,44 +2,27 @@ use super::*;
 use crate::world::level::LevelRoot;
 
 #[test]
-#[ignore = "requires a graphics adapter and GPU cloth enabled"]
 fn gpu_cloth_updates_bevy_slab_across_frames() {
     use crate::movement::ground::PhysicsStep;
     use bevy::render::{
-        RenderApp, RenderPlugin,
+        RenderApp,
         mesh::allocator::MeshAllocator,
-        pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
         renderer::{RenderDevice, RenderQueue},
     };
-    use bevy::window::ExitCondition;
-    use bevy::winit::WinitPlugin;
 
     #[derive(Resource, Default)]
     struct Steps(u32);
 
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::gilrs::GilrsPlugin>(),
-    )
-    .add_plugins(ClothPlugin)
-    .init_resource::<Steps>()
-    .add_systems(Update, |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
-        physics.substeps = steps.0;
-    });
+    let Some(mut app) = crate::render::test_gpu::app() else {
+        return;
+    };
+    app.add_plugins(ClothPlugin).init_resource::<Steps>().add_systems(
+        Update,
+        |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
+            physics.substeps = steps.0;
+        },
+    );
     assert!(app.world().contains_resource::<compute::ClothComputeFrames>());
     app.finish();
     app.cleanup();
@@ -48,12 +31,21 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
     let rest = [Vec3::Z, Vec3::X + Vec3::Z, Vec3::Y];
     let mut cloth = cloth_of(&rest, vec![0, 1, 2]);
     cloth.stretching_stiffness = 0.0;
-    let entity = place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+    // The level loader supplies the vertices held by the attachment shape. Pin the same edge on
+    // both sheets so the bone carries the top two vertices and the third falls under gravity.
+    let held = [0, 1];
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(rest_mesh(&cloth));
     let bone = app.world_mut().spawn(Transform::IDENTITY).id();
-    app.world_mut()
-        .entity_mut(entity)
-        .insert((Transform::IDENTITY, ChildOf(bone)));
-    let mesh = app.world().get::<ClothNode>(entity).unwrap().mesh.id();
+    let entity = app
+        .world_mut()
+        .spawn((
+            ClothNode::with_shape_held(&cloth, mesh.clone(), held.to_vec()),
+            Transform::IDENTITY,
+            ChildOf(bone),
+            InheritedVisibility::VISIBLE,
+        ))
+        .id();
+    let mesh = mesh.id();
     let original = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
     let packed = original.create_packed_vertex_buffer_data();
     let stride = original.get_vertex_size();
@@ -91,7 +83,7 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
         app.update();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let mut expected = Sheet::new(&rest, &cloth.indices, &[0, 1]);
+    let mut expected = Sheet::new(&rest, &cloth.indices, &held);
     app.world_mut().resource_mut::<Steps>().0 = 1;
     let mut translation = Vec3::ZERO;
     for step in 0..3 {
@@ -114,7 +106,11 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
                 .enumerate()
             {
                 let offset = start + j * 4;
-                assert!((f32::from_ne_bytes(gpu[offset..offset + 4].try_into().unwrap()) - value).abs() < 1e-5);
+                let actual = f32::from_ne_bytes(gpu[offset..offset + 4].try_into().unwrap());
+                assert!(
+                    (actual - value).abs() < 1e-5,
+                    "step {step} vertex {i} word {j}: {actual} vs {value}"
+                );
             }
             assert_eq!(
                 gpu[start + 24..start + stride as usize],
@@ -130,7 +126,7 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
         .resource_mut::<Assets<Mesh>>()
         .get_mut(mesh)
         .unwrap()
-        .insert_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions.clone());
+        .insert_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions);
     app.update();
     assert_eq!(read_mesh(&app), before_pause);
     assert!(app.world().get::<ClothNode>(entity).unwrap().sheet.is_none());

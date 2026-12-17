@@ -34,30 +34,11 @@ fn extraction_recycles_inputs_without_replaying_a_frame() {
 }
 
 #[test]
-#[ignore = "requires a graphics adapter and GPU VFX enabled"]
 fn gpu_expands_billboards_and_copies_packed_vertices_into_bevy_mesh() {
-    use bevy::render::{RenderPlugin, pipelined_rendering::PipelinedRenderingPlugin};
-    use bevy::window::ExitCondition;
-    use bevy::winit::WinitPlugin;
-
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::gilrs::GilrsPlugin>(),
-    )
-    .add_plugins(VfxComputePlugin);
+    let Some(mut app) = crate::render::test_gpu::app() else {
+        return;
+    };
+    app.add_plugins(VfxComputePlugin);
     assert!(app.world().contains_resource::<GpuVfx>());
     app.finish();
     app.cleanup();

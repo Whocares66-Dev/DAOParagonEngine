@@ -254,37 +254,19 @@ fn vignette(
 
 #[cfg(test)]
 #[test]
-#[ignore = "requires a graphics adapter for offscreen readback"]
 fn vignette_quads_use_camera_viewport() {
     use bevy::camera::{RenderTarget, Viewport};
     use bevy::render::{
-        RenderPlugin,
         extract_component::ExtractComponentPlugin,
         gpu_readback::{Readback, ReadbackComplete},
-        pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::TextureUsages,
         view::{Msaa, Tonemapping},
     };
-    use bevy::window::ExitCondition;
 
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::gilrs::GilrsPlugin>(),
-    )
-    .add_plugins(ExtractComponentPlugin::<GameFrameEffects>::default());
+    let Some(mut app) = crate::render::test_gpu::app() else {
+        return;
+    };
+    app.add_plugins(ExtractComponentPlugin::<GameFrameEffects>::default());
     register(&mut app);
     app.finish();
     app.cleanup();

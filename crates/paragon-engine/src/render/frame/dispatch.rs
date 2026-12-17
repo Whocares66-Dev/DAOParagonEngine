@@ -579,10 +579,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a graphics adapter for bind group creation"]
     fn shoulder_cache_rotates_on_misses_only() {
-        use bevy::render::{renderer::initialize_renderer, settings::Backends};
-        let device = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &Default::default())).0;
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
+        let device = gpu.0;
         let layout = device.create_bind_group_layout("empty", &[]);
         let mut dispatch = super::DispatchCache::default();
         let [a, b, c] = std::array::from_fn(|_| super::TextureViewId::new());

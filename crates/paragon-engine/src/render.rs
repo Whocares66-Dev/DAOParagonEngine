@@ -33,6 +33,8 @@ pub mod sky;
 pub mod ssr;
 pub mod state;
 pub(crate) mod sun_shafts;
+#[cfg(test)]
+mod test_gpu;
 pub mod trails;
 pub mod trees;
 pub mod vfx;

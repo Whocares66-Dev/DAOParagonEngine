@@ -643,14 +643,9 @@ mod shader_tests {
     use std::path::PathBuf;
 
     #[test]
-    #[ignore = "requires a graphics adapter for material layouts"]
     fn delegated_draw_layouts_match_derived_bindings() {
         use super::{effects::*, terrain::*, water::*};
-        use bevy::render::{
-            render_resource::AsBindGroup,
-            renderer::{RenderDevice, initialize_renderer},
-            settings::Backends,
-        };
+        use bevy::render::{render_resource::AsBindGroup, renderer::RenderDevice};
 
         fn compare<M: AsBindGroup<Data = super::Draw>, B: AsBindGroup>(device: &RenderDevice) {
             for force in [false, true] {
@@ -660,7 +655,10 @@ mod shader_tests {
                 );
             }
         }
-        let device = bevy::tasks::block_on(initialize_renderer(Backends::all(), None, &Default::default())).0;
+        let Some(gpu) = crate::render::test_gpu::resources() else {
+            return;
+        };
+        let device = gpu.0;
         compare::<DaoVfx, DaoVfxBindings>(&device);
         compare::<DaoVfxMesh, DaoVfxMeshBindings>(&device);
         compare::<DaoTerrain, DaoTerrainBindings>(&device);

@@ -55,20 +55,16 @@ fn extraction_installs_independent_slots_before_the_first_view_pass() {
 }
 
 #[test]
-#[ignore = "requires a graphics adapter for two offscreen views"]
 fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
     use super::prepare::PreparedMask;
     use crate::render::material::distortion::{DaoDistortion, DaoDistortionParams, DistortionKind};
     use bevy::camera::{Hdr, RenderTarget};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::{
-        RenderPlugin,
-        pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::TextureFormat,
         sync_world::RenderEntity,
         view::{ExtractedView, Msaa, ViewTarget},
     };
-    use bevy::window::ExitCondition;
 
     fn target(app: &mut App, width: u32) -> RenderTarget {
         let image = Image::new_target_texture(width, 32, TextureFormat::Rgba8UnormSrgb, None);
@@ -79,24 +75,10 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
         app.sub_app(RenderApp).world().get::<ViewMask>(render)?.0.as_ref()
     }
 
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: ExitCondition::DontExit,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
-            .disable::<bevy::gilrs::GilrsPlugin>(),
-    )
-    .add_plugins(DistortionMaskPlugin);
+    let Some(mut app) = crate::render::test_gpu::app() else {
+        return;
+    };
+    app.add_plugins(DistortionMaskPlugin);
     // The mask pass reads the scene attachments even without the full game compositor.
     app.sub_app_mut(RenderApp)
         .init_resource::<crate::render::draw_order::composite::Views>();
