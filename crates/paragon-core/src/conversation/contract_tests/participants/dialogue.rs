@@ -84,6 +84,27 @@ fn the_module_hears_of_a_no_cut_lines_creature_speaker() {
     assert!(s.book.told.contains(&(module, ENTERS_DIALOGUE, s.owner)));
 }
 
+/// ShowLine (0x0068E250) delivers event 86 and reads RevertAnim when MakeLineCutscene fails.
+#[test]
+fn a_failed_line_cut_enters_dialogue_once_and_keeps_its_revert() {
+    let mut lines = line_reply_line();
+    let first = lines.lines[0].as_mut().unwrap();
+    first.cutscene = true;
+    first.revert_animation = true;
+    let mut s = Stage::new(lines);
+    s.begin();
+    let event = (s.world.module(), ENTERS_DIALOGUE, s.owner);
+    assert!(!s.book.told.contains(&event));
+    s.with(|mode, _, talk| {
+        mode.line_cut_failed(talk);
+        mode.line_cut_failed(talk);
+    });
+    assert_eq!(s.book.told.iter().filter(|&&e| e == event).count(), 1);
+    assert_eq!(s.journal().len(), 1);
+    s.answer(0);
+    assert_eq!(crate::animation::play::pause_plays_told(&s.world), [s.owner]);
+}
+
 /// When a line with no cut is shown, the dialogue mode shall immediately release and erase the last cut's actors that
 /// are not its speaker or camera partner, so they stand still no more. [ShowLine 0x0068E250: 0x0068E3F1..0x0068E43F,
 /// 0x0068E614..0x0068E654; RemoveMarkedParticipants 0x007F12E0, ReleaseAllParticipants 0x007F0870]

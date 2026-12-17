@@ -180,6 +180,41 @@ fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
     assert_eq!(playing.henchmen.bound, [guard]);
 }
 
+/// BindObjectToActor (0x007E30B0) records an object without a drawing. Actor::Bind
+/// (0x007E36B0) still binds that object and a mapped creature suppresses the template figure.
+#[test]
+fn undrawn_objects_are_held_and_restored_by_the_cut() {
+    for kind in [ObjectType::Creature, ObjectType::Placeable] {
+        let mut ecs = World::new();
+        let mut world = paragon_core::world::World::default();
+        let area = area_of(&mut world, "area");
+        let hero = world.hero();
+        world.put_in_area(hero, area);
+        let object = world.add(kind, "guard", "guard", area, BOUND_AT.core());
+        crate::scripting::rules::rules_into(&mut ecs, world);
+        ecs.init_resource::<Messages<crate::world::rooms::AiUpdateNow>>();
+        let mut actor = blank_actor();
+        actor.id = 1;
+        actor.mapping_tag = "guard".into();
+        if kind == ObjectType::Creature {
+            actor.creature = "template".into();
+        }
+        let mut playing = play(cut_of(0.0, vec![actor]));
+        bind_over(&mut ecs, &mut playing);
+        assert_eq!(playing.actors[0].object, Some(object));
+        assert_eq!(playing.actors[0].entity, None);
+        assert!(!playing.actors[0].figure);
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let rules = crate::scripting::rules::rules_mut(&mut ecs);
+        assert!(rules.is_frozen(object));
+        rules.place_mut(object).unwrap().position = FINAL_AT.core();
+        release(&mut queue, playing, rules, None, None);
+        assert!(!rules.is_frozen(object));
+        assert_eq!(rules.place(object).unwrap().position, BOUND_AT.core());
+        queue.apply(&mut ecs);
+    }
+}
+
 /// Improvement over the exe: `EC::Cutscene::Actor::Bind` (0x007E36B0) calls `ForceModelLevel` (0x007CD160, at
 /// 0x007E39C6) before `BindObject` (0x007E3A00, `SaveLodState` 0x006952A0), so the exe saves the forced levels and its
 /// release (`RestoreLodState` 0x006952C0) leaves the creature at the cut's LOD (#467). Paragon saves first: while bound

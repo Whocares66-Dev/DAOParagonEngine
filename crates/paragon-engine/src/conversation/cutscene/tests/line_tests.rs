@@ -236,7 +236,11 @@ impl Stage {
             .init_resource::<audio::SpeakScratch>()
             .add_systems(
                 PostUpdate,
-                (audio::speak, (|| None::<u32>).pipe(audio::sound_voices)).chain(),
+                (
+                    audio::speak.in_set(audio::VoiceDecideSet),
+                    (|| None::<u32>).pipe(audio::sound_voices),
+                )
+                    .chain(),
             )
             .add_plugins((DialoguePlugin, CutscenePlugin));
         crate::camera::rig::register_driver(&mut app);
@@ -540,9 +544,17 @@ fn voice_started_by_choice_cut_keeps_its_deadline() {
 #[test]
 fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     let mut s = choice_with_available_voice(None);
+    rules::rules_mut(s.app.world_mut()).clear_look_at_writes();
     let mut speaks = s.app.world().resource::<Messages<Speak>>().get_cursor_current();
     s.press(KeyMessage::SelectResponse(0));
     assert_eq!(s.mode().shown_line(), Some(2));
+    let world = rules::rules(s.app.world());
+    let speaker = s.mode().speaker().unwrap();
+    for (id, target) in [(speaker, world.hero()), (world.hero(), speaker)] {
+        let writes = world.look_at_written(id).unwrap();
+        assert_eq!(writes.switches(), [true]);
+        assert_eq!(writes.conversation_targets().last(), Some(&Some(target)));
+    }
     let mut clips = Vec::new();
     for _ in 0..5 {
         clips.extend(
@@ -557,6 +569,39 @@ fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     assert!(!s.mode().offered());
     s.tick(50);
     assert!(s.mode().offered());
+}
+
+/// A loose voice sample with no matching event gets a refusal from PlayVoice (0x00A5DA60).
+/// ShowLine (0x0068E250) has no voice to wait for and offers the reply immediately.
+#[test]
+fn a_refused_dialogue_voice_does_not_hold_the_reply() {
+    struct SampleOnly;
+    impl audio::VoiceSource for SampleOnly {
+        fn voice(&self, _: &str, _: u32, _: bool) -> Option<audio::VoiceClip> {
+            Some(audio::VoiceClip {
+                line: "sample".into(),
+                event: None,
+                seconds: 5.0,
+                tone: None,
+            })
+        }
+    }
+
+    let mut npc = line(Kind::Npc, 11, Some(1));
+    npc.no_vo_in_game = Some(0);
+    let mut s = Stage::new(vec![npc, line(Kind::Player, 20, None)], None);
+    let install = s.app.world().resource::<Install>().0.clone();
+    s.app.insert_resource(audio::Voices(Arc::new(SampleOnly)));
+    s.app
+        .insert_resource(audio::mixer::Mixer::new(Arc::new(audio::InstallVoices::from_install(
+            install,
+        ))));
+    s.tick(1);
+    assert!(!s.mode().has_voice());
+    assert!(!s.mode().voice_speaking(0.1));
+    assert!(s.mode().offered());
+    s.press(KeyMessage::SelectResponse(0));
+    assert!(!s.mode().is_playing());
 }
 
 /// Only TakeReply 0x0068D8F0 plays the revert, never AbortConversation 0x0068F470.

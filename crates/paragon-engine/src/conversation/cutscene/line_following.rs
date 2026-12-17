@@ -29,6 +29,7 @@ enum StagedLine {
         released: Vec<Released>,
         drawn: bevy::platform::collections::HashMap<u32, (Entity, Transform)>,
     },
+    FailedCut,
     Speakers {
         released: Vec<Released>,
         erased: Vec<u32>,
@@ -166,6 +167,11 @@ fn follow_with(world: &mut World, later: &mut CommandQueue) {
             show_line_cut(&mut world.resource_mut::<ConversationState>(), &playing);
             world.resource_mut::<Cutscenes>().playing = Some(*playing);
         }
+        Some(StagedLine::FailedCut) => {
+            crate::conversation::mode_host::with_dialogue_mode(world, |mode, world| {
+                crate::conversation::dialogue::rules_host::talk(world, |talk| mode.line_cut_failed(talk));
+            });
+        }
         Some(StagedLine::Speakers { released, erased }) => {
             if !released.is_empty() {
                 seam::with_scripts(world, |state, install, cache, talks| {
@@ -246,7 +252,7 @@ fn stage_line(
                 playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
                 dialogue
                     .mode
-                    .resolve_line_cut(Some((playing.line_length(), playing.has_voice_action())));
+                    .resolve_line_cut(playing.line_length(), playing.has_voice_action());
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
                 // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
                 if set_stage.is_some() {
@@ -270,7 +276,6 @@ fn stage_line(
             }
             Err(e) => {
                 warn!("line cut of {file} line {at}: {e}");
-                dialogue.mode.resolve_line_cut(None);
             }
         }
     }
@@ -286,6 +291,11 @@ fn stage_line(
     // ShowLine keeps walkers out of the box around the speaker and the camera partner.
     if let (Some(speaker), Some(partner)) = (context.position(speaker), context.position(partner)) {
         state.keep_out.around(speaker, partner);
+    }
+    if dialogue.mode.plays_cut() {
+        // The failed load still owns its pending line. Core stages its participants and
+        // delivers the speaker's module event together, before the ordinary voice pass.
+        return Some(StagedLine::FailedCut);
     }
     let participants = dialogue.participants_mut()?;
     for id in std::iter::once(speaker).chain((partner != speaker).then_some(partner)) {

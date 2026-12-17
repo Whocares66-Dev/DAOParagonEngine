@@ -46,17 +46,19 @@ pub(in super::super) fn bind(
         {
             rules::player::bind_object_to_actor(world, found, &mut pair);
         }
-        let object = pair.object();
-        if let Some(object) = object
-            && let Some((entity, at)) = drawn.get(&object)
-        {
-            let entity = *entity;
+        if let Some(object) = pair.object() {
+            // BindObjectToActor (0x007E30B0) keeps a record even without a model. Actor::Bind
+            // (0x007E36B0) calls BindObject on that record independently of GetEntity.
+            let drawing = drawn.get(&object).copied();
             let mut henchman_bound = false;
-            acted.bind_drawing(entity, object, *at);
-            // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor
-            // 0x007E30B0, +0x130): a turn the owner began at the conversation's entry is kept to the release.
-            if let Some(o) = world.place_mut(object) {
-                o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+            if let Some((entity, at)) = drawing {
+                acted.bind_drawing(entity, object, at);
+                // Keep a standing turn begun at conversation entry through release (+0x130).
+                if let Some(o) = world.place_mut(object) {
+                    o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+                }
+            } else {
+                acted.object = Some(object);
             }
             record_bind(&mut playing.player, actor, object, world);
             // The mapped creature (+0x1C0), which alone has a model holder (`GetEntity` 0x007CF410) and a look: a
@@ -115,27 +117,18 @@ pub(in super::super) fn bind(
                 acted.record_found = record.as_deref().copied();
                 acted.bind_pose(record);
             }
-            // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
-            let scaled = rules::player::bind_model_scale(actor.scale).map(|scale| at.with_scale(Vec3::splat(scale)));
-            let placeable = world
-                .get(object)
-                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
-            on_entity(queue, entity, move |mut e| {
-                // Re-binding a creature in the same frame a previous line cut let it go supersedes `Released` so
-                // `settle` does not overwrite the new cut's clips with `PAUSE_ROW` after the first step.
-                e.remove::<Released>().insert(Acting);
-                if let Some(scaled) = scaled {
-                    e.insert(scaled);
-                }
-                if placeable {
-                    hold_trees(&mut e);
-                }
-            });
-            if henchman_bound {
-                apply_henchman_actions(&mut playing.cut, i);
-                playing.plain = None;
+            if let Some((entity, at)) = drawing {
+                on_entity(queue, entity, take_drawing(at, actor.scale, !mapped));
             }
-            continue;
+            // A mapped creature never gets the actor's substitute model (0x007E3862).
+            // A placeable with no model can still use the actor's own.
+            if mapped || drawing.is_some() {
+                if henchman_bound {
+                    apply_henchman_actions(&mut playing.cut, i);
+                    playing.plain = None;
+                }
+                continue;
+            }
         }
         // An actor with no creature of the area's ends its bind the same way, with no participant record.
         if !acted.pose_bound {
@@ -264,6 +257,20 @@ pub(in super::super) fn bind(
         playing.actors.iter().filter(|a| a.object.is_some()).count(),
         playing.actors.iter().filter(|a| a.figure).count()
     );
+}
+
+/// Take the drawing as soon as it exists, including one built after BindLookAt activated the object.
+pub(in super::super) fn take_drawing(at: Transform, scale: f32, placeable: bool) -> impl FnOnce(EntityWorldMut) {
+    move |mut e| {
+        // A rebind supersedes Released before settle can replace the new pose with the pause.
+        e.remove::<Released>().insert(Acting);
+        if let Some(scale) = rules::player::bind_model_scale(scale) {
+            e.insert(at.with_scale(Vec3::splat(scale)));
+        }
+        if placeable {
+            hold_trees(&mut e);
+        }
+    }
 }
 
 /// The bind record of an actor's world object (`BindObjectToActor` 0x007E30B0): the object's place and facing as the

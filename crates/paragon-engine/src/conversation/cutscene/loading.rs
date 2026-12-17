@@ -1,6 +1,6 @@
 //! A cutscene read, loaded, prepared to play and finished.
 
-use crate::conversation::cutscene::binding::{Drawings, bind, release};
+use crate::conversation::cutscene::binding::{Drawings, bind, release, take_drawing};
 use crate::conversation::cutscene::playing::{ani_hacks, idle_clip};
 use crate::conversation::cutscene::sounds::with_sounds;
 use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing, kind_number};
@@ -314,7 +314,7 @@ pub(super) fn prepare(
         Option<&mut ClipSet>,
         Option<&mut crate::world::level::Walker>,
         Option<&Figure>,
-        Has<Transform>,
+        Option<&Transform>,
         Has<crate::creature::figure::CutPrepared>,
         Option<&crate::world::level::ClipTree>,
         Has<crate::render::vfx::CutsceneVfxDrive>,
@@ -343,6 +343,23 @@ pub(super) fn prepare(
         playing.auto_lift = Some(figure.map_or(0.0, |t| height_of(Some(leader), t) - DEFAULT_HEIGHT));
     }
     for (i, acted) in playing.actors.iter_mut().enumerate() {
+        // BindLookAt can activate an object before the host has built its drawing. Attach that
+        // drawing without binding the participant again or changing its original return position.
+        if acted.entity.is_none()
+            && let Some(object) = acted.object
+            && let Some(entity) = objects.entity(object)
+            && let Some(&at) = actors.get(entity).ok().and_then(|a| a.6)
+        {
+            let placeable = table
+                .entity(object)
+                .and_then(|id| tags.get(id).ok())
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
+            acted.bind_drawing(entity, object, at);
+            acted.prepared = false;
+            commands
+                .entity(entity)
+                .queue(take_drawing(at, playing.cut.actors[i].scale, placeable));
+        }
         if acted.prepared {
             // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the
             // figure is drawn again): an actor that has lost the mark is prepared again, its old nodes naming other
@@ -372,7 +389,7 @@ pub(super) fn prepare(
             continue;
         };
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
-        if figure.is_some_and(|f| !f.drawn) || (figure.is_some() && !placed) {
+        if figure.is_some_and(|f| !f.drawn || placed.is_none()) {
             continue;
         }
         acted.prepared = true;

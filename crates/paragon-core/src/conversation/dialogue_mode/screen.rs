@@ -150,6 +150,11 @@ pub(in crate::conversation) fn show_line(
         screen.timer = LineTimer::default();
         return;
     }
+    stage_ordinary(screen, talk, conversation, speaker, line);
+}
+
+/// ShowLine's ordinary branch (0x0068E250) also runs when MakeLineCutscene returns null.
+fn stage_ordinary(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &mut Conversation, speaker: u32, line: u32) {
     let owner = conversation.owner();
     let controlled = crate::game::party::selection::controlled(talk.world.party_state());
     let partner = staging::partner_is(controlled, owner, talk.world.hero(), OBJECT_INVALID);
@@ -165,7 +170,7 @@ pub(in crate::conversation) fn show_line(
             }
         }
     }
-    if staging::sends_enters_dialogue(has_cut, is_creature(talk.world, speaker)) {
+    if staging::sends_enters_dialogue(false, is_creature(talk.world, speaker)) {
         enters_dialogue(talk.world, talk.scripts, speaker);
     }
     if talk.world.get(speaker).is_some() {
@@ -303,20 +308,29 @@ impl DialogueMode {
 
     /// Resolve the pending load once. A loaded cut supplies its length (0x0068E5BE) and
     /// can have voice only through its speak-line actions.
-    /// On failure the ordinary voice pass still owns the pending timer.
-    pub fn resolve_line_cut(&mut self, cut: Option<(f32, bool)>) {
+    pub fn resolve_line_cut(&mut self, length: f32, has_voice_action: bool) {
         if self.screen.cut != LineCut::Pending {
             return;
         }
-        if let Some((length, has_voice_action)) = cut {
-            self.screen.cut = LineCut::Playing;
-            self.screen.has_voice = has_voice_action;
-            if std::mem::take(&mut self.screen.timer_pending) {
-                self.screen.timer.show(Some(length));
-            }
-        } else {
-            self.screen.cut = LineCut::Ordinary;
+        self.screen.cut = LineCut::Playing;
+        self.screen.has_voice = has_voice_action;
+        if std::mem::take(&mut self.screen.timer_pending) {
+            self.screen.timer.show(Some(length));
         }
+    }
+
+    /// MakeLineCutscene failed. Continue ShowLine from the ordinary branch without logging
+    /// the line again or asking for another voice.
+    pub fn line_cut_failed(&mut self, talk: &mut Talk<'_>) {
+        if self.screen.cut != LineCut::Pending {
+            return;
+        }
+        let (Some(conversation), Some(line)) = (self.conversation.as_mut(), self.screen.shown) else {
+            return;
+        };
+        self.screen.cut = LineCut::Ordinary;
+        let speaker = self.screen.speaker;
+        stage_ordinary(&mut self.screen, talk, conversation, speaker, line);
     }
 
     /// The line's cut holds its replies back: it plays, and they are not yet offered.

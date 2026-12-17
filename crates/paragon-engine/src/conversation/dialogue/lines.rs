@@ -32,6 +32,22 @@ pub(super) fn voice_began(
     }
 }
 
+/// A sample can exist while its event fails to resolve. In that case VoiceBegan will never arrive.
+pub(super) fn voice_refused(mut answers: MessageReader<crate::audio::VoiceAnswered>, mut commands: Commands) {
+    for answer in answers.read() {
+        if !answer.started
+            && answer.speak.slot == VoiceSlot::Conversation
+            && let Some(speaker) = answer.speak.speaker
+        {
+            commands.queue(move |world: &mut World| {
+                with_dialogue_mode(world, |mode, world| {
+                    talk(world, |talk| mode.voice_refused(talk, speaker));
+                });
+            });
+        }
+    }
+}
+
 #[derive(SystemParam)]
 pub(super) struct Choice<'w> {
     _scripts: crate::scripting::rules::ScriptResources<'w>,

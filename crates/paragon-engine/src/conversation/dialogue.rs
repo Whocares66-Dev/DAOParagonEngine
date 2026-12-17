@@ -15,7 +15,7 @@
 //! past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, bark_voiced, restore_barks};
-use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
+use crate::conversation::dialogue::lines::{choose, voice_began, voice_line, voice_refused};
 use crate::conversation::dialogue::open_conversation::{OpenAt, RepliesHeld};
 use crate::conversation::dialogue::starting::{
     EntryAct, ask_talk, entry_acts, pass_on_entry_acts, start, talk_key, test_talk,
@@ -134,7 +134,10 @@ impl Plugin for DialoguePlugin {
             )
             // `PlayVoice`'s answer reaches a bark's line in the frame the line was played, as the exe's `PlayLine` takes it
             // inside its call: after the audio's decision, before the next frame's bark update.
-            .add_systems(PostUpdate, bark_voiced.after(crate::audio::VoiceDecideSet))
+            .add_systems(
+                PostUpdate,
+                (bark_voiced, voice_refused).after(crate::audio::VoiceDecideSet),
+            )
             // A line without a cut is shot by the line camera, a mode's placing of the rig in the frame's camera work.
             .add_systems(
                 PostUpdate,
