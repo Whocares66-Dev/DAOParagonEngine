@@ -59,6 +59,49 @@ fn selectable_counts_price_only_the_units_available_in_each_stack() {
     s.b.with(|f| assert_eq!(trade::selectable_count(&f.game, endless, 99), 99));
 }
 
+#[test]
+fn store_selections_follow_the_item_after_each_trade() {
+    use trade::TradeOutcome;
+    let mut s = paying_store(500);
+    // The regular price fixture trades as a standalone creature. Use the active party here.
+    s.hero = s.b.w.hero();
+    s.b.w.set_money(s.hero, PURSE);
+    let (store, hero, party) = (s.store, s.hero, s.b.w.party());
+    let swords = swords(&mut s, party, &[7.0, 7.0]);
+    let quest = s.b.give(party, "potion", 1);
+    s.b.w.item_mut(quest).unwrap().plot = true;
+    let missing = TradeOutcome::refused(Refused::Missing);
+    s.b.with(|f| {
+        assert_eq!(trade::sell_selected(&mut f.game, store, hero, quest, 1), missing);
+        assert_eq!(trade::buy_selected(&mut f.game, store, hero, swords[0], 1), missing);
+        assert_eq!(
+            trade::sell_selected(&mut f.game, store, hero, swords[0], 99),
+            TradeOutcome::completed(2, 2 * SWORD_COST)
+        );
+    });
+    let stock = s.b.w.backpack(store).to_vec();
+    assert_eq!(sorted(stock.clone()), sorted(swords.clone()));
+    for &item in &swords {
+        assert_eq!(
+            s.b.with(|f| trade::sell_selected(&mut f.game, store, hero, item, 99)),
+            missing
+        );
+    }
+    assert_eq!(s.b.w.backpack(store), stock);
+    assert_eq!(s.b.w.backpack(party), [quest]);
+    assert_eq!((s.purse(), s.gold()), (PURSE + 2 * SWORD_COST, 500 - 2 * SWORD_COST));
+    s.b.with(|f| {
+        assert_eq!(
+            trade::buy_selected(&mut f.game, store, hero, swords[0], 1),
+            TradeOutcome::completed(1, SWORD_COST)
+        );
+        assert_eq!(trade::buy_selected(&mut f.game, store, hero, swords[0], 1), missing);
+    });
+    assert_eq!(s.b.w.backpack(store), [swords[1]]);
+    assert_eq!(s.b.w.party_backpack(), [swords[0]]);
+    assert_eq!((s.purse(), s.gold()), (PURSE + SWORD_COST, 500 - SWORD_COST));
+}
+
 fn mark(s: &Scene, item: u32) -> StoreMark {
     mark_of(&s.b.w, item)
 }

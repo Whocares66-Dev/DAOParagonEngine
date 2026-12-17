@@ -75,14 +75,8 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             }
         }
         let buyer = paragon_core::game::party::selection::controlled(f.game.world.party_state());
-        let sold = sell.map(|i| {
-            let quantity = trade::selectable_count(&f.game, i, count);
-            format!("{:?}", trade::sell(&mut f.game, store, buyer, i, quantity))
-        });
-        let bought = buy.map(|i| {
-            let quantity = trade::selectable_count(&f.game, i, count);
-            format!("{:?}", trade::buy(&mut f.game, store, buyer, i, quantity))
-        });
+        let sold = sell.map(|i| format!("{:?}", trade::sell_selected(&mut f.game, store, buyer, i, count)));
+        let bought = buy.map(|i| format!("{:?}", trade::buy_selected(&mut f.game, store, buyer, i, count)));
         let purse = f.game.world.money(f.game.world.hero());
         (sold, bought, purse)
     })?;
