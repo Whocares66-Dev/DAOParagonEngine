@@ -6,7 +6,7 @@ use crate::world::level::hero::{StrafeClips, Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
-use paragon_core::game::performing::{CASTS, DEATHS, DRAWS, OVERLAYS, TRANSITIONS, TWITCHES, UPPER};
+use paragon_core::game::performing::{DRAWS, TRANSITIONS, UPPER};
 use paragon_data::tables::Tables;
 use std::sync::Arc;
 
@@ -90,13 +90,8 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
         let pause_file_name = clip_of(1);
         let pause = pause_file_name.as_deref().and_then(&mut make);
-        // Its other clips, in the order of their rows in `ids`.
-        let swings = crate::scripting::attack::swings(install);
-        let row_count =
-            swings.len() + CASTS.len() + DEATHS.len() + TWITCHES.len() + OVERLAYS.len() + DRAWS.len() + UPPER.len();
-        // Walk, combat pause and run, run, two leans, and six strafes follow the rows.
-        let mut chosen = Vec::with_capacity(row_count + TRANSITIONS.len() + 12);
-        let mut ids = Vec::with_capacity(row_count);
+        let mut chosen = Vec::new();
+        let mut fixed_rows = Vec::with_capacity(DRAWS.len() + UPPER.len() + TRANSITIONS.len());
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
@@ -108,9 +103,6 @@ impl Drawing<'_, '_, '_, '_> {
         let ctree = ClipTree {
             appearance,
             gender: built.gender,
-        };
-        let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_file(install, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(install, set, id)
@@ -134,42 +126,15 @@ impl Drawing<'_, '_, '_, '_> {
         let walk = crate::creature::trees::walk_file(install, &moves.movement_tree)
             .as_deref()
             .and_then(&mut make);
-        // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
-        // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
-        // S5: the conjures and casts of its abilities (scripting/abilities.rs).
-        // sf-creatures: and its death (scripting/death.rs, `die`).
-        let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut chosen_files: Vec<(String, usize)> = Vec::new();
-        for id in swings
-            .iter()
-            .copied()
-            .chain(CASTS)
-            .chain(DEATHS)
-            .chain(TWITCHES)
-            .chain(OVERLAYS)
-        {
-            // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
-            // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
-            // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
-            let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
-            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30,
-            // `UpdateWeaponTrees` 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
-            for (set, &stamp) in built.arrangements[1..].iter().zip(&stamps[1..]) {
-                let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
-                if other != file
-                    && let Some(other) = other
-                {
-                    other_files.push((id, stamp, other));
-                }
-            }
-            if let Some(file) = file
-                && let Some(made) = make(&file)
-            {
-                chosen_files.push((file, chosen.len()));
+        let action_clips =
+            crate::creature::trees::action_clips(install, &built.arrangements, pause_file_name.as_deref(), |file| {
+                let made = make(file)?;
+                let slot = chosen.len();
+                chosen_files.push((file.to_owned(), slot));
                 chosen.push(made);
-                ids.push(id);
-            }
-        }
+                Some(slot)
+            });
         // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
         // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
         // The moving draw and sheathe use the upper body's equip and unequip rows in the overlay tree.
@@ -182,7 +147,7 @@ impl Drawing<'_, '_, '_, '_> {
                 draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
                 chosen_files.push((file, chosen.len()));
                 chosen.push(made);
-                ids.push(row);
+                fixed_rows.push((row, chosen.len() - 1));
             }
         }
         let walk_at = walk.map(|w| {
@@ -197,14 +162,13 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(c);
             chosen.len() - 1
         });
-        let mut stop_ids = Vec::with_capacity(TRANSITIONS.len());
         for row in TRANSITIONS {
             if let Some(file) = clip_of(row)
                 && let Some(made) = make(&file)
             {
                 chosen_files.push((file, chosen.len()));
                 chosen.push(made);
-                stop_ids.push((row, chosen.len() - 1));
+                fixed_rows.push((row, chosen.len() - 1));
             }
         }
         let run_at = run.map(|r| {
@@ -243,15 +207,6 @@ impl Drawing<'_, '_, '_, '_> {
             }
             Some(at)
         };
-        // The rows the list's arrangement changes, after every row the figure keeps by its place.
-        let mut other_rows = Vec::with_capacity(other_files.len());
-        for (id, stamp, file) in other_files {
-            if let Some(made) = make(&file) {
-                chosen_files.push((file, chosen.len()));
-                chosen.push(made);
-                other_rows.push((id, stamp, chosen.len() - 1));
-            }
-        }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
         let pause_length = pause.as_ref().map(|(_, length)| *length);
@@ -293,13 +248,6 @@ impl Drawing<'_, '_, '_, '_> {
                 )
                 .repeat();
         }
-        // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the
-        // others.
-        let clips_by_id = pause_length.map(|length| (1, (pause_node, length))).into_iter().chain(
-            ids.iter()
-                .zip(nodes.iter().zip(&lengths))
-                .map(|(&id, (&node, &length))| (id, (node, length))),
-        );
         // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
         // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
         // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
@@ -322,23 +270,19 @@ impl Drawing<'_, '_, '_, '_> {
         for (file, at) in chosen_files {
             performer.clips.insert_file(&file, (nodes[at], lengths[at]));
         }
-        // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that
-        // differ come after, for theirs.
-        for (row, clip) in clips_by_id {
-            for &stamp in &stamps {
-                performer.clips.insert_for(stamp, row, clip);
-            }
-        }
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
         performer.kinds = kinds;
         performer.events = draw_events;
         performer.set_weapon_set(built.record);
-        for (row, stamp, at) in other_rows {
+        for (row, stamp, at) in action_clips {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
         }
-        for (row, at) in stop_ids {
-            for &stamp in &stamps {
+        for &stamp in &stamps {
+            if let Some(length) = pause_length {
+                performer.clips.insert_for(stamp, 1, (pause_node, length));
+            }
+            for &(row, at) in &fixed_rows {
                 performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
             }
         }
