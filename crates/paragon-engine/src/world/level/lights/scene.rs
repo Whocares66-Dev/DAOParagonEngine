@@ -110,6 +110,12 @@ impl SceneLights {
     /// to the same: the level's static lights join only as it loads. Its dynamic group is chosen each frame
     /// (render/lights.rs).
     pub(in crate::world::level) fn level_choice(&self, body: LevelBody) -> LevelChoice {
+        self.level_choice_with_second_room(body, None)
+    }
+
+    /// A placeable with two linked rooms supplies both to one choice. The lamps from
+    /// both rooms compete for the same slots, and the closest eligible probe wins.
+    pub(super) fn level_choice_with_second_room(&self, body: LevelBody, second_room: Option<i32>) -> LevelChoice {
         let owner_flags = if body.owner_prop {
             paragon_core::rendering::lights::manager::OWNER_PROP
         } else {
@@ -123,6 +129,7 @@ impl SceneLights {
             centre: body.centre.core(),
             radius: body.radius,
             room: body.room,
+            second_room,
         };
         self.manager.choose_for_level(&mut state, &at, None, true, prop, 0.0);
         // The draw binds lamp indices. Only the ambient group needs its colours resolved here.
@@ -347,6 +354,7 @@ impl SceneLights {
             centre: at.core(),
             radius: FIGURE_RADIUS,
             room,
+            second_room: None,
         };
         let mut lamps = Vec::new();
         let mut roles = Vec::new();

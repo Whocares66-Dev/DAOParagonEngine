@@ -480,6 +480,7 @@ mod tests {
             centre,
             radius: 0.5,
             room: None,
+            second_room: None,
         }
     }
 

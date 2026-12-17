@@ -125,7 +125,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        object_lighting(self.lights, at, self.ambient)
+        object_lighting(self.lights, at, self.ambient, None)
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
@@ -138,7 +138,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// the light manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel`
     /// 0x00464310 for such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf`
     /// 0x00462470) and the subset given to the static lights' choice. A placeable here is lit once, as it is drawn
-    /// (`lighting_at`, through [`level_choice`]), by a material that holds the whole sun for every object drawn with
+    /// (`object_lighting`, including both linked rooms), by a material that holds the whole sun for every object drawn with
     /// it: the state's eased share of the sun is not kept, so the index that would shade it is not either.
     pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
         let entity = self.commands.spawn_empty().id();
@@ -147,6 +147,7 @@ impl Drawing<'_, '_, '_, '_> {
             &placed.template,
             Transform::from_translation(placed.at).with_rotation(placed.turn),
             model,
+            Some(placed.rooms),
         )
     }
 
@@ -156,9 +157,10 @@ impl Drawing<'_, '_, '_, '_> {
         template: &str,
         transform: Transform,
         model: &str,
+        rooms: Option<(i32, i32)>,
     ) -> (Entity, usize) {
         let entity = self.place_into(entity, format!("placeable {template}"), transform);
-        let lighting = self.lighting_at(transform.translation);
+        let lighting = object_lighting(self.lights, transform.translation, self.ambient, rooms);
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
@@ -270,7 +272,7 @@ pub(crate) struct StaticLevelLamps {
     pub(crate) first: u32,
 }
 
-fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> ObjectLighting {
+fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3, rooms: Option<(i32, i32)>) -> ObjectLighting {
     let centre = at + Vec3::Z;
     let radius = 1.5;
     lights.map_or_else(
@@ -281,7 +283,7 @@ fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> Obj
             probe: None,
             owner_prop: false,
         },
-        |lights| lights.for_object(centre, radius, ambient),
+        |lights| lights.for_object(centre, radius, ambient, rooms),
     )
 }
 
@@ -416,15 +418,29 @@ mod tests {
     }
 
     #[test]
+    fn a_placeable_between_rooms_ranks_both_sides_together_and_excludes_unrelated_rooms() {
+        let mut lamps = test_lamps();
+        // The closest and farthest are outside the pair. Four eligible lamps compete for three slots.
+        for (lamp, room) in lamps.iter_mut().zip([1, 1, 2, 3, 2, 3, 2]) {
+            lamp.room = Some(room);
+        }
+        let lights = LevelLights::of_lamps(lamps, Vec::new(), 2);
+        for pair in [(1, 2), (2, 1)] {
+            let lighting = object_lighting(Some(&lights), Vec3::ZERO, Vec3::ZERO, Some(pair));
+            assert_eq!(lighting.lamps, [1, 2, 4]);
+        }
+    }
+
+    #[test]
     fn object_lighting_keeps_only_ranked_static_lamps_from_level_choice() {
         let ambient = Vec3::splat(0.25);
         let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
-        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient);
+        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient, None);
         assert_eq!(lighting.lamps, vec![1, 3, 4]);
         assert_eq!(lighting.ambient, ambient);
 
         let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);
-        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient);
+        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient, None);
         assert_eq!(lighting.lamps, vec![3]);
         assert_eq!(lighting.ambient, ambient);
     }
