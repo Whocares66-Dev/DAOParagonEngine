@@ -191,6 +191,73 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
     }
 }
 
+/// Dragon Overwhelm's entry ends at 2.667 s. Three more event 7s in the track belong beyond
+/// the sweep of this clip. Registering those marks in Bevy would extend the play to 4.17 s.
+#[test]
+fn dragon_overwhelm_ends_after_four_hits_at_the_animation_length() {
+    use crate::audio::creature_sound::ClipSound;
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+
+    const FILE: &str = "c_dragona.tal_ovlm_en.ani";
+    #[derive(Resource, Default)]
+    struct Heard(Vec<(u32, String)>);
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let source = paragon_data::animation_clips::read_clip(&install, FILE).unwrap();
+    assert!((source.length - 2.66667).abs() < 1e-5);
+    let track = paragon_assets::clip_events(&install.read("c_dragona.tal_ovlm_en.evt").unwrap()).unwrap();
+    let late = track.iter().filter(|m| m.id == 7 && m.time > f64::from(source.length));
+    assert_eq!(late.count(), 3);
+    let mut clip = crate::creature::anim::bevy_clip(&source, &default());
+    assert_eq!(clip.duration(), source.length, "converted keyframe duration");
+    crate::audio::creature_sound::add_events(&install, FILE, &mut clip);
+    assert_eq!(
+        clip.duration(),
+        source.length,
+        "registered marks must preserve the clip's duration"
+    );
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
+            100,
+        )))
+        .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
+        .init_resource::<Heard>()
+        .add_systems(
+            Last,
+            |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>| {
+                for mark in crossed.read().filter(|m| matches!(m.id, 7 | 13)) {
+                    heard.0.push((mark.id, mark.text.to_string()));
+                }
+            },
+        );
+    let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+    let mut player = AnimationPlayer::default();
+    player.play(node);
+    app.world_mut().spawn((player, AnimationGraphHandle(graph)));
+    app.update(); // Bevy's first step has no elapsed time.
+    for _ in 0..26 {
+        app.update();
+    }
+    let heard = &app.world().resource::<Heard>().0;
+    assert_eq!(heard.len(), 4);
+    for ((id, text), expected) in heard.iter().zip(["|PlayHit", "", "|PlayHit", "|PlayHit"]) {
+        assert_eq!((*id, text.as_str()), (7, expected));
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Heard>().0[4].0, 13);
+    for _ in 0..16 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<Heard>().0.len(), 5, "no hits after Done");
+}
+
 /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does
 /// nothing.
 #[test]

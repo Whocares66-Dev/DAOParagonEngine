@@ -2,7 +2,7 @@
 //!
 //! What the game does with a playing clip's events, and in what order, is core's
 //! (`paragon_core::animation::clip_events`). What needs Bevy is here, in the order it happens:
-//! 1. As a creature's clips are built, every mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]),
+//! 1. As a creature's clips are built, each in-range mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]),
 //!    so Bevy's player writes a [`ClipEventCrossed`] when a playhead crosses it: in `PostUpdate`, after the frame's
 //!    update, as the exe's animation task runs after its own.
 //! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its
@@ -116,7 +116,7 @@ fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -
     wraps.saturating_sub(1)
 }
 
-/// Every mark of a clip's `.evt` file put into the Bevy clip, each writing a [`ClipEventCrossed`] with the clip's
+/// Each in-range mark of a clip's `.evt` file writes a [`ClipEventCrossed`] with the clip's
 /// file as its playhead crosses it, while the clip has weight: a clip of no weight raises no mark (core's
 /// [`marks_raised`](crate::creature::anim::sampling::marks_raised), by the weight the clip set plays it at, which
 /// Bevy hands the mark). A mark at the time a clip starts from is raised with the first step in the exe
@@ -126,10 +126,10 @@ fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -
 /// The same crossing writes the sound message for a sound mark. Movement weights preserve the
 /// leaf's event gate even when a parent has no weight (0x00811D10).
 ///
-/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length (its curves'
-/// and marks' last time), whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
+/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length,
+/// whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
 /// test, for an entry not looping. Bevy's clip cannot tell how it is played, so a looping play raises it at each
-/// loop; its one reader, the movement's animation, takes only the Done of the transition clip it holds, never a loop.
+/// loop. Movement accepts Done for its current transition, and core's `clip_done` ignores loops.
 pub(crate) fn add_events(
     file: &str,
     events: &[paragon_assets::ClipEvent],
@@ -139,14 +139,21 @@ pub(crate) fn add_events(
     let raising: Arc<str> = Arc::from(file);
     let name = paragon_core::audio::clip_sounds::clip_name(file);
     let impact = paragon_core::animation::clip_events::ClipEventKind::AbilityImpact.id();
+    // SweepEvents (0x00815990) ends at the animation length. Bevy extends
+    // the clip for later events, adding three extra impacts to dragon Overwhelm.
+    let length = clip.duration();
     let mut impacts = Vec::new();
     for e in events {
+        let time = e.time as f32;
+        if time > length {
+            continue;
+        }
         let sound = is_sound(e.id).then(|| name.clone());
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
         if id == impact {
             impacts.push((e.time, text.clone()));
         }
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+        clip.add_event_fn(time, move |commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
             }
@@ -170,7 +177,6 @@ pub(crate) fn add_events(
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
     impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
     let impacts = (!impacts.is_empty()).then(|| Arc::new(impacts));
-    let length = clip.duration();
     clip.add_event_fn(length, move |commands, entity, _time, weight| {
         if let Some(marks) = &impacts
             && crate::creature::anim::sampling::marks_raised(weight)

@@ -99,6 +99,8 @@ pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) 
             }
         }
     }
+    // The same ANI duration drives the game and Bevy, even for a held pose.
+    out.set_duration(clip.length);
     out
 }
 
