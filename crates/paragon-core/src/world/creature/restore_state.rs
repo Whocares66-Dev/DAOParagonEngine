@@ -35,7 +35,7 @@ pub fn restore_state(world: &mut World, tables: &dyn crate::world::game::Data, i
             .filter(|&i| !world.item(i).is_some_and(|d| d.plot))
             .collect();
         if let Some(c) = world.holdings(id) {
-            items.extend(c.equipped.values().chain(c.weapon_sets.values()).copied());
+            items.extend(c.equipped_items());
         }
         for item in items {
             if let Some(data) = world.item_mut(item) {

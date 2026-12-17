@@ -9,7 +9,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 | Subsystem | Functions | Leads | Named | Read | Reconciled | Cited | Ported | Decision | Where | Why |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
 | Rendering | 3788 | 42 | 3788 | 3151 | 2990 | 713 | 353 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
-| Game | 2314 | 91 | 2314 | 2113 | 1565 | 1629 | 1277 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
+| Game | 2314 | 91 | 2314 | 2113 | 1565 | 1630 | 1277 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
 | GUI | 2079 | 17 | 2079 | 1796 | 1541 | 592 | 458 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
 | Messaging | 1940 | 0 | 1940 | 193 | 151 | 43 | 12 | partial | crates/core (events, commands); #12 #13 | the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed |
 | Scripting | 1096 | 0 | 1096 | 856 | 102 | 824 | 728 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |

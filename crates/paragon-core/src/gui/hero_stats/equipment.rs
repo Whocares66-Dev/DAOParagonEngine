@@ -7,15 +7,12 @@ pub(super) fn equipped_items(world: &World, hero: u32) -> Option<Element> {
     let mut equipped = Element::new("EquippedItems");
     equipped.set_attribute("ActiveSet", active);
     let held = world.holdings(hero)?;
-    let worn = held.equipped.iter().map(|(&slot, &item)| (slot, item, false));
-    let stored = held.weapon_sets.iter().map(|(&(_, slot), &item)| (slot, item, true));
-    for (slot, item, stored) in worn.chain(stored) {
+    for (item, slot, set) in held.equipment() {
         let Some(o) = world.get(item) else { continue };
         let mut e = Element::new("Slot");
         e.set_attribute("Index", slot);
         if [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO].contains(&slot) {
-            let set = if stored { i32::from(active == 0) } else { active };
-            e.set_attribute("Set", set);
+            e.set_attribute("Set", if set == -1 { active } else { set });
         }
         e.set_text_attribute("ResRef", o.tag.as_str());
         let stack = world.item(item).map_or(0, |i| i.stack);

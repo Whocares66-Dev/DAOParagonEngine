@@ -213,6 +213,19 @@ fn an_ability_item_is_the_tags_match_else_the_first_of_the_ability() {
     }
 }
 
+/// FindAbilityItem (0x006A6400) searches the backpack alone, even when the plot location has the exact tag.
+#[test]
+fn an_ability_item_in_the_plot_list_cannot_supply_a_quickslot() {
+    let (mut w, area) = world();
+    let holder = creature(&mut w, area);
+    let plot = ability_item(&mut w, holder, "quest", POULTICE);
+    w.item_mut(plot).unwrap().plot = true;
+    let carried = ability_item(&mut w, holder, "ordinary", POULTICE);
+
+    assert_eq!(find_ability_item(&w, holder, POULTICE, "quest", true), None);
+    assert_eq!(find_ability_item(&w, holder, POULTICE, "quest", false), Some(carried));
+}
+
 /// When an item ability is used, the use-ability command shall immediately take a given item by its id, whoever holds
 /// it, else the caster's backpack item found by ability and tag (no exact match asked). [UseAbilityStart 0x00743F50:
 /// GetItemById at 0x0074413A; FindAbilityItem 0x006A6400 with its flag clear]

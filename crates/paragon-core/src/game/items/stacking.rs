@@ -185,6 +185,13 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
     if world.inventory_flags().0 & NO_MERGE != 0 || !records(world, tables).stacks(item) {
         return None;
     }
+    // Improvement over the exe. RestoreFollowerInventory and RestorePartyInventory
+    // need the original IDs. A merge in the chest, including on reload, would
+    // detach a stack from its owner and slot. Taking it out clears that record.
+    let stored = !world.party_state().stored_items.is_empty() && inventory::is_placeable(world, to);
+    if stored && world.party_state().stored_items.contains_key(&item) {
+        return None;
+    }
     let apart = world.is_inventory(to);
     let kind = world.item(item).map(inventory::InventoryList::of);
     let len = world.backpack(to).len();
@@ -192,7 +199,7 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
         let Some(&stack) = world.backpack(to).get(idx) else {
             break;
         };
-        if stack == item {
+        if stack == item || (stored && world.party_state().stored_items.contains_key(&stack)) {
             continue;
         }
         if apart && world.item(stack).map(inventory::InventoryList::of) != kind {

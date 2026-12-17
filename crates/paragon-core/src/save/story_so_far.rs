@@ -16,7 +16,6 @@
 
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
-use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
@@ -25,10 +24,6 @@ pub use paragon_formats::save::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar}
 
 /// What a level-up's event id is the level over (`RecordStorySoFarLevelUp` 0x00646740: `100000 + hero->GetLevel()`).
 pub const LEVEL_UP_EVENT_BASE: u32 = 100_000;
-
-/// The weapon slots, whose items `RecordStorySoFarLevelUp` (0x00646740) leaves out where they are among the stored
-/// weapon sets' (`slot == 0 || slot == 1 || slot == 2` and `IsStoredItem`).
-const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
 /// The time now as `_time64` answers it: whole seconds since 1970, UTC.
 pub(crate) fn utc_now() -> u64 {
@@ -105,12 +100,9 @@ impl World {
         if let Some(held) = ecs.get::<crate::game::items::list_item_location::Holdings>(hero_entity) {
             equipment.reserve(held.equipped.len());
             let objects = ecs.resource::<crate::world::state::object_table::Objects>();
-            let worn = held.equipped.iter().map(|(&slot, &item)| (slot, item));
-            let stored = held.weapon_sets.iter().map(|(&(_, slot), &item)| (slot, item));
-            for (slot, item) in worn.chain(stored) {
-                if WEAPON_SLOTS.contains(&slot) && held.weapon_sets.values().any(|&s| s == item) {
-                    continue;
-                }
+            // RecordStorySoFarLevelUp (0x00646740) excludes stowed weapons. All live slots
+            // already reside in the equipped map, separate from both sets' storage.
+            for (&slot, &item) in &held.equipped {
                 let Some(item_entity) = objects.entity(item) else {
                     continue;
                 };
@@ -161,7 +153,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::items::{ItemData, ItemTemplate};
+    use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN};
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;

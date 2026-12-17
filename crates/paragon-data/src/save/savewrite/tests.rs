@@ -88,6 +88,84 @@ fn over_blank(save: &Save) -> (Vec<u8>, Save) {
     (bytes, back)
 }
 
+/// Fort Drakon strips the hero before the escape. After a reload and a weapon switch,
+/// armour still belongs on the hero and the two matching quivers must stay separate.
+#[test]
+fn fort_drakon_reclaims_armour_and_both_quivers_after_a_reload_and_switch() {
+    use crate::save::savegame::{saved_objects::apply_placeable, world_restore::restore_party_settings};
+    use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, through_das, with_install_data};
+    use paragon_core::game::items::saved::{Holding, SavedItem, restore_item};
+    use paragon_core::game::items::{SLOT_MAIN, SLOT_RANGEDAMMO, switch_weapon_set};
+    use paragon_core::scripting::commands::Functions;
+    use paragon_core::scripting::commands::names::{RESTORE_FOLLOWER_INVENTORY, STORE_FOLLOWER_INVENTORY};
+    use paragon_core::scripting::machine::{Host, Machine};
+    use paragon_core::scripting::value::Value;
+    use paragon_core::world::state::object::ObjectType;
+
+    const BOOTS: i32 = 6;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let scene = || {
+        let (mut world, area) = party_area();
+        let name = "den400ip_player_chest";
+        let chest = world.add(ObjectType::Placeable, name, name, area, Default::default());
+        (world, chest)
+    };
+    let (mut world, chest) = scene();
+    let hero = world.hero();
+    let command = |f: &mut Functions<'_>, id| {
+        let mut m = Machine::default();
+        m.caller = hero;
+        m.push(Value::Object(chest));
+        m.push(Value::Object(hero));
+        f.call(&mut m, id, 2).unwrap();
+    };
+    let (boots, loadouts) = with_install_data(&mut world, &install, |f| {
+        let mut wear = |resref: &str, slot, set, stack| {
+            let item = SavedItem {
+                resref: resref.into(),
+                stack,
+                ..Default::default()
+            };
+            restore_item(&mut f.game, hero, &item, Holding::Slot { slot, set }).unwrap()
+        };
+        let boots = wear("gen_im_arm_bot_lgt_ltr", BOOTS, 0, 1);
+        let loadouts = [(0, 40), (1, 50)].map(|(set, count)| {
+            let bow = wear("gen_im_wep_rng_sbw_sbw", SLOT_MAIN, set, 1);
+            let arrows = wear("gen_im_wep_rng_amm_far", SLOT_RANGEDAMMO, set, count);
+            (bow, arrows, count)
+        });
+        command(f, STORE_FOLLOWER_INVENTORY);
+        (boots, loadouts)
+    });
+    let save = through_das(&captured(&world));
+    let record = &area_in(&save, PARTY_AREA).placeables[0];
+    assert_eq!(record.items.len(), 5);
+    let (mut loaded, id) = scene();
+    assert_eq!((loaded.hero(), id), (hero, chest));
+    restore_party_settings(&mut loaded, save.party.as_ref().unwrap());
+    with_install_data(&mut loaded, &install, |f| {
+        apply_placeable(f, chest, record, None);
+        assert_eq!(f.game.world.backpack(chest).len(), 5);
+        switch_weapon_set(&mut f.game, hero, 1);
+        command(f, RESTORE_FOLLOWER_INVENTORY);
+    });
+    let worn = loaded.holdings(hero).unwrap();
+    let [(bow, arrows, _), (spare, quiver, _)] = loadouts;
+    assert_eq!(worn.equipped[&SLOT_MAIN], bow);
+    assert_eq!(worn.equipped[&SLOT_RANGEDAMMO], arrows);
+    assert_eq!(worn.equipped[&BOOTS], boots);
+    assert_eq!(loaded.item(boots).unwrap().owner, hero);
+    assert_eq!(worn.weapon_sets[&(0, SLOT_MAIN)], spare);
+    assert_eq!(worn.weapon_sets[&(0, SLOT_RANGEDAMMO)], quiver);
+    assert!(loaded.backpack(chest).is_empty());
+    for (_, item, count) in loadouts {
+        assert_eq!(loaded.item(item).unwrap().stack, count);
+    }
+    assert!(loaded.party_state().stored_items.is_empty());
+}
+
 /// Exercise the installed merchant's full stock, including infinite supplies and
 /// the merges on CloseStoreMessage (0x007EC8B0), through a published save slot.
 #[test]

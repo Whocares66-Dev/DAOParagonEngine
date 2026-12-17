@@ -6921,7 +6921,7 @@ Game,0x006a3920,14488,CCCreature::QueueInteractCommand,ported,crates/paragon-cor
 Game,0x006a3a30,14489,CCCreature::CanBleed,ported,crates/paragon-core/src/world/creature/effect_queries.rs,yes,
 Game,0x006a3a80,14490,CCCreature::GetDecayBehaviour,ported,crates/paragon-data/src/install_data.rs,yes,
 Game,0x006a3ad0,14491,CCCreature::CanCorpseDecay,ported,crates/paragon-core/src/game/combat/decay.rs,yes,
-Game,0x006a3b90,14493,CCCreature::FillCastRecordFromEffect,ported,crates/paragon-core/src/game/combat.rs,,
+Game,0x006a3b90,14493,CCCreature::FillCastRecordFromEffect,ported,crates/paragon-core/src/game/combat/ability/dispatch.rs,,
 Game,0x006a3bc0,14494,CCCreature::PlaceObstacle,ported,crates/paragon-core/src/ai/pathfinding/stamps.rs,,
 Game,0x006a3c30,14495,CCCreature::GetWeaponStyle,ported,crates/paragon-core/src/game/combat/attack/swing.rs,yes,
 Game,0x006a3c50,14496,CCCreature::StartRootMotionLunge,ported,crates/paragon-core/src/ai/movement/root_motion/placement.rs,,CCCreature::StartRootMotionLunge: starts the root-motion lunge record; the app's root motion
@@ -6997,7 +6997,7 @@ Game,0x006a8a40,14613,CCCreature::RemoveAbility,ported,crates/paragon-core/src/g
 Game,0x006a8a70,14614,CCCreature::AddAbility,ported,crates/paragon-core/src/game/party/item_abilities.rs,yes,
 Game,0x006a8aa0,14615,CCCreature::GetAppearanceHasTurnAttacks,ported,crates/paragon-core/src/world/creature/effect_queries.rs,yes,
 Game,0x006a8ac0,14616,CCCreature::RestoreState,cited,crates/paragon-core/src/world.rs,yes,
-Game,0x006a8c10,14617,CCCreature::JoinPartyInventory,ported,crates/paragon-core/src/game/items/list_item_location.rs,yes,
+Game,0x006a8c10,14617,CCCreature::JoinPartyInventory,ported,crates/paragon-core/src/game/party/membership.rs,yes,
 Game,0x006a8d10,14618,CCCreature::CanBePushedAside,ported,crates/paragon-core/src/ai/in_way.rs,,
 Game,0x006a8d60,14619,CCCreature::IsStillPerceived,ported,crates/paragon-core/src/game/combat/perception/visibility.rs,,
 Game,0x006a8ee0,14620,CCCreature::MeleeRingSpot,ported,crates/paragon-core/src/ai/pathfinding/stamps.rs,,
@@ -8016,11 +8016,11 @@ Game,0x00797110,19448,EquipmentItemIteratorImpl::~EquipmentItemIteratorImpl,not-
 Game,0x00797180,19449,EquipmentItemIteratorImpl::IsValid,not-needed,,yes,EquipmentItemIteratorImpl::IsValid asks its three sub-iterators in turn; Iterator::chain over the equipment's three lists does it.
 Game,0x007971d0,19450,EquipmentItemIteratorImpl::Current,not-needed,,yes,EquipmentItemIteratorImpl::Current takes the current item of the first of its three sub-iterators still valid; Iterator::chain over the equipment's three lists does it.
 Game,0x00797240,19451,EquipmentItemIteratorImpl::CurrentId,not-needed,,yes,EquipmentItemIteratorImpl::CurrentId takes the current id of the first of its three sub-iterators still valid; Iterator::chain over the equipment's three lists does it.
-Game,0x007972b0,19452,EquipmentItemIteratorImpl::Key,not-needed,,yes,EquipmentItemIteratorImpl::Key takes the key of the first of its three sub-iterators still valid; Iterator::chain over the equipment's three lists does it.
+Game,0x007972b0,19452,EquipmentItemIteratorImpl::Key,not-needed,crates/paragon-core/src/game/items/list_item_location.rs,yes,EquipmentItemIteratorImpl::Key takes the key of the first of its three sub-iterators still valid; Iterator::chain over the equipment's three lists does it.
 Game,0x007973a0,19453,Equipment::SameKey,replaced,crates/paragon-core/src/game/items/equipment/loadout.rs,yes,"Equipment::SameKey: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 Game,0x00797420,19455,SlotItemLocation::PositionToLocation,replaced,crates/paragon-core/src/game/items/saved.rs,yes,SlotItemLocation::PositionToLocation: the Position's x and y rounded to the slot and the weapon set; savegame.rs apply_creature rounds them.
 Game,0x00797490,19456,SlotItemLocation::LocationToPosition,ported,crates/paragon-data/src/save/capture/object_records/items.rs,yes,
-Game,0x00797510,19458,EquipmentItemIteratorImpl::EquipmentItemIteratorImpl,ported,crates/paragon-core/src/game/items/inventory/query.rs,,
+Game,0x00797510,19458,EquipmentItemIteratorImpl::EquipmentItemIteratorImpl,ported,crates/paragon-core/src/game/items/list_item_location.rs,,
 Game,0x007975d0,19459,EquipmentItemIteratorImpl::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (EquipmentItemIteratorImpl::`scalar deleting destructor')
 Game,0x007975f0,19460,EquipmentItemIteratorImpl::Next,not-needed,,yes,EquipmentItemIteratorImpl::Next steps the first of its three sub-iterators still valid; Iterator::chain over the equipment's three lists does it.
 Game,0x00797660,19461,Equipment::RemoveItemWhereHeld,replaced,,yes,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
