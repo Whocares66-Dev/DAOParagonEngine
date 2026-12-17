@@ -189,6 +189,7 @@ impl ClipSet {
         restart: bool,
     ) -> &'p mut ActiveAnimation {
         if !restart && self.main == Some(node) && player.animation(node).is_some() {
+            self.shares.clear();
             return player.animation_mut(node).expect("checked above");
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
@@ -198,6 +199,7 @@ impl ClipSet {
         {
             self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
+        self.shares.clear();
         self.releasing.retain(|&n| n != node);
         self.tweens
             .entry(node)

@@ -109,34 +109,8 @@ impl ClipSounds {
 /// ([`marks_raised`](crate::creature::anim::sampling::marks_raised): `Entry::FireEvents` 0x00811D10 gives
 /// `SweepEvents` `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
-    add_sound_events(install, file, clip, true, |id| SOUND_IDS.contains(&id));
-}
-
-fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_marks: bool, keep: fn(u32) -> bool) {
-    let clip_name = clip_name(file);
     let events = clip_events(install, file).unwrap_or_default();
-    if all_marks {
-        crate::creature::clip_events::add_events(file, &events, clip);
-    }
-    for e in events.iter().filter(|e| keep(e.id)) {
-        add_sound_event(clip, &clip_name, e.clone());
-    }
-}
-
-/// Raises `event` as a [`ClipSound`] of the clip named `clip_name` each time `clip` plays past it with weight.
-fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: paragon_assets::ClipEvent) {
-    let (id, text, clip_name) = (event.id, event.text, clip_name.clone());
-    clip.add_event_fn(event.time as f32, move |commands, entity, _time, weight| {
-        if crate::creature::anim::sampling::marks_raised(weight) {
-            commands.write_message(ClipSound {
-                entity,
-                clip: clip_name.clone(),
-                id,
-                text: text.clone(),
-                weight,
-            });
-        }
-    });
+    crate::creature::clip_events::add_events(file, &events, clip, |id| SOUND_IDS.contains(&id));
 }
 
 /// The clip event a placeable's own sound is (events.gda 27, PlaceableSound: a door's ClosedToOpened).
@@ -150,7 +124,6 @@ pub(super) const PLAY_SOUND: u32 = 20;
 /// 0x0074C360), and direct Playsound (20) clip events. Played at the placeable, attenuated: `ForScript_PlaySound`
 /// (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
-    add_sound_events(install, file, clip, true, |id| {
-        id == PLACEABLE_SOUND || id == PLAY_SOUND
-    });
+    let events = clip_events(install, file).unwrap_or_default();
+    crate::creature::clip_events::add_events(file, &events, clip, |id| id == PLACEABLE_SOUND || id == PLAY_SOUND);
 }

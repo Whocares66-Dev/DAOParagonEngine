@@ -1,13 +1,21 @@
 use std::ops::DerefMut;
 use std::time::Duration;
 
-use crate::creature::anim::sampling::{layer_weight, normal_weight, share_weight};
+use crate::creature::anim::sampling::{layer_weight, marks_raised, normal_weight, share_weight};
 use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy::prelude::*;
+use paragon_core::ai::movement::{MoveShare, MoveWeights};
 use paragon_core::animation::clip_set::{Sampling, WeightTween};
 
 use super::ClipSet;
 use crate::creature::anim::ClipKinds;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MovementShare {
+    node: AnimationNodeIndex,
+    leaf: f32,
+    share: f32,
+}
 
 impl ClipSet {
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`,
@@ -30,9 +38,14 @@ impl ClipSet {
         if !self.releasing.contains(&node) {
             self.releasing.push(node);
         }
-        // Companion movement leaves can be scaled well above 1.0 by `share_weight` when the main strafe leaf's share
-        // is 0; clamp any newly seeded fade-out tween to 1.0 so a fading locomotion leaf never swamps an incoming clip.
-        self.fade_to_zero(node, active.weight().min(1.0), blend);
+        // A movement main's tween drives the whole tree. Fade the outgoing leaf from its own
+        // contribution so a silent walkf cannot reappear on the first frame of an attack.
+        let weight = active.weight().min(1.0);
+        if self.shares.iter().any(|s| s.node == node) {
+            let start = if marks_raised(weight) { weight } else { 0.0 };
+            self.tweens.insert(node, WeightTween::at(start));
+        }
+        self.fade_to_zero(node, weight, blend);
     }
 
     /// Records the locomotion loop leaves currently driven by the movement controller.
@@ -60,7 +73,7 @@ impl ClipSet {
                 }
             }
         }
-        self.shares.clear();
+        // play_node_leaving clears the shares after it fades the old main.
     }
 
     /// `MovementAnimController::StopLeafClips` (0x00A69AA0) -> `AnimBase::StopClipGroup` (0x00A60740): stops every
@@ -114,22 +127,34 @@ impl ClipSet {
         self.overrides.push((node, weight));
     }
 
-    /// The shares of the clips played together under the main one, for this frame ([`ClipSet`]'s `shares`).
-    pub fn set_shares(&mut self, shares: &[(AnimationNodeIndex, f32)]) {
+    /// UpdateStrafeWeights (0x00A6B9B0) updates only the chosen direction's leaves. When
+    /// backing up, the forward anchor keeps its own weight under the zeroed forward group.
+    pub(crate) fn set_strafe_shares(&mut self, shares: &[(AnimationNodeIndex, f32)], backward: bool) {
+        let previous = self.shares.first().copied();
         self.shares.clear();
-        self.shares.extend_from_slice(shares);
+        self.shares.extend(shares.iter().enumerate().map(|(i, &(node, share))| {
+            let leaf = if backward && i == 0 {
+                previous.filter(|s| s.node == node).map_or(0.0, |s| s.leaf)
+            } else {
+                share
+            };
+            MovementShare { node, leaf, share }
+        }));
     }
 
-    /// More shares for this frame beside those set ([`set_shares`](Self::set_shares)): the movement cycles', weighed by
-    /// the movement tree's weights once they are stepped (movement/walk.rs `step_move_weights`).
-    pub fn add_shares(&mut self, shares: impl IntoIterator<Item = (AnimationNodeIndex, f32)>) {
-        self.shares.extend(shares);
+    /// The movement cycles once their tweens have stepped.
+    pub(crate) fn set_cycle_shares(&mut self, shares: &[(AnimationNodeIndex, MoveShare)], weights: MoveWeights) {
+        self.shares.clear();
+        self.shares.extend(shares.iter().map(|&(node, source)| MovementShare {
+            node,
+            leaf: source.leaf_weight(weights),
+            share: source.of(weights),
+        }));
     }
 
-    /// The shares asked for this frame.
     #[cfg(test)]
-    pub(crate) fn shares(&self) -> &[(AnimationNodeIndex, f32)] {
-        &self.shares
+    pub(crate) fn shares(&self) -> Vec<(AnimationNodeIndex, f32)> {
+        self.shares.iter().map(|s| (s.node, s.share)).collect()
     }
 }
 
@@ -173,34 +198,31 @@ where
     S: DerefMut<Target = ClipSet>,
     P: DerefMut<Target = AnimationPlayer>,
 {
-    let main = set.main;
-    let mut main_weight = 1.0;
+    let shared_main = set.main.filter(|&main| set.shares.iter().any(|s| s.node == main));
+    let mut tree_weight = 1.0;
     let any_moving = set.tweens.values().any(|t| *t != WeightTween::at(t.weight()));
     if any_moving {
         for (&node, tween) in &mut set.tweens {
             let weight = tween.update(dt);
-            if Some(node) == main {
-                main_weight = weight;
+            if Some(node) == shared_main {
+                tree_weight = weight;
+            } else {
+                set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
             }
-            set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
         }
     } else {
         for (&node, tween) in &set.tweens {
             let weight = tween.weight();
-            if Some(node) == main {
-                main_weight = weight;
+            if Some(node) == shared_main {
+                tree_weight = weight;
+            } else {
+                set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
             }
-            set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
         }
     }
-    if let Some(main) = main
-        && !set.shares.is_empty()
-    {
-        // The clips played with the main one are weighed against its share, to total what it has.
-        // With the main clip not among them, their shares are their weights.
-        let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
-        for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
-            set_weight_if_changed(&mut player, node, share_weight(share, main_share, main_weight));
+    if set.main.is_some() {
+        for s in &set.shares {
+            set_weight_if_changed(&mut player, s.node, share_weight(s.leaf, s.share, tree_weight));
         }
     }
     apply_overrides(&set, &mut player, kinds);

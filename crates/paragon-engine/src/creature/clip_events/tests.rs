@@ -69,34 +69,42 @@ const MARK_AT: f64 = 0.15;
 /// [`ModelAnimationTree::Entry::FireEvents` 0x00811D10 hands `SweepEvents` 0x00815990 `tween.currentWeight > 0.0f`]
 #[test]
 fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_does() {
-    use crate::creature::anim::sampling::normal_weight;
+    use crate::audio::creature_sound::ClipSound;
+    use crate::creature::anim::sampling::{normal_weight, share_weight};
     use bevy::animation::AnimationPlugin;
     use bevy::time::TimeUpdateStrategy;
     use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
     #[derive(Resource, Default)]
-    struct Heard(Vec<Entity>);
+    struct Heard(Vec<Entity>, Vec<Entity>);
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
             100,
         )))
         .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
         .init_resource::<Heard>()
         .add_systems(
             Last,
-            |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>| {
+            |mut crossed: MessageReader<ClipEventCrossed>,
+             mut sounds: MessageReader<ClipSound>,
+             mut heard: ResMut<Heard>| {
                 heard.0.extend(crossed.read().map(|m| m.entity));
+                heard.1.extend(sounds.read().map(|m| {
+                    assert_eq!((m.clip.as_ref(), m.id, m.text.as_str()), ("mh_m.cmov_wf", 14, "|Left"));
+                    m.entity
+                }));
             },
         );
     let mut clip = AnimationClip::default();
     let mark = paragon_assets::ClipEvent {
         time: MARK_AT,
-        id: SHOW_NODE,
+        id: 14,
         target: 0,
-        text: "hood".into(),
+        text: "|Left".into(),
     };
     clip.set_duration(1.0);
-    add_events("clip", &[mark], &mut clip);
+    add_events("mh_m.cmov_wf.ani", &[mark], &mut clip, |id| id == 14);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
@@ -108,16 +116,20 @@ fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_do
             .id()
     };
     let silent = playing(normal_weight(0.0));
+    let silent_leaf = playing(share_weight(0.0, 0.0, 1.0));
+    let silent_parent = playing(share_weight(1.0, 0.0, 1.0));
     let trace = playing(normal_weight(BLEND_START_WEIGHT));
     for _ in 0..5 {
         app.update();
     }
-    let heard = &app.world().resource::<Heard>().0;
-    assert!(!heard.contains(&silent), "an entry of no weight raised its mark");
-    assert!(
-        heard.contains(&trace),
-        "an entry of a trace of weight did not raise its mark"
-    );
+    let Heard(marks, sounds) = app.world().resource::<Heard>();
+    for raised in [marks, sounds] {
+        assert!(!raised.contains(&silent));
+        assert!(!raised.contains(&silent_leaf));
+        assert!(raised.contains(&silent_parent));
+        assert!(raised.contains(&trace));
+        assert_eq!(raised.len(), 2, "one message per crossing");
+    }
 }
 
 /// A clip played once raises its Done (13) as its playhead runs out, whatever its weight, and not before: the
@@ -148,7 +160,7 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
         );
     let mut clip = AnimationClip::default();
     clip.set_duration(LENGTH);
-    add_events("stop", &[], &mut clip);
+    add_events("stop", &[], &mut clip, |_| false);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);

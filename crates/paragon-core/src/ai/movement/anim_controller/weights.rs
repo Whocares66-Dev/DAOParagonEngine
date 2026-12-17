@@ -131,14 +131,23 @@ pub enum MoveShare {
 }
 
 impl MoveShare {
-    /// The share these weights give.
-    pub fn of(self, w: MoveWeights) -> f32 {
+    /// Entry::FireEvents (0x00811D10) tests just this leaf's tween, before the walk/run parent.
+    pub fn leaf_weight(self, w: MoveWeights) -> f32 {
         match self {
-            Self::Walk { blended } => (if blended { 1.0 - w.run } else { 1.0 }) * w.straight,
-            Self::Run => w.run * w.straight,
-            Self::LeanLeft => w.left * w.run,
-            Self::LeanRight => w.right * w.run,
+            Self::Walk { .. } | Self::Run => w.straight,
+            Self::LeanLeft => w.left,
+            Self::LeanRight => w.right,
         }
+    }
+
+    /// CollectActiveClips (0x008149D0) multiplies the leaf by its parents for the pose.
+    pub fn of(self, w: MoveWeights) -> f32 {
+        let parent = match self {
+            Self::Walk { blended: true } => 1.0 - w.run,
+            Self::Walk { blended: false } => 1.0,
+            Self::Run | Self::LeanLeft | Self::LeanRight => w.run,
+        };
+        self.leaf_weight(w) * parent
     }
 }
 

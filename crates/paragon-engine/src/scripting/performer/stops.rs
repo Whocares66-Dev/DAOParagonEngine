@@ -151,7 +151,7 @@ mod run_tests {
         player.play(strafe_b).repeat().set_weight(10_000.0);
         player.play(walk).repeat().set_weight(1.0);
         set.set_movement_leaves(&[strafe_f, strafe_b, walk]);
-        set.set_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)]);
+        set.set_strafe_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)], true);
 
         let entity = app.world_mut().spawn((walker, player, set, rows)).id();
         app.add_systems(
@@ -205,7 +205,7 @@ mod run_tests {
             .repeat();
         player.play(strafe_b).repeat().set_weight(10_000.0);
         set.set_movement_leaves(&[strafe_f, strafe_b]);
-        set.set_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)]);
+        set.set_strafe_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)], true);
 
         set.play(&mut rows, &mut player, 2, die, std::time::Duration::from_millis(200));
         assert!(set.is_releasing(strafe_f), "main strafe leaf releasing");

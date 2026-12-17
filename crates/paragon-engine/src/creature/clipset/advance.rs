@@ -135,7 +135,7 @@ pub struct Advancing<'w, 's> {
 }
 
 /// A set's frame after its Done: the Done rule (0x00696C50: the main clip finished, its next played at 3.0), the fades
-/// advanced, and the shares and the overrides cleared, as they are asked for every frame.
+/// advanced, and the overrides cleared, as they are asked for every frame.
 fn advance_set(
     entity: Entity,
     set: &mut Mut<'_, ClipSet>,
@@ -152,9 +152,6 @@ fn advance_set(
         set.play_next(&mut body_rows, player, random);
     }
     advance_weights_mut(set, player, kinds, dt);
-    if !set.shares.is_empty() {
-        set.shares.clear();
-    }
     if !set.overrides.is_empty() {
         set.overrides.clear();
     }

@@ -102,9 +102,8 @@ pub struct ClipSet {
     table: Option<AnimTable>,
     /// The clips Done is asked to hand to, in turn, when the main clip is done (0x00696C50).
     next: Vec<Next>,
-    /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
-    /// weighed relative to the main clip's share. Set every frame by the movement.
-    shares: Vec<(AnimationNodeIndex, f32)>,
+    /// The movement tree's leaves, kept across frames in which the controller is throttled.
+    shares: Vec<weights::MovementShare>,
     /// The locomotion loop leaves currently driven by the movement controller (walk, run, run leans, and combat strafe
     /// leaves), so a non-movement play (`DIE`, `PAUSE`, attacks, casts) or `HardStop` (`StopLeafClips` 0x00A69AA0) can
     /// fade or stop every active companion leaf together.

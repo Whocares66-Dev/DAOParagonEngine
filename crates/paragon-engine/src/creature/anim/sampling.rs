@@ -37,13 +37,13 @@ pub(crate) fn marks_raised(played: f32) -> bool {
     played > SILENT_WEIGHT
 }
 
-/// The weight of a clip played with the main one: its `share` against the main clip's (`main_share`, where the main
-/// clip is among the shares) to total what the main clip's tween (`main_weight`) has. With the main clip not among
-/// them, the share is the weight.
-pub(crate) fn share_weight(share: f32, main_share: Option<f32>, main_weight: f32) -> f32 {
-    match main_share {
-        Some(ms) => ((share / ms.max(1e-4)).min(1e4) * main_weight).max(MIN_WEIGHT),
-        None => share,
+/// A movement leaf's pose follows the whole path (CollectActiveClips 0x008149D0). Its marks depend
+/// only on the leaf (FireEvents 0x00811D10), even when an ancestor has faded out.
+pub(crate) fn share_weight(leaf: f32, share: f32, tree_weight: f32) -> f32 {
+    if leaf > 0.0 {
+        (share * tree_weight).max(MIN_WEIGHT)
+    } else {
+        SILENT_WEIGHT
     }
 }
 
@@ -74,12 +74,16 @@ pub(crate) fn layer_weight(sampling: Sampling, weight: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The shares weigh against the main clip's, the overrides against what the base clips total.
     #[test]
-    fn shares_and_overrides_are_ratios_of_the_whole() {
-        assert_eq!(share_weight(0.5, Some(1.0), 0.8), 0.4);
-        assert_eq!(share_weight(0.5, None, 0.8), 0.5);
-        assert!((share_weight(1.0, Some(0.0), 1.0) - 1e4).abs() < 1e-1);
+    fn movement_marks_depend_on_the_leaf_and_pose_on_the_path() {
+        assert_eq!(share_weight(1.0, 0.5, 0.8), 0.4);
+        assert!(marks_raised(share_weight(1.0, 0.0, 0.8)));
+        assert!(marks_raised(share_weight(1.0, 0.5, 0.0)));
+        assert!(!marks_raised(share_weight(0.0, 0.0, 1.0)));
+    }
+
+    #[test]
+    fn overrides_are_ratios_of_the_whole() {
         // An override of half the whole equals the base's total.
         assert!((override_weight(0.5, 2.0) - 2.0).abs() < 1e-6);
         assert_eq!(override_weight(0.0, 2.0), 0.0);

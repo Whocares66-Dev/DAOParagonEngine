@@ -86,16 +86,23 @@ impl Plugin for ClipEventsPlugin {
 /// (`FindEventIndex` 0x00815EE0 counts only the marks before the start, so the first sweep begins at it) and here
 /// (Bevy's window starts at the last seek time, inclusive).
 ///
-/// Left: a clip played by its share of the movement tree is weighed by its place in that tree, not by its own node's
-/// tween, so its marks are raised whatever its share.
+/// The same crossing writes the sound message for a sound mark. Movement weights preserve the
+/// leaf's event gate even when a parent has no weight (0x00811D10).
 ///
 /// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length (its curves'
 /// and marks' last time), whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
 /// test, for an entry not looping. Bevy's clip cannot tell how it is played, so a looping play raises it at each
 /// loop; its one reader, the movement's animation, takes only the Done of the transition clip it holds, never a loop.
-pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut AnimationClip) {
+pub(crate) fn add_events(
+    file: &str,
+    events: &[paragon_assets::ClipEvent],
+    clip: &mut AnimationClip,
+    is_sound: fn(u32) -> bool,
+) {
     let raising: Arc<str> = Arc::from(file);
+    let name = paragon_core::audio::clip_sounds::clip_name(file);
     for e in events {
+        let sound = is_sound(e.id).then(|| name.clone());
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
@@ -107,6 +114,15 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
                 clip: raising.clone(),
                 text: text.clone(),
             });
+            if let Some(name) = &sound {
+                commands.write_message(crate::audio::creature_sound::ClipSound {
+                    entity,
+                    clip: name.clone(),
+                    id,
+                    text: text.to_string(),
+                    weight,
+                });
+            }
         });
     }
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();

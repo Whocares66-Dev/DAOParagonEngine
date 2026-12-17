@@ -563,16 +563,81 @@ fn a_side_clip_let_go_fades_before_it_stops() {
     assert!((w - 0.75).abs() < 1e-5, "{w}");
 }
 
-/// The clips played with the main one are weighed against its share.
+/// At 90 degrees walkf is still playing as the main leaf. Its footfalls and foley
+/// (mh_m.cmov_wf.evt, 14 and 17) must be silent and the side leaf must follow the tree fade.
 #[test]
-fn shares_are_relative_to_the_main_clip() {
-    let (a, b) = nodes();
+fn sideways_strafe_keeps_the_forward_playhead_but_silences_its_marks() {
+    use crate::creature::anim::sampling::marks_raised;
+    use paragon_core::ai::strafe::{strafe, weights};
+    let (forward, left) = nodes();
     let (mut set, mut player) = body();
-    set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-    player.start(b).repeat();
-    set.set_shares(&[(a, 0.5), (b, 0.25)]);
-    set.advance(&mut player, 0.0);
-    assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
+    set.play_movement(&mut player, forward, Duration::from_secs(1)).repeat();
+    player.start(left).repeat();
+    let [f, l, ..] = weights(strafe(90.0, -1.0));
+    set.set_strafe_shares(&[(forward, f), (left, l)], false);
+    for elapsed in [0.25, 0.5] {
+        set.advance(&mut player, 0.25);
+        assert!(!marks_raised(player.animation(forward).unwrap().weight()));
+        assert!((player.animation(left).unwrap().weight() - elapsed).abs() < 1e-5);
+    }
+    let cast = AnimationNodeIndex::new(3);
+    set.play(&mut player, ROW_A, cast, Duration::from_secs(1));
+    set.advance(&mut player, 0.1);
+    assert!(!marks_raised(player.animation(forward).unwrap().weight()));
+}
+
+/// A change to backward movement sets the forward parent to zero but leaves the
+/// forward leaf untouched (UpdateStrafeWeights 0x00A6B9B0).
+#[test]
+fn backward_strafe_keeps_the_forward_leafs_own_mark_gate() {
+    use crate::creature::anim::sampling::marks_raised;
+    let (forward, back) = nodes();
+    let (mut set, mut player) = body();
+    set.play_movement(&mut player, forward, Duration::ZERO).repeat();
+    player.start(back).repeat();
+    for previous in [0.0, 0.5] {
+        set.set_strafe_shares(&[(forward, previous)], false);
+        set.set_strafe_shares(&[(forward, 0.0), (back, 1.0)], true);
+        set.advance(&mut player, 0.0);
+        assert_eq!(
+            marks_raised(player.animation(forward).unwrap().weight()),
+            previous > 0.0
+        );
+        assert_eq!(player.animation(back).unwrap().weight(), 1.0);
+    }
+}
+
+#[test]
+fn walk_run_and_lean_marks_use_leaf_tweens_before_parent_weights() {
+    use crate::creature::anim::sampling::marks_raised;
+    use paragon_core::ai::movement::{MoveShare, MoveWeights};
+    let (walk, run) = nodes();
+    let lean = AnimationNodeIndex::new(3);
+    let (mut set, mut player) = body();
+    set.play_movement(&mut player, walk, Duration::ZERO).repeat();
+    player.start(run).repeat();
+    player.start(lean).repeat();
+    let shares = [
+        (walk, MoveShare::Walk { blended: true }),
+        (run, MoveShare::Run),
+        (lean, MoveShare::LeanLeft),
+    ];
+    for straight in [1.0, 0.0] {
+        set.set_cycle_shares(
+            &shares,
+            MoveWeights {
+                run: 1.0,
+                straight,
+                left: 1.0 - straight,
+                right: 0.0,
+            },
+        );
+        set.advance(&mut player, 0.0);
+        assert_eq!(marks_raised(player.animation(walk).unwrap().weight()), straight > 0.0);
+        assert_eq!(marks_raised(player.animation(run).unwrap().weight()), straight > 0.0);
+        assert_eq!(marks_raised(player.animation(lean).unwrap().weight()), straight == 0.0);
+        assert!(player.animation(walk).unwrap().weight() < 0.001);
+    }
 }
 
 /// The animation table of the hand-on and loop tests: [`ROW_C`] loops, [`ROW_A`] hands to [`ROW_B`], which hands to
