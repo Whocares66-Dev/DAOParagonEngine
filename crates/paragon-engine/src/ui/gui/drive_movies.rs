@@ -70,8 +70,8 @@ pub(super) fn movie_ms(seconds: f32) -> f64 {
 /// `GuiMovie::Step` (0x0051ADA0) of a movie that runs: its view advanced by the frame's `dt` times its time scale
 /// (`FMUL` of +0x30, 0x0051AE26; accelerated during `load_town`'s Outro fade, A40, and sliced so the outro stops on its
 /// final frame), then the `AdvanceFrame`s asked since its last step (`advances`, the view's `Advance` 0x0051CD11
-/// each by its own time; taking them empties the count the step sets to 0), then its observer batches
-/// (`Gui::process_observer_batches`).
+/// each by its own time; taking them empties the count the step sets to 0). The caller processes observer batches
+/// after the advance, once the HUD's scene has started.
 /// Not here: the record's active and gate tests (the caller's `runs_in_load`), and the outro's close by
 /// `_root.WaitingToBeStopped` (`advance_outro`).
 fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32, advances: &mut Vec<f32>) {
@@ -93,7 +93,6 @@ fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32,
         }
         gui.tick(movie_ms(dt));
     }
-    gui.process_observer_batches();
 }
 
 fn should_clear_conversation_line_outro(
@@ -683,11 +682,19 @@ fn drive_movies(
             // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the
             // loading movies are stepped and given their tokens.
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
-            if runs {
+            // On the first ready frame the HUD has only run its preload script. Its observers are queued by
+            // StartSceneFromGame below. Read the batch there instead, once, before this frame's token delivery.
+            let starting_hud = runs && !movie.started && paragon_core::gui::screens::is_hud_movie(&movie.name);
+            if starting_hud && !gui.is_ready() {
+                gui.preload_hud();
+            } else if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
                 let scale = *movie.time_scale.lock().unwrap();
                 std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
                 step(gui, &movie.name, movie.outro_played, scale, dt, &mut keep.advances);
+                if !starting_hud {
+                    gui.process_observer_batches();
+                }
             }
             if !gui.is_ready() {
                 continue;
@@ -757,7 +764,7 @@ fn drive_movies(
                         paragon_core::gui::scenes::SCENE_SHOW_SOUND,
                     );
                 }
-                gui.invoke("_root", "StartSceneFromGame", &[]);
+                gui.start_scene_from_game(starting_hud);
                 update_movie_layouts(&movie.name, gui, &tree);
                 // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
                 if let Some(sf) = &scaleform {

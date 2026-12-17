@@ -2,14 +2,14 @@ use super::*;
 use crate::gfx;
 use ruffle_render::backend::null::NullRenderer;
 
-fn load_real_floatylayer() -> Option<Gui> {
+fn load_real_hud(name: &str) -> Option<Gui> {
     let game_dir = std::env::var("PARAGON_GAME").ok()?;
     let index = std::sync::Arc::new(
         paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install"),
     );
     let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
-    let raw = index.read("floatylayer.gfx").expect("read floatylayer.gfx");
-    let (swf, _) = gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert floatylayer.gfx");
+    let raw = index.read(&format!("{name}.gfx")).expect("read HUD movie");
+    let (swf, _) = gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert HUD movie");
     let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
     let view = (1280, 720);
     let files = Box::new(move |url: &str| {
@@ -18,7 +18,7 @@ fn load_real_floatylayer() -> Option<Gui> {
         gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
     });
     let init = [
-        ("_root.Filename".to_owned(), Init::Str("floatylayer".to_owned())),
+        ("_root.Filename".to_owned(), Init::Str(name.to_owned())),
         ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
         ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
     ];
@@ -27,18 +27,49 @@ fn load_real_floatylayer() -> Option<Gui> {
         height: view.1,
         scale_factor: view_scale(view),
     });
-    let mut gui = Gui::new(Box::new(renderer), &swf, "floatylayer.swf", view, files, None, &init)
-        .expect("build floatylayer player");
-    for _ in 0..20 {
-        gui.tick(16.7);
-        if gui.is_ready() {
-            break;
-        }
-    }
-    assert!(gui.is_ready(), "floatylayer should become ready after preload ticks");
-    gui.invoke("_root", "StartSceneFromGame", &[]);
+    let mut gui = Gui::new(
+        Box::new(renderer),
+        &swf,
+        &format!("{name}.swf"),
+        view,
+        files,
+        None,
+        &init,
+    )
+    .expect("build HUD player");
+    gui.preload_hud();
+    assert!(
+        gui.is_ready(),
+        "{name} should finish its local imports on the opening frame"
+    );
+    gui.start_scene_from_game(true);
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     Some(gui)
+}
+
+/// The installed quickbar registers its slots during StartSceneFromGame. Reading batches only before the
+/// call delivers no slots on the first draw after a conversation, leaving the movie's sample text visible.
+#[test]
+fn real_quickbar_receives_its_slots_once_before_the_first_draw() {
+    let Some(mut gui) = load_real_hud("quickbar") else {
+        return;
+    };
+    let mut saw_slots = false;
+    let delivered = gui.pump_tokens(
+        0.0,
+        || (),
+        |_, path| {
+            saw_slots |= path.contains(".QuickSlots.");
+            Default::default()
+        },
+    );
+    assert!(
+        delivered > 0 && saw_slots,
+        "slot observers missing on the opening frame"
+    );
+    gui.tick(16.7);
+    gui.process_observer_batches();
+    assert_eq!(gui.pump_tokens(0.0167, || (), |_, _| Default::default()), 0);
 }
 
 fn deliver_create_stats(gui: &mut Gui, id: u32) {
@@ -128,7 +159,7 @@ fn assert_stats_visible(gui: &mut Gui, id: u32, expected_name: &str, context: &s
 }
 
 fn check_stats_visible_across_frames(frame_ms: f64, label: &str) {
-    let Some(mut gui) = load_real_floatylayer() else {
+    let Some(mut gui) = load_real_hud("floatylayer") else {
         return;
     };
     let fps = gui.with_player(|p| p.frame_rate());

@@ -491,6 +491,35 @@ impl Gui {
         *self.shared.host.borrow_mut() = Some(host);
     }
 
+    /// Finish the HUD's in-memory imports without advancing its clock. Ruffle stops preloading at
+    /// each ImportAssets tag, even without a time limit. Each preload tick runs the local executor,
+    /// so the next tag can already be available. The shipped minimap imports the font library once,
+    /// the portraits and quickbar twice. Yielding a game frame per import draws an incomplete HUD.
+    pub fn preload_hud(&mut self) {
+        let mut previous = 0;
+        while !self.is_ready() {
+            self.tick(0.0);
+            if self.is_ready() {
+                break;
+            }
+            let loaded = self.with_player(|player| {
+                player.mutate_with_update_context(|context| {
+                    let Some(root) = context.stage.root_clip() else {
+                        return 0;
+                    };
+                    let Some(movie) = root.as_movie_clip() else { return 0 };
+                    movie.loaded_bytes()
+                })
+            });
+            // A blocked import gets another chance on the next game frame. Only a strictly
+            // increasing byte offset into the finite root movie permits another pass here.
+            if loaded <= previous {
+                break;
+            }
+            previous = loaded;
+        }
+    }
+
     pub fn is_ready(&self) -> bool {
         self.preloaded
     }
