@@ -212,7 +212,12 @@ impl Plugin for FrameOrderPlugin {
 pub fn follow_pause(
     world_clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
     mut clock: ResMut<Time<Virtual>>,
+    frame: Option<ResMut<Time<Frame>>>,
 ) {
+    // Unfreeze resets the timer's baseline without supplying a step (0x00A359FC).
+    if let Some(mut frame) = frame {
+        frame.context_mut().world_stopped_at_start = world_clock.as_ref().is_some_and(|c| c.world_clocks_stopped());
+    }
     let stands = world_clock.is_some_and(|c| c.paused());
     if stands != clock.is_paused() {
         if stands {
@@ -238,16 +243,27 @@ pub fn frame_step(mut clock: ResMut<Time<Frame>>) {
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade
 /// advances by `frame`, the frame clock's step as `FrameUpdate` reads it before `FrameStep` updates the clock
-/// (0x005D759B), none while the world timer's step, `time`'s, is 0 (`GetDeltaSeconds() == 0` at 0x005D7600: the timer
-/// frozen by the game's pause or a cutscene's hold, and the first frame after it is let go); a value of 0 or more is
+/// (0x005D759B). The caller supplies zero on a freeze or thaw. A zero world step also holds the fade
+/// (`GetDeltaSeconds() == 0` at 0x005D778E–0x005D779D). A value of 0 or more is
 /// the world timer's speed (+0x54, which its next `Advance` takes: Bevy's relative speed, applied at the next `First`).
 /// The animation manager takes the same value as its scale in this same frame ([`step_animation_clock`]).
-pub fn advance_time_scale(scale: &mut paragon_core::app::time_scale::TimeScale, time: &mut Time<Virtual>, frame: f32) {
+pub(crate) fn advance_time_scale(
+    scale: &mut paragon_core::app::time_scale::TimeScale,
+    time: &mut Time<Virtual>,
+    frame: f32,
+    multiplier: f32,
+) -> f32 {
     scale.advance(if time.delta().is_zero() { 0.0 } else { frame });
-    let current = scale.current();
+    // A neutral override keeps the engine's unbounded scale. Only a mod changing it
+    // imposes the mod speed limit. Negative engine speeds reach animation alone.
+    let mut current = scale.current();
+    if multiplier != 1.0 {
+        current = (current * multiplier).clamp(0.0, 8.0);
+    }
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);
     }
+    current
 }
 
 /// The clip systems' `Time` is the animation clock's for the frame: the world's moved on by the step `FrameStep` gives

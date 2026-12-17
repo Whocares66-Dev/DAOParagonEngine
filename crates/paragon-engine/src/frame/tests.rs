@@ -16,8 +16,8 @@ fn the_order_check_includes_standalone_world_resources() {
 /// `time`'s: the fade ([`advance_time_scale`]), then the animation manager's update ([`step_animation_clock`]); answers
 /// its game step.
 fn step_time_scale(scale: &mut TimeScale, animations: AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
-    advance_time_scale(scale, time, real);
-    step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
+    let speed = advance_time_scale(scale, time, real, 1.0);
+    step_animation_clock(&mut Time::default(), real, speed, animations.paused())
 }
 
 /// [`step_time_scale`] with the animation manager unpaused.

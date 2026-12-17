@@ -22,36 +22,37 @@ pub(crate) fn creature_clock(world: &World) -> f32 {
 /// 1.0 (core's `time_scale`). A mod's speed (Paragon's own) multiplies both clocks' scale, held to 0..8.
 pub(super) fn game_time_scale(
     mut interface: ResMut<paragon_core::gui::Interface>,
+    world_clock: Res<paragon_core::world::state::timer::WorldClock>,
     mod_speed: Option<Res<paragon_plugin::hooks::ModSpeedOverride>>,
     mut time: ResMut<Time<Virtual>>,
+    mut animation: ResMut<Time<crate::frame::Animation>>,
     frame: Res<Time<crate::frame::Frame>>,
 ) {
-    // Every frame, the scale's fade nearly always at rest.
-    crate::frame::advance_time_scale(&mut interface.time_scale, &mut time, frame.delta_secs());
-    let mult = mod_speed.map_or(1.0, |s| s.multiplier());
-    if (mult - 1.0).abs() > f32::EPSILON {
-        let scaled = (interface.time_scale.current() * mult).clamp(0.0, 8.0);
-        crate::frame::set_world_speed(&mut time, scaled);
-    }
+    // FrameUpdate reads the world delta after the mode switch (0x005D778E). A cut
+    // keeps Bevy time moving for its actors but freezes this fade, including the thaw frame.
+    let dt = if frame.context().world_stopped_at_start || world_clock.world_clocks_stopped() {
+        0.0
+    } else {
+        frame.delta_secs()
+    };
+    let multiplier = mod_speed.map_or(1.0, |s| s.multiplier());
+    animation.context_mut().scale =
+        crate::frame::advance_time_scale(&mut interface.time_scale, &mut time, dt, multiplier);
 }
 
 /// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
 /// clock is updated): the frame clock's new step, scaled by the fade's value of the frame as the world timer is
-/// (`SetTimeScale` 0x005D7637, unbounded), none while the manager's byte is set (core's `WorldClock::animation_pause`).
+/// (`SetTimeScale` 0x005D77F6, unbounded), none while the manager's byte is set (core's `WorldClock::animation_pause`).
 pub(super) fn step_animation(
-    interface: Res<paragon_core::gui::Interface>,
     world_clock: Res<paragon_core::world::state::timer::WorldClock>,
-    mod_speed: Option<Res<paragon_plugin::hooks::ModSpeedOverride>>,
     frame: Res<Time<crate::frame::Frame>>,
     mut clock: ResMut<Time<crate::frame::Animation>>,
 ) {
-    let scale = interface.time_scale.current(); // as it is (0x0080E280); only a mod's override is clamped
+    let scale = clock.context().scale;
     crate::frame::step_animation_clock(
         &mut clock,
         frame.delta_secs(),
-        mod_speed
-            .filter(|s| s.is_active())
-            .map_or(scale, |s| (scale * s.multiplier()).clamp(0.0, 8.0)),
+        scale,
         world_clock.animation_pause.paused(),
     );
 }
@@ -83,6 +84,17 @@ mod clock_tests {
         let speed = app.world().resource::<Time<Virtual>>().relative_speed();
         let step = app.world().resource::<Time<crate::frame::Animation>>().delta_secs();
         assert_eq!((speed, step), (10.0, 1.0));
+
+        // A neutral mod must not cap one clock and leave the other running faster.
+        for (factor, expected) in [(1.0, 10.0), (2.0, 8.0), (0.5, 5.0)] {
+            let mut speed = paragon_plugin::hooks::ModSpeedOverride::default();
+            speed.set(Some(factor));
+            app.insert_resource(speed);
+            app.update();
+            let world = app.world().resource::<Time<Virtual>>().relative_speed();
+            let animation = app.world().resource::<Time<crate::frame::Animation>>().delta_secs();
+            assert_eq!((world, animation), (expected, expected * 0.1), "factor {factor}");
+        }
     }
 
     /// FrameUpdate (0x005D7560) advances the fade by zero when the world timer's delta is zero,
@@ -100,9 +112,47 @@ mod clock_tests {
         frame.advance_by(std::time::Duration::from_millis(50));
         app.insert_resource(frame)
             .insert_resource(crate::frame::world_clock())
+            .init_resource::<Time<crate::frame::Animation>>()
             .add_systems(Update, super::game_time_scale);
         app.update();
         assert_eq!(app.world().resource::<Time<Virtual>>().relative_speed(), 1.0);
+    }
+
+    /// Freeze zeros the world timer delta and Unfreeze resets its baseline. The cutscene
+    /// unpauses animation alone. No ramp time is spent until the next WorldTimer::Advance.
+    #[test]
+    fn cutscene_holds_speed_fade_through_thaw_but_clips_keep_running() {
+        use bevy::prelude::*;
+        use paragon_core::world::state::timer::WorldClock;
+        use std::time::Duration;
+
+        let mut app = App::new();
+        let mut world = paragon_core::world::World::default();
+        world.interface_mut().time_scale.set_time_scale(0.5, 0.1, None);
+        crate::scripting::rules::rules_into(app.world_mut(), world);
+        let mut frame = Time::<crate::frame::Frame>::default();
+        frame.advance_by(Duration::from_millis(50));
+        let mut speed = paragon_plugin::hooks::ModSpeedOverride::default();
+        speed.set(Some(2.0));
+        app.insert_resource(frame)
+            .insert_resource(speed)
+            .insert_resource(crate::frame::world_clock())
+            .init_resource::<Time<crate::frame::Animation>>()
+            .add_systems(First, crate::frame::follow_pause)
+            .add_systems(Update, (super::game_time_scale, super::step_animation).chain());
+
+        // The switch changes the hold after the clock at the head of FrameUpdate.
+        for (held, expected) in [(true, 2.0), (true, 2.0), (false, 2.0), (false, 1.5), (false, 1.0)] {
+            let ecs = app.world_mut();
+            ecs.run_schedule(First);
+            ecs.resource_mut::<Time<Virtual>>()
+                .advance_by(Duration::from_millis(50));
+            ecs.resource_mut::<WorldClock>().set_held(held);
+            ecs.run_schedule(Update);
+            assert_eq!(ecs.resource::<Time<Virtual>>().relative_speed(), expected);
+            let dt = ecs.resource::<Time<crate::frame::Animation>>().delta_secs();
+            assert!((dt - 0.05 * expected).abs() < 1e-6);
+        }
     }
 
     /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world
