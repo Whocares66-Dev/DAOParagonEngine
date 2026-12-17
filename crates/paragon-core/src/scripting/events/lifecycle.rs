@@ -40,9 +40,8 @@ pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
 /// it is in first, [`crate::world::transition::place_party`]), after the world's reset, and nothing is drained until
 /// the area's load steps.
 pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
-    if !party_leaves_area(world) {
-        return Dispatched::default();
-    }
+    party_leaves_area(world);
+    // UpdateAreaListSwap drains all due events even if removal queued no EXIT (0x006C8B06).
     dispatch(world, scripts, data)
 }
 
@@ -54,15 +53,12 @@ pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data:
 /// with the area left (#299: the use of the fort's stairs stood as the hero's command on the floor above); the
 /// controlled creature's EXIT queued to the area (`CCArea::RemoveObject` 0x0068B050, for it alone: its id against
 /// `GetControlledCreature`'s, 0x0068B115; through the area's disabled-set gate); each in no area after. Nothing where
-/// the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was cleared or queued.
-fn party_leaves_area(world: &mut World) -> bool {
+/// the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752).
+fn party_leaves_area(world: &mut World) {
     if membership::get_party(world).is_none() {
-        return false;
+        return;
     }
-    let before = world.queue_len();
-    let mut cleared = false;
     for o in membership::pool(world) {
-        cleared |= world.with_installed_tables(|f| script_commands::creature_remove_from_area(f, o));
+        world.with_installed_tables(|f| script_commands::creature_remove_from_area(f, o));
     }
-    cleared || world.queue_len() != before
 }

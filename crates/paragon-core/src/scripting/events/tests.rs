@@ -172,6 +172,24 @@ fn the_controlled_creature_leaving_its_area_exits_the_area() {
     );
 }
 
+/// UpdateAreaListSwap calls AIMaster::Update(0) at 0x006C8B06 before the old area is saved and unloaded,
+/// even when removing the idle party queued nothing.
+#[test]
+fn list_swap_drains_due_events_even_when_exit_is_disabled() {
+    let (mut world, area, _) = hero_in_area();
+    world.script_state_mut(area).unwrap().script = "rec".into();
+    world.set_event_enabled(area, EXIT, false);
+    world.set_clocks(0, 0, 0.0);
+    world.add_event_delta_time(area, 0, 100, EventData::new(50001), None);
+    world.add_event_delta_time(area, 0, 200, EventData::new(50002), None);
+    world.set_clocks(0, 100, 0.1);
+
+    let done = controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
+    assert_eq!(done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), [(area, 50001)]);
+    assert_eq!(world.queue_len(), 1);
+    assert!(world.has_queued(50002));
+}
+
 /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER
 /// due now, from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made
 /// current after it (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level. The event's own creator
