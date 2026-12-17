@@ -240,7 +240,6 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     let save = loaded.save.clone();
     let (talks, _) = crate::talk_tables::Talks::new(install.clone());
     let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
-    world.interface_mut().story_so_far = loaded.story;
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, saved_area, Some(&loaded.raw), &install);
     paragon_core::world::transition::place_party(
@@ -312,16 +311,12 @@ fn a_save_restored_and_captured_is_the_save() {
         let written = again.write_original(&original).expect("written").bytes;
         keep("paragon.das", &written);
         eprintln!("{name}");
-        // The story so far a load read (`SaveGame::ParseData` 0x006488A0 keeps the file's tree) is what the save
-        // writes.
-        let story = |bytes: &[u8]| crate::savegame::parse_with_story(bytes).expect("reads").1;
-        if story(&written) != story(&original) {
+        let original = crate::savegame::parse(&original).expect("base");
+        let written = crate::savegame::parse(&written).expect("reads");
+        if written.story != original.story {
             wrong.push(format!("{name}: the story so far"));
         }
-        let out = report(
-            &crate::savegame::parse(&original).expect("base"),
-            &crate::savegame::parse(&written).expect("reads"),
-        );
+        let out = report(&original, &written);
         wrong.extend(
             out.keys()
                 .filter(|p| !KNOWN.iter().any(|k| p.starts_with(k)))

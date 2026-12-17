@@ -170,7 +170,6 @@ fn opened_save_precedes_a_pending_slot_and_reuses_the_active_campaign() {
     world.insert_resource(PendingLoad(Some(LoadedGame {
         name: "opened".into(),
         save: Save::from_parts(campaign, default(), default(), vec![], 0, 0).into(),
-        story: default(),
         raw: None,
     })));
     world.insert_resource(PendingSaveName(Some("later".into())));
@@ -235,7 +234,6 @@ fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
     let loaded = LoadedGame {
         name: "broken".into(),
         save: Save::from_parts(default(), hero, default(), vec![], 0, 0).into(),
-        story: default(),
         raw: None,
     };
     let id = world
@@ -837,7 +835,6 @@ fn loading_a_save_in_play_sends_module_load_once_before_hero_entry() {
     let loaded = LoadedGame {
         name: "restored".into(),
         save: Save::from_parts(default(), hero, default(), vec![], 0, 9001).into(),
-        story: default(),
         raw: None,
     };
     teardown_and_level_from_save(world, loaded, area, None, None).unwrap();

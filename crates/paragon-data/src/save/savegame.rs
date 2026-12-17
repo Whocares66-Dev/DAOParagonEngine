@@ -107,11 +107,10 @@ impl SavedObject {
     }
 }
 
-/// The model, story, and shared raw `.das` schema read from a save file.
+/// The model and shared raw `.das` schema read from a save file.
 pub struct SaveFile {
     pub name: String,
     pub save: Arc<Save>,
-    pub story: paragon_core::save::story_so_far::StorySoFar,
     pub raw: crate::fields::SavedFile,
 }
 
@@ -125,15 +124,7 @@ fn parse_and_validate(
     path: &std::path::Path,
     bytes: Arc<[u8]>,
     players: &str,
-) -> Result<
-    (
-        Save,
-        paragon_core::save::story_so_far::StorySoFar,
-        crate::fields::SavedFile,
-        Option<(String, String)>,
-    ),
-    String,
-> {
+) -> Result<(Save, crate::fields::SavedFile, Option<(String, String)>), String> {
     // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
     // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
     // is a file that cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your
@@ -145,13 +136,13 @@ fn parse_and_validate(
         || {
             matches!(
                 parsed.insert(crate::savegame::parse_with_file(Arc::clone(&bytes))),
-                Ok((save, _, _)) if save.supported()
+                Ok((save, _)) if save.supported()
             )
         },
         &path.to_string_lossy(),
         players,
     );
-    let (save, story, raw) = match parsed {
+    let (save, raw) = match parsed {
         None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
         Some(Err(e)) => return Err(e),
         Some(Ok(opened)) => opened,
@@ -167,7 +158,7 @@ fn parse_and_validate(
     if save.campaign.resource.is_empty() {
         return Err(format!("save {name}: it names no campaign"));
     }
-    Ok((save, story, raw, read.picture))
+    Ok((save, raw, read.picture))
 }
 
 /// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
@@ -176,7 +167,7 @@ pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, 
     let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let bytes: Arc<[u8]> = Arc::from(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
     let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
-    let (save, story, raw, picture) = parse_and_validate(name, &path, bytes, &players)?;
+    let (save, raw, picture) = parse_and_validate(name, &path, bytes, &players)?;
     // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
     // copied to the character's, the copy's failure not looked at (0x006459A4).
     remember_played(name);
@@ -186,7 +177,6 @@ pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, 
     Ok(SaveFile {
         name: name.to_owned(),
         save: Arc::new(save),
-        story,
         raw,
     })
 }
@@ -264,7 +254,7 @@ mod tests {
         let blank = paragon_formats::save::blank();
         let written = captured.write_original(&blank).expect("write das");
         let path = std::path::Path::new("Characters/Hero/Saves/Slot_1/savegame.das");
-        let (opened, _, _, _) = parse_and_validate("own:Hero/Slot_1", path, Arc::from(written.bytes), "Characters\\")
+        let (opened, _, _) = parse_and_validate("own:Hero/Slot_1", path, Arc::from(written.bytes), "Characters\\")
             .expect("open valid das");
         assert_eq!(opened.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
         assert_eq!(opened.campaign.entry_area_list, "bhm01al_tower");

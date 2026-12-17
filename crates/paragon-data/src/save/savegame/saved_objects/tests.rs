@@ -900,7 +900,7 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
 
     // Legacy links remain explicit zeroes on disk. Restore and write_original
     // each need to heal them, including the placeable loaded directly from its raw struct.
-    let (parsed, _, raw_file) =
+    let (parsed, raw_file) =
         crate::savegame::parse_with_file(std::sync::Arc::from(bytes.as_slice())).expect("savegame parse");
     let area_rec = parsed.area("test_area").expect("area");
     assert_eq!(parsed.hero.as_ref().unwrap().body_bag_id, Some(0));

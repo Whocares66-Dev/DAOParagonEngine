@@ -51,7 +51,7 @@
 //! Host integration or running-game checks that cannot be closed by these core contracts:
 //!
 //! 1. The add-ins list is not written at a save (ledger: `AddInList::WriteToSave` replaced). The story so far is
-//!    (`save::story_so_far`, written by the host over the typed writer's bytes); its export beside the save is not
+//!    (`save::story_so_far`, written with the save tree); its export beside the save is not
 //!    (`ExportStorySoFar` not-needed).
 //! 2. A creature's combat state across a save: no requirement states what a load makes of it. The creature's writer
 //!    (`CCCreature::WriteToSave` 0x006B2470, DAOLib dev/SAVE_WRITER.md section B) writes no field of its combat data

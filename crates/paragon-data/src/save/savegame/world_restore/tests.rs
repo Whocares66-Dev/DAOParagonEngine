@@ -786,3 +786,18 @@ fn world_map_ids_survive_the_new_game_placeholders_and_a_second_das_write() {
     let again = through_das(&captured(&world));
     assert_eq!(again.campaign.world_map_maps, save.campaign.world_map_maps);
 }
+
+#[test]
+fn module_scripts_append_to_the_loaded_story() {
+    let (mut world, _) = party_area();
+    world.for_script_log_story_event(10, "old.dds");
+    let save = through_das(&captured(&world));
+
+    let mut loaded = World::default();
+    super::campaign::prepare_module(&mut loaded, &save, (0.0, None));
+    super::campaign::read_counters(&mut loaded, &save);
+    loaded.for_script_log_story_event(11, "new.dds");
+    let events = &loaded.interface().story_so_far.events;
+    assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [10, 11]);
+    assert_eq!(events[0].screenshot, "old.dds");
+}

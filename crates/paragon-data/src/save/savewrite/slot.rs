@@ -411,9 +411,7 @@ pub fn prepare_slot_write(
     if save.story.is_none()
         && let Some(world) = target.objects
     {
-        save.story = Some(crate::savegame::story_for_file(
-            &world.ecs().resource::<Interface>().story_so_far,
-        ));
+        save.story = Some(world.ecs().resource::<Interface>().story_so_far.clone());
     }
     let base_bytes = target
         .base_bytes_arc

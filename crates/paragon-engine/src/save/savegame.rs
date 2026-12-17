@@ -32,8 +32,6 @@ pub(crate) mod world_restore;
 pub struct LoadedGame {
     pub name: String,
     pub save: Arc<Save>,
-    /// The save's story so far (16008), which Paragon's model of a save carries separately from `Save`.
-    pub story: paragon_core::save::story_so_far::StorySoFar,
     /// Shared raw `.das` bytes and parsed GFF4 schema for subsequent saves and O(1) placeable struct reads.
     pub raw: Option<paragon_data::fields::SavedFile>,
 }
@@ -66,9 +64,7 @@ impl LoadedGame {
         clocks: (f64, Option<f64>),
         profile: &std::path::Path,
     ) -> paragon_core::world::World {
-        let mut world = world_restore::world_from_save_with_profile(game, install, talks, &self.save, clocks, profile);
-        world.interface_mut().story_so_far = self.story.clone();
-        world
+        world_restore::world_from_save_with_profile(game, install, talks, &self.save, clocks, profile)
     }
 }
 
@@ -87,7 +83,6 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
     Ok(LoadedGame {
         name: file.name,
         save: file.save,
-        story: file.story,
         raw: Some(file.raw),
     })
 }

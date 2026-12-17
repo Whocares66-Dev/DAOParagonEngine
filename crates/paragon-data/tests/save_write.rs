@@ -609,11 +609,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        // As a save's write writes it (savewrite.rs's `write_slot`): single-pass write with story carried directly.
-        let written = savegame::parse_with_story(&original).and_then(|(mut s, story)| {
-            s.story = Some(savegame::story_for_file(&story));
-            s.write_original(&original)
-        });
+        let written = savegame::parse(&original).and_then(|save| save.write_original(&original));
         match written {
             Ok(w) if w.bytes == original => {}
             Ok(w) => bad.push(format!(
@@ -658,9 +654,9 @@ fn every_saves_story_so_far_round_trips() {
     let mut told = 0;
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let (mut save, story) = savegame::parse_with_story(&original).expect("save with story");
-        told += usize::from(!story.events.is_empty() || !story.level_ups.is_empty());
-        let mut grown = story;
+        let mut save = savegame::parse(&original).expect("save");
+        let grown = save.story.as_mut().expect("story");
+        told += usize::from(!grown.events.is_empty() || !grown.level_ups.is_empty());
         grown.level_ups.push(StoryLevelUp {
             id: 100_099,
             level: 99,
@@ -681,11 +677,10 @@ fn every_saves_story_so_far_round_trips() {
             logged_at: 2,
             screenshot: String::new(),
         });
-        save.story = Some(savegame::story_for_file(&grown));
         let bytes = save.write_original(&original).expect("grown").bytes;
         assert_eq!(
-            savegame::parse_with_story(&bytes).expect("reads").1,
-            grown,
+            savegame::parse(&bytes).expect("reads").story,
+            save.story,
             "{}",
             path.display()
         );

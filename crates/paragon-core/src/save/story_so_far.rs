@@ -21,74 +21,7 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 
-/// One element of the story's event list (`SavegameStorySoFarEventList`, 16970), its fields as
-/// `ForScript_LogStoryEvent` (0x00643BF0) sets them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StoryEvent {
-    /// The event id (field 0x424B, `SetUInt32` at 0x00643CA8).
-    pub id: u32,
-    /// The play time's whole seconds as `ForScript_GetPlayTime` (0x0069D340) answers it at the log (field 0x424C,
-    /// 0x00643CBA).
-    pub play_time: u32,
-    /// The UTC time of the log, in seconds since 1970 (`_time64` at 0x00643C77; field 0x424D, `SetUInt64` at
-    /// 0x00643CDC).
-    pub logged_at: u64,
-    /// The screenshot's string (field 0x424E, `SetStringById` at 0x00643CEF): "" from a script (`LOGSTORYEVENT`
-    /// 0x00666E13).
-    pub screenshot: String,
-}
-
-/// An item of a level-up's equipment (`SavegameStorySoFarEquipmentList`, 16990).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StoryItem {
-    /// The slot the equipment's iterator gives it (16991).
-    pub slot: u32,
-    /// The item's tag (+0xB8, 16992, the field named ResRef).
-    pub resref: String,
-    /// The item's stack (+0x5F0, 16993).
-    pub stack: i32,
-    /// Each of its properties, its runes' with them (`CCItem::CollectProperties` 0x00756950 with the sub-items), and
-    /// the property's power summed over the item and its runes (`CCItem::SumPropertyPower` 0x007556D0): 16994
-    /// and 16995.
-    pub properties: Vec<(u32, u32)>,
-}
-
-/// One element of the story's level-up list (`SavegameStorySoFarLevelUpList`, 16975), as `RecordStorySoFarLevelUp`
-/// (0x00646740) sets it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StoryLevelUp {
-    /// [`LEVEL_UP_EVENT_BASE`] and the level (16971); the play time's whole seconds (16972); the UTC time, seconds
-    /// since 1970 (16973).
-    pub id: u32,
-    pub play_time: u32,
-    pub logged_at: u64,
-    /// The text of the name of the module's current area, "" with none (16976).
-    pub area: String,
-    /// The hero's level (16977), money (16978), health's current and total (16979, 16980), mana or stamina's (16981,
-    /// 16982) and the experience's total (16983), each truncated.
-    pub level: i32,
-    pub money: i32,
-    pub current_health: i32,
-    pub total_health: i32,
-    pub current_stamina: i32,
-    pub total_stamina: i32,
-    pub current_xp: i32,
-    /// The hero's abilities of types 2, 1 and 3 (16984, 16985, 16986; `GetAbilityVector` 0x007199D0).
-    pub spells: Vec<u32>,
-    pub talents: Vec<u32>,
-    pub skills: Vec<u32>,
-    /// The six attributes' base and modifier, truncated (16987: 16988, 16989).
-    pub attributes: Vec<(i32, i32)>,
-    /// The items the hero wears (16990).
-    pub equipment: Vec<StoryItem>,
-}
-
-/// The story so far of the game being played.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StorySoFar {
-    pub events: Vec<StoryEvent>,
-    pub level_ups: Vec<StoryLevelUp>,
-}
+pub use paragon_formats::save::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 
 /// What a level-up's event id is the level over (`RecordStorySoFarLevelUp` 0x00646740: `100000 + hero->GetLevel()`).
 pub const LEVEL_UP_EVENT_BASE: u32 = 100_000;

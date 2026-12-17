@@ -881,7 +881,6 @@ mod tests {
         world.insert_resource(PendingLoad(Some(LoadedGame {
             name: "refused".into(),
             save: Arc::new(save),
-            story: Default::default(),
             raw: None,
         })));
         load_routine(&mut world);
@@ -1005,7 +1004,6 @@ mod tests {
         world.insert_resource(PendingLoad(Some(LoadedGame {
             name: "corrupt_grid".into(),
             save: Arc::new(save),
-            story: Default::default(),
             raw: None,
         })));
         load_routine(&mut world);

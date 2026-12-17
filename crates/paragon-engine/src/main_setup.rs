@@ -220,7 +220,6 @@ mod tests {
         let loaded = save::savegame::LoadedGame {
             name: "startup".into(),
             save: file.clone().into(),
-            story: default(),
             raw: None,
         };
         insert_start(&mut app, Some(loaded), false);
@@ -242,7 +241,6 @@ mod tests {
         let loaded = save::savegame::LoadedGame {
             name: "no-sidecar".into(),
             save: default(),
-            story: default(),
             raw: None,
         };
         insert_start(&mut app, Some(loaded), false);

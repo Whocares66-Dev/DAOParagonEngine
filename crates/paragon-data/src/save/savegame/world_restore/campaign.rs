@@ -55,7 +55,7 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
 
 /// Step 5, the file parsed: the world timer (`WorldTimer::Load` 0x00A36010) with the time played (which the hero's
 /// read, step 0xB, takes from the same save; nothing reads it between), the id pools, the effect counter and the
-/// version struct's cheat flag.
+/// version struct's cheat flag. Restore the story before the module runs scripts.
 pub(super) fn read_counters(world: &mut World, save: &Save) {
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00,
@@ -69,7 +69,11 @@ pub(super) fn read_counters(world: &mut World, save: &Save) {
     }
     // The effect counter (SavegameEffectStartingID 16626), so new effects number on from the restored ones.
     paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id_or_default());
-    restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), save);
+    let interface = world.interface_mut();
+    restore_cheat(interface, save);
+    // ParseData (0x006488A0) supplies the tree that LogStoryEvent (0x00643BF0)
+    // appends to, including events logged by scripts during the load itself.
+    interface.story_so_far = save.story.clone().unwrap_or_default();
 }
 
 /// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
