@@ -889,6 +889,57 @@ fn read_pool<'a>(bytes: &mut Reader<'a>, action: Action, pool: &mut Vec<&'a str>
     }
 }
 
+/// The AS2 compiler emits class statics as assignments on the class register.
+/// Only reads in the initializer itself depend on placement. A method can
+/// mention the same clips without touching them until the method is called.
+pub(crate) fn class_reads_timeline(actions: &[u8]) -> bool {
+    const GET_VARIABLE: u8 = 0x1c;
+    let mut bytes = Reader::new(actions);
+    let mut pool = Vec::new();
+    let mut guarded = false;
+    let mut at = 0;
+    while at < actions.len() && bytes.good {
+        let action = read_action(&mut bytes, at);
+        if !bytes.good || action.next > actions.len() {
+            return false;
+        }
+        at = action.next;
+        match action.code {
+            0 => break,
+            OP_CONSTANT_POOL => {
+                read_pool(&mut bytes, action, &mut pool);
+                if !pool.starts_with(&["_global"]) || pool.get(2) != Some(&"prototype") || !pool.contains(&"_root") {
+                    return false;
+                }
+            }
+            // DoAction can run again on a return to frame one. Only move class
+            // definitions with the compiler's "already defined" branch over
+            // the entire definition to the trailing Pop and End.
+            OP_IF if action.next == action.body + 2 => {
+                let skip = bytes.u16(action.body) as i16;
+                if skip > 0 && actions.get(at + skip as usize..) == Some(&[OP_POP, 0][..]) {
+                    guarded = true;
+                }
+            }
+            OP_DEFINE_FUNCTION | OP_DEFINE_FUNCTION2 => {
+                at += read_function(&mut bytes, action).size;
+            }
+            OP_PUSH if guarded && actions.get(at) == Some(&GET_VARIABLE) => {
+                if let Some(values) = read_push(&mut bytes, action, &pool)
+                    && matches!(
+                        values.as_slice(),
+                        [Pushed::Register(_), Pushed::Text(_), Pushed::Text("_root")]
+                    )
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn in_actions<'a>(
     bytes: &mut Reader<'a>,
     begin: usize,
@@ -1382,6 +1433,47 @@ mod tests {
         let len = out.len() as u32;
         out[4..8].copy_from_slice(&len.to_le_bytes());
         out
+    }
+
+    #[test]
+    fn only_first_frame_class_initializers_that_read_the_stage_move_before_startup() {
+        fn class(body: &[u8], guarded: bool) -> Vec<u8> {
+            let pool = b"\x04\0_global\0Example\0prototype\0_root\0";
+            let mut actions = vec![OP_CONSTANT_POOL, pool.len() as u8, 0];
+            actions.extend_from_slice(pool);
+            if guarded {
+                actions.extend_from_slice(&[OP_IF, 2, 0]);
+                actions.extend_from_slice(&(body.len() as u16).to_le_bytes());
+            }
+            actions.extend_from_slice(body);
+            actions.extend_from_slice(&[OP_POP, 0]);
+            actions
+        }
+        let mut read = push(&[Value::Register(1), Value::text("panel"), Value::text("_root")]);
+        read.push(0x1c); // GetVariable
+        read.extend(push(&[Value::text("Panel_mc")]));
+        read.extend([0x4e, 0x4f]); // GetMember, SetMember
+        let init = class(&read, true);
+        assert!(class_reads_timeline(&init));
+        assert!(!class_reads_timeline(&class(&function(&read), true)));
+        assert!(!class_reads_timeline(&class(&read, false)));
+        assert!(!class_reads_timeline(&init[..init.len() - 1]));
+
+        let startup = swf_tag(TAG_DO_ACTION, &[0]);
+        let place = swf_tag(TAG_PLACE_OBJECT2, &[2, 1, 0, 1, 0]);
+        let original = swf_tag(TAG_DO_INIT_ACTION, &[&[2, 0][..], &init].concat());
+        let frame = swf_tag(TAG_SHOW_FRAME, &[]);
+        let mut gfx = build_swf(&[
+            startup.clone(),
+            place.clone(),
+            original.clone(),
+            frame.clone(),
+            original.clone(),
+        ]);
+        gfx[..3].copy_from_slice(b"GFX");
+        let (converted, _) = crate::gfx::to_swf(&gfx, &mut |_| None).unwrap();
+        let expected = build_swf(&[swf_tag(TAG_DO_ACTION, &init), startup, place, frame, original]);
+        assert_eq!(converted, expected);
     }
 
     fn sprite(id: u16, tags: &[Vec<u8>]) -> Vec<u8> {
