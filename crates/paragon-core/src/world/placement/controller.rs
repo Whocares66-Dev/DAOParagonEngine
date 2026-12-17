@@ -271,7 +271,7 @@ impl<'a> ControllerState<'a> {
     /// Component-ref form of [`controller_wanted`].
     pub fn controller_wanted(&self, tables: &dyn Data) -> Controller {
         let height = self.object.map_or(0.0, |object| {
-            objects::object_height(tables, object, self.place, self.model, self.creature, true)
+            objects::object_height(tables, object, self.place, self.model, self.creature, None, true)
         });
         Controller::for_appearance(
             tables,

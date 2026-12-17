@@ -1206,7 +1206,7 @@ fn offscreen_indicator_floaty_update_0x00765210_an_arrow_running_out_does_nothin
     layer.pass(0.1, &scene);
     layer.pass(0.1, &scene);
     scene.set_arrow(Some((ARROW_OTHER, true, (3, 4))));
-    let gone = layer.pass(SIGNAL_SECONDS, &scene);
+    let gone = layer.pass(2.0, &scene);
     assert!(gone.offscreen_ids.is_empty());
     assert!(gone.show_ids.is_empty());
     assert_eq!(gone.destroy_ids, [id]);
@@ -1232,7 +1232,7 @@ fn offscreen_indicator_floaty_update_0x00765210_an_untimed_arrow_is_not_counted(
     layer.signal_damage(9, true);
     let id = layer.find(9, Kind::Offscreen).unwrap();
     layer.pass(0.1, &scene);
-    let b = layer.pass(SIGNAL_SECONDS, &scene);
+    let b = layer.pass(2.0, &scene);
     assert_eq!(layer.floaties[&id].lifetime, 0.0);
     assert_eq!(b.offscreen_ids, [id]);
     layer.pass(1.0e6, &scene);
@@ -1447,44 +1447,32 @@ fn signal_damage_0x0063fb80_finds_or_makes_the_damagers_own_arrow() {
     }
 }
 
-/// 0x00764776-0x0076477C: the lifetime is set, not added to: whatever was left (a little, more than 2 s, or none at
-/// -1, a party member's arrow) becomes exactly SIGNAL_SECONDS, and the untimed arrow then runs out.
+/// SignalDamage (0x0063FB80) creates an arrow if needed. OnSignalDamage
+/// (0x00764760) replaces the lifetime only for hostile damagers.
 #[test]
-fn offscreen_indicator_floaty_on_signal_damage_0x00764760_each_signal_sets_exactly_two_seconds() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    layer.signal_damage(9, true);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS, "a new arrow");
-    for left in [0.3, 1.0, 7.0] {
-        layer.floaties.get_mut(&id).unwrap().lifetime = left;
-        layer.signal_damage(9, true);
-        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS, "{left}");
+fn damage_resets_only_hostile_arrow_lifetimes() {
+    for (hostile, before, after) in [
+        (true, None, 2.0),
+        (false, None, -1.0),
+        (true, Some(0.3), 2.0),
+        (true, Some(1.0), 2.0),
+        (true, Some(7.0), 2.0),
+        (false, Some(0.5), 0.5),
+        (false, Some(0.75), 0.75),
+    ] {
+        let mut layer = FloatyLayer::default();
+        if let Some(left) = before {
+            layer.signal_damage(9, true);
+            let id = layer.find(9, Kind::Offscreen).unwrap();
+            layer.floaties.get_mut(&id).unwrap().lifetime = left;
+        }
+        layer.signal_damage(9, hostile);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, after, "{hostile} {before:?}");
     }
-    layer.set_offscreen_indicator_floaty(5, true);
-    let member = layer.arrows[&5];
-    assert_eq!(layer.floaties[&member].lifetime, -1.0);
-    layer.signal_damage(5, true);
-    assert_eq!(layer.floaties[&member].lifetime, SIGNAL_SECONDS);
-    layer.pass(0.0, &scene);
-    let gone = layer.pass(SIGNAL_SECONDS + 0.5, &scene);
-    assert!(gone.destroy_ids.contains(&member));
 }
 
-/// 0x00764774: a damager not hostile still gets its arrow found or made, its lifetime left as it was (-1 for a new
-/// one, never running out).
-#[test]
-fn signal_damage_0x0063fb80_a_non_hostiles_arrow_keeps_its_lifetime() {
-    let mut layer = FloatyLayer::default();
-    layer.signal_damage(9, false);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, -1.0);
-    layer.floaties.get_mut(&id).unwrap().lifetime = 0.5;
-    layer.signal_damage(9, false);
-    assert_eq!(layer.floaties[&id].lifetime, 0.5);
-}
-
-/// 0x0076476D-0x0076477C: a hostile damager's arrow is given SIGNAL_SECONDS of life, so it lasts that long from the
+/// 0x0076476D-0x0076477C: a hostile damager's arrow is given 2.0 of life, so it lasts that long from the
 /// signal and is then removed.
 #[test]
 fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts_two_seconds() {
@@ -1492,34 +1480,32 @@ fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts
     let scene = Still { shows: true };
     layer.signal_damage(9, true);
     let id = layer.find(9, Kind::Offscreen).unwrap();
-    assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
+    assert_eq!(layer.floaties[&id].lifetime, 2.0);
     layer.pass(0.0, &scene);
-    layer.pass(SIGNAL_SECONDS - 0.25, &scene);
+    layer.pass(1.75, &scene);
     assert!(layer.floaties.contains_key(&id), "still within its 2 s");
     let gone = layer.pass(0.5, &scene);
     assert_eq!(gone.destroy_ids, [id]);
     assert!(!layer.floaties.contains_key(&id));
 }
 
-/// 0x00764774: a damager whose IsHostile byte is clear leaves its arrow's lifetime alone: an untimed one stays
-/// untimed and outlives any wait, and a timed one keeps what it had left.
+/// OnSignalDamage (0x00764760) changes an untimed party arrow into a
+/// two-second arrow only if the owner is hostile.
 #[test]
-fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_non_hostile_leaves_the_lifetime() {
-    let mut layer = FloatyLayer::default();
-    let scene = Still { shows: true };
-    layer.set_offscreen_indicator_floaty(5, true);
-    let member = layer.arrows[&5];
-    layer.signal_damage(5, false);
-    assert_eq!(layer.floaties[&member].lifetime, -1.0);
-    layer.pass(0.0, &scene);
-    layer.pass(SIGNAL_SECONDS * 10.0, &scene);
-    assert!(layer.floaties.contains_key(&member), "never runs out");
-
-    layer.signal_damage(9, true);
-    let id = layer.find(9, Kind::Offscreen).unwrap();
-    layer.floaties.get_mut(&id).unwrap().lifetime = 0.75;
-    layer.signal_damage(9, false);
-    assert_eq!(layer.floaties[&id].lifetime, 0.75);
+fn party_arrows_expire_after_hostile_damage_only() {
+    for hostile in [false, true] {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.set_offscreen_indicator_floaty(5, true);
+        let member = layer.arrows[&5];
+        assert_eq!(layer.floaties[&member].lifetime, -1.0);
+        layer.signal_damage(5, hostile);
+        assert_eq!(layer.floaties[&member].lifetime, if hostile { 2.0 } else { -1.0 });
+        layer.pass(0.0, &scene);
+        let batch = layer.pass(if hostile { 2.5 } else { 20.0 }, &scene);
+        assert_eq!(batch.destroy_ids.contains(&member), hostile);
+        assert_eq!(layer.floaties.contains_key(&member), !hostile);
+    }
 }
 
 /// 0x007647D0-0x007647D9: a destroyed floaty files its own id, the one its create was queued with, in the destroy

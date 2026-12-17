@@ -1,13 +1,13 @@
 //! Event-instance orders, category pauses, ducking counts, and stops.
 
-use super::limits::{PlaybackLimit, USE_MAX_PLAYBACKS_FIX};
+use super::limits::PlaybackLimit;
 use super::voice::Entry;
 use super::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
-use paragon_core::audio::event::{MODE_3D, MODE_HEAD_RELATIVE, start_track};
+use paragon_core::audio::event::start_track;
 use paragon_core::audio::mixer::pause_names;
 use paragon_core::audio::music_ducks::stop_sound_matches;
-use paragon_core::audio::playback_limits::limited_fade_in_ms;
+use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 use paragon_core::audio::voice;
 use std::sync::Arc;
 
@@ -19,6 +19,8 @@ pub(super) struct Instance {
     pauses: Vec<String>,
     ducks: bool,
     started: bool,
+    /// The project its pin holds (`holdsProject`, `PinProject` 0x005BAF30), let go as it is deleted (0x005BA350).
+    pub(super) project: Option<String>,
 }
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
@@ -57,21 +59,13 @@ impl Mixer {
         let e = event.event();
         if let Some(&instance) = voices.first() {
             let event_path: Arc<str> = event.event_path().into();
-            // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-in to at least 100 ms
-            // (0x005BAB36-0x005BAB5F): the event's own fade-in where it is longer, which FMOD plays in the exe.
+            // `Resolve` registers the instance for its event's limit (its fade-in is the voices' own,
+            // `EventRef::properties`).
             let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
-            let limit_fade_in = limited.then(|| {
-                let three_d = e.mode & MODE_3D != 0;
-                let relative = e.mode & MODE_HEAD_RELATIVE != 0;
-                limited_fade_in_ms(three_d, relative, e.fade_in_ms as i32).max(0) as f32 / 1000.0
-            });
             for &v in voices {
                 if let Some(entry) = self.voices.get_mut(&v) {
                     entry.event = Some(event_path.clone());
                     entry.instance = instance;
-                    if let Some(fade_in) = limit_fade_in {
-                        entry.spec.fade_in = fade_in;
-                    }
                 }
             }
             if let Some(first) = self.voices.get_mut(&instance) {
@@ -80,7 +74,12 @@ impl Mixer {
                     first.limit = Some(PlaybackLimit {
                         path: event.asked.clone(),
                         max_playbacks: e.max_playbacks as i32,
-                        max_distance: event.effective_max_distance(),
+                        // The instance's own maximum (+0x10), a sound object's overridden one included.
+                        max_distance: first
+                            .spec
+                            .spatial
+                            .as_ref()
+                            .map_or_else(|| event.effective_max_distance(), |s| s.max),
                     });
                 }
                 // Counted by `Start` ([`Mixer::start`]).
@@ -93,6 +92,7 @@ impl Mixer {
                 pauses: pause_orders(event),
                 ducks: has_duck_orders(event),
                 started: false,
+                project: None,
             };
             self.instances.insert(instance, instance_record);
             self.start(instance);
@@ -194,7 +194,9 @@ impl Mixer {
     /// instance it stands for is given its `OnStop` (0x005BDA0C) and deleted. Silent timelines end at their time limit or on an explicit stop.
     pub(super) fn end_voice(&mut self, id: VoiceId) {
         self.on_stop(id);
-        self.instances.remove(&id);
+        if let Some(project) = self.instances.remove(&id).and_then(|i| i.project) {
+            self.projects.unload_project(&project); // ~SoundEventInstance 0x005BA350
+        }
         if let Some(entry) = self.voices.remove(&id) {
             if let Some(limit) = &entry.limit
                 && let Some(group) = self.limit_groups.get_mut(&limit.path)

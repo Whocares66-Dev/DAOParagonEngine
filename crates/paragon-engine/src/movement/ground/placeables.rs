@@ -696,10 +696,7 @@ pub(crate) fn placeable_shapes(
         let Some(activity) = activity else { return };
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once per instance (not gated
         // on the shared `physics` model cache, which is already populated after the first decayed corpse).
-        let corpse = placeable.filter(|placeable| {
-            let bag = &placeable.container;
-            bag.is_body_bag == 0 && bag.body_bag_appearance != 0
-        });
+        let corpse = placeable.filter(|placeable| placeable.container.decayed_appearance().is_some());
         let corpse = if let Some(placeable) = corpse {
             corpse_names
                 .entry(placeable.container.body_bag_appearance)

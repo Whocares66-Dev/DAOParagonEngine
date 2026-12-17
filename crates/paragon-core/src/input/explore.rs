@@ -256,32 +256,20 @@ mod tests {
     /// Fixture: a training session's number.
     const SESSION: i32 = 3;
 
-    /// A world in `mode`, entered as the game enters one.
-    fn world_in(mode: GameMode) -> World {
-        let mut w = World::default();
-        if w.game_mode_controller().mode() != mode {
-            w.enter_mode(mode);
-        }
-        w
-    }
-
     fn filtered(w: &World) -> bool {
         w.input().modes.is_pushed(Group::PostCutsceneInputFilter)
     }
 
     /// `GameModeExplore::Enter` after a conversation (4, 0x0070E96B) or a cutscene (5, 0x0070E970) sets the timer and
-    /// pushes the filter (0x0070E9B4); from a screen nothing.
+    /// pushes the filter (0x0070E9B4). The timer is 2.0 s (0x00B16154).
     #[test]
     fn entering_explore_from_a_conversation_or_cutscene_filters_the_input() {
-        for from in [GameMode::Dialog, GameMode::Cutscene] {
+        for (from, seconds) in [(GameMode::Dialog, 2.0), (GameMode::Cutscene, 2.0), (GameMode::Gui, 0.0)] {
             let mut w = World::default();
             w.switch_input_mode(from, GameMode::Explore);
-            assert!(filtered(&w), "{from:?}");
-            assert_eq!(w.input().explore.filter_left(), POST_CUTSCENE_FILTER_SECONDS);
+            assert_eq!(filtered(&w), seconds > 0.0, "{from:?}");
+            assert_eq!(w.input().explore.filter_left(), seconds, "{from:?}");
         }
-        let mut w = World::default();
-        w.switch_input_mode(GameMode::Gui, GameMode::Explore);
-        assert!(!filtered(&w));
     }
 
     /// From a mode not 4 or 5 the filter is pushed only with time left (0x0070E983-0x0070E990): left from an earlier
@@ -291,21 +279,23 @@ mod tests {
     fn time_left_from_an_earlier_entry_filters_again() {
         let mut w = World::default();
         w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
+        w.input_mut().run_down_filter(0.5);
         w.switch_input_mode(GameMode::Explore, GameMode::Gui);
         assert!(!filtered(&w), "the leave pops it");
         w.switch_input_mode(GameMode::Gui, GameMode::Explore);
-        assert!(filtered(&w), "the 2 s are still left");
+        assert!(filtered(&w));
+        assert_eq!(w.input().explore.filter_left(), 1.5);
     }
 
     /// `GameModeExplore::Update` (0x00712FD4 to 0x00713023): the timer loses each frame's dt; while above 0 the filter
     /// stays, the frame that leaves it at 0 pops it, and it is stored back at 0, so a later entry pushes nothing.
     #[test]
     fn the_filter_runs_out_after_two_seconds_of_the_mode() {
-        let mut w = world_in(GameMode::Explore);
+        let mut w = World::default();
         w.switch_input_mode(GameMode::Dialog, GameMode::Explore);
-        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(1.0);
         assert!(filtered(&w), "half the time left");
-        w.input_mut().run_down_filter(POST_CUTSCENE_FILTER_SECONDS / 2.0);
+        w.input_mut().run_down_filter(1.0);
         assert!(!filtered(&w), "at 0 the group is popped");
         assert_eq!(w.input().explore.filter_left(), 0.0);
         w.switch_input_mode(GameMode::Explore, GameMode::Gui);

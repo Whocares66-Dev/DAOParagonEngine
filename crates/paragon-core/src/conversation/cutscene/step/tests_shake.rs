@@ -211,27 +211,20 @@ fn a_turning_shake_adds_to_the_offset_only_on_the_conversations_camera() {
     assert_eq!(moved.offset, Vec3::new(1.0, 1.0, 1.0));
 }
 
-/// 0x007D0EFF..0x007D0F05: a type other than 1 or 2 does nothing.
+/// ActionShake::Update (0x007D0ED0) accepts types 1 and 2 with at least three tables.
 #[test]
-fn a_shake_of_another_type_does_nothing() {
-    let a = shaker(SHAKE_MOVES + 1, Vec3::ZERO);
-    let host = steady(Vec3::new(1.0, 2.0, 3.0));
-    let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
-    let mut player = PlayerState::default();
-    shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut player);
-    assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
-    assert_eq!(state.orientation, Some(Quat::IDENTITY));
-}
-
-/// 0x007D0F2C: fewer than three tables, nothing.
-#[test]
-fn a_shake_with_fewer_than_three_tables_does_nothing() {
-    let a = shaker(SHAKE_MOVES, Vec3::ZERO);
-    let host = Noisy(vec![vec![1.0; 200], vec![2.0; 200]]);
-    let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
-    let mut player = PlayerState::default();
-    shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut player);
-    assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
+fn shake_requires_a_supported_type_and_three_tables() {
+    for (kind, host) in [
+        (3, steady(Vec3::new(1.0, 2.0, 3.0))),
+        (2, Noisy(vec![vec![1.0; 200], vec![2.0; 200]])),
+    ] {
+        let a = shaker(kind, Vec3::ZERO);
+        let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, on(UNTURNED), 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
+        assert_eq!(state.orientation, Some(Quat::IDENTITY));
+    }
 }
 
 /// 0x007D108A: a type 2 move goes through `SetStagePlace` to `SetModelPlace` (CALL 0x007D06A8), which gives a bound

@@ -1,6 +1,6 @@
 use super::super::{
-    Actor, ActorState, Ctx, PlayerState, ROOM_MOVE_EPSILON, get_position, set_model_place, step_update_room,
-    step_updates_room, update_action, update_room,
+    Actor, ActorState, Ctx, PlayerState, get_position, set_model_place, step_update_room, step_updates_room,
+    update_action, update_room,
 };
 use super::{
     Cameras, FLAT, Flat, action, actor, assert_at, jump_to_camera_at, near, ran, run, stage_camera_pose, step_placed,
@@ -175,7 +175,7 @@ fn step_0x007dd4c0_finds_the_room_of_an_actor_with_none_though_it_stood_still() 
 /// 0.001 (0x00AE7110) along x, y and z, in either direction.
 #[test]
 fn step_0x007dd4c0_finds_the_room_again_of_an_actor_moved_along_all_three_axes() {
-    let far = ROOM_MOVE_EPSILON * 2.0;
+    let far = 0.001_f32 * 2.0;
     for sign in [1.0, -1.0] {
         let after = STOOD + Vec3::new(far, far, far) * sign;
         assert!(step_updates_room(Some(ROOM_HAD), STOOD, after));
@@ -210,10 +210,10 @@ fn step_0x007dd4c0_keeps_the_room_of_an_actor_still_along_any_one_axis() {
 #[test]
 fn step_0x007dd4c0_takes_only_a_move_strictly_above_the_epsilon() {
     let far = Vec3::new(1.0, 1.0, 1.0);
-    let above = f32::from_bits(ROOM_MOVE_EPSILON.to_bits() + 1);
+    let above = f32::from_bits(0.001_f32.to_bits() + 1);
     for axis in 0..3 {
         let (mut exact, mut over) = (far.to_array(), far.to_array());
-        exact[axis] = ROOM_MOVE_EPSILON;
+        exact[axis] = 0.001_f32;
         over[axis] = above;
         assert!(
             !step_updates_room(Some(ROOM_HAD), Vec3::ZERO, Vec3::from_array(exact)),

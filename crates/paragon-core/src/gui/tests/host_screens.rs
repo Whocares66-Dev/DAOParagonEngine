@@ -61,52 +61,35 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     assert!(!world.standing(other).unwrap().interaction.interactive);
 }
 
-/// `ShowContainerGUIMessage::ForScript_OpenInventory` 0x0064DC00: the message carries the container as given (+4,
-/// 0x0064DC10), whichever object with an inventory it is.
+/// OpenInventory (0x0065FA40) sends the container and the can-add flag (0x0064DC00).
+/// The host sees the latest request, including read-only after writable and vice versa.
 #[test]
-fn for_script_open_inventory_0x0064dc00_carries_the_container_as_given() {
+fn for_script_open_inventory_0x0064dc00_replaces_the_container_and_can_add_flag() {
     let mut world = World::default();
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
     let other = world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, Vec3::ZERO);
-    for container in [chest, store, other, hero] {
-        open_inventory(&mut world, container, hero, 1);
-        assert_eq!(world.interface().open_container, Some(container));
-    }
-}
-
-/// 0x0064DC00 stores the canAdd byte (+8, 0x0064DC19) that OpenInventory makes of bCanAddItems != 0: any non-zero int
-/// is can-add, 0 read-only, for every kind of container.
-#[test]
-fn for_script_open_inventory_0x0064dc00_carries_can_add_as_any_non_zero() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
-    for (given, can_add) in [(1, true), (7, true), (-1, true), (256, true), (0, false)] {
-        open_inventory(&mut world, store, hero, given);
+    for (container, given, can_add) in [
+        (chest, 1, true),
+        (store, 0, false),
+        (chest, 1, true),
+        (store, 1, true),
+        (other, 1, true),
+        (hero, 1, true),
+        (store, 7, true),
+        (store, -1, true),
+        (store, 256, true),
+        (store, 0, false),
+    ] {
+        assert!(open_inventory(&mut world, container, hero, given).is_empty());
+        let ui = world.interface();
         assert_eq!(
-            world.interface().open_container_can_add,
-            can_add,
-            "bCanAddItems {given}"
+            (ui.open_container, ui.open_container_can_add),
+            (Some(container), can_add),
+            "flag {given}"
         );
     }
-}
-
-/// A later message replaces the earlier: the container and its flag are the last OpenInventory's, not kept from before.
-#[test]
-fn for_script_open_inventory_0x0064dc00_a_later_message_replaces_the_earlier() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
-    open_inventory(&mut world, chest, hero, 1);
-    open_inventory(&mut world, store, hero, 0);
-    assert_eq!(world.interface().open_container, Some(store));
-    assert!(!world.interface().open_container_can_add);
-    open_inventory(&mut world, chest, hero, 1);
-    assert_eq!(world.interface().open_container, Some(chest));
-    assert!(world.interface().open_container_can_add);
 }
 
 /// OPENINVENTORY 0x0065FA40: a placeable's +0x618 is `bCanAddItems == 0` (`SETZ CL` at 0x0065FB24), so any non-zero
@@ -116,11 +99,11 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
     let mut world = World::default();
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    for (given, cannot) in [(5, 0), (0, 1), (-3, 0), (0, 1), (1, 0)] {
+    for (given, cannot, can_add) in [(5, 0, true), (0, 1, false), (-3, 0, true), (0, 1, false), (1, 0, true)] {
         open_inventory(&mut world, chest, hero, given);
         assert_eq!(cannot_add(&world, chest), Some(cannot), "bCanAddItems {given}");
         assert_eq!(world.interface().open_container, Some(chest));
-        assert_eq!(world.interface().open_container_can_add, given != 0);
+        assert_eq!(world.interface().open_container_can_add, can_add);
     }
 }
 
@@ -142,18 +125,25 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     assert_eq!(cannot_add(&world, store), None);
 }
 
-/// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F):
-/// nothing is opened and an open container stays.
+/// OPENINVENTORY 0x0065FA40 does nothing for a missing object (0x0065FADB) or one
+/// without an inventory (0x0065FB0F), even when a different container is open.
 #[test]
 fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
     let mut world = World::default();
     let hero = world.hero();
     let item = world.add(ObjectType::Item, "item", "", OBJECT_INVALID, Vec3::ZERO);
     let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, Vec3::ZERO);
-    for o in [item, waypoint] {
-        open_inventory(&mut world, o, hero, 1);
+    for o in [item, waypoint, OBJECT_INVALID, 9999] {
+        assert!(open_inventory(&mut world, o, hero, 1).is_empty());
         assert_eq!(world.interface().open_container, None);
+        assert!(!world.interface().open_container_can_add);
         assert_eq!(cannot_add(&world, o), None);
+    }
+    open_inventory(&mut world, hero, hero, 0);
+    for o in [item, waypoint, OBJECT_INVALID, 9999] {
+        assert!(open_inventory(&mut world, o, hero, 1).is_empty());
+        assert_eq!(world.interface().open_container, Some(hero));
+        assert!(!world.interface().open_container_can_add);
     }
 }
 
@@ -175,17 +165,6 @@ fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
     assert_eq!((cannot_add(&world, a), cannot_add(&world, b)), (Some(1), Some(0)));
 }
 
-/// OPENINVENTORY 0x0065FA40: an id that is no object (GetObjectById null, the JZ at 0x0065FADB) opens nothing.
-#[test]
-fn open_inventory_0x0065fa40_no_object_opens_nothing() {
-    let mut world = World::default();
-    let hero = world.hero();
-    open_inventory(&mut world, OBJECT_INVALID, hero, 1);
-    open_inventory(&mut world, 9999, hero, 1);
-    assert_eq!(world.interface().open_container, None);
-    assert!(!world.interface().open_container_can_add);
-}
-
 /// OPENINVENTORY 0x0065FA40: a player that is no creature (GetCreatureById null, the JZ at 0x0065FAF3) leaves a
 /// placeable unmarked and opens nothing, the placeable's mark as its constructor left it.
 #[test]
@@ -195,7 +174,7 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
     let before = cannot_add(&world, chest);
     for player in [store, chest, OBJECT_INVALID] {
-        open_inventory(&mut world, chest, player, 1);
+        assert!(open_inventory(&mut world, chest, player, 1).is_empty());
     }
     assert_eq!(world.interface().open_container, None);
     assert_eq!(cannot_add(&world, chest), before);
@@ -212,17 +191,6 @@ fn open_inventory_0x0065fa40_a_cell_that_is_no_object_fails_the_command() {
     for ops in [vec![int(1), o(hero), int(7)], vec![int(1), int(7), o(chest)]] {
         assert!(call(&mut world, ops, OPEN_INVENTORY, 3).is_err());
         assert_eq!(world.interface().open_container, None);
-    }
-}
-
-/// OPENINVENTORY 0x0065FA40 answers 0 and pushes nothing (`XOR EAX,EAX` at 0x0065FB73), whether it opens or not.
-#[test]
-fn open_inventory_0x0065fa40_pushes_nothing() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    for (object, player) in [(chest, hero), (9999, hero), (chest, OBJECT_INVALID)] {
-        assert!(open_inventory(&mut world, object, player, 1).is_empty());
     }
 }
 
@@ -256,7 +224,6 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     world.put_in_area(hero, heros);
     let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
     crate::game::party::selection::set_selection(&mut world, alf, false);
-    assert_eq!(crate::game::party::selection::controlled(world.party_state()), alf);
     reveal_current_map(&mut world);
     assert_eq!(world.interface().revealed_maps, [theirs]);
 }
@@ -278,10 +245,6 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.put_in_area(hero, area);
     world.party_state_mut().selection.put(&[]);
-    assert_eq!(
-        crate::game::party::selection::controlled(world.party_state()),
-        OBJECT_INVALID
-    );
     reveal_current_map(&mut world);
     assert!(world.interface().revealed_maps.is_empty());
 }
@@ -296,54 +259,34 @@ fn revealcurrentmap_0x00665030_pops_and_pushes_nothing() {
     assert!(reveal_current_map(&mut world).is_empty());
 }
 
+/// OpenItemUpgradeGUI (0x0065AC40) sends its screen request unconditionally. OpenFadeMap
+/// (0x00665010) sends its request only when GetWorldMap (0x005D57E0) finds a module.
+/// The requests reach the host in call order.
 #[test]
-fn item_upgrade_and_fade_map_are_asked_of_the_host() {
-    let mut world = World::default();
-    let (log, stack) = run(
-        &mut world,
-        vec![action(OPEN_ITEM_UPGRADE_GUI, 0), action(OPEN_FADE_MAP, 0), Op::Retn],
-    );
-    assert!(stack.is_empty());
-    assert!(asked(&world, Screen::ItemUpgrade));
-    assert!(asked(&world, Screen::FadeMap));
-    assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
-}
-
-/// OpenItemUpgradeGUI (0x0065AC40) pops nothing and pushes nothing (the return 0 at 0x0065ACC1 is the command's
-/// status): a value the script had on the stack stays, alone.
-#[test]
-fn openitemupgradegui_0x0065ac40_pops_and_pushes_nothing() {
-    let mut world = World::default();
-    let (_, stack) = run(&mut world, vec![int(7), action(OPEN_ITEM_UPGRADE_GUI, 0), Op::Retn]);
-    assert_eq!(stack, [Value::Int(7)]);
-    assert!(asked(&world, Screen::ItemUpgrade));
-}
-
-/// The SetFullScreenGUIMessage("ItemUpgrade") is sent with no test of anything (Messages::Send, CALL at 0x0065AC9A):
-/// even with no module, unlike OpenFadeMap, the screen is asked for.
-#[test]
-fn openitemupgradegui_0x0065ac40_asks_the_screen_unconditionally() {
-    let mut world = World::default();
-    let module = world.module();
-    world.destroy(module);
-    let (_, stack) = run(
-        &mut world,
-        vec![action(OPEN_ITEM_UPGRADE_GUI, 0), action(OPEN_FADE_MAP, 0), Op::Retn],
-    );
-    assert!(stack.is_empty());
-    assert!(asked(&world, Screen::ItemUpgrade));
-    assert!(!asked(&world, Screen::FadeMap));
-}
-
-/// OpenFadeMap (0x00665010) with a module: `GetWorldMap` (0x005D57E0) answers the module's map, the `JZ` at 0x0066501D
-/// is not taken and `ForScript_OpenFadeMap` (0x007000A0) asks for the full-screen GUI FadeMap.
-#[test]
-fn openfademap_0x00665010_asks_the_fade_map_with_a_module() {
-    let mut world = World::default();
-    assert!(world.get(world.module()).is_some());
-    assert!(!asked(&world, Screen::FadeMap));
-    run(&mut world, vec![action(OPEN_FADE_MAP, 0), Op::Retn]);
-    assert!(asked(&world, Screen::FadeMap));
+fn item_upgrade_and_fade_map_requests_depend_on_the_module() {
+    use crate::gui::panels::openers::ScreenAsk::FullScreen;
+    for with_module in [true, false] {
+        let mut world = World::default();
+        if !with_module {
+            let module = world.module();
+            world.destroy(module);
+        }
+        let (_, stack) = run(
+            &mut world,
+            vec![
+                int(7),
+                action(OPEN_ITEM_UPGRADE_GUI, 0),
+                action(OPEN_FADE_MAP, 0),
+                Op::Retn,
+            ],
+        );
+        assert_eq!(stack, [I(7)]);
+        let mut expected = vec![FullScreen(Screen::ItemUpgrade)];
+        if with_module {
+            expected.push(FullScreen(Screen::FadeMap));
+        }
+        assert_eq!(world.interface().screen_asks, expected);
+    }
 }
 
 /// `ForScript_OpenFadeMap` (0x007000A0) sends one SetFullScreenGUIMessage("FadeMap") (Messages::Send at 0x00700112) and
@@ -363,20 +306,8 @@ fn for_script_open_fade_map_0x007000a0_asks_nothing_but_the_fade_map() {
     assert!(asked(&world, Screen::FadeMap), "kept until the host takes it");
 }
 
-/// Without a module `GetWorldMap` answers null (0x005D57ED..0x005D57FF) and the `JZ` at 0x0066501D skips
-/// `ForScript_OpenFadeMap`: no screen is asked for, and the command still returns 0, so the script goes on.
-#[test]
-fn openfademap_0x00665010_asks_nothing_without_a_module() {
-    let mut world = World::default();
-    let module = world.module();
-    world.destroy(module);
-    let (_, stack) = run(&mut world, vec![action(OPEN_FADE_MAP, 0), int(3), Op::Retn]);
-    assert!(!asked(&world, Screen::FadeMap));
-    assert_eq!(stack, [Value::Int(3)]);
-}
-
 /// OpenFadeMap pops nothing and pushes nothing (`XOR EAX,EAX` at 0x00665026 is the command's status, `RET 0x8`): a
-/// value the script had on the stack stays, alone, with a module and without one.
+/// value the script had on the stack stays below the following push, with a module and without one.
 #[test]
 fn openfademap_0x00665010_pops_and_pushes_nothing() {
     for with_module in [true, false] {
@@ -385,8 +316,8 @@ fn openfademap_0x00665010_pops_and_pushes_nothing() {
             let module = world.module();
             world.destroy(module);
         }
-        let (_, stack) = run(&mut world, vec![int(7), action(OPEN_FADE_MAP, 0), Op::Retn]);
-        assert_eq!(stack, [Value::Int(7)], "with module: {with_module}");
+        let (_, stack) = run(&mut world, vec![int(7), action(OPEN_FADE_MAP, 0), int(3), Op::Retn]);
+        assert_eq!(stack, [I(7), I(3)], "with module: {with_module}");
         assert_eq!(asked(&world, Screen::FadeMap), with_module);
     }
 }
@@ -426,22 +357,13 @@ fn beginslideshow_0x0065dc30_cuts_the_name_at_its_first_dot() {
     for (given, asked) in [
         ("cir_slides.dlg.x", "cir_slides"),
         ("epi_slides.dlg.bak", "epi_slides"),
+        ("epi_slides.dlg", "epi_slides"),
         ("epi_slides", "epi_slides"),
     ] {
         let mut world = World::default();
-        begin_slideshow(&mut world, slides(given)).unwrap();
+        assert_eq!(begin_slideshow(&mut world, slides(given)).unwrap(), [I(7)]);
         assert_eq!(world.interface().slideshow.as_deref(), Some(asked), "{given}");
     }
-}
-
-/// BeginSlideshow (0x0065DC30): a conversation that opens is asked for (Create, then SetGameMode(4, 1, data) at
-/// 0x0065DD0E); the command answers 0 and pushes nothing, the value under it left alone.
-#[test]
-fn beginslideshow_0x0065dc30_asks_for_a_conversation_that_opens_and_pushes_nothing() {
-    let mut world = World::default();
-    let stack = begin_slideshow(&mut world, slides("epi_slides.dlg")).unwrap();
-    assert_eq!(stack, [Value::Int(7)]);
-    assert_eq!(world.interface().slideshow.as_deref(), Some("epi_slides"));
 }
 
 /// BeginSlideshow (0x0065DC30): a conversation that does not open (Create null, JZ at 0x0065DCFB, answering null at

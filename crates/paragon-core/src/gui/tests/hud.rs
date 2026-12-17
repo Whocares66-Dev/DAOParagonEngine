@@ -79,6 +79,7 @@ fn display_status_message_0x006623e0_sends_the_text_and_colour_as_popped() {
     run_status(&mut world, status_call(s(""), int(0))).unwrap();
     // The order swapped (an int on top): the string pop fails, nothing sent.
     assert!(run_status(&mut world, status_call(int(7), s("a"))).is_err());
+    // 0x0063C2B0 converts negative colour cells to unsigned movie arguments.
     run_status(&mut world, status_call(s("x"), int(-1))).unwrap();
     run_status(&mut world, status_call(s("y"), int(i32::MIN))).unwrap();
     let status = |text: &str, colour| FloatyRequest::Status {
@@ -190,36 +191,6 @@ fn a_status_line_is_one_call_of_its_text_and_colour() {
             colour: 1,
         }]
     );
-}
-
-/// The colour is read as unsigned (FILD, then FADD 2^32 at 0x0063C2B0 for a set sign bit): a script's -1 reaches the
-/// movie as 4294967295, not -1.
-#[test]
-fn a_status_line_colour_is_unsigned() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    run(
-        &mut world,
-        vec![
-            int(-1),
-            s("Red"),
-            action(DISPLAY_STATUS_MESSAGE, 2),
-            int(i32::MIN),
-            s("Half"),
-            action(DISPLAY_STATUS_MESSAGE, 2),
-            Op::Retn,
-        ],
-    );
-    let colours: Vec<f64> = world
-        .interface()
-        .floaties
-        .iter()
-        .map(|r| match r {
-            FloatyRequest::Status { colour, .. } => f64::from(*colour),
-            other => panic!("not a status line: {other:?}"),
-        })
-        .collect();
-    assert_eq!(colours, [4_294_967_295.0, 2_147_483_648.0]);
 }
 
 /// Every display is its own invoke: lines reach the movie in the order shown, the same line twice is two calls.
@@ -563,63 +534,34 @@ fn display_floaty_message_stores_each_argument_as_given() {
     );
 }
 
-/// `ScriptCommand::DISPLAYFLOATYMESSAGE` (0x00662180): a call of 4 arguments pops no duration (`CMP argc,4 / JLE` at
-/// 0x00662258) and sends 0.0 (`FLDZ` 0x006621C0); the value under its arguments stays on the stack, and nothing is
-/// pushed.
+/// DisplayFloatyMessage (0x00662180) reads a duration only with five arguments (0x00662258).
+/// In both cases the cell beneath the arguments stays alone.
 #[test]
-fn display_floaty_message_0x00662180_four_arguments_take_a_duration_of_zero() {
-    use crate::gui::FloatyRequest;
-    let mut world = World::default();
-    let hero = world.hero();
-    let (_, stack) = run(
-        &mut world,
-        vec![
-            Op::Const(Value::Float(9.0)),
-            int(7),
-            int(1),
-            s("Hit"),
-            Op::Const(Value::Object(hero)),
-            action(DISPLAY_FLOATY_MESSAGE, 4),
-            Op::Retn,
-        ],
-    );
-    assert_eq!(
-        stack,
-        [Value::Float(9.0)],
-        "the value below is not popped as the duration"
-    );
-    assert_eq!(
-        world.interface().floaties,
-        [FloatyRequest::Message {
-            object: hero,
-            text: "Hit".into(),
-            style: 1,
-            colour: 7,
-            duration: 0.0,
-        }]
-    );
-}
-
-/// 0x00662180 pushes nothing: a full call of 5 leaves only what lay under its arguments (the return at 0x006622EB is
-/// the command's, not the script's).
-#[test]
-fn display_floaty_message_0x00662180_pushes_nothing() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let (_, stack) = run(
-        &mut world,
-        vec![
-            int(42),
-            Op::Const(Value::Float(2.0)),
-            int(3),
-            int(0),
-            s("x"),
-            Op::Const(Value::Object(hero)),
-            action(DISPLAY_FLOATY_MESSAGE, 5),
-            Op::Retn,
-        ],
-    );
-    assert_eq!(stack, [Value::Int(42)]);
+fn display_floaty_message_0x00662180_only_pops_a_duration_when_supplied() {
+    for (below, text, style, colour, duration, expected) in [
+        (Value::Float(9.0), "Hit", 1, 7, None, 0.0),
+        (I(42), "x", 0, 3, Some(2.0), 2.0),
+    ] {
+        let mut world = World::default();
+        let hero = world.hero();
+        let mut pushed = vec![Op::Const(below.clone())];
+        if let Some(value) = duration {
+            pushed.push(float(value));
+        }
+        pushed.extend([int(colour), int(style), s(text), object(hero)]);
+        let argc = if duration.is_some() { 5 } else { 4 };
+        assert_eq!(call(&mut world, pushed, DISPLAY_FLOATY_MESSAGE, argc).unwrap(), [below]);
+        assert_eq!(
+            world.interface().floaties,
+            [FloatyRequest::Message {
+                object: hero,
+                text: text.into(),
+                style,
+                colour: colour as u32,
+                duration: expected,
+            }]
+        );
+    }
 }
 
 /// 0x00662180: a pop that fails (the object 0x006621F4, the string 0x00662217, either int 0x00662242/0x00662256, the

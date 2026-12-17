@@ -255,7 +255,11 @@ fn a_run_ends_at_its_0x20000th_instruction() {
     ];
     for Counted { case, ops, stopped } in cases {
         let ran = run(&mut world(), OBJECT_INVALID, ops);
-        assert_eq!(ended_with(&ran, "-632"), stopped, "{case}: {:?}", ran.result);
+        if stopped {
+            assert!(ended_with(&ran, "-632"), "{case}: {:?}", ran.result);
+        } else {
+            assert!(ran.ok(), "{case}: {:?}", ran.result);
+        }
     }
 }
 
@@ -326,8 +330,8 @@ fn the_return_stack_holds_fewer_than_0x80_addresses() {
         let ran = run_with(&mut world(), &mut book, OBJECT_INVALID, calls_deep(outer_calls, body));
         assert_eq!(ran.printed.iter().any(|l| l == "deep"), reached, "{case}: {ran:?}");
         match inner_calls {
-            None => assert_eq!(ended_with(&ran, "-638"), !reached, "{case}"),
-            Some(_) => assert!(ran.ok(), "{case}: the caller goes on"),
+            None if !reached => assert!(ended_with(&ran, "-638"), "{case}: {:?}", ran.result),
+            _ => assert!(ran.ok(), "{case}: the caller goes on"),
         }
     }
 }
@@ -690,6 +694,8 @@ fn engine_structures_compare_by_their_contents() {
         row("apart only in their effects", event_cell(5, 1, 2, &[3], 0), event_cell(5, 1, 2, &[3], 2), true),
         row("copies of one effect, another type", effect_cell(11, 1), effect_cell(11, 2), true),
         row("two effects", effect_cell(11, 1), effect_cell(12, 1), false),
+        row("two null players", Value::Engine(Engine::player(0)), Value::Engine(Engine::player(0)), false),
+        row("a null player", Value::Engine(Engine::player(0)), Value::Engine(Engine::player(42)), false),
         row("one player", Value::Engine(Engine::player(9)), Value::Engine(Engine::player(9)), true),
         row("two players", Value::Engine(Engine::player(9)), Value::Engine(Engine::player(10)), false),
     ];

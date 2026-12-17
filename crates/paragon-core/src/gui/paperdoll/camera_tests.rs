@@ -89,49 +89,24 @@ fn rotate_paperdoll_camera_0x007b2430_holds_the_pitch_between_its_limits() {
     );
 }
 
-/// 0x007B2584..0x007B25FE: the degrees made radians by the double at 0x00AF14C0, `FromAxisAngle` about the current
-/// orientation's x axis normalized, and the orientation is turn * current.
+/// RotatePaperdollCamera (0x007B2430, 0x007B2584–0x007B265A) orbits the head
+/// about the camera's X axis and puts the result on the rig immediately.
+/// With the camera facing -Y a -20 degree drag takes its pitch from -10 to -30.
+/// The 0.05 m downward offset rotates with the 0.65 m arm.
 #[test]
-fn rotate_paperdoll_camera_0x007b2430_turns_the_camera_about_its_own_x_axis() {
+fn a_head_drag_turns_and_orbits_the_rig_without_blending() {
     let mut stage = head_stage();
-    let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap().orientation;
+    let start = stage.camera.view().0;
     assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
-    let turn = Quat::from_axis_angle(start.x_axis().normalized(), degrees_to_radians(-20.0));
-    assert!(quat_near(stage.camera.rig.orientation, turn * start, 1e-6));
-    assert!(
-        !quat_near(stage.camera.rig.orientation, start * turn, 1e-4),
-        "the turn on the left"
-    );
-    assert!(
-        stage.camera.view().1.z < start.y_axis().z,
-        "a negative pitch looks further down"
-    );
-}
-
-/// 0x007B25B3..0x007B25FB: the current place turns about the pivot (the head), its distance from it kept.
-#[test]
-fn rotate_paperdoll_camera_0x007b2430_orbits_the_camera_about_the_pivot() {
-    let mut stage = head_stage();
-    let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap();
-    assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
-    let turn = Quat::from_axis_angle(start.orientation.x_axis().normalized(), degrees_to_radians(-20.0));
-    let place = stage.camera.view().0;
-    assert!(near(place, HEAD + turn.rotate(start.place - HEAD), 1e-5));
-    assert!((place.distance(HEAD) - start.place.distance(HEAD)).abs() < 1e-5);
-}
-
-/// 0x007B261C..0x007B265A: in mode 1 the rig is given the new place and orientation with 0 seconds: no blend
-/// begins, and a frame after it the camera is where the drag put it.
-#[test]
-fn rotate_paperdoll_camera_0x007b2430_gives_the_rig_the_turn_at_once() {
-    let mut stage = head_stage();
-    let start = target_of(stage.position, HEAD_PRESET, Some(HEAD)).unwrap();
-    assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -20", 0.0));
-    let put = (stage.camera.view().0, stage.camera.rig.orientation);
-    assert!(!near(put.0, start.place, 1e-3), "the rig moved");
+    let (eye, forward) = stage.camera.view();
+    assert!(near(eye, Vec3::new(0.81, 2.580_017_6, 2.678_015_2), 1e-5), "{eye:?}");
+    assert!((eye.distance(HEAD) - start.distance(HEAD)).abs() < 1e-5);
+    assert!(near(forward, Vec3::new(0.0, -0.866_025_4, -0.5), 1e-5), "{forward:?}");
+    assert!(near(stage.camera.rig.orientation.x_axis(), -Vec3::X, 1e-5));
     assert!(!stage.camera.blending());
+    let turn = stage.camera.rig.orientation;
     stage.camera.update(1.0);
-    assert_eq!((stage.camera.view().0, stage.camera.rig.orientation), put);
+    assert_eq!((stage.camera.view().0, stage.camera.rig.orientation), (eye, turn));
 }
 
 /// 0x007B265F and 0x007B271E: `MOV AL, 1` on both ways out: handled in either preset.
@@ -148,51 +123,38 @@ fn rotate_paperdoll_camera_0x007b2430_is_handled() {
 #[test]
 fn a_set_camera_preset_message_retargets_the_camera_to_its_preset() {
     let mut stage = doll();
-    stage.recamera = false;
-    stage.message("Paperdoll.SetCameraPreset 1", 0.0);
-    assert_eq!(stage.preset, 1);
-    assert!(stage.recamera, "UpdateCamera is due");
-    stage.recamera = false;
-    stage.message("Paperdoll.SetCameraPreset 0", 0.0);
-    assert_eq!(stage.preset, 0);
-    assert!(stage.recamera, "a preset back to the body is retargeted as well");
+    for (message, preset) in [("Paperdoll.SetCameraPreset 1", 1), ("Paperdoll.SetCameraPreset 0", 0)] {
+        stage.recamera = false;
+        assert!(stage.message(message, 0.0));
+        assert_eq!(stage.preset, preset);
+        assert!(stage.recamera, "UpdateCamera is due");
+    }
 }
 
-/// 0x007B49BD: `MOV AL, 1`, the message is handled, whichever preset it names.
+/// UpdateCamera (0x007B38A0) from (1, 2, 0.5) at yaw 180 and pitch -10 degrees.
+/// The body target uses a 1.9 m subject at 45 degrees with a 0.7 m shift. The head
+/// target uses a 0.65 m arm, 0.19 m shift and -0.05 m height offset (0x007B397F).
 #[test]
-fn a_set_camera_preset_message_is_handled() {
-    let mut stage = doll();
-    assert!(stage.message("Paperdoll.SetCameraPreset 1", 0.0));
-    assert!(stage.message("Paperdoll.SetCameraPreset 0", 0.0));
-}
-
-#[test]
-fn the_body_preset_fits_the_figure_and_stands_it_left_of_the_middle() {
-    // UpdateCamera 0x007B38A0: 1.1 x half the height over tan(half the field of view), 0.7 to the right.
-    let t = target_of(mark(), 0, None).unwrap();
-    let forward = t.orientation.rotate(Vec3::Y);
-    assert!(near(
-        forward,
-        Vec3::new(0.0, -PITCH.to_radians().cos(), PITCH.to_radians().sin()),
-        1e-5
-    ));
-    let right = t.orientation.rotate(Vec3::X);
-    assert!(near(right, -Vec3::X, 1e-5));
-    let middle = mark() + Vec3::Z * 0.95;
-    let back = (middle + right * -BODY_SHIFT - t.place).dot(forward);
-    assert!((back - 2.52).abs() < 0.01, "{back}");
-    assert_eq!(t.pivot, middle);
-}
-
-#[test]
-fn the_head_preset_is_at_the_head_by_the_read_offsets() {
-    let head = Vec3::new(1.0, 2.0, 2.4);
-    let t = target_of(mark(), 1, Some(head)).unwrap();
-    let forward = t.orientation.rotate(Vec3::Y);
-    let right = t.orientation.rotate(Vec3::X);
-    let expect = head + Vec3::Z * HEAD_HEIGHT_OFFSET - forward * HEAD_DISTANCE - right * HEAD_SIDE_OFFSET;
-    assert!(near(t.place, expect, 1e-5));
-    assert_eq!(t.pivot, head);
+fn camera_presets_frame_the_body_and_the_head() {
+    for (preset, head, pivot, eye) in [
+        (
+            0,
+            None,
+            Vec3::new(1.0, 2.0, 1.45),
+            Vec3::new(0.3, 4.484_527_6, 1.888_089),
+        ),
+        (1, Some(HEAD), HEAD, Vec3::new(0.81, 2.640_125, 2.462_871_3)),
+    ] {
+        let target = target_of(mark(), preset, head).unwrap();
+        assert_eq!(target.pivot, pivot);
+        assert!(near(target.place, eye, 1e-5), "{target:?}");
+        assert!(near(
+            target.orientation.y_axis(),
+            Vec3::new(0.0, -0.984_807_7, -0.173_648_2),
+            1e-5
+        ));
+        assert!(near(target.orientation.x_axis(), -Vec3::X, 1e-5));
+    }
 }
 
 /// 0x007B38F7: every `UpdateCamera` stores `s_pitchDegrees` at +0x164 first, whichever preset it is for. 0x007B397F
@@ -214,22 +176,6 @@ fn update_camera_0x007b38a0_sets_the_pitch_back_first_and_orients_both_presets()
     );
 }
 
-/// 0x007B3AD0..0x007B3F99, character creation: the subject 1.9 m; the camera at the place's x and y and half the
-/// height over its z (with `s_cameraHeightOffset`), `RotateVector(0, fit, 0)` taken off, then `GetXAxis` times
-/// `s_bodyShiftScale`; the pivot the place raised by half the height.
-#[test]
-fn update_camera_0x007b38a0_places_the_body_preset_by_the_fit_and_the_shift() {
-    let position = mark();
-    let t = target_of(position, 0, None).unwrap();
-    let half = SUBJECT_HEIGHT * 0.5;
-    let o = Quat::from_yaw_pitch_roll(YAW, PITCH, 0.0);
-    let expect = Vec3::new(position.x, position.y, CAMERA_HEIGHT_OFFSET + half + position.z)
-        - o.rotate(Vec3::new(0.0, fit_distance(half, FOV), 0.0))
-        - o.x_axis() * BODY_SHIFT;
-    assert!(near(t.place, expect, 1e-5), "{:?} {expect:?}", t.place);
-    assert_eq!(t.pivot, Vec3::new(position.x, position.y, half + position.z));
-}
-
 /// 0x007B3A9D: only the head's preset ends in `SetModelParts3And4Flag(false)`.
 #[test]
 fn update_camera_0x007b38a0_hides_the_weapons_in_the_head_preset_only() {
@@ -246,10 +192,10 @@ fn update_camera_0x007b38a0_sets_the_field_of_view_at_once_on_every_call() {
     let mut cam = PaperdollCamera::default();
     cam.rig.fov = 10.0;
     cam.set_camera_target(target_of(mark(), 0, None).unwrap());
-    assert_eq!(cam.rig.fov, FOV);
+    assert_eq!(cam.rig.fov, 45.0);
     cam.rig.fov = 10.0;
     cam.set_camera_target(target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap());
-    assert_eq!(cam.rig.fov, FOV, "set at once, not blended");
+    assert_eq!(cam.rig.fov, 45.0, "set at once, not blended");
 }
 
 /// 0x007B3FD9..0x007B404D: the first call makes the target the current place and orientation and gives the rig both
@@ -317,7 +263,7 @@ fn a_drag_ends_a_blend_and_pitches_the_head_view_within_its_limits() {
     // In the body preset a drag only ends the blend.
     let mut body = cam.clone();
     body.rotate(0, 5.0);
-    assert!(body.blending.is_none());
+    assert!(!body.blending());
     assert_eq!(body.view().0, head.place);
     cam.update(5.0);
     // In the head preset the pitch is clamped to -60..10 from -10: 20 degrees up asks 10, 60 down asks -50.
@@ -406,11 +352,18 @@ fn update_0x007b4bb0_snaps_to_the_target_past_four_seconds_and_ends_the_blend() 
 /// 0 seconds, so the rig holds them at once, with no blend of its own.
 #[test]
 fn update_0x007b4bb0_gives_the_rig_each_steps_place_and_orientation_at_once() {
-    let (mut cam, body, head) = blending_camera();
+    // Both presets start at the same orientation. Drag the head down before changing to the
+    // body so that leaving the orientation unchanged would be visible at the halfway point.
+    let mut stage = head_stage();
+    assert!(stage.message("Paperdoll.RotatePaperdollCamera 0 -40", 0.0));
+    let start = stage.camera.view().0;
+    stage.preset = 0;
+    assert!(stage.update_camera(None));
+    let body = target_of(mark(), 0, None).unwrap();
+    let cam = &mut stage.camera;
     cam.update(2.0);
-    let place = body.place.lerp(head.place, 0.5);
-    let p = cam.rig.place;
-    assert!(near(Vec3::new(p[0], p[1], p[2]), place, 1e-5));
-    let turn = body.orientation.slerp(head.orientation, 0.5);
-    assert!(cam.rig.orientation.dot(turn).abs() > 1.0 - 1e-6);
+    let (eye, forward) = cam.view();
+    assert!(near(eye, (start + body.place) * 0.5, 1e-5));
+    // Halfway from -50 degrees to -10 degrees.
+    assert!(near(forward, Vec3::new(0.0, -0.866_025_4, -0.5), 1e-5), "{forward:?}");
 }

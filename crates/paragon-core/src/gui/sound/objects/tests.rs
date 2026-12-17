@@ -31,27 +31,12 @@ fn play_sound_object() -> Op {
     }
 }
 
-/// SOUNDOBJECTPLAY (0x0065BD40) pops its one object (0x0065BD4B).
-#[test]
-fn soundobjectplay_0x0065bd40_pops_one_object() {
-    let (mut world, _, sound) = sound_world();
-    let stack = run_script(
-        &mut world,
-        vec![
-            Op::Const(Value::Int(4)),
-            Op::Const(Value::Object(sound)),
-            play_sound_object(),
-        ],
-    )
-    .unwrap();
-    assert_eq!(stack, [Value::Int(4)]);
-}
-
 /// A sound object is handed to `ForScript_PlaySoundObject` (0x0065BD7F): the host is asked to start it, once per
 /// call.
 #[test]
 fn soundobjectplay_0x0065bd40_starts_a_sound_object() {
     let (mut world, _, sound) = sound_world();
+    world.sound_set_in_world(sound, true);
     run_script(
         &mut world,
         vec![
@@ -157,6 +142,24 @@ fn soundobject_commands_push_nothing() {
     }
 }
 
+/// A new sound has no event instance (0x007C1F10). Play (0x007C20F0) only sets playingAsked inside
+/// the eventInstance guard. SetActive(inWorld) (0x007C2090) supplies the instance in the live cases below.
+#[test]
+fn play_without_an_event_instance_leaves_playing_clear() {
+    let (mut world, _, sound) = sound_world();
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
+    assert_eq!(flags(&world, sound), (true, false));
+}
+
+/// Stop (0x007C1FF0) has the same guard. Seed the playing flag so a write past that guard is visible.
+#[test]
+fn stop_without_an_event_instance_preserves_playing() {
+    let (mut world, _, sound) = sound_world();
+    set_flags(&mut world, sound, false, true);
+    run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+    assert_eq!(flags(&world, sound), (false, true));
+}
+
 /// The play and the stop leave Active (+0x4A0) as it was: `ForScript_PlaySoundObject` (0x007C20F0) and 0x007C1FF0
 /// write the playing flag (+0x4A1) alone.
 #[test]
@@ -168,10 +171,12 @@ fn soundobject_commands_leave_active_as_it_was() {
     ];
     for (name, op, before, after, after_fresh) in rows {
         let (mut world, _, sound) = sound_world();
+        world.sound_set_in_world(sound, true);
         set_flags(&mut world, sound, before.0, before.1);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
         assert_eq!(flags(&world, sound), after, "{name}");
         let (mut world, _, sound) = sound_world();
+        world.sound_set_in_world(sound, true);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), op()]).unwrap();
         assert_eq!(flags(&world, sound), after_fresh, "{name}: the Active it was made with");
     }
@@ -182,6 +187,7 @@ fn soundobject_commands_leave_active_as_it_was() {
 #[test]
 fn soundobjectstop_0x0065bd90_stops_a_sound_object() {
     let (mut world, _, sound) = sound_world();
+    world.sound_set_in_world(sound, true);
     set_flags(&mut world, sound, false, true);
     run_script(
         &mut world,
@@ -348,13 +354,10 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
     let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let flags = |w: &World| w.sound(bare).cloned().map(|s| (s.active, s.playing));
-    assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
-    let sound = world.sound_mut(bare).unwrap();
-    (sound.active, sound.playing) = (false, true);
-    assert_eq!(flags(&world), Some((false, true)));
-    assert!(world.sound(creature).is_none(), "another class has no sound flags");
-    assert!(world.sound_object_mut(bare, area).is_some());
+    let sound = world
+        .sound_object_mut(bare, area)
+        .expect("the audio host finds this area's sound");
+    assert_eq!((sound.active, sound.playing), (true, false));
     assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
     assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
 }

@@ -21,7 +21,7 @@ pub const NEAREST_FREE_REACH: f32 = 1.0;
 pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
     let landed = snap_placement(world, tables, object, at);
     if world.place(object).is_some_and(|p| p.position != landed) {
-        apply_position(world, object, landed);
+        apply_position(world, tables, object, landed);
     }
     landed
 }
@@ -39,7 +39,7 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     };
     let mode = world.game_mode_controller().mode();
     if let Some(position) = position_to_set(place, p, force, mode, |p| snap_placement(world, tables, object, p)) {
-        apply_position(world, object, position);
+        apply_position(world, tables, object, position);
     }
 }
 
@@ -75,7 +75,7 @@ pub(crate) fn set_undrawn_position(
         *capsule = Some((to, feet));
         to
     };
-    apply_position(world, object, position);
+    apply_position(world, tables, object, position);
 }
 
 /// The position to write for a SetPosition request, using the caller's ground snap for eligible moves.
@@ -100,12 +100,15 @@ pub fn position_to_set(
     )
 }
 
-fn apply_position(world: &mut World, object: u32, position: Vec3) {
+fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: Vec3) {
     let Some(place) = world.place_mut(object) else {
         return;
     };
     let was = std::mem::replace(&mut place.position, position);
     world.after_set_location(object);
+    // The cell's sound byte and the vegetation's rustle at the new place (0x006B6084, `UpdateVegetationSound` CALL
+    // 0x006B60F8), before the regions' refresh.
+    crate::audio::movement_sound_state::position_changed(world, tables, object, position);
     // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
     crate::game::combat::aoe::position_set(world, object, was);
 }

@@ -13,7 +13,10 @@ const BEFORE: u32 = 99;
 fn ground(walkable: bool) -> Hit {
     Hit {
         distance: 0.0,
-        met: Met::Ground { walkable, at: [0.0; 3] },
+        met: Met::Ground {
+            walkable,
+            at: [1.0, 2.0, 3.0],
+        },
         selection: false,
     }
 }
@@ -33,7 +36,7 @@ fn selection(id: u32) -> Hit {
 }
 
 fn floor(walkable: bool) -> Picked {
-    let at = [0.0; 3];
+    let at = [1.0, 2.0, 3.0];
     Picked::Ground { walkable, at }
 }
 
@@ -65,38 +68,32 @@ fn walk(hits: &[Hit], flag_b: bool, hidden: bool, before: Option<u32>) -> (Picke
     (picked, last)
 }
 
-/// 0x0070EB82-0x0070EB9B, 0x0070ED88: ground in a seen room is taken and ends the walk, so what is behind walkable
-/// ground is not reached, with flag B or without.
+/// PickUnderCursor (0x0070EAA0, 0x0070EB5B-0x0070EB9B) passes unwalkable
+/// ground only above the roof cutoff. A hidden room otherwise stops the walk
+/// without supplying ground.
 #[test]
-fn pick_under_cursor_0x0070eaa0_walkable_ground_in_a_seen_room_ends_the_walk() {
-    let floor_then_exit = [ground(true), body(TAKEN)];
-    for flag_b in [true, false] {
-        assert_eq!(walk(&floor_then_exit, flag_b, false, None).0, floor(true));
+fn the_camera_and_room_visibility_decide_whether_ground_ends_the_pick() {
+    for (walkable, above, hidden, expected) in [
+        (true, true, false, floor(true)),
+        (true, false, false, floor(true)),
+        (false, true, false, Picked::Object(TAKEN)),
+        (false, false, false, floor(false)),
+        (true, true, true, Picked::Nothing),
+        (true, false, true, Picked::Nothing),
+        (false, true, true, Picked::Object(TAKEN)),
+        (false, false, true, Picked::Nothing),
+    ] {
+        let hits = [ground(walkable), body(TAKEN)];
+        assert_eq!(
+            walk(&hits, above, hidden, None).0,
+            expected,
+            "{walkable} {above} {hidden}"
+        );
     }
-}
-
-/// 0x0070EB82-0x0070EB97: with flag B unwalkable ground is taken and the walk goes on, to the object behind it or,
-/// with none, to that ground as the answer; without flag B any ground ends the walk.
-#[test]
-fn pick_under_cursor_0x0070eaa0_flag_b_walks_on_past_unwalkable_ground() {
-    let wall_then_exit = [ground(false), body(TAKEN)];
-    assert_eq!(seen(&wall_then_exit), Picked::Object(TAKEN));
-    assert_eq!(seen(&[ground(false)]), floor(false));
-    assert_eq!(walk(&wall_then_exit, false, false, None).0, floor(false));
-    // The last ground taken is the answer.
+    for hidden in [true, false] {
+        assert_eq!(walk(&[ground(false)], true, hidden, None).0, floor(false));
+    }
     assert_eq!(seen(&[ground(false), ground(true)]), floor(true));
-}
-
-/// 0x0070EB5B-0x0070EB7D: ground in a room never seen ends the walk with no ground taken, unless flag B is set and
-/// it is unwalkable, when it is taken and the walk goes on.
-#[test]
-fn pick_under_cursor_0x0070eaa0_ground_in_a_room_never_seen() {
-    let floor_then_exit = [ground(true), body(TAKEN)];
-    let wall_then_exit = [ground(false), body(TAKEN)];
-    assert_eq!(walk(&floor_then_exit, true, true, None).0, Picked::Nothing);
-    assert_eq!(walk(&wall_then_exit, false, true, None).0, Picked::Nothing);
-    assert_eq!(walk(&[ground(false)], true, true, None).0, floor(false));
-    assert_eq!(walk(&wall_then_exit, true, true, None).0, Picked::Object(TAKEN));
 }
 
 /// When the cursor's ray ends on a shape of neither kind, the pick shall keep that shape's owner as the object last
@@ -130,21 +127,24 @@ fn pick_under_cursor_0x0070eaa0_an_object_passed_over_is_walked_past() {
     assert_eq!(seen(&[selection(PASSED), ground(true)]), floor(true));
 }
 
-/// 0x0070ED8E-0x0070EDC1: an object met outside the selection group whose slot 0x194 answers is picked at once,
-/// and the kept id becomes its id.
+/// PickUnderCursor (0x0070EAA0) takes an exact hit immediately (0x0070ED8E),
+/// even after a selection hit. An unusable exact hit or fallback discards both
+/// the ground and the kept id (0x0070EDA5, 0x0070ED77).
 #[test]
-fn pick_under_cursor_0x0070eaa0_a_direct_hit_is_taken_and_kept() {
-    let hits = [body(TAKEN), ground(true), body(OTHER_TAKEN)];
-    assert_eq!(kept(&hits), (Picked::Object(TAKEN), Some(TAKEN)));
-}
-
-/// 0x0070ED9A-0x0070EDA5: a direct hit whose slot 0x194 answers false ends the pick with nothing, the ground and
-/// the fallback met before it included, and the kept id becomes none.
-#[test]
-fn pick_under_cursor_0x0070eaa0_a_direct_hit_refused_ends_with_nothing() {
-    assert_eq!(kept(&[body(REFUSED), ground(true)]), (Picked::Nothing, None));
-    let behind = [selection(TAKEN), ground(false), body(REFUSED)];
-    assert_eq!(kept(&behind), (Picked::Nothing, None));
+fn a_direct_hit_wins_and_a_refusal_clears_the_pick() {
+    for (hits, expected) in [
+        (&[body(TAKEN), ground(true), body(OTHER_TAKEN)][..], Some(TAKEN)),
+        (&[selection(TAKEN), body(OTHER_TAKEN), ground(true)], Some(OTHER_TAKEN)),
+        (&[body(REFUSED), ground(true)], None),
+        (&[selection(TAKEN), ground(false), body(REFUSED)], None),
+        (&[selection(REFUSED), ground(true)], None),
+    ] {
+        assert_eq!(
+            kept(hits),
+            (expected.map_or(Picked::Nothing, Picked::Object), expected),
+            "{hits:?}"
+        );
+    }
 }
 
 /// 0x0070ECC7-0x0070ECFE, 0x0070ED2A-0x0070ED4B: a selection hit on a living creature takes nothing on the spot;
@@ -157,14 +157,6 @@ fn pick_under_cursor_0x0070eaa0_a_selection_hit_is_a_fallback_that_beats_the_gro
     assert_eq!(seen(&[ground(true), selection(TAKEN)]), floor(true));
     // With nothing behind it the fallback is still the answer.
     assert_eq!(seen(&[selection(TAKEN)]), Picked::Object(TAKEN));
-}
-
-/// 0x0070ED8E returns without reading the fallback: a direct hit later in the walk wins over a selection hit met
-/// before it.
-#[test]
-fn pick_under_cursor_0x0070eaa0_a_direct_hit_behind_a_selection_hit_wins() {
-    let hits = [selection(TAKEN), body(OTHER_TAKEN), ground(true)];
-    assert_eq!(kept(&hits), (Picked::Object(OTHER_TAKEN), Some(OTHER_TAKEN)));
 }
 
 /// 0x0070ECE4-0x0070ECFE: of several living creatures' selection hits the first met is the fallback, unless a
@@ -190,13 +182,6 @@ fn pick_under_cursor_0x0070eaa0_a_dead_creatures_selection_hit_is_no_fallback() 
     assert_eq!(seen(&[body(DEAD), ground(true)]), Picked::Object(DEAD));
 }
 
-/// 0x0070ED6E-0x0070ED77: a fallback whose slot 0x194 answers false gives nothing, even with ground taken, and
-/// the kept id becomes none.
-#[test]
-fn pick_under_cursor_0x0070eaa0_a_fallback_refused_gives_nothing() {
-    assert_eq!(kept(&[selection(REFUSED), ground(true)]), (Picked::Nothing, None));
-}
-
 /// 0x0070EDD1-0x0070EDEE write nothing to +0x6E8: with the ground the answer the kept id is as it was. 0x0070EDF2:
 /// with nothing met or taken it becomes none.
 #[test]
@@ -214,7 +199,7 @@ fn pick_under_cursor_0x0070eaa0_the_ground_leaves_the_kept_id_and_nothing_clears
 fn pick_under_cursor_0x0070eaa0_a_record_is_a_selection_hit_by_its_groups() {
     assert_eq!(selection(TAKEN).met, Met::Object(TAKEN));
     assert!(selection(TAKEN).selection);
-    assert!(Hit::of(0.0, 0x2 | SELECTION, Some(TAKEN), [0.0; 3]).selection);
+    assert!(Hit::of(0.0, 0x2_0002, Some(TAKEN), [0.0; 3]).selection);
     for groups in [0x1, 0x2, 0x4, 0x20] {
         let hit = Hit::of(0.0, groups, Some(TAKEN), [0.0; 3]);
         assert!(!hit.selection, "groups {groups:#x}");
@@ -321,50 +306,33 @@ fn kept_names(met: &[(u32, Option<u32>, u32)], most: usize, selection_volumes: b
     .collect()
 }
 
-/// 0x006498B3-0x006498C1: without the selection-volume flag a later hit of an owner already written is passed over,
-/// even when either is in the selection group; the first met is the one kept.
+/// World::Raycast (0x006497A0, 0x006498A9-0x006498DE) compares owners with
+/// every record kept. With selection volumes enabled either selection hit
+/// prevents that pair being treated as a repeat. Unowned hits always survive.
 #[test]
-fn raycast_0x006497a0_keeps_the_first_hit_of_each_owner() {
-    let met = [(1, Some(7), BODY), (2, Some(8), BODY), (3, Some(7), BODY)];
-    assert_eq!(kept_names(&met, BUFFER, false), [1, 2]);
-    let with_selection = [(1, Some(7), SELECTION), (2, Some(7), BODY), (3, Some(7), SELECTION)];
-    assert_eq!(kept_names(&with_selection, BUFFER, false), [1]);
-}
-
-/// 0x006498C7-0x006498D4: with the flag set, two hits of one owner are both kept when either's groups hold
-/// 0x20000, the new hit's or the kept one's; two of neither are still one.
-#[test]
-fn raycast_0x006497a0_a_selection_hit_is_no_repeat_with_the_flag() {
-    let selection_first = [(1, Some(7), SELECTION), (2, Some(7), BODY)];
-    assert_eq!(kept_names(&selection_first, BUFFER, true), [1, 2]);
+fn raycast_keeps_the_first_hit_of_each_owner_except_for_selection_volumes() {
+    let bodies = [(1, Some(7), BODY), (2, Some(8), BODY), (3, Some(7), BODY)];
+    let selection_first = [(1, Some(7), SELECTION), (2, Some(7), BODY), (3, Some(7), SELECTION)];
     let body_first = [(1, Some(7), BODY), (2, Some(7), SELECTION | BODY)];
-    assert_eq!(kept_names(&body_first, BUFFER, true), [1, 2]);
-    let two_bodies = [(1, Some(7), BODY), (2, Some(7), BODY), (3, Some(7), SELECTION)];
-    assert_eq!(kept_names(&two_bodies, BUFFER, true), [1, 3]);
-}
-
-/// 0x006498B3: a hit with no owner (+0x28 is -1) is never a repeat: every level shape is written, with the flag or
-/// without.
-#[test]
-fn raycast_0x006497a0_hits_with_no_owner_are_all_kept() {
-    let met = [(1, None, LEVEL), (2, None, LEVEL), (3, None, LEVEL | NONWALKABLE)];
-    for flag in [false, true] {
-        assert_eq!(kept_names(&met, BUFFER, flag), [1, 2, 3]);
-    }
-}
-
-/// 0x006498A9-0x006498DE: only records written are compared, so a hit passed over makes no later one a repeat.
-#[test]
-fn raycast_0x006497a0_compares_with_the_records_written_only() {
-    // Hit 2 is passed over as a repeat of 1; with the flag hit 3 (selection) and 4 (body) are each compared with 1
-    // and 3 alone: 3 is kept, 4 a repeat of 1.
-    let met = [
+    let repeats = [
         (1, Some(7), BODY),
         (2, Some(7), BODY),
         (3, Some(7), SELECTION),
         (4, Some(7), BODY),
     ];
-    assert_eq!(kept_names(&met, BUFFER, true), [1, 3]);
+    let level = [(1, None, LEVEL), (2, None, LEVEL), (3, None, LEVEL | NONWALKABLE)];
+    for (hits, without, with) in [
+        (&bodies[..], &[1, 2][..], &[1, 2][..]),
+        (&selection_first, &[1], &[1, 2, 3]),
+        (&selection_first[..2], &[1], &[1, 2]),
+        (&body_first, &[1], &[1, 2]),
+        (&repeats[..3], &[1], &[1, 3]),
+        (&repeats, &[1], &[1, 3]),
+        (&level, &[1, 2, 3], &[1, 2, 3]),
+    ] {
+        assert_eq!(kept_names(hits, BUFFER, false), without, "{hits:?}");
+        assert_eq!(kept_names(hits, BUFFER, true), with, "{hits:?}");
+    }
 }
 
 /// 0x00649942-0x0064994B, 0x0064996C: at most `most` records are written, the walk ending when the buffer is full;
@@ -373,7 +341,6 @@ fn raycast_0x006497a0_compares_with_the_records_written_only() {
 fn raycast_0x006497a0_writes_at_most_its_buffer() {
     let many: Vec<(u32, Option<u32>, u32)> = (0..40).map(|i| (i, Some(i), BODY)).collect();
     let kept = kept_names(&many, BUFFER, true);
-    assert_eq!(kept.len(), BUFFER);
     assert_eq!(kept, (0..32).collect::<Vec<_>>());
     let repeats = [
         (1, Some(7), BODY),
@@ -382,6 +349,7 @@ fn raycast_0x006497a0_writes_at_most_its_buffer() {
         (4, Some(9), BODY),
     ];
     assert_eq!(kept_names(&repeats, 2, false), [1, 3]);
+    // The capacity comparison follows the first write, even with a zero limit.
     assert_eq!(kept_names(&repeats, 0, false), [1]);
 }
 
@@ -411,7 +379,7 @@ fn raycast_0x006497a0_the_pick_meets_both_a_creatures_selection_actor_and_its_bo
         let kept = raycast(met, BUFFER, flag, |&(_, owner, groups)| (owner, groups));
         let hits: Vec<Hit> = kept
             .iter()
-            .map(|&(d, owner, groups)| Hit::of(d, groups, owner, [0.0; 3]))
+            .map(|&(d, owner, groups)| Hit::of(d, groups, owner, [1.0, 2.0, 3.0]))
             .collect();
         seen(&hits)
     };

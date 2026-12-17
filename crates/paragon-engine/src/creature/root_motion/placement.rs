@@ -175,7 +175,7 @@ pub(super) fn read_capsules(
             area: area.filter(|_| model.is_some()),
             clearance: area.map_or(0.0, |area| readers.area_grids.clearance(area)),
             radius: paragon_core::game::combat::attack::reach::per_space_of(tables, model.map_or(0, |m| m.appearance)),
-            lift: paragon_core::world::objects::object_height(tables, object, place, model, creature, true),
+            lift: paragon_core::world::objects::object_height(tables, object, place, model, creature, None, true),
             dead: is_dead_creature(object, properties),
             spawn_dead: script_state.is_some_and(|o| {
                 o.locals

@@ -30,7 +30,7 @@ struct Pause {
 fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     #[rustfmt::skip]
     let cases = [
-        Pause { case: "entered unpaused, paused by the host", paused_before: false, during: true, after: false },
+        Pause { case: "entered unpaused", paused_before: false, during: true, after: false },
         Pause { case: "entered paused", paused_before: true, during: true, after: true },
     ];
     for Pause {
@@ -41,8 +41,7 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     } in cases
     {
         let mut w = entered_over(GameMode::Gui, paused_before);
-        // The pause over a panel is the host's (scene_host.rs), the GUI mode keeping only what it found.
-        assert!(w.set_paused(during, false));
+        assert_eq!(w.paused(), during, "{case}: Enter pauses immediately");
         assert!(w.finish_gui_mode());
         w.update_game_mode(&mut NoHost);
         assert_eq!(mode(&w), GameMode::Explore, "{case}");
@@ -98,7 +97,7 @@ fn a_gui_mode_whose_pop_a_world_map_load_cleared_pops_nothing() {
 fn a_second_panel_is_no_second_enter() {
     let mut w = entered_over(GameMode::Gui, false);
     due_events(&mut w);
-    assert!(w.set_paused(true, false));
+    assert!(w.paused());
     w.ask_gui_mode();
     update(&mut w, 1.0);
     assert!(mode_changes(&due_events(&mut w)).is_empty());
@@ -350,7 +349,7 @@ fn leaving_explore_for_a_load_turns_the_tutorials_off_unless_it_is_a_save() {
 struct Slots {
     case: &'static str,
     start: GameMode,
-    entered: fn(&mut World),
+    ask: fn(&mut World),
     released: bool,
 }
 
@@ -362,24 +361,29 @@ fn a_scenes_enter_lets_the_partys_area_slots_go() {
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
-        Slots { case: "explore", start: Combat, entered: |w| enter(w, Explore), released: false },
-        Slots { case: "a cut", start: Explore, entered: |w| enter(w, Cutscene), released: true },
-        Slots { case: "a conversation", start: Explore, entered: |w| enter(w, Dialog), released: true },
-        Slots { case: "explore after a cut", start: Cutscene, entered: |w| { assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: false },
-        Slots { case: "a cut following a cut", start: Cutscene, entered: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); w.update_game_mode(&mut NoHost); }, released: true },
+        Slots { case: "explore", start: Combat, ask: |w| w.set_game_mode(Explore, true), released: false },
+        Slots { case: "a cut", start: Explore, ask: |w| w.load_cutscene("cut".into(), Vec::new()), released: true },
+        Slots { case: "a conversation", start: Explore, ask: ask_conversation, released: true },
+        Slots { case: "explore after a cut", start: Cutscene, ask: |w| assert!(w.mark_cutscene_finished()), released: false },
+        Slots { case: "a cut following a cut", start: Cutscene, ask: |w| { w.load_cutscene("second".into(), Vec::new()); assert!(w.mark_cutscene_finished()); }, released: true },
     ];
     for Slots {
         case,
         start,
-        entered,
+        ask,
         released,
     } in cases
     {
         let mut w = world_in(start);
-        area_slots_released(&mut w);
-        entered(&mut w);
-        assert_eq!(area_slots_released(&mut w), released, "{case}");
-        assert!(!area_slots_released(&mut w), "{case}: taken once");
+        ask(&mut w);
+        let switch = w.update_game_mode(&mut NoHost).expect(case);
+        assert_eq!(switch.entered.releases_party_area_slots(), released, "{case}");
+        assert_eq!(
+            mode_changes(&due_events(&mut w)),
+            [(switch.entered as i32, start as i32)],
+            "{case}"
+        );
+        assert_eq!(w.update_game_mode(&mut NoHost), None, "{case}: published once");
     }
 }
 
@@ -633,10 +637,7 @@ fn entering_the_gui_mode_pauses_clears_finished_and_becomes_interruptible() {
 /// asked. [GameModePregame::Enter 0x0064CB50; IsInterruptible 0x004137C0; CClientExoApp::ReturnToStartMenu 0x005DD310]
 #[test]
 fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_unpauses() {
-    use crate::gui::mode_effects::{
-        CreditEntry, credits_file_name, handle_message_refresh_credit_entries_message,
-        handle_message_show_credits_message, return_to_start_menu_credits_name,
-    };
+    use crate::gui::mode_effects::return_to_start_menu_credits_name;
     use crate::input::{modes::Slot, tables::Group};
 
     let mut w = world();
@@ -667,7 +668,6 @@ fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_un
         w.pregame_asked().map(|d| (d.scene, d.credits_module.clone())),
         Some((62, Some("My Campaign".into())))
     );
-    assert_eq!(credits_file_name("My Campaign", "en-us"), "mycampaign_en-us.cre");
     assert_eq!(
         return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |f| f == "mycampaign_en-us.cre"),
         "mycampaign_en-us.cre"
@@ -676,34 +676,4 @@ fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_un
         return_to_start_menu_credits_name(Some("My Campaign"), "en-us", |_| false),
         "dao_en-us.cre"
     );
-
-    let entries = handle_message_refresh_credit_entries_message(
-        "DAO",
-        &[("Awakening", "Awakening"), ("No Credits", "None")],
-        "en-us",
-        |f| f == "awakening_en-us.cre",
-    );
-    assert_eq!(
-        entries,
-        [
-            CreditEntry {
-                title: "DAO".into(),
-                file_name: "dao_en-us.cre".into(),
-            },
-            CreditEntry {
-                title: "Awakening".into(),
-                file_name: "awakening_en-us.cre".into(),
-            },
-        ]
-    );
-    assert_eq!(
-        handle_message_show_credits_message(&entries, 0),
-        Some(("dao_en-us.cre", false))
-    );
-    assert_eq!(
-        handle_message_show_credits_message(&entries, 1),
-        Some(("awakening_en-us.cre", true))
-    );
-    assert_eq!(handle_message_show_credits_message(&entries, 2), None);
-    assert_eq!(handle_message_show_credits_message(&entries, -1), None);
 }

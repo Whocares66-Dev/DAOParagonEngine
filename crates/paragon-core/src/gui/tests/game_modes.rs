@@ -33,27 +33,6 @@ fn a_game_mode_change_is_told_to_the_module() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
 }
 
-/// SetGameMode with a number script.ldf does not name is dropped: the exe's controller would index its mode table past
-/// its end (0x006414D8); GM_INVALID (-1) is a mode like the others here.
-#[test]
-fn set_game_mode_drops_a_number_with_no_mode() {
-    let mut world = World::default();
-    let (log, _) = run(&mut world, vec![int(13), action(SET_GAME_MODE, 1), Op::Retn]);
-    assert_eq!(log, ["SetGameMode: no game mode 13, dropped"]);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    assert!(world.next_given_to().is_none());
-}
-
-/// SetGameMode(-1) switches nothing and files -1 in the base slot over a waiting base request (0x0064165A).
-#[test]
-fn set_game_mode_invalid_only_fills_the_base_slot() {
-    let mut world = World::default();
-    world.set_game_mode(GameMode::Invalid, false);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Invalid);
-    assert!(world.next_given_to().is_none());
-}
-
 /// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on
 /// leave (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only
 /// if the mode took it (0x007189A4).
@@ -99,35 +78,29 @@ fn a_conversation_interrupts_the_gui_mode() {
     assert_eq!(told(&mut world), [(change, GameMode::Explore, vec![GameMode::Dialog])]);
 }
 
-/// `GameModeGUI::SetFinished` (0x00717BA0) only marks the mode finished: the controller's take goes to the standing
-/// base slot (+0x8C), so the screen entered from combat goes back to combat and one entered from explore to explore.
+/// GameModeGUI::SetFinished (0x00717BA0) leaves the controller to take the standing base
+/// request, including one filed while the GUI was open.
 #[test]
 fn set_finished_0x00717ba0_leaves_for_the_standing_base_mode() {
-    for base in [GameMode::Explore, GameMode::Combat] {
+    for (base, request, expected) in [
+        (GameMode::Explore, None, GameMode::Explore),
+        (GameMode::Combat, None, GameMode::Combat),
+        (GameMode::Explore, Some(GameMode::Combat), GameMode::Combat),
+    ] {
         let mut world = World::default();
         world.ask_and_take(base, true);
         world.enter_gui_mode(false);
+        if let Some(mode) = request {
+            world.ask_and_take(mode, false);
+        }
         assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
         world.leave_gui_mode();
-        assert_eq!(world.game_mode_controller().mode(), base);
+        assert_eq!(
+            world.game_mode_controller().mode(),
+            expected,
+            "base {base:?} request {request:?}"
+        );
     }
-}
-
-/// A base request filed under the screen (`SetGameMode` of combat into the base slot while GameModeGUI, not finished,
-/// holds it) is what the finish leaves for: SetFinished chooses no mode of its own.
-#[test]
-fn set_finished_0x00717ba0_takes_a_base_filed_under_the_screen() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Explore, true);
-    world.enter_gui_mode(false);
-    world.ask_and_take(GameMode::Combat, false);
-    assert_eq!(
-        world.game_mode_controller().mode(),
-        GameMode::Gui,
-        "the base waits under the screen"
-    );
-    world.leave_gui_mode();
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
 }
 
 /// The finish is the GUI mode's: once a cutscene took mode 3 away there is no GUI mode to finish, and the cutscene
@@ -209,7 +182,6 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
 /// area transition alike.
 #[test]
 fn the_area_load_steps_kind_runs_the_fade_after_every_load() {
-    let area_load_steps = crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32;
     for begun in [
         crate::gui::mode_effects::LoadKind::GameLoad,
         crate::gui::mode_effects::LoadKind::AreaTransition,
@@ -217,17 +189,25 @@ fn the_area_load_steps_kind_runs_the_fade_after_every_load() {
         let mut world = World::default();
         world.begin_loading(begun as i32);
         assert!(world.begin_area_load_steps(), "{begun:?}");
-        assert_eq!(world.interface().loading_kind, area_load_steps);
+        assert_eq!(world.interface().loading_kind, 6);
         assert_eq!(
             world.game_mode_controller().mode(),
             GameMode::Loading,
             "the steps run in the mode"
         );
     }
-    // The kinds a load begins with run no fade.
+    // Only case 6 calls BeginFade at 0x006C64C4.
     let mut world = World::default();
-    for kind in 2..=8 {
-        assert_eq!(world.set_load_kind(kind), kind == area_load_steps, "kind {kind}");
+    for (kind, fade) in [
+        (2, false),
+        (3, false),
+        (4, false),
+        (5, false),
+        (6, true),
+        (7, false),
+        (8, false),
+    ] {
+        assert_eq!(world.set_load_kind(kind), fade, "kind {kind}");
     }
 }
 
@@ -322,51 +302,35 @@ fn can_save_or_load_0x006cb740_is_open_in_every_mode_away_from_loading() {
 #[test]
 fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load_and_while_saving_and_open_in_other_kinds() {
     use crate::gui::mode_effects::LoadKind;
-    for kind in [LoadKind::GameLoad, LoadKind::Save] {
-        let mut world = World::default();
-        world.begin_loading(kind as i32);
-        assert!(!crate::gui::may_autosave(&world), "kind {kind:?}");
-    }
-    for kind in [
-        LoadKind::AreaListSwap,
-        LoadKind::LightLoading,
-        LoadKind::AreaLoadSteps,
-        LoadKind::AreaTransition,
-        LoadKind::NewGame,
+    // GetLoadKind (0x006C58D0) is a read. Repeated checks must leave the load alone.
+    for (number, kind, allowed) in [
+        (2, LoadKind::GameLoad, false),
+        (3, LoadKind::Save, false),
+        (4, LoadKind::AreaListSwap, true),
+        (5, LoadKind::LightLoading, true),
+        (6, LoadKind::AreaLoadSteps, true),
+        (7, LoadKind::AreaTransition, true),
+        (8, LoadKind::NewGame, true),
     ] {
         let mut world = World::default();
-        world.begin_loading(kind as i32);
+        world.begin_loading(number);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Loading);
-        assert!(crate::gui::may_autosave(&world), "kind {kind:?}");
+        for _ in 0..2 {
+            assert_eq!(crate::gui::may_autosave(&world), allowed, "kind {kind:?}");
+            assert_eq!(world.interface().loading_kind, number);
+            assert_eq!(LoadKind::from_i32(world.interface().loading_kind), Some(kind));
+        }
     }
     let mut world = World::default();
     world.begin_loading(LoadKind::AreaTransition as i32);
     assert!(crate::gui::may_autosave(&world));
     world.set_game_mode(GameMode::Loading, false);
     assert!(!crate::gui::may_autosave(&world));
-}
 
-/// `GameModeLoading::GetLoadKind` (0x006C58D0, `MOV AX,[ECX+0x84]; RET`) answers the kind last set, as stored, and
-/// changes nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
-#[test]
-fn get_load_kind_0x006c58d0_answers_the_kind_last_set_and_changes_nothing() {
-    use crate::gui::mode_effects::LoadKind;
-    for kind in [
-        LoadKind::GameLoad,
-        LoadKind::Save,
-        LoadKind::AreaTransition,
-        LoadKind::NewGame,
-    ] {
-        let mut world = World::default();
-        world.begin_loading(kind as i32);
-        assert_eq!(world.interface().loading_kind, kind as i32);
-        let first = crate::gui::may_autosave(&world);
-        assert_eq!(crate::gui::may_autosave(&world), first, "kind {kind:?}");
-        assert_eq!(world.interface().loading_kind, kind as i32);
-        assert_eq!(LoadKind::from_i32(world.interface().loading_kind), Some(kind));
-    }
+    // Changing the kind during a load reopens the gate.
     let mut world = World::default();
     world.begin_loading(LoadKind::Save as i32);
+    assert!(!crate::gui::may_autosave(&world));
     world.set_load_kind(LoadKind::AreaTransition as i32);
     assert_eq!(world.interface().loading_kind, LoadKind::AreaTransition as i32);
     assert!(crate::gui::may_autosave(&world));
@@ -596,8 +560,8 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
         !world.takes_request_now(),
         "the conversation takes no request until it ends"
     );
-    let (log, _) = run(&mut world, vec![int(1), action(SHOW_START_MENU, 1), Op::Retn]);
-    assert_eq!(log, ["gui: start menu, credits first"]);
+    run(&mut world, vec![int(1), action(SHOW_START_MENU, 1), Op::Retn]);
+    assert_eq!(world.pregame_asked().map(|d| d.scene), Some(62));
     world.ask_and_take(GameMode::Combat, false);
     assert_eq!(
         world.game_mode_controller().mode(),
@@ -834,6 +798,8 @@ fn set_game_mode_0x006414a0_files_minus_one_with_its_force_in_the_base_slot() {
     w.set_game_mode(GameMode::Combat, true);
     w.interface_mut().saving_flag = true;
     w.set_game_mode(GameMode::Invalid, false);
+    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+    assert!(w.next_given_to().is_none());
     assert_eq!(
         (
             w.game_mode_controller().base_request_mode(),
@@ -871,17 +837,6 @@ fn set_game_mode_0x006414a0_puts_a_stack_mode_on_the_stack_leaving_the_base_slot
     assert_eq!(filed, [(GameMode::PartyPicker, true)]);
 }
 
-/// `SetGameMode` (0x006414A0) files with `InsertRequest(request, 0)` (0x00641220: at the front of a non-empty stack)
-/// and the take reads the back, so the stack is first in, first out: the first asked is the first taken.
-#[test]
-fn set_game_mode_0x006414a0_stack_requests_are_taken_first_in_first_out() {
-    let mut w = World::default();
-    w.set_game_mode(GameMode::Movie, false);
-    w.set_game_mode(GameMode::Pregame, false);
-    let order: Vec<_> = w.game_mode_controller().requests().iter().map(|r| r.mode).collect();
-    assert_eq!(order, [GameMode::Movie, GameMode::Pregame]);
-}
-
 /// A world in a conversation (which takes no request until it is over) with an empty stack.
 fn in_dialogue_with_an_empty_stack() -> World {
     let mut w = World::default();
@@ -916,11 +871,14 @@ fn insert_request_0x00641220_files_a_request_on_an_empty_stack() {
 fn insert_request_0x00641220_the_first_asked_is_the_first_taken() {
     for (first, second) in [
         (GameMode::PartyPicker, GameMode::Gui),
+        (GameMode::Movie, GameMode::Pregame),
         (GameMode::Gui, GameMode::PartyPicker),
     ] {
         let mut w = in_dialogue_with_an_empty_stack();
         w.set_game_mode(first, false);
         w.set_game_mode(second, false);
+        let order: Vec<_> = w.game_mode_controller().requests().iter().map(|r| r.mode).collect();
+        assert_eq!(order, [first, second]);
         w.leave_dialogue();
         assert_eq!(w.game_mode_controller().mode(), first);
         assert_eq!(

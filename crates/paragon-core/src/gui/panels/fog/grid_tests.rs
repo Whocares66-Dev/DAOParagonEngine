@@ -1,5 +1,4 @@
 use super::*;
-use crate::gui::panels::fog::SEEN;
 
 /// West Brecilian Forest's rectangle (dev/FEASIBILITY.md): 264 by 217 m, 44 by 36 cells.
 pub(in crate::gui::panels::fog) fn forest() -> Grid {
@@ -17,7 +16,7 @@ fn the_area_loads_grid_takes_the_kept_bits_and_ors_in_the_linked_areas() {
         top: 249.1079,
         ..Default::default()
     };
-    let size = forest().bytes().len();
+    let size = 199; // 44 by 36 cells, plus the trailing byte (0x007C9580).
     let bits = |byte: u8| vec![byte; size];
     let mut w = crate::world::World::default();
     // The save's areas by tag without case, as the app's save tree keys them (`SaveTree::area`, lower case).
@@ -35,11 +34,7 @@ fn the_area_loads_grid_takes_the_kept_bits_and_ors_in_the_linked_areas() {
     w.interface_mut().explored.insert("a".into(), bits(0x01));
     assert_eq!(grid(&w, "a").bytes(), bits(0x01), "the session's before the save's");
     w.interface_mut().explored.insert("a".into(), vec![0xFF; size + 1]);
-    assert_eq!(
-        grid(&w, "a").bytes(),
-        forest().bytes(),
-        "bits not the grid's size are not taken"
-    );
+    assert_eq!(grid(&w, "a").bytes(), bits(0), "bits not the grid's size are not taken");
     w.interface_mut().explored.insert("a".into(), bits(0x01));
     w.interface_mut().minimap_links.push(("B".into(), "A".into()));
     assert_eq!(grid(&w, "a").bytes(), bits(0x03), "the linked area's OR-ed in");
@@ -51,43 +46,39 @@ fn the_area_loads_grid_takes_the_kept_bits_and_ors_in_the_linked_areas() {
 fn the_grid_is_in_whole_cells_of_6_m() {
     let g = forest();
     assert_eq!((g.w, g.h), (44, 36));
-    assert_eq!(g.bytes().len(), 44 * 36 / 8 + 1);
+    assert_eq!(g.bytes().len(), 199);
 }
 
-/// 0x007C9D3C then 0x007C9D60: the place's cell by WorldToCell is the one bit set.
+/// MarkPosition (0x007C9D20) sets only the new bit. Either a new row or a new column
+/// is enough for a different cell.
 #[test]
-fn marking_a_place_sets_its_cells_bit_alone() {
-    // 60 by 30 m: 10 by 5 cells. (30, 12) is the cell (5, 2).
+fn marking_positions_changes_one_cell_at_a_time() {
     let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert!(g.mark_position(30.0, 12.0));
-    assert!(g.is_set((5, 2)));
-    assert_eq!(g.count(), 1);
+    for (x, y, cell, count) in [
+        (30.0, 12.0, (5, 2), 1),
+        (30.0, 18.0, (5, 3), 2),
+        (36.0, 18.0, (6, 3), 3),
+    ] {
+        assert!(g.mark_position(x, y));
+        assert!(g.is_set(cell));
+        assert_eq!(g.count(), count);
+    }
 }
 
-/// 0x007C9D45-0x007C9D51: a place in the last cell marked is skipped, even when that cell's bit was cleared since.
+/// SetAllExplored (0x007C9E00) leaves MarkPosition's last cell (0x007C9D20) alone.
+/// Even a different point in that cell is skipped after clearing the grid.
 #[test]
-fn the_last_cell_is_not_marked_again_though_cleared() {
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert!(g.mark_position(30.0, 12.0));
-    g.set_all(false);
-    // (31, 13) is the cell (5, 2) too.
-    assert!(!g.mark_position(31.0, 13.0));
-    assert!(!g.is_set((5, 2)));
-    assert_eq!(g.count(), 0);
-}
-
-/// 0x007C9D4C, 0x007C9D51: a cell is new when its column or its row differs.
-#[test]
-fn a_new_row_or_a_new_column_is_a_new_cell() {
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert!(g.mark_position(30.0, 12.0));
-    // The same column, the next row: the cell (5, 3).
-    assert!(g.mark_position(30.0, 18.0));
-    assert!(g.is_set((5, 3)));
-    // The same row, the next column: the cell (6, 3).
-    assert!(g.mark_position(36.0, 18.0));
-    assert!(g.is_set((6, 3)));
-    assert_eq!(g.count(), 3);
+fn clearing_the_grid_keeps_the_last_marked_cell() {
+    for (x, y) in [(30.0, 12.0), (31.0, 13.0)] {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        g.set_all(false);
+        assert!(!g.mark_position(x, y));
+        assert!(!g.is_set((5, 2)));
+        assert_eq!(g.count(), 0);
+        assert!(g.mark_position(36.0, 12.0));
+        assert!(g.is_set((6, 2)));
+    }
 }
 
 /// 0x007C9D57, 0x007C9D5D: only the one last cell is kept, so coming back to a cell after another marks it again.
@@ -135,53 +126,23 @@ fn the_first_place_is_marked_even_at_cell_0() {
     assert_eq!(h.count(), 0);
 }
 
-/// 0x007C9E0D-0x007C9E1A: explored fills all W * H / 8 + 1 bytes with 0xFF, the last byte's spare bits too.
+/// SetAllExplored (0x007C9E00) replaces all seven bytes of a 10 by 5 grid, including padding.
 #[test]
-fn filling_explored_sets_every_byte_and_cell() {
-    // 60 by 30 m: 10 by 5 cells, 51 bits in 7 bytes.
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    g.set_all(true);
-    assert_eq!(g.bytes(), &[0xFF; 7]);
-    assert_eq!(g.count(), 7 * 8);
-    assert!((0..10).all(|x| (0..5).all(|y| g.is_set((x, y)))));
-}
-
-/// 0x007C9E10: a zero flag fills every byte with 0.
-#[test]
-fn filling_unexplored_clears_every_byte() {
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    g.set_all(true);
-    g.set_all(false);
-    assert_eq!(g.bytes(), &[0; 7]);
-    assert_eq!(g.count(), 0);
-    assert!(!(0..10).any(|x| (0..5).any(|y| g.is_set((x, y)))));
-}
-
-/// 0x007C9E1A: a memset, so whatever the grid held is replaced, not OR-ed into.
-#[test]
-fn the_fill_replaces_the_bits() {
+fn set_all_explored_replaces_every_bit() {
     let mixed = [0xA5, 0x01, 0, 0x80, 0x3C, 0, 0x04];
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert!(g.load(&mixed));
-    g.set_all(false);
-    assert_eq!(g.bytes(), &[0; 7]);
-    assert!(g.load(&mixed));
-    g.set_all(true);
-    assert_eq!(g.bytes(), &[0xFF; 7]);
-}
-
-/// Only the bits (+0x10) are written: the last cell marked stays, so MarkPosition (0x007C9D20) still skips it
-/// after.
-#[test]
-fn the_fill_keeps_the_last_marked_cell() {
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert!(g.mark_position(30.0, 12.0));
-    g.set_all(false);
-    assert!(!g.mark_position(30.0, 12.0));
-    assert!(!g.is_set((5, 2)));
-    // Another cell is marked as ever.
-    assert!(g.mark_position(36.0, 12.0));
-    assert!(g.is_set((6, 2)));
+    for (initial, explored, expected, count) in [
+        ([0; 7], true, [0xFF; 7], 56),
+        ([0xFF; 7], false, [0; 7], 0),
+        (mixed, false, [0; 7], 0),
+        (mixed, true, [0xFF; 7], 56),
+    ] {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.load(&initial));
+        g.set_all(explored);
+        assert_eq!(g.bytes(), &expected);
+        assert_eq!(g.count(), count);
+        assert!((0..10).all(|x| (0..5).all(|y| g.is_set((x, y)) == explored)));
+    }
 }
 
 /// 0x007C9700: a cell's lower left corner, 2 * (x / W) - 1 on each axis: (0, 0) is (-1, -1), half way is 0.
@@ -219,7 +180,7 @@ fn the_fraction_is_rounded_to_a_float_before_it_is_doubled() {
 /// 0x007C96C5-0x007C96CC: a cell's index is y * W + x, row 0 first; (0, 1) follows (W - 1, 0).
 #[test]
 fn cells_are_numbered_row_by_row_from_the_bottom() {
-    // 60 by 30 m: 10 by 5 cells, 51 bits in 7 bytes.
+    // 60 by 30 m: 10 by 5 cells, 50 cells in 7 bytes.
     let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
     // (0, 6) is the cell (0, 1): index 10, byte 1, bit 2.
     assert!(g.mark_position(0.0, 6.0));
@@ -255,31 +216,19 @@ fn the_lowest_bit_is_the_first_cell() {
     assert_eq!(g.bytes()[0], 0x80);
 }
 
-/// 0x007C9698, 0x007C969F: a cell with a coordinate below zero is outside, even with every bit set.
+/// IsCellInGrid (0x007C9690) rejects coordinates outside either dimension, even when
+/// the linear index aliases another cell. (60, 12) would otherwise set (0, 3).
 #[test]
-fn a_cell_below_zero_is_not_in_the_grid() {
-    // 60 by 30 m: 10 by 5 cells.
-    let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    g.set_all(true);
-    assert!(!g.is_set((-1, 0)));
-    assert!(!g.is_set((0, -1)));
-    assert!(!g.is_set((-1, -1)));
-}
-
-/// 0x007C96A4, 0x007C96A9: a cell at or past the width or the height is outside, though its bit index lands on a
-/// bit of the grid's own bytes; a place on the right edge marks nothing.
-#[test]
-fn a_cell_at_the_width_or_height_is_not_in_the_grid() {
+fn cells_outside_the_rectangle_cannot_be_marked_or_read() {
     let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
     assert_eq!((g.w, g.h), (10, 5));
-    // (60, 12) is the cell (10, 2): its index 30 is the cell (0, 3)'s.
     assert!(!g.mark_position(60.0, 12.0));
     assert_eq!(g.count(), 0);
     assert!(!g.is_set((0, 3)));
     g.set_all(true);
-    assert!(!g.is_set((10, 0)));
-    assert!(!g.is_set((0, 5)));
-    assert!(!g.is_set((10, 5)));
+    for cell in [(-1, 0), (0, -1), (-1, -1), (10, 0), (0, 5), (10, 5)] {
+        assert!(!g.is_set(cell), "{cell:?}");
+    }
 }
 
 /// 0x007C96AB: every cell from (0, 0) to (W - 1, H - 1) is inside; the corners mark and read as explored.
@@ -385,46 +334,35 @@ fn a_place_too_far_for_an_int_is_cell_0() {
     assert_eq!(g.count(), 3);
 }
 
-/// 0x007C981B-0x007C9836: a cell's place is its lower left corner, min + side * i / n.
+/// CellToWorld (0x007C9800) gives the lower left corner of each cell, extending the
+/// same spacing past the grid boundaries.
 #[test]
-fn a_cells_place_is_its_lower_left_corner() {
-    // 60 by 30 m from (10, 20): 10 by 5 cells of 6 m.
-    let g = Grid::new(10.0, 20.0, 70.0, 50.0);
-    assert_eq!(g.cell_to_world((0, 0)), (10.0, 20.0));
-    assert_eq!(g.cell_to_world((3, 2)), (28.0, 32.0));
-    assert_eq!(g.cell_to_world((9, 4)), (64.0, 44.0));
+fn cell_to_world_uses_each_axis_and_does_not_clamp() {
+    let offset = Grid::new(10.0, 20.0, 70.0, 50.0);
+    let origin = Grid::new(0.0, 0.0, 60.0, 30.0);
+    for (grid, cell, expected) in [
+        (&offset, (0, 0), (10.0, 20.0)),
+        (&offset, (3, 2), (28.0, 32.0)),
+        (&offset, (9, 4), (64.0, 44.0)),
+        (&origin, (5, 0), (30.0, 0.0)),
+        (&origin, (0, 3), (0.0, 18.0)),
+        (&origin, (5, 3), (30.0, 18.0)),
+        (&origin, (10, 5), (60.0, 30.0)),
+        (&origin, (12, 0), (72.0, 0.0)),
+        (&origin, (-1, -1), (-6.0, -6.0)),
+    ] {
+        assert_eq!(grid.cell_to_world(cell), expected, "{cell:?}");
+    }
 }
 
-/// 0x007C9805-0x007C9817: x is over W and the width, y over H and the height.
+/// CellToWorld (0x007C9800) multiplies at 0x007C9824 before adding the origin at
+/// 0x007C9826. The game thread's single-precision x87 (0x00865610) rounds 18 times
+/// the float approximation of 1/3 to 6.0 before subtracting 3.0.
 #[test]
-fn each_axis_of_a_cell_is_over_its_own_count_and_side() {
-    // 60 by 30 m: 10 by 5 cells. Row 3 of 5 is 18 m up (3 of 10 would be 9).
-    let g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert_eq!(g.cell_to_world((5, 0)), (30.0, 0.0));
-    assert_eq!(g.cell_to_world((0, 3)), (0.0, 18.0));
-    assert_eq!(g.cell_to_world((5, 3)), (30.0, 18.0));
-}
-
-/// 0x007C9817 then 0x007C9828: the cell over the count is a float before it is times the side, and the corner a
-/// float. 18 m from -3: 3 cells, and cell 1 is f32(1/3) * 18 - 3 = 3.00000018, stored as the float above 3
-/// (0x40400001), not the 3 that 18 / 3 - 3 is.
-#[test]
-fn the_cells_fraction_is_a_float_before_it_is_times_the_side() {
+fn cell_to_world_rounds_the_product_before_adding_the_origin() {
     let g = Grid::new(-3.0, 0.0, 15.0, 6.0);
     assert_eq!((g.w, g.h), (3, 1));
-    let (x, y) = g.cell_to_world((1, 0));
-    assert_eq!(x.to_bits(), 0x4040_0001);
-    assert_ne!(x, 3.0);
-    assert_eq!(y, 0.0);
-}
-
-/// No limit between 0x007C9800 and 0x007C983A: cell W (H) is the far edge, and cells outside lie on the same line.
-#[test]
-fn a_cell_outside_the_grid_has_a_place_past_its_edges() {
-    let g = Grid::new(0.0, 0.0, 60.0, 30.0);
-    assert_eq!(g.cell_to_world((10, 5)), (60.0, 30.0));
-    assert_eq!(g.cell_to_world((12, 0)), (72.0, 0.0));
-    assert_eq!(g.cell_to_world((-1, -1)), (-6.0, -6.0));
+    assert_eq!(g.cell_to_world((1, 0)), (3.0, 0.0));
 }
 
 /// 0x007C9A50 measures from each set cell's corner (0x007C9800), not its centre.
@@ -443,7 +381,7 @@ fn nearness_is_measured_from_a_cells_corner() {
 /// 0x007C99F6: a cell's bit is ORed into its byte; every other bit stays, and a cell already set changes nothing.
 #[test]
 fn marking_a_cell_keeps_every_other_bit() {
-    // 60 by 30 m: 10 by 5 cells, 51 bits in 7 bytes.
+    // 60 by 30 m: 10 by 5 cells, 50 cells in 7 bytes.
     let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
     assert!(g.load(&[0xFF, 0x01, 0xA0, 0, 0, 0, 0x04]));
     // (6, 6) is the cell (1, 1): index 11, byte 1, bit 3.
@@ -482,29 +420,36 @@ fn only_an_explored_cell_is_near() {
     assert!(!g.no_explored_cell_near(10.0, 12.0));
 }
 
-/// 0x007C9A6B, 0x007C9B6F: the radius is [`SEEN`], the float at 0xC38DF4, whoever asks.
+/// NoExploredCellNear (0x007C9A50) compares the squared XY distance with the square
+/// of 34.2 m (GUIMain's default 36 m minimap distance scaled by 0.95).
 #[test]
-fn the_radius_is_seen() {
-    // 120 by 60 m: 20 by 10 cells. (30, 12) is the cell (5, 2), corner (30, 12).
+fn explored_cells_are_near_within_the_circular_radius() {
     let mut g = Grid::new(0.0, 0.0, 120.0, 60.0);
     assert!(g.mark_position(30.0, 12.0));
     assert_eq!(g.cell_to_world((5, 2)), (30.0, 12.0));
-    assert!(!g.no_explored_cell_near(30.0 + SEEN - 0.1, 12.0));
-    assert!(g.no_explored_cell_near(30.0 + SEEN + 0.1, 12.0));
-    assert!(!g.no_explored_cell_near(30.0, 12.0 + SEEN - 0.1));
-    assert!(g.no_explored_cell_near(30.0, 12.0 + SEEN + 0.1));
+    for (x, y, near) in [
+        (64.1, 12.0, true),
+        (64.3, 12.0, false),
+        (30.0, 46.1, true),
+        (30.0, 46.3, false),
+        (54.0, 36.0, true),
+        (55.0, 37.0, false),
+        (5.0, -13.0, false),
+    ] {
+        assert_eq!(!g.no_explored_cell_near(x, y), near, "{x}, {y}");
+    }
 }
 
-/// 0x007C9B9F-0x007C9BA6: near is strictly below R squared, so a corner exactly [`SEEN`] away is not near.
+/// 0x007C9B9F-0x007C9BA6: near is strictly below R squared, so a corner exactly 34.2 m away is not near.
 #[test]
 fn a_corner_exactly_the_radius_away_is_not_near() {
     // 60 by 60 m: (0, 0) is the cell (0, 0), corner (0, 0).
     let mut g = Grid::new(0.0, 0.0, 60.0, 60.0);
     assert!(g.mark_position(0.0, 0.0));
-    assert!(g.no_explored_cell_near(SEEN, 0.0));
-    assert!(g.no_explored_cell_near(0.0, SEEN));
+    assert!(g.no_explored_cell_near(34.2, 0.0));
+    assert!(g.no_explored_cell_near(0.0, 34.2));
     // The float below the radius: near.
-    let under = f32::from_bits(SEEN.to_bits() - 1);
+    let under = f32::from_bits(34.2_f32.to_bits() - 1);
     assert!(!g.no_explored_cell_near(under, 0.0));
     assert!(!g.no_explored_cell_near(0.0, under));
 }
@@ -523,19 +468,7 @@ fn a_place_outside_the_rectangle_finds_the_edge_cells() {
     // 20 m above the rectangle, 26.5 m from the corner (0, 24).
     assert!(!g.no_explored_cell_near(5.0, 50.0));
     // Above the rectangle and farther than the radius from the corner: not near.
-    assert!(g.no_explored_cell_near(0.0, 24.0 + SEEN + 0.1));
-}
-
-/// 0x007C9B67-0x007C9B85: the distance is the flat straight line, dx squared plus dy squared, not each axis alone.
-#[test]
-fn nearness_is_the_straight_line_in_x_and_y() {
-    // 120 by 60 m: (30, 12) is the cell (5, 2), corner (30, 12).
-    let mut g = Grid::new(0.0, 0.0, 120.0, 60.0);
-    assert!(g.mark_position(30.0, 12.0));
-    // 24 m along each axis is 33.9 m: near. 25 m along each is 35.4 m: not, though each axis is under the radius.
-    assert!(!g.no_explored_cell_near(54.0, 36.0));
-    assert!(g.no_explored_cell_near(55.0, 37.0));
-    assert!(g.no_explored_cell_near(5.0, -13.0));
+    assert!(g.no_explored_cell_near(0.0, 58.3));
 }
 
 /// 0x007C9AF3, 0x007C9B03, 0x007C9B20: a grid with no columns or no rows has no explored cell near any place.
@@ -566,35 +499,19 @@ fn a_new_explored_map_has_no_explored_cells() {
     assert!(g.no_explored_cell_near(30.0, 15.0));
 }
 
-/// `MapExploredGrid::Init` (0x007C9580): the width is (right - left) / CELL and the height (top - bottom) / CELL,
-/// each truncated by `_ftol2` (0x007C95AA-0x007C95C9), wherever the rectangle lies.
+/// Init (0x007C9580) truncates each side in six-metre cells. The x87 operates at
+/// single precision (0x00865610), so 6.1f32 minus 0.1f32 rounds up to a whole cell.
 #[test]
-fn map_explored_grid_init_0x007c9580_counts_whole_cells_truncated() {
-    // 63 by 47 m: 10.5 and 7.83 cells.
-    let g = Grid::new(0.0, 0.0, 63.0, 47.0);
-    assert_eq!((g.w, g.h), (10, 7));
-    let moved = Grid::new(-20.0, 5.0, 43.0, 52.0);
-    assert_eq!((moved.w, moved.h), (10, 7));
-    // Exactly 10 cells across stays 10.
-    let whole = Grid::new(0.0, 0.0, 10.0 * CELL as f32, 3.0 * CELL as f32);
-    assert_eq!((whole.w, whole.h), (10, 3));
-}
-
-/// When a side of the rectangle is a hair under a whole number of cells in double precision but not in single, the
-/// grid shall count the whole number: the side and its cells are floats on the game thread's x87.
-/// [`MapExploredGrid::Init` 0x007C9580: `FSUBRP` 0x007C95AA, `FDIV` 0x007C95B2 by the double 6.0 at 0xB1B7C0, at
-/// single precision]
-#[test]
-fn map_explored_grid_init_0x007c9580_counts_cells_in_single_precision() {
-    // 0.1 to 6.1 m: 6.0 m and 1 cell as floats (6.1f32 - 0.1f32 rounds to 6.0), 5.99999998 m and 0 cells in
-    // doubles.
-    let (left, right) = (0.1f32, 6.1f32);
-    assert!(
-        (f64::from(right) - f64::from(left)) / CELL < 1.0,
-        "the doubles' count is 0"
-    );
-    let g = Grid::new(left, 0.0, right, 6.0);
-    assert_eq!((g.w, g.h), (1, 1));
+fn grid_dimensions_truncate_whole_cells_in_single_precision() {
+    for ((left, bottom, right, top), expected) in [
+        ((0.0, 0.0, 63.0, 47.0), (10, 7)),
+        ((-20.0, 5.0, 43.0, 52.0), (10, 7)),
+        ((0.0, 0.0, 60.0, 18.0), (10, 3)),
+        ((0.1, 0.0, 6.1, 6.0), (1, 1)),
+    ] {
+        let g = Grid::new(left, bottom, right, top);
+        assert_eq!((g.w, g.h), expected, "{left}, {bottom} to {right}, {top}");
+    }
 }
 
 /// `MapExploredGrid::Init` (0x007C9580): the bits are W * H / 8 + 1 bytes (0x007C95CC-0x007C95D8), all zero (the

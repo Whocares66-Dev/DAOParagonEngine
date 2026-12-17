@@ -5,6 +5,10 @@ use paragon_math::math::Vec3;
 // --- Playback limits (SoundManager::UpdatePlaybackLimits 0x005BBFF0, SoundEventInstance::LessByDistance 0x005B6180)
 // ---
 
+/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530
+/// asks).
+pub const USE_MAX_PLAYBACKS_FIX: &str = "UseMaxPlaybacksFix";
+
 /// The fade-in the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own
 /// is shorter (the literal 0x64 at 0x005BAB4B in `Resolve` 0x005BA530): ms. It is the fade-in, not the fade-out the
 /// table's label for this fix speaks of (`sound_settings` row 8, which the exe never reads): the field compared and

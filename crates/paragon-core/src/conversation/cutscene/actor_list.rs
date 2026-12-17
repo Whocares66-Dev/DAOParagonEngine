@@ -108,14 +108,6 @@ pub fn move_henchman_actors_to_end(tags: &[String]) -> Vec<usize> {
     order
 }
 
-/// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0): the actors with a crust parent (+0x508 not -1) go to the end of
-/// the list in their order.
-pub fn move_crust_actors_to_end(has_crust: &[bool]) -> Vec<usize> {
-    let (mut order, crust): (Vec<usize>, Vec<usize>) = (0..has_crust.len()).partition(|&i| !has_crust[i]);
-    order.extend(crust);
-    order
-}
-
 /// `CutscenePlayer::SortActors` (0x007E2D70): the actors in an order where each follows the actors it depends on
 /// (`Actor::CollectDependencies` 0x007D7180: a LinkToActor's target; `deps[a]` are the indices actor `a` waits for),
 /// each round taking the first actor with none left and removing it from the rest's lists; then the first actor with
@@ -163,7 +155,8 @@ pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[
 
 /// The order a cut's actors are bound in, as the player's list (+0x1CC) stands when its state 1 binds them
 /// (`CutscenePlayer:: Update` 0x007E3D30, state 0 at 0x007E3DD8 and 0x007E3DDF): [`move_henchman_actors_to_end`], then
-/// [`move_crust_actors_to_end`] over what that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it
+/// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0) over what that left: the actors with a crust parent (+0x508 not
+/// -1) go to the end, each group in its order (the stable sort). `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it
 /// has a crust parent; each answer is a list of the actors' indices.
 pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
     let mut moved = move_henchman_actors_to_end(tags);

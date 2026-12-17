@@ -27,31 +27,25 @@ impl FrameHost for Passes {
     }
 }
 
-/// One frame of the game's walk ([`crate::frame::walk_frame`]) with `host` the switch's: what the switch called on it,
-/// then "client pass" where the client pass's host part found its walk running, "update objects" where the pass took an
-/// object, "mode update" where a mode was current for its update. `at_step` is told the game at each creature's step.
+/// Record the unheld client pass and the hero's actual update in callback order.
+/// The module cooldown and colour fade tests below observe the effects of the mode's own update.
 fn frame(w: &mut World, host: &mut Passes, at_step: &mut dyn FnMut(&World, u32)) {
-    let mut parts = Vec::new();
+    use crate::frame::{FrameRun, HostPart, OpenHost};
+    let mut run = FrameRun::begin(w, host, 0.0, FRAME, FRAME);
     let mut f = crate::scripting::delivery::functions(w);
-    crate::frame::walk_frame(
-        &mut f.game,
-        host,
-        0.0,
-        FRAME,
-        &crate::frame::OpenHost,
-        &mut |f, part| match part {
-            crate::frame::HostPart::Client if !f.world.client_update_held() => parts.push("client pass"),
-            crate::frame::HostPart::Step(turn) => at_step(f.world, turn.id),
+    let mut done = crate::scripting::events::Dispatched::default();
+    while let Some(part) = run.next(&mut f.game, &OpenHost, &mut done) {
+        match part {
+            HostPart::Client if !f.game.world.client_update_held() => host.calls.push("client pass"),
+            HostPart::Step(turn) => {
+                if turn.id == f.game.world.hero() {
+                    host.calls.push("update objects");
+                }
+                at_step(f.game.world, turn.id);
+            }
             _ => {}
-        },
-    );
-    if !w.slice().order().is_empty() {
-        parts.push("update objects");
+        }
     }
-    if w.game_mode_controller().mode() != GameMode::Invalid {
-        parts.push("mode update");
-    }
-    host.calls.extend(parts);
 }
 
 /// The hero listed in the AI's level 0, active, so the objects' pass takes it.
@@ -80,17 +74,17 @@ struct Frame {
 }
 
 /// When a frame runs, the game mode controller shall in this order: switch, run the client pass and the objects'
-/// update where the new mode runs the world, run that mode's update; with no mode, none.
+/// update where the new mode runs the world. No mode runs neither pass.
 /// [Update 0x00641F90: SwitchMode at 0x00641F9A, slot +0x48 at 0x00641FA8, ClientAIMaster::Update 0x0064A2D0,
 /// AIMaster::UpdateObjects 0x0064B010, the mode's slot 8]
 #[test]
-fn a_frame_switches_then_runs_the_passes_then_the_modes_update() {
+fn a_frame_switches_before_the_client_and_object_passes() {
     #[rustfmt::skip]
     let cases = [
-        Frame { case: "a finished conversation left at the frame's head", start: || { let mut w = world_in(GameMode::Dialog); w.mark_dialogue_finished(); w }, calls: &["delete conversation", "client pass", "update objects", "mode update"] },
-        Frame { case: "a conversation", start: || world_in(GameMode::Dialog), calls: &["client pass", "update objects", "mode update"] },
-        Frame { case: "the party picker entered at the frame's head", start: || { let mut w = world(); w.set_game_mode(GameMode::PartyPicker, false); w }, calls: &["mode update"] },
-        Frame { case: "the picker left for explore at the frame's head", start: || { let mut w = world_in(GameMode::PartyPicker); w.finish_party_picker(); w }, calls: &["client pass", "update objects", "mode update"] },
+        Frame { case: "a finished conversation left at the frame's head", start: || { let mut w = world_in(GameMode::Dialog); w.mark_dialogue_finished(); w }, calls: &["delete conversation", "client pass", "update objects"] },
+        Frame { case: "a conversation", start: || world_in(GameMode::Dialog), calls: &["client pass", "update objects"] },
+        Frame { case: "the party picker entered at the frame's head", start: || { let mut w = world(); w.set_game_mode(GameMode::PartyPicker, false); w }, calls: &[] },
+        Frame { case: "the picker left for explore at the frame's head", start: || { let mut w = world_in(GameMode::PartyPicker); w.finish_party_picker(); w }, calls: &["client pass", "update objects"] },
         Frame { case: "no mode", start: || { let mut w = world(); w.game_mode_controller_mut().set_mode_for_test(GameMode::Invalid); w }, calls: &[] },
     ];
     for Frame { case, start, calls } in cases {
@@ -365,7 +359,7 @@ fn the_explore_colour_fade_steps_in_mode_update_only_for_explore_and_combat() {
         if let Some(step_val) = at_step {
             assert_eq!(step_val, 1.0, "{current:?}: fade unchanged during objects' step");
         }
-        let expected = if current.is_explore_or_combat() { 0.75 } else { 1.0 };
+        let expected = if matches!(current, Explore | Combat) { 0.75 } else { 1.0 };
         assert_eq!(w.frame_effects().colour_fade(), expected, "{current:?}");
     }
 }

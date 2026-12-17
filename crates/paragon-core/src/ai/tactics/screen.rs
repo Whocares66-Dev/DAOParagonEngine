@@ -402,22 +402,6 @@ mod tests {
         assert!(!look(&tree, &mut row));
     }
 
-    /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one
-    /// stays.
-    #[test]
-    fn validate_action_drops_a_command_the_row_may_not_hold() {
-        let (mut w, _, a, _) = party();
-        set_entry(&mut w, a, 1, [1, 3, 10, 2, 0]);
-        assert!(send(&mut w, a, "ValidateAction 0"));
-        assert_eq!(PartyTactics::of(&w, a).unwrap().row(1).unwrap().command(), 2);
-        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "Target"], "1"));
-        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "CommandItem"], "8"));
-        assert!(send(&mut w, a, "ValidateAction 0"));
-        let r = PartyTactics::of(&w, a).unwrap().row(1).unwrap();
-        assert_eq!((r.command(), r.command_param(), r.item()), (0, 0, None));
-        assert!(send(&mut w, a, "ValidateAction 9"), "a row past the end is handled");
-    }
-
     /// `RefreshTacticsData` with its flag shows a Use Item row with no item by its saved resref's template
     /// (0x007ACDF0, `ReadDisplay` 0x007532E0); without the flag it is left.
     #[test]

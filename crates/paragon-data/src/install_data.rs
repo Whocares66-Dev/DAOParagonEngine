@@ -174,11 +174,16 @@ impl Data for InstallData<'_> {
     }
 
     fn use_points(&self, appearance: i32) -> Vec<Vec3> {
-        placeables::model_of(self.install, appearance).0
+        let model = paragon_core::tables::placeable_types::model_name(self, appearance);
+        if model.trim().is_empty() {
+            Vec::new()
+        } else {
+            placeables::model_of(self.install, &model).0
+        }
     }
 
-    fn model_box(&self, appearance: i32) -> Option<[Vec3; 2]> {
-        placeables::model_of(self.install, appearance).1
+    fn model_box(&self, model: &str) -> Option<[Vec3; 2]> {
+        placeables::model_of(self.install, model).1
     }
 
     fn prc(&self) -> Option<Arc<paragon_core::app::add_ins::Prc>> {

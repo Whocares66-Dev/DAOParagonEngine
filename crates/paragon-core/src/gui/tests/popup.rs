@@ -27,15 +27,6 @@ fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
     show_popup_over(world, &popup_labels(), cells)
 }
 
-/// 0x00663A78: the command returns 0 with no push, so a box shown leaves the script's stack as it was.
-#[test]
-fn showpopup_0x00663810_pushes_nothing_when_it_shows_a_box() {
-    let mut world = World::default();
-    let stack = show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
-    assert!(stack.is_empty(), "{stack:?}");
-    assert!(world.interface().popup_pending.is_some());
-}
-
 /// 0x00663946 and 0x00606BEB: the label ShowPopup tests is the row's Button1 (its hash 0x335F4422), not the message: a
 /// row whose Button1 the talk table lacks gives no box though its message is there, and a row the table lacks reads the
 /// out value's zero (0x0066394E), which resolves only where the talk table has string 0.
@@ -87,39 +78,30 @@ fn showpopup_0x00663810_pops_message_type_owner_flag_and_default_in_order() {
     );
 }
 
-/// 0x006638D4: a type of 0 jumps to the return of 0: no box, and the command succeeds with nothing pushed.
+/// ShowPopup (0x00663810) skips only row zero (0x006638D4), converts any nonzero
+/// input flag to true (0x00663919) and returns without a stack push (0x00663A78).
 #[test]
-fn showpopup_0x00663810_type_0_shows_nothing() {
-    let mut world = World::default();
-    let stack = show_popup(&mut world, [int(7), int(0), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
-    assert!(stack.is_empty(), "{stack:?}");
-    assert_eq!(world.interface().popup_pending, None);
-}
-
-/// 0x00663A5F: any type but 0, a negative one too, asks the GUI system for its box.
-#[test]
-fn showpopup_0x00663810_a_nonzero_type_asks_for_its_box() {
-    for kind in [1, 3, -1] {
+fn showpopup_0x00663810_selects_nonzero_rows_and_input_flags() {
+    for (kind, flag, expected) in [
+        (0, 0, None),
+        (1, 0, Some(false)),
+        (3, 0, Some(false)),
+        (-1, 0, Some(false)),
+        (1, 1, Some(true)),
+        (1, 5, Some(true)),
+        (1, -1, Some(true)),
+    ] {
         let mut world = World::default();
-        show_popup(&mut world, [int(7), int(kind), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
+        let stack = show_popup(
+            &mut world,
+            [int(7), int(kind), object(OBJECT_INVALID), int(flag), int(0)],
+        )
+        .unwrap();
+        assert!(stack.is_empty(), "{stack:?}");
         assert_eq!(
-            world.interface().popup_pending.as_ref().map(|p| p.kind),
-            Some(kind),
-            "type {kind}"
-        );
-    }
-}
-
-/// 0x00663919..0x00663924: the input flag is `SETNZ`, so any non-zero int turns the field on.
-#[test]
-fn showpopup_0x00663810_the_input_flag_is_any_nonzero() {
-    for (flag, on) in [(1, true), (5, true), (-1, true), (0, false)] {
-        let mut world = World::default();
-        show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(flag), int(0)]).unwrap();
-        assert_eq!(
-            world.interface().popup_pending.as_ref().map(|p| p.input),
-            Some(on),
-            "flag {flag}"
+            world.interface().popup_pending.as_ref().map(|p| (p.kind, p.input)),
+            expected.map(|input| (kind, input)),
+            "type {kind}, flag {flag}"
         );
     }
 }

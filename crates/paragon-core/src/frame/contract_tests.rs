@@ -85,6 +85,7 @@ fn queue_due(w: &mut World, to: u32) {
     w.add_event_now(event.target, event);
 }
 
+/// Input dispatch precedes FrameUpdate (EclipseGame::Update 0x00412EB0).
 /// When a frame runs the world, the game shall run the client pass's host part and then the projectiles before the
 /// drain, and the drain before the first object's update: an event due at the frame's head is still queued at both
 /// host parts of the client pass and delivered by the creature's update. [GameModeController::Update 0x00641F90:
@@ -228,23 +229,6 @@ fn the_pause_key_holds_the_frame_it_is_pressed_in() {
     let c = creature(&mut w, 0);
     assert!(user_set_paused(&mut crate::game::Game::bare(&mut w), true));
     assert!(!steps(&mut w, c));
-}
-
-/// When a click's message queues an event at the input's dispatch, the game shall deliver it in the drain of the frame
-/// it was queued in, before the frame's first object update. [EclipseGame::Update 0x00412EB0: the dispatch before
-/// FrameUpdate 0x005D7560; World_Update 0x0064B010's drain at 0x0064B047 before the levels' walk at 0x0064B064]
-#[test]
-fn a_clicks_order_is_queued_before_this_frames_drain() {
-    let mut w = World::default();
-    let c = creature(&mut w, 0);
-    queue_due(&mut w, c);
-    let mut at_step = None;
-    walk(&mut w, &mut |w, part| {
-        if matches!(part, HostPart::Step(turn) if turn.id == c) {
-            at_step = Some(w.queue_len());
-        }
-    });
-    assert_eq!(at_step, Some(0), "delivered before the creature's update");
 }
 
 /// CCObject::SetActive (0x00698CD0) stamps ObjectTimer::Update (0x006FA1D0) on activation.

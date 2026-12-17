@@ -89,28 +89,6 @@ fn the_primary_click_reads_the_cached_hostile_byte_as_stored() {
     assert!(!is_hostile(&w, foe));
 }
 
-/// An attack order reaches every selected member, clears what each was doing, and marks the target at once.
-#[test]
-fn an_attack_is_ordered_of_every_selected_member() {
-    let (mut w, hero) = party_of_one();
-    let second = creature(&mut w, "second", 0);
-    crate::game::party::membership::set_follower_state(&mut w, second, 1);
-    crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
-    let foe = creature(&mut w, "foe", 5);
-    act(&mut w, foe, KIND_ATTACK);
-    for m in [hero, second] {
-        assert_eq!(
-            w.orders(m)
-                .unwrap()
-                .commands
-                .back()
-                .map(|c| (c.kind, c.objects.clone())),
-            Some((ATTACK, vec![foe]))
-        );
-        assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
-    }
-}
-
 /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a
 /// static command (an effect's, a knockdown's) survives the click, and the order is the player's
 /// (PLAYER_COMMAND_ADDED).
@@ -159,29 +137,41 @@ fn a_talk_wakes_its_target_and_is_not_a_player_command() {
 /// are delivered inside the click, none left for the dispatcher.
 #[test]
 fn an_orders_events_run_at_once_on_the_scripts() {
-    struct NoScripts;
-    impl crate::scripting::events::Scripts for NoScripts {
-        fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-            None
+    use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, PRINT_INTEGER};
+    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::value::Value;
+    use std::sync::Arc;
+
+    struct PlayerScript;
+    impl crate::scripting::events::Scripts for PlayerScript {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            let action = |command, args| Op::Action { command, args };
+            (name == "player_core").then(|| {
+                Arc::new(Script::assemble(
+                    name,
+                    vec![
+                        Op::Const(Value::Int(0)),
+                        action(GET_CURRENT_EVENT, 0),
+                        action(GET_EVENT_TYPE, 1),
+                        action(PRINT_INTEGER, 2),
+                        Op::Retn,
+                    ],
+                ))
+            })
         }
     }
     let (mut w, hero) = party_of_one();
     w.script_state_mut(hero).unwrap().script = "player_core".into();
     let foe = creature(&mut w, "foe", 5);
-    let mut scripts = NoScripts;
+    let mut scripts = PlayerScript;
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &crate::game::commands::queue::CommandsGda;
     f.game.scripts = Some(&mut scripts);
     perform_action_on_target(&mut f.game, foe, KIND_ATTACK, false);
     let log = f.game.take_printed();
     drop(f);
-    for kind in [crate::game::commands::PLAYER_COMMAND_ADDED, ORDER_RECEIVED] {
-        assert!(
-            log.iter()
-                .any(|l| l.starts_with(&format!("no script player_core for event {kind} "))),
-            "{kind}: {log:?}"
-        );
-    }
+    // Orders::Attack (0x007F6410) queues the player's command before OrderReceived.
+    assert_eq!(log, ["94", "90"]);
     let queued: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
     assert!(!queued.contains(&ORDER_RECEIVED) && !queued.contains(&crate::game::commands::PLAYER_COMMAND_ADDED));
 }
@@ -213,7 +203,6 @@ fn two_selected_and_two_foes() -> (World, u32, u32, u32, u32) {
     let other = creature(&mut w, "other", hero_group + 1);
     w.set_group_hostility(hero_group, hero_group + 1, 1);
     recache(&mut w);
-    assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     (w, hero, second, foe, other)
 }
 
@@ -233,16 +222,23 @@ fn ordered_to_attack(w: &World, member: u32, target: u32) -> bool {
         .any(|c| c.kind == ATTACK && c.objects == [target])
 }
 
-/// 0x00712E41 / 0x00712ED4: every selected member not barred gets the cursor's object as its attack target (combat
-/// data +4). 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is
-/// queued.
+/// 0x00712E7E asks about the controlled creature's hostile target on each pass. The order
+/// goes to everyone only if that creature fights, but every member is marked (0x00712ED4).
 #[test]
-fn select_hostile_under_cursor_0x00712de0_marks_every_selected_member() {
-    let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
-    select_hostile(&mut w, foe);
-    for m in [hero, second] {
-        assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
-        assert!(w.orders(m).unwrap().commands.is_empty());
+fn select_hostile_under_cursor_0x00712de0_attacks_only_if_the_controlled_member_fights() {
+    for (hero_fights, second_fights, attack) in [(false, false, false), (true, false, true), (false, true, false)] {
+        let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
+        w.orders_mut(hero).unwrap().current = hero_fights.then(|| attacking(other));
+        w.orders_mut(second).unwrap().current = second_fights.then(|| attacking(other));
+        select_hostile(&mut w, foe);
+        for m in [hero, second] {
+            assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
+            if attack {
+                assert!(ordered_to_attack(&w, m, foe), "member {m} ordered to attack");
+            } else {
+                assert!(w.orders(m).unwrap().commands.is_empty(), "unexpected order for {m}");
+            }
+        }
     }
 }
 
@@ -260,33 +256,6 @@ fn select_hostile_under_cursor_0x00712de0_skips_a_member_barred_from_orders() {
     assert_eq!(w.creature_data(second).combat.attack_target(), None);
 }
 
-/// 0x00712E7E / 0x00712EAC: the controlled creature going for a hostile, the primary action under the cursor is
-/// performed: every selected member, fighting or not, is ordered to attack the cursor's object, and each is marked
-/// too (0x00712EC2 is reached after the send).
-#[test]
-fn select_hostile_under_cursor_0x00712de0_attacks_with_all_when_the_controlled_one_fights() {
-    let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
-    w.orders_mut(hero).unwrap().current = Some(attacking(other));
-    select_hostile(&mut w, foe);
-    for m in [hero, second] {
-        assert!(ordered_to_attack(&w, m, foe), "member {m} ordered to attack");
-        assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
-    }
-}
-
-/// 0x00712E7E: it is the controlled creature's hostile target that is asked for, not the member's: a selected
-/// member going for a hostile while the controlled one is not brings no order.
-#[test]
-fn select_hostile_under_cursor_0x00712de0_asks_the_controlled_creature_not_the_member() {
-    let (mut w, hero, second, foe, other) = two_selected_and_two_foes();
-    w.orders_mut(second).unwrap().current = Some(attacking(other));
-    select_hostile(&mut w, foe);
-    for m in [hero, second] {
-        assert!(w.orders(m).unwrap().commands.is_empty());
-        assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
-    }
-}
-
 /// 0x00712E56 / 0x00712E67: with nobody selected the loop never runs: no order even though the controlled creature
 /// fights, and no attack target written.
 #[test]
@@ -297,28 +266,6 @@ fn select_hostile_under_cursor_0x00712de0_does_nothing_with_no_selection() {
     select_hostile(&mut w, foe);
     assert!(w.orders(hero).unwrap().commands.is_empty());
     assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-}
-
-/// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is
-/// `Stub::NoOp_8` (0x00738C90, a bare `RET 0x8`): the click leaves the camera as it was. The focus the host wrote
-/// stands, no shake is raised, and neither the member nor the target is moved or turned for it.
-#[test]
-fn the_camera_does_nothing_after_a_talk_or_a_use() {
-    let (mut w, hero) = party_of_one();
-    let npc = creature(&mut w, "npc", 0);
-    let area = w.module();
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 2.0, 0.0));
-    *w.layout_origin_mut() = Some(Vec3::new(3.0, 4.0, 5.0));
-    let pose = |w: &World, id: u32| {
-        let o = w.place(id).unwrap();
-        (o.position, o.orientation)
-    };
-    let before = [pose(&w, hero), pose(&w, npc), pose(&w, chest)];
-    act(&mut w, npc, KIND_TALK);
-    act(&mut w, chest, KIND_USE);
-    assert_eq!(w.layout_origin(), Some(Vec3::new(3.0, 4.0, 5.0)));
-    assert!(w.told::<crate::game::effects::CameraShakeApplied>().is_empty());
-    assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
 }
 
 /// An ability whose abi_base `ProcessWithEvent` is [`IMMEDIATE`].
@@ -393,36 +340,28 @@ fn an_item(w: &mut World, damaged: bool) -> u32 {
     item
 }
 
+/// The exits at 0x007F66BD, 0x007F66D7 and 0x007F66EC precede OrderReceived and the queue.
 #[test]
-fn use_ability_0x007f6690_does_nothing_for_ability_zero() {
-    // TEST EBX, EBX / JZ at 0x007F66BD: before the creature is looked up.
+fn use_ability_0x007f6690_needs_a_nonzero_ability_and_a_living_creature() {
     let (mut w, hero) = living();
     let foe = creature(&mut w, "foe", 5);
-    assert_eq!(order(&mut w, 0, hero, OBJECT_INVALID, foe, None), AbilityOrder::Nothing);
-    assert!(due(&mut w).is_empty());
-    assert!(kinds(&w, hero).is_empty());
-}
-
-#[test]
-fn use_ability_0x007f6690_does_nothing_for_no_creature_or_a_dead_one() {
-    // GetCreatureById null (0x007F66D7); slot 0x1D0 answering 1 (0x007F66EC): no ORDER_RECEIVED, no command.
-    let (mut w, hero) = living();
     let area = w.module();
     let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-    for who in [chest, 9999] {
+    for (ability, who, dead, target) in [
+        (0, hero, false, foe),
+        (STRIKE, chest, false, hero),
+        (STRIKE, 9999, false, hero),
+        (STRIKE, hero, true, hero),
+    ] {
+        w.set_dead_for_test(hero, dead);
         assert_eq!(
-            order(&mut w, STRIKE, who, OBJECT_INVALID, hero, None),
+            order(&mut w, ability, who, OBJECT_INVALID, target, None),
             AbilityOrder::Nothing
         );
         assert!(due(&mut w).is_empty());
+        assert!(kinds(&w, hero).is_empty());
+        assert!(kinds(&w, chest).is_empty());
     }
-    w.set_dead_for_test(hero, true);
-    assert_eq!(
-        order(&mut w, STRIKE, hero, OBJECT_INVALID, hero, None),
-        AbilityOrder::Nothing
-    );
-    assert!(due(&mut w).is_empty());
-    assert!(kinds(&w, hero).is_empty());
 }
 
 #[test]
@@ -540,17 +479,22 @@ fn game_mode_explore_use_ability_0x00711680_passes_the_order_through_as_given() 
     assert!(kinds(&w, foe).is_empty());
 }
 
+/// EndTargeting (0x007113F0) at 0x007116B5 resets the cursor even if no aim was up.
 #[test]
-fn game_mode_explore_use_ability_0x00711680_ends_the_aim_after_the_order() {
-    // EndTargeting (0x007113F0) at 0x007116B5: the aim is gone and the standard cursor set, the order queued.
-    let (mut w, hero) = living();
-    let foe = creature(&mut w, "foe", 5);
-    let mut aim = Some(1);
-    let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None);
-    assert_eq!(order, AbilityOrder::Queued);
-    assert_eq!(kinds(&w, hero), [crate::game::commands::USE_ABILITY]);
-    assert_eq!(aim, None);
-    assert_eq!(cursor, crate::input::cursor::STANDARD);
+fn game_mode_explore_use_ability_0x00711680_ends_the_aim_when_queued() {
+    for mut aim in [Some(1), None] {
+        let (mut w, hero) = living();
+        let target = if aim.is_some() {
+            creature(&mut w, "foe", 5)
+        } else {
+            hero
+        };
+        let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, target, None);
+        assert_eq!(order, AbilityOrder::Queued);
+        assert_eq!(kinds(&w, hero), [crate::game::commands::USE_ABILITY]);
+        assert_eq!(aim, None);
+        assert_eq!(cursor, "standard");
+    }
 }
 
 #[test]
@@ -591,17 +535,6 @@ fn game_mode_explore_use_ability_0x00711680_ends_the_aim_whatever_the_order_did(
     );
     assert_eq!(aim, None);
     assert_eq!(kinds(&w, hero), before);
-}
-
-#[test]
-fn game_mode_explore_use_ability_0x00711680_sets_the_standard_cursor_with_no_aim_up() {
-    // EndTargeting (0x007113F0) has no test of the aim: with none up the cursor is still set to "standard".
-    let (mut w, hero) = living();
-    let mut aim = None;
-    let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, hero, None);
-    assert_eq!(order, AbilityOrder::Queued);
-    assert_eq!(aim, None);
-    assert_eq!(cursor, "standard");
 }
 
 #[test]

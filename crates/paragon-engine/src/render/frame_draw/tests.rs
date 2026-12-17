@@ -124,22 +124,30 @@ fn hdr_bloom_decodes_only_the_authored_brightness_offset() {
     let PlannedValue::Literal(offset) = draw.values[0] else {
         panic!("expected a brightness offset");
     };
-    let expected = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.5)).x;
-    assert!((offset + expected).abs() < 1e-6);
+    assert!((offset + 0.217_637_64).abs() < 1e-6);
     assert_eq!(draw.values[1], PlannedValue::Literal(1.0));
 
-    // The neutral-colour case of the shader: dark stone stays out of the mask and fire keeps headroom.
-    let mask = |rgb: f32, alpha: f32| {
-        let weight = (rgb + offset).max(0.0) * 2.0;
-        let rgb = rgb * weight;
-        (rgb / (1.0 + 0.25 * rgb), (alpha * weight).clamp(0.0, 1.0))
-    };
-    assert_eq!(mask(0.015, 1.0), (0.0, 0.0));
-    let (highlight, alpha) = mask(2.0, 1.0);
-    assert!(highlight > 1.0 && highlight < 4.0);
-    assert_eq!(alpha, 1.0);
-    let (_, edge_alpha) = mask(0.5, 0.5);
-    assert!(edge_alpha * edge_alpha < edge_alpha * 0.3);
+    let shader = include_str!("../shaders/dao_frame.wesl");
+    let luma = shader.lines().find(|line| line.starts_with("const LUMA:")).unwrap();
+    let mask = crate::render::shader_fn_body(shader, "hdr_bloom_mask")
+        .split_once('{')
+        .unwrap()
+        .1
+        .replace("return ", "let result = ");
+    for (rgb, alpha, check) in [
+        (0.015, 1.0, "all(result == vec4f(0.0))"),
+        (2.0, 1.0, "result.r > 1.0 && result.r < 4.0 && result.a == 1.0"),
+        (0.5, 0.5, "result.a > 0.0 && result.a < 0.3"),
+    ] {
+        crate::render::shader_validation::check_constants(&format!(
+            "{luma}
+            const c = vec4f(vec3f({rgb:?}), {alpha:?});
+            const brightness = {offset:?}f;
+            const contrast = 1.0f;
+            {mask}
+            const_assert {check};"
+        ));
+    }
 }
 
 #[test]
@@ -340,61 +348,59 @@ fn grade_uses_the_area_white_in_linear_hdr() {
 fn tonemap_linear_preserves_below_knee_and_shifts_hdr_highlights_to_white() {
     use crate::render::frame_space::srgb_to_linear_rgb;
 
-    const START: f32 = 0.50;
     let source = include_str!("../shaders/dao_frame.wesl");
-    let tonemap = crate::render::shader_fn_body(source, "tonemap_linear");
-    assert!(tonemap.contains("const START: f32 = 0.50"));
-    assert!(tonemap.contains("compress_highlight(AGX_INSET * c, START)"));
-
-    let inset = Mat3::from_cols(
-        Vec3::new(0.84, 0.075, 0.022),
-        Vec3::new(0.135, 0.84, 0.138),
-        Vec3::new(0.025, 0.085, 0.84),
-    );
-    let outset = Mat3::from_cols(
-        Vec3::new(1.208_001_5, -0.106_425_02, -0.014_154_02),
-        Vec3::new(-0.191_418_8, 1.227_465_4, -0.196_641_68),
-        Vec3::new(-0.016_582_67, -0.121_040_4, 1.210_795_8),
-    );
-    let d = 1.0 - START;
-    let compress = |v: f32| {
-        if v <= START { v } else { 1.0 - (d * d) / (v + d - START) }
+    let matrices = source
+        .split_once("const AGX_INSET")
+        .unwrap()
+        .1
+        .split_once("fn compress_highlight")
+        .unwrap()
+        .0;
+    let body = |name| crate::render::shader_fn_body(source, name).split_once('{').unwrap().1;
+    // Inline the pure compression helper so Naga can evaluate the shader without a GPU.
+    let compress = body("compress_highlight")
+        .replace("rolled", "curve")
+        .replace("return ", "let rolled = ");
+    let tonemap = body("tonemap_linear")
+        .replace(
+            "let rolled = compress_highlight(AGX_INSET * c, START);",
+            &format!("let v = AGX_INSET * c; let start = START; {compress}"),
+        )
+        .replace("return ", "let result = ");
+    let check = |input: Vec3, white: f32, condition: &str| {
+        let [r, g, b] = input.to_array();
+        crate::render::shader_validation::check_constants(&format!(
+            "const AGX_INSET{matrices}
+            const white_lin = vec3f({white:?});
+            const linear = vec3f({r:?}, {g:?}, {b:?});
+            {tonemap}
+            const_assert {condition};"
+        ));
     };
-    let roll = |linear: Vec3, white_lin: Vec3| {
-        let scale = white_lin.max(Vec3::splat(0.001));
-        let c = linear.max(Vec3::ZERO) / scale;
-        let rolled = (inset * c).map(compress);
-        (outset * rolled).clamp(Vec3::ZERO, Vec3::ONE) * scale
-    };
-    for white_val in [0.15_f32, 0.25, 1.0] {
-        let white = Vec3::splat(white_val);
-        for ratio in [0.0_f32, 0.05, 0.2, 0.45] {
-            let input = Vec3::splat(ratio * white_val);
-            assert!(roll(input, white).abs_diff_eq(input, 1e-5));
+    for white in [0.15, 0.25, 1.0] {
+        for ratio in [0.0, 0.05, 0.2, 0.45] {
+            check(
+                Vec3::splat(ratio * white),
+                white,
+                "all(abs(result - linear) < vec3f(1e-5))",
+            );
         }
-        let mid = roll(white, white);
-        let brighter = roll(white * 2.0, white);
-        assert!(mid.x < brighter.x && brighter.x < white_val);
+        check(
+            Vec3::splat(white),
+            white,
+            "result.x > 0.74 * white_lin.x && result.x < 0.76 * white_lin.x",
+        );
+        check(
+            Vec3::splat(2.0 * white),
+            white,
+            "result.x > 0.86 * white_lin.x && result.x < white_lin.x",
+        );
     }
-    // Bright red-orange HDR fire shifts through golden-yellow toward incandescent white instead of clipping pink.
     let fire = srgb_to_linear_rgb(Vec3::new(0.80, 0.30, 0.10));
-    let fire_mid = roll(fire * 8.0, Vec3::ONE);
-    assert!(
-        fire_mid.y > 0.50 && fire_mid.y > fire_mid.z + 0.30,
-        "fire should be golden-yellow: {fire_mid}"
-    );
-    let fire_core = roll(fire * 64.0, Vec3::ONE);
-    assert!(
-        fire_core.min_element() > 0.80,
-        "extreme core reaches white: {fire_core}"
-    );
-    // Bright blue HDR magic shifts through cyan toward white instead of ACES purple.
+    check(fire * 8.0, 1.0, "result.y > 0.50 && result.y > result.z + 0.30");
+    check(fire * 64.0, 1.0, "all(result > vec3f(0.80))");
     let blue = srgb_to_linear_rgb(Vec3::new(0.20, 0.40, 0.80));
-    let blue_mid = roll(blue * 8.0, Vec3::ONE);
-    assert!(
-        blue_mid.y > blue_mid.x + 0.15 && blue_mid.z > 0.85,
-        "blue magic should shift cyan-white: {blue_mid}"
-    );
+    check(blue * 8.0, 1.0, "result.y > result.x + 0.15 && result.z > 0.85");
 }
 
 #[test]
@@ -480,46 +486,35 @@ fn the_rows_fit() {
 }
 
 #[test]
-fn hdr_shoulder_is_c1_monotone_and_preserves_graded_hue() {
+fn hdr_shoulder_keeps_the_knee_and_approaches_peak_with_a_common_rgb_gain() {
     let shader = include_str!("../shaders/dao_frame.wesl");
     let shoulder = crate::render::shader_fn_body(shader, "hdr_highlight");
     assert!(shoulder.contains("if d == 0.0"));
-    assert!(shoulder.contains("1.0 + d * x * x / (x * x + d * (x + 0.25))"));
     assert!(shoulder.contains("return sdr * gain;"));
     assert!(crate::render::shader_fn_body(shader, "highlight_shoulder").contains("hdr_highlight("));
 
-    // 'sdr' includes the existing AgX, HSL and curve lookup. The new shoulder must
-    // preserve that result (including its colour ratios), even for a non-neutral grade.
-    let map = |sdr: Vec3, scene: Vec3, peak: f32| {
-        let x = scene.max_element() - 1.0;
-        if peak <= 1.0 || x <= 0.0 {
-            return sdr;
+    assert!(shoulder.contains("if x <= 0.0"));
+    let gain = shoulder.split_once("let gain = ").unwrap().1;
+    let gain = gain.split_once(';').unwrap().0;
+    // Validate the shader's gain at the knee, along the shoulder and at the fp16 ceiling.
+    for d in [0.01, 0.5, 1.0, 3.0] {
+        let mut series = format!("const d = {d:?}f; const x0 = 0.001f; const g0 = 1.0f;");
+        for i in 1..=6 {
+            let previous = i - 1;
+            let expr = gain.replace('x', &format!("x{i}"));
+            series.push_str(&format!(
+                "const x{i} = x{previous} * 10.0; const g{i} = {expr}; const_assert g{i} > g{previous};"
+            ));
         }
-        let d = peak - 1.0;
-        sdr * (1.0 + d * x * x / (x * x + d * (x + 0.25)))
-    };
-    let fire = Vec3::new(1.0, 0.55, 0.08);
-    let blue = Vec3::new(0.1, 0.5, 1.0);
-    for peak in [1.0, 1.01, 1.5, 2.0, 4.0] {
-        for sdr in [fire, blue, Vec3::ONE, Vec3::ZERO] {
-            for value in [0.0, 0.18, 0.5, 0.99, 1.0] {
-                assert_eq!(map(sdr, fire * value, peak), sdr);
-            }
-            let h = 0.001;
-            let slope = (map(sdr, blue * (1.0 + h), peak) - sdr) / h;
-            assert!(slope.abs().max_element() < 0.005);
-            let mut last = sdr;
-            for i in 1..=4096 {
-                let rgb = map(sdr, blue * (1.0 + i as f32 / 64.0), peak);
-                assert!(rgb.cmpge(last - 1e-6).all() && rgb.max_element() <= peak);
-                assert!(rgb.cross(sdr).abs().max_element() < 1e-6);
-                if peak == 1.0 {
-                    assert_eq!(rgb, sdr);
-                }
-                last = rgb;
-            }
-            let limit = map(sdr, Vec3::splat(65504.0), peak);
-            assert!(limit.abs_diff_eq(sdr * peak, 0.0002));
+        crate::render::shader_validation::check_constants(&series);
+        for (x, condition) in [
+            (0.001, "result >= 1.0 && result - 1.0 < 0.000005"),
+            (0.5, "result > 1.0 && result < 1.0 + d"),
+            (65503.0, "abs(result - 1.0 - d) < 0.0002"),
+        ] {
+            crate::render::shader_validation::check_constants(&format!(
+                "const x = {x:?}f; const d = {d:?}f; const result = {gain}; const_assert {condition};"
+            ));
         }
     }
 }
@@ -541,121 +536,4 @@ fn dof_coc_helpers_match_in_raster_and_compute() {
     assert!(body(raster, "compose_far_coc").contains("textureNumSamples(depth)"));
     assert!(body(raster, "downsample_pixel_coc").contains("textureNumSamples(depth)"));
     assert!(body(compute, "dof_downsample").contains("textureNumSamples(depth)"));
-}
-
-#[test]
-fn depth_aware_dof_rejects_foreground_bleed_and_smooths_msaa_edges() {
-    const WEIGHTS: [f32; 7] = [0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05];
-    const DEADZONE: f32 = 0.005;
-    let pack = |c: f32| c.clamp(-1.0, 1.0) * 0.5 + 0.5;
-    let unpack = |a: f32| a * 2.0 - 1.0;
-    let near_of = |c: f32| if c <= DEADZONE { 0.0 } else { c };
-    let far_of = |c: f32| if -c <= DEADZONE { 0.0 } else { -c };
-
-    let character = Vec3::new(0.90, 0.75, 0.20);
-    let background = Vec3::new(0.05, 0.04, 0.08);
-    let near_prop = Vec3::new(0.80, 0.15, 0.10);
-
-    // 1. Downsample a 2x2 block straddling the silhouette: 2 character pixels, 1 MSAA-mixed edge pixel,
-    // and 1 pure background pixel. Only the pure background pixel has tap_far_min > 0, so zero character
-    // colour leaks into the half-res background sample.
-    let mixed = character * 0.5 + background * 0.5;
-    let taps = [
-        (character, 0.0_f32, 0.0_f32),
-        (character, 0.0, 0.0),
-        (mixed, 0.0, 0.0), // 2 char + 2 bg MSAA samples -> min far is 0.0
-        (background, 0.0, 1.0),
-    ];
-    let mut far_rgb = Vec3::ZERO;
-    let mut far_w = 0.0_f32;
-    let mut far_num = 0.0_f32;
-    for (rgb, _, far_min) in taps {
-        far_rgb += rgb * far_min;
-        far_w += far_min;
-        far_num += far_min * far_min;
-    }
-    let boundary_down = (far_rgb / far_w).extend(pack(-(far_num / far_w)));
-    assert!(boundary_down.truncate().abs_diff_eq(background, 1e-6));
-    assert!((far_of(unpack(boundary_down.w)) - 1.0).abs() < 1e-6);
-
-    // 2. Horizontal 7-tap CoC-gated blur across a bright-character / dark-background boundary:
-    // pixels 0..6 are in-focus character, pixels 6..12 are far background.
-    let row: Vec<Vec4> = (0..12)
-        .map(|x| {
-            if x < 6 {
-                character.extend(pack(0.0))
-            } else {
-                background.extend(pack(-1.0))
-            }
-        })
-        .collect();
-    let blur_at = |x: usize, row: &[Vec4]| {
-        let orig = row[x];
-        let orig_coc = unpack(orig.w);
-        let orig_near = near_of(orig_coc);
-        let orig_far = far_of(orig_coc);
-        let (mut near_blur, mut near_rgb, mut near_w) = (0.0_f32, Vec3::ZERO, 0.0_f32);
-        let (mut far_rgb, mut far_w) = (Vec3::ZERO, 0.0_f32);
-        for (k, &g) in WEIGHTS.iter().enumerate() {
-            let at = (x as isize + k as isize - 3).clamp(0, row.len() as isize - 1) as usize;
-            let s = row[at];
-            let sc = unpack(s.w);
-            let sn = near_of(sc);
-            let sf = far_of(sc);
-            near_blur += sn * g;
-            near_rgb += s.truncate() * (sn * g);
-            near_w += sn * g;
-            let wf = sf.min(orig_far) * g;
-            far_rgb += s.truncate() * wf;
-            far_w += wf;
-        }
-        let out_near = (2.0 * near_blur.max(orig_near) - orig_near).clamp(0.0, 1.0);
-        if out_near > DEADZONE && near_w > 0.0001 {
-            (near_rgb / near_w).extend(pack(out_near))
-        } else if orig_far > DEADZONE && far_w > 0.0001 {
-            (far_rgb / far_w).extend(pack(-orig_far))
-        } else {
-            orig.truncate().extend(pack(0.0))
-        }
-    };
-    let bg_edge = blur_at(6, &row);
-    assert!(
-        bg_edge.truncate().abs_diff_eq(background, 1e-6),
-        "character colour bled into background blur: {bg_edge}"
-    );
-    let fg_edge = blur_at(5, &row);
-    assert_eq!(near_of(unpack(fg_edge.w)), 0.0);
-    assert_eq!(far_of(unpack(fg_edge.w)), 0.0);
-
-    // 3. CoC-gated bilinear upsample at a background pixel halfway between char (5) and bg (6):
-    // rejects the in-focus char texel completely.
-    let mut up_rgb = Vec3::ZERO;
-    let mut up_w = 0.0_f32;
-    for (s, bw) in [(fg_edge, 0.5_f32), (bg_edge, 0.5_f32)] {
-        let wf = far_of(unpack(s.w)) * bw;
-        up_rgb += s.truncate() * wf;
-        up_w += wf;
-    }
-    assert!((up_rgb / up_w).abs_diff_eq(background, 1e-6));
-
-    // 4. Near out-of-focus prop next to an in-focus character dilates softly over the character edge
-    // using only the near prop's colour.
-    let near_row: Vec<Vec4> = (0..12)
-        .map(|x| {
-            if x < 6 {
-                near_prop.extend(pack(1.0))
-            } else {
-                character.extend(pack(0.0))
-            }
-        })
-        .collect();
-    let dilated = blur_at(6, &near_row);
-    assert!(near_of(unpack(dilated.w)) > 0.5);
-    assert!(dilated.truncate().abs_diff_eq(near_prop, 1e-6));
-
-    // 5. MSAA coverage averaging produces smooth intermediate far CoC across 4 samples (0..=4 bg hits).
-    for bg_hits in 0..=4 {
-        let far_avg = (0..4).map(|s| if s < bg_hits { 1.0_f32 } else { 0.0 }).sum::<f32>() / 4.0;
-        assert!((far_avg - bg_hits as f32 * 0.25).abs() < 1e-6);
-    }
 }

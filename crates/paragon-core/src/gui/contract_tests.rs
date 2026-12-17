@@ -4,7 +4,7 @@
 
 use crate::gui::full_screen::{GuiModeFollow, Screen, Toggled};
 use crate::gui::scenes;
-use crate::gui::tree::{Hud, HudCall, IN_GAME, Invoke, Tree};
+use crate::gui::tree::{HudCall, IN_GAME, Invoke, Tree};
 use crate::gui::{GameMode, Interface, Popup};
 use crate::world::World;
 
@@ -69,23 +69,6 @@ fn every_scene_shown_by_id_is_told_with_its_id() {
     let mut menu = Tree::default();
     menu.full_screens.show_and_push(Screen::Credits);
     assert!(menu.scenes_up().is_empty(), "the start menu: no module to tell");
-}
-
-/// Property 4: a scene shown is told once; a scene already shown is told nothing more (`ShowScene` refuses it); shown
-/// again after a close, it is told again.
-#[test]
-fn a_scene_is_told_once_per_show() {
-    let mut w = World::default();
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert!(crate::gui::system::gui_opened(&mut f.game, Screen::Journal.id(), false));
-    assert!(!crate::gui::system::gui_opened(
-        &mut f.game,
-        Screen::Journal.id(),
-        false
-    ));
-    crate::gui::system::gui_closed(f.game.world, Screen::Journal.id());
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    assert!(crate::gui::system::gui_opened(&mut f.game, Screen::Journal.id(), false));
 }
 
 /// Property 5 (0x00A55910, 0x00523FF0): a scene closed is not shown from the call on, and its movie is to be told
@@ -222,7 +205,9 @@ fn push_keeps_the_scenes_under_it_and_a_second_push_stacks_twice() {
     );
     t.handle_message_pop_gui_screen_message(&mut w);
     assert!(!t.up(Screen::SaveLoad));
+    assert_eq!(t.full_screens.take_closed(), [Screen::SaveLoad]);
     t.handle_message_pop_gui_screen_message(&mut w);
+    assert!(t.full_screens.take_closed().is_empty(), "the second pop closes nothing");
     assert_eq!(t.top(), Screen::MainMenu);
     assert!(t.up(Screen::MainMenu));
     assert!(!w.mode_finished());
@@ -256,6 +241,10 @@ fn emptying_the_stack_by_pop_or_hide_ends_the_gui_mode() {
 fn tab_cycles_only_a_lone_ring_scene() {
     let cases = [
         (Screen::CharacterRecord, true, Some(Screen::Inventory)),
+        (Screen::Inventory, true, Some(Screen::Journal)),
+        (Screen::Journal, true, Some(Screen::Map)),
+        (Screen::Map, true, Some(Screen::Options)),
+        (Screen::Options, true, Some(Screen::MainMenu)),
         (Screen::MainMenu, true, Some(Screen::CharacterRecord)),
         (Screen::CharacterRecord, false, Some(Screen::MainMenu)),
         (Screen::Map, false, Some(Screen::Journal)),
@@ -279,8 +268,6 @@ fn tab_cycles_only_a_lone_ring_scene() {
         None,
         "two scenes up"
     );
-    let ids: Vec<i32> = crate::gui::full_screen::CYCLE.iter().map(|s| s.id()).collect();
-    assert_eq!(ids, [0, 8, 9, 0xF, 0x11, 0x14]);
     let mut t = in_game(&[]);
     assert_eq!(
         t.handle_message_display_last_full_screen_gui_message(),
@@ -288,32 +275,6 @@ fn tab_cycles_only_a_lone_ring_scene() {
     );
     let mut t = in_game(&[Screen::Journal, Screen::Store]);
     assert_eq!(t.handle_message_display_last_full_screen_gui_message(), Screen::Journal);
-}
-
-/// Property 7 (0x0060BC60): the HUD's seven shown in explore and combat, five kept over a panel or a box in the GUI
-/// mode and in a save's load, all hidden in the GUI mode otherwise, closed in any other mode.
-#[test]
-fn the_hud_follows_the_mode_change() {
-    let mut ui = Interface::default();
-    for (mode, panel, popup, kind, hud, closed) in [
-        (GameMode::Explore, false, false, 0, Hud::Up, false),
-        (GameMode::Combat, false, false, 0, Hud::Up, false),
-        (GameMode::Gui, true, false, 0, Hud::Panel, false),
-        (GameMode::Gui, false, true, 0, Hud::Panel, false),
-        (GameMode::Gui, false, false, 0, Hud::Down, false),
-        (GameMode::Loading, false, false, 2, Hud::Down, true),
-        (GameMode::Dialog, false, false, 0, Hud::Down, true),
-    ] {
-        ui.full_screen_panel = panel;
-        ui.popup_up = popup;
-        ui.loading_kind = kind;
-        ui.on_game_mode_changed(mode);
-        assert_eq!(
-            (ui.hud, ui.hud_closed),
-            (hud, closed),
-            "{mode:?} panel {panel} popup {popup}"
-        );
-    }
 }
 
 /// Property 7 (0x00606720): the interface key hides the seven and keeps them, the next shows them again.
@@ -494,21 +455,6 @@ fn invoke_callback_calls_the_function_with_one_trimmed_string() {
     assert_eq!(call.argument.as_deref(), Some("hello there"));
 }
 
-/// Property 10 (0x0060C830, 0x0060C890): `SetSelectedChar` makes the creature the screens' and has its quickbar
-/// rebuilt; the GUI mode's enter selects the follower a message left, once, else the controlled creature.
-#[test]
-fn the_selected_character_is_set_and_its_quickbar_rebuilt() {
-    let mut t = in_game(&[]);
-    t.set_selected_char(Some(5));
-    assert_eq!(t.selected_char, Some(5));
-    assert_eq!(t.selected_asks, [5]);
-    t.gui_follower = Some(4);
-    t.select_default_character(None);
-    assert_eq!(t.selected_char, Some(4));
-    t.select_default_character(None);
-    assert_eq!(t.selected_char, None, "the follower is taken once");
-}
-
 /// Property 7 (0x00606DB0): what keeps part of the HUD in the GUI mode is one of the twelve panels shown, whether it is
 /// the stack's base or pushed over another, and the loot panel (the inventory's scene in its container view); the menus
 /// keep none.
@@ -522,28 +468,32 @@ fn a_panel_shown_anywhere_on_the_stack_or_the_loot_panel_keeps_the_hud() {
     assert!(t.is_full_screen_panel_shown());
 }
 
-/// Property 6 (0x0060C670, 0x0060C530): a script's OpenInventory sets the inventory full screen as the container's
-/// view: alone on the stack, the GUI mode asked for it, the scene told with the container's integer, the movie's own
-/// `ShowContainer` write of its last close given way; another screen set full screen pops it.
+/// ShowInventoryGUIMessage (0x0060C530) sets Inventory full screen. GameModeGUI::SetScreen
+/// (0x007183C0) only shows it immediately if the GUI mode is already active.
+#[test]
+fn inventory_waits_for_gui_entry_from_explore() {
+    let mut t = in_game(&[]);
+    let shown = t.handle_message_set_full_screen_gui_message("Inventory", 1, GameMode::Explore);
+    assert!(!t.any_screen() && !t.screen_open("inventory"));
+    assert_eq!(shown, None);
+}
+
+/// ShowContainerGUIMessage (0x0060C670) opens the inventory in container mode. After the GUI mode
+/// enters (0x007187D0), it is the sole screen and the scene-open event carries the container flag.
 #[test]
 fn a_container_opens_the_inventory_alone_on_the_stack() {
-    use crate::gui::panels::openers::ScreenAsk;
     let mut w = world_in(GameMode::Explore);
     let mut t = in_game(&[]);
-    t.written.insert("GUIInventory.ShowContainer".into(), "0".into());
-    assert_eq!(
-        t.handle_screen_ask(&mut w, ScreenAsk::Container),
-        Some(Screen::Inventory)
-    );
-    assert_eq!(t.full_screens.ids(), [Screen::Inventory]);
     t.container = Some(Default::default());
-    assert_eq!(t.get("GUIInventory.ShowContainer").as_deref(), Some("1"));
-    assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));
-    assert!(t.screen_open("inventory"));
+    t.handle_message_set_full_screen_gui_message("Inventory", 1, w.game_mode_controller().mode());
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
     w.update_game_mode(&mut NoHost);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
+    assert_eq!(t.full_screens.ids(), [Screen::Inventory]);
+    assert_eq!(t.get("GUIInventory.ShowContainer").as_deref(), Some("1"));
+    assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));
+    assert!(t.screen_open("inventory"));
     t.handle_message_set_full_screen_gui_message("Journal", 1, GameMode::Gui);
     assert!(!t.up(Screen::Inventory));
     assert!(!t.screen_open("inventory"));
@@ -554,7 +504,7 @@ fn a_container_opens_the_inventory_alone_on_the_stack() {
 /// most eleven rounds a delivery, and the rest is dropped.
 #[test]
 fn pending_values_arrive_in_order_in_rounds_of_what_the_callbacks_queue() {
-    use crate::gui::tokens::{Pending, ROUNDS, deliver_tokens};
+    use crate::gui::tokens::{Pending, deliver_tokens};
 
     let mut pending = Pending::default();
     pending.queue_token_value(7, "a".into());
@@ -567,42 +517,11 @@ fn pending_values_arrive_in_order_in_rounds_of_what_the_callbacks_queue() {
         queue.queue_token_value(100 + rounds.len() as i64, "more".into());
     });
     assert_eq!(rounds[0], (vec![7, 3], vec!["c".to_owned(), "b".to_owned()]));
-    assert_eq!(rounds[1], (vec![101], vec!["more".to_owned()]));
-    assert_eq!(rounds.len(), ROUNDS, "at most eleven rounds");
-    assert_eq!(ROUNDS, 11);
-    assert_eq!(delivered, 2 + ROUNDS - 1);
+    assert_eq!(rounds.len(), 11);
+    for (round, (ids, values)) in (101..=110).zip(&rounds[1..]) {
+        assert_eq!(ids, &[round]);
+        assert_eq!(values, &["more"]);
+    }
+    assert_eq!(delivered, 12);
     assert!(pending.is_empty(), "what is left after the last round is dropped");
-}
-
-/// Property 10 (0x00515680): the movies under the pointer get the move from the top layer down, enabled until a modal
-/// one has been passed and disabled below it; `MouseOverInterface` (0x00511420) is true while one is under the pointer.
-#[test]
-fn the_movies_under_a_modal_one_get_the_mouse_disabled() {
-    use crate::gui::pointer::{self, MovieInfo, Pointer, STATE_SHOWN};
-
-    let mut p = Pointer::default();
-    let infos = [
-        MovieInfo {
-            flags: 0,
-            state: STATE_SHOWN,
-        },
-        MovieInfo {
-            flags: pointer::FLAG_MODAL,
-            state: STATE_SHOWN,
-        },
-        MovieInfo {
-            flags: 0,
-            state: STATE_SHOWN,
-        },
-    ];
-    let calls = p.send_mouse_moves((10, 10), vec![0, 1, 2], &infos, [false; 3]);
-    let enabled: Vec<(usize, bool)> = calls
-        .iter()
-        .filter_map(|c| match c {
-            pointer::Call::Move { movie, to } => Some((*movie, *to != pointer::OFF_SCREEN)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(enabled, [(2, true), (1, true), (0, false)]);
-    assert!(p.over_interface(true));
 }

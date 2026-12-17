@@ -1,5 +1,5 @@
 use super::*;
-use crate::conversation::cutscene::actor_list::{actor_dependencies, actor_kept, keep_created_actions};
+use crate::conversation::cutscene::actor_list::keep_created_actions;
 
 /// Fixture: a row of table 289 with all three cells.
 fn hack_row(tag: &str, list: &str, idle: &str) -> AniHackRow {
@@ -36,43 +36,27 @@ fn clips(list: &[Option<&str>]) -> Vec<Option<String>> {
     list.iter().map(|c| c.map(str::to_owned)).collect()
 }
 
-/// 0x007E25BF: with no mapped creature (`GetMappedCreature` 0x007CDD10 null) there is no entry, even where the map
-/// has rows.
+/// FindFollowerAniHackEntry (0x007E2210) keys rows as written (0x007E2389), then folds the mapped tag (0x007E25CC).
 #[test]
-fn find_follower_ani_hack_entry_0x007e2210_no_mapped_creature_has_no_entry() {
-    let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
-    assert!(map.find_follower_ani_hack_entry(None).is_none());
-    assert!(map.find_follower_ani_hack_entry(Some("gen00fl_alistair")).is_some());
-}
-
-/// 0x007E25CC: the creature's tag is lower-cased (`ToLowerAscii` 0x004C3970) before the find.
-#[test]
-fn find_follower_ani_hack_entry_0x007e2210_lowercases_the_creatures_tag() {
-    let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
-    let entry = map.find_follower_ani_hack_entry(Some("GEN00FL_Alistair"));
-    assert_eq!(entry.map(|e| e.idle.as_str()), Some("idle"));
-}
-
-/// 0x007E2389: a row is keyed by its Tag as written; the lookup's key is lower case, so a tag with a capital is
-/// never found, whatever case the creature's tag has.
-#[test]
-fn find_follower_ani_hack_entry_0x007e2210_a_row_tagged_with_a_capital_is_never_found() {
-    let map = hacks(vec![hack_row("Gen00fl_Alistair", "list", "idle")], &[]);
-    for tag in ["Gen00fl_Alistair", "gen00fl_alistair", "GEN00FL_ALISTAIR"] {
-        assert!(map.find_follower_ani_hack_entry(Some(tag)).is_none(), "{tag}");
+fn follower_lookup_lowercases_the_creature_tag_only() {
+    for (row, tag, idle) in [
+        (Some("gen00fl_alistair"), None, None),
+        (Some("gen00fl_alistair"), Some("gen00fl_alistair"), Some("idle")),
+        (Some("gen00fl_alistair"), Some("GEN00FL_Alistair"), Some("idle")),
+        (Some("Gen00fl_Alistair"), Some("Gen00fl_Alistair"), None),
+        (Some("Gen00fl_Alistair"), Some("gen00fl_alistair"), None),
+        (Some("Gen00fl_Alistair"), Some("GEN00FL_ALISTAIR"), None),
+        (Some("gen00fl_alistair"), Some("gen00fl_morrigan"), None),
+        (None, Some("gen00fl_alistair"), None),
+    ] {
+        let rows = row.into_iter().map(|name| hack_row(name, "list", "idle")).collect();
+        let map = hacks(rows, &[]);
+        assert_eq!(
+            map.find_follower_ani_hack_entry(tag).map(|e| e.idle.as_str()),
+            idle,
+            "{row:?}, {tag:?}"
+        );
     }
-}
-
-/// 0x007E260A: a creature whose tag has no row has no entry.
-#[test]
-fn find_follower_ani_hack_entry_0x007e2210_a_tag_with_no_row_has_no_entry() {
-    let map = hacks(vec![hack_row("gen00fl_alistair", "list", "idle")], &[]);
-    assert!(map.find_follower_ani_hack_entry(Some("gen00fl_morrigan")).is_none());
-    assert!(
-        hacks(vec![], &[])
-            .find_follower_ani_hack_entry(Some("gen00fl_alistair"))
-            .is_none()
-    );
 }
 
 /// 0x007E2390: two rows of one tag fill one entry: the later row's idle, both rows' lists.
@@ -87,40 +71,27 @@ fn find_follower_ani_hack_entry_0x007e2210_rows_of_one_tag_share_an_entry_with_t
     assert!(entry.keeps("sit.ani") && entry.keeps("bark.ani"));
 }
 
-/// 0x007E24BC..0x007E2505: a name without `*` is lower-cased and given `.ani`, and only that exact clip is kept.
+/// FindFollowerAniHackEntry (0x007E2210) skips blanks and strips a terminal star or appends .ani (0x007E2410–0x007E2505).
 #[test]
-fn find_follower_ani_hack_entry_0x007e2210_a_plain_name_keeps_its_ani_exactly() {
-    let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["Dog_Sit"])]);
-    let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
-    assert!(entry.keeps("dog_sit.ani"));
-    assert!(!entry.keeps("dog_sit"), "the name is given .ani");
-    assert!(!entry.keeps("dog_sit_long.ani"), "a plain name is no prefix");
-}
-
-/// 0x007E244F..0x007E24A0: a name ending in `*` is lower-cased and kept without it as a prefix: any clip beginning
-/// so stays.
-#[test]
-fn find_follower_ani_hack_entry_0x007e2210_a_starred_name_is_a_prefix() {
-    let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["Dog_Bark*"])]);
-    let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
-    assert!(entry.keeps("dog_bark_01.ani"));
-    assert!(entry.keeps("dog_bark.ani"));
-    assert!(!entry.keeps("dog_sit.ani"));
-    assert!(
-        !entry.keeps("dog_bar.ani"),
-        "the whole prefix, without the star, must begin the clip"
-    );
-}
-
-/// 0x007E2410: an empty Animation cell adds nothing, so no clip named `.ani` is kept and nothing is a prefix of
-/// all.
-#[test]
-fn find_follower_ani_hack_entry_0x007e2210_an_empty_animation_adds_nothing() {
-    let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", &["", "sit"])]);
-    let entry = map.find_follower_ani_hack_entry(Some("dog")).expect("the tag's entry");
-    assert!(!entry.keeps(".ani"));
-    assert!(!entry.keeps("bark.ani"));
-    assert!(entry.keeps("sit.ani"));
+fn animation_cells_distinguish_names_prefixes_and_blanks() {
+    for (cells, kept, rejected) in [
+        (&["Dog_Sit"][..], &["dog_sit.ani"][..], &["dog_sit", "dog_sit_long.ani"]),
+        (
+            &["Dog_Bark*"],
+            &["dog_bark_01.ani", "dog_bark.ani"],
+            &["dog_sit.ani", "dog_bar.ani"],
+        ),
+        (&["", "sit"], &["sit.ani"], &[".ani", "bark.ani"]),
+    ] {
+        let map = hacks(vec![hack_row("dog", "list", "idle")], &[("list", cells)]);
+        let entry = map.find_follower_ani_hack_entry(Some("dog")).unwrap();
+        for clip in kept {
+            assert!(entry.keeps(clip), "{clip}");
+        }
+        for clip in rejected {
+            assert!(!entry.keeps(clip), "{clip}");
+        }
+    }
 }
 
 /// 0x007E232E, 0x007E234E, 0x007E236E: a row whose Tag, AllowedList or IdleAnimation gives no string makes no
@@ -168,34 +139,6 @@ fn create_action_0x007ddaa0_an_actors_list_keeps_only_made_actions_in_order() {
     assert!(none.is_empty());
 }
 
-/// `Actor::CollectDependencies` (0x007D7180): a shared id is the first actor of it (`FindActorById` 0x007D0470),
-/// and each reference is pushed, none merged (`push_back` at 0x007D71AF and 0x007D7232), so an actor can be listed
-/// twice.
-#[test]
-fn collect_dependencies_takes_the_first_of_an_id_and_keeps_repeats() {
-    let ids = [1, 2, 2];
-    let deps = actor_dependencies(&ids, &[Some(2), None, None], &[vec![2], vec![], vec![]]);
-    assert_eq!(deps[0], vec![1, 1]);
-}
-
-/// 0x007E0D7D, 0x007E0D8A: any other id is pushed onto the list (as `Load` adds them, so in the file's order), 0
-/// and other negatives too.
-#[test]
-fn add_actor_0x007e0d20_keeps_every_other_id() {
-    for id in [0, 1, 7, -2, i32::MIN, i32::MAX] {
-        assert!(actor_kept(id), "{id}");
-    }
-}
-
-/// 0x007E0D8A: the kept actors are pushed back as `Load` adds them, so they keep the file's order, each dropped one
-/// gone.
-#[test]
-fn add_actor_0x007e0d20_keeps_the_files_order() {
-    let mut ids = vec![4, -1, 2, 0, -1, -3, 9];
-    ids.retain(|&id| actor_kept(id));
-    assert_eq!(ids, [4, 2, 0, -3, 9]);
-}
-
 /// `ApplyFollowerAniHack` (0x007E33C0): an entry found (0x007E3403) strips the actor whatever its pose flags.
 #[test]
 fn apply_follower_ani_hack_0x007e33c0_strips_an_actor_with_an_entry_whatever_its_pose() {
@@ -235,35 +178,17 @@ fn apply_follower_ani_hack_0x007e33c0_with_no_entry_removes_every_animation() {
     assert_eq!(applied.unwrap().removed, vec![true, false, true]);
 }
 
-/// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip is exactly an allowed name,
-/// lower-cased with `.ani` (`StringList::Contains` 0x004C5B30 at 0x007E34FA, a case-sensitive compare).
+/// ApplyFollowerAniHack (0x007E33C0) matches exact list entries case-sensitively and prefixes without case.
 #[test]
-fn apply_follower_ani_hack_0x007e33c0_keeps_an_exact_allowed_clip() {
-    let entry = hack_entry("MH.Wave", "zz", "idle");
-    let applied = apply_follower_ani_hack(
-        Some(&entry),
-        false,
-        false,
-        None,
-        clips(&[Some("mh.wave.ani"), Some("MH.Wave.ani"), Some("mh.wave")]),
-    );
-    assert_eq!(applied.unwrap().removed, vec![false, true, true]);
-}
-
-/// `ApplyFollowerAniHack` (0x007E33C0): an entry keeps an animation whose clip begins with one of its prefixes in
-/// any case (`substr` + `EqualsNoCase` 0x004C0A50, 0x007E3581-0x007E3596); a clip shorter than the prefix does not
-/// match (0x007E3574), nor one holding it further in.
-#[test]
-fn apply_follower_ani_hack_0x007e33c0_keeps_a_clip_under_a_prefix_in_any_case() {
-    let entry = hack_entry("zz", "cs_", "idle");
-    let applied = apply_follower_ani_hack(
-        Some(&entry),
-        false,
-        false,
-        None,
-        clips(&[Some("CS_shale.ani"), Some("cs"), Some("x_cs_a.ani")]),
-    );
-    assert_eq!(applied.unwrap().removed, vec![false, true, true]);
+fn allowed_animations_match_lowercase_exact_names_or_prefixes() {
+    for (exact, prefix, names) in [
+        ("MH.Wave", "zz", ["mh.wave.ani", "MH.Wave.ani", "mh.wave"]),
+        ("zz", "cs_", ["CS_shale.ani", "cs", "x_cs_a.ani"]),
+    ] {
+        let entry = hack_entry(exact, prefix, "idle");
+        let applied = apply_follower_ani_hack(Some(&entry), false, false, None, clips(&names.map(Some)));
+        assert_eq!(applied.unwrap().removed, vec![false, true, true], "{names:?}");
+    }
 }
 
 /// `ApplyFollowerAniHack` (0x007E33C0): with an entry, every other animation is removed (0x007E35DB to `RemoveAt`),

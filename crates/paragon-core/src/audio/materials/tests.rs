@@ -1,5 +1,5 @@
-use super::appearance::{CHEST_APPEARANCE_SLOT, DEFAULT_VARIATION_SHEET, MISSING_SOUND_LABEL, NO_HAND_MATERIAL};
 use super::clip_sounds::SPIDER_FOOTSTEP_TYPE;
+use super::appearance::{CHEST_APPEARANCE_SLOT, DEFAULT_VARIATION_SHEET};
 use super::impacts::{INVALID_LABEL, NO_ATTACK};
 use super::*;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
@@ -129,19 +129,11 @@ fn set_sound_materials_reads_the_appearance_the_hands_and_the_chest() {
 fn set_sound_materials_leaves_a_hand_at_minus_one_where_its_cell_is_missing() {
     let bare = Cells::default();
     let m = materials(&bare, &creature(Some(SWORD), 0, 0xFF));
-    assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+    assert_eq!((m.right, m.left), (-1, -1));
     assert_eq!(
         m.armour, 16,
         "no default armour is 0, which the tables have no row for: Flesh"
     );
-}
-
-/// 0x006A0AFC: with the weapons' sounds disabled both hands are the unarmed material, whatever they hold.
-#[test]
-fn set_sound_materials_reads_unarmed_for_both_hands_where_weapon_sounds_are_disabled() {
-    let t = tables().int("2", APPEARANCE, "Disabled_Weapon_Sounds", 1);
-    let m = materials(&t, &creature(Some(SWORD), 0, 0xFF));
-    assert_eq!((m.right, m.left), (9, 9));
 }
 
 /// 0x006A0C5C: the material's Sound_MatType is written over the armour as it is read, so one of 0 leaves the tables
@@ -162,10 +154,7 @@ fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
     let m = materials(&t, &creature(None, 0, 0xFF));
     assert_eq!((m.footstep.as_str(), m.size.as_str()), ("Humanoid_Large", "Large"));
     let bare = materials(&Cells::default(), &creature(None, 0, 0xFF));
-    assert_eq!(
-        (bare.footstep.as_str(), bare.size.as_str()),
-        (MISSING_SOUND_LABEL, MISSING_SOUND_LABEL)
-    );
+    assert_eq!((bare.footstep.as_str(), bare.size.as_str()), ("Unknown", "Unknown"));
 }
 
 /// 0x006A09B0 and 0x006A0A44: the labels are cut of spaces and tabs at their ends only; a newline and what lies
@@ -194,30 +183,27 @@ fn a_held_items_hand_takes_its_inventory_sound_type_or_minus_one() {
     let mut unknown = creature(Some(99), 0, 0xFF);
     unknown.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
     let m = materials(&tables(), &unknown);
-    assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+    assert_eq!((m.right, m.left), (-1, -1));
 }
 
-/// 0x006A0AFE to 0x006A0B53: an empty hand takes Sound_Unarmed, -1 where the row lacks it.
+/// SetSoundMaterials (0x006A0910, 0x006A0AFC..0x006A0B58) reads Sound_Unarmed for
+/// empty hands and for both hands when weapon sounds are disabled.
 #[test]
-fn an_empty_hand_takes_the_unarmed_sound_or_minus_one() {
-    let m = materials(&tables(), &creature(None, 0, 0xFF));
-    assert_eq!((m.right, m.left), (9, 9));
-    let m = materials(&Cells::default(), &creature(None, 0, 0xFF));
-    assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
-}
-
-/// 0x006A0AFC and 0x006A0B58: with the weapons' sounds disabled no InvSoundType is read, even where Sound_Unarmed
-/// is missing: the hands stay -1.
-#[test]
-fn disabled_weapon_sounds_read_no_inventory_sound_type() {
-    let t = Cells::default().int("2", APPEARANCE, "Disabled_Weapon_Sounds", 1).int(
-        "6",
-        i32::from(SWORD),
-        "InvSoundType",
-        1,
-    );
-    let m = materials(&t, &creature(Some(SWORD), 0, 0xFF));
-    assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+fn empty_or_disabled_hands_use_unarmed_or_minus_one() {
+    let disabled = |t: Cells| t.int("2", APPEARANCE, "Disabled_Weapon_Sounds", 1);
+    for (t, main, expected) in [
+        (tables(), None, 9),
+        (Cells::default(), None, -1),
+        (disabled(tables()), Some(SWORD), 9),
+        (
+            disabled(Cells::default().int("6", i32::from(SWORD), "InvSoundType", 1)),
+            Some(SWORD),
+            -1,
+        ),
+    ] {
+        let m = materials(&t, &creature(main, 0, 0xFF));
+        assert_eq!((m.right, m.left), (expected, expected), "{main:?}");
+    }
 }
 
 /// 0x006A0C0D and 0x006A0C29: the armour is Sound_Default_Armor where the row has it, else 0 (which is Flesh).
@@ -341,37 +327,17 @@ fn the_sound_mat_type_row_is_the_variation_read_unsigned() {
     assert_eq!(materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour, 24);
 }
 
-/// 0x00748614 to 0x00748618: a SoundMatType of 0 or below is no answer; the materialtypes' value stands.
+/// GetSlotSoundMatType (0x007485D0) replaces the material only on a positive
+/// answer from the variation's own row. A missing worksheet is covered above.
 #[test]
-fn a_sound_mat_type_not_above_zero_is_no_answer() {
-    for v in [0, -1, -5] {
-        assert_eq!(armour_by_variation(VARIATION, &[(i32::from(VARIATION), v)]), 12, "{v}");
-    }
-    assert_eq!(
-        armour_by_variation(VARIATION, &[(i32::from(VARIATION), 1)]),
-        16,
-        "1 is an answer, then Flesh"
-    );
-}
-
-/// 0x0074860E: a worksheet without the variation's cell is no answer.
-#[test]
-fn a_missing_sound_mat_type_cell_is_no_answer() {
-    assert_eq!(armour_by_variation(VARIATION, &[(4, 23)]), 12);
-}
-
-/// 0x007485EB: no worksheet is no answer, whatever another worksheet holds at the variation's row.
-#[test]
-fn no_worksheet_is_no_sound_mat_type() {
-    let t = tables()
-        .int(&SHEET.to_string(), i32::from(VARIATION), "SoundMatType", 23)
-        .int(
-            &DEFAULT_VARIATION_SHEET.to_string(),
-            i32::from(VARIATION),
-            "SoundMatType",
-            24,
+fn only_a_positive_sound_mat_type_overrides_the_material() {
+    for (row, value, expected) in [(3, 0, 12), (3, -1, 12), (3, -5, 12), (4, 23, 12), (3, 1, 16)] {
+        assert_eq!(
+            armour_by_variation(VARIATION, &[(row, value)]),
+            expected,
+            "{row} {value}"
         );
-    assert_eq!(materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION)).armour, 12);
+    }
 }
 
 /// The impact a thing of the sword's material makes on a creature whose chest holds `chest_material`, as the

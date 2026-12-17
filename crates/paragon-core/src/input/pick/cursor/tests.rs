@@ -121,54 +121,34 @@ fn update_highlighted_object_0x0070d6e0_the_same_object_changes_nothing() {
     assert_eq!(w.interface().highlighted_object, Some(a));
 }
 
-/// 0x0070D711-0x0070D747: from one object to another, the old one's byte (+0x42D) is cleared, the new one's set,
-/// and +0x6F0 names the new.
+/// UpdateHighlightedObject (0x0070D6E0) compares resolved objects. A missing
+/// previous object and an empty cursor compare equal, leaving the old id alone.
 #[test]
-fn update_highlighted_object_0x0070d6e0_moves_the_highlight_to_the_cursor_object() {
-    let (mut w, a, b, _) = highlight_world();
-    update_highlighted_object(&mut w, Some(a));
-    assert!(lit(&w, a));
-    assert_eq!(w.interface().highlighted_object, Some(a));
-    update_highlighted_object(&mut w, Some(b));
-    assert!(!lit(&w, a));
-    assert!(lit(&w, b));
-    assert_eq!(w.interface().highlighted_object, Some(b));
-}
-
-/// 0x0070D723, 0x0070D72F: the cursor on nothing: the old object's byte is cleared and +0x6F0 is -1.
-#[test]
-fn update_highlighted_object_0x0070d6e0_nothing_under_the_cursor_clears_it() {
-    let (mut w, a, _, _) = highlight_world();
-    update_highlighted_object(&mut w, Some(a));
-    update_highlighted_object(&mut w, None);
-    assert!(!lit(&w, a));
-    assert_eq!(w.interface().highlighted_object, None);
-}
-
-/// 0x0070D713: +0x6F0 naming an object gone (`GetObjectById` null) has nothing cleared; the new object is set and
-/// named.
-#[test]
-fn update_highlighted_object_0x0070d6e0_a_gone_object_is_passed_over() {
-    let (mut w, a, b, _) = highlight_world();
-    update_highlighted_object(&mut w, Some(a));
-    w.destroy(a);
-    update_highlighted_object(&mut w, Some(b));
-    assert!(lit(&w, b));
-    assert_eq!(w.interface().highlighted_object, Some(b));
-}
-
-/// 0x0070D70D: +0x6F0 naming an object gone and nothing under the cursor are both null: nothing is done, and +0x6F0
-/// keeps the gone object's id.
-#[test]
-fn update_highlighted_object_0x0070d6e0_a_gone_object_and_nothing_keeps_its_id() {
-    let (mut w, a, _, _) = highlight_world();
-    update_highlighted_object(&mut w, Some(a));
-    w.destroy(a);
-    update_highlighted_object(&mut w, None);
-    assert_eq!(w.interface().highlighted_object, Some(a));
-    // A cursor id that names no object is null too.
-    update_highlighted_object(&mut w, Some(a));
-    assert_eq!(w.interface().highlighted_object, Some(a));
+fn highlighting_moves_or_clears_when_the_resolved_object_changes() {
+    for (destroyed, next, old_id_stays) in [
+        (false, true, false),
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let (mut w, a, b, _) = highlight_world();
+        update_highlighted_object(&mut w, Some(a));
+        assert!(lit(&w, a));
+        assert_eq!(w.interface().highlighted_object, Some(a));
+        if destroyed {
+            w.destroy(a);
+        }
+        let cursor = next.then_some(b);
+        update_highlighted_object(&mut w, cursor);
+        assert!(!lit(&w, a));
+        assert_eq!(lit(&w, b), next);
+        let expected = if old_id_stays { Some(a) } else { cursor };
+        assert_eq!(w.interface().highlighted_object, expected, "{destroyed} {next}");
+        if old_id_stays {
+            update_highlighted_object(&mut w, Some(a));
+            assert_eq!(w.interface().highlighted_object, Some(a));
+        }
+    }
 }
 
 /// `CCObject::SetHighlighted` (0x00694E10) for a placeable: its own byte alone, set and cleared.

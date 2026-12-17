@@ -118,9 +118,8 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
         return Answer::Done;
     }
     // Its end drops the walk with no stop clip (`Commands::MoveToPointsEnd` 0x00746DC0 → `CCCreature::DropWalk`
-    // 0x006A2A20); the pause plays, as a move's failed end has it.
+    // 0x006A2A20: the path cleared and the controller's state 0, no clip played).
     host.controller_mut().drop_walk();
-    host.play_pause(cx.game.world);
     Answer::Failed(answer)
 }
 

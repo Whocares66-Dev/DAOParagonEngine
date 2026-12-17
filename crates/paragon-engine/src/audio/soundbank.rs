@@ -24,6 +24,7 @@ use bevy::audio::{AudioSource, Decodable, Source};
 use paragon_assets::Index;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{envelope_at, instance_plays, pick_entry};
+use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
 use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
@@ -188,6 +189,29 @@ impl EventRef {
             }
         }
         e.max_distance
+    }
+
+    /// `CContent_FMOD::GetEventProperties` (0x005BE8E0) of the event's instance as `LoadEvent` (0x005C3390) and
+    /// `Resolve` (0x005BA530) leave it ([`EventProperties::resolved`]): its own fades, distances and cones, the maximum
+    /// the effective one ([`Self::effective_max_distance`]), registered for the playback limits where the event's user
+    /// property `UseMaxPlaybacksFix` is 1.
+    pub fn properties(&self) -> paragon_core::audio::event_properties::EventProperties {
+        use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
+        let e = self.event();
+        let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
+        paragon_core::audio::event_properties::EventProperties {
+            volume: 1.0,
+            pitch: 0.0,
+            fade_in_ms: e.fade_in_ms as i32,
+            fade_out_ms: e.fade_out_ms as i32,
+            min_distance: e.min_distance,
+            max_distance: self.effective_max_distance(),
+            cone_inside: e.cone_inside,
+            cone_outside: e.cone_outside,
+            cone_outside_volume: e.cone_outside_volume,
+            custom_rolloff: e.mode & MODE_CUSTOM_ROLLOFF != 0,
+        }
+        .resolved(limited, e.mode & MODE_3D != 0, e.mode & MODE_HEAD_RELATIVE != 0)
     }
 }
 

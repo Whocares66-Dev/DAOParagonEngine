@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
+use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 
 use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
@@ -130,10 +130,14 @@ fn play_parts(
     let (what, path) = label;
     let category = e.category.to_ascii_lowercase();
     let occludable = paragon_core::audio::occlusion::occludable_category(&category);
-    // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
-    let fade_out = sound_event::fade_out_seconds(e.fade_out_ms);
+    // The instance's properties as its load and resolve leave them, ms (`EventRef::properties`).
+    let props = event.properties();
+    let (fade_in, fade_out) = (
+        props.fade_in_ms.max(0) as f32 / 1000.0,
+        props.fade_out_ms.max(0) as f32 / 1000.0,
+    );
     let min = e.min_distance.max(1.0);
-    let max = sound_event::max_distance(e.mode, event.effective_max_distance());
+    let max = props.max_distance;
     let custom_rolloff = e.mode & MODE_CUSTOM_ROLLOFF != 0;
     let relative = e.mode & MODE_HEAD_RELATIVE != 0;
     let keep = keep
@@ -151,6 +155,7 @@ fn play_parts(
         spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
         spec.fade_out = fade_out;
+        spec.fade_in = fade_in;
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
         spec.spatial = heard.map(|(at, scale)| Spatial {
             at,

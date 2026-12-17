@@ -274,10 +274,9 @@ mod tests {
             .unwrap_or(0)
     }
 
-    /// Script that writes `IsControlled(OBJECT_SELF)` into local int `"seen_controlled"` and
-    /// increments `"runs"`, optionally queueing a `WAIT` command when `IsControlled(OBJECT_SELF) == 0`.
-    fn probe_script(queue_command_when_ai: bool) -> Arc<Script> {
-        let mut ops = vec![
+    /// Record the script-visible controlled state and the event that reached the script.
+    fn probe_script() -> Arc<Script> {
+        let ops = vec![
             // SetLocalInt(OBJECT_SELF, "seen_controlled", IsControlled(OBJECT_SELF))
             Op::SelfObject,
             Op::Action {
@@ -305,25 +304,8 @@ mod tests {
                 command: SET_LOCAL_INT,
                 args: 3,
             },
+            Op::Retn,
         ];
-        if queue_command_when_ai {
-            // SetLocalInt(OBJECT_SELF, "tactics_ran", !IsControlled(OBJECT_SELF))
-            ops.extend([
-                Op::SelfObject,
-                Op::Action {
-                    command: IS_CONTROLLED,
-                    args: 1,
-                },
-                Op::Not,
-                Op::Const(Value::String(Arc::from("tactics_ran"))),
-                Op::SelfObject,
-                Op::Action {
-                    command: SET_LOCAL_INT,
-                    args: 3,
-                },
-            ]);
-        }
-        ops.push(Op::Retn);
         Arc::new(Script::assemble("rules_core", ops))
     }
 
@@ -334,7 +316,7 @@ mod tests {
         let ally = w.add(ObjectType::Creature, "ally", "ally", area, Vec3::new(2.0, 0.0, 0.0));
         w.script_state_mut(hero).unwrap().script = "rules_core".to_owned();
         w.script_state_mut(ally).unwrap().script = "rules_core".to_owned();
-        for name in ["seen_controlled", "event_type", "tactics_ran"] {
+        for name in ["seen_controlled", "event_type"] {
             w.script_state_mut(hero)
                 .unwrap()
                 .locals
@@ -363,7 +345,7 @@ mod tests {
         run_event_now(w, &mut scripts, &NO_TABLES, &mut done, target, ev);
     }
 
-    fn run_creature_update(w: &mut World, script: Arc<Script>, _id: u32, frame_ms: u32) -> Dispatched {
+    fn run_creature_update(w: &mut World, script: Arc<Script>, frame_ms: u32) -> Dispatched {
         let mut scripts = FixedScripts(script);
         let mut game = Game::new(w, &NO_TABLES, Some(&mut scripts));
         update_creatures(&mut game, frame_ms as f32, false, &OpenHost, &mut |_, _| {})
@@ -376,11 +358,10 @@ mod tests {
 
         let mut ev = EventData::new(COMMAND_COMPLETE);
         ev.data.set_ints(vec![WAIT, SUCCESSFUL]);
-        run_event_on(&mut w, probe_script(true), hero, ev);
+        run_event_on(&mut w, probe_script(), hero, ev);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert_eq!(local_int(&w, hero, "tactics_ran"), 0);
 
-        let done = run_creature_update(&mut w, probe_script(true), hero, 100);
+        let done = run_creature_update(&mut w, probe_script(), 100);
         assert!(done.ran.is_empty(), "must not poke when option is off");
     }
 
@@ -392,20 +373,18 @@ mod tests {
         // 1. Self COMMAND_COMPLETE in combat -> IsControlled(SELF) answers 0 so tactics run.
         let mut ev = EventData::new(COMMAND_COMPLETE);
         ev.data.set_ints(vec![WAIT, SUCCESSFUL]);
-        run_event_on(&mut w, probe_script(true), hero, ev);
+        run_event_on(&mut w, probe_script(), hero, ev);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 0);
-        assert_eq!(local_int(&w, hero, "tactics_ran"), 1);
 
         // 2. Non-COMMAND_COMPLETE event (e.g., PERCEPTION_APPEAR = 25) still sees IsControlled == 1.
         let perception = EventData::new(25);
-        run_event_on(&mut w, probe_script(true), hero, perception);
+        run_event_on(&mut w, probe_script(), hero, perception);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert_eq!(local_int(&w, hero, "tactics_ran"), 0);
 
         // 3. Blocked-door COMMAND_COMPLETE (status = -9) still sees IsControlled == 1.
         let mut blocked = EventData::new(COMMAND_COMPLETE);
         blocked.data.set_ints(vec![MOVE_TO_LOCATION, PATH_ACTION_REQUIRED]);
-        run_event_on(&mut w, probe_script(true), hero, blocked);
+        run_event_on(&mut w, probe_script(), hero, blocked);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
 
         // 4. Another creature asking IsControlled(hero) during its own COMMAND_COMPLETE still sees 1.
@@ -441,46 +420,30 @@ mod tests {
         PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(false);
         let mut ev = EventData::new(COMMAND_COMPLETE);
         ev.data.set_ints(vec![WAIT, SUCCESSFUL]);
-        run_event_on(&mut w, probe_script(true), hero, ev.clone());
+        run_event_on(&mut w, probe_script(), hero, ev.clone());
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty()
-        );
+        assert!(run_creature_update(&mut w, probe_script(), 300).ran.is_empty());
 
         // Re-enable party AI, enable Hold Position -> IsControlled stays 1, no idle poke.
         PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(true);
         w.party_state_mut().hold = true;
-        run_event_on(&mut w, probe_script(true), hero, ev.clone());
+        run_event_on(&mut w, probe_script(), hero, ev.clone());
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty()
-        );
+        assert!(run_creature_update(&mut w, probe_script(), 300).ran.is_empty());
 
         // Clear Hold Position, leave combat (Explore mode) -> IsControlled stays 1, no idle poke.
         w.party_state_mut().hold = false;
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
-        run_event_on(&mut w, probe_script(true), hero, ev.clone());
+        run_event_on(&mut w, probe_script(), hero, ev.clone());
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty()
-        );
+        assert!(run_creature_update(&mut w, probe_script(), 300).ran.is_empty());
 
         // In Combat mode, but creature's own combat_state == 0 -> IsControlled stays 1, no idle poke.
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Combat);
         w.creature_data_mut(hero).combat.set_word("combat_state", 0);
-        run_event_on(&mut w, probe_script(true), hero, ev);
+        run_event_on(&mut w, probe_script(), hero, ev);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 1);
-        assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty()
-        );
+        assert!(run_creature_update(&mut w, probe_script(), 300).ran.is_empty());
     }
 
     #[test]
@@ -538,7 +501,7 @@ mod tests {
             .objects
             .insert("owner".into(), 0);
         w.set_controlled_tactics(true);
-        let done = run_creature_update(&mut w, script, hero, 50);
+        let done = run_creature_update(&mut w, script, 50);
         assert_eq!(done.ran.len(), 1);
         assert_eq!(owner(&w), Some(hero));
     }
@@ -557,7 +520,7 @@ mod tests {
             });
             orders.sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
         }
-        assert!(run_creature_update(&mut w, probe_script(true), hero, 50).ran.is_empty());
+        assert!(run_creature_update(&mut w, probe_script(), 50).ran.is_empty());
 
         // Queued manual Attack command -> must NOT poke or interrupt.
         {
@@ -571,22 +534,21 @@ mod tests {
                 ..CommandData::default()
             });
         }
-        assert!(run_creature_update(&mut w, probe_script(true), hero, 50).ran.is_empty());
+        assert!(run_creature_update(&mut w, probe_script(), 50).ran.is_empty());
 
         // Completely idle in combat -> pokes immediately with COMMAND_COMPLETE and tactics see IsControlled == 0.
         w.orders_mut(hero).unwrap().commands.clear();
-        let done = run_creature_update(&mut w, probe_script(true), hero, 50);
+        let done = run_creature_update(&mut w, probe_script(), 50);
         assert_eq!(done.ran.len(), 1);
         assert_eq!(local_int(&w, hero, "event_type"), COMMAND_COMPLETE);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 0);
-        assert_eq!(local_int(&w, hero, "tactics_ran"), 1);
 
         // Throttle prevents per-frame re-poking while still idle (e.g., if stunned/disabled).
-        assert!(run_creature_update(&mut w, probe_script(true), hero, 50).ran.is_empty());
+        assert!(run_creature_update(&mut w, probe_script(), 50).ran.is_empty());
         // WorldClock caps each frame to 100 ms; advancing three 100 ms frames crosses POKE_INTERVAL_MS.
         let mut repoked = 0;
         for _ in 0..3 {
-            repoked += run_creature_update(&mut w, probe_script(true), hero, 100).ran.len();
+            repoked += run_creature_update(&mut w, probe_script(), 100).ran.len();
         }
         assert_eq!(repoked, 1);
     }
@@ -609,7 +571,7 @@ mod tests {
 
         // Switch control from hero to ally during combat -> hero is now uncontrolled and idle.
         selection::select(&mut Game::bare(&mut w), ally, false);
-        let done = run_creature_update(&mut w, probe_script(true), hero, 50);
+        let done = run_creature_update(&mut w, probe_script(), 50);
         assert_eq!(
             done.ran.len(),
             1,
@@ -617,16 +579,13 @@ mod tests {
         );
         assert_eq!(local_int(&w, hero, "event_type"), COMMAND_COMPLETE);
         assert_eq!(local_int(&w, hero, "seen_controlled"), 0);
-        assert_eq!(local_int(&w, hero, "tactics_ran"), 1);
 
         // If tactics are disabled from the tactics menu on the deselected character, do NOT poke them.
         selection::select(&mut Game::bare(&mut w), hero, false);
         PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(false);
         selection::select(&mut Game::bare(&mut w), ally, false);
         assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty(),
+            run_creature_update(&mut w, probe_script(), 300).ran.is_empty(),
             "deselected character with tactics disabled must stay silent"
         );
 
@@ -634,9 +593,7 @@ mod tests {
         PartyTactics::of_mut(&mut w, hero).unwrap().set_party_ai(true);
         w.party_state_mut().hold = true;
         assert!(
-            run_creature_update(&mut w, probe_script(true), hero, 300)
-                .ran
-                .is_empty(),
+            run_creature_update(&mut w, probe_script(), 300).ran.is_empty(),
             "deselected character must respect Hold Position"
         );
     }

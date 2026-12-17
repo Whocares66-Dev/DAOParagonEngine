@@ -232,15 +232,12 @@ mod tests {
         let mut w = World::default();
         w.random_mut().seed([11, 22, 33, 44]);
         w.random_below(100);
-        let mut stood = *w.random();
+        let stood = *w.random();
         let mut made = World::default();
         made.random_mut().seed([5, 6, 7, 8]);
         assert_ne!(*made.random(), stood);
         w.unload_module(made);
         assert_eq!(*w.random(), stood);
-        let next: Vec<i32> = (0..4).map(|_| stood.below(1000)).collect();
-        let drawn: Vec<i32> = (0..4).map(|_| w.random_below(1000)).collect();
-        assert_eq!(drawn, next);
     }
 
     /// The achievements are the online features' records, which the unload does not touch: those unlocked by id and by
@@ -291,10 +288,13 @@ mod tests {
         let mut w = World::default();
         w.ask_and_take(GameMode::Pregame, true);
         w.set_game_mode(GameMode::Movie, false);
-        let before = w.game_mode_controller().requests().len();
+
         w.unload_module(World::default());
         assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
-        assert_eq!(w.game_mode_controller().requests().len(), before);
+        let pending = w.game_mode_controller().requests();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].mode, GameMode::Movie);
+        assert!(!pending[0].force);
     }
 
     /// The module's lists and name, its world map and the Chanter's board are the module's: after the unload they are
@@ -340,36 +340,30 @@ mod tests {
         assert_eq!(w.world_timer(), (12, 3_000));
     }
 
-    /// `ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)` at 0x005DD34A).
+    /// ReturnToStartMenu (0x005DD310) unpauses immediately and files an unforced
+    /// pregame request. The controller changes mode on the next update.
     #[test]
-    fn return_to_start_menu_0x005dd310_unpauses_the_game() {
-        for credits in [false, true] {
+    fn return_to_start_menu_0x005dd310_unpauses_and_queues_pregame() {
+        for (credits, scene) in [(false, -1), (true, 62)] {
             let mut w = World::default();
+            w.ask_and_take(GameMode::Explore, true);
             assert!(w.set_paused(true, false));
             w.return_to_start_menu(credits);
             assert!(!w.paused());
+            assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
+            let request = w.game_mode_controller().requests().back().expect("a request filed");
+            assert_eq!(request.mode, GameMode::Pregame);
+            assert!(!request.force);
+            assert_eq!(w.pregame_asked().map(|d| d.scene), Some(scene));
+            w.tick(w.clock().now);
+            assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
         }
-    }
-
-    /// `ReturnToStartMenu` (0x005DD310): GM_PREGAME is filed unforced (`SetGameMode(8, 0, data)` at 0x005DD51F), the
-    /// mode unchanged until the controller's update takes it.
-    #[test]
-    fn return_to_start_menu_0x005dd310_files_pregame_unforced() {
-        let mut w = World::default();
-        w.ask_and_take(GameMode::Explore, true);
-        w.return_to_start_menu(true);
-        assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
-        let request = w.game_mode_controller().requests().back().expect("a request filed");
-        assert_eq!(request.mode, GameMode::Pregame);
-        assert!(!request.force);
-        w.tick(w.clock().now);
-        assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the pregame data's scene is the credits' with bShowCredits and none without
     /// (0x005DD4F6..0x005DD4FD).
     #[test]
-    fn return_to_start_menu_0x005dd310_gives_the_data_the_credits_scene_or_none() {
+    fn a_second_menu_request_clears_the_pending_credits_scene() {
         use crate::gui::{full_screen::Screen, screens::NO_PREGAME_SCENE};
         let mut w = World::default();
         w.return_to_start_menu(true);

@@ -1,5 +1,4 @@
 use super::*;
-use crate::game::crafting::BASE_ITEM_RECIPE;
 use crate::gui::views::ContainerView;
 use crate::math::Vec3;
 
@@ -70,10 +69,6 @@ fn armoury() -> Vec<ItemView> {
 /// InvSubgroup first), 1 by name (0x007FBAB0), anything else not sorted.
 #[test]
 fn refresh_0x007fb570_sorts_by_the_locations_mode_and_otherwise_reverses_it() {
-    let items = vec![item(1, 0), item(2, 0), item(3, 0)];
-    assert_eq!(listed(&items, ItemFilter::All, 2), [3, 2, 1]);
-    assert_eq!(listed(&items, ItemFilter::All, 7), [3, 2, 1]);
-
     let with = |id, sub_group, name: &str| ItemView {
         id,
         sub_group,
@@ -81,9 +76,15 @@ fn refresh_0x007fb570_sorts_by_the_locations_mode_and_otherwise_reverses_it() {
         ..Default::default()
     };
     let items = vec![with(1, 2, "b"), with(2, 1, "c"), with(3, 3, "a")];
-    assert_eq!(listed(&items, ItemFilter::All, 0), [2, 1, 3]);
-    assert_eq!(listed(&items, ItemFilter::All, 1), [3, 1, 2]);
-    assert_eq!(listed(&items, ItemFilter::All, 2), [3, 2, 1]);
+    for (sort, expected) in [(0, [2, 1, 3]), (1, [3, 1, 2]), (2, [3, 2, 1]), (7, [3, 2, 1])] {
+        assert_eq!(listed(&items, ItemFilter::All, sort), expected, "mode {sort}");
+    }
+    let names = [with(1, 0, "b"), with(2, 0, "B"), with(3, 0, "a")];
+    assert_eq!(listed(&names, ItemFilter::All, 1), [2, 3, 1]);
+    let backpack = [with(1, 0, "b"), with(2, 111000, "c"), with(3, 0, "a")];
+    let default_sort = World::default().party_state().backpack_sort;
+    assert_eq!(default_sort, 0);
+    assert_eq!(listed(&backpack, ItemFilter::All, default_sort), [2, 1, 3]);
 }
 
 /// An item folds into the newest entry when its group is not 0, equals the group that entry was made by, and
@@ -125,11 +126,7 @@ fn refresh_0x007fb570_leaves_out_only_a_known_recipe() {
         recipe: r,
         ..Default::default()
     };
-    let items = vec![
-        recipe(1, BASE_ITEM_RECIPE, 5),
-        recipe(2, BASE_ITEM_RECIPE, 6),
-        recipe(3, BASE_ITEM_RECIPE + 1, 5),
-    ];
+    let items = vec![recipe(1, 108, 5), recipe(2, 108, 6), recipe(3, 109, 5)];
     assert_eq!(ids(&refresh(items, ItemFilter::All, &[5], 2, false)), [3, 2]);
 }
 
@@ -239,6 +236,8 @@ fn a_tabs_key_picks_its_filter_and_rebuilds_the_list() {
     assert_eq!((ids(&out), sizes(&out)), (vec![4, 2], vec![1, 2]));
 }
 
+/// GUIInventory::OnShow (0x00731280) compares the two real view lengths. The allocation-free
+/// counter used for the panel must agree with Refresh (0x007FB570) even for mixed plot groups.
 #[test]
 fn container_plot_count_matches_refresh_across_filtered_group_runs() {
     // Filtering can join separated runs, and mixed plot flags within a run can make
@@ -249,7 +248,7 @@ fn container_plot_count_matches_refresh_across_filtered_group_runs() {
         plot(3, 4),
         plot(4, 9),
         ItemView {
-            base_item: BASE_ITEM_RECIPE,
+            base_item: 108,
             recipe: 5,
             ..plot(5, 4)
         },
@@ -519,7 +518,7 @@ fn gui_inventory_on_show_0x00731280_sets_the_byte_where_every_entry_is_a_plot_it
     assert!(gui_inventory_on_show(None, 1, &stack, &[], true));
 
     let recipe = ItemView {
-        base_item: BASE_ITEM_RECIPE,
+        base_item: 108,
         recipe: 5,
         ..item(2, 0)
     };

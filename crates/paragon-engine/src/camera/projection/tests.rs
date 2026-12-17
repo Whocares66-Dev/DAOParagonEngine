@@ -20,21 +20,14 @@ fn game_projection(fov: f32, aspect: f32, factor: f32, near: f32, far: f32) -> M
 const BUILT_NEAR: f32 = 0.5;
 const BUILT_FAR: f32 = 128.5;
 
-/// The area camera's far plane is the one its creation sets (0x0040AE60: the float at 0x00ADEEAC through
-/// `SceneCamera::SetNearFar` 0x00537780): 4000.
+/// The area camera starts with the planes passed to SceneCamera::SetNearFar at 0x0040AE60.
 #[test]
-fn the_area_cameras_far_plane_is_4000() {
-    assert_eq!(AREA_FAR, 4000.0);
-}
-
-/// Before any other is stored, the scene clip is the creation's (0x0040AE60): the area's near and far planes.
-#[test]
-fn the_scene_clip_is_the_areas_until_another_is_stored() {
+fn scene_clip_starts_with_the_area_planes() {
     assert_eq!(
         SceneClip::default(),
         SceneClip {
-            near: AREA_NEAR,
-            far: AREA_FAR
+            near: 0.15,
+            far: 4000.0
         }
     );
 }
@@ -161,30 +154,29 @@ fn pick_half() -> f32 {
     (SCREEN_FOV * 0.5).tan()
 }
 
-/// `UnprojectScreenPoint` (0x00A2632C to 0x00A26355): the pixel's x is 2 * (x / width - 0.5), so the viewport's
-/// left edge is -1, its centre 0 and its right edge 1, times the point's half width.
+/// UnprojectScreenPoint (0x00A262EA..0x00A26355) maps the viewport to the near plane with Y flipped.
 #[test]
-fn unproject_maps_the_pixels_x_across_the_width_to_minus_one_to_one() {
-    let wide = BUILT_NEAR * pick_half() * SCREEN.x / SCREEN.y;
-    let x = |px: f32| unprojected(Vec2::new(px, 300.0), 1.0, PICK_PLANES).from.x;
-    assert!((x(0.0) + wide).abs() < 1e-5);
-    assert!(x(400.0).abs() < 1e-6);
-    assert!((x(800.0) - wide).abs() < 1e-5);
-    assert!((x(600.0) - wide * 0.5).abs() < 1e-5);
-    assert!((x(200.0) + wide * 0.5).abs() < 1e-5);
-}
-
-/// `UnprojectScreenPoint` (0x00A262EA to 0x00A26328): the pixel's y is 2 * ((1 - y / height) - 0.5), flipped: the
-/// viewport's top is +1, its centre 0 and its bottom -1, times the point's half height.
-#[test]
-fn unproject_maps_the_pixels_y_down_the_height_to_one_to_minus_one() {
+fn unprojection_spans_the_near_plane_from_the_top_left() {
     let high = BUILT_NEAR * pick_half();
-    let y = |py: f32| unprojected(Vec2::new(400.0, py), 1.0, PICK_PLANES).from.y;
-    assert!((y(0.0) - high).abs() < 1e-5);
-    assert!(y(300.0).abs() < 1e-6);
-    assert!((y(600.0) + high).abs() < 1e-5);
-    assert!((y(150.0) - high * 0.5).abs() < 1e-5);
-    assert!((y(450.0) + high * 0.5).abs() < 1e-5);
+    let wide = high * SCREEN.x / SCREEN.y;
+    for (px, py, x, y) in [
+        (0.0, 300.0, -wide, 0.0),
+        (200.0, 300.0, -wide * 0.5, 0.0),
+        (400.0, 300.0, 0.0, 0.0),
+        (600.0, 300.0, wide * 0.5, 0.0),
+        (800.0, 300.0, wide, 0.0),
+        (400.0, 0.0, 0.0, high),
+        (400.0, 150.0, 0.0, high * 0.5),
+        (400.0, 450.0, 0.0, -high * 0.5),
+        (400.0, 600.0, 0.0, -high),
+    ] {
+        let point = unprojected(Vec2::new(px, py), 1.0, PICK_PLANES).from;
+        let tolerance = if px == 400.0 && py == 300.0 { 1e-6 } else { 1e-5 };
+        assert!(
+            (point.x - x).abs() < tolerance && (point.y - y).abs() < tolerance,
+            "{px}, {py}: {point:?}"
+        );
+    }
 }
 
 /// `UnprojectScreenPoint` (FCHS at 0x00A263F0 and 0x00A26463): in the camera's space the near point's z is minus
@@ -443,14 +435,21 @@ fn is_object_on_screen_has_no_far_bound() {
     assert!(seen(at_pixel(Vec2::new(400.0, 300.0), AREA_FAR * 10.0), NO_MARGIN));
 }
 
-/// 0x007C4D20: the pixel is truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0): a
-/// quarter pixel left of or above the client is pixel 0 and on it; a pixel and a quarter off is not.
+/// IsObjectOnScreen (0x007C4D20) truncates toward zero (0x00465700), then tests the half-open client rectangle.
 #[test]
-fn is_object_on_screen_truncates_the_pixel_toward_zero() {
-    assert!(seen(at_pixel(Vec2::new(-0.25, 300.0), 10.0), NO_MARGIN));
-    assert!(seen(at_pixel(Vec2::new(400.0, -0.25), 10.0), NO_MARGIN));
-    assert!(!seen(at_pixel(Vec2::new(-1.25, 300.0), 10.0), NO_MARGIN));
-    assert!(!seen(at_pixel(Vec2::new(400.0, -1.25), 10.0), NO_MARGIN));
+fn screen_edges_use_truncated_pixels() {
+    for (x, y, visible) in [
+        (-0.25, 300.0, true),
+        (400.0, -0.25, true),
+        (-1.25, 300.0, false),
+        (400.0, -1.25, false),
+        (0.25, 0.25, true),
+        (799.75, 599.75, true),
+        (800.25, 300.0, false),
+        (400.0, 600.25, false),
+    ] {
+        assert_eq!(seen(at_pixel(Vec2::new(x, y), 10.0), NO_MARGIN), visible, "{x}, {y}");
+    }
 }
 
 /// 0x007C4D20 (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04, on the client from (0, 0)): the whole
@@ -466,16 +465,6 @@ fn is_object_on_screen_keeps_the_margins_off_each_side() {
     assert!(!seen(at_pixel(Vec2::new(400.0, 19.75), 10.0), margin));
     assert!(seen(at_pixel(Vec2::new(400.0, 579.75), 10.0), margin));
     assert!(!seen(at_pixel(Vec2::new(400.0, 580.25), 10.0), margin));
-}
-
-/// 0x007C4D20 as `SetCatchUp` and the target candidates ask it (no offset, no margins: 0x007604DF, 0x0070BFF0,
-/// 0x0070EF77, 0x0070EFFD): the whole client, its left and top pixels in, its right and bottom edges out.
-#[test]
-fn is_object_on_screen_without_margins_is_the_whole_client() {
-    assert!(seen(at_pixel(Vec2::new(0.25, 0.25), 10.0), NO_MARGIN));
-    assert!(seen(at_pixel(Vec2::new(799.75, 599.75), 10.0), NO_MARGIN));
-    assert!(!seen(at_pixel(Vec2::new(800.25, 300.0), 10.0), NO_MARGIN));
-    assert!(!seen(at_pixel(Vec2::new(400.0, 600.25), 10.0), NO_MARGIN));
 }
 
 /// Fixture: the scene camera with Bevy's default perspective, and [`apply_clip`] run each update.

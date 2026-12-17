@@ -133,6 +133,15 @@ pub struct Container {
     pub treasure_category: i32,
 }
 
+impl Container {
+    /// The creature appearance of a bag whose corpse has decayed: no body bag any more (+0x600 clear) and its
+    /// creature's appearance cached (+0x668), which `InitBodyBagFromCreature` (0x007526F0) loaded the corpse model of;
+    /// none for any other placeable.
+    pub fn decayed_appearance(&self) -> Option<i32> {
+        (self.is_body_bag == 0 && self.body_bag_appearance != 0).then_some(self.body_bag_appearance)
+    }
+}
+
 impl Default for Container {
     fn default() -> Self {
         Self {

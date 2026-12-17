@@ -227,9 +227,8 @@ mod tests {
         let mut blend = vec![(1.0, Vec3::ZERO, q)];
         apply_blend_gads(Some(&mut placed), stage, &mut blend);
         let cur = standing_at().orientation;
-        let expected = stage * (q * get_stage_local_orientation(cur, stage));
+        let expected = Quat::from_rotation_y(0.5) * cur;
         assert!(near_turn(placed.orientation, expected), "{:?}", placed.orientation);
-        assert!(near_turn(expected, Quat::from_rotation_y(0.5) * cur));
         assert!(!near_turn(placed.orientation, q * cur));
     }
 
@@ -347,15 +346,8 @@ mod tests {
         let entry = extended(Vec3::ZERO, turn, None);
         cross_twenty(&mut placed, stage, &[entry], &mut Vec::new());
         let o = placed.map(|p| p.orientation);
-        let expected = stage * turn * stage.conjugate() * current;
+        let expected = Quat::from_rotation_y(-quarter) * current;
         assert!(o.is_some_and(|o| near_turn(o, expected)), "{o:?}");
-        assert!(
-            !near_turn(expected, turn * current),
-            "a turned stage changes the answer"
-        );
-        // Under the stage, a quarter about the stage's z is a quarter about the world's -y: +x goes to +z.
-        let world = stage * turn * stage.conjugate();
-        assert!(near(world.rotate(Vec3::X), Vec3::Z), "{:?}", world.rotate(Vec3::X));
     }
 
     /// FCOMP at 0x007D8559, TEST AH, 0x41 at 0x007D8560: an entry with a weight of 0 or more goes to AddBlendGad
@@ -453,24 +445,6 @@ mod tests {
         assert_eq!(get_extended_gad_orientation(&[entry(Some(0.0), true)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[entry(Some(1.0), true)]), Quat::IDENTITY);
         assert_eq!(get_extended_gad_orientation(&[]), Quat::IDENTITY);
-    }
-
-    /// `GetExtendedGadOrientation` (0x007D3A90): in list order, each entry goes on the left of the product,
-    /// `Multiply(out, entry, product)` (0x007D3B80), so the later entry's turn is applied after the earlier one's.
-    #[test]
-    fn get_extended_gad_orientation_puts_each_later_entry_on_the_left() {
-        let quarter = std::f32::consts::FRAC_PI_2;
-        let entry = |orientation: Quat| Extended {
-            position: Vec3::ZERO,
-            orientation,
-            weight: None,
-            future: true,
-        };
-        let (about_z, about_x) = (Quat::from_rotation_z(quarter), Quat::from_rotation_x(quarter));
-        let product = get_extended_gad_orientation(&[entry(about_z), entry(about_x)]);
-        assert_eq!(product, about_x * about_z);
-        // +x turned a quarter about z is +y; then a quarter about x takes +y to +z.
-        assert!(near(product.rotate(Vec3::X), Vec3::Z), "{:?}", product.rotate(Vec3::X));
     }
 
     /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets

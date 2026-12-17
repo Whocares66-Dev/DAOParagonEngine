@@ -133,11 +133,13 @@ pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
     }
 }
 
-/// The distance a voice's rolloff runs out at: the max distance, widened by the scale for a custom rolloff
-/// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took,
-/// 0x005B6B13; without a content, 0x005B6AF7, it does nothing).
+/// The distance a voice's rolloff runs out at: for a custom rolloff its own curve's, the instance's max distance
+/// widened by the scale (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers
+/// whether that took, 0x005B6B13; without a content, 0x005B6AF7, it does nothing); any other kind (log, linear) by the
+/// usual law from the nearest, which fades but does not end. The max distance itself stays the instance's, which the
+/// occlusion and the playback limits read.
 pub fn rolloff_reach(max: f32, scale: f32, custom_rolloff: bool) -> f32 {
-    if custom_rolloff { max * scale } else { max }
+    if custom_rolloff { max * scale } else { f32::MAX }
 }
 
 /// The listener's offset to a sound, as FMOD takes it: the position itself when it is head-relative (the occlusion
@@ -321,7 +323,7 @@ mod tests {
     #[test]
     fn the_scale_widens_a_custom_rolloff_and_a_relative_position_is_the_offset() {
         let (at, listener) = (Vec3::new(105.0, 0.0, 0.0), Vec3::new(100.0, 0.0, 0.0));
-        assert_eq!(rolloff_reach(10.0, 1.8, false), 10.0);
+        assert_eq!(rolloff_reach(10.0, 1.8, false), f32::MAX);
         assert!((rolloff_reach(10.0, 1.8, true) - 18.0).abs() < 1e-5);
         assert_eq!(listener_offset(at, listener, false), Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(listener_offset(at, listener, true), at);

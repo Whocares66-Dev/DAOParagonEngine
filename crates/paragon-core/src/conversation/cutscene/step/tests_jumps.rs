@@ -1,7 +1,7 @@
 use super::super::action_update::STAGE_CAMERA_DEFAULT_FOV;
 use super::super::{
-    Action, ActorState, Ctx, PlayerState, SNAP_FAR_RANGE, SNAP_NEAR_RANGE, action_jump_to_place_on_bind,
-    get_ground_delta, jump_to_place_pose, snap_to_walkmesh, update_action,
+    Action, ActorState, Ctx, PlayerState, action_jump_to_place_on_bind, get_ground_delta, jump_to_place_pose,
+    snap_to_walkmesh, update_action,
 };
 use super::{Cameras, action, actor, jump_to_camera_at, near, same_turn, stage_camera_pose, two_cell_grid};
 use crate::conversation::cutscene::actions::ActionKind;
@@ -64,7 +64,7 @@ fn action_jump_to_camera_update_0x007df2f0_puts_the_pose_back_on_every_update() 
     assert_eq!(state.fov, pose.fov);
 }
 
-/// 0x007DA503..0x007DA510: the first trace is from [`SNAP_NEAR_RANGE`] above the place; when it meets ground that
+/// 0x007DA503..0x007DA510: the first trace is from 2.0 above the place; when it meets ground that
 /// is the answer and the far trace is never cast.
 #[test]
 fn snap_to_walkmesh_0x007da4f0_a_near_hit_answers_without_the_far_trace() {
@@ -74,12 +74,10 @@ fn snap_to_walkmesh_0x007da4f0_a_near_hit_answers_without_the_far_trace() {
         Some(0.5)
     });
     assert_eq!(snapped, Some(Vec3::new(1.0, 2.0, 0.5)));
-    assert_eq!(ranges.into_inner(), vec![SNAP_NEAR_RANGE]);
+    assert_eq!(ranges.into_inner(), vec![2.0]);
 }
 
-/// The near ray wins over ground the far ray would meet higher up: over
-/// [`crate::conversation::cutscene::actor::trace_ground_height`] (the highest accepted hit below the ray's start),
-/// an actor under a floor 50 above it snaps to the ground 1 above it.
+/// SnapToWalkmesh (0x007DA4F0) tries the near ray first even when a higher floor is in range of the far ray.
 #[test]
 fn snap_to_walkmesh_0x007da4f0_prefers_ground_within_the_near_range() {
     let ground = [(1.0, false), (50.0, false)];
@@ -96,17 +94,17 @@ fn snap_to_walkmesh_0x007da4f0_prefers_ground_within_the_near_range() {
 }
 
 /// 0x007DA513..0x007DA520: when the near trace meets nothing, a second is cast at the same place from
-/// [`SNAP_FAR_RANGE`], and its hit is the answer.
+/// 100_000.0, and its hit is the answer.
 #[test]
 fn snap_to_walkmesh_0x007da4f0_falls_back_to_the_far_trace_at_the_same_place() {
     let at = Vec3::new(1.0, 2.0, 3.0);
     let calls = std::cell::RefCell::new(Vec::new());
     let snapped = snap_to_walkmesh(at, |p, range| {
         calls.borrow_mut().push((p, range));
-        (range == SNAP_FAR_RANGE).then_some(-4.0)
+        (range == 100_000.0).then_some(-4.0)
     });
     assert_eq!(snapped, Some(Vec3::new(1.0, 2.0, -4.0)));
-    assert_eq!(calls.into_inner(), vec![(at, SNAP_NEAR_RANGE), (at, SNAP_FAR_RANGE)]);
+    assert_eq!(calls.into_inner(), vec![(at, 2.0), (at, 100_000.0)]);
 }
 
 /// 0x007DA525: with neither trace meeting ground the snap answers false, and the place is left as it is.
@@ -273,47 +271,27 @@ fn jumped_to_a(state: &ActorState, n: usize) -> bool {
         && state.jumps.contains_key(&n)
 }
 
-/// 0x007CD3C2..0x007CD3DB: a jump that starts at 0 (0 is not less than the start, C0 clear) is updated at bind, so
-/// its actor stands at its place, its base there and turned as the place, before any step.
+/// ActionJumpToPlace::OnBind (0x007CD3C0) calls Update only for a start at or before zero.
 #[test]
-fn action_jump_to_place_on_bind_0x007cd3c0_jumps_a_start_of_zero() {
-    let mut state = ActorState::default();
-    bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(0.0)], &mut state);
-    assert!(jumped_to_a(&state, 0), "{:?} {:?}", state.position, state.orientation);
-}
-
-/// 0x007CD3C2..0x007CD3DB: a jump that starts before 0 is updated at bind the same way.
-#[test]
-fn action_jump_to_place_on_bind_0x007cd3c0_jumps_a_start_before_zero() {
-    for start in [-1.0, -0.001] {
+fn jump_on_bind_runs_only_for_nonpositive_starts() {
+    for (start, jump) in [
+        (0.0, true),
+        (-1.0, true),
+        (-0.001, true),
+        (0.5, false),
+        (0.001, false),
+        (f32::MIN_POSITIVE, false),
+        (f32::NAN, false),
+    ] {
         let mut state = ActorState::default();
         bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(start)], &mut state);
-        assert!(jumped_to_a(&state, 0), "start {start}");
+        if jump {
+            assert!(jumped_to_a(&state, 0), "start {start}");
+        } else {
+            assert_eq!((state.position, state.orientation), (None, None), "start {start}");
+            assert!(state.jumps.is_empty(), "start {start}");
+        }
     }
-}
-
-/// The JNZ at 0x007CD3CA to the RET at 0x007CD3E0: a jump that starts after 0 does nothing at bind; the actor keeps
-/// the pose it was bound or drawn with, no pose is found, and the jump is the step's.
-#[test]
-fn action_jump_to_place_on_bind_0x007cd3c0_leaves_a_later_start_to_the_step() {
-    for start in [0.5, 0.001, f32::MIN_POSITIVE] {
-        let mut state = ActorState::default();
-        bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(start)], &mut state);
-        assert_eq!(state.position, None, "start {start}");
-        assert_eq!(state.orientation, None, "start {start}");
-        assert!(state.jumps.is_empty(), "start {start}");
-    }
-}
-
-/// FCOM at 0x007CD3C2 against a NaN start is unordered, which sets C0: the JNZ at 0x007CD3CA is taken and nothing
-/// is done.
-#[test]
-fn action_jump_to_place_on_bind_0x007cd3c0_does_nothing_for_a_nan_start() {
-    let mut state = ActorState::default();
-    bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(f32::NAN)], &mut state);
-    assert_eq!(state.position, None);
-    assert_eq!(state.orientation, None);
-    assert!(state.jumps.is_empty());
 }
 
 /// The bind's `Update` (CALL 0x007CD3DB) sets the action's done byte (+0x48, 0x007DC856): a later step's update of

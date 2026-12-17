@@ -48,46 +48,22 @@ fn refresh_saves_0x006d1160_drops_the_old_list_first() {
     assert!(v.files.is_empty());
 }
 
-/// 0x006D11A5: with no current hero (CurrentHero +0xBC empty) the refresh ends after the clear: nothing gathered,
-/// the list empty and OpenSlot -1, and the save mode gets no New Save entry.
+/// RefreshSaves 0x006D1160 stops after ClearSaves when the name is empty. With a name
+/// but no folder, OpenSlot stays at 1 and only save mode adds the New Save entry.
 #[test]
-fn refresh_saves_0x006d1160_with_no_hero_leaves_the_list_cleared() {
-    for mode in [
-        crate::gui::panels::saves::MODE_SAVE,
-        crate::gui::panels::saves::MODE_LOAD,
+fn refresh_saves_without_a_folder_never_gathers_files() {
+    for (mode, name, slot, expected) in [
+        (1, None, -1, &[][..]),
+        (2, None, -1, &[]),
+        (1, Some("Lyna"), 1, &["New Save"]),
+        (2, Some("Lyna"), 1, &[]),
     ] {
         let mut v = refreshing(mode, "");
-        let mut gathered = false;
-        v.refresh_saves(
-            |_, _| {
-                gathered = true;
-                vec![listed_save(1, 0)]
-            },
-            new_save,
-        );
-        assert!(!gathered, "mode {mode}");
-        assert!(v.files.is_empty(), "mode {mode}");
-        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT, "mode {mode}");
+        v.hero_name = name.map(str::to_owned);
+        v.refresh_saves(|_, _| panic!("no folder to gather"), new_save);
+        assert_eq!(names(&v), expected, "mode {mode}, name={name:?}");
+        assert_eq!(v.open_slot, slot, "mode {mode}, name={name:?}");
     }
-}
-
-/// 0x006D11B4: a hero chosen sets OpenSlot to 1; with its folder (CurrentHeroDir +0xE4) empty nothing is gathered
-/// (0x006D1200) and OpenSlot stays 1.
-#[test]
-fn refresh_saves_0x006d1160_with_no_folder_keeps_open_slot_1() {
-    let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "");
-    v.hero_name = Some("Lyna".into());
-    let mut gathered = false;
-    v.refresh_saves(
-        |_, _| {
-            gathered = true;
-            vec![listed_save(1, 0)]
-        },
-        new_save,
-    );
-    assert!(!gathered);
-    assert!(v.files.is_empty());
-    assert_eq!(v.open_slot, SaveView::REFRESHED_SLOT);
 }
 
 /// 0x006D1217 and 0x006D122A: the hero's folder is gathered and OpenSlot takes kind 0's free manual slot, in the
@@ -124,7 +100,9 @@ fn refresh_saves_0x006d1160_open_slot_is_the_free_manual_slot_in_every_mode() {
     }
 }
 
-/// `OpenSlot` continues cleanly past vanilla's 500-slot cap when slots 1..=500 are occupied.
+/// Improvement over the exe: `SaveLoadProxy::GatherSaves` (0x006D0A50, the bound 0x1F5 at 0x006D0AB3) stops the manual
+/// slot search before slot 501, so with slots 1 to 500 taken vanilla leaves `OpenSlot` 0. Paragon's `OpenSlot`
+/// continues cleanly past the cap, the lowest slot no manual save has.
 #[test]
 fn refresh_saves_open_slot_continues_past_500() {
     let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
@@ -167,12 +145,6 @@ fn refresh_saves_0x006d1160_new_save_goes_first_in_the_save_mode_alone() {
     assert_eq!((v.files[0].slot, v.files[0].kind), (-1, 0));
     assert_eq!(v.files[0].hero, "Surana");
     assert_eq!(v.open_slot, 3);
-
-    let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "");
-    v.hero_name = Some("Lyna".into());
-    v.refresh_saves(|_, _| vec![listed_save(2, 0)], new_save);
-    assert_eq!(names(&v), ["New Save"]);
-    assert_eq!(v.open_slot, SaveView::REFRESHED_SLOT);
 
     let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Surana");
     v.refresh_saves(|_, _| vec![listed_save(2, 0)], new_save);
@@ -221,34 +193,25 @@ fn choose_hero_and_refresh_saves_0x006d15d0_keeps_the_hero_list_as_it_is() {
     assert_eq!((v.files.len(), v.open_slot), (2, 3));
 }
 
-/// 0x006D15D0's first call is `ChooseHero` (0x006D15D3): the list's first hero is chosen, the party's hero over it
-/// where there is one, and an empty list with no party hero keeps the one chosen before.
+/// ChooseHeroAndRefreshSaves 0x006D15D0 refreshes exactly once, even for an unchanged hero
+/// or an empty list. In play the party hero wins. Out of play the first listed hero wins.
 #[test]
-fn choose_hero_and_refresh_saves_0x006d15d0_chooses_the_hero_as_choose_hero_does() {
-    let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
-    v.hero = "Tabris".into();
-    v.choose_hero_and_refresh_saves(None, |_| {});
-    assert_eq!(v.hero, "Surana", "the list's first");
-    v.choose_hero_and_refresh_saves(Some(party("Aeducan")), |_| {});
-    assert_eq!(v.hero, "Aeducan", "the party's hero over the list's first");
-    v.heroes.clear();
-    v.choose_hero_and_refresh_saves(None, |_| {});
-    assert_eq!(v.hero, "Aeducan", "an empty list keeps the choice");
-}
-
-/// No branch lies between the two calls (0x006D15D3 to 0x006D15DB): `RefreshSaves` runs exactly once each time,
-/// also where the choice did not change the hero or had nothing to choose from.
-#[test]
-fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_the_saves_once_whatever_was_chosen() {
-    let mut runs = 0;
-    let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
-    v.choose_hero_and_refresh_saves(None, |_| runs += 1);
-    assert_eq!(runs, 1, "the hero chosen is the one already current");
-    v.choose_hero_and_refresh_saves(Some(party("Tabris")), |_| runs += 1);
-    assert_eq!(runs, 2);
-    v.heroes.clear();
-    v.choose_hero_and_refresh_saves(None, |_| runs += 1);
-    assert_eq!(runs, 3, "an empty list and no party hero");
+fn choose_hero_and_refresh_saves_refreshes_once_after_each_choice() {
+    for (mode, previous, party_name, expected) in
+        [(2, "Tabris", "Aeducan", "Aeducan"), (1, "Surana", "Tabris", "Tabris")]
+    {
+        let mut v = open_save_load(mode);
+        v.hero = previous.into();
+        for (choice, folder) in [(None, "Surana"), (Some(party(party_name)), expected), (None, expected)] {
+            let mut seen = Vec::new();
+            v.choose_hero_and_refresh_saves(choice, |s| seen.push(s.hero.clone()));
+            assert_eq!(seen, [folder]);
+            assert_eq!(v.hero, folder);
+            if folder == expected {
+                v.heroes.clear();
+            }
+        }
+    }
 }
 
 /// `RefreshSaves` (the jump at 0x006D15DB) comes after `ChooseHero` (0x006D15D3) on the same proxy: the hero it
@@ -304,46 +267,32 @@ fn choose_hero_0x006cbf10_an_empty_list_keeps_the_hero_chosen_before() {
     assert_eq!(v.current_hero(), "");
 }
 
-/// In play (0x006CBFD9, 0x006CBFF2) CurrentHero is the hero object's own name (0x006CC016), not the folder and not
-/// the Name a listed hero of that folder has.
+/// ChooseHero 0x006CBF10 writes the party hero's name and folder after reading the list.
+/// Even a stale entry for that same folder cannot override the party's name.
 #[test]
-fn choose_hero_0x006cbf10_current_hero_is_the_party_heros_own_name() {
-    let mut v = SaveView {
-        heroes: vec![listed("Surana", "Surana")],
-        ..Default::default()
-    };
-    v.choose_hero(Some(party_named("Lyna_ the Dalish", "Lyna: the Dalish")));
-    assert_eq!(v.hero, "Lyna_ the Dalish");
-    assert_eq!(
-        v.current_hero(),
-        "Lyna: the Dalish",
-        "unlisted: its own name, not the folder"
-    );
-    v.heroes.push(listed("Old name", "Lyna_ the Dalish"));
-    v.choose_hero(Some(party_named("Lyna_ the Dalish", "Lyna: the Dalish")));
-    assert_eq!(
-        v.current_hero(),
-        "Lyna: the Dalish",
-        "listed: its own name, not the list's"
-    );
-}
-
-/// In play the party's hero is written after the list's first (0x006CBF74 and 0x006CBFCA, then 0x006CC016 and
-/// 0x006CC036), so it is the one left, with heroes listed or none.
-#[test]
-fn choose_hero_0x006cbf10_the_party_hero_wins_over_the_lists_first() {
-    for heroes in [
-        vec![listed("Surana: mage", "Surana_ mage"), listed("Tabris", "Tabris")],
-        vec![],
+fn choose_hero_prefers_the_party_name_and_folder() {
+    for (heroes, folder, name) in [
+        (vec![listed("Surana", "Surana")], "Lyna_ the Dalish", "Lyna: the Dalish"),
+        (
+            vec![listed("Surana", "Surana"), listed("Old name", "Lyna_ the Dalish")],
+            "Lyna_ the Dalish",
+            "Lyna: the Dalish",
+        ),
+        (
+            vec![listed("Surana: mage", "Surana_ mage"), listed("Tabris", "Tabris")],
+            "Aedan_ Cousland",
+            "Aedan: Cousland",
+        ),
+        (vec![], "Aedan_ Cousland", "Aedan: Cousland"),
     ] {
         let mut v = SaveView {
             hero: "Mahariel".into(),
             heroes,
             ..Default::default()
         };
-        v.choose_hero(Some(party_named("Aedan_ Cousland", "Aedan: Cousland")));
-        assert_eq!(v.hero, "Aedan_ Cousland", "CurrentHeroDir");
-        assert_eq!(v.current_hero(), "Aedan: Cousland", "CurrentHero");
+        v.choose_hero(Some(party_named(folder, name)));
+        assert_eq!(v.hero, folder);
+        assert_eq!(v.current_hero(), name);
     }
 }
 

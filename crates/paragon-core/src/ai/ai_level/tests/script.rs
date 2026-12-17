@@ -4,33 +4,33 @@ use crate::scripting::commands::names::SET_AI_LEVEL;
 use crate::scripting::value::{OBJECT_INVALID, Value::Int as I, Value::Object as O};
 use crate::test_support::call;
 
-/// `JNZ` at 0x0064B48B: with the lock set, no level asked changes the one held or its list.
+/// AIMaster::ForScript_SetAILevel (0x0064B480) leaves the order alone on a lock, a repeated
+/// level or an invalid request. Only an unlocked -1 reaches ClearAILevel (0x0064B240).
 #[test]
-fn for_script_set_ai_level_0x0064b480_the_lock_holds_every_level() {
-    let mut w = World::default();
-    let c = unlevelled(&mut w, 1)[0];
-    for_script_set_ai_level(&mut w, c, 2);
-    w.activity_mut(c).unwrap().ai_level.lock = true;
-    for level in [0, 3, 4, -1] {
-        for_script_set_ai_level(&mut w, c, level);
-        assert_eq!(ai_level(&w, c), 2, "{level}");
-        assert_eq!(w.slice().list(2), &[c], "{level}");
+fn for_script_set_ai_level_preserves_order_or_clears_the_requested_creature() {
+    for (level, locked, requests, expected) in [
+        (2, true, &[0, 3, 4, -1][..], 2),
+        (2, false, &[2], 2),
+        (3, false, &[-1], -1),
+        (3, false, &[5, 100, -2, i32::MIN, i32::MAX], 3),
+    ] {
+        for &requested in requests {
+            let mut w = World::default();
+            let ids = unlevelled(&mut w, 2);
+            for &id in &ids {
+                for_script_set_ai_level(&mut w, id, level);
+            }
+            w.activity_mut(ids[0]).unwrap().ai_level.lock = locked;
+            for_script_set_ai_level(&mut w, ids[0], requested);
+            let expected_list = if expected == -1 { &ids[1..] } else { &ids[..] };
+            assert_eq!(
+                w.slice().list(level as usize),
+                expected_list,
+                "{requested}, lock {locked}"
+            );
+            assert_eq!(ai_level(&w, ids[0]), expected);
+        }
     }
-}
-
-/// `JNZ` at 0x0064B497: the level held asked again returns before `AIMaster::SetAILevel`, so the object keeps its
-/// place in its list (SetAILevel itself would put it at the end).
-#[test]
-fn for_script_set_ai_level_0x0064b480_the_level_held_keeps_its_place() {
-    let mut w = World::default();
-    let ids = unlevelled(&mut w, 2);
-    let (a, b) = (ids[0], ids[1]);
-    for_script_set_ai_level(&mut w, a, 2);
-    for_script_set_ai_level(&mut w, b, 2);
-    assert_eq!(w.slice().list(2), &[a, b]);
-    for_script_set_ai_level(&mut w, a, 2);
-    assert_eq!(w.slice().list(2), &[a, b]);
-    assert_eq!(ai_level(&w, a), 2);
 }
 
 /// The level held is +0x2B0, 0 for a placeable from its making (0x0074EF7A): 0 asked of a new one is the level
@@ -46,19 +46,6 @@ fn for_script_set_ai_level_0x0064b480_a_new_placeable_already_holds_0() {
     for_script_set_ai_level(&mut w, p, 0);
     assert_eq!(w.slice().list(0), before.as_slice());
     assert_eq!(ai_level(&w, p), 0);
-}
-
-/// 0x0064B4A1, ClearAILevel (CALL 0x0064B4A7): -1 takes the object off its list and leaves it at -1.
-#[test]
-fn for_script_set_ai_level_0x0064b480_minus_1_clears_the_level() {
-    let mut w = World::default();
-    let ids = unlevelled(&mut w, 2);
-    let (a, b) = (ids[0], ids[1]);
-    for_script_set_ai_level(&mut w, a, 3);
-    for_script_set_ai_level(&mut w, b, 3);
-    for_script_set_ai_level(&mut w, a, -1);
-    assert_eq!(ai_level(&w, a), -1);
-    assert_eq!(w.slice().list(3), &[b]);
 }
 
 /// `JMP 0x0064B400`: a new level of 0..=4 is stored, the object leaving its old list for the end of the new one.
@@ -86,19 +73,6 @@ fn for_script_set_ai_level_0x0064b480_a_new_level_moves_to_the_end_of_its_list()
     for_script_set_ai_level(&mut w, a, 0);
     assert_eq!(ours(&w, 0), [a]);
     assert_eq!(ours(&w, 4), [b]);
-}
-
-/// `CMP EDX, 4; JA` at 0x0064B4AF is unsigned: past 4, and a negative other than -1, change nothing.
-#[test]
-fn for_script_set_ai_level_0x0064b480_past_4_or_another_negative_changes_nothing() {
-    let mut w = World::default();
-    let c = unlevelled(&mut w, 1)[0];
-    for_script_set_ai_level(&mut w, c, 3);
-    for level in [5, 100, -2, i32::MIN, i32::MAX] {
-        for_script_set_ai_level(&mut w, c, level);
-        assert_eq!(ai_level(&w, c), 3, "{level}");
-        assert_eq!(w.slice().list(3), &[c], "{level}");
-    }
 }
 
 /// The lock is not the function's: it leaves it unset. The script command SetAILevel (0x00659E40) sets it after the

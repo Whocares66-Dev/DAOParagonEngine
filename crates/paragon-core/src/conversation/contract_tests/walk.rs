@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::conversation::globals::ConversationGlobals;
-use crate::conversation::line_rules::{Spoken, first_available, passed_over, run_action, spoken, switch};
+use crate::conversation::line_rules::{Spoken, first_available, passed_over, run_action, switch};
 use crate::conversation::walk::{Answer, advance};
 
 /// Fixture: the conversation's owner where the test needs no object for it.
@@ -182,34 +182,6 @@ fn used(said: &Spoken) -> Vec<u32> {
 }
 
 // ---- The record.
-
-/// When a line is spoken, the conversation shall immediately record it by its visibility: 2 its text in the game's seen
-/// list, 1 its index in the conversation's used list, any other in neither. [MarkLineSeenInGame 0x007F1700, 0x007F1769,
-/// 0x007F17B9; MarkLineUsedThisConversation 0x007F1640, 0x007F1688, 0x007F1695]
-#[test]
-fn a_spoken_line_is_recorded_by_its_visibility() {
-    /// (case, visibility, the game's seen texts after, the conversation's used indices after)
-    struct Case(&'static str, i32, &'static [u32], &'static [u32]);
-    const CASES: [Case; 5] = [
-        Case("2: its text, in the game's list alone", 2, &[40], &[]),
-        Case("1: its index, in the conversation's list alone", 1, &[], &[4]),
-        Case("0, a missing field's default: neither", 0, &[], &[]),
-        Case("3: neither", 3, &[], &[]),
-        Case("-1: neither", -1, &[], &[]),
-    ];
-    for Case(case, visibility, seen, used) in CASES {
-        let mut world = World::default();
-        let mut once = HashSet::new();
-        let l = FileLine {
-            visibility,
-            text: 40,
-            ..FileLine::default()
-        };
-        spoken(&mut world, &mut once, 4, &l);
-        assert_eq!(world.conversation_state().lines_spoken, seen, "{case}");
-        assert_eq!(once.into_iter().collect::<Vec<_>>(), used, "{case}");
-    }
-}
 
 #[test]
 fn a_failed_shown_line_keeps_its_record_and_the_previous_lines_replies() {

@@ -677,6 +677,7 @@ fn action_validation_clears_only_the_refused_rows_action() {
     assert_eq!(row_ints(&mut w, a, 1), [1, 10, 0, 0, 0]);
     assert_eq!(tactics(&w, a).row(1).unwrap().item(), None);
     assert_eq!(row_ints(&mut w, a, 2), [3, 10, 2, 77, 1]);
+    assert!(send(&mut w, a, "ValidateAction 9"), "a row past the end is handled");
     assert!(send(&mut w, a, "ValidateAction 1"));
     assert_eq!(row_ints(&mut w, a, 2), [3, 10, 2, 77, 1]);
 }

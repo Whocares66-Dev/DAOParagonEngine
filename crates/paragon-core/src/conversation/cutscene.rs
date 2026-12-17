@@ -97,11 +97,11 @@ mod euler_tests {
     #[test]
     fn euler_is_the_exes_yaw_pitch_roll() {
         let (yaw, pitch, roll) = (30.0f32, 20.0f32, 10.0f32);
-        let by_axes = Quat::from_axis_angle(Vec3::Z, yaw.to_radians())
-            * Quat::from_axis_angle(Vec3::X, pitch.to_radians())
-            * Quat::from_axis_angle(Vec3::Y, roll.to_radians());
         let v = Vec3::new(1.0, 2.0, 3.0);
         let got = euler(yaw, pitch, roll).rotate(v);
-        assert!((got - by_axes.rotate(v)).length() < 1e-5, "{got:?}");
+        assert!(
+            (got - Vec3::new(0.839_867_65, 1.556_811_1, 3.297_114_1)).length() < 1e-5,
+            "{got:?}"
+        );
     }
 }

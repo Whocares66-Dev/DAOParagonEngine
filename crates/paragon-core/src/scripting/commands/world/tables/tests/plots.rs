@@ -160,19 +160,19 @@ fn get_plot_summary_0x006640b0_answers_the_text_between_the_first_tags() {
 /// 0x0075F520 leaves the default LocString, and `LocString::GetText` (0x004D1EB0) gives "": no plot, no such flag,
 /// a flag with no journal text, or a strref the table lacks answers "".
 #[test]
-fn get_plot_summary_0x006640b0_no_text_answers_empty() {
-    for (plot, flag) in [("plt_none", 1), ("plt_x", 4), ("plt_x", 2), ("plt_x", 3)] {
-        let got = get_plot_summary_run("<summary>s</summary>", &[text(plot), I(flag)]);
-        assert_eq!(got, (true, vec![I(BENEATH), text("")]), "{plot} {flag}");
-    }
-}
-
-/// `FindPlot` (0x0075E850): the plot is found by its GUID or its resref, and the flag's text is that plot's own.
-#[test]
-fn get_plot_summary_0x006640b0_finds_the_plot_by_guid_or_resref() {
-    for (plot, want) in [("GUIDX", "x"), ("plt_x", "x"), ("GUIDY", "y"), ("plt_y", "y")] {
-        let got = get_plot_summary_run("<summary>x</summary>", &[text(plot), I(1)]);
-        assert_eq!(got, (true, vec![I(BENEATH), text(want)]), "{plot}");
+fn get_plot_summary_resolves_guid_or_resref_and_returns_empty_for_missing_text() {
+    for (plot, flag, want) in [
+        ("plt_none", 1, ""),
+        ("plt_x", 4, ""),
+        ("plt_x", 2, ""),
+        ("plt_x", 3, ""),
+        ("GUIDX", 1, "x"),
+        ("plt_x", 1, "x"),
+        ("GUIDY", 1, "y"),
+        ("plt_y", 1, "y"),
+    ] {
+        let got = get_plot_summary_run("<summary>x</summary>", &[text(plot), I(flag)]);
+        assert_eq!(got, (true, vec![I(BENEATH), text(want)]), "{plot} {flag}");
     }
 }
 

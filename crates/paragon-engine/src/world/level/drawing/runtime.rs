@@ -18,7 +18,6 @@ use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::on_model_ready;
 use paragon_core::world::state::object::{Object, ObjectType, place::Place};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use paragon_data::tables::{Cell, Tables};
 use std::collections::{HashMap, HashSet};
 
 /// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads
@@ -33,15 +32,12 @@ pub fn corpse_model_of(
 }
 
 fn corpse_model(install: &paragon_assets::Index, appearance: i32) -> String {
-    match install.worksheet_cell(2, appearance, "CorpseModel") {
-        Ok(Cell::Text(model)) if !model.is_empty() => model,
-        _ => paragon_core::world::doors::BONE_PILE_MODEL.to_owned(),
-    }
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    paragon_core::world::doors::body_bag_model_name(&data, appearance)
 }
 
 fn corpse_appearance(placeable: Option<&paragon_core::world::objects::placeable::Placeable>) -> Option<i32> {
-    let container = &placeable?.container;
-    (container.is_body_bag == 0 && container.body_bag_appearance != 0).then_some(container.body_bag_appearance)
+    placeable?.container.decayed_appearance()
 }
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,

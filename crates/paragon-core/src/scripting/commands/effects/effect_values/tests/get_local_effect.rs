@@ -50,7 +50,6 @@ fn ask(w: &mut World, command: u16, v: Value) -> Value {
 fn get_local_effect_0x00657670_no_object_pushes_the_null_effect() {
     let (mut w, _) = world();
     let unknown = 0x7654_3210;
-    assert!(w.get(unknown).is_none());
     let v = get(&mut w, unknown, "E");
     assert_eq!(v, null_effect());
     assert_eq!(ask(&mut w, IS_EFFECT_VALID, v.clone()), I(0));

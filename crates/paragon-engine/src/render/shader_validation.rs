@@ -308,14 +308,6 @@ fn all_wgsl_compute_shaders_validate_and_lower_to_vulkan_spv_and_metal_msl() {
 }
 
 #[test]
-fn minimal_compute_shader_validates_for_vulkan_and_metal() {
-    validate_and_lower(
-        "inline compute self-test",
-        "@compute @workgroup_size(8, 8, 1) fn main() {}",
-    );
-}
-
-#[test]
 fn all_wesl_and_wgsl_files_parse_with_wgsl_parse() {
     for path in shaders() {
         wgsl_parse::parse_str(&read(&path))
@@ -945,9 +937,61 @@ fn shader_section<'a>(shader: &'a str, start: &str, end: &str) -> &'a str {
     shader[from..].split_once(end).unwrap().0
 }
 
-fn check_constants(source: &str) {
+pub(super) fn check_constants(source: &str) {
     let wgsl = source.replace("let ", "const ");
     naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+}
+
+/// Evaluate the shader's arithmetic with constant arguments instead of a second implementation.
+#[test]
+fn particle_depth_fade_reaches_full_alpha_at_the_bias() {
+    let shader = include_str!("shaders/dao_common.wesl");
+    let fade = super::shader_fn_body(shader, "universal_soft_particle_fade")
+        .split_once('{')
+        .unwrap()
+        .1
+        .replace("return ", "let result = ");
+    for (delta, expected) in [
+        (-0.1, 0.0),
+        (0.0, 0.0),
+        (0.0875, 0.15625),
+        (0.175, 0.5),
+        (0.35, 1.0),
+        (1.4, 1.0),
+    ] {
+        check_constants(&format!(
+            "const bias = 0.35f; const depth_delta = {delta:?}f;
+            {fade}
+            const_assert abs(result - {expected:?}) < 1e-6;"
+        ));
+    }
+}
+
+#[test]
+fn ssr_converts_game_axes_back_to_bevy() {
+    let to_game = super::shader_fn_body(include_str!("shaders/dao_common.wesl"), "game_axes")
+        .split_once("return ")
+        .unwrap()
+        .1;
+    let to_bevy = super::shader_fn_body(include_str!("shaders/dao_ssr.wesl"), "bevy_axes")
+        .split_once("return ")
+        .unwrap()
+        .1;
+    for (bevy, game) in [
+        ("1,0,0", "1,0,0"),
+        ("0,1,0", "0,0,1"),
+        ("0,0,1", "0,-1,0"),
+        ("0.4,-0.7,0.58", "0.4,-0.58,-0.7"),
+        ("-1.2,3.4,-5.6", "-1.2,5.6,3.4"),
+    ] {
+        check_constants(&format!(
+            "const v = vec3f({bevy}); const g = vec3f({game});
+            const mapped = {to_game}
+            const restored = {to_bevy}
+            const_assert all(mapped == g);
+            const_assert all(restored == v);"
+        ));
+    }
 }
 
 #[test]

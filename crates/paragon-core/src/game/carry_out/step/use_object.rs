@@ -192,12 +192,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
 /// What sub-action 4 answers for its walk's run: arrived, it is done; with no path, the spot is asked again where the
 /// target, no creature, itself bars the way ([`respot_barred`], 0x007AA7D1: `!isCreature`), else the command fails with
 /// -9 and the blocker or -4.
-fn answer<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    step: &mut ApproachMelee,
-    walked: Walked,
-) -> Answer {
+fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee, walked: Walked) -> Answer {
     match walked {
         Walked::Barred(held) if !is_creature(cx.game.world, step.target) => respot_barred(cx, host, step, held),
         other => move_to_location::answer(cx, host, &mut step.walk, other),
@@ -445,7 +440,7 @@ fn look_ahead<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3)
 /// 3 set to 1500 (0x007AA846); no spot is -5 (0x007AA822 `JZ 0x007aa654`). Any other fails the command with -9 and the
 /// blocker or -4, a walk under way stopping where it is.
 fn respot_barred<N>(
-    cx: &mut StepCx<'_, '_>,
+    cx: &StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     step: &mut ApproachMelee,
     held: Option<Vec3>,
@@ -474,7 +469,7 @@ fn respot_barred<N>(
         // the normal 1500 ms re-ask still fires.
         let Some(mut spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe)
         else {
-            step.walk.let_go(cx.game.world, host);
+            step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
         let mut moved = approach::use_spot_moved(step.spot.xy(), spot);
@@ -494,7 +489,7 @@ fn respot_barred<N>(
         step.walk.searching = Some(Searching::new(Search::Respot, spot.extend(0.0), (0.0, 0.0)));
         return Answer::GoingOn;
     }
-    step.walk.let_go(cx.game.world, host);
+    step.walk.let_go(host);
     Answer::Failed(cx.game.world.no_path_status(object))
 }
 

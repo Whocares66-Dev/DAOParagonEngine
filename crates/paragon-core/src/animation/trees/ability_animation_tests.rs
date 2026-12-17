@@ -1,8 +1,7 @@
 //! The contracts of the ability chain's animation functions: `CCCreature::SetCombatTrees` (0x006A7F30),
 //! `CSSubActionHandler::SetWeaponState` (0x007A4F90), through core's public API.
 
-use super::tests::set as set_of;
-use crate::animation::body_overlay::{Slot0, slot0_weight, slot1_weight};
+use super::tests::{order, set as set_of};
 use crate::animation::look_at::Switches;
 use crate::animation::trees::{APPLY, AppearanceTrees, TreeSet};
 use crate::game::performing::combat_trees_replay;
@@ -29,7 +28,6 @@ fn humanoid() -> (AppearanceTrees, TreeSet) {
 #[test]
 fn set_combat_trees_orders_the_trees_0x006a8171() {
     let (a, mut set) = humanoid();
-    let order = |set: &TreeSet| set.names().map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(
         order(&set),
         [
@@ -65,9 +63,9 @@ fn set_combat_trees_orders_the_trees_0x006a8171() {
     set.set_combat_trees(false, &a, &[]);
     assert_eq!(&order(&set)[..2], ["amb", "humanoid"]);
     // A creature whose appearance has no ModelTree or no CombatModelTree has no trees to move (0x006A8113).
-    let before = order(&set);
+    let before = set.clone();
     set.set_combat_trees(true, &AppearanceTrees::default(), &[]);
-    assert_eq!(order(&set), before);
+    assert_eq!(order(&set), order(&before));
 }
 
 /// 0x00A5E090 (`SwapTreesIfOutOfOrder`) and 0x00A60980 (`MoveTreeBefore`), the primitives of the above: a swap only
@@ -79,7 +77,6 @@ fn the_tree_list_moves_0x00a60980() {
     for t in ["a", "b", "c", "d"] {
         set.add(t);
     }
-    let order = |set: &TreeSet| set.names().map(str::to_owned).collect::<Vec<_>>();
     set.swap_trees_if_out_of_order("d", "a");
     assert_eq!(order(&set), ["d", "b", "c", "a"]);
     set.swap_trees_if_out_of_order("d", "a");
@@ -106,26 +103,6 @@ fn set_combat_trees_replays_where_the_root_tree_changed_0x006a82da() {
     assert!(combat_trees_replay(None, Some("humanoid")));
 }
 
-/// 0x006A7FA8 and 0x006A7FB9: both body overlay slots are asked again at 3.0 after 0x006A7F97 (`SetCombatSpeed`
-/// 0x00A631D0) with `CCCreature` +0xB29 (the combat flag it writes) set, which gives each 0: a woman in armour and
-/// a man through slot 1 lose their overlay in combat.
-#[test]
-fn set_combat_trees_asks_the_body_overlay_again_0x006a7f97() {
-    let armour = |combat_speed: bool| Slot0 {
-        human_female: true,
-        combat_speed,
-        chest: Some(crate::animation::body_overlay::ChestItem {
-            base_item: 12,
-            has_overlay_tree: false,
-        }),
-        global_13: 0.1,
-    };
-    assert_eq!(slot0_weight(&armour(false)), 0.2);
-    assert_eq!(slot0_weight(&armour(true)), 0.0);
-    assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
-    assert_eq!(slot1_weight(true, true, true, 0.2), 0.0);
-}
-
 /// 0x006A7FCA: the LookAt's bytes: the body (+0xA) stored 0 whatever it was (0x006A7FC7), the eyes and head (+8,
 /// +9) 0 in combat and 1 out of it.
 #[test]
@@ -136,10 +113,6 @@ fn set_combat_trees_sets_the_look_at_bytes_0x006a7fca() {
     assert_eq!(s.primary, [false, false, false]);
     s.set_parts_for_combat(false);
     assert_eq!(s.primary, [true, true, false]);
-}
-
-fn order(set: &TreeSet) -> Vec<String> {
-    set.names().map(str::to_owned).collect()
 }
 
 fn trees(model: &str, combat_model: &str, ambient: &str) -> AppearanceTrees {
@@ -155,32 +128,31 @@ fn trees(model: &str, combat_model: &str, ambient: &str) -> AppearanceTrees {
 /// weight the combat flag takes away fades at that rate, not at the 0.05 another ask fades at.
 #[test]
 fn set_combat_trees_fades_the_overlay_at_its_blend_0x006a7fa8() {
-    use crate::animation::body_overlay::{BLEND, COMBAT_TREES_BLEND, OverlayAsks, Step};
+    use crate::animation::body_overlay::{OverlayAsks, Step};
     let settled = || {
         let mut o = OverlayAsks::default();
         assert_eq!(
             o.ask(0.2, 0.0, false, false),
             Step::Make {
                 weight: 0.2,
-                blend: BLEND
+                blend: 0.05
             }
         );
-        o.clip_made(true, BLEND);
+        o.clip_made(true, 0.05);
         o.step(100.0);
         assert!((o.weight() - 0.2).abs() < 1e-6);
         o
     };
-    let mut combat = settled();
-    combat.ask(0.0, 0.0, true, false);
-    combat.step(0.05);
-    let expected = 0.2 - COMBAT_TREES_BLEND * 0.05;
-    assert!((combat.weight() - expected).abs() < 1e-5, "{}", combat.weight());
-    // The same drop with no switch of the flag fades at the ordinary blend.
-    let mut plain = settled();
-    plain.ask(0.0, 0.0, false, false);
-    plain.step(0.05);
-    let expected = 0.2 - BLEND * 0.05;
-    assert!((plain.weight() - expected).abs() < 1e-5, "{}", plain.weight());
+    for (switch, expected) in [(true, 0.05), (false, 0.1975)] {
+        let mut overlay = settled();
+        overlay.ask(0.0, 0.0, switch, false);
+        overlay.step(0.05);
+        assert!(
+            (overlay.weight() - expected).abs() < 1e-5,
+            "switch={switch}, got {}",
+            overlay.weight()
+        );
+    }
 }
 
 /// 0x006A8049 and 0x006A8053: an appearance with no ModelTree, or no CombatModelTree, moves no tree on or off, its
@@ -230,14 +202,29 @@ fn set_combat_trees_off_swaps_and_puts_the_model_and_ambient_first_0x006a817d() 
     assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid", "amb"]);
 }
 
-/// The names are found with their `.anb` cut off (FUN_004C0F10 with 4, FUN_004C3F90) and without case; a tree the
-/// set lacks moves nowhere.
+/// SetCombatTrees (0x006A7F30) strips a trailing .anb without case.
+/// Neither an absent ambient tree nor a missing mode changes the ordering.
 #[test]
-fn set_combat_trees_finds_trees_without_anb_or_case_0x006a8081() {
+fn combat_tree_extensions_are_case_insensitive() {
     let mut set = set_of(&["humanoid", "x", "combat_humanoid"]);
-    let a = trees("Humanoid.ANB", "COMBAT_humanoid.anb", "absent.anb");
+    let a = trees("humanoid.ANB", "combat_humanoid.anb", "absent.anb");
     set.set_combat_trees(true, &a, &["Missing.anb".into()]);
     assert_eq!(order(&set), ["combat_humanoid", "x", "humanoid"]);
     set.set_combat_trees(false, &a, &[]);
     assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid"]);
+}
+
+/// SwapTreesIfOutOfOrder (0x00A5E090) uses IndexOf (0x0051F550), whose
+/// ECString equality (0x004C0DE0) respects case. Only the extension is folded.
+#[test]
+fn combat_tree_stems_are_case_sensitive() {
+    let a = trees("Humanoid.ANB", "COMBAT_humanoid.anb", "absent.anb");
+    for (on, names) in [
+        (true, ["humanoid", "x", "combat_humanoid"]),
+        (false, ["combat_humanoid", "x", "humanoid"]),
+    ] {
+        let mut set = set_of(&names);
+        set.set_combat_trees(on, &a, &["Missing.anb".into()]);
+        assert_eq!(order(&set), names);
+    }
 }

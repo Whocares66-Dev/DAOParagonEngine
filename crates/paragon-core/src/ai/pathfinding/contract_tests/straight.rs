@@ -355,12 +355,6 @@ fn a_straight_walk_is_sampled_by_its_3d_length_along_the_ground() {
 /// 0x00A467A0]
 #[test]
 fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_no_grid() {
-    struct Cell {
-        name: &'static str,
-        kind: u8,
-        counter: bool,
-    }
-
     use crate::ai::pathfinding::area_grids::PathfinderMover;
     let (a, b) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
     let (mut w, area) = crate::test_support::world();
@@ -371,34 +365,37 @@ fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_
             "no grid, {f:?}"
         );
     }
-    #[rustfmt::skip]
-    let cells = [
-        Cell { name: "open", kind: 0, counter: false },
-        Cell { name: "kind 6", kind: STANDING, counter: false },
-        Cell { name: "kind 5", kind: GHOST, counter: false },
-        Cell { name: "a counter", kind: 0, counter: true },
-        Cell { name: "kind 7", kind: DOOR, counter: false },
-        Cell { name: "kind 8", kind: WALL, counter: false },
-    ];
-    for cell in cells {
+    // CanWalkStraight (0x00A4BB80) with the four flag pairs in EVERY_FLAG_PAIR
+    // order. Entries give class 0 then ghost, independent of the grid implementation.
+    let any = [true; 4];
+    let none = [false; 4];
+    let stamp = [false, false, true, true];
+    let counter = [false, true, false, true];
+    for (kind, counted, normal, ghost) in [
+        (0, false, any, any),
+        (STANDING, false, stamp, any),
+        (GHOST, false, any, stamp),
+        (0, true, counter, counter),
+        (DOOR, false, none, none),
+        (WALL, false, none, none),
+    ] {
         let mut g = open();
-        g.set_kind(4, 4, cell.kind);
-        if cell.counter {
+        g.set_kind(4, 4, kind);
+        if counted {
             g.add_counter(4, 4);
         }
-        crate::test_support::give_walk_grid(&mut w, asker, g.clone());
         let line = (g.centre(4, 1), g.centre(4, 8));
-        for m in [NARROW, NARROW_GHOST] {
+        crate::test_support::give_walk_grid(&mut w, asker, g);
+        for (m, expected) in [(NARROW, normal), (NARROW_GHOST, ghost)] {
             w.set_pathfinder_mover(PathfinderMover {
                 size: m.size,
                 class: m.class,
             });
-            for f in EVERY_FLAG_PAIR {
+            for (f, walks) in EVERY_FLAG_PAIR.into_iter().zip(expected) {
                 assert_eq!(
                     w.can_walk_straight(area, line.0, line.1, f.stamps_pass, f.counter_unasked),
-                    walks(&g, line, m, f),
-                    "{}, {m:?}, {f:?}",
-                    cell.name
+                    walks,
+                    "kind {kind}, counted {counted}, {m:?}, {f:?}"
                 );
             }
         }

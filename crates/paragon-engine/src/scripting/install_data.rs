@@ -134,6 +134,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         self.files.use_points(appearance)
     }
 
+    fn model_box(&self, model: &str) -> Option<[CoreVec3; 2]> {
+        self.files.model_box(model)
+    }
+
     fn prc(&self) -> Option<std::sync::Arc<paragon_core::app::add_ins::Prc>> {
         self.files.prc()
     }

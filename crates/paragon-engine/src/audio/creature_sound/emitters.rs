@@ -50,11 +50,6 @@ pub(crate) struct CreatureEmitter {
     pub(super) places: Option<(Vec3, Vec3)>,
 }
 
-/// A silent drawing can receive movement turns and reverb updates before it plays a clip.
-#[derive(Component)]
-#[component(storage = "SparseSet")]
-pub(crate) struct HeardAt(pub(super) paragon_core::math::Vec3);
-
 /// Kept by the body for sound-set lines (0x005B7704, 0x0069FF3F), even with no voices.
 #[derive(Component, Default)]
 #[component(storage = "SparseSet")]
@@ -235,7 +230,7 @@ type NoDrawing = (Without<Draws>, Without<crate::world::level::hero::Player>);
 
 /// Losing drawing eligibility discards bookkeeping only. Manager-owned sounds can play on.
 type Detached = (
-    Or<(With<CreatureEmitter>, With<HeardAt>, With<BodyReverb>)>,
+    Or<(With<CreatureEmitter>, With<BodyReverb>)>,
     Or<(With<Disabled>, Without<GlobalTransform>, NoDrawing)>,
 );
 
@@ -277,9 +272,7 @@ pub(super) fn update_sound_emitters(
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
     for entity in &detached {
-        commands
-            .entity(entity)
-            .try_remove::<(CreatureEmitter, HeardAt, BodyReverb)>();
+        commands.entity(entity).try_remove::<(CreatureEmitter, BodyReverb)>();
     }
     if let Some(install) = install {
         let data = InstallData::new(&install.0, None);

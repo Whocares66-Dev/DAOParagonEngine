@@ -376,8 +376,14 @@ mod tests {
     fn show_tutorial_0x00651780_changes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let before = format!("{:?}", w.interface());
+        let before = w.interface().tutorials.enabled;
+        let interface = format!("{:?}", w.interface());
         assert_eq!(call(&mut w, hero, SHOW_TUTORIAL, &[I(3)]), []);
-        assert_eq!(format!("{:?}", w.interface()), before);
+        let ui = w.interface();
+        assert_eq!(format!("{ui:?}"), interface);
+        assert!(ui.tutorials.entries.is_empty());
+        assert_eq!(ui.tutorials.enabled, before);
+        assert!(!ui.tutorials.paused);
+        assert!(ui.gui_shown.is_empty());
     }
 }

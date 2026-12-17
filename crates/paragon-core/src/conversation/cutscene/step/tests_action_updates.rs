@@ -369,35 +369,22 @@ fn toggle_physics(start: f32, stop: f32, on: bool) -> Action {
     x
 }
 
-/// `ActionTogglePhysics::Update` (0x007CFC90): a live update hands the action's byte (+0x28, `MOVZX` at 0x007CFC90)
-/// to `SetClothPhysics` on its actor (+0x10): the actor's switch is the action's, on or off.
+/// ActionTogglePhysics::Update (0x007CFC90) passes its switch unchanged, including at either endpoint.
 #[test]
-fn action_toggle_physics_update_0x007cfc90_a_live_update_gives_the_actor_its_switch() {
-    for on in [false, true] {
-        let actors = [actor(7, vec![toggle_physics(0.0, 2.0, on)])];
-        let (state, _) = ran(&actors, &FLAT, 1.0);
-        assert_eq!(state.cloth_physics, Some(on));
+fn cloth_physics_takes_the_switch_only_during_a_live_update() {
+    for (start, stop, on, time, expected) in [
+        (0.0, 2.0, false, 1.0, Some(false)),
+        (0.0, 2.0, true, 1.0, Some(true)),
+        (0.0, 4.0, false, 0.0, Some(false)),
+        (0.0, 4.0, false, 1.0, Some(false)),
+        (0.0, 4.0, false, 2.5, Some(false)),
+        (0.0, 4.0, false, 4.0, Some(false)),
+        (1.0, 2.0, false, 0.5, None),
+    ] {
+        let actors = [actor(7, vec![toggle_physics(start, stop, on)])];
+        let (state, _) = ran(&actors, &FLAT, time);
+        assert_eq!(state.cloth_physics, expected, "{start}..{stop} at {time}");
     }
-}
-
-/// `ActionTogglePhysics::Update` (0x007CFC90) reads neither dt nor tLocal (its five instructions read +0x28 and
-/// +0x10 alone): the switch is the same at every time of its window.
-#[test]
-fn action_toggle_physics_update_0x007cfc90_the_time_does_not_change_the_switch() {
-    let actors = [actor(7, vec![toggle_physics(0.0, 4.0, false)])];
-    for t in [0.0, 1.0, 2.5, 4.0] {
-        let (state, _) = ran(&actors, &FLAT, t);
-        assert_eq!(state.cloth_physics, Some(false), "at {t}");
-    }
-}
-
-/// `ActionTogglePhysics::Update` (0x007CFC90) runs only while its action is live: before its start the actor has no
-/// switch from the cut, and its model's cloth keeps its own.
-#[test]
-fn action_toggle_physics_update_0x007cfc90_no_switch_before_its_first_update() {
-    let actors = [actor(7, vec![toggle_physics(1.0, 2.0, false)])];
-    let (state, _) = ran(&actors, &FLAT, 0.5);
-    assert_eq!(state.cloth_physics, None);
 }
 
 /// `ActionTogglePhysics::Update` (0x007CFC90): each update writes the switch afresh, so of two updates the later
@@ -427,22 +414,16 @@ fn action_toggle_physics_update_0x007cfc90_the_switch_stands_after_its_stop() {
 /// `ActionChangeVisibility::Update` (0x007D44C0): a live update calls `Actor::SetVisible` once (CALL at 0x007D44C8)
 /// with the action's visible byte (+0x28): a hide asks false, a show true.
 #[test]
-fn change_visibility_0x007d44c0_a_live_update_calls_set_visible_with_its_byte() {
-    for visible in [false, true] {
-        let actors = [actor(7, vec![change_visibility(0.0, 2.0, visible)])];
-        let (state, _) = ran(&actors, &FLAT, 1.0);
-        assert_eq!(state.set_visible_calls, [visible]);
-    }
-}
-
-/// `ActionChangeVisibility::Update` (0x007D44C0) is called only while its action is live (`Advance` 0x007DA1E0):
-/// before its start and after its stop there is no `SetVisible` call.
-#[test]
-fn change_visibility_0x007d44c0_no_call_outside_its_window() {
-    let actors = [actor(7, vec![change_visibility(1.0, 2.0, false)])];
-    for t in [0.5, 3.0] {
+fn visibility_calls_set_visible_only_during_a_live_action() {
+    for (start, visible, t, calls) in [
+        (0.0, false, 1.0, &[false][..]),
+        (0.0, true, 1.0, &[true]),
+        (1.0, false, 0.5, &[]),
+        (1.0, false, 3.0, &[]),
+    ] {
+        let actors = [actor(7, vec![change_visibility(start, 2.0, visible)])];
         let (state, _) = ran(&actors, &FLAT, t);
-        assert!(state.set_visible_calls.is_empty(), "at {t}");
+        assert_eq!(state.set_visible_calls, calls, "{start} at {t}");
     }
 }
 

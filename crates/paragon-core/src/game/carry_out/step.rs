@@ -31,7 +31,6 @@
 //! the install.
 
 use crate::ai::move_update::PathContext;
-use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::Game;
@@ -180,8 +179,6 @@ pub trait CommandHost<N> {
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
-    /// The pause played, looping, at the commands' blend.
-    fn play_pause(&mut self, world: &mut World);
     /// The movement controller goes idle: the pause the rule [`crate::ai::movement::transition::enter_idle`] asks over
     /// the movement tree.
     fn enter_idle(&mut self, world: &mut World);
@@ -221,9 +218,6 @@ pub trait CommandHost<N> {
     fn controller_off_at(&mut self, at: f32);
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
-    /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
-    /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
-    fn pause_at_end(&mut self, world: &mut World);
     /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures'
     /// clock and the creature's milliseconds.
     fn attacking(
@@ -257,15 +251,12 @@ fn announce<N>(host: &mut dyn CommandHost<N>, line: String) {
 }
 
 /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it,
-/// [`crate::game::end_shared`]), its pause playing where it was already standing; a walker that was moving goes to
-/// state 3 and its stop clip hands back to the pause.
-pub(super) fn stand<N>(world: &mut World, host: &mut dyn CommandHost<N>) {
+/// [`crate::game::end_shared`]): a walker that was moving goes to state 3 and its stop clip hands back to the pause; one
+/// already standing plays nothing (the shared end plays no clip).
+pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
     let w = host.controller_mut();
     let driven = w.driven;
     w.stop_movement(!driven);
-    if w.motion == Motion::Idle {
-        host.play_pause(world);
-    }
 }
 
 /// The creature's command step (`CCObject::StepCommands` 0x0073D320) at its turn in the world pass, in the order the
@@ -512,13 +503,12 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
 }
 
 /// A swing or a conjure a load put back set up ([`SubAction::CountedDown`]): done once nothing is left of its length,
-/// the creature standing in its pause (no clip is played again, as the exe's: DAOLib dev/SAVES.md :98).
-fn counted_down<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
+/// no clip played again, as the exe's (DAOLib dev/SAVES.md :98).
+fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
     if left_ms > 0 {
         return Answer::GoingOn;
     }
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} completes its command"));
-    host.play_pause(cx.game.world);
     Answer::Done
 }

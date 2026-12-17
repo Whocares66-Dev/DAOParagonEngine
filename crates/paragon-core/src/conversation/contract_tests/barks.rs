@@ -530,14 +530,15 @@ fn a_clear_asked_before_a_bark_is_made_does_not_end_it() {
 }
 
 /// When a script runs ClearAmbientDialogs on a creature, the bark manager shall end the barks it owns or takes part in,
-/// each with its face fade cut; on OBJECT_INVALID every bark. [CLEARAMBIENTDIALOGS 0x006510F0: 0x0065111B, 0x0065111E;
+/// each with its face fade cut; on OBJECT_INVALID every bark. [CLEARAMBIENTDIALOGS 0x006510F0: 0x0065111B, 0x0065111E, return 1 at 0x00651136;
 /// Clear 0x006FF8E0: 0x006FF992, 0x006FF99D, 0x006FF9AD, 0x006FF9BA]
 #[test]
 fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     let (mut w, area) = crate::test_support::world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
-    call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(OBJECT_INVALID)]);
+    for target in [c, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]), [Int(1)]);
+    }
     let [one, all] = w.bark_clears().0[..] else {
         panic!("{:?}", w.bark_clears().0)
     };
@@ -573,17 +574,6 @@ fn clear_ambient_dialogs_ends_a_creatures_barks_or_all() {
     ];
     for (case, clear, others, ended) in cases {
         assert_eq!(clear.ended(&live(others), &BarkBuckets::default()), ended, "{case}");
-    }
-}
-
-/// When a script runs ClearAmbientDialogs, the command shall immediately answer 1, whatever it cleared.
-/// [CLEARAMBIENTDIALOGS 0x006510F0: StackPushInteger(1) at 0x00651136]
-#[test]
-fn clear_ambient_dialogs_answers_1() {
-    let (mut w, area) = crate::test_support::world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    for target in [c, OBJECT_INVALID] {
-        assert_eq!(call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(target)]), [Int(1)]);
     }
 }
 

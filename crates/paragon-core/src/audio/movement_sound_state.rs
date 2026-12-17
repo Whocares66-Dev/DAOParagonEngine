@@ -44,6 +44,9 @@ pub struct MovementSoundState {
     /// The ground's sound byte under it (`GetCellData` 0x00A46870's sound out parameter): the low nibble the footstep
     /// surface, the high the vegetation (`GetVegetationSoundRow` 0x006A05A0, [`vegetation_of`]).
     pub surface: u8,
+    /// The place its last position change was heard at ([`position_changed`]), none before the first: a place the
+    /// host's steps wrote without a SetPosition call is heard at the creature's next turn where it differs.
+    pub heard: Option<Vec3>,
 }
 
 /// The vegetation's rustle a creature made (`SoundManager::PlayOneShot(path, &position, false, null)`, CALL 0x006A5644
@@ -210,12 +213,14 @@ pub fn update_movement_sound_state(world: &mut World, data: &dyn Data, id: u32, 
 /// rustle at its own place (`UpdateVegetationSound` with no position, CALL 0x006B60F8). Nothing for an id naming no
 /// creature.
 ///
-/// The exe runs it at every change of the creature's place, inside the call that changes it; the host runs it in the
-/// creature's turn of the client pass, after its movement, for a place changed since it last ran.
+/// It runs inside every SetPosition of the creature (core's placement, 0x00695540 → slot +0x7C), and, for the steps a
+/// drawn walk writes into its place, in the creature's turn of the client pass where the place differs from the one
+/// last heard ([`MovementSoundState::heard`]).
 pub fn position_changed(world: &mut World, data: &dyn Data, id: u32, place: Vec3) {
     let Some(mut state) = taken(world, id) else {
         return;
     };
+    state.heard = Some(place);
     if let Some(area) = area_of(world, id) {
         state.surface = cell_sound(world, area, place).unwrap_or(0);
     }
@@ -316,34 +321,27 @@ mod tests {
     #[test]
     fn a_frames_movement_sound_draws_are_each_creatures_in_its_turn_reverb_then_rustle() {
         let (mut w, _, creatures) = grassland(2);
-        let start = *w.random();
+        // CRT seed 1 yields 41, 18467, 6334, 26500, then 19169.
+        w.random_mut().crt_srand(1);
         turns(&mut w, &creatures, FRAME, AWAY);
-        let mut stream = start;
-        let draws: Vec<u32> = (0..4).map(|_| stream.crt_rand()).collect();
         let [first, second] = [creatures[0], creatures[1]].map(|c| *w.movement_sound_state(c).unwrap());
-        let reverb = |draw: u32| {
-            let mut countdown = EmitterReverbCountdown::default();
-            countdown.update(FRAME, || draw);
-            countdown
-        };
-        let rustle = |draw: u32| {
-            let mut r = Rustle::default();
-            r.rustled(AWAY, draw);
-            r
-        };
+        assert_eq!(first.reverb.0, 0.382_000_03);
         assert_eq!(
-            first.reverb,
-            reverb(draws[0]),
-            "the first creature's reverb, the frame's first draw"
+            first.rustle,
+            Rustle {
+                last: AWAY,
+                threshold: 1.068
+            }
         );
-        assert_eq!(first.rustle, rustle(draws[1]), "its rustle, the second");
+        assert_eq!(second.reverb.0, 0.368);
         assert_eq!(
-            second.reverb,
-            reverb(draws[2]),
-            "the second creature's reverb, the third"
+            second.rustle,
+            Rustle {
+                last: AWAY,
+                threshold: 0.8
+            }
         );
-        assert_eq!(second.rustle, rustle(draws[3]), "its rustle, the fourth");
-        assert_eq!(*w.random(), stream, "four draws of the CRT stream and no other");
+        assert_eq!(w.random_mut().crt_rand(), 19169);
         let told: Vec<u32> = w.told::<VegetationSound>().iter().map(|s| s.creature).collect();
         assert_eq!(told, creatures, "each rustle told in its creature's turn");
     }
@@ -361,20 +359,19 @@ mod tests {
             animation: Some(AWAY),
             ..standing(Vec3::ZERO)
         };
-        let mut stream = *w.random();
+        w.random_mut().crt_srand(1);
         update_movement_sound_state(&mut w, &Tables, c, FRAME, host);
-        let (rustle_draw, reverb_draw) = (stream.crt_rand(), stream.crt_rand());
         let state = *w.movement_sound_state(c).unwrap();
-        let mut rustle = Rustle::default();
-        rustle.rustled(AWAY, rustle_draw);
+        // The first draw (41) belongs to vegetation, the second (18467) to reverb.
         assert_eq!(
-            state.rustle, rustle,
-            "the rustle at the animation's place, the first draw"
+            state.rustle,
+            Rustle {
+                last: AWAY,
+                threshold: 0.964
+            }
         );
-        let mut reverb = EmitterReverbCountdown::default();
-        reverb.update(FRAME, || reverb_draw);
-        assert_eq!(state.reverb, reverb, "the reverb, the second");
-        assert_eq!(*w.random(), stream);
+        assert_eq!(state.reverb.0, 0.434_000_02);
+        assert_eq!(w.random_mut().crt_rand(), 6334);
         assert_eq!(
             w.told::<VegetationSound>(),
             [VegetationSound {
@@ -405,12 +402,12 @@ mod tests {
         let (mut w, _, creatures) = grassland(1);
         let c = creatures[0];
         update_movement_sound_state(&mut w, &Tables, c, FRAME, standing(AWAY));
-        let height = crate::world::objects::get_height(&w, &Tables, c, true);
+        // No apr_base height (0x00748A40) gives 1.8 m, so the body is 0.9 m above ground.
         assert_eq!(
             w.take_told::<EmitterReverb>(),
             [EmitterReverb {
                 creature: c,
-                at: body_emitter_at(AWAY, Some(height))
+                at: Vec3::new(5.0, 5.0, 0.9)
             }]
         );
         let after = *w.random();
@@ -444,6 +441,19 @@ mod tests {
             "the controlled creature's countdown drawn all the same"
         );
         assert!(w.told::<EmitterReverb>().is_empty(), "and no preset asked of it");
+    }
+
+    /// `CCObject::SetPosition` (0x00695540) runs `OnPositionChanged` (0x006B5EF0) inside the call, and its rustle
+    /// (`UpdateVegetationSound`, CALL 0x006B60F8) hears every change: a creature moved into grass and back before its
+    /// next turn has rustled at each place.
+    #[test]
+    fn out_and_back_rustles_between_turns() {
+        let (mut w, _, creatures) = grassland(1);
+        let c = creatures[0];
+        crate::world::placement::set_position(&mut w, &Tables, c, AWAY, false);
+        crate::world::placement::set_position(&mut w, &Tables, c, Vec3::ZERO, false);
+        let heard: Vec<Vec3> = w.take_told::<VegetationSound>().iter().map(|s| s.at).collect();
+        assert_eq!(heard, [AWAY, Vec3::ZERO]);
     }
 
     /// `OnPositionChanged` (0x006B5EF0) reads the cell under the new place (0x006B6084) and rustles there (0x006B60F8):

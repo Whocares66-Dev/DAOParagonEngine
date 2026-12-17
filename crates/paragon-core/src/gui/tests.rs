@@ -517,40 +517,22 @@ fn showstartmenu_0x0066a5a0_no_argument_is_without_credits_and_pops_nothing() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
 }
 
-/// GM_PREGAME is asked for unforced and only filed (0x005DD51F): the mode is unchanged until the controller's update.
+/// ShowStartMenu (0x0066A5A0) unpauses through SetPaused(0, 0) at 0x005DD34A. Training refuses
+/// the unpause. In both cases the request waits for the controller's update (0x005DD51F).
 #[test]
-fn showstartmenu_0x0066a5a0_files_pregame_for_the_controllers_update() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Explore, true);
-    show_start_menu(&mut world, vec![int(0)], 1).unwrap();
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    world.tick(world.clock().now);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
-}
-
-/// The game is unpaused through SetPaused(0, 0) (0x005D6740, from ReturnToStartMenu at 0x005DD34A).
-#[test]
-fn showstartmenu_0x0066a5a0_unpauses_the_game() {
-    let mut world = World::default();
-    assert!(world.set_paused(true, false));
-    assert!(world.paused());
-    show_start_menu(&mut world, vec![int(1)], 1).unwrap();
-    assert!(!world.paused());
-}
-
-/// SetPaused's rule holds and the command writes no pause state of its own: with a training mode on the unpause is
-/// refused, the game stays paused and ToggleGamePause's flag is as it was, but the start menu is asked for all the
-/// same.
-#[test]
-fn showstartmenu_0x0066a5a0_a_training_mode_keeps_the_pause() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Explore, true);
-    assert!(world.set_paused(true, false));
-    world.interface_mut().training_mode = 1;
-    show_start_menu(&mut world, vec![int(0)], 1).unwrap();
-    assert!(world.paused());
-    world.tick(world.clock().now);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
+fn showstartmenu_0x0066a5a0_files_pregame_and_only_unpauses_outside_training() {
+    for (training, credits, stays_paused) in [(0, 0, false), (0, 1, false), (1, 0, true)] {
+        let mut world = World::default();
+        world.ask_and_take(GameMode::Explore, true);
+        assert!(world.set_paused(true, false));
+        world.interface_mut().training_mode = training;
+        let stack = show_start_menu(&mut world, vec![int(9), int(credits)], 1).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+        assert_eq!(world.paused(), stays_paused, "training {training}");
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
+        world.tick(world.clock().now);
+        assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
+    }
 }
 
 /// An argument that is no int fails the command (-639, 0x0066A5F2) before anything changes.
@@ -567,59 +549,32 @@ fn showstartmenu_0x0066a5a0_a_non_int_fails_with_nothing_changed() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
 }
 
-/// It pushes nothing (the return 0 at 0x0066A771 is the command's status): the script goes on, the cell below the
-/// argument untouched.
-#[test]
-fn showstartmenu_0x0066a5a0_pushes_nothing() {
-    let mut world = World::default();
-    assert_eq!(
-        show_start_menu(&mut world, vec![int(9), int(1)], 1).unwrap(),
-        [Value::Int(9)]
-    );
-}
-
 /// ToggleGamePause with the given cells pushed (one argument, as script.ldf declares it): the stack left, or the run's
 /// error.
 fn toggle_game_pause(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
     call(world, pushed, TOGGLE_GAME_PAUSE, 1)
 }
 
-/// `ScriptCommand::TOGGLEGAMEPAUSE` 0x0066A7A0: an int that is not 0 pauses the game, SetPaused(1, 0) at 0x0066A7EB,
-/// whatever its value. 0x0066A7F8: an int of 0 unpauses, SetPaused(0, 0); a game already unpaused stays so.
+/// ToggleGamePause (0x0066A7A0) sets the pause for an integer. A failed StackPopInteger
+/// (0x00A2F3C0) toggles it instead and leaves the entire stack alone. There is no return cell.
 #[test]
-fn togglegamepause_0x0066a7a0_an_int_sets_the_pause() {
+fn togglegamepause_0x0066a7a0_sets_for_an_int_and_toggles_on_a_failed_pop() {
     let mut world = World::default();
-    toggle_game_pause(&mut world, vec![int(5)]).unwrap();
-    assert!(world.paused());
-    toggle_game_pause(&mut world, vec![int(1)]).unwrap();
-    assert!(world.paused(), "an int sets, it does not toggle");
-    toggle_game_pause(&mut world, vec![int(0)]).unwrap();
-    assert!(!world.paused());
-    toggle_game_pause(&mut world, vec![int(0)]).unwrap();
-    assert!(!world.paused());
-}
-/// StackPopInteger (0x00A2F3C0) answers 0 and pops nothing for a top cell that is no int: the command does not fail but
-/// toggles the pause (SETZ at 0x0066A7C9 on the byte read at 0x0066A7C2), the cell left where it was.
-#[test]
-fn togglegamepause_0x0066a7a0_no_int_on_top_toggles_and_pops_nothing() {
-    let mut world = World::default();
-    let stack = toggle_game_pause(&mut world, vec![s("x")]).unwrap();
-    assert_eq!(stack, [Value::String(Arc::from("x"))]);
-    assert!(world.paused());
-    let stack = toggle_game_pause(&mut world, vec![Op::Const(Value::Float(1.0))]).unwrap();
-    assert_eq!(stack, [Value::Float(1.0)]);
-    assert!(!world.paused());
-}
-
-/// An empty stack fails StackPopInteger as well (JNZ at 0x0066A7B2 not taken): the pause is toggled, both ways, and the
-/// script goes on.
-#[test]
-fn togglegamepause_0x0066a7a0_an_empty_stack_toggles() {
-    let mut world = World::default();
-    assert_eq!(toggle_game_pause(&mut world, vec![]).unwrap(), []);
-    assert!(world.paused());
-    assert_eq!(toggle_game_pause(&mut world, vec![]).unwrap(), []);
-    assert!(!world.paused());
+    for (value, paused) in [(5, true), (1, true), (0, false), (0, false)] {
+        let stack = toggle_game_pause(&mut world, vec![int(9), int(value)]).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+        assert_eq!(world.paused(), paused, "value {value}");
+    }
+    for (cells, paused) in [
+        (vec![Value::String("x".into())], true),
+        (vec![Value::Float(1.0)], false),
+        (vec![], true),
+        (vec![], false),
+    ] {
+        let pushed = cells.iter().cloned().map(Op::Const).collect();
+        assert_eq!(toggle_game_pause(&mut world, pushed).unwrap(), cells);
+        assert_eq!(world.paused(), paused, "cells {cells:?}");
+    }
 }
 
 /// byPlayer is 0 on every path (0x0066A7BB, 0x0066A7E5), so a training mode refuses the unpause (SetPaused 0x005D6780):
@@ -635,21 +590,6 @@ fn togglegamepause_0x0066a7a0_a_training_mode_refuses_its_unpause() {
     assert!(world.paused());
     toggle_game_pause(&mut world, vec![s("x")]).unwrap();
     assert!(world.paused());
-}
-
-/// XOR EAX,EAX before each RET (0x0066A7D5, 0x0066A7F0, 0x0066A7FD): it pushes nothing and the script goes on, the cell
-/// below the argument untouched.
-#[test]
-fn togglegamepause_0x0066a7a0_pushes_nothing() {
-    let mut world = World::default();
-    assert_eq!(
-        toggle_game_pause(&mut world, vec![int(9), int(1)]).unwrap(),
-        [Value::Int(9)]
-    );
-    assert_eq!(
-        toggle_game_pause(&mut world, vec![int(9), int(0)]).unwrap(),
-        [Value::Int(9)]
-    );
 }
 
 /// ShowPartyPickerGUI is asked whatever the mode (inventory.md "Which modes take it"): no test of the mode; the request
@@ -725,58 +665,32 @@ fn display_portrait_message(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Va
     )
 }
 
-/// The arguments as a script pushes them for `DisplayPortraitMessage(object, text, colour)`: the colour first, so the
-/// object is on top.
-fn portrait_args(object: u32, text: &str, colour: i32) -> Vec<Op> {
-    vec![int(colour), s(text), Op::Const(Value::Object(object))]
-}
-
-/// One InvokeCallbackMessage for the movie Portraits (0xB03814) and SharedLibrary.Portrait.DisplayPortraitMessage
-/// (0xB07EE8), sent at 0x006620EF.
+/// DisplayPortraitMessage (0x00661F40) pops the object, text, then colour. Each call sends one
+/// Portraits callback (0x006620EF) with an unsigned id, signed colour and the untrimmed text.
+/// Even an invalid id is sent. Nothing is pushed onto the script stack.
 #[test]
-fn displayportraitmessage_0x00661f40_sends_one_call_to_the_portraits_movie() {
+fn displayportraitmessage_0x00661f40_sends_one_formatted_callback_per_call() {
+    use crate::gui::views::Invoke;
     let mut world = World::default();
-    display_portrait_message(&mut world, portrait_args(7, "Hi", 3)).unwrap();
-    let calls = &world.told::<crate::gui::views::Invoke>();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        (
-            calls[0].movie.as_str(),
-            calls[0].object.as_str(),
-            calls[0].method.as_str()
-        ),
-        ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
-    );
-}
-
-/// The argument is "<id> <colour> <text>": the id in decimal (0x00662052), the colour by FromLong (0x004C3700) with its
-/// sign, the text as given (0x00662099); an empty text keeps the trailing space.
-#[test]
-fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
-    let mut world = World::default();
-    display_portrait_message(&mut world, portrait_args(42, "Some  text!", -5)).unwrap();
-    display_portrait_message(&mut world, portrait_args(3, "", 16777215)).unwrap();
-    let args: Vec<_> = world
-        .told::<crate::gui::views::Invoke>()
-        .iter()
-        .map(|c| c.argument.clone())
-        .collect();
-    assert_eq!(
-        args,
-        [Some("42 -5 Some  text!".to_owned()), Some("3 16777215 ".to_owned())]
-    );
-}
-
-/// Popped object (0x00661FAA), string (0x00661FD7), int (0x00662008): the top cell is the object, the next the text,
-/// the third the colour.
-#[test]
-fn displayportraitmessage_0x00661f40_pops_object_then_text_then_colour() {
-    let mut world = World::default();
-    display_portrait_message(&mut world, vec![int(9), s("text"), Op::Const(Value::Object(5))]).unwrap();
-    assert_eq!(
-        world.told::<crate::gui::views::Invoke>()[0].argument,
-        Some("5 9 text".to_owned())
-    );
+    let mut expected = Vec::new();
+    for (id, text, colour, argument) in [
+        (7, "Hi", 3, "7 3 Hi"),
+        (42, "Some  text!", -5, "42 -5 Some  text!"),
+        (3, "", 16777215, "3 16777215 "),
+        (5, "text", 9, "5 9 text"),
+        (OBJECT_INVALID, "x", 1, "4294967295 1 x"),
+        (1, "x", 2, "1 2 x"),
+    ] {
+        let stack = display_portrait_message(&mut world, vec![int(8), int(colour), s(text), object(id)]).unwrap();
+        assert_eq!(stack, [Value::Int(8)]);
+        expected.push(Invoke {
+            movie: "portraits".into(),
+            object: "SharedLibrary.Portrait".into(),
+            method: "DisplayPortraitMessage".into(),
+            argument: Some(argument.into()),
+        });
+        assert_eq!(world.told::<Invoke>(), expected, "{argument}");
+    }
 }
 
 /// Any pop that fails answers -639 (0x00661FC6, 0x00661FF3): the script fails and no call is sent.
@@ -795,58 +709,38 @@ fn displayportraitmessage_0x00661f40_a_failed_pop_fails_and_sends_nothing() {
     }
 }
 
-/// The object is never looked up: an id naming no object, OBJECT_INVALID included, is sent as its number.
-#[test]
-fn displayportraitmessage_0x00661f40_sends_an_id_that_names_no_object() {
-    let mut world = World::default();
-    display_portrait_message(&mut world, portrait_args(OBJECT_INVALID, "x", 1)).unwrap();
-    assert_eq!(
-        world.told::<crate::gui::views::Invoke>()[0].argument,
-        Some(format!("{OBJECT_INVALID} 1 x"))
-    );
-}
-
-/// A success answers 0 (0x00662151) and pushes nothing: the cells under the arguments stay.
-#[test]
-fn displayportraitmessage_0x00661f40_pushes_nothing() {
-    let mut world = World::default();
-    let mut pushed = vec![int(8)];
-    pushed.extend(portrait_args(1, "x", 2));
-    assert_eq!(display_portrait_message(&mut world, pushed).unwrap(), [Value::Int(8)]);
-}
-
 /// ShowDeathScreen (`ScriptCommand::SHOWDEATHSCREEN` 0x00660D60) over the given cells: the stack left, or the run's
 /// error.
 fn show_death_screen(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
     call(world, pushed, SHOW_DEATH_SCREEN, 1)
 }
 
-/// CapturedOnDeath is `bCaptured == 1` (CMP / SETZ at 0x00660D85): 1 alone sets it; 2, -1 and 0 clear it, an earlier
-/// TRUE included.
+/// ShowDeathScreen (0x00660D60) passes exactly bCaptured == 1 to ForScript_ShowDeathScreen
+/// (0x0062EBA0). This replaces the flag, preserves the hint and files GM_DEAD unforced at
+/// 0x00660DB1. No switch or stack push occurs inside the command.
 #[test]
-fn showdeathscreen_0x00660d60_captured_is_exactly_one() {
+fn showdeathscreen_0x00660d60_replaces_the_flag_and_files_dead_unforced() {
     let mut world = World::default();
-    show_death_screen(&mut world, vec![int(1)]).unwrap();
-    assert!(world.interface().captured_on_death);
-    for v in [2, -1, 0] {
-        world.interface_mut().captured_on_death = true;
-        show_death_screen(&mut world, vec![int(v)]).unwrap();
-        assert!(!world.interface().captured_on_death, "bCaptured {v}");
-    }
-}
-
-/// SetGameMode(2, 0, 0) at 0x00660DB1, whatever the int: GM_DEAD, a base mode, filed in the base slot unforced
-/// (0x006414A0), the mode itself not yet changed.
-#[test]
-fn showdeathscreen_0x00660d60_files_the_dead_mode_unforced() {
-    for v in [1, 0, 5] {
-        let mut world = World::default();
-        show_death_screen(&mut world, vec![int(v)]).unwrap();
+    world.interface_mut().death_hint = Some(7);
+    for (value, captured) in [
+        (1, true),
+        (0, false),
+        (1, true),
+        (2, false),
+        (1, true),
+        (-1, false),
+        (1, true),
+        (5, false),
+    ] {
+        world.set_game_mode(GameMode::Explore, true);
+        let stack = show_death_screen(&mut world, vec![int(9), int(value)]).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+        assert_eq!(world.interface().captured_on_death, captured, "bCaptured {value}");
+        assert_eq!(world.interface().death_hint, Some(7));
         let ui = world.game_mode_controller();
         assert_eq!(
             (ui.base_request_mode(), ui.base_request_force()),
-            (GameMode::Dead, false),
-            "bCaptured {v}"
+            (GameMode::Dead, false)
         );
         assert_eq!(ui.mode(), GameMode::Explore);
     }
@@ -868,25 +762,6 @@ fn showdeathscreen_0x00660d60_a_failed_pop_fails_and_changes_nothing() {
     }
 }
 
-/// ForScript_ShowDeathScreen (0x0062EBA0) gives the party's CapturedOnDeath (party+0x1D0, its setter at slot +0x54) the
-/// flag it is passed: TRUE sets it from false. The setter stores the flag, it does not OR into it: FALSE after TRUE
-/// clears it, and TRUE after FALSE sets it again. It writes CapturedOnDeath alone: the death hint SetDeathHint left
-/// stays as it was. A success answers 0 (0x00660DB6) and pushes nothing: the cells under the argument stay.
-#[test]
-fn forscript_showdeathscreen_0x0062eba0_stores_the_flag_alone_and_pushes_nothing() {
-    let mut world = World::default();
-    world.interface_mut().captured_on_death = false;
-    show_death_screen(&mut world, vec![int(1)]).unwrap();
-    assert!(world.interface().captured_on_death);
-    show_death_screen(&mut world, vec![int(0)]).unwrap();
-    assert!(!world.interface().captured_on_death);
-    show_death_screen(&mut world, vec![int(1)]).unwrap();
-    assert!(world.interface().captured_on_death);
-    world.interface_mut().death_hint = Some(7);
-    let stack = show_death_screen(&mut world, vec![int(9), int(1)]).unwrap();
-    assert_eq!(stack, [Value::Int(9)]);
-    assert_eq!(world.interface().death_hint, Some(7));
-}
 /// 0x006CB740 refuses the save with a switch to loading queued (an area transition asked for, not begun) and in the
 /// loading mode's state 2 (a saved game's load) or 3 (saving): no autosave is asked for.
 #[test]
@@ -986,11 +861,6 @@ fn set_camera_zoom(pushed: Vec<Op>) -> (Result<Vec<Value>, String>, Option<f32>)
     (outcome, world.interface().camera_zoom)
 }
 
-/// The pending zoom SETCAMERAZOOM stores for the float `z`.
-fn camera_zoom_of(z: f32) -> Option<f32> {
-    set_camera_zoom(vec![Op::Const(Value::Float(z))]).1
-}
-
 /// A float strictly between 0 and 1 is stored as z + z - 1.0 (0x006667E1..0x006667EC) in the controller's +0x50.
 /// A float at or below 0 takes the `TEST AH,0x41` jump at 0x006667CC and stores 0 + 0 - 1; the test is also true for an
 /// unordered compare, so a NaN stores -1 too. A float at or above 1 takes the jump at 0x006667DB and stores
@@ -1010,7 +880,9 @@ fn setcamerazoom_0x00666790_stores_the_zoom_as_2z_minus_1_clamped() {
         (3.0, 1.0),
         (f32::INFINITY, 1.0),
     ] {
-        assert_eq!(camera_zoom_of(z), Some(stored), "zoom {z}");
+        let (outcome, zoom) = set_camera_zoom(vec![int(9), float(z)]);
+        assert_eq!(outcome.unwrap(), [Value::Int(9)]);
+        assert_eq!(zoom, Some(stored), "zoom {z}");
     }
 }
 /// A top cell that is no float, or an empty stack, fails StackPopFloat (0x00A2F410): -639 (0x006667A4), the script
@@ -1024,17 +896,8 @@ fn setcamerazoom_0x00666790_a_failed_pop_fails_and_stores_nothing() {
     }
 }
 
-/// After its pop the command pushes nothing and answers 0 (0x00666806): the cell under the float stays alone and the
-/// script goes on.
 #[test]
-fn setcamerazoom_0x00666790_pushes_nothing() {
-    let (outcome, zoom) = set_camera_zoom(vec![int(9), Op::Const(Value::Float(0.75))]);
-    assert_eq!(outcome.unwrap(), [Value::Int(9)]);
-    assert_eq!(zoom, Some(0.5));
-}
-
-#[test]
-fn setters_and_their_getters_agree() {
+fn script_reads_the_old_mode_and_the_updated_party_state_in_the_same_run() {
     let mut world = World::default();
     let hero = world.hero();
     let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), Vec3::ZERO);
@@ -1057,8 +920,8 @@ fn setters_and_their_getters_agree() {
             int(1),
             action(SET_GAME_MODE, 1),
             action(GET_GAME_MODE, 0),
-            // SetCanLevelUp(hero, TRUE); GetCanLevelUp(hero).
-            int(1),
+            // FALSE cannot override the unspent point (UpdateCanLevelUp 0x006ACA10).
+            int(0),
             Op::Const(Value::Object(hero)),
             action(SET_CAN_LEVEL_UP, 2),
             Op::Const(Value::Object(hero)),
@@ -1349,15 +1212,7 @@ fn slides(name: &str) -> Value {
     Value::Resource(Arc::from(name))
 }
 
-/// A party's max level as `CCParty::CCParty` (0x0063B76E-0x0063B801) works it out and GetMaxLevel answers it: the rows
-/// of the experience table (0xA4) are walked from index 0 while each XP cell is read and at most the properties table's
-/// (0x62) row 19 Max; the last index passed is the answer. `xp` gives each row's XP (none: the cell unread), `cap` the
-/// Max cell.
-fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
-    max_level_after(xp, cap, vec![action(GET_MAX_LEVEL, 0)])
-}
-
-/// The ops run (then `Retn`) over the same tables as [`max_level`]: the stack left.
+/// Run GetMaxLevel (0x00662F00) with the given experience rows and properties cap.
 fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op>) -> Vec<Value> {
     // Row ids are the indices plus 10, so an index is not taken for an id.
     let ids: Vec<i32> = (10..10 + xp.len() as i32).collect();
@@ -1380,19 +1235,23 @@ fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op
     machine.stack().to_vec()
 }
 
-/// 0x0063B7C3-0x0063B801: the last row index whose XP is at most the cap; the walk stops at the first row above it
-/// (`JG` at 0x0063B7F2) or whose cell is unread (`JZ` at 0x0063B7DD), so a later row under the cap is not reached.
+/// CCParty (0x0063A3C0) starts at level zero. The XP walk (0x0063B7C3..0x0063B801) stops
+/// at the first missing cell or value above the integer cap and keeps the last passing index.
 #[test]
-fn ccparty_0x0063a3c0_max_level_is_the_last_row_index_under_the_cap() {
-    assert_eq!(
-        max_level(&[Some(0), Some(100), Some(300), Some(400)], Some(300.0)),
-        [Value::Int(2)]
-    );
-    assert_eq!(
-        max_level(&[Some(0), Some(100), Some(500), Some(200)], Some(300.0)),
-        [Value::Int(1)]
-    );
-    assert_eq!(max_level(&[Some(0), None, Some(200)], Some(300.0)), [Value::Int(0)]);
+fn ccparty_0x0063a3c0_max_level_stops_at_the_first_unread_or_over_cap_row() {
+    let cases: &[(&[Option<i32>], Option<f32>, i32)] = &[
+        (&[Some(0), Some(100), Some(300), Some(400)], Some(300.0), 2),
+        (&[Some(0), Some(100), Some(500), Some(200)], Some(300.0), 1),
+        (&[Some(0), None, Some(200)], Some(300.0), 0),
+        (&[Some(0), Some(100)], None, 0),
+        (&[Some(500), Some(600)], Some(300.0), 0),
+        (&[], Some(300.0), 0),
+        (&[Some(0), Some(300), Some(301)], Some(300.9), 1),
+    ];
+    for &(xp, cap, expected) in cases {
+        let stack = max_level_after(xp, cap, vec![action(GET_MAX_LEVEL, 0)]);
+        assert_eq!(stack, [Value::Int(expected)], "xp {xp:?}, cap {cap:?}");
+    }
 }
 
 /// `ScriptCommand::GETMAXLEVEL` 0x00662F00 pops nothing and pushes one int (StackPushInteger at 0x00662F1F) over the
@@ -1413,21 +1272,6 @@ fn getmaxlevel_0x00662f00_answers_the_same_level_each_call() {
     let call = || action(GET_MAX_LEVEL, 0);
     let stack = max_level_after(&[Some(0), Some(100), Some(200)], Some(250.0), vec![call(), call()]);
     assert_eq!(stack, [Value::Int(2), Value::Int(2)]);
-}
-
-/// The max level stays the constructor's 0 (+0xC4 at 0x0063A4D8) where the Max cell is unread (`JZ` at 0x0063B7AD) or
-/// the first row is already above the cap.
-#[test]
-fn ccparty_0x0063a3c0_max_level_is_0_without_a_cap_or_a_row_under_it() {
-    assert_eq!(max_level(&[Some(0), Some(100)], None), [Value::Int(0)]);
-    assert_eq!(max_level(&[Some(500), Some(600)], Some(300.0)), [Value::Int(0)]);
-    // No rows (`JLE` at 0x0063B7C1).
-    assert_eq!(max_level(&[], Some(300.0)), [Value::Int(0)]);
-    // The cap is truncated to an int (`_ftol2_sse` at 0x0063B7E6): 300.9 passes 300 and stops at 301.
-    assert_eq!(
-        max_level(&[Some(0), Some(300), Some(301)], Some(300.9)),
-        [Value::Int(1)]
-    );
 }
 
 fn float(x: f32) -> Op {
@@ -1502,13 +1346,15 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
 fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
-    for _ in 0..2 {
+    for first in [true, false] {
         world.ask_and_take(GameMode::Dialog, true);
         world
             .conversation_state_mut()
             .keep_out
             .around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
-        world.conversation_state_mut().keep_out.kept.insert(9);
+        if first {
+            world.conversation_state_mut().keep_out.kept.insert(9);
+        }
         world.leave_dialogue();
         assert_eq!(world.take_released_walkers(), [9]);
     }

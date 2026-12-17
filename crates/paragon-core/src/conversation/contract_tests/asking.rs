@@ -257,7 +257,7 @@ fn refused_starts() -> Vec<(&'static str, ConversationFile)> {
 /// If the take finds no start line to show, then the dialogue mode shall immediately refuse the request, with no switch
 /// and no event 60. [AcceptData 0x0068FDA0: 0x0068FE22; TakeRequest 0x00640C60: 0x00640DDC; Start 0x007F2210]
 #[test]
-fn a_take_with_no_start_line_enters_no_mode() {
+fn a_refused_start_neither_enters_dialogue_nor_runs_the_end_action() {
     for (case, conversation) in refused_starts() {
         let mut s = Stage::new(conversation);
         s.book.fails.insert("missing");
@@ -267,17 +267,7 @@ fn a_take_with_no_start_line_enters_no_mode() {
         assert_eq!(s.game_mode(), GameMode::Explore, "{case}");
         assert!(!s.mode.is_playing(), "{case}");
         assert!(!mode_changed(&mut s), "{case}: no event 60");
-    }
-}
 
-/// If the take finds no start line to show, then the conversation shall never run its end action: it is not deleted.
-/// [AcceptData 0x0068FDA0: 0x0068FE22 clears its pointer; TakeRequest 0x00640C60: 0x00640DDC frees only the parcel]
-#[test]
-fn a_take_with_no_start_line_never_runs_the_end_action() {
-    for (case, conversation) in refused_starts() {
-        let mut s = Stage::new(conversation);
-        s.book.fails.insert("missing");
-        s.begin();
         for _ in 0..3 {
             s.update(1.0);
         }

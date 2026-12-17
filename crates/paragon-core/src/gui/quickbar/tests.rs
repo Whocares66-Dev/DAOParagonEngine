@@ -52,53 +52,32 @@ fn has_quickslot_for_0x0062aca0_looks_in_the_current_bar_only() {
     assert!(bar.has_quickslot_for(9, "gen_im_potion"));
 }
 
-/// 0x0062ACB7: a current bar with no slots answers false, for any ability and tag.
+/// HasQuickslotFor (0x0062ACA0) needs the requested ability. An empty
+/// query tag accepts either kind of slot, otherwise the entire tag must match.
 #[test]
-fn has_quickslot_for_0x0062aca0_an_empty_bar_has_none() {
-    let bar = Quickbar::default();
-    assert!(!bar.has_quickslot_for(7, ""));
-    assert!(!bar.has_quickslot_for(7, "gen_im_potion"));
-    assert!(!bar.has_quickslot_for(0, ""));
-}
-
-/// 0x0062AD0C: only a slot of the ability asked for counts, whatever its tag.
-#[test]
-fn has_quickslot_for_0x0062aca0_a_slot_of_another_ability_does_not_count() {
-    let mut bar = Quickbar::default();
-    bar.slots.insert((0, 0), QuickSlot::ability(8));
-    bar.slots.insert((0, 1), tagged(8, "gen_im_potion"));
-    assert!(!bar.has_quickslot_for(7, ""));
-    assert!(
-        !bar.has_quickslot_for(7, "gen_im_potion"),
-        "the same tag on another ability's slot"
-    );
-    assert!(bar.has_quickslot_for(8, "gen_im_potion"));
-}
-
-/// 0x0062AD14/0x0062AD18: an empty tag matches a slot of the ability whatever tag the slot holds, an item's or
-/// none.
-#[test]
-fn has_quickslot_for_0x0062aca0_an_empty_tag_matches_any_slot_of_the_ability() {
-    let mut bar = Quickbar::default();
-    bar.slots.insert((0, 3), tagged(7, "gen_im_potion"));
-    assert!(bar.has_quickslot_for(7, ""), "an item's slot");
-    let mut bar = Quickbar::default();
-    bar.slots.insert((0, 3), QuickSlot::ability(7));
-    assert!(bar.has_quickslot_for(7, ""), "a slot of no item");
-}
-
-/// `std::operator==` 0x004C0DE0 (0x0062AD22): a given tag matches only a slot whose tag is the same, character for
-/// character with case; a slot of no item does not match a given tag.
-#[test]
-fn has_quickslot_for_0x0062aca0_a_given_tag_must_equal_the_slots_exactly() {
-    let mut bar = Quickbar::default();
-    bar.slots.insert((0, 3), tagged(7, "gen_im_potion"));
-    bar.slots.insert((0, 4), QuickSlot::ability(7));
-    assert!(bar.has_quickslot_for(7, "gen_im_potion"));
-    assert!(!bar.has_quickslot_for(7, "GEN_IM_POTION"), "case counts");
-    assert!(!bar.has_quickslot_for(7, "gen_im_other"), "another item's tag");
-    assert!(!bar.has_quickslot_for(7, "gen_im_potio"), "a prefix is not equal");
-    assert!(!bar.has_quickslot_for(7, "gen_im_potion2"), "a longer tag is not equal");
+fn quickslot_lookup_by_ability_and_tag() {
+    let potion = "gen_im_potion";
+    for (slots, ability, tag, found) in [
+        (&[][..], 7, "", false),
+        (&[], 7, potion, false),
+        (&[], 0, "", false),
+        (&["", potion], 7, "", false),
+        (&["", potion], 7, potion, false),
+        (&["", potion], 8, potion, true),
+        (&[potion], 8, "", true),
+        (&[""], 8, "", true),
+        (&[potion, ""], 8, potion, true),
+        (&[potion, ""], 8, "GEN_IM_POTION", false),
+        (&[potion, ""], 8, "gen_im_other", false),
+        (&[potion, ""], 8, "gen_im_potio", false),
+        (&[potion, ""], 8, "gen_im_potion2", false),
+    ] {
+        let mut bar = Quickbar::default();
+        for (index, item) in slots.iter().enumerate() {
+            bar.slots.insert((0, index as i32), tagged(8, item));
+        }
+        assert_eq!(bar.has_quickslot_for(ability, tag), found, "{slots:?} {ability} {tag}");
+    }
 }
 
 /// 0x0062AD36..0x0062AD5C: every slot of the current bar is tried, so a match among many non-matching slots, in any
@@ -958,9 +937,7 @@ fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_wha
         let mut r = Rig::new();
         let hero = r.hero;
         let id = if case == "an id no object has" {
-            let gone = 0x7FFF_FFF0;
-            assert!(r.w.get(gone).is_none(), "fixture: no object of that id");
-            gone
+            0x7FFF_FFF0
         } else {
             let area = r.w.place(hero).unwrap().area;
             r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)

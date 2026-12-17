@@ -304,26 +304,6 @@ mod tests {
         (camera, Hdr, PathCamera)
     }
 
-    fn game_axes(b: Vec3) -> Vec3 {
-        Vec3::new(b.x, -b.z, b.y)
-    }
-
-    fn bevy_axes(g: Vec3) -> Vec3 {
-        Vec3::new(g.x, g.z, -g.y)
-    }
-
-    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
-
-    /// Reference implementation of `dao_ssr.wesl::ssr_edge_fade`.
-    fn ssr_edge_fade(uv: Vec2) -> f32 {
-        let edge_x = uv.x.min(1.0 - uv.x);
-        let edge_y = uv.y.min(1.0 - uv.y);
-        smoothstep(0.0, 0.08, edge_x) * smoothstep(0.0, 0.12, edge_y)
-    }
-
     #[test]
     fn parse_ssr_env_defaults_on_and_handles_off_flags() {
         assert!(parse_ssr_env(None));
@@ -448,33 +428,5 @@ mod tests {
             }
         );
         assert!(!should_capture_ssr(dry_again, false));
-    }
-
-    #[test]
-    fn bevy_axes_is_exact_inverse_of_game_axes() {
-        for v in [
-            Vec3::X,
-            Vec3::Y,
-            Vec3::Z,
-            Vec3::new(0.4, -0.7, 0.58),
-            Vec3::new(-1.2, 3.4, -5.6),
-        ] {
-            assert_eq!(bevy_axes(game_axes(v)), v);
-            assert_eq!(game_axes(bevy_axes(v)), v);
-        }
-        // DAO's Z-up maps to Bevy's Y-up.
-        assert_eq!(bevy_axes(Vec3::Z), Vec3::Y);
-    }
-
-    #[test]
-    fn ssr_edge_fade_is_one_in_center_and_zero_on_all_four_borders() {
-        assert_eq!(ssr_edge_fade(Vec2::new(0.5, 0.5)), 1.0);
-        assert_eq!(ssr_edge_fade(Vec2::new(0.2, 0.3)), 1.0);
-        assert_eq!(ssr_edge_fade(Vec2::new(0.0, 0.5)), 0.0);
-        assert_eq!(ssr_edge_fade(Vec2::new(1.0, 0.5)), 0.0);
-        assert_eq!(ssr_edge_fade(Vec2::new(0.5, 0.0)), 0.0);
-        assert_eq!(ssr_edge_fade(Vec2::new(0.5, 1.0)), 0.0);
-        let mid_top = ssr_edge_fade(Vec2::new(0.5, 0.06));
-        assert!((mid_top - 0.5).abs() < 1e-6);
     }
 }

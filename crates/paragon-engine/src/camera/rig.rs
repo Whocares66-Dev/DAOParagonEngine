@@ -276,12 +276,9 @@ mod tests {
 
     #[test]
     fn line_driver_restores_free_camera() {
-        check_line_driver(false);
-    }
-
-    #[test]
-    fn line_driver_restores_free_camera_after_cut() {
-        check_line_driver(true);
+        for through_cut in [false, true] {
+            check_line_driver(through_cut);
+        }
     }
 
     fn check_line_driver(through_cut: bool) {

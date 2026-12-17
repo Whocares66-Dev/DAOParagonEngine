@@ -197,12 +197,43 @@ mod tests {
     use paragon_core::rendering::emitter::fill::{Corner, Quad};
 
     #[test]
-    fn particle_vertex_colour_decodes_rgb_and_preserves_alpha() {
-        let authored = Vec4::new(0.04045, 0.5, 1.5, 0.35);
-        let linear = srgb_to_linear_rgba(authored);
-        let expected = crate::render::frame_space::srgb_to_linear_rgb(authored.truncate()).extend(0.35);
-        assert!(linear.abs_diff_eq(expected, 5e-7));
-        assert_eq!(linear.w, authored.w);
+    fn written_particle_vertices_decode_signed_hdr_rgb_and_keep_alpha_bits() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = one_quad_mesh(&mut meshes);
+        for (authored, expected) in [
+            (
+                [0.04045, 0.5, 1.5, 0.35],
+                Vec3::new(0.000_861_431_5, 0.217_637_64, 2.440_061_6),
+            ),
+            (
+                [-0.25, 0.5, 2.0, -0.0],
+                Vec3::new(-0.047_366_142, 0.217_637_64, 4.594_793_3),
+            ),
+        ] {
+            let mut quad = quad_at(Vec3::ZERO);
+            for corner in &mut quad.corners {
+                corner.colour = authored;
+            }
+            write_quads(
+                &mesh,
+                vec![quad],
+                &mut meshes,
+                &mut VertexWrites::default(),
+                &mut QuadScratch::default(),
+            )
+            .unwrap();
+            let Some(VertexAttributeValues::Float32x4(colours)) =
+                meshes.get(&mesh).unwrap().attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing particle colours");
+            };
+            assert_eq!(colours.len(), CORNERS);
+            for &colour in colours {
+                let actual = Vec4::from_array(colour);
+                assert!(actual.truncate().abs_diff_eq(expected, 5e-7), "{actual:?}");
+                assert_eq!(actual.w.to_bits(), authored[3].to_bits());
+            }
+        }
     }
 
     /// A quad of half-size 1 about `at`, flat in x and y, white.
@@ -225,12 +256,8 @@ mod tests {
         }
     }
 
-    /// An emitter's mesh as it is made (start.rs `empty_mesh`: one quad) and written frame after frame with `counts`
-    /// quads: whether each frame's write was made in place, and the mesh's positions, colours and indices after the
-    /// last.
-    fn frames_of(counts: &[usize]) -> (Vec<bool>, Vec<[f32; 3]>, Vec<[f32; 4]>, Vec<u32>) {
-        let mut meshes = Assets::<Mesh>::default();
-        let mesh = meshes.add(
+    fn one_quad_mesh(meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
+        meshes.add(
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![UNUSED_POSITION; 4])
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![UNUSED_UV; 4])
@@ -240,7 +267,15 @@ mod tests {
                 .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![UNUSED_TANGENT; 4])
                 .with_inserted_attribute(ATTRIBUTE_VFX_BINORMAL, vec![UNUSED_BINORMAL; 4])
                 .with_inserted_indices(Indices::U32(quad_indices(1))),
-        );
+        )
+    }
+
+    /// An emitter's mesh as it is made (start.rs `empty_mesh`: one quad) and written frame after frame with `counts`
+    /// quads: whether each frame's write was made in place, and the mesh's positions, colours and indices after the
+    /// last.
+    fn frames_of(counts: &[usize]) -> (Vec<bool>, Vec<[f32; 3]>, Vec<[f32; 4]>, Vec<u32>) {
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = one_quad_mesh(&mut meshes);
         let mut in_place = Vec::new();
         let mut scratch = QuadScratch::default();
         for (i, &count) in counts.iter().enumerate() {

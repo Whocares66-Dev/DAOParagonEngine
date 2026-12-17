@@ -21,50 +21,26 @@ fn pass(s: &mut AiSlice, l: &[Vec<u32>; LEVELS], cost: impl Fn(u32) -> i64, load
     ran
 }
 
-const STALE_CURSOR: usize = 4;
-/// Fixture: the creature ids of a level's list.
-const FIXTURE_IDS: [u32; 3] = [10, 11, 12];
-
-/// `LevelList::NextObject` (0x0064AC10): a list with no entries (0x0064AC19, 0x0064AC23) gives none and its cursor
-/// (+0x10) stays where it was.
+/// AIMaster::LevelList::NextObject (0x0064AC10) advances before looking up
+/// an object, even on a miss. Only an empty list leaves the cursor unchanged.
 #[test]
-fn level_list_next_object_gives_none_for_an_empty_list_and_keeps_the_cursor() {
-    let mut s = AiSlice::default();
-    s.cursors[2] = 1;
-    assert_eq!(s.next_object(2, &[], &|_| true), None);
-    assert_eq!(s.cursors[2], 1, "the cursor is not moved");
-}
-
-/// `LevelList::NextObject` (0x0064AC10): the cursor steps first, then is read (0x0064AC25), so from a fresh cursor
-/// of 0 the calls give the second entry, the third, then wrap to the first (the JL at 0x0064AC2C), round-robin.
-#[test]
-fn level_list_next_object_steps_through_the_list_in_order_and_wraps() {
-    let mut s = AiSlice::default();
-    let got: Vec<Option<u32>> = (0..4).map(|_| s.next_object(1, &FIXTURE_IDS, &|_| true)).collect();
-    let [a, b, c] = FIXTURE_IDS;
-    assert_eq!(got, [Some(b), Some(c), Some(a), Some(b)]);
-    assert_eq!(s.cursors[0], 0, "another level's cursor is its own");
-}
-
-/// `LevelList::NextObject` (0x0064AC10): a cursor at or past the length goes back to 0, by a compare (0x0064AC2C),
-/// not a remainder: a cursor of 4 on a list of 3 gives the first entry, not the second (4 % 3 = 1).
-#[test]
-fn level_list_next_object_restarts_at_the_first_when_the_cursor_is_past_the_length() {
-    let mut s = AiSlice::default();
-    s.cursors[1] = STALE_CURSOR;
-    assert_eq!(s.next_object(1, &FIXTURE_IDS, &|_| true), Some(FIXTURE_IDS[0]));
-    assert_eq!(s.next_object(1, &FIXTURE_IDS, &|_| true), Some(FIXTURE_IDS[1]));
-}
-
-/// `LevelList::NextObject` (0x0064AC10): an id without an object (`GetGameObjectById` null, 0x0064AC5D) gives none,
-/// but the cursor has stepped onto it, so the next call goes on from the entry after it.
-#[test]
-fn level_list_next_object_ends_the_pass_for_an_id_without_an_object() {
-    let mut s = AiSlice::default();
-    let exists = |id: u32| id != FIXTURE_IDS[1];
-    assert_eq!(s.next_object(1, &FIXTURE_IDS, &exists), None);
-    assert_eq!(s.cursors[1], 1, "the cursor has stepped on");
-    assert_eq!(s.next_object(1, &FIXTURE_IDS, &exists), Some(FIXTURE_IDS[2]));
+fn next_object_advances_each_level_independently_and_wraps_on_shrink() {
+    let ids = [10, 11, 12];
+    for (start, first_list, missing, expected) in [
+        (0, &ids[..], None, [Some(11), Some(12), Some(10), Some(11)]),
+        (1, &[], None, [None, Some(12), Some(10), Some(11)]),
+        (4, &ids, None, [Some(10), Some(11), Some(12), Some(10)]),
+        (0, &ids, Some(11), [None, Some(12), Some(10), None]),
+    ] {
+        let mut s = AiSlice::default();
+        s.cursors[1] = start;
+        let got = [first_list, &ids, &ids, &ids].map(|list| s.next_object(1, list, &|id| Some(id) != missing));
+        assert_eq!(
+            got, expected,
+            "start {start}, first {first_list:?}, missing {missing:?}"
+        );
+        assert_eq!(s.next_object(0, &ids, &|_| true), Some(11));
+    }
 }
 
 /// One frame of `World_Update`'s walk (0x0064B010): how many of a level's creatures (ids under 100) run, given lone
@@ -127,6 +103,8 @@ fn world_update_0x0064b010_runs_a_level_within_its_budget_less_the_carry() {
             false,
             9,
         ),
+        // Exactly 192 us is still in budget at 0x0064B010.
+        case("the budget is inclusive", 1, 9, 96, &[], false, 3),
         case("loading updates each once", 1, 9, 50, &[], true, 9),
         // Level 4 costs 3500: 500 over its 3000, so level 1's 192 is cut to 0 and only its first updates.
         case("an overrun cuts the levels after it", 1, 9, 50, &[(4, 3500)], false, 1),
@@ -170,7 +148,7 @@ fn world_update_0x0064b010_runs_a_level_within_its_budget_less_the_carry() {
             1,
             9,
             50,
-            &[(4, LEVEL_BUDGET_US[4] + 100), (3, LEVEL_BUDGET_US[3] - 50)],
+            &[(4, 3100), (3, 1150)],
             false,
             2,
         ),
@@ -196,43 +174,34 @@ fn world_update_0x0064b010_runs_a_level_within_its_budget_less_the_carry() {
     }
 }
 
-/// A list within the budget (three at 50 us in level 1's 192) runs whole every frame, the cursor carried from one
-/// frame to the next: each creature once a frame, four frames running.
+/// AIMaster::UpdateObjects (0x0064B010) stops at the repeated first object
+/// or when the elapsed time exceeds the level budget. The cursor persists.
 #[test]
-fn a_short_list_updates_every_frame() {
-    let mut s = AiSlice::default();
-    let l = lists(1, 3);
-    for _ in 0..4 {
-        let mut ran = pass(&mut s, &l, |_| 50, false);
-        ran.sort_unstable();
-        assert_eq!(ran, vec![1, 2, 3]);
-    }
-}
-
-#[test]
-fn a_long_list_is_served_round_robin_within_the_budget() {
-    let mut s = AiSlice::default();
-    let l = lists(1, 9);
-    // 192 us at 50 each: the clock reads 0, 50, 100, 150 (within) before the first four and 200 (over) before the
-    // fifth. Every creature comes round in 9 frames' 36 updates: each 4 times, none starved.
-    let mut seen = [0; 10];
-    for _ in 0..9 {
-        let ran = pass(&mut s, &l, |_| 50, false);
-        assert_eq!(ran.len(), 4, "{ran:?}");
-        for o in ran {
-            seen[o as usize] += 1;
+fn level_one_resumes_the_round_robin_after_each_frame() {
+    for (count, cost, expected) in [
+        (3, 50, &[&[2, 3, 1][..], &[3, 1, 2], &[1, 2, 3], &[2, 3, 1]][..]),
+        (9, 100, &[&[2, 3], &[4, 5]]),
+        // At 50 us each, four run per frame. In nine frames each runs four times.
+        (
+            9,
+            50,
+            &[
+                &[2, 3, 4, 5],
+                &[6, 7, 8, 9],
+                &[1, 2, 3, 4],
+                &[5, 6, 7, 8],
+                &[9, 1, 2, 3],
+                &[4, 5, 6, 7],
+                &[8, 9, 1, 2],
+                &[3, 4, 5, 6],
+                &[7, 8, 9, 1],
+            ],
+        ),
+    ] {
+        let mut s = AiSlice::default();
+        let l = lists(1, count);
+        for &order in expected {
+            assert_eq!(pass(&mut s, &l, |_| cost, false), order, "{count} at {cost} us");
         }
     }
-    assert!(seen[1..].iter().all(|n| *n == 4), "{seen:?}");
-}
-
-#[test]
-fn the_cursor_keeps_its_place_between_frames() {
-    let mut s = AiSlice::default();
-    let l = lists(1, 9);
-    let first = pass(&mut s, &l, |_| 100, false);
-    let second = pass(&mut s, &l, |_| 100, false);
-    assert_eq!(first.len(), 2);
-    assert_eq!(second.len(), 2);
-    assert!(first.iter().all(|o| !second.contains(o)));
 }

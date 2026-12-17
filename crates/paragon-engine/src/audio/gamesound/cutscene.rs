@@ -19,9 +19,14 @@ pub(super) fn cutscene_sounds(
     let _phase = paragon_assets::profile::phase("sys gamesound::cutscene_sounds");
     kept.0.retain(|_, ids| ids.iter().any(|&v| mixer.alive(v)));
     if let Some(playing) = &cutscenes.playing {
+        // `FlushTransformToInstances` (0x005B7710): the actor's emitter's place and facing.
         for (&(actor, _), ids) in &kept.0 {
+            let facing = playing.emitter_facing(actor);
             for &v in ids {
                 mixer.set_at(v, playing.emitter_position(actor));
+                if let Some(facing) = facing {
+                    mixer.set_orientation(v, facing);
+                }
             }
         }
     }

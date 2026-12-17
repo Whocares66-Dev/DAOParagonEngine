@@ -335,6 +335,7 @@ fn stationary_resize_invalidates_both_room_lookups() {
             true,
             w.model_state(id),
             w.creature(id),
+            None,
         )
     };
     let low = Some(g.room_at([x, y, z]));
@@ -365,18 +366,21 @@ fn proof_room_probe_uses_zero_height_for_modelless_placeables() {
         true,
         w.model_state(id),
         None,
+        w.placeable(id),
     )
     .unwrap();
     assert_eq!(g.0.rooms.lock().unwrap()[&id].0.z, probe.z);
 }
 
 /// A49's case (`157201bf2`): a body bag (`gen_ip_bodybag`, whose type names no model) snapped exactly onto the floor,
-/// fresh or decayed, probed by the typed room lookup the visibility asks. `CCObject::UpdateRoom` (0x00695D70) adds its
-/// `GetHeight(0)`, 0 for a placeable with no model (`GetModelTopHeight` 0x0074CC80), and `IAreaLayout::RoomAt`
-/// (0x005D1E00) casts from 2 m above that point down, so the floor under it is met and the bag is in the floor's room:
-/// the same room a point a metre above the floor finds, a room of the level's list. The 0.25 m floor the typed probe
-/// took before stood in for the missing box branch and a ray that could lose a floor it started on; with both ported,
-/// the exe's own rule finds the room and the floor is gone.
+/// fresh or decayed, probed by the room lookups. `CCObject::UpdateRoom` (0x00695D70) adds its `GetHeight(0)`: a fresh
+/// bag loads no model, 0; a decayed one has loaded its creature's corpse model (`InitBodyBagFromCreature` 0x007526F0
+/// over `GetBodyBagModelName` 0x0074CB80, the bone pile for apr_base row 1, which names none), so the top of that
+/// model's box (`GetModelTopHeight` 0x0074CC80) raises its probe. `IAreaLayout::RoomAt` (0x005D1E00) casts from 2 m
+/// above the probe down, so the floor under it is met and the bag is in the floor's room: the same room a point a
+/// metre above the floor finds, a room of the level's list. The 0.25 m floor the typed probe took before stood in for
+/// the missing box branch and a ray that could lose a floor it started on; with both ported, the exe's own rule finds
+/// the room and the floor is gone.
 #[test]
 fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
     let Some(ground) = crate::test_support::shared_ground("lak303d") else {
@@ -407,13 +411,15 @@ fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
                 true,
                 w.model_state(bag),
                 None,
+                w.placeable(bag),
             );
             assert_eq!(typed, Some(room), "decayed {decayed} at ({x}, {y})");
-            assert_eq!(
-                ground.0.rooms.lock().unwrap()[&bag].0.z,
-                floor,
-                "probed at the floor itself"
-            );
+            let probe = ground.0.rooms.lock().unwrap()[&bag].0.z;
+            if decayed {
+                assert!(probe > floor, "raised by the corpse model's box: {probe} over {floor}");
+            } else {
+                assert_eq!(probe, floor, "a fresh bag probed at the floor itself");
+            }
             assert_eq!(ground.room_of(&w, bag), Some(room));
         }
     }

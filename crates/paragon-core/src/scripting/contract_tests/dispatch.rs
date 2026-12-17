@@ -476,13 +476,21 @@ fn counts(r: &Reader) -> Vec<u8> {
     counts
 }
 
-/// When a command that tests its count is called at a count, the handler shall immediately pop its fixed cells and
-/// those the count is above, and no other. [`CMP count,N` and a jump over the pop, in the handler at each row's
-/// address]
+/// Each reader lists its handler address. GetObjectProperty (0x00668A20) takes up to two extra integers,
+/// SetObjectProperty (0x0066BE50) takes one when the argument count exceeds one.
 #[test]
-fn a_handler_pops_the_cells_its_count_calls_for_and_no_other() {
+fn count_sensitive_handlers_pop_only_their_requested_arguments() {
+    let getters = OBJECT_PROPERTY_GETTERS
+        .iter()
+        .map(|&command| reader(command, &[Object], &[(1, Int), (2, Int)]));
+    let setters = OBJECT_PROPERTY_SETTERS
+        .iter()
+        .map(|&command| reader(command, &[Object], &[(1, Int)]));
+    let properties: Vec<_> = getters.chain(setters).collect();
     let wrong: Vec<String> = READERS
         .iter()
+        .chain(WORLD_READERS)
+        .chain(&properties)
         .flat_map(|r| counts(r).into_iter().filter_map(move |count| check(r, count)))
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -515,42 +523,6 @@ fn ordinary_setters_still_pop_the_value_at_count_one() {
         assert!(ran.ok(), "command {command}");
         assert_eq!(ran.stack, [I(BELOW)], "command {command}");
     }
-}
-
-/// When a script calls one of GetObjectProperty's 19 commands, the handler shall immediately pop the object, an int for
-/// a count above 1 and another above 2. [`ScriptCommand::GetObjectProperty` 0x00668A20]
-#[test]
-fn get_object_property_pops_by_the_count_for_each_of_its_commands() {
-    let wrong: Vec<String> = OBJECT_PROPERTY_GETTERS
-        .iter()
-        .map(|&command| reader(command, &[Object], &[(1, Int), (2, Int)]))
-        .flat_map(|r| [1, 2, 3].into_iter().filter_map(move |count| check(&r, count)))
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// When a script calls one of SetObjectProperty's 15 commands, the handler shall immediately pop the object and, for a
-/// count above 1, the value. [`ScriptCommand::SetObjectProperty` 0x0066BE50]
-#[test]
-fn set_object_property_pops_by_the_count_for_each_of_its_commands() {
-    let wrong: Vec<String> = OBJECT_PROPERTY_SETTERS
-        .iter()
-        .map(|&command| reader(command, &[Object], &[(1, Int)]))
-        .flat_map(|r| [1, 2].into_iter().filter_map(move |count| check(&r, count)))
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// When a command whose cells hold a location, an effect, a resource or an array is called at a count, the handler
-/// shall immediately pop its fixed cells and the one that count is above, and no other. [each row's handler, at its
-/// address]
-#[test]
-fn a_handler_with_a_location_or_an_effect_pops_the_cells_its_count_calls_for_and_no_other() {
-    let wrong: Vec<String> = WORLD_READERS
-        .iter()
-        .flat_map(|r| counts(r).into_iter().filter_map(move |count| check(r, count)))
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// InitializeCommands (0x00675210) registers IgnoreCommand (0x00A21F90) for all seven slots.

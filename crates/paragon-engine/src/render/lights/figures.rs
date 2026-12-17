@@ -141,6 +141,7 @@ pub(super) struct RoomLookup<'w, 's> {
             Option<&'static Place>,
             Option<&'static ModelState>,
             Option<&'static CreatureData>,
+            Option<&'static paragon_core::world::objects::placeable::Placeable>,
         ),
     >,
 }
@@ -327,13 +328,13 @@ pub(super) fn light_figures(
                 ) {
                     (Some(id), Some(table)) => {
                         let entity = table.entity(id)?;
-                        let (obj, place, model, creature) = lookup.objects.get(entity).ok()?;
+                        let (obj, place, model, creature, placeable) = lookup.objects.get(entity).ok()?;
                         let place = place?;
                         let area_valid = table
                             .entity(place.area)
                             .and_then(|area_e| lookup.objects.get(area_e).ok())
                             .is_some_and(|(a, ..)| a.kind == ObjectType::Area);
-                        g.room_of_parts(id, obj, place, area_valid, model, creature)
+                        g.room_of_parts(id, obj, place, area_valid, model, creature, placeable)
                     }
                     _ => Some(g.room_at(at.to_array())),
                 }

@@ -301,8 +301,12 @@ mod tests {
                 .insert((ChildOf(drawn.bones[0]), Transform::IDENTITY));
             commands.entity(drawn.figure).insert(Visibility::Hidden);
         }
-        change_shape(&mut world, creature, false);
+        let replacement = change_shape(&mut world, creature, false);
         queue.apply(&mut world);
+        assert!(world.get_entity(drawn.figure).is_err());
+        assert!(world.get_entity(drawn.holders[0]).is_err());
+        assert!(world.get_entity(replacement.figure).is_ok());
+        assert_ne!(world.get::<Visibility>(replacement.figure), Some(&Visibility::Hidden));
     }
 
     /// Where a component that holds entities lives, and so what takes its references away.

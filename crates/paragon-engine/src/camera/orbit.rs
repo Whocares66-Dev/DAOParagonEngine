@@ -123,30 +123,19 @@ mod tests {
         }
     }
 
-    /// `HoldCursor` 0x00414630 with +0x5E already set jumps to the end (0x00414636-0x0041463A): no clip, no
-    /// ShowCursor, nothing written.
+    /// HoldCursor (0x00414630) clips and hides the cursor only on the first hold.
     #[test]
-    fn holding_a_held_cursor_does_nothing() {
-        let (mut world, window) = world(true, free());
-        hold(&mut world, true);
-        assert!(world.resource::<GameCamera>().cursor_held);
-        let options = world.get::<CursorOptions>(window).unwrap();
-        assert!(options.visible);
-        assert_eq!(options.grab_mode, CursorGrabMode::None);
-    }
-
-    /// A hold of a free cursor, row by row of `HoldCursor` 0x00414630:
-    /// - 0x004146F4: the hold marks the cursor held (+0x5E = 1).
-    /// - 0x004146A8-0x004146C3: `ClipCursor` to a 1 x 1 rect at the cursor's place, winit's Locked.
-    /// - 0x004146EC-0x004146EE: `ShowCursor(FALSE)`.
-    #[test]
-    fn holding_marks_the_cursor_held_clipped_to_its_pixel_and_hidden() {
-        let (mut world, window) = world(false, free());
-        hold(&mut world, true);
-        assert!(world.resource::<GameCamera>().cursor_held);
-        let options = world.get::<CursorOptions>(window).unwrap();
-        assert_eq!(options.grab_mode, CursorGrabMode::Locked);
-        assert!(!options.visible);
+    fn holding_a_free_cursor_locks_it_but_a_repeat_hold_leaves_window_options_alone() {
+        for (held, visible, grab) in [
+            (true, true, CursorGrabMode::None),
+            (false, false, CursorGrabMode::Locked),
+        ] {
+            let (mut world, window) = world(held, free());
+            hold(&mut world, true);
+            assert!(world.resource::<GameCamera>().cursor_held);
+            let options = world.get::<CursorOptions>(window).unwrap();
+            assert_eq!((options.visible, options.grab_mode), (visible, grab));
+        }
     }
 
     /// 0x004146C9-0x004146E7: `SetHeldCursorPoint` (0x0087DF00) given (-1, -1); the device's point reads that for as

@@ -690,10 +690,14 @@ fn follow_speakers(
         let Some(g) = target.and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
-        // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05).
+        // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05), and its facing the model's +Y axis
+        // (`AnimBase::SetOrientation` 0x00A5CCC0 → `SetFromRotation` 0x007CD400), which the emitter flushes to its
+        // instances with its place (`FlushTransformToInstances` 0x005B7710).
         let at = paragon_core::audio::voice_play::emitter_at(crate::coords::to_game(g.translation()).core()).glam();
+        let facing = crate::coords::to_game(g.rotation() * Vec3::Y);
         for &v in &voice.voices {
             mixer.set_at(v, at);
+            mixer.set_orientation(v, facing);
         }
     }
 }

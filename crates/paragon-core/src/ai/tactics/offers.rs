@@ -635,41 +635,6 @@ mod tests {
         assert_eq!(Offers::new(&w, &complete).commands(a, 3, 0), [8, 9]);
     }
 
-    #[test]
-    fn only_target_aggregation_reads_use_item_for_an_unknown_type() {
-        use std::cell::RefCell;
-
-        struct Reads(RefCell<Vec<String>>);
-
-        impl crate::world::game::Data for Reads {
-            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-                (table == 141).then_some(1)
-            }
-
-            fn m2da_row_id(&self, _: i32, _: i32, _: &str) -> Option<i32> {
-                Some(19)
-            }
-
-            fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-                if table == 141 {
-                    self.0.borrow_mut().push(column.to_owned());
-                }
-                Some(if column == "UseType" { 3 } else { 1 })
-            }
-        }
-
-        let (w, _, a, _) = party();
-        let data = Reads(RefCell::default());
-        let offers = Offers::new(&w, &data);
-        let targeted = ["FollowerAI", "ValidForTarget", "UseType"];
-        assert!(offers.commands(a, 1, 0).is_empty());
-        assert_eq!(data.0.take(), targeted);
-        assert!(!offers.command_valid(a, 1, 0, 19, 0, None));
-        assert_eq!(data.0.take(), targeted);
-        assert!(offers.targets(a).is_empty());
-        assert_eq!(data.0.take(), ["FollowerAI", "ValidForTarget", "UseType", "UseItem"]);
-    }
-
     /// When the commands for a target are listed, a command whose four cells do not all read shall be passed over, one
     /// whose `UseType` is not 0, 2 or 4 shall never be offered, and a target whose `Type` is 0 shall have none.
     /// [PartyTactics::ListCommands 0x007AFE80]
@@ -688,13 +653,8 @@ mod tests {
         // The command table's rows are these three alone: the first list given for a table is the one read, so the
         // fixture's own is taken out first, else rows 8 and 19 would never be walked.
         data.ids.retain(|(table, _)| *table != 141);
-        let data = data.ids(141, &[2, 8, 19]);
+        let mut data = data.ids(141, &[2, 8, 19]);
         let offers = Offers::new(&w, &data);
-        assert_eq!(
-            crate::tables::commandtypes::ids(&data).unwrap_or_default(),
-            [2, 8, 19],
-            "the two refused rows are walked"
-        );
         assert_eq!(
             offers.commands(a, 3, 0),
             [2],
@@ -702,5 +662,13 @@ mod tests {
         );
         assert_eq!(offers.commands(a, 7, 0), Vec::<i32>::new());
         assert_eq!(offers.targets(a)[0], (3, NamedFollower::NoFollower));
+        // ListTargets and IsCommandValid both use ListCommands (0x007AFE80).
+        // An unknown UseType alone cannot make a target or a command available.
+        data.ids.retain(|(table, _)| *table != 141);
+        let data = data.ids(141, &[19]);
+        let offers = Offers::new(&w, &data);
+        assert!(offers.commands(a, 3, 0).is_empty());
+        assert!(!offers.command_valid(a, 3, 0, 19, 0, None));
+        assert!(offers.targets(a).is_empty());
     }
 }

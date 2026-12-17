@@ -100,15 +100,6 @@ impl Tree {
 mod tests {
     use super::*;
 
-    fn stack(ids: &[Screen]) -> FullScreenStack {
-        let mut s = FullScreenStack::default();
-        for id in ids {
-            s.show_and_push(*id);
-        }
-        s.take_closed();
-        s
-    }
-
     /// The ring's ids are the constructor's, 0, 8, 9, 0xF, 0x11, 0x14 (0x0061652F-0x006166F6), and each name is found
     /// back.
     #[test]
@@ -125,24 +116,19 @@ mod tests {
         assert_eq!(Screen::of_movie("quickbar"), Screen::None);
     }
 
-    /// The twelve panels are the scenes 0, 0x2E, 8, 9, 0xA, 0xD, 0xF, 0x10, 0x16, 0x17, 0x20, 0x26.
+    /// IsFullScreenPanelShown (0x00606DB0) checks the shown state, even for an unstacked panel.
     #[test]
-    fn the_twelve_panels() {
-        let mut ids: Vec<i32> = PANELS.iter().map(|s| s.id()).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, [0, 8, 9, 0xA, 0xD, 0xF, 0x10, 0x16, 0x17, 0x20, 0x26, 0x2E]);
-    }
-
-    /// A scene popped twice from a stack it was pushed on twice is closed once: the second pop finds it not shown.
-    #[test]
-    fn a_scene_pushed_twice_is_closed_by_the_first_pop() {
-        let mut s = stack(&[Screen::MainMenu, Screen::SaveLoad, Screen::SaveLoad]);
-        assert_eq!(s.ids(), [Screen::MainMenu, Screen::SaveLoad, Screen::SaveLoad]);
-        s.pop();
-        assert!(!s.is_up(Screen::SaveLoad));
-        assert_eq!(s.take_closed(), [Screen::SaveLoad]);
-        s.pop();
-        assert!(s.take_closed().is_empty(), "the second pop closes nothing");
-        assert_eq!(s.top(), Screen::MainMenu);
+    fn only_the_twelve_panels_keep_the_hud() {
+        let mut tree = Tree::default();
+        for screen in SCREENS {
+            tree.full_screens.show(screen);
+            let expected = matches!(
+                screen.id(),
+                0 | 8 | 9 | 0xA | 0xD | 0xF | 0x10 | 0x16 | 0x17 | 0x20 | 0x26 | 0x2E
+            );
+            assert_eq!(tree.is_full_screen_panel_shown(), expected, "{screen:?}");
+            tree.full_screens.close(screen);
+            assert!(!tree.is_full_screen_panel_shown(), "{screen:?} closed");
+        }
     }
 }

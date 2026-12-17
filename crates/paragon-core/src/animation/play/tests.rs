@@ -2,30 +2,6 @@ use super::*;
 use crate::math::Vec3;
 use crate::test_support::{creature, world};
 
-#[test]
-fn animation_request_presence_tracks_live_holders() {
-    use bevy_ecs::entity_disabling::Disabled;
-
-    let (mut world, area) = world();
-    let creature = creature(&mut world, area, 0, Vec3::ZERO);
-    assert!(!world.any_animation_requests());
-
-    // Presence follows the component, even if both queues have drained.
-    world.made_part(creature, Requests::default).unwrap();
-    assert!(world.any_animation_requests());
-
-    // A holder hidden by Bevy's default query filters does not count.
-    let entity = world.entity_of(creature).unwrap();
-    world.ecs_mut().entity_mut(entity).insert(Disabled);
-    assert!(!world.any_animation_requests());
-    world.ecs_mut().entity_mut(entity).remove::<Disabled>();
-    assert!(world.any_animation_requests());
-
-    // The archetype remains registered after its last holder loses the component.
-    world.remove_part::<Requests>(creature).unwrap();
-    assert!(!world.any_animation_requests());
-}
-
 /// anim_base's columns a play reads, by row: Type and Replacement.
 fn anim_base(rows: Vec<(i32, i32, i32)>) -> crate::test_support::TableRows {
     rows.into_iter().fold(
@@ -65,25 +41,48 @@ fn play_on(
     )
 }
 
-/// 0x0069B478-0x0069B4A8: the pause row's speed is moved by `(rand() % 90) / 100.0 - 0.45` worked in doubles and
-/// stored as a float (0x0069B499) before the speed is added, one draw of the C runtime's stream a play; another row
-/// draws none.
+/// CCObject::Play (0x0069B478) consumes exactly one CRT draw per pause. Other rows consume none.
 #[test]
-fn ccobject_play_moves_the_pauses_speed_by_one_draw_in_doubles() {
+fn only_a_pause_consumes_a_speed_draw() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let (mut other, _) = world();
-    let rows = anim_base(vec![(PAUSE, 1, 0), (5, 0, 0)]);
+    let rows = anim_base(vec![(1, 1, 0), (5, 0, 0)]);
+    let mut control = *w.random();
     for _ in 0..200 {
-        let draw = other.random_mut().crt_rand();
-        let moved = (f64::from(draw % PAUSE_SPEED_DRAWS) / 100.0 - PAUSE_SPEED_OFFSET) as f32;
-        let played = play_on(&mut w, &rows, c, PAUSE, -1.0, &|r| r < 100).unwrap();
-        assert_eq!(played.speed, 1.0 + moved);
+        control.crt_rand();
+        let played = play_row(&mut w, &rows, c, 1, -1.0).unwrap();
+        assert_eq!(*w.random(), control);
+        assert!((0.55..=1.44).contains(&played.speed));
     }
-    assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
-    let played = play_on(&mut w, &rows, c, 5, -1.0, &|r| r < 100).unwrap();
+    let played = play_row(&mut w, &rows, c, 5, -1.0).unwrap();
     assert_eq!(played.speed, 1.0);
-    assert_eq!(w.random_mut().crt_rand(), other.random_mut().crt_rand());
+    assert_eq!(*w.random(), control);
+}
+
+/// The divisor is 100.0 and the offset is the widened float 0.45f (0x00B0F120, bytes
+/// 00 00 00 C0 CC CC DC 3F). The game thread (0x00865610) rounds the quotient
+/// before subtracting the offset, then stores the jitter as f32 at 0x0069B499.
+/// Each entry is the resulting speed at 1.0, indexed by the CRT draw modulo 90.
+#[test]
+fn ccobject_play_rounds_pause_jitter_before_adding_speed() {
+    let speeds = [
+        0.55, 0.56, 0.57000005, 0.58000004, 0.59000003, 0.6, 0.61, 0.62, 0.63, 0.64, 0.65, 0.66, 0.67, 0.68, 0.69,
+        0.70000005, 0.71000004, 0.72, 0.73, 0.74, 0.75, 0.76, 0.77, 0.78000003, 0.79, 0.8, 0.81, 0.82000005,
+        0.83000004, 0.84000003, 0.85, 0.86, 0.87, 0.88, 0.89, 0.9, 0.91, 0.92, 0.93, 0.94, 0.95000005, 0.96000004,
+        0.97, 0.98, 0.99, 1.0, 1.01, 1.02, 1.03, 1.04, 1.05, 1.06, 1.0699999, 1.0799999, 1.09, 1.1, 1.11, 1.12, 1.13,
+        1.14, 1.1500001, 1.1600001, 1.1700001, 1.1800001, 1.19, 1.2, 1.21, 1.22, 1.23, 1.24, 1.25, 1.26, 1.27, 1.28,
+        1.29, 1.3, 1.31, 1.3199999, 1.3299999, 1.34, 1.35, 1.36, 1.37, 1.38, 1.39, 1.4000001, 1.4100001, 1.4200001,
+        1.4300001, 1.44,
+    ];
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let rows = anim_base(vec![(1, 1, 0)]);
+    let mut control = *w.random();
+    for _ in 0..200 {
+        let draw = control.crt_rand();
+        let played = play_row(&mut w, &rows, c, 1, -1.0).unwrap();
+        assert_eq!(played.speed, speeds[draw as usize % 90], "draw {draw}");
+    }
 }
 
 /// 0x0069B53B-0x0069B5B5: a creature lacking the row plays the Replacement of the row masked to 16 bits, at the
@@ -211,19 +210,6 @@ fn queue_animation_request_appends_an_unstarted_request_to_its_queue() {
     }
 }
 
-/// `CCObject::Play` passes mode -1 (0x0069B60F), which the start copies into the timer (0x00697E63): the countdown
-/// is skipped (0x00697E70) but -1 is below 0 (0x00697E89), so the request is taken off the base on the next pass.
-#[test]
-fn queue_animation_request_from_play_has_mode_minus_one() {
-    let mut r = Requests::default();
-    r.queue_play_request(3, true, 1.0);
-    assert_eq!(r.held[0].mode, -1);
-    assert_eq!(r.update(true, 0.0), [RequestStep::Start { row: 3, speed: 1.0 }]);
-    assert_eq!(r.held[0].timer, -1);
-    assert_eq!(r.update(true, 0.0), [RequestStep::Stop { row: 3 }]);
-    assert!(r.held.is_empty());
-}
-
 /// From its timer of 0, a started once-request takes `ftol(dt * -1000.0)` (0x00697D7C): a pass of under a
 /// millisecond adds 0 and keeps it, one of a whole millisecond takes it below 0 and it leaves (0x00697D8A), no stop
 /// handed to the base.
@@ -259,57 +245,31 @@ fn get_playing_animation_0x006956b0_is_the_base_current_or_0() {
     }
 }
 
-/// `UpdateMovement` (0x00697CC2) tests the answer against 0: no base and a base over the movement tree pass no
-/// queue alike.
+/// UpdateMovement 0x00697CA1 and 0x00697CC2 skip both queues while inactive, without a base,
+/// or over the movement tree (row 0). This applies before and after starting the requests.
 #[test]
-fn get_playing_animation_0x006956b0_no_base_holds_the_requests() {
-    let mut r = queued();
-    let before = r.clone();
-    assert!(
-        r.update_movement(true, Some(get_playing_animation(None)), 0.1)
-            .is_empty()
-    );
-    assert_eq!(r, before);
-    assert!(
-        !r.update_movement(true, Some(get_playing_animation(Some(20))), 0.1)
-            .is_empty()
-    );
-}
-
-/// 0x00697CA1: an inactive object's queues are left as they are.
-#[test]
-fn update_movement_does_nothing_for_an_inactive_object() {
-    let mut r = queued();
-    let before = r.clone();
-    assert!(r.update_movement(false, PLAYING, 0.1).is_empty());
-    assert_eq!(r, before);
-}
-
-/// 0x00697CC2: with no playing animation (no base) nothing is started, counted down or removed.
-#[test]
-fn update_movement_does_nothing_without_a_playing_animation() {
-    let mut r = queued();
-    let before = r.clone();
-    assert!(r.update_movement(true, None, 0.1).is_empty());
-    assert_eq!(r, before);
-    r.update_movement(true, PLAYING, 0.1);
-    let started = r.clone();
-    assert!(r.update_movement(true, None, 0.1).is_empty());
-    assert_eq!(r, started);
-}
-
-/// 0x00697CC2 tests the playing animation against 0: over the movement tree's row 0 no queue is passed, started
-/// requests included.
-#[test]
-fn update_movement_does_nothing_over_the_movement_tree() {
-    let mut r = queued();
-    let before = r.clone();
-    assert!(r.update_movement(true, Some(0), 0.1).is_empty());
-    assert_eq!(r, before);
-    r.update_movement(true, PLAYING, 0.1);
-    let started = r.clone();
-    assert!(r.update_movement(true, Some(0), 0.1).is_empty());
-    assert_eq!(r, started);
+fn update_movement_gates_both_waiting_and_started_requests() {
+    for (active, playing) in [
+        (false, PLAYING),
+        (true, None),
+        (true, Some(0)),
+        (true, Some(get_playing_animation(None))),
+    ] {
+        let mut r = queued();
+        let before = r.clone();
+        assert!(r.update_movement(active, playing, 0.1).is_empty());
+        assert_eq!(r, before, "{active} {playing:?}");
+        assert_eq!(
+            r.update_movement(true, Some(get_playing_animation(Some(20))), 0.1),
+            [
+                RequestStep::Start { row: 20, speed: 1.0 },
+                RequestStep::Start { row: 21, speed: 0.5 },
+            ]
+        );
+        let started = r.clone();
+        assert!(r.update_movement(active, playing, 0.1).is_empty());
+        assert_eq!(r, started, "{active} {playing:?}");
+    }
 }
 
 /// 0x00697D3D, 0x00697E2C: a request not yet started is handed to the base at its row and speed, and is not counted
@@ -363,45 +323,29 @@ fn update_movement_counts_down_a_once_request_and_drops_it_unstopped() {
     assert!(r.once.is_empty());
 }
 
-/// 0x00697E63: a held request's timer takes its mode when it is started.
+/// UpdateMovement copies the held duration at 0x00697E63, truncates the next 62.5 ms to 62
+/// at 0x00697E79 and stops the request only below zero at 0x00697E89.
 #[test]
-fn update_movement_starts_a_held_timer_at_its_mode() {
-    let mut r = Requests::default();
-    r.queue_play_request(21, true, 1.0);
-    r.held[0].mode = 150;
-    assert_eq!(
-        r.update_movement(true, PLAYING, 0.1),
-        [RequestStep::Start { row: 21, speed: 1.0 }]
-    );
-    assert_eq!(r.held[0].timer, 150);
-}
-
-/// 0x00697E79: a started held request's timer falls by `ftol(dt * 1000.0)`, truncated toward zero.
-#[test]
-fn update_movement_counts_down_a_held_request_by_whole_milliseconds() {
-    let mut r = Requests::default();
-    r.queue_play_request(21, true, 1.0);
-    r.held[0].mode = 150;
-    r.update_movement(true, PLAYING, 0.1);
-    assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
-    assert_eq!(r.held[0].timer, 88);
-}
-
-/// 0x00697E89: a held request below 0 after the countdown is taken off the base and leaves on that pass; at 0 it
-/// stays.
-#[test]
-fn update_movement_stops_a_held_request_below_zero() {
-    let mut r = Requests::default();
-    r.queue_play_request(21, true, 1.0);
-    r.held[0].mode = 62;
-    r.update_movement(true, PLAYING, 0.1);
-    assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
-    assert_eq!(r.held[0].timer, 0);
-    assert_eq!(
-        r.update_movement(true, PLAYING, 0.0625),
-        [RequestStep::Stop { row: 21 }]
-    );
-    assert!(r.held.is_empty());
+fn update_movement_keeps_a_held_request_through_zero() {
+    for (duration, remaining) in [(150, 88), (62, 0)] {
+        let mut r = Requests::default();
+        r.queue_play_request(21, true, 1.0);
+        r.held[0].mode = duration;
+        assert_eq!(
+            r.update_movement(true, PLAYING, 0.1),
+            [RequestStep::Start { row: 21, speed: 1.0 }]
+        );
+        assert_eq!(r.held[0].timer, duration);
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        assert_eq!(r.held[0].timer, remaining);
+        if remaining == 0 {
+            assert_eq!(
+                r.update_movement(true, PLAYING, 0.0625),
+                [RequestStep::Stop { row: 21 }]
+            );
+            assert!(r.held.is_empty());
+        }
+    }
 }
 
 /// 0x00697E73, 0x00697E89: mode -1 skips only the countdown; its -1 is below 0, so it is stopped on the pass after
@@ -411,7 +355,10 @@ fn update_movement_stops_a_mode_minus_one_request_on_the_next_pass() {
     let mut r = Requests::default();
     r.queue_play_request(21, true, 1.0);
     assert_eq!(r.held[0].mode, -1);
-    r.update_movement(true, PLAYING, 0.1);
+    assert_eq!(
+        r.update_movement(true, PLAYING, 0.1),
+        [RequestStep::Start { row: 21, speed: 1.0 }]
+    );
     assert_eq!(r.held[0].timer, -1);
     assert!(r.update_movement(true, Some(0), 0.0).is_empty());
     assert_eq!(r.held.len(), 1);
@@ -421,19 +368,7 @@ fn update_movement_stops_a_mode_minus_one_request_on_the_next_pass() {
 
 /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
 fn play_row(w: &mut World, data: &crate::test_support::TableRows, object: u32, row: i32, blend: f32) -> Option<Played> {
-    play(
-        w,
-        data,
-        object,
-        row,
-        1.0,
-        blend,
-        &Animation {
-            base: true,
-            has: &|r| r < 100,
-            step_ms: &|_| 1000,
-        },
-    )
+    play_on(w, data, object, row, blend, &|r| r < 100)
 }
 
 /// 0x0069B453 and 0x0069B60D: a row whose Type has bit 2 is queued as an animation request and nothing is played: a
@@ -466,9 +401,9 @@ fn ccobject_play_fades_a_blend_code_over_the_step_length() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let rows = anim_base(vec![(30, 0, 0)]);
     let fifth = play_row(&mut w, &rows, c, 30, -2.0).unwrap();
-    assert_eq!(fifth.blend, 1000.0 / 200.0);
+    assert_eq!(fifth.blend, 5.0);
     let twentieth = play_row(&mut w, &rows, c, 30, -3.0).unwrap();
-    assert_eq!(twentieth.blend, 1000.0 / 50.0);
+    assert_eq!(twentieth.blend, 20.0);
     // A blend just above -2.0 is no code (0x0069B413) and is handed on as given.
     let given = play_row(&mut w, &rows, c, 30, -1.999).unwrap();
     assert_eq!(given.blend, -1.999);

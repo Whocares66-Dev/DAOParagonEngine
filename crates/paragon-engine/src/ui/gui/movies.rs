@@ -972,28 +972,17 @@ mod tests {
 
     use super::*;
 
-    /// `ScaleformManager::CreateMovieView` 0x00514940: with the manager off (+0x15 zero) no view is made (0x00514984).
+    /// ScaleformManager::CreateMovieView (0x00514940) checks the manager before reuse or creation.
     #[test]
-    fn create_movie_view_0x00514940_makes_nothing_with_the_manager_off() {
-        assert_eq!(create_movie_view(false, false, false), MovieView::NoManager);
-        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
-    }
-
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view already made for the name is returned as it is, no second
-    /// one made (0x005149D2-0x00514A04).
-    #[test]
-    fn create_movie_view_0x00514940_returns_the_view_made_for_the_name() {
-        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
-    }
-
-    /// `ScaleformManager::CreateMovieView` 0x00514940: a view made is stored under its name (0x00514AC0), so the next
-    /// ask for it returns that view; a movie that failed is not made again.
-    #[test]
-    fn create_movie_view_0x00514940_stores_the_view_it_makes() {
-        assert_eq!(create_movie_view(false, false, true), MovieView::Made);
-        // Made: the movie's view is there.
-        assert_eq!(create_movie_view(true, false, true), MovieView::Kept);
-        assert_eq!(create_movie_view(false, true, true), MovieView::NoView);
+    fn movie_view_depends_on_manager_cache_and_load_success() {
+        for (made, failed, running, expected) in [
+            (false, false, false, MovieView::NoManager),
+            (false, false, true, MovieView::Made),
+            (true, false, true, MovieView::Kept),
+            (false, true, true, MovieView::NoView),
+        ] {
+            assert_eq!(create_movie_view(made, failed, running), expected);
+        }
     }
 
     /// `ScaleformManager::CreateMovieView` 0x00514940 gets the definition through `GetMovieDef` 0x005146E0, whose map
@@ -1035,21 +1024,11 @@ mod tests {
         assert_eq!(made.get(), 1);
     }
 
-    /// What `gui_movie` gives `path`, by its kind: a string's text or a number's digits.
-    fn init_of(init: &[(String, InitValue)], path: &str) -> String {
-        match &init.iter().find(|(p, _)| p == path).expect(path).1 {
-            InitValue::Str(s) => format!("str {s}"),
-            InitValue::Int(n) => format!("num {n}"),
-            InitValue::Bool(b) => format!("bool {b}"),
-        }
-    }
-
     /// 0x0051A040 makes a new movie's cursor (+0xE4) "standard" (0x0051A15C): a movie made again does not keep what the
     /// one before it asked for, and no other movie's cursor is touched.
     #[test]
     fn gui_movie_0x0051a040_starts_the_movies_cursor_standard() {
         let mut tree = Tree::default();
-        assert_eq!(GUI_MOVIE_CURSOR, "standard");
         gui_movie(&mut tree, "quickbar", (800, 600));
         assert_eq!(tree.cursors["quickbar"], "standard");
         gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
@@ -1059,44 +1038,25 @@ mod tests {
         assert_eq!(tree.cursors["inventory"], "ibeam");
     }
 
-    /// 0x0051A040 gives the view three variables and no more, in order: Filename (0x0051A24E), OriginalStageWidth
-    /// (0x0051A28D), OriginalStageHeight (0x0051A2AF).
+    /// GuiMovie (0x0051A040) publishes the filename, width and height to ActionScript in this order.
     #[test]
-    fn gui_movie_0x0051a040_sets_filename_then_width_then_height() {
+    fn movie_initialization_publishes_its_name_and_original_dimensions() {
         let mut tree = Tree::default();
-        let paths: Vec<String> = gui_movie(&mut tree, "x", (1, 2)).into_iter().map(|(p, _)| p).collect();
-        assert_eq!(
-            paths,
-            [
-                "_root.Filename",
-                "_root.OriginalStageWidth",
-                "_root.OriginalStageHeight"
-            ]
-        );
-    }
-
-    /// 0x0051A040 sets `_root.Filename` to the movie's own name, as a string (type 4 at 0x0051A246).
-    #[test]
-    fn gui_movie_0x0051a040_names_the_movie_in_root_filename() {
-        let mut tree = Tree::default();
-        let init = gui_movie(&mut tree, "inventory", (800, 600));
-        assert_eq!(init_of(&init, "_root.Filename"), "str inventory");
-        let init = gui_movie(&mut tree, "load_town", (800, 600));
-        assert_eq!(init_of(&init, "_root.Filename"), "str load_town");
-    }
-
-    /// 0x0051A040 sets `_root.OriginalStageWidth` and `_root.OriginalStageHeight` as numbers (type 3, 0x0051A27E and
-    /// 0x0051A2A0): the width and height it was passed, the movie's own stage size (`OpenMovie` 0x00514BAA,
-    /// 0x00514BB9), not swapped.
-    #[test]
-    fn gui_movie_0x0051a040_gives_the_movies_own_stage_size() {
-        let mut tree = Tree::default();
-        let init = gui_movie(&mut tree, "inventory", (1024, 768));
-        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 1024");
-        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 768");
-        let init = gui_movie(&mut tree, "inventory", (300, 900));
-        assert_eq!(init_of(&init, "_root.OriginalStageWidth"), "num 300");
-        assert_eq!(init_of(&init, "_root.OriginalStageHeight"), "num 900");
+        for (movie, size) in [
+            ("x", (1, 2)),
+            ("inventory", (800, 600)),
+            ("load_town", (800, 600)),
+            ("inventory", (1024, 768)),
+            ("inventory", (300, 900)),
+        ] {
+            let [(filename, name), (width, w), (height, h)] = gui_movie(&mut tree, movie, size);
+            assert_eq!(filename, "_root.Filename");
+            assert_eq!(width, "_root.OriginalStageWidth");
+            assert_eq!(height, "_root.OriginalStageHeight");
+            assert!(matches!(name, InitValue::Str(s) if s == movie));
+            assert!(matches!(w, InitValue::Int(v) if v == size.0 as i32));
+            assert!(matches!(h, InitValue::Int(v) if v == size.1 as i32));
+        }
     }
 
     /// A movie's `SetCursor` fscommand (0x0051C420) replaces the cursor 0x0051A040 gave it, and an empty argument stays

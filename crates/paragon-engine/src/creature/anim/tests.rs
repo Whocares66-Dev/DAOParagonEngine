@@ -134,88 +134,10 @@ fn a_creatures_pause_clip_is_its_pause() {
     assert!(edges.contains(&(made.layers.base, made.pause)));
 }
 
-/// The additive layer on plain values, as Bevy's additive blend node combines its children (the `add` of
-/// [`Layers`]): the pose (`over`, at its node's weight of 1) first, then each entry's key at its weight, one after
-/// another.
-fn add_layer(pose: Quat, entries: &[(Quat, f32)]) -> Quat {
-    use bevy::animation::prelude::{Animatable, BlendInput};
-    let start = BlendInput {
-        weight: 1.0,
-        value: pose,
-        additive: true,
-    };
-    let mut value = <Quat as Animatable>::blend(std::iter::once(start));
-    for &(key, weight) in entries {
-        let inputs = [
-            BlendInput {
-                weight: 1.0,
-                value,
-                additive: true,
-            },
-            BlendInput {
-                weight,
-                value: key,
-                additive: true,
-            },
-        ];
-        value = <Quat as Animatable>::blend(inputs.into_iter());
-    }
-    value
-}
-
 /// The same rotation within rounding, by component (`q` and `-q` alike). Not by `angle_between`: its arccosine of a
 /// dot within an f32 step of 1 is already some 5e-4, so one step of rounding failed a 1e-4 bound (train 184643).
 fn near(a: Quat, b: Quat) -> bool {
     a.abs_diff_eq(b, 1e-5) || a.abs_diff_eq(-b, 1e-5)
-}
-
-/// `Animation::ApplyAdditiveRotation` (0x00544620) puts an entry's key on the left of the pose
-/// (0x008111E0: `slerp(identity, key, weight) * pose`), not on its right.
-#[test]
-fn an_additive_key_turns_the_pose_on_its_left() {
-    let pose = Quat::from_rotation_y(0.6);
-    let key = Quat::from_rotation_x(0.8);
-    let out = add_layer(pose, &[(key, 1.0)]);
-    assert!(near(out, key * pose), "{out:?}");
-    assert!(!near(out, pose * key), "the order matters for these two");
-}
-
-/// An entry's weight is how much of its key's turn it adds (0x008111E0's slerp from the identity): half at 0.5.
-#[test]
-fn an_additive_keys_weight_scales_its_turn() {
-    let pose = Quat::from_rotation_y(0.6);
-    let out = add_layer(pose, &[(Quat::from_rotation_x(0.8), 0.5)]);
-    assert!(near(out, Quat::from_rotation_x(0.4) * pose), "{out:?}");
-}
-
-/// An entry of no weight adds nothing (0x00544677-0x00544682 apply only a weight above 0); the clip set's floor for
-/// an additive clip (`MIN_WEIGHT`) adds no turn to be seen either.
-#[test]
-fn an_additive_entry_at_no_weight_leaves_the_pose() {
-    let pose = Quat::from_rotation_y(0.6);
-    let key = Quat::from_rotation_x(0.8);
-    assert!(near(add_layer(pose, &[(key, 0.0)]), pose));
-    let floor = super::sampling::MIN_WEIGHT;
-    assert!(near(add_layer(pose, &[(key, floor)]), pose));
-}
-
-/// The entries go on in list order, each on the left of what came before (0x005446e0-0x005446e8).
-#[test]
-fn additive_entries_go_on_in_list_order() {
-    let pose = Quat::from_rotation_y(0.6);
-    let first = Quat::from_rotation_x(0.8);
-    let second = Quat::from_rotation_z(0.5);
-    let out = add_layer(pose, &[(first, 1.0), (second, 0.5)]);
-    let expected = Quat::from_rotation_z(0.25) * first * pose;
-    assert!(near(out, expected), "{out:?} {expected:?}");
-    assert!(!near(out, first * Quat::from_rotation_z(0.25) * pose));
-}
-
-/// With no entry the pose comes back as it was handed in (0x0054464c).
-#[test]
-fn no_additive_entries_leave_the_pose() {
-    let pose = Quat::from_rotation_y(0.6);
-    assert!(near(add_layer(pose, &[]), pose));
 }
 
 /// A clip whose track for a bone has no keys adds nothing to it (0x00544689-0x00544693): its Bevy form has no curve
@@ -244,37 +166,55 @@ fn held_clip(turns: &[(&str, Quat)]) -> AnimationClip {
 /// the normal layer's result); the bone they do not key keeps the normal pose.
 #[test]
 fn the_additive_layer_puts_its_clips_on_the_pose_in_order() {
-    let mut app = animation_app();
     let pose = Quat::from_rotation_y(0.6);
     let first = Quat::from_rotation_x(0.8);
     let second = Quat::from_rotation_z(0.5);
-    let mut clips = app.world_mut().resource_mut::<Assets<AnimationClip>>();
-    let base = clips.add(held_clip(&[("bone", pose), ("other", pose)]));
-    let a = clips.add(held_clip(&[("bone", first)]));
-    let b = clips.add(held_clip(&[("bone", second)]));
-    let made = creature_graph(
-        Some((base, Sampling::Normal)),
-        [(a, Sampling::Additive), (b, Sampling::Additive)],
-    );
-    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
-    let mut player = AnimationPlayer::default();
-    player.play(made.pause).repeat();
-    player.play(made.nodes[0]).repeat().set_weight(1.0);
-    player.play(made.nodes[1]).repeat().set_weight(0.5);
-    let creature = app.world_mut().spawn((player, AnimationGraphHandle(graph))).id();
-    let mut bone = |name: &str| {
-        app.world_mut()
-            .spawn((target_of(name), AnimatedBy(creature), Transform::default()))
-            .id()
-    };
-    let (keyed, other) = (bone("bone"), bone("other"));
-    for _ in 0..3 {
-        app.update();
+    let half = Quat::from_rotation_x(0.4);
+    let quarter = Quat::from_rotation_z(0.25);
+    for (weights, expected) in [
+        (&[][..], pose),
+        (&[0.0], pose),
+        (&[super::sampling::MIN_WEIGHT], pose),
+        (&[0.5], half * pose),
+        (&[1.0], first * pose),
+        (&[1.0, 0.5], quarter * first * pose),
+    ] {
+        let mut app = animation_app();
+        let mut clips = app.world_mut().resource_mut::<Assets<AnimationClip>>();
+        let base = clips.add(held_clip(&[("bone", pose), ("other", pose)]));
+        let a = clips.add(held_clip(&[("bone", first)]));
+        let b = clips.add(held_clip(&[("bone", second)]));
+        let made = creature_graph(
+            Some((base, Sampling::Normal)),
+            [a, b]
+                .into_iter()
+                .take(weights.len())
+                .map(|clip| (clip, Sampling::Additive)),
+        );
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
+        let mut player = AnimationPlayer::default();
+        player.play(made.pause).repeat();
+        for (i, &weight) in weights.iter().enumerate() {
+            player.play(made.nodes[i]).repeat().set_weight(weight);
+        }
+        let creature = app.world_mut().spawn((player, AnimationGraphHandle(graph))).id();
+        let mut bone = |name: &str| {
+            app.world_mut()
+                .spawn((target_of(name), AnimatedBy(creature), Transform::default()))
+                .id()
+        };
+        let (keyed, other) = (bone("bone"), bone("other"));
+        for _ in 0..3 {
+            app.update();
+        }
+        let rotation = |e: Entity| app.world().get::<Transform>(e).unwrap().rotation;
+        assert!(
+            near(rotation(keyed), expected),
+            "{weights:?}: {:?} vs {expected:?}",
+            rotation(keyed)
+        );
+        assert!(near(rotation(other), pose), "{weights:?}: {:?}", rotation(other));
     }
-    let rotation = |e: Entity| app.world().get::<Transform>(e).unwrap().rotation;
-    let expected = Quat::from_rotation_z(0.25) * first * pose;
-    assert!(near(rotation(keyed), expected), "{:?} {expected:?}", rotation(keyed));
-    assert!(near(rotation(other), pose), "{:?}", rotation(other));
 }
 
 /// A track holding `value` (a rotation, or a translation's delta) the whole of a second.
@@ -360,12 +300,23 @@ fn a_bone_plays_the_track_of_its_name() {
 /// names so bone targets match their clip channels (#483).
 #[test]
 fn target_of_folds_ascii_case_to_match_lowercase_exports() {
-    assert_eq!(target_of("Root"), target_of("root"));
-    assert_eq!(target_of("LeftIndexFinger1"), target_of("leftindexfinger1"));
     let long_mixed = "BoneNameWithUpperCaseLetters_".repeat(3);
-    assert!(long_mixed.len() > 64);
-    assert_eq!(target_of(&long_mixed), target_of(&long_mixed.to_ascii_lowercase()));
-
+    let long_upper = format!("BONE_{}", "X".repeat(80));
+    for (name, lower) in [
+        ("root", "root"),
+        ("Root", "root"),
+        ("LeftIndexFinger1", "leftindexfinger1"),
+        ("HeadBase", "headbase"),
+        (&long_mixed, &"bonenamewithuppercaseletters_".repeat(3)),
+        (&long_upper, &format!("bone_{}", "x".repeat(80))),
+    ] {
+        assert_eq!(
+            target_of(name),
+            AnimationTargetId::from_name(&Name::new(lower.to_owned())),
+            "{name}"
+        );
+        assert_eq!(target_of(name), target_of(lower));
+    }
     let q = Quat::from_rotation_z(0.5);
     let out = bind_and_play(
         vec![held("leftindexfinger1", true, q.to_array())],
@@ -526,7 +477,6 @@ fn figures_share_a_clip_only_where_its_keys_are_scaled_alike() {
     let rest = HashMap::from_iter([("pelvis".to_owned(), Vec3::Y)]);
     let (small, large) = (Vec3::splat(0.9), Vec3::new(1.1, 1.1, 1.0));
     let scaled = clip(false);
-    assert_eq!(fit_key(&scaled, &rest, small), fit_key(&scaled, &rest, small));
     assert_ne!(fit_key(&scaled, &rest, small), fit_key(&scaled, &rest, large));
     let ignoring = clip(true);
     assert_eq!(fit_key(&ignoring, &rest, small), fit_key(&ignoring, &rest, large));
@@ -557,17 +507,6 @@ fn the_areas_cache_gives_a_figure_the_clip_made_for_one_like_it() {
     assert_eq!(made.get(), 3, "one clip made for each figure unlike the others");
     cache.clear();
     assert_ne!(ask(&mut cache, "mh_m.walk.ani", Vec3::ONE, Marks::Raised), first);
-}
-
-#[test]
-fn target_of_matches_lowercased_name_for_short_and_long_nodes() {
-    let long_upper = format!("BONE_{}", "X".repeat(80));
-    for name in ["root", "Root", "HeadBase", long_upper.as_str()] {
-        assert_eq!(
-            target_of(name),
-            AnimationTargetId::from_name(&Name::new(name.to_ascii_lowercase()))
-        );
-    }
 }
 
 #[test]

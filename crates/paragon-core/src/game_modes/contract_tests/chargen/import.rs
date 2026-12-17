@@ -3,11 +3,13 @@
 //! `CCPlayer::CreateHeroFromChargen` 0x0069DF10.
 
 use super::*;
-use crate::game_modes::chargen::cc_player::{IMPORT_HERO, SavedHero, create_hero_from_chargen};
+use crate::game_modes::chargen::cc_player::{SavedHero, create_hero_from_chargen};
 use crate::game_modes::chargen::gui_char_gen::{
     ImportHeroStep, UpdateHeroAppearanceStep, handle_message_import_hero_message,
     handle_message_update_hero_appearance_message,
 };
+
+const IMPORT_HERO: i32 = 53; // script.ldf EVENT_TYPE_CHARGEN_IMPORT_HERO
 
 /// A save with neither of its two records missing.
 const WHOLE_SAVE: SavedHero = SavedHero {
@@ -300,12 +302,14 @@ fn the_import_message_clears_the_token_imports_then_refreshes_and_registers() {
 /// import its looks alone, and give the paperdoll and token the hero. [UpdateHeroAppearance 0x00738550: 0x007385A6,
 /// 0x007385DA, 0x007385DE, 0x0073860B, 0x00738624, 0x00738670, 0x00738697]
 #[test]
-fn the_pick_message_clears_the_token_imports_the_looks_then_refreshes_and_publishes() {
-    for word in [0, 1, 2] {
+fn the_pick_message_imports_the_looks_and_relists_saves_only_for_word_one() {
+    // UpdateHeroAppearance (0x00738550) asks to relist the saves only for a third word of 1.
+    for (word, relist) in [(0, false), (1, true), (2, false), (-1, false)] {
         let mut w = world();
         w.truncate_queue(0);
         let old = w.hero();
-        let update = handle_message_update_hero_appearance_message(&mut w, word, |w, _| {
+        let update = handle_message_update_hero_appearance_message(&mut w, word, |w, refresh| {
+            assert_eq!(refresh, relist, "third word {word}");
             create_hero_from_chargen(w, WHOLE_SAVE, true, |_, _| true, |_| {})
         });
         let hero = w.hero();
@@ -325,35 +329,6 @@ fn the_pick_message_clears_the_token_imports_the_looks_then_refreshes_and_publis
             !w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER),
             "the looks alone tell the module nothing"
         );
-    }
-}
-
-/// When the import page picks a hero or a save, the character creation screen shall immediately ask the import to list
-/// the saves again only where the message's third word is exactly 1. [UpdateHeroAppearance 0x00738550: 0x007385C0]
-#[test]
-fn the_pick_lists_the_saves_again_only_for_a_third_word_of_1() {
-    struct Case {
-        case: &'static str,
-        word: i32,
-        refresh: Is,
-    }
-    const fn row(case: &'static str, word: i32, refresh: Is) -> Case {
-        Case { case, word, refresh }
-    }
-    const CASES: [Case; 4] = [
-        row("1", 1, Is::Yes),
-        row("0", 0, Is::No),
-        row("2", 2, Is::No),
-        row("-1", -1, Is::No),
-    ];
-    for Case { case, word, refresh } in CASES {
-        let mut w = world();
-        let mut asked = None;
-        handle_message_update_hero_appearance_message(&mut w, word, |_, r| {
-            asked = Some(r);
-            true
-        });
-        assert_eq!(asked, Some(refresh.yes()), "third word {case}");
     }
 }
 

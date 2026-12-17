@@ -105,20 +105,12 @@ mod tests {
         ]
     }
 
-    /// `Curve::GetVertexCount` (0x007CF2D0): a curve answers its vertices' number (0x007CF2D7), and `SlopeAt` takes a
-    /// real segment once that is two.
+    /// Curve::SlopeAt (0x007D2760) needs two vertices to form a segment.
     #[test]
-    fn get_vertex_count_0x007cf2d0_counts_the_curves_vertices() {
-        let v = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0, 4.0, 1)];
-        assert_eq!(slope_at(&v, 1.0), 2.0);
-    }
-
-    /// `Curve::GetVertexCount` (0x007CF2D0): a curve with no vertex array (+0x4 null) answers 0 (0x007CF2DA), so
-    /// `SlopeAt` answers 0 at any time.
-    #[test]
-    fn get_vertex_count_0x007cf2d0_of_a_curve_with_no_array_is_zero() {
-        for time in [-1.0, 0.0, 5.0] {
+    fn slope_is_zero_below_two_vertices() {
+        for time in [-1.0, 0.0, 1.0, 5.0] {
             assert_eq!(slope_at(&[], time), 0.0);
+            assert_eq!(slope_at(&[slope_vertex(0.0, 5.0, 1)], time), 0.0);
         }
     }
 
@@ -150,7 +142,6 @@ mod tests {
             transition: 1,
             ..Default::default()
         };
-        assert_eq!(unset.time, 0.0);
         let v = [unset, slope_vertex(4.0, 10.0, 1)];
         // The span runs from 0 to 4: a rise of 8 over it, and a time before 0 is put at the first vertex.
         assert_eq!(slope_at(&v, 2.0), 2.0);
@@ -203,19 +194,12 @@ mod tests {
             transition: 1,
             ..Default::default()
         };
-        assert_eq!(unset(0.0).value, 0.0);
         // The rise runs from 0 up to 10 over a span of 4.
         let v = [unset(0.0), slope_vertex(4.0, 10.0, 1)];
         assert_eq!(slope_at(&v, 2.0), 2.5);
         // As the later vertex it ends a fall from 8 to 0.
         let v = [slope_vertex(0.0, 8.0, 1), unset(4.0)];
         assert_eq!(slope_at(&v, 2.0), -2.0);
-    }
-
-    #[test]
-    fn slope_at_is_zero_under_two_vertices() {
-        assert_eq!(slope_at(&[], 1.0), 0.0);
-        assert_eq!(slope_at(&[slope_vertex(0.0, 5.0, 1)], 0.0), 0.0);
     }
 
     #[test]
@@ -258,9 +242,9 @@ mod tests {
 
     #[test]
     fn slope_at_is_zero_for_a_segment_no_longer_than_the_minimum_span() {
-        let short = [slope_vertex(0.0, 0.0, 1), slope_vertex(SLOPE_MIN_SPAN, 1.0, 1)];
+        let short = [slope_vertex(0.0, 0.0, 1), slope_vertex(1e-6, 1.0, 1)];
         assert_eq!(slope_at(&short, 0.0), 0.0);
-        let long = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0 * SLOPE_MIN_SPAN, 1.0, 1)];
+        let long = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0 * 1e-6, 1.0, 1)];
         assert!(slope_at(&long, 0.0) > 0.0);
         // Times running backwards: the time is put at the first vertex's, the first segment's span is negative.
         let backwards = [
@@ -289,9 +273,6 @@ mod tests {
 
     #[test]
     fn slope_at_of_a_bezier_is_dv_ds_at_the_solved_parameter_over_the_span() {
-        // Time controls at thirds: x(s) = 3s, so the time 1.5 is s = 0.5; values s³ give dV/ds = 3s² = 0.75, over 3.
-        let cubic = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
-        assert!((slope_at(&cubic, 1.5) - 0.25).abs() < 1e-6);
         // Time curve s³ (span 1): the time 0.125 is s = 0.5; values at thirds give dV/ds = 1. The slope is that over
         // the span, 1, not over dT/ds (0.75), which would be 4/3.
         let eased = slope_bezier([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
@@ -324,36 +305,27 @@ mod tests {
         assert!((even - 0.3).abs() < 1e-4, "s = {even}");
     }
 
-    /// 0x007CCE12-0x007CCE23: the first parameter tried is the midpoint of [0, 1]; a time the curve has there is
-    /// answered 0.5.
+    /// 0x007CCE12..0x007CCECE tries the midpoint first and then the lower or upper half.
     #[test]
-    fn solve_parameter_tries_the_midpoint_first() {
-        // Time controls at thirds of a span of 3: x(s) = 3s, x(0.5) = 1.5.
+    fn cubic_slopes_at_the_midpoint_and_both_bisection_halves() {
+        // Time is 3s, value is s³ and slope is s².
         let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(slope_at(&v, 1.5), 3.0 * 0.25 / 3.0);
+        for (time, slope) in [(0.75, 0.0625), (1.5, 0.25), (2.25, 0.5625)] {
+            assert_eq!(slope_at(&v, time), slope, "{time}");
+        }
     }
 
     /// 0x007CCEA8 `FCOMP` with the float at 0x00B23124, `TEST AH,0x41` / `JNP`: the search stops at an offset at or
-    /// below SOLVE_PARAMETER_TOLERANCE, the tolerance itself included, and goes on past it.
+    /// below 1e-5, the tolerance itself included, and goes on past it.
     #[test]
     fn solve_parameter_stops_at_an_offset_no_more_than_the_tolerance() {
         // Times -1, -1, 1, 1: x(0.5) = 0 exactly. The time -tolerance is off by the tolerance exactly at 0.5.
         let times = [-1.0, -1.0, 1.0, 1.0];
         let v = slope_bezier(times, [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(slope_at(&v, -SOLVE_PARAMETER_TOLERANCE), 3.0 * 0.25 / 2.0);
+        assert_eq!(slope_at(&v, -1e-5), 3.0 * 0.25 / 2.0);
         // Twice the tolerance off at 0.5: the search moves on, to a parameter below 0.5.
-        let s = solved_parameter(times, -2.0 * SOLVE_PARAMETER_TOLERANCE);
+        let s = solved_parameter(times, -2.0 * 1e-5);
         assert!(s < 0.5, "s = {s}");
-    }
-
-    /// 0x007CCEB5-0x007CCECE: a curve past the time moves the upper end to the midpoint, one short of it the lower end.
-    #[test]
-    fn solve_parameter_lowers_the_upper_end_where_the_curve_is_past_the_time() {
-        // x(s) = 3s over a span of 3: x(0.5) = 1.5 is past 0.75, so the next try is 0.25, exact; short of 2.25, so
-        // 0.75.
-        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(slope_at(&v, 0.75), 3.0 * 0.0625 / 3.0);
-        assert_eq!(slope_at(&v, 2.25), 3.0 * 0.5625 / 3.0);
     }
 
     /// Bezier::DerivativeAt 0x007CCF90 calls SolveParameter (0x007CCF9E) and differentiates at its s, not at the time:
@@ -407,7 +379,7 @@ mod tests {
     fn solve_parameter_answers_the_last_of_twenty_midpoints() {
         // A span of 2^20 with time controls at a quarter and three quarters: no midpoint is within the tolerance of
         // either end.
-        let span = (1u32 << SOLVE_PARAMETER_STEPS) as f32;
+        let span = 1_048_576.0;
         let v = slope_bezier([0.0, span / 4.0, 3.0 * span / 4.0, span], [0.0, 0.0, 0.0, 1.0]);
         let last = 1.0 - 1.0 / span;
         assert_eq!(slope_at(&v, span), 3.0 * last * last / span);

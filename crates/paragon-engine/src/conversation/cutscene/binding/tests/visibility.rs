@@ -305,57 +305,32 @@ fn reset_visibility(
     }
 }
 
-/// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is active (`IsActive`, CALL at 0x007D44E7)
-/// is set visible (pushed to `SetVisible` 0x007D4220 at 0x007D44EC): one a ChangeVisibility hid is put back in the
-/// scene and its effects run again.
+/// ActionChangeVisibility::Reset (0x007D44D0) uses IsActive (0x00699FA0) for creatures.
+/// Each action resets on destruction (0x007DBAE0), with repeated SetVisible calls idempotent.
 #[test]
-fn reset_0x007d44d0_an_active_creature_is_shown_again() {
-    let effects = reset_visibility(ObjectType::Creature, |o| o.active = true, true, 1);
-    assert_eq!(effects, ResetEffects::Run);
-}
-
-/// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is not active is set not visible, so its
-/// model in the scene is taken out and the creature's effects are taken off.
-#[test]
-fn reset_0x007d44d0_an_inactive_creature_is_hidden() {
-    let effects = reset_visibility(ObjectType::Creature, |o| o.active = false, false, 1);
-    assert_eq!(effects, ResetEffects::TakenOff);
-}
-
-/// `ActionChangeVisibility::Reset` (0x007D44D0): the value is `IsActive` (0x00699FA0, +0x2C5 set and +0x421 clear),
-/// not the active byte alone, so an active creature with a deactivation pending is hidden.
-#[test]
-fn reset_0x007d44d0_a_deactivation_pending_counts_as_inactive() {
-    let effects = reset_visibility(
-        ObjectType::Creature,
-        |o| {
-            o.active = true;
-            o.deactivating = true;
-        },
-        false,
-        1,
-    );
-    assert_eq!(effects, ResetEffects::TakenOff);
-}
-
-/// `ActionChangeVisibility::Reset` (0x007D44D0): with no creature mapped (`GetMappedCreature` 0x007CDD10 through
-/// `GetCreatureById` 0x005D58C0, which answers none for an object that is no creature) the actor is set visible
-/// (`PUSH 0x1` at 0x007D44F7), whatever the object's own activity: an inactive placeable in the scene is not
-/// hidden.
-#[test]
-fn reset_0x007d44d0_no_mapped_creature_is_shown() {
-    let effects = reset_visibility(ObjectType::Placeable, |o| o.active = false, false, 1);
-    assert_eq!(effects, ResetEffects::Untouched, "shown, as it already was");
-}
-
-/// `ActionChangeVisibility::Reset` (0x007D44D0) runs once for each ChangeVisibility action (each one's destructor,
-/// 0x007DBAE0), but `SetVisible` (0x007D4220) leaves a model already as asked alone: two actions take the effects
-/// off once. An actor with no ChangeVisibility action has no Reset of it.
-#[test]
-fn reset_0x007d44d0_once_for_each_action_changes_what_one_does() {
-    let inactive = |o: &mut paragon_core::world::state::activity::Activity| o.active = false;
-    let two = reset_visibility(ObjectType::Creature, inactive, false, 2);
-    assert_eq!(two, ResetEffects::TakenOff);
-    let none = reset_visibility(ObjectType::Creature, inactive, false, 0);
-    assert_eq!(none, ResetEffects::Untouched);
+fn reset_visibility_follows_activity_and_requires_an_action() {
+    use ObjectType::{Creature, Placeable};
+    use ResetEffects::{Run, TakenOff, Untouched};
+    for (kind, active, pending, out, changes, expected) in [
+        (Creature, true, false, true, 1, Run),
+        (Creature, false, false, false, 1, TakenOff),
+        (Creature, true, true, false, 1, TakenOff),
+        (Placeable, false, false, false, 1, Untouched),
+        (Creature, false, false, false, 2, TakenOff),
+        (Creature, false, false, false, 0, Untouched),
+    ] {
+        let effects = reset_visibility(
+            kind,
+            |o| {
+                o.active = active;
+                o.deactivating = pending;
+            },
+            out,
+            changes,
+        );
+        assert_eq!(
+            effects, expected,
+            "{kind:?}, active={active}, pending={pending}, changes={changes}"
+        );
+    }
 }

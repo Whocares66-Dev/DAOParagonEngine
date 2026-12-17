@@ -194,23 +194,18 @@ fn for_script_play_sound_without_settings_leaves_the_voices_as_they_are() {
 
 // SetCategoryPaused 0x005B7540, 0x005B7684: the backend's category is paused whatever the name, one the instance
 // walk never reaches (footsteps is neither ambient, vfxamb_combat nor VO…, 0x005B75BB) included.
-#[test]
-fn set_category_paused_0x005b7540_holds_the_backends_category_for_any_name() {
-    let mut m = test_mixer();
-    let steps = test_voice(&mut m, "footsteps");
-    m.set_category_paused("footsteps", true);
-    assert!(m.is_held(steps));
-}
-
 // 0x005B7684: the category itself is held (the backend's), so a voice of it begun after the pause is held too,
 // until resumed.
 #[test]
 fn set_category_paused_0x005b7540_holds_voices_begun_after_the_pause() {
     let mut m = test_mixer();
+    let earlier = test_voice(&mut m, "footsteps");
     m.set_category_paused("footsteps", true);
+    assert!(m.is_held(earlier));
     let later = test_voice(&mut m, "footsteps");
     assert!(m.is_held(later));
     m.set_category_paused("footsteps", false);
+    assert!(!m.is_held(earlier));
     assert!(!m.is_held(later));
 }
 
@@ -615,12 +610,12 @@ fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
     m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
     m.voices.get_mut(&id).unwrap().state = State::Dormant;
     let mut seen = 0;
-    m.each_spatial(&Volumes::default(), |_, _, _, _| seen += 1);
+    m.each_spatial(&Volumes::default(), |_, _, _| seen += 1);
     assert_eq!(seen, 0, "dormant layer: no event to test (0x005B72E8)");
 
     let loading_id = test_voice(&mut m, "vfx");
     m.voices.get_mut(&loading_id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
-    m.each_spatial(&Volumes::default(), |_, _, gain, _| {
+    m.each_spatial(&Volumes::default(), |_, _, gain| {
         seen += 1;
         assert_eq!(gain, 1.0, "loading voice is tested on frame 1");
     });
@@ -634,7 +629,7 @@ fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
     m.voices.get_mut(&id).unwrap().state = live;
     seen = 0;
     let mut gains_seen = Vec::new();
-    m.each_spatial(&Volumes::default(), |_, _, gain, _| {
+    m.each_spatial(&Volumes::default(), |_, _, gain| {
         seen += 1;
         gains_seen.push(gain);
     });
@@ -656,18 +651,18 @@ fn a_voice_event_that_does_not_exist_starts_nothing() {
     assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
 }
 
-// SetReverbPresetName 0x005B69A0, 0x005B69AC: the name is assigned to the instance's +0x54, replacing the one it
-// had; an empty name (PlayVoice's caller with none, 0x00A5DB7A) replaces it with empty.
+/// SoundEventInstance::SetReverbPresetName (0x005B69A0) replaces only the receiver's preset.
 #[test]
-fn set_reverb_preset_name_0x005b69a0_the_instance_keeps_the_name_given() {
+fn reverb_preset_changes_are_local_to_one_instance() {
     let mut m = test_mixer();
-    let v = test_voice(&mut m, "voconversation");
-    m.set_reverb_preset_name(v, "cave");
-    assert_eq!(m.voices[&v].spec.reverb_preset, "cave");
-    m.set_reverb_preset_name(v, "hall");
-    assert_eq!(m.voices[&v].spec.reverb_preset, "hall", "replaced, not kept");
-    m.set_reverb_preset_name(v, "");
-    assert_eq!(m.voices[&v].spec.reverb_preset, "", "an empty name empties it");
+    let voice = test_voice(&mut m, "voconversation");
+    let other = test_voice(&mut m, "voconversation");
+    m.set_reverb_preset_name(other, "hall");
+    for preset in ["cave", "hall", ""] {
+        m.set_reverb_preset_name(voice, preset);
+        assert_eq!(m.voices[&voice].spec.reverb_preset, preset);
+        assert_eq!(m.voices[&other].spec.reverb_preset, "hall");
+    }
 }
 
 // 0x005B69C3: the name goes to the content (slot +0x8C, its +0x70), the preset its reverb send is chosen by
@@ -693,20 +688,6 @@ fn set_reverb_preset_name_0x005b69a0_the_send_follows_the_new_name() {
     assert_eq!(send(&m), ReverbSend::Instance(1), "group 2 holds cave");
     m.set_reverb_preset_name(v, "");
     assert_eq!(send(&m), ReverbSend::Instance(0), "no preset of its own: group 1");
-}
-
-// The call names one instance (ECX at 0x005B69A6): another instance keeps its own preset.
-#[test]
-fn set_reverb_preset_name_0x005b69a0_only_the_instance_called_on_changes() {
-    let mut m = test_mixer();
-    let (given, other) = (
-        test_voice(&mut m, "voconversation"),
-        test_voice(&mut m, "voconversation"),
-    );
-    m.set_reverb_preset_name(other, "hall");
-    m.set_reverb_preset_name(given, "cave");
-    assert_eq!(m.voices[&given].spec.reverb_preset, "cave");
-    assert_eq!(m.voices[&other].spec.reverb_preset, "hall");
 }
 
 /// An app that runs the mixer's frame over `m`, as the game does.
@@ -1377,7 +1358,7 @@ fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_po
         let volumes = *app.world().resource::<Volumes>();
         let mut m = app.world_mut().resource_mut::<Mixer>();
         let mut visited = 0;
-        m.each_spatial(&volumes, |_spec, state, _gain, _rng| {
+        m.each_spatial(&volumes, |_spec, state, _gain| {
             visited += 1;
             state.smooth_occlusion(0.016);
             let at_start = state.take_start();
@@ -1628,8 +1609,9 @@ fn faded_stops_and_end_voice_do_not_double_decrement_category_ducking() {
 
 #[test]
 fn repeated_playback_limit_stops_do_not_drain_category_ducking_and_restart_restores_it() {
-    use super::limits::{LimitScratch, USE_MAX_PLAYBACKS_FIX};
+    use super::limits::LimitScratch;
     use paragon_core::audio::ducking::CategoryDucking;
+    use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
 
     const DUCK_PATH: &str = "audio_categories/CategoryDucking/cutscene";
     let mut m = test_mixer();
@@ -1895,7 +1877,8 @@ fn stop_releases_before_tail() {
 /// 0x005BAC80, including the track order on each restart. Ties keep the previous sort order.
 #[test]
 fn limit_restarts_event_orders() {
-    use super::limits::{LimitScratch, USE_MAX_PLAYBACKS_FIX};
+    use super::limits::LimitScratch;
+    use paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX;
     let mut m = test_mixer();
     let mut event = event_named(
         "test/limited",
@@ -1955,6 +1938,16 @@ fn script_stops_mode_cutscene_duck() {
 }
 
 impl Mixer {
+    /// A voice's fades and the maximum its instance is registered for the playback limits with (tests).
+    pub(in crate::audio) fn registered_fades_and_limit(&self, id: VoiceId) -> (f32, f32, f32) {
+        let voice = &self.voices[&id];
+        (
+            voice.spec.fade_in,
+            voice.spec.fade_out,
+            voice.limit.as_ref().unwrap().max_distance,
+        )
+    }
+
     /// Every timed event run past its time (tests).
     pub(in crate::audio) fn finish_timed_event(&mut self, listener: &Listener) {
         let mut ended = Vec::new();
@@ -1962,5 +1955,43 @@ impl Mixer {
         for id in ended {
             self.end_voice(id);
         }
+    }
+}
+
+/// AnimBase::SetOrientation (0x00A5CCC0) turns the speaker's +Y axis (0x007CD400), and the emitter flushes
+/// that direction even when its position hasn't changed (0x005B7710).
+#[test]
+fn turning_actor_rotates_sound_cone() {
+    use crate::audio::{MixerVoice, follow_speakers};
+    use crate::vector::ToCore;
+
+    let mut app = App::new();
+    let rules = paragon_core::world::World::default();
+    let speaker = rules.hero();
+    crate::scripting::rules::rules_into(app.world_mut(), rules);
+    let mut mixer = test_mixer();
+    let mut source = spatial(Vec3::ZERO);
+    source.cone = voice::Cone::new(30.0, 60.0, 0.0, voice::DEFAULT_CONE_DIRECTION);
+    let id = mixer.play(VoiceSpec {
+        spatial: Some(source),
+        ..test_spec()
+    });
+    app.insert_resource(mixer).add_systems(Update, follow_speakers);
+    app.world_mut().spawn(MixerVoice {
+        voices: vec![id],
+        speaker: Some(speaker),
+        at_listener: false,
+    });
+    let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), speaker, GlobalTransform::IDENTITY);
+    let listener = Vec3::new(0.0, 1.0, 1.8);
+    let root = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    for (turn, gain) in [(Quat::from_xyzw(0.0, 0.0, 1.0, 0.0), 0.0), (Quat::IDENTITY, 1.0)] {
+        app.world_mut()
+            .entity_mut(drawing)
+            .insert(GlobalTransform::from(Transform::from_rotation(root * turn)));
+        app.update();
+        let mixer = app.world().resource::<Mixer>();
+        let source = mixer.voices[&id].spec.spatial.as_ref().unwrap();
+        assert_eq!(voice::cone_gain(&source.cone, (source.at - listener).core()), gain);
     }
 }

@@ -711,33 +711,15 @@ fn entered_duration(frames: usize) -> VisualEffect {
     e
 }
 
-/// PlayPhaseAnimation 0x007E9950: the phase's clip plays from its start (offset 0.0, 0x007E9980) and from no
-/// weight, whatever the clip before had.
+/// PlayPhaseAnimation (0x007E9950) starts at zero, plays at speed one and fades in at 3/s.
+/// Each frame in this fixture is 1/16 s.
 #[test]
-fn a_phase_clip_plays_from_its_start() {
-    let e = entered_duration(0);
-    assert_eq!((e.time, e.weight), (0.0, 0.0));
-}
-
-/// 0x007E995F: the clip fades in at the blend rate (the float 3.0 at 0x00AE7130), by the rate times each step.
-#[test]
-fn a_phase_clip_fades_in_at_the_blend_rate() {
-    assert_eq!(entered_duration(1).weight, BLEND_RATE * STEP);
-    assert_eq!(entered_duration(2).weight, 2.0 * BLEND_RATE * STEP);
-}
-
-/// 0x007E997A: the fade-in's target weight is 1, reached and kept.
-#[test]
-fn a_phase_clip_fades_in_to_full_weight() {
-    assert_eq!(entered_duration(6).weight, 1.0);
-    assert_eq!(entered_duration(20).weight, 1.0);
-}
-
-/// 0x007E997C: the clip's speed is 1, its time the steps taken.
-#[test]
-fn a_phase_clip_plays_at_speed_one() {
-    assert_eq!(entered_duration(1).time, STEP);
-    assert_eq!(entered_duration(10).time, 10.0 * STEP);
+fn phase_clip_advances_at_unit_speed_and_fades_to_full_weight() {
+    for (frames, weight) in [(0, 0.0), (1, 0.1875), (2, 0.375), (6, 1.0), (10, 1.0), (20, 1.0)] {
+        let effect = entered_duration(frames);
+        assert_eq!(effect.time, frames as f32 / 16.0, "{frames} frames");
+        assert_eq!(effect.weight, weight, "{frames} frames");
+    }
 }
 
 /// FadeOutPhaseAnimation 0x007E99D0 under StopEffect (0x0079E436): the duration's weight falls by the blend rate

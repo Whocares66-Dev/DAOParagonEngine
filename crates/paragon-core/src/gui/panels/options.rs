@@ -131,11 +131,6 @@ pub struct Options {
     kept_generation: u64,
 }
 
-/// script.ldf's `EVENT_TYPE_OPTIONS_CHANGED`: `HandleMessage_CommitOptionsMessage` builds it with 0x60 (the store into
-/// the event's type at 0x005E6BFE).
-#[cfg(test)]
-const OPTIONS_CHANGED: i32 = options_changed::KIND;
-
 /// The module is told of an OK on the Options screen (`CClientOptions::HandleMessage_CommitOptionsMessage` 0x005E6B60,
 /// after the save and `ApplyChangedOptions`): with a module (`GetModule` 0x005D4FC0, tested at 0x005E6BA2), an
 /// OPTIONS_CHANGED event of the module's own making is queued to the module with no delay (`AddEventDeltaTime(0, 0,

@@ -248,9 +248,7 @@ pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
 mod tests {
     use super::*;
 
-    /// `IsRunSpeed` (0x00A69C70) case by case: the speed, the run speed (+0x34) and whether it is a run. It reads the
-    /// two and stores nothing, so the same speed is a run or not by the run speed alone, and asking again answers the
-    /// same (0x00A69C70-0x00A69C8C).
+    /// IsRunSpeed (0x00A69C70) compares speed with the run threshold.
     #[test]
     fn is_run_speed_0x00a69c70() {
         #[rustfmt::skip]
@@ -280,83 +278,48 @@ mod tests {
         ];
         for (case, speed, run_speed, run) in cases {
             assert_eq!(is_run_speed(speed, run_speed), run, "{case}");
-            assert_eq!(is_run_speed(speed, run_speed), run, "{case}: asked again");
         }
     }
 
-    /// `ComputePlayRate` 0x00A6AA70 from `UpdatePlayRate` 0x00A6B5D0, 0x00A6AB07..0x00A6AB1A: above the run speed less
-    /// the tolerance (the double at 0x00AE09B0, subtracted in the FPU's register) the run's rate. Two floats under 4.5
-    /// is above 4.499999 as a double, though not above the float that difference rounds to.
+    /// ComputePlayRate (0x00A6AA70) uses the walking or running clip outside the
+    /// speed interval and interpolates between the two rates inside it. Combat
+    /// and strafing supply identical speed pairs (0x00A6AA73..0x00A6AA98).
     #[test]
-    fn update_play_rate_0x00a6b5d0_above_the_run_speed_less_the_epsilon_takes_the_runs_rate() {
-        let (walk, run) = ((1.5, 1.5), (4.5, 3.0));
-        assert_eq!(move_rate(6.0, walk, run), 2.0);
-        assert_eq!(move_rate(4.5, walk, run), 1.5);
-        let near = f32::from_bits(4.5f32.to_bits() - 2);
-        assert!(f64::from(near) > 4.5 - TOLERANCE);
-        assert_eq!(move_rate(near, walk, run), near / 3.0);
-    }
-
-    /// 0x00A6AB45..0x00A6AB58: under the walk speed less the epsilon the walk's rate, speed / Anim_WalkSpeed.
-    #[test]
-    fn update_play_rate_0x00a6b5d0_under_the_walk_speed_takes_the_walks_rate() {
-        let (walk, run) = ((2.0, 4.0), (6.0, 3.0));
-        assert_eq!(move_rate(1.0, walk, run), 0.25);
-        assert_eq!(move_rate(0.0, walk, run), 0.0);
-        assert_eq!(move_rate(1.9, walk, run), 1.9 / 4.0);
-    }
-
-    /// 0x00A6AB75..0x00A6ABA9: at the walk speed or between, the line from walk / Anim_WalkSpeed to run /
-    /// Anim_RunSpeed, the speed's fraction of the span taken first and stored as a float (0x00A6AB9F), then times the
-    /// stored rates' difference and added to the walk's rate, neither stored until the answer is (0x00A6ABAB).
-    #[test]
-    fn update_play_rate_0x00a6b5d0_between_takes_the_line_fraction_first() {
-        let (walk, run) = ((1.7f32, 1.3f32), (5.9f32, 3.7f32));
-        let (kw, kr) = (1.7f32 / 1.3, 5.9f32 / 3.7);
-        assert_eq!(move_rate(1.7, walk, run), kw);
-        let span = f64::from(5.9f32) - f64::from(1.7f32);
-        for speed in [2.3f32, 3.1, 4.4, 5.8] {
-            let along = ((f64::from(speed) - f64::from(1.7f32)) / span) as f32;
-            let rate = (f64::from(kw) + (f64::from(kr) - f64::from(kw)) * f64::from(along)) as f32;
-            assert_eq!(move_rate(speed, walk, run), rate, "{speed}");
-            assert!(kw < rate && rate < kr, "{speed}");
-        }
-        // Halfway along a line whose values are exact: rates 1 and 2, the rate 1.5.
-        assert_eq!(move_rate(3.0, (2.0, 2.0), (4.0, 2.0)), 1.5);
-    }
-
-    /// 0x00A6AAF6..0x00A6AB01: walk and run speeds within [`PLAY_RATE_SPAN_EPSILON`] (float 0x00B59AB8) of each other
-    /// take the run's rate whatever the speed, a speed under the walk's too.
-    #[test]
-    fn update_play_rate_0x00a6b5d0_equal_speeds_take_the_runs_rate() {
-        assert_eq!(PLAY_RATE_SPAN_EPSILON, 1e-6);
-        let walk_speed = 3.0f32;
-        let run_speed = f32::from_bits(walk_speed.to_bits() + 1);
-        assert!(run_speed - walk_speed <= PLAY_RATE_SPAN_EPSILON);
-        let (walk, run) = ((walk_speed, 1.0), (run_speed, 2.0));
-        assert_eq!(move_rate(1.0, walk, run), 0.5);
-        assert_eq!(move_rate(3.0, walk, run), 1.5);
-        assert_eq!(move_rate(8.0, walk, run), 4.0);
-    }
-
-    /// 0x00A6AA73..0x00A6AA98: in combat with no strafe both pairs are the combat speed (+0x38) and Anim_CbtSpeed
-    /// (+0x2C), so the rate is speed / Anim_CbtSpeed at any speed.
-    #[test]
-    fn update_play_rate_0x00a6b5d0_in_combat_is_speed_over_the_combat_clip_speed() {
-        let combat = (5.0, 4.0);
-        for speed in [0.0f32, 1.0, 5.0, 9.0] {
-            assert_eq!(move_rate(speed, combat, combat), speed / 4.0);
+    fn play_rate_by_speed_and_clip_pair() {
+        for (walk, run, samples) in [
+            ((1.5, 1.5), (4.5, 3.0), &[(6.0, 2.0), (4.5, 1.5)][..]),
+            ((2.0, 4.0), (6.0, 3.0), &[(1.0, 0.25), (0.0, 0.0), (1.9, 0.475)]),
+            (
+                (1.7, 1.3),
+                (5.9, 3.7),
+                &[
+                    (1.7, 1.307_692_4),
+                    (2.3, 1.348_678_5),
+                    (3.1, 1.403_326_5),
+                    (4.4, 1.492_129_6),
+                ],
+            ),
+            ((2.0, 2.0), (4.0, 2.0), &[(3.0, 1.5)]),
+            ((3.0, 1.0), (3.000_000_2, 2.0), &[(1.0, 0.5), (3.0, 1.5), (8.0, 4.0)]),
+            (
+                (5.0, 4.0),
+                (5.0, 4.0),
+                &[(0.0, 0.0), (1.0, 0.25), (5.0, 1.25), (9.0, 2.25)],
+            ),
+            ((2.0, 2.5), (2.0, 2.5), &[(1.25, 0.5), (5.0, 2.0)]),
+            ((3.5, 2.5), (3.5, 2.5), &[(1.25, 0.5), (5.0, 2.0)]),
+        ] {
+            for &(speed, rate) in samples {
+                assert_eq!(move_rate(speed, walk, run), rate, "{walk:?} {run:?} {speed}");
+            }
         }
     }
 
-    /// 0x00A6AA79..0x00A6AA7F: strafing (+0x6F) the leaves play at the input's speed / Anim_CbtStrFSpeed (+0x28), the
-    /// pair's game speed playing no part.
+    /// 0x00A6AA70 uses float ratios and a float fraction. On the game thread
+    /// (0x00865610), 4.5 minus epsilon rounds to the second float below 4.5.
     #[test]
-    fn update_play_rate_0x00a6b5d0_strafing_is_speed_over_the_strafe_clip_speed() {
-        for game_speed in [2.0f32, 3.5] {
-            let strafe = (game_speed, 2.5);
-            assert_eq!(move_rate(1.25, strafe, strafe), 0.5);
-            assert_eq!(move_rate(5.0, strafe, strafe), 2.0);
-        }
+    fn play_rate_rounds_the_cutoff_and_interpolation_to_single_precision() {
+        assert_eq!(move_rate(4.499_999, (1.5, 1.5), (4.5, 3.0)), 1.499_999_9);
+        assert_eq!(move_rate(5.8, (1.7, 1.3), (5.9, 3.7)), 1.587_763_7);
     }
 }

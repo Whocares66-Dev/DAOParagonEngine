@@ -10,13 +10,11 @@
 //! has).
 
 use super::abilities::Host;
-use super::performer::{BLEND, Performer};
-use crate::creature::clipset::ClipSet;
+use super::performer::Performer;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
-use std::time::Duration;
 
 #[derive(Default)]
 struct SwingRows(std::sync::OnceLock<std::sync::Arc<[i32]>>);
@@ -143,36 +141,3 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         });
     }
 }
-
-/// An attacker's own components for the frame.
-pub(super) struct Body<'a> {
-    pub(super) performer: &'a mut Performer,
-    pub(super) player: &'a mut AnimationPlayer,
-    pub(super) transitions: &'a mut ClipSet,
-    /// The rows its plays record (core's `PlayingRows`, on its object).
-    pub(super) rows: &'a mut paragon_core::animation::playing::PlayingRows,
-    pub(super) walker: &'a mut crate::world::level::Walker,
-}
-
-impl Body<'_> {
-    /// Stopped where it is, the clip of row `row` played with the blend code -2.0: a fade over a fifth of the clip's
-    /// length (CCCreature::Play 0x006AA7E0 through slot 44); the usual blend where the creature has no such clip.
-    pub(super) fn stand_blended(&mut self, row: i32) {
-        let driven = self.walker.driven;
-        self.walker.stop_movement(!driven);
-        let (row, (node, length)) = self
-            .performer
-            .clips
-            .get(&row)
-            .map_or((PAUSE_ROW, (self.performer.pause, 0.0)), |&clip| (row, clip));
-        let blend = if length > 0.0 {
-            Duration::from_secs_f32(length * 0.2)
-        } else {
-            BLEND
-        };
-        self.transitions.play(self.rows, self.player, row, node, blend).repeat();
-    }
-}
-
-/// The animation row of a creature's pause (anim_base row 1).
-pub(super) const PAUSE_ROW: i32 = 1;

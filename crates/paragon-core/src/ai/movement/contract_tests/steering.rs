@@ -1,10 +1,10 @@
 //! The player's steering (`PlayerSteering`, `GameModeExplore::Update` 0x00764150 and its helpers): the keys it reads
-//! (`ReadInput` 0x00763A10), the direction it makes and keeps (`UpdateDirection` 0x00763CD0, `LimitTurnRate`
+//! (`ReadInput` 0x00763A00), the direction it makes and keeps (`UpdateDirection` 0x00763CD0, `LimitTurnRate`
 //! 0x00763850), and the drive it asks (`ApplySteering` 0x007636A0).
 
 use super::*;
-use crate::ai::drive::steering::{KEYS_DISABLED, PlayerSteering, UNIT_LENGTH, WALK_SCALE, read_direction, read_input};
-use crate::ai::drive::{runs, steering_input, wrap};
+use crate::ai::drive::steering::{PlayerSteering, read_direction, read_input};
+use crate::ai::drive::{runs, wrap};
 use crate::camera::Trail;
 use crate::input::tables::NumberedInput::{
     self, CameraControlMode, LookAndRunForward, MoveCameraLeft, MoveCameraRight, MoveCharacterBackward,
@@ -38,7 +38,7 @@ fn settled(direction: Vec3, length: f32, yaw: f32) -> PlayerSteering {
 }
 
 /// When the keys are read, the steering shall immediately give x as right less left and y as forward less back, each
-/// way 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A10: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
+/// way 1.0 running and 0.5 walking, and z 0. [ReadInput 0x00763A00: 0x00763A4B-0x00763C02; the walk scale 0x00AE7104]
 #[test]
 fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
     struct Case {
@@ -47,7 +47,7 @@ fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
         run: bool,
         read: Vec3,
     }
-    let w = WALK_SCALE;
+    let w = 0.5;
     #[rustfmt::skip]
     let cases = [
         Case { name: "forward is input 2", keys: &[MoveCharacterForward], run: true, read: Vec3::new(0.0, 1.0, 0.0) },
@@ -102,29 +102,23 @@ fn the_keys_give_right_less_left_and_forward_less_back_at_the_gaits_value() {
 }
 
 /// Whenever the creature's effect flags meet 0x81 (DISABLE_MOVEMENT or DISABLE_INPUT), the steering shall read no key,
-/// so the stick's axes steer instead. [ReadInput 0x00763A10: the TEST AL, 0x81 at 0x00763A1D; 0x00763D0A-0x00763D2D]
+/// leaving the caller's zero vector. [ReadInput 0x00763A00, TEST AL, 0x81 at 0x00763A1D]
 #[test]
 fn no_key_is_read_under_the_disabling_flags() {
     let keys = [MoveCharacterForward, MoveCharacterRight];
     for flags in [
         crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         crate::game::effects::FLAG_DISABLE_INPUT,
-        KEYS_DISABLED,
+        0x81,
         -1,
     ] {
         assert_eq!(read_input(held(&keys), true, flags), Vec3::ZERO, "{flags:#x}");
     }
     assert_eq!(
-        read_input(held(&keys), true, !KEYS_DISABLED),
+        read_input(held(&keys), true, !0x81),
         Vec3::new(1.0, 1.0, 0.0),
         "any other flag reads"
     );
-    let stick = Vec3::new(0.25, 0.5, 0.0);
-    assert_eq!(
-        steering_input(read_input(held(&keys[..1]), true, KEYS_DISABLED), stick),
-        stick
-    );
-    assert_eq!(steering_input(read_input(held(&keys[..1]), true, 0), stick), Vec3::Y);
 }
 
 /// When the keys' direction is taken, the steering shall immediately keep its length as read and make it a unit only
@@ -138,7 +132,7 @@ fn the_direction_is_made_a_unit_above_a_millionth_and_its_length_kept_as_read() 
         unit: Vec3,
         length: f32,
     }
-    let tiny = Vec3::new(0.0, UNIT_LENGTH / 2.0, 0.0);
+    let tiny = Vec3::new(0.0, 0.5e-6, 0.0);
     let d = 0.5f32.sqrt();
     #[rustfmt::skip]
     let cases = [

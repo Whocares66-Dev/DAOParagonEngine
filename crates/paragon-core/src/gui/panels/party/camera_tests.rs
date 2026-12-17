@@ -47,10 +47,8 @@ fn pan_goes_to_the_place_less_or_plus_the_cameras_x_axis() {
         let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
         pan.apply(&mut rig);
-        let right = turned.x_axis();
-        assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
-        let target = [5.0 + sign * right.x, 5.0 + sign * right.y, 1.0 + sign * right.z, 0.0];
-        assert_eq!(pan_target(&rig), target, "{pan:?}");
+        let [x, y, z, _] = pan_target(&rig);
+        assert!(close(Vec3::new(x, y, z), Vec3::new(5.0, 5.0 + sign, 1.0)), "{pan:?}");
     }
 }
 
@@ -69,7 +67,7 @@ fn pan_blends_over_a_second_by_ease_3_and_moves_only_the_place() {
         else {
             panic!("no position blend")
         };
-        assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
+        assert_eq!((duration, ease, start), (1.0, 3, [0.0; 4]));
         assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
         for _ in 0..5 {
             rig.update_blends(0.1);
@@ -124,8 +122,11 @@ fn pan_is_always_handled_on_the_games_rig() {
             picker: Some(PickerView::default()),
             ..Default::default()
         };
-        let message_name = format!("GameModeController.PanCamera{pan:?}Message");
-        assert!(message(&message_name, &mut t, &mut world, &mut Vec::new()));
+        let message_name = match pan {
+            StagePan::Left => "GameModeController.PanCameraLeftMessage",
+            StagePan::Right => "GameModeController.PanCameraRightMessage",
+        };
+        assert!(message(message_name, &mut t, &mut world, &mut Vec::new()));
         let pans = std::mem::take(&mut t.picker.as_mut().unwrap().pans);
         assert_eq!(pans, [pan]);
         let mut rig = rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY);
@@ -192,7 +193,7 @@ fn set_stage_camera_0x007672c0_sets_the_field_of_view_at_once() {
     rig.set_fov(60.0, 0.0, 0);
     rig.set_fov(45.0, 2.0, 1);
     set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::Y), None);
-    assert_eq!(rig.fov, STAGE_FIELD_OF_VIEW);
+    assert_eq!(rig.fov, 30.0);
     assert!(!rig.has_behaviour(
         crate::camera::camera_rig::SCALAR_BLEND,
         crate::camera::camera_rig::FOV_KEY
@@ -207,12 +208,7 @@ fn set_stage_camera_0x007672c0_places_the_eye_from_the_heros_clone() {
     let mut rig = rig_at([100.0, 100.0, 100.0, 0.0], Quat::IDENTITY);
     let p = Vec3::new(10.0, 20.0, 1.0);
     set_stage_camera(&mut rig, (p, Vec3::Y), None);
-    let eye = Vec3::Y * STAGE_DISTANCE_NARROW
-        + p
-        + Vec3::new(1.0, 0.0, 0.0) * STAGE_SIDE_OFFSET
-        + Vec3::new(0.0, 0.0, STAGE_HEIGHT_OFFSET);
-    assert_eq!(rig.place, [eye.x, eye.y, eye.z, 0.0]);
-    assert!(close(eye, Vec3::new(9.5, 27.75, 3.5)), "{eye:?}");
+    assert_eq!(rig.place, [9.5, 27.75, 3.5, 0.0]);
     assert!(rig.find_behaviour(POSITION_BLEND, POSITION_KEY).is_none());
 }
 
@@ -236,11 +232,11 @@ fn set_stage_camera_0x007672c0_takes_the_wide_distance_from_an_aspect_of_1_6() {
         set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::Y), aspect);
         rig.place[1]
     };
-    assert_eq!(at(None), STAGE_DISTANCE_NARROW);
-    assert_eq!(at(Some(4.0 / 3.0)), STAGE_DISTANCE_NARROW);
-    assert_eq!(at(Some(1.6)), STAGE_DISTANCE_WIDE);
-    assert_eq!(at(Some(16.0 / 9.0)), STAGE_DISTANCE_WIDE);
-    assert_eq!(at(Some(1.59)), STAGE_DISTANCE_NARROW);
+    assert_eq!(at(None), 7.75);
+    assert_eq!(at(Some(4.0 / 3.0)), 7.75);
+    assert_eq!(at(Some(1.6)), 7.0);
+    assert_eq!(at(Some(16.0 / 9.0)), 7.0);
+    assert_eq!(at(Some(1.59)), 7.75);
 }
 
 /// 0x0076751A to 0x0076759D: turned at once (rate 0, no rotation blend left) so the camera's forward axis is the
@@ -252,7 +248,7 @@ fn set_stage_camera_0x007672c0_looks_at_the_hero_three_quarters_up() {
         let p = Vec3::new(3.0, -4.0, 2.0);
         set_stage_camera(&mut rig, (p, facing), None);
         let [x, y, z, _] = rig.place;
-        let look = (p + Vec3::new(0.0, 0.0, STAGE_LOOK_HEIGHT) - Vec3::new(x, y, z)).normalized();
+        let look = (p + Vec3::new(0.0, 0.0, 0.75) - Vec3::new(x, y, z)).normalized();
         assert!(close(forward(&rig), look), "{facing:?}: {:?} {look:?}", forward(&rig));
         assert!(!rig.has_behaviour(crate::camera::camera_rig::ROTATION_BLEND, POSITION_KEY));
     }

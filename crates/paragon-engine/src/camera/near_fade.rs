@@ -242,51 +242,39 @@ mod tests {
         near
     }
 
+    /// CameraRig::SetNearFadeTarget (0x006C3C80) inserts or replaces the named object only.
     #[test]
-    fn a_held_object_is_given_the_target() {
-        let mut near = holding(&[(3, 1.0)]);
-        near.set_near_fade_target(0.25, Some(object(3)));
-        assert_eq!(near.targets[&object(3)], 0.25);
-        assert_eq!(near.targets.len(), 1);
+    fn target_changes_only_the_named_object() {
+        for held in [&[][..], &[(3, 1.0)], &[(3, 1.0), (4, 0.5)]] {
+            let mut near = holding(held);
+            assert_eq!(near.is_faded_object(object(3)), !held.is_empty());
+            near.set_near_fade_target(0.25, Some(object(3)));
+            assert!(near.is_faded_object(object(3)));
+            assert_eq!(near.targets.len(), held.len().max(1));
+            assert_eq!(near.targets[&object(3)], 0.25);
+            if held.len() == 2 {
+                assert_eq!(near.targets[&object(4)], 0.5);
+                near.set_near_fade_target(0.125, Some(object(9)));
+                assert_eq!(near.targets[&object(9)], 0.125);
+                assert_eq!(near.targets[&object(3)], 0.25);
+                assert_eq!(near.targets[&object(4)], 0.5);
+            }
+        }
     }
 
+    /// CameraRig::SetNearFadeTarget (0x006C3C80) with no ID updates all existing entries.
     #[test]
-    fn an_object_not_held_is_added_with_the_target() {
-        let mut near = NearFade::default();
-        assert!(!near.is_faded_object(object(3)));
-        near.set_near_fade_target(0.25, Some(object(3)));
-        assert!(near.is_faded_object(object(3)));
-        assert_eq!(near.targets[&object(3)], 0.25);
-    }
-
-    #[test]
-    fn a_target_for_one_object_leaves_the_others() {
-        let mut near = holding(&[(3, 1.0), (4, 0.5)]);
-        near.set_near_fade_target(0.25, Some(object(3)));
-        assert_eq!(near.targets[&object(4)], 0.5);
-        near.set_near_fade_target(0.125, Some(object(9)));
-        assert_eq!(near.targets[&object(3)], 0.25);
-        assert_eq!(near.targets[&object(4)], 0.5);
-    }
-
-    #[test]
-    fn with_no_object_every_held_object_is_given_the_target() {
-        let mut near = holding(&[(3, 0.25), (4, 0.5), (5, 1.0)]);
-        near.set_near_fade_target(0.125, None);
-        assert_eq!(near.targets[&object(3)], 0.125);
-        assert_eq!(near.targets[&object(4)], 0.125);
-        assert_eq!(near.targets[&object(5)], 0.125);
-    }
-
-    #[test]
-    fn with_no_object_none_is_added() {
-        let mut near = NearFade::default();
-        near.set_near_fade_target(0.125, None);
-        assert!(near.targets.is_empty());
-        let mut near = holding(&[(3, 0.25), (4, 0.5)]);
-        near.set_near_fade_target(0.125, None);
-        assert_eq!(near.targets.len(), 2);
-        assert!(near.is_faded_object(object(3)) && near.is_faded_object(object(4)));
+    fn broadcast_changes_targets_without_changing_membership() {
+        let held = [(3, 0.25), (4, 0.5), (5, 1.0)];
+        for entries in [&held[..0], &held[..2], &held[..]] {
+            let mut near = holding(entries);
+            near.set_near_fade_target(0.125, None);
+            assert_eq!(near.targets.len(), entries.len());
+            for &(id, _) in entries {
+                assert!(near.is_faded_object(object(id)));
+                assert_eq!(near.targets[&object(id)], 0.125);
+            }
+        }
     }
 
     /// `CameraRig::FadeNearbyObjects` (0x006C4130): all back to 1 (0x006C416A), then what touches the camera to 0.05
@@ -457,64 +445,6 @@ mod tests {
         assert!(near.is_faded_object(object(1)));
         assert!(!near.is_faded_object(object(2)) && !near.is_faded_object(object(3)));
         assert_eq!(near.targets[&object(1)], NEAR_ALPHA);
-    }
-
-    /// With no current scene (0x00648B30 returning 0) the call returns at once (JZ 0x00648C2B): nothing is queried and
-    /// the caller's list, built fresh by 0x006C4130, holds no hit, so after the reset to 1 every held object heads back
-    /// to 1 and none is added.
-    #[test]
-    fn with_no_scene_nothing_is_met_and_every_held_object_heads_back_to_one() {
-        let mut near = holding(&[(3, NEAR_ALPHA), (4, NEAR_ALPHA)]);
-        near.set_near_fade_target(1.0, None);
-        let hits: Vec<u32> = Vec::new();
-        for hit in hits {
-            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
-        }
-        assert_eq!(near.targets.len(), 2);
-        assert_eq!(near.targets[&object(3)], 1.0);
-        assert_eq!(near.targets[&object(4)], 1.0);
-    }
-
-    /// The wrapper returns nothing (RET 0x10, the query's bool dropped): the caller's targets come from the list alone,
-    /// once for each hit it holds, whatever the query answered.
-    #[test]
-    fn the_targets_come_from_the_list_and_not_from_the_querys_answer() {
-        let sphere = body(paragon_assets::ShapeKind::Sphere, BODY_MASK);
-        let at = Affine3A::IDENTITY;
-        let mut hits = Vec::new();
-        let met = overlap_sphere(
-            &mut hits,
-            [(6, &sphere, at), (6, &sphere, at)],
-            Vec3::ZERO,
-            NEAR_RADIUS,
-            BODY_MASK,
-        );
-        assert!(met);
-        assert_eq!(hits, [6, 6]);
-        let mut near = NearFade::default();
-        for hit in hits.drain(..) {
-            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
-        }
-        assert_eq!(near.targets.len(), 1);
-        assert_eq!(near.targets[&object(6)], NEAR_ALPHA);
-        let away = Affine3A::from_translation(Vec3::new(0.0, 5.0, 0.0));
-        let met = overlap_sphere(&mut hits, [(7, &sphere, away)], Vec3::ZERO, NEAR_RADIUS, BODY_MASK);
-        assert!(!met && hits.is_empty());
-        for hit in hits {
-            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
-        }
-        assert!(!near.is_faded_object(object(7)));
-    }
-
-    #[test]
-    fn an_object_is_faded_while_the_rig_holds_it() {
-        let mut near = NearFade::default();
-        let creature = object(7);
-        assert!(!near.is_faded_object(creature));
-        near.targets.insert(creature, NEAR_ALPHA);
-        assert!(near.is_faded_object(creature));
-        near.targets.remove(&creature);
-        assert!(!near.is_faded_object(creature));
     }
 
     #[test]

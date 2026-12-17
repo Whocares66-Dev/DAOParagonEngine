@@ -15,10 +15,6 @@ pub(super) struct PlaybackLimit {
     pub(super) max_distance: f32,
 }
 
-/// The event's user property that registers its instances for the playback limits (the string `Resolve` 0x005BA530
-/// asks).
-pub(super) const USE_MAX_PLAYBACKS_FIX: &str = "UseMaxPlaybacksFix";
-
 #[derive(Default)]
 pub(super) struct LimitScratch {
     group: Vec<LimitedVoice>,

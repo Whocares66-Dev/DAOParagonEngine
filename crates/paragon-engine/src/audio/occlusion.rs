@@ -86,6 +86,7 @@ fn occlude(
     volumes: Res<crate::audio::mixer::Volumes>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut mixer: ResMut<Mixer>,
+    mut random: ResMut<paragon_core::random::Randoms>,
     mut factors: Local<HashMap<i32, f32>>,
     mut surfaces: Local<HashMap<i32, Option<f32>>>,
     mut last_install: Local<Option<(usize, u64)>>,
@@ -104,55 +105,139 @@ fn occlude(
     }
     let dt = time.delta_secs();
     let mode = *mode.get();
-    mixer.each_spatial(
-        &volumes,
-        |spec: &Spatial, state: &mut OcclusionState, gain: f32, rng| {
-            state.smooth_occlusion(dt);
-            let at_start = state.take_start();
-            // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
-            if !passes_gates(true, spec.occludable, mode, true) {
-                return;
+    mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
+        state.smooth_occlusion(dt);
+        let at_start = state.take_start();
+        // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
+        if !passes_gates(true, spec.occludable, mode, true) {
+            return;
+        }
+        let offset = spec.offset(&listener);
+        let inputs = TestInputs {
+            start_distance: offset.length(),
+            max: spec.max,
+            audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
+            occlusion: state.applied(),
+            ray_length: spec.at.distance(listener.at),
+        };
+        // `rand() % 100` (0x005B7378, 0x005B737D), the C runtime's stream, drawn only past the other gates.
+        let roll = || (random.crt_rand() % ROLL_MODULUS as u32) as i32;
+        let direct = match state.test_occlusion(at_start, &inputs, roll) {
+            Verdict::Return => return,
+            Verdict::Clear => 0.0,
+            Verdict::Query => {
+                // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
+                // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
+                let hits = ground
+                    .as_deref()
+                    .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
+                let kinds: Vec<Occluder> = hits
+                    .iter()
+                    .map(|(hit, owner)| match hit.bits0 {
+                        b if b & 0x4 != 0 => Occluder::Placeable(
+                            owner
+                                .and_then(|id| models.get(objects.entity(id)?).ok())
+                                .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
+                        ),
+                        b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
+                        b if b & 0x20 != 0 => Occluder::Static {
+                            reach: occluder_reach(Vec3::from_array(hit.point).core()),
+                            angle: hit.edge_angle,
+                            low: surface_factor(&install.0, &mut surfaces, hit.sound),
+                        },
+                        _ => Occluder::Other,
+                    })
+                    .collect();
+                direct_occlusion(&kinds)
             }
-            let offset = spec.offset(&listener);
-            let inputs = TestInputs {
-                start_distance: offset.length(),
-                max: spec.max,
-                audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
-                occlusion: state.applied(),
-                ray_length: spec.at.distance(listener.at),
-                // `rand() % 100` (0x005B7378, 0x005B737D), the draw spread over 0 to the modulus.
-                roll: (rng.next_f32() * ROLL_MODULUS as f32) as i32,
-            };
-            let direct = match state.test_occlusion(at_start, &inputs) {
-                Verdict::Return => return,
-                Verdict::Clear => 0.0,
-                Verdict::Query => {
-                    // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
-                    // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
-                    let hits = ground
-                        .as_deref()
-                        .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
-                    let kinds: Vec<Occluder> = hits
-                        .iter()
-                        .map(|(hit, owner)| match hit.bits0 {
-                            b if b & 0x4 != 0 => Occluder::Placeable(
-                                owner
-                                    .and_then(|id| models.get(objects.entity(id)?).ok())
-                                    .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
-                            ),
-                            b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
-                            b if b & 0x20 != 0 => Occluder::Static {
-                                reach: occluder_reach(Vec3::from_array(hit.point).core()),
-                                angle: hit.edge_angle,
-                                low: surface_factor(&install.0, &mut surfaces, hit.sound),
-                            },
-                            _ => Occluder::Other,
-                        })
-                        .collect();
-                    direct_occlusion(&kinds)
-                }
-            };
-            state.store(direct);
-        },
-    );
+        };
+        state.store(direct);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::mixer::{EventOwner, Volumes, tests::test_mixer};
+    use paragon_core::audio::event::MODE_3D;
+    use paragon_core::gui::GameMode;
+    use paragon_core::random::Randoms;
+    use std::sync::Arc;
+
+    fn layered_event(distance: f32) -> App {
+        let mut mixer = test_mixer();
+        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        let mut project = mixer.bank.project("fixture").unwrap();
+        let event = &mut Arc::make_mut(&mut project).events[0].event;
+        event.mode = MODE_3D;
+        event.max_distance = 10.0;
+        event.layers.push(event.layers[0].clone());
+        mixer.bank.cache_test_project("fixture", project);
+        let listener = Listener {
+            placed: true,
+            ..default()
+        };
+        let voices = crate::audio::creature_sound::start_event(
+            &mut mixer,
+            &listener,
+            "fixture/loop",
+            Vec3::X * distance,
+            true,
+            true,
+            EventOwner::Manager,
+            false,
+            &[],
+            "test",
+        );
+        assert_eq!(voices.len(), 2);
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-occlusion"), None, None).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Install(Arc::new(index)))
+            .insert_resource(mixer)
+            .insert_resource(listener)
+            .insert_resource(State::new(GameMode::Explore))
+            .init_resource::<Time<crate::frame::Frame>>()
+            .init_resource::<Objects>()
+            .init_resource::<Volumes>()
+            .init_resource::<Randoms>()
+            .add_systems(PostUpdate, occlude);
+        app
+    }
+
+    // GetEventProperties 0x005BE8E0 and Resolve 0x005BA530 retain the maximum for every rolloff.
+    // TestOcclusion 0x005B7220 skips the initial ray past 1.25 times that maximum.
+    #[test]
+    fn log_event_uses_authored_occlusion_max() {
+        let mut app = layered_event(15.0);
+        app.update();
+        assert_eq!(*app.world().resource::<Randoms>(), Randoms::default());
+        let listener = *app.world().resource::<Listener>();
+        let mut maxima = vec![];
+        app.world_mut()
+            .resource_mut::<Mixer>()
+            .each_spatial(&Volumes::default(), |s, _, _| {
+                assert!(crate::audio::mixer::audibility(s, &listener, 1.0, 0.0) > 0.0);
+                maxima.push(s.max);
+            });
+        assert_eq!(maxima, [10.0]);
+    }
+
+    // TestOcclusion 0x005B7220 draws rand() only for a nontrivial ray, once per instance (0x005BD880).
+    #[test]
+    fn layered_event_draws_once_after_the_ray_length_gate() {
+        for distance in [0.0, 12.5] {
+            let mut app = layered_event(distance);
+            let mut expected = Randoms::default();
+            if distance == 12.5 {
+                expected.crt_rand();
+            }
+            let mut wave_rng = app.world().resource::<Mixer>().rng.clone();
+            app.update();
+            assert_eq!(*app.world().resource::<Randoms>(), expected);
+            assert_eq!(
+                app.world_mut().resource_mut::<Mixer>().rng.next_f32(),
+                wave_rng.next_f32()
+            );
+        }
+    }
 }

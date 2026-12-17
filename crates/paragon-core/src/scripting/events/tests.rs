@@ -191,33 +191,20 @@ fn the_controlled_creature_entering_queues_enter_and_makes_the_area_current() {
     );
 }
 
-/// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made
-/// current.
+/// AddObject (0x0068C061, 0x0068C06F) skips ENTER on re-add or when disabled. Both reach SetCurrent (0x0068C0CA).
 #[test]
-fn an_area_with_enter_switched_off_is_still_made_current() {
-    let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
-    world.set_event_enabled(area, ENTER, false);
-    assert!(!world.add_object(hero, area, Entry::Arrival));
-    assert!(!world.has_queued(ENTER));
-    assert_eq!(
-        crate::ai::ai_level::ai_level(&world, other),
-        fresh,
-        "SetCurrent(true) reached"
-    );
-}
-
-/// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area
-/// enabling it, but the area is made current.
-#[test]
-fn an_entry_without_the_arrival_flag_queues_no_enter() {
-    let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
-    assert!(!world.add_object(hero, area, Entry::ReAdd));
-    assert!(!world.has_queued(ENTER));
-    assert_eq!(
-        crate::ai::ai_level::ai_level(&world, other),
-        fresh,
-        "SetCurrent(true) reached"
-    );
+fn making_an_area_current_without_queuing_enter() {
+    for (entry, enabled) in [(Entry::Arrival, false), (Entry::ReAdd, true)] {
+        let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
+        world.set_event_enabled(area, ENTER, enabled);
+        assert!(!world.add_object(hero, area, entry));
+        assert!(!world.has_queued(ENTER));
+        assert_eq!(
+            crate::ai::ai_level::ai_level(&world, other),
+            fresh,
+            "SetCurrent(true) reached"
+        );
+    }
 }
 
 /// AddObject: another object's add, a creature not controlled or a placeable (slot 0x10 at 0x0068C020, the id at

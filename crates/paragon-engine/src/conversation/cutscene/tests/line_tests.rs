@@ -398,20 +398,12 @@ fn fallback(bytes: Option<Vec<u8>>, choice: bool) {
 }
 
 #[test]
-fn missing_named_line_cut_falls_back_and_offers_replies() {
-    fallback(None, false);
-}
-#[test]
-fn missing_named_line_cut_after_choice() {
-    fallback(None, true);
-}
-#[test]
-fn malformed_named_line_cut_on_entry() {
-    fallback(Some(vec![0; 32]), false);
-}
-#[test]
-fn malformed_named_line_cut_after_choice() {
-    fallback(Some(vec![0; 32]), true);
+fn missing_or_malformed_line_cut_falls_back_and_offers_replies() {
+    for choice in [false, true] {
+        for bytes in [None, Some(vec![0; 32])] {
+            fallback(bytes, choice);
+        }
+    }
 }
 
 #[test]

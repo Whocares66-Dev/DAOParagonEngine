@@ -75,35 +75,22 @@ pub(crate) fn paper_default(install: &paragon_assets::Index) -> Pose {
 mod tests {
     use super::*;
 
-    /// GetPortraitMoveLeftRight (0x007FE960) returns the record's left / right move (+0x64) as stored (0x007FE975), not
-    /// the value Render gives the camera, which is that move times -1.0 (0x007F49C9): a record's move framed into a
-    /// camera reads back with its own sign.
+    /// Render negates horizontal movement (0x007F49C9). Both sliders read the stored offsets
+    /// without clamping (0x007FE960, 0x007FE980).
     #[test]
-    fn the_move_left_right_slider_reads_the_record_not_the_camera() {
-        for h in [0.007, 0.0, -0.02, 65505.0] {
+    fn portrait_sliders_keep_stored_offsets_while_camera_reverses_horizontal_motion() {
+        for (h, v) in [(0.007, 0.038), (0.0, 0.0), (-0.02, -0.02), (65505.0, 65505.0)] {
             let record = paragon_formats::save::SavedPortrait {
                 position_h: Some(h),
-                ..Default::default()
-            };
-            let mut pose = Pose::DEFAULT;
-            pose.x = record_camera(&record).4;
-            assert_eq!(pose.x, -h, "the camera takes the move the other way");
-            assert_eq!(pose.slider_value(0x35), Some(h));
-        }
-    }
-
-    /// GetPortraitMoveUpDown (0x007FE980) returns the record's up / down move (+0x68) as stored (0x007FE995): no clamp,
-    /// no scale, and unlike left / right no sign change, so a record's move framed into a camera reads back as it was.
-    #[test]
-    fn the_move_up_down_slider_reads_the_record_as_stored() {
-        for v in [0.038, 0.0, -0.02, 65505.0] {
-            let record = paragon_formats::save::SavedPortrait {
                 position_v: Some(v),
                 ..Default::default()
             };
+            let (_, _, _, z, x) = record_camera(&record);
+            assert_eq!((x, z), (-h, v));
             let mut pose = Pose::DEFAULT;
-            pose.z = record_camera(&record).3;
-            assert_eq!(pose.z, v);
+            pose.x = x;
+            pose.z = z;
+            assert_eq!(pose.slider_value(0x35), Some(h));
             assert_eq!(pose.slider_value(0x36), Some(v));
         }
     }

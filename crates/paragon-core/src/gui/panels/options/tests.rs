@@ -1,5 +1,4 @@
-use super::ini::{NOT_READ_LENGTHS, PROFILE_BUFFER, UNASSIGNED};
-use super::video::{ANTIALIAS_INDEX, SAMPLES, SCREEN_RES_INDEX};
+use super::video::{ANTIALIAS_INDEX, SCREEN_RES_INDEX};
 use super::*;
 
 fn options() -> Options {
@@ -7,11 +6,6 @@ fn options() -> Options {
         Some("[GameOptions]\nDifficultyLevel=2\n[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1200\n"),
         None,
     )
-}
-
-/// The start value of an option, from the options' table.
-fn start(option: &str) -> &'static str {
-    DEFAULTS.iter().find(|d| d.1 == option).unwrap().2
 }
 
 fn game(text: &str) -> Options {
@@ -55,58 +49,27 @@ fn first_run_is_set_until_the_start_menu_clears_it() {
     assert!(!o.first_run());
 }
 
-/// The options as a file gives them: detail 2, ForceLowSettings 1, shadows on.
-fn low_end_file() -> Options {
-    Options::from_texts(
-        Some("[VideoOptions]\nGraphicsDetailLevel=2\nForceLowSettings=1\nEnableShadows=1\nTexturePack=1\n"),
-        None,
-    )
-}
-
-/// SetLowEndHardwareMode 0x004591C0, a capable device: ForceLowSettings (+0x500) is set to 0 (0x0045921F), whatever
-/// the file said, and the detail (+0x4F0) is not written on that path (0x0045920A on).
+/// SetLowEndHardwareMode 0x004591C0 writes ForceLowSettings on both paths, and
+/// GraphicsDetailLevel only for a low-end device. Shadow maps consume that level at startup.
 #[test]
-fn a_capable_device_clears_force_low_settings_0x0045921f_and_keeps_the_detail_0x0045920a() {
-    let mut o = low_end_file();
-    o.set_low_end_hardware_mode(false);
-    assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some("0"));
-    assert_eq!(o.get(&["VideoOptions", "GraphicsDetailLevel"]).as_deref(), Some("2"));
-}
-
-/// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail (+0x4F0) is set to 0 (0x004591F3) and
-/// ForceLowSettings (+0x500) to 1 (0x00459206), from 0 too.
-#[test]
-fn a_low_end_device_sets_the_detail_to_0_0x004591f3_and_force_low_settings_0x00459206() {
-    let mut o = low_end_file();
-    o.set_low_end_hardware_mode(true);
-    assert_eq!(o.get(&["VideoOptions", "GraphicsDetailLevel"]).as_deref(), Some("0"));
-    let mut o = Options::from_texts(Some("[VideoOptions]\nForceLowSettings=0\n"), None);
-    o.set_low_end_hardware_mode(true);
-    assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some("1"));
-}
-
-/// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail applied is 0 (SetGraphicsDetailLevel(0),
-/// 0x004591D6), so the start-up's shadow maps are at level 0 and off though the file asks for shadows; a capable
-/// device keeps the file's.
-#[test]
-fn a_low_end_device_starts_at_detail_0_with_no_shadows_0x004591d6() {
+fn device_capability_controls_detail_and_startup_shadows() {
     use crate::rendering::shadow_maps::{ShadowMaps, graphics_detail_of};
-    let mut o = low_end_file();
-    o.set_low_end_hardware_mode(true);
-    assert_eq!(graphics_detail_of(&o), 0);
-    assert!(!ShadowMaps::at_start(&o).enabled());
-    let mut o = low_end_file();
-    o.set_low_end_hardware_mode(false);
-    assert_eq!(graphics_detail_of(&o), 2);
-    assert!(ShadowMaps::at_start(&o).enabled());
-}
-
-/// SetLowEndHardwareMode 0x004591C0 writes only +0x4F0 and +0x500: the other options keep the file's values.
-#[test]
-fn the_low_end_mode_leaves_the_other_options_0x004591c0() {
-    for low_end in [false, true] {
-        let mut o = low_end_file();
+    for (low_end, previous, forced, detail, shadows) in [
+        (false, 1, "0", 2, true),
+        (true, 1, "1", 0, false),
+        (true, 0, "1", 0, false),
+    ] {
+        let mut o = game(&format!(
+            "[VideoOptions]\nGraphicsDetailLevel=2\nForceLowSettings={previous}\nEnableShadows=1\nTexturePack=1\n"
+        ));
         o.set_low_end_hardware_mode(low_end);
+        assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some(forced));
+        assert_eq!(
+            o.get(&["VideoOptions", "GraphicsDetailLevel"]),
+            Some(detail.to_string())
+        );
+        assert_eq!(graphics_detail_of(&o), detail);
+        assert_eq!(ShadowMaps::at_start(&o).enabled(), shadows);
         assert_eq!(o.get(&["VideoOptions", "EnableShadows"]).as_deref(), Some("1"));
         assert_eq!(o.get(&["VideoOptions", "TexturePack"]).as_deref(), Some("1"));
         assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some("1"));
@@ -166,8 +129,8 @@ fn apply_video_selections_0x005dee10_skips_a_choice_out_of_its_list_alone() {
     let mut o = options();
     o.set(ANTIALIAS_INDEX, "2");
     o.apply_video_selections();
-    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), SAMPLES[2] as f32);
-    for bad in ["-1".to_owned(), SAMPLES.len().to_string()] {
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0);
+    for bad in ["-1".to_owned(), o.count("AntialiasList").unwrap().to_string()] {
         let mut o = options();
         o.set("VideoOptions.AntialiasingLevel", "4");
         o.set(ANTIALIAS_INDEX, &bad);
@@ -179,7 +142,7 @@ fn apply_video_selections_0x005dee10_skips_a_choice_out_of_its_list_alone() {
     o.set(ANTIALIAS_INDEX, "1");
     o.apply_video_selections();
     assert_eq!(o.resolution(), (1920, 1200));
-    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), SAMPLES[1] as f32);
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 2.0);
     let mut o = options();
     let want = listed(&o, 0);
     o.set(SCREEN_RES_INDEX, "0");
@@ -236,14 +199,8 @@ fn the_main_window_is_made_at_the_options_resolution() {
     // Width and height are read separately: Paragon's file changing one keeps the game's other.
     let own = "[VideoOptions]\nResolutionWidth=1280\n";
     assert_eq!(Options::from_texts(Some(game), Some(own)).resolution(), (1280, 900));
-    let size = |k: &str| start(k).parse::<u32>().unwrap();
-    assert_eq!(
-        Options::from_texts(None, None).resolution(),
-        (
-            size("VideoOptions.ResolutionWidth"),
-            size("VideoOptions.ResolutionHeight")
-        )
-    );
+    // CClientOptions::CClientOptions 0x005E7DD0 registers 0x400 by 0x300.
+    assert_eq!(Options::from_texts(None, None).resolution(), (1024, 768));
     // The width is not taken for the height, nor the other way round.
     let tall = "[VideoOptions]\nResolutionWidth=700\nResolutionHeight=1000\n";
     assert_eq!(Options::from_texts(Some(tall), None).resolution(), (700, 1000));
@@ -266,16 +223,13 @@ fn an_options_key_in_the_file_sets_it() {
 #[test]
 fn a_missing_or_empty_value_keeps_the_start_value() {
     let o = game("[GameOptions]\nDifficultyLevel=\n[VideoOptions]\nResolutionWidth=  \n");
-    for (section, key) in [
-        ("GameOptions", "DifficultyLevel"),
-        ("VideoOptions", "ResolutionWidth"),
-        ("VideoOptions", "ResolutionHeight"),
+    // Constructor defaults at 0x005E7DD0.
+    for (section, key, default) in [
+        ("GameOptions", "DifficultyLevel", "1"),
+        ("VideoOptions", "ResolutionWidth", "1024"),
+        ("VideoOptions", "ResolutionHeight", "768"),
     ] {
-        assert_eq!(
-            o.get(&[section, key]).as_deref(),
-            Some(start(&format!("{section}.{key}"))),
-            "{key}"
-        );
+        assert_eq!(o.get(&[section, key]).as_deref(), Some(default), "{key}");
     }
 }
 
@@ -283,10 +237,9 @@ fn a_missing_or_empty_value_keeps_the_start_value() {
 /// or more is read.
 #[test]
 fn a_value_0xff_or_0xfe_units_long_is_not_read() {
-    let gore = start("GameOptions.ShowGore");
-    for n in NOT_READ_LENGTHS {
+    for n in [0xFE, 0xFF] {
         let o = game(&format!("[GameOptions]\nShowGore={}\n", "7".repeat(n)));
-        assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some(gore), "{n}");
+        assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some("1"), "{n}");
     }
     for n in [0xFD, 0x100] {
         let v = "7".repeat(n);
@@ -299,14 +252,12 @@ fn a_value_0xff_or_0xfe_units_long_is_not_read() {
 /// start.
 #[test]
 fn unassigned_is_read_as_the_empty_string() {
-    let o = game(&format!(
-        "[GameOptions]\nDifficultyLevel={UNASSIGNED}\n[Movies]\n0={UNASSIGNED}\n"
-    ));
+    let o = game("[GameOptions]\nDifficultyLevel=(UNASSIGNED)\n[Movies]\n0=(UNASSIGNED)\n");
     assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some(""));
     assert_eq!(o.get(&["Movies", "0"]).as_deref(), Some(""));
     // Only the whole value: one with more in it is kept as it is.
-    let o = game(&format!("[Movies]\n0={UNASSIGNED}x\n"));
-    assert_eq!(o.get(&["Movies", "0"]), Some(format!("{UNASSIGNED}x")));
+    let o = game("[Movies]\n0=(UNASSIGNED)x\n");
+    assert_eq!(o.get(&["Movies", "0"]), Some("(UNASSIGNED)x".to_owned()));
 }
 
 /// The value is `GetPrivateProfileStringW`'s (0x004E1C5E, a 0x200-unit buffer): quotes around it go, and one unit
@@ -316,14 +267,11 @@ fn a_value_loses_its_quotes_and_is_cut_to_the_buffer() {
     let o = game("[GameOptions]\nDifficultyLevel=\"3\"\nShowGore='0'\n");
     assert_eq!(o.difficulty(), 3);
     assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some("0"));
-    let o = game(&format!("[Movies]\n0={}\n", "y".repeat(PROFILE_BUFFER + 10)));
-    assert_eq!(o.get(&["Movies", "0"]).map(|v| v.len()), Some(PROFILE_BUFFER - 1));
+    let o = game(&format!("[Movies]\n0={}\n", "y".repeat(522)));
+    assert_eq!(o.get(&["Movies", "0"]).map(|v| v.len()), Some(511));
     // Quotes that hold nothing leave an empty value: a failed read.
     let o = game("[GameOptions]\nDifficultyLevel=\"\"\n");
-    assert_eq!(
-        o.get(&["GameOptions", "DifficultyLevel"]).as_deref(),
-        Some(start("GameOptions.DifficultyLevel"))
-    );
+    assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some("1"));
     assert_eq!(profile_value("\"a b\""), "a b");
     assert_eq!(profile_value("'x"), "'x");
     assert_eq!(profile_value(&"y".repeat(600)).len(), 511);
@@ -337,10 +285,7 @@ fn keys_match_without_case_and_the_first_copy_is_read() {
     assert_eq!(o.resolution(), (1600, 900));
     assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1600"));
     let o = game("[GameOptions]\nDifficultyLevel=\nDifficultyLevel=3\n");
-    assert_eq!(
-        o.get(&["GameOptions", "DifficultyLevel"]).as_deref(),
-        Some(start("GameOptions.DifficultyLevel"))
-    );
+    assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some("1"));
     // What the file gives is the game's: an option the player leaves alone is not written into Paragon's file.
     let mut o = game("[gameoptions]\ndifficultylevel=3\n");
     assert!(!o.commit().contains("DifficultyLevel"));
@@ -360,9 +305,9 @@ fn startup_movies_are_the_inis_names_in_index_order_without_the_empty_ones() {
     let o = game("[Movies]\n0=a.bik\n10=x.bik\n");
     assert_eq!(o.startup_movies(), ["a.bik"]);
     assert!(game("[GameOptions]\nDifficultyLevel=2\n").startup_movies().is_empty());
-    let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n3=d.bik\n9=e.bik\n"));
+    let o = game("[Movies]\n0=\n1=(UNASSIGNED)\n3=d.bik\n9=e.bik\n");
     assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
-    let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n2=\n"));
+    let o = game("[Movies]\n0=\n1=(UNASSIGNED)\n2=\n");
     assert!(o.startup_movies().is_empty());
     // A name, then an unassigned one, then a name, then an empty last entry; and the same with the intro disabled.
     let ini = "[Movies]\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\n";
@@ -430,7 +375,7 @@ fn the_show_sets_the_choices_back_to_the_current_options() {
     let mut o = options();
     o.set("VideoOptions.AntialiasingLevel", "4");
     let resolution = place_of(&o, (1920, 1200));
-    let level = SAMPLES.iter().position(|&s| s == 4).unwrap().to_string();
+    let level = "2".to_owned(); // The movie lists 0, 2, 4 and 8 samples.
     o.set(SCREEN_RES_INDEX, "0");
     o.set(ANTIALIAS_INDEX, "0");
     o.backup();
@@ -474,23 +419,14 @@ fn close_0x0072ec00_puts_every_option_back_to_the_shows() {
     o.backup();
     o.set("GameOptions.DifficultyLevel", "0");
     o.set("GameOptions.ShowGore", "0");
-    o.set("VideoOptions.UseVSync", "0");
+    o.set("VideoOptions.UseVSync", "1");
     o.set("AudioOptions.MusicVolume", "7");
     o.set("Nothing.Here", "1");
     o.revert();
     assert_eq!(o.difficulty(), 3);
-    assert_eq!(
-        o.get(&["GameOptions", "ShowGore"]).as_deref(),
-        Some(start("GameOptions.ShowGore"))
-    );
-    assert_eq!(
-        o.get(&["VideoOptions", "UseVSync"]),
-        options().get(&["VideoOptions", "UseVSync"])
-    );
-    assert_eq!(
-        o.get(&["AudioOptions", "MusicVolume"]).as_deref(),
-        Some(start("AudioOptions.MusicVolume"))
-    );
+    assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some("1"));
+    assert_eq!(o.get(&["VideoOptions", "UseVSync"]).as_deref(), Some("0"));
+    assert_eq!(o.get(&["AudioOptions", "MusicVolume"]).as_deref(), Some("10"));
     assert_eq!(o.get(&["Nothing", "Here"]), None);
     assert_eq!(o.resolution(), (1920, 1200));
 }
@@ -504,7 +440,7 @@ fn close_0x0072ec00_drops_a_choice_not_applied() {
     o.set("VideoOptions.AntialiasingLevel", "4");
     o.commit();
     let resolution = place_of(&o, (1920, 1200));
-    let level = SAMPLES.iter().position(|&s| s == 4).unwrap().to_string();
+    let level = "2".to_owned(); // The movie lists 0, 2, 4 and 8 samples.
     o.backup();
     o.set(SCREEN_RES_INDEX, "0");
     o.set(ANTIALIAS_INDEX, "0");
@@ -531,21 +467,12 @@ fn close_0x0072ec00_twice_changes_nothing_the_second_time() {
 }
 
 #[test]
-fn cancel_puts_back_what_ok_kept() {
+fn cancel_restores_the_file_value_and_restore_defaults_uses_the_constructor_value() {
     let mut o = options();
     o.set("GameOptions.DifficultyLevel", "3");
     assert_eq!(o.difficulty(), 3);
     o.revert();
     assert_eq!(o.difficulty(), 2);
-    o.set("GameOptions.DifficultyLevel", "0");
-    o.restore(0);
-    assert_eq!(o.difficulty(), 1);
-}
-
-/// Restore Defaults of a tab gives its options their start values.
-#[test]
-fn restore_defaults_gives_the_tab_its_start_values() {
-    let mut o = options();
     o.set("GameOptions.DifficultyLevel", "0");
     o.restore(0);
     assert_eq!(o.difficulty(), 1);
@@ -794,8 +721,15 @@ fn display_size_ties_prefer_height_before_refresh_and_exclude_the_distance_limit
     assert_eq!(full_screen_mode(&[mode], (100_800, 600), None), None);
     assert_eq!(full_screen_mode(&[mode], (100_799, 600), None), Some(mode));
     let huge = adapter_mode(u32::MAX, 601, 32, 60);
-    assert_eq!(full_screen_mode(&[huge], (0, 600), None), None);
     assert_eq!(full_screen_mode(&[huge], (u32::MAX, 600), None), Some(huge));
+}
+
+/// FindClosestDisplayResolution 0x00866250 casts each unsigned difference to int before abs.
+/// UINT_MAX minus zero becomes -1, putting this mode just two pixels from the request.
+#[test]
+fn display_distance_treats_uint_max_minus_zero_as_minus_one() {
+    let huge = adapter_mode(u32::MAX, 601, 32, 60);
+    assert_eq!(full_screen_mode(&[huge], (0, 600), None), Some(huge));
 }
 
 /// EnumerateAdapters 0x0086DC80 shall keep no mode narrower than 800 or shorter than 600 (CD3DEnumeration's
@@ -907,7 +841,7 @@ fn an_ok_on_the_options_screen_tells_the_module() {
     let heard = |w: &World| -> Vec<(u32, i32, u32)> {
         w.pending_events()
             .into_iter()
-            .filter(|(_, q)| q.event.kind == OPTIONS_CHANGED)
+            .filter(|(_, q)| q.event.kind == 96)
             .map(|(to, q)| (to, q.event.kind, q.event.creator))
             .collect()
     };
@@ -920,7 +854,7 @@ fn an_ok_on_the_options_screen_tells_the_module() {
     if o.take_options_changed() {
         raise_options_changed(&mut w);
     }
-    assert_eq!(heard(&w), [(module, OPTIONS_CHANGED, module)]);
+    assert_eq!(heard(&w), [(module, 96, module)]);
     assert!(!o.take_options_changed(), "one OK, one event");
 }
 

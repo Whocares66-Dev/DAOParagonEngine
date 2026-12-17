@@ -162,18 +162,11 @@ fn collect_bones_keeps_skeleton_root_when_equipment_parts_have_duplicate_root_no
     assert_eq!(world.get::<Transform>(skeleton_root).unwrap().rotation, Quat::IDENTITY);
 }
 
-/// Regression: equipping a companion redresses their figure, and on the next frame in-world attachments
-/// (selection rings, sustained VFX hooks) add non-mesh children under `root`. `copy_of` + `dress` must
-/// still dress the clone using the exact `ClonedFrom` map captured at clone time instead of deadlocking
-/// on `descendants(copy) < descendants(root)` or misaligning skinned joints.
 #[test]
-fn copy_of_and_dress_succeed_when_source_gains_children_before_dressing() {
-    dressed_copy(false);
-}
-
-#[test]
-fn paperdoll_face_uses_cloned_head_and_private_material() {
-    dressed_copy(true);
+fn dressing_a_copy_handles_new_children_and_clones_face_materials() {
+    for with_face in [false, true] {
+        dressed_copy(with_face);
+    }
 }
 
 fn dressed_copy(with_face: bool) {

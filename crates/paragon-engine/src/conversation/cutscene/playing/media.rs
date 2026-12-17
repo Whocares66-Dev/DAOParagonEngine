@@ -67,6 +67,13 @@ impl Playing {
         rules::player::emitter_position(acted.position, acted.object.is_some(), acted.height).glam()
     }
 
+    /// Which way an actor's sound emitter faces (the game's coordinates): its turn's +Y axis
+    /// (`EC::Cutscene::Actor::SetOrientation` 0x007CDDE0 → `SetFromRotation` 0x007CD400), none before it has a turn.
+    pub fn emitter_facing(&self, actor: usize) -> Option<Vec3> {
+        let turn = self.actors.get(actor)?.orientation?;
+        Some(turn.glam() * Vec3::Y)
+    }
+
     /// Whether a speak-line action of this cut has a voice to ask for.
     pub(in super::super) fn has_voice_action(&self) -> bool {
         !self.no_voice

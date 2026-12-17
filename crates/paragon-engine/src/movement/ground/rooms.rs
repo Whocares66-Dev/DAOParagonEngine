@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::rooms::RoomMasks;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::Objects;
@@ -45,6 +46,7 @@ pub(crate) struct RoomLookup<'w, 's> {
             Option<&'static Place>,
             Option<&'static ModelState>,
             Option<&'static CreatureData>,
+            Option<&'static Placeable>,
         ),
     >,
 }
@@ -52,14 +54,14 @@ pub(crate) struct RoomLookup<'w, 's> {
 impl RoomLookup<'_, '_> {
     pub(crate) fn room_of(&self, ground: &Ground, id: u32) -> Option<i32> {
         let entity = self.table.entity(id)?;
-        let (object, place, model, creature) = self.objects.get(entity).ok()?;
+        let (object, place, model, creature, placeable) = self.objects.get(entity).ok()?;
         let place = place?;
         let area_valid = self
             .table
             .entity(place.area)
             .and_then(|area| self.objects.get(area).ok())
             .is_some_and(|(area, ..)| area.kind == ObjectType::Area);
-        ground.room_of_parts(id, object, place, area_valid, model, creature)
+        ground.room_of_parts(id, object, place, area_valid, model, creature, placeable)
     }
 }
 
@@ -91,6 +93,7 @@ impl Ground {
         area_valid: bool,
         model: Option<&ModelState>,
         creature: Option<&CreatureData>,
+        placeable: Option<&Placeable>,
     ) -> Option<i32> {
         if !area_valid {
             return None;
@@ -103,6 +106,7 @@ impl Ground {
                 Some(place),
                 model,
                 creature,
+                placeable,
                 has_model(install, object),
             )
         });

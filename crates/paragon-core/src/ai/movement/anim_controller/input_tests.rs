@@ -217,66 +217,25 @@ fn a_height_moved_past_the_tolerance_sets_bit_0x40() {
     assert!(!at(0.0));
 }
 
-/// The weight the exe stores for a strafe `angle` on its ramps: the difference from the right angle over it, taken
-/// in double and rounded to a float once (0x00A6A19B..0x00A6A1D0).
-fn ramp(angle: f32) -> f32 {
-    use crate::ai::strafe::STRAFE_RIGHT_ANGLE;
-    ((STRAFE_RIGHT_ANGLE - f64::from(angle)).abs() / STRAFE_RIGHT_ANGLE) as f32
-}
-
-/// 0x00A6A163..0x00A6A19F: with the strafe an angle under 89 degrees between the move direction and the facing is
-/// bit 1 alone of the two; the weight 1 under 1 degree, (90 - angle) / 90 from 1 degree (itself on the ramp).
+/// ComputeMoveFlags (0x00A6A0B0) assigns a forward or backward leaf
+/// outside the sideways band. Vector3::AngleBetween (0x004D4C90) converts
+/// the diagonal directions using the game's degrees-per-radian constant.
 #[test]
-fn a_strafe_under_89_degrees_is_forward_with_the_forward_ramp() {
-    use crate::ai::strafe::{STRAFE_FORWARD_UNDER, strafe};
-    let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
-    assert!(ahead.forward && !ahead.backward);
-    assert_eq!(ahead.strafe_weight, 1.0);
-    let slant = compute_move_flags(&move_input(Vec3::new(1.0, 1.0, 0.0), UP, UP, 1.0, true));
-    let angle = Vec3::new(1.0, 1.0, 0.0).angle_between(UP);
-    assert!(slant.forward && !slant.backward);
-    assert_eq!(slant.strafe_weight, ramp(angle));
-    assert!((slant.strafe_weight - 0.5).abs() < 1e-4);
-    assert_eq!(strafe(0.5, 1.0).s, 1.0);
-    assert_eq!(strafe(1.0, 1.0).s, ramp(1.0));
-    assert_eq!(strafe(45.0, 1.0).s, 0.5);
-    // One float past 1 degree: the difference is not rounded before the division.
-    let past = f32::from_bits(1.0f32.to_bits() + 1);
-    assert_eq!(strafe(past, 1.0).s, ramp(past));
-    assert!(strafe(88.9, 1.0).forward && !strafe(STRAFE_FORWARD_UNDER, 1.0).forward);
-}
-
-/// 0x00A6A17F, 0x00A6A1A1..0x00A6A1AE, 0x00A6A1CE: from 89 to 91 degrees, or an angle that is not a number, neither
-/// bit 1 nor bit 2, the weight 0.
-#[test]
-fn a_strafe_from_89_to_91_degrees_or_nan_is_neither_way_with_no_weight() {
-    use crate::ai::strafe::{STRAFE_BACKWARD_OVER, STRAFE_FORWARD_UNDER, strafe};
-    let side = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, true));
-    assert!(!side.forward && !side.backward);
-    assert_eq!(side.strafe_weight, 0.0);
-    for angle in [STRAFE_FORWARD_UNDER, 90.0, STRAFE_BACKWARD_OVER, f32::NAN] {
-        let st = strafe(angle, 1.0);
-        assert!(!st.forward && !st.backward && st.s == 0.0, "{angle}");
+fn strafe_weights_follow_the_ground_direction() {
+    for (way, forward, backward, weight) in [
+        (UP, true, false, 1.0),
+        (Vec3::new(1.0, 1.0, 0.0), true, false, 0.499_999_58),
+        (Vec3::X, false, false, 0.0),
+        (Vec3::new(1.0, -1.0, 0.0), false, true, 0.500_001_2),
+        (-UP, false, true, 1.0),
+    ] {
+        let flags = compute_move_flags(&move_input(way, UP, UP, 1.0, true));
+        assert_eq!(
+            (flags.forward, flags.backward, flags.strafe_weight),
+            (forward, backward, weight),
+            "{way:?}"
+        );
     }
-}
-
-/// 0x00A6A1B0..0x00A6A1CC: over 91 degrees bit 2 alone of the two; the weight (angle - 90) / 90 up to 179 degrees
-/// (itself on the ramp), 1 above.
-#[test]
-fn a_strafe_over_91_degrees_is_backward_with_the_backward_ramp() {
-    use crate::ai::strafe::{STRAFE_BACK_FULL, strafe};
-    let back = compute_move_flags(&move_input(Vec3::new(0.0, -1.0, 0.0), UP, UP, 1.0, true));
-    assert!(back.backward && !back.forward);
-    assert_eq!(back.strafe_weight, 1.0);
-    let slant = compute_move_flags(&move_input(Vec3::new(1.0, -1.0, 0.0), UP, UP, 1.0, true));
-    let angle = Vec3::new(1.0, -1.0, 0.0).angle_between(UP);
-    assert!(slant.backward && !slant.forward);
-    assert_eq!(slant.strafe_weight, ramp(angle));
-    assert!((slant.strafe_weight - 0.5).abs() < 1e-4);
-    assert!(strafe(91.1, 1.0).backward && !strafe(91.1, 1.0).forward);
-    assert_eq!(strafe(135.0, 1.0).s, 0.5);
-    assert_eq!(strafe(STRAFE_BACK_FULL, 1.0).s, ramp(STRAFE_BACK_FULL));
-    assert_eq!(strafe(179.5, 1.0).s, 1.0);
 }
 
 /// 0x00A6A1D3..0x00A6A21C: strictly between 1 and 179 degrees the side is bit 0x10 for a z of way x facing under 0,

@@ -542,13 +542,13 @@ fn a_save_keeps_the_regions_states_and_nothing_of_the_music() {
 /// 0x005B724C and 0x005B7256; movement's flag at 0x006AA98C..0x006AA99C.
 #[test]
 fn occlusion_gates_and_movement_categories_are_independent() {
-    use crate::occlusion::{occlusion_passes_gates, play_movement_sound_instance};
+    use crate::occlusion::{movement_instance_occludable, occlusion_passes_gates};
     for enabled in [false, true] {
         for controlled in [false, true] {
             for spatial in [false, true] {
                 for mode in [GameMode::Explore, GameMode::PartyPicker, GameMode::Dialog] {
                     for category in ["footsteps", "foley", "voconversation", "vonarration", "voambient"] {
-                        let flag = play_movement_sound_instance(controlled, category);
+                        let flag = movement_instance_occludable(controlled, category);
                         let expected = enabled
                             && !controlled
                             && spatial
@@ -569,7 +569,6 @@ fn audible_ray() -> crate::occlusion::TestInputs {
         audibility: 1.0,
         occlusion: 0.0,
         ray_length: 10.0,
-        roll: 99,
     }
 }
 
@@ -582,21 +581,20 @@ fn occlusion_start_reach_near_ray_and_roll_boundaries() {
     assert!(state.take_start());
     assert!(!state.take_start());
     let mut input = audible_ray();
-    assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+    assert_eq!(state.test_occlusion(true, &input, || 99), Verdict::Query);
     input.start_distance = 25.0_f32.next_up();
-    assert_eq!(state.test_occlusion(true, &input), Verdict::Return);
-    assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+    assert_eq!(state.test_occlusion(true, &input, || 99), Verdict::Return);
+    assert_eq!(state.test_occlusion(false, &input, || 99), Verdict::Query);
     input.start_distance = f32::NAN;
-    assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+    assert_eq!(state.test_occlusion(true, &input, || 99), Verdict::Query);
     for ray in [-1.0, 0.0, 0.05, f32::NAN] {
         input.ray_length = ray;
-        input.roll = 101;
-        assert_eq!(state.test_occlusion(false, &input), Verdict::Clear, "ray {ray}");
+        let roll = || unreachable!("0x005B7370 clears before the roll is drawn");
+        assert_eq!(state.test_occlusion(false, &input, roll), Verdict::Clear, "ray {ray}");
     }
     input.ray_length = 0.05_f32.next_up();
     for (roll, expected) in [(0, Verdict::Query), (100, Verdict::Query), (101, Verdict::Return)] {
-        input.roll = roll;
-        assert_eq!(state.test_occlusion(false, &input), expected);
+        assert_eq!(state.test_occlusion(false, &input, || roll), expected);
     }
 }
 
@@ -611,17 +609,17 @@ fn an_inaudible_occlusion_test_rearms_the_next_snap() {
         state.store(0.75);
         let mut input = audible_ray();
         input.audibility = audibility;
-        assert_eq!(state.test_occlusion(false, &input), Verdict::Return);
+        assert_eq!(state.test_occlusion(false, &input, || 99), Verdict::Return);
         assert_eq!(state.applied(), 0.25);
         input.audibility = 1.0;
-        assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+        assert_eq!(state.test_occlusion(false, &input, || 99), Verdict::Query);
         state.store(0.9);
         assert_eq!(state.applied(), 0.9);
         input.audibility = audibility;
         input.occlusion = 1.0;
-        assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+        assert_eq!(state.test_occlusion(false, &input, || 99), Verdict::Query);
         input.occlusion = 0.0;
-        assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+        assert_eq!(state.test_occlusion(true, &input, || 99), Verdict::Query);
     }
 }
 
@@ -701,7 +699,7 @@ fn occluders_fold_in_order_and_static_hits_use_radial_reach() {
 /// 0x006B666E..0x006B667A: wrapping subtraction then unsigned strict compare.
 #[test]
 fn movement_gaps_keep_the_executables_unsigned_clock_wrap_behavior() {
-    use crate::movement_sounds::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed, movement_sound_parameters};
+    use crate::movement_sounds::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed};
     assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
     for gap in [STEP_GAP_MS, FOLEY_GAP_MS] {
         assert!(!gap_passed(100, 100 + gap, gap));
@@ -709,10 +707,6 @@ fn movement_gaps_keep_the_executables_unsigned_clock_wrap_behavior() {
         assert!(gap_passed(0, gap - 1, gap), "underflow is intentional");
         assert!(!gap_passed(0, gap, gap));
         assert!(!gap_passed(u32::MAX - 10, gap + 20, gap));
-    }
-    // SetParameter("walk/run") at 0x006AAA1B forwards the gait unchanged.
-    for gait in [-1.0, 0.0, 0.5, 1.0, 2.0] {
-        assert_eq!(movement_sound_parameters(gait), [("walk/run", gait)]);
     }
 }
 
@@ -722,28 +716,31 @@ fn movement_gaps_keep_the_executables_unsigned_clock_wrap_behavior() {
 #[test]
 fn movement_slot_replacement_and_clip_release_share_handles_by_clip() {
     use crate::clip_sounds::{keep_clip_event_handle, release_clip_attachments};
-    use crate::movement_sounds::play_movement_sound_slot;
+    use crate::movement_sounds::play_movement_sound_instance;
     use std::sync::Arc;
     let walk: Arc<str> = Arc::from("walk");
     let turn: Arc<str> = Arc::from("turn");
     let mut attached = vec![];
     let mut slot = vec![1];
     let mut stopped = vec![];
-    assert!(!play_movement_sound_slot(
+    assert!(!play_movement_sound_instance(
         &mut slot,
         &mut attached,
         &walk,
-        vec![],
-        &mut stopped
+        0.0,
+        |old, _| {
+            stopped = old;
+            vec![]
+        }
     ));
     assert_eq!(stopped, [1]);
     assert!(slot.is_empty() && attached.is_empty());
-    assert!(play_movement_sound_slot(
+    assert!(play_movement_sound_instance(
         &mut slot,
         &mut attached,
         &walk,
-        vec![2, 3],
-        &mut stopped
+        0.0,
+        |_, _| vec![2, 3]
     ));
     keep_clip_event_handle(&mut attached, &Arc::from("walk"), 2);
     keep_clip_event_handle(&mut attached, &turn, 2);

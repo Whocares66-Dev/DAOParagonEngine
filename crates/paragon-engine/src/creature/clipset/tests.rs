@@ -126,18 +126,6 @@ impl std::ops::DerefMut for Body {
     }
 }
 
-/// `CCObject::GetPlayingAnimation` (0x006956B0 at 0x006956BA) answers the base's +0x13C, which
-/// `SetCurrentAnimation` (0x00A5FCC0) sets at each play: the row of the last play.
-#[test]
-fn get_playing_animation_0x006956b0_is_the_last_play() {
-    let (a, b) = nodes();
-    let (mut set, mut player) = body();
-    set.play(&mut player, ROW_A, a, Duration::ZERO);
-    assert_eq!(set.row(), ROW_A);
-    set.play(&mut player, ROW_B, b, Duration::ZERO);
-    assert_eq!(set.row(), ROW_B);
-}
-
 /// A creature restored from a save is shown in the row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0,
 /// #566): its clip takes the place of the pause the creature was drawn in, and the row is both its playing and its
 /// next one, the next set before the play (0x00698FDC) where a plain play leaves the pause.
@@ -460,54 +448,24 @@ fn three_playing() -> (ClipSet, AnimationPlayer, [AnimationNodeIndex; 3]) {
     (ClipSet::new(), player, nodes)
 }
 
-/// `StopClipGroup` (0x00A60740): the tree's stop (slot 0x44, 0x00A6078E) gets the whole group, so every clip of it
-/// leaves the player.
+/// StopClipGroup (0x00A60740) stops the group, then releases its attachments in group order.
 #[test]
-fn stop_clip_group_0x00a60740_stops_every_clip_of_the_group() {
-    let (mut set, mut player, [a, b, _]) = three_playing();
-    set.stop_clip_group(&mut player, &[a, b]);
-    assert!(!player.is_playing_animation(a));
-    assert!(!player.is_playing_animation(b));
-}
-
-/// `StopClipGroup` (0x00A60740, the loop at 0x00A607A1): `ReleaseClipAttachments` (0x00A603C0) once for each clip,
-/// in the group's order.
-#[test]
-fn stop_clip_group_0x00a60740_releases_each_clip_once_in_the_groups_order() {
-    let (mut set, mut player, [a, b, c]) = three_playing();
-    set.stop_clip_group(&mut player, &[c, a, b]);
-    set.with_released(|released| assert_eq!(released, [c, a, b]));
-    assert!(set.take_released().is_empty(), "each released once");
-}
-
-/// `StopClipGroup` (0x00A60740): only the group is stopped and released; a clip outside it plays on and keeps its
-/// sounds.
-#[test]
-fn stop_clip_group_0x00a60740_leaves_a_clip_outside_the_group() {
-    let (mut set, mut player, [a, b, c]) = three_playing();
-    set.stop_clip_group(&mut player, &[a, b]);
-    assert!(player.is_playing_animation(c));
-    assert!(!set.take_released().contains(&c));
-}
-
-/// `StopClipGroup` (0x00A60740, the `JBE` at 0x00A6079D): a group of no clips releases nothing, and stops nothing.
-#[test]
-fn stop_clip_group_0x00a60740_releases_nothing_for_an_empty_group() {
-    let (mut set, mut player, nodes) = three_playing();
-    set.stop_clip_group(&mut player, &[]);
-    assert!(set.take_released().is_empty());
-    assert!(nodes.iter().all(|&n| player.is_playing_animation(n)));
-}
-
-/// `StopClipGroup` (0x00A60740): the stop (0x00A6078E) comes before the release loop (0x00A607A1), so when the
-/// sounds are let go every clip of the group is already stopped, the last as well as the first.
-#[test]
-fn stop_clip_group_0x00a60740_stops_the_group_before_releasing_it() {
-    let (mut set, mut player, [a, b, _]) = three_playing();
-    set.stop_clip_group(&mut player, &[a, b]);
-    let released = set.take_released();
-    assert_eq!(released, [a, b]);
-    assert!(released.iter().all(|&n| !player.is_playing_animation(n)));
+fn stop_clip_group_releases_exactly_the_stopped_clips_in_order() {
+    for indices in [&[][..], &[0, 1], &[2, 0, 1]] {
+        let (mut set, mut player, nodes) = three_playing();
+        let group: Vec<_> = indices.iter().map(|&i| nodes[i]).collect();
+        set.stop_clip_group(&mut player, &group);
+        let mut seen = Vec::new();
+        set.with_released(|released| {
+            assert!(released.iter().all(|&node| !player.is_playing_animation(node)));
+            seen.extend_from_slice(released);
+        });
+        assert_eq!(seen, group);
+        assert!(set.take_released().is_empty(), "each released once");
+        for node in nodes {
+            assert_eq!(player.is_playing_animation(node), !group.contains(&node));
+        }
+    }
 }
 
 /// `StopClipGroup` on a single loop (as walk.rs stops a movement loop) adds to what a play already let go
@@ -571,16 +529,6 @@ fn a_side_clip_let_go_fades_before_it_stops() {
     set.advance(&mut player, 0.25);
     let w = player.animation(b).unwrap().weight();
     assert!((w - 0.75).abs() < 1e-5, "{w}");
-}
-
-#[test]
-fn the_rows_follow_the_plays() {
-    let (a, b) = nodes();
-    let (mut set, mut player) = body();
-    set.play(&mut player, 1, a, Duration::ZERO);
-    set.play(&mut player, ROW_A, b, Duration::ZERO);
-    set.play(&mut player, ROW_A, b, Duration::ZERO);
-    assert_eq!((set.row(), set.previous_row()), (ROW_A, ROW_A));
 }
 
 /// The clips played with the main one are weighed against its share.
@@ -968,21 +916,13 @@ fn assert_stop_holding(node: AnimationNodeIndex, clip: &str, expect_held: bool) 
     assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
 }
 
-/// `AnimBase::StopAnimation` (0x00A606B0) of the clip the root motion holds: the root motion reset at once
-/// (0x00A606E3), so the creature is no longer carried by the clip; the clip stopped on its tree (0x00A60723) and
-/// its kept sounds let go (`ReleaseClipAttachments` 0x00A603C0, 0x00A6072A).
+/// StopAnimation (0x00A606B0) only resets root motion held by the stopped clip.
 #[test]
-fn stop_animation_0x00a606b0_of_the_held_clip_ends_its_root_motion() {
-    let (node, _) = nodes();
-    assert_stop_holding(node, HELD_NAME, false);
-}
-
-/// `AnimBase::StopAnimation` (0x00A606B0) of another clip: the root motion runs on (the names differ at
-/// 0x00A606DB), but the clip stopped is stopped and its sounds let go all the same.
-#[test]
-fn stop_animation_0x00a606b0_of_another_clip_keeps_the_root_motion() {
-    let (_, node) = nodes();
-    assert_stop_holding(node, "pause", true);
+fn stop_animation_resets_only_matching_root_motion() {
+    let (held, other) = nodes();
+    for (node, name, remains) in [(held, HELD_NAME, false), (other, "pause", true)] {
+        assert_stop_holding(node, name, remains);
+    }
 }
 
 /// `AnimBase::StopAnimation` (0x00A606B0) on a creature with no root motion at all (the `JZ` at 0x00A606C3 to

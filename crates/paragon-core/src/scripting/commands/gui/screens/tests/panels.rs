@@ -80,43 +80,24 @@ fn handle_message_open_store_message_0x007eb9d0_binds_the_token_and_asks_each_ti
     }
 }
 
-/// An object that is no store (the virtual +0x50 answers null, `JZ` at 0x0065A921) is sent nothing: the screen is
-/// not opened, and a store opened before is kept.
+/// OpenStore (0x0065A8B0) opens a screen only when the object resolves to a store (0x0065A921).
 #[test]
-fn open_store_0x0065a8b0_an_object_that_is_no_store_opens_nothing() {
+fn open_store_ignores_missing_destroyed_and_non_store_objects() {
     let mut w = World::default();
     let store = add_object(&mut w, ObjectType::Store);
-    let hero = w.hero();
     let chest = add_object(&mut w, ObjectType::Placeable);
-    for o in [hero, chest] {
-        let ran = open_store_run(&mut w, Value::Object(o));
-        assert!(ran.ok(), "{o:#x} does not fail the command");
-        assert_eq!(w.interface().store, None, "{o:#x}");
-        assert!(ran.printed.is_empty());
-    }
-    open_store_run(&mut w, Value::Object(store));
-    open_store_run(&mut w, Value::Object(chest));
-    assert_eq!(w.interface().store, Some(store));
-}
-
-/// An id with no object (`GetObjectById` null, `JZ` at 0x0065A912): OBJECT_INVALID, an id never made and a
-/// destroyed store open nothing, and the command succeeds. OpenStore answers 0 (`XOR EAX,EAX` at 0x0065A95E) on
-/// every path past the pop and pushes nothing: the 5 under its argument is all that is left, whether the object was
-/// a store or not.
-#[test]
-fn open_store_0x0065a8b0_an_id_with_no_object_opens_nothing() {
-    let mut w = World::default();
     let gone = add_object(&mut w, ObjectType::Store);
     w.destroy(gone);
-    for o in [OBJECT_INVALID, 0x7FFF_0000, gone] {
+    for o in [w.hero(), chest, OBJECT_INVALID, 0x7FFF_0000, gone] {
         let ran = open_store_run(&mut w, Value::Object(o));
         assert!(ran.ok(), "{o:#x}");
         assert_eq!(ran.stack, [I(5)], "{o:#x}");
+        assert!(ran.printed.is_empty());
         assert_eq!(w.interface().store, None, "{o:#x}");
     }
-    let store = add_object(&mut w, ObjectType::Store);
-    for o in [store, w.hero()] {
-        assert_eq!(open_store_run(&mut w, Value::Object(o)).stack, [I(5)], "{o:#x}");
+    for o in [store, w.hero(), chest] {
+        assert_eq!(open_store_run(&mut w, Value::Object(o)).stack, [I(5)]);
+        assert_eq!(w.interface().store, Some(store));
     }
 }
 

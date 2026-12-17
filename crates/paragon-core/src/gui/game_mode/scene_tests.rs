@@ -1,74 +1,45 @@
 use crate::game::effects::EffectData;
-use crate::gui::{GameMode, mode_effects::leave_resets_camera};
+use crate::gui::GameMode;
 use crate::math::Vec3;
 use crate::world::{World, state::object::ObjectType};
 
-/// `GameModeController::RequestCameraReset` 0x006949C0: asked by the movie mode's leave (`GameModeMovie::Leave`
-/// 0x006DBE20, the call at 0x006DBE46) and the cutscene's (its Leave), not by explore's.
-#[test]
-fn request_camera_reset_is_asked_by_the_movie_and_cutscene_leaves() {
-    assert!(leave_resets_camera(GameMode::Movie));
-    assert!(leave_resets_camera(GameMode::Cutscene));
-    assert!(!leave_resets_camera(GameMode::Explore));
-}
-
-/// `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0: a conversation's enter stops the visuals of the valid
+/// Both GameModeDialog::Enter (0x0068FE40) and GameModeCutscene::Enter (0x00692980) call
+/// ClearType2EffectVisualsInArea (0x007F2FF0). Entering either stops the visuals of valid
 /// type 2 effects of what its slot 0x94 answers for (0x007F30A1); a live creature keeps its own, and an invalid
 /// effect is not matched (`InvalidWordIs`).
 #[test]
 fn clear_type_2_effect_visuals_spares_a_live_creature_and_an_invalid_effect() {
-    let (mut w, area) = crate::test_support::world();
-    let effect = |invalid| EffectData {
-        kind: 2,
-        invalid,
-        // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): only a made one is stopped
-        // (0x007A0162).
-        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-            ints: vec![0, 0, 77],
-            ..Default::default()
-        }),
-        visual: crate::game::effects::Visual::Made,
-        ..EffectData::default()
-    };
-    let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-    // A lootable corpse: its slot 0x94 (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840) answers true.
-    let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
-    w.set_dead_for_test(prop, true);
-    w.set_money(prop, 5);
-    w.effects_mut(live).unwrap().push(effect(false));
-    w.effects_mut(prop).unwrap().extend([effect(false), effect(true)]);
-    w.ask_and_take(GameMode::Explore, true);
-    w.ask_and_take(GameMode::Dialog, true);
-    assert!(
-        w.effects(live).unwrap()[0].visual.is_made(),
-        "a live creature keeps its visual"
-    );
-    let stopped: Vec<bool> = w.effects(prop).unwrap().iter().map(|e| !e.visual.is_made()).collect();
-    assert_eq!(stopped, [true, false], "only the valid effect's visual stops");
-}
-
-/// `GameModeCutscene::Enter` (0x00692980) has the area's type 2 effects' visuals stopped too
-/// (`ClearType2EffectVisualsInArea` 0x007F2FF0, the CALL at 0x00692BFF), as the conversation's enter does.
-#[test]
-fn enter_0x00692980_stops_the_areas_type_2_effect_visuals() {
-    let (mut w, area) = crate::test_support::world();
-    // A lootable corpse: its slot 0x94 (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840) answers true.
-    let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
-    w.set_dead_for_test(prop, true);
-    w.set_money(prop, 5);
-    w.effects_mut(prop).unwrap().push(EffectData {
-        kind: 2,
-        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-            ints: vec![0, 0, 77],
-            ..Default::default()
-        }),
-        visual: crate::game::effects::Visual::Made,
-        ..EffectData::default()
-    });
-    w.ask_and_take(GameMode::Explore, true);
-    assert!(w.effects(prop).unwrap()[0].visual.is_made());
-    w.ask_and_take(GameMode::Cutscene, true);
-    assert!(!w.effects(prop).unwrap()[0].visual.is_made());
+    for mode in [GameMode::Dialog, GameMode::Cutscene] {
+        let (mut w, area) = crate::test_support::world();
+        let effect = |invalid| EffectData {
+            kind: 2,
+            invalid,
+            // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): only a made one is stopped
+            // (0x007A0162).
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                ints: vec![0, 0, 77],
+                ..Default::default()
+            }),
+            visual: crate::game::effects::Visual::Made,
+            ..EffectData::default()
+        };
+        let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
+        // A lootable corpse: its slot 0x94 (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840) answers true.
+        let prop = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::ZERO);
+        w.set_dead_for_test(prop, true);
+        w.set_money(prop, 5);
+        w.effects_mut(live).unwrap().push(effect(false));
+        w.effects_mut(prop).unwrap().extend([effect(false), effect(true)]);
+        w.ask_and_take(GameMode::Explore, true);
+        assert!(w.effects(prop).unwrap()[0].visual.is_made());
+        w.ask_and_take(mode, true);
+        assert!(
+            w.effects(live).unwrap()[0].visual.is_made(),
+            "{mode:?}: a live creature keeps its visual"
+        );
+        let stopped: Vec<bool> = w.effects(prop).unwrap().iter().map(|e| !e.visual.is_made()).collect();
+        assert_eq!(stopped, [true, false], "{mode:?}: only the valid effect's visual stops");
+    }
 }
 
 /// `GameModeCutscene::Enter` 0x00692980 (at 0x006929F4) and `Leave` 0x00692450 call `ShowRoofsForScene` with false,

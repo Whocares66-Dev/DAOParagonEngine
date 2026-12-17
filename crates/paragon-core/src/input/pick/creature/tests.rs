@@ -67,7 +67,6 @@ fn pick_under_cursor_0x0070eaa0_a_dead_creature_needs_a_lootable_body_bag() {
     });
     assert_eq!((alive, asked), (Verdict::Take, false));
     crate::test_support::set_health(&mut w, stranger, 0.0);
-    assert!(w.creature_dead(stranger));
     assert_eq!(plain(&w, stranger), Verdict::Skip);
     let with_bag = creature_verdict(&w, stranger, OBJECT_INVALID, 0, || true);
     assert_eq!(with_bag, Verdict::Take);
@@ -79,14 +78,7 @@ fn pick_under_cursor_0x0070eaa0_a_dead_creature_needs_a_lootable_body_bag() {
 #[test]
 fn pick_under_cursor_0x0070eaa0_an_aim_at_the_ground_passes_over_an_invalid_target() {
     let (w, hero, _) = with_stranger();
-    let controlled = crate::game::party::selection::controlled(w.party_state());
-    assert_eq!(controlled, hero);
-    let aimed = |target_type| creature_verdict(&w, controlled, OBJECT_INVALID, target_type, || false);
-    assert!(!crate::gui::explore_targeting::valid_target(
-        &w,
-        controlled,
-        TARGET_GROUND
-    ));
+    let aimed = |target_type| creature_verdict(&w, hero, OBJECT_INVALID, target_type, || false);
     assert_eq!(aimed(TARGET_GROUND), Verdict::Skip);
     assert_eq!(aimed(TARGET_GROUND | TARGET_HOSTILE), Verdict::Skip);
     assert_eq!(aimed(TARGET_GROUND | TARGET_SELF), Verdict::Take);

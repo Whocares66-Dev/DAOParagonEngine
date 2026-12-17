@@ -245,3 +245,25 @@ fn replay_finished_sound_object() {
     ambience.play(42, &mut mixer, &listener);
     assert!(mixer.alive(ambience.objects[0].voices[0]));
 }
+
+/// `CContent_FMOD::LoadEvent` (0x005C3390) and `SoundEventInstance::Resolve` (0x005BA530) come before the object's own
+/// fields (`CCSoundObject::CreateEventInstance` 0x007C23D0), which replace the fades as they are and scale the maximum;
+/// the instance keeps that maximum (+0x10) for `UpdatePlaybackLimits` (0x005BBFF0).
+#[test]
+fn object_overrides_survive_registration() {
+    let (mut mixer, mut ambience, listener) = looping_object();
+    let o = &mut ambience.objects[0];
+    let event = o.event.as_mut().unwrap();
+    let e = &mut std::sync::Arc::make_mut(&mut event.fev).events[0].event;
+    e.properties.push(paragon_formats::fev::Property {
+        name: paragon_core::audio::playback_limits::USE_MAX_PLAYBACKS_FIX.into(),
+        value: paragon_formats::fev::PropertyValue::Integer(1),
+    });
+    let max = event.effective_max_distance();
+    o.sound.max_distance_mult = 2.0;
+    o.sound.fade_in_ms = 5;
+    o.sound.fade_out_ms = 0;
+    tick(&mut ambience, &mut mixer, &listener);
+    let id = ambience.objects[0].voices[0];
+    assert_eq!(mixer.registered_fades_and_limit(id), (0.005, 0.0, max * 2.0));
+}

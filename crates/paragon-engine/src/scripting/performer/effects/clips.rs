@@ -171,31 +171,27 @@ pub(super) fn passed_impacts(clip: &mut PoseClip, now: f32, impacts: &mut Vec<Op
 mod tests {
     use super::*;
 
+    /// The event queue consumes the end marker before the next cycle's left-hand impact at a wrap.
     #[test]
-    fn loop_impacts_match_core_across_cycles_and_repeated_ticks() {
-        let clip = || {
-            PoseClip::new(
-                vec![(0.0, "Left hand".into()), (0.5, "Right".into()), (1.0, String::new())],
-                1.0,
-                true,
-                1.0,
-            )
-        };
-        let (mut core, mut host) = (clip(), clip());
+    fn loop_impacts_are_delivered_in_order_once_even_across_skipped_cycles() {
+        let mut host = PoseClip::new(
+            vec![(0.0, "Left hand".into()), (0.5, "Right".into()), (1.0, String::new())],
+            1.0,
+            true,
+            1.0,
+        );
+        let (left, right) = (Some(0), Some(1));
         let mut impacts = Vec::new();
-        for now in [1.0, 1.5, 4.0, 4.0, 3.5, 4.5] {
-            let expected: Vec<_> = core
-                .passed(now)
-                .into_iter()
-                .map(|text| match text.as_str() {
-                    "Left hand" => Some(0),
-                    "Right" => Some(1),
-                    "" => None,
-                    _ => unreachable!(),
-                })
-                .collect();
+        for (now, expected) in [
+            (1.0, &[left][..]),
+            (1.5, &[right]),
+            (4.0, &[None, left, right, None, left, right, None, left]),
+            (4.0, &[]),
+            (3.5, &[]),
+            (4.5, &[right]),
+        ] {
             passed_impacts(&mut host, now, &mut impacts);
-            assert_eq!(impacts, expected);
+            assert_eq!(impacts, expected, "at {now}");
         }
     }
 }

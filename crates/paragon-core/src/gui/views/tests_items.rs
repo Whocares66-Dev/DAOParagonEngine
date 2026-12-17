@@ -107,7 +107,7 @@ fn register_data_tree_0x007546f0_scalar_members_read_as_the_item_holds_them() {
 }
 
 /// Properties (+0x680, 0x00754EB2), PropertyPowers (+0x69C, 0x00754F19) and RuneSlots (+0x4BC, 0x00754F80) are
-/// lists: a count, then each member by its index; an empty rune slot reads nothing.
+/// lists. GetNumMembers reads the count separately and an empty rune slot reads nothing.
 #[test]
 fn register_data_tree_0x007546f0_lists_read_by_index() {
     let item = ItemView {
@@ -122,10 +122,8 @@ fn register_data_tree_0x007546f0_lists_read_by_index() {
         ],
         ..attribute_item()
     };
-    assert_eq!(item.field(&["Properties"]).as_deref(), Some("2"));
     assert_eq!(item.field(&["Properties", "1"]).as_deref(), Some("1010"));
     assert_eq!(item.field(&["PropertyPowers", "0"]).as_deref(), Some("2"));
-    assert_eq!(item.field(&["RuneSlots"]).as_deref(), Some("2"));
     assert_eq!(item.field(&["RuneSlots", "0"]), None);
     assert_eq!(item.field(&["RuneSlots", "1"]).as_deref(), Some("40"));
 }

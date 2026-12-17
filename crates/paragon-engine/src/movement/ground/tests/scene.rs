@@ -19,49 +19,18 @@ fn every_area_has_one_scene_and_an_empty_one_meets_nothing() {
     assert!(rays.sound_ray([0.0, 0.0, 2.0], [0.0, 5.0, 2.0]).is_empty());
 }
 
-/// 0x00531E96: with no scene the function answers false and makes nothing.
+/// AttachToPhysicsScene (0x00531E96..0x00531F09) adds the same tree only to scenes lacking static physics.
 #[test]
-fn attach_to_physics_scene_answers_false_with_no_scene() {
-    assert!(!attach_to_physics_scene(None, &one_tree()));
-}
-
-/// 0x00531EAD to 0x00531EB1: a scene whose static physics is loaded (slot 0x94) takes no tree actor; false is
-/// answered and the scene is as it was.
-#[test]
-fn attach_to_physics_scene_makes_no_actor_where_static_physics_is_loaded() {
-    let scene = tree_scene(true);
-    assert!(scene.is_static_physics_loaded());
-    assert!(!attach_to_physics_scene(Some(&scene), &one_tree()));
-    assert!(
-        scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
-        "no tree shape is in the scene"
-    );
-}
-
-/// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0)
-/// and true is answered; the tree's shape is then met by the scene's rays.
-#[test]
-fn attach_to_physics_scene_makes_the_actor_where_no_static_physics_is_loaded() {
-    let scene = tree_scene(false);
-    assert!(!scene.is_static_physics_loaded());
-    assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "an empty scene");
-    assert!(attach_to_physics_scene(Some(&scene), &one_tree()));
-    assert!(
-        !scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK),
-        "the tree's sphere stops the ray"
-    );
-}
-
-/// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static
-/// physics and taken by one without, in either order.
-#[test]
-fn attach_to_physics_scene_goes_by_the_scene_not_the_trees() {
+fn tree_attachment_depends_on_the_scene() {
     let trees = one_tree();
+    assert!(!attach_to_physics_scene(None, &trees));
     let (with, without) = (tree_scene(true), tree_scene(false));
-    assert!(!attach_to_physics_scene(Some(&with), &trees));
-    assert!(attach_to_physics_scene(Some(&without), &trees));
-    assert!(!attach_to_physics_scene(Some(&with), &trees));
-    assert!(with.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
+    for (scene, loaded) in [(&with, true), (&without, false), (&with, true)] {
+        assert_eq!(scene.is_static_physics_loaded(), loaded);
+        assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
+        assert_eq!(attach_to_physics_scene(Some(scene), &trees), !loaded);
+        assert_eq!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), loaded);
+    }
     assert!(!without.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK));
 }
 

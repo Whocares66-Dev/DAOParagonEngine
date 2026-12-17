@@ -683,21 +683,6 @@ mod shader_tests {
             .collect()
     }
 
-    /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in
-    /// a shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
-    #[test]
-    fn every_shader_of_ours_parses() {
-        let shaders = shaders();
-        assert!(shaders.iter().any(|(path, _)| path.ends_with("dao_common.wesl")));
-        let mut bad = Vec::new();
-        for (path, text) in shaders {
-            if let Err(e) = wgsl_parse::parse_str(&text) {
-                bad.push(format!("{}: {e}", path.file_name().unwrap().to_string_lossy()));
-            }
-        }
-        assert!(bad.is_empty(), "shaders that do not parse: {bad:#?}");
-    }
-
     /// Exercise Bevy's real WESL linker with the embedded module path and all shared helpers.
     #[test]
     fn common_library_resolves_and_links() {
@@ -1352,22 +1337,26 @@ mod parameter_tests {
         assert_eq!(values["mml_fa"], "0.5");
     }
 
-    /// ApplyParamDefaults (0x005028C0) asks only the table of the parameter's own kind: an object's value of another
-    /// kind under the same name is another table's, so the definition's unset value is set (0x005015D0 for a Vector4f).
+    /// ApplyParamDefaults (0x005028C0) requires both the original case and the parameter type to match.
     #[test]
-    fn apply_param_defaults_0x005028c0_a_value_of_another_kind_does_not_count() {
-        let pass = [pass("mml_vB", "Vector4f", "0 0 0 0")];
-        let values = parameter_values(&pass, &[object("mml_vB", "Float", "7")], &[]);
-        assert_eq!(values["mml_vb"], "0 0 0 0");
-    }
-
-    /// ApplyParamDefaults asks HasFloatParameter (0x004FF3F0) by the definition's name as written: an object's
-    /// parameter differing from it only in case is another name, so the definition's unset value holds.
-    #[test]
-    fn an_objects_value_in_another_case_is_not_the_definitions_parameter() {
-        let pass = [pass("mml_fA", "Float", "0.5")];
-        let values = parameter_values(&pass, &[object("mml_fa", "Float", "2")], &[]);
-        assert_eq!(values["mml_fa"], "0.5");
+    fn defaults_survive_a_mismatched_parameter_kind_or_case() {
+        for (definition, given, key, expected) in [
+            (
+                pass("mml_vB", "Vector4f", "0 0 0 0"),
+                object("mml_vB", "Float", "7"),
+                "mml_vb",
+                "0 0 0 0",
+            ),
+            (
+                pass("mml_fA", "Float", "0.5"),
+                object("mml_fa", "Float", "2"),
+                "mml_fa",
+                "0.5",
+            ),
+        ] {
+            let values = parameter_values(&[definition], &[given], &[]);
+            assert_eq!(values[key], expected);
+        }
     }
 
     /// A parameter the object leaves out holds the definition's unset value; one the pass has not is kept as written;

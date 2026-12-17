@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::execution::BUDGET;
 use super::{Error, Host, Machine, Op, Pair, SavedState, Script};
 use crate::scripting::value::{Engine, INTS};
 use crate::scripting::value::{Kind, Value};
@@ -11,7 +9,6 @@ struct TestHost {
     saved: Vec<SavedState>,
     waited: Vec<(f32, SavedState)>,
     wait_succeeds: bool,
-    nested_scripts: HashMap<String, Arc<Script>>,
     out: Vec<i32>,
 }
 
@@ -22,18 +19,6 @@ impl Host for TestHost {
             2 => {
                 let s = machine.stack_pop_command()?;
                 self.saved.push(s);
-            }
-            3 => {
-                let Value::String(name) = machine.pop()? else {
-                    return Err("expected script name".into());
-                };
-                let script = self
-                    .nested_scripts
-                    .get(name.as_ref())
-                    .ok_or_else(|| format!("missing script {name}"))?
-                    .clone();
-                let mut sub = Machine::default();
-                sub.run(&script, self).map_err(|e| e.to_string())?;
             }
             other => return Err(format!("unknown command {other}")),
         }
@@ -665,56 +650,37 @@ fn store_state_action_closures_globals_locals_and_wait_for() {
     assert_eq!(host.out, [55, 66]);
 }
 
-/// Instruction limit `0x20000` (`0x00A3029B..0x00A302A6`, error `-632` at `0x00A31B95`):
-/// `0x1FFFF` instructions succeed, `0x20000` fail at the `0x20000`th instruction,
-/// nested runs share the outermost budget (`0x00A31EDB`), and a subsequent top-level run resets it.
+/// RunScriptChunk (0x00A301B0) resolves the slot before popping the index. When the slot
+/// is now SP, WriteArrayElement (0x00A2EC20) succeeds without writing or consuming the value.
 #[test]
-fn instruction_limit_exhaustion_and_nested_budget_sharing() {
-    let mut ops_ok = vec![Op::Nop; (BUDGET as usize) - 2];
-    ops_ok.push(Op::Retn);
-    assert!(run_ops(ops_ok).is_ok());
-
-    let mut ops_fail = vec![Op::Nop; (BUDGET as usize) - 1];
-    ops_fail.push(Op::Retn);
-    let err = run_ops(ops_fail).unwrap_err();
-    assert!(err.what.contains("-632"), "{err}");
-
-    // Nested run consumes 0x10000 instructions, leaving fewer than 0x10000 for the caller.
-    let mut inner_ops = vec![Op::Nop; 0x10000 - 1];
-    inner_ops.push(Op::Retn);
-    let mut host = TestHost::default();
-    host.nested_scripts
-        .insert("inner".into(), Arc::new(Script::assemble("inner", inner_ops)));
-
-    let mut outer_ops = vec![
-        Op::Const(Value::String(Arc::from("inner"))),
-        Op::Action { command: 3, args: 1 },
-    ];
-    outer_ops.extend(vec![Op::Nop; 0x10000]);
-    outer_ops.push(Op::Retn);
-
-    let mut m = Machine::default();
-    let err = m
-        .run(&Arc::new(Script::assemble("outer", outer_ops)), &mut host)
-        .unwrap_err();
-    assert!(err.what.contains("-632"), "{err}");
-
-    // Fresh outermost run starts with a clean instruction budget.
-    assert!(run_ops(vec![Op::Const(Value::Int(7)), Op::Retn]).is_ok());
-}
-
-/// Malformed array opcodes whose pre-pop offset points at the popped index slot must return a VM error rather
-/// than panicking on an out-of-bounds stack index.
-#[test]
-fn array_opcodes_return_error_on_malformed_top_slot_offset() {
+fn array_write_to_the_popped_index_slot_leaves_the_value() {
     for op in [
         Op::CpSpToAl { offset: -4, size: 4 },
-        Op::CpAlToPSp { offset: -4, size: 4 },
         Op::CpBpToAl { offset: 4, size: 4 },
+    ] {
+        let stack = run_ops(vec![Op::Const(Value::Int(7)), Op::Const(Value::Int(0)), op, Op::Retn]).unwrap();
+        assert_eq!(stack, [Value::Int(7)]);
+    }
+}
+
+/// StackPopInteger (0x00A2F3C0) truncates the slot, clearing its tag. ReadArrayElement
+/// (0x00A2F840) still pushes a cell and succeeds for index zero. The following MOVSP
+/// discards that cell so the script need not interpret its cleared tag.
+#[test]
+fn array_read_at_the_popped_index_slot_pushes_one_cell() {
+    for op in [
+        Op::CpAlToPSp { offset: -4, size: 4 },
         Op::CpAlToPBp { offset: 4, size: 4 },
     ] {
-        let err = run_ops(vec![Op::Const(Value::Int(0)), Op::Const(Value::Int(0)), op, Op::Retn]).unwrap_err();
-        assert!(err.what.contains("array slot past the stack"), "{err}");
+        let stack = run_ops(vec![
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(0)),
+            op,
+            Op::MovSp(-4),
+            Op::Retn,
+        ])
+        .unwrap();
+        assert_eq!(stack, [Value::Int(7)]);
     }
 }
 

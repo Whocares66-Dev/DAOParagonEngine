@@ -296,27 +296,22 @@ mod apply_morph_vertices_tests {
         }
     }
 
+    /// ApplyMorphVertices (0x0057D430) needs a matching node, vertex buffer and vertex count.
     #[test]
-    fn a_morph_node_of_another_vertex_count_leaves_the_chunks_vertices() {
+    fn missing_or_mismatched_morphs_leave_the_chunk_alone() {
         let chunk = chunk();
-        assert!(apply_morph_vertices(&morph("facem1", MOVED[..2].to_vec()), "FaceM1", &chunk).is_none());
         let mut more = MOVED.to_vec();
         more.push([0.0, 0.0, 0.0, 1.0]);
-        assert!(apply_morph_vertices(&morph("facem1", more), "FaceM1", &chunk).is_none());
-    }
-
-    #[test]
-    fn a_morph_node_without_vertices_or_another_nodes_leaves_the_chunks_vertices() {
-        let chunk = chunk();
-        assert!(apply_morph_vertices(&morph("facem1", Vec::new()), "FaceM1", &chunk).is_none());
-        assert!(apply_morph_vertices(&morph("hairm1", MOVED.to_vec()), "FaceM1", &chunk).is_none());
-        // A chunk of no vertices and a node of none: the node has no vertex buffer (+0x10), so nothing is applied.
+        for places in [
+            HashMap::default(),
+            morph("facem1", MOVED[..2].to_vec()),
+            morph("facem1", more),
+            morph("facem1", Vec::new()),
+            morph("hairm1", MOVED.to_vec()),
+        ] {
+            assert!(apply_morph_vertices(&places, "FaceM1", &chunk).is_none(), "{places:?}");
+        }
         let empty = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         assert!(apply_morph_vertices(&morph("facem1", Vec::new()), "FaceM1", &empty).is_none());
-    }
-
-    #[test]
-    fn no_morph_leaves_the_chunks_vertices() {
-        assert!(apply_morph_vertices(&HashMap::default(), "FaceM1", &chunk()).is_none());
     }
 }

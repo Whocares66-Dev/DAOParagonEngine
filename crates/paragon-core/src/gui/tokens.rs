@@ -93,39 +93,37 @@ mod tests {
         seen
     }
 
+    /// QueueTokenValue (0x00519AA0) replaces existing values in their original
+    /// positions. DeliverTokens (0x00519B00) gives the movie one ordered batch.
     #[test]
-    fn a_new_id_appends_its_value_after_those_queued() {
-        let mut pending = Pending::default();
-        pending.queue_token_value(7, "a".into());
-        pending.queue_token_value(3, "b".into());
-        assert_eq!(pending.len(), 2);
-        assert_eq!(
-            given(&mut pending),
-            (vec![7, 3], vec!["a".to_string(), "b".to_string()])
-        );
-    }
-
-    #[test]
-    fn a_pending_id_has_its_value_overwritten_without_growing() {
-        let mut pending = Pending::default();
-        pending.queue_token_value(5, "old".into());
-        pending.queue_token_value(5, "new".into());
-        assert_eq!(pending.len(), 1);
-        assert_eq!(given(&mut pending), (vec![5], vec!["new".to_string()]));
-    }
-
-    #[test]
-    fn an_overwrite_keeps_the_order_first_queued() {
-        let mut pending = Pending::default();
-        pending.queue_token_value(1, "a".into());
-        pending.queue_token_value(2, "b".into());
-        pending.queue_token_value(3, "c".into());
-        pending.queue_token_value(1, "z".into());
-        assert_eq!(pending.len(), 3);
-        assert_eq!(
-            given(&mut pending),
-            (vec![1, 2, 3], vec!["z".to_string(), "b".to_string(), "c".to_string()])
-        );
+    fn token_delivery_keeps_the_first_position_and_the_latest_value() {
+        for (writes, expected) in [
+            (&[(7, "a"), (3, "b")][..], &[(7, "a"), (3, "b")][..]),
+            (&[(5, "old"), (5, "new")], &[(5, "new")]),
+            (
+                &[(1, "a"), (2, "b"), (3, "c"), (1, "z")],
+                &[(1, "z"), (2, "b"), (3, "c")],
+            ),
+            (&[(9, "x"), (2, "y"), (5, "z")], &[(9, "x"), (2, "y"), (5, "z")]),
+            (
+                &[(0, "0"), (1, "1"), (2, "2"), (3, "3")],
+                &[(0, "0"), (1, "1"), (2, "2"), (3, "3")],
+            ),
+        ] {
+            let mut pending = Pending::default();
+            for &(id, value) in writes {
+                pending.queue_token_value(id, value.into());
+            }
+            assert_eq!(pending.len(), expected.len());
+            let mut rounds = 0;
+            let delivered = deliver_tokens(&mut pending, |ids, values, _| {
+                rounds += 1;
+                assert_eq!(ids.len(), values.len());
+                let entries: Vec<_> = ids.iter().copied().zip(values.iter().map(String::as_str)).collect();
+                assert_eq!(entries, expected, "{writes:?}");
+            });
+            assert_eq!((rounds, delivered), (1, expected.len()));
+        }
     }
 
     /// A callback that queues a new value for an id already pending overwrites it in place, so the count does not
@@ -150,37 +148,6 @@ mod tests {
         let delivered = deliver_tokens(&mut pending, |_, _, _| panic!("no round"));
         assert_eq!(delivered, 0);
         assert!(pending.is_empty());
-    }
-
-    /// A round is given the ids and their values one for one, in the order queued (0x00519C7B-0x00519CD9).
-    #[test]
-    fn a_round_gives_ids_and_values_one_for_one_in_order() {
-        let mut pending = Pending::default();
-        pending.queue_token_value(9, "x".into());
-        pending.queue_token_value(2, "y".into());
-        pending.queue_token_value(5, "z".into());
-        let mut seen = Vec::new();
-        deliver_tokens(&mut pending, |ids, values, _| {
-            assert_eq!(ids.len(), values.len());
-            seen.extend(ids.iter().copied().zip(values.iter().cloned()));
-        });
-        assert_eq!(
-            seen,
-            vec![(9, "x".to_string()), (2, "y".to_string()), (5, "z".to_string())]
-        );
-    }
-
-    /// The first round gives every pending value, from the first (start 0, 0x00519B44-0x00519B4C), in one round.
-    #[test]
-    fn the_first_round_gives_all_pending_from_the_first() {
-        let mut pending = Pending::default();
-        for id in 0..4 {
-            pending.queue_token_value(id, id.to_string());
-        }
-        let mut rounds = Vec::new();
-        let delivered = deliver_tokens(&mut pending, |ids, _, _| rounds.push(ids.to_vec()));
-        assert_eq!(rounds, vec![vec![0, 1, 2, 3]]);
-        assert_eq!(delivered, 4);
     }
 
     /// Ids a round's callbacks queue are given in another round, only the new tail (0x00519D1F, 0x00519D85).
@@ -208,26 +175,10 @@ mod tests {
         assert!(pending.is_empty());
     }
 
-    /// A round after which the count is unchanged ends the delivery (0x00519D81-0x00519D85).
-    #[test]
-    fn an_unchanged_count_ends_the_delivery() {
-        let mut pending = Pending::default();
-        pending.queue_token_value(1, "a".into());
-        let mut rounds = 0;
-        deliver_tokens(&mut pending, |_, _, pending| {
-            rounds += 1;
-            if rounds == 1 {
-                pending.queue_token_value(2, "b".into());
-            }
-        });
-        assert_eq!(rounds, 2);
-    }
-
     /// At most ROUNDS rounds (the counter above 10 stops, 0x00519D7B); what the last round queues is never given, and
     /// the queue is emptied regardless (0x00519D8F-0x00519DA4).
     #[test]
     fn a_delivery_runs_at_most_eleven_rounds_and_empties_the_queue() {
-        assert_eq!(ROUNDS, 11);
         let mut pending = Pending::default();
         pending.queue_token_value(0, "0".into());
         let mut rounds = 0;
@@ -237,10 +188,8 @@ mod tests {
             given.extend_from_slice(ids);
             pending.queue_token_value(rounds as i64, rounds.to_string());
         });
-        assert_eq!(rounds, ROUNDS);
-        assert_eq!(delivered, ROUNDS);
-        assert_eq!(given, (0..ROUNDS as i64).collect::<Vec<_>>());
-        assert!(!given.contains(&(ROUNDS as i64)));
+        assert_eq!((rounds, delivered), (11, 11));
+        assert_eq!(given, (0..11).collect::<Vec<_>>());
         assert!(pending.is_empty());
     }
 

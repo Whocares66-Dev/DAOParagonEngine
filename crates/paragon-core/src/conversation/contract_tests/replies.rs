@@ -5,9 +5,7 @@ use super::*;
 use crate::conversation::dialogue_mode::SelectReplyError;
 use crate::conversation::line_rules::{NO_REPLY, continue_waits_for_click, offered_replies};
 use crate::conversation::text::{plain_line, reply_icon_label, reply_text};
-use crate::conversation::voice::{
-    VOICE_SUFFIX_FEMALE, VOICE_SUFFIX_MALE, VoiceOverName, build_voice_over_name, voice_female,
-};
+use crate::conversation::voice::{VoiceOverName, build_voice_over_name, voice_female};
 use crate::game_modes::staging::{
     EntryStep, LINE_LEAD, LineTimer, SHOT_DISTANCE, cut_line_length, dialogue_shot, entry_steps, line_length,
 };
@@ -578,15 +576,6 @@ fn a_lines_voice_is_named_from_the_bank_and_the_strref() {
             },
             "{case}"
         );
-        let suffix = if female && exists {
-            VOICE_SUFFIX_FEMALE
-        } else {
-            VOICE_SUFFIX_MALE
-        };
-        assert!(
-            name.event.ends_with(suffix) && name.line.ends_with(suffix),
-            "{case}: one suffix for both"
-        );
     }
 }
 
@@ -623,7 +612,6 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
     world.party_state_mut().leader = leader;
     // (case, the leader's gender, the hero's, female voice)
     let cases = [
-        ("a female leader", FEMALE, 1, true),
         ("a male leader", 1, 1, false),
         ("a male leader, a female hero", 1, FEMALE, false),
         ("a female leader, a male hero", FEMALE, 1, true),

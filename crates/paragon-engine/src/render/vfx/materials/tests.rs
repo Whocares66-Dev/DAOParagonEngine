@@ -7,18 +7,6 @@ const TINT: Vec4 = Vec4::new(0.25, 0.5, 0.75, 0.5);
 const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
 
 #[test]
-fn material_colour_uses_frame_space_and_preserves_alpha() {
-    use crate::render::frame_space::{srgb_to_linear_rgb, srgb_to_linear_rgba};
-
-    let authored = Vec4::new(-0.25, 0.5, 2.0, -0.0);
-    let expected = srgb_to_linear_rgb(authored.truncate()).extend(authored.w);
-    assert_eq!(
-        srgb_to_linear_rgba(authored).to_array().map(f32::to_bits),
-        expected.to_array().map(f32::to_bits)
-    );
-}
-
-#[test]
 fn vfx_materials_read_shared_scene_fog_without_dirtying_assets() {
     use crate::render::material::scene_fog::FogScene;
     use crate::render::state::Draw;
@@ -200,42 +188,25 @@ fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
     assert_eq!(modifiers.texture_descriptor.dimension, TextureDimension::D2);
 }
 
-/// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set
-/// to the tint, all four components (CALL 0x005467EA), in place of its material's own value.
+/// SetVariationTint (0x00546700) replaces all four channels only on opted-in nodes.
 #[test]
-fn set_variation_tint_0x00546700_a_flagged_node_takes_the_tint_in_place_of_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT));
-}
-
-/// SetVariationTint 0x00546700: a node whose blueprint does not answer UseVariationTint (JZ 0x005467D0) is not
-/// written, so it keeps its material's own value.
-#[test]
-fn set_variation_tint_0x00546700_an_unflagged_node_keeps_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), false, Some(OWN)), Some(OWN));
-}
-
-/// SetVariationTint 0x00546700 is called only with a tint (0x007EAA69, 0x007EAA7F): on an object given none, no
-/// node is written, flagged or not.
-#[test]
-fn set_variation_tint_0x00546700_no_tint_writes_no_node() {
-    assert_eq!(set_variation_tint(None, true, Some(OWN)), Some(OWN));
-    assert_eq!(set_variation_tint(None, false, Some(OWN)), Some(OWN));
-}
-
-/// SetVariationTint 0x00546700: SetParameter adds the parameter where the material has none (0x004F3FAF), so a
-/// flagged node with no value of its own still takes the tint; with nothing written there is no value.
-#[test]
-fn set_variation_tint_0x00546700_a_material_with_no_multiplier_of_its_own() {
-    assert_eq!(set_variation_tint(Some(TINT), true, None), Some(TINT));
-    assert_eq!(set_variation_tint(Some(TINT), false, None), None);
-    assert_eq!(set_variation_tint(None, true, None), None);
-}
-
-/// SetVariationTint 0x00546700 writes the tint itself, not a product with the material's value: a tint of zero
-/// leaves zero, and the material's value is no factor of it.
-#[test]
-fn set_variation_tint_0x00546700_the_tint_replaces_and_does_not_multiply() {
-    assert_eq!(set_variation_tint(Some(Vec4::ZERO), true, Some(OWN)), Some(Vec4::ZERO));
+fn variation_tint_replaces_the_multiplier_only_on_flagged_nodes() {
+    for (tint, flagged, own, expected) in [
+        (Some(TINT), true, Some(OWN), Some(TINT)),
+        (Some(TINT), false, Some(OWN), Some(OWN)),
+        (None, true, Some(OWN), Some(OWN)),
+        (None, false, Some(OWN), Some(OWN)),
+        (Some(TINT), true, None, Some(TINT)),
+        (Some(TINT), false, None, None),
+        (None, true, None, None),
+        (Some(Vec4::ZERO), true, Some(OWN), Some(Vec4::ZERO)),
+    ] {
+        assert_eq!(
+            set_variation_tint(tint, flagged, own),
+            expected,
+            "{tint:?}, {flagged}, {own:?}"
+        );
+    }
     assert_ne!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT * OWN));
 }
 

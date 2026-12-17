@@ -188,7 +188,7 @@ fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the
     let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
     assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
     // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
-    let counted = before + crate::ai::ai_slice::secs_of_ms(80.0) + crate::ai::ai_slice::secs_of_ms(16.0);
+    let counted = before + 0.080_000_006 + 0.016;
     assert_eq!(w.creature_data(c).timers.heartbeat_s, counted);
     assert!(take_owed(&mut w).is_empty(), "run once");
 }
@@ -605,23 +605,26 @@ fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on()
     assert!(w.activity(spent).unwrap().destroy_pending);
 }
 
-/// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every
-/// run. The slice's clock stands still, so no level's budget (Clock::Microseconds 0x004BFFF0) ends a pass early on
-/// a loaded machine: only the order is pinned here; the budget's cut has its own tests over a fake clock.
+/// AIMaster::UpdateObjects (0x0064B010) visits levels 4 through 0. LevelList starts at cursor zero
+/// (0x0064B290) and NextObject (0x0064AC10) increments before reading, so a pair runs second then first.
 #[test]
-fn the_order_is_the_same_every_run() {
-    let run = || {
+fn the_frame_walks_levels_high_to_low_starting_after_each_cursor() {
+    for _ in 0..9 {
         let mut w = World::default();
         w.slice_mut().set_clock(|| 0);
-        for (i, level) in [1, 4, 2, 1, 3, 0, 2].into_iter().enumerate() {
-            creature(&mut w, &format!("c{i}"), level);
-        }
+        // The hero already occupies the first slot of level 4 (RestoreState, 0x006A8AC0).
+        let ids = [1, 4, 2, 1, 3, 0, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(i, level)| creature(&mut w, &format!("c{i}"), level))
+            .collect::<Vec<_>>();
         let mut order = Vec::new();
         run(&mut w, 16.0, &mut |_, id| order.push(id));
-        order
-    };
-    let first = run();
-    assert!((0..8).all(|_| run() == first), "{first:?}");
+        assert_eq!(
+            order,
+            [ids[1], w.hero(), ids[4], ids[6], ids[2], ids[3], ids[0], ids[5]]
+        );
+    }
 }
 
 /// `CCCreature::Update` (0x006BE4B0) decides once, at its head, what of it runs: nothing where it returns there
@@ -698,7 +701,7 @@ fn update_0x006be4b0_a_participant_runs_nothing_and_is_given_all_its_time_after(
 /// The heartbeat (0x006BE889) is outside the Combatant (0x006BE786) and statue (0x006BE7A9) blocks: a statue and a
 /// non-combatant count it too. With the interval (+0xC98) above 0, the update's seconds are added to +0xC9C and,
 /// strictly past the interval (0x006BE8BA), HEARTBEAT2 (0x51, 0x006BE904) is queued with float 0 the sum
-/// (0x006BE90B), the creature its creator and target, and the sum reset to 0 (0x006BE946).
+/// (0x006BE90B), the creature its creator and delivery recipient, and the sum reset to 0 (0x006BE946).
 #[test]
 fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0() {
     let mut w = World::default();
@@ -725,7 +728,7 @@ fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0()
             crate::scripting::value::OBJECT_INVALID,
             "no target field (0x006BE901..0x006BE918)"
         );
-        assert_eq!(e.data.floats(), [crate::ai::ai_slice::secs_of_ms(100.0)]);
+        assert_eq!(e.data.floats(), [0.1]);
         assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
     }
 }
@@ -738,7 +741,7 @@ fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval(
     w.slice_mut().set_clock(|| 0);
     let at = creature(&mut w, "a", 1);
     let off = creature(&mut w, "o", 1);
-    w.creature_data_mut(at).heartbeat = Some(crate::ai::ai_slice::secs_of_ms(250.0));
+    w.creature_data_mut(at).heartbeat = Some(0.25);
     w.creature_data_mut(off).heartbeat = Some(0.0);
     for ms in [16.0, 250.0] {
         frame(&mut w, ms);
@@ -748,6 +751,7 @@ fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval(
             .iter()
             .any(|e| e.kind == crate::game::creature_update::HEARTBEAT2)
     );
+    assert_eq!(w.creature_data(at).timers.heartbeat_s, 0.25);
     assert_eq!(w.creature_data(off).timers.heartbeat_s, 0.0);
 }
 
@@ -767,7 +771,7 @@ fn update_0x006be4b0_the_step_runs_after_the_heartbeat() {
             }
         });
     }
-    assert_eq!(seen, [0.0, crate::ai::ai_slice::secs_of_ms(100.0)]);
+    assert_eq!(seen, [0.0, 0.1]);
 }
 
 /// With no turn nothing of the update runs, its step included: an inactive creature's step is never called

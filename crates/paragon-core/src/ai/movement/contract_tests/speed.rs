@@ -4,19 +4,12 @@
 
 use super::*;
 use crate::ai::movement::transition::Kind;
-use crate::ai::movement::{
-    ACCELERATION, SLOPE_CUT, controller_ms, ms_seconds, root_step_ms, slope_factor, step_length, update_speed,
-};
+use crate::ai::movement::{controller_ms, ms_seconds, root_step_ms, slope_factor, step_length, update_speed};
 
 /// A slope of 30 degrees climbing north, and level ground.
 const UP_30: Vec3 = Vec3::new(0.0, -0.5, 0.866_025_4);
 const LEVEL: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
-
-/// One 16 ms update's change of speed at the acceleration, metres a second.
-fn eased() -> f32 {
-    ms_seconds(16) * ACCELERATION
-}
 
 /// Whenever the movement controller's speed is not the speed asked, it shall move it toward it by 8 m/s² of the
 /// update's whole milliseconds without passing it. [UpdateSpeed 0x00A635D0: 0x00A635D1, 0x00A63602,
@@ -38,19 +31,19 @@ fn the_speed_eases_toward_the_speed_asked_by_the_acceleration() {
         Case { name: "a start clip takes a lower speed at once", speed: 3.5, asked: 1.5, ms: 16, start_clip: true, alignment: 1.0, after: 1.5 },
         Case { name: "a start clip, reversed, lower", speed: 3.5, asked: 1.5, ms: 16, start_clip: true, alignment: -1.0, after: 1.5 },
         Case { name: "a start clip, reversed, higher", speed: 1.0, asked: 3.5, ms: 16, start_clip: true, alignment: -1.0, after: 3.5 },
-        Case { name: "climbs by the acceleration", speed: 1.0, asked: 3.5, ms: 16, start_clip: false, alignment: 1.0, after: 1.0 + eased() },
-        Case { name: "climbs from standing", speed: 0.0, asked: 3.5, ms: 16, start_clip: false, alignment: 1.0, after: eased() },
+        Case { name: "climbs by the acceleration", speed: 1.0, asked: 3.5, ms: 16, start_clip: false, alignment: 1.0, after: 1.128 },
+        Case { name: "climbs from standing", speed: 0.0, asked: 3.5, ms: 16, start_clip: false, alignment: 1.0, after: 0.128 },
         Case { name: "a climb past lands on it", speed: 3.4, asked: 3.5, ms: 100, start_clip: false, alignment: 1.0, after: 3.5 },
-        Case { name: "comes down by the acceleration", speed: 3.5, asked: 1.5, ms: 16, start_clip: false, alignment: 1.0, after: 3.5 - eased() },
+        Case { name: "comes down by the acceleration", speed: 3.5, asked: 1.5, ms: 16, start_clip: false, alignment: 1.0, after: 3.372 },
         Case { name: "a fall past lands on it", speed: 1.6, asked: 1.5, ms: 100, start_clip: false, alignment: 1.0, after: 1.5 },
         Case { name: "at the speed asked stays", speed: 3.5, asked: 3.5, ms: 16, start_clip: false, alignment: 1.0, after: 3.5 },
         Case { name: "reversed takes a lower speed at once", speed: 3.5, asked: 1.5, ms: 16, start_clip: false, alignment: -0.5, after: 1.5 },
         Case { name: "reversed at the speed asked stays", speed: 3.5, asked: 3.5, ms: 16, start_clip: false, alignment: -1.0, after: 3.5 },
-        Case { name: "an alignment of 0 is not reversed", speed: 3.5, asked: 1.5, ms: 16, start_clip: false, alignment: 0.0, after: 3.5 - eased() },
-        Case { name: "reversed climbs by the acceleration", speed: 1.0, asked: 3.5, ms: 16, start_clip: false, alignment: -1.0, after: 1.0 + eased() },
+        Case { name: "an alignment of 0 is not reversed", speed: 3.5, asked: 1.5, ms: 16, start_clip: false, alignment: 0.0, after: 3.372 },
+        Case { name: "reversed climbs by the acceleration", speed: 1.0, asked: 3.5, ms: 16, start_clip: false, alignment: -1.0, after: 1.128 },
         Case { name: "no milliseconds, no change up", speed: 2.0, asked: 3.5, ms: 0, start_clip: false, alignment: 1.0, after: 2.0 },
         Case { name: "no milliseconds, no change down", speed: 2.0, asked: 1.5, ms: 0, start_clip: false, alignment: 1.0, after: 2.0 },
-        Case { name: "twice the milliseconds, twice the change", speed: 0.0, asked: 10.0, ms: 32, start_clip: false, alignment: 1.0, after: 2.0 * eased() },
+        Case { name: "twice the milliseconds, twice the change", speed: 0.0, asked: 10.0, ms: 32, start_clip: false, alignment: 1.0, after: 0.256 },
     ];
     for case in cases {
         assert_eq!(
@@ -72,10 +65,7 @@ fn the_speed_steps_only_while_moving_with_a_way() {
     c.step_speed(false, 4.0, 33, false);
     assert_eq!(look(&c).speed, 1.0, "no way: kept");
     c.step_speed(true, 4.0, 33, false);
-    assert_eq!(
-        (look(&c).target_speed, look(&c).speed),
-        (4.0, update_speed(1.0, 4.0, 33, false, 0.0))
-    );
+    assert_eq!((look(&c).target_speed, look(&c).speed), (4.0, 1.263_999_9));
     hold_transition(&mut c, Kind::Start);
     c.step_speed(true, 2.5, 33, true);
     assert_eq!(
@@ -148,17 +138,19 @@ fn the_frame_time_is_whole_milliseconds_truncated() {
     for case in cases {
         assert_eq!(controller_ms(case.seconds), case.ms, "{}", case.name);
     }
-    let mut bits = 0u32;
-    while f32::from_bits(bits) < 0.25 {
-        let s = f32::from_bits(bits);
-        assert_eq!(controller_ms(s), (f64::from(s) * 1000.0).trunc() as i32, "{s:e}");
-        bits += 61;
-    }
     assert!((ms_seconds(16) - 0.016).abs() < 1e-7);
     assert_eq!(
         (root_step_ms(16, 1.0), root_step_ms(16, 0.5), root_step_ms(1, 0.9)),
         (16, 8, 0)
     );
+}
+
+/// On the game thread, the product rounds to single precision before the integer conversion.
+/// [UpdateMovement 0x006BB890 at 0x006BB8B3, ChooseBehaviorFlags 0x00865610 and CreateDevice 0x00865D67
+/// without D3DCREATE_FPU_PRESERVE. The 0.033f input is a little below 33 ms before that rounding.]
+#[test]
+fn a_33_ms_frame_counts_all_33_milliseconds() {
+    assert_eq!(controller_ms(0.033), 33);
 }
 
 /// Whenever a run out of combat climbs, the movement controller shall cut its step and the speed shown to the animation
@@ -174,7 +166,7 @@ fn a_run_uphill_is_cut_by_the_slope() {
         heading: Vec3,
         factor: f32,
     }
-    let up_30 = 1.0 - (0.5 * SLOPE_CUT) as f32;
+    let up_30 = 0.675;
     let wall = Vec3::new(0.0, -1.0, 0.0);
     #[rustfmt::skip]
     let cases = [

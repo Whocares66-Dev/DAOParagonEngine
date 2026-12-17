@@ -165,16 +165,6 @@ pub fn fade_out_seconds(fade_out_ms: u32) -> f32 {
     load_event_fade_out_ms(fade_out_ms) as f32 / 1000.0
 }
 
-/// How far an event of this mode is heard: its farthest distance where it rolls off along its own curve
-/// ([`MODE_CUSTOM_ROLLOFF`]), else without end.
-pub fn max_distance(mode: u32, max_distance: f32) -> f32 {
-    if mode & MODE_CUSTOM_ROLLOFF != 0 {
-        max_distance
-    } else {
-        f32::MAX
-    }
-}
-
 /// A `#music:` order of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; `ParseEventParameters`
 /// 0x005B9750 parses them as the instance is made, 0x005BAC80 gives the track to the controller's PlayTrack,
 /// 0x005B70C0, as it starts).
@@ -366,12 +356,6 @@ mod tests {
         assert_eq!(load_event_fade_out_ms(35), 35);
         assert_eq!(fade_out_seconds(0), 0.034);
         assert_eq!(fade_out_seconds(500), 0.5);
-    }
-
-    #[test]
-    fn only_a_custom_rolloff_ends() {
-        assert_eq!(max_distance(MODE_3D | MODE_CUSTOM_ROLLOFF, 30.0), 30.0);
-        assert_eq!(max_distance(MODE_3D, 30.0), f32::MAX);
     }
 
     /// 0x005B9D90, 0x005B9DDA, 0x005B9E14: the track is as many characters of the spaceless rest as the first comma's

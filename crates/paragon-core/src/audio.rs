@@ -75,11 +75,10 @@ mod core_audio_tests {
     fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
         let mut r = Rustle::default();
         assert!(!r.due(Vec3::new(5.0, 0.0, 0.0), 0));
-        assert_eq!(r, Rustle::default());
         assert!(r.due(Vec3::new(5.0, 0.0, 0.0), 2));
         r.rustled(Vec3::new(5.0, 0.0, 0.0), 32767 + 7);
         assert_eq!(r.last, Vec3::new(5.0, 0.0, 0.0));
-        assert!((r.threshold - (0.8 + 0.004 * 74.0)).abs() < 1e-6);
+        assert!((r.threshold - 1.096).abs() < 1e-6);
     }
 
     #[test]

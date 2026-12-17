@@ -135,20 +135,14 @@ mod tests {
     use crate::conversation::cutscene::tests_support::near;
     use crate::conversation::cutscene::tests_support::near_turn;
 
-    /// `GetStageLocalOrientation` (0x007CF6F0): conj(stage) x world, the conjugate the first operand of `Multiply`.
-    #[test]
-    fn stage_local_orientation_is_conjugate_times_world() {
-        let stage = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
-        let world = Quat::from_yaw_pitch_roll(-30.0, 20.0, 15.0);
-        assert_eq!(get_stage_local_orientation(world, stage), stage.conjugate() * world);
-    }
-
+    /// GetStageLocalOrientation (0x007CF6F0) applies the inverse stage rotation after the world turn.
     #[test]
     fn stage_local_orientation_conjugate_is_left_operand() {
         let stage = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let world = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         let local = get_stage_local_orientation(world, stage);
-        assert!(near_turn(local, stage.conjugate() * world), "{local:?}");
+        assert!(near(local.rotate(Vec3::X), -Vec3::Y));
+        assert!(near(local.rotate(Vec3::Y), Vec3::Z));
         assert!(!near_turn(local, world * stage.conjugate()), "{local:?}");
     }
 
@@ -183,22 +177,27 @@ mod tests {
 
     /// `SetStagePlace` (0x007D0660): the stage's place plus the local place turned by the stage's orientation.
     #[test]
-    fn set_stage_place_is_stage_plus_turned_local() {
-        let stage = Vec3::new(1.0, -2.0, 3.0);
-        let turn = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
-        let local = Vec3::new(2.0, 0.5, -1.0);
-        assert_eq!(set_stage_place(local, stage, turn), stage + turn.rotate(local));
-        assert_eq!(set_stage_place(local, stage, Quat::IDENTITY), Vec3::new(3.0, -1.5, 2.0));
-    }
-
-    /// The local place is turned and the stage's place added after, untouched by the turn.
-    #[test]
     fn set_stage_place_turns_local_then_adds_stage() {
-        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let stage = Vec3::new(1.0, 0.0, 0.0);
-        let world = set_stage_place(Vec3::new(2.0, 0.0, 0.0), stage, quarter);
-        assert!(near(world, Vec3::new(1.0, 2.0, 0.0)), "{world:?}");
-        assert!(!near(world, quarter.rotate(Vec3::new(3.0, 0.0, 0.0))), "{world:?}");
+        let stage = Vec3::new(1.0, -2.0, 3.0);
+        let local = Vec3::new(2.0, 0.5, -1.0);
+        assert_eq!(set_stage_place(local, stage, Quat::IDENTITY), Vec3::new(3.0, -1.5, 2.0));
+        for (stage, local, turn, expected) in [
+            (
+                stage,
+                local,
+                Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0),
+                Vec3::new(2.184_775, -0.176_762_16, 2.277_427_2),
+            ),
+            (
+                Vec3::X,
+                Vec3::new(2.0, 0.0, 0.0),
+                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                Vec3::new(1.0, 2.0, 0.0),
+            ),
+        ] {
+            let world = set_stage_place(local, stage, turn);
+            assert!(near(world, expected), "{world:?}");
+        }
     }
 
     /// The inverse of `GetStageLocalPosition` (0x007CF640), both ways.
@@ -259,40 +258,25 @@ mod tests {
         assert!(!near(local, quarter.conjugate().rotate(world) - stage));
     }
 
-    /// `Actor::Advance` 0x007DA388..0x007DA395: the start must be no later than the time plus the double at 0x00B10B98,
-    /// summed as the x87 does: 1.0001 as a float is past 1.0 + 1e-4, though the float sum would let it in.
+    /// Actor::Advance (0x007DA388, 0x007DA3C8) compares against time ± 1e-4 before rounding to float.
     #[test]
-    fn actor_advance_0x007da1e0_a_start_past_the_time_and_its_margin_is_not_live() {
-        assert!(live(1.0, 5.0, 1.0), "a start at the time");
-        assert!(live(1.000_09, 5.0, 1.0), "a start inside the margin");
-        assert!(!live(1.0001, 5.0, 1.0), "the float 1.0001 is past 1.0 + 1e-4");
-        assert!(!live(1.0, 5.0, 0.9999), "the float 0.9999 plus 1e-4 falls short of 1.0");
-        assert!(f64::from(1.0001f32) > 1.0 + SEEK_NEAR);
-    }
-
-    /// `Actor::Advance` 0x007DA3C2..0x007DA3D5: the stop must be no earlier than the time less the double 1e-4,
-    /// equality counting: at the stop and a hair past it the action is live, at the float 1.0001 past a stop of 1 it is
-    /// not.
-    #[test]
-    fn actor_advance_0x007da1e0_a_stop_is_live_up_to_the_time_less_its_margin() {
-        assert!(live(0.0, 1.0, 1.0), "at the stop");
-        assert!(live(0.0, 1.0, 1.000_09), "inside the margin past it");
-        assert!(!live(0.0, 1.0, 1.0001), "the float 1.0001 less 1e-4 is past 1.0");
-        assert!(!live(0.0, 1.0, 1.01));
-        // Equality counts (C3 alone set, the JP at 0x007DA3D5 not taken): at 1e30 the margin is lost in the double's
-        // rounding, so the time less it is the stop itself.
-        let far = 1e30f32;
-        assert_eq!(f64::from(far) - SEEK_NEAR, f64::from(far));
-        assert!(live(0.0, far, far), "the time less the margin equal to the stop");
-    }
-
-    /// `Actor::Advance` 0x007DA392 and 0x007DA3D5: a NaN anywhere makes both compares unordered, and the action is not
-    /// live.
-    #[test]
-    fn actor_advance_0x007da1e0_a_nan_is_not_live() {
-        assert!(!live(f32::NAN, 1.0, 0.5));
-        assert!(!live(0.0, f32::NAN, 0.5));
-        assert!(!live(0.0, 1.0, f32::NAN));
+    fn actor_advance_includes_both_ends_with_a_double_precision_margin() {
+        for (start, stop, time, expected) in [
+            (1.0, 5.0, 1.0, true),
+            (1.000_09, 5.0, 1.0, true),
+            (1.0001, 5.0, 1.0, false),
+            (1.0, 5.0, 0.9999, false),
+            (0.0, 1.0, 1.0, true),
+            (0.0, 1.0, 1.000_09, true),
+            (0.0, 1.0, 1.0001, false),
+            (0.0, 1.0, 1.01, false),
+            (0.0, 1e30, 1e30, true),
+            (f32::NAN, 1.0, 0.5, false),
+            (0.0, f32::NAN, 0.5, false),
+            (0.0, 1.0, f32::NAN, false),
+        ] {
+            assert_eq!(live(start, stop, time), expected, "{start}..{stop} at {time}");
+        }
     }
 
     /// 0x007D8CF4, 0x007D8D03, 0x007D8D23, 0x007D8D2F: no pose, a length of 0 or less or not a number, or an end

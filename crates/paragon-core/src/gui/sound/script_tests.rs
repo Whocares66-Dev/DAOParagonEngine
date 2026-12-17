@@ -120,27 +120,20 @@ fn play_on(o: u32, event: &str) -> Vec<Op> {
     vec![text(event), Op::Const(Value::Object(o)), play_sound()]
 }
 
-/// PLAYSOUND (0x0065CEB0) pops the object first: a top cell that is not an object fails the script (0x0065CF0B,
-/// -0x27F) and nothing plays.
+/// PLAYSOUND (0x0065CEB0) pops the object and then the string. Either pop failing aborts before playback.
 #[test]
-fn playsound_0x0065ceb0_fails_the_script_without_an_object() {
-    let (mut world, _, _) = sound_world();
-    let ops = vec![text("amb/fire"), Op::Const(Value::Int(5)), play_sound()];
-    assert!(run_script(&mut world, ops).is_err());
-    // The string on top where the object should be: the object pop is what fails.
+fn playsound_rejects_wrong_argument_types_in_either_position() {
     let (mut world, _, sound) = sound_world();
-    let ops = vec![Op::Const(Value::Object(sound)), text("amb/fire"), play_sound()];
-    assert!(run_script(&mut world, ops).is_err());
-    assert!(world.told::<SoundRequest>().is_empty());
-}
-
-/// The string is popped second: a cell under the object that is not a string fails the script (0x0065CF32, -0x27F).
-#[test]
-fn playsound_0x0065ceb0_fails_the_script_without_a_string() {
-    let (mut world, _, sound) = sound_world();
-    let ops = vec![Op::Const(Value::Int(5)), Op::Const(Value::Object(sound)), play_sound()];
-    assert!(run_script(&mut world, ops).is_err());
-    assert!(world.told::<SoundRequest>().is_empty());
+    for args in [
+        [text("amb/fire"), Op::Const(Value::Int(5))],
+        [Op::Const(Value::Object(sound)), text("amb/fire")],
+        [Op::Const(Value::Int(5)), Op::Const(Value::Object(sound))],
+    ] {
+        let mut ops = Vec::from(args);
+        ops.push(play_sound());
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.told::<SoundRequest>().is_empty());
+    }
 }
 
 /// An id `GetObjectById` (0x005D5BE0) answers null for plays nothing (0x0065CF5E), and the script goes on: an
@@ -300,31 +293,20 @@ fn playsoundset_0x006624c0_only_a_creature_plays() {
     assert!(world.told::<SoundRequest>().is_empty());
 }
 
-/// A creature asks the backend (0x006B5740) once per call with force 0 (`PUSH 0x0` at 0x006625C6) and the
-/// probability as popped, unclamped.
+/// PLAYSOUNDSET (0x006624C0) passes each entry and probability unchanged to PlaySoundSet, force false.
+/// Check the queue including duplicate requests, negative entries and probabilities outside [0, 1].
 #[test]
-fn playsoundset_0x006624c0_asks_the_backend_once_per_call_unforced_unclamped() {
+fn playsoundset_preserves_entries_probabilities_and_order() {
     let (mut world, _, c) = creature_world();
-    let mut ops = sound_set_on(c, 1, 2.5);
-    ops.extend(sound_set_on(c, 1, -1.0));
-    ops.extend(sound_set_on(c, 1, 2.5));
+    let cases = [(1, 2.5), (1, -1.0), (1, 2.5), (-3, 0.0), (1000, 0.0)];
+    let ops = cases
+        .into_iter()
+        .flat_map(|(entry, p)| sound_set_on(c, entry, p))
+        .collect();
     run_script(&mut world, ops).unwrap();
     assert_eq!(
         world.told::<SoundRequest>(),
-        [sound_set(c, 1, 2.5), sound_set(c, 1, -1.0), sound_set(c, 1, 2.5)]
-    );
-}
-
-/// The entry goes on unchecked (0x006625C9): a negative or large one is requested as it is.
-#[test]
-fn playsoundset_0x006624c0_hands_the_entry_on_unchecked() {
-    let (mut world, _, c) = creature_world();
-    let mut ops = sound_set_on(c, -3, 0.0);
-    ops.extend(sound_set_on(c, 1000, 0.0));
-    run_script(&mut world, ops).unwrap();
-    assert_eq!(
-        world.told::<SoundRequest>(),
-        [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]
+        cases.map(|(entry, p)| sound_set(c, entry, p))
     );
 }
 

@@ -359,10 +359,21 @@ impl Mixer {
         t.step_parts(&mut self.voices, &self.bank, &mut self.rng, 0.0);
     }
 
+    /// `SoundEventInstance::PinProject(true)` (0x005BAF30): an instance not yet the manager's and holding no project
+    /// loads its event's project (the path's first segment, `LoadProject` 0x005BA220), held until it is deleted
+    /// (`~SoundEventInstance` 0x005BA350 unloads it); it is the manager's from then on, to play out.
     pub(crate) fn pin_event(&mut self, id: VoiceId) {
-        if let Some(t) = self.timelines.get_mut(&id) {
-            t.owner = EventOwner::Manager;
+        let Some(t) = self.timelines.get_mut(&id) else { return };
+        if t.owner != EventOwner::Manager
+            && let Some(instance) = self.instances.get_mut(&id).filter(|i| i.project.is_none())
+        {
+            let path = t.event.event_path();
+            let name = path.split('/').next().unwrap_or_default().to_ascii_lowercase();
+            if self.projects.load_project(&name, self.bank.project(&name).is_some()) {
+                instance.project = Some(name);
+            }
         }
+        t.owner = EventOwner::Manager;
     }
 
     pub(super) fn step_events(&mut self, dt: f32, listener: &Listener, ended: &mut Vec<VoiceId>) {

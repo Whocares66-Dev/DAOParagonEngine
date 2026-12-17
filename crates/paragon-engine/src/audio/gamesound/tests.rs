@@ -515,3 +515,5 @@ fn play_a_then_assign_b_same_tick() {
         ["from_a"]
     );
 }
+
+mod pinned;

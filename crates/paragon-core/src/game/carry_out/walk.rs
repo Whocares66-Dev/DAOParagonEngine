@@ -208,9 +208,9 @@ fn barred_path<N>(host: &mut dyn CommandHost<N>) -> Walked {
 impl Walk {
     /// A walk that has stopped where it is, its path's state let go, a move under way stopping where it is with its
     /// pause (the retarget's: 0x00A62BC0, 0x006A9430).
-    pub(super) fn let_go<N>(&mut self, world: &mut crate::world::World, host: &mut dyn CommandHost<N>) {
+    pub(super) fn let_go<N>(&mut self, host: &mut dyn CommandHost<N>) {
         if std::mem::take(&mut self.moving) {
-            stand(world, host);
+            stand(host);
         }
     }
 

@@ -1,7 +1,7 @@
 //! WalkLine and WalkSegment physics casts.
 
 use crate::ai::pathfinding::contract_support::*;
-use crate::ai::pathfinding::placement::{WALK_SEGMENT_LIFT, walk_segment};
+use crate::ai::pathfinding::placement::walk_segment;
 
 /// A level whose physics walk line is clear, keeping the lift and the clearance each cast is given.
 struct Climbs(std::cell::RefCell<Vec<(f32, f32)>>);
@@ -41,7 +41,7 @@ fn the_walk_line_lifts_half_a_metre_and_climbs_the_grids_clearance_whatever_its_
             let answer = request_once(&g, &mut None, start, goal, Some(&scene)).answer;
             assert!(matches!(answer, Answer::Path { done: true, .. }), "{answer:?}");
         }
-        let cast = (WALK_SEGMENT_LIFT, clearance);
+        let cast = (0.5, clearance);
         assert_eq!(*scene.0.borrow(), [cast, cast]);
     }
 }
@@ -91,15 +91,15 @@ fn a_walk_segment_casts_from_the_raised_start_to_the_end_on_the_ground_capped_by
         start: [f32; 3],
         end: [f32; 3],
     }
-    let l = WALK_SEGMENT_LIFT;
+    let l = 0.5;
     #[rustfmt::skip]
     let cases = [
-        Case { name: "the start raised by the lift", from: [1.0, 2.0, 3.0], to: [9.0, 8.0, 3.0], lift: l, clearance: 1.0, ground: None, asked: [9.0, 8.0, 3.0 + 2.0 * l], start: [1.0, 2.0, 3.0 + l], end: [9.0, 8.0, 3.0 + l] },
+        Case { name: "the start raised by the lift", from: [1.0, 2.0, 3.0], to: [9.0, 8.0, 3.0], lift: l, clearance: 1.0, ground: None, asked: [9.0, 8.0, 4.0], start: [1.0, 2.0, 3.5], end: [9.0, 8.0, 3.5] },
         Case { name: "a lift of 0.25", from: [1.0, 2.0, -4.0], to: [9.0, 8.0, 3.0], lift: 0.25, clearance: 1.0, ground: Some(7.0), asked: [9.0, 8.0, 3.5], start: [1.0, 2.0, -3.75], end: [9.0, 8.0, -2.75] },
         Case { name: "the ground asked twice the lift over the end", from: [1.0, 2.0, 3.0], to: [9.0, 8.0, 5.0], lift: 2.0, clearance: 1.0, ground: Some(0.0), asked: [9.0, 8.0, 9.0], start: [1.0, 2.0, 5.0], end: [9.0, 8.0, 2.0] },
-        Case { name: "ground below the end", from: [0.0, 0.0, 0.0], to: [9.0, 8.0, 0.0], lift: l, clearance: 1.0, ground: Some(-2.0), asked: [9.0, 8.0, 2.0 * l], start: [0.0, 0.0, l], end: [9.0, 8.0, -2.0 + l] },
-        Case { name: "ground above it within the clearance", from: [0.0, 0.0, 0.0], to: [9.0, 8.0, 0.0], lift: l, clearance: 1.0, ground: Some(0.75), asked: [9.0, 8.0, 2.0 * l], start: [0.0, 0.0, l], end: [9.0, 8.0, 0.75 + l] },
-        Case { name: "no ground: its own z", from: [0.0, 0.0, 4.0], to: [9.0, 8.0, 4.0], lift: l, clearance: 1.0, ground: None, asked: [9.0, 8.0, 4.0 + 2.0 * l], start: [0.0, 0.0, 4.0 + l], end: [9.0, 8.0, 4.0 + l] },
+        Case { name: "ground below the end", from: [0.0, 0.0, 0.0], to: [9.0, 8.0, 0.0], lift: l, clearance: 1.0, ground: Some(-2.0), asked: [9.0, 8.0, 1.0], start: [0.0, 0.0, l], end: [9.0, 8.0, -1.5] },
+        Case { name: "ground above it within the clearance", from: [0.0, 0.0, 0.0], to: [9.0, 8.0, 0.0], lift: l, clearance: 1.0, ground: Some(0.75), asked: [9.0, 8.0, 1.0], start: [0.0, 0.0, l], end: [9.0, 8.0, 1.25] },
+        Case { name: "no ground: its own z", from: [0.0, 0.0, 4.0], to: [9.0, 8.0, 4.0], lift: l, clearance: 1.0, ground: None, asked: [9.0, 8.0, 5.0], start: [0.0, 0.0, 4.5], end: [9.0, 8.0, 4.5] },
         Case { name: "capped: start + clearance", from: [0.0, 0.0, 1.0], to: [9.0, 8.0, 1.0], lift: 0.5, clearance: 1.75, ground: Some(4.0), asked: [9.0, 8.0, 2.0], start: [0.0, 0.0, 1.5], end: [9.0, 8.0, 3.25] },
         Case { name: "clearance 0: level with the start", from: [0.0, 0.0, 1.0], to: [9.0, 8.0, 1.0], lift: 0.5, clearance: 0.0, ground: Some(4.0), asked: [9.0, 8.0, 2.0], start: [0.0, 0.0, 1.5], end: [9.0, 8.0, 1.5] },
         Case { name: "exactly the clearance over: kept", from: [0.0, 0.0, 1.0], to: [9.0, 8.0, 1.0], lift: 0.5, clearance: 3.0, ground: Some(4.0), asked: [9.0, 8.0, 2.0], start: [0.0, 0.0, 1.5], end: [9.0, 8.0, 4.5] },

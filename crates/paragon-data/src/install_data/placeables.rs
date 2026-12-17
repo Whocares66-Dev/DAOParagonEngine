@@ -10,8 +10,12 @@ use std::sync::{Arc, LazyLock};
 #[derive(Default)]
 struct StateControllers(RowSlots<Option<Arc<File>>>);
 
+/// Each model read, by its name (lower case): its use points and its bounding box.
 #[derive(Default)]
-struct ModelCache(RowSlots<(Vec<Vec3>, Option<[Vec3; 2]>)>);
+struct ModelCache(std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::OnceLock<ModelOf>>>>);
+
+/// A placeable model's use points, placed by core's rule, and its bounding box.
+type ModelOf = (Vec<Vec3>, Option<[Vec3; 2]>);
 
 /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by
 /// name is `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
@@ -85,19 +89,20 @@ pub(super) fn placeable_transition(
     Some(paragon_core::world::game::PlaceableTransition { animation, tree_loops })
 }
 
-/// The use-point nodes and the bounding box of the type's model, read from its file once per appearance:
-/// placeable_types' ModelName (the model a placeable is drawn as, crates/paragon's `world::area::placeable_model`), its
-/// `.mmh`'s nodes in the file's order, placed by core's rule, and its `MMHBoundingBoxMin`/`Max` divided by their w.
-pub(super) fn model_of(install: &paragon_assets::Index, appearance: i32) -> (Vec<Vec3>, Option<[Vec3; 2]>) {
+/// The use-point nodes and the bounding box of the model named `name` (a type's ModelName, or a body bag's corpse
+/// model, as core names the model a placeable loads), read from its file once: its `.mmh`'s nodes in the file's
+/// order, placed by core's rule, and its `MMHBoundingBoxMin`/`Max` divided by their w.
+pub(super) fn model_of(install: &paragon_assets::Index, name: &str) -> ModelOf {
+    let name = name.trim().to_ascii_lowercase();
     let cache = install.kept(ModelCache::default);
-    let slot = row_slot(&cache.0, appearance);
+    let slot = cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(name.clone())
+        .or_default()
+        .clone();
     slot.get_or_init(|| {
-        let Some(name) = crate::placeable_types::cell(install, appearance, "ModelName")
-            .and_then(|c| c.text().map(|m| m.trim().to_ascii_lowercase()))
-            .filter(|m| !m.is_empty())
-        else {
-            return (Vec::new(), None);
-        };
         let Some(model) = install
             .read(&format!("{name}.mmh"))
             .ok()

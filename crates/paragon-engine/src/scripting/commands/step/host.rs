@@ -2,7 +2,7 @@
 
 mod carrier;
 use super::StepClips;
-use crate::creature::clipset::{ClipSet, PAUSE_ROW};
+use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer};
 use crate::vector::{ToCore, ToGlam};
@@ -212,14 +212,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
 
-    fn play_pause(&mut self, world: &mut RulesWorld) {
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world) {
-            transitions
-                .play(&mut rows, &mut player, PAUSE_ROW, performer.pause, BLEND)
-                .repeat();
-        }
-    }
-
     fn enter_idle(&mut self, world: &mut RulesWorld) {
         if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
             && paragon_core::ai::movement::transition::enter_idle(rows.current()).is_some()
@@ -401,20 +393,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         if !world.command_ends(object).is_empty() {
             self.walker_changed = true;
             crate::movement::command_end::apply_ends_of(world, object, &mut self.walker);
-        }
-    }
-
-    fn pause_at_end(&mut self, world: &mut RulesWorld) {
-        self.walker_changed = true;
-        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world) {
-            crate::scripting::attack::Body {
-                performer: performer.bypass_change_detection(),
-                player: &mut player,
-                transitions: &mut transitions,
-                rows: &mut rows,
-                walker: &mut self.walker,
-            }
-            .stand_blended(crate::scripting::attack::PAUSE_ROW);
         }
     }
 

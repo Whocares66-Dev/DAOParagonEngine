@@ -1,6 +1,5 @@
 use super::*;
 use crate::world::level::LevelRoot;
-use paragon_core::physics::cloth_wind::RUN_DISTANCE_SQUARED;
 
 #[test]
 #[ignore = "requires a graphics adapter and GPU cloth enabled"]
@@ -370,7 +369,14 @@ fn frame(app: &mut App, seconds: f32) {
 
 /// Whether any cloth's wind has run: its first update always starts a gust, drawing from the generator.
 fn wind_ran(app: &App) -> bool {
-    format!("{:?}", app.world().resource::<ClothRandom>()) != format!("{:?}", ClothRandom::default())
+    next_gust(app.world().resource::<ClothRandom>()) != next_gust(&ClothRandom::default())
+}
+
+/// Probe the next gust on a copy so observing the stream consumes no draws.
+fn next_gust(random: &ClothRandom) -> [f32; 3] {
+    let mut train = GustTrain::new(block());
+    train.update(0.05, &mut random.0.clone());
+    train.get_wind_vector().to_array()
 }
 
 /// The cloth's mesh positions, in its node's frame.
@@ -464,28 +470,18 @@ fn object_node_cloth_0x00563950_a_cloth_switched_off_keeps_its_pose_until_switch
     assert!(moved_from_rest(&app, cloth));
 }
 
-/// 0x00563A1A-0x00563A6C: a cloth whose centre is within the run distance of the camera steps and blows.
+/// ObjectNodeCloth (0x00563A1A..0x00563A6C) gates both wind and simulation by distance.
 #[test]
-fn a_near_cloth_steps() {
-    let mut app = world_with(Some(block()));
-    let cloth = banner_at(&mut app, Vec3::new(50.0, 0.0, 0.0));
-    for _ in 0..5 {
-        frame(&mut app, 0.05);
+fn distance_gates_the_wind_and_the_cloth_pose() {
+    for (distance, runs) in [(50.0, true), (200.0, false)] {
+        let mut app = world_with(Some(block()));
+        let cloth = banner_at(&mut app, Vec3::new(distance, 0.0, 0.0));
+        for _ in 0..5 {
+            frame(&mut app, 0.05);
+        }
+        assert_eq!(wind_ran(&app), runs, "{distance}");
+        assert_eq!(moved_from_rest(&app, cloth), runs, "{distance}");
     }
-    assert!(wind_ran(&app));
-    assert!(moved_from_rest(&app, cloth));
-}
-
-/// 0x00563A63, 0x00563B8C -> 0x00563D2E: a cloth farther than the run distance does not step and keeps its pose.
-#[test]
-fn a_far_cloth_keeps_its_pose() {
-    let mut app = world_with(Some(block()));
-    let cloth = banner_at(&mut app, Vec3::new(200.0, 0.0, 0.0));
-    for _ in 0..5 {
-        frame(&mut app, 0.05);
-    }
-    assert!(!wind_ran(&app));
-    assert!(!moved_from_rest(&app, cloth));
 }
 
 /// Three held vertices in a row at x = `x`: a sheet whose centre is exactly (x, 0, 0).
@@ -502,7 +498,7 @@ fn bar_at(app: &mut App, x: f32) {
 /// 0x00563A5E: `TEST AH, 0x41` takes equal as near: a centre exactly at the limit runs, just past it does not.
 #[test]
 fn a_cloth_at_the_limit_runs() {
-    let limit = RUN_DISTANCE_SQUARED.sqrt();
+    let limit = 100.0;
     let mut app = world_with(Some(block()));
     bar_at(&mut app, limit);
     frame(&mut app, 0.05);
@@ -579,27 +575,18 @@ fn the_wind_runs_once_a_frame_on_the_frames_time() {
     assert_ne!(stepped.get_wind_vector(), once.get_wind_vector());
 }
 
-/// 0x00563C54 is past the gate: a cloth that does not run passes no time on its wind, and draws nothing.
+/// At 0x00563C54 a culled sheet neither advances the wind nor consumes random draws.
 #[test]
 fn a_cloth_that_does_not_run_holds_its_wind() {
     let mut app = world_with(Some(block()));
     let cloth = banner_at(&mut app, Vec3::ZERO);
     frame(&mut app, 0.05);
-    let before = wind(&app, cloth);
-    let drawn_before = format!("{:?}", app.world().resource::<ClothRandom>());
-    // The camera walks away: the sheet stays where it was born.
-    let eye = app
-        .world_mut()
-        .query_filtered::<Entity, With<Camera3d>>()
-        .iter(app.world())
-        .next()
-        .expect("camera");
-    app.world_mut()
-        .entity_mut(eye)
-        .insert(GlobalTransform::from_translation(Vec3::new(500.0, 0.0, 0.0)));
+    let before = wind_state(&app, cloth);
+    let next = next_gust(app.world().resource::<ClothRandom>());
+    put_eye(&mut app, Vec3::new(500.0, 0.0, 0.0));
     frame(&mut app, 0.05);
-    assert_eq!(wind_of(&app, cloth), format!("{before:?}"));
-    assert_eq!(format!("{:?}", app.world().resource::<ClothRandom>()), drawn_before);
+    assert_eq!(wind_state(&app, cloth), before);
+    assert_eq!(next_gust(app.world().resource::<ClothRandom>()), next);
 }
 
 /// Moves the eye to `at` in the game's frame (the root is the identity).
@@ -618,16 +605,20 @@ fn remove_eye(app: &mut App) {
     }
 }
 
-/// The cloth's wind as it stands, every field.
-fn wind_of(app: &App, cloth: Entity) -> String {
+/// The cloth's wind as it stands, every field: its timers and gust as well as its vector.
+fn wind_state(app: &App, cloth: Entity) -> String {
     format!("{:?}", wind(app, cloth))
+}
+
+fn wind_of(app: &App, cloth: Entity) -> [f32; 3] {
+    wind(app, cloth).get_wind_vector().to_array()
 }
 
 /// 0x00563A2E-0x00563A56: the squares are summed above float precision and only the sum is rounded to a float.
 /// A square of 0.0175 is under half a float's step at 10000 and is lost alone; two of them together pass it.
 #[test]
 fn the_squares_are_summed_before_rounding() {
-    let limit = RUN_DISTANCE_SQUARED.sqrt();
+    let limit = 100.0;
     let mut app = world_with(Some(block()));
     bar_at(&mut app, 0.0);
     put_eye(&mut app, Vec3::new(limit, 0.0175, 0.0));
@@ -775,8 +766,7 @@ fn a_cloth_with_no_vertices_leaves_its_wind() {
         ))
         .id();
     frame(&mut app, 0.05);
-    let untouched = format!("{:?}", GustTrain::new(block()));
-    assert_eq!(wind_of(&app, cloth), untouched);
+    assert_eq!(wind_state(&app, cloth), format!("{:?}", GustTrain::new(block())));
     assert!(!wind_ran(&app));
 }
 

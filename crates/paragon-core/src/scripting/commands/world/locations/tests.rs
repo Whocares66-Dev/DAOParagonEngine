@@ -12,9 +12,7 @@ use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::{call, creature, world};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::objects::script_commands::{
-    SET_LOCATION_FACING_Y_SCALE, set_location_facing, set_location_orientation,
-};
+use crate::world::objects::script_commands::{set_location_facing, set_location_orientation};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -244,23 +242,21 @@ fn set_location_position_0x0065b580_leaves_the_location_given_unchanged() {
 // the orientation (+0x10) made `Vector3::FromAngle(a)` with its y times -1 (0x0065B74E) and the location pushed
 // back (0x0065B775).
 
-/// 0x0065B745 then 0x0065B74E: the orientation is `FromAngle(a)` (its x as it is) with its y times
-/// [`SET_LOCATION_FACING_Y_SCALE`], (-sin a, -cos a, 0): script facing 0 is south, 90 west, 180 north, 270 east.
+/// SetLocationFacing (0x0065B6F0) mirrors Y after FromAngle (0x004EAE30). The float angle
+/// uses the factor at 0x00AF14C0, leaving a small Y component at 90 degrees.
 #[test]
-fn set_location_facing_0x0065b6f0_is_from_angle_with_its_y_mirrored() {
-    for a in [0.0f32, 37.5, 90.0, 180.0, 270.0, -45.0, 400.0] {
-        let v = set_location_facing(given(7), a).vector();
-        let e = Vec3::from_angle(a);
-        assert_eq!(v.x, e.x, "{a}");
-        assert_eq!(v.y, e.y * SET_LOCATION_FACING_Y_SCALE, "{a}");
+fn script_facing_turns_from_south_towards_west() {
+    for (degrees, expected) in [
+        (0.0, Vec3::new(-0.0, -1.0, 0.0)),
+        (37.5, Vec3::new(-0.608761, -0.7933536, 0.0)),
+        (90.0, Vec3::new(-1.0, -1.1483816e-06, 0.0)),
+        (180.0, Vec3::new(-2.2967631e-06, 1.0, 0.0)),
+        (270.0, Vec3::new(1.0, 3.3259353e-06, 0.0)),
+        (-45.0, Vec3::new(0.70710635, -0.7071072, 0.0)),
+        (400.0, Vec3::new(-0.64278364, -0.7660478, 0.0)),
+    ] {
+        assert_eq!(set_location_facing(given(7), degrees).vector(), expected, "{degrees}");
     }
-    // FromAngle's factor (the double at 0x00AF14C0) is a little under pi / 180: a quarter turn's cosine is 1.2e-6,
-    // not 0.
-    let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-5 && (v.y - y).abs() < 1e-5;
-    assert!(near(set_location_facing(given(7), 0.0).vector(), 0.0, -1.0));
-    assert!(near(set_location_facing(given(7), 90.0).vector(), -1.0, 0.0));
-    assert!(near(set_location_facing(given(7), 180.0).vector(), 0.0, 1.0));
-    assert!(near(set_location_facing(given(7), 270.0).vector(), 1.0, 0.0));
 }
 
 /// FromAngle's z is 0 (0x004EAE76) and the 16 bytes at +0x10 are written whole (0x0065B764): a tilted orientation,
@@ -285,7 +281,7 @@ fn set_location_facing_0x0065b6f0_is_read_back_by_get_orientation_from_location(
     let l = location_value(given(area));
     let out = call(&mut w, hero, SET_LOCATION_FACING, &[l, F(37.5)]);
     let v = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
-    assert_eq!(v, floats(set_location_facing(given(area), 37.5).vector()));
+    assert_eq!(v, floats(Vec3::new(-0.608761, -0.7933536, 0.0)));
     // GetFacingFromLocation (0x0065B630) mirrors the y back: the script facing given.
     let facing = crate::game::commands::get_facing_from_location(&held(&out[0]));
     assert!((facing - 37.5).abs() < 1e-4, "{facing}");
@@ -299,7 +295,7 @@ fn set_location_facing_0x0065b6f0_pops_the_location_then_the_float() {
     let l = location_value(given(area));
     let stack = over(&mut w, SET_LOCATION_FACING, 2, &[l.clone(), F(90.0)]).unwrap();
     match &stack[..] {
-        [I(BENEATH), got] => assert_eq!(held(got), set_location_facing(given(area), 90.0)),
+        [I(BENEATH), got] => assert_eq!(held(got), given(area).with_vector(Vec3::new(-1.0, -1.1483816e-06, 0.0))),
         s => panic!("{s:?}"),
     }
     assert!(over(&mut w, SET_LOCATION_FACING, 2, &[F(90.0), l.clone()]).is_none());
@@ -364,18 +360,19 @@ fn get_orientation_from_location_0x0065b7b0_pops_a_location_and_pushes_a_vector(
 /// position and the area are the location's as given.
 #[test]
 fn set_location_orientation_0x0065b860_stores_the_vector_normalized() {
-    for v in [
-        Vec3::new(0.0, 3.0, 4.0),
-        Vec3::new(2.0, -1.0, 0.0),
-        Vec3::new(-7.0, 0.5, 2.0),
-        Vec3::new(0.0, 0.0, 5.0),
+    for (v, expected) in [
+        (Vec3::new(0.0, 3.0, 4.0), Vec3::new(0.0, 0.6, 0.8)),
+        (Vec3::new(2.0, -1.0, 0.0), Vec3::new(0.8944272, -0.4472136, 0.0)),
+        (
+            Vec3::new(-7.0, 0.5, 2.0),
+            Vec3::new(-0.95926416, 0.06851887, 0.27407548),
+        ),
+        (Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, 1.0)),
     ] {
         let got = set_location_orientation(unoriented(7), v).vector();
-        assert_eq!(got, v.normalized(), "{v:?}");
+        assert_eq!(got, expected, "{v:?}");
         assert!((got.length_squared() - 1.0).abs() < 1e-6, "{v:?}");
     }
-    let tilted = set_location_orientation(unoriented(7), Vec3::new(0.0, 3.0, 4.0)).vector();
-    assert_eq!(tilted, Vec3::new(0.0, 0.6, 0.8));
     for l in [given(7), given(OBJECT_INVALID), Location::empty()] {
         let got = set_location_orientation(l, Vec3::new(1.0, 1.0, 1.0));
         assert_eq!((got.position, got.area), (l.position, l.area));
@@ -392,9 +389,8 @@ fn set_location_orientation_0x0065b860_stores_a_tiny_vector_as_east() {
     let above = Vec3::new(0.0, 0.002, 0.0);
     assert_eq!(
         set_location_orientation(unoriented(7), above).vector(),
-        above.normalized()
+        Vec3::new(0.0, 1.0, 0.0)
     );
-    assert_ne!(above.normalized(), Vec3::X);
 }
 
 /// Through the script: GetOrientationFromLocation (0x0065B7B0) reads back the unit vector stored.
@@ -407,7 +403,7 @@ fn set_location_orientation_0x0065b860_is_read_back_by_get_orientation_from_loca
     let cells = [location_value(unoriented(area)), F(v.z), F(v.y), F(v.x)];
     let out = crate::test_support::call_counted(&mut w, hero, SET_LOCATION_ORIENTATION, &cells, 2);
     let read = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
-    assert_eq!(read, floats(v.normalized()));
+    assert_eq!(read, floats(Vec3::new(-0.95926416, 0.06851887, 0.27407548)));
 }
 
 /// 0x0065B88D then 0x0065B8AD: the location first, then the vector, one location pushed (0x0065B8E5) and the stack
@@ -427,7 +423,7 @@ fn set_location_orientation_0x0065b860_pops_the_location_then_the_vector() {
     match &stack[..] {
         [I(BENEATH), got] => {
             let got = held(got);
-            assert_eq!(got.vector(), Vec3::new(3.0, 4.0, 0.0).normalized());
+            assert_eq!(got.vector(), Vec3::new(0.6, 0.8, 0.0));
             assert_eq!(got.position, unoriented(area).position);
         }
         s => panic!("{s:?}"),

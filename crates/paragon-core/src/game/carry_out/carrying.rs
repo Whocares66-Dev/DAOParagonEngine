@@ -25,7 +25,8 @@ impl Carrying {
     /// milliseconds: its blocked state counted down ([`Blocked::tick`]). A wait for a creature in its way with time
     /// left drops a walk under way (0x006A2A20: the path's data zeroed, the movement state 0), the creature standing
     /// where it is; the walk keeps its goal for the search after (its vector 1, `crate::game::carry_out::Walk::goal`).
-    /// Whether it dropped one: the pause is to play.
+    /// Whether it dropped one. No clip is played: the dropped walk's state 0 puts the movement controller in its idle,
+    /// whose pause is its own (`EnterIdle` 0x00A6ABF0).
     pub fn movement_tick<N>(&mut self, walker: &mut MovementController<N>, ms: i32) -> bool {
         if !(self.blocked.tick(ms) && walker.next < walker.path.len()) {
             return false;

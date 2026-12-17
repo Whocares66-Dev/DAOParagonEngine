@@ -1,4 +1,4 @@
-use super::assets::{CUR, Cursors, NAMES};
+use super::assets::Cursors;
 use super::register;
 use bevy::prelude::*;
 use bevy::window::CustomCursorImage;
@@ -66,61 +66,35 @@ fn set_cursor_by_name_0x00415490_sets_nothing_outside_the_client_area_or_while_t
     }
 }
 
-/// 0x00415490 lower-cases the name (0x004C3970) before its lookup.
+/// SetCursorByName (0x00415490) folds case and supplies exactly one missing .cur suffix.
 #[test]
-fn set_cursor_by_name_0x00415490_matches_the_name_in_any_case() {
-    let mut cursors = two_cursors();
-    assert_eq!(set(&mut cursors, "STANDARD"), Some((1, 1)));
-    assert_eq!(set(&mut cursors, "HaNd"), Some((2, 2)));
+fn cursor_lookup_accepts_case_and_optional_extension() {
+    for (name, expected) in [
+        (STANDARD, Some((1, 1))),
+        ("hand", Some((2, 2))),
+        ("STANDARD", Some((1, 1))),
+        ("HaNd", Some((2, 2))),
+        ("hand.cur", Some((2, 2))),
+        ("Standard.CUR", Some((1, 1))),
+        ("hand.cur.cur", None),
+    ] {
+        assert_eq!(set(&mut two_cursors(), name), expected, "{name}");
+    }
 }
 
-/// 0x00415490 puts ".cur" (0x00AE0218) on only a name whose last four characters differ from it (0x004C0E80), so a
-/// name given with it, in any case, finds the same cursor.
+/// SetCursorByName (0x00415490) leaves the previous handle on a miss and skips redundant sets.
 #[test]
-fn set_cursor_by_name_0x00415490_takes_a_name_ending_in_cur_as_it_is() {
-    let mut cursors = two_cursors();
-    assert_eq!(set(&mut cursors, &format!("hand{CUR}")), Some((2, 2)));
-    assert_eq!(set(&mut cursors, "Standard.CUR"), Some((1, 1)));
-    assert_eq!(set(&mut cursors, &format!("hand{CUR}{CUR}")), None);
-}
-
-/// 0x00415490: a name not loaded finds the map's null default (0x006003E0, +0x28 zeroed at 0x00416964): nothing
-/// set, the last cursor kept.
-#[test]
-fn set_cursor_by_name_0x00415490_passes_over_a_name_with_no_cursor() {
-    let mut cursors = two_cursors();
-    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
-    assert_eq!(set(&mut cursors, "invalid_move"), None);
-    assert_eq!(set(&mut cursors, ""), None);
-    assert_eq!(set(&mut cursors, "hand"), None);
-}
-
-/// 0x00415490 compares the cursor found with the last set (+0x90, 0x00415546), not the names: the same cursor
-/// written otherwise is passed over.
-#[test]
-fn set_cursor_by_name_0x00415490_passes_over_the_cursor_last_set() {
-    let mut cursors = two_cursors();
-    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
-    assert_eq!(set(&mut cursors, "hand"), None);
-    assert_eq!(set(&mut cursors, "HAND"), None);
-    assert_eq!(set(&mut cursors, "Hand.cur"), None);
-}
-
-/// 0x00415490 sets a loaded cursor differing from the last (0x0041554F) and remembers it (0x00415555).
-#[test]
-fn set_cursor_by_name_0x00415490_sets_and_remembers_a_different_cursor() {
-    let mut cursors = two_cursors();
-    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
-    assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
-    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
-    assert_eq!(set(&mut cursors, "hand"), None);
-}
-
-/// No cursor is set at first (+0x90 zeroed at 0x00416969): the first set of any loaded cursor applies.
-#[test]
-fn set_cursor_by_name_0x00415490_applies_the_first_cursor() {
-    assert_eq!(set(&mut two_cursors(), STANDARD), Some((1, 1)));
-    assert_eq!(set(&mut two_cursors(), "hand"), Some((2, 2)));
+fn cursor_changes_only_for_a_different_loaded_handle() {
+    for (middle, expected, last) in [
+        (["invalid_move", ""], [None, None], "hand"),
+        (["hand", "HAND"], [None, None], "Hand.cur"),
+        ([STANDARD, "hand"], [Some((1, 1)), Some((2, 2))], "hand"),
+    ] {
+        let mut cursors = two_cursors();
+        assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+        assert_eq!(middle.map(|name| set(&mut cursors, name)), expected, "{middle:?}");
+        assert_eq!(set(&mut cursors, last), None);
+    }
 }
 
 /// `GUISystem::SetCursor` 0x00523960 into 0x00415490: the empty name is the interface's cursor, set as that name;
@@ -138,22 +112,12 @@ fn set_cursor_by_name_0x00415490_sets_the_interface_cursor_for_the_empty_name() 
 #[test]
 fn set_default_cursor_name_0x005239b0_replaces_the_interface_cursor_whole() {
     let mut over = crate::ui::hud::PointerOverGui::default();
-    for name in ["Hand", "ibeam", " Hand2 ", STANDARD] {
+    for name in ["Hand", "ibeam", " Hand2 ", STANDARD, ""] {
         let kept = std::mem::take(&mut over.cursor);
         over.cursor = interface_default(true, None, Some(s(name)), false, kept);
+        assert_eq!(over.cursor, name);
         assert_eq!(set_cursor("", &over.cursor), name);
     }
-}
-
-/// `GUISystem::SetDefaultCursorName` 0x005239B0 stores an empty name as it is, with no fall back to "standard": the
-/// empty name `GUISystem::SetCursor` 0x00523960 is given then hands on the empty name.
-#[test]
-fn set_default_cursor_name_0x005239b0_stores_an_empty_name_as_empty() {
-    let mut over = crate::ui::hud::PointerOverGui::default();
-    let kept = std::mem::take(&mut over.cursor);
-    over.cursor = interface_default(true, None, Some(s("")), false, kept);
-    assert_eq!(over.cursor, "");
-    assert_eq!(set_cursor("", &over.cursor), "");
 }
 
 /// `GUISystem`'s constructor makes +0x104 "standard" (0x00524379): before the interface sets one, the empty name
@@ -247,16 +211,6 @@ fn load_cursor_file_0x00415740_keeps_the_files_size_and_hotspot() {
     assert_eq!((image.width(), image.height()), (2, 2));
 }
 
-/// 0x00415740 puts the cursor in the map under the name lower-cased (0x004C3970 at 0x0041584D, insert at
-/// 0x00415863), so `SetCursorByName` 0x00415490 finds it by the name in any case.
-#[test]
-fn load_cursor_file_0x00415740_maps_the_cursor_by_its_lower_case_name() {
-    let mut app = loaded_from("case", &[("target_creatureLock.cur", two_by_two_cur())]);
-    let mut cursors = app.world_mut().remove_resource::<Cursors>().unwrap();
-    assert!(cursors.by_name.contains_key("target_creaturelock"));
-    assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
-}
-
 /// 0x00415740: a file `LoadImageW` cannot read gives a null handle (0x0041583A), which `SetCursorByName` 0x00415490
 /// passes over, keeping the last cursor; the other names still load.
 #[test]
@@ -272,9 +226,85 @@ fn load_cursor_file_0x00415740_leaves_an_unreadable_file_without_a_cursor() {
     assert_eq!(set(&mut cursors, STANDARD), None);
 }
 
+/// File stems passed to LoadCursorFile by PlatformWin32::LoadCursors (GOG 0x004158C0).
+const CURSOR_STEMS: [&str; 69] = [
+    "area_transition",
+    "area_transition_pressed",
+    "attack",
+    "attack_pressed",
+    "chest",
+    "chest_pressed",
+    "close",
+    "close_pressed",
+    "converse",
+    "converse_pressed",
+    "destroy",
+    "destroy_pressed",
+    "dialog",
+    "dialog_pressed",
+    "disabled_unlock",
+    "disabled_unlock_pressed",
+    "disarm",
+    "disarm_pressed",
+    "door",
+    "door_pressed",
+    "dragging",
+    "examine",
+    "examine_pressed",
+    "flip_cover",
+    "flip_cover_pressed",
+    "hand",
+    "hand2",
+    "ibeam",
+    "ibeam_pressed",
+    "invalid",
+    "invalid_pressed",
+    "invalid_move",
+    "open",
+    "open_inventory",
+    "open_inventory_pressed",
+    "open_pressed",
+    "panning",
+    "panning1",
+    "panning1_h",
+    "panning1_v",
+    "panning_h",
+    "panning_v",
+    "party_member",
+    "standard",
+    "standard_pressed",
+    "standard_targeting",
+    "standard_targeting_pressed",
+    "target_circle",
+    "target_circle_invalid",
+    "target_circle_pressed",
+    "target_cone",
+    "target_cone_invalid",
+    "target_cone_pressed",
+    "target_creature",
+    "target_creatureLock",
+    "target_creatureLock_pressed",
+    "target_creature_invalid",
+    "target_creature_pressed",
+    "target_inactive",
+    "target_pressed",
+    "topple",
+    "topple_pressed",
+    "trigger_trap",
+    "trigger_trap_pressed",
+    "unlock",
+    "unlock_pressed",
+    "use",
+    "use_pressed",
+    "hidden_cursor",
+];
+
 /// Every file of `LoadCursors`' list, readable, plus `extra`.
 fn every_cursor_file_and(extra: &[(&str, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
-    let mut files: Vec<(String, Vec<u8>)> = NAMES.iter().map(|n| (format!("{n}{CUR}"), two_by_two_cur())).collect();
+    let mut files: Vec<(String, Vec<u8>)> = CURSOR_STEMS
+        .iter()
+        .map(|n| (format!("{n}.cur"), two_by_two_cur()))
+        .collect();
     files.extend(extra.iter().map(|(n, b)| (n.to_string(), b.clone())));
     files
 }
@@ -294,7 +324,7 @@ fn loaded_names(tag: &str, files: &[(String, Vec<u8>)]) -> Vec<String> {
 fn load_cursors_0x004158c0_loads_exactly_its_list() {
     let files = every_cursor_file_and(&[("extra.cur", two_by_two_cur())]);
     let names = loaded_names("list", &files);
-    let mut want: Vec<String> = NAMES.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let mut want: Vec<String> = CURSOR_STEMS.iter().map(|n| n.to_ascii_lowercase()).collect();
     want.sort_unstable();
     assert_eq!(names.len(), 69);
     assert_eq!(names, want);

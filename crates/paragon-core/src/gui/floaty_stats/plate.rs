@@ -138,58 +138,31 @@ mod tests {
         assert!(!class_has_mana(&world, &CLASSES, c));
     }
 
-    fn flags_of(f: impl Fn(&mut StatsFlagInputs)) -> i32 {
-        let mut i = StatsFlagInputs::default();
-        f(&mut i);
-        stats_flags(i)
-    }
-
-    /// 0x00764EB0, 0x00764F88-0x00764FAB: the name alone (1), or the name and health bar (3) for one hostile, in the
-    /// party or in combat, any one enough; the mana and dead do not give the bar.
+    /// StatsFloaty::Update (0x00764E40) sends the name bit alone until combat, hostility
+    /// or party membership adds health. The other four bits are independent.
     #[test]
-    fn stats_floaty_update_0x00764e40_the_bar_for_a_hostile_a_member_or_one_in_combat() {
-        assert_eq!(flags_of(|_| {}), STATS_NAME);
-        assert_eq!(flags_of(|i| i.in_combat = true), STATS_NAME_AND_HEALTH);
-        assert_eq!(flags_of(|i| i.hostile = true), STATS_NAME_AND_HEALTH + STATS_HOSTILE);
-        assert_eq!(flags_of(|i| i.in_party = true), STATS_NAME_AND_HEALTH + STATS_IN_PARTY);
-        assert_eq!(flags_of(|i| i.class_has_mana = true), STATS_NAME + STATS_MANA);
-        assert_eq!(flags_of(|i| i.dead = true), STATS_NAME + STATS_DEAD);
-        assert_eq!(
-            flags_of(|i| {
-                i.hostile = true;
-                i.in_combat = true;
-            }),
-            STATS_NAME_AND_HEALTH + STATS_HOSTILE,
-            "the bar once, however many ask for it"
-        );
-    }
-
-    /// 0x00764FC0-0x00765016: mana 8, dead 0x10, hostile 0x20 and in the party 0x40 each add their own bit, together
-    /// too.
-    #[test]
-    fn stats_floaty_update_0x00764e40_each_bit_adds_on_its_own() {
-        assert_eq!(
-            (STATS_MANA, STATS_DEAD, STATS_HOSTILE, STATS_IN_PARTY),
-            (8, 0x10, 0x20, 0x40)
-        );
-        assert_eq!(
-            flags_of(|i| {
-                i.class_has_mana = true;
-                i.dead = true;
-                i.in_combat = true;
-            }),
-            3 + 8 + 0x10
-        );
-        assert_eq!(
-            flags_of(|i| {
-                i.hostile = true;
-                i.in_party = true;
-                i.in_combat = true;
-                i.class_has_mana = true;
-                i.dead = true;
-            }),
-            3 + 8 + 0x10 + 0x20 + 0x40
-        );
+    fn stats_flags_match_the_movie_bits() {
+        // hostile, in party, in combat, uses mana, dead, flags
+        for (hostile, in_party, in_combat, class_has_mana, dead, expected) in [
+            (false, false, false, false, false, 0x01),
+            (false, false, true, false, false, 0x03),
+            (true, false, false, false, false, 0x23),
+            (false, true, false, false, false, 0x43),
+            (false, false, false, true, false, 0x09),
+            (false, false, false, false, true, 0x11),
+            (true, false, true, false, false, 0x23),
+            (false, false, true, true, true, 0x1b),
+            (true, true, true, true, true, 0x7b),
+        ] {
+            let inputs = StatsFlagInputs {
+                hostile,
+                in_party,
+                in_combat,
+                class_has_mana,
+                dead,
+            };
+            assert_eq!(stats_flags(inputs), expected, "{inputs:?}");
+        }
     }
 
     /// A creature in area 1 with health current 40.9 of a base 50.7.
@@ -285,11 +258,16 @@ mod tests {
         let id = creature(&mut world);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 0);
         world.creature_data_mut(id).profile.rank = 4;
-        world.creature_data_mut(id).hostility.is_hostile = true;
         world
             .creature_data_mut(id)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+        assert_eq!(
+            stats_floaty_numbers(&world, id, false, false).flags,
+            3,
+            "combat alone gives health"
+        );
+        world.creature_data_mut(id).hostility.is_hostile = true;
         let n = stats_floaty_numbers(&world, id, false, true);
         assert_eq!(n.rank, 4);
         assert_eq!(n.flags, STATS_NAME_AND_HEALTH + STATS_MANA + STATS_HOSTILE);

@@ -5,19 +5,9 @@
 use super::tests::{order as names, set as set_of};
 use super::*;
 use crate::TABLE_APPEARANCE;
-use crate::game::combat::combat_data::WeaponSet;
 use crate::tables::TABLE_ITEMS;
 
-/// The trees of the record of an id.
-fn weapon_set_trees(id: i32) -> (&'static str, &'static str) {
-    WeaponSet::of_id(id).trees()
-}
-
-/// The id of the record the hands make.
-fn choose_weapon_set_record(main: Option<(i32, bool)>, off: Option<(i32, bool)>) -> i32 {
-    WeaponSet::choose(main, off).id()
-}
-use crate::game::combat::combat_data::DrawnHand;
+use crate::game::combat::combat_data::{DrawnHand, WeaponSet};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{EQUIP_ITEM, UNEQUIP_ITEM};
 use crate::test_support::TableRows;
@@ -118,7 +108,7 @@ fn clip<'a>(set: &TreeSet, has: &'a [(&str, i32, &'a str)], row: i32) -> Option<
 }
 
 /// 0x006BDC70 (the seven `LoadAppearanceTree` calls 0x006A1470), 0x006B8E70, 0x006A56B0: a model built has the
-/// appearance's trees in the columns' order, then the weapon set's and the wielded item's after them, the
+/// appearance's trees in column order, then the wielded item's and the weapon set's, with the
 /// appearance's CombatModelTree and OverlayTree in front of the wield trees (a sheathe's `UpdateWeaponTrees(0,
 /// 0)`).
 #[test]
@@ -263,38 +253,23 @@ fn update_weapon_trees_0x006a56b0_sets_the_drawn_bytes() {
     assert!(!w.creature_data(c).combat.main_hand_drawn() && !w.creature_data(c).combat.off_hand_drawn());
 }
 
-/// 0x006A592B then 0x006A5969: at a draw the wield tree goes in front of CombatModelTree, the wield overlay in
-/// front of OverlayTree; the ModelTree is not moved.
+/// UpdateWeaponTrees (0x006A56B0) puts the wield trees before the corresponding
+/// combat and overlay trees on a draw, reversing the priority on a sheathe.
 #[test]
-fn update_weapon_trees_0x006a56b0_draw_moves_the_wield_trees_in_front() {
-    let mut set = set_of(&["humanoid", "combat_humanoid", "humanoid_overlay", "WS", "WSOverlay"]);
-    set.update_weapon_trees(true, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
-    assert_eq!(
-        names(&set),
-        ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"]
-    );
+fn weapon_tree_priority_follows_draw_and_sheathe() {
+    let drawn = ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"];
+    let sheathed = ["humanoid", "combat_humanoid", "WS", "humanoid_overlay", "WSOverlay"];
+    let built = ["humanoid", "combat_humanoid", "humanoid_overlay", "WS", "WSOverlay"];
+    for (equip, initial, expected) in [(true, built, drawn), (false, drawn, sheathed), (true, drawn, drawn)] {
+        let mut set = set_of(&initial);
+        set.update_weapon_trees(equip, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
+        assert_eq!(names(&set), expected);
+    }
 }
 
-/// 0x006A5959 then 0x006A5969: at a sheathe CombatModelTree goes in front of the wield tree, OverlayTree in front
-/// of the wield overlay.
+/// MoveTreeBefore (0x00A60980) skips absent or empty wield names.
 #[test]
-fn update_weapon_trees_0x006a56b0_sheathe_moves_the_appearance_trees_in_front() {
-    let mut set = set_of(&["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"]);
-    set.update_weapon_trees(false, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
-    assert_eq!(
-        names(&set),
-        ["humanoid", "combat_humanoid", "WS", "humanoid_overlay", "WSOverlay"]
-    );
-}
-
-/// `MoveTreeBefore` (0x00A60980): a tree already in front, a tree the set lacks, or an empty wield name moves
-/// nothing.
-#[test]
-fn update_weapon_trees_0x006a56b0_moves_nothing_already_in_place_or_missing() {
-    let order = ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"];
-    let mut set = set_of(&order);
-    set.update_weapon_trees(true, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
-    assert_eq!(names(&set), order);
+fn update_weapon_trees_ignores_missing_wield_names() {
     let order = ["humanoid", "combat_humanoid", "humanoid_overlay", "WS"];
     let mut set = set_of(&order);
     set.update_weapon_trees(true, &humanoid(), &wield("", ""));
@@ -399,74 +374,35 @@ fn armed(record: i32, main: bool, off: bool) -> (World, u32) {
     (w, c)
 }
 
-/// `RefreshWieldedWeapons` (0x006A6640) after an item changes: drawn weapons and a slot outside the hands raise
-/// EquipR then EquipL (0x006A6669, 0x006A6672): both hands drawn, two draws of the trees.
+/// RefreshWieldedWeapons (0x006A6640) redraws both hands for a non-hand slot
+/// only if WeaponsDrawn (0x007C34C0) is true for the current record.
 #[test]
-fn refresh_wielded_weapons_0x006a6640_redraws_for_a_slot_outside_the_hands() {
-    for slot in [2, 3, 4, 10] {
-        let (mut w, c) = armed(1, true, true);
-        crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), slot);
-        assert!(w.creature_data(c).combat.main_hand_drawn() && w.creature_data(c).combat.off_hand_drawn());
-        assert_eq!(
-            w.creature_data(c).tree_orders,
-            [
-                TreeOrder::WeaponTrees { equip: true },
-                TreeOrder::WeaponTrees { equip: true }
-            ]
-        );
-    }
-}
-
-/// 0x006A6654, 0x006A6659 -> 0x006A6685: drawn weapons and a hand's slot (0 or 1) sheathe both hands, one sheathe
-/// of the trees.
-#[test]
-fn refresh_wielded_weapons_0x006a6640_sheathes_for_a_hand_slot() {
-    for slot in [0, 1] {
-        let (mut w, c) = armed(1, true, true);
-        crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), slot);
-        assert!(!w.creature_data(c).combat.main_hand_drawn() && !w.creature_data(c).combat.off_hand_drawn());
-        assert_eq!(
-            w.creature_data(c).tree_orders,
-            [TreeOrder::WeaponTrees { equip: false }]
-        );
-    }
-}
-
-/// 0x006A6663: weapons not drawn sheathe both hands for any slot, a hand drawn alone under WS (1) or DW (3)
-/// included.
-#[test]
-fn refresh_wielded_weapons_0x006a6640_sheathes_when_not_drawn() {
-    for record in [1, 3] {
-        for slot in [0, 1, 4] {
-            let (mut w, c) = armed(record, true, false);
-            crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), slot);
-            assert!(!w.creature_data(c).combat.main_hand_drawn() && !w.creature_data(c).combat.off_hand_drawn());
-            assert_eq!(
-                w.creature_data(c).tree_orders,
-                [TreeOrder::WeaponTrees { equip: false }]
-            );
+fn refresh_wielded_weapons_uses_current_record_and_changed_slot() {
+    use crate::world::creature::drawn_weapons::refresh_wielded_weapons;
+    let draw = TreeOrder::WeaponTrees { equip: true };
+    let sheathe = TreeOrder::WeaponTrees { equip: false };
+    for (record, main, off, slots, drawn) in [
+        (1, true, true, &[2, 3, 4, 10][..], true),
+        (1, true, true, &[0, 1], false),
+        (1, true, false, &[0, 1, 4], false),
+        (3, true, false, &[0, 1, 4], false),
+        (-1, false, false, &[4], false),
+        (0, true, false, &[4], true),
+        (2, true, false, &[4], true),
+    ] {
+        for &slot in slots {
+            let (mut w, c) = armed(record, main, off);
+            refresh_wielded_weapons(w.creature_data_mut(c), slot);
+            let creature = w.creature_data(c);
+            assert_eq!(creature.combat.main_hand_drawn(), drawn, "record {record}, slot {slot}");
+            assert_eq!(creature.combat.off_hand_drawn(), drawn, "record {record}, slot {slot}");
+            if drawn {
+                assert_eq!(creature.tree_orders, [draw.clone(), draw.clone()]);
+            } else {
+                assert_eq!(creature.tree_orders.as_slice(), std::slice::from_ref(&sheathe));
+            }
         }
     }
-    let (mut w, c) = armed(-1, false, false);
-    crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), 4);
-    assert_eq!(
-        w.creature_data(c).tree_orders,
-        [TreeOrder::WeaponTrees { equip: false }]
-    );
-}
-
-/// 0x006A6649: drawn is judged by the record as the item change left it: the main hand alone is drawn for OW (0)
-/// and TW (2), so the hands are drawn again, but not for WS (1), so they are sheathed.
-#[test]
-fn refresh_wielded_weapons_0x006a6640_judges_drawn_by_the_record_now() {
-    for record in [0, 2] {
-        let (mut w, c) = armed(record, true, false);
-        crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), 4);
-        assert!(w.creature_data(c).combat.main_hand_drawn() && w.creature_data(c).combat.off_hand_drawn());
-    }
-    let (mut w, c) = armed(1, true, false);
-    crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.creature_data_mut(c), 4);
-    assert!(!w.creature_data(c).combat.main_hand_drawn());
 }
 
 /// An item's bitm_base wield cells, as plain values.
@@ -478,45 +414,32 @@ fn item_wield(tree: &str, overlay: &str, equippable_slots: i32) -> WieldModel {
     }
 }
 
-/// 0x006B790E: a creature that is no humanoid gets nothing, whatever the item's rows name, bit 0x10 or not.
+/// ApplyWieldModelTrees (0x006B78D0) only acts on humanoids. Bit 0x10 requests
+/// the body overlay instead of applying the item's overlay tree (0x006B79BB).
 #[test]
-fn apply_wield_model_trees_not_a_humanoid_does_nothing_0x006b790e() {
-    for slots in [0, 3, 0x10, 0x13] {
-        assert_eq!(
-            apply_wield_model_trees(false, &item_wield("W.anb", "WO.anb", slots)),
-            WieldApplied::default()
-        );
+fn wield_models_require_a_humanoid_and_route_chest_overlays_to_the_body() {
+    for (human, slots, model, overlay, expected, ask) in [
+        (false, &[0, 3, 0x10, 0x13][..], "W.anb", "WO.anb", &[][..], false),
+        (true, &[3], "W.anb", "", &["W.anb"], false),
+        (true, &[3], "", "WO.anb", &["WO.anb"], false),
+        (true, &[3], "", "", &[], false),
+        (true, &[0x10, 0x13, 0x1F], "W.anb", "WO.anb", &["W.anb"], true),
+        (true, &[0x10], "", "", &[], true),
+        (
+            true,
+            &[0, 1, 3, 0x0F, 0x20],
+            "W.anb",
+            "WO.anb",
+            &["W.anb", "WO.anb"],
+            false,
+        ),
+    ] {
+        for &mask in slots {
+            let applied = apply_wield_model_trees(human, &item_wield(model, overlay, mask));
+            assert_eq!(applied.trees, expected, "slots {mask:#x}");
+            assert_eq!(applied.ask_body_overlay, ask, "slots {mask:#x}");
+        }
     }
-}
-
-/// 0x006B7947: the WieldModel tree is applied first where it has a name; an empty one applies nothing for it.
-#[test]
-fn apply_wield_model_trees_applies_the_wield_model_where_named_0x006b7947() {
-    assert_eq!(
-        apply_wield_model_trees(true, &item_wield("W.anb", "", 3)).trees,
-        ["W.anb"]
-    );
-    assert_eq!(
-        apply_wield_model_trees(true, &item_wield("", "WO.anb", 3)).trees,
-        ["WO.anb"]
-    );
-    assert_eq!(
-        apply_wield_model_trees(true, &item_wield("", "", 3)),
-        WieldApplied::default()
-    );
-}
-
-/// 0x006B79BB: EquippableSlots bit 0x10 asks the body overlay's slot 0 (`SetBodyOverlayWeightSlot0`) and skips the
-/// WieldModelOverlay tree though it is named; the WieldModel tree is still applied before it.
-#[test]
-fn apply_wield_model_trees_bit_0x10_asks_the_overlay_not_its_tree_0x006b79bb() {
-    for slots in [0x10, 0x13, 0x1F] {
-        let applied = apply_wield_model_trees(true, &item_wield("W.anb", "WO.anb", slots));
-        assert_eq!(applied.trees, ["W.anb"]);
-        assert!(applied.ask_body_overlay);
-    }
-    let applied = apply_wield_model_trees(true, &item_wield("", "", 0x10));
-    assert!(applied.trees.is_empty() && applied.ask_body_overlay);
 }
 
 /// 0x006B79C2: the ask's blend is the float at 0x00B0F26C, 0.05, and it is what the overlay's asks take a wield ask
@@ -536,15 +459,9 @@ fn apply_wield_model_trees_asks_the_overlay_at_its_blend_0x006b79c2() {
     );
 }
 
-/// 0x006B79D5: without bit 0x10, the WieldModelOverlay tree follows the WieldModel tree where named, and no overlay
-/// is asked.
+/// ApplyWieldModelTrees (0x006B78D0) reads both tree names from bitm_base.
 #[test]
-fn apply_wield_model_trees_without_bit_0x10_applies_the_overlay_tree_0x006b79d5() {
-    for slots in [0, 1, 3, 0x0F, 0x20] {
-        let applied = apply_wield_model_trees(true, &item_wield("W.anb", "WO.anb", slots));
-        assert_eq!(applied.trees, ["W.anb", "WO.anb"]);
-        assert!(!applied.ask_body_overlay);
-    }
+fn wield_models_use_the_items_tree_columns() {
     let d = data();
     let staff = apply_wield_model_trees(true, &WieldModel::of(&d, STAFF));
     assert_eq!(staff.trees, ["Staff.anb", "StaffOverlay.anb"]);
@@ -569,24 +486,6 @@ fn apply_wield_model_trees_missing_slots_read_as_zero_0x006b79ae() {
     assert!(!applied.ask_body_overlay);
 }
 
-/// 0x006B7950 and 0x006B79DA with the kind: applied at an equip (kind 0) and taken out at an unequip (kind 2), so
-/// the wielded item's trees are in the list while it is held and not after.
-#[test]
-fn apply_wield_model_trees_apply_and_remove_0x006b7959() {
-    let d = data();
-    let a = AppearanceTrees::of(&d, HUMAN);
-    let staff = WieldModel::of(&d, STAFF);
-    let mut set = TreeSet::for_appearance(&a, false, &none);
-    for tree in apply_wield_model_trees(true, &staff).trees {
-        set.apply(APPLY, &tree, None);
-    }
-    assert!(names(&set).ends_with(&["Staff", "StaffOverlay"]));
-    for tree in apply_wield_model_trees(true, &staff).trees {
-        set.apply(REMOVE, &tree, None);
-    }
-    assert!(!names(&set).contains(&"Staff") && !names(&set).contains(&"StaffOverlay"));
-}
-
 /// 0x006B8D7B: a creature that is no humanoid moves no tree, whatever the records.
 #[test]
 fn refresh_weapon_style_trees_not_a_humanoid_moves_nothing_0x006b8d7b() {
@@ -605,7 +504,7 @@ fn refresh_weapon_style_trees_not_a_humanoid_keeps_its_record_0x006b8d7b() {
         .combat
         .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
     assert!(equip(&mut w, &d, c, sword, 0));
-    assert_eq!(Some(&w.creature_data(c).combat.weapon_set().id()), Some(&2));
+    assert_eq!(w.creature_data(c).combat.weapon_set().id(), 2);
     assert_eq!(w.creature_data(c).combat.weapon_style().number(), 3);
     assert!(
         !w.creature_data(c)
@@ -631,40 +530,34 @@ fn refresh_weapon_style_trees_stores_the_chosen_record_and_style_0x006b8dd9() {
         let mut w = World::default();
         let (c, item) = wearer(&mut w, base, HUMAN);
         assert!(equip(&mut w, &d, c, item, 0));
-        assert_eq!(Some(&w.creature_data(c).combat.weapon_set().id()), Some(&record));
+        assert_eq!(w.creature_data(c).combat.weapon_set().id(), record);
         assert_eq!(w.creature_data(c).combat.weapon_style().number(), style);
     }
 }
 
-/// 0x006B8DE9, 0x006B8DF9, 0x006B8E09, 0x006B8E19: the stored record's tree and overlay removed (kind 2), then the
-/// chosen record's tree and overlay applied (kind 0), in that order.
+/// RefreshWeaponStyleTrees (0x006B8D40) removes the old tree and overlay
+/// before applying the new pair. The none record has empty names (0x00AD2F20).
 #[test]
-fn refresh_weapon_style_trees_removes_old_then_applies_new_0x006b8de9() {
-    let (old, new) = (weapon_set_trees(0), weapon_set_trees(3));
-    assert_eq!(
-        refresh_weapon_style_trees(true, WeaponSet::of_id(0), WeaponSet::of_id(3)),
-        [(REMOVE, old.0), (REMOVE, old.1), (APPLY, new.0), (APPLY, new.1)]
-    );
-    let (old, new) = (weapon_set_trees(2), weapon_set_trees(1));
-    assert_eq!(
-        refresh_weapon_style_trees(true, WeaponSet::of_id(2), WeaponSet::of_id(1)),
-        [(REMOVE, old.0), (REMOVE, old.1), (APPLY, new.0), (APPLY, new.1)]
-    );
-}
-
-/// 0x006B5B3E: the none record's empty names move nothing, so to or from it only the other record's trees move.
-#[test]
-fn refresh_weapon_style_trees_the_none_record_moves_nothing_0x006b5b3e() {
-    let ws = weapon_set_trees(1);
-    assert_eq!(
-        refresh_weapon_style_trees(true, WeaponSet::of_id(-1), WeaponSet::of_id(1)),
-        [(APPLY, ws.0), (APPLY, ws.1)]
-    );
-    let tw = weapon_set_trees(2);
-    assert_eq!(
-        refresh_weapon_style_trees(true, WeaponSet::of_id(2), WeaponSet::of_id(-1)),
-        [(REMOVE, tw.0), (REMOVE, tw.1)]
-    );
+fn refresh_weapon_style_trees_removes_old_then_applies_new() {
+    for (stored, chosen, expected) in [
+        (
+            0,
+            3,
+            &[(2, "OW.anb"), (2, "OWOverlay.anb"), (0, "DW.anb"), (0, "DWOverlay.anb")][..],
+        ),
+        (
+            2,
+            1,
+            &[(2, "TW.anb"), (2, "TWOverlay.anb"), (0, "WS.anb"), (0, "WSOverlay.anb")],
+        ),
+        (-1, 1, &[(0, "WS.anb"), (0, "WSOverlay.anb")]),
+        (2, -1, &[(2, "TW.anb"), (2, "TWOverlay.anb")]),
+    ] {
+        assert_eq!(
+            refresh_weapon_style_trees(true, WeaponSet::of_id(stored), WeaponSet::of_id(chosen)),
+            expected
+        );
+    }
 }
 
 /// The bitm_base rows the weapon-style tests equip: a one-handed sword with a WieldModel and a two-handed one.
@@ -702,116 +595,73 @@ fn on_item_equipped_moves_the_style_trees_first_0x006c1808() {
         kind,
         name: name.into(),
     };
-    let (ow, dw) = (weapon_set_trees(0), weapon_set_trees(3));
     assert!(equip(&mut w, &d, c, first, 0));
     assert_eq!(
         orders(&mut w)[..3],
-        [apply(APPLY, ow.0), apply(APPLY, ow.1), apply(APPLY, "Sword.anb")]
+        [
+            apply(APPLY, "OW.anb"),
+            apply(APPLY, "OWOverlay.anb"),
+            apply(APPLY, "Sword.anb")
+        ]
     );
     assert!(equip(&mut w, &d, c, second, 1));
     assert_eq!(
         orders(&mut w)[..5],
         [
-            apply(REMOVE, ow.0),
-            apply(REMOVE, ow.1),
-            apply(APPLY, dw.0),
-            apply(APPLY, dw.1),
+            apply(REMOVE, "OW.anb"),
+            apply(REMOVE, "OWOverlay.anb"),
+            apply(APPLY, "DW.anb"),
+            apply(APPLY, "DWOverlay.anb"),
             apply(APPLY, "Sword.anb")
         ]
     );
     assert_eq!(w.creature_data(c).combat.weapon_set().id(), 3);
 }
 
-/// 0x006B8F09, 0x006B8F5E: the main hand item's bitm_base WieldModel first, then its WieldModelOverlay.
+/// BuildModel (0x006BDC70) calls AddWeaponAnimationTrees (0x006B8E70).
+/// The item's nonempty bitm_base cells precede the record's pair (0x00AD2F20..0x00AD31A0).
 #[test]
-fn add_weapon_animation_trees_0x006b8e70_the_item_s_wield_model_then_its_overlay() {
-    let mut d = TableRows::default();
+fn built_model_orders_item_trees_before_the_record_and_skips_empty_cells() {
+    let mut d = d_with_swords(data());
     put(&mut d, 6, 5, "WieldModelOverlay", "b_overlay.anb");
     put(&mut d, 6, 5, "WieldModel", "a_tree.anb");
-    let item = WieldModel::of(&d, 5);
-    assert_eq!(
-        add_weapon_animation_trees(WeaponSet::of_id(-1), Some(&item)),
-        ["a_tree.anb", "b_overlay.anb"]
-    );
-}
-
-/// 0x006B8F0E, 0x006B8F63: an empty cell is not applied, and the item's other tree still is.
-#[test]
-fn add_weapon_animation_trees_0x006b8e70_an_empty_item_cell_is_skipped() {
-    let d = data();
-    let chest = WieldModel::of(&d, CHEST);
-    assert_eq!(
-        add_weapon_animation_trees(WeaponSet::of_id(-1), Some(&chest)),
-        ["ArmourOverlay.anb"]
-    );
-    let mut d = TableRows::default();
-    put(&mut d, 6, 5, "WieldModel", "a_tree.anb");
-    let only_tree = WieldModel::of(&d, 5);
-    assert_eq!(
-        add_weapon_animation_trees(WeaponSet::of_id(-1), Some(&only_tree)),
-        ["a_tree.anb"]
-    );
-    let sword = WieldModel::of(&data(), SWORD);
-    assert!(add_weapon_animation_trees(WeaponSet::of_id(-1), Some(&sword)).is_empty());
-}
-
-/// 0x006B8ECC: with nothing in the main hand the item's trees are skipped, and the record's are still applied.
-#[test]
-fn add_weapon_animation_trees_0x006b8e70_an_empty_hand_still_gives_the_record_s_trees() {
-    assert_eq!(
-        add_weapon_animation_trees(WeaponSet::of_id(1), None),
-        ["WS.anb", "WSOverlay.anb"]
-    );
-    assert!(add_weapon_animation_trees(WeaponSet::of_id(-1), None).is_empty());
-}
-
-/// 0x006B8FC0, 0x006B8FF9: after the item's trees, the record's tree (+4) and then its overlay tree (+0x20); the
-/// none record's empty names apply to nothing (0x006B5B3E).
-#[test]
-fn add_weapon_animation_trees_0x006b8e70_the_record_s_trees_follow_the_item_s() {
-    let staff = WieldModel::of(&data(), STAFF);
-    for record in 0..4 {
-        let (tree, overlay) = weapon_set_trees(record);
-        assert_eq!(
-            add_weapon_animation_trees(WeaponSet::of_id(record), Some(&staff)),
-            ["Staff.anb", "StaffOverlay.anb", tree, overlay]
-        );
+    let a = AppearanceTrees {
+        combat_model: "combat_humanoid.anb".into(),
+        ..Default::default()
+    };
+    for (record, base, expected) in [
+        (-1, Some(5), &["combat_humanoid", "a_tree", "b_overlay"][..]),
+        (-1, Some(CHEST), &["combat_humanoid", "ArmourOverlay"]),
+        (-1, Some(LONGSWORD), &["combat_humanoid", "Sword"]),
+        (-1, Some(SWORD), &["combat_humanoid"]),
+        (-1, None, &["combat_humanoid"]),
+        (1, None, &["combat_humanoid", "WS", "WSOverlay"]),
+        (-1, Some(STAFF), &["combat_humanoid", "Staff", "StaffOverlay"]),
+        (
+            0,
+            Some(STAFF),
+            &["combat_humanoid", "Staff", "StaffOverlay", "OW", "OWOverlay"],
+        ),
+        (
+            1,
+            Some(STAFF),
+            &["combat_humanoid", "Staff", "StaffOverlay", "WS", "WSOverlay"],
+        ),
+        (
+            2,
+            Some(STAFF),
+            &["combat_humanoid", "Staff", "StaffOverlay", "TW", "TWOverlay"],
+        ),
+        (
+            3,
+            Some(STAFF),
+            &["combat_humanoid", "Staff", "StaffOverlay", "DW", "DWOverlay"],
+        ),
+    ] {
+        let item = base.map(|b| WieldModel::of(&d, b));
+        let set = built_trees(&a, false, &none, false, &[], WeaponSet::of_id(record), item.as_ref());
+        assert_eq!(names(&set), expected, "record {record}, item {base:?}");
     }
-    assert_eq!(
-        add_weapon_animation_trees(WeaponSet::of_id(-1), Some(&staff)),
-        ["Staff.anb", "StaffOverlay.anb"]
-    );
-}
-
-/// 0x006B8F22, 0x006B8F77, 0x006B8FC4, 0x006B8FFD: every tree goes to `ApplyAnimationTree` with the caller's kind,
-/// so kind 0 adds them all to the set in order, and kind 2 removes them all.
-#[test]
-fn add_weapon_animation_trees_0x006b8e70_each_tree_is_applied_with_the_caller_s_kind() {
-    let staff = WieldModel::of(&data(), STAFF);
-    let trees = add_weapon_animation_trees(WeaponSet::of_id(1), Some(&staff));
-    let mut set = TreeSet::default();
-    for tree in &trees {
-        set.apply(APPLY, tree, None);
-    }
-    assert_eq!(names(&set), ["Staff", "StaffOverlay", "WS", "WSOverlay"]);
-    for tree in &trees {
-        set.apply(REMOVE, tree, None);
-    }
-    assert!(names(&set).is_empty());
-}
-
-/// 0x006BDC70: `BuildModel` calls this with kind 0, so a built model holds the item's trees in front of the
-/// record's.
-#[test]
-fn add_weapon_animation_trees_0x006b8e70_build_model_adds_them() {
-    let d = data();
-    let a = AppearanceTrees::of(&d, HUMAN);
-    let staff = WieldModel::of(&d, STAFF);
-    let set = built_trees(&a, false, &none, false, &[], WeaponSet::of_id(1), Some(&staff));
-    let n = names(&set);
-    let at = |t: &str| n.iter().position(|x| *x == t).unwrap();
-    assert!(at("Staff") < at("WS"));
-    assert!(at("StaffOverlay") < at("WSOverlay"));
 }
 
 /// `ChooseWeaponSetRecord` (0x007C3500): a two-handed Type 2 main hand is TW, the off hand never read (0x007C3567);
@@ -821,6 +671,7 @@ fn add_weapon_animation_trees_0x006b8e70_build_model_adds_them() {
 /// hand (0x007C3544, 0x007C3554).
 #[test]
 fn choose_weapon_set_record_0x007c3500_reads_the_hands_types() {
+    let choose_weapon_set_record = |main, off| WeaponSet::choose(main, off).id();
     for off in [
         None,
         Some((3, false)),
@@ -856,7 +707,7 @@ fn choose_weapon_set_record_0x007c3500_reads_the_hands_types() {
 /// each choice carries its record's tree and overlay tree, the none record's two empty names.
 #[test]
 fn choose_weapon_set_record_0x007c3500_each_record_names_its_trees() {
-    let trees = |main, off| weapon_set_trees(choose_weapon_set_record(main, off));
+    let trees = |main, off| WeaponSet::choose(main, off).trees();
     assert_eq!(trees(Some((2, true)), None), ("TW.anb", "TWOverlay.anb"));
     assert_eq!(trees(Some((2, false)), None), ("OW.anb", "OWOverlay.anb"));
     assert_eq!(trees(Some((2, false)), Some((3, false))), ("WS.anb", "WSOverlay.anb"));
@@ -991,7 +842,7 @@ fn on_item_equipped_asks_the_body_overlay_for_bit_0x10_0x006b79c0() {
     );
 }
 
-/// #444, 0x006AAC00 (`OnEquipAnimationEvent`: events 3 to 6 alone reach `HandleEquipAnimationEvent`): a staff's
+/// #444, 0x006C0BF0 (`OnAnimationEvent`: events 3 to 6 alone reach `HandleEquipAnimationEvent`): a staff's
 /// draw (row 108, EquipR at 0.2 s, BlendStart 11 at 0.23 s) leaves the main hand drawn; the clip's other events
 /// move no hand and no tree.
 #[test]

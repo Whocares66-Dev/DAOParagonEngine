@@ -95,7 +95,7 @@ fn a_segment_meets_a_creature_within_the_two_radii_and_the_margin() {
         met: bool,
     }
 
-    let reach = reach_of(RADIUS, RADIUS);
+    let reach = 0.61; // 0.3 m per creature and the 0.01 m margin at 0x0073D819.
     #[rustfmt::skip]
     let rows = [
         Meet { name: "a level line, just inside the reach", from: (0.0, 0.0), to: (4.0, 0.0), centre: (2.0, reach - 0.001), met: true },

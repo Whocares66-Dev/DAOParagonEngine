@@ -102,10 +102,6 @@ impl WalkGrid {
     ) -> Option<Vec2> {
         self.deref().fan_search_with(start, dir, reach, m, rng, safe, line)
     }
-    #[cfg(test)]
-    pub(crate) fn ring(at: Vec2, r: f32, step: f32) -> Vec<Vec2> {
-        paragon_pathfinding::grid::WalkGrid::ring(at, r, step)
-    }
     pub fn get_safe_location(
         &self,
         scene: Option<&dyn Scene>,

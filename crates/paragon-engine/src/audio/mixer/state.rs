@@ -58,8 +58,12 @@ pub struct Mixer {
     /// Authored linear base volumes from `audio_categories.fev` (parent × child, lower-case name; e.g. `voambient_ss`
     /// at 0.708 / -3 dB).
     pub category_volumes: HashMap<String, f32>,
-    /// Per-mixer PRNG stream for wave picks, spawn waits, and occlusion rolls.
+    /// Per-mixer PRNG stream for wave picks and spawn waits.
     pub rng: AudioRng,
+    /// The projects the manager holds (`SoundProjectMap`, +0x94), each with its holders' count and its sound sets'
+    /// shuffle bags: a creature's set (`SetSoundSet` 0x006BD0E0), an instance its pin keeps (`PinProject`
+    /// 0x005BAF30).
+    pub(crate) projects: paragon_core::audio::sound_set::SoundSetBags,
 }
 
 /// The settings of an install's `sound_settings` table ([`SoundSettings`]).
@@ -108,6 +112,7 @@ impl Mixer {
             category_ducking: CategoryDucking::default(),
             category_volumes: HashMap::new(),
             rng: AudioRng::default(),
+            projects: Default::default(),
         }
     }
 
@@ -227,15 +232,14 @@ impl Mixer {
         }
     }
 
-    /// Every started spatial voice (both loading and live, skipping dormant timeline layers) with its occlusion and
-    /// the gain it has before distance and occlusion: its volume, its fade, its category's options volume and duck
-    /// (occlusion.rs). Visiting `State::Loading` voices ensures newly started spatial sounds are ray-tested on frame 1
-    /// before playback begins, preventing a 1-frame un-occluded pop.
-    pub fn each_spatial(
-        &mut self,
-        volumes: &Volumes,
-        mut f: impl FnMut(&Spatial, &mut OcclusionState, f32, &mut AudioRng),
-    ) {
+    /// Every started spatial event instance (both loading and live voices, skipping dormant timeline layers) with its
+    /// occlusion and the gain it has before distance and occlusion: its volume, its fade, its category's options volume
+    /// and duck (occlusion.rs). `TestOcclusion` (0x005B7220) tests an instance, not a channel: the instance's first
+    /// started voice is visited and its occlusion given to the instance's other voices. Visiting `State::Loading` voices
+    /// ensures newly started spatial sounds are ray-tested on frame 1 before playback begins, preventing a 1-frame
+    /// un-occluded pop.
+    pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
+        let mut tested: Option<(VoiceId, OcclusionState)> = None;
         for e in self.voices.values_mut() {
             let fade = match &e.state {
                 State::Live(l) => l.fade,
@@ -248,15 +252,15 @@ impl Mixer {
                 }
                 State::Dormant => continue,
             };
-            if let Some(s) = &e.spec.spatial {
-                let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
-                f(
-                    s,
-                    &mut e.occlusion,
-                    e.spec.gain * e.modulation.gain * fade * category,
-                    &mut self.rng,
-                );
+            let Some(s) = &e.spec.spatial else { continue };
+            // An instance's voices are consecutive (`play_fev` reserves them together).
+            if let Some((_, state)) = tested.filter(|(instance, _)| *instance == e.instance) {
+                e.occlusion = state;
+                continue;
             }
+            let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
+            f(s, &mut e.occlusion, e.spec.gain * e.modulation.gain * fade * category);
+            tested = Some((e.instance, e.occlusion));
         }
     }
 
@@ -343,14 +347,14 @@ impl Mixer {
     }
 
     /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
-    /// [`paragon_core::audio::occlusion::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the
+    /// [`paragon_core::audio::occlusion::movement_instance_occludable`]'s (`PlayMovementSoundInstance` 0x006AA940, the
     /// instance's +0xBD), by whether its creature is the controlled one and its event's category. A voice heard as it
     /// is has no occlusion test.
     pub fn set_movement_instance_occludable(&mut self, id: VoiceId, controlled: bool) {
         if let Some(e) = self.voices.get_mut(&id)
             && let Some(s) = e.spec.spatial.as_mut()
         {
-            s.occludable = paragon_core::audio::occlusion::play_movement_sound_instance(controlled, &e.spec.category);
+            s.occludable = paragon_core::audio::occlusion::movement_instance_occludable(controlled, &e.spec.category);
         }
     }
 

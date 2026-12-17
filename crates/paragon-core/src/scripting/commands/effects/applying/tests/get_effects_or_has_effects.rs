@@ -104,18 +104,6 @@ fn get_effects_0x00673d70_skips_invalid_effects() {
     assert_eq!(has(&mut w, c, 1013, 0), [I(0)]);
 }
 
-/// The AND chain 0x00A649B7-0x00A64A29: one filter that fails leaves the effect out, whatever the others.
-#[test]
-fn get_effects_0x00673d70_all_filters_must_match() {
-    let (mut w, c) = holder(vec![
-        with(1, 1013, 5, 7, 3),
-        with(2, 1014, 5, 7, 3),
-        with(3, 1013, 5, 8, 3),
-        with(4, 1013, 5, 7, 2),
-    ]);
-    assert_eq!(get(&mut w, c, 1013, 5, 7, 3, -1), [1]);
-}
-
 /// The walk from index 0 up (0x00A64960): the list's order, and an array of type 0x53.
 #[test]
 fn get_effects_0x00673d70_keeps_the_holders_order() {

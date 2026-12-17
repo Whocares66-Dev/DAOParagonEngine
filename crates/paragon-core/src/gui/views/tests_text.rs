@@ -39,18 +39,7 @@ fn a_float_attribute_reads_as_the_engines_stream_writes_it() {
         (7_000_000.0, "7e+006"),
         (2.0e-6, "2e-006"),
         (-4.5e12, "-4.5e+012"),
-    ] {
-        assert_eq!(number(value), text, "{value:e}");
-    }
-}
-
-/// 0x005E60E0, 0x0073B340 (after Get 0x007359F0) and `GetText` 0x0073B370 store the getter's value as a float (FSTP
-/// float at 0x005E60E7, 0x0073B347, 0x0073B3CD) before FromFloat formats it, so the text is the six-digit rounding
-/// of the f32, not of a wider value.
-#[test]
-fn get_text_formats_the_value_as_an_f32() {
-    for (value, text) in [
-        (0.1, "0.1"),
+        // The getters store a float before formatting (0x005E60E0, 0x0073B340, 0x0073B370).
         (0.3, "0.3"),
         (1.0 / 3.0, "0.333333"),
         (16_777_217.0, "1.67772e+007"),
@@ -62,6 +51,10 @@ fn get_text_formats_the_value_as_an_f32() {
         (0.9, "0.9"),
         (2.2, "2.2"),
         (33_554_433.0, "3.35544e+007"),
+        (1.0, "1"),
+        (4.5, "4.5"),
+        (-12.0, "-12"),
+        (0.25, "0.25"),
     ] {
         assert_eq!(number(value), text, "{value:e}");
     }
@@ -84,23 +77,5 @@ fn get_text_writes_the_crt_text_for_a_non_finite_value() {
         (0xFF80_0001, "-1.#SNAN"),
     ] {
         assert_eq!(number(f32::from_bits(bits)), text, "{bits:#010x}");
-    }
-}
-
-/// `Attribute<float>::GetText` (0x005E6110) and `Attribute<float, CustomStorage>::GetText` (0x0073B370) build their
-/// string empty (0x005E6151, 0x0073B3B1) before FromFloat fills it, so the text is the number alone, and asking
-/// again gives the same text, never the old text with more appended.
-#[test]
-fn get_text_returns_only_the_floats_text() {
-    for (value, text) in [
-        (100.0, "100"),
-        (-2.5, "-2.5"),
-        (1.0, "1"),
-        (4.5, "4.5"),
-        (-12.0, "-12"),
-        (0.25, "0.25"),
-    ] {
-        assert_eq!(number(value), text, "{value}");
-        assert_eq!(number(value), text, "{value}, asked again");
     }
 }

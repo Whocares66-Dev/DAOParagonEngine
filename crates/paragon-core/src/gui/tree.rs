@@ -424,20 +424,16 @@ mod tests {
     use super::*;
     use crate::gui::full_screen::Screen;
 
+    /// GetValue 0x0051EC60 resolves a TokenPath. SplitText ignores empty segments (0x005C8070).
     #[test]
-    fn path_parts_preserve_empty_segments_and_deep_paths() {
+    fn token_paths_skip_empty_segments() {
+        let tree = tests_support::tree();
         for path in [
-            "",
-            ".",
-            "GUI..SelectedChar.",
-            "GUI.名前",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q",
-            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p..q.",
+            ".GUI.SelectedChar.Name",
+            "GUI..SelectedChar.Name",
+            "GUI.SelectedChar.Name.",
         ] {
-            with_parts(path, |parts| {
-                assert!(parts.iter().copied().eq(path.split('.')), "{path}");
-            });
+            assert_eq!(tree.get(path).as_deref(), Some("Hero"), "{path}");
         }
     }
 

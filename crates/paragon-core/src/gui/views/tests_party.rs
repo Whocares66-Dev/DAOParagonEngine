@@ -1,5 +1,5 @@
 use super::super::{
-    COMMANDS_TABLE, CommandDisplayStrings, EffectIcon, FAILED_RACE_NAME, command_strings, effect_icons, race_name,
+    COMMANDS_TABLE, CommandDisplayStrings, EffectIcon, command_strings, effect_icons, race_name,
     refresh_command_display_strings,
 };
 use crate::game::effects::EffectData;
@@ -196,7 +196,7 @@ fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
     let talk = |id: u32| (f64::from(id) == STRREF).then(|| DWARF.to_owned());
     assert_eq!(race_name(Some(STRREF), talk), DWARF);
     assert_eq!(race_name(Some(0.0), talk), "");
-    assert_eq!(race_name(None, talk), FAILED_RACE_NAME);
+    assert_eq!(race_name(None, talk), "Failed race name lookup!");
 }
 
 type Cell = (Option<f64>, Option<&'static str>);
@@ -516,50 +516,30 @@ fn queue(kinds: &[i32]) -> std::collections::VecDeque<crate::game::commands::Com
     kinds.iter().map(|&k| command(k, vec![], vec![])).collect()
 }
 
-/// RefreshCommandDisplayStrings 0x006AE550: the command under way gives CurrentAction its display name (0x006AE58A)
-/// and CurrentActionIcon its icon name (0x006AE5C0).
+/// RefreshCommandDisplayStrings 0x006AE550 takes CurrentAction from the current command
+/// and PendingAction from the queue's front, blanking either pair independently.
 #[test]
-fn refresh_command_display_strings_0x006ae550_shows_the_command_under_way() {
+fn current_and_pending_commands_supply_independent_names_and_icons() {
     let current = command(3, vec![], vec![]);
-    let shown = refresh_command_display_strings(Some(&current), &queue(&[]), &mut kind_strings);
-    assert_eq!(shown.action, ("name 3".into(), "icon 3".into()));
-}
-
-/// 0x006AE5CF: with no command under way, CurrentAction and its icon are blank.
-#[test]
-fn refresh_command_display_strings_0x006ae550_blanks_the_action_with_none_under_way() {
-    let shown = refresh_command_display_strings(None, &queue(&[]), &mut kind_strings);
-    assert_eq!(shown.action, (String::new(), String::new()));
-}
-
-/// 0x006AE632 to 0x006AE6B9: the front of the queue gives PendingAction and its icon; a later command is not shown.
-#[test]
-fn refresh_command_display_strings_0x006ae550_shows_the_queues_front_as_pending() {
-    let current = command(3, vec![], vec![]);
-    let shown = refresh_command_display_strings(Some(&current), &queue(&[5, 6]), &mut kind_strings);
-    assert_eq!(shown.pending, ("name 5".into(), "icon 5".into()));
-}
-
-/// 0x006AE703: with an empty queue, PendingAction and its icon are blank.
-#[test]
-fn refresh_command_display_strings_0x006ae550_blanks_the_pending_with_an_empty_queue() {
-    let current = command(3, vec![], vec![]);
-    let shown = refresh_command_display_strings(Some(&current), &queue(&[]), &mut kind_strings);
-    assert_eq!(shown.pending, (String::new(), String::new()));
-}
-
-/// The two halves are independent: a waiting command with none under way shows a blank action and the waiting one
-/// pending.
-#[test]
-fn refresh_command_display_strings_0x006ae550_writes_action_and_pending_independently() {
-    let shown = refresh_command_display_strings(None, &queue(&[5]), &mut kind_strings);
-    assert_eq!(
-        shown,
-        CommandDisplayStrings {
-            action: (String::new(), String::new()),
-            pending: ("name 5".into(), "icon 5".into()),
-        }
-    );
+    let blank = ("", "");
+    let active = ("name 3", "icon 3");
+    let pending = ("name 5", "icon 5");
+    for (command, queued, action, next) in [
+        (None, &[][..], blank, blank),
+        (Some(&current), &[], active, blank),
+        (None, &[5], blank, pending),
+        (Some(&current), &[5, 6], active, pending),
+    ] {
+        let shown = refresh_command_display_strings(command, &queue(queued), &mut kind_strings);
+        assert_eq!(
+            shown,
+            CommandDisplayStrings {
+                action: (action.0.into(), action.1.into()),
+                pending: (next.0.into(), next.1.into()),
+            },
+            "queue={queued:?}"
+        );
+    }
 }
 
 /// The strings come through `command_strings` (GetDisplayName 0x00744A80, GetIconName 0x00743B20): a pending

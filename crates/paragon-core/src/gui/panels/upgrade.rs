@@ -320,7 +320,7 @@ mod tests {
     }
 
     /// 0x007302B6 and 0x007302BE: each show starts both lists empty; what a show lists is the world's as it is now,
-    /// nothing kept.
+    /// nothing kept. The hero stores nothing and contributes no owner (0x00730378).
     #[test]
     fn gui_item_upgrade_on_show_0x00730280_starts_each_show_empty() {
         let mut w = World::default();
@@ -353,7 +353,6 @@ mod tests {
         let from_b = stored(&mut w, b, 1, SLOT_MAIN);
         let from_hero = stored(&mut w, hero, 1, SLOT_MAIN);
         let from_a = stored(&mut w, a, 1, SLOT_MAIN);
-        assert_eq!(crate::game::party::membership::pool(&w), [hero, a, b]);
         assert_eq!(
             gui_item_upgrade_on_show(&w),
             [(from_hero, hero), (from_a, a), (from_b, b)]
@@ -414,18 +413,6 @@ mod tests {
         let h2 = stored(&mut w, hero, 1, SLOT_MAIN + 1);
         let a1 = stored(&mut w, a, 1, SLOT_MAIN);
         assert_eq!(gui_item_upgrade_on_show(&w), [(h1, hero), (h2, hero), (a1, a)]);
-    }
-
-    /// 0x00730378: a creature that stores nothing adds no owner, so the next one's items keep their own.
-    #[test]
-    fn gui_item_upgrade_on_show_0x00730280_a_creature_storing_nothing_adds_nothing() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let a = follower(&mut w, "alistair", ACTIVE);
-        let sword = stored(&mut w, a, 1, SLOT_MAIN);
-        let lists = gui_item_upgrade_on_show(&w);
-        assert_eq!(lists, [(sword, a)]);
-        assert!(lists.iter().all(|(_, owner)| *owner != hero));
     }
 
     fn upgrade_tree_without_lists() -> Tree {

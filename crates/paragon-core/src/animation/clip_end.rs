@@ -142,98 +142,47 @@ mod tests {
         (w, c)
     }
 
-    /// What every kind of clip's end does, and what it leaves of the body: (case, loops, sampling, the row playing,
-    /// deactivation pending, the answer, still active, still lunging).
+    /// OnAnimEventAnimationDone (0x00696C50) checks loops before overlays and current row
+    /// before pending deactivation. Each pair gives the answer with and without a pending request.
     #[test]
     fn a_clips_end_does_what_its_kind_and_the_row_playing_say() {
-        let cases = [
-            (
-                "a loop never ends",
-                true,
-                Sampling::Normal,
-                ENDED,
-                true,
-                AnimationDone::Handled,
-                true,
-                true,
-            ),
-            (
-                "a loop over the body is still a loop",
-                true,
-                Sampling::Override,
-                ENDED,
-                false,
-                AnimationDone::Handled,
-                true,
-                true,
-            ),
-            (
-                "an override clip fades out",
-                false,
-                Sampling::Override,
-                OTHER,
-                true,
-                AnimationDone::FadeOut,
-                true,
-                true,
-            ),
-            (
-                "an additive clip fades out",
-                false,
-                Sampling::Additive,
-                ENDED,
-                false,
-                AnimationDone::FadeOut,
-                true,
-                true,
-            ),
-            (
-                "a clip no longer playing does nothing",
-                false,
-                Sampling::Normal,
-                OTHER,
-                true,
-                AnimationDone::Handled,
-                true,
-                true,
-            ),
-            (
-                "the row playing hands on",
-                false,
-                Sampling::Normal,
-                ENDED,
-                false,
-                AnimationDone::PlayNext,
-                true,
-                false,
-            ),
-            (
-                "a pending deactivation is carried out instead",
-                false,
-                Sampling::Normal,
-                ENDED,
-                true,
-                AnimationDone::Deactivated,
-                false,
-                false,
-            ),
-        ];
-        for (case, looping, sampling, playing, pending, answer, active, lunging) in cases {
-            let (mut w, c) = creature(pending);
+        use AnimationDone::{Deactivated, FadeOut, Handled, PlayNext};
+        use Sampling::{Additive, Normal, Override};
+        for (looping, sampling, playing, pending, ordinary) in [
+            (true, Normal, ENDED, Handled, Handled),
+            (true, Normal, OTHER, Handled, Handled),
+            (true, Override, ENDED, Handled, Handled),
+            (true, Override, OTHER, Handled, Handled),
+            (true, Additive, ENDED, Handled, Handled),
+            (true, Additive, OTHER, Handled, Handled),
+            (false, Normal, ENDED, Deactivated, PlayNext),
+            (false, Normal, OTHER, Handled, Handled),
+            (false, Override, ENDED, FadeOut, FadeOut),
+            (false, Override, OTHER, FadeOut, FadeOut),
+            (false, Additive, ENDED, FadeOut, FadeOut),
+            (false, Additive, OTHER, FadeOut, FadeOut),
+        ] {
             let clip = EndedClip {
                 row: ENDED,
                 looping,
                 sampling,
             };
-            let done = clip_done(
-                &mut crate::scripting::delivery::functions(&mut w).game,
-                c,
-                clip,
-                playing,
-            );
-            assert_eq!(done, answer, "{case}");
-            assert_eq!(w.activity(c).unwrap().active, active, "{case}");
-            assert_eq!(w.creature_data(c).root_motion.is_lunging(), lunging, "{case}");
+            for (deactivating, answer) in [(true, pending), (false, ordinary)] {
+                let (mut w, c) = creature(deactivating);
+                let done = clip_done(
+                    &mut crate::scripting::delivery::functions(&mut w).game,
+                    c,
+                    clip,
+                    playing,
+                );
+                let activity = w.activity(c).unwrap();
+                let lunging = w.creature_data(c).root_motion.is_lunging();
+                assert_eq!(
+                    (done, activity.active, lunging),
+                    (answer, answer != Deactivated, matches!(answer, Handled | FadeOut)),
+                    "{clip:?}, playing {playing}, pending {deactivating}"
+                );
+            }
         }
     }
 

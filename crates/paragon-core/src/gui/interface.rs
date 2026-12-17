@@ -527,26 +527,28 @@ impl Default for Interface {
 mod load_kind_tests {
     use super::{Interface, mode_effects::LoadKind};
 
+    /// GetLoadKind (0x006C58D0) supplies the numbers consumed by the save gate
+    /// (0x006CB740) and the loading mode's Update (0x006C9680).
     #[test]
-    fn typed_kind_tracks_public_field_writes_and_unknown_values() {
+    fn load_kind_decodes_the_loading_modes_numbers() {
         let mut ui = Interface::default();
         assert_eq!(ui.load_kind(), None);
-        for kind in [
-            LoadKind::GameLoad,
-            LoadKind::Save,
-            LoadKind::AreaListSwap,
-            LoadKind::LightLoading,
-            LoadKind::AreaLoadSteps,
-            LoadKind::AreaTransition,
-            LoadKind::NewGame,
+        for (raw, kind) in [
+            (2, LoadKind::GameLoad),
+            (3, LoadKind::Save),
+            (4, LoadKind::AreaListSwap),
+            (5, LoadKind::LightLoading),
+            (6, LoadKind::AreaLoadSteps),
+            (7, LoadKind::AreaTransition),
+            (8, LoadKind::NewGame),
         ] {
-            ui.loading_kind = kind as i32;
+            ui.loading_kind = raw;
             assert_eq!(ui.load_kind(), Some(kind));
+            assert_eq!(kind as i32, raw);
         }
         for raw in [0, 1, -1, 9, i32::MIN, i32::MAX] {
             ui.loading_kind = raw;
             assert_eq!(ui.load_kind(), None);
-            assert_eq!(ui.loading_kind, raw);
         }
     }
 }

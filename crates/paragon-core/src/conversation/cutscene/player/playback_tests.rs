@@ -1,4 +1,4 @@
-use super::{LINK_KEY_STEP, Started, animation_weight, is_finished, linked_clip_time, starts};
+use super::{Started, animation_weight, is_finished, linked_clip_time, starts};
 use crate::conversation::cutscene::actions::ActionKind;
 use crate::conversation::cutscene::step;
 use crate::math::{Quat, Vec3};
@@ -173,79 +173,53 @@ fn action_speak_line_update_0x007cf840_begins_a_line_once() {
     assert!(run_starts(&actors, &[1.0005], 1.0, true, &mut started).is_empty());
 }
 
-/// `ActionSpeakLine::Update` (0x007CF840): a line whose first run is past its window (0x007CF887, 0x007CF89B) takes
-/// the path at 0x007CFB50, which neither begins the voice nor sets the subtitle: no `Started::Line`, so the
-/// subtitle is untouched.
+/// SpeakLine (0x007CF840), PlayMovie (0x007CE740) and AnimateFace (0x007CE9A0) need the first-run window.
 #[test]
-fn action_speak_line_update_0x007cf840_a_line_first_run_late_neither_sounds_nor_shows() {
-    let actors = [actor(vec![action(ActionKind::SpeakLine, 1.0, 5.0)])];
-    let mut started = HashSet::new();
-    assert!(run_starts(&actors, &[2.0], 2.0, true, &mut started).is_empty());
-    assert!(run_starts(&actors, &[1.5, 3.0], 0.0, true, &mut started).is_empty());
-    assert!(started.is_empty());
+fn a_missed_start_window_never_starts_a_line_movie_or_face() {
+    for (kind, stop, first, prev, later, next_prev) in [
+        (ActionKind::SpeakLine, 5.0, 2.0, 2.0, &[1.5, 3.0][..], 0.0),
+        (ActionKind::PlayMovie, 3.0, 1.5, 1.4, &[3.0], 1.5),
+        (ActionKind::AnimateFace, 1e10, 3.0, 3.0, &[3.5], 3.0),
+    ] {
+        let actors = [actor(vec![action(kind, 1.0, stop)])];
+        let mut started = HashSet::new();
+        assert!(
+            run_starts(&actors, &[first], prev, true, &mut started).is_empty(),
+            "{kind:?}"
+        );
+        assert!(
+            run_starts(&actors, later, next_prev, true, &mut started).is_empty(),
+            "{kind:?}"
+        );
+        assert!(started.is_empty());
+    }
 }
 
-/// `ActionPlayMovie::Update` (0x007CE740): the first run in its window starts the movie (0x007CE795, 0x007CE7AA), a
-/// run at or past its length stops it (0x007CE85E). It asks only that the player is not in state 5, so a line's cut
-/// plays its movies as a script's does (five of the install's line cuts hold one: the origins' intros,
-/// `bed100cs_intro`'s dalish_elf_intro, `pre100cs_intro`'s prelude_map).
+/// ActionPlayMovie::Update (0x007CE740) starts once. Stop (0x007CE880) clears the started flag.
 #[test]
-fn a_movie_starts_in_its_first_run_and_stops_at_its_length() {
+fn a_movie_starts_once_per_window_and_can_restart_after_stopping() {
     let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
-    let mut started = HashSet::new();
-    assert_eq!(
-        run_starts(&actors, &[1.0], 0.9, true, &mut started),
-        [Started::Movie(0, 0)]
-    );
-    assert!(run_starts(&actors, &[2.0], 1.0, true, &mut started).is_empty());
-    assert_eq!(
-        run_starts(&actors, &[3.0], 2.0, true, &mut started),
-        [Started::MovieStopped(0, 0)]
-    );
-    assert!(started.is_empty(), "the stop clears the started flag");
-}
-
-/// `ActionPlayMovie::Update` (0x007CE740): the start sets the started flag (+0x44, 0x007CE809), so a later run
-/// inside the window does not start the movie again.
-#[test]
-fn a_started_movie_is_not_started_again_in_its_window() {
-    let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
-    let mut started = HashSet::new();
-    assert_eq!(
-        run_starts(&actors, &[1.0], 0.9, true, &mut started),
-        [Started::Movie(0, 0)]
-    );
-    assert!(started.contains(&(0, 0)));
-    assert!(run_starts(&actors, &[1.0], 1.0, true, &mut started).is_empty());
-}
-
-/// `ActionPlayMovie::Stop` (0x007CE880) clears the started byte (+0x44 = 0, 0x007CE909): after the stop at the
-/// length, a run in the start window again (the cut's clock back at the action's start; Update's test at
-/// 0x007CE77C) starts the movie again.
-#[test]
-fn a_stopped_movie_starts_again_in_a_later_window() {
-    let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
-    let mut started = HashSet::new();
-    run_starts(&actors, &[1.0], 0.9, true, &mut started);
-    assert_eq!(
-        run_starts(&actors, &[3.0], 2.0, true, &mut started),
-        [Started::MovieStopped(0, 0)]
-    );
-    assert_eq!(
-        run_starts(&actors, &[1.0], 0.9, true, &mut started),
-        [Started::Movie(0, 0)]
-    );
-}
-
-/// `ActionPlayMovie::Update` (0x007CE740): a run past the window (`tLocal - dt > 0`, 0x007CE7AA) does not start the
-/// movie, so one whose start a step passed over never starts, and an unstarted movie is not stopped at its length.
-#[test]
-fn a_movie_whose_window_was_passed_over_never_starts() {
-    let actors = [actor(vec![action(ActionKind::PlayMovie, 1.0, 3.0)])];
-    let mut started = HashSet::new();
-    assert!(run_starts(&actors, &[1.5], 1.4, true, &mut started).is_empty());
-    assert!(run_starts(&actors, &[3.0], 1.5, true, &mut started).is_empty());
-    assert!(started.is_empty());
+    for repeat in [false, true] {
+        let mut started = HashSet::new();
+        assert_eq!(
+            run_starts(&actors, &[1.0], 0.9, true, &mut started),
+            [Started::Movie(0, 0)]
+        );
+        assert!(started.contains(&(0, 0)));
+        if repeat {
+            assert!(run_starts(&actors, &[1.0], 1.0, true, &mut started).is_empty());
+            assert!(run_starts(&actors, &[2.0], 1.0, true, &mut started).is_empty());
+        }
+        assert_eq!(
+            run_starts(&actors, &[3.0], 2.0, true, &mut started),
+            [Started::MovieStopped(0, 0)]
+        );
+        assert!(started.is_empty());
+        assert_eq!(
+            run_starts(&actors, &[1.0], 0.9, true, &mut started),
+            [Started::Movie(0, 0)]
+        );
+    }
 }
 
 /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for at each run in its first-run window until the
@@ -259,18 +233,6 @@ fn a_face_is_asked_for_in_its_first_run_window_until_it_plays() {
     assert!(started.is_empty(), "the host marks it begun, once it plays");
     started.insert((0, 0));
     assert!(run_starts(&actors, &[1.0], 0.9, true, &mut started).is_empty());
-}
-
-/// `ActionAnimateFace::Update` (0x007CE9A0): a face whose first run is past its window (0x007CE9B3) takes the seek
-/// path, which acts only in the player's state 5 (0x007CEA56), never entered: a seek over its start never asks for
-/// it.
-#[test]
-fn a_face_first_run_late_is_never_asked_for() {
-    let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
-    let mut started = HashSet::new();
-    assert!(run_starts(&actors, &[3.0], 3.0, true, &mut started).is_empty());
-    assert!(run_starts(&actors, &[3.5], 3.0, true, &mut started).is_empty());
-    assert!(started.is_empty());
 }
 
 /// `ActionAnimateFace::Update` (0x007CE9A0): the clock's warm-up runs the start twice with no time between
@@ -376,14 +338,10 @@ fn a_clip_linked_to_movement_0x007db400_takes_its_time_from_the_distance_keys() 
     let link = 2.0;
     let offset = 0.25;
     // At the action's start: the first key alone.
-    assert_eq!(
-        linked_clip_time(0.0, link, &KEYS, offset),
-        Some(link * KEYS[0] + offset)
-    );
+    assert_eq!(linked_clip_time(0.0, link, &KEYS, offset), Some(0.25));
     // 0.01 s past key 1: f is 0.01, the seconds past it.
     let past = (1.0 / 30.0 + 0.01) as f32;
-    let f = 0.01;
-    let want = link * ((1.0 - f) * KEYS[1] + f * KEYS[2]) + offset;
+    let want = 0.454;
     let time = linked_clip_time(past, link, &KEYS, offset).unwrap();
     assert!((time - want).abs() < 1e-4, "{time} {want}");
     // Through the weight rule, the clock's time (speed times the capped time) gives way to it.
@@ -399,7 +357,6 @@ fn a_clip_linked_to_movement_0x007db400_takes_its_time_from_the_distance_keys() 
 fn a_linked_clips_keys_are_the_float_0_033333_apart() {
     /// Fixture: three keys far apart, so the key taken shows.
     const KEYS: [f32; 3] = [0.0, 1.0, 5.0];
-    assert_eq!(LINK_KEY_STEP.to_bits(), 0x3FA1_1105_E000_0000);
     assert_eq!(linked_clip_time(0.033_333, 1.0, &KEYS, 0.0), Some(1.0));
     assert_eq!(
         linked_clip_time(0.033_332, 1.0, &KEYS, 0.0).map(|t| t < 0.1),

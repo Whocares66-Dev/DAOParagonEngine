@@ -89,7 +89,6 @@ pub(super) fn script_requests(
     mut requests: MessageReader<SoundRequest>,
     r: RequestReads,
     mut output: RequestOutput,
-    mut bags: Local<SoundSetBags>,
     mut lowercase: Local<String>,
 ) {
     let _phase = paragon_assets::profile::phase("sys gamesound::script_requests");
@@ -147,26 +146,22 @@ pub(super) fn script_requests(
                 probability,
                 force,
             } => {
-                play_sound_set_request(
-                    &r,
-                    &mut output,
-                    &mut bags,
-                    *creature,
-                    (set, *entry, *probability),
-                    *force,
-                );
+                play_sound_set_request(&r, &mut output, *creature, (set, *entry, *probability), *force);
             }
             // The sets `SetSoundSet` (0x006BD0E0) assigned, in the one stream with the lines asked: each project's
             // `Disable2DAProbabilities` raises the creature's flag (+0x969) at the assignment (0x006BD1EB), never
             // lowered. The manager holds each project once per load (0x005BA220) and lets it go, its shuffle bags with
             // it, at its last unload (0x005B8630): the set a creature left or was destroyed with.
             SoundRequest::Project(ProjectStep::Unload(set)) => {
-                bags.unload_project(lower_into(&mut lowercase, set.trim()));
+                output
+                    .mixer
+                    .projects
+                    .unload_project(lower_into(&mut lowercase, set.trim()));
             }
             SoundRequest::Project(ProjectStep::Load(creature, set)) => {
                 let lower = lower_into(&mut lowercase, set);
                 let held = output.mixer.bank.project(lower).is_some();
-                bags.load_project(lower.trim(), held);
+                output.mixer.projects.load_project(lower.trim(), held);
                 if load_sound_set(&output.mixer.bank, lower)
                     && let Some(entity) = output.table.entity(*creature)
                     && output
@@ -197,7 +192,6 @@ pub(super) fn script_requests(
 fn play_sound_set_request(
     r: &RequestReads,
     output: &mut RequestOutput,
-    bags: &mut SoundSetBags,
     creature: u32,
     (set, entry, probability): (&str, i32, f32),
     force: bool,
@@ -244,7 +238,7 @@ fn play_sound_set_request(
         &r.install.0,
         &mut output.random,
         output.table.entity(creature).and_then(|e| output.creatures.get(e).ok()),
-        bags,
+        &mut output.mixer.projects,
         (set, entry, probability),
     ) else {
         debug!("sound set: object {creature} entry {entry}: no line");

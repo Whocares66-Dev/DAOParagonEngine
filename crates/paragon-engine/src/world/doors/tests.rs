@@ -63,11 +63,6 @@ fn route(grid: &WalkGrid, from: Vec2, to: Vec2) -> Option<paragon_core::ai::path
     grid.find_route(from.core(), to.core(), Mover::default())
 }
 
-/// Reads an environment variable parsed as `T`, falling back to `default`.
-fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
-}
-
 /// Adds a world placeable's collision shapes to `ground` when its model has shapes.
 fn add_placeable_shapes(
     install: &paragon_assets::Index,
@@ -220,7 +215,7 @@ fn shuts(install: &paragon_assets::Index, p: &Placed, bare: &WalkGrid, (r, c): (
     stamp_placed(install, &mut alone, p, p.state) && bare.kind(r, c) < 7 && alone.kind(r, c) >= 7
 }
 
-/// An area's walk grid with every placeable stamped as at the area's load (the survey below).
+/// An area's walk grid with every placeable stamped as at the area's load.
 fn stamped_grid(area_name: &str) -> Option<WalkGrid> {
     let install = crate::test_support::install()?;
     let area = Area::read(&install, area_name).expect("area");
@@ -304,45 +299,6 @@ fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
     assert!(near.distance(far) > 1.0, "{near:?} {far:?}");
 }
 
-/// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
-/// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
-/// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells,
-/// `PARAGON_SURVEY_STRIDE` cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the
-/// search's cells, not the smoothed path (the engine's passes, walksmooth.rs); `PARAGON_SURVEY_SIZE` gives the
-/// walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
-/// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level
-/// alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of `to`, `from`,
-/// `result`, `length`, `reached`) and prints each beside this search's route.
-/// `PARAGON_RING_DUMP=<area>,<out.json>,x0,y0,x1,y1`: the walk grid's kinds over a window (the area's placeables
-/// stamped as [`stamped_grid`] does), for rebuilding a melee ring offline at a recorded fight's positions (#213):
-/// the cell size, the base, and each cell's (row, column, middle, kind) whose middle is in the window.
-#[test]
-#[ignore = "reads the install and writes"]
-fn ring_grid_dump() {
-    let Ok(spec) = std::env::var("PARAGON_RING_DUMP") else {
-        return;
-    };
-    let parts: Vec<&str> = spec.split(',').collect();
-    let Some(grid) = stamped_grid(parts[0]) else {
-        return;
-    };
-    let v: Vec<f32> = parts[2..].iter().filter_map(|t| t.parse().ok()).collect();
-    let (low, high) = (
-        grid.cell_of(Vec2::new(v[0], v[1]).core()),
-        grid.cell_of(Vec2::new(v[2], v[3]).core()),
-    );
-    let mut cells = Vec::new();
-    for row in low.0..=high.0 {
-        for column in low.1..=high.1 {
-            let m = grid.centre(row, column).xy();
-            cells.push(serde_json::json!([row, column, m.x, m.y, grid.kind(row, column)]));
-        }
-    }
-    let out = serde_json::json!({ "cell": grid.cell, "base": [grid.base.x, grid.base.y], "cells": cells });
-    std::fs::write(parts[1], out.to_string()).expect("write");
-    println!("{} cells", cells.len());
-}
-
 /// #266: Redcliffe castle's dungeon is two parts, no walkable cell between y 12 and 41. A move from Jowan's cells
 /// toward the courtyard door finds no route, and RequestPath's last fallback, WalkLine (0x00685920) through the
 /// level's shapes, meets the walls between: no path (answer 5). With no shapes the line is clear, as the engine's
@@ -382,155 +338,6 @@ fn the_last_fallback_line_is_stopped_by_the_dungeon_walls() {
     ));
     let bare = route(&grid, from, to).expect("the line");
     assert_eq!(bare.points.len(), 2);
-}
-
-#[test]
-#[ignore = "reads the install and prints"]
-fn path_survey() {
-    let Ok(name) = std::env::var("PARAGON_SURVEY") else {
-        return;
-    };
-    let Some(grid) = stamped_grid(&name) else {
-        return;
-    };
-    // The level's own shapes for the last fallback's physics line (no placeable's shapes added).
-    let scene = {
-        let install = crate::test_support::install().expect("the install");
-        let layout = Area::read(&install, &name).expect("area").layout;
-        Some(Ground::read(&install, &layout))
-    };
-    if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
-        let stride: i32 = env_parse("PARAGON_SURVEY_STRIDE", 40);
-        let mut goals = Vec::new();
-        for r in (0..grid.rows).step_by(stride as usize) {
-            for c in (0..grid.columns).step_by(stride as usize) {
-                if grid.kind(r, c) < 5 {
-                    let at = grid.centre(r, c);
-                    goals.push([at.x, at.y, at.z]);
-                }
-            }
-        }
-        std::fs::write(out, serde_json::to_string(&goals).expect("json")).expect("write");
-        println!("{} goals", goals.len());
-        return;
-    }
-    let rows: Vec<serde_json::Value> = serde_json::from_str(
-        &std::fs::read_to_string(std::env::var("PARAGON_SURVEY_IN").expect("input")).expect("read"),
-    )
-    .expect("json");
-    let xy = |v: &serde_json::Value| {
-        Vec2::new(
-            v["x"].as_f64().unwrap_or(0.0) as f32,
-            v["y"].as_f64().unwrap_or(0.0) as f32,
-        )
-    };
-    // The same grid with no coarse level: the search as one fine A* over the whole grid, for the comparison.
-    let mut flat = grid.clone();
-    std::sync::Arc::make_mut(&mut flat.levels).clear();
-    // And with the first coarse level only, as the search was before the second level (#96).
-    let mut first = grid.clone();
-    std::sync::Arc::make_mut(&mut first.levels).truncate(1);
-    // The length a found path may differ from the engine's by, as a fraction (`PARAGON_SURVEY_TOL`, 0.1).
-    let tolerance: f32 = env_parse("PARAGON_SURVEY_TOL", 0.1);
-    println!("levels: {} cell {} base {:?}", grid.levels.len(), grid.cell, grid.base);
-    // PARAGON_SURVEY_ALL also runs the first level alone and the one flat search, for the comparison.
-    let all = std::env::var("PARAGON_SURVEY_ALL").is_ok();
-    // PARAGON_SURVEY_MAP="x0,y0,x1,y1" prints the kinds of the cells in that window, north first.
-    if let Ok(w) = std::env::var("PARAGON_SURVEY_MAP") {
-        let v: Vec<f32> = w.split(',').filter_map(|t| t.parse().ok()).collect();
-        let mut y = v[3];
-        while y >= v[1] {
-            let line: String = (0..)
-                .map(|i| v[0] + i as f32 * 0.5)
-                .take_while(|&x| x <= v[2])
-                .map(|x| {
-                    let (r, c) = grid.cell_of(Vec2::new(x, y).core());
-                    char::from_digit(u32::from(grid.kind(r, c)), 16).unwrap_or('?')
-                })
-                .collect();
-            println!("{y:7.2} {line}");
-            y -= 0.5;
-        }
-    }
-    // The sampled walker's personal space (`PARAGON_SURVEY_SIZE`), the stand-in's 0.5 by default.
-    let mover = Mover {
-        size: env_parse("PARAGON_SURVEY_SIZE", Mover::default().size),
-        ..Mover::default()
-    };
-    for (label, grid) in [
-        ("coarse to fine", &grid),
-        ("first coarse level only", &first),
-        ("one fine search", &flat),
-    ]
-    .into_iter()
-    .filter(|(label, _)| all || *label == "coarse to fine")
-    {
-        let mut tally = std::collections::BTreeMap::<String, u32>::new();
-        for row in &rows {
-            if row["to"].is_null() || row["result"].is_null() {
-                continue;
-            }
-            let (from, to) = (xy(&row["from"]), xy(&row["to"]));
-            let vanilla = row["result"].as_str().unwrap_or("?");
-            let route = grid.find_route_with(
-                from.core(),
-                to.core(),
-                mover,
-                std::env::var("PARAGON_SURVEY_RAW").is_err(),
-                Some(&crate::movement::walkgrid::SceneOf(scene.as_ref())),
-                &mut Default::default(),
-            );
-            let (class, end, length) = match &route {
-                None => ("none".to_owned(), None, 0.0),
-                Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred.glam(), 0.0),
-                Some(r) => {
-                    let length: f32 = r.points.windows(2).map(|w| w[0].distance(w[1])).sum();
-                    let end = r.points.last().map(|p| Vec2::new(p.x, p.y));
-                    let near = end.is_some_and(|e| e.distance(to) < 2.5);
-                    (if near { "found" } else { "gave up" }.to_owned(), end, length)
-                }
-            };
-            let v_class = match vanilla {
-                "found" => "found",
-                "something is in the way" => "barred",
-                "gave up part way" => "gave up",
-                "none" => "none",
-                _ => "no ground",
-            };
-            let reached = row.get("reached").filter(|r| !r.is_null()).map(xy);
-            let agree = class == v_class
-                && match v_class {
-                    "found" => {
-                        let v = row["length"].as_f64().unwrap_or(0.0) as f32;
-                        (length - v).abs() <= tolerance * v.max(1.0)
-                    }
-                    "barred" | "gave up" => reached.zip(end).is_none_or(|(a, b)| a.distance(b) < 1.5),
-                    _ => true,
-                }
-                || (v_class == "no ground" && class == "none");
-            *tally
-                .entry(format!("{v_class} -> {class}{}", if agree { " ok" } else { " DIFF" }))
-                .or_default() += 1;
-            if !agree && label != "one fine search" {
-                println!(
-                    "{label} {} {:?} to ({:.2},{:.2}): vanilla {vanilla} len {:?} reached {:?}; ours {class} end {:?} len {length:.1}",
-                    row["tag"].as_str().unwrap_or(""),
-                    (from.x, from.y),
-                    to.x,
-                    to.y,
-                    row["length"].as_f64().map(|l| (l * 10.0).round() / 10.0),
-                    reached.map(|r| (r.x, r.y)),
-                    end.map(|e| (e.x, e.y)),
-                );
-                if std::env::var("PARAGON_SURVEY_POINTS").is_ok()
-                    && let Some(r) = &route
-                {
-                    println!("  points {:?}", r.points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
-                }
-            }
-        }
-        println!("{label}: {tally:#?}");
-    }
 }
 
 /// An area's placeables in a script world, in an area whose walk grid is the bare grid of its layout, each with its

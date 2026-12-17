@@ -121,7 +121,7 @@ fn a_switch_gives_the_module_event_60_with_the_mode_entered_and_left() {
     assert_eq!((to, q.event.kind), (module, GAMEMODE_CHANGE));
     assert_eq!((q.event.target, q.event.creator), (module, module));
     assert_eq!(q.event.data.objects(), [module]);
-    assert_eq!(q.event.data.ints(), [GameMode::Movie as i32, GameMode::Explore as i32]);
+    assert_eq!(q.event.data.ints(), [10, 0]); // script.ldf GM_MOVIE, GM_EXPLORE
 }
 
 /// When the controller switches modes, it shall immediately record the mode left as the previous mode.
@@ -482,6 +482,7 @@ fn a_request_the_leave_files_replaces_the_base_request_in_the_same_switch() {
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
+        Second { case: "one request in the end action", before: |_| {}, files: |w| w.set_game_mode(Movie, false), entered: Movie, queue: &[], base: (Explore, false) },
         Second { case: "the oldest the leave filed", before: |_| {}, files: |w| { w.set_game_mode(Movie, false); w.set_game_mode(Gui, false) }, entered: Movie, queue: &[Gui], base: (Explore, false) },
         Second { case: "the base request filed before kept with its force", before: |w| w.set_game_mode(Combat, true), files: |w| w.set_game_mode(Movie, false), entered: Movie, queue: &[], base: (Combat, true) },
         Second { case: "all dropped: the base request the leave left, its force zeroed", before: |_| {}, files: |w| { w.set_game_mode(Dialog, false); w.set_game_mode(Combat, true) }, entered: Combat, queue: &[], base: (Combat, false) },
@@ -535,37 +536,52 @@ struct Entered {
     case: &'static str,
     start: GameMode,
     act: fn(&mut World),
+    destination: Option<GameMode>,
     enters: bool,
 }
 
 /// When a mode is entered, the mode shall immediately ask the band pass and count one more entry for the idle cursor;
 /// a switch to no mode shall do neither. [GameMode::Enter 0x00694AE0: 0x00694B99, +0x74 at 0x00694BE0; 0x00641E50]
 #[test]
-fn every_enter_asks_the_band_pass_and_counts_an_entry() {
+fn each_enter_requests_the_band_pass_and_publishes_the_switch_for_the_rig_and_cursor() {
     use GameMode::*;
     #[rustfmt::skip]
     let cases = [
-        Entered { case: "the front end", start: Explore, act: |w| w.return_to_start_menu(false), enters: true },
-        Entered { case: "a panel", start: Combat, act: |w| w.ask_gui_mode(), enters: true },
-        Entered { case: "the current mode forced again", start: Combat, act: |w| w.set_game_mode(Combat, true), enters: true },
-        Entered { case: "a cut", start: Explore, act: |w| w.load_cutscene("cut".into(), Vec::new()), enters: true },
-        Entered { case: "a conversation", start: Explore, act: ask_conversation, enters: true },
-        Entered { case: "no mode", start: Dialog, act: |w| { w.set_game_mode(Invalid, false); assert!(w.mark_dialogue_finished()) }, enters: false },
+        Entered { case: "the front end", start: Explore, act: |w| w.return_to_start_menu(false), destination: Some(Pregame), enters: true },
+        Entered { case: "into a movie", start: Explore, act: |w| w.set_game_mode(Movie, true), destination: Some(Movie), enters: true },
+        Entered { case: "explore again", start: Explore, act: |w| w.set_game_mode(Explore, true), destination: Some(Explore), enters: true },
+        Entered { case: "no switch", start: Explore, act: |_| {}, destination: None, enters: false },
+        Entered { case: "a panel", start: Combat, act: |w| w.ask_gui_mode(), destination: Some(Gui), enters: true },
+        Entered { case: "the current mode forced again", start: Combat, act: |w| w.set_game_mode(Combat, true), destination: Some(Combat), enters: true },
+        Entered { case: "a cut", start: Explore, act: |w| w.load_cutscene("cut".into(), Vec::new()), destination: Some(Cutscene), enters: true },
+        Entered { case: "a conversation", start: Explore, act: ask_conversation, destination: Some(Dialog), enters: true },
+        Entered { case: "no mode", start: Dialog, act: |w| { w.set_game_mode(Invalid, false); assert!(w.mark_dialogue_finished()) }, destination: Some(Invalid), enters: false },
     ];
     for Entered {
         case,
         start,
         act,
+        destination,
         enters,
     } in cases
     {
         let mut w = world_in(start);
         w.forget_band_pass();
-        modes_entered(&mut w);
         act(&mut w);
-        w.update_game_mode(&mut NoHost);
+        let switch = w.update_game_mode(&mut NoHost);
+        // The rig and cursor consume the published switch, even on forced re-entry (0x00641E7E).
+        assert_eq!(
+            switch.map(|s| (s.entered, s.left)),
+            destination.map(|to| (to, start)),
+            "{case}"
+        );
+        assert_eq!(switch.is_some_and(|s| s.entered.has_enter()), enters, "{case}");
         assert_eq!(w.band_pass_asked(), enters, "{case}");
-        assert_eq!(modes_entered(&mut w), u32::from(enters), "{case}");
+        let changes = mode_changes(&due_events(&mut w));
+        assert_eq!(changes.len(), usize::from(destination.is_some()), "{case}");
+        if let Some(to) = destination {
+            assert_eq!(changes, [(to as i32, start as i32)], "{case}");
+        }
     }
 }
 
@@ -584,26 +600,7 @@ fn a_switch_sets_the_huds_state_for_the_mode_entered() {
         end_conversation(&mut w, &mut Recorder::default());
         assert_eq!(mode(&w), entered);
         assert_eq!((w.interface().hud, w.interface().hud_closed), hud, "{entered:?}");
-        assert_eq!(due_events(&mut w).len(), 1, "{entered:?}: event 60 given after");
-    }
-}
-
-/// When the controller switches modes, it shall immediately clear the camera rig's behaviours; an update with no switch
-/// shall never clear them. [SwitchMode 0x00641D30: ClearBehaviours 0x006C4410 at 0x00641E7E]
-#[test]
-fn every_switch_clears_the_rigs_behaviours() {
-    for (case, ask, cleared) in [
-        ("into a movie", Some(GameMode::Movie), true),
-        ("into explore again, forced", Some(GameMode::Explore), true),
-        ("no switch", None, false),
-    ] {
-        let mut w = world();
-        rig_cleared(&mut w);
-        if let Some(m) = ask {
-            w.set_game_mode(m, true);
-        }
-        update(&mut w, 1.0);
-        assert_eq!(rig_cleared(&mut w), cleared, "{case}");
+        assert_eq!(due_events(&mut w), [(60, vec![entered as i32, 4])], "{entered:?}");
     }
 }
 
@@ -670,23 +667,6 @@ fn leaving_a_conversation_reactivates_the_hostiles_then_deletes_it_under_mode_4(
     );
 }
 
-/// When a conversation's end action asks for a mode, the controller shall enter that mode in the leave's own switch:
-/// one event 60, the mode asked and 4. [SwitchMode 0x00641D30: the second take at 0x00641DE9]
-#[test]
-fn a_mode_the_end_action_asks_for_follows_the_conversation_directly() {
-    let mut w = world_in(GameMode::Dialog);
-    let mut host = Recorder {
-        during: Some(|w| w.set_game_mode(GameMode::Movie, false)),
-        ..Recorder::default()
-    };
-    end_conversation(&mut w, &mut host);
-    assert_eq!(mode(&w), GameMode::Movie);
-    assert_eq!(
-        mode_changes(&due_events(&mut w)),
-        [(GameMode::Movie as i32, GameMode::Dialog as i32)]
-    );
-}
-
 /// When a finished cut is left and its end script loads a cut, the controller shall enter that cut in the same switch:
 /// the end script run under mode 5, one event 60 (5, 5). [GameModeCutscene::Leave 0x00692450, SwitchMode 0x00641D30's
 /// second take at 0x00641DE9]
@@ -698,7 +678,7 @@ fn a_cut_its_end_script_loads_follows_the_cut_directly() {
         ..Recorder::default()
     };
     assert!(w.mark_cutscene_finished());
-    assert!(host.calls.is_empty(), "marked, not left");
+    assert!(mode_changes(&due_events(&mut w)).is_empty(), "marked, not left");
     w.update_game_mode(&mut host);
     assert_eq!(host.calls, [("end cutscene", GameMode::Cutscene)]);
     assert_eq!(mode(&w), GameMode::Cutscene);

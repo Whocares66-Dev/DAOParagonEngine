@@ -38,7 +38,6 @@ pub fn provide_remote_material_params(
 mod remote_material_tests {
     use super::*;
     use crate::render::material::character::DaoCharacterParams;
-    use bevy::prelude::Vec3;
     use paragon_assets::RemoteMaterial;
 
     fn remote(tint: [f32; 4], falloff: f32, invert: bool, alpha: f32) -> RemoteMaterial {
@@ -50,49 +49,36 @@ mod remote_material_tests {
         }
     }
 
-    /// No remote material: (1, 1, 1, 1), then (0, 1, 0, 1).
+    /// ProvideRemoteMaterialParams (0x004F8F50) ignores the owner when there is no material.
     #[test]
-    fn no_remote_material_gives_white_and_no_alpha() {
-        let [first, second] = provide_remote_material_params(None, None);
-        assert_eq!(first, REMOTE_NO_COLOUR);
-        assert_eq!(
-            second,
-            Vec4::new(REMOTE_NO_ALPHA, REMOTE_NO_FALLOFF, 0.0, REMOTE_SECOND_W)
-        );
-        assert_eq!(second, Vec4::new(0.0, 1.0, 0.0, 1.0));
+    fn absent_remote_material_uses_white_with_zero_alpha() {
+        for owner in [None, Some(Vec4::new(0.5, 0.25, 2.0, 0.1))] {
+            assert_eq!(
+                provide_remote_material_params(None, owner),
+                [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)]
+            );
+        }
     }
 
-    /// The owner's colour is read only through the remote material: with none, a colour given is ignored.
+    /// ProvideRemoteMaterialParams (0x004F8F50) multiplies RGB by the owner and takes its alpha verbatim.
     #[test]
-    fn no_remote_material_ignores_an_owner_colour() {
-        assert_eq!(
-            provide_remote_material_params(None, Some(Vec4::new(0.5, 0.25, 2.0, 0.1))),
-            provide_remote_material_params(None, None)
-        );
-    }
-
-    /// The tint's x, y and z, each times the owner colour's.
-    #[test]
-    fn the_tint_is_multiplied_by_the_owner_colour() {
-        let r = remote([0.5, 2.0, 0.25, 0.75], 3.0, false, 0.5);
-        let [first, _] = provide_remote_material_params(Some(&r), Some(Vec4::new(2.0, 0.5, 4.0, 0.3)));
-        assert_eq!(first.truncate(), Vec3::new(1.0, 1.0, 1.0));
-    }
-
-    /// The first vector's w is the owner colour's; the tint's own w is never used.
-    #[test]
-    fn the_first_w_is_the_owner_colours_not_the_tints() {
-        let r = remote([0.5, 0.5, 0.5, 0.75], 3.0, false, 0.5);
-        let [first, _] = provide_remote_material_params(Some(&r), Some(Vec4::new(1.0, 1.0, 1.0, 0.3)));
-        assert_eq!(first.w, 0.3);
-    }
-
-    /// No owner: its colour is white, so the tint's x, y and z with w 1, whatever the tint's w.
-    #[test]
-    fn no_owner_is_white() {
-        let r = remote([0.2, 0.4, 0.6, 0.0], 3.0, false, 0.5);
-        let [first, _] = provide_remote_material_params(Some(&r), None);
-        assert_eq!(first, Vec4::new(0.2, 0.4, 0.6, 1.0));
+    fn remote_tint_uses_owner_rgb_and_keeps_owner_alpha() {
+        for (tint, owner, expected) in [
+            (
+                [0.5, 2.0, 0.25, 0.75],
+                Some(Vec4::new(2.0, 0.5, 4.0, 0.3)),
+                Vec4::new(1.0, 1.0, 1.0, 0.3),
+            ),
+            (
+                [0.5, 0.5, 0.5, 0.75],
+                Some(Vec4::new(1.0, 1.0, 1.0, 0.3)),
+                Vec4::new(0.5, 0.5, 0.5, 0.3),
+            ),
+            ([0.2, 0.4, 0.6, 0.0], None, Vec4::new(0.2, 0.4, 0.6, 1.0)),
+        ] {
+            let r = remote(tint, 3.0, false, 0.5);
+            assert_eq!(provide_remote_material_params(Some(&r), owner)[0], expected);
+        }
     }
 
     /// The second vector: alpha, falloff, the inverted fresnel as 1 or 0, then 1.

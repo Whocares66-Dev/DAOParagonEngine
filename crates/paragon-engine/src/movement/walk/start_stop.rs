@@ -440,19 +440,17 @@ mod clear_transition_tests {
         );
     }
 
-    /// 0x00A6A2C7, 0x00A6A2CA: the root motion whose clip is the held row is reset (`RootMotion::Reset` at 0x00A6A2D2).
+    /// ClearTransition (0x00A6A2B0) resets only root motion belonging to the held row.
     #[test]
-    fn clear_transition_resets_the_root_motion_of_the_held_row() {
-        assert!(!clear(Some(held()), Some(motion(Some(HELD_ROW)))).root_motion);
-    }
-
-    /// 0x00A6A2CA: a root motion of another clip (a swing's), or one with no clip (a lunge's), is not the held row's
-    /// and is left to run; with no root motion (+0xC0 null, 0x00A6A2C5) nothing is reset.
-    #[test]
-    fn clear_transition_leaves_another_clips_root_motion_running() {
-        assert!(clear(Some(held()), Some(motion(Some(OTHER_ROW)))).root_motion);
-        assert!(clear(Some(held()), Some(motion(None))).root_motion);
-        assert!(!clear(Some(held()), None).root_motion);
+    fn clear_transition_resets_only_matching_motion() {
+        for (record, remains) in [
+            (Some(motion(Some(HELD_ROW))), false),
+            (Some(motion(Some(OTHER_ROW))), true),
+            (Some(motion(None)), true),
+            (None, false),
+        ] {
+            assert_eq!(clear(Some(held()), record).root_motion, remains);
+        }
     }
 
     /// 0x00A6A2EF, 0x00A6A2F4: the held clip's weight goes to 0 over the blend and +0x5C is zeroed, whether or not the
@@ -549,18 +547,11 @@ mod play_transition_tests {
         }
     }
 
-    /// `PlayTransition` 0x00A6A300 with no clip of the row in the `Transition` tree (the `JNZ` at 0x00A6A359, or the
-    /// play's false at 0x00A6A38C) goes to `EndTransition` (0x00A6A390): no row is held (+0x5C is stored only at
-    /// 0x00A6A39D), no clip is played and row 0 is not made current. A stop's mode 8 falls to the idle.
+    /// PlayTransition (0x00A6A300) ends a start or stop with no clip before holding or playing a row.
     #[test]
-    fn play_transition_0x00a6a300_with_no_stop_clip_holds_and_plays_nothing() {
-        assert_eq!(enter_with_no_clip(true), NOTHING);
-    }
-
-    /// The same from a start (mode 4, `EndTransition` 0x00A6BF70 to mode 2): nothing held, no root motion, no
-    /// transition clip played.
-    #[test]
-    fn play_transition_0x00a6a300_with_no_start_clip_holds_and_plays_nothing() {
-        assert_eq!(enter_with_no_clip(false), NOTHING);
+    fn missing_transition_clips_leave_nothing_held_or_playing() {
+        for stop in [false, true] {
+            assert_eq!(enter_with_no_clip(stop), NOTHING, "stop={stop}");
+        }
     }
 }

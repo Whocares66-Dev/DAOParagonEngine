@@ -171,76 +171,43 @@ mod tests {
         list
     }
 
-    /// 0x00712589: the box begins once twice the horizontal distance exceeds 7, 4 pixels either way across. 0x0071258C:
-    /// three pixels across (twice is 6) is no drag, and the vertical distance is never read (0x0071257A).
+    /// At 0x00712589 only horizontal motion counts. The first frame beyond three pixels
+    /// displays the ordered corners (0x007126F2) but skips the rebuild at 0x007125B7.
     #[test]
-    fn begin_drag_select_0x0070bdb0_begins_four_pixels_across_and_not_up_or_down() {
-        assert_eq!(DRAG_SELECT_BEGIN, 7);
-        assert!(begin_drag_select([100, 50], [104, 50]));
-        assert!(begin_drag_select([100, 50], [96, 50]));
-        assert!(begin_drag_select([100, 50], [140, 90]));
-        assert!(!begin_drag_select([100, 50], [100, 50]));
-        assert!(!begin_drag_select([100, 50], [103, 50]));
-        assert!(!begin_drag_select([100, 50], [97, 50]));
-        assert!(!begin_drag_select([100, 50], [100, 500]));
-        assert!(!begin_drag_select([100, 50], [103, -400]));
-    }
-
-    /// The box begun is given its corners the same frame (0x007126F2): the least and greatest of the start and the
-    /// cursor, whichever way the drag goes, not the zero-size box at the start BeginDragSelect sets (0x0070BDE3).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_box_spans_the_start_and_cursor_the_same_frame() {
-        let (start, cursor) = ([100, 50], [104, 20]);
-        assert!(begin_drag_select(start, cursor));
-        assert_eq!(drag_select_corners(start, cursor), ([100, 20], [104, 50]));
-        assert_eq!(drag_select_corners([10, 90], [60, 30]), ([10, 30], [60, 90]));
-        assert_eq!(drag_select_corners([60, 30], [10, 90]), ([10, 30], [60, 90]));
-        // Through the caller: the frame that begins shows the box between the two points, and rebuilds no list
-        // (0x00712599 jumps past 0x007125B7), a member inside it or not.
+    fn update_drag_select_0x00712450_starts_after_three_horizontal_pixels_and_holds_until_release() {
         let (mut w, hero, ..) = party_of_three();
         let points = [(hero, [102, 30])];
-        let mut d = DragSelect::default();
-        assert_eq!(d.update_drag_select(&mut w, true, start, false, seen_at(&points)), None);
-        assert_eq!(
-            d.update_drag_select(&mut w, true, cursor, false, seen_at(&points)),
-            Some(([100, 20], [104, 50]))
-        );
-        assert!(d.dragging());
-        assert!(d.inside().is_empty());
-    }
-
-    /// The dragging flag set (0x0070BDB5) holds while the hold lasts, the cursor back at the start or not: only the
-    /// release clears it (0x00712613).
-    #[test]
-    fn begin_drag_select_0x0070bdb0_drag_holds_until_the_release() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        d.update_drag_select(&mut w, true, [100, 50], false, |_| None);
-        assert!(!d.dragging());
-        d.update_drag_select(&mut w, true, [104, 50], false, |_| None);
-        assert!(d.dragging());
-        assert!(!begin_drag_select([100, 50], [100, 50]));
-        assert_eq!(
-            d.update_drag_select(&mut w, true, [100, 50], false, |_| None),
-            Some(([100, 50], [100, 50]))
-        );
-        assert!(d.dragging());
-        assert_eq!(d.update_drag_select(&mut w, false, [100, 50], false, |_| None), None);
-        assert!(!d.dragging());
-    }
-
-    /// The box the drag begins holds what `RebuildDragSelection` (0x007121E0) takes between the same two points.
-    #[test]
-    fn begin_drag_select_0x0070bdb0_box_is_the_one_the_list_is_built_from() {
-        let (w, hero, a, b) = party_of_three();
-        let (start, cursor) = ([90, 120], [10, 20]);
-        assert!(begin_drag_select(start, cursor));
-        let (low, high) = drag_select_corners(start, cursor);
-        let points = [(hero, low), (a, [high[0] - 1, high[1] - 1]), (b, high)];
-        assert_eq!(
-            rebuild_drag_selection(&w, start, cursor, seen_at(&points), false),
-            [hero, a]
-        );
+        for (start, cursor, expected) in [
+            ([100, 50], [104, 50], ([100, 50], [104, 50])),
+            ([100, 50], [96, 50], ([96, 50], [100, 50])),
+            ([100, 50], [140, 90], ([100, 50], [140, 90])),
+            ([100, 50], [104, 20], ([100, 20], [104, 50])),
+            ([100, 50], [104, 70], ([100, 50], [104, 70])),
+            ([100, 50], [96, 10], ([96, 10], [100, 50])),
+            ([10, 90], [60, 30], ([10, 30], [60, 90])),
+            ([60, 30], [10, 90], ([10, 30], [60, 90])),
+        ] {
+            let mut d = DragSelect::default();
+            assert!(!d.has_start());
+            assert_eq!(drag_frame(&mut d, &mut w, true, start, &points), None);
+            assert!(d.has_start() && !d.dragging());
+            for [dx, dy] in [[0, 0], [3, 0], [-3, 0], [0, 450], [3, -450], [1, 350], [-3, -50]] {
+                let near = [start[0] + dx, start[1] + dy];
+                assert_eq!(drag_frame(&mut d, &mut w, true, near, &points), None, "{near:?}");
+                assert!(d.has_start() && !d.dragging());
+            }
+            assert_eq!(
+                drag_frame(&mut d, &mut w, true, cursor, &points),
+                Some(expected),
+                "{cursor:?}"
+            );
+            assert!(d.dragging() && d.inside().is_empty());
+            // Once started, returning to the start cannot end the drag (0x00712613).
+            assert_eq!(drag_frame(&mut d, &mut w, true, start, &points), Some((start, start)));
+            assert!(d.dragging());
+            assert_eq!(drag_frame(&mut d, &mut w, false, start, &points), None);
+            assert!(!d.dragging());
+        }
     }
 
     /// One frame of the box select, the inclusive input up.
@@ -252,48 +219,6 @@ mod tests {
         points: &[(u32, [i32; 2])],
     ) -> Option<([i32; 2], [i32; 2])> {
         d.update_drag_select(w, held, cursor, false, seen_at(points))
-    }
-
-    /// 0x0071254C: the first held frame with no start takes the cursor; the box stays hidden and, the start being that
-    /// same cursor, no drag begins.
-    #[test]
-    fn update_drag_select_0x00712450_first_hold_takes_the_start() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        assert!(!d.has_start());
-        assert_eq!(drag_frame(&mut d, &mut w, true, [100, 50], &[]), None);
-        assert!(d.has_start() && !d.dragging());
-        // The start is the first frame's cursor: 3 across from it is no drag, 4 is.
-        assert_eq!(drag_frame(&mut d, &mut w, true, [103, 50], &[]), None);
-        assert!(!d.dragging());
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [104, 70], &[]),
-            Some(([100, 50], [104, 70]))
-        );
-    }
-
-    /// 0x00712589: once twice the horizontal distance exceeds 7 the drag begins, and the box is shown that frame
-    /// between the start and the cursor (0x007126F2); under it, hidden with the start kept, x alone compared
-    /// (0x0071257A).
-    #[test]
-    fn update_drag_select_0x00712450_begins_and_shows_the_box_four_pixels_across() {
-        let (mut w, ..) = party_of_three();
-        let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, [100, 50], &[]);
-        assert_eq!(drag_frame(&mut d, &mut w, true, [101, 400], &[]), None);
-        assert_eq!(drag_frame(&mut d, &mut w, true, [97, 0], &[]), None);
-        assert!(!d.dragging());
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [96, 10], &[]),
-            Some(([96, 10], [100, 50]))
-        );
-        assert!(d.dragging());
-        // The drag holds as the pointer comes back within the 4 pixels.
-        assert_eq!(
-            drag_frame(&mut d, &mut w, true, [100, 60], &[]),
-            Some(([100, 50], [100, 60]))
-        );
-        assert!(d.dragging());
     }
 
     /// The begin frame takes the start-less branch (0x00712507 not taken): no rebuild, nothing marked; the next held
@@ -327,6 +252,11 @@ mod tests {
         // Back over a smaller box: the one left out is no longer marked.
         drag_frame(&mut d, &mut w, true, [5, 5], &points);
         assert!(d.inside().is_empty());
+        assert_eq!(
+            drag_frame(&mut d, &mut w, true, [0, 10], &points),
+            Some(([0, 0], [0, 10]))
+        );
+        assert!(d.dragging());
     }
 
     /// The release: marks cleared (0x007125CF), the list replaces the selection (0x00712603), the drag ends with no
@@ -391,7 +321,7 @@ mod tests {
         drag_frame(&mut d, &mut w, true, [100, 50], &[]);
         assert_eq!(drag_frame(&mut d, &mut w, false, [100, 50], &[]), None);
         assert!(!d.has_start());
-        // A new hold at 200: 4 across from the old start is now no drag.
+        // A new hold starts at 200, even though the old start was at 100.
         drag_frame(&mut d, &mut w, true, [200, 50], &[]);
         assert_eq!(
             drag_frame(&mut d, &mut w, true, [104, 50], &[]),
@@ -410,7 +340,7 @@ mod tests {
     fn update_drag_select_0x00712450_a_start_at_the_sentinel_is_taken_again() {
         let (mut w, ..) = party_of_three();
         let mut d = DragSelect::default();
-        drag_frame(&mut d, &mut w, true, NO_DRAG_START, &[]);
+        drag_frame(&mut d, &mut w, true, [-1, -1], &[]);
         assert!(!d.has_start());
         // Taken as the start, not tested against the sentinel (which would begin: 2 * 101 > 7).
         assert_eq!(drag_frame(&mut d, &mut w, true, [100, -1], &[]), None);
@@ -436,28 +366,6 @@ mod tests {
     /// A projection of the listed creatures to the given pixels; any other is unseen.
     fn seen_at(points: &[(u32, [i32; 2])]) -> impl Fn(u32) -> Option<[i32; 2]> + '_ {
         move |m| points.iter().find(|(o, _)| *o == m).map(|(_, p)| *p)
-    }
-
-    /// 0x0071222E clears the list before it is filled: with no member in the box and no inclusive key, the list is
-    /// empty.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_with_none_in_the_box_is_empty() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero, a, b], true));
-        let far = [(hero, [500, 500]), (a, [600, 600]), (b, [700, 700])];
-        assert!(rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&far), false).is_empty());
-    }
-
-    /// The members come in the party's order (+0x234), not the order they are projected or selected, each once.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_keeps_the_partys_order_once_each() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[b, a], true));
-        let points = [(b, [10, 10]), (a, [20, 20]), (hero, [30, 30])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, a, b]
-        );
     }
 
     /// A dead member (ForScript_IsDead, 0x00712338) is never taken: not in the box, not selected with the inclusive
@@ -505,6 +413,11 @@ mod tests {
             rebuild_drag_selection(&w, [90, 120], [10, 20], seen_at(&edges), false),
             [hero]
         );
+        let reverse = [(hero, [10, 20]), (a, [89, 119]), (b, [90, 120])];
+        assert_eq!(
+            rebuild_drag_selection(&w, [90, 120], [10, 20], seen_at(&reverse), false),
+            [hero, a]
+        );
         let inside = [(a, [89, 119]), (b, [89, 20])];
         assert_eq!(
             rebuild_drag_selection(&w, [10, 20], [90, 120], seen_at(&inside), false),
@@ -512,6 +425,7 @@ mod tests {
         );
     }
 
+    /// Rect::ContainsPointWithMargin at 0x0070A9B0 uses integer comparisons.
     #[test]
     fn integer_box_edges_remain_exact_beyond_float_pixel_precision() {
         let (w, hero, a, b) = party_of_three();
@@ -542,22 +456,6 @@ mod tests {
         assert!(rebuild_drag_selection(&w, [40, 40], [90, 40], seen_at(&points), false).is_empty());
     }
 
-    /// A living member seen in the box is taken (0x007123B4 to 0x007123F3), selected or not, with the inclusive input
-    /// or without.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_takes_a_living_member_seen_in_the_box() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a], true));
-        let points = [(hero, [500, 500]), (a, [30, 40]), (b, [50, 60])];
-        for inclusive in [false, true] {
-            assert_eq!(
-                rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), inclusive),
-                [a, b],
-                "inclusive {inclusive}"
-            );
-        }
-    }
-
     /// A member the camera does not see (the projection's flag false, 0x007123A5) is in no box, wherever the box is.
     #[test]
     fn rebuild_drag_selection_0x007121e0_an_unseen_member_is_in_no_box() {
@@ -576,37 +474,44 @@ mod tests {
         assert!(!rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false).contains(&a));
     }
 
-    /// With the inclusive input (49, 0x00712220) a selected member is kept off the box or unseen
-    /// (ForScript_IsControlled, 0x007123EA); without it, it is not.
+    /// 0x007123A5..0x007123EA takes living members in the box. Inclusive selection also
+    /// retains selected members outside the box or behind the camera, in party order.
     #[test]
-    fn rebuild_drag_selection_0x007121e0_the_inclusive_input_keeps_the_selected() {
+    fn rebuild_drag_selection_0x007121e0_combines_box_hits_and_inclusive_selection() {
         let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[a, b], true));
-        let points = [(hero, [10, 10]), (a, [500, 500])];
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), false),
-            [hero]
-        );
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, a, b],
-            "a off the box, b unseen"
-        );
-    }
-
-    /// A member neither selected nor in the box is not taken, with the inclusive input or without.
-    #[test]
-    fn rebuild_drag_selection_0x007121e0_skips_an_unselected_member_off_the_box() {
-        let (mut w, hero, a, b) = party_of_three();
-        assert!(set_selection_list(&mut w, &[hero], true));
-        let points = [(hero, [500, 500]), (a, [500, 500]), (b, [10, 10])];
-        for inclusive in [false, true] {
-            let got = rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), inclusive);
-            assert!(!got.contains(&a), "inclusive {inclusive}");
+        let inside = Some([10, 10]);
+        let outside = Some([500, 500]);
+        for (selected, positions, ordinary, inclusive) in [
+            (
+                vec![a],
+                [outside, Some([30, 40]), Some([50, 60])],
+                vec![a, b],
+                vec![a, b],
+            ),
+            (vec![a, b], [inside, outside, None], vec![hero], vec![hero, a, b]),
+            (vec![hero], [outside, outside, inside], vec![b], vec![hero, b]),
+            (
+                vec![b, a],
+                [Some([30, 30]), Some([20, 20]), inside],
+                vec![hero, a, b],
+                vec![hero, a, b],
+            ),
+            (
+                vec![hero, a, b],
+                [outside, Some([600, 600]), Some([700, 700])],
+                vec![],
+                vec![hero, a, b],
+            ),
+        ] {
+            assert!(set_selection_list(&mut w, &selected, true));
+            let project = |id| [hero, a, b].iter().position(|&m| m == id).and_then(|i| positions[i]);
+            for (held, expected) in [(false, ordinary), (true, inclusive)] {
+                assert_eq!(
+                    rebuild_drag_selection(&w, [0, 0], [100, 100], project, held),
+                    expected,
+                    "selected {selected:?}, projected {positions:?}, inclusive {held}"
+                );
+            }
         }
-        assert_eq!(
-            rebuild_drag_selection(&w, [0, 0], [100, 100], seen_at(&points), true),
-            [hero, b]
-        );
     }
 }

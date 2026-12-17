@@ -70,8 +70,6 @@ pub(crate) struct Bare {
     pub(crate) replace_use: Option<u32>,
     /// The projectiles its uses launched, as the world objects made for them.
     pub(crate) launched: Vec<u32>,
-    /// How often `AttackEnd`'s pause was played.
-    pub(crate) paused_at_end: usize,
 }
 
 impl Bare {
@@ -167,7 +165,6 @@ impl CommandHost<()> for Bare {
     fn views(&self, _: &World, _: u32, _: u32) -> bool {
         true
     }
-    fn play_pause(&mut self, _: &mut World) {}
     fn enter_idle(&mut self, _: &mut World) {}
     fn begin_move(&mut self, _: &mut World) {}
     fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
@@ -208,9 +205,6 @@ impl CommandHost<()> for Bare {
     }
     fn controller_off_at(&mut self, _: f32) {}
     fn end_commands(&mut self, _: &mut World, _: u32) {}
-    fn pause_at_end(&mut self, _: &mut World) {
-        self.paused_at_end += 1;
-    }
     fn attacking(
         &mut self,
         game: &mut crate::game::Game<'_>,

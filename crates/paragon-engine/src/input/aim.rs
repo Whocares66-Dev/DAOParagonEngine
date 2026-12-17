@@ -460,12 +460,9 @@ mod tests {
     }
 
     #[test]
-    fn request_target_respects_the_receivers_disabled_event() {
-        assert_eq!(ground_pick(1001, false), [0, 0]);
-    }
-
-    #[test]
-    fn request_target_notifies_the_listener_after_the_receiver() {
-        assert_eq!(ground_pick(3, true), [1, 2]);
+    fn ground_pick_respects_disabled_events_and_notifies_receiver_before_listener() {
+        for (event, enabled, seen) in [(1001, false, [0, 0]), (3, true, [1, 2])] {
+            assert_eq!(ground_pick(event, enabled), seen, "event {event}");
+        }
     }
 }

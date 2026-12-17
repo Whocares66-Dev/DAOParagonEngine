@@ -180,10 +180,11 @@ fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
     assert_eq!(playing.henchmen.bound, [guard]);
 }
 
-/// `EC::Cutscene::Actor::Bind` (0x007E36B0): `BindObject` (`SaveLodState` 0x006952A0) runs before `ForceModelLevel`
-/// (0x007CD160), fixing the vanilla ordering bug (#467). While bound, the creature uses the actor's forced LOD; on
-/// release (`RestoreLodState` 0x006952C0), its pre-cut LOD state is restored instead of keeping the cut's forced
-/// levels.
+/// Improvement over the exe: `EC::Cutscene::Actor::Bind` (0x007E36B0) calls `ForceModelLevel` (0x007CD160, at
+/// 0x007E39C6) before `BindObject` (0x007E3A00, `SaveLodState` 0x006952A0), so the exe saves the forced levels and its
+/// release (`RestoreLodState` 0x006952C0) leaves the creature at the cut's LOD (#467). Paragon saves first: while bound
+/// the creature uses the actor's forced LOD, and the release restores its pre-cut state. The pin of protected
+/// improvement A07.
 #[test]
 fn actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release() {
     use paragon_core::rendering::model_lod_level::{LEVEL_1_UNAVAILABLE, NO_MODEL_LEVEL, forced_unavailable_levels};
@@ -225,9 +226,10 @@ fn actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release() {
     }
 }
 
-/// Across consecutive conversation line cuts sharing a participant, the first bind saves the pre-cut LOD state before
-/// forcing line 1's LOD, the second line's bind updates the forced LOD without clobbering the saved pre-cut state,
-/// and final release restores the original pre-cut LOD state (#467).
+/// Improvement over the exe: across consecutive conversation line cuts sharing a participant, the exe's
+/// `Actor::Bind` (0x007E36B0) forces line 1's LOD before `BindParticipant` (0x007F1E90) saves it, so the end of the
+/// conversation restores the first forced LOD (#467). Paragon's first bind saves the pre-cut state, the second line's
+/// bind changes the forced LOD without clobbering it, and the final release restores the pre-cut state. A07's pin.
 #[test]
 fn consecutive_line_cuts_preserve_pre_cut_lod_across_rebinds() {
     use bevy::ecs::system::RunSystemOnce;
@@ -363,35 +365,16 @@ fn actor_bind_0x007e36b0_a_resolved_waypoint_is_neither_drawn_nor_bound() {
     assert_eq!(playing.henchmen.bound, [mark]);
 }
 
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor mapped to an area's creature (+0x1C0 not -1)
-/// answers that creature's appearance record (the creature's +0x7B0, 0x007CE5BB), never one of a figure of its own,
-/// though its file names a model.
+/// GetAppearanceRecord (0x007CE5A0) prefers the mapped creature, then the actor's own figure.
 #[test]
-fn get_appearance_record_0x007ce5a0_a_mapped_actor_answers_its_creatures_appearance() {
+fn bound_actors_use_the_mapped_appearance_then_their_own() {
     let (answers, creature) = bound_appearances();
-    let (tree, own, entity) = &answers[0];
-    assert_eq!(*entity, Some(creature));
-    assert_eq!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
-    assert_eq!(*own, None, "no figure of its own is made");
-}
-
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with no mapped creature (+0x1C0 is -1) that
-/// has a figure of its own (+0x1E0 set) answers its own record (the actor's +0x1F0, 0x007CE5CB): the figure drawn
-/// from its own model, not the area's creature.
-#[test]
-fn get_appearance_record_0x007ce5a0_an_unmapped_actor_answers_its_own_figures_appearance() {
-    let (answers, creature) = bound_appearances();
+    let mapped = Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER));
+    assert_eq!(answers[0], (mapped, None, Some(creature)));
     let (tree, own, entity) = &answers[1];
     assert!(entity.is_some_and(|e| e != creature));
     assert_eq!(own.as_deref(), Some(FIXTURE_OWN_MODEL));
-    assert_ne!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
-}
-
-/// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with neither a mapped creature nor a figure of
-/// its own answers no record (0x007CE5D2), and `GetHeight` (0x007CE5E0) then gives [`DEFAULT_HEIGHT`].
-#[test]
-fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
-    let (answers, _) = bound_appearances();
+    assert_ne!(*tree, mapped);
     assert_eq!(answers[2], (None, None, None));
     assert_eq!(
         paragon_core::conversation::cutscene::actor::get_height(Acted::default().height),

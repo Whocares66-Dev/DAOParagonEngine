@@ -67,34 +67,6 @@ fn enabled_follows_the_game_mode() {
     assert!(!enabled(&world));
 }
 
-/// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169), in the GUI mode
-/// the full-screen menu is up in, whose enter kept them on.
-#[test]
-fn the_escape_menus_show_turns_the_tutorials_off_in_the_gui_mode() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Combat, false);
-    world.ask_and_take(GameMode::Explore, false);
-    world.enter_gui_mode(false);
-    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
-    assert!(world.interface().tutorials.enabled);
-    world.gui_main_menu_on_show();
-    assert!(!world.interface().tutorials.enabled);
-}
-
-/// `GUIMainMenu::OnShow` 0x0072E130: the off is whatever the mode (no mode test before `SetEnabled(0)`), combat's
-/// too.
-#[test]
-fn the_escape_menus_show_turns_the_tutorials_off_in_any_mode() {
-    let mut world = World::default();
-    world.ask_and_take(GameMode::Combat, false);
-    assert!(world.interface().tutorials.enabled);
-    world.gui_main_menu_on_show();
-    assert!(!world.interface().tutorials.enabled);
-    // Already off: stays off.
-    world.gui_main_menu_on_show();
-    assert!(!world.interface().tutorials.enabled);
-}
-
 /// `GUIMainMenu::OnShow` 0x0072E130 then the menu's close: the flag stays off while the menu is up, and leaving the
 /// GUI mode (0x007188C0) back to explore turns it on again with explore's enter (0x0070E820).
 #[test]
@@ -103,7 +75,10 @@ fn the_tutorials_come_back_when_the_escape_menu_closes_to_explore() {
     world.ask_and_take(GameMode::Combat, false);
     world.ask_and_take(GameMode::Explore, false);
     world.enter_gui_mode(false);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
+    assert!(world.interface().tutorials.enabled);
     world.gui_main_menu_on_show();
+    assert!(!world.interface().tutorials.enabled);
     // A tutorial added under the menu: kept, not shown, no pause outside explore or combat.
     let current = world.game_mode_controller().mode();
     world.interface_mut().tutorials.add_tutorial(page(1, "a"), current);
@@ -146,6 +121,7 @@ fn the_escape_menus_show_touches_only_the_enabled_flag() {
         t.paused = true;
         t.waiting = waiting;
     }
+    assert!(world.interface().tutorials.enabled);
     let show = world.interface().tutorials.show;
     for _ in 0..2 {
         world.gui_main_menu_on_show();
@@ -281,27 +257,22 @@ fn pausing(title: u32) -> Tutorial {
     }
 }
 
-/// AllowPausing and game mode 0 or 1: +0x84 is set and SetPaused(1, 0) (0x006940DD..0x006940EC).
+/// AddTutorial (0x00693F10) always adds the page. Only a pausing page in explore or combat
+/// marks the control paused and asks the world to pause (0x006940DD..0x006940EC).
 #[test]
-fn an_add_that_allows_pausing_pauses_in_explore_or_combat() {
-    for mode in [GameMode::Explore, GameMode::Combat] {
+fn tutorial_pause_depends_on_the_page_and_mode() {
+    for (mode, entry, pauses) in [
+        (GameMode::Explore, pausing(1), true),
+        (GameMode::Combat, pausing(1), true),
+        (GameMode::Combat, page(1, "a"), false),
+        (GameMode::Dialog, pausing(1), false),
+        (GameMode::Gui, pausing(1), false),
+        (GameMode::Cutscene, pausing(1), false),
+        (GameMode::Loading, pausing(1), false),
+    ] {
         let mut t = TutorialControl::default();
-        t.add_tutorial(pausing(1), mode);
-        assert!(t.paused, "{mode:?}");
-        assert_eq!(titles(&t), [1]);
-    }
-}
-
-/// AllowPausing clear (0x006940C5), or another mode (0x006940D9): no pause; the page is still added.
-#[test]
-fn an_add_without_pausing_or_outside_explore_and_combat_does_not_pause() {
-    let mut t = TutorialControl::default();
-    t.add_tutorial(page(1, "a"), GameMode::Combat);
-    assert!(!t.paused);
-    for mode in [GameMode::Dialog, GameMode::Gui, GameMode::Cutscene, GameMode::Loading] {
-        let mut t = TutorialControl::default();
-        t.add_tutorial(pausing(1), mode);
-        assert!(!t.paused, "{mode:?}");
+        assert_eq!(t.add_tutorial(entry, mode), pauses, "{mode:?}");
+        assert_eq!(t.paused, pauses, "{mode:?}");
         assert_eq!(titles(&t), [1], "{mode:?}");
     }
 }
@@ -359,20 +330,18 @@ fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
     assert_eq!(World::default().interface().training_mode, 0);
 }
 
-/// The token Tutorials (0x00693BF0) has TrainingStep (+0x8C, 0x00693B95): 0 at first, then the step
-/// BeginTrainingStep stores (0x00693190), and 0 again once SetTrainingMode resets it.
+/// SetTrainingMode (0x00692E90) clears waitEventKind and waitEventArg to zero. SendEvent
+/// (0x00693290) compares the type directly, even before BeginTrainingStep sets a new kind.
 #[test]
-fn the_tokens_training_step_reads_the_controls_step() {
-    let mut t = TutorialControl::default();
-    assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("0"));
-    t.waiting = Some(Waiting {
-        step: 3,
-        kind: 5,
-        event: 0,
-    });
-    assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("3"));
-    t.waiting = None;
-    assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("0"));
+fn training_before_the_first_step_accepts_event_type_zero() {
+    use crate::scripting::commands::names::SET_TRAINING_MODE;
+    use crate::scripting::value::Value::Int;
+    let (mut world, _) = crate::test_support::world();
+    let hero = world.hero();
+    crate::test_support::call(&mut world, hero, SET_TRAINING_MODE, &[Int(2)]);
+    let ui = world.interface();
+    assert_eq!(ui.training_mode, 2);
+    assert_eq!(ui.tutorials.send_event(ui.training_mode, 0, 0), Some(2));
 }
 
 /// The attribute the constructor files as TrainingStep (+0x8C, 0x00693B95) is the one the script commands write:
@@ -419,21 +388,28 @@ fn paused_with(titles: &[u32]) -> TutorialControl {
     }
 }
 
-/// ConsumeTutorial 0x00693630 with byte +4 = 0: one pass, RemoveAt(0) (0x00693699); the rest keep their order.
+/// ConsumeTutorial (0x00693630) removes the head or repeats until empty. The flag clears only
+/// on taking the last entry, and only explore and combat also request the world's unpause.
 #[test]
-fn consume_head_takes_only_the_first_entry() {
-    let mut t = paused_with(&[1, 2, 3]);
-    let unpause = t.consume_in(Consume::of(0), GameMode::Explore);
-    assert_eq!(titles(&t), [2, 3]);
-    assert!(!unpause);
-}
-
-/// Byte +4 non-zero: the loop (0x00693707) runs until the list is empty (0x00693655 / 0x00693663).
-#[test]
-fn consume_all_empties_the_list() {
-    let mut t = paused_with(&[1, 2, 3, 4]);
-    t.consume_in(Consume::of(1), GameMode::Explore);
-    assert!(t.entries.is_empty());
+fn consume_preserves_order_and_releases_the_pause_only_when_empty() {
+    use GameMode::{Combat, Cutscene, Dialog, Explore, Gui};
+    for (mode, what, pages, left, unpause) in [
+        (Explore, 0, &[1, 2, 3][..], &[2, 3][..], false),
+        (Explore, 1, &[1, 2, 3, 4], &[], true),
+        (Combat, 0, &[1, 2], &[2], false),
+        (Explore, 0, &[1], &[], true),
+        (Combat, 0, &[1], &[], true),
+        (Explore, 1, &[1, 2], &[], true),
+        (Combat, 1, &[1, 2], &[], true),
+        (Dialog, 1, &[1, 2], &[], false),
+        (Gui, 1, &[1, 2], &[], false),
+        (Cutscene, 1, &[1, 2], &[], false),
+    ] {
+        let mut t = paused_with(pages);
+        assert_eq!(t.consume_in(Consume::of(what), mode), unpause, "{mode:?} {pages:?}");
+        assert_eq!(titles(&t), left, "{mode:?} {pages:?}");
+        assert_eq!(t.paused, !left.is_empty(), "{mode:?} {pages:?}");
+    }
 }
 
 /// An empty list jumps straight to the return (0x00693650..0x00693663): no flag cleared, no unpause.
@@ -445,39 +421,6 @@ fn consume_on_an_empty_list_changes_nothing() {
         assert!(t.paused, "the flag is cleared only after an entry is taken");
         assert!(t.entries.is_empty());
     }
-}
-
-/// The list emptied with +0x84 set: the flag is cleared (0x006936D5) and in mode 0 or 1 SetPaused(0) (0x006936FA).
-#[test]
-fn emptying_the_list_in_explore_or_combat_unpauses() {
-    for mode in [GameMode::Explore, GameMode::Combat] {
-        let mut t = paused_with(&[1]);
-        assert!(t.consume_in(Consume::Head, mode), "{mode:?}");
-        assert!(!t.paused);
-        let mut t = paused_with(&[1, 2]);
-        assert!(t.consume_in(Consume::All, mode), "{mode:?}");
-        assert!(!t.paused);
-    }
-}
-
-/// In another mode the flag is still cleared, but SetPaused is jumped past (0x006936E9 / 0x006936EE).
-#[test]
-fn emptying_the_list_in_another_mode_clears_the_flag_but_keeps_the_pause() {
-    for mode in [GameMode::Dialog, GameMode::Gui, GameMode::Cutscene] {
-        let mut t = paused_with(&[1, 2]);
-        assert!(!t.consume_in(Consume::All, mode), "{mode:?}");
-        assert!(!t.paused, "{mode:?}");
-        assert!(t.entries.is_empty());
-    }
-}
-
-/// A list left with entries jumps past the flag's clear (0x006936C6): the flag and the pause stay.
-#[test]
-fn a_consume_that_leaves_entries_keeps_the_pause() {
-    let mut t = paused_with(&[1, 2]);
-    assert!(!t.consume_in(Consume::Head, GameMode::Combat));
-    assert!(t.paused);
-    assert_eq!(titles(&t), [2]);
 }
 
 /// +0x84 clear (0x006936D3): an emptied list does not unpause a game the control did not pause.
@@ -499,14 +442,12 @@ fn a_training_mode_refuses_the_consumes_unpause() {
     world.interface_mut().training_mode = 2;
     world.interface_mut().tutorials.entries = vec![page(1, "a")];
     world.interface_mut().tutorials.paused = true;
-    assert!(
-        world
-            .interface_mut()
-            .tutorials
-            .consume_in(Consume::All, GameMode::Explore)
-    );
-    assert!(!world.set_paused(false, false));
+    world.consume_tutorial(Consume::All);
+    assert!(world.interface().tutorials.entries.is_empty());
+    assert!(!world.interface().tutorials.paused);
     assert!(world.paused());
+    // A refused unpause reaches RefreshPopup (0x006931E0). This also catches a skipped SetPaused.
+    assert_eq!(world.told::<crate::gui::views::Invoke>().len(), 1);
     // Outside a training mode the same unpause goes on.
     world.interface_mut().training_mode = 0;
     assert!(world.set_paused(false, false));

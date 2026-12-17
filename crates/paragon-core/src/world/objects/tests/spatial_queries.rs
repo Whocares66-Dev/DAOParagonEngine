@@ -146,13 +146,22 @@ fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
 /// `CCPlaceable::GetModelTopHeight` (0x0074CC80) for a type with no `Height`: the highest z of its model's box
 /// (`MMHBoundingBoxMin`/`Max`, the bounds `ObjectBlueprint::Instantiate` 0x00568590 gives the model object) placed where
 /// the placeable stands (`GetWorldBoundingBoxCorners` 0x00543010), less its z: a box 2 m tall stands 2 m over its place,
-/// turned on its side its 0.5 m half width.
+/// turned on its side its 0.5 m half width. The model is the one the placeable loads: its type's `ModelName`, but for a
+/// bag whose corpse decayed the body bag model of its creature's appearance (`InitBodyBagFromCreature` 0x007526F0 over
+/// `GetBodyBagModelName` 0x0074CB80), `PLC_BonePile_01_0` where apr_base names none, whatever the bag's type names.
 #[test]
 fn a_placeable_with_no_height_reaches_its_models_box_top() {
     struct Boxed;
     impl crate::world::game::Data for Boxed {
-        fn model_box(&self, _appearance: i32) -> Option<[Vec3; 2]> {
-            Some([Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 2.0)])
+        fn m2da_string(&self, table: i32, column: &str, _row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::placeable_types::ID && column == "ModelName").then(|| "crate".to_owned())
+        }
+        fn model_box(&self, model: &str) -> Option<[Vec3; 2]> {
+            match model {
+                "crate" => Some([Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 2.0)]),
+                crate::world::doors::BONE_PILE_MODEL => Some([Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 0.1)]),
+                _ => None,
+            }
         }
     }
     let (mut w, area) = crate::test_support::world();
@@ -162,4 +171,16 @@ fn a_placeable_with_no_height_reaches_its_models_box_top() {
     let on_its_side = crate::math::Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2);
     w.place_mut(crate_).unwrap().rotation = on_its_side;
     assert!((get_height(&w, &Boxed, crate_, true) - 0.5).abs() < 1e-5);
+    // A bag whose corpse decayed: its creature's corpse model, the bone pile, whatever its type names or the host built.
+    let bag = w.add(ObjectType::Placeable, "b", "b", area, Vec3::new(0.0, 0.0, 3.0));
+    let container = &mut w.placeable_mut(bag).unwrap().container;
+    container.is_body_bag = 0;
+    container.body_bag_appearance = 5;
+    assert!((get_height(&w, &Boxed, bag, false) - 0.1).abs() < 1e-6);
+    w.placeable_mut(bag).unwrap().container.is_body_bag = 1;
+    assert_eq!(
+        get_height(&w, &Boxed, bag, false),
+        0.0,
+        "a fresh body bag loads no model"
+    );
 }

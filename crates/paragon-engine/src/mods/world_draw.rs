@@ -519,10 +519,18 @@ mod tests {
         app.update();
         app.update();
 
+        let decal = app
+            .world_mut()
+            .query_filtered::<Entity, With<MeshMaterial3d<StandardMaterial>>>()
+            .single(app.world())
+            .expect("one pooled decal");
+        assert_eq!(app.world().get::<Visibility>(decal), Some(&Visibility::Visible));
+
         // Clear overlays: one transition frame hides the decal and sets active_count to 0.
         app.world_mut().resource_mut::<ModWorldDraw>().clear();
         app.update();
 
+        assert_eq!(app.world().get::<Visibility>(decal), Some(&Visibility::Hidden));
         let (tf_before, vis_before, mat_before) = {
             let c = app.world().resource::<DirtyCounts>();
             (c.transform, c.visibility, c.material)

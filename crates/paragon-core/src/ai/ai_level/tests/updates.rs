@@ -1,6 +1,6 @@
 use super::{ObjectType, Vec3, World, all_lists, hero_area, living_placeable};
 use crate::ai::ai_level::{
-    ai_level, chosen_ai_level, clear_ai_level, request_ai_level_update, set_current, store_ai_level, update_ai_level,
+    ai_level, clear_ai_level, request_ai_level_update, set_current, store_ai_level, update_ai_level,
     update_all_ai_levels, updated,
 };
 use crate::game::party::membership::ACTIVE;
@@ -159,7 +159,8 @@ fn adjust_ai_level_for_band_0x007c49b0() {
             w.model_state_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
         }
         set_band(&mut w, c, case.band);
-        assert_eq!(chosen_ai_level(&w, c), case.level, "{} {:?}", case.name, case.band);
+        update_ai_level(&mut w, c);
+        assert_eq!(ai_level(&w, c), case.level, "{} {:?}", case.name, case.band);
     }
 }
 
@@ -177,31 +178,23 @@ fn the_stored_level_changes_at_the_events() {
     assert_eq!(ai_level(&w, c), -1);
 }
 
-/// `CCPlaceable::UpdateAILevel` (0x0074D840): a dead placeable (`ForScript_IsDead` 0x00695300, health at or below
-/// 0; the JNZ at 0x0074D879) in the controlled creature's area is at level 0, not 1.
+/// CCPlaceable::UpdateAILevel (0x0074D840) checks activity before health. An active,
+/// dead placeable still takes turns on level 0. An inactive one leaves the lists.
 #[test]
-fn update_ai_level_0x0074d840_a_dead_placeable_in_the_controlled_area_is_at_0() {
-    let mut w = World::default();
-    let here = hero_area(&w);
-    let plate = living_placeable(&mut w, here);
-    w.placeable_mut(plate).unwrap().durability.health = 0;
-    crate::world::objects::placeables::update_ai_level(&mut w, plate);
-    assert_eq!(ai_level(&w, plate), 0);
-}
+fn update_ai_level_0x0074d840_distinguishes_dead_and_inactive_placeables() {
+    for (active, health, level) in [(true, 0, 0), (false, 1, -1), (false, 0, -1)] {
+        let (mut w, here) = crate::test_support::world();
+        let plate = living_placeable(&mut w, here);
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(ai_level(&w, plate), 1);
 
-/// `CCPlaceable::UpdateAILevel` (0x0074D840): an inactive placeable (IsActive false, 0x0074D86C) keeps the -1 set
-/// at 0x0074D847, alive and in the controlled creature's area though it is; `ForScript_SetAILevel` takes it off its
-/// level.
-#[test]
-fn update_ai_level_0x0074d840_an_inactive_placeable_is_at_minus_1() {
-    let mut w = World::default();
-    let here = hero_area(&w);
-    let plate = living_placeable(&mut w, here);
-    crate::world::objects::placeables::update_ai_level(&mut w, plate);
-    assert_eq!(ai_level(&w, plate), 1);
-    w.activity_mut(plate).unwrap().active = false;
-    crate::world::objects::placeables::update_ai_level(&mut w, plate);
-    assert_eq!(ai_level(&w, plate), -1);
+        w.activity_mut(plate).unwrap().active = active;
+        w.placeable_mut(plate).unwrap().durability.health = health;
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(ai_level(&w, plate), level, "active {active}, health {health}");
+        assert!(!w.slice().list(1).contains(&plate));
+        assert_eq!(w.slice().list(0).contains(&plate), active);
+    }
 }
 
 /// `CCPlaceable::UpdateAILevel` (0x0074D840) is a placeable's own: `GetPlaceableById` of the object's id must give
@@ -222,10 +215,10 @@ fn request_ai_level_update_0x00695170_a_creature_takes_its_chosen_level() {
     let mut w = World::default();
     let here = hero_area(&w);
     let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-    w.activity_mut(c).unwrap().ai_level.level = 3;
+    store_ai_level(&mut w, c, 3);
     request_ai_level_update(&mut w, c);
     assert_eq!(ai_level(&w, c), 1);
-    assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
+    assert!(w.slice().list(1).contains(&c));
 }
 
 /// `CCObject::RequestAILevelUpdate` (0x00695170) on a placeable runs `CCPlaceable::UpdateAILevel` 0x0074D840 (as

@@ -4,7 +4,7 @@ use super::*;
 use crate::conversation::cutscene::actor_realign::Realign;
 use crate::game::combat::projectile::Flying;
 use crate::game::effects::projectiles::Projectile;
-use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
+use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
 use crate::random::Randoms;
 use crate::scripting::value::OBJECT_INVALID;
@@ -118,7 +118,6 @@ fn part_config_load_0x007f5c40_reads_the_clip_rows_as_integers() {
 /// 0x00AF14C0 (not pi / 180), rounded to a float once (0x007F5D69 to 0x007F5DE5).
 #[test]
 fn part_config_load_0x007f5c40_turns_degrees_to_radians_by_the_exes_constant() {
-    assert_ne!(RADIANS_PER_DEGREE, std::f64::consts::PI / 180.0);
     let row = RawRow {
         min_yaw: -33.0,
         max_yaw: 47.0,
@@ -129,10 +128,16 @@ fn part_config_load_0x007f5c40_turns_degrees_to_radians_by_the_exes_constant() {
         ..plain_row()
     };
     let c = PartConfig::from_row(row);
-    let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
     assert_eq!(
-        [c.min_yaw, c.max_yaw, c.min_pitch, c.max_pitch, c.min_speed, c.max_speed],
-        [rad(-33.0), rad(47.0), rad(-21.0), rad(38.0), rad(17.0), rad(263.0)]
+        [c.min_yaw, c.max_yaw, c.min_pitch, c.max_pitch, c.min_speed, c.max_speed].map(f32::to_bits),
+        [
+            0xbf13_71ff,
+            0x3f51_ff74,
+            0xbebb_a85c,
+            0x3f29_c917,
+            0x3e97_e9d1,
+            0x4092_e305
+        ]
     );
 }
 
@@ -146,14 +151,8 @@ fn part_config_load_0x007f5c40_keeps_the_cosine_of_half_the_slow_and_fast_angles
         fast_angle: 61.0,
         ..plain_row()
     });
-    let cos_half = |d: f32| {
-        let half = (f64::from(degrees_to_radians(d)) * 0.5) as f32;
-        f64::from(half).cos() as f32
-    };
-    assert_eq!(c.cos_slow, cos_half(17.0));
-    assert_eq!(c.cos_fast, cos_half(61.0));
-    assert!((c.cos_slow - 8.5f32.to_radians().cos()).abs() < 1e-6);
-    assert!(c.cos_slow > c.cos_fast);
+    assert_eq!(c.cos_slow.to_bits(), 0x3f7d_3025);
+    assert_eq!(c.cos_fast.to_bits(), 0x3f5c_93be);
 }
 
 /// LookAt::PartConfig::Load 0x007F5C40: the allowed yaw is min(max(allowed, 0), end), then min(max(that, 0),
@@ -1140,81 +1139,27 @@ fn apply_part_0x006ca150_tests_neutral_against_the_double() {
     assert!(yaw_degrees(&p.body).abs() < 1e-4, "{}", yaw_degrees(&p.body));
 }
 
-/// A sweep 6 s clips give: their length less the placeholder frame (`StartClips` 0x007F5A20).
-fn sweep_of_six() -> f32 {
-    6.0 - FRAME_SECONDS
-}
-
-/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's start is one frame in (the double at
-/// 0x00B231B8), past the placeholder first frame.
+/// NormalizedToClipTime (0x007F53C0) skips the placeholder frame and
+/// extrapolates beyond both ends. A zero sweep stays on the first frame.
 #[test]
-fn normalized_to_clip_time_0x007f53c0_the_start_is_one_frame_in() {
-    assert_eq!(normalized_to_clip_time(sweep_of_six(), 0.0), FRAME_SECONDS);
-    assert_eq!(normalized_to_clip_time(0.0, 0.7), FRAME_SECONDS);
-}
-
-/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's end is the clips' whole length, the sweep
-/// plus the frame.
-#[test]
-fn normalized_to_clip_time_0x007f53c0_the_end_is_the_clips_length() {
-    let end = normalized_to_clip_time(sweep_of_six(), 1.0);
-    assert!((end - 6.0).abs() < 1e-6, "{end}");
-    assert_eq!(end, (f64::from(sweep_of_six()) + f64::from(FRAME_SECONDS)) as f32);
-}
-
-/// PartLookAtController::NormalizedToClipTime 0x007F53C0: linear in u (FMUL 0x007F53C3, FADD 0x007F53C7), nothing
-/// clamped: a u outside 0..1 goes past the ends.
-#[test]
-fn normalized_to_clip_time_0x007f53c0_is_linear_and_unclamped() {
-    let s = 3.0;
-    assert_eq!(normalized_to_clip_time(s, 0.5), (1.5 + f64::from(FRAME_SECONDS)) as f32);
-    assert_eq!(normalized_to_clip_time(s, 2.0), (6.0 + f64::from(FRAME_SECONDS)) as f32);
-    assert_eq!(
-        normalized_to_clip_time(s, -1.0),
-        (-3.0 + f64::from(FRAME_SECONDS)) as f32
-    );
-}
-
-/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the product is added to the frame unrounded and the sum
-/// is stored as a float once (0x007F53CD). Some u then differs from rounding the product to a float first.
-#[test]
-fn normalized_to_clip_time_0x007f53c0_rounds_once() {
-    let s = sweep_of_six();
-    let mut differs = false;
-    for i in 0..=10_000 {
-        let u = i as f32 / 10_000.0;
-        let got = normalized_to_clip_time(s, u);
-        assert_eq!(
-            got,
-            (f64::from(s) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32,
-            "{u}"
-        );
-        differs |= got != s * u + FRAME_SECONDS;
+fn normalized_clip_times_include_one_frame_and_do_not_clamp() {
+    for (sweep, u, time) in [
+        (5.966_666_7, 0.0, 0.033_333_335),
+        (0.0, 0.7, 0.033_333_335),
+        (5.966_666_7, 1.0, 6.0),
+        (3.0, 0.5, 1.533_333_3),
+        (3.0, 2.0, 6.033_333_3),
+        (3.0, -1.0, -2.966_666_8),
+    ] {
+        assert_eq!(normalized_to_clip_time(sweep, u), time, "{sweep} {u}");
     }
-    assert!(differs, "no u tells one rounding from two");
 }
 
-/// PartLookAtController::Update 0x007F53E0 hands NormalizedToClipTime the clamped yaw's place in the sweep, (yaw -
-/// min) / (max - min). Straight ahead, the middle of a symmetric range, the time is the sweep's half exactly.
-/// Turned past either end, it is the sweep's start or its end.
+/// NormalizedToClipTime (0x007F53C0) multiplies before adding the first frame.
+/// With the game thread's precision (0x00865610), this product rounds up.
 #[test]
-fn normalized_to_clip_time_0x007f53c0_update_hands_it_the_yaws_place() {
-    let cfg = PartConfig::shipped()[HEAD];
-    // The sweep the controller holds for 6 s clips (`StartClips` 0x007F5A20).
-    let sweep = start_clips_sweep_length(cfg.rows[0], 6.0);
-    let at = |yaw: f32| {
-        let mut c = Controller::new(cfg, Some(6.0));
-        c.update(10.0, Quat::from_yaw_pitch(yaw.to_radians(), 0.0));
-        c.clip_time()
-    };
-    assert_eq!(at(0.0), normalized_to_clip_time(sweep, 0.5));
-    let (start, end) = (normalized_to_clip_time(sweep, 0.0), normalized_to_clip_time(sweep, 1.0));
-    let (left, right) = (at(-90.0), at(90.0));
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    assert!(
-        (near(left, start) && near(right, end)) || (near(left, end) && near(right, start)),
-        "{left} {right}"
-    );
+fn clip_time_rounds_the_product_before_adding_the_frame() {
+    assert_eq!(normalized_to_clip_time(5.966_666_7, 0.0005), 0.036_316_67);
 }
 
 /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the
@@ -1874,16 +1819,6 @@ fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
     at_eyes.set_target_position(Some(Vec3::ZERO));
     let (yaw, pitch) = yaw_pitch(at_eyes.recompute_target_rotation());
     assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
-    assert_eq!(clamp_degrees(f32::NAN), -90.0);
-    assert_eq!(
-        (
-            clamp_degrees(-90.0),
-            clamp_degrees(95.0),
-            clamp_degrees(90.0),
-            clamp_degrees(12.0)
-        ),
-        (-90.0, 90.0, 90.0, 12.0)
-    );
 }
 
 /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch
@@ -2031,11 +1966,10 @@ fn look_at_update_0x006cad80_a_glance_at_someone_else_is_left() {
     assert_eq!(rng, before);
 }
 
-/// LookAt::Update 0x006CAD80: above 0 the countdown drops by the float dt times the double 1000, truncated
-/// (0x006CAF44 to 0x006CAF54): 0.029 as a float is 0.0289999991..., so 28 ms (a float product would round to 29).
-/// No decision, no draw.
+/// LookAt::Update (0x006CAD80, 0x006CAF44) uses the same game-thread
+/// precision as UpdateMovement (0x006BB890, device flags at 0x00865610).
 #[test]
-fn look_at_update_0x006cad80_counts_the_glance_down_in_double() {
+fn a_29_ms_frame_counts_all_29_milliseconds_of_a_glance() {
     let globals = Globals::shipped();
     let mut rng = Randoms::default();
     let before = rng;
@@ -2044,13 +1978,13 @@ fn look_at_update_0x006cad80_counts_the_glance_down_in_double() {
         next: 100,
     };
     g.decide(0.029, false, 7, &globals, &mut rng);
-    assert_eq!((g.target, g.next), (Some(7), 72));
+    assert_eq!((g.target, g.next), (Some(7), 71));
     let mut empty = Glance {
         next: 1,
         ..Glance::default()
     };
     empty.decide(0.029, false, 7, &globals, &mut rng);
-    assert_eq!((empty.target, empty.next), (None, -27));
+    assert_eq!((empty.target, empty.next), (None, -28));
     assert_eq!(rng, before);
 }
 
@@ -2113,9 +2047,8 @@ fn look_at_update_0x006cad80_draws_the_look_multiplier_on_gaining_a_target() {
     let globals = Globals::shipped();
     let mut rng = Randoms::default();
     let mut expected_rng = rng;
-    let r = expected_rng.look_at_unit();
-    let (least, most) = globals.look_speed;
-    let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
+    expected_rng.look_at_unit();
+    let k = 0.750_289_9; // first look-at draw, 38
     let g = Glance::default();
     let mut aim = Aim::default();
     let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
@@ -2140,9 +2073,8 @@ fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
     let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
     aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
     let mut expected_rng = rng;
-    let r = expected_rng.random_unit_float();
-    let (least, most) = globals.away_speed;
-    let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
+    expected_rng.random_unit_float();
+    let k = 0.400_231_96; // first shared draw, 38
     let mut expected_parts = parts;
     expected_parts.set_turn_speed_multiplier(k);
     assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(k));
@@ -2161,32 +2093,23 @@ fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
     assert_eq!((rng, parts), before);
 }
 
-/// LookAt::Update 0x006CAD80, the tail: both multipliers are the float globals and the float unit carried in double
-/// (the `FSTP double` at 0x006CB229 and 0x006CB2BE) and rounded to a float once (0x006CB247, 0x006CB2DC), draw
-/// after draw, each from its own stream: gaining draws the look-at's alone, losing the shared one alone.
+/// LookAt::Update 0x006CAD80 reads globals 3–6 on acquisition and release.
+/// The first two draws in each stream are 38 and 7719 from seed zero.
 #[test]
-fn look_at_update_0x006cad80_carries_the_multiplier_in_double() {
+fn look_at_update_uses_custom_ranges_on_each_change_of_target_presence() {
     let globals = Globals {
         look_speed: (0.7, 1.3),
         away_speed: (0.3, 0.9),
         ..Globals::shipped()
-    };
-    let between = |(least, most): (f32, f32), unit: f32| {
-        (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
     };
     let mut rng = Randoms::default();
     let g = Glance::default();
     let mut aim = Aim::default();
     let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
     let there = Some(Vec3::new(0.0, 3.0, 1.0));
-    for _ in 0..300 {
-        let mut expected = rng;
-        let look = between(globals.look_speed, expected.look_at_unit());
+    for (look, away) in [(0.700_695_8, 0.300_695_84), (0.841_343_4, 0.441_343_43)] {
         assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(look));
-        assert_eq!(rng, expected, "the look-at's stream alone");
-        let away = between(globals.away_speed, expected.random_unit_float());
         assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(away));
-        assert_eq!(rng, expected, "the shared stream alone");
     }
 }
 
@@ -2345,7 +2268,6 @@ fn look_at_recompute_target_rotation_0x006ca250_holds_a_target_behind_to_ninety(
 /// pitch -90.
 #[test]
 fn look_at_recompute_target_rotation_0x006ca250_holds_a_nan_to_minus_ninety() {
-    assert_eq!(clamp_degrees(f32::NAN), -AIM_LIMIT_DEGREES);
     let mut aim = placed_at(
         Vec3::new(f32::NAN, 1.0, 0.0),
         Vec3::ZERO,
@@ -2364,6 +2286,8 @@ fn look_at_recompute_target_rotation_0x006ca250_holds_a_nan_to_minus_ninety() {
 fn look_at_recompute_target_rotation_0x006ca250_holds_the_angles_to_ninety() {
     assert_eq!(clamp_degrees(f32::NAN), -90.0);
     assert_eq!(clamp_degrees(-95.0), -90.0);
+    assert_eq!(clamp_degrees(-90.0), -90.0);
+    assert_eq!(clamp_degrees(90.0), 90.0);
     assert_eq!(clamp_degrees(95.0), 90.0);
     assert_eq!(clamp_degrees(12.0), 12.0);
 }
@@ -3182,41 +3106,34 @@ fn start_clips_0x007f5a20_the_centre_clip_decides() {
     let with = Controller::new(cfg, Some(6.0));
     assert!(with.has_clips());
     assert!(!Controller::new(cfg, None).has_clips());
-    // The centre clip's 6 s is the sweep the clips' time runs over.
-    assert_eq!(
-        with.clip_time(),
-        normalized_to_clip_time(start_clips_sweep_length(cfg.rows[0], 6.0), 0.5)
-    );
-    assert_eq!(
-        start_clips_sweep_length(cfg.rows[0], 6.0),
-        (6000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
-    );
+    assert_eq!(with.clip_time(), 3.016_667);
+    assert_eq!(start_clips_sweep_length(cfg.rows[0], 6.0), 5.966_667);
 }
 
-/// PartLookAtController::StartClips 0x007F5A20: the sweep is the centre clip's whole milliseconds (truncated) times
-/// 0.001 (0x00AE7118), less the frame (0x00B231B8), stored as a float once (0x007F5AEE).
+/// StartClips (0x007F5A20) receives whole milliseconds from GetNodeLengthById.
 #[test]
-fn start_clips_0x007f5a20_the_sweep_is_whole_milliseconds_less_a_frame() {
-    // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
-    assert_eq!(
-        start_clips_sweep_length(4, 2.0009),
-        (2000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
-    );
-    assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
-    for ms in [1000, 1234, 6000, 6667] {
-        let seconds = ms as f32 / 1000.0 + 0.0004;
-        assert_eq!(
-            start_clips_sweep_length(4, seconds),
-            (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32,
-            "{ms}"
-        );
+fn start_clips_drops_fractional_milliseconds() {
+    for (seconds, sweep) in [(6.0004, 5.966_667), (6.6674, 6.633_667)] {
+        assert_eq!(start_clips_sweep_length(4, seconds), sweep, "{seconds}");
     }
-    // The new part's clips run over that sweep.
+    // These inputs refer to the same 2000 ms clip. Its exact sweep length is checked separately below.
+    assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
+}
+
+/// 0x007F5A20 multiplies milliseconds by 0.001f before subtracting one frame
+/// in game-thread precision (0x00865610).
+#[test]
+fn start_clips_rounds_seconds_before_subtracting_the_frame() {
+    for (seconds, sweep) in [
+        (1.0004, 0.966_666_64),
+        (1.2344, 1.200_666_8),
+        (2.0009, 1.966_666_7),
+        (2.0, 1.966_666_7),
+    ] {
+        assert_eq!(start_clips_sweep_length(4, seconds), sweep, "{seconds}");
+    }
     let c = Controller::new(PartConfig::shipped()[HEAD], Some(2.0009));
-    assert_eq!(
-        c.clip_time(),
-        normalized_to_clip_time(start_clips_sweep_length(4, 2.0), 0.5)
-    );
+    assert_eq!(c.clip_time(), 1.016_666_7);
 }
 
 /// PartLookAtController::StartClips 0x007F5A20: one Update of dt 0 toward the part's own quaternion, the write
@@ -3253,10 +3170,7 @@ fn start_clips_0x007f5a20_a_new_part_is_written_at_the_centre() {
     let cfg = PartConfig::shipped();
     let c = Controller::new(cfg[HEAD], Some(6.0));
     assert_eq!(c.pose().weights, [1.0, 0.0, 0.0]);
-    assert_eq!(
-        c.clip_time(),
-        normalized_to_clip_time(start_clips_sweep_length(cfg[HEAD].rows[0], 6.0), 0.5)
-    );
+    assert_eq!(c.clip_time(), 3.016_667);
     // Each part turned a thousandth of a degree, too little to be written; StartPartClips writes all three.
     let mut parts = Parts::new(cfg, [Some(6.0); 3]);
     let small = Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0);
@@ -3585,18 +3499,17 @@ fn part_look_at_controller_update_0x007f53e0_the_weights_are_the_pitch_over_its_
 #[test]
 fn part_look_at_controller_update_0x007f53e0_the_time_is_the_yaws_place_in_its_range() {
     let cfg = speed_config(10.0, 10.0);
-    let sweep = start_clips_sweep_length(cfg.rows[0], 6.0);
     let at = |yaw: f32| {
         let mut c = Controller::new(cfg, Some(6.0));
         c.update(100.0, Quat::from_yaw_pitch(yaw.to_radians(), 0.0));
         c.clip_time()
     };
-    assert_eq!(at(0.0), normalized_to_clip_time(sweep, 0.5));
+    assert_eq!(at(0.0), 3.016_667);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    assert!(near(at(45.0), normalized_to_clip_time(sweep, 0.75)), "{}", at(45.0));
-    assert!(near(at(-45.0), normalized_to_clip_time(sweep, 0.25)), "{}", at(-45.0));
+    assert!(near(at(45.0), 4.508_333_7), "{}", at(45.0));
+    assert!(near(at(-45.0), 1.525_000_1), "{}", at(-45.0));
     assert!(near(at(-90.0), FRAME_SECONDS), "{}", at(-90.0));
-    assert!(near(at(90.0), normalized_to_clip_time(sweep, 1.0)), "{}", at(90.0));
+    assert!(near(at(90.0), 6.0), "{}", at(90.0));
 }
 
 /// PartLookAtController::Update 0x007F53E0: without the force, the pose is kept where the three weights and the

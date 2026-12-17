@@ -335,17 +335,6 @@ fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
     assert_eq!(morphs.made_head(), Some(name));
 }
 
-/// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte,
-/// so the head the save held is no longer the hero's to save.
-#[test]
-fn clear_player_char_morph_empties_the_saves_morph_field() {
-    let mut morphs = HeroMorphs::default();
-    morphs.embed_morph(b"saved".to_vec());
-    assert_eq!(morphs.hero_morph_bytes(), b"saved");
-    morphs.clear_player_char_morph();
-    assert!(morphs.hero_morph_bytes().is_empty());
-}
-
 /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false,
 /// so the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
 #[test]

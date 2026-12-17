@@ -98,98 +98,54 @@ fn store(items: Vec<ItemView>) -> Tree {
     }
 }
 
-/// `FilteredGroupedItemView::GetEntry` (0x007F85C0): an index below the count gives the entry at that index of the
-/// list as built and sorted (base +0x64 + index * 0x88, 0x007F85E9): every index reads its own entry's item and
-/// size.
+/// Refresh 0x007FB570 walks newest first and folds equal stacking groups into their
+/// newest entry. GetEntry 0x007F85C0 and GetEntryCount 0x007F89C0 expose those entries.
 #[test]
-fn get_entry_0x007f85c0_an_index_below_the_count_gives_that_entry() {
-    let tree = store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]);
-    let built = &tree.store.as_ref().unwrap().items;
-    assert_eq!(built.len(), 3);
-    for (n, entry) in built.iter().enumerate() {
-        assert_eq!(
-            tree.get(&format!("GUIStore.StoreView.{n}.Item.ID")),
-            Some(entry.id.to_string())
-        );
-        assert_eq!(
-            tree.get(&format!("GUIStore.StoreView.{n}.GroupSize")),
-            Some(entry.group_size.to_string())
-        );
+fn store_indices_read_grouped_entries_in_order_and_stop_at_the_count() {
+    for (tree, expected) in [
+        (
+            store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]),
+            &[("14", "1"), ("13", "2"), ("11", "1")][..],
+        ),
+        (store(vec![stacked(11, 0), stacked(12, 0)]), &[("12", "1"), ("11", "1")]),
+        (store(Vec::new()), &[]),
+        (Tree::default(), &[]),
+    ] {
+        assert_eq!(tree.count("GUIStore.StoreView"), expected.len());
+        for (n, &(id, size)) in expected.iter().enumerate() {
+            let path = format!("GUIStore.StoreView.{n}");
+            assert_eq!(tree.get(&format!("{path}.Item.ID")).as_deref(), Some(id), "{path}");
+            assert_eq!(tree.get(&format!("{path}.GroupSize")).as_deref(), Some(size), "{path}");
+        }
+        for n in [expected.len() as i32, 7, -1] {
+            assert_eq!(tree.get(&format!("GUIStore.StoreView.{n}.Item.ID")), None);
+            assert_eq!(tree.get(&format!("GUIStore.StoreView.{n}.GroupSize")), None);
+        }
     }
-    let sizes: Vec<_> = (0..3)
-        .map(|n| tree.get(&format!("GUIStore.StoreView.{n}.GroupSize")).unwrap())
-        .collect();
-    assert!(sizes.contains(&"2".to_string()));
 }
 
-/// `GetEntry` (0x007F85C0) compares the index unsigned to the count (JNC at 0x007F85E7), and `FindMember`
-/// (0x00729AC0) answers the null attribute for an index at or past `GetEntryCount` before asking: no entry there.
+/// Both backpack views expose the same entry counts and GroupSize (Entry 0x007F8800).
 #[test]
-fn get_entry_0x007f85c0_an_index_at_or_past_the_count_gives_none() {
-    let tree = store(vec![stacked(11, 0), stacked(12, 0)]);
-    assert!(tree.get("GUIStore.StoreView.1.Item.ID").is_some());
-    assert_eq!(tree.get("GUIStore.StoreView.2.Item.ID"), None);
-    assert_eq!(tree.get("GUIStore.StoreView.2.GroupSize"), None);
-    assert_eq!(tree.get("GUIStore.StoreView.7.Item.ID"), None);
-    assert_eq!(tree.get("GUIStore.StoreView.-1.Item.ID"), None);
-}
-
-/// `GetEntry` (0x007F85C0): a list with no entries (no buffer, JZ at 0x007F85C9) gives no entry for any index.
-#[test]
-fn get_entry_0x007f85c0_an_empty_list_gives_none() {
-    let tree = store(Vec::new());
-    assert_eq!(tree.count("GUIStore.StoreView"), 0);
-    assert_eq!(tree.get("GUIStore.StoreView.0.Item.ID"), None);
-    assert_eq!(tree.get("GUIStore.StoreView.0.GroupSize"), None);
-    assert_eq!(Tree::default().get("GUIStore.StoreView.0.Item.ID"), None);
-}
-
-/// `FilteredGroupedItemView::GetEntryCount` (0x007F89C0): the count is the number of entries built, (end - begin)
-/// / 0x88, so items folded into one group count once.
-#[test]
-fn get_entry_count_0x007f89c0_counts_entries_not_items() {
-    let tree = store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]);
-    assert_eq!(tree.count("GUIStore.StoreView"), 3);
-    assert!(tree.get("GUIStore.StoreView.2.Item.ID").is_some());
-    assert_eq!(tree.get("GUIStore.StoreView.3.Item.ID"), None);
-    let tree = store(vec![stacked(11, 0), stacked(12, 0)]);
-    assert_eq!(tree.count("GUIStore.StoreView"), 2);
-    let tree = backpack(vec![stacked(1, 7), stacked(2, 7), stacked(3, 7), stacked(4, 0)]);
-    assert_eq!(tree.count("GUIInventory.PartyBackpackView"), 2);
-    assert_eq!(tree.count("GUIStore.PartyBackpackView"), 2);
-}
-
-/// `GetEntryCount` (0x007F89C0): a list with no buffer (begin null, JNZ at 0x007F89C5 not taken) counts 0.
-#[test]
-fn get_entry_count_0x007f89c0_a_list_without_a_buffer_counts_zero() {
-    assert_eq!(Tree::default().count("GUIStore.StoreView"), 0);
-    assert_eq!(store(Vec::new()).count("GUIStore.StoreView"), 0);
-    assert_eq!(backpack(Vec::new()).count("GUIInventory.PartyBackpackView"), 0);
-}
-
-/// `Entry::Entry` (0x007F8800) builds its `GroupSize` member (+0x68, 0x00403510) from the count `Refresh` passes:
-/// one for an item alone, one more for each item folded into its group.
-#[test]
-fn an_entrys_group_size_is_the_count_it_was_built_with() {
-    let tree = backpack(vec![stacked(1, 7), stacked(2, 7), stacked(3, 7), stacked(4, 0)]);
-    let sizes: Vec<_> = (0..tree.backpack_items.len())
-        .map(|n| {
-            let id = tree
-                .get(&format!("GUIInventory.PartyBackpackView.{n}.Item.ID"))
-                .unwrap();
-            let size = tree
-                .get(&format!("GUIInventory.PartyBackpackView.{n}.GroupSize"))
-                .unwrap();
-            (id, size)
-        })
-        .collect();
-    assert_eq!(sizes.len(), 2);
-    assert!(sizes.contains(&("4".into(), "1".into())));
-    assert!(sizes.contains(&("3".into(), "3".into())));
-    assert_eq!(
-        tree.get("GUIStore.PartyBackpackView.0.GroupSize"),
-        tree.get("GUIInventory.PartyBackpackView.0.GroupSize")
-    );
+fn backpack_views_count_groups_once_and_show_the_newest_item() {
+    for (tree, expected) in [
+        (
+            backpack(vec![stacked(1, 7), stacked(2, 7), stacked(3, 7), stacked(4, 0)]),
+            &[("4", "1"), ("3", "3")][..],
+        ),
+        (backpack(Vec::new()), &[]),
+    ] {
+        for root in ["GUIInventory.PartyBackpackView", "GUIStore.PartyBackpackView"] {
+            assert_eq!(tree.count(root), expected.len(), "{root}");
+            for (n, &(id, count)) in expected.iter().enumerate() {
+                assert_eq!(tree.get(&format!("{root}.{n}.Item.ID")).as_deref(), Some(id), "{root}");
+                assert_eq!(
+                    tree.get(&format!("{root}.{n}.GroupSize")).as_deref(),
+                    Some(count),
+                    "{root}"
+                );
+            }
+        }
+    }
 }
 
 /// `Entry::Entry` (0x007F8800) builds its `AbilityInstance` member (+0x78, 0x00498650) from the 0 stored at
@@ -262,20 +218,22 @@ fn equipment_is_locked_by_the_scripts_switch_and_not_by_combat() {
     assert_eq!(t.get("Party.Members.0.CanChangeEquipment").as_deref(), Some("0"));
 }
 
+/// GetValue 0x0051EC60 goes through TokenPath::SplitText, which retains the first nine
+/// nonempty segments (0x005C8070). Segment nine is ID, so the following suffix is ignored.
 #[test]
-fn popup_item_lookup_preserves_deep_paths_and_empty_segments() {
-    let mut item = stacked(20, 0);
-    for id in (11..20).rev() {
+fn popup_item_lookup_stops_at_nine_segments() {
+    let mut item = stacked(14, 0);
+    for id in (11..14).rev() {
         item = ItemView {
             runes: vec![Some(item)],
             ..stacked(id, 0)
         };
     }
     let mut tree = backpack(vec![item]);
-    tree.written.insert("GUIPopupLayer.ItemStack".into(), "11".into());
-    let path = format!("GUIPopupLayer.ItemStack{}.ID", ".RuneSlots.0".repeat(9));
-    assert_eq!(tree.get(&path).as_deref(), Some("20"));
-    assert_eq!(tree.get(&format!("{path}.")), None);
+    tree.set_value("GUIPopupLayer.ItemStack 11");
+    let path = "GUIPopupLayer.ItemStack.RuneSlots.0.RuneSlots.0.RuneSlots.0.ID";
+    assert_eq!(tree.get(path).as_deref(), Some("14"));
+    assert_eq!(tree.get(&format!("{path}.Extra")).as_deref(), Some("14"));
 }
 
 /// `ItemUtils.as` reads an item's properties, property powers and rune slots by asking `GetNumMembers` on
@@ -338,9 +296,6 @@ fn item_property_and_rune_slot_counts_resolve_across_all_item_paths() {
     assert_eq!(t.count("GUI.SelectedChar.Equipment.8.Properties"), 0);
     assert_eq!(t.count("GUIInventory.PartyBackpackView.9.Item.Properties"), 0);
     assert_eq!(t.count("Properties"), 0);
-    let written = "GUIInventory.PartyBackpackView.0.Item.Properties";
-    t.written.insert(written.into(), "7".into());
-    assert_eq!(t.count(written), 7);
 
     // Camp follower selected as outsider: both counts and Tree::item(id) find their equipped items.
     let mut camp = Tree::default();
@@ -353,4 +308,35 @@ fn item_property_and_rune_slot_counts_resolve_across_all_item_paths() {
     assert_eq!(camp.count("GUI.SelectedChar.Equipment.7.Properties"), 2);
     assert_eq!(camp.count("GUI.SelectedChar.Equipment.7.RuneSlots"), 2);
     assert_eq!(camp.item(42).map(|i| i.id), Some(42));
+}
+
+/// GetValue 0x0051EC60 returns the array's empty GetText. GetNumMembers 0x0051BE40
+/// reads the count separately (SmartData/Attribute.h, ECDynArray specialization).
+#[test]
+fn item_list_text_is_empty_even_for_nonempty_lists() {
+    let tree = backpack(vec![ItemView {
+        properties: vec![1004, 1005],
+        powers: vec![2, 3],
+        runes: vec![None, None],
+        ..stacked(1, 0)
+    }]);
+    for field in ["Properties", "PropertyPowers", "RuneSlots"] {
+        let path = format!("GUIInventory.PartyBackpackView.0.Item.{field}");
+        assert_eq!(tree.get(&path).as_deref(), Some(""), "{field}");
+    }
+}
+
+/// SetValue 0x0051BD40 calls the array's SetFromText. ArrayFromText 0x005E4B20
+/// resets an array of int attributes regardless of the text (SmartData/Attribute.h).
+#[test]
+fn writing_item_properties_clears_the_list() {
+    let mut tree = backpack(vec![ItemView {
+        properties: vec![1004, 1005],
+        ..stacked(1, 0)
+    }]);
+    let path = "GUIInventory.PartyBackpackView.0.Item.Properties";
+    assert_eq!(tree.count(path), 2);
+    tree.set_attribute(path, "7");
+    assert_eq!(tree.count(path), 0);
+    assert_eq!(tree.get(&format!("{path}.0")), None);
 }

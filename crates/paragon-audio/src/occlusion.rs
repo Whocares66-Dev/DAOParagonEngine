@@ -33,12 +33,12 @@ pub fn occludable_category(category: &str) -> bool {
     !matches!(category, "voconversation" | "vonarration")
 }
 
-/// `CCCreature::PlayMovementSoundInstance` (0x006AA940): the occludable byte (+0xBD) a footstep's or a foley's slot
+/// Part of `CCCreature::PlayMovementSoundInstance` (0x006AA940): the occludable byte (+0xBD) a footstep's or a foley's slot
 /// instance is given before it is stopped, resolved and started: set (0x006AA98C), and cleared where the creature is
 /// the controlled one (`IsControlled` 0x006A7D30, the party's controlled creature, 0x006AA99C). `Load` may clear it
 /// again for a voice category ([`occludable_category`]); nothing sets it back. The instance stays 3-D at the body's
 /// emitter either way: only the occlusion test (`TestOcclusion` 0x005B7220, [`occlusion_passes_gates`]) is refused.
-pub fn play_movement_sound_instance(controlled: bool, category: &str) -> bool {
+pub fn movement_instance_occludable(controlled: bool, category: &str) -> bool {
     !controlled && occludable_category(category)
 }
 
@@ -130,8 +130,6 @@ pub struct TestInputs {
     pub occlusion: f32,
     /// The length of the ray from the listener to the sound's position (0x005B7370).
     pub ray_length: f32,
-    /// The roll `rand() % 100` (0x005B7385).
-    pub roll: i32,
 }
 
 /// One sound's occlusion: the target the last test gave and the value applied (the instance's +0x24 and +0x2C).
@@ -173,8 +171,9 @@ impl OcclusionState {
     /// distance is not tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose
     /// occlusion is not 1.0, is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its
     /// start it is. A ray of no length (0.05 or less, or NaN, 0x005B7370) gives occlusion 0; else the roll against
-    /// `s_testPercent` (0x005B7385) lets the ray be cast or not.
-    pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
+    /// `s_testPercent` (0x005B7385) lets the ray be cast or not, `roll` the C runtime's `rand() % 100` (0x005B7378),
+    /// drawn only there, past every other gate.
+    pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs, roll: impl FnOnce() -> i32) -> Verdict {
         if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
             return Verdict::Return;
         }
@@ -184,7 +183,7 @@ impl OcclusionState {
         }
         if i.ray_length.is_nan() || f64::from(i.ray_length) <= f64::from(NEAR) {
             Verdict::Clear
-        } else if TEST_PERCENT < i.roll {
+        } else if TEST_PERCENT < roll() {
             Verdict::Return
         } else {
             Verdict::Query
@@ -246,21 +245,21 @@ mod clip_sound_tests {
     // PlayMovementSoundInstance 0x006AA940: +0xBD set at 0x006AA98C, cleared for the controlled creature at 0x006AA99C.
     #[test]
     fn a_movement_sound_is_occludable_unless_its_creature_is_the_controlled_one() {
-        assert!(play_movement_sound_instance(false, "footsteps"));
-        assert!(!play_movement_sound_instance(true, "footsteps"));
-        assert!(play_movement_sound_instance(false, "foley"));
-        assert!(!play_movement_sound_instance(true, "foley"));
+        assert!(movement_instance_occludable(false, "footsteps"));
+        assert!(!movement_instance_occludable(true, "footsteps"));
+        assert!(movement_instance_occludable(false, "foley"));
+        assert!(!movement_instance_occludable(true, "foley"));
     }
 
     // The flag is set before Resolve; Load (0x005BAB98) only clears it, for the conversation and narration voices.
     #[test]
     fn a_movement_sound_of_a_voice_category_is_not_occludable_even_uncontrolled() {
         for category in ["voconversation", "vonarration"] {
-            assert!(!play_movement_sound_instance(false, category), "{category}");
-            assert!(!play_movement_sound_instance(true, category), "{category}");
+            assert!(!movement_instance_occludable(false, category), "{category}");
+            assert!(!movement_instance_occludable(true, category), "{category}");
         }
         assert!(
-            play_movement_sound_instance(false, "voambient"),
+            movement_instance_occludable(false, "voambient"),
             "only those two are cleared"
         );
     }
@@ -384,7 +383,6 @@ mod occlusion_tests {
             audibility: 1.0,
             occlusion: 0.0,
             ray_length: 10.0,
-            roll: 0,
         }
     }
 
@@ -469,11 +467,11 @@ mod occlusion_tests {
     fn at_its_start_a_sound_beyond_1_25_times_its_max_distance_is_not_tested() {
         let mut s = OcclusionState::default();
         let far = given(|t| t.start_distance = 25.5);
-        assert_eq!(s.test_occlusion(true, &far), Verdict::Return);
+        assert_eq!(s.test_occlusion(true, &far, || 0), Verdict::Return);
         let edge = given(|t| t.start_distance = 25.0);
-        assert_eq!(s.test_occlusion(true, &edge), Verdict::Query);
+        assert_eq!(s.test_occlusion(true, &edge, || 0), Verdict::Query);
         // Later frames have no reach test (0x005B7261: not at the start goes on).
-        assert_eq!(s.test_occlusion(false, &far), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &far, || 0), Verdict::Query);
     }
 
     // 0x005B72F9, 0x005B7306 and 0x005B730A: an inaudible sound is not tested later unless fully occluded, and then it
@@ -484,11 +482,11 @@ mod occlusion_tests {
         s.store(0.4);
         let quiet = given(|t| t.audibility = 0.0);
         assert_eq!(
-            s.test_occlusion(true, &quiet),
+            s.test_occlusion(true, &quiet, || 0),
             Verdict::Query,
             "0x005B730A: at the start it goes on"
         );
-        assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
+        assert_eq!(s.test_occlusion(false, &quiet, || 0), Verdict::Return);
         // The snap flag is set, so the next test's answer lands at once.
         s.store(0.9);
         assert_eq!(s.applied(), 0.9);
@@ -497,15 +495,15 @@ mod occlusion_tests {
             occlusion: 1.0,
             ..quiet
         };
-        assert_eq!(s.test_occlusion(false, &shut), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &shut, || 0), Verdict::Query);
         // 0x005B72F9: an audible one is tested.
-        assert_eq!(s.test_occlusion(false, &inputs()), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &inputs(), || 0), Verdict::Query);
         // The stored target is not what is compared: a target of 1.0 with the applied value below it is still skipped.
         let mut t = OcclusionState::default();
         t.store(0.2);
         t.store(1.0);
         let gliding = given(|i| (i.audibility, i.occlusion) = (0.0, t.applied()));
-        assert_eq!(t.test_occlusion(false, &gliding), Verdict::Return);
+        assert_eq!(t.test_occlusion(false, &gliding, || 0), Verdict::Return);
     }
 
     // 0x005B7370 and 0x005B7385: a ray of 0.05 or less is occlusion 0 with no cast; else the roll against s_testPercent
@@ -514,14 +512,12 @@ mod occlusion_tests {
     fn a_ray_of_no_length_clears_and_the_roll_decides_the_cast() {
         let mut s = OcclusionState::default();
         let near = given(|t| t.ray_length = 0.05);
-        assert_eq!(s.test_occlusion(false, &near), Verdict::Clear);
+        assert_eq!(s.test_occlusion(false, &near, || 0), Verdict::Clear);
         let past = given(|t| t.ray_length = 0.051);
-        assert_eq!(s.test_occlusion(false, &past), Verdict::Query);
-        let rolled_99 = given(|t| t.roll = 99);
-        assert_eq!(s.test_occlusion(false, &rolled_99), Verdict::Query);
-        let over = given(|t| t.roll = 101);
+        assert_eq!(s.test_occlusion(false, &past, || 0), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &inputs(), || 99), Verdict::Query);
         assert_eq!(
-            s.test_occlusion(false, &over),
+            s.test_occlusion(false, &inputs(), || 101),
             Verdict::Return,
             "a roll above s_testPercent is not cast for"
         );
@@ -532,10 +528,9 @@ mod occlusion_tests {
     #[test]
     fn a_roll_equal_to_s_test_percent_is_cast_for_and_every_roll_is() {
         let mut s = OcclusionState::default();
-        let equal = given(|t| t.roll = TEST_PERCENT);
-        assert_eq!(s.test_occlusion(false, &equal), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &inputs(), || TEST_PERCENT), Verdict::Query);
         for roll in 0..ROLL_MODULUS {
-            assert_eq!(s.test_occlusion(false, &given(|t| t.roll = roll)), Verdict::Query);
+            assert_eq!(s.test_occlusion(false, &inputs(), || roll), Verdict::Query);
         }
     }
 
@@ -544,7 +539,7 @@ mod occlusion_tests {
     fn an_inaudible_skip_leaves_the_target_where_it_was() {
         let mut s = occlusion_at(0.2, 0.6);
         let quiet = given(|t| (t.audibility, t.occlusion) = (0.0, s.applied()));
-        assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
+        assert_eq!(s.test_occlusion(false, &quiet, || 0), Verdict::Return);
         s.smooth_occlusion(-1.0);
         assert_eq!(s.applied(), 0.6, "the target the last store gave is still the target");
     }
@@ -555,7 +550,7 @@ mod occlusion_tests {
     fn the_start_reach_test_returns_before_the_inaudible_test_and_sets_no_snap() {
         let mut s = occlusion_at(0.2, 0.2);
         let far_and_quiet = given(|t| (t.start_distance, t.audibility, t.occlusion) = (30.0, 0.0, 0.2));
-        assert_eq!(s.test_occlusion(true, &far_and_quiet), Verdict::Return);
+        assert_eq!(s.test_occlusion(true, &far_and_quiet, || 0), Verdict::Return);
         s.store(0.7);
         assert_eq!(s.applied(), 0.2, "no snap was set: the result only becomes the target");
     }
@@ -592,9 +587,9 @@ mod occlusion_tests {
         let at_start = s.take_start();
         assert!(!at_start, "every call of the walk after it");
         let far = given(|t| t.start_distance = 30.0);
-        assert_eq!(s.test_occlusion(at_start, &far), Verdict::Query);
+        assert_eq!(s.test_occlusion(at_start, &far, || 0), Verdict::Query);
         let quiet = given(|t| t.audibility = 0.0);
-        assert_eq!(s.test_occlusion(at_start, &quiet), Verdict::Return);
+        assert_eq!(s.test_occlusion(at_start, &quiet, || 0), Verdict::Return);
     }
 
     // SoundManager::Update 0x005BD9EC: an instance that is not playing has its snap byte (+0xC1) set, so the first test

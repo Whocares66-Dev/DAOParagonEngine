@@ -6,7 +6,7 @@ fn facing(yaw: f32) -> Vec3 {
     Vec3::new(-yaw.sin(), yaw.cos(), 0.0)
 }
 
-/// A ground normal sampled under a heading: flat ground is level, a rise ahead (the normal leaning back) noses up,
+/// UpdateTerrainTilt (0x006A7520) samples the ground under the heading. Flat ground is level, a rise ahead (the normal leaning back) noses up,
 /// and ground lower on the right (the normal leaning to +x of a creature heading +y) rolls positive.
 #[test]
 fn a_slope_pitches_ahead_and_rolls_to_the_right() {
@@ -16,13 +16,6 @@ fn a_slope_pitches_ahead_and_rolls_to_the_right() {
     assert!((p - 11.31).abs() < 0.1 && r.abs() < 1e-3, "{p} {r}");
     let (p, r) = sample(Vec3::new(0.2, 0.0, 1.0), Vec3::Y);
     assert!((r - 11.31).abs() < 0.1 && p.abs() < 1e-3, "{p} {r}");
-}
-
-#[test]
-fn the_slew_is_capped_by_its_distance() {
-    assert_eq!(step(0.0, 1.0, 720.0, 1.0, 1.0), 1.0);
-    assert!((step(0.0, 10.0, 180.0, 0.8, 0.01) - 1.44).abs() < 1e-4);
-    assert_eq!(weight(180.0), 720.0);
 }
 
 use crate::gui::GameMode;
@@ -103,7 +96,12 @@ fn precision_zero_takes_the_one_normal_at_the_creature() {
         height: 1.0,
         ..Params::default()
     };
-    assert_eq!(target(probe, p, at, facing(0.5), WIDE, 0), sample(normal, facing(0.5)));
+    let (pitch, roll) = target(probe, p, at, facing(0.5), WIDE, 0);
+    // The forward and right projections of the slope at 0.5 radians are -0.22346 and -0.00813.
+    assert!(
+        (pitch - 12.595_918).abs() < 1e-4 && (roll + 0.465_624).abs() < 1e-4,
+        "{pitch} {roll}"
+    );
     assert_eq!(*asked.borrow(), [at]);
 }
 
@@ -126,12 +124,16 @@ fn precision_one_averages_ahead_and_behind_and_a_miss_is_level() {
         if a == ahead { Some(na) } else { Some(nb) }
     };
     let (pitch, roll) = target(probe, p, at, Vec3::Y, WIDE, 1);
-    let (pa, ra) = sample(na, Vec3::Y);
-    let (pb, rb) = sample(nb, Vec3::Y);
-    assert!((pitch - (pa + pb) * 0.5).abs() < 1e-4 && (roll - (ra + rb) * 0.5).abs() < 1e-4);
-    assert_eq!(asked.borrow()[0], ahead);
-    assert_eq!(asked.borrow()[1], behind);
-    let ahead_missed = |a: Vec3| (a != ahead).then_some(nb);
+    // The slopes have angles atan(0.2) and atan(0.1) on perpendicular axes. Each contributes half.
+    assert!(
+        (pitch - 5.654_966).abs() < 1e-4 && (roll - 2.855_297).abs() < 1e-4,
+        "{pitch} {roll}"
+    );
+    assert_eq!(*asked.borrow(), [ahead, behind]);
+    let ahead_missed = |a: Vec3| {
+        assert_eq!(a, ahead, "0x006A7792 skips the rear probe on a front miss");
+        None
+    };
     assert_eq!(target(ahead_missed, p, at, Vec3::Y, WIDE, 1), (0.0, 0.0));
     let behind_missed = |a: Vec3| (a == ahead).then_some(na);
     assert_eq!(target(behind_missed, p, at, Vec3::Y, WIDE, 1), (0.0, 0.0));
@@ -184,11 +186,7 @@ fn the_probes_take_the_creatures_own_height_and_personal_space() {
     );
     let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
     w.model_state_mut(bare).unwrap().appearance = 99;
-    let r = crate::game::combat::attack::reach::APPEARANCE_RADIUS;
-    assert_eq!(
-        probes(&w, bare),
-        [Vec3::new(0.0, r, 2.0 + 1.8), Vec3::new(0.0, -r, 2.0 + 1.8)]
-    );
+    assert_eq!(probes(&w, bare), [Vec3::new(0.0, 0.6, 3.8), Vec3::new(0.0, -0.6, 3.8)]);
 }
 
 /// A precision other than 0 or 1 is level and probes nothing (0x006A76C4).
@@ -232,6 +230,7 @@ fn the_weights_follow_the_distance_from_the_tilt_now_unless_snapping() {
     let (pitch, _) = tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)).unwrap();
     assert!((pitch - 2.1).abs() < 1e-4, "{pitch}");
     // 180 or more from the tilt now: the full 720.
+    assert_eq!(weight(180.0), 720.0);
     tilt.mark_placement_dirty(false);
     let (pitch, roll) = tilt
         .update(GameMode::Explore, true, 1.0, 0.01, || (pitch + 200.0, -200.0))
@@ -267,6 +266,10 @@ fn the_target_is_clamped_to_the_limits_and_a_miss_is_level() {
     let (pitch, _) = target(steep, Params::default(), Vec3::ZERO, Vec3::Y, (16.0, 4.0), 0);
     assert_eq!(pitch, 16.0);
     let missed = |_: Vec3| None;
+    assert_eq!(
+        target(missed, Params::default(), Vec3::ZERO, Vec3::Y, (16.0, 4.0), 0),
+        (0.0, 0.0)
+    );
     assert_eq!(
         target(missed, Params::default(), Vec3::ZERO, Vec3::Y, (16.0, 4.0), 1),
         (0.0, 0.0)
@@ -363,14 +366,13 @@ fn cccreature_update_body_tilt_slews_by_weight_rate_and_time() {
 #[test]
 fn cccreature_update_body_tilt_picks_its_rate_by_the_movement_state() {
     for held in [false, true] {
-        assert_eq!(rate(STATE_RUNNING, held), RATE_RUNNING);
-        assert_eq!(rate(STATE_WALKING, held), RATE_WALKING);
+        assert_eq!(rate(2, held), 0.2);
+        assert_eq!(rate(1, held), 0.8);
         assert_eq!(rate(3, held), 1.0, "stopping");
         assert_eq!(rate(4, held), 1.0, "a standing turn");
     }
-    assert_eq!(rate(STATE_STANDING, true), RATE_ROOT_MOTION);
-    assert_eq!(rate(STATE_STANDING, false), 1.0);
-    assert_eq!((RATE_RUNNING, RATE_WALKING, RATE_ROOT_MOTION), (0.2, 0.8, 0.1));
+    assert_eq!(rate(0, true), 0.1);
+    assert_eq!(rate(0, false), 1.0);
 }
 
 /// UpdateBodyTilt 0x006A7AE0 calls UpdateTerrainTilt 0x006A7520 first (0x006A7AE6): a mark set before the update is
@@ -402,20 +404,31 @@ fn cccreature_update_body_tilt_snaps_both_axes_whatever_the_rate_and_time() {
 /// on it exactly, whatever the weight; one farther moves by the weight.
 #[test]
 fn cccreature_update_body_tilt_puts_an_axis_within_on_target_on_it() {
-    let target = 5.0 + ON_TARGET / 2.0;
+    let target = 5.0 + 0.5e-6;
     assert_eq!(step(5.0, target, 0.0, 1.0, 0.01), target);
     assert_eq!(step(5.0, 5.0, 0.0, 1.0, 0.01), 5.0);
-    assert_eq!(step(0.0, 4.0 * ON_TARGET, 0.0, 1.0, 0.01), 0.0, "no weight, no move");
+    assert_eq!(step(0.0, 4.0e-6, 0.0, 1.0, 0.01), 0.0, "no weight, no move");
 }
 
 /// UpdateBodyTilt 0x006A7AE0 (0x006A7BD6 to 0x006A7CA8): min(weight * rate * dt, distance) toward the target, down
 /// when it is below, never past it.
 #[test]
 fn cccreature_update_body_tilt_slews_down_and_up_without_passing() {
-    assert!((step(10.0, 0.0, 180.0, 1.0, 0.01) - 8.2).abs() < 1e-4);
-    assert!((step(-10.0, 0.0, 180.0, 1.0, 0.01) + 8.2).abs() < 1e-4);
-    assert_eq!(step(10.0, 9.0, 720.0, 1.0, 1.0), 9.0);
-    assert_eq!(step(-10.0, -9.0, 720.0, 1.0, 1.0), -9.0);
+    for (from, to, weight, rate, dt, expected) in [
+        (10.0, 0.0, 180.0, 1.0, 0.01, 8.2),
+        (-10.0, 0.0, 180.0, 1.0, 0.01, -8.2),
+        (0.0, 10.0, 180.0, 0.8, 0.01, 1.44),
+        (10.0, 9.0, 720.0, 1.0, 1.0, 9.0),
+        (-10.0, -9.0, 720.0, 1.0, 1.0, -9.0),
+        (0.0, 1.0, 720.0, 1.0, 1.0, 1.0),
+    ] {
+        let actual = step(from, to, weight, rate, dt);
+        if expected == to {
+            assert_eq!(actual, to, "from {from}");
+        } else {
+            assert!((actual - expected).abs() < 1e-4, "{from} to {to}: {actual}");
+        }
+    }
 }
 
 /// UpdateBodyTilt 0x006A7AE0: the pitch slews by its weight (+0xB38), the roll by its own (+0xB3C): a near pitch
@@ -429,7 +442,7 @@ fn cccreature_update_body_tilt_slews_each_axis_by_its_own_weight() {
         .unwrap();
     assert_eq!(pitch, 1.0);
     // weight(100) = 180 * 80 / 180 + 720 * 100 / 180 = 480 degrees a second.
-    assert!((roll - weight(100.0) * 0.01).abs() < 1e-4, "{roll}");
+    assert!((roll - 4.8).abs() < 1e-4, "{roll}");
     assert!((weight(100.0) - 480.0).abs() < 1e-3);
 }
 
@@ -449,72 +462,33 @@ fn cccreature_update_body_tilt_leaves_the_model_when_nothing_moves() {
     assert_eq!(level.update(GameMode::Explore, true, 1.0, 0.01, || (0.0, 0.0)), None);
 }
 
-/// CCCreature::OnOrientationChanged 0x006A0190 (MarkPlacementDirty(0) at 0x006A019C): a new facing marks the tilt
-/// with no snap, so the next full update takes a new target and slews to it, a built creature's pending snap
-/// replaced by the slew.
+/// MarkPlacementDirty (0x0069EE60) always sets the mark and overwrites the snap flag, even after
+/// BuildModel (0x006BE1E1). OnOrientationChanged (0x006A019C) marks without snapping.
 #[test]
-fn cccreature_on_orientation_changed_marks_the_tilt_to_slew() {
-    let asked = Cell::new(0);
-    let target = |to: (f32, f32)| {
-        let asked = &asked;
-        move || {
-            asked.set(asked.get() + 1);
-            to
+fn the_last_placement_mark_decides_whether_to_snap_and_is_consumed_once() {
+    for (mut tilt, first) in [
+        (Tilt::default(), None),
+        (Tilt::default(), Some(false)),
+        (Tilt::default(), Some(true)),
+        (Tilt::built(), None),
+    ] {
+        if let Some(snap) = first {
+            tilt.mark_placement_dirty(snap);
         }
-    };
-    let mut tilt = Tilt::default();
-    tilt.mark_placement_dirty(false);
-    let (pitch, _) = tilt
-        .update(GameMode::Explore, true, 1.0, 0.01, target((10.0, 0.0)))
-        .unwrap();
-    assert_eq!(asked.get(), 1);
-    assert!(pitch > 0.0 && pitch < 10.0, "{pitch}");
-
-    let mut tilt = Tilt::built();
-    tilt.mark_placement_dirty(false);
-    let (pitch, _) = tilt
-        .update(GameMode::Explore, true, 1.0, 0.01, target((10.0, 0.0)))
-        .unwrap();
-    assert_eq!(asked.get(), 2);
-    assert!(pitch < 10.0, "the snap is replaced by the slew: {pitch}");
-}
-
-/// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE64): the mark is set whichever the argument, and marking a
-/// creature already marked leaves it marked, so the next full update takes a target once.
-#[test]
-fn cccreature_mark_placement_dirty_sets_the_mark_whatever_the_argument() {
-    for at_once in [false, true] {
-        let asked = Cell::new(0);
-        let target = || {
-            asked.set(asked.get() + 1);
-            (5.0, 0.0)
-        };
-        let mut tilt = Tilt::default();
-        tilt.mark_placement_dirty(at_once);
-        tilt.mark_placement_dirty(at_once);
-        tilt.update(GameMode::Explore, true, 1.0, 0.01, target);
-        tilt.update(GameMode::Explore, true, 1.0, 0.01, target);
-        assert_eq!(asked.get(), 1, "at_once {at_once}");
+        for last in [false, true] {
+            let mut marked = tilt;
+            marked.mark_placement_dirty(last);
+            let (pitch, roll) = marked
+                .update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0))
+                .unwrap();
+            if last {
+                assert_eq!((pitch, roll), (10.0, 0.0));
+            } else {
+                assert!((pitch - 2.1).abs() < 1e-4, "{pitch}");
+            }
+            marked.update(GameMode::Explore, true, 1.0, 0.01, || panic!("mark already consumed"));
+        }
     }
-}
-
-/// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE6B): the snap flag is written with the argument every time,
-/// so the last mark decides: true then false slews, false then true snaps.
-#[test]
-fn cccreature_mark_placement_dirty_rewrites_the_snap_flag_both_ways() {
-    let mut tilt = Tilt::default();
-    tilt.mark_placement_dirty(true);
-    tilt.mark_placement_dirty(false);
-    let (pitch, _) = tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)).unwrap();
-    assert!(pitch < 10.0, "{pitch}");
-
-    let mut tilt = Tilt::default();
-    tilt.mark_placement_dirty(false);
-    tilt.mark_placement_dirty(true);
-    assert_eq!(
-        tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)),
-        Some((10.0, 0.0))
-    );
 
     // A snap left by BuildModel is cleared by the next mark without one.
     let mut tilt = Tilt::built();

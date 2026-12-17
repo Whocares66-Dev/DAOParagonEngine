@@ -8,7 +8,7 @@ use crate::vector::ToCore;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::event::{self as sound_event, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, Repeat};
+use paragon_core::audio::event::{MODE_HEAD_RELATIVE, Repeat};
 use paragon_core::audio::event_properties::EventProperties;
 use paragon_core::audio::sound_object::InWorldOrder;
 use paragon_core::audio::sound_object_pannable::{Pannable, audio_volume_radius};
@@ -276,47 +276,37 @@ pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener
     for v in o.voices.drain(..) {
         mixer.stop_event(v, true);
     }
-    let range = o.range(event);
     let at = o.heard;
     let d = at.distance(listener.at);
-    let max = sound_event::max_distance(event.event().mode, range);
     o.voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
         let (wave, _, file) = &part.entries[i];
         // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
-        let custom_rolloff = event.event().mode & MODE_CUSTOM_ROLLOFF != 0;
         let mut props = EventProperties {
-            volume: 1.0,
             pitch: part.pitch,
-            fade_in_ms: event.event().fade_in_ms as i32,
-            fade_out_ms: event.event().fade_out_ms as i32,
-            min_distance: event.event().min_distance,
-            max_distance: event.effective_max_distance(),
-            cone_inside: event.event().cone_inside,
-            cone_outside: event.event().cone_outside,
-            cone_outside_volume: event.event().cone_outside_volume,
-            custom_rolloff,
+            ..event.properties()
         };
         props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
         let gain = part.gain * props.volume;
         let pitch = props.pitch;
-        let fade_in = props.fade_in_ms as f32 / 1000.0;
+        let fade_in = props.fade_in_ms.max(0) as f32 / 1000.0;
         let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
         spec.pitch = pitch;
         spec.reverb_path = event.path().to_owned();
         spec.reverb_preset = o.reverb.clone();
         spec.category = event.event().category.to_ascii_lowercase();
-        spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
+        // The object's own fades replace the resolved ones as they are (0x007C23D0): no load minimum again.
+        spec.fade_out = props.fade_out_ms.max(0) as f32 / 1000.0;
         spec.looping = part.repeat == Repeat::Loop;
         spec.fade_in = fade_in;
         spec.spatial = Some(Spatial {
             at,
             // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
             min: props.min_distance_property(event.event().min_distance),
-            max,
+            max: props.max_distance,
             envelope: part.distance_envelope().cloned(),
             occludable: o.sound.occludable,
             scale: 1.0,
-            custom_rolloff,
+            custom_rolloff: props.custom_rolloff,
             relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             cone: Cone::new(
                 props.cone_inside,
@@ -336,7 +326,7 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
         spatial_gains,
         tests::{event_named, test_mixer},
     };
-    use paragon_core::audio::event::MODE_3D;
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
     use paragon_formats::fev;
     let mut mixer = test_mixer();
     let listener = Listener {
@@ -411,7 +401,7 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     // silent past its reach, the logarithmic one's is not.
     assert!(ambience.objects.iter().all(|o| !o.voices.is_empty()));
     let mut gains = vec![];
-    mixer.each_spatial(&Default::default(), |s, _, gain, _| {
+    mixer.each_spatial(&Default::default(), |s, _, gain| {
         let (l, r, _) = spatial_gains(&listener, s);
         gains.push((l + r) * gain);
     });

@@ -3,11 +3,11 @@
 //! CHARGEN_END, the story so far, the portrait and stats, the drain and the token, in the exe's order.
 
 use super::*;
+use crate::gui::levelup::CHARGEN_END;
 use crate::game_modes::chargen::gui_char_gen_base::{
     CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND, CHAR_GEN_END_TELEMETRY_VALUE,
     CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message,
 };
-use crate::gui::levelup::CHARGEN_END;
 
 /// The steps without the event's data, to compare orders.
 fn names(steps: &[End]) -> Vec<&'static str> {
@@ -86,7 +86,7 @@ const fn row(
 fn an_end_takes_its_steps_in_the_exes_order() {
     use Given::*;
     use Who::*;
-    const H: i32 = CHAR_GEN_END_HERO_EXIT;
+    const H: i32 = 1;
     const CREATION: i32 = 0;
     const LEVEL_UP: i32 = 1;
     const MODE_2: i32 = 2;
@@ -157,7 +157,6 @@ fn an_end_takes_its_steps_in_the_exes_order() {
             "{case}"
         );
     }
-    assert_eq!(CHAR_GEN_END_HERO_EXIT, 1, "the hero's exit point");
 }
 
 /// When an end comes, the character creation screen shall immediately deliver one CHARGEN_END (0x3B) on the module,

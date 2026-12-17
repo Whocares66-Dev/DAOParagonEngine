@@ -123,6 +123,20 @@ impl EventProperties {
         }
     }
 
+    /// The properties an instance holds once `CContent_FMOD::LoadEvent` (0x005C3390) and `SoundEventInstance::Resolve`
+    /// (0x005BA530) have run, before anything else changes them: the fade-out raised to at least
+    /// [`crate::event::MIN_FADE_OUT_MS`] by the load, and, for an instance `Resolve` registered under the max-playbacks
+    /// fix (`limited`), the fade-in raised for a 3-D event that is not head-relative
+    /// ([`crate::playback_limits::limited_fade_in_ms`], 0x005BAB36..0x005BAB5F). A sound object's own fields come after
+    /// ([`Self::apply_object_fields_to_event`]).
+    pub fn resolved(mut self, limited: bool, three_d: bool, relative: bool) -> Self {
+        self.fade_out_ms = crate::event::load_event_fade_out_ms(self.fade_out_ms.max(0) as u32) as i32;
+        if limited {
+            self.fade_in_ms = crate::playback_limits::limited_fade_in_ms(three_d, relative, self.fade_in_ms);
+        }
+        self
+    }
+
     /// The value `SetEventProperties` (0x005BEC30) leaves FMOD's 3D_MINDISTANCE (index 17) at: the new minimum where it
     /// is 0 or more (`FLDZ; FCOMP; TEST AH,0x41; JP` at 0x005BED1F..0x005BED2B skips only a negative one and NaN), else
     /// the event's own `original`, not written.

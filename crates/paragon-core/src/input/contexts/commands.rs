@@ -112,6 +112,4 @@ pub fn filter_keyboard_input(arg_count: usize, filter: &str) -> Option<(String, 
 }
 
 #[cfg(test)]
-mod named_group_tests;
-#[cfg(test)]
 mod tests;

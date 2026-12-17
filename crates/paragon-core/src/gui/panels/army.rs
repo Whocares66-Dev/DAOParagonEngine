@@ -120,7 +120,7 @@ pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
 mod tests {
     use super::*;
 
-    /// Each slot of the shown list is its action's ArmyInfo (its state, its count, -1 where none was set, and its
+    /// Each slot of the shown list is its action's ArmyInfo (0x006FCBD0, count -1 where none was set, and its
     /// Updated flag), and an empty slot the engine's empty one; the set and its flags are the control's.
     #[test]
     fn each_shown_slot_is_its_actions_info() {
@@ -137,11 +137,15 @@ mod tests {
         let shown = ArmySlot {
             id: 9,
             state: 1,
-            health: ARMY_INFO_DEFAULT_COUNT,
+            health: -1,
             updated: true,
             ..Default::default()
         };
-        assert_eq!(view.slots, [shown, empty()]);
+        let blank = ArmySlot {
+            health: -1,
+            ..Default::default()
+        };
+        assert_eq!(view.slots, [shown, blank]);
     }
 
     /// The movie's `NewActionSet` clears the new set's flag and a slot's `Updated` clears its action's flag, each write

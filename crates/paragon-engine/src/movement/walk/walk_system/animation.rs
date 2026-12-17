@@ -634,7 +634,6 @@ pub fn step_move_weights(
 mod tree_weight_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::ai::movement::WEIGHT_RATE;
 
     /// Fixture: a frame of the animation clock, 50 Hz.
     const FRAME: f32 = 0.02;
@@ -671,46 +670,29 @@ mod tree_weight_tests {
         (run, shares)
     }
 
-    /// `UpdateWeights` (0x00814340) steps the tree's tweens every frame by the creature's frame delta, the animation
-    /// clock's game step, whether or not the controller ran: the run fades in at 4 a second on a frame with no
-    /// controller, and the cycles are weighed by the stepped weights.
+    /// UpdateWeights (0x00814340) uses the animation step (0x0080E280) even without a controller update.
+    /// At four per second, the run gains 0.08 in a 50 Hz frame, 0.02 at quarter speed, and nothing while paused.
     #[test]
-    fn the_tree_steps_its_weights_by_the_animation_clock_without_the_controller() {
-        let (run, shares) = one_frame(FRAME);
-        assert!((run - WEIGHT_RATE * FRAME).abs() < 1e-6, "{run}");
-        assert_eq!(
-            shares,
-            vec![
-                (AnimationNodeIndex::new(WALK), 1.0 - run),
-                (AnimationNodeIndex::new(RUN), run),
-            ]
-        );
-    }
-
-    /// The game clock's step is 0 while the game is paused (`AnimationManager::Update` 0x0080E280 leaves +0x88 at 0):
-    /// the fade stands, and the cycles keep the weights they had.
-    #[test]
-    fn a_paused_game_holds_the_tree_weights() {
-        let (run, shares) = one_frame(0.0);
-        assert_eq!(run, 0.0);
-        assert_eq!(
-            shares,
-            vec![
-                (AnimationNodeIndex::new(WALK), 1.0),
-                (AnimationNodeIndex::new(RUN), 0.0),
-            ]
-        );
-    }
-
-    /// The time scale slows the animation clock's step in the frame it is set (0x0080E280: `min(now - last, 0.1) x
-    /// scale`), and the fade with it: at a quarter's scale the run fades in a quarter as far.
-    #[test]
-    fn the_time_scale_slows_the_tree_weights() {
-        /// Fixture: a deathblow's slow motion, a quarter of the speed.
-        const QUARTER: f32 = 0.25;
-        let (full, _) = one_frame(FRAME);
-        let (slowed, _) = one_frame(FRAME * QUARTER);
-        assert!((slowed - full * QUARTER).abs() < 1e-6, "{slowed} against {full}");
+    fn movement_weights_follow_the_animation_clock_without_controller_updates() {
+        let mut full = 0.0;
+        for (dt, expected) in [(FRAME, 0.08), (FRAME * 0.25, 0.02), (0.0, 0.0)] {
+            let (run, shares) = one_frame(dt);
+            assert!((run - expected).abs() < 1e-6, "dt={dt}: {run}");
+            if dt == FRAME {
+                full = run;
+            } else if dt == 0.0 {
+                assert_eq!(run, 0.0);
+            } else {
+                assert!((run - full * 0.25).abs() < 1e-6);
+            }
+            assert_eq!(
+                shares,
+                vec![
+                    (AnimationNodeIndex::new(WALK), 1.0 - run),
+                    (AnimationNodeIndex::new(RUN), run)
+                ]
+            );
+        }
     }
 
     #[test]

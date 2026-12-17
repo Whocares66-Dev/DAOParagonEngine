@@ -40,7 +40,6 @@ use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::turn::{Toward, Turning};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::commands::CommandData;
-use crate::game::commands::LOOPING;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::animation::Blend;
 use crate::game::commands::interact;
@@ -125,9 +124,6 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
             host.say(format!(
                 "{now:.2} s: object {object} completes its interaction, {status}"
             ));
-            if status != LOOPING {
-                host.play_pause(cx.game.world);
-            }
             if status == SUCCESSFUL {
                 Answer::Done
             } else {

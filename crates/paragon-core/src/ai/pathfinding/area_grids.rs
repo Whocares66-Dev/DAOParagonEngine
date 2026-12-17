@@ -265,28 +265,23 @@ mod tests {
         w.set_walk_grid(area, grid, Arc::new(NoTypes));
         let walker = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        let mut expected = *w.random();
-        let (first, second, third) = (
-            expected.away_goal_below(1000),
-            expected.away_goal_below(1000),
-            expected.away_goal_below(1000),
-        );
+        // ChooseAwayGoal (0x007A5450) draws 38, 7719, 21238 from the initial stream.
         let drawn = w.with_walk_grid_and_random(walker, |grid, random| (grid.is_some(), random.away_goal_below(1000)));
         assert_eq!(
             drawn,
-            (true, first),
+            (true, 38),
             "the walker's area's grid, and the streams' next draw"
         );
         let drawn =
             w.with_walk_grid_and_random(elsewhere, |grid, random| (grid.is_some(), random.away_goal_below(1000)));
         assert_eq!(
             drawn,
-            (false, second),
+            (false, 719),
             "no grid where the area has none, the streams still"
         );
         assert_eq!(
             w.random_mut().away_goal_below(1000),
-            third,
+            238,
             "the draws in the calls stay drawn"
         );
     }
@@ -300,7 +295,7 @@ mod tests {
         const CLEARANCE: f32 = 2.5;
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        assert_eq!(w.grid_clearance(area), NO_GRID_CLEARANCE, "no grid");
+        assert_eq!(w.grid_clearance(area), 1.0, "no grid");
         let grid = |columns| {
             WalkGrid::new(Grid {
                 columns,
@@ -313,7 +308,7 @@ mod tests {
             })
         };
         w.set_walk_grid(area, grid(0), Arc::new(NoTypes));
-        assert_eq!(w.grid_clearance(area), NO_GRID_CLEARANCE, "a grid of no columns");
+        assert_eq!(w.grid_clearance(area), 1.0, "a grid of no columns");
         w.set_walk_grid(area, grid(1), Arc::new(NoTypes));
         assert_eq!(w.grid_clearance(area), CLEARANCE);
     }

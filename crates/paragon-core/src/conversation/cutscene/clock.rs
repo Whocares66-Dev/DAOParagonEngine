@@ -273,28 +273,21 @@ mod tests {
 
     /// 0x007CF323, 0x007CF351: the first marker above the seconds, in order, is the target.
     #[test]
-    fn the_next_skip_marker_is_the_first_above_the_seconds() {
-        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
-        clock.acc = 1.0;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, FIRST_MARKER);
-        clock.acc = 3.0;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, SECOND_MARKER, "a marker passed is not a target");
-    }
-
-    /// 0x007CF323: strictly less-than, so a marker the seconds sit on is passed for the next.
-    #[test]
-    fn a_skip_marker_the_seconds_sit_on_is_passed() {
-        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
-        clock.acc = FIRST_MARKER;
-        assert!(clock.seek_to_next_skip_marker(&MARKERS));
-        assert_eq!(clock.jump_target, SECOND_MARKER);
-        clock.acc = SECOND_MARKER;
-        assert!(
-            !clock.seek_to_next_skip_marker(&MARKERS),
-            "the last marker reached leaves none"
-        );
+    fn seek_targets_the_first_marker_strictly_after_the_elapsed_seconds() {
+        for (seconds, expected) in [
+            (1.0, Some(FIRST_MARKER)),
+            (3.0, Some(SECOND_MARKER)),
+            (FIRST_MARKER, Some(SECOND_MARKER)),
+            (SECOND_MARKER, None),
+        ] {
+            let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+            clock.acc = seconds;
+            assert_eq!(
+                clock.seek_to_next_skip_marker(&MARKERS).then_some(clock.jump_target),
+                expected,
+                "{seconds}"
+            );
+        }
     }
 
     /// 0x007CF38C: with no marker above the seconds, or none at all, the answer is false and the target is not written.

@@ -1155,7 +1155,11 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
     body.controller.next = 1;
     let data: Option<&dyn crate::world::game::Data> = tables.then_some(&BOW_TABLES);
     step_with_tables(&mut w, &mut body, attacker, 0.0, data);
-    (body.paused_at_end, body.controller.path.is_empty())
+    let paused = crate::animation::play::pause_plays_told(&w);
+    (
+        paused.iter().filter(|&&o| o == attacker).count(),
+        body.controller.path.is_empty(),
+    )
 }
 
 /// An attack's end row: its name, a bow in hand, the tables given, how it ended, the pauses played, and whether the

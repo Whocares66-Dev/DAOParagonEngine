@@ -4,6 +4,7 @@
 //! plays it).
 
 use super::*;
+use crate::game_modes::chargen::Chargen;
 use crate::game_modes::chargen::gui_char_gen::{
     AppearanceAndSoundSetStep, CharGenStartStep, SelectAppearanceAndSoundSet, SelectNameStep,
     handle_message_char_gen_select_appearance_and_sound_set, handle_message_char_gen_select_name_message,
@@ -15,12 +16,20 @@ use crate::game_modes::chargen::gui_char_gen_base::{
 use crate::game_modes::chargen::gui_level_up::{
     level_up_handle_message_char_gen_select_levelup_class_message, level_up_handle_message_char_gen_start_message,
 };
-use crate::game_modes::chargen::{
-    CHARGEN_BACKGROUND, CHARGEN_CLASS, CHARGEN_GENDER, CHARGEN_NAME, CHARGEN_RACE, CHARGEN_SPECIALIZATION,
-    CHARGEN_START, CHARGEN_VOICE, Chargen,
-};
-use crate::gui::levelup::{CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_AUTOLEVEL};
 use crate::scripting::events::EventData;
+
+// script.ldf event numbers delivered to module_core. Keep these independent of the handlers.
+const CHARGEN_START: i32 = 44;
+const CHARGEN_RACE: i32 = 46;
+const CHARGEN_CLASS: i32 = 47;
+const CHARGEN_VOICE: i32 = 48;
+const CHARGEN_NAME: i32 = 49;
+const CHARGEN_ASSIGN_ATTRIBUTES: i32 = 50;
+const CHARGEN_ASSIGN_ABILITIES: i32 = 51;
+const CHARGEN_SPECIALIZATION: i32 = 52;
+const CHARGEN_GENDER: i32 = 54;
+const CHARGEN_BACKGROUND: i32 = 55;
+const CHARGEN_AUTOLEVEL: i32 = 56;
 
 /// Fixture: the module's id a handler that takes it is given.
 const MODULE: u32 = 9;

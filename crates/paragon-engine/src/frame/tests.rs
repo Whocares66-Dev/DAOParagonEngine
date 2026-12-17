@@ -229,44 +229,17 @@ fn a_paused_game_holds_the_fade() {
     assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
 }
 
-/// `FrameUpdate` (0x005D77C8 to 0x005D77D9): a fade value of 0 or more is stored as the world timer's speed
-/// (+0x54), 0 itself included (`TEST AH, 0x1`: only a value under 0 jumps the store).
+/// FrameUpdate (0x005D7560, 0x005D77C8..0x005D77F6) skips negative world speeds but always scales animation.
 #[test]
-fn a_scale_of_zero_or_more_is_the_worlds_speed() {
+fn frame_scale_controls_world_and_animation_clocks() {
     let mut scale = TimeScale::default();
     let mut time = Time::<Virtual>::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.25);
-    scale.set_time_scale(0.0, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.0);
-}
-
-/// `FrameUpdate` (0x005D77D1): a fade value under 0 jumps over the store, so the world timer keeps the speed it
-/// had.
-#[test]
-fn a_scale_under_zero_leaves_the_worlds_speed() {
-    let mut scale = TimeScale::default();
-    let mut time = Time::<Virtual>::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    scale.set_time_scale(-0.5, 0.0, None);
-    step(&mut scale, &mut time, 0.016);
-    assert_eq!(time.relative_speed(), 0.25);
-}
-
-/// `FrameUpdate` (0x005D77E0 to 0x005D77F6) hands the animation manager the fade's value after the sign test's two
-/// ways have joined: the clips' step of the frame is scaled by it whether it went to the world timer or not.
-#[test]
-fn the_animation_takes_the_scale_whatever_its_sign() {
-    let mut scale = TimeScale::default();
-    let mut time = Time::<Virtual>::default();
-    let animations = AnimationPause::default();
-    scale.set_time_scale(0.25, 0.0, None);
-    assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
-    scale.set_time_scale(-0.5, 0.0, None);
-    assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+    for (factor, speed, animation) in [(0.25, 0.25, 0.004), (-0.5, 0.25, -0.008), (0.0, 0.0, 0.0)] {
+        scale.set_time_scale(factor, 0.0, None);
+        let dt = step(&mut scale, &mut time, 0.016);
+        assert_eq!(time.relative_speed(), speed, "scale {factor}");
+        assert!((dt - animation).abs() < 1e-7, "scale {factor}: {dt}");
+    }
 }
 
 /// The world's clock as the app starts it and the machine's, which has been read once.

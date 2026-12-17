@@ -5,6 +5,11 @@ use super::*;
 use crate::game_modes::staging::{StageEntry, set_stage_by_tag};
 use crate::math::Quat;
 
+// SetStageByTag (0x007D2AA0) passes the bearing through ToAngle and FromAxisAngle.
+// The game's degree conversion leaves the two components slightly unequal.
+const WEST: [f32; 4] = [0.0, 0.0, f32::from_bits(0x3f35_04f4), f32::from_bits(0x3f35_04f2)];
+const EAST: [f32; 4] = [0.0, 0.0, -f32::from_bits(0x3f35_04f4), f32::from_bits(0x3f35_04f2)];
+
 /// An area's stage entry.
 fn entry(tag: &str, at: Vec3, facing: Vec3) -> StageEntry<'_> {
     StageEntry { tag, at, facing }
@@ -33,9 +38,9 @@ fn a_stage_at_the_speaker_stands_there_facing_the_leader() {
     #[rustfmt::skip]
     let cases = [
         Facing { case: "the leader along +y: no turn", leader: Vec3::new(1.0, 4.0, 0.0), turn: NO_TURN },
-        Facing { case: "the leader 2 m along -x: a quarter turn", leader: Vec3::new(-1.0, 1.0, 0.0), turn: exe_turn(1.0, 0.0) },
-        Facing { case: "the leader on the speaker: along +x", leader: speaker, turn: exe_turn(-1.0, 0.0) },
-        Facing { case: "the leader a hair along +y: along +x", leader: Vec3::new(1.0, 1.0005, 0.0), turn: exe_turn(-1.0, 0.0) },
+        Facing { case: "the leader 2 m along -x: a quarter turn", leader: Vec3::new(-1.0, 1.0, 0.0), turn: WEST },
+        Facing { case: "the leader on the speaker: along +x", leader: speaker, turn: EAST },
+        Facing { case: "the leader a hair along +y: along +x", leader: Vec3::new(1.0, 1.0005, 0.0), turn: EAST },
     ];
     for case in cases {
         let (at, turn) = set_stage_by_tag(CUT_STAGE, "st", true, &named, case.leader, Some(speaker)).expect(case.case);
@@ -69,10 +74,10 @@ fn a_named_stage_is_the_entry_of_its_name_nearest_the_leader_on_the_flat() {
         Named { case: "roots that round alike: the first", entries: vec![st(v(1.0, hair, 0.0), y), st(Vec3::X, y)], place: v(1.0, hair, 0.0), turn: NO_TURN },
         Named { case: "roots that round alike, the other first", entries: vec![st(Vec3::X, y), st(v(1.0, hair, 0.0), y)], place: Vec3::X, turn: NO_TURN },
         Named { case: "as far as the search's start, then a near one", entries: vec![st(v(f32::MAX, 0.0, 0.0), y), st(Vec3::X, y)], place: Vec3::X, turn: NO_TURN },
-        Named { case: "the chosen entry's own place and facing", entries: vec![entry("other", v(0.5, 0.0, 0.0), y), st(v(5.0, 0.0, 0.0), y), entry("other", v(1.0, 0.0, 0.0), y), st(v(0.0, 3.0, 7.0), west)], place: v(0.0, 3.0, 7.0), turn: exe_turn(1.0, 0.0) },
+        Named { case: "the chosen entry's own place and facing", entries: vec![entry("other", v(0.5, 0.0, 0.0), y), st(v(5.0, 0.0, 0.0), y), entry("other", v(1.0, 0.0, 0.0), y), st(v(0.0, 3.0, 7.0), west)], place: v(0.0, 3.0, 7.0), turn: WEST },
         Named { case: "a pitched facing: its bearing alone", entries: vec![st(v(4.0, 5.0, 6.0), pitched)], place: v(4.0, 5.0, 6.0), turn: NO_TURN },
-        Named { case: "facing west: a quarter turn", entries: vec![st(v(4.0, 5.0, 6.0), west)], place: v(4.0, 5.0, 6.0), turn: exe_turn(1.0, 0.0) },
-        Named { case: "a bearing that is no quarter", entries: vec![st(Vec3::ZERO, v(-0.3, 0.7, 0.2))], place: Vec3::ZERO, turn: exe_turn(0.3, 0.7) },
+        Named { case: "facing west: a quarter turn", entries: vec![st(v(4.0, 5.0, 6.0), west)], place: v(4.0, 5.0, 6.0), turn: WEST },
+        Named { case: "a bearing that is no quarter", entries: vec![st(Vec3::ZERO, v(-0.3, 0.7, 0.2))], place: Vec3::ZERO, turn: [0.0, 0.0, 0.201_065_88, 0.979_577_7] },
         Named { case: "one entry: success", entries: vec![st(Vec3::X, y)], place: Vec3::X, turn: NO_TURN },
     ];
     for case in cases {

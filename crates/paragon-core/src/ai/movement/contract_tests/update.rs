@@ -107,11 +107,7 @@ fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
     };
     let (updated, _) = update_drawn(&mut c, start, &mut clips);
     assert!(updated.clip_began && !updated.moving);
-    assert_eq!(
-        clips.stops,
-        vec![c.distance_to_end(start)],
-        "scaled to the distance at the update's head"
-    );
+    assert_eq!(clips.stops, vec![0.9], "scaled to the distance at the update's head");
     assert_eq!(
         (state_of(&c), c.anim.stop_row()),
         (3, 0),
@@ -411,15 +407,15 @@ fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops()
     /// A millisecond's update: a step far shorter than the radius.
     const SHORT_MS: i32 = 1;
     let end = Vec3::new(0.0, 1.0, 0.0);
-    let from = |off: f32| {
+    let from = |y: f32| {
         let mut c = on_path(&[Vec3::ZERO, end]);
         c.set_off();
-        let at = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS + off, 0.0);
+        let at = Vec3::new(0.0, y, 0.0);
         let (f, stepped) = step_frame(&mut c, frame(at, Vec3::Y, SHORT_MS));
         (f.position, stepped.expect("moving").stopped, look(&c).state)
     };
-    assert_eq!(from(0.01), (end, true, 3), "inside the radius");
-    let (position, stopped, _) = from(-0.01);
+    assert_eq!(from(0.96), (end, true, 3), "inside the radius");
+    let (position, stopped, _) = from(0.94);
     assert!(!stopped && position.y < end.y, "outside the radius: {position:?}");
 }
 

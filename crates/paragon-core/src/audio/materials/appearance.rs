@@ -15,11 +15,6 @@ pub(super) const DEFAULT_VARIATION_SHEET: i32 = 0x50;
 /// the default its `CRules::GetString` calls are handed ("Unknown", the string at 0x00AFEBC8).
 pub(super) const MISSING_SOUND_LABEL: &str = "Unknown";
 
-/// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at
-/// 0x006A0ABE).
-#[cfg(test)]
-pub(super) const NO_HAND_MATERIAL: i32 = -1;
-
 /// The chest's appearance slot, whose material and variation the armour's sound is read from (`GetSlotMaterialType`
 /// 0x00747DB0 and `GetSlotSoundMatType` 0x007485D0 with slot 0).
 pub(super) const CHEST_APPEARANCE_SLOT: u8 = 0;

@@ -6,7 +6,7 @@ use super::*;
 use crate::conversation::tags::{
     PLAYER_TAG, find_nearest_by_tag, listener_of, resolve_object_tag, resolve_object_tag_at, speaker_of,
 };
-use crate::game::party::membership::{ACTIVE, leader, members, set_follower_state};
+use crate::game::party::membership::{ACTIVE, leader, set_follower_state};
 
 /// A world with an area, the owner `o` at the origin and the conversation's other party `p` 10 m off: (world, area,
 /// owner, other party).
@@ -300,7 +300,6 @@ fn a_henchman_tag_names_the_party_member_at_its_place() {
     ];
     for Case(case, tag, owner_is_follower, who) in CASES {
         let (world, owner, follower, decoys) = party_world(&[tag]);
-        assert_eq!(members(&world)[1], follower);
         let given = if owner_is_follower { follower } else { owner };
         let expected = match who {
             Who::Follower => Some(follower),

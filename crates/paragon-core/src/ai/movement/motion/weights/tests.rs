@@ -29,7 +29,7 @@ fn run_blend_0x00a69b50() {
         ("a NaN walk speed", (2.0, f32::NAN, 4.0, false, false), 0.0),
         // 0x00A69B81: the run speed divides as it is, with no floor.
         ("a run speed of 0", (2.0, 1.5, 0.0, false, false), f32::INFINITY),
-        ("a tiny run speed", (2.0, 1.5, 0.004, false, false), 2.0 / 0.004),
+        ("a tiny run speed", (2.0, 1.5, 0.004, false, false), 499.999_97),
     ];
     for (case, (speed, walk, run, combat, backward), blend) in cases {
         assert_eq!(run_blend(speed, walk, run, combat, backward), blend, "{case}");
@@ -129,12 +129,12 @@ fn set_run_lean_weights_0x00a69bd0() {
 /// ([`WEIGHT_RATE`]): the tree moves toward it by at most that a second, each side to its own weight.
 #[test]
 fn set_run_lean_weights_sides_tween_at_the_weight_rate() {
-    use crate::ai::movement::{MoveTweens, WEIGHT_RATE};
+    use crate::ai::movement::MoveTweens;
     let w = set_run_lean_weights(false, true, 1.0);
     let mut tweens = MoveTweens::default();
     tweens.set(w.run, w.run_forward, w.run_lean);
     let now = tweens.update(0.1);
-    assert!((now.right - WEIGHT_RATE * 0.1).abs() < 1e-5);
+    assert!((now.right - 0.4).abs() < 1e-5);
     assert_eq!(now.left, 0.0);
 }
 
@@ -156,28 +156,23 @@ fn neither_bit_sets_only_the_params() {
     );
 }
 
-/// 0x00A6B8C5..0x00A6B92E: `paramRun` the run blend of the speed (0 going backward, 1 in combat, unclamped past the
-/// walk speed), `paramWalk` the rest, in every branch.
+/// UpdateMotionWeights (0x00A6B7A0, 0x00A6B8C5..0x00A6B99C) sets all four parameters
+/// in every branch, including unclamped run weights above the run speed.
 #[test]
-fn param_run_is_the_run_blend_and_param_walk_the_rest() {
-    let w = update_motion_weights(&flags(true, false, false, false), false, 6.0, 1.5, 4.0, || 0.0);
-    assert_eq!((w.run, w.walk), (1.5, -0.5));
-    let w = update_motion_weights(&flags(true, false, false, false), false, 1.0, 1.5, 4.0, || 0.0);
-    assert_eq!((w.run, w.walk), (0.0, 1.0));
-    let w = update_motion_weights(&flags(true, false, false, false), true, 1.0, 1.5, 4.0, || 0.0);
-    assert_eq!((w.run, w.walk), (1.0, 0.0));
-    let w = update_motion_weights(&flags(false, true, false, false), true, 6.0, 1.5, 4.0, || 0.0);
-    assert_eq!((w.run, w.walk), (0.0, 1.0));
-}
-
-/// 0x00A6B930..0x00A6B99C: `paramWalkBackward` 1 and `paramWalkForward` 0 going backward, the other way round
-/// otherwise.
-#[test]
-fn the_walk_groups_follow_the_backward_bit() {
-    let back = update_motion_weights(&flags(false, true, false, false), false, 1.0, 1.5, 4.0, || 0.0);
-    assert_eq!((back.walk_forward_group, back.walk_backward_group), (0.0, 1.0));
-    for combat in [false, true] {
-        let ahead = update_motion_weights(&flags(true, false, false, false), combat, 1.0, 1.5, 4.0, || 0.0);
-        assert_eq!((ahead.walk_forward_group, ahead.walk_backward_group), (1.0, 0.0));
+fn motion_parameters_by_direction_combat_and_speed() {
+    for (backward, combat, speed, expected) in [
+        (false, false, 6.0, (1.5, -0.5, 1.0, 0.0)),
+        (false, false, 1.0, (0.0, 1.0, 1.0, 0.0)),
+        (false, true, 1.0, (1.0, 0.0, 1.0, 0.0)),
+        (true, true, 6.0, (0.0, 1.0, 0.0, 1.0)),
+        (true, false, 1.0, (0.0, 1.0, 0.0, 1.0)),
+    ] {
+        let f = flags(!backward, backward, false, false);
+        let w = update_motion_weights(&f, combat, speed, 1.5, 4.0, || 0.0);
+        assert_eq!(
+            (w.run, w.walk, w.walk_forward_group, w.walk_backward_group),
+            expected,
+            "backward={backward}, combat={combat}, speed={speed}"
+        );
     }
 }

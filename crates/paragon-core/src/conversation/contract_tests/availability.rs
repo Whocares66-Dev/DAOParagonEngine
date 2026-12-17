@@ -437,7 +437,9 @@ fn a_once_line_is_refused_once_used_or_seen() {
 #[test]
 fn a_line_played_is_recorded_by_its_visibility() {
     // (case, visibility, each line played as (index, text), the indices used after, the party's seen texts after)
-    const CASES: [(&str, i32, &[(u32, u32)], &[u32], &[u32]); 3] = [
+    const CASES: [(&str, i32, &[(u32, u32)], &[u32], &[u32]); 5] = [
+        ("unknown positive", 3, &[(4, 40)], &[], &[]),
+        ("negative", -1, &[(4, 40)], &[], &[]),
         (
             "once a game: each text once, in order",
             2,

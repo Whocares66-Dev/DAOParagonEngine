@@ -44,9 +44,7 @@
 //!    the ambient dialog and the area's update keep the tail's order is no core requirement.
 //! 5. `base_pending`, `dialog_left` and `dialog_leaving` are Paragon's own guards with no exe counterpart; no
 //!    requirement reads them.
-//! 6. The pause over a full-screen panel is the host's (`ui/gui/scene_host.rs`), the GUI mode keeping only whether the
-//!    game was paused at its enter; `a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before` puts the
-//!    host's pause in its rows.
+//! 6. Settled. GameModeGUI::Enter pauses the game (0x007187D0), remembering the previous pause for Leave.
 //! 7. Character creation's Save message with no save-game object on the client: the exe skips the folder's making and
 //!    reads the folder's name through the null pointer (0x0073723A, 0x00737305);
 //!    `handle_message_char_gen_save_info_message` is always given a folder. The client always has its save-game
@@ -71,13 +69,12 @@
 
 use crate::game::party::membership::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
 use crate::game_modes::chargen::gui_char_gen_base::{CharGenEnd, CharGenEndStep, handle_message_char_gen_end_message};
-use crate::game_modes::chargen::gui_paperdoll::{CharData, CharFields, handle_message_load_seeded_characters};
-use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+// script.ldf EVENT_TYPE_GAMEMODE_CHANGE, SwitchMode (0x00641D30).
+const GAMEMODE_CHANGE: i32 = 60;
 use crate::game_modes::screens::PICKER_FREE;
 use crate::gui::ConversationRequest;
 use crate::gui::GameMode;
 use crate::math::Vec3;
-use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
 use crate::scripting::events::EventData;
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::Script;
@@ -144,41 +141,6 @@ pub(super) fn mode_changes(events: &[(i32, Vec<i32>)]) -> Vec<(i32, i32)> {
         .filter(|(kind, _)| *kind == GAMEMODE_CHANGE)
         .map(|(_, ints)| (ints[0], ints[1]))
         .collect()
-}
-
-/// The modes the controller's switches entered since the last ask, in order: each switch tells the module with event 60
-/// (0x00641F72), and is the transition the host publishes as the game mode's state
-/// ([`crate::game_modes::game_mode_controller::publish_switch`]), which the host's rig, idle cursor and area slots
-/// follow. The due events are taken off the queue.
-fn modes_switched_to(w: &mut World) -> Vec<GameMode> {
-    mode_changes(&due_events(w))
-        .into_iter()
-        .map(|(entered, _)| GameMode::try_from(entered).expect("event 60's mode entered is a mode"))
-        .collect()
-}
-
-/// Whether a switch since the last ask cleared the camera rig's behaviours (`SwitchMode` 0x00641D30: `ClearBehaviours`
-/// 0x006C4410 at 0x00641E7E): a switch into a mode ([`GameMode::has_enter`]), as the host clears its rig on the switch
-/// published. The answer taken.
-pub(super) fn rig_cleared(w: &mut World) -> bool {
-    modes_switched_to(w).into_iter().any(GameMode::has_enter)
-}
-
-/// How many modes have been entered since the last ask, each enter seeding the mode's idle cursor (`GameMode::Enter`
-/// 0x00694AE0: 0x00694BD6 to 0x00694C08), as the host seeds its cursor on each switch into a mode published
-/// ([`GameMode::has_enter`]). The count taken.
-pub(super) fn modes_entered(w: &mut World) -> u32 {
-    let entered = modes_switched_to(w).into_iter().filter(|m| m.has_enter()).count();
-    u32::try_from(entered).expect("a test's few switches")
-}
-
-/// Whether a mode entered since the last ask let the party's area slots go (`CCParty::RemoveMembersAreaEntries`
-/// 0x006300B0), as the host lets them go on the switch published ([`GameMode::releases_party_area_slots`]). The answer
-/// taken.
-pub(super) fn area_slots_released(w: &mut World) -> bool {
-    modes_switched_to(w)
-        .into_iter()
-        .any(GameMode::releases_party_area_slots)
 }
 
 /// No script by any name: a drain over it runs none and still takes each due event off the queue.
@@ -321,30 +283,6 @@ fn hero_at_row(row: i32) -> (World, u32) {
     (w, hero)
 }
 
-/// A seeded character's file as the reader gives it: its name, race and file name, with two attributes, two abilities
-/// and two portrait floats.
-fn seeded_file(name: &str, race: u32) -> CharFields {
-    CharFields {
-        gender: 1,
-        race,
-        class: 2,
-        background: 3,
-        name: name.into(),
-        attributes: vec![(1, 4), (2, 5)],
-        abilities: vec![10, 11],
-        portrait: vec![0.5, 1.0],
-        filename: format!("{name}.chr"),
-    }
-}
-
-/// The seeded characters' load, each listed file's read giving the entry of `files` in the list's order.
-fn load_seeded(seeded: &mut Vec<CharData>, screen_paperdoll: bool, files: Vec<Option<CharFields>>) -> bool {
-    let names: Vec<String> = (0..files.len()).map(|i| i.to_string()).collect();
-    handle_message_load_seeded_characters(seeded, screen_paperdoll, &names, |name| {
-        files[name.parse::<usize>().unwrap()].clone()
-    })
-}
-
 /// The steps an end message takes on `w`, none of them carried out.
 fn end_steps(w: &mut World, message: &CharGenEnd, save_game: bool, paperdoll: bool) -> Vec<CharGenEndStep> {
     let mut steps = Vec::new();
@@ -433,17 +371,6 @@ fn camp(w: &mut World) {
     assert!(crate::game::party::membership::in_camp(w), "fixture: in camp");
 }
 
-// The dialogue mode's staging: the exe's own arithmetic a case is compared with.
-
-/// The turn the exe makes of a bearing atan2(-x, y): `ToAngle`'s float radians times the double at 0x00AF0E50, a
-/// float; times the double at 0x00AF14C0, a float; `FromAxisAngle` about z of it, as (x, y, z, w).
-fn exe_turn(minus_x: f32, y: f32) -> [f32; 4] {
-    let degrees = (f64::from(f64::from(minus_x).atan2(f64::from(y)) as f32) * DEGREES_PER_RADIAN) as f32;
-    let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
-    let (s, c) = (f64::from(radians) * 0.5).sin_cos();
-    [0.0, 0.0, s as f32, c as f32]
-}
-
 /// No turn about z, as (x, y, z, w).
 const NO_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
@@ -451,18 +378,6 @@ const NO_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 fn within(a: Vec3, b: Vec3, tolerance: f32) -> bool {
     let d = a - b;
     d.x.abs() < tolerance && d.y.abs() < tolerance && d.z.abs() < tolerance
-}
-
-/// A swing about z by the close-up's turn (0x0068D6BF..0x0068D6F0), each lane one double sum rounded to a float, z
-/// kept.
-fn swung(v: Vec3) -> Vec3 {
-    use crate::game_modes::staging::{SHOT_SWING_COS, SHOT_SWING_SIN};
-    let (vx, vy) = (f64::from(v.x), f64::from(v.y));
-    Vec3::new(
-        (vx * SHOT_SWING_COS - vy * SHOT_SWING_SIN) as f32,
-        (vx * SHOT_SWING_SIN + vy * SHOT_SWING_COS) as f32,
-        v.z,
-    )
 }
 
 mod chargen;

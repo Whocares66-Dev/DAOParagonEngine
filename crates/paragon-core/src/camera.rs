@@ -14,33 +14,25 @@ mod core_camera_tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    fn allowed_in_explore_and_combat_alone(message: &str) -> bool {
+    /// Explore handles both wheel messages (0x0070BD70, 0x0070BD90). The camera host
+    /// consults the active game mode's input rules before taking a notch.
+    #[test]
+    fn camera_zoom_messages_are_allowed_only_in_explore_and_combat() {
         use crate::input::modes::{InputModes, Slot};
         use crate::input::tables::Group;
-        let allowed = |group: Group| {
+        for (group, allowed) in [
+            (Group::GameModeExplore, true),
+            (Group::GameModeCombat, true),
+            (Group::GameModeDialog, false),
+            (Group::GameModeGUI, false),
+            (Group::GameModeCutscene, false),
+        ] {
             let mut modes = InputModes::default();
             modes.activate(Slot::GameMode, group);
-            modes.allows_text(message)
-        };
-        [Group::GameModeExplore, Group::GameModeCombat].into_iter().all(allowed)
-            && ![Group::GameModeDialog, Group::GameModeGUI, Group::GameModeCutscene]
-                .into_iter()
-                .any(allowed)
-    }
-
-    #[test]
-    fn handle_message_camera_zoom_in_message_0x0070bd70_is_explore_and_combats_alone() {
-        assert!(allowed_in_explore_and_combat_alone("CameraZoomInMessage"));
-    }
-
-    #[test]
-    fn handle_message_camera_zoom_out_message_0x0070bd90_is_explore_and_combats_alone() {
-        assert!(allowed_in_explore_and_combat_alone("CameraZoomOutMessage"));
-    }
-
-    #[test]
-    fn handle_message_camera_zoom_out_message_0x0070bd90_numbered_input_is_0x17() {
-        assert_eq!(crate::input::tables::NumberedInput::ControlCameraZoomIn as u8, 0x17);
+            for message in ["CameraZoomInMessage", "CameraZoomOutMessage"] {
+                assert_eq!(modes.allows_text(message), allowed, "{group:?} {message}");
+            }
+        }
     }
 
     #[test]

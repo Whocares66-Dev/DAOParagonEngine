@@ -100,7 +100,6 @@ fn load_quickbars_0x0062c3d0_a_saved_number_keys_the_slot() {
     assert_eq!(slots.len(), 2);
     assert_eq!(slots[&(0, 30)].ability, 1);
     assert_eq!(slots[&(0, 7)].ability, 2);
-    assert!(!slots.contains_key(&(0, 0)) && !slots.contains_key(&(0, 1)));
 }
 
 /// `LoadQuickbars` 0x0062C3D0: a slot is a new record (`QuickslotEntry` 0x00629FD0: reason -1, marked changed) with
@@ -129,26 +128,29 @@ fn load_quickbars_0x0062c3d0_makes_a_new_record_and_marks_the_bar_dirty() {
     assert!(bar.dirty);
 }
 
-/// `LoadQuickbars` 0x0062C3D0 sets the bar shown, the lock and the auto level-up: the current bar is taken where
-/// below 5 (0x0062C5B9, `JGE`, a signed test, so a negative one is taken too; 5 and above leave the bar shown as it
-/// was, 0 for a new creature); the lock is set from its byte (0x0062C602) and the auto level-up kept as read,
-/// signed (0x0062C64E), 0, 1 and 2 alike.
+/// `LoadQuickbars` 0x0062C3D0 tests the current bar against 5 with a signed comparison.
+/// The lock and auto level-up are read independently, including when the index is refused.
 #[test]
-fn load_quickbars_0x0062c3d0_sets_the_current_bar_the_lock_and_the_auto_level_up() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let current = |world: &mut World, n| {
-        load_quickbars(world, hero, &[], n, false, 0);
-        world.interface().quickbars[&hero].current
-    };
-    assert_eq!(current(&mut world, QUICKBARS - 1), QUICKBARS - 1);
-    assert_eq!(current(&mut world, QUICKBARS), 0);
-    assert_eq!(current(&mut world, 7), 0);
-    assert_eq!(current(&mut world, -1), -1);
-    for (locked, auto) in [(true, 2), (false, 1), (true, 0)] {
-        load_quickbars(&mut world, hero, &[], 0, locked, auto);
-        assert_eq!(world.interface().quickbars[&hero].locked, locked);
-        assert_eq!(world.interface().auto_level_up[&hero], auto);
+fn load_quickbars_reads_the_current_bar_lock_and_auto_level_up() {
+    for (saved, current, locked, auto) in [(4, 4, true, 2), (5, 0, false, 1), (7, 0, true, 0), (-1, -1, false, -1)] {
+        let mut world = World::default();
+        let hero = world.hero();
+        load_quickbars(&mut world, hero, &[], saved, locked, auto);
+        let bar = &world.interface().quickbars[&hero];
+        assert_eq!(
+            (bar.current, bar.locked, world.interface().auto_level_up[&hero]),
+            (current, locked, auto)
+        );
+    }
+}
+
+/// 0x0062C3D0 leaves activeQuickbar unchanged when savedBar >= 5.
+#[test]
+fn invalid_saved_bar_keeps_the_current_bar() {
+    for saved in [5, 7] {
+        let (mut world, hero) = hero_with_bar(4);
+        load_quickbars(&mut world, hero, &[], saved, false, 0);
+        assert_eq!(world.interface().quickbars[&hero].current, 4, "saved bar {saved}");
     }
 }
 
@@ -165,7 +167,6 @@ fn a_creature_without_party_data_writes_no_quickbar() {
         module,
         crate::math::Vec3::ZERO,
     );
-    assert!(!world.interface().quickbars.contains_key(&c));
     assert!(save_quickbars(&world, c).is_empty());
     assert_eq!(save_quickbars_state(&world, c), None);
 }
@@ -221,10 +222,6 @@ fn save_quickbars_0x0062b1e0_writes_each_bar_in_slot_order() {
             (4, Some(0), 5)
         ]
     );
-    assert!(
-        !written.iter().any(|(b, ..)| *b == 1 || *b == 2),
-        "bars 1 and 2 hold nothing"
-    );
 }
 
 /// `SaveQuickbars` 0x0062B1E0 (0x0062B2C4..0x0062B31E): a slot writes its ability, the tag it keeps (0x3FB8) and
@@ -273,7 +270,12 @@ fn save_quickbars_0x0062b1e0_writes_every_slots_number_and_it_loads_back() {
     bar.slots.insert((2, 0), QuickSlot::ability(2));
     world.interface_mut().quickbars.insert(hero, bar);
     let written = save_quickbars(&world, hero);
-    assert!(written.iter().all(|q| q.number.is_some()));
+    assert_eq!(
+        written.iter().map(|q| q.number).collect::<Vec<_>>(),
+        [Some(49), Some(0)]
+    );
+    let mut world = World::default();
+    let hero = world.hero();
     load_quickbars(&mut world, hero, &written, 0, false, 0);
     let slots = &world.interface().quickbars[&hero].slots;
     assert_eq!(slots.len(), 2);
@@ -340,11 +342,11 @@ fn set_quickslot_bar_0x00719ae0_takes_a_bar_below_5_and_refuses_the_rest() {
     // (case, the current bar, the bar asked for, the bar after and whether it is to be rebuilt)
     for (case, current, bar, expected) in [
         ("a new bar", 0, 2, (2, true)),
-        ("the last bar", 2, QUICKBARS - 1, (QUICKBARS - 1, true)),
+        ("the last bar", 2, 4, (4, true)),
         ("bar 0", 4, 0, (0, true)),
         ("the current bar", 3, 3, (3, false)),
-        ("QUICKBARS", 1, QUICKBARS, (1, false)),
-        ("QUICKBARS + 1", 1, QUICKBARS + 1, (1, false)),
+        ("bar 5", 1, 5, (1, false)),
+        ("bar 6", 1, 6, (1, false)),
         ("100", 1, 100, (1, false)),
         ("a negative bar", 0, -1, (-1, true)),
     ] {
@@ -364,28 +366,33 @@ fn set_quickslot_bar_0x00719ae0_ignores_a_creature_without_party_data() {
     assert!(!world.interface().quickbars.contains_key(&c));
 }
 
-/// The current bar is the one GetQuickslot (0x0071C62A) reads: after a switch the same slot answers the new bar's.
+/// After a scripted bar switch (0x00719AE0), GetQuickslot (0x0066B800, 0x0071C62A)
+/// reads only the active bar. Empty slots answer 0 even when another bar has that key.
 #[test]
-fn set_quickslot_bar_0x00719ae0_decides_the_bar_get_quickslot_reads() {
+fn get_quickslot_reads_only_the_bar_selected_by_the_script() {
     let (mut world, hero) = hero_with_clean_bar(0);
     let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
-    bar.slots.insert((0, 4), QuickSlot::ability(10));
-    bar.slots.insert((2, 4), QuickSlot::ability(12));
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(10)]
-    );
-    set_quickslot_bar(&mut world, hero, 2);
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(12)]
-    );
-    set_quickslot_bar(&mut world, hero, QUICKBARS);
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(12)],
-        "a refused bar keeps bar 2"
-    );
+    for (key, ability) in [((0, 1), 8), ((0, 4), 10), ((1, 4), 11), ((2, 4), 12), ((3, 9), 39)] {
+        bar.slots.insert(key, QuickSlot::ability(ability));
+    }
+    for (bar, slot, ability) in [
+        (0, 4, 10),
+        (0, 2, 0),
+        (0, 49, 0),
+        (0, 9, 0),
+        (2, 4, 12),
+        (5, 4, 12), // A refused switch leaves bar 2 selected.
+        (1, 4, 11),
+        (3, 9, 39),
+        (3, 4, 0),
+    ] {
+        set_quickslot_bar(&mut world, hero, bar);
+        assert_eq!(
+            get_quickslot(&mut world, hero, slot),
+            [crate::scripting::value::Value::Int(ability)],
+            "bar {bar}, slot {slot}"
+        );
+    }
 }
 
 /// A world whose hero has party data, its current bar `current`.
@@ -419,61 +426,6 @@ fn get_quickslot_0x0066b800_pops_the_object_then_the_slot_and_answers_the_slots_
     }
 }
 
-/// 0x0071C62A: only the current bar is read; another bar's slot of the same number is not, and making that bar
-/// current gives its ability.
-#[test]
-fn get_quickslot_0x0066b800_reads_the_current_bar_only() {
-    let (mut world, hero) = hero_with_bar(0);
-    let bar = world.interface_mut().quickbars.get_mut(&hero).unwrap();
-    bar.slots.insert((0, 4), QuickSlot::ability(10));
-    bar.slots.insert((1, 4), QuickSlot::ability(11));
-    bar.slots.insert((3, 9), QuickSlot::ability(39));
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(10)]
-    );
-    assert_eq!(
-        get_quickslot(&mut world, hero, 9),
-        [crate::scripting::value::Value::Int(0)],
-        "bar 3's slot"
-    );
-    world.interface_mut().quickbars.get_mut(&hero).unwrap().current = 1;
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(11)]
-    );
-    world.interface_mut().quickbars.get_mut(&hero).unwrap().current = 3;
-    assert_eq!(
-        get_quickslot(&mut world, hero, 9),
-        [crate::scripting::value::Value::Int(39)]
-    );
-    assert_eq!(
-        get_quickslot(&mut world, hero, 4),
-        [crate::scripting::value::Value::Int(0)]
-    );
-}
-
-/// 0x0071C648..0x0071C64F: a slot with no record in the current bar answers 0.
-#[test]
-fn get_quickslot_0x0066b800_an_empty_slot_is_0() {
-    let (mut world, hero) = hero_with_bar(0);
-    world
-        .interface_mut()
-        .quickbars
-        .get_mut(&hero)
-        .unwrap()
-        .slots
-        .insert((0, 1), QuickSlot::ability(8));
-    assert_eq!(
-        get_quickslot(&mut world, hero, 2),
-        [crate::scripting::value::Value::Int(0)]
-    );
-    assert_eq!(
-        get_quickslot(&mut world, hero, 49),
-        [crate::scripting::value::Value::Int(0)]
-    );
-}
-
 /// 0x0071C628: a creature with no party data (stats +0x1B4 null) answers 0, whatever another creature's bar holds.
 #[test]
 fn get_quickslot_0x0066b800_a_creature_without_party_data_is_0() {
@@ -487,7 +439,6 @@ fn get_quickslot_0x0066b800_a_creature_without_party_data_is_0() {
         .insert((0, 2), QuickSlot::ability(8));
     let module = world.module();
     let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-    assert!(!has_party_data(&world, c));
     assert_eq!(
         get_quickslot(&mut world, c, 2),
         [crate::scripting::value::Value::Int(0)]

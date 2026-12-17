@@ -81,8 +81,9 @@ pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
     }
     let ranged = crate::game::items::equipment::has_ranged_weapon(cx.game.world, cx.game.tables, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
-        host.pause_at_end(cx.game.world);
-    } else {
-        stand(cx.game.world, host);
+        // `Play(1, 1.0, -2.0, 1)` (0x00746B30).
+        let fifth = crate::game::performing::BLEND_CODE_FIFTH;
+        crate::animation::play::played(cx.game.world, cx.game.tables, cx.object, 1, 1.0, fifth, true);
     }
+    stand(host);
 }

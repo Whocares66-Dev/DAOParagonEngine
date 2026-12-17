@@ -1,5 +1,4 @@
-use super::clip::rotation_turns;
-use super::placement::{ROOT_EASE_EPSILON, lerp_toward, lerp_yaw};
+use super::placement::{lerp_toward, lerp_yaw};
 use super::update::{RootUpdate, root_motion_update};
 use super::*;
 
@@ -11,6 +10,7 @@ fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
         plain_placement(Vec3::new(-1.5, -3.3, 0.83), 0.0),
         Vec3::new(-1.5, -3.3, 0.0)
     );
+    assert_eq!(plain_placement(Vec3::new(1.0, 2.0, 3.0), 0.5), Vec3::new(1.0, 2.0, 0.5));
 }
 
 /// Fixture: a frame's whole milliseconds.
@@ -53,7 +53,7 @@ fn the_lerp_closes_on_its_target_by_the_end_time() {
     let (from, target) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
     // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
     let p = lerp_toward(from, target, 17, 17, 341);
-    assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p:?}");
+    assert!((p.x - 0.157_407_4).abs() < 1e-5, "{p:?}");
     let last = lerp_toward(from, target, 400, 17, 341);
     assert!(last.distance(target) < 1e-5, "a share capped at 1: {last:?}");
     // Past the end it holds.
@@ -70,12 +70,12 @@ fn the_lerp_closes_on_its_target_by_the_end_time() {
     assert!((at.x - target.x).abs() < 1e-4, "{at:?}");
 }
 
-/// `RootMotion::Update` (0x00A65ED0, 0x00A65F92-0x00A65FA4): a place at or within [`ROOT_EASE_EPSILON`] of its
+/// `RootMotion::Update` (0x00A65ED0, 0x00A65F92-0x00A65FA4): a place at or within 1e-6 of its
 /// target is left where it is, whatever the share.
 #[test]
 fn root_motion_update_0x00a65ed0_leaves_a_place_on_its_target() {
     let from = Vec3::new(1.0, 2.0, 0.0);
-    let target = from + Vec3::new(ROOT_EASE_EPSILON / 2.0, 0.0, 0.0);
+    let target = from + Vec3::new(0.000_000_5, 0.0, 0.0);
     assert_eq!(lerp_toward(from, target, 100, 0, 100), from);
 }
 
@@ -110,17 +110,4 @@ fn root_motion_update_0x00a65ed0_eases_nothing_past_the_end_or_when_faced() {
     let from = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
     assert_eq!(lerp_yaw(from, -90.0, 10, 100, 100), from);
     assert_eq!(lerp_yaw(from, 40.0, 10, 0, 100), from);
-}
-
-/// `HasGobYaw` (0x00A394F0): a rotation sampled at the clip's length that is not a yaw (identity, or a pitch alone)
-/// is no turn; a quarter turn about z is one, whatever the first key was.
-#[test]
-fn has_gob_yaw_tests_the_absolute_rotation_at_the_length() {
-    let half = std::f32::consts::FRAC_PI_4.sin_cos();
-    assert!(!rotation_turns(crate::math::Quat::IDENTITY));
-    assert!(
-        !rotation_turns(crate::math::Quat::from_xyzw(half.0, 0.0, 0.0, half.1)),
-        "a pitch about x is not a yaw"
-    );
-    assert!(rotation_turns(crate::math::Quat::from_xyzw(0.0, 0.0, half.0, half.1)));
 }

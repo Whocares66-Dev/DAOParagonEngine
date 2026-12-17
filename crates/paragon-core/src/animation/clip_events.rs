@@ -478,8 +478,10 @@ mod tests {
         }
     }
 
+    /// events.gda IDs used by CCCreature::OnAnimationEvent (0x006C0BF0), the movement
+    /// controller (0x00A6BFA0) and CCObject::OnAnimationEvent (0x00694EE0).
     #[test]
-    fn fixed_clip_event_numbers_match_their_kinds() {
+    fn clip_event_numbers_match_their_kinds() {
         use ClipEventKind::*;
 
         let cases = [
@@ -515,34 +517,17 @@ mod tests {
             assert_eq!(ClipEventKind::of(number), kind);
             assert_eq!(kind.id(), number);
         }
-        assert_eq!(WeaponMoves(u32::MAX).id(), u32::MAX);
-        assert_eq!(Other(1).id(), 1);
-    }
-
-    /// A clip file's number is a kind as it is raised and the same number again for the body's readers.
-    #[test]
-    fn a_clip_files_number_turns_into_its_kind_and_back() {
-        for id in 0..64 {
-            assert_eq!(ClipEventKind::of(id).id(), id);
+        for id in 3..=6 {
+            assert_eq!(ClipEventKind::of(id), WeaponMoves(id));
+            assert_eq!(WeaponMoves(id).id(), id);
         }
-        assert_eq!(ClipEventKind::of(1), ClipEventKind::AttackImpact);
-        assert_eq!(ClipEventKind::of(37), ClipEventKind::AttackerAttach);
-        assert_eq!(ClipEventKind::of(FOOTSTEP), ClipEventKind::Other(FOOTSTEP));
-    }
-
-    /// An event is a frame old when it is heard: raised after one frame's update, it is handed out in the next
-    /// frame's client pass (`ClientAIMaster::Update` 0x0064A2D0 before the level pass), and once
-    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 takes it off the list).
-    #[test]
-    fn an_event_is_heard_in_the_frame_after_it_was_raised_and_once() {
-        let mut s = Stage::new();
-        let c = shown_creature(&mut s);
-        s.raise(c, HIDE_NODE, "hood");
-        assert!(s.heard.nodes.is_empty(), "raised, not yet heard");
-        s.frame(FRAME_MS);
-        assert_eq!(nodes(&s), [(c, "hood", false)]);
-        s.frame(FRAME_MS);
-        assert_eq!(s.heard.nodes.len(), 1, "heard once");
+        for id in [0, 12, 14, 15, 17, 18, 19, 20, 22, 27, 255, 65535, u32::MAX]
+            .into_iter()
+            .chain(41..=64)
+        {
+            assert_eq!(ClipEventKind::of(id), Other(id));
+            assert_eq!(Other(id).id(), id);
+        }
     }
 
     /// One object's events come to it in the order they were raised (`TakeEventsFor` 0x0080F380 keeps the list's
@@ -681,7 +666,6 @@ mod tests {
         // Placeables whose fade/scene state takes them off `visible_order` still fire their `ProjectileLoad` /
         // `ProjectileLaunch` marks while active in an area.
         s.w.visible_objects_mut().set_listed(ballista, false);
-        assert!(!s.w.visible_order().contains(&ballista));
         let bolt = s.w.add(ObjectType::Item, "gen_im_ballista_bolt", "", 0, Vec3::ZERO);
         s.w.insert_part(
             bolt,

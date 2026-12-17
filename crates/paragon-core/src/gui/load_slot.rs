@@ -168,7 +168,9 @@ mod tests {
             popup.argument.as_deref(),
             Some("Failed to save game (Slot 2): disk full")
         );
-        assert_eq!(popup.notice, failed_popup().notice);
+        let button = popup.notice.unwrap();
+        assert_eq!(button.label, 0x4F76B);
+        assert_eq!(button.callback, "GUI.DialogBoxClosed");
     }
 
     /// A talk table that has every string.
@@ -189,8 +191,7 @@ mod tests {
         let Some(popup) = &w.interface().popup_pending else {
             panic!("one box asked for");
         };
-        assert_eq!(popup.message, LOAD_FAILED_TEXT);
-        assert_eq!(LOAD_FAILED_TEXT, 0x5B697);
+        assert_eq!(popup.message, 0x5B697);
         let button = popup.notice.as_ref().expect("its one button");
         assert_eq!(button.label, 0x4F76B);
         assert_eq!(button.callback, "GUI.DialogBoxClosed");
@@ -215,37 +216,50 @@ mod tests {
         );
     }
 
-    /// Ten names as a save's add-in record holds them, English's first: each the language's code, so the one read says
-    /// which field it came from.
-    fn names() -> Vec<String> {
-        std::iter::once("English")
-            .chain(ADD_IN_NAME_LANGUAGES)
-            .map(str::to_owned)
-            .collect()
+    /// SaveGame::LoadAddInNames (0x00647280) reads the fields 0x4025 through 0x402E.
+    /// Give the record distinct values independent of the language lookup under test.
+    fn names() -> [String; 10] {
+        [
+            "English",
+            "French",
+            "Italian",
+            "German",
+            "Spanish",
+            "Polish",
+            "Russian",
+            "Pseudo",
+            "Czech",
+            "Hungarian",
+        ]
+        .map(str::to_owned)
     }
 
-    /// `LoadAddInNames` 0x00647305 to 0x00647433: each of the nine languages reads its own field, the options' language
-    /// lower-cased before the comparisons (`ToLowerAscii` at 0x00647305), so any case reads the same field; a language
-    /// none of the nine matches reads English's field 0x4025, the first name (0x0064742C). The uid is field 0x4024 as
-    /// the save holds it, in every language (0x006474EE, 0x0064752C).
     #[test]
     fn each_language_reads_its_own_name_field_and_any_other_english() {
         let names = names();
-        for language in ADD_IN_NAME_LANGUAGES {
+        for (language, expected) in [
+            ("fr-fr", "French"),
+            ("it-it", "Italian"),
+            ("de-de", "German"),
+            ("es-es", "Spanish"),
+            ("pl-pl", "Polish"),
+            ("ru-ru", "Russian"),
+            ("Ru-Ru", "Russian"),
+            ("pseudo", "Pseudo"),
+            ("cs-cz", "Czech"),
+            ("hu-hu", "Hungarian"),
+            ("en-us", "English"),
+            ("ja-jp", "English"),
+            ("fr", "English"),
+            ("fr-ca", "English"),
+            ("zh-cn", "English"),
+            ("", "English"),
+        ] {
             for asked in [language.to_owned(), language.to_ascii_uppercase()] {
                 let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], &asked);
-                assert_eq!(read, [("DAO_PRC_Lel".to_owned(), language.to_owned())], "{asked}");
+                assert_eq!(read, [("DAO_PRC_Lel".to_owned(), expected.to_owned())], "{asked}");
             }
         }
-        assert_eq!(load_add_in_names([("a", names.as_slice())], "Ru-Ru")[0].1, "ru-ru");
-        for language in ["en-us", "ja-jp", "fr", "fr-ca", "zh-cn", ""] {
-            assert_eq!(add_in_name_index(language), 0, "{language}");
-            let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], language);
-            assert_eq!(read, [("DAO_PRC_Lel".to_owned(), "English".to_owned())], "{language}");
-        }
-        // The fields from English's 0x4025: French 0x4026 the second name, Hungarian 0x402E the last of ten.
-        assert_eq!(add_in_name_index("fr-fr"), 0x4026 - 0x4025);
-        assert_eq!(add_in_name_index("hu-hu"), 0x402E - 0x4025);
     }
 
     /// 0x006475CA to 0x006475E5: a record whose name in the language is empty, or missing, is named by its uid, not by
@@ -267,7 +281,7 @@ mod tests {
         assert_eq!(
             read,
             [
-                ("DAO_PRC_CP_1".to_owned(), "de-de".to_owned()),
+                ("DAO_PRC_CP_1".to_owned(), "German".to_owned()),
                 ("DAO_PRC_LEL".to_owned(), "DAO_PRC_LEL".to_owned()),
                 ("DAO_PRC_GIB".to_owned(), "DAO_PRC_GIB".to_owned()),
             ]
@@ -275,7 +289,7 @@ mod tests {
         let read = load_add_in_names([("DAO_PRC_LEL", english_only.as_slice())], "en-us");
         assert_eq!(read[0].1, "Leliana's Song");
         let mut emptied = names();
-        emptied[add_in_name_index("it-it")] = String::new();
+        emptied[2].clear(); // Italian, field 0x4027.
         assert_eq!(
             load_add_in_names([("DAO_PRC_LEL", emptied.as_slice())], "it-it")[0].1,
             "DAO_PRC_LEL"
@@ -335,7 +349,7 @@ mod tests {
         let Some(popup) = &w.interface().popup_pending else {
             panic!("one box asked for");
         };
-        assert_eq!((popup.message, MODULE_MISSING_TEXT), (0x590B9, 0x590B9));
+        assert_eq!(popup.message, 0x590B9);
         assert_eq!(popup.argument.as_deref(), Some("Leliana's Song"));
         let button = popup.notice.as_ref().expect("its one button");
         assert_eq!(button.label, 0x4F76C);

@@ -77,7 +77,7 @@ pub(super) fn placeable_ai_updates(
     let ground = ground.as_deref();
     for (entity, drawn) in &drawings {
         let (door, in_area, room) = {
-            let Ok((&ObjectId(id), object, place, _, model, _)) = objects.get(drawn.0) else {
+            let Ok((&ObjectId(id), object, place, _, model, placeable)) = objects.get(drawn.0) else {
                 continue;
             };
             if object.kind != ObjectType::Placeable || (!runs && !now.contains(&id)) {
@@ -96,7 +96,7 @@ pub(super) fn placeable_ai_updates(
             let room = if door {
                 None
             } else {
-                ground.and_then(|g| g.room_of_parts(id, object, place, in_area, model, None))
+                ground.and_then(|g| g.room_of_parts(id, object, place, in_area, model, None, placeable))
             };
             (door, in_area, room)
         };

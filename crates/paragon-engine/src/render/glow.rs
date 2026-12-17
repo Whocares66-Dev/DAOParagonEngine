@@ -595,30 +595,16 @@ mod tests {
         placeable_set_glow(update_glow(w.placeable(id), true, true, marks))
     }
 
-    /// `ClearAllGlow` (0x0070D410) gives every object of the area slot 0x1B8 with 0 (0x0070D47D), and the leave's
-    /// `DisableObjectGlowMessage` handler (0x00711608 → 0x0070D6C0) clears the key's byte before `RefreshObjectGlow`
-    /// draws them again: an object lit by the key alone is black after the leave.
+    /// ClearAllGlow (0x0070D410) extinguishes both key and hover highlights on leaving Explore.
     #[test]
-    fn clear_all_glow_0x0070d410_puts_out_what_the_key_lit() {
+    fn leaving_explore_clears_key_and_hover_highlights() {
         let (w, here, _) = placeables(false);
-        let mut glow = ObjectGlow { key: true, hover: None };
-        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
-        glow.leave_explore();
-        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
-    }
-
-    /// The hovered object is put out (0x0070D47D) and `SetHoverObject(-1)` (0x007115A8) clears its mouse-over byte, so
-    /// the refresh after it does not light it again.
-    #[test]
-    fn clear_all_glow_0x0070d410_puts_out_the_hovered_object() {
-        let (w, here, _) = placeables(false);
-        let mut glow = ObjectGlow {
-            key: false,
-            hover: Some(here),
-        };
-        assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
-        glow.leave_explore();
-        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        for (key, hover) in [(true, None), (false, Some(here))] {
+            let mut glow = ObjectGlow { key, hover };
+            assert_eq!(drawn(&w, &glow, here, false), PLACEABLE_GLOW_LIT);
+            glow.leave_explore();
+            assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        }
     }
 
     /// A detected trap is drawn red again after the leave: the black of 0x0070D47D is followed in the same `Leave` by

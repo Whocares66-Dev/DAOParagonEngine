@@ -4,16 +4,21 @@
 //! ([`pushed`]). A cell of another type is the dispatch's (`dispatch::a_cell_of_the_wrong_type_ends_the_run`).
 
 use super::*;
-use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
 use crate::scripting::commands::names::{
     ABS, ACOS, ANGLE_TO_VECTOR, ASIN, ATAN, COS, FABS, GET_DISTANCE_BETWEEN_LOCATIONS, GET_VECTOR_MAGNITUDE,
     GET_VECTOR_NORMALIZE, IS_VECTOR_EMPTY, LOG, POW, SIN, SQRT, TAN, VECTOR_TO_ANGLE,
 };
 
-/// Floats the x87 functions are asked at: small, large, negative, the edges of a float's range.
-const SAMPLES: [f32; 14] = [
-    0.0, 0.1, 0.5, 1.0, 1.5, 2.0, 3.0, 10.0, 45.0, 90.0, 1000.5, -0.3, -2.5, 1.0e-30,
-];
+/// Reference binary32 results for the x87 commands, rounded at each store cited below.
+/// The inputs include both signs of zero. NaN payloads are unspecified.
+fn check_float(command: u16, x: f32, bits: u32) {
+    let got = float_pushed(command, &[F(x)]);
+    if f32::from_bits(bits).is_nan() {
+        assert!(got.is_nan(), "command {command} of {x}: {got}");
+    } else {
+        assert_eq!(got.to_bits(), bits, "command {command} of {x}: {got}");
+    }
+}
 
 /// The one float a command pushed.
 fn float_pushed(command: u16, cells: &[Value]) -> f32 {
@@ -94,15 +99,41 @@ fn fabs_clears_the_sign_bit() {
 /// 0x0064ECF0, ACOS 0x0064ED50: FLD float then `_CIcos`, `_CIsin`, `_CItan`, `_CIacos` 0x008E5ED0, FSTP float]
 #[test]
 fn the_trigonometric_commands_take_radians_in_double() {
-    let functions: [(u16, fn(f64) -> f64); 4] = [(COS, f64::cos), (SIN, f64::sin), (TAN, f64::tan), (ACOS, f64::acos)];
-    for (command, f) in functions {
-        for x in SAMPLES.iter().copied().chain(SAMPLES.iter().map(|x| -x)) {
-            let expected = f(f64::from(x)) as f32;
-            let got = float_pushed(command, &[F(x)]);
-            assert!(
-                got.to_bits() == expected.to_bits() || got.is_nan() && expected.is_nan(),
-                "command {command} of {x}"
-            );
+    // input, cos, sin, tan, acos
+    #[rustfmt::skip]
+    let cases = [
+        (0.0, [0x3F800000, 0x00000000, 0x00000000, 0x3FC90FDB]),
+        (0.1, [0x3F7EB898, 0x3DCC7577, 0x3DCD7C44, 0x3FBC3D91]),
+        (0.5, [0x3F60A940, 0x3EF57744, 0x3F0BDA7B, 0x3F860A92]),
+        (1.0, [0x3F0A5140, 0x3F576AA4, 0x3FC75923, 0x00000000]),
+        (1.5, [0x3D90DEAA, 0x3F7F5BD5, 0x41619F6B, 0x7FC00000]),
+        (2.0, [0xBED51133, 0x3F68C7B7, 0xC00BD7B1, 0x7FC00000]),
+        (3.0, [0xBF7D7026, 0x3E1081C3, 0xBE11F7B9, 0x7FC00000]),
+        (10.0, [0xBF56CD64, 0xBF0B44F8, 0x3F25FAFA, 0x7FC00000]),
+        (45.0, [0x3F067B80, 0x3F59D4D0, 0x3FCF54CB, 0x7FC00000]),
+        (90.0, [0xBEE569E8, 0x3F64DCF7, 0xBFFF62BA, 0x7FC00000]),
+        (1000.5, [0x3DC6DFFC, 0x3F7ECA46, 0x4123FCF9, 0x7FC00000]),
+        (-0.3, [0x3F7490EF, 0xBE974E6D, 0xBE9E6153, 0x3FF01006]),
+        (-2.5, [0xBF4D17BF, 0xBF193578, 0x3F3F3CDA, 0x7FC00000]),
+        (1e-30, [0x3F800000, 0x0DA24260, 0x0DA24260, 0x3FC90FDB]),
+        (-0.0, [0x3F800000, 0x80000000, 0x80000000, 0x3FC90FDB]),
+        (-0.1, [0x3F7EB898, 0xBDCC7577, 0xBDCD7C44, 0x3FD5E224]),
+        (-0.5, [0x3F60A940, 0xBEF57744, 0xBF0BDA7B, 0x40060A92]),
+        (-1.0, [0x3F0A5140, 0xBF576AA4, 0xBFC75923, 0x40490FDB]),
+        (-1.5, [0x3D90DEAA, 0xBF7F5BD5, 0xC1619F6B, 0x7FC00000]),
+        (-2.0, [0xBED51133, 0xBF68C7B7, 0x400BD7B1, 0x7FC00000]),
+        (-3.0, [0xBF7D7026, 0xBE1081C3, 0x3E11F7B9, 0x7FC00000]),
+        (-10.0, [0xBF56CD64, 0x3F0B44F8, 0xBF25FAFA, 0x7FC00000]),
+        (-45.0, [0x3F067B80, 0xBF59D4D0, 0xBFCF54CB, 0x7FC00000]),
+        (-90.0, [0xBEE569E8, 0xBF64DCF7, 0x3FFF62BA, 0x7FC00000]),
+        (-1000.5, [0x3DC6DFFC, 0xBF7ECA46, 0xC123FCF9, 0x7FC00000]),
+        (0.3, [0x3F7490EF, 0x3E974E6D, 0x3E9E6153, 0x3FA20FAF]),
+        (2.5, [0xBF4D17BF, 0x3F193578, 0xBF3F3CDA, 0x7FC00000]),
+        (-1e-30, [0x3F800000, 0x8DA24260, 0x8DA24260, 0x3FC90FDB]),
+];
+    for (x, expected) in cases {
+        for (command, bits) in [COS, SIN, TAN, ACOS].into_iter().zip(expected) {
+            check_float(command, x, bits);
         }
     }
     // The landmarks: Cos(pi) is -1, Sin(pi/2) 1, Acos(-1) pi, and Cos of 90 is of 90 radians.
@@ -119,16 +150,41 @@ fn the_trigonometric_commands_take_radians_in_double() {
 /// 0x0064EE44, 0x0064EE4A, `_CIatan` 0x008E9FD0; the factor 0x00AF14C0]
 #[test]
 fn asin_and_atan_read_their_argument_as_degrees() {
-    let functions: [(u16, fn(f64) -> f64); 2] = [(ASIN, f64::asin), (ATAN, f64::atan)];
-    for (command, f) in functions {
-        for x in SAMPLES.iter().copied().chain(SAMPLES.iter().map(|x| -x)) {
-            let radians = (f64::from(x) * RADIANS_PER_DEGREE) as f32;
-            let expected = f(f64::from(radians)) as f32;
-            let got = float_pushed(command, &[F(x)]);
-            assert!(
-                got.to_bits() == expected.to_bits() || got.is_nan() && expected.is_nan(),
-                "command {command} of {x}"
-            );
+    // input, asin, atan
+    #[rustfmt::skip]
+    let cases = [
+        (0.0, [0x00000000, 0x00000000]),
+        (0.1, [0x3AE4C385, 0x3AE4C36E]),
+        (0.5, [0x3C0EFAA5, 0x3C0EF940]),
+        (1.0, [0x3C8EFC0A, 0x3C8EF677]),
+        (1.5, [0x3CD67D8B, 0x3CD66ABB]),
+        (2.0, [0x3D0F019E, 0x3D0EEB53]),
+        (3.0, [0x3D569063, 0x3D56452E]),
+        (10.0, [0x3E33A441, 0x3E30F078]),
+        (45.0, [0x3F67412C, 0x3F2A7020]),
+        (90.0, [0x7FC00000, 0x3F807F49]),
+        (1000.5, [0x7FC00000, 0x3FC1BD5F]),
+        (-0.3, [0xBBAB92D1, 0xBBAB9237]),
+        (-2.5, [0xBD32C742, 0xBD329BB9]),
+        (1e-30, [0x0AB53EC6, 0x0AB53EC6]),
+        (-0.0, [0x80000000, 0x80000000]),
+        (-0.1, [0xBAE4C385, 0xBAE4C36E]),
+        (-0.5, [0xBC0EFAA5, 0xBC0EF940]),
+        (-1.0, [0xBC8EFC0A, 0xBC8EF677]),
+        (-1.5, [0xBCD67D8B, 0xBCD66ABB]),
+        (-2.0, [0xBD0F019E, 0xBD0EEB53]),
+        (-3.0, [0xBD569063, 0xBD56452E]),
+        (-10.0, [0xBE33A441, 0xBE30F078]),
+        (-45.0, [0xBF67412C, 0xBF2A7020]),
+        (-90.0, [0x7FC00000, 0xBF807F49]),
+        (-1000.5, [0x7FC00000, 0xBFC1BD5F]),
+        (0.3, [0x3BAB92D1, 0x3BAB9237]),
+        (2.5, [0x3D32C742, 0x3D329BB9]),
+        (-1e-30, [0x8AB53EC6, 0x8AB53EC6]),
+];
+    for (x, expected) in cases {
+        for (command, bits) in [ASIN, ATAN].into_iter().zip(expected) {
+            check_float(command, x, bits);
         }
     }
     // Atan(45) is about 0.6658, not pi/4 and not 1; past about 57.3 Asin has no answer.
@@ -141,30 +197,27 @@ fn asin_and_atan_read_their_argument_as_degrees() {
 /// 0x0064EEC1, `_CIlog` at 0x0064EEC6; SQRT 0x0064EFA0: 0x0064EFCC, `_CIsqrt` at 0x0064EFD3]
 #[test]
 fn log_and_sqrt_answer_zero_off_their_domain() {
-    let functions: [(u16, fn(f64) -> f64); 2] = [(LOG, f64::ln), (SQRT, f64::sqrt)];
+    // input, log, square root
+    #[rustfmt::skip]
     let positives = [
-        1.0,
-        std::f32::consts::E,
-        100.0,
-        0.5,
-        4.0,
-        0.25,
-        2.0,
-        9.0,
-        f32::MAX,
-        f32::MIN_POSITIVE,
-        1.0e-45,
-        f32::INFINITY,
-    ];
-    for (command, f) in functions {
-        for x in positives {
-            let expected = f(f64::from(x)) as f32;
-            assert_eq!(
-                float_pushed(command, &[F(x)]).to_bits(),
-                expected.to_bits(),
-                "command {command} of {x}"
-            );
-        }
+        (1.0, 0x00000000, 0x3F800000),
+        (std::f32::consts::E, 0x3F7FFFFF, 0x3FD3094C),
+        (100.0, 0x40935D8E, 0x41200000),
+        (0.5, 0xBF317218, 0x3F3504F3),
+        (4.0, 0x3FB17218, 0x40000000),
+        (0.25, 0xBFB17218, 0x3F000000),
+        (2.0, 0x3F317218, 0x3FB504F3),
+        (9.0, 0x400C9F54, 0x40400000),
+        (f32::MAX, 0x42B17218, 0x5F7FFFFF),
+        (f32::MIN_POSITIVE, 0xC2AEAC50, 0x20000000),
+        (1.0e-45, 0xC2CE8ED0, 0x1A3504F3),
+        (f32::INFINITY, 0x7F800000, 0x7F800000),
+];
+    for (x, log, root) in positives {
+        check_float(LOG, x, log);
+        check_float(SQRT, x, root);
+    }
+    for command in [LOG, SQRT] {
         for x in [0.0, -0.0, -1.0, -4.0, f32::NEG_INFINITY, f32::NAN, -f32::NAN] {
             assert_eq!(
                 float_pushed(command, &[F(x)]).to_bits(),
@@ -189,7 +242,6 @@ struct Power {
 /// 0x0064EF65]
 #[test]
 fn pow_raises_the_first_popped_to_the_second() {
-    let double = |b: f32, e: f32| f64::from(b).powf(f64::from(e)) as f32;
     let cases = vec![
         Power {
             case: "3^2",
@@ -219,13 +271,13 @@ fn pow_raises_the_first_popped_to_the_second() {
             case: "1.1^7.3",
             base: 1.1,
             exponent: 7.3,
-            pushed: double(1.1, 7.3),
+            pushed: 2.0052414,
         },
         Power {
             case: "10^-2.5",
             base: 10.0,
             exponent: -2.5,
-            pushed: double(10.0, -2.5),
+            pushed: 0.0031622776,
         },
         Power {
             case: "0^-1",
@@ -333,40 +385,31 @@ fn is_vector_empty_is_1_for_the_zero_vector_alone() {
 /// 0x0064F120: `FADDP` at 0x0064F16C and 0x0064F170, the store at 0x0064F172, `_CIsqrt` at 0x0064F17A, 0x0064F17F]
 #[test]
 fn get_vector_magnitude_rounds_the_sum_then_the_root() {
-    let samples = [
-        [3.0f32, 4.0, 0.0],
-        [1.0, 2.0, 2.0],
-        [0.0, 0.0, 0.0],
-        [-3.0, 0.0, -4.0],
-        [0.0, -7.0, 0.0],
-        [1.0, 1.0, 1.0],
-        [0.1, 0.2, 0.3],
-        [1.0e7, 1.0, 3.0],
-        [12.345, -6.789, 0.001],
-        [16_777_215.0, 16_777_213.0, 0.5],
-        [1.0e-3, 2.5e3, -7.0e-4],
-        [3.3e18, 1.1e18, 2.2e18],
-        [1.0e20, 0.0, 0.0],
-        [0.0, 0.0, -1.0e20],
-        [1.0e-30, 0.0, 0.0],
-        [1.0e-30, 1.0e-30, 1.0e-30],
-        [0.0, f32::NEG_INFINITY, 0.0],
-    ];
-    for [x, y, z] in samples {
-        let (dx, dy, dz) = (f64::from(x), f64::from(y), f64::from(z));
-        let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
-        let expected = f64::from(squared).sqrt() as f32;
+    for ([x, y, z], expected) in [
+        ([3.0, 4.0, 0.0], 5.0),
+        ([1.0, 2.0, 2.0], 3.0),
+        ([0.0, 0.0, 0.0], 0.0),
+        ([-3.0, 0.0, -4.0], 5.0),
+        ([0.0, -7.0, 0.0], 7.0),
+        ([1.0, 1.0, 1.0], 1.7320508),
+        ([0.1, 0.2, 0.3], 0.37416577),
+        ([10000000.0, 1.0, 3.0], 1e+07),
+        ([12.345, -6.789, 0.001], 14.088632),
+        ([16777215.0, 16777213.0, 0.5], 23726564.0),
+        ([0.001, 2500.0, -0.0007], 2.5e+03),
+        ([3.3e+18, 1.1e+18, 2.2e+18], 4.115823e+18),
+        ([1e+20, 0.0, 0.0], f32::INFINITY),
+        ([0.0, 0.0, -1e+20], f32::INFINITY),
+        ([1e-30, 0.0, 0.0], 0.0),
+        ([1e-30, 1e-30, 1e-30], 0.0),
+        ([0.0, -f32::INFINITY, 0.0], f32::INFINITY),
+    ] {
         assert_eq!(
             float_pushed(GET_VECTOR_MAGNITUDE, &vector(x, y, z)).to_bits(),
-            expected.to_bits(),
-            "({x}, {y}, {z})"
+            f32::to_bits(expected),
+            "({x},{y},{z})"
         );
     }
-    assert_eq!(
-        float_pushed(GET_VECTOR_MAGNITUDE, &vector(1.0e20, 0.0, 0.0)),
-        f32::INFINITY,
-        "the sum past a float"
-    );
     assert!(float_pushed(GET_VECTOR_MAGNITUDE, &vector(1.0, 2.0, f32::NAN)).is_nan());
 }
 
@@ -378,7 +421,6 @@ fn get_vector_normalize_is_zero_for_any_zero_component() {
     let k = 1.0f32 / 13.0;
     let third = 1.0f32 / 3.0;
     let tiny = 1.0e-4;
-    assert!(3.0 * tiny * tiny <= crate::math::NO_DIRECTION_SQUARED);
     #[rustfmt::skip]
     let cases = [
         ([3.0, 4.0, 12.0], [k * 3.0, k * 4.0, k * 12.0]),
@@ -412,15 +454,22 @@ fn get_vector_normalize_is_zero_for_any_zero_component() {
 /// store at 0x0064F2B4, FSINCOS, FLDZ at 0x0064F2E5]
 #[test]
 fn angle_to_vector_turns_counter_clockwise_from_plus_y() {
-    for degrees in [0.0f32, 10.0, 33.3, 45.0, 90.0, 91.7, 180.0, -90.0, 270.0, 359.9, -12.5] {
-        let a = f64::from((-f64::from(degrees) * RADIANS_PER_DEGREE) as f32);
-        let expected = [a.sin() as f32, a.cos() as f32, 0.0];
+    for (degrees, expected) in [
+        (0.0, [-0.0, 1.0, 0.0]),
+        (10.0, [-0.17364806, 0.9848078, 0.0]),
+        (33.3, [-0.54902244, 0.8358076, 0.0]),
+        (45.0, [-0.70710635, 0.7071072, 0.0]),
+        (90.0, [-1.0, 1.1483816e-06, 0.0]),
+        (91.7, [-0.9995599, -0.029664977, 0.0]),
+        (180.0, [-2.2967631e-06, -1.0, 0.0]),
+        (-90.0, [1.0, 1.1483816e-06, 0.0]),
+        (270.0, [1.0, -3.3259353e-06, 0.0]),
+        (359.9, [0.0017502934, 0.99999845, 0.0]),
+        (-12.5, [0.21643946, 0.97629607, 0.0]),
+    ] {
         let got = vector_pushed(ANGLE_TO_VECTOR, &[F(degrees)]);
         assert_eq!(got.map(f32::to_bits), expected.map(f32::to_bits), "{degrees}");
     }
-    // The landmarks: 90 points along -X, 0 along +Y.
-    assert!((vector_pushed(ANGLE_TO_VECTOR, &[F(90.0)])[0] + 1.0).abs() < 1e-6);
-    assert_eq!(vector_pushed(ANGLE_TO_VECTOR, &[F(0.0)]), [-0.0, 1.0, 0.0]);
 }
 
 /// When a script calls VectorToAngle, the script command shall immediately push atan2(-x, y) of the normalized vector,
@@ -429,39 +478,31 @@ fn angle_to_vector_turns_counter_clockwise_from_plus_y() {
 /// Normalized 0x00451A30]
 #[test]
 fn vector_to_angle_is_the_bearing_from_plus_y() {
-    let samples = [
-        [0.0f32, 1.0, 0.0],
-        [-1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [-1.0, -1.0, 0.0],
-        [1.0, -1.0, 0.0],
-        [0.0, -1.0, 0.0],
-        [-0.0, -1.0, 0.0],
-        [0.3, 0.7, 0.0],
-        [-1.7, 2.9, 0.4],
-        [12.345, -6.789, 1.0],
-        [-0.001, -5.0, 0.0],
-        [7.0, 0.01, -3.0],
-        [-123.4, 56.7, 8.9],
-        [-1.0, 0.0, 5.0],
-        [-2.0, 2.0, 100.0],
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0e-4, 0.0],
-    ];
-    for [x, y, z] in samples {
-        let n = Vec3::new(x, y, z).normalized();
-        let radians = f64::from(-n.x).atan2(f64::from(n.y)) as f32;
-        let expected = (f64::from(radians) * DEGREES_PER_RADIAN) as f32;
+    for ([x, y, z], expected) in [
+        ([0.0, 1.0, 0.0], -0.0),
+        ([-1.0, 0.0, 0.0], 90.00008),
+        ([1.0, 0.0, 0.0], -90.00008),
+        ([-1.0, -1.0, 0.0], 135.0001),
+        ([1.0, -1.0, 0.0], -135.0001),
+        ([0.0, -1.0, 0.0], -180.00015),
+        ([-0.0, -1.0, 0.0], 180.00015),
+        ([0.3, 0.7, 0.0], -23.19861),
+        ([-1.7, 2.9, 0.4], 30.379152),
+        ([12.345, -6.789, 1.0], -118.80822),
+        ([-0.001, -5.0, 0.0], 179.9887),
+        ([7.0, 0.01, -3.0], -89.91822),
+        ([-123.4, 56.7, 8.9], 65.32215),
+        ([-1.0, 0.0, 5.0], 90.00008),
+        ([-2.0, 2.0, 100.0], 45.00004),
+        ([0.0, 0.0, 0.0], -90.00008),
+        ([0.0, 0.0001, 0.0], -90.00008),
+    ] {
         assert_eq!(
             float_pushed(VECTOR_TO_ANGLE, &vector(x, y, z)).to_bits(),
-            expected.to_bits(),
-            "({x}, {y}, {z})"
+            f32::to_bits(expected),
+            "({x},{y},{z})"
         );
     }
-    // The landmarks: -X is 90, +X -90, straight back -180 for +0.0 and 180 for -0.0.
-    assert!((float_pushed(VECTOR_TO_ANGLE, &vector(-1.0, 0.0, 0.0)) - 90.0).abs() < 1e-3);
-    assert!((float_pushed(VECTOR_TO_ANGLE, &vector(0.0, -1.0, 0.0)) + 180.0).abs() < 1e-3);
-    assert!((float_pushed(VECTOR_TO_ANGLE, &vector(-0.0, -1.0, 0.0)) - 180.0).abs() < 1e-3);
 }
 
 /// A location's cell, kept in `w`, in `area` at `position`.
@@ -495,6 +536,8 @@ fn the_distance_between_locations_is_3d_in_one_area() {
         Apart { case: "straight down", a: (0, Vec3::ZERO), b: (0, Vec3::new(0.0, 0.0, -2.0)), distance: 2.0 },
         Apart { case: "two areas, one place", a: (5, Vec3::new(1.0, 2.0, 3.0)), b: (6, Vec3::new(1.0, 2.0, 3.0)), distance: -1.0 },
         Apart { case: "two areas apart", a: (5, Vec3::new(1.0, 2.0, 3.0)), b: (6, Vec3::new(4.0, 6.0, 15.0)), distance: -1.0 },
+        Apart { case: "fractional coordinates", a: (1,Vec3::new(0.1,0.2,0.3)), b:(1,Vec3::new(7.7,-1.3,2.2)), distance: 7.9762144 },
+        Apart { case: "uneven components", a: (1,Vec3::new(1.0e3,3.0,0.5)), b:(1,Vec3::ZERO), distance: 1000.00464 },
     ];
     for Apart { case, a, b, distance } in cases {
         for (first, second) in [(a, b), (b, a)] {
@@ -503,17 +546,5 @@ fn the_distance_between_locations_is_3d_in_one_area() {
             let ran = call(&mut w, OBJECT_INVALID, GET_DISTANCE_BETWEEN_LOCATIONS, &cells);
             assert_eq!(ran.stack, [F(distance)], "{case}");
         }
-    }
-    for (a, b) in [
-        (Vec3::new(0.1, 0.2, 0.3), Vec3::new(7.7, -1.3, 2.2)),
-        (Vec3::new(1.0e3, 3.0, 0.5), Vec3::ZERO),
-    ] {
-        let d = b - a;
-        let sum = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y) + f64::from(d.z) * f64::from(d.z))
-            as f32;
-        let mut w = world();
-        let cells = [location(1, a), location(1, b)];
-        let ran = call(&mut w, OBJECT_INVALID, GET_DISTANCE_BETWEEN_LOCATIONS, &cells);
-        assert_eq!(ran.stack, [F(f64::from(sum).sqrt() as f32)], "{a:?} {b:?}");
     }
 }

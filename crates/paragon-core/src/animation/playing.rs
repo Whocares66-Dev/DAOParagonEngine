@@ -264,11 +264,16 @@ mod tests {
     fn a_play_records_the_row_and_works_out_the_next() {
         let mut rows = PlayingRows::default();
         for (row, current, previous, next) in [
-            (LOOP, LOOP, MOVEMENT_TREE, LOOP),
+            (LOOP, LOOP, 0, LOOP),
+            (LOOP, LOOP, LOOP, LOOP),
             (GESTURE, GESTURE, LOOP, LOOP),
             (ENTER, ENTER, GESTURE, LOOP),
             (WIDE, WIDE, ENTER, LOOP),
         ] {
+            // Both transitions must replace a different next row (0x00A5F480).
+            if matches!(row, ENTER | WIDE) {
+                rows.set_next(GESTURE);
+            }
             rows.play(row, Some(&ROWS));
             assert_eq!(
                 (rows.current(), rows.previous(), rows.next()),
@@ -276,7 +281,7 @@ mod tests {
                 "row {row}"
             );
         }
-        assert_eq!(rows.plays(), 4);
+        assert_eq!(rows.plays(), 5);
     }
 
     /// A body whose object is restored from a save plays the row it was saved looping and hands on to it
@@ -335,19 +340,11 @@ mod tests {
         let mut rows = PlayingRows::default();
         rows.play(GESTURE, Some(&ROWS));
         let entity = w.entity_of(drawn).expect("the creature's entity");
-        w.ecs_mut().entity_mut(entity).insert(rows.clone());
+        w.ecs_mut().entity_mut(entity).insert(rows);
         assert_eq!(w.playing(drawn), Some(GESTURE));
-        assert_eq!(w.playing_rows(drawn), Some(&rows));
+        w.part_mut::<PlayingRows>(drawn).unwrap().play(ENTER, Some(&ROWS));
+        assert_eq!(w.playing(drawn), Some(ENTER));
         assert_eq!(w.playing(undrawn), None);
-    }
-
-    /// A looping row asked for again is still recorded: the previous row becomes that same row.
-    #[test]
-    fn a_loop_asked_again_is_its_own_previous() {
-        let mut rows = PlayingRows::default();
-        rows.play(LOOP, Some(&ROWS));
-        rows.play(LOOP, Some(&ROWS));
-        assert_eq!((rows.current(), rows.previous(), rows.plays()), (LOOP, LOOP, 2));
     }
 
     /// Whether a played row loops is the body's (`SetCurrentAnimation` 0x00A5FCC0 and `SetNextAnimationIfNotLooping`

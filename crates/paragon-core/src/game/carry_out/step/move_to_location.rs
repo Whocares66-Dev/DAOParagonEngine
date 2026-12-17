@@ -155,18 +155,13 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
 /// What sub-actions 14 and 15 (ApproachRanged) answer for their walk's run: arrived, it is done; with no path, the
 /// command fails with -9 and the creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping
 /// where it is.
-pub(super) fn answer<N>(
-    cx: &mut StepCx<'_, '_>,
-    host: &mut dyn CommandHost<N>,
-    walk: &mut Walk,
-    walked: Walked,
-) -> Answer {
+pub(super) fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
     match walked {
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
         Walked::NoPath | Walked::Barred(_) => {
-            walk.let_go(cx.game.world, host);
+            walk.let_go(host);
             Answer::Failed(cx.game.world.no_path_status(cx.object))
         }
     }
@@ -361,19 +356,18 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     met_controlled
 }
 
-/// A walk's end with a failure: the walk dropped with no stop clip (the move's end, `MoveToLocationEnd` 0x00746D60),
-/// the pause played; the step answers the failure, which ends the command.
-pub(super) fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
+/// A walk's end with a failure: the walk dropped with no stop clip (the move's end, `MoveToLocationEnd` 0x00746D60:
+/// `DropWalk`, no clip played); the step answers the failure, which ends the command.
+pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
     let (object, now) = (cx.object, cx.now);
     host.controller_mut().drop_walk();
-    host.play_pause(cx.game.world);
     host.say(format!("{now:.2} s: object {object} {line}"));
 }
 
 /// The move update's answer 0 (going on) is -8 where hold position blocks the creature (FilterMoveResult 0x007A3190 at
 /// 0x007A9190, 0x007A96B5 and 0x007A9894; [`crate::game::commands::queue::filter_move_result`]): the walk ends as a
 /// stall's does.
-fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
+fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let disabled = crate::game::combat::ability::DISABLED;
     if queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0) != disabled {
         return Walked::GoingOn;
@@ -493,7 +487,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
 
 /// A walk not in its band: standing too long fails it; a walk still going holds (the hold position's -8). None where
 /// the walk has ended its moving and goes on to its arrival.
-fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
+fn stands<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
     let object = cx.object;
     // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in the
     // move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under 300 ms (2
