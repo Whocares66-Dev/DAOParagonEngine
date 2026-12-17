@@ -124,9 +124,19 @@ impl AreaLook {
     /// A sky and a usable environmental sun. Enclosed terrain can light figures independently.
     pub(crate) fn outdoor_sun(&self) -> Option<(Vec3, Vec3)> {
         self.sky.as_ref()?;
-        let (direction, rgb) = self.sun?;
+        self.sun.filter(Self::usable_sun)
+    }
+
+    /// Enclosed terrain can light figures independently of the level. Outdoors a moonless sky
+    /// leaves the shadow maps to practical lights, even where figures have their own colour.
+    pub(crate) fn terrain_shadow_direction(&self) -> Option<Vec3> {
+        let source = if self.sky.is_some() { self.sun } else { self.sun_char };
+        source.filter(Self::usable_sun).map(|(direction, _)| direction)
+    }
+
+    fn usable_sun(&(direction, rgb): &(Vec3, Vec3)) -> bool {
         let len_sq = direction.length_squared();
-        (rgb.is_finite() && rgb.max_element() > 1e-4 && len_sq.is_finite() && len_sq > 1e-8).then_some((direction, rgb))
+        rgb.is_finite() && rgb.max_element() > 1e-4 && len_sq.is_finite() && len_sq > 1e-8
     }
 
     /// The fog in force: the override's where one stands, else the area's own (colour, intensity, cap).
