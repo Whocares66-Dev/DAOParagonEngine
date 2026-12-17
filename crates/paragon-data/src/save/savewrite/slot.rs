@@ -222,6 +222,16 @@ pub(super) fn next_slot(saves: &Path, every_folder: bool) -> String {
     )
 }
 
+/// The slot's optional picture, either staged with its save or delivered later by the renderer.
+/// A late readback must not replace a newer thumbnail already in the slot.
+pub fn write_thumbnail(folder: &Path, dds: &[u8]) {
+    use std::io::Write;
+    let path = folder.join("screen.dds");
+    if let Err(error) = std::fs::File::create_new(&path).and_then(|mut file| file.write_all(dds)) {
+        tracing::warn!(?path, %error, "could not write save thumbnail");
+    }
+}
+
 /// What a write made.
 #[derive(Debug)]
 pub struct Made {
@@ -510,7 +520,7 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
             write_synced(&staging.join(format!("{}.cosave.json", file.to_string_lossy())), cosave)?;
         }
         if let Some(ref dds) = screenshot {
-            let _ = std::fs::write(staging.join("screen.dds"), dds);
+            write_thumbnail(&staging, dds);
         }
         // The hero's picture, over any there, its failure not looked at (`SaveGame::Write` 0x00646607).
         if let Some(wrote) = &wrote {

@@ -22,7 +22,7 @@ pub(crate) use catalog::party_listing;
 pub use catalog::{Choose, refresh};
 pub use jobs::{SaveJob, message, run_jobs};
 pub(crate) use metadata::dds_of;
-pub use metadata::{shot_into, write_picture_to};
+pub use metadata::shot_into;
 pub use screens::into_game;
 pub(crate) use screens::{close_screens, inventory_close, inventory_show, save_load_close};
 

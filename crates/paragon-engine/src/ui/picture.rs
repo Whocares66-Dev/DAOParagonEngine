@@ -156,7 +156,7 @@ fn sync_capture_readiness(picture: Res<Picture>, readiness: Res<crate::render::s
         done
     };
     for (folder, dds) in completed {
-        crate::ui::saves::write_picture_to(&folder, Some(dds));
+        paragon_data::save::savewrite::write_thumbnail(&folder, &dds);
     }
 }
 
@@ -389,6 +389,23 @@ mod tests {
             .0 = true;
         sync(&mut world);
         assert!(!world.resource::<Picture>().is_ready());
+    }
+
+    #[cfg(feature = "remote")]
+    #[test]
+    fn direct_save_delivers_the_thumbnail_inside_the_slot() {
+        let slot = std::env::temp_dir().join(format!("paragon-picture-{}", std::process::id()));
+        std::fs::create_dir(&slot).unwrap();
+        let mut world = World::new();
+        world.init_resource::<crate::render::screenshot::FrameCaptureReadiness>();
+        let picture = Picture::default();
+        world.insert_resource(picture.clone());
+        picture.ask_to_folder(slot.clone());
+        picture.complete_pending_for_test(b"DDS test".to_vec());
+        world.run_system_once(sync_capture_readiness).unwrap();
+        let bytes = std::fs::read(slot.join("screen.dds"));
+        std::fs::remove_dir_all(slot).unwrap();
+        assert_eq!(bytes.unwrap(), b"DDS test");
     }
 
     #[test]
