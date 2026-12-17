@@ -173,7 +173,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Fixture: the object the last update's pick found, and the one this frame's pick finds.
@@ -195,7 +195,7 @@ mod tests {
         app.world_mut().run_schedule(PreUpdate);
     }
 
-    fn click_app() -> (App, u32, u32) {
+    pub(crate) fn click_app() -> (App, u32, u32) {
         use crate::world::level::Install;
         use paragon_core::game::party::selection;
         use paragon_core::scripting::value::OBJECT_INVALID;

@@ -15,6 +15,8 @@ use paragon_gui::player::{ExternalValue, Gui};
 pub(super) struct WindowInput {
     /// `Input::IsDown` of the left, right and middle buttons.
     pub(super) pointer_buttons: [bool; 3],
+    /// Physical button index in GuiTaken and GuiInput for each movie button ID.
+    pub(super) physical_buttons: [usize; 3],
     /// The remote control is at the window (`GuiInput::attend`): the movies keep their focus flag.
     pub(super) remote_focus: bool,
     pub(super) layout: u16,
@@ -76,7 +78,7 @@ fn collect_input(
     (InMut(raw), InMut(keep)): (InMut<Raw>, InMut<Kept>),
     streams: InputStreams,
     mut remote: ResMut<GuiInput>,
-    mut taken: ResMut<GuiTaken>,
+    taken: Res<GuiTaken>,
 ) -> WindowInput {
     // The game's input's messages for the interface's cursor, in the order its mouse records made them: the swap of
     // `SwapMouseButtons` and the double click's 200 ms are its own (`RawInputWin32::ReadMouse` 0x0087FF40).
@@ -89,17 +91,12 @@ fn collect_input(
     // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right) are the logical buttons, the
     // physical ones (the mouse's and the remote control's) swapped under `SwapMouseButtons`: the button that selects
     // is the GUI's left, the one that acts its right.
-    let (left, right) = streams
-        .buttons
-        .as_deref()
-        .map_or((MouseButton::Left, MouseButton::Right), |b| (b.select, b.act));
-    let held = |button: MouseButton| {
-        let at = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
-            .iter()
-            .position(|b| *b == button);
-        streams.mouse.pressed(button) || at.is_some_and(|at| remote.down[at])
-    };
-    let pointer_buttons = [held(left), held(right), held(MouseButton::Middle)];
+    let mouse = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+    let mut physical_buttons = [0, 1, 2];
+    if streams.buttons.is_some_and(|buttons| buttons.act == MouseButton::Left) {
+        physical_buttons.swap(0, 1);
+    }
+    let pointer_buttons = physical_buttons.map(|i| streams.mouse.pressed(mouse[i]) || remote.down[i]);
     let remote_focus = remote.at_window();
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
@@ -179,19 +176,17 @@ fn collect_input(
             _ => {}
         }
     }
-    // A press begins: whether the interface takes it is told below, by the movie it is over.
-    let taken = {
-        for event in &keep.cursor {
-            if let Cursor::Button { id, down: true, .. } = *event
-                && let Some(took) = taken.1.get_mut(usize::from(id))
-            {
-                *took = false;
-            }
+    // ClickMessages has already checked the preceding press for this release.
+    // A new press belongs to the world until a movie takes it.
+    let mut taken = GuiTaken(taken.0, taken.1);
+    for event in &keep.cursor {
+        if let Cursor::Button { id, .. } = *event {
+            taken.1[physical_buttons[usize::from(id)]] = false;
         }
-        GuiTaken(taken.0, taken.1)
-    };
+    }
     WindowInput {
         pointer_buttons,
+        physical_buttons,
         remote_focus,
         layout,
         taken,
@@ -341,6 +336,11 @@ mod tests {
 
     fn world() -> World {
         let mut world = World::new();
+        init_input(&mut world);
+        world
+    }
+
+    fn init_input(world: &mut World) {
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.init_resource::<Messages<KeyMessage>>();
@@ -349,7 +349,6 @@ mod tests {
         world.init_resource::<Messages<Ime>>();
         world.init_resource::<GuiInput>();
         world.init_resource::<GuiTaken>();
-        world
     }
 
     /// RawInputWin32::ReadMouse 0x0087FF40 swaps left and right before the GUI mapping: a physical left held under
@@ -390,6 +389,79 @@ mod tests {
                 Cursor::Wheel(-3.0)
             ]
         );
+    }
+
+    /// ClickMessages runs before movie input. A completed HUD click must not consume
+    /// the next world click if its press and release arrive together in the next poll.
+    #[test]
+    fn a_completed_gui_press_does_not_own_the_next_click() {
+        let mut world = world();
+        world.insert_resource(GuiTaken(true, [true, false, false]));
+        world.write_message(KeyMessage::from_text("GUICursorLeftButtonUpMessage").unwrap());
+        let input = read(&mut world, &mut Raw::default(), &mut Kept::default());
+        assert!(!input.taken.took_press(MouseButton::Left));
+    }
+
+    /// ReadMouse swaps the physical left before the mapper emits GUI right and the
+    /// primary action. A fresh press in the world must retire the *same* button's GUI claim.
+    #[test]
+    fn swapped_world_attack_after_gui_click_reaches_the_selected_creature() {
+        use crate::input::{UnderCursor, clicks, controls::MouseButtons};
+        use crate::scripting::rules;
+        use paragon_core::game::{combat::HEALTH, commands::ATTACK};
+        use paragon_core::input::bindings::{ActionKeys, Mapper, RawInput, Record};
+        use paragon_core::input::modes::{InputModes, Slot};
+        use paragon_core::input::tables::Group;
+        use paragon_core::input::word::mouse;
+        use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
+
+        let (mut app, hero, _) = clicks::tests::click_app();
+        let world = app.world_mut();
+        init_input(world);
+        let w = rules::rules_mut(world);
+        let area = w.place(hero).unwrap().area;
+        let foe = w.add(ObjectType::Creature, "foe", "foe", area, default());
+        w.creature_mut(foe).unwrap().hostility.is_hostile = true;
+        w.store_property(foe, HEALTH, PropertyValue::Current, 5.0);
+        world.insert_resource(UnderCursor::Object(foe));
+        world.insert_resource(MouseButtons {
+            act: MouseButton::Left,
+            select: MouseButton::Right,
+        });
+
+        // Both buttons were last pressed over the HUD. This time the press hits no movie.
+        world.insert_resource(GuiTaken(false, [true, true, false]));
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Cursor, Group::CursorOverHostileNPC);
+        let mapper = Mapper::build(&ActionKeys::load(Vec::new(), None));
+        let mut raw = RawInput::default();
+        let mut keep = Kept::default();
+        for down in [true, false] {
+            let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+            if down {
+                buttons.press(MouseButton::Left);
+            } else {
+                buttons.release(MouseButton::Left);
+            }
+            let record = Record::Button {
+                code: mouse::LEFT,
+                down,
+            };
+            for event in raw.poll(&[record], true, (false, false), 1000) {
+                for message in mapper.collect_messages(event, &modes).filter_map(KeyMessage::from_text) {
+                    world.write_message(message);
+                }
+            }
+            world.run_schedule(PreUpdate);
+            if down {
+                let input = read(world, &mut Raw::default(), &mut keep);
+                assert_eq!(input.taken.1, [false, true, false]);
+                world.insert_resource(input.taken);
+            }
+        }
+        let orders = rules::rules(world).orders(hero).unwrap();
+        assert!(orders.commands.iter().any(|c| c.kind == ATTACK && c.object(0) == foe));
     }
 
     /// The movies' focus as the drive is given it: the window's own changes, SetFocus and KillFocus as the system

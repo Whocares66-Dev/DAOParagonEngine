@@ -427,6 +427,7 @@ fn drive_movies(
         .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
     let input::WindowInput {
         pointer_buttons,
+        physical_buttons,
         remote_focus,
         layout,
         mut taken,
@@ -663,9 +664,9 @@ fn drive_movies(
                             if over { "taken" } else { "not taken" }
                         );
                         taken.0 |= over;
-                        if let Some(took) = taken.1.get_mut(usize::from(id)) {
-                            *took |= over;
-                        }
+                        // A press and release in one poll still click the movie but leave no held button.
+                        let button = usize::from(id);
+                        taken.1[physical_buttons[button]] |= over && pointer_buttons[button];
                         button_down(gui, &mut movie.held, &mut movie.double, id, double, x, y);
                     }
                 }
