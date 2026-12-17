@@ -324,7 +324,6 @@ fn core_installs_independent_resources_for_parallel_sdk_systems() {
         add_resource_system::<EventQueue>(&mut app),
         add_resource_system::<InventoryFlags>(&mut app),
         add_resource_system::<ModulePackages>(&mut app),
-        add_resource_system::<OwedUpdates>(&mut app),
         add_resource_system::<PartyProperties>(&mut app),
         add_resource_system::<PendingGameLoad>(&mut app),
         add_resource_system::<PlotDepth>(&mut app),

@@ -40,14 +40,13 @@ use crate::world::state::object::ObjectType;
 /// between two lines) it returns at its head.
 ///
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
-/// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
 pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == OBJECT_INVALID {
         return;
     }
     let event = ambient_continue::event(creature, creature);
     crate::scripting::delivery::run_event_script(game, creature, event);
-    frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
+    frame::update_out_of_turn(game, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at

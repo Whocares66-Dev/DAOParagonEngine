@@ -107,7 +107,7 @@ fn deathblow_merge_counts_off_chain_row() {
     };
     use crate::world::level::{ClipRest, ClipTree, Install, Walker};
     use paragon_core::animation::playing::PlayingRows;
-    use paragon_core::frame::{OpenHost, update_creatures, update_out_of_turn};
+    use paragon_core::frame::update_out_of_turn;
     use paragon_core::game::{
         Game,
         combat::{
@@ -170,10 +170,8 @@ fn deathblow_merge_counts_off_chain_row() {
     let tick = |app: &mut App, now| {
         let mut game = Game::bare(rules_mut(app.world_mut()));
         game.tables = &data;
-        // The frame's 16 ms (`update_creatures` advances the clock at its head) brings the world to `now`.
-        game.world.clock_mut().now = now - 0.016;
-        update_out_of_turn(game.world, victim);
-        update_creatures(&mut game, 16.0, false, &OpenHost, &mut |_, _| {});
+        game.world.clock_mut().now = now;
+        update_out_of_turn(&mut game, victim);
         game.world.mod_core_events_mut().take_creature_died().len()
     };
     let mut game = Game::bare(rules_mut(app.world_mut()));

@@ -46,12 +46,6 @@
 //! 2. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
 //!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
 //!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
-//! 3. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
-//!    `CCCreature::Update` 0x006BE4B0 inside the call; Paragon files it as owed (`frame.rs` `update_out_of_turn`) and
-//!    runs it whole at the head of the next pass (`update_creatures`, `take_owed`). They differ in what a script
-//!    reading the creature right after AMBIENT_CONTINUE sees. The code's reason: the host holds parts of the update
-//!    (the twitch, the approach timer, the commands' step). The caller is the conversation's
-//!    (conversation/scene_objects.rs, `send_ambient_continue`), which holds the game but none of those parts.
 
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;

@@ -191,7 +191,9 @@ impl World {
     /// `GameModeController::Update` (0x00641F90) runs `ClientAIMaster::Update` and `World_Update` only when
     /// `GameMode::runs_world`. Inside the walk its head's gate stands (0x0064B027; 0x006BE4B0 asks no clock).
     pub fn update_held(&self, id: u32) -> bool {
-        !(self.slice().walking() || self.world_runs()) || self.is_frozen(id)
+        // A direct call passed IsParticipant already. While the conversation is being deleted
+        // its list can still hold the creature, but StepCommands must see it as released.
+        !self.slice().direct_update(id) && (!(self.slice().walking() || self.world_runs()) || self.is_frozen(id))
     }
 
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's

@@ -46,11 +46,9 @@
 //!    budget in mode 9; character creation's own drain (`GameModeCharGen::Update` 0x007193C0) and the area load steps'
 //!    are let through here by its gate. [scripting `queue.rs`: the drain after the client pass, a no-delay event in the
 //!    same drain, the budget; world `queue.rs`]
-//! 7. Perception's creature trees rebuilt (`CCArea::RebuildCreatureTree` 0x00686C10 at 0x0064B05F) and the time slice's
-//!    pass opened ([`begin`]). [world `creature_tree.rs`]
-//! 8. The updates called out of the pass's order since the last frame ([`update_out_of_turn`], `SendAmbientContinue`
-//!    0x007F26F0 at 0x007F27B3), each whole: the exe runs them inside that call, Paragon at the head of the pass.
-//!    [frame `update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the_pass_takes_the_creature`]
+//! 7. Perception's creature trees rebuilt (`CCArea::RebuildCreatureTree` 0x00686C10 at 0x0064B05F) ([`begin`]). [world `creature_tree.rs`]
+//! 8. The time slice opens. Direct updates ([`update_out_of_turn`]) have already run in their callers
+//!    (e.g. `SendAmbientContinue` at 0x007F27B3) and do not consume a turn here.
 //! 9. The levels, 4 down to 0 (0x0064B064), each object taken by `LevelList::NextObject` (0x0064AC10 at 0x0064B0FB)
 //!    under its level's budget (the table ending at 0x00B06B0C), active (+0x2C5), its slot +0x15C at 0x0064B160: a
 //!    creature's `CCCreature::Update` 0x006BE4B0 ([`UpdateRun`], with the host's [`HostPart::Twitch`],
@@ -130,18 +128,21 @@ use crate::world::World;
 #[cfg(test)]
 use crate::scripting::events::Dispatched;
 
-pub use creature::{Owed, Turn, UpdateRun, take_owed, turn_of, update_out_of_turn};
+pub use creature::{DirectUpdateHost, Turn, UpdateRun, turn_of, update_out_of_turn};
 pub use objects::{object_update, update_step};
 pub use pass::{Pass, begin, update_creatures};
 pub use schedule::{Declared, FRAME, FrameRun, Gate, Step, client_parts, drain, mode_update, walk_frame};
 
-/// What the creatures' updates ask of the host: its level's rooms and sight. It only answers
-/// questions and acts on nothing: what the host does is its [`HostPart`]s, which the walk hands back rather than calls.
+/// What the creatures' updates ask of the host: its level's rooms and sight, and the schedules for a direct call.
 /// Each answer is of the game as it stands at the question: a door a script of the frame's drain or an earlier object's
 /// update opened is open to every later sight test of the frame (the room walk 0x00687EC0 reads the door's state at its
 /// test, `CCPlaceable::DoorBlocks` 0x0074BCC0; the requirement is perception's
 /// `a_door_blocks_sight_while_closed_and_active`, whose `immediately` this is).
 pub trait CreatureHost {
+    /// Run a direct update's host part before control returns to the caller. The frame walk
+    /// hands back these same parts to its driver.
+    fn run_part(&self, _world: &mut World, _part: HostPart) {}
+
     /// Whether the second creature stands in a room the first's room sees (perception's room part, 0x00685B50).
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true

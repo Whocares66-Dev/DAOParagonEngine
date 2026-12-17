@@ -175,6 +175,7 @@ impl Plugin for ScriptPlugin {
                 world_pass::ClientProjectiles,
                 (abilities::read_projectile_shapes, abilities_frame).chain(),
             )
+            .insert_resource(world_pass::direct_host())
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
             .add_schedule(world_pass::schedule(world_pass::CreatureStep))

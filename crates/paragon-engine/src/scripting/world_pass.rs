@@ -24,7 +24,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::app::host_orders::HostOrders;
-use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
+use paragon_core::frame::{CreatureHost, DirectUpdateHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::objects::door::door_blocks_sight;
 use paragon_core::world::state::object::Object;
@@ -33,7 +33,7 @@ use paragon_core::world::state::timer::WorldClock;
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
 /// of its update runs, which the systems of its schedules take as decided and do not test again. A step that acts on
 /// another creature (an interaction's partner) finds its entity by id ([`super::ObjectDrawings`]).
-#[derive(Resource, Default, Debug, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub(crate) struct PassCreature {
     pub id: u32,
     pub entity: Option<Entity>,
@@ -118,22 +118,49 @@ pub(crate) struct FrameTrace {
 }
 
 /// The level's rooms and sight, as core's parts ask them.
-struct Host<'a> {
+struct Host {
     /// The area's scene whatever it holds (`World::CurrentScene` 0x00648B30), its placeables' shapes alone where the
     /// level has no static physics.
-    scene: Option<&'a crate::movement::ground::Ground>,
+    scene: Option<crate::movement::ground::Ground>,
     /// The install's tables, used lazily when a sight room-walk crosses a room pair with registered doors.
-    install: Option<&'a paragon_assets::Index>,
+    install: Option<std::sync::Arc<paragon_assets::Index>>,
 }
 
-impl CreatureHost for Host<'_> {
+impl Host {
+    fn new(world: &World) -> Self {
+        Self {
+            scene: world.get_resource::<crate::movement::ground::Ground>().cloned(),
+            install: crate::world::level::Install::of(world),
+        }
+    }
+}
+
+/// While the conversation is releasing an actor, run the normal creature schedules on the
+/// shared world before the caller reapplies the pose and runs any following scripts.
+pub(crate) fn direct_host() -> DirectUpdateHost {
+    DirectUpdateHost(|world| Box::new(Host::new(world.ecs())))
+}
+
+impl CreatureHost for Host {
+    fn run_part(&self, rules: &mut paragon_core::world::World, part: HostPart) {
+        let world = rules.ecs_mut();
+        let previous = world.get_resource::<PassCreature>().copied();
+        host_part(world, part);
+        if let Some(previous) = previous {
+            world.resource_mut::<PassCreature>().set_if_neq(previous);
+        } else {
+            world.remove_resource::<PassCreature>();
+        }
+    }
+
     // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear with no scene.
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        self.scene.is_none_or(|g| g.views(world, a, b))
+        self.scene.as_ref().is_none_or(|g| g.views(world, a, b))
     }
     // The rooms a creature's room sees (ground.rs `rooms_seen`); every room with no scene.
     fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
         self.scene
+            .as_ref()
             .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| g.rooms_seen(world, id))
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
@@ -141,15 +168,15 @@ impl CreatureHost for Host<'_> {
     // perceived, and the party tried and failed to reach it for ever).
     // Door blocking is evaluated lazily against the live `world` only for room pairs that have registered doors.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        match self.scene {
+        match &self.scene {
             Some(g) => {
-                let rooms = self.install.and_then(|_| {
+                let rooms = self.install.as_ref().and_then(|_| {
                     let area = world.place(world.hero())?.area;
                     world.area_rooms(area)
                 });
                 let data = std::cell::OnceCell::new();
                 let blocked = |x: i32, y: i32| {
-                    let (Some(rooms), Some(install)) = (rooms, self.install) else {
+                    let (Some(rooms), Some(install)) = (rooms, self.install.as_deref()) else {
                         return false;
                     };
                     let ids = rooms.doors_between(x, y);
@@ -183,13 +210,7 @@ impl CreatureHost for Host<'_> {
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
 /// and the level's rooms and sight. Core traces synchronous deaths at dispatch.
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
-    // The area's scene and install, shared (`Arc`), held for the call.
-    let install = crate::world::level::Install::of(world);
-    let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
-    let host = Host {
-        scene: scene.as_ref(),
-        install: install.as_deref(),
-    };
+    let host = Host::new(world);
     trace.done.ran.clear();
     trace.done.log.clear();
     let part = rules::with_game(world, |f| run.next(&mut f.game, &host, &mut trace.done)).flatten();
@@ -377,6 +398,81 @@ mod tests {
             app.world().get::<Marked>(creature).is_some(),
             "the part's change made before it returned"
         );
+    }
+
+    #[test]
+    fn ambient_continue_runs_the_creature_schedules_and_restores_the_callers_turn() {
+        let mut made = paragon_core::world::World::default();
+        let id = made.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "released",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        made.activity_mut(id).unwrap().active = true;
+        let previous = PassCreature {
+            id: made.hero(),
+            ..Default::default()
+        };
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.insert_resource(previous)
+            .insert_resource(direct_host())
+            .add_schedule(schedule(CreatureTwitch))
+            .add_schedule(schedule(CreatureStep))
+            .add_systems(CreatureStep, |mut commands: Commands, pass: Res<PassCreature>| {
+                commands.entity(pass.entity.unwrap()).insert(Marked);
+            });
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+        let mut game = paragon_core::game::Game::bare(rules::rules_mut(app.world_mut()));
+        paragon_core::conversation::scene_objects::send_ambient_continue(&mut game, id);
+        assert!(app.world().get::<Marked>(drawing).is_some());
+        assert_eq!(app.world().resource::<PassCreature>(), &previous);
+    }
+
+    #[test]
+    fn ambient_continue_can_run_a_scripted_step_inside_a_dialogue_update() {
+        use crate::conversation::dialogue::open_conversation::Dialogue;
+        use crate::conversation::mode_host::with_dialogue_mode;
+        use paragon_core::conversation::scene_objects::send_ambient_continue;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        let mut made = paragon_core::world::World::default();
+        let id = made.hero();
+        made.activity_mut(id).unwrap().active = true;
+        rules::rules_into(app.world_mut(), made);
+        app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<crate::scripting::ScriptCache>()
+            .init_resource::<Dialogue>()
+            .insert_resource(direct_host())
+            .add_schedule(schedule(CreatureTwitch))
+            .add_schedule(schedule(CreatureStatue))
+            .add_schedule(schedule(CreatureStep))
+            .add_systems(CreatureStep, |world: &mut World| {
+                let current = world.resource::<PassCreature>().id;
+                rules::with_game(world, |inner| {
+                    assert!(inner.game.scripts.is_some() && inner.game.tables.has_install());
+                    let entity = inner.game.world.entity_of(current).unwrap();
+                    inner.game.world.ecs_mut().entity_mut(entity).insert(Marked);
+                })
+                .expect("the step still has the script host");
+            })
+            .add_systems(Update, move |world: &mut World| {
+                with_dialogue_mode(world, |_, world| {
+                    rules::with_game(world, |outer| {
+                        send_ambient_continue(&mut outer.game, id);
+                        let entity = outer.game.world.entity_of(id).unwrap();
+                        assert!(outer.game.world.ecs().get::<Marked>(entity).is_some());
+                    })
+                    .unwrap();
+                });
+            });
+        app.update();
+        assert!(!app.world().contains_resource::<PassCreature>());
     }
 
     /// While a multi-frame world load (`ActiveLoad`) is in progress, `world_frame` must not drain queued script

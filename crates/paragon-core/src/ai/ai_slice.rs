@@ -83,6 +83,8 @@ pub struct SliceState {
     lists: [Vec<u32>; LEVELS],
     /// The creatures the pass has taken this frame so far (the one whose turn it is among them).
     due: Option<std::collections::HashSet<u32>>,
+    /// A direct creature update's grant, scoped to its call, independent of the level walk.
+    pub(crate) direct: Option<(u32, f32)>,
     /// This frame's walk of the levels, while the pass is under way.
     walk: Option<Walk>,
     /// The creature whose update is running and the clock as it began, for the profile's charge.
@@ -126,10 +128,14 @@ impl crate::world::World {
 }
 
 impl SliceState {
+    pub(crate) fn direct_update(&self, id: u32) -> bool {
+        self.direct.is_some_and(|(current, _)| current == id)
+    }
+
     /// Whether the creature's update has run or is running this frame (the pass has taken it, or no pass has been
     /// made).
     pub fn due(&self, id: u32) -> bool {
-        self.due.as_ref().is_none_or(|d| d.contains(&id))
+        self.direct_update(id) || self.due.as_ref().is_none_or(|d| d.contains(&id))
     }
 
     /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged

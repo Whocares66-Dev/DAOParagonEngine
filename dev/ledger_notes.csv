@@ -12245,7 +12245,6 @@ gog,decision,note
 0x007f0120,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
 0x007f0170,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
 0x007f01c0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
-0x007f26f0,left,Conversation::SendAmbientContinue: left: the CCCreature::Update made after the delivery only starts the commands the AMBIENT_CONTINUE handler queued in that call rather than at the creature's next update a frame later; the ambient animation it starts is the same.
 0x007f27d0,replaced,resolves the creature from the object id and calls BindLookAt: participants.rs bind
 0x007f2b70,left,"Conversation::BuildVoiceOverName: #1 left: audio.rs picks the _f or _m sample by what the bank holds; the exe's event-exists test gives the same name for the shipped banks, and the event-name path's difference reaches only ducking properties."
 0x007f2d50,replaced,resolves the creature from the object id and calls ReleaseLookAt: participants.rs release

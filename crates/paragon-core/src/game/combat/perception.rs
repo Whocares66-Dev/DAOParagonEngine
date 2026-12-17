@@ -45,6 +45,7 @@ mod tracking;
 mod visibility;
 
 pub(crate) use events::{appear, trigger_perception};
+pub(crate) use frame::perception_frame;
 pub use frame::{PerceptionFrame, Senses, begin_perception};
 pub use hostility::cache_hostility;
 pub(crate) use hostility::{group, group_changed, group_hostility_changed};

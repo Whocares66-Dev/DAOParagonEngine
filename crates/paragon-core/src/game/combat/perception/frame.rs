@@ -58,6 +58,12 @@ pub fn begin_perception(
     let frame_ms = ((clock.now - clock.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     clock.perceive_clock = clock.now;
     rebuild_creature_trees(world, view, rooms);
+    perception_frame(world, frame_ms)
+}
+
+/// Direct updates use the existing area trees and the creature's own elapsed time, without
+/// advancing the perception clock for all other creatures.
+pub(crate) fn perception_frame(world: &mut World, frame_ms: f32) -> Option<PerceptionFrame> {
     if !world.game_mode_controller().mode().perceives() {
         return None;
     }

@@ -39,7 +39,7 @@ pub use paragon_core::{
         plots::Plots,
         resources::{
             AreaListIndex, AreaObjects, BarkClears, ClipEvents, CommandSequence, CreaturePools, DialogDeactivated,
-            EventQueue, InventoryFlags, ModulePackages, OwedUpdates, PartyProperties, PendingGameLoad, PlotDepth,
+            EventQueue, InventoryFlags, ModulePackages, PartyProperties, PendingGameLoad, PlotDepth,
             PropertyDefinitions, ReleasedWalkers, ScriptDelivery, SyncRequests, VisibleOrder, WorldNotes,
         },
         state::{death_effect::Deaths, object_table::Objects, timer::WorldClock},

@@ -7,7 +7,6 @@ use super::*;
 use crate::ai::ai_slice::run_pass;
 use crate::conversation::participants::{let_go, release_effects};
 use crate::conversation::scene_objects::{AMBIENT_ENABLED, release_look_at, send_ambient_continue};
-use crate::frame::{Owed, take_owed};
 use crate::scripting::event_types::ambient_continue::KIND as AMBIENT_CONTINUE;
 use crate::world::placement::{Placed, SafeProbe};
 
@@ -215,6 +214,7 @@ fn a_released_participant_is_released_inside_the_call() {
 /// 0x007F2765, 0x007F2773, 0x007F2780, 0x007F2791; AIMaster::DeliverNow 0x0064AD80 at 0x007F27A4]
 #[test]
 fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
+    use crate::game::commands::{CommandData, SUCCESSFUL, WAIT};
     use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
@@ -243,7 +243,6 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
     let before = w.queue_len();
     send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w).game, OBJECT_INVALID);
     assert_eq!(w.queue_len(), before, "no creature: no event");
-    assert!(take_owed(&mut w).is_empty(), "no creature: no update");
 
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w).game, c);
@@ -257,20 +256,37 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
 
     let area = w.place(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
+    w.activity_mut(c).unwrap().active = true;
+    // A finished command remains current until the next StepCommands. The ambient handler
+    // must see it, and the script following the release must see the null command.
+    w.add_command(
+        c,
+        CommandData {
+            kind: WAIT,
+            ..Default::default()
+        },
+    );
+    assert!(w.start_next(c, &crate::game::NoTables).is_some());
+    w.complete(&crate::game::NoTables, c, SUCCESSFUL);
+    w.ask_and_take(GameMode::Explore, true);
+    w.ask_and_take(GameMode::Dialog, true);
+    w.insert_frozen(c);
+    w.conversation_state_mut().ending = true;
     w.script_state_mut(c).unwrap().script = "npc_events".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
     send_ambient_continue(&mut f.game, c);
+    assert_eq!(f.game.printed(), &[WAIT.to_string()]);
+    crate::scripting::delivery::deliver_named(
+        &mut f.game,
+        c,
+        crate::scripting::events::EventData::new(1),
+        "npc_events",
+    )
+    .unwrap();
     assert_eq!(
-        f.game.printed().len(),
-        1,
-        "the handler printed inside the call: {:?}",
-        f.game.printed()
-    );
-    assert!(
-        !f.game.printed()[0].starts_with("event"),
-        "it ran without failing: {:?}",
-        f.game.printed()
+        f.game.printed(),
+        &[WAIT.to_string(), CommandData::default().kind.to_string()]
     );
     assert!(!w.has_queued(AMBIENT_CONTINUE), "nothing waits for the dispatcher");
 }
@@ -302,21 +318,16 @@ fn held_creature() -> (World, u32) {
 /// ~Conversation 0x007F0F50: 0x007F0F80]
 #[test]
 fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
-    // (case, how the world stands as it is sent, the update owed)
     type Setup = fn(&mut World, u32);
-
     let held = FRAME_MS * HELD_FRAMES as f32;
-    let cases: [(&str, Setup, Option<Owed>); 4] = [
+    let cases: [(&str, Setup, bool); 5] = [
+        ("active, no participant", |_, _| {}, true),
         (
-            "active, no participant",
-            |_, _| {},
-            Some(Owed {
-                id: 0,
-                ms: 0.0,
-                perceives: true,
-            }),
+            "outside the level walk",
+            |w, c| w.activity_mut(c).unwrap().ai_level.level = -1,
+            true,
         ),
-        ("inactive", |w, c| w.activity_mut(c).unwrap().active = false, None),
+        ("inactive", |w, c| w.activity_mut(c).unwrap().active = false, false),
         (
             "a dialogue's participant",
             |w, c| {
@@ -324,7 +335,7 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
                 w.ask_and_take(GameMode::Dialog, true);
                 w.insert_frozen(c);
             },
-            None,
+            false,
         ),
         (
             "its conversation deleted",
@@ -334,23 +345,19 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
                 w.insert_frozen(c);
                 w.conversation_state_mut().ending = true;
             },
-            Some(Owed {
-                id: 0,
-                ms: 0.0,
-                perceives: false,
-            }),
+            true,
         ),
     ];
-    for (case, setup, owed) in cases {
+    for (case, setup, runs) in cases {
         let (mut w, c) = held_creature();
         setup(&mut w, c);
+        w.creature_data_mut(c).timers.approach = crate::game::approach::Approach::new(1.0);
         send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w).game, c);
-        let want: Vec<Owed> = owed.into_iter().map(|o| Owed { id: c, ms: held, ..o }).collect();
-        assert_eq!(take_owed(&mut w), want, "{case}");
+        let expected = if runs { 1000 - held as i32 } else { 1000 };
+        assert_eq!(w.creature_data(c).timers.approach.countdown_ms, expected, "{case}");
     }
     let (mut w, c) = held_creature();
     send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w).game, c);
-    take_owed(&mut w);
     run_pass(&mut w, FRAME_MS, false, &mut |_, _| {});
     assert_eq!(
         w.update_ms(c, FRAME_MS),

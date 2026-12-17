@@ -30,28 +30,17 @@ impl SliceState {
         self.granted_ms(id).unwrap_or(frame_ms)
     }
 
-    /// A creature's update run out of the pass's order ([`crate::frame::UpdateRun::owed`]) is given `ms`, what its
-    /// `ObjectTimer` read where the update was called: due, with that time, until [`SliceState::end_out_of_turn`].
-    pub(crate) fn begin_out_of_turn(&mut self, id: u32, ms: f32) {
-        self.due.get_or_insert_with(Default::default).insert(id);
-        self.dt_ms.insert(id, ms);
-    }
-
-    /// The update out of the pass's order is over: the creature is as the pass has it, not yet taken this frame (the
-    /// owed updates run before the levels' walk).
-    pub(crate) fn end_out_of_turn(&mut self, id: u32) {
-        if let Some(due) = self.due.as_mut() {
-            due.remove(&id);
-        }
-        self.dt_ms.remove(&id);
-    }
-
     /// [`SliceState::update_ms`] in seconds ([`secs_of_ms`]), the frame's when no pass has been made.
     pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
         self.granted_ms(id).map_or(frame_secs, secs_of_ms)
     }
 
     fn granted_ms(&self, id: u32) -> Option<f32> {
+        if let Some((current, ms)) = self.direct
+            && id == current
+        {
+            return Some(ms);
+        }
         self.has_pass().then(|| self.dt_ms.get(&id).copied().unwrap_or(0.0))
     }
 }

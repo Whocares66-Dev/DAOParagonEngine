@@ -66,42 +66,41 @@ fn blocks(world: &World, id: u32) -> Turn {
     }
 }
 
-/// A creature's update called out of the pass's order, as it stood at the call ([`update_out_of_turn`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Owed {
-    pub id: u32,
-    /// What its `ObjectTimer` read at the call (+8, 0x006BE59A): the milliseconds since its last update, the time a
-    /// conversation held it included.
-    pub ms: f32,
-    /// Whether the mode at the call perceives (its slot +0x4C, asked at 0x006BE786): the dialogue mode does not.
-    pub perceives: bool,
-}
+/// The app supplies the level and the same creature schedules it uses in the world pass.
+/// A headless world has neither.
+#[derive(bevy_ecs::resource::Resource)]
+pub struct DirectUpdateHost(pub fn(&World) -> Box<dyn CreatureHost>);
 
-/// Queue a direct slot 0x15C call for [UpdateRun::next] outside the pass order
-/// (`Conversation::SendAmbientContinue` 0x007F26F0 at 0x007F27B3). Its head is asked here, at the call: nothing for a
-/// creature that is not active (+0x2C5, 0x006BE4D9) or, in the dialogue mode, one `GameModeDialog::IsParticipant` names
-/// (0x006BE51C), which names none while the conversation is deleted or the mode left: a participant released as its
-/// conversation ends is updated, one released between two lines is not. The AI level lists and the time slice are the
-/// pass's and are not asked. Past the head the creature's `ObjectTimer` is read and set (0x006BE58D): the update is
-/// given all the time since its last one, and the pass's next counts from here.
-///
-/// The update itself is owed to the world pass, whose hosts hold its parts (the twitch, the party update, the
-/// commands' step): it runs whole at the head of the next pass ([`take_owed`]), not inside the call.
-pub fn update_out_of_turn(world: &mut World, id: u32) {
-    use crate::gui::GameMode;
-    if !active_creature(world, id) {
-        return;
-    }
-    let dialogue = world.game_mode_controller().mode() == GameMode::Dialog;
-    if dialogue && world.is_participant(id) {
+/// The direct slot 0x15C call in Conversation::SendAmbientContinue (0x007F27B3). The handler has
+/// returned, but ReleaseLookAt has not yet reapplied the pose or reset the timer. Only the active
+/// and participant gates apply here, independently of the AI level and world pass.
+pub fn update_out_of_turn(game: &mut Game<'_>, id: u32) {
+    let world = &mut *game.world;
+    if !world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+        || !world.activity(id).is_some_and(|a| a.active)
+        || (world.game_mode_controller().mode() == crate::gui::GameMode::Dialog && world.is_participant(id))
+    {
         return;
     }
     let ms = world.update_object_timer(id);
-    world.owed_updates_mut().0.push(Owed {
-        id,
-        ms,
-        perceives: !dialogue,
-    });
+    let previous = world.slice_mut().direct.replace((id, ms));
+    let installed = world
+        .ecs()
+        .get_resource::<DirectUpdateHost>()
+        .map(|make| (make.0)(world));
+    let host = installed.as_deref().unwrap_or(&super::OpenHost);
+    let frame = Frame {
+        frame_ms: ms,
+        perception: crate::game::combat::perception::perception_frame(world, ms),
+    };
+    let mut run = UpdateRun::at_turn(id);
+    let mut done = game.world.take_delivered_now();
+    while let Some(part) = run.next(game, &frame, host, &mut done) {
+        host.run_part(game.world, part);
+    }
+    game.world.slice_mut().direct = previous;
+    done.absorb(game.world.take_delivered_now());
+    game.world.script_delivery_mut().delivered = done;
 }
 
 /// Where a creature's update stands between two of the host's parts.
@@ -127,7 +126,6 @@ enum Stage {
 #[derive(Clone, Copy, Debug)]
 pub struct UpdateRun {
     id: u32,
-    owed: Option<Owed>,
     turn: Option<Turn>,
     stage: Stage,
 }
@@ -137,18 +135,6 @@ impl UpdateRun {
     pub fn at_turn(id: u32) -> Self {
         Self {
             id,
-            owed: None,
-            turn: None,
-            stage: Stage::Head,
-        }
-    }
-
-    /// An update called out of the pass's order ([`update_out_of_turn`]), run whole at the head of the next pass with
-    /// the time and the mode it was called with.
-    pub fn owed(owed: Owed) -> Self {
-        Self {
-            id: owed.id,
-            owed: Some(owed),
             turn: None,
             stage: Stage::Head,
         }
@@ -176,7 +162,19 @@ impl UpdateRun {
         loop {
             match (self.stage, self.turn) {
                 (Stage::Head, _) => {
-                    self.turn = ambient_part(f, frame, self.id, self.owed, done);
+                    self.turn = turn_of(f.world, self.id);
+                    if self.turn.is_some_and(|turn| turn.ambient)
+                        && let Some(scripts) = f.scripts.as_deref_mut()
+                    {
+                        crate::game::creature_update::ambient(
+                            f.world,
+                            scripts,
+                            f.tables,
+                            self.id,
+                            frame.frame_ms,
+                            done,
+                        );
+                    }
                     self.stage = if self.turn.is_some() {
                         Stage::Effects
                     } else {
@@ -187,11 +185,7 @@ impl UpdateRun {
                     }
                 }
                 (Stage::Effects, Some(turn)) => {
-                    let perception = frame
-                        .perception
-                        .as_ref()
-                        .filter(|_| self.owed.is_none_or(|owed| owed.perceives));
-                    statue_block(f, frame.frame_ms, perception, turn, host);
+                    statue_block(f, frame.frame_ms, frame.perception.as_ref(), turn, host);
                     self.stage = Stage::StatueEnd;
                     if turn.party_update() {
                         return Some(HostPart::Statue(turn));
@@ -213,47 +207,12 @@ impl UpdateRun {
                     self.stage = Stage::Over;
                 }
                 (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
-                    if let Some(owed) = self.owed.take() {
-                        f.world.slice_mut().end_out_of_turn(owed.id);
-                    }
                     self.stage = Stage::Over;
                     return None;
                 }
             }
         }
     }
-}
-
-/// The updates called out of the pass's order since the last pass ([`update_out_of_turn`]), in the order they were
-/// called: the host runs each whole ([`UpdateRun::owed`]) once the pass is begun and before it takes its first
-/// creature.
-pub fn take_owed(world: &mut World) -> Vec<Owed> {
-    std::mem::take(&mut world.owed_updates_mut().0)
-}
-
-fn active_creature(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && world.activity(id).is_some_and(|a| a.active)
-}
-
-/// Decide the creature's turn, then run its ambient branch (V8b). An owed update passed its head at the call and
-/// uses the time read there, provided the creature still exists and is active.
-fn ambient_part(f: &mut Game<'_>, frame: &Frame, id: u32, owed: Option<Owed>, done: &mut Dispatched) -> Option<Turn> {
-    let world = &mut *f.world;
-    let turn = if let Some(owed) = owed {
-        if !active_creature(world, id) {
-            return None;
-        }
-        world.slice_mut().begin_out_of_turn(id, owed.ms);
-        blocks(world, id)
-    } else {
-        turn_of(world, id)?
-    };
-    if turn.ambient
-        && let Some(scripts) = f.scripts.as_deref_mut()
-    {
-        crate::game::creature_update::ambient(f.world, scripts, f.tables, id, frame.frame_ms, done);
-    }
-    Some(turn)
 }
 
 /// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each

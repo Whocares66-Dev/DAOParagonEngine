@@ -1,22 +1,21 @@
 //! The world pass, its perception frame, and its ordered object updates.
 
-use super::{CreatureHost, Frame, HostPart, Owed, UpdateRun, object_update, take_owed, update_step};
+use super::{CreatureHost, Frame, HostPart, UpdateRun, object_update, update_step};
 use crate::game::Game;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
 /// The objects' update of a frame past its drain (`World_Update` 0x0064B010 from 0x0064B05F) as it is walked: the
-/// frame's head ([`begin`]), the updates owed since the last pass, then each object the time slice takes, a creature's
+/// frame's head ([`begin`]), then each object the time slice takes, a creature's
 /// update run to each of its host parts.
 #[derive(Debug)]
 pub struct Pass {
     frame: Frame,
-    owed: std::collections::VecDeque<Owed>,
     update: Option<UpdateRun>,
 }
 
 impl Pass {
-    /// The pass begun ([`begin`]) with the updates owed since the last ([`take_owed`]); none where World_Update returns
+    /// The pass begun ([`begin`]); none where World_Update returns
     /// at its head (`runs` false).
     pub fn begin(
         f: &mut Game<'_>,
@@ -27,11 +26,7 @@ impl Pass {
         runs: bool,
     ) -> Option<Self> {
         let frame = begin(f.world, ms, loading, perceives, runs, host)?;
-        Some(Self {
-            frame,
-            owed: take_owed(f.world).into(),
-            update: None,
-        })
+        Some(Self { frame, update: None })
     }
 
     /// Core's parts of the pass up to the host's next part of a creature's update, which it answers; none once the
@@ -43,11 +38,6 @@ impl Pass {
                     return Some(part);
                 }
                 self.update = None;
-            }
-            // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
-            if let Some(owed) = self.owed.pop_front() {
-                self.update = Some(UpdateRun::owed(owed));
-                continue;
             }
             let id = crate::ai::ai_slice::next_creature(f.world)?;
             if f.world
