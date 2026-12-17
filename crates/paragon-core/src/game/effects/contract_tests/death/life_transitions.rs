@@ -26,6 +26,85 @@ fn set_health(w: &mut World, c: u32, value: f32) {
     });
 }
 
+/// A creature across a straight route. The tests ask the grid directly before any frame sync.
+fn blocking_route() -> (World, u32) {
+    use crate::ai::pathfinding::{CreatureStamp, grid::WalkGrid};
+    let (mut w, area) = world();
+    let mut grid = WalkGrid::test_grid(vec![1; 400], 20);
+    let at = grid.centre(10, 10);
+    let c = creature(&mut w, area, 0, at);
+    w.set_dead_for_test(c, false);
+    w.activity_mut(c).unwrap().active = true;
+    grid.place_creature(
+        c,
+        CreatureStamp {
+            position: at.xy(),
+            personal_space: crate::game::combat::attack::reach::APPEARANCE_RADIUS,
+            ghost: false,
+            soft: false,
+        },
+    );
+    crate::test_support::give_walk_grid(&mut w, c, grid);
+    assert!(!can_cross(&w, c));
+    (w, c)
+}
+
+fn can_cross(w: &World, c: u32) -> bool {
+    let grid = w.walk_grid_of(c).unwrap();
+    grid.direct(
+        grid.centre(10, 2).xy(),
+        grid.centre(10, 17).xy(),
+        crate::ai::pathfinding::Mover::default(),
+    )
+}
+
+/// SEffectsHolder_OnDeath lifts the obstacle at 0x006B365E unless DecayBehaviour is 2 (0x006B364A).
+#[test]
+fn obstacle_at_death_opens_the_route_unless_the_corpse_stays() {
+    struct Decay(i32);
+    impl Data for Decay {
+        fn decay_behaviour(&self, _: i32) -> Option<i32> {
+            Some(self.0)
+        }
+    }
+    for decay in [2, 0] {
+        let (mut w, c) = blocking_route();
+        rule(&mut w, Some(&Decay(decay)), |f| {
+            crate::world::creature::life::set_current_health(&mut f.game, c, 0, true);
+        });
+        assert!(w.creature_dead(c));
+        assert_eq!(can_cross(&w, c), decay != 2, "decay {decay}");
+    }
+}
+
+/// SEffectsHolder_OnRevive calls PlaceObstacle (0x006B36A4), gated by the active byte.
+#[test]
+fn obstacle_at_revival_closes_the_route_only_for_an_active_creature() {
+    for active in [false, true] {
+        let (mut w, c) = blocking_route();
+        kill(&mut w, c);
+        // Start from the expected death footprint to exercise revival independently.
+        w.walk_grid_of_mut(c).unwrap().lift_creature(c);
+        w.activity_mut(c).unwrap().active = active;
+        revive(&mut w, c);
+        assert!(!w.creature_dead(c));
+        assert_eq!(can_cross(&w, c), !active, "active {active}");
+    }
+}
+
+#[test]
+fn obstacle_at_simulated_death_returns_only_after_the_last_release() {
+    let (mut w, c) = blocking_route();
+    two_simulated_deaths(&mut w, c);
+    let handles = get_effects(&mut w, c);
+    assert_eq!(handles.len(), 2);
+    assert!(can_cross(&w, c));
+    remove_handle(&mut w, c, handles[0].clone());
+    assert!(can_cross(&w, c));
+    remove_handle(&mut w, c, handles[1].clone());
+    assert!(!can_cross(&w, c));
+}
+
 /// When a creature dies or begins to play dead, the effects holder shall immediately hand the host one death notice for
 /// it, and none for a death under a held simulated death. [SEffectsHolder_OnDeath 0x006B3620: 0x006B3629-0x006B365E;
 /// from OnHealthChanged 0x006BC561 unless HasSimulateDeath 0x0079FD80, ApplyEffect 0x007A0E30, ApplySpawnDead

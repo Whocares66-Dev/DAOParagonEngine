@@ -40,9 +40,11 @@ use super::life::Notify;
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT,
 };
+use crate::ai::movement::creature_stamps::{lift_on_death, place_current_obstacle};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::death_effect::PendingDeath;
 use crate::world::state::object::ObjectType;
 
@@ -77,16 +79,17 @@ pub(super) const DIE_ANIMATION: i32 = 0xFA;
 
 /// A creature's death hook, the holder's slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), from both its callers (a
 /// death without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral
-/// (`GetLookAt` 0x0069E9D0, `ResetToNeutralNoRestart` 0x006CAB40), the movement controller hard-stopped (0x00A63AF0)
-/// and the obstacle lifted unless DecayBehaviour is 2 (0x006B364A) are the host's, from the [`DeathNotice`] told; then,
+/// (`GetLookAt` 0x0069E9D0, `ResetToNeutralNoRestart` 0x006CAB40) and the movement controller hard-stopped
+/// (0x00A63AF0) are the host's, from [`DeathNotice`]. Lift the obstacle unless DecayBehaviour is 2 (0x006B364A), then
 /// where the creature has an area (slot 0xA0, the JZ at 0x006B3671), `RefreshTriggerMembership` (CALL 0x006B367D)
 /// inside the call; and last, area or none, the creature's slot 0x154 (the tail jump at 0x006B368E: `UpdateAILevel`
 /// 0x006A53E0), which chooses its AI level again: a creature now dead is listed one level under its base (0x007C49B0).
-pub(crate) fn on_death(world: &mut World, creature: u32) {
+pub(crate) fn on_death(world: &mut World, tables: &dyn Data, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
     world.tell_on(creature, |entity| DeathNotice { entity });
+    lift_on_death(world, tables, creature); // CALL 0x00A627D0 at 0x006B365E
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
@@ -96,12 +99,12 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
 /// from dead to alive without a SimulateDeath held, 0x006BC586's tail, and a SimulateDeath removed with no death
 /// left, 0x007A09B0): its look-at enabled (`GetLookAt` 0x0069E9D0, `LookAt::Enable` 0x006CAB00 at 0x006B369D: the
 /// host's, called on [`World::look_at`], as the death's `ResetToNeutralNoRestart` left it off); `PlaceObstacle`
-/// (0x006A3BC0 at 0x006B36A4), the host's, from state (`CreatureStamp::placed_again`); `CreatePhysicsController(-1.0,
+/// (0x006A3BC0 at 0x006B36A4); `CreatePhysicsController(-1.0,
 /// -1.0)` (0x006B1ED0 at 0x006B36BB, [`World::create_physics_controller`]): the creature risen where its corpse lay
 /// is moved to the nearest safe place when that spot is not one (another creature stands there, the body was thrown
 /// off the walk mesh); and last the creature's slot 0x154 (the tail jump at 0x006B36CB: `UpdateAILevel` 0x006A53E0),
 /// its AI level chosen again for a living creature.
-pub(crate) fn on_revive(world: &mut World, tables: &dyn crate::world::game::Data, creature: u32) {
+pub(crate) fn on_revive(world: &mut World, tables: &dyn Data, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
@@ -109,6 +112,9 @@ pub(crate) fn on_revive(world: &mut World, tables: &dyn crate::world::game::Data
         look.enable(); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
     }
     world.create_physics_controller(tables, creature); // CALL 0x006B1ED0 at 0x006B36BB
+    // The exe places before creating the controller, then OnPositionChanged places again if the
+    // capsule snaps to safety. Write the settled footprint once, before the next creature searches.
+    place_current_obstacle(world, tables, creature);
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 
@@ -423,7 +429,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
                 e.duration_type = DURATION_PERMANENT;
                 e.engine.set(SPAWNED_DEAD_MARK, 1);
                 super::life::hold_effect(game, o, e); // CALL 0x007A1A20 at 0x006BF80A
-                on_death(game.world, o); // slot 0x78, CALL at 0x006BF816
+                on_death(game.world, game.tables, o); // slot 0x78, CALL at 0x006BF816
             }
         }
         -1 => {

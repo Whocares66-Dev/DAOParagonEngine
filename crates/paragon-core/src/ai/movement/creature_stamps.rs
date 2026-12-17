@@ -2,19 +2,12 @@
 //! life events (DAOLib's dev/PATHFINDING.md section 12, lib-agent-2's reading of CCCreature::PlaceObstacle 0x006A3BC0
 //! and its callers). What a stamp writes is [`crate::ai::pathfinding::grid::WalkGrid`]'s (`place_creature`,
 //! `lift_creature`: the grid's bytes are written there alone); this is the one rule that says which creature has one,
-//! where and how, run by the host once a frame after the world's pass over the creatures it draws
-//! ([`StampSync::sync`]).
+//! where and how. Command stops, searches, death and revival update the grid in the world pass so the next
+//! creature can use it immediately. The frame sync ([`sync_stamps`]) handles the drawings' position and ghost
+//! changes, pending controller stops and removal of drawings that left the scene.
 //!
-//! The engine places on each event: every position change (OnPositionChanged's tail lifts and places), StopMovement
-//! (the stop that ends a walk, a hard stamp), AddToArea, SetActive, SetGhost, a revive, and lifts on a death (except
-//! DecayBehaviour 2), a deactivation. The sync reads each frame what those events leave, from the world and the
-//! creature's movement controller (its place, its ghost flag, a StopMovement since the last frame:
-//! [`MovementController::obstacle_due`]), and places the stamp again where one of them happened
-//! ([`CreatureStamp::placed_again`]), soft where the creature's state then is walking or running (counters only), hard
-//! otherwise (kind 6, or 5 for a ghost); a creature that is dead or inactive has none. Every event ends in "lift, then
-//! place if alive and active, at the place and in the state it has", so the stamp is the events' own. That it is once a
-//! frame and not inside the call that moves or stops the creature is Paragon's (the movement requirements' open item
-//! W3).
+//! Walking and running creatures place soft stamps (counters only). Standing, turning and stopping creatures
+//! place hard stamps (kind 6, or 5 for a ghost). Dead or inactive creatures cannot place new stamps.
 //!
 //! Three faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274,
 //! read in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp
@@ -126,7 +119,23 @@ impl<'a, 's> StampComponentsItem<'a, 's> {
     }
 }
 
-/// PlaceObstacle after a search reads the creature again. The caller has already lifted any old stamp.
+/// The death hook (0x006B3620) leaves the footprint of a DecayBehaviour 2 corpse in place.
+pub(crate) fn lift_on_death(world: &mut World, tables: &dyn Data, id: u32) {
+    if crate::game::combat::decay::behaviour(world, tables, id) != DECAY_KEPT
+        && let Some(grid) = world.walk_grid_of_mut(id)
+    {
+        grid.lift_creature(id);
+    }
+}
+
+/// Read the controller from its drawing when it is not borrowed by the command step.
+pub(crate) fn place_current_obstacle(world: &mut World, tables: &dyn Data, id: u32) {
+    let space = crate::game::combat::attack::reach::per_space(world, tables, id);
+    let soft = tables.controller_motion(world, id) == Some(super::Motion::Moving);
+    place_obstacle(world, id, space, soft);
+}
+
+/// PlaceObstacle places a living active creature. If the gates refuse it, any old footprint stays.
 pub(crate) fn place_obstacle(world: &mut World, id: u32, personal_space: f32, soft: bool) {
     if let Some(stamp) = StampComponentsItem::of(world, id).and_then(|body| body.stamp(personal_space, soft))
         && let Some(grid) = world.walk_grid_of_mut(id)
@@ -189,7 +198,7 @@ pub fn sync_stamps<'a, 's>(
         let appearance = body.model.appearance;
         let row = *sync.rows.entry(appearance).or_insert_with(|| Row {
             personal_space: crate::game::combat::attack::reach::per_space_of(data, appearance),
-            decay: data.decay_behaviour(appearance).unwrap_or(0),
+            decay: crate::game::combat::decay::behaviour_of(data, Some(body.model)),
         });
         let want = body.stamp(row.personal_space, soft);
         let placed = grid.creature_stamp(id).copied();

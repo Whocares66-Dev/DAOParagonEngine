@@ -2,7 +2,7 @@
 //! placeable lookup (`CCCreature::PathBlocker` 0x006A7E10).
 
 use super::{PathCall, PathContext, mover_of};
-use crate::ai::movement::{Motion, creature_stamps::place_obstacle};
+use crate::ai::movement::creature_stamps::{place_current_obstacle, place_obstacle};
 use crate::ai::pathfinding::area_grids::PathfinderMover;
 use crate::ai::pathfinding::request_path::{Answer, PathSearch};
 use crate::math::{Vec2, Vec3};
@@ -137,16 +137,9 @@ pub fn request_path(
     }
     // Both PlaceObstacle calls (0x0073EF7B and 0x0073EF98) use the current controller state.
     // A cancelled walk can still have a soft stamp even though the creature has stopped.
-    for id in participants.into_iter().flatten() {
-        let (size, moving) = if id == object {
-            (mover.size, soft)
-        } else {
-            (
-                crate::game::combat::attack::reach::per_space(world, tables, id),
-                tables.controller_motion(world, id) == Some(Motion::Moving),
-            )
-        };
-        place_obstacle(world, id, size, moving);
+    place_obstacle(world, object, mover.size, soft);
+    if let Some(id) = target {
+        place_current_obstacle(world, tables, id);
     }
     drop(lift);
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));

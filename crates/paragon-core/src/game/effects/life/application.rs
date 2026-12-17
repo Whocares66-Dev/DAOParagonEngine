@@ -226,7 +226,7 @@ fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, not
         totals::recompute(game.world, holder, e, Change::Applied);
     }
     if is_lone_simulated_death(game.world, holder, e) {
-        super::super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226
+        super::super::death::on_death(game.world, game.tables, holder); // the holder's slot 0x78, 0x007A1226
     }
     super::super::animation::execute_effect(game, holder, e); // the holder's slot 0x1C, 0x007A129E
     super::super::sync_pair::start(game.world, game.tables, holder, e, notify);

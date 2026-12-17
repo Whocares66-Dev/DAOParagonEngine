@@ -256,8 +256,18 @@ fn a_creature_revived_or_no_longer_a_ghost_inside_a_shape_lands_at_the_nearest_s
     let safe = Vec3::new(6.5, 0.0, 7.0);
     let c = w.add(ObjectType::Creature, "c", "c", area, inside);
     w.set_dead_for_test(c, false);
+    crate::test_support::give_walk_grid(
+        &mut w,
+        c,
+        crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![1; 400], 20),
+    );
     crate::game::effects::death::on_revive(&mut w, &Crate, c);
     assert_eq!(w.place(c).unwrap().position, safe, "revived");
+    assert_eq!(
+        w.walk_grid_of(c).unwrap().creature_stamp(c).map(|s| s.position),
+        Some(safe.xy()),
+        "the revived creature blocks the place it landed"
+    );
     let mut game = crate::game::Game::new(&mut w, &Crate, None);
     crate::game::effects::hand_items::set_ghost(&mut game, c, 1);
     game.world.place_mut(c).unwrap().position = inside;

@@ -561,6 +561,6 @@ fn the_death_commands_health_write_is_held_at_an_immortals_minimum() {
 fn the_death_hook_leaves_the_stealth_mode() {
     let (mut w, c) = health_handler_world();
     w.creature_data_mut(c).concealment.stealth_mode = 1;
-    crate::game::effects::death::on_death(&mut w, c);
+    crate::game::effects::death::on_death(&mut w, &crate::game::NoTables, c);
     assert_eq!(w.creature_data(c).concealment.stealth_mode, 1);
 }

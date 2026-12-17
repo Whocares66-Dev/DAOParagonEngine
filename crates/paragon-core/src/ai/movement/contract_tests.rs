@@ -50,15 +50,9 @@
 //!   with its drawn byte already 0, so a walking one would be stepped by both the client pass and its sub-action in a
 //!   frame (`UpdateMovement` 0x006BB890 and `MoveUpdate` 0x007A9130 at 0x007A950A): read from the code, not run, not
 //!   yet decided whether a player or a script can tell; on the running-game list.
-//! - W3. A creature's stamp is placed by the host's once-a-frame sync (`creature_stamps::StampSync::sync`,
-//!   ai/movement/creature_stamps.rs, run after the world's pass) from what changed, not inside the call that moves or
-//!   stops it (`OnPositionChanged` 0x006B5EF0; `StopMovement` 0x006A9430 calls `PlaceObstacle` 0x006A3BC0 at
-//!   0x006A9455): within a frame the grid can be a change behind the exe's. A stop's stamp is asked of the host
-//!   (`obstacle_due`), as the controller is the app's (`Walker`) and the rule cannot reach the grid; stop.rs's
-//!   sentences say "a stamp asked", Paragon's side, carried by
-//!   `a_stop_asked_takes_a_walker_to_its_stop_and_a_turn_to_idle`,
-//!   `a_stop_with_none_asked_clears_the_path_and_keeps_the_state`, `the_keys_stop_takes_a_walk_or_a_turn_to_its_stop`
-//!   and `a_dropped_walk_is_idle_at_once_with_no_stop_and_no_stamp`.
+//! - W3. Drawing movement and remaining host-only stops update the grid at frame sync. A command's own
+//!   StopMovement places its obstacle immediately (0x006A9455), as do searches, death and revival.
+//!   The pending flag is still needed when the host has only the controller, without access to the grid.
 
 use crate::ai::pathfinding::contract_support::*;
 

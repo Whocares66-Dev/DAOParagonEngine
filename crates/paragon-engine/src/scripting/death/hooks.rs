@@ -35,10 +35,8 @@ pub(in crate::scripting) fn death_restarted(
 /// The death hooks the script world asked the host for. A death with no SimulateDeath held (the health handler) or a
 /// SimulateDeath applied to a creature with no death on top (a [`DeathNotice`] told, 0x007A0E30, marked by
 /// [`death_noticed`]) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
-/// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
-/// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life
-/// and position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the
-/// movement side).
+/// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]).
+/// Core's death hook already ran `LiftObstacle` and `RefreshTriggerMembership` before the next creature's turn.
 ///
 /// A creature's DEATH with a decay behaviour other than 2 (`DestroyPhysicsController`, core's `PhysicsReleased` told)
 /// has no observer here: the creature's collision body is its walker's, which the other walkers take as an obstacle and
