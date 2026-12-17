@@ -85,17 +85,10 @@ pub(super) fn refresh(
     // item's own icon in place of the ability's).
     let quickbar = w.interface().quickbars.get(&selected_id);
     let creature = w.creature(selected_id);
-    // CooldownManager::Find (0x0071C250) keys the timer by ability and a case-insensitive item tag.
-    let cooling = |ability, tag: &str| {
-        w.abilities(selected_id).map_or(0.0, |abilities| {
-            abilities
-                .cooldowns()
-                .entries()
-                .iter()
-                .find(|entry| entry.ability() == ability && entry.tag().eq_ignore_ascii_case(tag))
-                .map_or(0.0, paragon_core::game::abilities::cooldowns::CooldownEntry::fraction)
-        })
-    };
+    let cooldowns = w
+        .abilities(selected_id)
+        .map(paragon_core::game::abilities::held::Abilities::cooldowns);
+    let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
 
     tree.slots
         .resize_with(paragon_core::gui::quickbar::QUICKSLOTS as usize, Slot::default);

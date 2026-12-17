@@ -31,6 +31,7 @@ fn a_cooldown_set_is_read_at_once() {
     #[rustfmt::skip]
     let cases = [
         Case { name: "the time set", first: None, set: 5.0, left: 5.0 },
+        Case { name: "zero seconds", first: None, set: 0.0, left: 0.0 },
         Case { name: "a negative time: 0", first: None, set: -3.0, left: 0.0 },
         Case { name: "set anew while running", first: Some(6.0), set: 8.0, left: 8.0 },
         Case { name: "set shorter while running", first: Some(6.0), set: 2.0, left: 2.0 },
@@ -98,6 +99,7 @@ fn a_timer_is_its_ability_and_its_tag_without_case() {
         give(&mut w, cr, TOUGH);
         set_cooldown(&mut w, cr, POTION, 4.0, c.set_tag);
         assert_eq!(left(&mut w, cr, c.ability, c.read_tag), c.left, "{}", c.name);
+        assert_eq!(fraction(&w, cr, c.ability, c.read_tag), c.left / 4.0, "{}", c.name);
     }
 }
 
@@ -265,6 +267,7 @@ fn a_running_timer_outlives_its_ability() {
     assert_eq!(left(&mut w, cr, TOUGH, ""), 10.0, "taken: not settable");
     client_update(&mut w, cr, 4.0);
     assert_eq!(left(&mut w, cr, TOUGH, ""), 6.0, "taken: still running");
+    assert_eq!(fraction(&w, cr, TOUGH, ""), 0.6);
     give(&mut w, cr, TOUGH);
     assert_eq!(left(&mut w, cr, TOUGH, ""), 6.0, "given back: its time left");
     set_cooldown(&mut w, cr, TOUGH, 30.0, "");

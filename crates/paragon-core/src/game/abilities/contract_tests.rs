@@ -770,12 +770,7 @@ pub(super) fn unequip(w: &mut World, rows: &TableRows, c: u32, i: u32) {
 
 /// The fraction left of `c`'s timer under (ability, tag), as the interface binds it; 0 for none.
 pub(super) fn fraction(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
-    let cooldowns = w.abilities(c).unwrap().cooldowns();
-    let entry = cooldowns
-        .entries()
-        .iter()
-        .find(|e| e.ability() == ability && e.tag().eq_ignore_ascii_case(tag));
-    entry.map_or(0.0, super::cooldowns::CooldownEntry::fraction)
+    w.abilities(c).unwrap().cooldowns().fraction(ability, tag)
 }
 
 /// How many timers `c` keeps, idle, running or orphaned.
