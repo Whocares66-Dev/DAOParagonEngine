@@ -31,12 +31,13 @@ pub fn template_of(utc: &gff3::File<'_>) -> Option<Template> {
         }
     }
     for entry in root.list("Equip_ItemList") {
-        let item = entry
-            .resref("TemplateResRef")
-            .map_or_else(String::new, |b| String::from_utf8_lossy(b).into_owned());
+        let entry = crate::template::InventoryEntry::of(entry);
+        if !entry.in_starting_set() {
+            continue;
+        }
         creature.equipment.push(Equipped {
             inventory_slot: entry.id() as i32,
-            item,
+            item: entry.resource().unwrap_or_default(),
         });
     }
     Some(creature)
