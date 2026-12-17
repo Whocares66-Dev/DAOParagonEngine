@@ -4,7 +4,6 @@ use super::super::{ATTACK_SWING, AttackOrder, SwingState, check_aim};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
 use crate::game::Game;
-use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::commands::{SUBACTION_SHOT, SUBACTION_SWING, SUBACTION_TURN_ATTACK};
@@ -102,13 +101,12 @@ pub(crate) fn strike_run(
             }
         };
     }
+    if step.kind == StrikeKind::TurnAttack {
+        return pending_turn(f, object, target).unwrap_or_else(|status| fail(host, object, status));
+    }
     let Some(s) = step.swing.as_mut() else {
-        let set_up = if step.kind == StrikeKind::TurnAttack {
-            pending_turn(f, host, object, target)
-        } else {
-            crate::game::combat::attack::swing::attack_pending(f, object, target, true)
-                .map(|swing| shoot(f, host, object, target, swing))
-        };
+        let set_up = crate::game::combat::attack::swing::attack_pending(f, object, target, true)
+            .map(|swing| shoot(f, host, object, target, swing));
         return match set_up {
             Err(status) => fail(host, object, status),
             Ok(None) => Answer::Done,
@@ -143,7 +141,7 @@ pub(crate) fn continue_swing(game: &Game<'_>, object: u32, spent_ms: i32, length
     }
 }
 
-/// A side turn or shot under way: a shot's clips' steps and its arrow's load and launch, then done at the plan's
+/// A shot under way: a shot's clips' steps and its arrow's load and launch, then done at the plan's
 /// time. A melee swing's blows and its target's evade are not struck here: they are its clip's impact and reaction
 /// events, handed out in the client pass (`animation/clip_events.rs`). A shot's blow is its arrow's, landed when it
 /// arrives (`CProjectile::Arrive` 0x007E90B0), after the command if need be.
@@ -167,57 +165,26 @@ fn swinging(game: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, target:
     Answer::GoingOn
 }
 
-/// `CSSubActionHandler::AttackPendingTurn` (sub-action 13, 0x007A3440,
-/// [`crate::game::combat::attack::turn_toward::attack_pending_turn`]): COMMAND_PENDING, then the side clip (179 right,
-/// 180 left) played as sub-action 37 with its flag 2 and the yaw it turns to (float 2), the placement's share 0.25
-/// (float 1, which `PlayAnimation` hands `ApplyAnimationPlacement`): the clip's root motion eases the facing there
-/// (`ApplyAnimationPlacement` 0x007A3370). Its blows are the clip's AttackImpact events, as a swing's; no reach,
-/// elevation or sight is tested, and the command's forced result is not passed to it. The step's time is the row's
-/// `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with flags 3 and 4 clear: the clip and what it runs on
-/// into up to the first loop).
-fn pending_turn(
-    f: &mut Game<'_>,
-    host: &mut dyn AttackHost,
-    object: u32,
-    target: u32,
-) -> Result<Option<SwingState>, i32> {
-    let now = host.now();
-    let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(f, object, target)?;
-    let swing = f.world.creature(object).map_or_else(Swing::default, |o| Swing {
-        hands: o.attack.hands,
-        left: false,
-    });
-    if host.clip(turn.clip).is_none() {
-        // No clip for the row: `CSSubActionHandler::PlayAnimation` 0x007A4390 answers -3 (`return 0xfffffffd` at its
-        // `HasAnimName` test), the command fails.
-        return Err(crate::game::combat::attack::swing::PLAY_REFUSED);
+/// AttackPendingTurn (0x007A3440) asks COMMAND_PENDING, then queues a normal,
+/// uninterruptible PlayAnimation with target yaw and a quarter-clip turn.
+fn pending_turn(f: &mut Game<'_>, object: u32, target: u32) -> Result<Answer, i32> {
+    use crate::game::carry_out::{Entry, PlayAddedBy, PlayAnimationStep, SubAction};
+    use crate::game::combat::attack::turn_toward::{PENDING_TURN_BLEND, attack_pending_turn};
+    use crate::game::commands::animation::PlayingAnimation;
+
+    let turn = attack_pending_turn(f, object, target)?;
+    let placement = Placement {
+        position: None,
+        facing: Some(turn.facing),
+        percentage: PENDING_TURN_BLEND,
+    };
+    let play = PlayingAnimation::added_by_start(turn.clip, Some(placement), false);
+    if let Some(o) = f.world.orders_mut(object) {
+        let step = PlayAnimationStep::new(play, PlayAddedBy::Command);
+        o.sub_actions
+            .push(Entry::new(SubAction::PlayAnimation(Box::new(step)), true));
     }
-    let seconds = host.step_seconds(f.world, object, turn.clip);
-    // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the usual blend.
-    host.play(turn.clip, false, Blend::Usual);
-    host.placed(
-        object,
-        turn.clip,
-        seconds,
-        Placement {
-            position: None,
-            facing: Some(turn.facing),
-            percentage: crate::game::combat::attack::turn_toward::PENDING_TURN_BLEND,
-        },
-    );
-    let results = swing.hands.map(|h| h.result);
-    host.say(format!(
-        "{now:.2} s: object {object} turn-attacks {target}: {results:?}, row {}, to {:.0} degrees",
-        turn.clip, turn.facing
-    ));
-    Ok(Some(SwingState {
-        swing,
-        until: now + seconds,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: crate::world::objects::scene::away(f.world, object),
-    }))
+    Ok(Answer::Done)
 }
 
 /// The swing (`CSSubActionHandler::Swing` 0x007A87C0) once COMMAND_PENDING has answered or the command forces a result:

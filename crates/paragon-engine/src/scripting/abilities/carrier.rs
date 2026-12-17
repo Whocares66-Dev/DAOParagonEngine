@@ -15,10 +15,8 @@ use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
-/// What core's carriers ask of their host ([`CarrierHost`]), answered by the frame and the creature's own components;
-/// `own` is what one carrier's own questions need beside (nothing for a use's [`UseHost`], the frame's arrows, sounds
-/// and root motions for an attack's, scripting/attack.rs).
-pub(in crate::scripting) struct Host<'a, 'b, X> {
+/// Shared attack and ability host, backed by the frame and the creature's own components.
+pub(in crate::scripting) struct Host<'a, 'b> {
     pub(in crate::scripting) ground: Option<&'a crate::movement::ground::Ground>,
     pub(in crate::scripting) now: f32,
     pub(in crate::scripting) ms: f32,
@@ -27,10 +25,9 @@ pub(in crate::scripting) struct Host<'a, 'b, X> {
     pub(in crate::scripting) trace: &'a mut ScriptTrace,
     pub(in crate::scripting) log: bool,
     pub(in crate::scripting) body: &'a mut Caster<'b>,
-    pub(in crate::scripting) own: X,
 }
 
-impl<X> CarrierHost for Host<'_, '_, X> {
+impl CarrierHost for Host<'_, '_> {
     fn now(&self) -> f32 {
         self.now
     }
@@ -131,7 +128,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 }
 
-impl UseHost for Host<'_, '_, ()> {
+impl UseHost for Host<'_, '_> {
     fn plays_clips(&self) -> bool {
         self.body.performer.is_some()
     }

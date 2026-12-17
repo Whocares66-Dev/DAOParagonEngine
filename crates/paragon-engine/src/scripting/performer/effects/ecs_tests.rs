@@ -425,39 +425,22 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
 /// where the placement only moves it.
 #[test]
 fn a_placement_that_turns_its_creature_clears_the_desired_facing() {
-    use paragon_core::game::sync::Placement;
-    for (facing, cleared) in [(Some(90.0), true), (None, false)] {
-        let (mut app, drawing, _) = crate::scripting::performer::tests_support::pose_app();
-        let install = app.world().resource::<crate::world::level::Install>().0.clone();
-        let tree = *app.world().get::<crate::world::level::ClipTree>(drawing).unwrap();
-        app.world_mut()
-            .get_mut::<crate::world::level::Walker>(drawing)
-            .unwrap()
-            .desired_facing = paragon_core::math::Vec3::X;
-        let placed = Placement {
-            position: Some(paragon_core::math::Vec3::X),
-            facing,
-            percentage: 0.25,
-        };
-        let performer = app.world().get::<Performer>(drawing).unwrap();
-        let write = start_motion(
-            drawing,
-            &install,
-            &tree,
-            performer,
-            152,
-            1.0,
-            Vec3::ZERO,
-            paragon_core::math::Vec3::Y,
-            Some(placed),
-        );
-        write(app.world_mut());
-        let left = app
-            .world()
-            .get::<crate::world::level::Walker>(drawing)
-            .unwrap()
-            .desired_facing;
-        assert_eq!(left == paragon_core::math::Vec3::ZERO, cleared, "facing {facing:?}");
+    use paragon_core::game::sync::{Placement, play_clip_timed};
+    use paragon_core::math::Vec3 as Direction;
+    for (facing, expected) in [(Some(90.0), Direction::ZERO), (None, Direction::X)] {
+        let (mut app, _, id) = crate::scripting::performer::tests_support::pose_app();
+        rules::with_tables(app.world_mut(), |game| {
+            game.world.creature_mut(id).unwrap().facing_asked = Some(Direction::X);
+            let placed = Placement {
+                position: Some(Direction::X),
+                facing,
+                percentage: 0.25,
+            };
+            let ms = play_clip_timed(game.world, game.tables, id, 152, Some(placed).into());
+            assert_eq!(ms, 1000, "rise has event 32 and no killer");
+            assert_eq!(game.world.facing_asked(id), Some(expected), "facing {facing:?}");
+            assert_eq!(game.world.creature(id).unwrap().root_motion.end_ms(), 250);
+        });
     }
 }
 

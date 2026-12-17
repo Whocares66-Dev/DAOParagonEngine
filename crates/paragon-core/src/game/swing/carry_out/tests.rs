@@ -309,6 +309,10 @@ fn an_attack_in_reach_waits_for_its_draw_then_turns_then_swings() {
 
 /// apr_base (2): row 47 has `HasTurnAttacks` set (the ogre's), every other row clear.
 const OGRE: crate::test_support::Tables = crate::test_support::Tables {
+    strings: &[
+        (crate::tables::anim_base::ID, "AnimName", PENDING_TURN_RIGHT, "right"),
+        (crate::tables::anim_base::ID, "AnimName", PENDING_TURN_LEFT, "left"),
+    ],
     ints: &[
         (crate::TABLE_APPEARANCE, "HasTurnAttacks", 47, 1),
         (crate::TABLE_APPEARANCE, "HasTurnAttacks", crate::test_support::ANY, 0),
@@ -339,10 +343,16 @@ fn reach_host(world: &mut World, attacker: u32, stance: Option<f32>) -> Recorded
     host
 }
 
-fn side_turned(host: &Recorded) -> bool {
-    host.played
+fn side_turn(world: &World, attacker: u32) -> Option<i32> {
+    world
+        .orders(attacker)?
+        .sub_actions
+        .entries()
         .iter()
-        .any(|&r| r == PENDING_TURN_RIGHT || r == PENDING_TURN_LEFT)
+        .find_map(|e| match &e.action {
+            SubAction::PlayAnimation(play) => Some(play.playing.animation),
+            _ => None,
+        })
 }
 
 /// `AttackPrepare` (0x007A6150) fails -7 (0x007A646F) for a target that is dead (`ForScript_IsDead`, health at or
@@ -419,8 +429,11 @@ fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
         "{:?}",
         host.lines
     );
-    assert!(side_turned(&host));
-    assert_eq!(steps(f.game.world, attacker), [13]);
+    assert!(side_turn(f.game.world, attacker).is_some());
+    assert_eq!(
+        steps(f.game.world, attacker),
+        [crate::game::commands::SUBACTION_ANIMATION]
+    );
 }
 
 /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for
@@ -446,7 +459,7 @@ fn attack_prepare_0x007a6150_a_ranged_attack_never_strikes_to_the_side() {
         "the turn goes on"
     );
     assert!(host.asked.contains(&"turn_toward"));
-    assert!(!side_turned(&host));
+    assert!(side_turn(f.game.world, attacker).is_none());
     assert_eq!(steps(f.game.world, attacker), [39, 2]);
 }
 
@@ -466,7 +479,53 @@ fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() 
         host.lines
     );
     assert!(!host.asked.contains(&"turn_toward"));
-    assert_eq!(host.played, [PENDING_TURN_RIGHT]);
+    assert_eq!(side_turn(f.game.world, attacker), Some(PENDING_TURN_RIGHT));
+}
+
+/// AttackPendingTurn (0x007A3440) queues a placed PlayAnimation. Its 1200 ms
+/// finish on the 24th 50 ms update, even when the frame clock rounds down.
+#[test]
+fn side_attack_uses_the_timed_animation_step() {
+    let mut s = crate::game::commands::contract_tests::Stage::new();
+    s.data = Some(&OGRE);
+    let attacker = s.creature(HERE);
+    let target = s.creature(HERE + Vec3::X);
+    s.w.add_command(
+        attacker,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        },
+    );
+    s.w.start_next(attacker, &OGRE);
+    s.w.orders_mut(attacker).unwrap().command_result = 1;
+    let order = AttackOrder {
+        target,
+        ranged: None,
+        spaces: 0.0,
+    };
+    at_blow(&mut s.w, attacker, order, StrikeKind::TurnAttack, None);
+    s.bodies
+        .get_mut(&attacker)
+        .unwrap()
+        .clips
+        .insert(PENDING_TURN_RIGHT, 1.2);
+    s.frame(50.0);
+    for _ in 0..23 {
+        s.frame(50.0);
+    }
+    let (_, _, saved) = s.w.saved_commands(attacker, &|_, _| None);
+    let saved = &saved.unwrap()[0];
+    assert_eq!((saved.elapsed_ms, saved.length_ms), (1150, 1200));
+    s.frame(50.0);
+    assert!(steps(&s.w, attacker).is_empty());
+    assert_eq!(saved.kind, crate::game::commands::SUBACTION_ANIMATION);
+    assert_eq!(saved.data.ints()[0], PENDING_TURN_RIGHT);
+    assert_eq!(s.fighters[&attacker].played, [PENDING_TURN_RIGHT]);
+    assert!(saved.flag);
+    assert!(saved.data.is_flag_set(2));
+    assert_eq!(saved.data.floats()[1], 0.25);
 }
 
 /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39)
@@ -487,7 +546,7 @@ fn attack_prepare_0x007a6150_otherwise_turns_to_face_then_swings() {
             step(&mut f, &mut host, attacker, now);
         }
         assert_eq!(steps(f.game.world, attacker), [1], "{appearance}: {:?}", host.lines);
-        assert!(!side_turned(&host), "{appearance}");
+        assert!(side_turn(f.game.world, attacker).is_none(), "{appearance}");
         assert!(host.played.contains(&ATTACK_SWING), "{appearance}");
         if appearance == 1 {
             assert!(host.asked.contains(&"turn_toward"), "a side target is turned to");
@@ -518,7 +577,12 @@ fn attack_prepare_0x007a6150_chooses_once_before_the_draw() {
         f.game.tables = &OGRE;
         step(&mut f, &mut host, attacker, 1.0);
         step(&mut f, &mut host, attacker, 1.0);
-        assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
+        assert_eq!(
+            side_turn(f.game.world, attacker).is_some(),
+            side,
+            "{start:?} then {moved:?}: {:?}",
+            host.lines
+        );
     }
 }
 

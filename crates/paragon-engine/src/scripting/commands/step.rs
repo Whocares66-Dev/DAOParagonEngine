@@ -5,7 +5,6 @@ mod host;
 use crate::audio::creature_sound::{ClipNames, NamedClips};
 use crate::creature::anim::ClipCache;
 use crate::creature::clipset::{ClipSet, rows_in};
-use crate::scripting::attack::MotionAsk;
 use crate::scripting::objects::Draws;
 use crate::scripting::objects::drawing_in;
 use crate::scripting::performer::Performer;
@@ -14,7 +13,6 @@ use crate::vector::ToGlam;
 use crate::world::level::{ClipRest, ClipTree, Install, Walker};
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::{SystemParam, SystemState};
-use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use host::{CommandBody, TargetFigure};
 use paragon_core::ai::ai_slice::SliceState;
@@ -26,13 +24,12 @@ use paragon_core::world::state::object_table::ObjectId;
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`,
 /// the last call of `CCCreature::Update`), after the step's head has ended a finished success
 /// (`paragon_core::scripting::events::end_finished_command`, in the turn). The step's rule is core's; this gives it the
-/// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
-/// side turn attacks are placed.
+/// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it.
 pub(crate) fn carry_out(
     world: &mut World,
-    bodies: &mut QueryState<StepBody>,
+    bodies: &mut QueryState<StepBody, (With<AnimationPlayer>, With<ClipSet>)>,
     clips: &mut SystemState<StepClips<'static, 'static>>,
-    mut output: Local<super::StepOutput>,
+    mut lines: Local<Vec<String>>,
 ) {
     if !rules::has_rules(world) || !world.contains_resource::<Install>() {
         return;
@@ -48,8 +45,6 @@ pub(crate) fn carry_out(
     let now = creature_clock(rules::rules(world));
     let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
-    let StepOutput { motions, lines, queue } = &mut *output;
-    motions.clear();
     lines.clear();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
     // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
@@ -85,7 +80,7 @@ pub(crate) fn carry_out(
         && world.contains_resource::<ClipCache>()
         && world.contains_resource::<ScriptTrace>()
     {
-        let StepBodyReadOnlyItem {
+        let StepBodyItem {
             entity,
             at,
             tree,
@@ -173,12 +168,11 @@ pub(crate) fn carry_out(
                 install,
                 talks,
                 ground: scene.0,
-                lines,
+                lines: &mut lines,
                 log,
                 clips,
                 figure: graph.as_ref().zip(rest.as_ref()),
                 blow_target,
-                motions,
             };
             with_world_functions(rules, install, cache, talks, |f| {
                 let mut cx = StepCx {
@@ -215,7 +209,7 @@ pub(crate) fn carry_out(
                 performer.carrying = host.carrying;
             }
         });
-        write_trace(world, lines);
+        write_trace(world, &mut lines);
     } else if rules::rules(world).orders(pass_id).is_some_and(|orders| {
         // Wait (0x007A20C0) uses only the owner's timer. Never jump over a
         // body-dependent command to get to a later wait.
@@ -231,84 +225,19 @@ pub(crate) fn carry_out(
             paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);
         });
     }
-    if !motions.is_empty() {
-        let _ = world.run_system_cached_with(apply_motions, (motions, &mut *queue));
-    }
-    queue.apply(world);
 }
 
-#[derive(Default)]
-pub(crate) struct StepOutput {
-    motions: Vec<MotionAsk>,
-    lines: Vec<String>,
-    /// Commands recorded during the turn and applied after core releases the world.
-    queue: CommandQueue,
-}
-
-/// What the command step needs of the drawing, both before the turn and when applying motions.
+/// The drawing at the start of a creature's command step.
 #[derive(QueryData)]
-#[query_data(mutable)]
 pub(crate) struct StepBody {
     entity: Entity,
     draws: &'static Draws,
-    performer: &'static mut Performer,
-    player: &'static mut AnimationPlayer,
-    transitions: &'static mut ClipSet,
+    performer: &'static Performer,
     at: &'static Transform,
     walker: &'static Walker,
     tree: Option<&'static ClipTree>,
     graph: Option<&'static AnimationGraphHandle>,
     rest: Option<&'static ClipRest>,
-}
-
-/// What the command step needs to place a side turn attack.
-#[derive(SystemParam)]
-pub(crate) struct StepFrame<'w, 's> {
-    install: Res<'w, Install>,
-    creatures: Query<'w, 's, StepBody>,
-    objects: crate::scripting::ObjectDrawings<'w, 's>,
-}
-
-fn apply_motions(
-    (InMut(motions), InMut(queue)): (InMut<Vec<MotionAsk>>, InMut<CommandQueue>),
-    StepFrame {
-        install,
-        mut creatures,
-        objects,
-    }: super::StepFrame,
-) {
-    for MotionAsk {
-        object,
-        row,
-        seconds,
-        placement,
-    } in motions.drain(..)
-    {
-        let Some(StepBodyItem {
-            entity,
-            performer,
-            at,
-            walker,
-            tree,
-            ..
-        }) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok())
-        else {
-            continue;
-        };
-        if let Some(tree) = tree {
-            queue.push(crate::scripting::performer::effects::start_motion(
-                entity,
-                &install.0,
-                tree,
-                &performer,
-                row,
-                seconds,
-                at.translation,
-                walker.orientation,
-                Some(placement),
-            ));
-        }
-    }
 }
 
 /// Animation data borrowed together when a deathblow asks for additional rows.

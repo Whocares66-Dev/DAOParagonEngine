@@ -178,10 +178,6 @@ pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Opt
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
-/// `PlayAnimation`'s answer for a row with no animation name (−3): `CSSubActionHandler::PlayAnimation` 0x007A4390,
-/// `return 0xfffffffd` after `GdaTables::HasAnimName`.
-pub const PLAY_REFUSED: i32 = -3;
-
 /// `ShotPending`'s answer for an attacker gone or dead (−3): `CSSubActionHandler::ShotPending` 0x007A6490, at
 /// 0x007A6677 `MOV EAX, 0xfffffffd`.
 pub const NO_SHOOTER: i32 = -3;

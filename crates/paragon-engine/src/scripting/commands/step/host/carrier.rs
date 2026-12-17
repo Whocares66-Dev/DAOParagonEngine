@@ -4,7 +4,6 @@ use super::{CommandBody, RulesWorld};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptTrace;
 use crate::scripting::abilities::{Caster, Host};
-use crate::scripting::attack::Shown;
 use crate::scripting::performer::Performer;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
@@ -112,22 +111,26 @@ impl CommandBody<'_> {
         animation.apply(world, self.entity, self.holder);
         seconds
     }
-}
 
-macro_rules! with_carrier {
-    ($step:ident, $game:ident, $now:ident, $ms:ident, $own:expr, $run:ident) => {{
-        let Some(mut animation) = CarrierAnimation::read($game.world, $step.entity, $step.holder) else {
+    fn with_carrier(
+        &mut self,
+        game: &mut Game<'_>,
+        now: f32,
+        ms: f32,
+        run: impl FnOnce(&mut Game<'_>, &mut Carrier<'_, '_>),
+    ) {
+        let Some(mut animation) = CarrierAnimation::read(game.world, self.entity, self.holder) else {
             return;
         };
         // Keep command and carrier lines in the order they were produced. The carrier host takes
         // a mutable trace while its rules can still access the world.
-        super::super::write_trace($game.world.ecs_mut(), $step.lines);
-        let mut trace = std::mem::take(&mut *$game.world.ecs_mut().resource_mut::<ScriptTrace>());
-        animation.performer.carrying.blocked = $step.carrying.blocked;
+        super::super::write_trace(game.world.ecs_mut(), self.lines);
+        let mut trace = std::mem::take(&mut *game.world.ecs_mut().resource_mut::<ScriptTrace>());
+        animation.performer.carrying.blocked = self.carrying.blocked;
         let mut caster = Caster {
-            at: &$step.at,
-            tree: $step.clip_tree.copied(),
-            walker: &mut $step.walker,
+            at: &self.at,
+            tree: self.clip_tree.copied(),
+            walker: &mut self.walker,
             performer: Some(&mut animation.performer),
             player: Some(&mut animation.player),
             transitions: Some(&mut animation.transitions),
@@ -135,32 +138,28 @@ macro_rules! with_carrier {
         };
         let mut carrier = Carrier {
             host: Host {
-                ground: $step.ground,
-                now: $now,
-                ms: $ms,
-                install: $step.install,
-                talks: $step.talks,
+                ground: self.ground,
+                now,
+                ms,
+                install: self.install,
+                talks: self.talks,
                 trace: &mut trace,
-                log: $step.log,
+                log: self.log,
                 body: &mut caster,
-                own: $own,
             },
-            drawing: $step.entity,
-            walker_changed: &mut $step.walker_changed,
+            walker_changed: &mut self.walker_changed,
             next_changed: &mut animation.next_changed,
         };
-        $run($game, &mut carrier);
-        *$game.world.ecs_mut().resource_mut::<ScriptTrace>() = trace;
+        run(game, &mut carrier);
+        *game.world.ecs_mut().resource_mut::<ScriptTrace>() = trace;
         let blocked = animation.performer.carrying.blocked;
-        if blocked != $step.carrying.blocked {
-            $step.carrying.blocked = blocked;
-            $step.carrying_changed = true;
+        if blocked != self.carrying.blocked {
+            self.carrying.blocked = blocked;
+            self.carrying_changed = true;
         }
-        animation.apply($game.world, $step.entity, $step.holder);
-    }};
-}
+        animation.apply(game.world, self.entity, self.holder);
+    }
 
-impl CommandBody<'_> {
     pub(super) fn attack(
         &mut self,
         game: &mut Game<'_>,
@@ -168,7 +167,7 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn AttackHost),
     ) {
-        with_carrier!(self, game, now, ms, Shown { motions: self.motions }, run);
+        self.with_carrier(game, now, ms, |game, carrier| run(game, carrier));
     }
 
     pub(super) fn use_ability(
@@ -178,13 +177,12 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn UseHost),
     ) {
-        with_carrier!(self, game, now, ms, (), run);
+        self.with_carrier(game, now, ms, |game, carrier| run(game, carrier));
     }
 }
 
-struct Carrier<'a, 'b, X> {
-    host: Host<'a, 'b, X>,
-    drawing: Entity,
+struct Carrier<'a, 'b> {
+    host: Host<'a, 'b>,
     walker_changed: &'a mut bool,
     next_changed: &'a mut bool,
 }
@@ -197,7 +195,7 @@ macro_rules! delegate {
     };
 }
 
-impl<X> CarrierHost for Carrier<'_, '_, X> {
+impl CarrierHost for Carrier<'_, '_> {
     delegate! {
         fn now([&] self) -> f32;
         fn ms([&] self) -> f32;
@@ -225,7 +223,7 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
     }
 }
 
-impl UseHost for Carrier<'_, '_, ()> {
+impl UseHost for Carrier<'_, '_> {
     delegate! {
         fn plays_clips([&] self) -> bool;
         fn own_cast_timing([&] self, world: &RulesWorld, object: u32, row: i32) -> Option<OwnCast>;
@@ -249,24 +247,10 @@ impl UseHost for Carrier<'_, '_, ()> {
     }
 }
 
-impl AttackHost for Carrier<'_, '_, Shown<'_>> {
+impl AttackHost for Carrier<'_, '_> {
     delegate! {
         fn stamps_soft([&] self) -> bool;
         fn built_dual_wield([&] self) -> bool;
-        fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
-    }
-
-    fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {
-        world.ecs().get::<Performer>(self.drawing).map_or(0.0, |performer| {
-            crate::scripting::performer::stepping::step_seconds(
-                self.host.install,
-                self.host.talks,
-                world,
-                object,
-                performer,
-                row,
-            )
-        })
     }
 }
 

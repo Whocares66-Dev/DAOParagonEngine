@@ -89,7 +89,7 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
 fn hosted<T>(
     world: &mut World,
     install: &paragon_assets::Index,
-    run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
+    run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_>) -> T,
 ) -> T {
     let (cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
     let at = Transform::default();
@@ -112,7 +112,6 @@ fn hosted<T>(
         trace: &mut trace,
         log: false,
         body: &mut body,
-        own: (),
     };
     crate::scripting::with_world_functions(world, install, &cache, None, |f| run(f, &mut host))
 }

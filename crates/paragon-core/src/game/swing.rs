@@ -110,7 +110,7 @@ pub(crate) fn attack_start(
 #[derive(Clone, Debug, Default)]
 pub struct SwingState {
     pub swing: crate::game::combat::attack::attack_record::Swing,
-    /// End of a shot or side turn. Ordinary swings use only their sub-action's millisecond clock.
+    /// End of a shot. Ordinary swings use only their sub-action's millisecond clock.
     pub until: f32,
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when
     /// it plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).

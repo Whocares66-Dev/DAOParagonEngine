@@ -152,7 +152,6 @@ pub(crate) mod recorded {
         pub playing: Option<(i32, f32, f32)>,
         /// How many of the world's plays it has heard ([`Self::hear_plays`]).
         pub heard: usize,
-        pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         /// The last ray handed to [`CarrierHost::point_sight`].
         pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
     }
@@ -178,12 +177,6 @@ pub(crate) mod recorded {
         }
         fn built_dual_wield(&self) -> bool {
             false
-        }
-        fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
-            self.clips.get(&row).copied().unwrap_or(0.0)
-        }
-        fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
-            self.placed.push((row, seconds, placement));
         }
     }
 

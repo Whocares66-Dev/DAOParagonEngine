@@ -1,12 +1,10 @@
-//! Clip timing, root motion, and animation events for effect poses.
+//! Clip timing and animation events for effect poses.
 
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{
     Performer,
     clips::{clip_events, row_file},
 };
-use crate::vector::ToCore;
-use bevy::prelude::*;
 use paragon_core::game::effects::animation::PoseClip;
 
 /// A pose's clip, with its ability impacts read from the creature's clip file of the row
@@ -21,67 +19,6 @@ pub(super) fn pose_clip(
     now: f32,
 ) -> PoseClip {
     PoseClip::new(ability_impacts(install, tree, performer, row), length, repeat, now)
-}
-
-/// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field
-/// 4008, 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
-/// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
-/// clip's ms))`, [`paragon_core::game::sync::end_ms`]) and its output stepped by the movement controller, so walls stop
-/// it (creature/root_motion.rs). A clip with none (the loops) moves nobody: the play lets go of the clip the record
-/// held. The root motion starts at the holder's place and facing as the clip is played (`AnimBase::PlayAnimationById`
-/// 0x00A5E670 hands `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both
-/// scales (+0x34, +0x38) to 1.0 and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip
-/// (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves the place alone. `seconds` is the clip's step
-/// length (`stepping::step_length_ms`). Byte +0x6A (an update with no clip) is cleared when an effect is applied
-/// (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
-/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own
-/// start, which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed
-/// play then writes the placement's (`ApplyAnimationPlacement` 0x007A3370, the record's `place_toward`), and a
-/// placement that turns the creature clears its movement controller's desired facing (`SetDesiredFacing` of the zero
-/// vector at 0x007A33CB), so the controller does not turn it back.
-pub(in crate::scripting) fn start_motion(
-    entity: Entity,
-    install: &paragon_assets::Index,
-    tree: &crate::world::level::ClipTree,
-    performer: &Performer,
-    row: i32,
-    seconds: f32,
-    from: Vec3,
-    orientation: paragon_core::math::Vec3,
-    placed: Option<paragon_core::game::sync::Placement>,
-) -> impl FnOnce(&mut World) + Send + 'static {
-    let gad = row_file(install, *tree, performer, row)
-        .and_then(|(file, _)| crate::creature::root_motion::gad(install, &file))
-        .filter(|g| g.has_gob_anim());
-    let end = paragon_core::game::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
-    debug!(
-        "object's clip row {row}: gob track {}, root motion from {from:.2}, lerp end {end} ms",
-        gad.is_some()
-    );
-    move |world: &mut World| {
-        crate::creature::root_motion::write_record(world, entity, move |record| {
-            let held = gad.is_some();
-            record.play(
-                gad.map(crate::creature::root_motion::record_clip),
-                from.core(),
-                orientation,
-                1.0,
-            );
-            // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation`
-            // 0x00A606B0).
-            if held {
-                record.name_row(row);
-            }
-            if let Some(p) = placed {
-                record.place_toward(p.position, p.facing, end);
-            }
-        });
-        if placed.is_some_and(|p| p.facing.is_some())
-            && let Some(mut walker) = world.get_mut::<crate::world::level::Walker>(entity)
-        {
-            walker.desired_facing = paragon_core::math::Vec3::ZERO;
-        }
-    }
 }
 
 /// A clip's ability impacts (its `.evt`'s event 7, "Ability Cast Impact"), as the swings' and the casts' events are

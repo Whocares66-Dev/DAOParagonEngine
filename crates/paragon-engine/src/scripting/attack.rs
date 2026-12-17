@@ -2,17 +2,15 @@
 //! (`paragon_core::game::swing::carry_out`: the steps of the approach, the preparation, the turn and the blow, run by
 //! the creature's command step); what it asks of the attacker's body and of the scene is answered here, over the
 //! carriers' shared host (abilities.rs's `Host`), built by the command step's host (commands.rs,
-//! `CommandHost::attacking`): the swing's clip picked from table 104 and played, the root motions a lunge and a side
-//! turn attack ask for. A shot's arrow is its own world object from its load (core's
+//! `CommandHost::attacking`). Side turn attacks use the same PlayAnimation sub-action as other placed clips.
+//! A shot's arrow is its own world object from its load (core's
 //! `game::effects::projectiles`), flown with every other projectile (abilities.rs's `abilities_frame`) and drawn by
 //! render/arrows.rs. A swing whose clip file cannot be opened has no event 1 to land at, so its impact comes at
 //! `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's animation event 1, which every shipped swing clip
 //! has).
 
 use super::abilities::Host;
-use super::performer::Performer;
 use paragon_core::game::swing::carry_out::AttackHost;
-use paragon_core::world::World;
 
 #[derive(Default)]
 struct SwingRows(std::sync::OnceLock<std::sync::Arc<[i32]>>);
@@ -54,49 +52,13 @@ pub(super) fn shot_sight(
     })
 }
 
-/// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
-pub(super) struct MotionAsk {
-    pub(super) object: u32,
-    pub(super) row: i32,
-    pub(super) seconds: f32,
-    pub(super) placement: paragon_core::game::sync::Placement,
-}
-
-/// A side turn attack's root motion, applied after the carrier releases the body.
-pub(super) struct Shown<'a> {
-    pub(super) motions: &'a mut Vec<MotionAsk>,
-}
-
-impl Host<'_, '_, Shown<'_>> {
-    /// The attacker's performer: an attack is carried out only for a creature that has one (its state is kept there
-    /// between frames, commands.rs), with its player and its clips.
-    fn performer(&self) -> &Performer {
-        match self.body.performer.as_deref() {
-            Some(performer) => performer,
-            None => unreachable!("an attacker has a performer"),
-        }
-    }
-}
-
-impl AttackHost for Host<'_, '_, Shown<'_>> {
+impl AttackHost for Host<'_, '_> {
     fn stamps_soft(&self) -> bool {
         self.body.walker.controller.stamps_soft()
     }
 
     fn built_dual_wield(&self) -> bool {
-        self.performer().dual_wield
-    }
-
-    fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
-        super::performer::stepping::step_seconds(self.install, self.talks, world, object, self.performer(), row)
-    }
-
-    fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
-        self.own.motions.push(MotionAsk {
-            object,
-            row,
-            seconds,
-            placement,
-        });
+        let performer = self.body.performer.as_deref().expect("an attacker has a performer");
+        performer.dual_wield
     }
 }

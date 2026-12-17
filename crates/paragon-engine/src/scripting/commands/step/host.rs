@@ -18,9 +18,7 @@ use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as RulesWorld;
 
-/// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
-/// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the
-/// drawing, and asks the level's searches and rays.
+/// The creature's command step reads its body, the install's files and the level's physics scene through this host.
 pub(super) struct CommandBody<'a> {
     pub(super) holder: Entity,
     pub(super) carrying: Carrying,
@@ -30,8 +28,6 @@ pub(super) struct CommandBody<'a> {
     /// reads of where it stands and faces.
     pub(super) at: Transform,
     pub(super) walker: Walker,
-    /// Root motion for the side turn attack, queued until its carrier releases the body.
-    pub(super) motions: &'a mut Vec<crate::scripting::attack::MotionAsk>,
     pub(super) entity: Entity,
     pub(super) clip_tree: Option<&'a crate::world::level::ClipTree>,
     pub(super) install: &'a paragon_assets::Index,
@@ -357,7 +353,6 @@ mod tests {
         world: &mut RulesWorld,
         install: &'a paragon_assets::Index,
         performer: Performer,
-        motions: &'a mut Vec<crate::scripting::attack::MotionAsk>,
         lines: &'a mut Vec<String>,
         clips: &'a mut SystemState<StepClips<'static, 'static>>,
     ) -> CommandBody<'a> {
@@ -369,7 +364,6 @@ mod tests {
             clip_tree: None,
             install,
             clips,
-            motions,
             lines,
             carrying: default(),
             carrying_changed: false,
@@ -394,8 +388,8 @@ mod tests {
         performer.clips.follow(&trees, |_, _| None);
         assert!(!performer.clips.contains_key(&288));
         let mut clips = SystemState::new(world.ecs_mut());
-        let (mut motions, mut lines) = (Vec::new(), Vec::new());
-        let host = body(&mut world, &install, performer, &mut motions, &mut lines, &mut clips);
+        let mut lines = Vec::new();
+        let host = body(&mut world, &install, performer, &mut lines, &mut clips);
         let flight = carry_out::fly(
             0.5,
             90.0,
@@ -431,8 +425,8 @@ mod tests {
         let node = AnimationNodeIndex::new(1);
         let performer = Performer::new(AnimationNodeIndex::new(0), [(74, (node, 2.267))].into_iter().collect());
         let mut clips = SystemState::new(world.ecs_mut());
-        let (mut motions, mut lines) = (Vec::new(), Vec::new());
-        let mut host = body(&mut world, &install, performer, &mut motions, &mut lines, &mut clips);
+        let mut lines = Vec::new();
+        let mut host = body(&mut world, &install, performer, &mut lines, &mut clips);
         host.walker.speed = 3.0;
         host.walker.anim.on_anim_event(
             paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
