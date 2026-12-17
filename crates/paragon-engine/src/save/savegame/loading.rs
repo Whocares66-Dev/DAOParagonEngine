@@ -580,9 +580,8 @@ pub(crate) fn teardown_and_level_from_save(
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // Step 0xD (`LoadPhase::AreaList`, 0x006C7F9F): ensure interruptible is clear as area loading begins.
     rules::rules_mut(world).update_game_load_phase(paragon_core::gui::mode_effects::LoadPhase::AreaList, false);
-    // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
-    // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
-    // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
+    // The process keeps g_selectedTarget across module loads. Core and the HUD resolve the id
+    // against the newly loaded objects (GetObjectById, 0x00711B50).
     clear_area_list(world);
     install_saved_game(world, loaded);
     world.insert_resource(crate::render::grade::AreaGradeSetting(grade));

@@ -6,7 +6,6 @@ use crate::remote::{
     bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
 };
-use crate::ui::hud::Selected;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -205,16 +204,52 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     Ok(json!({ "object": id }))
 }
 
-/// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
+/// Set the explore target by id or tag, or clear it when neither is supplied. This is the
+/// selection read by targeting and quickslots, independent of the controlled creature's attack.
 pub(super) fn select(
     In(params): In<Option<Value>>,
     module: Res<ActiveModule>,
     tags: Res<TagIndex>,
-    mut selected: ResMut<Selected>,
+    mut access: ParamSet<(&World, ResMut<paragon_core::input::InputState>)>,
 ) -> BrpResult {
     let id = named_object_in(module.0, &tags, params.as_ref())?;
-    selected.0 = id;
-    Ok(json!({ "selected": id }))
+    let w = RulesWorld::from_ecs(access.p0());
+    let mut selected = w.input().explore.selected_target;
+    if let Some(line) =
+        paragon_core::gui::target_cycle::select_target(w, &mut selected, id, crate::input::target_cycle::object_name)
+    {
+        if let Some(line) = line {
+            info!("console: {line}");
+        }
+        access.p1().explore.selected_target = selected;
+    }
+    Ok(json!({ "selected": selected }))
+}
+
+#[test]
+fn remote_selection_sets_and_clears_the_explore_target_without_a_hud() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let w = RulesWorld::install(&mut world);
+    let hero = w.hero();
+    let target = w.add(
+        paragon_core::world::state::object::ObjectType::Creature,
+        "target",
+        "",
+        w.place(hero).unwrap().area,
+        paragon_core::math::Vec3::ZERO,
+    );
+    for (params, expected) in [
+        (Some(json!({"id": hero})), Some(hero)),
+        (Some(json!({"tag": "target"})), Some(target)),
+        (None, None),
+    ] {
+        let result = world.run_system_once_with(select, params).unwrap().unwrap();
+        assert_eq!(result, json!({"selected": expected}));
+        let w = RulesWorld::from_ecs(&world);
+        assert_eq!(w.input().explore.selected_target, expected);
+        assert_eq!(w.creature(hero).unwrap().combat.attack_target(), None);
+    }
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as

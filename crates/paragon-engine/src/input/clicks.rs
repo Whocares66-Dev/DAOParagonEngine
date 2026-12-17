@@ -148,9 +148,6 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
                         paragon_core::gui::explore_actions::select_hostile_under_cursor(&mut f.game, &host, target);
                     });
                 });
-                if let Some(mut selected) = world.get_resource_mut::<crate::ui::hud::Selected>() {
-                    selected.0 = Some(target);
-                }
             }
         }
         KeyMessage::CenterOnObjectUnderCursor => {

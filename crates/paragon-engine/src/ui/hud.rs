@@ -1,8 +1,6 @@
 //! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's health and mana or
-//! stamina bars, the controlled creature's quickbar (its current bar's slots, by NameStrRef), the hostile creature
-//! selected (a left click on it, input/clicks.rs) with its health. No ring of its own is drawn under the creature
-//! selected: the engine's rings are its own effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50); #347 (a red
-//! line circle off a clicked follower's feet was what this file drew in its place).
+//! stamina bars, the controlled creature's quickbar and the selected or attacked target with its health.
+//! The engine draws selection rings as effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50).
 //!
 //! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`,
 //! aim.rs: on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet
@@ -14,37 +12,12 @@
 
 use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game::party::selection::controlled;
 use paragon_core::gui::{Interface, system::bar_value_of};
-use paragon_core::world::ActiveHero;
-use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
-use paragon_core::world::state::object::{Object, place::Place};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object::Object;
 use paragon_data::tables::Tables;
 use std::fmt::Write;
 use std::sync::Arc;
-
-/// The creature the player has selected, by its object.
-#[derive(Resource, Default)]
-pub struct Selected(pub Option<u32>);
-
-/// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's
-/// target among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`,
-/// 0x00711B50). A load keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which
-/// nothing on a load calls.
-fn drop_stale_selection(
-    table: Res<Objects>,
-    places: Query<&Place>,
-    hero: Res<ActiveHero>,
-    mut selected: ResMut<Selected>,
-) {
-    let Some(id) = selected.0 else { return };
-    let area = |id| places.get(table.entity(id)?).ok().map(|place| place.area);
-    let here = area(hero.0);
-    if area(id) != here || here.is_none() {
-        selected.0 = None;
-    }
-}
 
 /// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too;
 /// and, by button (left 0, right 1, middle 2), whether it took that button's last press.
@@ -74,22 +47,21 @@ struct QuickbarText;
 struct TargetText;
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Selected>()
-        .init_resource::<GuiTaken>()
+    app.init_resource::<GuiTaken>()
         .init_resource::<PointerOverGui>()
         .add_systems(Startup, setup)
         .add_systems(
             Update,
             (
                 // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                (
-                    drop_stale_selection,
-                    quickbar_keys.run_if(not(resource_exists::<RealHud>)),
-                )
-                    .chain()
+                quickbar_keys
+                    .run_if(not(resource_exists::<RealHud>))
                     .in_set(crate::frame::InputDispatchSet),
                 center_on_party,
-                hud_view.pipe(update).in_set(crate::frame::InterfaceUpdateSet),
+                hud_view
+                    .pipe(update)
+                    .run_if(not(resource_exists::<RealHud>))
+                    .in_set(crate::frame::InterfaceUpdateSet),
             ),
         );
 }
@@ -346,42 +318,41 @@ struct HudView {
 }
 
 fn hud_view(
-    table: Res<Objects>,
-    hero: Res<ActiveHero>,
-    party: Res<PartyData>,
-    interface: Res<Interface>,
-    selected: Res<Selected>,
-    install: Option<Res<crate::world::level::Install>>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    objects: Query<(&Object, Option<&CreatureProperties>)>,
+    world: &World,
     mut quickbar_cache: Local<HudQuickbar>,
     nodes: Query<(), Or<(With<HudText>, With<QuickbarText>, With<TargetText>, With<Bar>)>>,
 ) -> Option<HudView> {
     if nodes.is_empty() {
         return None;
     }
-    let hero = table.entity(hero.0)?;
-    let (_, hero_props) = objects.get(hero).ok()?;
+    let install = world.get_resource::<crate::world::level::Install>()?;
+    let w = rules::rules(world);
+    let hero = w.entity_of(w.hero())?;
+    let hero_props = w.properties(w.hero());
     let (health, health_fill) = bar_value_of(hero_props, paragon_core::game::combat::HEALTH);
     let (mana, mana_fill) = bar_value_of(hero_props, paragon_core::game::combat::MANA_STAMINA);
-    let target = selected
-        .0
-        .and_then(|id| table.entity(id))
-        .and_then(|entity| Some((entity, objects.get(entity).ok()?)));
-    let install = install?;
-    let quickbar = talks
-        .as_deref()
-        .map(|talks| quickbar_cache.text(&interface, controlled(&party), &install.0, talks));
+    let caster = controlled(w.party_state());
+    // SelectTarget (0x0070D030) owns the explicit target. A hostile click (0x00712DE0) sets
+    // the party members' attack targets instead. Resolve both live without changing targeting.
+    let target = w
+        .input()
+        .explore
+        .selected_target
+        .filter(|&id| w.object(id).is_some())
+        .or_else(|| paragon_core::gui::explore_target_marker::attack_target(w, caster));
+    let quickbar = world
+        .get_resource::<crate::conversation::dialogue::talks::Talks>()
+        .map(|talks| quickbar_cache.text(w.interface(), caster, &install.0, talks));
     Some(HudView {
         hero,
         quickbar,
-        target: target.map(|(entity, (obj, props))| (entity, is_dead_creature(obj, props))),
+        target: target.and_then(|id| w.entity_of(id).map(|entity| (entity, w.creature_dead(id)))),
         health,
         mana,
         health_fill,
         mana_fill,
-        target_fill: target.map_or(0.0, |(_, (_, props))| {
-            bar_value_of(props, paragon_core::game::combat::HEALTH).1
+        target_fill: target.map_or(0.0, |id| {
+            bar_value_of(w.properties(id), paragon_core::game::combat::HEALTH).1
         }),
     })
 }
@@ -448,15 +419,40 @@ fn update(
 mod selection_tests {
     use super::*;
 
-    /// A selection of a creature gone from the world is dropped before anything acts on it.
     #[test]
-    fn a_selection_of_a_creature_gone_is_dropped() {
+    fn hud_reads_live_selection_and_the_controlled_creatures_attack_target() {
+        use paragon_core::game::combat::HEALTH;
+        use paragon_core::world::properties::PropertyValue;
+        use paragon_core::world::state::object::ObjectType;
+
         let mut app = App::new();
-        paragon_core::world::World::install(app.world_mut());
-        app.insert_resource(Selected(Some(987_654)))
-            .add_systems(Update, drop_stale_selection);
-        app.update();
-        assert_eq!(app.world().resource::<Selected>().0, None);
+        let w = paragon_core::world::World::install(app.world_mut());
+        let hero = w.hero();
+        paragon_core::game::party::selection::set_selection(w, hero, false);
+        let area = w.place(hero).unwrap().area;
+        let foe = w.add(ObjectType::Creature, "foe", "", area, paragon_core::math::Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "other", "", area, paragon_core::math::Vec3::ZERO);
+        for id in [hero, foe, other] {
+            w.store_property(id, HEALTH, PropertyValue::Current, 5.0);
+        }
+        w.creature_mut(hero).unwrap().combat.set_attack_target(Some(foe));
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let index = paragon_assets::Index::build(&empty, None, None).unwrap();
+        app.insert_resource(crate::world::level::Install(Arc::new(index)))
+            .add_systems(Update, hud_view.pipe(update));
+        let text = app.world_mut().spawn((TargetText, Text::new(""))).id();
+        let displayed = |app: &mut App| {
+            app.update();
+            app.world().get::<Text>(text).unwrap().0.clone()
+        };
+        assert_eq!(displayed(&mut app), "foe");
+        assert_eq!(rules::rules(app.world()).input().explore.selected_target, None);
+        rules::rules_mut(app.world_mut()).input_mut().explore.selected_target = Some(other);
+        assert_eq!(displayed(&mut app), "other");
+        rules::rules_mut(app.world_mut()).destroy(other);
+        assert_eq!(displayed(&mut app), "foe");
+        rules::rules_mut(app.world_mut()).destroy(foe);
+        assert_eq!(displayed(&mut app), "");
     }
 }
 
