@@ -13,7 +13,6 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
-use crate::world::state::object::Object;
 use crate::world::state::object::place::Place;
 
 impl Functions<'_> {
@@ -111,20 +110,7 @@ impl Functions<'_> {
         if world.get(area).is_none() {
             return Value::array(OBJECTS, Vec::new());
         }
-        let sorted = world.objects_by_x(area);
-        let Some(start) = area_index::find_index_by_x(&sorted, position.x, |id| world.place(id).map(|p| p.position.x))
-        else {
-            return Value::array(OBJECTS, Vec::new());
-        };
-        let found = area_index::walk_nearest(&sorted, start, position, count, Vec::new(), |id| {
-            let entity = world.entity_of(id)?;
-            let object = world.ecs().get::<Object>(entity)?;
-            if object.kind.bit() & kind == 0 {
-                return None;
-            }
-            world.ecs().get::<Place>(entity).map(|p| p.position)
-        });
-        objects_array(found.into_iter().take(count).map(|(_, id)| id))
+        objects_array(area_index::nearest_objects(world, area, position, kind, count))
     }
 }
 
@@ -346,6 +332,18 @@ mod tests {
         assert_eq!(to_location(5), [O(mid), O(near), O(far), O(me)]);
         assert_eq!(to_location(2), [O(mid), O(near)]);
         assert_eq!(to_location(0), [O(mid)]);
+    }
+
+    /// A cluster centre is a position, with no source actor to leave out.
+    #[test]
+    fn location_search_includes_the_split_point_and_searches_from_beyond_the_last_object() {
+        let (mut w, area, me, [_, mid, far]) = nearest_scene();
+        let command = crate::scripting::commands::names::GET_NEAREST_OBJECT_TO_LOCATION;
+        for (x, expected) in [(2.0, mid), (3.5, far)] {
+            let at = place(area, Vec3::new(x, 0.0, 0.0));
+            let args = [at, I(ObjectType::Creature.bit()), I(1)];
+            assert_eq!(nearest_ids(call(&mut w, me, command, &args)), [O(expected)], "x={x}");
+        }
     }
 
     /// 434 finds the location's area by `GetGameObjectById` (0x0067170E): an id that names no game object searches

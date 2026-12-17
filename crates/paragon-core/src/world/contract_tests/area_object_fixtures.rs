@@ -122,18 +122,8 @@ pub(super) fn team(w: &mut World, team: i32, kind: ObjectType) -> Vec<u32> {
 /// The objects of `area` nearest `at` of the kinds given, `count` asked, as the outward sweep over the area's x list
 /// finds them (`CCArea::GetNearestObjectsToLocation` 0x00684DD0).
 pub(super) fn nearest(w: &World, area: u32, at: Vec3, kinds: &[ObjectType], count: usize) -> Vec<u32> {
-    let mask = kinds.iter().fold(0u32, |m, &k| m | k.bit() as u32);
-    let info = |id: u32| {
-        w.get(id)
-            .zip(w.place(id))
-            .map(|(o, place)| crate::world::area_index::Spatial {
-                kind: o.kind.type_byte(),
-                pos: place.position,
-            })
-    };
-    crate::world::area_index::nearest_objects(&w.objects_by_x(area), at, mask, count, info, |id| {
-        w.place(id).map(|o| o.position.x)
-    })
+    let mask = kinds.iter().fold(0, |m, &k| m | k.bit());
+    crate::world::area_index::nearest_objects(w, area, at, mask, count).collect()
 }
 
 /// The script's GetObjectByTag(tag, nth) (command 211), run by the hero.

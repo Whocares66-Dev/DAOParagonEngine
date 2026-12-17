@@ -31,54 +31,61 @@ pub fn find_index_by_x<T: Copy>(ids: &[T], x: f32, x_of: impl Fn(T) -> Option<f3
     }
 }
 
-/// What a nearest-objects query reads of an object.
-#[derive(Clone, Copy, Debug)]
-pub struct Spatial {
-    /// The object's type number (+0x14), 1-based: the mask has bit `type - 1`.
-    pub kind: u8,
-    pub pos: Vec3,
-}
-
-/// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0,
-/// read whole): the X-sorted list walked outward ([`walk_nearest`]) from the index where `at`'s X falls
-/// (`FindObjectIndexByX` 0x0067CD00; none gives nothing), an object already in the result skipped (`VectorContains` on
-/// it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) stepped past.
-pub fn nearest_objects(
-    sorted: &[u32],
+/// `CCArea::GetNearestObjectsToLocation` (0x00684DD0). Only the object type is
+/// filtered here, so inactive objects still count.
+pub(crate) fn nearest_objects(
+    world: &crate::world::World,
+    area: u32,
     at: Vec3,
-    mask: u32,
+    mask: i32,
     count: usize,
-    info: impl Fn(u32) -> Option<Spatial>,
-    x_of: impl Fn(u32) -> Option<f32>,
-) -> Vec<u32> {
-    let Some(start) = find_index_by_x(sorted, at.x, x_of) else {
-        return Vec::new();
+) -> impl Iterator<Item = u32> {
+    use crate::world::state::object::{Object, place::Place};
+
+    let sorted = world.objects_by_x(area);
+    let start = find_index_by_x(&sorted, at.x, |id| world.place(id).map(|p| p.position.x)).unwrap_or(sorted.len());
+    let wanted = |id| {
+        let entity = world.entity_of(id)?;
+        let object = world.ecs().get::<Object>(entity)?;
+        if object.kind.bit() & mask == 0 {
+            return None;
+        }
+        Some(world.ecs().get::<Place>(entity)?.position)
     };
-    let wanted = |id: u32| {
-        info(id)
-            .filter(|s| mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0)
-            .map(|s| s.pos)
-    };
-    walk_nearest(
-        sorted,
+    let mut found = walk_nearest(
+        &sorted,
         start,
         at,
         count,
         Vec::with_capacity(count.min(sorted.len())),
         wanted,
-    )
-    .into_iter()
-    .map(|(_, id)| id)
-    .collect()
+    );
+    // Improvement over the exe. A location has no source object to exclude. Consider
+    // the split point last to preserve the original order of equally near objects.
+    if let Some(&id) = sorted.get(start)
+        && let Some(pos) = wanted(id)
+    {
+        insert_by_distance(&mut found, count, pos.distance_squared(at), id);
+    }
+    found.into_iter().map(|(_, id)| id)
+}
+
+fn insert_by_distance(out: &mut Vec<(f32, u32)>, count: usize, distance: f32, id: u32) {
+    let place = out.iter().position(|&(d, _)| d > distance).unwrap_or(out.len());
+    if place < count {
+        if out.len() == count {
+            out.pop();
+        }
+        out.insert(place, (distance, id));
+    }
 }
 
 /// Shared by `GetNearestObjectsToLocation` (0x00684DD0) and `GetNearestObjects` (0x006849C0).
 /// Walk outward from the source index in the order +1, -1, -2, +2, +3, -3, ... to break ties
 /// (0x00684D71, 0x006850A0). The caller seeds `out` with the source for include-self.
-/// Skip duplicates and rejected candidates. Keep each accepted object in distance order
-/// (0x00684D2F), including the one whose X distance rules out the rest of its side
-/// (0x00684CAD). The caller takes the first `count` results.
-pub fn walk_nearest(
+/// The area indexes each ID once and neither side includes the source. Keep only
+/// the first `count` entries in distance order (0x00684D2F, 0x00671828).
+pub(crate) fn walk_nearest(
     sorted: &[u32],
     start: usize,
     at: Vec3,
@@ -89,11 +96,9 @@ pub fn walk_nearest(
     // Improvement over the exe. Pruning a side at 0x00684CD9 flips the offset, then
     // 0x00684D7D increments it, skipping the opposite candidate if it hasn't been visited.
     // Consume the two sides independently, keeping the alternating tie order.
-    if start >= sorted.len() {
-        return out;
-    }
-    let mut left = &sorted[..start];
-    let mut right = &sorted[start + 1..];
+    // Past the last X, the entire area is on the left.
+    let (mut left, tail) = sorted.split_at(start);
+    let mut right = tail.get(1..).unwrap_or_default();
     let mut right_first = true;
     while !left.is_empty() || !right.is_empty() {
         for to_right in [right_first, !right_first] {
@@ -105,17 +110,13 @@ pub fn walk_nearest(
             };
             let Some((&id, rest)) = next else { continue };
             *side = rest;
-            if out.iter().any(|&(_, o)| o == id) {
+            let Some(pos) = wanted(id) else { continue };
+            let dx = pos.x - at.x;
+            if count > 0 && out.len() == count && out[count - 1].0 < dx * dx {
+                *side = &[];
                 continue;
             }
-            let Some(pos) = wanted(id) else { continue };
-            let (dx, dy, dz) = (pos.x - at.x, pos.y - at.y, pos.z - at.z);
-            let d = dx * dx + dy * dy + dz * dz;
-            if count > 0 && out.len() >= count && out[count - 1].0 < dx * dx {
-                *side = &[];
-            }
-            let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
-            out.insert(place, (d, id));
+            insert_by_distance(&mut out, count, pos.distance_squared(at), id);
         }
         right_first = !right_first;
     }

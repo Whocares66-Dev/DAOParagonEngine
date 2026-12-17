@@ -18243,7 +18243,7 @@ Scripting,0x00674af0,13530,CVirtualMachineCommands::CopyGameDefinedStructure,por
 Scripting,0x00674c80,13531,ScriptCommand::SETAPPEARANCETYPE,ported,crates/paragon-assets/src/game_types/character.rs,,
 Scripting,0x00674e90,13532,ScriptCommand::READINIENTRY,ported,crates/paragon-core/src/scripting/commands/gui/system.rs,,
 Scripting,0x00675210,13533,CVirtualMachineCommands::InitializeCommands,replaced,crates/paragon-core/src/scripting/commands/object_properties.rs,,"Fills the command table with the handlers; Paragon's table is the constant array HANDLERS (crates/core/src/scripting/commands/table.rs), a slot a number, each filled in one place."
-Scripting,0x006849c0,13767,ScriptBackend::GetNearestObjects,ported,crates/paragon-core/src/scripting/commands/world/nearest.rs,,
+Scripting,0x006849c0,13767,ScriptBackend::GetNearestObjects,ported,crates/paragon-core/src/world/creature.rs,,
 Scripting,0x00692e90,13986,ScriptBackend::ForScript_SetTrainingMode,ported,crates/paragon-core/src/gui/script_commands/training.rs,,
 Scripting,0x00693190,13987,ScriptBackend::ForScript_BeginTrainingStep,ported,crates/paragon-core/src/gui/tutorials.rs,,
 Scripting,0x0069baa0,14240,CScriptEvent::InitStaticOnce,not-needed,,yes,CScriptEvent::InitStaticOnce: sets a done flag
@@ -19069,7 +19069,7 @@ World,0x0067cad0,13642,CCArea::ResumeAfterCutscene,ported,crates/paragon-core/sr
 World,0x0067cba0,13643,CCArea::DeleteListedObjects,replaced,,yes,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
 World,0x0067cc00,13644,CCArea::GetFirstObjectId,replaced,crates/paragon-core/src/conversation/tags.rs,yes,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 World,0x0067cc80,13645,CCArea::GetNextObjectId,replaced,crates/paragon-core/src/conversation/tags.rs,yes,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
-World,0x0067cd00,13646,CCArea::FindObjectIndexByX,ported,crates/paragon-core/src/game/combat/aoe/scan.rs,yes,
+World,0x0067cd00,13646,CCArea::FindObjectIndexByX,ported,crates/paragon-core/src/world/area_index.rs,yes,
 World,0x0067cdd0,13647,CCArea::FindNearestNamedEntry,ported,crates/paragon-core/src/game_modes/staging.rs,yes,
 World,0x0067cfa0,13648,CCArea::IsSegmentClearExceptMover,ported,crates/paragon-core/src/world/placement/safety.rs,,
 World,0x0067d0f0,13649,CCArea::RemoveFromCreatureTree,replaced,,yes,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
@@ -19112,7 +19112,7 @@ World,0x00683380,13763,CCArea::ReadPlaceableList,replaced,crates/paragon-core/sr
 World,0x00683820,13764,CCArea::ReadCreatureList,ported,crates/paragon-assets/src/game_types/area/objects.rs,,
 World,0x00683c80,13765,CCArea::WriteToSave,ported,crates/paragon-core/src/world/area_index.rs,yes,
 World,0x00684760,13766,CCArea::DestroyContents,replaced,crates/paragon-core/src/game/combat/projectile_manager.rs,yes,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
-World,0x00684dd0,13768,CCArea::GetNearestObjectsToLocation,ported,crates/paragon-core/src/scripting/commands/world/nearest.rs,,
+World,0x00684dd0,13768,CCArea::GetNearestObjectsToLocation,ported,crates/paragon-core/src/world/area_index.rs,,
 World,0x00685100,13769,CCArea::GetDoorsBetweenRooms,ported,crates/paragon-core/src/world/rooms/area_rooms.rs,,
 World,0x006851d0,13770,CCArea::RaycastAllSegmentWalk,ported,crates/paragon-engine/src/movement/walkgrid.rs,,
 World,0x00685430,13771,CCArea::GroundHeight,ported,crates/paragon-pathfinding/src/placement.rs,,
