@@ -27,6 +27,30 @@ use serde_json::{Value, json};
 /// type decides what the new command clears.
 const TABLE_DECIDES: i32 = -1;
 
+/// A directed order belongs to the actor's area. The module index can also contain a newer
+/// copy of the same NPC in another loaded area. Keep module order within the area and leave
+/// explicit IDs, script lookup and unplaced targets alone.
+fn command_target(world: &World, actor: u32, params: Option<&Value>) -> Result<Option<u32>, BrpError> {
+    if let Some(id) = param_u64(params, "targetId") {
+        return Ok(Some(
+            u32::try_from(id).map_err(|_| bad("targetId exceeds the object ID range"))?,
+        ));
+    }
+    let Some(tag) = param_str(params, "target") else {
+        return Ok(None);
+    };
+    let first = object_of(world, tag)?;
+    let rules = RulesWorld::from_ecs(world);
+    if !tag.starts_with('#')
+        && let Some(area) = rules.area(actor)
+        && rules.area(first) != Some(area)
+        && let Some(local) = rules.tagged(tag).into_iter().find(|&id| rules.area(id) == Some(area))
+    {
+        return Ok(Some(local));
+    }
+    Ok(Some(first))
+}
+
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
 /// tagged `target` (S5: one swing, as CommandAttack; `result` is its nForcedResult), `deathblow` the creature tagged
@@ -37,13 +61,10 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     let object = tagged(world, params.as_ref(), "command")?;
     let kind = param_str(params.as_ref(), "kind").unwrap_or("");
     let num = |name: &str| param_f64(params.as_ref(), name);
-    // S5: the attack's target, by its id or its tag.
-    let by_id = param_u64(params.as_ref(), "targetId").map(|id| id as u32);
-    let target = match (kind, param_str(params.as_ref(), "target")) {
-        ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
-        ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
-        ("attack", None) => return Err(bad("attack wants a target (a tag)")),
-        ("ability" | "talk" | "use" | "interact", Some(t)) => Some(object_of(world, t)?),
+    let target = match kind {
+        "attack" | "deathblow" | "ability" | "talk" | "use" | "interact" => {
+            command_target(world, object, params.as_ref())?
+        }
         _ => None,
     };
     // A use as a click gives it carries the action the placeable's state offers (`interact::use_object`: a stair or
@@ -184,7 +205,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         "attack" => CommandData {
             kind: paragon_core::game::commands::ATTACK,
             ints: vec![num("result").unwrap_or(0.0) as i32],
-            objects: target.into_iter().collect(),
+            objects: vec![target.ok_or_else(|| bad("attack wants a target (a tag)"))?],
             ..CommandData::default()
         },
         // A deathblow as the combat scripts queue it from an attack's COMMAND_PENDING: the attack's result 4 set
@@ -463,6 +484,27 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_target_prefers_the_actors_area_without_changing_script_order() {
+        let mut world = World::new();
+        let rules = RulesWorld::install(&mut world);
+        let origin = paragon_core::math::Vec3::ZERO;
+        let street = rules.add(ObjectType::Area, "street", "", rules.module(), origin);
+        let house = rules.add(ObjectType::Area, "house", "", rules.module(), origin);
+        let actor = rules.add(ObjectType::Creature, "actor", "", street, origin);
+        let older = rules.add(ObjectType::Creature, "father", "", street, origin);
+        let local = rules.add(ObjectType::Creature, "father", "", street, origin);
+        let other = rules.add(ObjectType::Creature, "father", "", house, origin);
+        assert_eq!(rules.by_tag("father", 0), Some(other));
+        let resolve = |args| command_target(&world, actor, Some(&args)).unwrap();
+        assert_eq!(resolve(json!({"target":"father"})), Some(local));
+        assert_eq!(resolve(json!({"target":format!("#{other}")})), Some(other));
+        assert_eq!(resolve(json!({"target":"father", "targetId":older})), Some(older));
+        assert_eq!(resolve(json!({"targetId":other})), Some(other));
+        assert_eq!(resolve(json!({})), None);
+        assert_eq!(object_of(&world, "father").unwrap(), other);
+    }
 
     #[test]
     fn remote_wait_has_the_scripts_whole_milliseconds() {

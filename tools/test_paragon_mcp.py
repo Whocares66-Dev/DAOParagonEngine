@@ -16,6 +16,19 @@ except ImportError:  # the tool itself refuses without it
     Image = None
 
 
+class Equip(unittest.TestCase):
+    def test_equip_uses_the_inventory_object_id(self):
+        tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        tool = next(t for t in tools if t["name"] == "paragon_equip")
+        fields = tool["inputSchema"]["properties"]
+        self.assertEqual(fields["item"]["type"], "integer")
+        args = {"tag": "player", "item": 40017, "slot": 4}
+        with patch.object(paragon_mcp, "game", return_value={"port": 15702}), \
+                patch.object(paragon_mcp, "rpc", return_value={"equipped": True}) as rpc:
+            paragon_mcp.call(tool["name"], args)
+            rpc.assert_called_once_with("paragon/equip", args, port=15702)
+
+
 @unittest.skipIf(Image is None, "Pillow is not installed")
 class Compare(unittest.TestCase):
     def setUp(self):
