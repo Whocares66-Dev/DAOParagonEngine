@@ -156,7 +156,8 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
         if !(0..32).contains(&slot) || mask & (1 << slot) == 0 {
             return None;
         }
-        (slot, set)
+        // RestoreFollowerInventory passes the saved set directly, including -1 for a live slot.
+        (slot, resolve_set(game.world, creature, set))
     };
     // `Equipment::AddAt` (0x00797AA0) hands an add whose set is not the active one to that set's own storage
     // (0x00797B20..0x00797B63), and an `EquipmentSet` has the three weapon slots alone (its constructor 0x0080D390):

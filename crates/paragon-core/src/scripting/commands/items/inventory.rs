@@ -4,7 +4,7 @@
 use crate::game::effects::shimmer;
 use crate::game::items::inventory::{self, InventoryList};
 use crate::game::items::script_commands::MAX_INVENTORY;
-use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, active_set};
+use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED};
 use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
@@ -353,11 +353,11 @@ impl Functions<'_> {
         if !crate::game::items::inventory::is_placeable(self.game.world, chest) || !self.is_creature(follower) {
             return Ok(());
         }
-        let active = active_set(self.game.world, follower);
+        // CurrentLocation (0x007972B0) gives live slots set -1. The active set can change before restore.
         let worn: Vec<(u32, i32, i32)> = self.game.world.holdings(follower).map_or(Vec::new(), |o| {
             o.equipped
                 .iter()
-                .map(|(&s, &i)| (i, s, active))
+                .map(|(&s, &i)| (i, s, -1))
                 .chain(o.weapon_sets.iter().map(|(&(set, s), &i)| (i, s, set)))
                 .collect()
         });

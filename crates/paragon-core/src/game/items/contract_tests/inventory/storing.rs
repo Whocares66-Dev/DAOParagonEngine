@@ -102,7 +102,7 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
     let o = f.g.w.holdings(f.c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
     let live = note(&f.g, f.worn).unwrap();
-    assert_eq!((live.owner, live.slot), (f.c, MAIN as u32));
+    assert_eq!((live.owner, live.slot, live.weapon_set), (f.c, MAIN as u32, u32::MAX));
     let other = note(&f.g, f.stored).unwrap();
     assert_eq!(
         (other.owner, other.slot, other.weapon_set),
@@ -246,4 +246,40 @@ fn restore_follower_inventory_given_the_wrong_objects_restores_nothing() {
     assert!(held(&f.g, f.chest).contains(&f.worn));
     assert!(f.g.w.holdings(f.c).unwrap().equipped.is_empty());
     assert!(note(&f.g, f.worn).is_some());
+}
+
+/// The equipment iterator records live slots with set -1 (0x007972B0), so switching weapon sets while
+/// stripped must not send armour to a stowed set, which has no armour slots.
+#[test]
+fn restore_follower_inventory_after_switching_sets_keeps_the_followers_boots() {
+    let mut g = Bench::new();
+    let (c, chest) = (g.stranger(), g.chest());
+    let boots = g.loose("boots");
+    assert!(g.equip_item(c, boots, BOOTS, -1));
+    g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    g.switch_to(c, STORED_SET);
+    g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(g.slot(c, BOOTS), Some(boots));
+    assert_eq!(g.data(boots).owner, c);
+    assert!(held(&g, chest).is_empty() && note(&g, boots).is_none());
+}
+
+/// A vanilla save keeps the live slot's -1 as a DWORD. Equipment::AddAt (0x00797AA0) resolves it to
+/// the active set before placing the weapon.
+#[test]
+fn restore_follower_inventory_resolves_a_saved_live_slot_on_the_active_set() {
+    let mut g = Bench::new();
+    let (c, chest) = (g.stranger(), g.chest());
+    let sword = g.give(chest, "sword", 1);
+    g.w.party_state_mut().stored_items.insert(
+        sword,
+        StoredItem {
+            owner: c,
+            slot: MAIN as u32,
+            weapon_set: u32::MAX,
+        },
+    );
+    g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(g.slot(c, MAIN), Some(sword));
+    assert!(g.w.holdings(c).unwrap().weapon_sets.is_empty());
 }
