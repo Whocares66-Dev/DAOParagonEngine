@@ -177,7 +177,7 @@ fn lerp_point(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 /// The report steps once per elapsed physics substep (`PhysicsStep`, the scene's fixed 1/30 s step,
 /// `PhysicsScene::Simulate` 0x0082CCC0), interpolating each creature from its prior step position to its current
 /// position and sweeping across each substep so thin-box crossings and multi-substep hitches still produce enter
-/// edges. None while the world's clocks stand, the scene being paused then (`SetWorldClocksStopped` 0x005D5540).
+/// edges. A world stop or cutscene hold rebases the controller positions without reporting gameplay contacts.
 #[allow(clippy::too_many_arguments)]
 fn trigger_report(
     install: Option<Res<Install>>,
@@ -209,7 +209,9 @@ fn trigger_report(
         state.observation.generation = state.observation.generation.wrapping_add(1);
         state.last_area = area;
     }
-    let (substeps, paused) = step.map_or((0, true), |s| (s.substeps, s.paused));
+    let (substeps, paused) = step
+        .filter(|s| !s.reports_paused)
+        .map_or((0, true), |s| (s.substeps, false));
     let Some(area) = area else {
         if substeps > 0 {
             state.overlapping.clear();
@@ -861,6 +863,50 @@ mod tests {
     }
 
     #[test]
+    fn cutscene_steps_scene_physics_under_pause_without_reporting_trap_crossings() {
+        use paragon_core::physics::physics_scene::MAX_TIMESTEP;
+        let (mut app, hero, trap) = clocked_trap(MAX_TIMESTEP);
+        set_pos(&mut app, hero, CoreVec3::X * -2.0);
+        app.update();
+
+        let running = app.world_mut().remove_resource::<Time>().unwrap();
+        app.insert_resource(Time::<()>::default());
+        let mut real = Time::<Real>::default();
+        real.advance_by(std::time::Duration::from_secs_f32(MAX_TIMESTEP));
+        app.insert_resource(real);
+        assert!(rules::rules_mut(app.world_mut()).set_paused(true, false));
+        app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().seconds(), 0.0);
+
+        // Enter resumes the scene even if the game was already paused.
+        rules::rules_mut(app.world_mut()).set_held(true);
+        set_pos(&mut app, hero, CoreVec3::X * 2.0);
+        app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().seconds(), MAX_TIMESTEP);
+        assert!(trap_events(&app, trap).is_empty());
+
+        // A new stop after restarting the clocks pauses the scene again.
+        let world = rules::rules_mut(app.world_mut());
+        assert!(world.set_paused(false, false));
+        assert!(world.set_paused(true, false));
+        app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().seconds(), 0.0);
+
+        // Restarting the clocks still leaves the cut in control until it exits.
+        assert!(rules::rules_mut(app.world_mut()).set_paused(false, false));
+        app.insert_resource(running);
+        set_pos(&mut app, hero, CoreVec3::X * -2.0);
+        app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().seconds(), MAX_TIMESTEP);
+        assert!(trap_events(&app, trap).is_empty());
+
+        rules::rules_mut(app.world_mut()).set_held(false);
+        app.update();
+        assert_eq!(app.world().resource::<PhysicsStep>().seconds(), MAX_TIMESTEP);
+        assert!(trap_events(&app, trap).is_empty(), "no sweep across the cut on exit");
+    }
+
+    #[test]
     fn paused_move_refreshes_last_positions_without_sweeping_on_unpause() {
         use paragon_core::world::state::timer::WorldClock;
         let (mut app, hero, trap) = clocked_trap(paragon_core::physics::physics_scene::MAX_TIMESTEP);
@@ -869,7 +915,7 @@ mod tests {
         assert_eq!(app.world().resource::<PhysicsStep>().substeps, 1);
         assert!(trap_events(&app, trap).is_empty());
 
-        // Move across the thin box while paused (substeps == 0), as in a conversation/cutscene.
+        // Move across the thin box while paused (substeps == 0).
         set_pos(&mut app, hero, CoreVec3::new(2.0, 0.0, 0.0));
         app.world_mut()
             .resource_mut::<WorldClock>()

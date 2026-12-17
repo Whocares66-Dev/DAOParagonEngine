@@ -11,8 +11,8 @@ pub struct PhysicsStep {
     clock: paragon_core::physics::physics_scene::SceneClock,
     /// The substeps taken this frame.
     pub substeps: u32,
-    /// The pause state sampled by the scene clock. A running frame can also have zero substeps.
-    pub(crate) paused: bool,
+    /// Gameplay reports stand during a cut even while the scene steps. A running frame can also have zero substeps.
+    pub(crate) reports_paused: bool,
 }
 
 impl PhysicsStep {
@@ -32,17 +32,32 @@ impl Plugin for PhysicsClockPlugin {
     }
 }
 
-/// `PhysicsScene::Simulate` (0x0082CCC0) once a frame, before what it steps: the frame's time handed to the scene's
-/// clock, none while the world's clocks stand (`SetWorldClocksStopped` 0x005D5540 pauses the scene, 0x00821030). The
-/// time is the frame's (`Time`), where the exe's physics timer (`PhysicsManager::GetTimer`, updated by
-/// `PhysicsWorld::BeginUpdate` 0x008370C0) reads real time: the two part only where the frame's is capped (at 0.1 s
-/// here, 1 s in `Simulate`), which changes the fraction carried and not the one substep taken.
-fn simulate_physics(time: Option<Res<Time>>, clock: Option<Res<WorldClock>>, mut step: ResMut<PhysicsStep>) {
-    let elapsed = time.as_deref().map_or(0.0, Time::delta_secs);
+/// `PhysicsScene::Simulate` (0x0082CCC0) once per frame. `SetWorldClocksStopped` (0x005D5540) pauses both the
+/// animation manager and scene. `GameModeCutscene::Enter` (0x00692980) immediately resumes both while the world
+/// stays held. During the hold their pause states agree even if a later clock transition pauses them again.
+/// Character creation resumes only animation, so outside a cut the scene follows the world clocks.
+///
+/// The cut uses the real frame delta (`PhysicsWorld::BeginUpdate` 0x008370C0) even when the game's pause has
+/// stopped Bevy's virtual clock. Ordinary gameplay keeps its scaled frame delta.
+fn simulate_physics(
+    time: Option<Res<Time>>,
+    real: Option<Res<Time<Real>>>,
+    clock: Option<Res<WorldClock>>,
+    mut step: ResMut<PhysicsStep>,
+) {
+    let frame = time.as_deref().map_or(0.0, Time::delta_secs);
     let stopped = clock.as_deref().is_some_and(WorldClock::world_clocks_stopped);
-    let substeps = step.bypass_change_detection().clock.simulate(elapsed, stopped);
+    let cut = clock.as_deref().filter(|clock| clock.world_held());
+    let (elapsed, paused) = match cut {
+        Some(clock) => (
+            real.as_deref().map_or(frame, Time::delta_secs),
+            clock.animation_pause.paused(),
+        ),
+        None => (frame, stopped),
+    };
+    let substeps = step.bypass_change_detection().clock.simulate(elapsed, paused);
     step.reborrow()
-        .map_unchanged(|step| &mut step.paused)
-        .set_if_neq(stopped);
+        .map_unchanged(|step| &mut step.reports_paused)
+        .set_if_neq(stopped || cut.is_some());
     step.map_unchanged(|step| &mut step.substeps).set_if_neq(substeps);
 }
