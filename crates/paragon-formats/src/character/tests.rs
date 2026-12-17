@@ -124,6 +124,52 @@ fn slot_mapping_and_model_kind_helpers() {
 }
 
 #[test]
+fn template_appearance_uses_only_the_starting_weapon_set() {
+    let mut data = Vec::new();
+    let sword = push_resref(&mut data, "sword");
+    let bow = push_resref(&mut data, "bow");
+    let chest = push_resref(&mut data, "chest");
+    let mut lists = Vec::new();
+    // Devera's two backup swords precede her equipped longbow in the same slot list.
+    let equipment = push_list(&mut lists, &[2, 3, 4, 5]);
+    let bytes = gff3_file(
+        *b"UTC V3.2",
+        &[
+            (0xFFFF_FFFF, vec![0, 1]),
+            (0, vec![2]),
+            (INVENTORY_CHEST as u32, vec![3]),
+            (INVENTORY_MAIN as u32, vec![4, 5]),
+            (INVENTORY_OFFHAND as u32, vec![6, 7]),
+            (INVENTORY_MAIN as u32, vec![8, 9]),
+        ],
+        &[
+            ("Appearance Data", Type::Struct, 1),
+            ("Equip_ItemList", Type::List, equipment),
+            ("Appearance_Type", Type::Word, 33),
+            ("TemplateResRef", Type::ResRef, chest),
+            ("TemplateResRef", Type::ResRef, sword),
+            ("SetNumber", Type::Int, 1),
+            ("TemplateResRef", Type::ResRef, sword),
+            ("SetNumber", Type::Int, 1),
+            ("TemplateResRef", Type::ResRef, bow),
+            ("SetNumber", Type::Int, 0),
+        ],
+        &data,
+        &lists,
+    );
+    let utc = gff3::File::parse(&bytes).unwrap();
+    let template = template_of(&utc).unwrap();
+    assert_eq!(
+        template
+            .equipment
+            .iter()
+            .map(|e| (e.inventory_slot, e.item.as_str()))
+            .collect::<Vec<_>>(),
+        [(INVENTORY_CHEST, "chest"), (INVENTORY_MAIN, "bow")]
+    );
+}
+
+#[test]
 fn reads_utc_template_and_uti_item() {
     let mut data = Vec::new();
     let morph_off = push_resref(&mut data, "hm_hero.mor");

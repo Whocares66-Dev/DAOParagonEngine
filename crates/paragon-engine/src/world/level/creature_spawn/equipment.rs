@@ -111,7 +111,7 @@ fn template_equipment(install: &Index, utc: &str) -> Vec<paragon_assets::LookIte
     let items = template.creature().equip_item_list();
     let mut equipment = Vec::with_capacity(items.len());
     equipment.extend(items.into_iter().filter_map(|entry| {
-        if entry.set_number().unwrap_or(-1) > 0 {
+        if !entry.in_starting_set() {
             return None;
         }
         let item = entry.resource().filter(|name| !name.is_empty())?;

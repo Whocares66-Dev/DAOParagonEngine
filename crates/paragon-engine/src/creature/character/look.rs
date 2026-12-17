@@ -189,6 +189,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
                     list.extend(
                         started
                             .into_iter()
+                            .filter(InventoryEntry::in_starting_set)
                             .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?))),
                     );
                     list

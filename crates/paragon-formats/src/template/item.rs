@@ -18,6 +18,12 @@ view!(
 );
 
 impl InventoryEntry<'_> {
+    /// A newly created creature wears set zero and items with no set. Its other
+    /// weapons stay in storage until a switch. Live and saved gear use their own active set.
+    pub fn in_starting_set(&self) -> bool {
+        self.set_number().unwrap_or(-1) <= 0
+    }
+
     /// The struct's id: an equipped item's INVENTORY_SLOT_*.
     pub fn id(&self) -> u32 {
         self.0.id()
