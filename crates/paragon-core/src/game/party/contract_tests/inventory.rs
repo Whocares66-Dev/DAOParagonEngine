@@ -349,9 +349,8 @@ fn a_creature_leaving_the_pool_leaves_everything_with_the_party() {
     assert_eq!(g.call(hero, GET_CREATURE_MONEY, &[O(follower)]), [I(0)]);
 }
 
-/// When a creature joins the party's pool, the party shall immediately merge its stacks onto the party's, keep the
-/// party's limit and delete what fits nowhere, raising no inventory event. [`CCCreature::ChangePartyMembership`
-/// 0x006A8C10: the old Inventory deleted at 0x006A8CCF]
+/// JoinPartyInventory (0x006A8C10) transfers the recruit's belongings without inventory events.
+/// Preserve excess items when the old inventory is deleted. Ordinary pickups still need room.
 #[test]
 fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
     let mut g = Bench::new();
@@ -362,11 +361,15 @@ fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
     g.w.set_max_slots(party, 2);
     let events = (queued(&g, ADDED).len(), queued(&g, REMOVED).len());
     g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
-    assert_eq!(held(&g, party), [quiver, sword]);
+    assert_eq!(held(&g, party), [quiver, sword, shield]);
     assert_eq!(g.stack(quiver), 8);
     assert!(g.gone(theirs));
-    assert!(held(&g, follower).is_empty() && !held(&g, party).contains(&shield));
+    assert!(held(&g, follower).is_empty());
     assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events);
+    let chest = g.chest();
+    let more = g.create("sword", chest, 1);
+    assert!(crate::game::items::loot::acquire_item(&mut crate::game::Game::bare(&mut g.w), hero, more).failed);
+    assert_eq!(held(&g, chest), [more]);
 }
 
 /// When a script restores a follower's inventory, the creature shall immediately hold each item it wore in its slot
