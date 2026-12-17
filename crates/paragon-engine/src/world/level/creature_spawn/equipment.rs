@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::trees::TreeSet;
 use paragon_core::rendering::model_node::LodUndrawn;
-use paragon_data::tables::Tables;
 
 /// A weapon's holder and its two places: the node and push it hangs at sheathed, and drawn.
 #[derive(Clone, Copy, Debug)]
@@ -31,17 +30,6 @@ impl Wielded {
     pub fn of_hands(&self, (main, off): (bool, bool)) -> bool {
         if self.slot == MAIN_HAND_SLOT { main } else { off }
     }
-}
-
-/// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
-fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i32) -> Option<i32> {
-    let item = equipment.iter().find(|i| i.slot == slot)?;
-    install
-        .with_item_file(&item.template, |file| match file {
-            paragon_assets::ItemFile::Template(template) => template.item().base_item(),
-            paragon_assets::ItemFile::Placement { base_item, .. } => Some(base_item),
-        })
-        .ok()??
 }
 
 /// The weapon set record a figure's equipment makes, the creature's own rule (core's `WeaponSet::of_hands`,
@@ -96,28 +84,6 @@ fn built_arrangements(
     [base, combat_drawn, combat_sheathed, drawn, sheathed]
 }
 
-/// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
-/// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti` (its TemplateResRef, else its
-/// InventoryRes, as `CCItem::LoadFromListEntry` 0x00753800 takes it).
-fn template_equipment(install: &Index, utc: &str) -> Vec<paragon_assets::LookItem> {
-    let Ok(file) = install.read(&paragon_core::world::area::creature_file(utc)) else {
-        return Vec::new();
-    };
-    let Ok(template) = paragon_formats::template::Template::parse(&file) else {
-        return Vec::new();
-    };
-    let items = template.creature().equip_item_list();
-    let mut equipment = Vec::with_capacity(items.len());
-    equipment.extend(items.into_iter().filter_map(|entry| {
-        if entry.set_number().unwrap_or(-1) > 0 {
-            return None;
-        }
-        let item = entry.resource().filter(|name| !name.is_empty())?;
-        Some(paragon_assets::LookItem::of_template(entry.id() as i32, item))
-    }));
-    equipment
-}
-
 /// A creature's weapons, for drawing and sheathing them.
 
 #[derive(Component, Clone, Debug)]
@@ -140,7 +106,7 @@ pub(super) fn draw_weapons(
     bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
     body_node: Entity,
     file: &str,
-    look: Option<&paragon_assets::Look>,
+    [main, offhand]: [Option<i32>; 2],
     lighting: &ObjectLighting,
     assembly: &Assembly,
     appearance: Option<i32>,
@@ -148,7 +114,6 @@ pub(super) fn draw_weapons(
     weapons: Vec<WeaponPart>,
     lods: &mut Vec<(Entity, u8)>,
 ) -> ([TreeSet; 5], usize) {
-    const CHEST: i32 = 4;
     let install = loader.install;
     let no_undrawn = LodUndrawn::default();
     let mut drawn = 0;
@@ -156,66 +121,8 @@ pub(super) fn draw_weapons(
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting/commands.rs's `stance`).
     let mut wielded = Vec::with_capacity(weapons.len());
-    let template_items;
-    let equipment = if let Some(look) = look {
-        look.equipment.as_slice()
-    } else {
-        template_items = template_equipment(install, file);
-        &template_items
-    };
-    let main = base_item_of(install, equipment, 0);
-    let offhand = appearance.and_then(|_| base_item_of(install, equipment, 1));
-    // A table's cell as a number: apr_base 2, bitm_base 6 and weaponparts 91, as the exe numbers them.
-    let cell = |table: i32, row: Option<i32>, column: &str| {
-        install
-            .worksheet_cell(table, row?, column)
-            .ok()
-            .and_then(|c| c.number())
-    };
-    // The base item in a slot of the equipment (0 the main hand, 1 the off hand, 4 the chest): the look's own where it
-    // gives one, else its template's.
-    let base_of = |slot: i32| {
-        equipment
-            .iter()
-            .find(|i| i.slot == slot && i.base_item > 0)
-            .map(|i| i.base_item)
-            .or_else(|| match slot {
-                0 => main,
-                1 if appearance.is_some() => offhand,
-                _ => base_item_of(install, equipment, slot),
-            })
-    };
-    let offset = |table: i32, row: Option<i32>| cell(table, row, "WeaponOffset");
-    let appearance_offset = (!weapons.is_empty())
-        .then(|| offset(2, appearance))
-        .flatten()
-        .map(|v| v as f32);
-    let chest_offset = (!weapons.is_empty())
-        .then(|| offset(6, base_of(CHEST)))
-        .flatten()
-        .map(|v| v as f32);
     let mut weapon_meshes = Vec::new();
     for weapon in weapons {
-        // The push off the body on a node (`weapon_offset`): the node's row of weaponparts is its base item's Wear or
-        // Wield cell of its hand, as AttachWeaponPart's callers read it (DAOLib dev/CHARACTERS.md, "Where a weapon
-        // hangs").
-        let weapon_base = base_of(weapon.slot - MAIN_HAND_SLOT);
-        let weapon_offset = offset(6, weapon_base).map(|v| v as f32);
-        let push_on = |column: &str| {
-            let part = cell(6, weapon_base, column).map(|row| row as i32);
-            paragon_core::animation::character::weapon_offset(
-                offset(91, part).map(|flag| flag != 0.0),
-                gender,
-                appearance_offset,
-                chest_offset,
-                weapon_offset,
-            )
-        };
-        let (wear, wield) = if weapon.slot == MAIN_HAND_SLOT {
-            ("WearR", "WieldR")
-        } else {
-            ("WearL", "WieldL")
-        };
         // A body without the node (the revenant's cn_bdy_reva_0 has no prop10 or prop11: its sword and shield are its
         // own RightSpawn and LeftSpawn meshes): AttachWeaponToNode (0x00A66B70) finds no node and attaches nothing, no
         // fallback, its callers going on (DAOLib dev/CHARACTERS.md, "A node the body lacks", 44788f4). Inferred
@@ -238,7 +145,7 @@ pub(super) fn draw_weapons(
             )?;
             Some((bone?, Transform::from_translation(Vec3::from_array(at.to_array()))))
         };
-        let Some((sheathed, at_sheathed)) = push(&weapon.sheathed, push_on(wear)) else {
+        let Some((sheathed, at_sheathed)) = push(&weapon.sheathed, weapon.sheathed_offset) else {
             debug!(
                 "{}: the body has no {}, so it is not attached",
                 weapon.model, weapon.sheathed
@@ -308,7 +215,7 @@ pub(super) fn draw_weapons(
             },
         );
         weapon_meshes = own.meshes;
-        let drawn_at = push(&weapon.drawn, push_on(wield));
+        let drawn_at = push(&weapon.drawn, weapon.drawn_offset);
         wielded.push(Wielded {
             holder,
             slot: weapon.slot,
@@ -366,20 +273,32 @@ mod switch_tests {
         assert_ne!(daveth, paragon_core::scripting::value::OBJECT_INVALID, "Daveth is made");
         let appearance = rules.model_state(daveth).map(|m| m.appearance);
         let figure = |rules: &paragon_core::world::World| {
-            let worn = crate::creature::character::worn_items(rules, daveth);
-            let main = base_item_of(&install, &worn, 0);
-            let off = base_item_of(&install, &worn, 1);
+            let look = super::super::creature_look(&install, rules, daveth).unwrap();
+            let parts = crate::creature::character::assemble_look(&install, &look, None).unwrap();
+            let [main, off] = parts.hand_bases;
             let record = weapon_record(&install, appearance, main, off);
-            (record, built_arrangements(&install, appearance, 1, main, record))
+            (record, built_arrangements(&install, appearance, 1, main, record), parts)
         };
-        let (bow, bow_trees) = figure(&rules);
+        let (bow, bow_trees, live) = figure(&rules);
+        // Area loading draws from the template before it creates the live creature.
+        // The two paths should agree on the active weapon models, including the quiver.
+        let template = crate::creature::character::assemble(&install, "pre100cr_daveth").unwrap();
+        assert_eq!(template.hand_bases, live.hand_bases);
+        assert_eq!(live.hand_bases, [Some(20), None]);
+        assert_eq!(live.weapons.len(), 2);
+        assert!(live.weapons[1].model.starts_with("w_qui_"));
+        assert_eq!(template.weapons.len(), live.weapons.len());
+        for (drawn, held) in template.weapons.iter().zip(&live.weapons) {
+            assert_eq!(drawn.slot, held.slot);
+            assert_eq!(drawn.model, held.model);
+        }
         assert_ne!(bow, WeaponSet::DualWield, "drawn with his bow");
         crate::scripting::install_data::with_install_data(&mut rules, &install, |f| {
             paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, daveth);
         });
         let style = rules.creature(daveth).unwrap().combat.weapon_style();
         assert_eq!(style, WeaponStyle::DualWield, "his swings are keyed by hand");
-        let (daggers, dagger_trees) = figure(&rules);
+        let (daggers, dagger_trees, _) = figure(&rules);
         assert_eq!(daggers, WeaponSet::DualWield, "drawn again with his daggers");
         // Fighting: the combat trees on, the weapons drawn.
         let fighting = &dagger_trees[1];

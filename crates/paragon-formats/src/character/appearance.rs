@@ -15,10 +15,44 @@ const VFX_PROPERTY: i64 = 2;
 const CLOTHING: i32 = 38;
 const MASSIVE_NO_BOOTS: i32 = 22;
 
-// A female's own WeaponOffset counts a fifth, and no chest counts as one of 0.02 (0x00A66B70).
-const FEMALE_OFFSET: f32 = 0.2;
-const NO_CHEST_OFFSET: f32 = 0.02;
-const NO_OFFSET: f32 = 1e-6;
+/// The gender whose appearance's WeaponOffset is scaled (`CMP byte ptr [EBP + 0x14], 0x2` at 0x00A66CA0): female.
+pub const WEAPON_OFFSET_SCALED_GENDER: i32 = 2;
+/// What a female's appearance's WeaponOffset is multiplied by: the float at 0x00C1CF34 (`FLD` at 0x00A66CA6), 0.2 as
+/// DAOLib read it (dev/CHARACTERS.md, "Where a weapon hangs"; `kFemaleOffset` in its Character.cpp).
+pub const FEMALE_WEAPON_OFFSET: f32 = 0.2;
+/// What the chest counts where its slot's base item has no WeaponOffset cell (nothing worn there): the float at
+/// 0x00C1CF30 (`FLD` at 0x00A66CB7), 0.02 as DAOLib read it (dev/CHARACTERS.md; `kNoChestOffset`), clothing's own
+/// value.
+pub const NO_CHEST_WEAPON_OFFSET: f32 = 0.02;
+
+/// Part of `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the distance it pushes a
+/// weapon off the body (0x00A66C4D-0x00A66D06), each argument a `WeaponOffset` cell (column 0x15A045B8), none where the
+/// row has no such cell. `node` is the boolean of the node's weaponparts row (table 0x5B, `CRules::GetBool` at
+/// 0x00A66C6E): unset or missing, the push is 0 whatever the rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the
+/// sum of `appearance`, apr_base's at the appearance's row (0 without the cell; times [`FEMALE_WEAPON_OFFSET`] for
+/// gender [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at the chest slot's base item
+/// ([`NO_CHEST_WEAPON_OFFSET`] without the cell), and `weapon`, bitm_base's at the weapon slot's base item (0 without
+/// the cell), added in the exe's order (0x00A66CFA-0x00A66D02).
+pub fn weapon_offset(
+    node: Option<bool>,
+    gender: i32,
+    appearance: Option<f32>,
+    chest: Option<f32>,
+    weapon: Option<f32>,
+) -> f32 {
+    if node != Some(true) {
+        return 0.0;
+    }
+    let mut appearance = appearance.unwrap_or(0.0);
+    if gender == WEAPON_OFFSET_SCALED_GENDER {
+        appearance *= FEMALE_WEAPON_OFFSET;
+    }
+    chest.unwrap_or(NO_CHEST_WEAPON_OFFSET) + appearance + weapon.unwrap_or(0.0)
+}
+
+/// The push under which a weapon sits on its node itself: the float 1e-6 at 0x00B59730, which
+/// `AnimBaseWield::AttachWeaponToNode` hands `Math::IsWithinTolerance` (0x004EDDE0) at 0x00A66D21.
+pub const WEAPON_PUSH_TOLERANCE: f32 = 1e-6;
 
 /// Returns a creature's models as the engine assembles them.
 ///
@@ -124,18 +158,18 @@ fn text(table: Option<&m2da::Merged>, row: Option<usize>, column: &str) -> Strin
     }
 }
 
-fn number(table: Option<&m2da::Merged>, row: Option<usize>, column: &str) -> f64 {
-    let (Some(table), Some(row)) = (table, row) else {
-        return 0.0;
-    };
-    let Some(col) = table.find_column(gda::hash(column)) else {
-        return 0.0;
-    };
-    match table.cell(row, col) {
-        Some(Cell::Int(n)) => n as f64,
-        Some(Cell::Float(v)) => v,
-        _ => 0.0,
+fn numeric_cell(table: Option<&m2da::Merged>, row: Option<usize>, column: &str) -> Option<f64> {
+    let table = table?;
+    let col = table.find_column(gda::hash(column))?;
+    match table.cell(row?, col) {
+        Some(Cell::Int(n)) => Some(n as f64),
+        Some(Cell::Float(v)) => Some(v),
+        _ => None,
     }
+}
+
+fn number(table: Option<&m2da::Merged>, row: Option<usize>, column: &str) -> f64 {
+    numeric_cell(table, row, column).unwrap_or_default()
 }
 
 /// A part's name from a row of a variation worksheet (`0x00749200`): its `ModelType`, then `"_"` and its
@@ -325,17 +359,10 @@ fn weapons_of<E>(
     gender: u8,
 ) -> Result<Vec<Weapon>, E> {
     let mut weapons = Vec::new();
-    let mut offset = number(context.appearances, context.appearance, "WeaponOffset") as f32;
-    if gender == 2 {
-        offset *= FEMALE_OFFSET;
-    }
-    offset += chest.map_or(NO_CHEST_OFFSET, |c| {
-        number(
-            context.items,
-            row_of(context.items, i64::from(c.base_item)),
-            "WeaponOffset",
-        ) as f32
-    });
+    let appearance = numeric_cell(context.appearances, context.appearance, "WeaponOffset").map(|v| v as f32);
+    let items = context.items;
+    let offset = |base| numeric_cell(items, base, "WeaponOffset").map(|v| v as f32);
+    let chest = chest.and_then(|item| offset(row_of(context.items, i64::from(item.base_item))));
     for slot in [Slot::Main, Slot::Offhand] {
         let Some(item) = equipped_in(equipment, slot) else {
             continue;
@@ -349,8 +376,14 @@ fn weapons_of<E>(
         let right = slot == Slot::Main;
         let (sheathed, sheathed_offset) = node_of(context, base, if right { "WearR" } else { "WearL" })?;
         let (drawn, drawn_offset) = node_of(context, base, if right { "WieldR" } else { "WieldL" })?;
-        let mut sum = offset + number(context.items, base, "WeaponOffset") as f32;
-        if sum.abs() <= NO_OFFSET {
+        let mut sum = weapon_offset(
+            Some(sheathed_offset || drawn_offset),
+            i32::from(gender),
+            appearance,
+            chest,
+            offset(base),
+        );
+        if sum.abs() <= WEAPON_PUSH_TOLERANCE {
             sum = 0.0;
         }
         weapons.push(Weapon {

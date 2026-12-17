@@ -57,9 +57,7 @@ fn worn_items_are_the_item_objects() {
     );
 }
 
-/// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him
-/// with an offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his
-/// bow (#423).
+/// Daveth's reserve dagger must leave appearance slot 4 free for the active bow's quiver (#423).
 #[test]
 fn a_look_is_the_equipment_not_the_templates_beside_it() {
     let Some(install) = crate::test_support::install() else {
@@ -67,8 +65,8 @@ fn a_look_is_the_equipment_not_the_templates_beside_it() {
     };
     let template = template_look(&install, "pre100cr_daveth", None).expect("his template");
     assert!(
-        template.equipment.iter().any(|i| i.slot == 1),
-        "the template's own offhand"
+        template.equipment.iter().all(|i| i.slot != 1),
+        "the reserve dagger belongs to the second set"
     );
     let worn = vec![
         LookItem::of_template(0, "gen_im_wep_rng_lbw_lbw"),

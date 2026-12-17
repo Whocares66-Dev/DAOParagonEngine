@@ -2757,7 +2757,7 @@ Core,0x004eb570,5606,Geometry::ClipSegmentToAABB,replaced,,yes,Geometry::ClipSeg
 Core,0x004ebb40,5618,Multithreading::AtomicInt::Exchange,not-needed,,,"Multithreading::AtomicInt::Exchange: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 Core,0x004ebb50,5619,Multithreading::AtomicInt::PostDecrement,not-needed,,,"Multithreading::AtomicInt::PostDecrement: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 Core,0x004edd70,5693,Angle::Wrap,ported,crates/paragon-math/src/math/angle.rs,,
-Core,0x004edde0,5694,Math::IsWithinTolerance,replaced,crates/paragon-core/src/animation/character/weapons.rs,,"Math::IsWithinTolerance: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
+Core,0x004edde0,5694,Math::IsWithinTolerance,replaced,crates/paragon-core/src/world/area/instance.rs,,"Math::IsWithinTolerance: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 Core,0x004ede20,5695,Vector3::UnitY,replaced,crates/paragon-math/src/math/quat.rs,,"Vector3::UnitY: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 Core,0x004ede50,5696,Vector3::NormalizedOrXAxis,ported,crates/paragon-math/src/math/vec3.rs,,
 Core,0x004edf40,5697,Math::SineEaseLookup,ported,crates/paragon-camera/src/camera_rig/ease.rs,,
@@ -6942,7 +6942,7 @@ Game,0x006a4450,14511,CombatTreeSetRecord::CombatTreeSetRecord,not-needed,crates
 Game,0x006a44d0,14512,CCCreature::IsStealthedHostileTo,ported,crates/paragon-core/src/game/combat/perception/events.rs,,
 Game,0x006a4500,14513,CCPlaceable::IsInventoryEmpty,ported,crates/paragon-core/src/world/objects/placeables/container.rs,yes,
 Game,0x006a4ea0,14560,CCCreature::GetStrikePoint,ported,crates/paragon-core/src/ai/strafe/target.rs,,
-Game,0x006a4f00,14561,CAppearance::LoadFromCreatureTemplate,replaced,,yes,"LoadFromCreatureTemplate reads a creature template's appearance fields and its Equip_ItemList into the appearance: DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) does the same from the template (Character.cpp Equip_ItemList), used for cut actors made from a CreatureResRef."
+Game,0x006a4f00,14561,CAppearance::LoadFromCreatureTemplate,replaced,crates/paragon-formats/src/character/templates.rs,yes,The shared Rust character template reader supplies the appearance and active equipment for template figures. LoadFromCreatureTemplate skips SetNumber 1. Live creatures keep both weapon sets.
 Game,0x006a51c0,14562,CCCreature::GetSyncTreeName,ported,crates/paragon-core/src/game/combat/deathblow.rs,yes,
 Game,0x006a5200,14563,CCCreature::ThrottleUpdate,ported,crates/paragon-core/src/ai/ai_slice.rs,,
 Game,0x006a52c0,14564,CCCreature::UpdateInteractionMarker,ported,crates/paragon-core/src/game/cast/progress.rs,yes,
@@ -7620,7 +7620,7 @@ Game,0x00747ed0,17765,CAppearance::GetHeadPartGore,replaced,,yes,"Plain storage 
 Game,0x00747ef0,17766,CAppearance::IsDifferentFrom,ported,crates/paragon-core/src/animation/character/equipment.rs,yes,
 Game,0x007480b0,17767,CAppearance::IsChestClothing,replaced,crates/paragon-formats/src/character.rs,,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 Game,0x007480c0,17768,CAppearance::IsChestMassiveNoBoots,replaced,crates/paragon-formats/src/character.rs,,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
-Game,0x007480d0,17769,CAppearance::SlotOfInventorySlot,ported,crates/paragon-core/src/animation/character/equipment.rs,,
+Game,0x007480d0,17769,CAppearance::SlotOfInventorySlot,ported,crates/paragon-formats/src/character.rs,,
 Game,0x00748120,17770,CAppearance::EquipmentPartName,ported,crates/paragon-core/src/animation/character/head.rs,,
 Game,0x00748160,17771,CAppearance::HeadPartName,replaced,crates/paragon-core/src/animation/character/head.rs,,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 Game,0x007481a0,17772,TintBlock::CopyColors,not-needed,crates/paragon-core/src/animation/character/head.rs,yes,TintBlock::CopyColors: copies the ten colour vectors; Rust's Clone.

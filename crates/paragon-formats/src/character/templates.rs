@@ -3,6 +3,26 @@ use crate::gff3;
 
 /// Returns what a creature template (`.utc`) says of the creature's looks, or `None` for a file that is not one.
 pub fn template_of(utc: &gff3::File<'_>) -> Option<Template> {
+    let mut creature = appearance_of(utc)?;
+    // CAppearance::LoadFromCreatureTemplate (0x006A4F00) skips SetNumber 1.
+    // LoadEquipItemList still loads both sets into the creature's inventory.
+    for entry in utc.root().list("Equip_ItemList") {
+        let entry = crate::template::InventoryEntry::of(entry);
+        if entry.set_number() == Some(1) {
+            continue;
+        }
+        if let Some(item) = entry.resource() {
+            creature.equipment.push(Equipped {
+                inventory_slot: entry.id() as i32,
+                item,
+            });
+        }
+    }
+    Some(creature)
+}
+
+/// The creature's face and body before any equipment is applied.
+pub fn appearance_of(utc: &gff3::File<'_>) -> Option<Template> {
     if utc.file_type() != "UTC" {
         return None;
     }
@@ -29,15 +49,6 @@ pub fn template_of(utc: &gff3::File<'_>) -> Option<Template> {
         if part < creature.head_rows.len() {
             creature.head_rows[part] = whole(&entry, "PartVariation") as u8;
         }
-    }
-    for entry in root.list("Equip_ItemList") {
-        let item = entry
-            .resref("TemplateResRef")
-            .map_or_else(String::new, |b| String::from_utf8_lossy(b).into_owned());
-        creature.equipment.push(Equipped {
-            inventory_slot: entry.id() as i32,
-            item,
-        });
     }
     Some(creature)
 }

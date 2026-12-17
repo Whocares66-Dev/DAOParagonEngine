@@ -1,41 +1,6 @@
-/// The gender whose appearance's WeaponOffset is scaled (`CMP byte ptr [EBP + 0x14], 0x2` at 0x00A66CA0): female.
-pub const WEAPON_OFFSET_SCALED_GENDER: i32 = 2;
-/// What a female's appearance's WeaponOffset is multiplied by: the float at 0x00C1CF34 (`FLD` at 0x00A66CA6), 0.2 as
-/// DAOLib read it (dev/CHARACTERS.md, "Where a weapon hangs"; `kFemaleOffset` in its Character.cpp).
-pub const FEMALE_WEAPON_OFFSET: f32 = 0.2;
-/// What the chest counts where its slot's base item has no WeaponOffset cell (nothing worn there): the float at
-/// 0x00C1CF30 (`FLD` at 0x00A66CB7), 0.02 as DAOLib read it (dev/CHARACTERS.md; `kNoChestOffset`), clothing's own
-/// value.
-pub const NO_CHEST_WEAPON_OFFSET: f32 = 0.02;
-
-/// Part of `AnimBaseWield::AttachWeaponToNode` (0x00A66B70) ([`attach_weapon_to_node`]): the distance it pushes a
-/// weapon off the body (0x00A66C4D-0x00A66D06), each argument a `WeaponOffset` cell (column 0x15A045B8), none where the
-/// row has no such cell. `node` is the boolean of the node's weaponparts row (table 0x5B, `CRules::GetBool` at
-/// 0x00A66C6E): unset or missing, the push is 0 whatever the rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the
-/// sum of `appearance`, apr_base's at the appearance's row (0 without the cell; times [`FEMALE_WEAPON_OFFSET`] for
-/// gender [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at the chest slot's base item
-/// ([`NO_CHEST_WEAPON_OFFSET`] without the cell), and `weapon`, bitm_base's at the weapon slot's base item (0 without
-/// the cell), added in the exe's order (0x00A66CFA-0x00A66D02).
-pub fn weapon_offset(
-    node: Option<bool>,
-    gender: i32,
-    appearance: Option<f32>,
-    chest: Option<f32>,
-    weapon: Option<f32>,
-) -> f32 {
-    if node != Some(true) {
-        return 0.0;
-    }
-    let mut appearance = appearance.unwrap_or(0.0);
-    if gender == WEAPON_OFFSET_SCALED_GENDER {
-        appearance *= FEMALE_WEAPON_OFFSET;
-    }
-    chest.unwrap_or(NO_CHEST_WEAPON_OFFSET) + appearance + weapon.unwrap_or(0.0)
-}
-
-/// The push under which a weapon sits on its node itself: the float 1e-6 at 0x00B59730, which
-/// `AnimBaseWield::AttachWeaponToNode` hands `Math::IsWithinTolerance` (0x004EDDE0) at 0x00A66D21.
-pub const WEAPON_PUSH_TOLERANCE: f32 = 1e-6;
+pub use paragon_formats::character::{
+    FEMALE_WEAPON_OFFSET, NO_CHEST_WEAPON_OFFSET, WEAPON_OFFSET_SCALED_GENDER, WEAPON_PUSH_TOLERANCE, weapon_offset,
+};
 
 /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the place it attaches a weapon at: the translation in the node's
 /// own frame, with no rotation added (the attach's last argument 0, 0x00A66DE6). `node` is the orientation of the

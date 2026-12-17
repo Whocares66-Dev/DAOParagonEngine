@@ -15,8 +15,11 @@ mod templates;
 #[cfg(test)]
 mod tests;
 
-pub use self::appearance::{resolve, resolve_equipment};
-pub use self::templates::{item_of, template_of};
+pub use self::appearance::{
+    FEMALE_WEAPON_OFFSET, NO_CHEST_WEAPON_OFFSET, WEAPON_OFFSET_SCALED_GENDER, WEAPON_PUSH_TOLERANCE, resolve,
+    resolve_equipment, weapon_offset,
+};
+pub use self::templates::{appearance_of, item_of, template_of};
 
 use crate::effect;
 
@@ -63,8 +66,8 @@ pub enum Slot {
     Cloak = 6,
 }
 
-/// Returns the appearance slot an inventory slot's item goes in (`0x007480D0`); `None` for one that is not drawn
-/// (a ring, a belt).
+/// `CAppearance::SlotOfInventorySlot` (0x007480D0): the appearance slot for an inventory slot,
+/// or `None` for an item that is not drawn (a ring, a belt).
 pub fn slot_of(inventory_slot: i32) -> Option<Slot> {
     match inventory_slot {
         INVENTORY_CHEST => Some(Slot::Chest),

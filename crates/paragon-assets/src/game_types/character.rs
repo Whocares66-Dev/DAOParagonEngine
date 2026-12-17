@@ -370,6 +370,9 @@ pub struct Resolved {
     pub hair: bool,
     pub beard: bool,
     pub lashes: bool,
+    /// Active main and off hand base items, even when a model has no mesh.
+    /// A quiver can occupy the offhand attachment without being an offhand weapon.
+    pub hand_bases: [Option<i32>; 2],
     pub weapons: Vec<ResolvedWeapon>,
     /// The tint files a morph-less head and body are drawn with (core's Character::tints): skin,
     /// hair, eyes, tattoo, tattoo mask, body, body mask; empty for none.
@@ -604,6 +607,12 @@ impl Resolved {
                 tints.body,
                 tints.body_mask,
             ],
+            hand_bases: [character::INVENTORY_MAIN, character::INVENTORY_OFFHAND].map(|slot| {
+                equipment
+                    .iter()
+                    .find(|(s, _)| *s == slot)
+                    .map(|(_, item)| item.base_item)
+            }),
             weapons: resolved
                 .weapons
                 .into_iter()

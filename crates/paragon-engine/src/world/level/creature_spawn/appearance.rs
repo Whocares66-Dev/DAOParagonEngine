@@ -102,6 +102,7 @@ pub(super) struct Appearance {
     pub(super) models: Vec<String>,
     pub(super) appearance: Option<i32>,
     pub(super) gender: i32,
+    pub(super) hand_bases: [Option<i32>; 2],
     pub(super) weapons: Vec<WeaponPart>,
     pub(super) body: usize,
     pub(super) lod_undrawn: LodUndrawn,
@@ -121,6 +122,7 @@ pub(super) fn load_appearance(
     // Whether the head's setup reached its tail (core's `HeadPartsSetup::built`), where the model is scaled.
     let mut head_built = false;
     let mut gender = 1;
+    let mut hand_bases = [None; 2];
     let mut weapons: Vec<WeaponPart> = Vec::new();
     let mut models = None;
     // How many of the models are the body's; the head's parts follow.
@@ -171,6 +173,7 @@ pub(super) fn load_appearance(
                 }
                 appearance = parts.appearance;
                 gender = parts.gender;
+                hand_bases = parts.hand_bases;
                 weapons = parts.weapons;
                 let head_parts = parts.head.as_ref().map_or(0, |head| head.parts.len());
                 let mut parts_models =
@@ -344,6 +347,7 @@ pub(super) fn load_appearance(
         models: models.unwrap_or_else(|| vec![file.to_owned()]),
         appearance,
         gender,
+        hand_bases,
         weapons,
         body,
         lod_undrawn,
