@@ -242,7 +242,9 @@ fn popup_name_selection_and_clipboard() {
     use crate::keys::{CTRL, KeyEvent, SHIFT};
     use ruffle_core::events::KeyCode;
 
-    let Some(mut gui) = load_screen("popuplayer") else { return };
+    let Some(mut gui) = load_screen("popuplayer") else {
+        return;
+    };
     gui.invoke(
         "PopupLayer",
         "ShowDialogBox",

@@ -190,10 +190,14 @@ pub(super) fn deliver_callbacks(
     movies: &mut Movies,
     invokes: &mut Vec<paragon_core::gui::tree::Invoke>,
     at: (i32, i32),
+    screens: &[super::Ready],
 ) {
-    // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
-    // comes to nothing with none loaded: what the loop above has left of the callbacks.
-    invokes.extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
+    // InvokeCallbackMessage (0x0060ED40) goes to any loaded view, including hidden ones.
+    // Engine screen calls wait for the target to have received its data.
+    invokes.extend(tree.lock().invokes.extract_if(.., |call| {
+        call.argument.is_some()
+            || (!call.is_stop_movie() && screens.iter().any(|f| movies.list[f.index].name == call.movie))
+    }));
     for call in invokes.drain(..) {
         if let Some(gui) = callback_target(movies, &call.movie) {
             let args = call.argument.map(ExternalValue::String);

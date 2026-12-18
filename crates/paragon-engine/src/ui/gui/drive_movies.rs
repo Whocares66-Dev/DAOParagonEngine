@@ -135,6 +135,16 @@ pub(super) struct Raw {
     ime: MessageCursor<bevy::window::Ime>,
 }
 
+/// Delivery and drawing decisions in display order. Hidden views receive only tokens.
+#[derive(Default)]
+struct Ready {
+    index: usize,
+    runs: bool,
+    warmup: bool,
+    resized: bool,
+    draw: bool,
+}
+
 /// What the drive keeps from one frame to the next outside the world: the manager's pointer state, the viewport cache,
 /// the map batches sent, and the world that stands in the app's place while the app's is lent to the movies' hooks.
 #[derive(Default)]
@@ -156,8 +166,7 @@ pub(super) struct Kept {
     illegal: String,
     /// The game's input's cursor messages of the frame, in order.
     cursor: Vec<input::Cursor>,
-    /// The movies shown with a view this frame: those given the frame's input and stepped.
-    open: Vec<bool>,
+    ready: Vec<Ready>,
     typed: Vec<char>,
     records: Vec<RawKey>,
     focus_events: Vec<bool>,
@@ -329,9 +338,11 @@ fn update_hud_kept_across_transition(
 }
 
 /// The movie `i` if it takes input this frame: open, its player ready.
-fn takes_input<'a>(movies: &'a mut Movies, open: &[bool], i: usize) -> Option<&'a mut crate::ui::gui::movies::Movie> {
-    let movie = movies.list.get_mut(i).filter(|_| open.get(i) == Some(&true))?;
-    movie.gui.as_ref().is_some_and(Gui::is_ready).then_some(movie)
+fn takes_input(movies: &mut Movies, i: usize) -> Option<&mut crate::ui::gui::movies::Movie> {
+    movies
+        .list
+        .get_mut(i)
+        .filter(|m| !m.hid && m.gui.as_ref().is_some_and(Gui::is_ready))
 }
 
 fn drive_movies(
@@ -472,7 +483,9 @@ fn drive_movies(
         flags: pointer::scene_flags(&m.name),
         state: if m.finished {
             pointer::STATE_FINISHED
-        } else if m.gui.is_some() && !m.hid {
+        } else if m.gui.is_some() {
+            // IsShown (0x005184D0) survives SetActive(false). A hidden view can't win a
+            // hit test, but SendMouseMoves must still release its existing capture.
             pointer::STATE_SHOWN
         } else {
             0
@@ -520,7 +533,11 @@ fn drive_movies(
     let buttons = [left, middle, right];
     // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen`
     // 0x00523FF0): each movie is told below; a scene whose movie is not played has nothing to tell.
-    let closed = tree.lock().full_screens.take_closed();
+    let closed = {
+        let mut t = tree.lock();
+        t.resolution = size;
+        t.full_screens.take_closed()
+    };
     // The loading task is the loading screen up while the engine is still in `GameMode::Loading`. Once loading
     // finishes and the load screen is only waiting out `CALM_FRAMES` behind the world-hiding cover (`load_town` /
     // `load_light`), HUD and cutscene movies wake up and settle (minimap texture swap, letterbox bars) off-screen
@@ -541,9 +558,6 @@ fn drive_movies(
     let stepped = 'step: {
         // The scenes shown, hidden and closed and the views made (`CreateMovieView` 0x00514940): the movies that take
         // the frame's input and are stepped.
-        let open = &mut keep.open;
-        open.clear();
-        open.resize(movies.list.len(), false);
         for (i, movie) in movies.list.iter_mut().enumerate() {
             let mod_visible = mod_movie_open(movie);
             match movie.scene(
@@ -553,8 +567,6 @@ fn drive_movies(
                 i,
                 at,
                 hud_was_closed,
-                loading_task,
-                delta,
                 mod_visible,
                 mod_hide_hud,
             ) {
@@ -589,18 +601,21 @@ fn drive_movies(
                     continue;
                 }
             }
-            let Some(gui) = movie.gui.as_mut() else { continue };
+            if movie.gui.is_none() {
+                continue;
+            }
             movie.elapsed += dt;
-            // The window's SetFocus and KillFocus (types 8 and 9, `HandleEvent` 0x009503F0), to every movie; and the
-            // remote control at the window is the movie's focus, whatever the system's (`GuiInput::attend`): SetFocus
-            // where the window's KillFocus took the flag, before the frame's input.
-            for &focused in focus_events.iter() {
-                gui.set_focus(focused);
+        }
+        // Window focus belongs to every retained view, even one hidden during a focus change.
+        if !focus_events.is_empty() || remote_focus {
+            for gui in movies.list.iter_mut().filter_map(|m| m.gui.as_mut()) {
+                for &focused in focus_events.iter() {
+                    gui.set_focus(focused);
+                }
+                if remote_focus && !gui.focused() {
+                    gui.set_focus(true);
+                }
             }
-            if remote_focus && !gui.focused() {
-                gui.set_focus(true);
-            }
-            open[i] = true;
         }
         // The frame's input in the exe's order: the input's messages, each handled as the input sent it (the external
         // drag's settled with the movie in front, `DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 to
@@ -634,7 +649,7 @@ fn drive_movies(
                 input::Cursor::Wheel(_) => keep.pointer.front().filter(|_| cursor.is_some()).into_iter().collect(),
             };
             for target in targets {
-                let Some(movie) = takes_input(movies, &keep.open, target) else {
+                let Some(movie) = takes_input(movies, target) else {
                     continue;
                 };
                 let Some(gui) = movie.gui.as_mut() else { continue };
@@ -662,7 +677,7 @@ fn drive_movies(
                 }
             }
         }
-        if let Some(movie) = keys_to.and_then(|front| takes_input(movies, &keep.open, front))
+        if let Some(movie) = keys_to.and_then(|front| takes_input(movies, front))
             && let Some(gui) = movie.gui.as_mut()
         {
             for (message, result) in ime_messages.drain(..) {
@@ -682,24 +697,41 @@ fn drive_movies(
         for call in calls {
             match call {
                 Call::Move { movie, to } => {
-                    if let Some(gui) = takes_input(movies, &keep.open, movie).and_then(|m| m.gui.as_mut()) {
+                    if let Some(gui) = takes_input(movies, movie).and_then(|m| m.gui.as_mut()) {
                         gui.mouse_move(f64::from(to.0), f64::from(to.1));
                     }
                 }
                 Call::Sync { movie, down } => {
-                    if let Some(movie) = takes_input(movies, &keep.open, movie)
+                    if let Some(movie) = movies.list.get_mut(movie)
                         && let Some(gui) = movie.gui.as_mut()
                     {
-                        sync_buttons(gui, &mut movie.held, &mut movie.double, down, (x, y));
+                        // Keep hidden rollovers off-screen when releasing a captured button.
+                        let pos = if movie.hid {
+                            let (x, y) = pointer::OFF_SCREEN;
+                            (f64::from(x), f64::from(y))
+                        } else {
+                            (x, y)
+                        };
+                        sync_buttons(gui, &mut movie.held, &mut movie.double, down, pos);
                     }
                 }
             }
         }
+        keep.ready.clear();
         // `ScaleformManager::Update` 0x00516760's step of each movie, after the input.
         for (i, movie) in movies.list.iter_mut().enumerate() {
-            let Some(gui) = movie.gui.as_mut().filter(|_| keep.open[i]) else {
+            let Some(gui) = movie.gui.as_mut() else { continue };
+            let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
+            if movie.hid {
+                if runs && movie.mod_movie.is_none() {
+                    keep.ready.push(Ready {
+                        index: i,
+                        runs,
+                        ..default()
+                    });
+                }
                 continue;
-            };
+            }
             // The portraits' targets, given the movie before its step loads any of them (the image resource a movie
             // finds by `img://<name>` is the target of that name).
             for (name, texture) in &keep.portraits.textures {
@@ -707,9 +739,6 @@ fn drive_movies(
                     gui.bind_url_bitmap(&format!("img://{name}"), texture.clone());
                 }
             }
-            // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the
-            // loading movies are stepped and given their tokens.
-            let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
             if runs && !movie.started && !gui.is_ready() && paragon_core::gui::screens::is_hud_movie(&movie.name) {
                 gui.preload_hud();
             } else if runs {
@@ -827,29 +856,32 @@ fn drive_movies(
             if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
                 gui.enforce_variable(path, ExternalValue::Bool(false));
             }
-            // GUISystem::Update (0x00523B80) delivers messages before token replacements.
-            // In particular, HandleResponseSelection acts on the old buttons before the
-            // next NPC line publishes its empty list. Leave screen and stop calls below.
-            {
-                let mut t = tree.lock();
-                t.resolution = size;
-                keep.invokes.extend(
-                    t.invokes
-                        .extract_if(.., |call| call.movie == movie.name && call.argument.is_some()),
-                );
-            }
-            for call in keep.invokes.drain(..) {
-                let args = call.argument.map(ExternalValue::String);
-                gui.invoke(&call.object, &call.method, args.as_slice());
-            }
-            // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
-            if runs {
+            keep.ready.push(Ready {
+                index: i,
+                runs,
+                warmup: just_started && is_loading_cover_movie(&movie.name),
+                resized: view_updated,
+                draw: !outro_done && drawn_in_loading(&movie.name, loading_task, loading_cover),
+            });
+        }
+        // GUISystem::Update (0x00523B80) delivers posted messages after Step, before tokens.
+        // A reply callback must see the old buttons. A later layer can change an earlier one.
+        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, at, &[]);
+        // DeliverTokens (0x00519B00) also reaches retained, hidden views. Their timeline stays frozen.
+        keep.ready.retain(|frame| {
+            let i = frame.index;
+            let movie = &mut movies.list[i];
+            let Some(gui) = movie.gui.as_mut() else { return false };
+            if frame.runs {
                 let _span = bevy::log::info_span!("gui pump_tokens").entered();
                 gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
+                if movie.hid {
+                    return false;
+                }
                 if movie.name == "quickbar" {
                     keep.quickbar.refresh(&tree, gui, keep.pointer.front() == Some(i));
                 }
-                if just_started && is_loading_cover_movie(&movie.name) {
+                if frame.warmup {
                     for _ in 0..LOAD_INTRO_WARMUP_STEPS {
                         gui.tick(LOAD_INTRO_STEP_MS);
                     }
@@ -872,26 +904,20 @@ fn drive_movies(
                     suppress_pause_indicator,
                 );
             }
-            // Screen calls and messages posted while delivering the movie's data.
-            {
-                let mut t = tree.lock();
-                for row in t.gui_sounds.drain(..) {
-                    sounds.push(row, "Click");
-                }
-                keep.invokes
-                    .extend(t.invokes.extract_if(.., |call| call.movie == movie.name));
+            true
+        });
+        // Screen calls wait for their view and its data. Flush callbacks from the observers
+        // before drawing any layer, even when their target is behind the sender.
+        {
+            let mut t = tree.lock();
+            for row in t.gui_sounds.drain(..) {
+                sounds.push(row, "Click");
             }
-            let stopped = keep.invokes.iter().any(Invoke::is_stop_movie);
-            for call in keep.invokes.drain(..) {
-                if call.is_stop_movie() {
-                    continue;
-                }
-                let args = call.argument.map(ExternalValue::String);
-                gui.invoke(&call.object, &call.method, args.as_slice());
-            }
-            if stopped {
-                movie.stop(at);
-            }
+        }
+        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, at, &keep.ready);
+        for frame in &keep.ready {
+            let i = frame.index;
+            let movie = &mut movies.list[i];
             let Some(gui) = movie.gui.as_mut() else { continue };
             // A travel's leg: the load's step 7 asks the world map's movie whether it is still travelling and
             // animating its route (`GUIWorldMap::PollTravelDone` 0x0072EDC0, WorldMap.as's `GetTravelling` and
@@ -906,15 +932,12 @@ fn drive_movies(
             for line in gui.take_traces() {
                 debug!("gui {} trace: {line}", movie.name);
             }
-            if !outro_done && drawn_in_loading(&movie.name, loading_task, loading_cover) {
-                movie.draw(&shared, i, view_updated);
+            if frame.draw {
+                movie.draw(&shared, i, frame.resized);
             } else {
                 shared.0.frames.lock().unwrap()[i] = None;
             }
         }
-        // The posted calls left after the step (`MessageRegistry::DeliverPosted` 0x004D8380 in `GUISystem::Update`
-        // 0x00523B80), with the world still lent: what a movie's callback asks is answered as in its step.
-        updates::deliver_callbacks(&tree, movies, &mut keep.invokes, at);
         true
     };
     drop(lending);

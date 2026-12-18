@@ -355,7 +355,7 @@ pub(super) struct Movie {
     pub(super) drawn: bool,
     /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
     pub(super) drawn_over: bool,
-    /// The loading screen's Outro has been played.
+    /// The scene's Outro is playing, until the movie is stopped or reopened.
     pub(super) outro_played: bool,
     /// The movie was told `_root.FinishSceneFromGame` (a screen closed): not told again as it is dropped.
     pub(super) finished: bool,
@@ -717,7 +717,6 @@ mod playback {
             if self.hid {
                 return;
             }
-            self.held = [false; 3];
             self.last_hit = None;
             for call in pointer::hide_movie(true) {
                 match call {
@@ -740,8 +739,6 @@ mod playback {
             i: usize,
             at: (i32, i32),
             hud_was_closed: bool,
-            loading_task: bool,
-            delta: f32,
             mod_visible: Option<bool>,
             mod_hide_hud: bool,
         ) -> Scene {
@@ -765,11 +762,21 @@ mod playback {
             // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
             // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
             // closed is dropped below.
-            if closed.iter().any(|screen| screen.movie() == movie.name) {
-                if movie.started && !movie.finished {
-                    movie.stop(at);
-                }
-                if tree.lock().screen_open(&movie.name) {
+            if let Some(scene) = closed.iter().filter_map(|s| s.scene()).find(|s| s.movie == movie.name) {
+                if scene.behaviour.outro() {
+                    // GUIScene::Close clears shown but leaves the movie playing through its Outro.
+                    if movie.started
+                        && !movie.finished
+                        && !movie.outro_played
+                        && let Some(gui) = movie.gui.as_mut()
+                    {
+                        play_outro_now(gui, &movie.name, &mut movie.outro_played);
+                    }
+                } else if tree.lock().screen_open(&movie.name) {
+                    // Only same-frame reopens need an explicit stop here. Removal below stops the rest.
+                    if movie.started && !movie.finished {
+                        movie.stop(at);
+                    }
                     movie.reset_session_state(false);
                 }
             }
@@ -787,18 +794,27 @@ mod playback {
             // its movie told `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made
             // again when it is opened.
             let open = tree.lock().screen_open(&movie.name);
+            if movie.outro_played
+                && let Some(gui) = movie.gui.as_mut()
+            {
+                let closing = mode_outro(&movie.name, tree);
+                if !open && closing.is_none() && !outro_waiting_to_be_stopped(gui, true) {
+                    // A stack-managed cover (load_fade) no longer has a shown scene to keep it ticking.
+                    return Scene::Open;
+                }
+                if open && closing != Some(true) {
+                    // GuiMovie::Rewind (0x00518E00) on a still-running movie. Rewind before Step so the
+                    // previous Outro cannot close the new scene, even on the last frame of its fade.
+                    gui.set_variable("_root.WaitingToBeStopped", ExternalValue::Undefined);
+                    gui.invoke("_root", "Rewind", &[]);
+                    movie.outro_played = false;
+                }
+            }
             let forced_hud_hidden = mod_hide_hud && (is_hud_movie(&movie.name) || HUD.contains(&movie.name.as_str()));
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
             if (forced_hud_hidden || (!open && !hud_closed && hidden_not_closed(&movie.name))) && movie.gui.is_some() {
                 movie.hide_once();
-                // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's
-                // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
-                if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
-                    && let Some(gui) = movie.gui.as_mut()
-                {
-                    gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
-                }
                 if movie.name == "floatylayer" {
                     tree.lock().floaty_hidden();
                 }
@@ -900,9 +916,9 @@ mod playback {
 
     /// Whether a movie that is playing its Outro has reached its final frame and set `_root.WaitingToBeStopped`.
     ///
-    /// DAO's outro timelines (`load_town.gfx` frame 249, `savescreen.gfx` frame 31) call `HideGuiScene` on their
-    /// final frame without a `stop()` action, so advancing even one more Flash frame wraps back to Frame 1 (which
-    /// on `load_town.gfx` is an opaque solid-black cover above the HUD).
+    /// DAO's outro timelines (`load_town.gfx` frame 249, `savescreen.gfx` frame 31, `load_fade.gfx` frame 69) call
+    /// `HideGuiScene` without a `stop()` action. One more Flash frame wraps back to frame 1, an opaque black cover
+    /// over the HUD in `load_town.gfx`.
     pub(in crate::ui::gui) fn outro_waiting_to_be_stopped(gui: &mut Gui, outro_played: bool) -> bool {
         outro_played
             && matches!(
@@ -911,23 +927,25 @@ mod playback {
             )
     }
 
-    /// Loading and Saving wait for the movie's Outro to set `_root.WaitingToBeStopped` before closing.
+    /// Loading and Saving hold their screens up during the Outro. Full-screen scenes close first.
+    fn mode_outro(name: &str, tree: &SharedTree) -> Option<bool> {
+        match name {
+            "load_town" => Some(tree.lock().loading_outro),
+            "savescreen" => Some(tree.lock().saving_outro),
+            _ => None,
+        }
+    }
+
     /// Returns `true` once the outro has finished so the caller stops drawing it before the timeline can wrap.
     pub(in crate::ui::gui) fn advance_outro(gui: &mut Gui, name: &str, played: &mut bool, tree: &SharedTree) -> bool {
-        let outro = match name {
-            "load_town" => tree.lock().loading_outro,
-            "savescreen" => tree.lock().saving_outro,
-            _ => return false,
-        };
-        if outro && !*played {
+        if !*played && mode_outro(name, tree) == Some(true) {
             play_outro_now(gui, name, played);
             false
         } else if outro_waiting_to_be_stopped(gui, *played) {
-            let mut tree = tree.lock();
-            if name == "load_town" {
-                tree.loading_closed = true;
-            } else {
-                tree.saving_closed = true;
+            match name {
+                "load_town" => tree.lock().loading_closed = true,
+                "savescreen" => tree.lock().saving_closed = true,
+                _ => {}
             }
             true
         } else {
@@ -1147,9 +1165,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let scene = |movie: &mut Movie, visible| {
-            movie.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, visible, false)
-        };
+        let scene = |movie: &mut Movie, visible| movie.scene(&[], &tree, &shared, 0, (0, 0), false, visible, false);
         tree.lock().hud = paragon_core::gui::tree::Hud::Panel;
         tree.lock().front_end = 2;
         for hidden in [None, Some(false)] {
@@ -1157,8 +1173,7 @@ mod tests {
             movie.last_hit = Some(((2, 3), true));
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.hid && movie.gui.is_some());
-            assert_eq!((movie.held, movie.last_hit), ([false; 3], None));
-            movie.held[0] = true;
+            assert_eq!((movie.held, movie.last_hit), ([true; 3], None));
             assert_eq!(scene(&mut movie, hidden), Scene::Hidden);
             assert!(movie.held[0]);
             assert_eq!(scene(&mut movie, Some(true)), Scene::Open);
@@ -1185,7 +1200,7 @@ mod tests {
 
         // Closing another HUD movie does not touch floaty state.
         let mut quickbar = test_movie("quickbar", true);
-        let res = quickbar.scene(&[], &tree, &shared, 0, (0, 0), true, false, 0.016, None, false);
+        let res = quickbar.scene(&[], &tree, &shared, 0, (0, 0), true, None, false);
         assert_eq!(res, Scene::Removed);
         {
             let t = tree.lock();
@@ -1197,7 +1212,7 @@ mod tests {
 
         // Closing `floatylayer` resets floaty state and increments generation.
         let mut floaty = test_movie("floatylayer", true);
-        let res = floaty.scene(&[], &tree, &shared, 1, (0, 0), true, false, 0.016, None, false);
+        let res = floaty.scene(&[], &tree, &shared, 1, (0, 0), true, None, false);
         assert_eq!(res, Scene::Removed);
         {
             let t = tree.lock();
@@ -1226,7 +1241,7 @@ mod tests {
         }
 
         let mut floaty = test_movie("floatylayer", false);
-        let res = floaty.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, None, false);
+        let res = floaty.scene(&[], &tree, &shared, 0, (0, 0), false, None, false);
         assert_eq!(res, Scene::Hidden);
         {
             let t = tree.lock();
