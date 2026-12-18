@@ -28,8 +28,8 @@
 //!   the creature stands still. `IAreaLayout::RoomAt` (0x005D1E00) takes the hits in the order the scene's
 //!   RaycastAllRay (slot 0x20, 0x005D1EB7) lists them, where the shim takes the nearest first (the SDK's report order,
 //!   inferred); it passes over a hit whose flags (+0x20) have bit 2, a placeable's shape (0x005D1F16), as the shim's
-//!   room hits do; the first the area's room list holds is the room, and with none it answers the layout chunk (the
-//!   layout's slot 0x14, 0x005D1F7D; core's `room_from_hits`).
+//!   room hits do. The first room in the area's room list wins. A miss gives the layout chunk outdoors and no room
+//!   indoors (the layout's slot 0x14, 0x005D1F7D, and LoadInteriorRooms 0x005C912C).
 //! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a newcomer in the
 //!   perceiver's room or in one its room sees; a perceiver in no room sees no one.
 //! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's stay and take one groups

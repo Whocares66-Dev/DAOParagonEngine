@@ -67,7 +67,7 @@ impl RoomLookup<'_, '_> {
 
 impl Ground {
     /// The room a creature stands in (see the module), cast once while its probe stays in place; none for an object in no
-    /// area. The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
+    /// area or over no indoor floor. The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
     /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level
     /// draws it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an object in an area (its slot 0xA0,
     /// `CCObject::GetArea` 0x00695CD0: the object its +0x254 names, as an area); one in none gets no room (0x00695D8E,
@@ -119,30 +119,26 @@ impl Ground {
         if let Some(&(was, room)) = kept.get(&id)
             && was == probe
         {
-            return Some(room);
+            return room;
         }
         let room = self.room_at(probe.to_array());
         kept.insert(id, (probe, room));
-        Some(room)
+        room
     }
 
-    /// Resolve the point against the layout's room list. Ask for the full ray report only if the nearest
-    /// room is unknown. The SDK's nearest hit is the first entry of that report.
-    pub fn room_at(&self, at: [f32; 3]) -> i32 {
+    /// Ask for the full ray report only if the nearest hit names an unknown room.
+    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
         use paragon_core::world::rooms::{LAYOUT_CHUNK, room_from_hits};
-        if self.0.room_masks.is_empty() {
-            return LAYOUT_CHUNK;
+        // With collision disabled or no room graph, keep the scene open.
+        if !self.0.static_physics || self.0.room_masks.is_empty() {
+            return Some(LAYOUT_CHUNK);
         }
-        let Ok(collision) = self.0.collision.read() else {
-            return LAYOUT_CHUNK;
-        };
-        let Some(nearest) = collision.first_room_hit(at) else {
-            return LAYOUT_CHUNK;
-        };
-        let remaining = std::iter::once_with(|| collision.room_hits(at)).flatten().skip(1);
-        room_from_hits(std::iter::once(nearest).chain(remaining), |room| {
-            self.0.room_masks.contains_key(&room)
-        })
+        let collision = self.0.collision.read().ok()?;
+        let hits = collision.first_room_hit(at).into_iter().flat_map(|first| {
+            let remaining = std::iter::once_with(|| collision.room_hits(at)).flatten().skip(1);
+            std::iter::once(first).chain(remaining)
+        });
+        room_from_hits(hits, |room| self.0.room_masks.contains_key(&room), self.0.chunked)
     }
 
     /// Each room's `sees` and `connects` (rooms.rs).

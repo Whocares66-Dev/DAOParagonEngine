@@ -73,31 +73,34 @@ fn load_interior_rooms_reads_a_room_from_its_lowercased_name() {
     );
 }
 
-/// `IAreaLayout::RoomAt` (0x005D1E00) returns the first hit found by `GetRoomById`
-/// (0x005CFAF0). With no match it returns the layout chunk (-3, 0x005C83C8).
+/// Only exterior layouts have a layout chunk (0x005CA5B2).
 #[test]
-fn room_at_takes_the_first_known_hit_or_the_layout_chunk() {
-    let known: &[i32] = &[4, 5];
-    for (rooms, hits, expected) in [
-        (known, &[8, 5, 4][..], 5),
-        (known, &[4, 5], 4),
-        (known, &[], -3),
-        (known, &[8, 9], -3),
-        (&[], &[8, 9], -3),
-    ] {
-        let layout = build_room_masks(rooms, |_| None, false);
-        assert_eq!(
-            room_from_hits(hits.iter().copied(), |room| layout.contains_key(&room)),
-            expected,
-            "{rooms:?}, {hits:?}"
-        );
+fn room_at_takes_the_first_known_hit_or_the_exterior_chunk() {
+    for chunked in [false, true] {
+        let layout = build_room_masks(&[4, 5], |_| None, chunked);
+        let miss = chunked.then_some(LAYOUT_CHUNK);
+        for (hits, expected) in [
+            (&[8, 5, 4][..], Some(5)),
+            (&[4, 5], Some(4)),
+            (&[], miss),
+            (&[8, 9], miss),
+        ] {
+            assert_eq!(
+                room_from_hits(hits.iter().copied(), |room| layout.contains_key(&room), chunked),
+                expected,
+                "{chunked:?}, {hits:?}"
+            );
+        }
     }
 }
 
 #[test]
 fn a_known_nearest_room_needs_no_second_cast() {
     let rest = std::iter::once_with(|| panic!("requested a second room cast"));
-    assert_eq!(room_from_hits(std::iter::once(4).chain(rest), |room| room == 4), 4);
+    assert_eq!(
+        room_from_hits(std::iter::once(4).chain(rest), |room| room == 4, false),
+        Some(4)
+    );
 }
 
 /// `LoadExteriorChunks` 0x005C8E50: a chunked area's list makes a chunk of each number not negative,

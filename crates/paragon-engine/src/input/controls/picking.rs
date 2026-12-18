@@ -223,11 +223,10 @@ pub(super) fn cursor_pick(
             selection,
         });
     }
-    // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
-    // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the
-    // layout chunk): its room's seen state (+0x100) 0, never seen.
+    // PickUnderCursor (0x0070EAA0) checks seen state only when RoomAt found a room.
     let hidden_room = |at: [f32; 3]| {
-        scene.rooms.state_of(collision.room_at(at)) == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
+        collision.room_at(at).and_then(|room| scene.rooms.state_of(room))
+            == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
     let (skips, aim_target_type) = (scene.skips(w), scene.input.aim.aim_target_type());
     kinds.reuse(&mut hits.entries[..hits.len]);

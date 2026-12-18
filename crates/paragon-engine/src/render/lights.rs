@@ -172,7 +172,7 @@ pub(crate) fn prepare_lights(
         .map(|(eye, _, _)| eye.core());
     let focus = controlled.and_then(|at| {
         let place = paragon_core::rendering::shadow_partition::focus_place(at.core(), camera);
-        let room = ground.as_ref()?.room_at(place.to_array());
+        let room = ground.as_ref()?.room_at(place.to_array())?;
         lights.shadow_rooms.get(&room).copied()
     });
     let manager = &mut lights.scene.manager;

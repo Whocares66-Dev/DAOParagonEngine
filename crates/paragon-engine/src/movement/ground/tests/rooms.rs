@@ -204,7 +204,7 @@ fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
     let none = scene_of(false, &[]);
     assert_eq!(
         none.room_at([0.0; 3]),
-        chunk,
+        Some(chunk),
         "a level whose list has no rooms: the layout chunk"
     );
     assert_eq!(
@@ -251,7 +251,7 @@ fn update_room_drops_the_room_of_an_object_that_leaves_its_area_where_it_stands(
 
 /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An
 /// object with no height (a waypoint, `CCObject::GetHeight` 0x0069A030) on the tower's floor is in the room a point
-/// there finds, and moved 30 m along x, in the room of that point.
+/// there finds. Moving 30 m along x must change the result.
 #[test]
 fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
     let Some((_, g)) = tower() else { return };
@@ -259,16 +259,13 @@ fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
     let floor = g.height([x, y, 1.0]);
     let here = [x, y, floor];
     let away = [x + 30.0, y, floor];
-    assert_ne!(
-        g.room_at(here),
-        g.room_at(away),
-        "the two places are in different rooms"
-    );
+    let room = g.room_at(here).expect("the tower floor");
+    assert_ne!(room, LAYOUT_CHUNK, "a room of the tower");
+    assert_ne!(Some(room), g.room_at(away));
     let (mut w, _, waypoint) = creature_and_waypoint(here);
-    assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(here)));
-    assert_ne!(g.room_of(&w, waypoint), Some(LAYOUT_CHUNK), "a room of the tower");
+    assert_eq!(g.room_of(&w, waypoint), Some(room));
     w.place_mut(waypoint).unwrap().position = CoreVec3::from_array(away);
-    assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(away)));
+    assert_eq!(g.room_of(&w, waypoint), g.room_at(away));
 }
 
 /// 0x00695DA5-0x00695DBB: the point is raised by the object's `GetHeight(0)`, by class: a creature's appearance
@@ -289,15 +286,14 @@ fn update_room_raises_the_point_by_the_objects_height() {
     assert_eq!(creature_height(&install, &mut w, creature), h);
     let area = w.place(creature).unwrap().area;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, CoreVec3::from_array(at));
-    assert_eq!(
-        g.room_of(&w, creature),
-        Some(g.room_at([x, y, z + h])),
-        "the creature: raised by {h}"
-    );
-    assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(at)), "the waypoint: not raised");
+    let raised = g
+        .room_at([x, y, z + h])
+        .expect("the raised point reaches the tower floor");
+    assert_eq!(g.room_of(&w, creature), Some(raised), "the creature: raised by {h}");
+    assert_eq!(g.room_of(&w, waypoint), g.room_at(at), "the waypoint: not raised");
     assert_eq!(
         g.room_of(&w, placeable),
-        Some(g.room_at(at)),
+        g.room_at(at),
         "a placeable with no model: not raised"
     );
 }
@@ -312,16 +308,16 @@ fn update_room_follows_the_object_where_it_moves() {
     let floor = g.height([x, y, 1.0]);
     let (mut w, creature, _) = creature_and_waypoint([x, y, floor]);
     let h = creature_height(&install, &mut w, creature);
-    let on = g.room_of(&w, creature);
-    assert_eq!(on, Some(g.room_at([x, y, floor + h])));
+    let on = g.room_at([x, y, floor + h]).expect("the tower floor");
+    assert_eq!(g.room_of(&w, creature), Some(on));
     // Far enough under the floor that even the raised point is under it.
     let deep = floor - 30.0;
     w.place_mut(creature).unwrap().position = Vec3::new(x, y, deep).core();
     let under = g.room_of(&w, creature);
-    assert_eq!(under, Some(g.room_at([x, y, deep + h])));
-    assert_ne!(under, on, "under the floor is not the floor's room");
+    assert_eq!(under, g.room_at([x, y, deep + h]));
+    assert_ne!(under, Some(on), "under the floor is not the floor's room");
     w.place_mut(creature).unwrap().position = Vec3::new(x, y, floor).core();
-    assert_eq!(g.room_of(&w, creature), on);
+    assert_eq!(g.room_of(&w, creature), Some(on));
 }
 
 /// `SetRoom` (0x00695D10): given the room it already has (the same room and id, the compares at 0x00695D23 and
@@ -369,8 +365,9 @@ fn stationary_resize_invalidates_both_room_lookups() {
             None,
         )
     };
-    let low = Some(g.room_at([x, y, z]));
-    let high = Some(g.room_at([x, y, z + 1.0]));
+    let low = g.room_at([x, y, z]);
+    let high = g.room_at([x, y, z + 1.0]);
+    assert!(high.is_some(), "the raised point reaches the tower floor");
     assert_ne!(low, high);
     w.creature_mut(id).unwrap().appearance_height = Some(1.0);
     assert_eq!(g.room_of(&w, id), low);
@@ -421,7 +418,7 @@ fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
     let area = w.place(a).unwrap().area;
     for (x, y) in [(4.017, 3.053), (5.51, 4.92), (7.151, 6.859)] {
         let floor = ground.ground_height([x, y, 10.0]).expect("the floor").point[2];
-        let room = ground.room_at([x, y, floor + 1.0]);
+        let room = ground.room_at([x, y, floor + 1.0]).expect("a room above the floor");
         assert_ne!(room, LAYOUT_CHUNK, "a room of the level at ({x}, {y})");
         for decayed in [false, true] {
             let bag = w.add(
@@ -454,4 +451,31 @@ fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
             assert_eq!(ground.room_of(&w, bag), Some(room));
         }
     }
+}
+
+/// In lak405d the archer is buried about 19 m below the hero. The indoor room ray
+/// misses there, so the archer cannot see or be seen through the layout chunk.
+#[test]
+fn a_buried_archer_has_no_room_or_visibility_in_lak405d() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let ground = Ground::prepare_with_collision(&install, "lak405d", true);
+    let (mut w, hero, archer) = two();
+    let floor = CoreVec3::new(-89.9958, 294.99384, 25.060686);
+    w.place_mut(hero).unwrap().position = floor;
+    w.place_mut(archer).unwrap().position = CoreVec3::new(-89.19277, 298.13052, 6.000689);
+
+    assert_eq!(ground.room_of(&w, hero), Some(679));
+    assert!(ground.views(&w, hero, hero));
+    assert_eq!(ground.room_of(&w, archer), None);
+    assert_eq!(ground.room_masks(&w, archer), Default::default());
+    assert!(!ground.views(&w, hero, archer));
+    assert!(!ground.views(&w, archer, hero));
+    assert_eq!(ground.0.rooms.lock().unwrap()[&archer].1, None);
+
+    w.place_mut(archer).unwrap().position = floor;
+    assert_eq!(ground.room_of(&w, archer), Some(679));
+    assert_eq!(ground.0.rooms.lock().unwrap()[&archer].1, Some(679));
+    assert!(ground.views(&w, hero, archer));
 }

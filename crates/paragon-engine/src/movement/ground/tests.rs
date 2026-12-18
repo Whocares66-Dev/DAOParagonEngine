@@ -210,7 +210,7 @@ fn kitchen_walk(ground: &Ground, floor_above: f32) -> f32 {
 fn put(g: &Ground, w: &World, rooms: &[(u32, i32)]) {
     let mut kept = g.0.rooms.lock().unwrap();
     for &(id, room) in rooms {
-        kept.insert(id, (w.place(id).unwrap().position, room));
+        kept.insert(id, (w.place(id).unwrap().position, Some(room)));
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 /// The layout chunk's room id: the `CExteriorChunk` `LoadLayoutChunk` (0x005C83C8) makes with id 0xFFFFFFFD (-3), which
-/// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
+/// `IAreaLayout::RoomAt` answers on an exterior miss (0x005D1F76). Interiors have no layout chunk.
 pub const LAYOUT_CHUNK: i32 = -3;
 
 /// The file `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) reads a room from: the room's name as the layout gives
@@ -46,11 +46,13 @@ pub fn area_layout_load_sunlight_color_char(sunlight: [f32; 4], stored: Option<[
     stored.unwrap_or(sunlight)
 }
 
-/// `IAreaLayout::RoomAt` (0x005D1E00): the first hit the area's room list holds
-/// (`GetRoomById` 0x005CFAF0 over the rooms or chunks its load made, [`build_room_masks`]' keys), else the layout chunk
-/// (`GetLayoutChunk` 0x005CA100). A level whose list is empty has every point in the layout chunk.
-pub fn room_from_hits(hits: impl IntoIterator<Item = i32>, known: impl Fn(i32) -> bool) -> i32 {
-    hits.into_iter().find(|room| known(*room)).unwrap_or(LAYOUT_CHUNK)
+/// `IAreaLayout::RoomAt` (0x005D1E00) takes the first hit found by GetRoomById
+/// (0x005CFAF0), then GetLayoutChunk (0x005CA100) on a miss. Only exteriors
+/// load that chunk (0x005CA5B2). LoadInteriorRooms clears the pointer at 0x005C912C.
+pub fn room_from_hits(hits: impl IntoIterator<Item = i32>, known: impl Fn(i32) -> bool, chunked: bool) -> Option<i32> {
+    hits.into_iter()
+        .find(|room| known(*room))
+        .or(chunked.then_some(LAYOUT_CHUNK))
 }
 
 /// A set of up to 128 rooms (`RoomMask`: four u32, bit `index` of the whole). An area holds rooms numbered from 0; an

@@ -84,8 +84,8 @@ impl RoomVisibility {
     /// +0x41C, `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C,
     /// [`crate::world::creature::room_visibility::refresh_shown_in_room`]); none for an object with no room. The exe's
     /// room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt` (0x005D1E00): a
-    /// physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds, else the
-    /// layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the
+    /// physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds, else no room indoors or the
+    /// layout chunk outdoors (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the
     /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are
     /// hidden here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view,
     /// and each has a room at darkness 0 there.

@@ -91,7 +91,7 @@ impl step::Host for StepHost<'_> {
     }
 
     fn room_at(&self, place: paragon_core::math::Vec3) -> Option<i32> {
-        self.ground.as_ref().map(|ground| ground.room_at(place.to_array()))
+        self.ground.as_ref().and_then(|ground| ground.room_at(place.to_array()))
     }
 
     fn has_stage_file(&self) -> bool {

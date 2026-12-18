@@ -29,7 +29,7 @@ pub struct GroundScene {
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     pub(super) connects: HashMap<i32, Vec<i32>>,
     /// Last room by object ID, keyed by the effective probe position including object height.
-    pub(super) rooms: Mutex<HashMap<u32, (CoreVec3, i32)>>,
+    pub(super) rooms: Mutex<HashMap<u32, (CoreVec3, Option<i32>)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     pub(super) install: Option<Arc<Index>>,
     /// Each placeable in the scene by its prop: its owner, and what its actors hold for the trigger report ([`Prop`]).

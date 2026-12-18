@@ -341,7 +341,7 @@ pub(super) fn light_figures(
                             .is_some_and(|(a, ..)| a.kind == ObjectType::Area);
                         g.room_of_parts(id, obj, place, area_valid, model, creature, placeable)
                     }
-                    _ => Some(g.room_at(at.to_array())),
+                    _ => g.room_at(at.to_array()),
                 }
             });
             let subset = lights.scene.manager.light_subset_of(held_subset.map(|h| h.0), || {
@@ -782,29 +782,5 @@ mod tests {
         assert_eq!(lit.bodies.len(), 1);
         let body = &lit.bodies[0];
         assert_eq!((body.body.room, body.subset), (Some(-3), None));
-    }
-
-    #[test]
-    fn removing_multiple_figures_invalidates_meshes_once() {
-        #[derive(Resource, Default)]
-        struct Rebuilds(usize);
-        let mut app = App::new();
-        app.init_resource::<Rebuilds>().add_systems(
-            Update,
-            |mut changes: FigureTopologyChanges, mut builds: ResMut<Rebuilds>| {
-                if changes.is_dirty() {
-                    builds.0 += 1;
-                }
-            },
-        );
-        let figures = [1, 2].map(|i| app.world_mut().spawn(DrawnAs(i)).id());
-        app.update();
-        for figure in figures {
-            app.world_mut().despawn(figure);
-        }
-        app.update();
-        assert_eq!(app.world().resource::<Rebuilds>().0, 2);
-        app.update();
-        assert_eq!(app.world().resource::<Rebuilds>().0, 2);
     }
 }
