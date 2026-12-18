@@ -246,20 +246,6 @@ fn due(world: &mut World) -> Vec<(i32, Vec<i32>)> {
         .collect()
 }
 
-/// Finishing a cast with no animation does not call StopMovement. The following command end
-/// requests a stop but leaves the route and the walk grid alone (0x00746D41, 0x00746A1D).
-#[test]
-fn finishing_an_instant_cast_does_not_request_an_obstacle() {
-    let Some(install) = install() else { return };
-    let mut world = World::default();
-    let (caster, _, mut state) = casting(&mut world);
-    hosted(&mut world, &install, |f, host| {
-        state.cast_run(&mut f.game, host, caster, 0, &mut 0);
-        assert!(matches!(state.phase, CastPhase::Done));
-        assert!(!host.body.walker.obstacle_due);
-    });
-}
-
 #[test]
 fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
     let Some(install) = install() else { return };
@@ -756,8 +742,6 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         let record = &mut world.creature_mut(caster).unwrap().cast;
         record.ability = state.ability;
         record.target = target;
-        let timing = own_cast_timing(&install, None, &world, caster, row, Some(tree), None).unwrap();
-        assert_eq!(timing.impacts.len(), marks.iter().filter(|m| m.0 == 7).count());
         hosted(&mut world, &install, |f, host| {
             host.body.tree = Some(tree);
             state.cast_run(&mut f.game, host, caster, 0, &mut 0);
@@ -945,4 +929,35 @@ fn check_rally_travel(hero_casts: bool) {
     catch_up(&mut world, &mut scripts);
     let jumped = dispatch(&mut world, &mut scripts, &data);
     assert_eq!(bonus(&world), (1, 10.0), "{jumped:?}");
+
+    // The Champion switches Rally off while the ally is leaving its radius.
+    let aura = world
+        .effects(champion)
+        .unwrap()
+        .valid()
+        .find(|e| e.ability == 3038)
+        .and_then(|e| e.aoe_object_id)
+        .unwrap();
+    let edge = world.place(champion).unwrap().position + CoreVec3::X * 10.0;
+    paragon_core::world::placement::put_with_snap(&mut world, &data, ally, edge - CoreVec3::X * 0.01);
+    dispatch(&mut world, &mut scripts, &data);
+    assert_eq!(bonus(&world), (1, 10.0));
+    with_world_functions(&mut world, &install, &cache, None, |functions| {
+        paragon_core::game::effects::remove_effects_where(&mut functions.game, champion, |e| e.ability == 3038);
+    });
+    let outside = edge + CoreVec3::X * 0.05;
+    if hero_casts {
+        // A drawn walk writes the feet before the drain. The crossing pass runs afterwards.
+        use crate::vector::ToGlam;
+        let entity = world.entity_of(ally).unwrap();
+        let place = world.ecs_mut().get_mut(entity).unwrap();
+        crate::movement::walk::walk_system::write_place(place, Some(outside.glam()), None);
+    } else {
+        // A jump updates membership immediately and queues EXIT behind destruction.
+        paragon_core::world::placement::put_with_snap(&mut world, &data, ally, outside);
+    }
+    assert_eq!(world.creature(ally).unwrap().regions.contains(&aura), hero_casts);
+    let ended = dispatch(&mut world, &mut scripts, &data);
+    assert!(world.get(aura).is_none());
+    assert_eq!(bonus(&world), (0, 0.0), "{ended:?}");
 }

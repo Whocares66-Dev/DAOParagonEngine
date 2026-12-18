@@ -28,7 +28,7 @@ pub(crate) fn leave_areas_of_effect(game: &mut Game<'_>, creature: u32) {
         enter_regions(game.world, creature, Vec::new());
     }
     for aoe in owned_areas_of_effect(game.world, creature) {
-        remove_from_area(game, aoe);
+        remove_from_area(game, aoe, false);
     }
 }
 
@@ -193,32 +193,43 @@ pub(crate) fn remove_area_of_effect(world: &mut World, e: &mut EffectData) {
     e.script.set_object(0, OBJECT_INVALID);
 }
 
-/// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
-/// of [`exit_listed_inside`](exit_listed_inside). Then it is gone.
-fn destroy_area_of_effect(game: &mut Game<'_>, aoe: u32) {
-    remove_from_area(game, aoe);
-    game.world.destroy(aoe);
-}
-
-/// Whether the last crossing due for this pair is still an undelivered ENTER.
-fn entering(world: &World, aoe: u32, creature: u32) -> bool {
+/// Native crossings that are due but have not reached this aura's script.
+fn pending_crossings(world: &World, aoe: u32) -> impl DoubleEndedIterator<Item = (u32, i32)> + '_ {
     use crate::scripting::event_types::region::REGION;
     let now = world.world_ms();
-    world
-        .event_queue()
-        .0
-        .iter()
-        .rev()
-        .find(|(to, q, ..)| {
-            *to == aoe
-                && q.at <= now
-                && q.script.is_none()
-                && q.event.plain.is_none()
-                && q.event.target == creature
-                && matches!(q.event.kind, ENTER | EXIT)
-                && q.event.data.get(REGION) == aoe
-        })
-        .is_some_and(|(_, q, ..)| q.event.kind == ENTER)
+    world.event_queue().0.iter().filter_map(move |(to, q, ..)| {
+        (*to == aoe
+            && q.at <= now
+            && q.script.is_none()
+            && q.event.plain.is_none()
+            && matches!(q.event.kind, ENTER | EXIT)
+            && q.event.data.get(REGION) == aoe)
+            .then_some((q.event.target, q.event.kind))
+    })
+}
+
+/// Improvement over the exe (0x007E5670, 0x00698B41). Destruction drops subsequent events. A walk can
+/// already be outside before its crossing scan, and a jump can already have queued EXIT. Undo undelivered
+/// crossings on the local list to get the membership the script saw. Never run a late ENTER on a dead aura.
+fn end_attached(game: &mut Game<'_>, aoe: u32) {
+    let mut members = creatures_in(game.world, aoe);
+    for (id, kind) in pending_crossings(game.world, aoe).rev() {
+        if kind == ENTER {
+            members.retain(|&c| c != id);
+        } else if !members.contains(&id) {
+            members.push(id);
+        }
+    }
+    for creature in members {
+        exit_now(game, aoe, creature);
+    }
+}
+
+fn exit_now(game: &mut Game<'_>, aoe: u32, creature: u32) {
+    list_in(game.world, creature, aoe, false);
+    if let Some(e) = region_event(game.world, aoe, false, creature) {
+        run_object_event(game, aoe, e, format_args!("area of effect {aoe}: event {EXIT}"));
+    }
 }
 
 /// 0x007E5560 (bNow 1): EXIT at once to each creature of the area listed in the area of effect and still inside its
@@ -244,15 +255,15 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32, reattaching: bool) {
         // Improvement over the exe (0x007E5D80, 0x007E5670). An immediate EXIT
         // would overtake a queued ENTER. On reattachment keep the new membership.
         // On departure queue its EXIT in order, as for a creature walking out.
-        let pending = !a.stationary && entering(game.world, aoe, creature);
-        if pending && reattaching {
-            continue;
-        }
-        list_in(game.world, creature, aoe, false);
-        if pending {
+        let pending = !a.stationary
+            && pending_crossings(game.world, aoe)
+                .rfind(|&(id, _)| id == creature)
+                .is_some_and(|(_, kind)| kind == ENTER);
+        if !pending {
+            exit_now(game, aoe, creature);
+        } else if !reattaching {
+            list_in(game.world, creature, aoe, false);
             super::regions::queue_region_event(game.world, aoe, false, creature);
-        } else if let Some(e) = region_event(game.world, aoe, false, creature) {
-            run_object_event(game, aoe, e, format_args!("area of effect {aoe}: event {EXIT}"));
         }
     }
 }
@@ -262,7 +273,7 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32, reattaching: bool) {
 /// effect's remove asks for the destroy again
 /// ([`remove_area_of_effect`](crate::game::combat::aoe::remove_area_of_effect)), whose event ends it; where the owner
 /// holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
-/// ([`destroy_area_of_effect`](destroy_area_of_effect)), its destroy otherwise pending for
+/// ([`remove_from_area`]), its destroy otherwise pending for
 /// ever, as `world::destroy::deliver` keeps it. Delivered by the drain at the event's place in the queue
 /// (`AIMaster::ProcessEvent` 0x0064A8C0, `World::next_due_event`).
 pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
@@ -282,7 +293,8 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
         // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
     }
     if destroyable {
-        destroy_area_of_effect(game, aoe);
+        remove_from_area(game, aoe, true);
+        game.world.destroy(aoe);
     } else if let Some(o) = game.world.activity_mut(aoe) {
         o.destroy_pending = true;
     }
@@ -297,8 +309,10 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
 /// [`join_area`](join_area)), and one whose owner is not put back stays in none.
 ///
 /// The walk grid's cells it counted are given back then (0x007E56BB..0x007E573D, [`give_back_on_walk_grid`]).
-fn remove_from_area(game: &mut Game<'_>, aoe: u32) {
-    if game.world.area(aoe).is_some() {
+fn remove_from_area(game: &mut Game<'_>, aoe: u32, destroying: bool) {
+    if destroying && game.world.aoe(aoe).is_some_and(|a| !a.stationary) {
+        end_attached(game, aoe);
+    } else if game.world.area(aoe).is_some() {
         exit_listed_inside(game, aoe, false);
     }
     give_back_on_walk_grid(game.world, aoe);
@@ -459,7 +473,7 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
     if game.world.place(aoe).is_none_or(|o| o.area == area) {
         return;
     }
-    remove_from_area(game, aoe);
+    remove_from_area(game, aoe, false);
     crate::world::placement::set_position(game.world, game.tables, aoe, at, true);
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);

@@ -299,6 +299,33 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
     }
 }
 
+/// Movement can update membership before the previous turn's aura removal drains.
+/// Only the creature whose ENTER ran needs an EXIT, even if both cross the edge twice.
+#[test]
+fn a_retiring_aura_exits_established_members_only() {
+    use crate::game::combat::aoe::{area_of_effect_effect_ended, refresh_trigger_membership};
+
+    let (mut w, area, _, aura) = owned();
+    let member = creature_at(&mut w, area, 0.9);
+    let newcomer = creature_at(&mut w, area, 1.1);
+    refresh_trigger_membership(&mut w, member);
+    assert_eq!(
+        drain(&mut w),
+        printed(ENTER, OBJECT_INVALID, member, 0, aura, WhileListed)
+    );
+
+    area_of_effect_effect_ended(&mut w, aura);
+    for (id, x) in [(member, 1.1), (newcomer, 0.9), (member, 0.9), (newcomer, 1.1)] {
+        w.place_mut(id).unwrap().position.x = x;
+        refresh_trigger_membership(&mut w, id);
+    }
+    assert_eq!(
+        drain(&mut w),
+        printed(EXIT, OBJECT_INVALID, member, 0, aura, WhileUnlisted)
+    );
+    assert!(w.get(aura).is_none());
+}
+
 /// How the area effect's area stands at its removal in [`the_removal_runs_exit_for_each_listed_creature_inside`].
 #[derive(Clone, Copy, Debug)]
 enum AreaId {
