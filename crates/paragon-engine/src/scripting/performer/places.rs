@@ -170,10 +170,18 @@ pub(in crate::scripting) fn places_to_world(
         initialized,
     } = &mut *scratch;
 
-    let any_removed = removed_hooks.read().next().is_some()
-        || removed_named.read().next().is_some()
-        || removed_creatures.read().next().is_some();
-    let topology_changed = !changed_parents.is_empty() || !added_creatures.is_empty() || any_removed;
+    let topology_changed = !changed_parents.is_empty()
+        || !added_creatures.is_empty()
+        || !removed_hooks.is_empty()
+        || !removed_named.is_empty()
+        || !removed_creatures.is_empty();
+    if topology_changed {
+        // A single rebuild covers every node removed this frame.
+        removed_hooks.clear();
+        removed_named.clear();
+        removed_creatures.clear();
+        owners.clear();
+    }
     let to_level = roots
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
@@ -184,9 +192,6 @@ pub(in crate::scripting) fn places_to_world(
     let full_rebuild = !*initialized || to_level_changed || topology_changed;
     *initialized = true;
     dirty_owners.clear();
-    if full_rebuild && topology_changed {
-        owners.clear();
-    }
 
     let mut owner_of = |node: Entity| -> Option<Entity> {
         if let Some(&cached) = owners.get(&node)

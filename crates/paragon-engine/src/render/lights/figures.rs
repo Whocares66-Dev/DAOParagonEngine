@@ -166,19 +166,18 @@ pub(super) struct FigureTopologyChanges<'w, 's> {
 
 impl FigureTopologyChanges<'_, '_> {
     fn is_dirty(&mut self) -> bool {
-        let mut dirty =
-            !self.added_figures.is_empty() || !self.added_meshes.is_empty() || !self.changed_parents.is_empty();
-        if self.removed_meshes.read().next().is_some() {
-            dirty = true;
-        }
-        if self.removed_objects.read().next().is_some() {
-            dirty = true;
-        }
-        if self.removed_figures.read().next().is_some() {
-            dirty = true;
-        }
-        if self.removed_players.read().next().is_some() {
-            dirty = true;
+        let dirty = !self.added_figures.is_empty()
+            || !self.added_meshes.is_empty()
+            || !self.changed_parents.is_empty()
+            || !self.removed_meshes.is_empty()
+            || !self.removed_objects.is_empty()
+            || !self.removed_figures.is_empty()
+            || !self.removed_players.is_empty();
+        if dirty {
+            self.removed_meshes.clear();
+            self.removed_objects.clear();
+            self.removed_figures.clear();
+            self.removed_players.clear();
         }
         dirty
     }
@@ -719,4 +718,28 @@ fn fill_figure(
             }
         }
     }
+}
+
+#[test]
+fn removing_multiple_figures_invalidates_meshes_once() {
+    #[derive(Resource, Default)]
+    struct Rebuilds(usize);
+    let mut app = App::new();
+    app.init_resource::<Rebuilds>().add_systems(
+        Update,
+        |mut changes: FigureTopologyChanges, mut builds: ResMut<Rebuilds>| {
+            if changes.is_dirty() {
+                builds.0 += 1;
+            }
+        },
+    );
+    let figures = [1, 2].map(|i| app.world_mut().spawn(DrawnAs(i)).id());
+    app.update();
+    for figure in figures {
+        app.world_mut().despawn(figure);
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Rebuilds>().0, 2);
+    app.update();
+    assert_eq!(app.world().resource::<Rebuilds>().0, 2);
 }
