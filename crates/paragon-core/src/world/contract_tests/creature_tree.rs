@@ -22,6 +22,17 @@ fn a_sphere_query_measures_each_creature_where_it_stands_now_and_never_meets_one
     assert!(met.is_empty(), "met {met:?}");
 }
 
+#[test]
+fn a_creature_leaving_on_a_tied_split_is_removed_from_the_old_area() {
+    let (mut w, _, here, there) = two_areas();
+    alive_in(&mut w, here, Vec3::ZERO);
+    let leaver = alive_in(&mut w, here, Vec3::Y);
+    trees_built_with(&mut w, &|_| RoomMask::ALL, &[]);
+    assert_eq!(met_by(&w, here, RoomMask::ALL, Vec3::Y, 0.5), [leaver]);
+    script_moves(&mut w, leaver, there, Vec3::Y);
+    assert!(met_by(&w, here, RoomMask::ALL, Vec3::Y, 0.5).is_empty());
+}
+
 /// When the frame's creature trees are built, the area shall immediately build the controlled creature's area's alone,
 /// every other area keeping the tree last built there with its flags. [`AIMaster::UpdateObjects` 0x0064B010 at
 /// 0x0064B05F; `CCArea::RebuildCreatureTree` 0x00686C10, gated at 0x00686C31]
@@ -220,20 +231,17 @@ fn a_query_hands_the_creatures_back_in_the_trees_walk_order() {
     }
 }
 
-/// With all x coordinates tied, SplitAtMiddle (0x0067B6F0) takes one x leaf and
-/// PartitionAt (0x0067B580) takes the first y leaf. BuildCreatureTreeNode (0x00685D20)
-/// uses the next axis for each child, so the same creature can occur twice.
+/// With all x coordinates tied, both lists must send the same creature
+/// to the left child of SplitAtMiddle (0x0067B6F0).
 #[test]
-fn rebuilding_a_tree_preserves_repeated_hits_from_split_ties() {
+fn rebuilding_a_tree_keeps_every_creature_once_on_split_ties() {
     let (mut w, _, area) = tree_area();
     let ids = [3.0, 0.0, 2.0, 1.0].map(|y| alive_in(&mut w, area, Vec3::new(0.0, y, 0.0)));
     for _ in 0..3 {
         trees_built_with(&mut w, &|_| RoomMask::ALL, &[]);
-        // The x and y lists can put different tied creatures on the same side. A query
-        // visits exactly the resulting leaves, including repeated ids.
         assert_eq!(
             met_by(&w, area, RoomMask::ALL, Vec3::new(-1.0, -1.0, 0.0), 10.0),
-            [ids[1], ids[1], ids[2], ids[0]],
+            [ids[0], ids[1], ids[2], ids[3]],
         );
     }
 }

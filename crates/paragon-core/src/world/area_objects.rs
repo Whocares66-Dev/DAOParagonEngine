@@ -199,7 +199,7 @@ impl Area {
             *id = new;
         }
         if let Some(tree) = &mut self.tree {
-            tree.rekey(old, new);
+            tree.replace_id(old, Some(new));
         }
     }
 }
@@ -281,14 +281,17 @@ impl World {
     /// (`CCCreature::RemoveFromArea` 0x006B6E60's `KDCreatureTree::RemoveCreature`, `RemoveObjectFromTeam` 0x00687A50,
     /// `RemoveFromObjectLists` 0x0067FC10).
     fn leave_lists(&mut self, object: u32, area: u32) {
-        if self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        let creature = self.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+        if creature {
             // RemoveFromArea and destruction can leave a standing creature's obstacle behind
             // in vanilla. Lift while its place still identifies the grid it is leaving.
             crate::ai::movement::creature_stamps::lift_obstacle(self, object);
-            self.remove_from_creature_tree(object, area);
         }
         self.remove_from_team(object, area);
         if let Some(a) = self.area_objects_mut().0.get_mut(&area) {
+            if creature && let Some(tree) = &mut a.tree {
+                tree.replace_id(object, None);
+            }
             a.leave(object);
         }
     }

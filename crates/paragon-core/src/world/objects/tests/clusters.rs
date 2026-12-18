@@ -76,6 +76,19 @@ fn mass_paralysis_targets_the_enemies_even_with_an_ally_between_them() {
     assert_eq!(at.position, Vec3::new(19.0, 0.0, 0.0));
 }
 
+/// Four creatures lined up on X. A split choosing different IDs on the two
+/// axes used to report the only hostile twice and omit one of the allies.
+#[test]
+fn a_single_enemy_in_a_line_does_not_qualify_as_two_targets() {
+    let places = [
+        (Vec3::new(0.0, -6.0, 0.0), 1),
+        (Vec3::new(0.0, -2.0, 0.0), 0),
+        (Vec3::new(0.0, -4.0, 0.0), 0),
+    ];
+    let (mut world, _, me, _) = cluster_world(&places, true);
+    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 2, 0));
+}
+
 /// The first leaf can be a hostile even when the caster is in the tree.
 /// Only that hostile is within the clustering radius of both other enemies.
 #[test]
