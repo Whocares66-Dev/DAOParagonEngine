@@ -108,7 +108,11 @@ fn apply_position(world: &mut World, tables: &dyn Data, object: u32, position: V
         aoe::scan_area_of_effect(world, object, Some(position), Some(was));
         return;
     }
-    world.after_set_location(object);
+    // SetPosition (0x00695540) leaves the AI level alone. SetLocation updates it separately
+    // at 0x00697042. Only external placements need a teleport notice for the renderer.
+    if motion.is_none() {
+        world.mark_placed(object);
+    }
     if kind == Some(ObjectType::Creature) {
         on_position_changed(world, tables, object, position, motion);
     }
