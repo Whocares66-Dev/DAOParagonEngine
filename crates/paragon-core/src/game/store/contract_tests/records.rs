@@ -191,15 +191,42 @@ fn loaded() -> (Scene, u32, usize) {
 }
 
 /// When a saved store is loaded, the store shall immediately hold its template's numbers and rows, then the save's
-/// numbers, the save's rows appended and its event script. [LoadFromAreaStruct 0x007EB7F0, LoadFromStruct 0x007EC0B0,
+/// numbers, distinct purchase restrictions and its event script. [LoadFromAreaStruct 0x007EB7F0, LoadFromStruct 0x007EC0B0,
 /// push_back 0x007EC1A9]
 #[test]
 fn a_loaded_store_is_its_templates_terms_then_its_saves() {
     let (s, store, _) = loaded();
     let fields = s.b.w.store(store).unwrap().fields();
     assert_eq!((fields.markup, fields.money), (Some(120), Some(500)));
-    assert_eq!(fields.will_not_buy, [30, 30], "the template's row, then the save's");
+    assert_eq!(fields.will_not_buy, [30], "the save already contains the template row");
     assert_eq!(s.b.w.script_state(store).unwrap().script, "store_saved");
+}
+
+/// Lloyd's tavern store can save the same 70 exclusions once per visit. Restore each
+/// restriction once, keeping template order and any rows exclusive to the save.
+#[test]
+fn saved_store_buy_lists_stay_stable_across_reloads() {
+    let template = stock_of(&[], |d| {
+        d.will_not_buy = vec![30, 5];
+        d.will_only_buy = vec![9, 30];
+    });
+    let mut saved = SavedStore::default();
+    saved.fields.will_not_buy = vec![5, 2, 5, 2];
+    saved.fields.will_only_buy = vec![30, 7, 30, 7];
+    let mut s = scene(StoreTemplate::default());
+    let module = s.b.w.module();
+    for _ in 0..3 {
+        let id = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
+        assert!(s.b.with(|f| load::load(&mut f.game, id, Some(&template), Source::Save(&saved))));
+        let store = s.b.w.store(id).unwrap();
+        saved.fields = store.fields();
+        assert_eq!(saved.fields.will_not_buy, [30, 5, 2]);
+        assert_eq!(saved.fields.will_only_buy, [9, 30, 7]);
+        assert_eq!([30, 2, 8].map(|row| store.will_buy(row, 1)), [false, false, true]);
+    }
+    saved.fields.will_not_buy.clear();
+    let only = Store::from_fields(&saved.fields);
+    assert_eq!([9, 7, 8].map(|row| only.will_buy(row, 1)), [true, true, false]);
 }
 
 /// When a saved store is loaded, the store shall immediately hold the save's items alone, unmarked, with no limit on

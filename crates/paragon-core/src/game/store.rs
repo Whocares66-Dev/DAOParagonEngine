@@ -212,9 +212,8 @@ impl Store {
     }
 
     /// A file's fields read over the store (`Store::ReadFields` 0x007EBDD0 and `Store::LoadFromStruct` 0x007EC0B0, one
-    /// shape): each number the file has replaces the store's; each row is appended to its list, with no test for a row
-    /// already there, so a store loaded from a save holds its template's rows twice ([`Store::will_buy`] asks only
-    /// whether a row is listed, so no answer changes).
+    /// shape): each number the file has replaces the store's. Append the rows in file order.
+    /// A saved store's loader then merges repeated restrictions from previous visits.
     pub fn read_fields(&mut self, fields: &StoreFields) {
         self.markup = fields.markup.unwrap_or(self.markup);
         self.markdown = fields.markdown.unwrap_or(self.markdown);

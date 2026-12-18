@@ -6,7 +6,7 @@
 //!    hears INVENTORY_ADDED of each (under its own gates); then the area's struct for the store is read over the
 //!    template's by the same reader, its stock added the same way;
 //! 3. with a save, silently (no inventory event): the template's fields without its stock, then the save's event
-//!    script, numbers, rows (appended to the template's, so they are listed twice) and stock;
+//!    script, numbers, distinct purchase restrictions and stock;
 //! 4. the stock is given no limit.
 //!
 //! A store with no template is not made: the area deletes it. What a save keeps of a store is [`super::Store::fields`]
@@ -110,6 +110,13 @@ fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
     }
     if let Some(s) = game.world.store_mut(store) {
         s.read_fields(&saved.fields);
+        // Improvement over the exe (0x007EC0B0). The save already includes the template rows.
+        // Keep the first occurrence of each restriction so revisiting a store cannot grow its
+        // next save. WillBuy tests membership, with the two lists taking different precedence.
+        for rows in [&mut s.will_not_buy, &mut s.will_only_buy] {
+            let mut seen = std::collections::HashSet::new();
+            rows.retain(|&row| seen.insert(row));
+        }
     }
     if let Some(slots) = saved.max_items {
         game.world.set_max_slots(store, slots);

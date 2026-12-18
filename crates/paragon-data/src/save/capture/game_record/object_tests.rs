@@ -153,20 +153,16 @@ fn a_store_round_trips() {
         (d.markup, d.markdown, d.money, d.max_buy_price),
         (Some(150), Some(50), Some(400), Some(900))
     );
-    assert_eq!(
-        d.will_not_buy,
-        [5, 5, 7],
-        "the template's row, then the save's appended (0x007EC0B0)"
-    );
+    assert_eq!(d.will_not_buy, [5, 7], "template and saved restrictions merged once");
     let second = captured(&again);
     let s2 = &area_in(&second, PARTY_AREA).stores[0];
     assert_eq!(s2.items, s.items, "the stock under the same ids");
     assert_eq!(s2.event_script.as_deref(), Some("store_override"));
     assert_eq!((s2.markup, s2.markdown, s2.gold), (s.markup, s.markdown, s.gold));
+    assert_eq!(s2.will_not_buy, s.will_not_buy);
     assert_eq!(
-        s2.will_not_buy,
-        [5, 5, 7],
-        "each load lists the template's rows once more"
+        area_in(&through_das(&second), PARTY_AREA).stores[0].will_not_buy,
+        s.will_not_buy
     );
 }
 
