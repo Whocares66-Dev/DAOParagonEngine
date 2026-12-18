@@ -378,19 +378,24 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
 /// A creature with no controller ([`has_controller`]) has no extents kept, so the next controller starts as made. The
 /// creation call itself grows a fresh capsule immediately, including on a revival between two client updates.
 pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32) {
-    let (world, tables) = (&*game.world, game.tables);
-    if !controller_stands(world, tables, creature) {
-        if let Some(c) = game.world.creature_mut(creature) {
+    let tables = game.tables;
+    let state = ControllerState::from_world(game.world, creature);
+    let Some(current) = state.creature else { return };
+    let was = current.controller.extents;
+    if !state.controller_stands(tables) {
+        if was.is_some()
+            && let Some(c) = game.world.creature_mut(creature)
+        {
             c.controller.extents = None;
         }
         return;
     }
     let own = Placed {
-        controller: controller_wanted(world, tables, creature),
-        feet: world.place(creature).map_or(Vec3::ZERO, |o| o.position),
+        controller: state.controller_wanted(tables),
+        feet: state.place.map_or(Vec3::ZERO, |o| o.position),
     };
-    let was = world.creature(creature).and_then(|c| c.controller.extents);
     if let Some(accepted) = grow_controller_extents(tables, own, was)
+        && (was != Some(accepted) || current.controller.built.is_none())
         && let Some(c) = game.world.creature_mut(creature)
     {
         // A loaded creature may reach its first client update before any scripted placement.
@@ -425,6 +430,9 @@ pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Exten
     loop {
         let stepped_radius = radius_asked.then(|| extent_stepped(radius, own.radius)).flatten();
         let stepped_height = height_asked.then(|| extent_stepped(height, own.height)).flatten();
+        if stepped_radius.is_none() && stepped_height.is_none() {
+            break;
+        }
         radius = stepped_radius.unwrap_or(radius);
         height = stepped_height.unwrap_or(height);
         let overlaps = tables
@@ -434,10 +442,6 @@ pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Exten
             break;
         }
         accepted = Extents { radius, height };
-        // The loop goes round only while a step changed an extent.
-        if stepped_radius.is_none() && stepped_height.is_none() {
-            break;
-        }
     }
     Some(accepted)
 }
