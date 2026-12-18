@@ -2,7 +2,7 @@
 //! impact"; dev/COMBAT.md, "An arrow's flight"): an arrow's prj_base ModelName (`w_arr_la01a_0` for row 1) made at the
 //! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, the
 //! main hand's bitm_base cell, with the ammunition's crust effect placed on it), detached at ProjectileFire
-//! (0x007E80E0), then moved each update and turned along its velocity (0x007E9170); an ability's from its launch. Each
+//! (0x007E80E0), then moved each update and turned along its velocity (0x007E9170). An ability can hold its projectile at its Crust_ID until launch. Each
 //! is core's world object (`paragon_core::game::effects::projectiles`), read each frame. At the arrival (0x007E90B0,
 //! told by the projectile manager's update: abilities.rs's `abilities_frame`) it is made a child of the object it ends
 //! on at that object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades
@@ -45,9 +45,9 @@ pub struct ArrowSeen {
 
 #[derive(Clone, Copy, Debug)]
 pub enum ArrowPhase {
-    /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its
-    /// crust effect placed on it (`paragon_core::game::effects::projectiles::attach_to_hold_node`, 0x007E6F70).
-    Held { at: Vec3 },
+    /// GetCasterHoldNode (0x007E6DA0) selects Prop01 for 0 or the numbered crust hook.
+    /// The offset is in the node's frame (AttachToHoldNode, 0x007E6F70).
+    Held { at: Vec3, caster_hook: i32 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
     /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none

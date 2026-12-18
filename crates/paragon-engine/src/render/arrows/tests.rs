@@ -49,6 +49,81 @@ fn an_arrow_whose_object_went_is_let_go_from_the_hand_and_lands_in_flight() {
     assert_eq!(gone(world.projectile(GONE), &arrived), None);
 }
 
+/// Monster Ogre Hurl holds a visible rock between the load and fire marks at 1.10 s and 4.10 s.
+/// GetCasterHoldNode (0x007E6DA0) selects RightSpawn's hook 2, distinct from the wrist's Prop01.
+#[test]
+fn ogre_hurl_holds_the_visible_rock_at_the_cast_hook() {
+    use crate::creature::model_parts::{CrustHook, WeaponHolder};
+    use crate::scripting::{install_data::InstallData, objects::spawn_drawing};
+    use paragon_core::game::effects::projectiles::Projectile;
+    use paragon_core::tables::abi_base;
+    use paragon_core::world::state::object::ObjectType;
+
+    const HURL: i32 = 90061;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let data = InstallData::new(&install, None);
+    let kind = abi_base::projectile(&data, HURL);
+    let caster_hook = abi_base::crust_id(&data, HURL);
+    assert_eq!((kind, caster_hook), (5, 2));
+    let ogre = paragon_formats::model::read(&install.read("cn_bdy_ogra_0.mmh").unwrap()).unwrap();
+    let hand = ogre.nodes.iter().find(|n| n.name == "Prop01").unwrap();
+    let hook = ogre.nodes.iter().find(|n| n.crust_hook == Some(2)).unwrap();
+    assert_ne!(hook.parent, hand.parent);
+
+    let mut app = App::new();
+    app.insert_resource(crate::world::level::Install(install))
+        .add_message::<super::ArrowSeen>()
+        .add_systems(Update, super::draw_arrows);
+    let ecs = app.world_mut();
+    let world = paragon_core::world::World::install(ecs);
+    let area = world.add(ObjectType::Area, "", "", world.module(), default());
+    let owner = world.add(ObjectType::Creature, "ogre", "", area, default());
+    let rock = world.add(ObjectType::Projectile, "", "", area, default());
+    world.insert_part(
+        rock,
+        Projectile {
+            owner,
+            kind,
+            caster_hook,
+            ..default()
+        },
+    );
+    let arrow = world.add(ObjectType::Projectile, "", "", area, default());
+    world.insert_part(
+        arrow,
+        Projectile {
+            owner,
+            kind: 1,
+            caster_hook: 0,
+            ..default()
+        },
+    );
+    let root = ecs.spawn((LevelRoot, Transform::IDENTITY)).id();
+    let drawing = spawn_drawing(ecs, owner, (Transform::IDENTITY, ChildOf(root)));
+    let prop = ecs.spawn((Name::new(hand.name.clone()), ChildOf(drawing))).id();
+    // A held item can have a hook with the same number as its wielder.
+    let weapon = ecs.spawn((WeaponHolder, ChildOf(prop))).id();
+    ecs.spawn((CrustHook(2), ChildOf(weapon)));
+    let cast = ecs
+        .spawn((Name::new(hook.name.clone()), CrustHook(2), ChildOf(drawing)))
+        .id();
+
+    app.update();
+    let ecs = app.world_mut();
+    let mut held = ecs.query::<(&Drawn, &ChildOf, &Visibility)>();
+    for (id, node) in [(rock, cast), (arrow, prop)] {
+        let (_, parent, visibility) = held.iter(ecs).find(|(shot, ..)| shot.key == id).unwrap();
+        assert_ne!(*visibility, Visibility::Hidden);
+        assert_eq!(
+            parent.parent(),
+            node,
+            "projectile {id} must be held where it will launch"
+        );
+    }
+}
+
 /// Fixture: a prj_base row and the model it names.
 const ROW: i32 = 3;
 const MODEL: &str = "prj_fixture";

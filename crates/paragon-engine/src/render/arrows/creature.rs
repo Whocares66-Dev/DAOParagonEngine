@@ -1,6 +1,7 @@
 //! Creature projectiles from the hold node through flight and arrival.
 
 use super::{ArrowPhase, ArrowSeen, PROJECTILES, model_of, place_crust};
+use crate::creature::model_parts::{CrustHook, WeaponHolder, collect_owner_hooks};
 use crate::scripting::ObjectDrawings;
 use crate::transforms::node_named;
 use crate::vector::{ToCore, ToGlam};
@@ -71,10 +72,11 @@ pub(super) fn draw_arrows(
         Query<&mut Transform, With<Drawn>>,
         bevy::transform::helper::TransformHelper,
     )>,
-    (children, names, hooks, globals, roots): (
+    (children, names, hooks, weapons, globals, roots): (
         Query<&Children>,
         Query<&Name>,
-        Query<&crate::creature::model_parts::CrustHook>,
+        Query<&CrustHook>,
+        Query<(), With<WeaponHolder>>,
         Query<&GlobalTransform>,
         Query<(Entity, &GlobalTransform), With<LevelRoot>>,
     ),
@@ -97,7 +99,7 @@ pub(super) fn draw_arrows(
         let found = entities.get(&(ev.shooter, ev.key)).copied();
         let model = || model_of(&install.0, ev.row);
         match ev.phase {
-            ArrowPhase::Held { at } => {
+            ArrowPhase::Held { at, caster_hook } => {
                 if let Some(entity) = found {
                     if let Ok((_, mut d)) = drawn.get_mut(entity)
                         && !d.crust_placed
@@ -106,18 +108,24 @@ pub(super) fn draw_arrows(
                     }
                     continue;
                 }
-                // Held at Prop01 at (0, 0, ProjectileOffset) in the node's frame (core's `attach_to_hold_node`).
-                let (Some(model), Some(hand)) = (
-                    model(),
-                    objects
-                        .entity(ev.shooter)
-                        .and_then(|e| node_named(e, "Prop01", &children, &names)),
-                ) else {
+                let Some(owner) = objects.entity(ev.shooter) else {
                     continue;
                 };
-                let shooter_at = objects
-                    .entity(ev.shooter)
-                    .and_then(|e| globals.get(e).ok())
+                // Use the same attachment as the launch. A held weapon has its own crust hooks.
+                let hand = if caster_hook == 0 {
+                    node_named(owner, "Prop01", &children, &names)
+                } else {
+                    let mut nodes = Vec::new();
+                    collect_owner_hooks(&mut nodes, owner, &children, &hooks, &weapons);
+                    nodes
+                        .into_iter()
+                        .find_map(|(id, node)| (i32::from(id) == caster_hook).then_some(node))
+                };
+                let (Some(hand), Some(model)) = (hand, model()) else {
+                    continue;
+                };
+                let shooter_at = globals
+                    .get(owner)
                     .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
                 // HideLaunch: its alpha 0 until it is released (0x007E8700); off for arrows and bolts.
                 let hidden = install
@@ -263,6 +271,7 @@ fn creatures_projectiles<'a>(
         let phase = match p.phase {
             Phase::Held => ArrowPhase::Held {
                 at: attach_to_hold_node(p.offset).glam(),
+                caster_hook: p.caster_hook,
             },
             Phase::Flying => ArrowPhase::Flying {
                 at: place.position.glam(),
