@@ -102,15 +102,16 @@ pub(crate) fn start_strike(
     }
     let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
     if host.shot_sight(ray, target) {
-        let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
+        let steps = aim_fire(
+            f.world,
+            object,
+            host,
+            target,
+            crate::math::Vec3::ZERO,
+            crate::game::carry_out::PlayAddedBy::Command,
+        );
         if let Some(o) = f.world.orders_mut(object) {
-            for step in aim_fire(
-                host,
-                duration,
-                target,
-                crate::math::Vec3::ZERO,
-                crate::game::carry_out::PlayAddedBy::Command,
-            ) {
+            for step in steps {
                 o.sub_actions.push(step);
             }
         }
@@ -186,8 +187,8 @@ pub(super) fn melee_swing(
     let row = swing_rows.pick(tables, object, result, mask, f.world.random_mut());
     *f.world.swing_rows_mut() = swing_rows;
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
-    let (row, clip) = match host.clip(row) {
-        None if row != ATTACK_SWING => (ATTACK_SWING, host.clip(ATTACK_SWING)),
+    let (row, clip) = match host.clip(f.world, row) {
+        None if row != ATTACK_SWING => (ATTACK_SWING, host.clip(f.world, ATTACK_SWING)),
         clip => (row, clip),
     };
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,

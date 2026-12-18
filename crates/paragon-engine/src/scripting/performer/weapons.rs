@@ -18,7 +18,6 @@ use paragon_core::world::game::Data;
 pub(in crate::scripting) fn sheathing(
     world: &mut paragon_core::world::World,
     data: &dyn Data,
-    performer: &mut Performer,
     object: u32,
     request: &DataArrays,
     drawing: Entity,
@@ -31,7 +30,7 @@ pub(in crate::scripting) fn sheathing(
         return None; // RET 0x007A298A
     }
     let drawn = paragon_core::game::performing::sheathing_drawn(request, was);
-    play_stance(world, data, performer, object, drawn, drawing)
+    play_stance(world, data, object, drawn, drawing)
 }
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon
@@ -39,13 +38,13 @@ pub(in crate::scripting) fn sheathing(
 pub(in crate::scripting) fn play_stance(
     world: &mut paragon_core::world::World,
     data: &dyn Data,
-    performer: &mut Performer,
     object: u32,
     drawn: bool,
     drawing: Entity,
 ) -> Option<f32> {
     use paragon_core::game::performing::StanceStep;
     let wanted = paragon_core::game::performing::overlay_row(drawn);
+    let performer = world.ecs().get::<Performer>(drawing)?;
     let player = world.ecs().get::<AnimationPlayer>(drawing)?;
     let overlay = performer
         .clips
@@ -53,20 +52,26 @@ pub(in crate::scripting) fn play_stance(
         .and_then(|&(node, _)| player.animation(node))
         .filter(|a| crate::creature::anim::sampling::marks_raised(a.weight()))
         .map(|_| wanted);
-    let step = paragon_core::game::performing::play_stance(world, data, object, drawn, overlay, |row| {
-        performer.clips.contains_key(&row)
+    let step = paragon_core::game::performing::play_stance(world, data, object, drawn, overlay, |world, row| {
+        world
+            .ecs()
+            .get::<Performer>(drawing)
+            .is_some_and(|p| p.clips.contains_key(&row))
     })?;
     let row = match step {
         StanceStep::Clip(row) | StanceStep::Hands { unarmed: Some(row) } => row,
         StanceStep::Hands { unarmed: None } => {
             // 0x007A296D: without a clip there is no play to switch the trees.
-            performer.stance_wanted = drawn;
+            let mut performer = world.ecs_mut().get_mut::<Performer>(drawing)?;
+            if performer.stance_wanted != drawn {
+                performer.stance_wanted = drawn;
+            }
             return None;
         }
     };
     // Flag 3 leaves the clip's last fifth to its own end (0x007A44AE).
     Some(paragon_core::game::performing::stance_step(
-        performer.clips.get(&row)?.1,
+        world.ecs().get::<Performer>(drawing)?.clips.get(&row)?.1,
     ))
 }
 
@@ -165,7 +170,6 @@ mod figure_tests {
     use crate::scripting::world_pass::ClientPass;
     use crate::world::level::Weapons;
     use bevy::animation::AnimationPlugin;
-    use bevy::platform::collections::HashMap;
     use bevy::time::TimeUpdateStrategy;
     use paragon_core::animation::play::RowPlay;
     use paragon_core::game::combat::combat_data::DrawnHand;
@@ -230,13 +234,9 @@ mod figure_tests {
                 .add_systems(Update, show_played);
             hands(&mut app, id, false);
             let node = AnimationNodeIndex::new(2);
-            let mut body = Performer::new(AnimationNodeIndex::new(1), HashMap::default());
+            let mut body = app.world_mut().get_mut::<Performer>(drawing).unwrap();
             body.clips.insert(row, (node, 1.0));
-            app.world_mut()
-                .get_mut::<Performer>(drawing)
-                .unwrap()
-                .borrowed_clips
-                .insert(row, (node, 1.0));
+            body.borrowed_clips.insert(row, (node, 1.0));
             rules::with_tables(app.world_mut(), |game| {
                 game.world
                     .creature_mut(id)
@@ -245,10 +245,7 @@ mod figure_tests {
                     .play(None, CoreVec3::Y, CoreVec3::Y, 1.0);
                 let mut draw = DataArrays::default();
                 draw.set_int(0, 1);
-                assert_eq!(
-                    sheathing(game.world, game.tables, &mut body, id, &draw, drawing),
-                    Some(0.8)
-                );
+                assert_eq!(sheathing(game.world, game.tables, id, &draw, drawing), Some(0.8));
                 assert_eq!(game.world.creature(id).unwrap().root_motion.origin(), CoreVec3::ZERO);
                 assert_eq!(game.world.creature(id).unwrap().combat.main_hand_drawn(), row == 110);
             });
@@ -265,6 +262,18 @@ mod figure_tests {
                     .is_some()
             );
         }
+    }
+
+    /// Without a weapon or unarmed clip there is no Played message to change the trees.
+    #[test]
+    fn a_draw_without_clips_switches_the_live_performers_trees_immediately() {
+        let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+        hands(&mut app, id, false);
+        crate::scripting::rules::with_tables(app.world_mut(), |game| {
+            assert_eq!(play_stance(game.world, game.tables, id, true, drawing), None);
+            assert!(game.world.creature(id).unwrap().combat.weapons_drawn());
+        });
+        assert!(app.world().get::<Performer>(drawing).unwrap().stance_wanted);
     }
 
     /// A shield (slot 4) hung on the figure's sheathed node, drawn on its drawn node.

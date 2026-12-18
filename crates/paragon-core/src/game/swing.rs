@@ -177,8 +177,9 @@ pub(crate) fn aim_wait_failure(
 /// QueueAimFireIfSeen (0x007A4DD0), after the sight check. Snapshot the draw speed
 /// now (0x007A4E95). AimWait reads the script's delay only when it reaches the front.
 pub(crate) fn aim_fire(
+    world: &World,
+    object: u32,
     host: &dyn crate::game::carrier::CarrierHost,
-    duration_ms: i32,
     target: u32,
     point: Vec3,
     added_by: crate::game::carry_out::PlayAddedBy,
@@ -191,8 +192,9 @@ pub(crate) fn aim_fire(
         Entry::new(SubAction::PlayAnimation(Box::new(step)), true)
     };
     let mut aim = PlayingAnimation::added_by_start(AIM, None, false);
+    let duration_ms = world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     if duration_ms > 0 {
-        aim.speed = crate::ai::ai_slice::ms_of(host.clip(AIM).unwrap_or_default()) / duration_ms as f32;
+        aim.speed = crate::ai::ai_slice::ms_of(host.clip(world, AIM).unwrap_or_default()) / duration_ms as f32;
     }
     let mut wait = Entry::new(SubAction::AimWait, true);
     wait.record.data.set_flag(0, 0);

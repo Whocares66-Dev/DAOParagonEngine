@@ -30,17 +30,8 @@ fn loaded_events(
     row: i32,
 ) -> [Option<f32>; 3] {
     performer.clips.follow(trees, |set, id| tree_file(install, set, id));
-    let file = tree_clip(install, trees, row).unwrap();
-    let seconds = paragon_data::animation_clips::read_clip(install, &file).unwrap().length;
-    performer.clips.insert(row, (AnimationNodeIndex::new(1), seconds));
-    let body = super::Caster {
-        at: &Default::default(),
-        tree: None,
-        walker: &mut Default::default(),
-        performer: Some(performer),
-        drawing: None,
-    };
-    body.cast_events(install, row)
+    let file = tree_file(install, performer.clips.trees(), row).unwrap();
+    super::cast_events(install, &file)
 }
 
 /// Flame Blast has no projectile. Its impact comes on Load (0x006B6F60), 730 ms
@@ -75,17 +66,22 @@ fn installed_archery_clips_mark_both_the_load_and_the_release() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
     let mut performer = Performer::new(AnimationNodeIndex::new(0), Default::default());
     for (tree, load, fire) in [("bow.anb", 0.57, 0.03), ("cbow.anb", 0.53, 0.13)] {
-        let mut trees = TreeSet::default();
-        trees.apply(APPLY, tree, None);
+        let mut playing = paragon_core::animation::playing::PlayingRows::default();
+        playing.trees_mut().apply(APPLY, tree, None);
+        for (row, next) in [(249, 242), (243, 248), (248, 1)] {
+            playing.play(row, Some(&data));
+            assert_eq!(playing.next(), next, "{tree} after row {row}");
+        }
         assert_eq!(
-            loaded_events(&install, &mut performer, &trees, 249)[1],
+            loaded_events(&install, &mut performer, playing.trees(), 249)[1],
             Some(load),
             "{tree}"
         );
         assert_eq!(
-            loaded_events(&install, &mut performer, &trees, 243)[2],
+            loaded_events(&install, &mut performer, playing.trees(), 243)[2],
             Some(fire),
             "{tree}"
         );

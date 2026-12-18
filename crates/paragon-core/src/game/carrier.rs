@@ -27,7 +27,7 @@ pub trait CarrierHost {
     /// it (0x007A2410) and the turn takes its bearing by `Vector3::ToAngle`, in degrees.
     fn orientation(&self) -> Vec3;
     /// The length of an animation row's clip, where the creature has one loaded.
-    fn clip(&self, row: i32) -> Option<f32>;
+    fn clip(&self, world: &World, row: i32) -> Option<f32>;
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
     /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
     /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
@@ -172,8 +172,8 @@ pub(crate) mod recorded {
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
             crate::game::cast::cast_command_seconds(self.step_ms)
         }
-        fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
-            self.clip(row).unwrap_or(0.0)
+        fn animation_length(&self, world: &World, _object: u32, row: i32) -> f32 {
+            self.clip(world, row).unwrap_or(0.0)
         }
     }
 
@@ -193,7 +193,7 @@ pub(crate) mod recorded {
         fn orientation(&self) -> Vec3 {
             self.orientation.unwrap_or(Vec3::Y)
         }
-        fn clip(&self, row: i32) -> Option<f32> {
+        fn clip(&self, _world: &World, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
         }
         fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {

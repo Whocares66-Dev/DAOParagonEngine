@@ -99,7 +99,7 @@ impl Casting {
         // PlayAnimation cancels the approach stop on its first run (0x007A4636).
         // Otherwise the stop clip can take the main slot back from this cast.
         host.drop_walk();
-        let clip = host.clip(cast_anim);
+        let clip = host.clip(game.world, cast_anim);
         // The impact comes from the cast animation's own events (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
         // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
         // no projectile and no cooldown (Eluvian: Arcane Bolt as a mouse or a stone golem). Other rows

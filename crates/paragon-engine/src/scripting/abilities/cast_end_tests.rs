@@ -132,7 +132,7 @@ fn hosted<T>(
 fn hosted_on<T>(
     world: &mut World,
     install: &paragon_assets::Index,
-    performer: Option<&mut Performer>,
+    drawing: Option<Entity>,
     run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_>) -> T,
 ) -> T {
     let (cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
@@ -140,10 +140,9 @@ fn hosted_on<T>(
     let mut walker = crate::world::level::Walker::default();
     let mut body = Caster {
         at: &at,
-        tree: None,
+        tree: drawing.and_then(|entity| world.ecs().get::<crate::world::level::ClipTree>(entity).copied()),
         walker: &mut walker,
-        performer,
-        drawing: None,
+        drawing,
     };
     let mut host = Host {
         ground: None,
@@ -455,8 +454,8 @@ fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
     );
 }
 
-/// First PlayAnimation tick after CAST_START. The carrier uses a snapshot while
-/// InstallData resolves root clips through the creature's live drawing.
+/// First PlayAnimation tick after CAST_START. Both the cast and root motion
+/// resolve the weapon trees on the creature's drawing.
 fn cast_motion(
     install: &paragon_assets::Index,
     ability: i32,
@@ -476,23 +475,16 @@ fn cast_motion(
     trees.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
     let file = tree_file(install, &trees, row).unwrap();
     let seconds = paragon_data::animation_clips::read_clip(install, &file).unwrap().length;
-    let performer = || {
-        let mut p = Performer::new(AnimationNodeIndex::new(0), default());
-        p.clips.follow(&trees, |_, _| None);
-        p.clips.insert(row, (AnimationNodeIndex::new(1), seconds));
-        p
-    };
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(&trees, |_, _| None);
+    performer.clips.insert(row, (AnimationNodeIndex::new(1), seconds));
     world.insert_part(caster, PlayingRows::default());
-    let holder = world.entity_of(caster).unwrap();
-    world
-        .ecs_mut()
-        .spawn((crate::scripting::Draws(holder), body, performer()));
+    let drawing = crate::scripting::objects::spawn_drawing(world.ecs_mut(), caster, (body, performer));
     if let Some(old) = previous {
         paragon_core::animation::play::begin_root_motion(&mut world, &data, caster, old, 1.0);
         assert_eq!(world.creature(caster).unwrap().root_motion.clip_row(), Some(old));
     }
-    hosted_on(&mut world, install, Some(&mut performer()), |f, host| {
-        host.body.tree = Some(body);
+    hosted_on(&mut world, install, Some(drawing), |f, host| {
         let answer = state.cast_run(&mut f.game, host, caster, 0, &mut 0);
         assert_eq!(answer, Answer::GoingOn);
         assert_eq!(f.game.world.playing(caster), Some(row));
@@ -597,8 +589,6 @@ fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
         .unwrap()
         .load_row(&install, &graph, &rest, tree, &mut performer, berserk.cast_anim)
         .unwrap();
-    let mut snapshot = Performer::new(pause, default());
-    snapshot.clips.clone_from(&performer.clips);
     let drawing = crate::scripting::objects::spawn_drawing(
         ecs,
         caster,
@@ -619,9 +609,7 @@ fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
     state.command = start_use(&mut world, caster, target, state.ability);
     state.row = berserk;
     state.phase = CastPhase::Stance;
-    hosted_on(&mut world, &install, Some(&mut snapshot), |f, host| {
-        host.body.tree = Some(tree);
-        host.body.drawing = Some(drawing);
+    hosted_on(&mut world, &install, Some(drawing), |f, host| {
         assert_eq!(state.cast_run(&mut f.game, host, caster, 0, &mut 0), Answer::GoingOn);
     });
 
@@ -671,11 +659,12 @@ fn berserk_zero_mark_waits_for_hand_out_and_an_interruption_cancels_it() {
             .clips
             .insert(row.cast_anim, (AnimationNodeIndex::new(1), seconds));
         world.insert_part(caster, PlayingRows::default());
-        hosted_on(&mut world, &install, Some(&mut performer), |f, host| {
-            host.body.tree = Some(crate::world::level::ClipTree {
-                appearance: 1,
-                gender: 1,
-            });
+        let tree = crate::world::level::ClipTree {
+            appearance: 1,
+            gender: 1,
+        };
+        let drawing = crate::scripting::objects::spawn_drawing(world.ecs_mut(), caster, (tree, performer));
+        hosted_on(&mut world, &install, Some(drawing), |f, host| {
             let mut duration = 0;
             let answer = state.cast_run(&mut f.game, host, caster, 0, &mut duration);
             assert_eq!(answer, Answer::GoingOn);

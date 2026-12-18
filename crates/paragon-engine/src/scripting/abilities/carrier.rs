@@ -4,11 +4,10 @@ use super::{
     Caster,
     timing::{animation_seconds_of, cast_command_seconds_of},
 };
-use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptTrace;
 use crate::scripting::attack::shot_sight;
 use crate::vector::ToCore;
-use bevy::prelude::*;
+use bevy::prelude::info;
 use paragon_core::game::carrier::CarrierHost;
 use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -50,29 +49,14 @@ impl CarrierHost for Host<'_, '_> {
         self.body.walker.orientation
     }
 
-    fn clip(&self, row: i32) -> Option<f32> {
-        self.body.clip(row).map(|(_, length)| length)
+    fn clip(&self, world: &World, row: i32) -> Option<f32> {
+        self.body.performer(world)?.clips.get(&row).map(|&(_, length)| length)
     }
 
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
-        let (Some(holder), Some(drawing), Some(performer)) = (
-            world.entity_of(object),
-            self.body.drawing,
-            self.body.performer.as_deref_mut(),
-        ) else {
-            return;
-        };
-        // An overlay only changes the weight of its own node. Borrow the live
-        // player for that operation so no snapshot can replace the main clip.
-        let Ok([holder, mut drawing]) = world.ecs_mut().get_entity_mut([holder, drawing]) else {
-            return;
-        };
-        if let (Some(creature), Ok((mut player, mut set))) = (
-            holder.get::<paragon_core::game::combat::CreatureData>(),
-            drawing.get_components_mut::<(&mut AnimationPlayer, &mut ClipSet)>(),
-        ) {
+        if let Some(drawing) = self.body.drawing {
             let mode = if drawn { 1 } else { 2 };
-            crate::scripting::performer::weapons::set_weapon_state(creature, performer, &mut player, &mut set, mode);
+            crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), drawing, object, mode);
         }
     }
 
@@ -88,7 +72,7 @@ impl CarrierHost for Host<'_, '_> {
             object,
             self.body.tree,
             &*self.body.walker,
-            self.body.performer.as_deref(),
+            self.body.performer(world),
         )
     }
 
@@ -125,7 +109,7 @@ impl CarrierHost for Host<'_, '_> {
 
 impl UseHost for Host<'_, '_> {
     fn plays_clips(&self) -> bool {
-        self.body.performer.is_some()
+        self.body.drawing.is_some()
     }
 
     fn drop_walk(&mut self) {
@@ -133,12 +117,12 @@ impl UseHost for Host<'_, '_> {
     }
 
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
-        let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
+        let trees = self.body.performer(world).map(|p| p.clips.trees());
         cast_command_seconds_of(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 
     fn animation_length(&self, world: &World, object: u32, row: i32) -> f32 {
-        let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
+        let trees = self.body.performer(world).map(|p| p.clips.trees());
         animation_seconds_of(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 }

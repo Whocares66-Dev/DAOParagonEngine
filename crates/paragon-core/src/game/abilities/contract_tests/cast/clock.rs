@@ -39,11 +39,11 @@ fn ready(aimed: bool) -> (World, u32, Bare, TableRows) {
 }
 
 /// StepCommands consumes the grant from the actor's timer, measured between whole millisecond stamps.
-fn update(world: &mut World, caster: u32, host: &mut Bare, rows: &TableRows, now: f64) {
+fn update(world: &mut World, caster: u32, host: &mut Bare, rows: &dyn Data, now: f64) {
     let frame_ms = ((now - world.clock().now) * 1000.0) as f32;
     world.clock_mut().now = now;
     let update_ms = world.update_object_timer(caster);
-    rule_with(world, rows, |f| {
+    rule_on(world, Some(rows), None, |f| {
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: PathContext {
@@ -119,6 +119,48 @@ fn a_cast_finishes_on_its_last_granted_millisecond() {
 
     update(&mut world, caster, &mut host, &rows, 10.1251);
     assert!(world.finished(caster), "the 125/125 ms play must leave the queue");
+}
+
+/// QueueAimFireIfSeen (0x007A4E95) scales Aim to the attack time before the wait begins.
+#[test]
+fn an_aim_plays_for_the_scripts_attack_time() {
+    for (duration, speed, length_ms) in [(Some(2.0), 0.5, 2000), (None, 1.0, 1000), (Some(0.0), 1.0, 1000)] {
+        let (mut world, caster, mut host, rows) = ready(true);
+        let combat = &mut world.creature_data_mut(caster).combat;
+        if let Some(seconds) = duration {
+            combat.set_attack_duration(seconds);
+        }
+        combat.set_aim_loop_duration(0.5);
+        host.clips.extend([(AIM, 1.0), (FIRE, 0.75)]);
+        host.carrier.clips.clone_from(&host.clips);
+        update(&mut world, caster, &mut host, &rows, 10.0);
+
+        assert_eq!(host.carrier.speeds, [(AIM, speed)], "{duration:?}");
+        let steps = world.orders(caster).unwrap().sub_actions.entries();
+        let [aim, wait, fire] = steps else {
+            panic!("expected Aim, AimWait and Fire")
+        };
+        assert_eq!((aim.spent_ms, aim.length_ms), (0, length_ms), "{duration:?}");
+        assert_eq!(wait.action.number(), SUBACTION_AIM_WAIT);
+        assert_eq!(fire.action.number(), SUBACTION_ANIMATION);
+    }
+}
+
+/// A blocked ray prevents the entire shot (0x007A4E32).
+#[test]
+fn an_aimed_talent_cannot_fire_at_an_unseen_target() {
+    use crate::test_support::{Collision, Fixture};
+
+    let (mut world, caster, mut host, rows) = ready(true);
+    host.clips.extend([(AIM, 1.0), (FIRE, 0.75)]);
+    host.carrier.clips.clone_from(&host.clips);
+    let blocked = Fixture::default().tables(rows).collision(Collision {
+        attack_line_of_sight: Some(false),
+        ..Default::default()
+    });
+    update(&mut world, caster, &mut host, &blocked, 10.0);
+    assert!(host.carrier.played.is_empty());
+    assert!(world.orders(caster).unwrap().sub_actions.entries().is_empty());
 }
 
 /// CanUseAbility (0x0071D155) checks for 7 or 37 at the front. The wait between Aim

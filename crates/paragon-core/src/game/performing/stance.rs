@@ -97,13 +97,13 @@ pub fn play_stance(
     object: u32,
     drawn: bool,
     overlay: Option<i32>,
-    has_row: impl Fn(i32) -> bool,
+    has_row: impl Fn(&crate::world::World, i32) -> bool,
 ) -> Option<StanceStep> {
     let combat = &world.creature(object)?.combat;
     if stance_already(drawn, combat.weapons_drawn(), overlay) {
         return None;
     }
-    let step = draw_or_sheathe_step(drawn, combat.state(), has_row);
+    let step = draw_or_sheathe_step(drawn, combat.state(), |row| has_row(world, row));
     crate::game::carry_out::queue_temporary_trees_removal(world, object, step);
     let row = match step {
         StanceStep::Clip(row) => row,

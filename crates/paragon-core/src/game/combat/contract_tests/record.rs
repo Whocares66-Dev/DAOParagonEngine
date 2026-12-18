@@ -107,10 +107,9 @@ fn under_a_millisecond_the_aim_keeps_its_own_length() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(0.0009)]);
-    let duration = w.creature_data(c).combat.attack_duration_ms();
     let mut body = crate::game::carrier::recorded::Recorded::default();
     body.clips.insert(crate::game::swing::AIM, 1.0);
-    let [aim, ..] = crate::game::swing::aim_fire(&body, duration, c, Vec3::ZERO, PlayAddedBy::Command);
+    let [aim, ..] = crate::game::swing::aim_fire(&w, c, &body, c, Vec3::ZERO, PlayAddedBy::Command);
     let SubAction::PlayAnimation(play) = aim.action else {
         panic!("expected Aim")
     };

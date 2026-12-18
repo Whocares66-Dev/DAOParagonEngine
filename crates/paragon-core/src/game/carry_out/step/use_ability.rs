@@ -92,10 +92,10 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
             UseStep::Pending => {
                 let answer = casting.pending_run(game, caster, object);
                 if answer == Answer::Done && casting.aim_fire {
-                    let duration = game.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
                     shot = Some(crate::game::swing::aim_fire(
+                        game.world,
+                        object,
                         caster,
-                        duration,
                         casting.target,
                         casting.vector,
                         crate::game::carry_out::PlayAddedBy::Ability(casting.ability),
