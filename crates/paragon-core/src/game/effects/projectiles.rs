@@ -104,7 +104,7 @@ pub fn weapon_trails_on(launched: bool, arrived: bool, crust: i32) -> bool {
 /// else its `Prop01`) it is made that node's child at this place in the node's frame: the unit z
 /// (`Math::Vector4f::UnitZW` 0x0053DD30) scaled by the projectile's offset +0x4F0 (`ScaledXYZ` 0x00462010 at
 /// 0x007E701B), so (0, 0, `offset`). The offset is an attack's main hand's `ProjectileOffset`
-/// (`Functions::weapon_projectile_offset`) and 0 for every other projectile (the constructor's, which an ability's load
+/// (`crate::game::items::equipment::weapon_projectile`) and 0 for every other projectile (the constructor's, which an ability's load
 /// and a placeable's leave).
 ///
 /// The rest of the function is where its state is kept. With no owner, model or node the projectile is put at its

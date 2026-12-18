@@ -82,10 +82,8 @@
 //!
 //! Equipping:
 //!
-//! E2. The ability projectile's Flags bit 0 (old `the_ammunition_slot_is_the_engines_and_gives_the_projectile`, its
-//!     last assert: an ability with Flags bit 0 flies the weapon's projectile, another its own, `ability_projectile`).
-//!     It reads the abilities' row type (`AbilityRow`) and belongs with the abilities' contract, not the equipment's;
-//!     the old assert is lost when the old test is cut unless the abilities' area takes it.
+//! E2. The projectile load tests in animation/clip_events/projectiles.rs verify both the ammunition
+//!     override for aimed talents and a spell's own projectile.
 //! E3. Requirements lodged here whose rule is another area's module (their docs say so; they move whole at that area's
 //!     rollout): the tutorial's step test (`the_tutorial_hears_an_equip_and_an_unequip_with_their_slot`,
 //!     `TutorialControl::SendEvent` 0x00693290), the quickbar's step

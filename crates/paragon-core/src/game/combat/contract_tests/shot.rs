@@ -15,6 +15,7 @@ use crate::scripting::value::OBJECT_INVALID;
 /// Fixture: the record's damage effect, and the arrow's prj_base row.
 const EFFECT: i32 = 4;
 const ROW: i32 = 1;
+const ARROWS: i32 = 27;
 
 /// When a shooter's arrow is loaded, the projectile manager shall start it with no hook and no roll where the load made
 /// it with no target, and else with the hook its attack record's result picks; the load shall make the arrow with no
@@ -58,6 +59,11 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
     let hero = w.hero();
     w.place_mut(hero).unwrap().area = area;
     let shooter = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    let ammo = crate::game::combat::attack::tests_support::weapon(&mut w, ARROWS);
+    w.holdings_mut(shooter)
+        .unwrap()
+        .equipped
+        .insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
     let target = crate::test_support::creature(&mut w, area, 1, Vec3::new(far, 0.0, 0.0));
     w.creature_data_mut(shooter).attack.hands[0] = Hand {
         result,
@@ -71,11 +77,13 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
     let id = crate::game::effects::projectiles::load_projectile(
         w,
-        &crate::game::NO_TABLES,
+        &crate::test_support::Tables {
+            ints: &[(crate::tables::bitm_base::ID, "Projectile", ARROWS, ROW)],
+            ..crate::test_support::Tables::NONE
+        },
         shooter,
         target,
         crate::game::effects::projectiles::CONSTRUCTED_POINT,
-        ROW,
         None,
     )
     .expect("an arrow");
@@ -167,8 +175,7 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
     };
     assert_eq!(impact.creator, arrow);
     assert_eq!(impact.data.objects(), [shooter, target]);
-    // The ammunition's base item: none here, 0.
-    assert_eq!(impact.data.ints(), [1, EFFECT, 0]);
+    assert_eq!(impact.data.ints(), [1, EFFECT, ARROWS]);
     // It flies straight from the shooter's hand height to where the target stands.
     let aim = Vec3::new(5.0, 0.0, 0.0);
     assert!(impact.data.get(AT).distance(aim) < 0.011, "{:?}", impact.data.vectors());

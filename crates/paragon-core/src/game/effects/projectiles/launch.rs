@@ -9,6 +9,7 @@ use crate::game::combat::projectile::Flying;
 use crate::game::combat::projectile_manager::start_hook;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -156,39 +157,35 @@ pub(crate) fn load_projectile(
     shooter: u32,
     target: u32,
     point: Vec3,
-    row: i32,
-    ability: Option<&crate::game::combat::ability::AbilityRow>,
+    ability: Option<i32>,
 ) -> Option<u32> {
-    let place = world.place(shooter).filter(|_| row != 0)?;
+    let place = world.place(shooter)?;
     let (area, source) = (place.area, crate::game::swing::launch_place(place));
-    let ammunition = ability.is_none_or(|r| r.flags & 1 != 0);
-    let offset = match ability {
-        None => crate::game::items::equipment::weapon_projectile_offset(world, tables, shooter),
-        Some(_) => 0.0,
+    // The command was built earlier. At mark 9 the only ability gate is Flags bit 0
+    // (0x006B6F60). Read the active weapon once, after any intervening equipment change.
+    let (row, caster_hook, weapon) = match ability {
+        Some(id) if abi_base::flags(tables, id) & 1 == 0 => {
+            let row = abi_base::projectile(tables, id);
+            if row == 0 {
+                return None;
+            }
+            (row, abi_base::crust_id(tables, id), None)
+        }
+        _ => {
+            let shot = crate::game::items::equipment::weapon_projectile(world, tables, shooter, ability.is_none())?;
+            (shot.row, ATTACK_CASTER_HOOK, Some(shot))
+        }
     };
-    let (crust, base_item) = if ammunition {
-        (
-            crate::game::items::equipment::weapon_projectile_crust(world, shooter),
-            crate::game::items::equipment::ammunition_base_item(world, shooter),
-        )
-    } else {
-        (0, 0)
-    };
-    let caster_hook = ability.filter(|_| !ammunition).map_or(ATTACK_CASTER_HOOK, |r| r.crust);
     let (target, point) = load_target(world, target, point);
     let (record, on_hit, cast) = if ability.is_some() {
         let cast = crate::game::combat::ability::launch_record(world, shooter);
         (Hand::RESET, Vec::new(), Some(cast))
     } else {
+        let ammo = weapon.as_ref()?.ammo;
         let record = world
             .creature_mut(shooter)
             .map_or(Hand::RESET, |o| std::mem::replace(&mut o.attack.hands[0], Hand::RESET));
-        let on_hit = match crate::game::items::equipment::ammunition(world, shooter) {
-            Some(ammo) => {
-                crate::game::items::item_props::build_on_hit_events(world, tables, ammo, shooter, record.target)
-            }
-            _ => Vec::new(),
-        };
+        let on_hit = crate::game::items::item_props::build_on_hit_events(world, tables, ammo, shooter, record.target);
         (record, on_hit, None)
     };
     let id = add_projectile(world, tables, row, area, source, |p| {
@@ -196,10 +193,12 @@ pub(crate) fn load_projectile(
         p.caster_hook = caster_hook;
         p.target = target;
         p.point = point;
-        p.offset = offset;
-        p.crust = crust;
-        p.base_item = base_item;
-        p.from_ammunition = ammunition;
+        if let Some(shot) = weapon {
+            p.offset = shot.offset;
+            p.crust = shot.crust;
+            p.base_item = shot.base_item;
+            p.from_ammunition = true;
+        }
         p.record = record;
         p.on_hit = on_hit;
         p.ability = cast;

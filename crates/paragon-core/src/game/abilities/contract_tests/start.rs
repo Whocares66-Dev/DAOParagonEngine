@@ -774,7 +774,7 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
             rows = rows.int(ANY, "Projectile", ANY, value);
         }
         assert_eq!(
-            AbilityRow::read(&rows, 1).unwrap().approach_sight,
+            AbilityRow::read(&rows, 1).unwrap().approach_sight(),
             row.sight,
             "{}",
             row.case
@@ -784,7 +784,7 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
     for approach_sight in [true, false] {
         let row = AbilityRow {
             range: 1,
-            approach_sight,
+            projectile: i32::from(approach_sight),
             ..Default::default()
         };
         let walk = approach_of(row, 5.0, false);
@@ -852,7 +852,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
         let row = AbilityRow {
             range,
             target_type: TARGET_GROUND,
-            approach_sight,
+            projectile: i32::from(approach_sight),
             ..Default::default()
         };
         let walk = approach_of(row, reach, true);

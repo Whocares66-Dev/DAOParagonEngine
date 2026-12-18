@@ -52,7 +52,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 pub(crate) fn use_approach(casting: &Casting) -> Option<SubAction> {
     let reach = casting.reach.filter(|_| casting.moves.approach)?;
     let mode = casting.weapon_mode();
-    let sight = casting.row.range != 0 && casting.row.approach_sight;
+    let sight = casting.row.approach_sight();
     Some(if casting.melee {
         SubAction::ApproachMelee(ApproachMelee::new(casting.target, casting.timeout, mode))
     } else if casting.target == crate::scripting::value::OBJECT_INVALID {

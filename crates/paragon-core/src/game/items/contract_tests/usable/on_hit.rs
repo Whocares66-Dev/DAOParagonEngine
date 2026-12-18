@@ -222,11 +222,9 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
 /// `QueueOnHitEvents` 0x00758180 does]
 #[test]
 fn a_loaded_shot_carries_the_ammunitions_on_hit_events_of_its_load() {
-    /// Fixture: prj_base row of the arrow.
-    const ARROW_ROW: i32 = 1;
     let mut g = usable_game();
     let (c, d, _, _) = blow_scene(&mut g);
-    let ammo = given_on_hit(&mut g, c, "sword", SWORD_POWER);
+    let ammo = given_on_hit(&mut g, c, "arrows", SWORD_POWER);
     let rune = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
     g.data(ammo).runes = vec![rune];
     g.w.holdings_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
@@ -244,7 +242,6 @@ fn a_loaded_shot_carries_the_ammunitions_on_hit_events_of_its_load() {
                 c,
                 d,
                 crate::game::effects::projectiles::CONSTRUCTED_POINT,
-                ARROW_ROW,
                 None,
             )
         })

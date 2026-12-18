@@ -1,7 +1,6 @@
 //! Personal space and reach: `CCCreature::PersonalSpace`, `CCObject::PersonalSpaces`, `InStrikingReach`, a ranged
-//! attack's range and projectile row.
+//! attack's range.
 
-use crate::game::Game;
 use crate::game::combat::melee_ring;
 use crate::game::combat::perception;
 use crate::tables::apr_base;
@@ -38,19 +37,6 @@ pub fn per_space_of(data: &dyn Data, appearance: i32) -> f32 {
 /// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
 pub fn reach(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> f32 {
     ranged_spaces(world, tables, attacker, target) + MELEE_REACH
-}
-
-/// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the ammunition
-/// item's base item (the engine fills the slot itself, items.rs `default_ammo`), the main hand's `PROJECTILE_OVERRIDE`
-/// replacing it; none without ammunition. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at the
-/// impact (DAOLib dev/EFFECTS.md, "prj_base"; dev/COMBAT.md, "A shot's projectile").
-pub fn ranged_projectile(game: &mut Game<'_>, attacker: u32) -> Option<i32> {
-    crate::game::items::equipment::weapon_projectile(game.world, game.tables, attacker)
-}
-
-/// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
-pub fn ability_projectile(game: &mut Game<'_>, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
-    crate::game::items::equipment::ability_projectile(game.world, game.tables, caster, ability)
 }
 
 /// `CCObject::PersonalSpaces` (0x00695320): the sum of both objects' slot 39 ([`space_of_target`]), the least distance

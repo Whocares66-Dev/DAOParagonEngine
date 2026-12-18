@@ -8,6 +8,7 @@ use super::{
     MADE_AGAIN, MAIN, MISSING_WORKSHEET, NO_ITEM, NONE_ON, NOT_MADE, OFF_HAND, PROJECTILE_OVERRIDE, PUT_OUT, REAL_ON,
     SET_0, SET_1, SHORTBOW, UNEQUIP, WORKSHEET, watch_ops,
 };
+use crate::game::items::equipment::weapon_projectile;
 use crate::game::items::{BITM_BASE, ItemTemplate, NO_AMMO};
 use crate::scripting::commands::names::REMOVE_ITEM;
 use crate::scripting::value::OBJECT_INVALID;
@@ -638,8 +639,7 @@ fn a_shot_into_an_empty_slot_makes_nothing() {
 
 /// When the weapon's projectile is asked, the creature shall answer the Projectile of the ammunition in its slot, the
 /// main hand launcher's own row never read, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad`
-/// 0x006B6F60, the Projectile read at 0x006B6FF1 to 0x006B709B] Open item E2 (the ability's Flags bit 0) is not
-/// asserted here.
+/// 0x006B6F60, the Projectile read at 0x006B6FF1 to 0x006B709B]
 #[test]
 fn the_weapons_projectile_is_its_ammunitions() {
     for (case, resref, want) in [
@@ -653,7 +653,7 @@ fn the_weapons_projectile_is_its_ammunitions() {
         let held = b.loose(resref);
         assert!(b.equip(c, held, MAIN, ACTIVE), "{case}");
         assert_eq!(
-            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
+            weapon_projectile(&b.w, &b.data, c, true).map(|shot| shot.row),
             want,
             "{case}"
         );
@@ -676,8 +676,7 @@ fn a_script_removal_leaves_made_ammunition() {
 
 /// When the weapon's projectile is asked, the creature shall answer the main-hand launcher's PROJECTILE_OVERRIDE where
 /// it is not 0, else the ammunition's, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad`
-/// 0x006B6F60, the override local and the ammunition's ITEM_CRUST at 0x006B7101] Open item E2 (the ability's Flags
-/// bit 0) is not asserted here.
+/// 0x006B6F60, the override local and the ammunition's ITEM_CRUST at 0x006B7101]
 #[test]
 fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
     for (case, value, want) in [("an override of 3", 3, Some(3)), ("an override of 0", 0, Some(1))] {
@@ -691,7 +690,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
             .ints
             .insert(PROJECTILE_OVERRIDE.into(), value);
         assert_eq!(
-            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
+            weapon_projectile(&b.w, &b.data, c, true).map(|shot| shot.row),
             want,
             "{case}"
         );
@@ -706,10 +705,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
         .locals
         .ints
         .insert(ITEM_CRUST.into(), CRUST);
-    assert_eq!(
-        b.with(|f| crate::game::items::equipment::weapon_projectile_crust(f.game.world, c)),
-        CRUST
-    );
+    assert_eq!(weapon_projectile(&b.w, &b.data, c, true).unwrap().crust, CRUST);
     b.w.script_state_mut(bow)
         .unwrap()
         .locals
@@ -717,7 +713,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
         .insert(PROJECTILE_OVERRIDE.into(), 3);
     assert!(b.unequip(c, ammo));
     assert_eq!(
-        b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
+        weapon_projectile(&b.w, &b.data, c, true).map(|shot| shot.row),
         None,
         "no ammunition item, no projectile"
     );

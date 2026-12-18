@@ -1,7 +1,7 @@
 //! Projectile marks on a creature's attack and ability clips.
 
 use crate::game::Game;
-use crate::game::combat::{ability, attack::reach};
+use crate::game::combat::ability;
 use crate::game::commands::{ATTACK, USE_ABILITY};
 use crate::game::effects::projectiles::{launch_projectile, load_projectile};
 
@@ -13,20 +13,12 @@ pub(super) fn load(game: &mut Game<'_>, shooter: u32) {
     };
     let target = command.object(0);
     let point = command.vectors.first().copied().unwrap_or_default();
-    let (row, ability) = match command.kind {
-        ATTACK => (reach::ranged_projectile(game, shooter).unwrap_or(0), None),
-        USE_ABILITY => {
-            let Some(ability) = ability::AbilityRow::read(game.tables, command.int(0)) else {
-                return;
-            };
-            // Aimed talents use the equipped ammunition. Other casts use their own row.
-            (reach::ability_projectile(game, shooter, &ability), Some(ability))
-        }
+    let ability = match command.kind {
+        ATTACK => None,
+        USE_ABILITY => Some(command.int(0)),
         _ => return,
     };
-    if row != 0 {
-        load_projectile(game.world, game.tables, shooter, target, point, row, ability.as_ref());
-    } else if ability.is_some() {
+    if load_projectile(game.world, game.tables, shooter, target, point, ability).is_none() && ability.is_some() {
         // An ability with no projectile raises its impact at load (0x006B7323).
         ability::animation_impact(game.world, game.tables, shooter, "");
     }

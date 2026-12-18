@@ -81,17 +81,28 @@ fn projectile_start_picks_a_hook_even_for_a_script_shot_at_a_stale_id() {
 /// while the actual miss has just one possible hook and consumes no draw at load.
 #[test]
 fn projectile_start_rolls_once_for_an_ability_and_never_for_a_miss() {
-    use crate::game::combat::ability::AbilityRow;
     use crate::game::combat::attack::RESULT_MISS;
     use crate::game::effects::projectiles::load_projectile;
+    use crate::test_support::Tables;
 
     let (mut w, target, shooter) = firing_world();
     w.creature_data_mut(shooter).attack.hands[0].result = RESULT_MISS;
     let mut expected = *w.random();
     expected.crt_rand();
-    let ability = AbilityRow::default();
-    for (row, hook) in [(Some(&ability), 8), (None, 5)] {
-        let id = load_projectile(&mut w, &crate::game::NO_TABLES, shooter, target, Vec3::ZERO, 1, row).unwrap();
+    let ammo = crate::game::combat::attack::tests_support::weapon(&mut w, 27);
+    w.holdings_mut(shooter)
+        .unwrap()
+        .equipped
+        .insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
+    let tables = Tables {
+        ints: &[
+            (crate::tables::abi_base::ID, "Projectile", 42, 1),
+            (crate::tables::bitm_base::ID, "Projectile", 27, 1),
+        ],
+        ..Tables::NONE
+    };
+    for (ability, hook) in [(Some(42), 8), (None, 5)] {
+        let id = load_projectile(&mut w, &tables, shooter, target, Vec3::ZERO, ability).unwrap();
         assert_eq!(w.projectile(id).unwrap().hook, hook);
         assert_eq!(*w.random(), expected);
     }

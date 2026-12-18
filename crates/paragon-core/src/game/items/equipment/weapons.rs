@@ -1,4 +1,4 @@
-use super::super::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, active_set, in_slot};
+use super::super::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, in_slot};
 use super::slot_item;
 use crate::game::combat::attack::reach::RANGED_CAP;
 use crate::scripting::commands::names::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
@@ -40,38 +40,47 @@ pub(crate) fn main_hand_type(world: &World, tables: &dyn Data, creature: u32) ->
     Some(bitm_base::type_(tables, main.base_item))
 }
 
-/// The prj_base row of the projectile a creature's weapon shoots (`0x006B6FF1..0x006B709B`, DAOLib dev/COMBAT.md "A
-/// shot's projectile"): bitm_base's `Projectile` of the base item of the item in RANGEDAMMO (slot 2) of the
-/// active set, replaced by the main hand's local `PROJECTILE_OVERRIDE` where that is not 0, and read only where
-/// there is an ammunition item. The weapon's own `Projectile` is never read. None for no ammunition or a row of 0
-/// (the shot goes straight to its impact). The slot is the engine's own to fill ([`default_ammo`](super::default_ammo)).
-pub(crate) fn weapon_projectile(world: &World, tables: &dyn Data, creature: u32) -> Option<i32> {
-    let set = active_set(world, creature);
-    let (_, ammo) = slot_item(world, creature, SLOT_RANGEDAMMO, set)?;
-    let mut row = bitm_base::projectile(tables, ammo.base_item);
-    let local = in_slot(world, creature, SLOT_MAIN, set)
-        .and_then(|main| world.script_state(main))
-        .and_then(|o| o.locals.ints.get("PROJECTILE_OVERRIDE").copied())
-        .unwrap_or(0);
-    if local != 0 {
-        row = local;
-    }
-    (row > 0).then_some(row)
+/// The live weapon and ammunition at the projectile load mark (0x006B6F60).
+pub(crate) struct WeaponProjectile {
+    pub row: i32,
+    pub ammo: u32,
+    pub base_item: i32,
+    pub crust: i32,
+    pub offset: f32,
 }
 
-/// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
-/// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
-pub(crate) fn ability_projectile(
+/// The launcher can override the ammunition's projectile but cannot shoot without
+/// ammunition (0x006B6FF1..0x006B709B). Only an ordinary attack uses the main hand's
+/// ProjectileOffset (0x006B6FE4). Aimed talents still take the ammo's ITEM_CRUST (0x006B7101).
+pub(crate) fn weapon_projectile(
     world: &World,
     tables: &dyn Data,
-    caster: u32,
-    ability: &crate::game::combat::ability::AbilityRow,
-) -> i32 {
-    if ability.flags & 1 != 0 {
-        weapon_projectile(world, tables, caster).unwrap_or(0)
-    } else {
-        ability.projectile
+    creature: u32,
+    attack: bool,
+) -> Option<WeaponProjectile> {
+    let slots = &world.holdings(creature)?.equipped;
+    let ammo = *slots.get(&SLOT_RANGEDAMMO)?;
+    let base_item = world.item(ammo)?.base_item;
+    let main = slots.get(&SLOT_MAIN).copied();
+    let local = |id, name: &str| world.script_state(id)?.locals.ints.get(name).copied();
+    let row = main
+        .and_then(|id| local(id, "PROJECTILE_OVERRIDE"))
+        .filter(|&v| v != 0)
+        .unwrap_or_else(|| bitm_base::projectile(tables, base_item));
+    if row <= 0 {
+        return None;
     }
+    let offset = main
+        .filter(|_| attack)
+        .and_then(|id| world.item(id))
+        .map_or(0.0, |item| bitm_base::projectile_offset(tables, item.base_item));
+    Some(WeaponProjectile {
+        row,
+        ammo,
+        base_item,
+        crust: local(ammo, "ITEM_CRUST").unwrap_or(0),
+        offset,
+    })
 }
 
 /// `CCItem::GetPiercingType` (0x007532A0): bitm_base's (table 6) PiercingType of the item's base item (+0x464), 0 where
@@ -88,7 +97,7 @@ pub fn get_piercing_type(world: &World, tables: &dyn Data, item: u32) -> i32 {
 /// [`get_piercing_type`] of the item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
 /// `0x00745F11` to `0x00745F3A`); none for an empty hand.
 pub(crate) fn main_hand_piercing(world: &World, tables: &dyn Data, creature: u32) -> Option<i32> {
-    let main = in_slot(world, creature, SLOT_MAIN, active_set(world, creature))?;
+    let main = in_slot(world, creature, SLOT_MAIN, -1)?;
     Some(get_piercing_type(world, tables, main))
 }
 
@@ -108,38 +117,4 @@ pub(crate) fn weapon_column(world: &World, tables: &dyn Data, creature: u32, mai
         GET_WEAPON_BASE_DAMAGE => bitm_base::base_damage(tables, weapon.base_item) as f32,
         _ => bitm_base::armour_penetration(tables, weapon.base_item),
     }
-}
-
-/// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
-/// variable 10), 0 for none.
-pub(crate) fn weapon_projectile_crust(world: &World, creature: u32) -> i32 {
-    in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
-        .and_then(|ammo| world.script_state(ammo))
-        .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
-        .unwrap_or(0)
-}
-
-/// The ammunition in `creature`'s ranged slot of its active set (`Equipment`'s slot 2, `ItemIn(2)` in
-/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60).
-pub(crate) fn ammunition(world: &World, creature: u32) -> Option<u32> {
-    in_slot(world, creature, SLOT_RANGEDAMMO, active_set(world, creature))
-}
-
-/// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
-/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none,
-/// the constructor's.
-pub(crate) fn ammunition_base_item(world: &World, creature: u32) -> i32 {
-    ammunition(world, creature)
-        .and_then(|ammo| world.item(ammo))
-        .map_or(0, |i| i.base_item)
-}
-
-/// How far along its hold node's z an attack's projectile is held (+0x4F0, read by `CProjectile::AttachToHoldNode`
-/// 0x007E6F70 at 0x007E7006): bitm_base's `ProjectileOffset` (column 0xFA66B18D, DAOLib dev/gda_schema.csv) of the base
-/// item of the main hand's item of the active set (`CRules::GetFloat` on table 6, the column pushed at 0x006B6FE4, in
-/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60); 0 with no item there or no such cell, the 0.0 the local is
-/// given first (0x006B6F99).
-pub(crate) fn weapon_projectile_offset(world: &World, tables: &dyn Data, creature: u32) -> f32 {
-    slot_item(world, creature, SLOT_MAIN, active_set(world, creature))
-        .map_or(0.0, |(_, main)| bitm_base::projectile_offset(tables, main.base_item))
 }

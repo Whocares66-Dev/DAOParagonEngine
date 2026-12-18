@@ -26,11 +26,10 @@ pub(crate) use slots::{can_equip_item_in_slot, find_location_for, item_in_equip_
 pub(super) use slots::{set_of, two_handed};
 pub(super) use stats::{add_stat_modifiers, add_stats, remove_stat_modifiers, remove_stats};
 pub(crate) use stats::{item_stat, scale_equipped_items};
-pub(crate) use weapons::{
-    ability_projectile, ammunition, ammunition_base_item, main_hand_piercing, main_hand_type, ranged_attack_range,
-    ranged_weapon, weapon_column, weapon_projectile, weapon_projectile_crust, weapon_projectile_offset,
-};
 pub use weapons::{get_piercing_type, has_ranged_weapon};
+pub(crate) use weapons::{
+    main_hand_piercing, main_hand_type, ranged_attack_range, ranged_weapon, weapon_column, weapon_projectile,
+};
 
 /// `CanEquipItemInSlot`'s answers (its reason byte).
 pub(crate) const EQUIP_NO: u8 = 0;

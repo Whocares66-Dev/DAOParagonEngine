@@ -144,37 +144,25 @@ pub(super) fn resolve_set(world: &World, creature: u32, set: i32) -> i32 {
 /// any other slot of it holds nothing.
 pub(super) fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     let o = world.holdings(creature)?;
-    if set == active_set(world, creature) || !(0..SETS).contains(&set) {
+    if !(0..SETS).contains(&set) || set == active_set(world, creature) {
         o.equipped.get(&slot).copied()
     } else {
         o.weapon_sets.get(&(set, slot)).copied()
     }
 }
 
-/// What a creature holds in its active set's main and off hands, each by bitm_base's `Type` and whether its
-/// `EquippableSlots` is 1, the main hand's bit alone (`CItem::IsTwoHanded`, 0x00A664C0); none for an empty hand. Over
-/// the world and the tables alone.
-fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
-    let set = active_set(world, creature);
-    let of = |slot| {
-        let item = in_slot(world, creature, slot, set)?;
-        let base = world.item(item)?.base_item;
-        Some((
-            bitm_base::type_(tables, base),
-            bitm_base::equippable_slots(tables, base) == 1,
-        ))
-    };
-    (of(SLOT_MAIN), of(SLOT_OFFHAND))
-}
-
-/// The hands' `Type`s (0 for an empty hand) and whether the main hand's item is two-handed: the use conditions' read
-/// (combat.rs).
+/// `CCCreature::GetHandItems` reads the two live slots directly. Empty hands have type 0.
+/// Only the main hand's `EquippableSlots` matters for `CItem::IsTwoHanded` (0x00A664C0).
 pub(crate) fn hand_types(world: &World, tables: &dyn Data, creature: u32) -> (i32, i32, bool) {
-    let (main, off) = hands_of(world, tables, creature);
+    let Some(held) = world.holdings(creature) else {
+        return (0, 0, false);
+    };
+    let base = |slot| world.item(*held.equipped.get(&slot)?).map(|item| item.base_item);
+    let main = base(SLOT_MAIN);
     (
-        main.map_or(0, |h| h.0),
-        off.map_or(0, |h| h.0),
-        main.is_some_and(|h| h.1),
+        main.map_or(0, |id| bitm_base::type_(tables, id)),
+        base(SLOT_OFFHAND).map_or(0, |id| bitm_base::type_(tables, id)),
+        main.is_some_and(|id| bitm_base::equippable_slots(tables, id) == 1),
     )
 }
 

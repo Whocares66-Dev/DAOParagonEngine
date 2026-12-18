@@ -21,13 +21,8 @@ pub struct AbilityRow {
     /// anim_* rows of its conjure and its cast, 0 for none.
     pub conjure_anim: i32,
     pub cast_anim: i32,
-    /// Its prj_base row, 0 for none.
-    pub projectile: i32,
     /// Its conjure's visual effect (ConjureVFX, a row of the visual effects table), 0 for none.
     pub conjure_vfx: i32,
-    /// Crust_ID: the caster's crust hook its projectile is held at before its release (crusts.gda's:
-    /// 2 Right Cast, 3 Left Cast, 5 Head; 0 the node Prop01), read by the projectile's maker alone.
-    pub crust: i32,
     pub flags: i32,
     /// `ConjureAnim`, `Speed` or `ConjureVFX` could not be read: the builder (0x00743F50) then queues no sub-action 50
     /// (0x00744576, 0x00744596, 0x007445B6), its approach and turn left to run and the command to end after them.
@@ -35,8 +30,8 @@ pub struct AbilityRow {
     /// Flag 7 of the approach to within its reach (sub-action 15; the builder 0x00743F50 at 0x00744387..0x00744406):
     /// the row's own `Projectile` is not 0, over the 0 stored at 0x0074437F which `CRules::GetInt` leaves where the row
     /// has no such cell, so the approach asks a line of sight. It is the row's as read, whatever projectile the use
-    /// then flies (`projectile` is the weapon's for an archer's shot).
-    pub approach_sight: bool,
+    /// then flies (an archer's shot uses the weapon's projectile).
+    pub projectile: i32,
 }
 
 impl AbilityRow {
@@ -59,13 +54,16 @@ impl AbilityRow {
             speed: speed.unwrap_or(0),
             conjure_anim: conjure_anim.unwrap_or(0),
             cast_anim: cast_anim.unwrap_or(0),
-            projectile,
             conjure_vfx: conjure_vfx.unwrap_or(0),
-            crust: abi_base::crust_id(data, ability),
             flags: abi_base::flags(data, ability),
             conjure_unread: conjure_anim.is_none() || speed.is_none() || conjure_vfx.is_none(),
-            approach_sight: projectile != 0,
+            projectile,
         })
+    }
+
+    /// Only ranged approaches with a nonzero projectile require line of sight.
+    pub fn approach_sight(&self) -> bool {
+        self.range != 0 && self.projectile != 0
     }
 
     /// Flag 13 of the approach to within its reach of an object (sub-action 15; the builder 0x00743F50 at
