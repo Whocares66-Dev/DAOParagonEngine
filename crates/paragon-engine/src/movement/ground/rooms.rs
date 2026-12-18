@@ -167,8 +167,22 @@ impl Ground {
         let Some(from) = self.room_of(world, a) else {
             return false;
         };
-        let Some(to) = self.room_of(world, b) else { return false };
+        // The creature tree checks every member against itself on each rebuild.
+        let to = if a == b {
+            from
+        } else if let Some(room) = self.room_of(world, b) {
+            room
+        } else {
+            return false;
+        };
         self.seen_from(from).intersects(self.own_of(to))
+    }
+
+    /// CCObject's current room (+0x41C). A creature with no room contributes no bits.
+    pub(crate) fn room_masks(&self, world: &paragon_core::world::World, id: u32) -> RoomMasks {
+        self.room_of(world, id)
+            .map(|room| RoomMasks::of(&self.0.room_masks, room))
+            .unwrap_or_default()
     }
 
     /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built

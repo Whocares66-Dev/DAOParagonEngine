@@ -268,10 +268,8 @@ pub(crate) fn cluster_center(
     // The tree contains creatures alive and active at rebuild. Skip those killed
     // since then (slot 0x1D0) and stealthed ones beyond their StealthRadius.
     // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
-    let query = tables
-        .rooms_seen(world, creator)
-        .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    let found: Vec<_> = creature_tree::creatures_near(world, area, query, at, range)
+    let query = tables.room_masks(world, creator).seen;
+    let found: Vec<_> = creature_tree::creatures_near(world, area, query, at, range, tables)
         .into_iter()
         .filter_map(|id| {
             let position = world.place(id)?.position;

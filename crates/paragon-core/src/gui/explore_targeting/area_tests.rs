@@ -173,6 +173,35 @@ fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_is_marked_only_by_the
     );
 }
 
+/// SpatialQueryNode (0x00685B50) tests each leaf's current room against the room at the aim point.
+#[test]
+fn mark_aimed_area_checks_the_live_room_from_the_aim_point() {
+    use crate::world::rooms::RoomMask;
+
+    struct Rooms;
+    impl Data for Rooms {
+        fn room_masks(&self, world: &World, id: u32) -> crate::world::rooms::RoomMasks {
+            let own = RoomMask::from_index(i32::from(world.place(id).unwrap().position.x >= 0.0));
+            crate::world::rooms::RoomMasks { own, seen: own }
+        }
+    }
+
+    let (mut w, area, caster) = aimed_world();
+    w.place_mut(caster).unwrap().position = Vec3::new(-4.0, 0.0, 0.0);
+    let aim = AimedArea {
+        centre: Vec3::X,
+        ..circle()
+    };
+    let target = w.add(ObjectType::Creature, "target", "", area, aim.centre);
+    let moving = w.add(ObjectType::Creature, "moving", "", area, Vec3::new(0.5, 0.0, 0.0));
+    build_trees(&mut w);
+
+    // Cross into the caster's room after the tree was built, still inside the circle.
+    w.place_mut(moving).unwrap().position.x = -0.5;
+    let marked = mark_aimed_area(&w, true, &aim, Some(RoomMask::from_index(1)), &Rooms);
+    assert_eq!(marked, vec![target]);
+}
+
 /// 0x00710DD7, 0x00710E1C: the room query is a sphere about the centre, of the circle's radius or the cone's length
 /// (not its angle) and [`AIM_QUERY_MARGIN`]: a creature beyond it is not marked whatever its personal space.
 #[test]

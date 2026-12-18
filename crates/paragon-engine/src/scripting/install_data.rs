@@ -345,11 +345,17 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.views(world, a, b))
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map(|g| g.views(world, a, b))
     }
 
-    fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> Option<paragon_core::world::rooms::RoomMask> {
-        crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
+    fn room_masks(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMasks {
+        world
+            .ecs()
+            .get_resource::<crate::movement::ground::Ground>()
+            .map_or(paragon_core::world::rooms::RoomMasks::ALL, |g| g.room_masks(world, id))
     }
 
     fn ground_height(&self, at: CoreVec3) -> Option<f32> {

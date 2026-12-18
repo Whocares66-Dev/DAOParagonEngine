@@ -8,7 +8,7 @@ use crate::game::combat::{hostile_to, melee_ring};
 use crate::game::party::{membership, selection};
 use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::world::World;
-use crate::world::area::creature_tree::creatures_near_into;
+use crate::world::area::creature_tree::candidates_near_into;
 use crate::world::game::Data;
 
 /// How far one already perceived stays perceived, whatever the perception range, with no line of sight asked
@@ -128,7 +128,7 @@ fn find_newcomers(
     if leader {
         world.tracking_mut().tracked.clear();
     }
-    creatures_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
+    candidates_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
     let mut stealth = false;
     for o in met.drain(..) {
         if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {

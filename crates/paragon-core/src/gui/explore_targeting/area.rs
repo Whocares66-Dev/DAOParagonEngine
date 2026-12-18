@@ -151,7 +151,7 @@ pub fn mark_aimed_area(
         _ => area.size,
     } + AIM_QUERY_MARGIN;
     let mut inside = query.map_or_else(Vec::new, |q| {
-        crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
+        crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach, data)
     });
     inside.retain(|&id| {
         id != controlled

@@ -407,14 +407,32 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 /// (`CCArea::SpatialQuerySphere` 0x00686F70). None where the area has no tree (0x00686F70 walks only a set root).
 /// `query` is the mask of the room the query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer
 /// for it).
-pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
+pub fn creatures_near(
+    world: &World,
+    area: u32,
+    query: RoomMask,
+    centre: Vec3,
+    radius: f32,
+    data: &dyn crate::world::game::Data,
+) -> Vec<u32> {
     let mut met = Vec::new();
-    creatures_near_into(world, area, query, centre, radius, &mut met);
+    candidates_near_into(world, area, query, centre, radius, &mut met);
+    // A branch can contain several rooms. SpatialQueryNode (0x00685B50) also
+    // tests each creature's current room, even if it moved since the rebuild.
+    met.retain(|&id| query.intersects(data.room_masks(world, id).own));
     met
 }
 
-/// Appends a sphere query's results in the tree's walk order.
-pub fn creatures_near_into(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32, met: &mut Vec<u32>) {
+/// Candidates in tree order. Movement and perception apply their own live room
+/// checks while filtering these. Other callers should use [`creatures_near`].
+pub(crate) fn candidates_near_into(
+    world: &World,
+    area: u32,
+    query: RoomMask,
+    centre: Vec3,
+    radius: f32,
+    met: &mut Vec<u32>,
+) {
     if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {
         let ecs = world.ecs();
         let objects = ecs.resource::<Objects>();
@@ -448,13 +466,16 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         );
         assert!(
-            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0).is_empty(),
+            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0, &crate::game::NO_TABLES).is_empty(),
             "no tree built"
         );
         super::rebuild_creature_trees(&mut w, &|_, _, id| id != homeless, &|_, _| RoomMask::ALL);
-        assert_eq!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0), [near]);
         assert_eq!(
-            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 9.0),
+            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0, &crate::game::NO_TABLES),
+            [near]
+        );
+        assert_eq!(
+            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 9.0, &crate::game::NO_TABLES),
             [high, near]
         );
     }
@@ -476,7 +497,7 @@ mod tests {
             let in_rooms = &[c1, c2, c3, c4][..count];
             super::rebuild_creature_trees(&mut w, &|_, _, id| in_rooms.contains(&id), &|_, _| RoomMask::ALL);
             assert_eq!(
-                super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0),
+                super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0, &crate::game::NO_TABLES),
                 expected
             );
         }

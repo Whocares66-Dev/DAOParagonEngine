@@ -89,6 +89,35 @@ fn a_single_enemy_in_a_line_does_not_qualify_as_two_targets() {
     assert_no_cluster(cluster_with(&mut world, &AREAS, me, 2, 0));
 }
 
+/// The enemies share a tree branch, but only the first is in a room the caster sees.
+/// SpatialQueryNode (0x00685B50) tests each leaf against the query mask.
+#[test]
+fn a_hostile_in_an_unseen_room_cannot_complete_a_cluster() {
+    use crate::world::game::Data;
+    use crate::world::rooms::RoomMask;
+
+    struct Rooms {
+        hidden: u32,
+    }
+    impl Data for Rooms {
+        fn room_masks(&self, _: &World, id: u32) -> crate::world::rooms::RoomMasks {
+            let own = RoomMask(if id == self.hidden { 2 } else { 1 });
+            crate::world::rooms::RoomMasks { own, seen: own }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            AREAS.m2da_float(table, column, row, file)
+        }
+    }
+
+    let places = [(Vec3::new(18.0, 0.0, 0.0), 1), (Vec3::new(20.0, 0.0, 0.0), 1)];
+    let (mut world, area, me, ids) = cluster_world(&places, true);
+    let rooms = Rooms { hidden: ids[1] };
+    rebuild_creature_trees(&mut world, &|_, _, _| true, &|w, id| rooms.room_masks(w, id).seen);
+    assert_no_cluster(cluster_with(&mut world, &rooms, me, 2, 0));
+    let one = cluster_with(&mut world, &rooms, me, 1, 0);
+    assert_eq!((one.area, one.position), (area, places[0].0));
+}
+
 /// The first leaf can be a hostile even when the caster is in the tree.
 /// Only that hostile is within the clustering radius of both other enemies.
 #[test]

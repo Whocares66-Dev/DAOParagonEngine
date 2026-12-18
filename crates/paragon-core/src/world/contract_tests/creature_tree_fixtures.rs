@@ -43,7 +43,7 @@ pub(super) fn met_by(
     centre: Vec3,
     radius: f32,
 ) -> Vec<u32> {
-    crate::world::area::creature_tree::creatures_near(w, area, query, centre, radius)
+    crate::world::area::creature_tree::creatures_near(w, area, query, centre, radius, &crate::game::NO_TABLES)
 }
 
 /// `c` dead or alive, as a death or a revival leaves it.

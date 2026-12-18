@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn a_tree_membership_check_requires_a_room() {
+    let (mut w, a, _) = two();
+    let g = scene_of(false, &[(1101, &[])]);
+    put(&g, &w, &[(a, 1101)]);
+    assert!(g.views(&w, a, a));
+    w.put_in_area(a, OBJECT_INVALID);
+    assert!(!g.views(&w, a, a));
+}
+
+#[test]
 fn no_room_list_passes_everyone() {
     let (w, a, b) = two();
     assert!(scene(&[]).views(&w, a, b));
@@ -49,6 +59,26 @@ fn a_room_views_its_own_and_those_it_lists() {
     assert!(!g.views(&w, b, a), "1103 lists no room");
     put(&g, &w, &[(b, 1101)]);
     assert!(g.views(&w, b, a));
+}
+
+#[test]
+fn install_data_reads_seen_and_own_masks_from_the_worlds_ground() {
+    use paragon_core::world::game::Data;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let data = InstallData::new(&install, None);
+    let (mut w, a, b) = two();
+    let ground = scene_of(false, &[(1101, &[1103]), (1103, &[])]);
+    put(&ground, &w, &[(a, 1101), (b, 1103)]);
+    w.ecs_mut().insert_resource(ground);
+
+    // Room 1101 sees both rooms, but an occupant belongs only to its own room.
+    assert_eq!(data.room_masks(&w, a).own, RoomMask(0b01));
+    assert_eq!(data.room_masks(&w, b).own, RoomMask(0b10));
+    assert_eq!(data.room_masks(&w, a).seen, RoomMask(0b11));
+    assert_eq!(data.room_masks(&w, b).seen, RoomMask(0b10));
 }
 
 /// An empty room array builds no masks (0x005C87FF); with no rooms to test, the area query lets every pair through

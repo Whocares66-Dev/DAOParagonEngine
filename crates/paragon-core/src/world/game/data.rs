@@ -183,11 +183,10 @@ pub trait Data {
     fn room_views(&self, _world: &World, _a: u32, _b: u32) -> Option<bool> {
         None
     }
-    /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
-    /// ([`crate::world::area::creature_tree::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a
-    /// room's +0x278). None where the host has no rooms (every room is then taken as seen).
-    fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
-        None
+    /// SpatialQueryNode (0x00685B50) tests the query room's seen bits against
+    /// each live candidate's own bits. Without a scene every room is visible.
+    fn room_masks(&self, _world: &World, _id: u32) -> crate::world::rooms::RoomMasks {
+        crate::world::rooms::RoomMasks::ALL
     }
     /// Part of `CCArea::IsLocationSafe` (0x0073DE70, the one test: `WalkGrid::is_location_safe_in`), for the script
     /// command `ISLOCATIONSAFE` (0x0065AF40), which has no mover: the walk grid's `IsFree` at `at` with the radius 0.25

@@ -362,10 +362,8 @@ fn query_near_ids(
     }
     let reach = reach::per_space(world, tables, mover) + NEAR_PAD;
     // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
-    let query = tables
-        .rooms_seen(world, mover)
-        .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    creature_tree::creatures_near_into(world, area, query, centre, reach, out);
+    let query = tables.room_masks(world, mover).seen;
+    creature_tree::candidates_near_into(world, area, query, centre, reach, out);
     out.retain(|&id| id != mover);
     true
 }
