@@ -28,7 +28,7 @@ impl Tree {
                     _ => None,
                 }
             }
-            ["ActivePlot", tail @ ..] => j.plots.iter().find(|q| q.resref == j.active)?.field(tail),
+            ["ActivePlot", tail @ ..] => j.active.as_ref()?.field(tail),
             ["CodexUpdated"] => Some(flag(j.codex.iter().flat_map(|g| &g.entries).any(|e| e.updated))),
             ["CodexGroups", n, tail @ ..] => {
                 let g = j.codex.get(index(n)?)?;

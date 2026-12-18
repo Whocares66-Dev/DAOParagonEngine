@@ -51,12 +51,12 @@ fn the_movie_reads_a_groups_priority_and_flags_and_the_active_quests_area() {
     use crate::gui::views::{GroupView, JournalView, QuestView};
     let t = Tree {
         journal: JournalView {
-            plots: vec![QuestView {
+            active: Some(QuestView {
                 resref: "quest".into(),
                 area: "den200ar_market".into(),
                 offer_id: "offer".into(),
                 ..Default::default()
-            }],
+            }),
             groups: vec![
                 GroupView {
                     resref: "grp".into(),
@@ -70,7 +70,6 @@ fn the_movie_reads_a_groups_priority_and_flags_and_the_active_quests_area() {
                     ..Default::default()
                 },
             ],
-            active: "quest".into(),
             ..Default::default()
         },
         ..Default::default()

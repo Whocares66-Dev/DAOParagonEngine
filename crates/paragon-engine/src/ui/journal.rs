@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::journal::take_group_writes;
 use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
+use paragon_core::world::plots::journal::{Journal, JournalEntry};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first
 /// frame, and its show runs on it (0x00708280, the journal being the world's).
@@ -39,7 +40,8 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().journal_scene.close();
 }
 
-/// While the journal is up its view is kept, looked at twice a second.
+/// Both maps read Journal.ActivePlot.AreaTag even before the Journal has opened.
+/// Only the Journal needs the full view, refreshed twice a second while open.
 pub fn journal_view(
     tree: Res<SharedTree>,
     mut plots: ResMut<paragon_core::world::plots::Plots>,
@@ -47,11 +49,19 @@ pub fn journal_view(
     time: Res<Time<Real>>,
     mut next: Local<f32>,
 ) {
-    if !tree.lock().up(Screen::Journal) {
+    let mut t = tree.lock();
+    if !t.up(Screen::Journal) {
+        // Plot actions also change Plots every frame. Only project the marked entry when
+        // its map identity changes, including a different area under the same resref.
+        let active = active_quest(&plots.journal);
+        if active.map(|q| (&q.resref, &q.area)) != t.journal.active.as_ref().map(|q| (&q.resref, &q.area)) {
+            t.journal.active = active.map(|q| talks.quest(q));
+        }
         return;
     }
     // What the movie wrote of the groups (core's `take_group_writes`).
-    take_group_writes(&mut tree.lock(), &mut plots.journal);
+    take_group_writes(&mut t, &mut plots.journal);
+    drop(t);
     if time.elapsed_secs() < *next {
         return;
     }
@@ -63,8 +73,16 @@ pub fn journal_view(
     }
 }
 
+fn active_quest(j: &Journal) -> Option<&JournalEntry> {
+    if j.active_quest.is_empty() {
+        return None;
+    }
+    let index = Journal::find_entry_index_by_resref(&j.in_progress, &j.active_quest)?;
+    Some(&j.in_progress[index])
+}
+
 /// What the screen reads of the journal, as the world has it now.
-fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> paragon_core::gui::tree::JournalView {
+fn view_of(j: &Journal, talks: &Talks) -> paragon_core::gui::tree::JournalView {
     let plots_view: Vec<QuestView> = j.in_progress.iter().map(|e| talks.quest(e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| talks.quest(e)).collect();
     // `Journal.PlotGroups` is the journal's whole list of groups (the attribute `Journal::Journal` 0x006F6350 files
@@ -118,7 +136,7 @@ fn view_of(j: &paragon_core::world::plots::journal::Journal, talks: &Talks) -> p
         completed,
         groups,
         codex,
-        active: j.active_quest.clone(),
+        active: active_quest(j).map(|q| talks.quest(q)),
         conversations: j.conversations.clone(),
     }
 }

@@ -223,9 +223,13 @@ impl Tree {
         l.set(List::Conversations, j.conversations.iter());
         let map = &self.mapview;
         l.set(List::PlotGivers, map.givers.iter().map(pin_identity));
+        // SharedMap caches the quest marker and tooltip in the list callback. SetActivePlot
+        // (0x006F4080) rebuilds both even when the destination objects stay the same.
         l.set(
             List::PlotDestinations,
-            map.destinations.iter().map(|d| pin_identity(&d.object)),
+            map.destinations
+                .iter()
+                .map(|d| (pin_identity(&d.object), d.active, d.tooltip.as_str())),
         );
         l.set(List::MapNotes, map.notes.iter().map(|n| pin_identity(&n.at)));
         l.set(
