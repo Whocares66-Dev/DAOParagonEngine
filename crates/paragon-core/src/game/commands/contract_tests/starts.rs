@@ -1132,6 +1132,29 @@ const BOW_TABLES: Tables = Tables {
     ..Tables::NONE
 };
 
+/// A change to Activity makes the host check the creature against every trigger in its area.
+#[test]
+fn starting_an_attack_keeps_activity_unchanged() {
+    use crate::world::state::activity::Activity;
+    use bevy_ecs::prelude::DetectChanges;
+
+    let (mut w, area) = crate::test_support::world();
+    let attacker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    let target = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+    w.add_command(
+        attacker,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        },
+    );
+    w.ecs_mut().clear_trackers();
+    assert_eq!(w.start_next(attacker, &crate::game::NoTables).unwrap().kind, ATTACK);
+    let entity = w.ecs().entity(w.entity_of(attacker).unwrap());
+    assert!(!entity.get_ref::<Activity>().unwrap().is_changed());
+}
+
 /// How the command ended.
 #[derive(Clone, Copy, Debug)]
 enum Ended {

@@ -13,12 +13,13 @@ use crate::world::level::Install;
 use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use paragon_core::game::combat::CreatureData;
+use paragon_core::game::combat::{CreatureData, aoe::AoeData};
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::game::traps::{self, TriggerReport, TriggerReports};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::ActiveParty;
 use paragon_core::world::area::creature_tree::SceneCreatures;
+use paragon_core::world::objects::trigger::TriggerOutline;
 use paragon_core::world::placement::{self, ControllerState};
 use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::activity::Activity;
@@ -27,7 +28,7 @@ use paragon_core::world::state::movement_controller::MovementOff;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::script_variables::ScriptState;
 use std::collections::HashMap;
 
@@ -350,60 +351,85 @@ struct ReportShapes<'w, 's> {
     creatures: Query<'w, 's, CreatureReportRow<'static>>,
 }
 
+// An effect gets its shape on creation or load. Placement lays its corners.
+// Heartbeats, duration and script flags change AoeData without moving the boundary.
+type RegionGeometryChanged = Or<(
+    Added<AoeData>,
+    Changed<TriggerOutline>,
+    (With<AoeData>, Changed<Place>),
+    (With<TriggerOutline>, Changed<Place>),
+)>;
+
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
 /// count in x and y), the outlines the area's load gave the world (`World::trigger_outline`). Core moves linked
 /// areas of effect and queues the crossings together.
 fn cross_triggers(
-    mut commands: Commands,
-    object_table: Option<Res<Objects>>,
-    changed_creatures: Query<
-        (&paragon_core::world::state::object_table::ObjectId, &Object),
+    world: &mut World,
+    changed_creatures: &mut QueryState<
+        (&ObjectId, &Object),
         (
             With<CreatureData>,
             Or<(
                 Changed<Place>,
-                Changed<paragon_core::world::state::activity::Activity>,
-                Changed<paragon_core::world::properties::set::CreatureProperties>,
+                Changed<Activity>,
+                Changed<CreatureProperties>,
                 Changed<Object>,
             )>,
         ),
     >,
-    changed_regions: Query<
-        (),
-        Or<(
-            Changed<paragon_core::game::combat::aoe::AoeData>,
-            Changed<paragon_core::world::objects::trigger::TriggerOutline>,
-            (With<paragon_core::game::combat::aoe::AoeData>, Changed<Place>),
-            (
-                With<paragon_core::world::objects::trigger::TriggerOutline>,
-                Changed<Place>,
-            ),
-        )>,
-    >,
-    removed_aoes: RemovedComponents<paragon_core::game::combat::aoe::AoeData>,
-    removed_triggers: RemovedComponents<paragon_core::world::objects::trigger::TriggerOutline>,
+    changed_regions: &mut QueryState<(&ObjectId, &Place, Option<Ref<AoeData>>), RegionGeometryChanged>,
+    members: &mut QueryState<(&CreatureData, &Place, Option<&Activity>, Option<&CreatureProperties>)>,
+    removed: &mut bevy::ecs::system::SystemState<(RemovedComponents<AoeData>, RemovedComponents<TriggerOutline>)>,
+    mut changed_ids: Local<Vec<u32>>,
 ) {
-    if object_table.is_none() {
+    if !world.contains_resource::<Objects>() {
         return;
     }
-    let regions_dirty = !changed_regions.is_empty() || !removed_aoes.is_empty() || !removed_triggers.is_empty();
-    if regions_dirty {
-        commands.queue(|world: &mut World| {
-            paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
-        });
+    // Moving an attached effect also scans its new boundary. Finish the move within
+    // this system's change tick so it cannot trigger a second scan next frame.
+    let (mut aoes, mut triggers) = removed.get(world).expect("region removal readers");
+    let removed_any = !aoes.is_empty() || !triggers.is_empty();
+    aoes.clear();
+    triggers.clear();
+    // A creature step in core can already have carried and scanned its effects.
+    // Check just the moved boundary against live memberships. A raw placement
+    // (even of both owner and effect together) can still require reconciliation.
+    let needs_refresh = |(id, at, effect): (&ObjectId, &Place, Option<Ref<AoeData>>)| {
+        let Some(effect) = effect else { return true };
+        if effect.is_added()
+            || rules::rules(world)
+                .place(effect.owner)
+                .is_none_or(|owner| owner.area != at.area || owner.position != at.position)
+        {
+            return true;
+        }
+        members.iter(world).any(|(creature, place, activity, properties)| {
+            let inside = place.area == at.area
+                && effect.contains(at.position, place.position)
+                && activity.is_some_and(Activity::is_active)
+                && paragon_core::world::properties::health_from_properties(properties) > 0;
+            creature.regions.contains(&id.0) != inside
+        })
+    };
+    if removed_any || changed_regions.iter(world).any(needs_refresh) {
+        #[cfg(test)]
+        if let Some(mut scans) = world.get_resource_mut::<tests::GlobalCrossingScans>() {
+            scans.0 += 1;
+        }
+        paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
         return;
     }
-    let changed_ids: Vec<u32> = changed_creatures
-        .iter()
-        .filter(|(_, o)| o.kind == ObjectType::Creature)
-        .map(|(id, _)| id.0)
-        .collect();
+    changed_ids.clear();
+    changed_ids.extend(
+        changed_creatures
+            .iter(world)
+            .filter(|(_, o)| o.kind == ObjectType::Creature)
+            .map(|(id, _)| id.0),
+    );
     if !changed_ids.is_empty() {
-        commands.queue(move |world: &mut World| {
-            paragon_core::game::combat::aoe::creatures_moved_subset(rules::rules_mut(world), &changed_ids);
-        });
+        paragon_core::game::combat::aoe::creatures_moved_subset(rules::rules_mut(world), &changed_ids);
     }
 }
 
@@ -453,6 +479,151 @@ mod tests {
     use super::*;
     use crate::movement::ground::{TestPropShape, TestPropShapeKind};
     use paragon_core::game::traps::{PLACEABLE_MASK, TRAP_TRIGGERED};
+
+    #[test]
+    fn a_stationary_effect_ticking_does_not_request_a_global_crossing_scan() {
+        use paragon_core::game::{Game, combat::aoe::update_area_of_effect, effects::DURATION_TEMPORARY};
+
+        let mut ecs = World::new();
+        let world = paragon_core::world::World::install(&mut ecs);
+        let area = world.add(ObjectType::Area, "area", "", world.module(), CoreVec3::ZERO);
+        let effect = world.add(ObjectType::AreaOfEffect, "effect", "", area, CoreVec3::ZERO);
+        let data = world.aoe_mut(effect).unwrap();
+        data.stationary = true;
+        data.shape = b'S';
+        data.radius = 4.0;
+        data.duration_type = DURATION_TEMPORARY;
+        data.duration_ms = 10_000;
+        let mut changed = ecs.query_filtered::<(), RegionGeometryChanged>();
+        assert!(changed.iter(&ecs).next().is_some(), "new region");
+        ecs.clear_trackers();
+        let mut game = Game::bare(rules::rules_mut(&mut ecs));
+        assert!(update_area_of_effect(&mut game, effect, 16.0));
+        let data = game.world.aoe(effect).unwrap();
+        assert!(!data.heartbeat_pending && data.duration_ms < 10_000);
+        assert!(
+            changed.iter(&ecs).next().is_none(),
+            "heartbeat and duration alone requested a full scan"
+        );
+        rules::rules_mut(&mut ecs).place_mut(effect).unwrap().position = CoreVec3::X;
+        assert!(changed.iter(&ecs).next().is_some(), "moved region");
+    }
+
+    #[derive(Resource, Default)]
+    pub(super) struct GlobalCrossingScans(pub(super) usize);
+
+    fn rally_party() -> (App, u32, u32, u32) {
+        use paragon_core::game::combat::HEALTH;
+        use paragon_core::world::properties::PropertyValue;
+
+        let mut app = App::new();
+        app.init_resource::<GlobalCrossingScans>()
+            .add_systems(Update, cross_triggers);
+        let world = paragon_core::world::World::install(app.world_mut());
+        let at = |x| CoreVec3::new(x, 0.0, 0.0);
+        let area = world.add(ObjectType::Area, "area", "", world.module(), at(0.0));
+        let owner = world.add(ObjectType::Creature, "owner", "", area, at(20.0));
+        let ally = world.add(ObjectType::Creature, "ally", "", area, at(30.5));
+        for id in [owner, ally] {
+            world.store_property(id, HEALTH, PropertyValue::Current, 10.0);
+        }
+        // Corpses and inactive actors inside the radius should stay off the membership list.
+        let corpse = world.add(ObjectType::Creature, "corpse", "", area, at(21.0));
+        world.store_property(corpse, HEALTH, PropertyValue::Current, 0.0);
+        let inactive = world.add(ObjectType::Creature, "inactive", "", area, at(22.0));
+        world.store_property(inactive, HEALTH, PropertyValue::Current, 10.0);
+        world.activity_mut(inactive).unwrap().active = false;
+        // talent_modal.ncs applies persistent.gda row 218 to the caster of Rally (3038).
+        let rally = world.add(ObjectType::AreaOfEffect, "AOE_RALLY", "", area, at(20.0));
+        let data = world.aoe_mut(rally).unwrap();
+        data.owner = owner;
+        data.shape = b'S';
+        data.radius = 10.0;
+        app.update();
+        (app, owner, ally, rally)
+    }
+
+    #[test]
+    fn walking_with_rally_does_not_rescan_every_creature_on_the_next_frame() {
+        use paragon_core::scripting::event_types::region::{ENTER, EXIT};
+
+        let (mut app, owner, ally, rally) = rally_party();
+        let at = |x| CoreVec3::new(x, 0.0, 0.0);
+        let scans = |app: &App| app.world().resource::<GlobalCrossingScans>().0;
+        assert_eq!(scans(&app), 1, "new region");
+
+        // The subset pass carries Rally and scans its sweep against the stationary ally.
+        set_pos(&mut app, owner, at(21.0));
+        app.update();
+        let world = rules::rules(app.world());
+        assert_eq!(world.place(rally).unwrap().position, at(21.0));
+        assert!(world.creature(ally).unwrap().regions.contains(&rally));
+        assert_eq!(scans(&app), 1, "only the owner moved");
+
+        // Rally's Place change is now visible. The ally's own step still needs an EXIT.
+        set_pos(&mut app, ally, at(32.0));
+        app.update();
+        let world = rules::rules(app.world());
+        assert!(!world.creature(ally).unwrap().regions.contains(&rally));
+        let crossings: Vec<_> = world
+            .pending_events()
+            .into_iter()
+            .filter(|(to, queued)| *to == rally && queued.event.target == ally)
+            .map(|(_, queued)| queued.event.kind)
+            .collect();
+        assert_eq!(crossings, [ENTER, EXIT]);
+        assert_eq!(scans(&app), 1, "Rally already scanned the move");
+
+        // A different writer moving the region still invalidates the boundary.
+        set_pos(&mut app, rally, at(10.0));
+        app.update();
+        assert_eq!(scans(&app), 2);
+        assert_eq!(rules::rules(app.world()).place(rally).unwrap().position, at(21.0));
+        rules::rules_mut(app.world_mut()).destroy(rally).unwrap();
+        app.update();
+        assert_eq!(scans(&app), 3, "removal invalidates the region");
+        app.update();
+        assert_eq!(scans(&app), 3, "consume each removal once");
+    }
+
+    #[test]
+    fn rally_carried_by_put_with_snap_needs_no_global_crossing_scan() {
+        use paragon_core::game::NO_TABLES;
+        use paragon_core::scripting::event_types::region::{ENTER, EXIT};
+
+        let (mut app, owner, ally, rally) = rally_party();
+        let at = |x| CoreVec3::new(x, 0.0, 0.0);
+        let crossings = |world: &paragon_core::world::World| {
+            world
+                .pending_events()
+                .into_iter()
+                .filter(|(to, queued)| *to == rally && queued.event.target == ally)
+                .map(|(_, queued)| queued.event.kind)
+                .collect::<Vec<_>>()
+        };
+        // OnPositionChanged carries the aura before the engine's crossing pass, as for an undrawn walk.
+        for (x, inside, expected) in [(21.0, true, &[ENTER][..]), (20.0, false, &[ENTER, EXIT][..])] {
+            let world = rules::rules_mut(app.world_mut());
+            assert_eq!(placement::put_with_snap(world, &NO_TABLES, owner, at(x)), at(x));
+            assert_eq!(world.place(rally).unwrap().position, at(x));
+            assert_eq!(world.creature(ally).unwrap().regions.contains(&rally), inside);
+            assert_eq!(crossings(world), expected, "core already scanned the moved aura");
+            app.update();
+            assert_eq!(crossings(rules::rules(app.world())), expected, "one event per crossing");
+        }
+        assert_eq!(
+            app.world().resource::<GlobalCrossingScans>().0,
+            1,
+            "only the initial scan"
+        );
+
+        // Raw writes can put both at the same point without scanning the stationary ally.
+        set_pos(&mut app, owner, at(21.0));
+        set_pos(&mut app, rally, at(21.0));
+        app.update();
+        assert_eq!(crossings(rules::rules(app.world())), [ENTER, EXIT, ENTER]);
+        assert_eq!(app.world().resource::<GlobalCrossingScans>().0, 2);
+    }
 
     fn test_app(ground: Ground) -> (App, u32, u32, u32) {
         let dir = std::env::temp_dir().join(format!(

@@ -84,10 +84,12 @@ impl World {
         // A creature's move to a location with bDeactivateAtEnd: the deactivation pending from its
         // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
         // inactive while it walks (Activity::is_active).
-        let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
         self.get(object)?;
-        if let Some(a) = self.activity_mut(object) {
-            a.deactivating |= pending;
+        if next.kind == MOVE_TO_LOCATION
+            && next.flag(FLAG_DEACTIVATE)
+            && let Some(a) = self.activity_mut(object)
+        {
+            a.deactivating = true;
         }
         let o = self.orders_mut(object)?;
         o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
