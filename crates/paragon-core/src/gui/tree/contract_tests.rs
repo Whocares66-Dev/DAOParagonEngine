@@ -113,11 +113,10 @@ fn a_run_of_show_responses_tells_the_ready_flags_observers_its_text_the_same() {
     use crate::gui::views::ConversationView;
     let offer = |replies: &[&str]| ConversationView {
         responses: replies.iter().map(|r| ((*r).to_owned(), 0)).collect(),
-        ready: true,
         ..ConversationView::default()
     };
     let mut t = Tree {
-        conversation: Some(offer(&[""])),
+        conversation: Some(offer(&[])),
         ..Tree::default()
     };
     let mut ready = TokenObserver::new("Conversation.ResponsesReady", 0.0);
@@ -126,7 +125,7 @@ fn a_run_of_show_responses_tells_the_ready_flags_observers_its_text_the_same() {
     assert_eq!(look(&mut t, &mut ready, FRAME), Some(Some("1".into())));
     assert_eq!(look(&mut t, &mut replies, FRAME), Some(Some(String::new())));
     assert_eq!(look(&mut t, &mut ready, FRAME), None, "no run, no one told");
-    // The continue taken into the offer of a line passed over: other replies, the flag still set.
+    // An NPC line first publishes an empty list. Its choices follow with the flag still set.
     t.conversation = Some(offer(&["One", "Two", "Three"]));
     t.responses_shown();
     assert_eq!(look(&mut t, &mut ready, FRAME), Some(Some("1".into())));

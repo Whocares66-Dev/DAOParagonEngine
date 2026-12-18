@@ -157,7 +157,6 @@ fn a_load_after_a_load_shows_what_a_fresh_sessions_load_shows() {
     played.frame(&mut a);
     played.tree.conversation = Some(views::ConversationView {
         responses: vec![("Yes".into(), 0), ("No".into(), 0)],
-        ready: true,
         ..views::ConversationView::default()
     });
     a.tell(ResponsesShown);

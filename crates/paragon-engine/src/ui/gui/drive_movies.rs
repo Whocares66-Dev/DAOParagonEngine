@@ -96,14 +96,6 @@ fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32,
     }
 }
 
-fn should_clear_conversation_line_outro(
-    movie_name: &str,
-    conversation: Option<&paragon_core::gui::views::ConversationView>,
-) -> bool {
-    movie_name == paragon_core::gui::views::CONVERSATION_MOVIE
-        && conversation.is_some_and(|c| c.ready && !c.responses.is_empty())
-}
-
 fn is_loading_cover_movie(name: &str) -> bool {
     matches!(name, "load_town" | "load_light")
 }
@@ -835,17 +827,20 @@ fn drive_movies(
             if let Some((_, path)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name) {
                 gui.enforce_variable(path, ExternalValue::Bool(false));
             }
-            // The data the movie observes, delivered as the engine delivers it.
-            tree.lock().resolution = size;
-            // `Conversation.HandleResponseSelection` sets `m_bPlayingLineOutro = true` while fading out the chosen
-            // line, and `Conversation.as` only clears it on the `!HasResponses()` branch of `ShowResponses(true)`.
-            // When replies are hidden during an NPC line (`ready = false` -> `ShowResponses(false)` -> early return)
-            // and then offered again (`ready = true`, `!responses.is_empty()`), `m_bPlayingLineOutro` stays `true`,
-            // causing `InitBackground` to skip updating `ResponseBackground_mc` (leaving the gradient hidden behind
-            // 3+ choices after any turn with <= 2 choices). Clear the stale outro latch right before delivering a new
-            // offered response batch so `UpdateResponses()` runs `InitBackground` normally.
-            if runs && should_clear_conversation_line_outro(&movie.name, tree.lock().conversation.as_ref()) {
-                gui.enforce_variable("Conversation.m_bPlayingLineOutro", ExternalValue::Bool(false));
+            // GUISystem::Update (0x00523B80) delivers messages before token replacements.
+            // In particular, HandleResponseSelection acts on the old buttons before the
+            // next NPC line publishes its empty list. Leave screen and stop calls below.
+            {
+                let mut t = tree.lock();
+                t.resolution = size;
+                keep.invokes.extend(
+                    t.invokes
+                        .extract_if(.., |call| call.movie == movie.name && call.argument.is_some()),
+                );
+            }
+            for call in keep.invokes.drain(..) {
+                let args = call.argument.map(ExternalValue::String);
+                gui.invoke(&call.object, &call.method, args.as_slice());
             }
             // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
             if runs {
@@ -877,7 +872,7 @@ fn drive_movies(
                     suppress_pause_indicator,
                 );
             }
-            // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
+            // Screen calls and messages posted while delivering the movie's data.
             {
                 let mut t = tree.lock();
                 for row in t.gui_sounds.drain(..) {
@@ -1008,25 +1003,10 @@ fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tr
 mod tests {
     use super::{
         LOAD_INTRO_STEP_MS, LOAD_OUTRO_TIME_SCALE, OUTRO_STEP_SLICE_MS, drawn_in_loading, is_loading_cover_movie,
-        movie_step_dt, should_clear_conversation_line_outro, tick_until_stopped, update_hud_kept_across_transition,
+        movie_step_dt, tick_until_stopped, update_hud_kept_across_transition,
     };
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
-    use paragon_core::gui::views::ConversationView;
-
-    #[test]
-    fn conversation_line_outro_clears_only_when_offered_responses_are_ready() {
-        let mut view = ConversationView::default();
-        assert!(!should_clear_conversation_line_outro("conversation", None));
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-        view.ready = true;
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-        view.responses.push(("Ask about magic".into(), 0));
-        assert!(should_clear_conversation_line_outro("conversation", Some(&view)));
-        assert!(!should_clear_conversation_line_outro("portraits", Some(&view)));
-        view.ready = false;
-        assert!(!should_clear_conversation_line_outro("conversation", Some(&view)));
-    }
 
     #[test]
     fn load_town_outro_steps_at_accelerated_speed_only_during_outro() {

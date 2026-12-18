@@ -1,13 +1,11 @@
 //! Movie callbacks, stop messages, and the conversation view.
 
-/// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons,
-/// whether the replies are offered yet.
+/// The conversation shown, as the movie reads it (`Conversation.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConversationView {
     pub line: String,
     /// Each reply's text (empty for a lone "continue") and icon (0 none).
     pub responses: Vec<(String, i32)>,
-    pub ready: bool,
     pub has_voice: bool,
     /// The line's voice has played out (`Conversation.OnNPCLineFinished` is the movie's to be told).
     pub voice_over: bool,

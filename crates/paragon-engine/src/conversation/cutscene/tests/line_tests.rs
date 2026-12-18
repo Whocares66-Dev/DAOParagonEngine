@@ -570,9 +570,9 @@ fn line_cut_updates_the_movie_per_speech_action_without_advancing_the_dialogue()
         let dialogue = s.app.world().resource::<Dialogue>();
         #[cfg(feature = "gui")]
         {
-            let view = dialogue.shown(&talks, true, false, 0.).unwrap();
+            let view = dialogue.shown(&talks, false).unwrap();
             assert_eq!(view.line, "Second cue");
-            assert!(!view.has_voice && !view.ready && view.responses.is_empty());
+            assert!(!view.has_voice && view.responses.is_empty());
         }
         #[cfg(feature = "remote")]
         {

@@ -99,12 +99,8 @@ pub(super) fn refresh_tree(
     install: Res<Install>,
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
-    (dialogue, held): (
-        Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-        Res<crate::conversation::dialogue::open_conversation::RepliesHeld>,
-    ),
+    dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    time: Res<Time>,
     load_screen: Res<crate::ui::loadscreen::LoadScreen>,
     under_cursor: Option<Res<crate::input::controls::UnderCursor>>,
     mut cache: Local<RefreshCache>,
@@ -193,16 +189,14 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
-    tree.conversation = dialogue
-        .shown(&talks, held.0, cut_runs_on, time.elapsed_secs())
-        .or_else(|| {
-            // Keep the letterbox while the last shot waits for GameModeDialog::Leave.
-            cutscenes
-                .playing
-                .as_ref()
-                .filter(|p| p.is_line_cut())
-                .map(|_| default())
-        });
+    tree.conversation = dialogue.shown(&talks, cut_runs_on).or_else(|| {
+        // Keep the letterbox while the last shot waits for GameModeDialog::Leave.
+        cutscenes
+            .playing
+            .as_ref()
+            .filter(|p| p.is_line_cut())
+            .map(|_| default())
+    });
     // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
     // ready flag, whatever the two now hold.
     for _ in responses_shown.read() {
