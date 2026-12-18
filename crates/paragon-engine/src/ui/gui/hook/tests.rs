@@ -565,6 +565,58 @@ fn installed_store_quotes_the_quartermasters_flasks() {
     );
 }
 
+/// Store.BuyItem is sent even at capacity. Inventory::Add (0x00740950)
+/// learns a recipe immediately, without inserting it in the backpack.
+#[test]
+fn installed_quartermaster_recipe_needs_no_backpack_slot() {
+    use paragon_core::game::items::inventory::create_items;
+    use paragon_core::game::store::{charges, load};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "pre100sr_quartermaster";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, mut hook, hero, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    hook.install = install.clone();
+    app.insert_resource(crate::world::level::Install(install));
+    let (recipe, flask, price) = rules::with_game(app.world_mut(), |f| {
+        let mut template = f.game.tables.store_template(SHOP).unwrap();
+        template.items.retain(|entry| entry.resref == "gen_im_cft_hrb_202");
+        let w = &mut f.game.world;
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, w.module(), default());
+        assert!(load::load(
+            &mut f.game,
+            shop,
+            Some(&template),
+            load::Source::Area(&default())
+        ));
+        let flask = create_items(&mut f.game, "gen_im_cft_reg_flask", hero, 1, "", true);
+        let w = &mut f.game.world;
+        w.set_max_slots(w.party(), 1);
+        w.set_money(w.party(), 20_000);
+        assert_eq!(w.backpack_entries(hero), 1);
+        assert!(!w.party_recipes().contains(&7));
+        w.interface_mut().store = Some(shop);
+        let recipe = w.backpack(shop)[0];
+        (recipe, flask, charges(w, shop, recipe, 1))
+    })
+    .unwrap();
+    assert!(price > 0 && price <= 20_000);
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    app.update();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        hook.send_message(&format!("Store.BuyItem {hero} {recipe} 1"));
+    }
+    let w = rules::rules(app.world());
+    assert!(w.party_recipes().contains(&7), "the full pack blocked the recipe");
+    assert_eq!(w.backpack(hero), &[flask]);
+    assert_eq!(w.money(hero), 20_000 - price);
+}
+
 // Input can deliver two double clicks before the next observer pass. For single items
 // StoreItemEntry.onPressHitArea sends the cached ObjectID immediately, without a split dialog.
 fn repeat_store_trade(buying: bool) {

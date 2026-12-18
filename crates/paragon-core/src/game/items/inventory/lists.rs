@@ -1,5 +1,6 @@
 //! Inventory list routing and stack placement.
 
+use crate::game::crafting::BASE_ITEM_RECIPE;
 use crate::game::items::ItemData;
 use crate::game::items::loot::COPPER;
 use crate::game::items::stacking::{self, ItemRecords};
@@ -132,10 +133,13 @@ impl<'a> ListItemLocation<'a> {
     }
 }
 
-/// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
-/// +0x18) nor copper (the money location, +0x28).
+/// An Inventory keeps plot items and copper apart (+0x18, +0x28).
+/// Improvement over the exe. Inventory::Add (0x00740950) consumes recipes
+/// immediately, so buying or looting one never needs a free slot.
 pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
-    world.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
+    world
+        .item(item)
+        .is_some_and(|i| !i.plot && !matches!(i.base_item, COPPER | BASE_ITEM_RECIPE))
 }
 
 /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,

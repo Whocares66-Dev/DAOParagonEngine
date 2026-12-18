@@ -126,7 +126,7 @@ pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
 
 /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
 /// 0x0073F600): passed by the global flags 0x100 (the wrapper) and 0x10 (the backpack); else, in an `Inventory`, a
-/// plot item or copper is let through (their locations are apart); a stack that merges fits; else the entries must
+/// plot item, copper or recipe needs no slot; a stack that merges fits; else the entries must
 /// be under the limit, which a store's repository has none of (-1). A placeable's repository exempts nothing.
 /// `ListItemLocation::CanAdd` (0x007CA890) counts the list's array (+0xC..+0x10) against its MaxItems (+0x28): full
 /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
@@ -141,7 +141,7 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
     }
     let max = world.max_slots(to);
     max == NO_ITEM_LIMIT
-        // Plot items and money can only reduce the number of occupied slots.
+        // The raw list includes items that do not count against the limit.
         || (world.backpack(to).len() as i32) < max
         || (world.is_inventory(to) && !in_backpack(world, item))
         || (world.backpack_entries(to) as i32) < max
