@@ -19,23 +19,21 @@
 //! picture `paperdoll` when it is made (paragon-gui's `Gui::bind_bitmap`, the Ruffle fork's bitmap handle set from
 //! outside, #191), and the render world copies the image into it each frame (`copy_figure`): so the figure is drawn in
 //! the movie's own order, under the text over the window and the movies after it, on either render path. The camera
-//! looks at the figure from the front, turned by the turn buttons and a drag (the messages
-//! `Paperdoll.RotatePaperdoll*`, the paperdoll orientation's `Quat::yaw`). The copy is made again whenever the figure is (an item
+//! looks at the figure from the front. The buttons and dragging turn the figure (the messages
+//! `Paperdoll.RotatePaperdoll*`, the paperdoll orientation's `Stage::turn`). The copy is made again whenever the figure is (an item
 //! equipped changes its meshes).
 //!
 //! The framing is `UpdateCamera`'s (0x007B38A0, preset 0, outside creation): a 40 degree view (0x00C0FD78), pitched
 //! down 10 degrees (0x00C0FD80), the subject the appearance's `Height` times 1.1 (Shale's 2.1, appearance type 0xE's
-//! 3.8), the camera back by half of it over the tangent of half the view, times 1.1 (0x00C0FD64), from the point half
-//! the subject up (`Framing`). The backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor`
+//! 3.8), the camera fitted to the model's depth and, for ModelRace C, its horizontal diagonal (`Framing`).
+//! The backdrop is the renderer's clear colour, black (0, 0, 0, 1 given `SetClearColor`
 //! 0x004597B0 by `Setup`; as the running game shows it, in the inventory and the character record alike, #166).
 //!
 //! Character creation's paperdoll keeps a second one of this kind for the picture of its figure, the hero's
 //! `<folder>.jpg` (`UpdateCharGenScreenshot` 0x007C0190): `char_gen_screenshot`, which the creation stage runs.
 //!
-//! Inferred: the model box term of the distance, `GetWorldBoundingBoxCorners` 0x00543010 giving a character no extent
-//! (the figure fills 85% of the window in the running game's inventory, which the distance without the box gives); the
-//! texture of a movie made before the figure is drawn into it, and a page with no figure, show the camera's clear or
-//! nothing (what the engine's target shows with nothing in it has no decompile).
+//! Inferred: the texture of a movie made before the figure is drawn into it, and a page with no figure, show the
+//! camera's clear or nothing (what the engine's target shows with nothing in it has no decompile).
 
 mod dress;
 mod screenshot;
@@ -71,4 +69,10 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(RenderSystems::Queue),
         );
     }
+}
+
+/// Setup (0x007BB890) places the light rig at the paperdoll scene's origin.
+fn scene_lights(rig: &super::portrait::PortraitRig, origin: Vec3) -> [(Vec3, f32, Vec3); 3] {
+    rig.lights
+        .map(|(colour, radius, at)| (crate::coords::to_bevy(origin + at), radius, colour))
 }

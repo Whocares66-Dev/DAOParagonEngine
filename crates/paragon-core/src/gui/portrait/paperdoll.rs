@@ -1,6 +1,7 @@
 //! Camera framing for the full paperdoll figure.
 
 use crate::math::angle::degrees_to_radians;
+use crate::rendering::scene_object::ObjectBounds;
 
 /// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
 pub const FOV: f32 = 40.0;
@@ -28,12 +29,7 @@ const SHALE_OFFSET: f32 = -0.1;
 /// The subject height of appearance type 0xE (0x00B219BC).
 const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
 
-/// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height
-/// (the look point's height over the feet), the look point's own offset, and the camera's distance from it: half the
-/// height over the tangent of half the field of view, times the fit margin. The model's bounding box
-/// (`GetWorldBoundingBoxCorners` 0x00543010, whose half width the engine adds to the distance) is not used: a
-/// character's gives none, as the running game's inventory shows (the figure fills 85% of the window, which the formula
-/// without the box gives).
+/// Full-body camera target and distance for the book screens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Framing {
     pub half: f32,
@@ -41,20 +37,37 @@ pub struct Framing {
     pub distance: f32,
 }
 
-pub fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
-    let (subject, offset) = if shale {
-        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET)
+/// Part of `GUIPaperdoll::UpdateCamera` (0x007B38A0), full body outside creation. The distances from corner 0
+/// to 1 and 2 of `GetWorldBoundingBoxCorners` (0x00543010) are the depth and horizontal diagonal.
+/// Rotation and translation preserve both lengths. Mode 0 also fits that diagonal for ModelRace C
+/// (0x007B3D53, column 0x364F5082), adding 40% of its length to the width fit.
+pub fn framing(
+    appearance_height: f32,
+    shale: bool,
+    type_e: bool,
+    bounds: Option<&ObjectBounds>,
+    model_race: Option<&str>,
+    aspect: f32,
+) -> Framing {
+    let (subject, offset, bounds) = if shale {
+        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET, None)
     } else if type_e {
-        (TYPE_E_SUBJECT_HEIGHT, 0.0)
+        (TYPE_E_SUBJECT_HEIGHT, 0.0, None)
     } else {
-        (appearance_height * SUBJECT_SCALE, 0.0)
+        (appearance_height * SUBJECT_SCALE, 0.0, bounds)
     };
     let half = subject * 0.5;
-    Framing {
-        half,
-        offset,
-        distance: fit_distance(half, FOV),
+    let mut distance = fit_distance(half, FOV);
+    if let Some(bounds) = bounds {
+        let extent = (bounds.box_max - bounds.box_min) * bounds.scale;
+        distance += extent.y.abs() * 0.5;
+        if model_race == Some("C") {
+            let width = (extent.x * extent.x + extent.y * extent.y).sqrt();
+            let half_angle = degrees_to_radians(aspect * FOV) * 0.5;
+            distance = distance.max(width * 0.5 / half_angle.tan() + width * 0.4);
+        }
     }
+    Framing { half, offset, distance }
 }
 
 /// The distance that fits half a subject's height in a vertical view of `fov` degrees (`UpdateCamera` 0x007B38A0): the

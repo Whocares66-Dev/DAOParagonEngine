@@ -54,7 +54,7 @@ use bevy::prelude::*;
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::views::Invoke;
 
-pub(crate) use self::rig::{PortraitRig, Rig, aim, light, read_rig};
+pub(crate) use self::rig::{PortraitRig, Rig, light, read_rig};
 pub(crate) use self::rows::paper_default;
 pub use self::rows::tint_of;
 pub(crate) use self::sitter::{ClonedFrom, collect_bones, copy_of, pose as pose_sitter, reset_to_rest, sitter_look};
@@ -93,15 +93,6 @@ pub(crate) fn record_camera(r: &paragon_formats::save::SavedPortrait) -> (f32, f
         r.position_v.unwrap_or(UNSET),
         r.position_h.map_or(UNSET, |h| -h),
     )
-}
-
-/// Where the paperdoll's camera and its light go for a figure (paperdoll.rs, which frames it from it): the direction
-/// the figure faces, which the camera stands along, and up.
-pub(crate) struct Aim {
-    pub(crate) direction: Vec3,
-    pub(crate) up: Vec3,
-    /// The portrait's lights in the frame's working space: place (Bevy's space), radius, colour.
-    pub(crate) lights: [(Vec3, f32, Vec3); 3],
 }
 
 /// The scripts' calls into a movie (the [`Invoke`]s the rules tell, the `InvokeCallbackMessage`s

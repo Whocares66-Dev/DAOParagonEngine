@@ -21,10 +21,25 @@ fn framing_fits_the_appearance_or_the_special_subject() {
         (DEFAULT_APPEARANCE_HEIGHT, false, true, 1.9, 0.0, 5.742_232_3),
         (DEFAULT_APPEARANCE_HEIGHT, true, true, 1.05, -0.1, 3.173_339),
     ] {
-        let f = framing(height, shale, tall);
+        let f = framing(height, shale, tall, None, None, 270.0 / 459.0);
         assert_eq!((f.half, f.offset), (half, offset), "{f:?}");
         assert!((f.distance - distance).abs() < 1e-6, "{f:?}");
     }
+}
+
+/// The Fade mouse's c_rata_0 bounds are much longer than the 0.5 m height from apr_base.
+#[test]
+fn book_camera_fits_depth_and_the_creature_diagonal() {
+    let bounds = ObjectBounds::instantiate(
+        [
+            [-0.138477, -1.03714, -0.000277, 1.0],
+            [0.138477, 0.408912, 0.326828, 1.0],
+        ],
+        [],
+    );
+    let fit = |race| framing(0.5, false, false, Some(&bounds), Some(race), 270.0 / 459.0);
+    assert!((fit("H").distance - 1.554139).abs() < 1e-5);
+    assert!((fit("C").distance - 4.123647).abs() < 1e-5);
 }
 
 /// `UpdateCamera` 0x007B38A0 in mode 0 hands the scene's camera 0.1 and 200 as its near and far planes (0x007B41A8:

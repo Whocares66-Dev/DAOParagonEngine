@@ -3,7 +3,7 @@ use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
-    ClonedFrom, DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
+    ClonedFrom, DisplayScale, Rig, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light,
     pose_sitter, reset_to_rest, scaled_figure_size, stand_in_light,
 };
 use bevy::camera::Hdr;
@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use paragon_assets::Clip;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::gui::full_screen::Screen;
-use paragon_core::gui::portrait::{FAR, FOV, NEAR, Pose, framing};
+use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 /// The render layer of the copy (the portraits' is 1).
 const LAYER: usize = 2;
+/// Origin of the book scene, in game coordinates, apart from the level and the other offscreen scenes.
+const SCENE: Vec3 = Vec3::new(1000.0, 0.0, 0.0);
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
@@ -53,7 +55,6 @@ struct Copied {
     entity: Entity,
     dressed: bool,
     aimed: bool,
-    materials: Vec<Handle<DaoCharacter>>,
     /// Lowercased bone/node name → cloned entity, used to reset and animate the standard standing pose.
     bones: HashMap<String, Entity>,
     /// Skeleton rest pose copied from the source figure so unkeyed bones never keep an in-world pose.
@@ -61,8 +62,6 @@ struct Copied {
     /// Standard standing idle clip (`PAUSE_ROW`, `anim_base` row 1), played on the real clock.
     idle_clip: Option<Arc<Clip>>,
     idle_time: f32,
-    /// Last rig lights applied to `materials`, to avoid dirtying `Assets<DaoCharacter>` every frame.
-    lit: Option<[(Vec3, f32, Vec3); 3]>,
 }
 
 /// What the view reads of the figures (a system takes sixteen parameters).
@@ -71,15 +70,14 @@ pub(super) struct Figures<'w, 's> {
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     children: Query<'w, 's, &'static Children>,
     cloned_from: Query<'w, 's, &'static ClonedFrom>,
-    named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
-    transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), (With<Mesh3d>, Without<crate::render::vfx::start::EffectVisualMesh>)>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     path_materials: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
     model_lods: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
+    bodies: crate::creature::figure::Figured<'w, 's, &'static crate::render::lights::FigureObject>,
     rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
     clip_trees: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipTree>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
@@ -158,15 +156,14 @@ pub(super) fn paperdoll(
         objects,
         children,
         cloned_from,
-        named,
         bone_nodes,
-        transforms,
         meshes,
         materials,
         path_materials,
         standards,
         skins,
         model_lods,
+        bodies,
         rests,
         clip_trees,
         mut locals,
@@ -182,6 +179,7 @@ pub(super) fn paperdoll(
         .bound_size()
         .unwrap_or_else(|| scaled_figure_size(SIZE, display_scale.factor()));
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
+    let view = &mut *view;
     if let Some(made) = view.made.as_mut() {
         if made.size != desired {
             let handle = gamma_target(&mut images, desired.0, desired.1);
@@ -190,6 +188,9 @@ pub(super) fn paperdoll(
                 .entity(made.camera)
                 .insert(bevy::camera::RenderTarget::Image(handle.into()));
             made.size = desired;
+            if let Some(copy) = view.clone.as_mut() {
+                copy.aimed = false;
+            }
         }
     } else {
         let handle = gamma_target(&mut images, desired.0, desired.1);
@@ -215,7 +216,6 @@ pub(super) fn paperdoll(
             size: desired,
         });
     }
-    let view = &mut *view;
     let made = view.made.as_ref().expect("made above");
     // The figure of the member, and whether it is built (every mesh has its material). With no member selected (nobody
     // controlled) or no figure, the window is the camera's clear, not the green of the movie's picture (inferred: the
@@ -244,8 +244,7 @@ pub(super) fn paperdoll(
         if let Some(c) = view.clone.take() {
             commands.entity(c.entity).despawn();
         }
-        let entity = copy_of(&mut commands, root, &locals);
-        commands.entity(entity).insert(RenderLayers::layer(LAYER));
+        let entity = copy_of(&mut commands, root, LAYER, SCENE, stage.turn());
         view.clone = Some(Copied {
             member,
             source: root,
@@ -253,17 +252,22 @@ pub(super) fn paperdoll(
             entity,
             dressed: false,
             aimed: false,
-            materials: Vec::new(),
             bones: HashMap::new(),
             rest: None,
             idle_clip: None,
             idle_time: 0.0,
-            lit: None,
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
     }
     let Some(copy) = view.clone.as_mut() else { return };
+    // RefreshPaperCreature (0x007B8600) turns the model itself. A bone's axes depend on the skeleton
+    // and the current pose (the Mabari pelvis points backwards).
+    if let Ok(mut t) = locals.get_mut(copy.entity)
+        && t.rotation != stage.turn()
+    {
+        t.rotation = stage.turn();
+    }
     let entity = table.entity(member);
     let model = entity.and_then(|e| models.get(e).ok());
     let creature = entity.and_then(|e| creatures.get(e).ok());
@@ -272,6 +276,7 @@ pub(super) fn paperdoll(
         let Ok(cloned) = cloned_from.get(copy.entity) else {
             return;
         };
+        let Some(rig) = rig.as_deref() else { return };
         copy.dressed = true;
         info!("paperdoll: copy dressed");
         let parts = Parts {
@@ -288,9 +293,18 @@ pub(super) fn paperdoll(
             copy: copy.entity,
             layer: LAYER,
         };
-        copy.materials = dress(&mut commands, &parts, &mut characters, &pair, &cloned.0, |material| {
-            material
-        });
+        let lights = super::scene_lights(rig, SCENE);
+        dress(
+            &mut commands,
+            &parts,
+            &mut characters,
+            &pair,
+            &cloned.0,
+            |mut material| {
+                light(&mut material.params, &lights);
+                material
+            },
+        );
         copy.bones = collect_bones(copy.entity, &children, &bone_nodes);
         copy.rest = rests.get(root).ok().cloned();
         let (appearance, gender) = clip_trees.get(root).ok().map_or_else(
@@ -311,84 +325,44 @@ pub(super) fn paperdoll(
         if let Some(clip) = &copy.idle_clip {
             pose_sitter(clip, 0.0, copy.rest.as_ref(), &copy.bones, &mut locals);
         }
-        return;
-    }
-    if let Some(clip) = &copy.idle_clip {
+    } else if let Some(clip) = &copy.idle_clip {
         let dt = real_time.as_deref().map_or(0.0, Time::delta_secs);
         if clip.length > 0.0 {
             copy.idle_time = (copy.idle_time + dt) % clip.length;
         }
         pose_sitter(clip, copy.idle_time, copy.rest.as_ref(), &copy.bones, &mut locals);
     }
-    // The camera in front of the figure, looking at the middle of its height; the figure's turn (the constructor's 30
-    // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.
-    let pose = Pose {
-        pitch: 0.0,
-        rotation: stage.orientation.yaw(),
-        distance: 0.0,
-        z: 0.0,
-        x: 0.0,
-        light: Pose::DEFAULT.light,
-        expression: 0.0,
-        tint: 1,
-    };
-    let Some(rig) = rig.as_deref() else { return };
-    let Some(a) = aim(copy.entity, &pose, rig, &children, &named, &transforms) else {
-        if !copy.aimed {
-            debug!("paperdoll: no head to aim at yet");
-        }
+    if copy.aimed {
         return;
-    };
-    let origin = transforms
-        .get(copy.entity)
-        .map_or(Vec3::ZERO, GlobalTransform::translation);
+    }
+    copy.aimed = true;
     let who = entity.and_then(|e| kinds.get(e).ok());
-    let gender = paragon_core::world::creature::appearance::gender(creature);
     let appearance = model.map_or(0, |m| m.appearance);
-    // The height the member's appearance keeps (core's `appearance::height`: what its sizing stored); a member never
-    // sized reads its row's at its gender.
-    let stored = creature.and_then(|c| c.appearance_height);
-    let apr_height = stored.unwrap_or_else(|| {
-        paragon_core::world::area::height_from_apr_base(
-            |column| {
-                install
-                    .0
-                    .table_number("apr_base.gda", appearance, column)
-                    .ok()
-                    .map(|h| h as f32)
-            },
-            gender,
-        )
+    let apr_height = creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+        let data = paragon_data::install_data::InstallData::new(&install.0, None);
+        let gender = paragon_core::world::creature::appearance::gender(creature);
+        paragon_core::world::area::apr_base_height(&data, appearance, gender)
     });
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
-    let framing = framing(apr_height, shale, appearance == TYPE_E);
-    // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the
-    // camera is `distance` back from it along the look, which points down `PITCH_DEGREES` from the figure's front.
-    let centre = origin + a.up * (framing.half + framing.offset);
-    let back = a.direction * PITCH_DEGREES.to_radians().cos() - a.up * PITCH_DEGREES.to_radians().sin();
+    let race = install.0.worksheet_cell(2, appearance, "ModelRace").ok();
+    let bounds = bodies.of(root).map(|body| &body.bounds);
+    let aspect = made.size.0 as f32 / made.size.1 as f32;
+    let framing = framing(
+        apr_height,
+        shale,
+        appearance == TYPE_E,
+        bounds,
+        race.as_ref().and_then(|r| r.text()),
+        aspect,
+    );
+    info!("paperdoll: {framing:?}");
+    let centre = crate::coords::to_bevy(SCENE) + Vec3::Y * (framing.half + framing.offset);
+    let back = Quat::from_rotation_x(-PITCH_DEGREES.to_radians()) * Vec3::NEG_Z;
     let place = centre + back * framing.distance;
-    if !copy.aimed {
-        copy.aimed = true;
-        info!("paperdoll: camera at {place:?} on {centre:?}, {framing:?}");
+    if let Ok(mut t) = rigs.get_mut(made.camera) {
+        *t = Transform::from_translation(place).looking_at(centre, Vec3::Y);
     }
-    let camera_transform = Transform::from_translation(place).looking_at(centre, a.up);
-    if let Ok(mut t) = rigs.get_mut(made.camera)
-        && *t != camera_transform
-    {
-        *t = camera_transform;
-    }
-    let light_transform = Transform::from_translation(centre + a.direction * 2.0 + a.up).looking_at(centre, a.up);
-    if let Ok(mut t) = rigs.get_mut(made.light)
-        && *t != light_transform
-    {
-        *t = light_transform;
-    }
-    if copy.lit != Some(a.lights) {
-        copy.lit = Some(a.lights);
-        for handle in &copy.materials {
-            if let Some(mut material) = characters.get_mut(handle) {
-                light(&mut material.params, &a.lights);
-            }
-        }
+    if let Ok(mut t) = rigs.get_mut(made.light) {
+        *t = Transform::from_translation(centre + Vec3::NEG_Z * 2.0 + Vec3::Y).looking_at(centre, Vec3::Y);
     }
 }
