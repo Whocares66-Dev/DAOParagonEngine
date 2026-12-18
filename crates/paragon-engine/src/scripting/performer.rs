@@ -2,7 +2,6 @@
 //! fetched and stepped, the weapon drawn and sheathed, the overlays, the deathblow, the idle twitches, the
 //! stance's pause and move, the level of detail bands, and the model's places given back to the script world.
 
-use crate::creature::clipset::ClipSet;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
@@ -195,31 +194,6 @@ impl Performer {
     #[cfg(test)]
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
-    }
-
-    /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill
-    /// the movement controller sets off (movement/walk.rs: a run's start clip, else the cycle), as the engine's anim
-    /// controller does when its motion begins (`MovementAnimController::UpdateMotion` 0x00A6BD80, `EnterStart`
-    /// 0x00A6AE30), whatever the command.
-    pub(super) fn begin_move(
-        &self,
-        walker: &crate::world::level::Walker,
-        player: &mut AnimationPlayer,
-        transitions: &mut ClipSet,
-        rows: &mut paragon_core::animation::playing::PlayingRows,
-    ) {
-        if walker.motion != paragon_core::ai::movement::Motion::Moving {
-            return;
-        }
-        if let Some((cycle, rate)) = self.cycle(walker.running)
-            && transitions.main() != Some(cycle)
-            && walker.anim.held().is_none()
-        {
-            transitions
-                .play_movement(rows, player, cycle, MOVE_BLEND)
-                .repeat()
-                .set_speed(rate);
-        }
     }
 
     /// Whether it fights (its combat trees and the movement controller's combat flag, +0xF9): no transition clips.

@@ -179,8 +179,6 @@ pub trait CommandHost<N> {
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
-    /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
-    fn begin_move(&mut self, world: &mut World);
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, as a
     /// walk's first run calls it with its int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing,
     /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the

@@ -135,7 +135,6 @@ impl CommandHost<()> for Bare {
     fn views(&self, _: &World, _: u32, _: u32) -> bool {
         true
     }
-    fn begin_move(&mut self, _: &mut World) {}
     fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32) {
         self.weapon_modes.push(mode);
     }

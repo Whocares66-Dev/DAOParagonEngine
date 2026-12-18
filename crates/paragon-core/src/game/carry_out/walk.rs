@@ -229,6 +229,8 @@ impl Walk {
             // band still refers to the requested target, even when it lay inside a wall.
             let search = w.search.as_ref().expect("RequestPath returned waypoints");
             w.driven = false;
+            // At 0x007A93D0 SetMoving changes state only. The movement update starts the
+            // cycle if the path survives its first step, otherwise the current pose stays.
             w.set_moving(runs(flag, fighting, search.start(), search.goal(), &points));
         }
         w.next = if growing {
@@ -422,9 +424,6 @@ pub(super) fn step_search<N>(
         Walk::nothing_to_walk(host);
     } else {
         walk.set_walking(cx, host, points, false);
-        if starts || search.kind == Search::Repath {
-            host.begin_move(cx.game.world);
-        }
     }
     Walked::GoingOn
 }
@@ -447,9 +446,6 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
             if points.len() > 1 {
                 let starting = host.parts().1.path.len() < 2;
                 walk.set_walking(cx, host, points, !starting);
-                if starting {
-                    host.begin_move(cx.game.world);
-                }
             }
             None
         }
