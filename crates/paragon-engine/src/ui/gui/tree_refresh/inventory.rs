@@ -16,6 +16,8 @@ use std::sync::LazyLock;
 pub(super) struct InventoryCache {
     last_container: Option<u32>,
     talks_generation: u64,
+    backpack_ids: Vec<u32>,
+    plot_ids: Vec<u32>,
     backpack: Option<u64>,
     plot: Option<u64>,
     store: Option<(u32, u64)>,
@@ -130,20 +132,23 @@ pub(super) fn refresh(
     };
 
     // Party.BackpackSize and BackpackMaxSize (0x0063AEA8, 0x0063AF2B) exclude the plot and copper locations.
-    tree.backpack = (
-        w.backpack_entries(w.party()),
-        usize::try_from(w.max_slots(w.party())).unwrap_or(0),
-    );
     let inventory_up = tree.container.is_some() || tree.full_screens.base() == Screen::Inventory;
+    let show_pack = inventory_up || tree.full_screens.base() == Screen::Store;
+    let slots = if show_pack && !fake {
+        w.party_inventory_lists(&mut cache.backpack_ids, inventory_up.then_some(&mut cache.plot_ids))
+    } else {
+        w.backpack_entries(w.party())
+    };
+    tree.backpack = (slots, usize::try_from(w.max_slots(w.party())).unwrap_or(0));
     if fake {
         cache.backpack = None;
         if tree.backpack_items != *FAKE_BACKPACK {
             tree.backpack_items.clone_from(&FAKE_BACKPACK);
         }
-    } else if inventory_up || tree.full_screens.base() == Screen::Store {
+    } else if show_pack {
         cache.backpack = Some(refresh_cached(
             &mut tree.backpack_items,
-            &w.party_backpack(),
+            &cache.backpack_ids,
             tree.category,
             tree.sort,
             cache.backpack,
@@ -157,7 +162,7 @@ pub(super) fn refresh(
         let sort = paragon_core::gui::panels::item_order::SORT_BY_TYPE;
         cache.plot = Some(refresh_cached(
             &mut tree.plot_items,
-            &w.party_plot_items(),
+            &cache.plot_ids,
             item_list::ALL_ITEMS_KEY,
             sort,
             cache.plot,
@@ -427,6 +432,7 @@ fn cached_lists_follow_items_sort_screens_and_store_identity() {
     tree.backpack_items[0].name.clear();
     tree.plot_items[0].name.clear();
     update(&mut tree, &w, false);
+    assert_eq!(tree.backpack.0, 2);
     assert!(tree.backpack_items[0].name.is_empty() && tree.plot_items[0].name.is_empty());
     w.item_mut(b).unwrap().stack = 3;
     update(&mut tree, &w, false);

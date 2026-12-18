@@ -281,6 +281,16 @@ fn count_ingredients_message_counts_every_ingredient_and_clears_have_all_only_be
     handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     let all: Vec<bool> = r.iter().map(RecipeView::have_all).collect();
     assert_eq!(all, [true, false, false, true]);
+
+    // The same ingredient appears in three recipes. A plot copy cannot add to its available stack.
+    let [first, second, _] = *world.backpack(world.party()) else {
+        unreachable!()
+    };
+    world.item_mut(first).unwrap().stack = 4;
+    world.item_mut(second).unwrap().plot = true;
+    let tables = crate::test_support::TableRows::default().int(crate::tables::bitm_base::ID, "StackSize", 1, 99);
+    handle_message_count_ingredients_message(&world, &tables, &mut r);
+    assert_eq!(haves(&r), vec![vec![4], vec![4], vec![4, 1], vec![]]);
 }
 
 /// Each call counts afresh: after the backpack changes, a second call gives the new counts and HaveAllIngredients

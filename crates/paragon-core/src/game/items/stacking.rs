@@ -33,6 +33,12 @@ pub(crate) struct ItemRecords<'a> {
     pub(crate) data: &'a dyn Data,
 }
 
+impl super::ItemData {
+    pub(crate) fn stackable(&self, tables: &dyn Data) -> bool {
+        !self.made && bitm_base::stack_size(tables, self.base_item) > 1
+    }
+}
+
 impl ItemRecords<'_> {
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
@@ -43,7 +49,7 @@ impl ItemRecords<'_> {
 
     /// Whether an item stacks (`IsStackable` 0x00753C60): not the engine's made ammunition, and its StackSize above 1.
     pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.world.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
+        self.world.item(item).is_some_and(|i| i.stackable(self.data))
     }
 
     /// Whether `arriving` may go onto `stack` (`CCItem::CanStack` 0x00755CB0, `this` the arriving item): both stack,

@@ -2,7 +2,7 @@
 
 use super::InventoryList;
 use crate::game::items::list_item_location::Holdings;
-use crate::game::items::{OPTION_BACKPACK, OPTION_EQUIPPED, WEAPON_SLOTS, active_set, stacking};
+use crate::game::items::{OPTION_BACKPACK, OPTION_EQUIPPED, WEAPON_SLOTS, active_set};
 use crate::game::party::stored_items::StoredItem;
 use crate::world::World;
 use crate::world::game::Data;
@@ -10,11 +10,11 @@ use crate::world::state::object::ObjectType;
 
 /// An item's count where items are counted: its stack for one that stacks, else 1.
 pub(crate) fn count_of(world: &World, tables: &dyn Data, item: u32) -> i32 {
-    if stacking::stacks(world, tables, item) {
-        world.item(item).map_or(0, |i| i.stack)
-    } else {
-        1
-    }
+    // A single item counts as one regardless of its base row.
+    world
+        .item(item)
+        .filter(|i| i.stack != 1 && i.stackable(tables))
+        .map_or(1, |i| i.stack)
 }
 
 /// What can hold items (the exe's item possessor, 0x005D5C20: a creature, a placeable, the

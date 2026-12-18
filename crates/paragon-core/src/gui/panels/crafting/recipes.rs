@@ -133,8 +133,13 @@ pub fn recipe_types(data: Option<&dyn Data>, recipes: &[RecipeView]) -> std::col
 /// always holds its backpack: the craft reads it unchecked (0x0073FF6C). The return value is read by neither caller
 /// (0x00727B9E, 0x0072651D).
 pub fn handle_message_count_ingredients_message(world: &World, data: &dyn Data, recipes: &mut [RecipeView]) {
-    for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
-        i.have = crate::game::crafting::backpack_count(world, data, &i.tag);
+    let mut ingredients = recipes.iter_mut().flat_map(|r| &mut r.ingredients).peekable();
+    if ingredients.peek().is_none() {
+        return;
+    }
+    let counts = crate::game::crafting::backpack_counts(world, data);
+    for ingredient in ingredients {
+        ingredient.have = counts.get(ingredient.tag.as_str()).copied().unwrap_or(0);
     }
 }
 

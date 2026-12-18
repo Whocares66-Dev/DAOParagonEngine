@@ -140,12 +140,41 @@ impl World {
         self.inventory_list(self.party(), InventoryList::PlotItems).collect()
     }
 
+    /// Fill both party lists in inventory order and count occupied slots in one walk.
+    /// The store only needs the backpack.
+    pub fn party_inventory_lists(&self, backpack: &mut Vec<u32>, mut plot: Option<&mut Vec<u32>>) -> usize {
+        backpack.clear();
+        if let Some(ids) = &mut plot {
+            ids.clear();
+        }
+        let mut slots = 0;
+        for (id, data) in self.inventory_items(self.party()) {
+            match InventoryList::of(data) {
+                InventoryList::Backpack => {
+                    backpack.push(id);
+                    slots += usize::from(data.takes_backpack_slot());
+                }
+                InventoryList::PlotItems => {
+                    if let Some(ids) = &mut plot {
+                        ids.push(id);
+                    }
+                }
+                InventoryList::Money => {}
+            }
+        }
+        slots
+    }
+
+    fn inventory_items(&self, owner: u32) -> impl Iterator<Item = (u32, &ItemData)> {
+        self.backpack(owner)
+            .iter()
+            .filter_map(move |&id| Some((id, self.item(id)?)))
+    }
+
     /// One location in inventory order, with the item data used to identify its location.
     pub(crate) fn inventory_entries(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = (u32, &ItemData)> {
-        self.backpack(owner).iter().filter_map(move |&id| {
-            let data = self.item(id)?;
-            (InventoryList::of(data) == list).then_some((id, data))
-        })
+        self.inventory_items(owner)
+            .filter(move |&(_, data)| InventoryList::of(data) == list)
     }
 
     /// The item IDs in one location, in inventory order.

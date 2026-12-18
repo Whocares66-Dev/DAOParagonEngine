@@ -30,9 +30,11 @@
 //! ([`backpack_count`](crate::game::crafting::backpack_count)), `ItemLocation::FindByTag` 0x007613A0.
 
 use crate::game::Game;
+use crate::game::items::inventory::{InventoryList, count_of};
 use crate::tables::crafting_recipes;
 use crate::world::World;
 use crate::world::game::Data;
+use std::collections::HashMap;
 
 #[cfg(test)]
 mod contract_tests;
@@ -125,21 +127,29 @@ pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     made
 }
 
-/// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it
-/// stacks, else 1 each; the tag compared exactly, case included (0x00761657).
-pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
+/// The backpack in consumption order. Plot items and copper live in separate locations.
+fn backpack_items(world: &World) -> impl Iterator<Item = (u32, &str)> {
     world
-        .party_backpack()
-        .into_iter()
-        .filter(|&i| world.get(i).is_some_and(|o| o.tag == tag))
-        .map(|i| {
-            if crate::game::items::stacking::stacks(world, tables, i) {
-                world.item(i).map_or(0, |d| d.stack)
-            } else {
-                1
-            }
-        })
+        .inventory_list(world.party(), InventoryList::Backpack)
+        .filter_map(|id| Some((id, world.get(id)?.tag.as_str())))
+}
+
+/// `ItemLocation::CountByTag` (0x007615F0) compares the exact tag including case (0x00761657).
+pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
+    backpack_items(world)
+        .filter(|&(_, name)| name == tag)
+        .map(|(id, _)| count_of(world, tables, id))
         .fold(0, i32::wrapping_add)
+}
+
+/// A single count for the crafting panel's whole recipe list, valid for this refresh only.
+pub(crate) fn backpack_counts<'a>(world: &'a World, tables: &dyn Data) -> HashMap<&'a str, i32> {
+    let mut counts = HashMap::new();
+    for (id, tag) in backpack_items(world) {
+        let total = counts.entry(tag).or_insert(0i32);
+        *total = total.wrapping_add(count_of(world, tables, id));
+    }
+    counts
 }
 
 /// One recipe made from the party's backpack (`Inventory::CraftRecipe` 0x0073FE00). False where nothing was made: a
@@ -177,12 +187,7 @@ fn craft_recipe(game: &mut Game<'_>, id: i32) -> bool {
 fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
     let mut left = count;
     while left > 0 {
-        let Some(item) = game
-            .world
-            .party_backpack()
-            .into_iter()
-            .find(|&i| game.world.get(i).is_some_and(|o| o.tag == tag))
-        else {
+        let Some((item, _)) = backpack_items(game.world).find(|&(_, name)| name == tag) else {
             break;
         };
         let n = if crate::game::items::stacking::stacks(game.world, game.tables, item) {

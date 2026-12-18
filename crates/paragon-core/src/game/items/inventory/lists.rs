@@ -133,13 +133,16 @@ impl<'a> ListItemLocation<'a> {
     }
 }
 
-/// An Inventory keeps plot items and copper apart (+0x18, +0x28).
-/// Improvement over the exe. Inventory::Add (0x00740950) consumes recipes
-/// immediately, so buying or looting one never needs a free slot.
+impl ItemData {
+    /// Improvement over the exe. Inventory::Add (0x00740950) consumes recipes
+    /// immediately, so buying or looting one never needs a free slot.
+    pub(crate) fn takes_backpack_slot(&self) -> bool {
+        InventoryList::of(self) == InventoryList::Backpack && self.base_item != BASE_ITEM_RECIPE
+    }
+}
+
 pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
-    world
-        .item(item)
-        .is_some_and(|i| !i.plot && !matches!(i.base_item, COPPER | BASE_ITEM_RECIPE))
+    world.item(item).is_some_and(ItemData::takes_backpack_slot)
 }
 
 /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,
