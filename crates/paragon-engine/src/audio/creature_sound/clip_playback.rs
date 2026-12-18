@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+
 use bevy::animation::graph::AnimationGraph;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -132,7 +134,9 @@ pub(super) fn clip_sounds(
     let data = InstallData::new(&install.0, None);
     let controlled = inputs.party.as_deref().map(controlled);
     // The layout's sound bytes, of the world's grid of the area shown.
-    let grid = crate::movement::walk::grid_for_area_opt(inputs.area_grids.as_deref(), inputs.shown.as_deref());
+    let grid = LazyCell::new(|| {
+        crate::movement::walk::grid_for_area_opt(inputs.area_grids.as_deref(), inputs.shown.as_deref())
+    });
     for ev in events.read() {
         let Ok((g, draws, name, centre)) = inputs.drawings.get(ev.entity) else {
             continue;
@@ -206,8 +210,10 @@ pub(super) fn clip_sounds(
         {
             continue;
         }
-        let world_g = crate::transforms::world_transform(&inputs.transforms, ev.entity).unwrap_or(*g);
-        let ground = game_at(&world_g);
+        let ground = LazyCell::new(|| {
+            let world_g = crate::transforms::world_transform(&inputs.transforms, ev.entity).unwrap_or(*g);
+            game_at(&world_g)
+        });
         // A spider's foot downs each take a new instance on the body's emitter, not a foot's slot (0x006B6445).
         let new_step = ev.id == 14 && sound_tables::steps_take_new_instances(&m);
         // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose
@@ -221,7 +227,7 @@ pub(super) fn clip_sounds(
         let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
         let left = || !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
-        let surface = sound_tables::surface_of(surface_byte(grid, ground));
+        let surface = || sound_tables::surface_of(surface_byte(*grid, *ground));
         let gait = movement_state.map_or(0.0, |state| state.gait);
         let stealthed = creature.concealment.stealth_mode != 0;
         // All events on a new drawing share one record until the chain flushes before StopAllSounds.
@@ -229,22 +235,7 @@ pub(super) fn clip_sounds(
             Ok(state) => state.into_inner(),
             Err(_) => pending.entry(ev.entity).or_default(),
         };
-        // The emitter the event's sound plays on: reuse what `update_sound_emitters` placed this frame for an active
-        // emitter, or compute lazily for a creature that was silent before this clip event.
         let on_weapon = plays_on_weapon_emitter(ev.id);
-        let (body, weapon) = *state.places.get_or_insert_with(|| {
-            compute_emitter_places(
-                ev.entity,
-                ground,
-                Some(model),
-                Some(creature),
-                placed || is_picker_clone,
-                &data,
-                &inputs.weapons,
-                &inputs.models,
-            )
-        });
-        let at = if on_weapon { weapon } else { body };
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
         // A movement slot's instance keeps the preset its body emitter gave it (+0x870's, 0x005B76B0).
@@ -256,9 +247,24 @@ pub(super) fn clip_sounds(
                     mixer.stop_event(old, false);
                 }
                 let Some(p) = path else {
-                    debug!("sound: {what} of {object} has no event (surface {surface}, {m:?})");
+                    debug!("sound: {what} of {object} has no event ({m:?})");
                     return None;
                 };
+                // The emitter the event's sound plays on: reuse what `update_sound_emitters` placed this frame for an active
+                // emitter, or compute lazily for a creature that was silent before this clip event.
+                let (body, weapon) = *state.places.get_or_insert_with(|| {
+                    compute_emitter_places(
+                        ev.entity,
+                        *ground,
+                        Some(model),
+                        Some(creature),
+                        placed || is_picker_clone,
+                        &data,
+                        &inputs.weapons,
+                        &inputs.models,
+                    )
+                });
+                let at = if on_weapon { weapon } else { body };
                 // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
                 // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
                 // block's flag 8) only have their occlusion test refused.
@@ -317,7 +323,7 @@ pub(super) fn clip_sounds(
                 if !new_step && !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
                     continue;
                 }
-                let path = sound_tables::footstep(&data, &m, surface, &ev.text);
+                let path = sound_tables::footstep(&data, &m, surface(), &ev.text);
                 if new_step {
                     // The spider's step (0x006B64F2..0x006B65CF): a new instance the body's emitter holds, nothing
                     // keeps it, no foot is stamped; it too is started with the gait's `walk/run`.
@@ -355,7 +361,7 @@ pub(super) fn clip_sounds(
                 }
             }
             18 => {
-                for (path, what) in sound_tables::bodyfall(&data, &m, surface)
+                for (path, what) in sound_tables::bodyfall(&data, &m, surface())
                     .into_iter()
                     .zip(["bodyfall", "bodyfall foley"])
                 {
