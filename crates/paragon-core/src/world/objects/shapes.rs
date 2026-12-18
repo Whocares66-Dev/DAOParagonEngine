@@ -239,15 +239,9 @@ pub(crate) fn filter_or_get_objects_in_shape(
 /// rebuild left: the creatures in a room, alive and active then); a stealthed one is kept only within its
 /// [`STEALTH_RADIUS`] of the creator (0x00671C30). Each
 /// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
-/// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
-/// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
-/// it, the seed's own distance standing in for the latter; a seed that took an earlier seed's distance to a candidate
-/// keeps 0 for it). The score is enemies less allies; a cluster with at
-/// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
-/// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
-/// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
-/// the orientation the zero vector of the location as made, in the creator's area; the default (area none) where there is none, or when the best was seeded by
-/// the first candidate (`cmp [best],0; jle` 0x00672043).
+/// of the seed and the earlier hostile members that constrain the search. The score is enemies less allies.
+/// Ties go to the later seed. Each qualifying group draws once for the chance of refusing the shot due to allies.
+/// The chosen position is the mean of its enemies, with the default orientation.
 pub(crate) fn cluster_center(
     world: &mut World,
     tables: &dyn Data,
@@ -271,97 +265,70 @@ pub(crate) fn cluster_center(
     let (area, at) = (me_place.area, me_place.position);
     let range = perception.range();
     let radius = ability_radius(tables, ability);
-    // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
-    // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
-    // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
+    // The tree contains creatures alive and active at rebuild. Skip those killed
+    // since then (slot 0x1D0) and stealthed ones beyond their StealthRadius.
     // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
     let query = tables
         .rooms_seen(world, creator)
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    let found: Vec<(u32, Vec3, bool, bool)> = creature_tree::creatures_near(world, area, query, at, range)
+    let found: Vec<_> = creature_tree::creatures_near(world, area, query, at, range)
         .into_iter()
-        .filter_map(|id| world.get(id).zip(world.place(id)).map(|(_, place)| (id, place)))
-        .filter(|&(id, place)| {
-            world.creature(id).is_none_or(|c| c.concealment.stealth_mode == 0)
-                || at.distance(place.position) <= STEALTH_RADIUS
-        })
-        .map(|(id, place)| {
-            let hostile = combat::hostile_to(world, creator, id);
-            (id, place.position, hostile, world.creature_dead(id))
+        .filter_map(|id| {
+            let position = world.place(id)?.position;
+            if world.creature_dead(id)
+                || (world.creature(id).is_some_and(|c| c.concealment.stealth_mode != 0)
+                    && at.distance(position) > STEALTH_RADIUS)
+            {
+                return None;
+            }
+            Some((position, combat::hostile_to(world, creator, id)))
         })
         .collect();
-    let n = found.len();
-    // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
-    let mut seen = vec![vec![0.0f32; n]; n];
-    let mut best: Option<(usize, i32, Vec<usize>, Vec<bool>)> = None;
-    for (seed, s) in found.iter().enumerate() {
-        if !s.2 || s.3 {
+
+    // Improvement over the exe. Index zero is a valid winning seed (0x00672043).
+    // Sum enemies directly: vanilla writes ally flags by candidate index (0x00671FC8)
+    // but reads them by compacted member index (0x00672085), so it can aim outside the group.
+    let mut best = none;
+    let mut best_score = -1;
+    let mut earlier: Vec<Vec3> = Vec::new();
+    for (seed, &(origin, hostile)) in found.iter().enumerate() {
+        if !hostile {
             continue;
         }
-        let mut members: Vec<usize> = Vec::new();
-        // The cluster's ally flags (its ByteArray, +0x10), set by candidate index (0x00671FC8).
-        let mut ally = vec![false; n];
-        let mut allies = 0;
-        for (j, c) in found.iter().enumerate() {
-            if j != seed && c.3 {
-                continue;
-            }
-            // An earlier seed's nonzero distance to this one is taken as it is and not written again here
-            // (0x00671E27 jumps past the store at 0x00671E8B), so this seed's own entry for it stays 0.
-            let d = match j {
-                j if j == seed => 0.0,
-                j if j < seed && seen[j][seed] != 0.0 => seen[j][seed],
-                j => {
-                    let d = s.1.distance(c.1);
-                    seen[seed][j] = d;
-                    d
-                }
-            };
-            // Out when the radius is below it, or either is NaN (`TEST AH,0x1` at 0x00671E95).
+        earlier.clear();
+        let (mut enemies, mut allies) = (0i32, 0i32);
+        let mut sum = Vec3::ZERO;
+        for (j, &(position, enemy)) in found.iter().enumerate() {
+            let d = if seed == j { 0.0 } else { origin.distance(position) };
             if d.is_nan() || radius.is_nan() || d > radius {
                 continue;
             }
-            if d > 0.0
-                && members.iter().any(|&m| {
-                    let held = if seed < m { s.1.distance(found[m].1) } else { seen[m][j] };
-                    held > radius
-                })
-            {
+            // Only earlier hostile members can rule out a candidate (0x00671EAD).
+            // Allies have no distance row, and later members retest their already
+            // accepted distance to this seed. No pairwise distance table is needed.
+            if d > 0.0 && earlier.iter().any(|&member| member.distance(position) > radius) {
                 continue;
             }
-            members.push(j);
-            if !c.2 {
+            if enemy {
+                if j < seed {
+                    earlier.push(position);
+                }
+                enemies += 1;
+                sum += position;
+            } else {
                 allies += 1;
-                ally[j] = true;
             }
         }
-        let enemies = members.len() as i32 - allies;
         let score = enemies - allies;
-        if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
-            // `IMUL` (0x0067200B): the product wraps.
-            if world.random_below(100) < allies.wrapping_mul(ally_fail) {
-                continue;
-            }
-            best = Some((seed, score, members, ally));
-        }
-    }
-    match best {
-        Some((seed, _, members, ally)) if seed > 0 => {
-            // The sum takes the member in slot k where the flag at index k is clear (0x00672085 reads the flags by
-            // slot, though they were set by candidate index), and is divided by the enemies' count (0x006720C2).
-            let sum = members
-                .iter()
-                .enumerate()
-                .filter(|&(k, _)| !ally[k])
-                .map(|(_, &m)| found[m].1)
-                .fold(Vec3::ZERO, |s, p| s + p);
-            let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
-            Location {
+        if enemies >= size && score >= best_score && world.random_below(100) >= allies.wrapping_mul(ally_fail) {
+            best_score = score;
+            let n = enemies as f32;
+            best = Location {
                 area,
                 position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
                 ..none
-            }
+            };
         }
-        _ => none,
     }
+    best
 }

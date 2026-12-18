@@ -21,6 +21,75 @@ const AREAS: crate::test_support::Tables = crate::test_support::Tables {
     ..crate::test_support::Tables::NONE
 };
 
+/// Crowd Control preset row 4 targets two enemies with Mass Paralysis.
+/// rules_core checks for a creature within five metres of the proposed centre.
+#[test]
+fn mass_paralysis_targets_the_enemies_even_with_an_ally_between_them() {
+    use super::{int, object, run_with};
+    use crate::scripting::commands::names::GET_NEAREST_OBJECT_TO_LOCATION;
+    use crate::test_support::call;
+
+    const MASS_PARALYSIS: i32 = 11110;
+    let tables = crate::test_support::TableRows::default()
+        .int(1, "AOE_Idx", MASS_PARALYSIS, 0)
+        .int(1, "AOE_Type", MASS_PARALYSIS, 1)
+        .float(1, "AOE_Param1", MASS_PARALYSIS, 8.0);
+    let places = [
+        (Vec3::new(18.0, 0.0, 0.0), 1),
+        (Vec3::new(19.0, 1.0, 0.0), 0),
+        (Vec3::new(20.0, 0.0, 0.0), 1),
+        (Vec3::new(50.0, 0.0, 0.0), 1),
+    ];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let result = run_with(
+        &mut world,
+        Some(&tables),
+        me,
+        vec![
+            int(0),
+            int(0),
+            int(2),
+            int(MASS_PARALYSIS),
+            object(me),
+            Op::Action {
+                command: GET_CLUSTER_CENTER,
+                args: 5,
+            },
+        ],
+    );
+    let at = location_of(&result[0]);
+    assert_eq!(at.area, area);
+    let nearest = call(
+        &mut world,
+        me,
+        GET_NEAREST_OBJECT_TO_LOCATION,
+        &[result[0].clone(), Value::Int(ObjectType::Creature.bit()), Value::Int(1)],
+    );
+    let [Value::Array(_, ids)] = &nearest[..] else {
+        panic!("{nearest:?}")
+    };
+    let Some(Value::Object(id)) = ids.get(0) else {
+        panic!("{ids:?}")
+    };
+    let distance = at.position.distance(world.place(id).unwrap().position);
+    assert!(distance <= 5.0, "target {:?} misses by {distance} m", at.position);
+    assert_eq!(at.position, Vec3::new(19.0, 0.0, 0.0));
+}
+
+/// The first leaf can be a hostile even when the caster is in the tree.
+/// Only that hostile is within the clustering radius of both other enemies.
+#[test]
+fn the_first_creature_can_seed_the_best_cluster() {
+    let places = [
+        (Vec3::new(-4.0, 0.0, 0.0), 1),
+        (Vec3::new(6.0, 4.0, 0.0), 1),
+        (Vec3::new(5.0, -13.0, 0.0), 1),
+    ];
+    let (mut world, area, me, _) = cluster_world(&places, true);
+    let l = cluster_with(&mut world, &aoe(0, 1, 8.0, 0.0), me, 2, 0);
+    assert_eq!((l.area, l.position), (area, Vec3::new(7.0 / 3.0, -3.0, 0.0)));
+}
+
 #[test]
 fn the_cluster_of_enemies_an_area_takes() {
     let places = [
@@ -31,11 +100,9 @@ fn the_cluster_of_enemies_an_area_takes() {
     ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let cluster = |world: &mut World, size, fail| cluster_with(world, &AREAS, me, size, fail);
-    // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
-    // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
-    // index 3, so its three slots are all summed (0x00672085) and divided by its two enemies (0x006720C2).
+    // The ally counts toward the refusal chance but contributes no position.
     let l = cluster(&mut world, 2, 0);
-    assert_eq!((l.area, l.position), (area, Vec3::new(15.75, 0.5, 0.0)));
+    assert_eq!((l.area, l.position), (area, Vec3::new(10.5, 0.0, 0.0)));
     // Three enemies wanted: none.
     assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
     // An ally with a fail chance of 100: always refused.
@@ -377,10 +444,9 @@ fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     assert!(!found((1 << 30) - 1));
 }
 
-/// No best cluster, or a best seeded by the first candidate the walk met (`JLE` at 0x00672048), gives the default
-/// location.
+/// A valid winning seed is kept even when the creator is absent from the tree.
 #[test]
-fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
+fn only_a_missing_cluster_gives_the_default() {
     // E1 alone (score 1), then E2 with an ally (score 0): E1's is best.
     let places = [
         (Vec3::new(5.0, 5.0, 0.0), 1),
@@ -393,15 +459,14 @@ fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
     // Two enemies wanted: none.
     assert_no_cluster(cluster_with(&mut world, &AREAS, me, 2, 0));
     // The creator in no room is not in the tree, so E1 is the first candidate met.
-    let (mut world, _, me, _) = cluster_world(&places, false);
-    assert_no_cluster(cluster_with(&mut world, &AREAS, me, 1, 0));
+    let (mut world, area, me, _) = cluster_world(&places, false);
+    let l = cluster_with(&mut world, &AREAS, me, 1, 0);
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
 }
 
-/// The centre sums the best cluster's members by slot, leaving out the slot whose index is an ally member's candidate
-/// index (the flags set at 0x00671FC8, read at 0x00672085), and divides by its enemies (0x006720C2): E1, the ally A and
-/// E2 (candidates 1 to 3) sum slots 0 and 1, E1 and A, over 2.
+/// Skipping the caster shifts the ally's member index. The enemies still set the centre.
 #[test]
-fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies() {
+fn an_ally_between_enemies_does_not_replace_an_enemy_in_the_average() {
     let places = [
         (Vec3::new(5.0, 5.0, 0.0), 1),
         (Vec3::new(5.5, 5.5, 0.0), 0),
@@ -409,7 +474,7 @@ fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies()
     ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &AREAS, me, 2, 0);
-    assert_eq!((l.area, l.position), (area, Vec3::new(5.25, 5.25, 0.0)));
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.5, 5.5, 0.0)));
 }
 
 /// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail
