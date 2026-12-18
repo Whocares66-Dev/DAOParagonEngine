@@ -145,14 +145,12 @@ fn sync_scaled_render_target(
 
     if state.last_logged != Some((eff, win_phys)) {
         state.last_logged = Some((eff, win_phys));
-        if scaled {
-            info!(
-                "render scale: rendering at {}x{} for {}x{} window (selected {}x{})",
-                eff.x, eff.y, win_phys.x, win_phys.y, resolution.selected.x, resolution.selected.y
-            );
-        } else if state.image.is_some() {
-            info!("render scale: native {}x{}", win_phys.x, win_phys.y);
-        }
+        info!(
+            "render scale: rendering at {eff} for {win_phys} window (logical {}, scale {}, selected {})",
+            window.size(),
+            window.scale_factor(),
+            resolution.selected,
+        );
     }
 
     if !scaled {
