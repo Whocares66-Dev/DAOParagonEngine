@@ -175,20 +175,37 @@ pub(super) fn show_subtitle(
 /// given back at once after (0x00692450, DAOLib dev/CAMERA.md; camera/rig.rs). It writes the rig when the cut drives
 /// the camera.
 pub(super) fn drive_camera(
-    cutscenes: Res<Cutscenes>,
+    transforms: bevy::transform::helper::TransformHelper,
+    mut cutscenes: ResMut<Cutscenes>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     driver: Res<crate::camera::CameraDriver>,
     mut game: ResMut<crate::camera::GameCamera>,
 ) {
-    let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
+    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
         return;
     };
+    let Some((eye, turn, fov)) = &mut playing.camera else {
+        return;
+    };
+    // CutscenePlayer::Step (0x007DD4C0) reads the camera model after AttachToObjectNode.
+    // Resolve the attachment before propagation so the rig, lights and listener share the
+    // same world pose. The actor's own track remains local to the attachment.
+    if !playing.links.is_empty()
+        && let Some(id) = playing.camera_id
+        && let Some(at) = playing.cut.actors.iter().position(|a| a.id == id)
+        && let Some(entity) = playing.actors[at].entity
+        && playing.links.contains_key(&entity)
+        && let Some(model) = crate::transforms::world_transform(&transforms, entity)
+    {
+        *eye = crate::coords::to_game(model.translation());
+        *turn = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * model.rotation();
+    }
     if *driver != crate::camera::CameraDriver::Cut {
         return;
     }
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
-    let (eye, turn, fov) = rules::player::get_camera_view((eye.core(), turn.core(), fov), aspect);
+    let (eye, turn, fov) = rules::player::get_camera_view((eye.core(), turn.core(), *fov), aspect);
     game.show(eye, turn, fov);
 }
 

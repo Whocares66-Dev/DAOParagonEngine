@@ -1,6 +1,5 @@
 use super::live;
 use crate::conversation::cutscene::{HEADTRACKING, Headtrack, Playing, has_action};
-use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_formats::cutscene::Kind;
 
@@ -101,12 +100,10 @@ impl Playing {
                 )
             })
             .collect();
-        let camera = self.camera.and_then(|(eye, ..)| {
-            self.actors
-                .iter()
-                .position(|a| a.position.glam() == Some(eye))
-                .map(|i| self.cut.actors[i].name.clone())
-        });
+        let camera = self
+            .camera_id
+            .and_then(|id| self.cut.actors.iter().find(|a| a.id == id))
+            .map(|a| a.name.clone());
         (places, camera)
     }
 }
