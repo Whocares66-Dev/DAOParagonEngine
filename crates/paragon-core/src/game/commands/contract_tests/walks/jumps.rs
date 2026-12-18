@@ -345,6 +345,8 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
     let (mut w, c) = jumping_to_location(there, Vec3::X, None);
     w.activity_mut(c).unwrap().active = true;
     let area = w.place(c).unwrap().area;
+    let ally = creature(&mut w, area, 0, there + Vec3::X);
+    set_health(&mut w, ally, 10.0);
     let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
     w.insert_part(
         aoe,
@@ -357,6 +359,13 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
         },
     );
     step(&mut w, &mut Bare::default(), c, 0.0);
+    let crossings: Vec<_> = w
+        .pending_events()
+        .into_iter()
+        .filter(|(to, queued)| *to == aoe && queued.event.target == ally)
+        .map(|(_, queued)| queued.event.kind)
+        .collect();
+    assert_eq!(crossings, [crate::scripting::event_types::region::ENTER]);
     assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
     assert_eq!(w.place(c).unwrap().position, there);
     assert_eq!(w.place(aoe).unwrap().position, there);

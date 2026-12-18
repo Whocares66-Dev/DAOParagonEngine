@@ -804,3 +804,145 @@ fn an_overlay_draw_with_no_clip_leaves_the_weapons_sheathed() {
         "the weapons still sheathed"
     );
 }
+
+/// A Champion travelling behind the controlled hero brings Rally into range as the party arrives.
+/// Run the installed aura and player scripts through both the first application and the area change.
+#[test]
+fn installed_rally_applies_once_after_party_travel() {
+    check_rally_travel(false);
+}
+
+/// A companion catches up to the Champion hero on the last creature turn before travel.
+#[test]
+fn installed_rally_does_not_follow_a_pending_enter_out_of_the_old_area() {
+    check_rally_travel(true);
+}
+
+fn check_rally_travel(hero_casts: bool) {
+    use crate::scripting::{InstallHost, InstallScripts, ScriptCache, install_data::InstallData, with_world_functions};
+    use paragon_core::game::{combat::HEALTH, party::membership};
+    use paragon_core::scripting::commands::names::{EFFECT_AREA_OF_EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT};
+    use paragon_core::scripting::events::{controlled_exits_area, dispatch};
+    use paragon_core::scripting::machine::{Machine, Op, Script};
+    use paragon_core::scripting::value::Value::{Float, Int, Resource};
+    use paragon_core::world::properties::{PropertyValue, read_property_tables};
+    use paragon_core::world::transition::{Arrival, PartyPlacing, place_party};
+    use std::sync::Arc;
+
+    let Some(install) = install() else { return };
+    let cache = ScriptCache::default();
+    let mut scripts = InstallScripts {
+        install: &install,
+        cache: &cache.0,
+    };
+    let data = InstallData::new(&install, None);
+    let mut world = World::default();
+    world.set_script_host(Arc::new(InstallHost {
+        install: install.clone(),
+        cache: cache.clone(),
+        talks: None,
+    }));
+    read_property_tables(&mut world, &data);
+    let origin = world.add(ObjectType::Area, "origin", "", world.module(), CoreVec3::ZERO);
+    let hero = world.hero();
+    world.put_in_area(hero, origin);
+    let companion = world.add(ObjectType::Creature, "companion", "", origin, CoreVec3::X);
+    membership::set_follower_state(&mut world, companion, membership::ACTIVE);
+    let (champion, ally) = if hero_casts {
+        (hero, companion)
+    } else {
+        (companion, hero)
+    };
+    for member in [hero, companion] {
+        world.store_property(member, HEALTH, PropertyValue::Base, 100.0);
+        world.store_property(member, HEALTH, PropertyValue::Current, 100.0);
+        world.script_state_mut(member).unwrap().script = "player_core".into();
+    }
+
+    // talent_modal.ncs, Rally (3038): permanent EffectAreaOfEffect on its caster.
+    let rally = Arc::new(Script::assemble(
+        "rally",
+        vec![
+            Op::Const(Int(3038)),
+            Op::SelfObject,
+            Op::Const(Float(0.0)),
+            Op::SelfObject,
+            Op::Const(Int(90024)),
+            Op::Const(Resource("talent_aoe_duration.ncs".into())),
+            Op::Const(Int(218)),
+            Op::Action {
+                command: EFFECT_AREA_OF_EFFECT,
+                args: 3,
+            },
+            Op::Const(Int(3)),
+            Op::Action {
+                command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+                args: 6,
+            },
+            Op::Retn,
+        ],
+    ));
+    with_world_functions(&mut world, &install, &cache, None, |functions| {
+        let mut machine = Machine::default();
+        machine.caller = champion;
+        machine.run(&rally, functions).unwrap();
+    });
+    let bonus = |world: &World| {
+        let effects = world
+            .effects(ally)
+            .unwrap()
+            .valid()
+            .filter(|e| e.kind == 1012 && e.ability == 3038 && e.creator == champion)
+            .count();
+        (effects, world.property(ally, 10, PropertyValue::Modifier))
+    };
+    // An out-of-sight companion jumps to the leader after Hold is released.
+    let catch_up = |world: &mut World, scripts: &mut InstallScripts<'_>| {
+        use paragon_core::world::placement::put_with_snap;
+
+        let near = world.place(companion).unwrap().position;
+        put_with_snap(world, &data, companion, near + CoreVec3::X * 20.0);
+        let left = dispatch(world, scripts, &data);
+        assert_eq!(bonus(world), (0, 0.0), "{left:?}");
+        put_with_snap(world, &data, companion, near);
+        with_world_functions(world, &install, &cache, None, |functions| {
+            paragon_core::game::combat::aoe::carry_attached(&mut functions.game, companion);
+        });
+    };
+    let first = dispatch(&mut world, &mut scripts, &data);
+    assert_eq!(bonus(&world), (1, 10.0), "{first:?}");
+    if hero_casts {
+        use paragon_core::scripting::event_types::region::{ABILITY, ENTER};
+
+        catch_up(&mut world, &mut scripts);
+        // Creature commands follow the frame's drain. A list swap removes the hero first,
+        // then the companion, before controlled_exits_area drains this crossing.
+        assert!(world.pending_events().iter().any(|(_, queued)| {
+            queued.event.kind == ENTER
+                && queued.event.creator == hero
+                && queued.event.target == companion
+                && queued.event.data.get(ABILITY) == 3038
+        }));
+    }
+    let exits = controlled_exits_area(&mut world, &mut scripts, &data);
+    assert_eq!(bonus(&world), (0, 0.0), "{exits:?}");
+
+    let destination = world.add(ObjectType::Area, "destination", "", world.module(), CoreVec3::ZERO);
+    let arrival = Arrival {
+        at: CoreVec3::new(20.0, 20.0, 0.0),
+        ahead: CoreVec3::Y,
+        facing: 0.0,
+    };
+    let placed = place_party(
+        &mut world,
+        destination,
+        PartyPlacing::Arrival(arrival, &mut |_, _, p| Some(p)),
+    );
+    assert_eq!(placed, [hero, companion]);
+    let enters = dispatch(&mut world, &mut scripts, &data);
+    assert_eq!(bonus(&world), (1, 10.0), "{enters:?}");
+
+    catch_up(&mut world, &mut scripts);
+    let jumped = dispatch(&mut world, &mut scripts, &data);
+    assert_eq!(bonus(&world), (1, 10.0), "{jumped:?}");
+}

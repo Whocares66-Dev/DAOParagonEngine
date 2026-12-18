@@ -200,9 +200,30 @@ fn destroy_area_of_effect(game: &mut Game<'_>, aoe: u32) {
     game.world.destroy(aoe);
 }
 
+/// Whether the last crossing due for this pair is still an undelivered ENTER.
+fn entering(world: &World, aoe: u32, creature: u32) -> bool {
+    use crate::scripting::event_types::region::REGION;
+    let now = world.world_ms();
+    world
+        .event_queue()
+        .0
+        .iter()
+        .rev()
+        .find(|(to, q, ..)| {
+            *to == aoe
+                && q.at <= now
+                && q.script.is_none()
+                && q.event.plain.is_none()
+                && q.event.target == creature
+                && matches!(q.event.kind, ENTER | EXIT)
+                && q.event.data.get(REGION) == aoe
+        })
+        .is_some_and(|(_, q, ..)| q.event.kind == ENTER)
+}
+
 /// 0x007E5560 (bNow 1): EXIT at once to each creature of the area listed in the area of effect and still inside its
 /// shape, taken off; one listed but outside gets none; in the order of [`creatures_in`].
-fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
+fn exit_listed_inside(game: &mut Game<'_>, aoe: u32, reattaching: bool) {
     let Some((a, centre)) = game
         .world
         .aoe(aoe)
@@ -220,8 +241,17 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
         if !inside {
             continue;
         }
+        // Improvement over the exe (0x007E5D80, 0x007E5670). An immediate EXIT
+        // would overtake a queued ENTER. On reattachment keep the new membership.
+        // On departure queue its EXIT in order, as for a creature walking out.
+        let pending = !a.stationary && entering(game.world, aoe, creature);
+        if pending && reattaching {
+            continue;
+        }
         list_in(game.world, creature, aoe, false);
-        if let Some(e) = region_event(game.world, aoe, false, creature) {
+        if pending {
+            super::regions::queue_region_event(game.world, aoe, false, creature);
+        } else if let Some(e) = region_event(game.world, aoe, false, creature) {
             run_object_event(game, aoe, e, format_args!("area of effect {aoe}: event {EXIT}"));
         }
     }
@@ -269,7 +299,7 @@ pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
 /// The walk grid's cells it counted are given back then (0x007E56BB..0x007E573D, [`give_back_on_walk_grid`]).
 fn remove_from_area(game: &mut Game<'_>, aoe: u32) {
     if game.world.area(aoe).is_some() {
-        exit_listed_inside(game, aoe);
+        exit_listed_inside(game, aoe, false);
     }
     give_back_on_walk_grid(game.world, aoe);
     game.world.remove_area_of_effect_object(aoe);
@@ -347,17 +377,15 @@ pub(crate) fn count_areas_of_effect_on_walk_grid(world: &mut World, area: u32) {
 /// 0x007E6085), not held (`World::update_held`):
 /// - one whose placing at its owner is pending (+0x4C4, `AoeData::linked`) and whose owner is there (0x007E4AF0): put
 ///   in the owner's area at its position (slot 62, 0x007E60D0, which does nothing for an area it is in already), the
-///   flag cleared. Nothing else moves an area of effect with its owner: walking does not (read: the update scans
-///   nothing and the owner's `SetPosition` 0x006B5EF0 reaches only its own crossings), a creature's location set does
-///   ([`carry_attached`](crate::game::combat::aoe::carry_attached));
+///   flag cleared. Walking moves attached effects in `MoveLinkedObjects` (0x006969F0). A location change or
+///   jump also places or refreshes them in [`carry_attached`].
 /// - `CCAreaOfEffectObject::Update` (vfunction88, 0x007E4AF0): its first update runs AOE_HEARTBEAT (74) at once on its
 ///   script (creator +0x4AC, object 0 itself, int 0 its ability; later heartbeats are its scripts' `DelayEvent`); a one
 ///   of duration type 2 (+0x4BC == 2, `EFFECT_DURATION_TYPE_TEMPORARY`) counts its milliseconds (+0x4B8) down by its
 ///   `ObjectTimer` +8, the milliseconds since its own last update (`ObjectTimer::Update` 0x006FA1D0, read after the
 ///   heartbeat), and, when those are as many or more, destroys itself (slot 103, `DestroyObject(0)`) and returns there
 ///   (0x007E4C18-0x007E4C3A), before its effects holder (+0x70 slot +0x10, 0x007E4C43) and its `StepCommands`
-///   (0x007E4C52), which run only when it goes on. Its re-placing at its owner after a load (+0x4C4) is not modelled,
-///   as no area of effect is saved (#322). It does no scan.
+///   (0x007E4C52), which run only when it goes on.
 ///
 /// Whether the update goes on to the effects and the step: not where it destroyed itself, nor where it did not run.
 pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bool {
@@ -487,18 +515,21 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
         Vec::new()
     };
     for aoe in attached {
-        join_area(game, aoe, area, at);
-        // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ`
-        // 0x007E5DB0).
+        // ReattachToOwner (0x007E5DB0) refreshes an effect already in this area.
         if game.world.place(aoe).is_some_and(|o| o.area == area) {
             // The id is taken off the creature's list under a test (listed, or the creature not active, or dead:
             // 0x007E5DDA); an id not listed is taken off a list that does not hold it, so the test changes no list and
             // the removal is made whole.
             list_in(game.world, creature, aoe, false);
-            exit_listed_inside(game, aoe);
+            exit_listed_inside(game, aoe, true);
             crate::world::placement::set_position(game.world, game.tables, aoe, at, false);
             list_in(game.world, creature, aoe, true);
             scan_area_of_effect(game.world, aoe, None, None);
+        } else {
+            // Improvement over the exe (0x006B6C9C, 0x006B3070). Joining already queues ENTER.
+            // Reattaching immediately runs EXIT before that ENTER and queues another ENTER,
+            // doubling Rally's Defense bonus for party members who arrived first.
+            join_area(game, aoe, area, at);
         }
         // Each attached one found is in the set, carried or not (`local.FindOrAppend` after `ReattachToOwner`): the
         // creature leaves none of its own, and one whose shape does not hold it is entered again.

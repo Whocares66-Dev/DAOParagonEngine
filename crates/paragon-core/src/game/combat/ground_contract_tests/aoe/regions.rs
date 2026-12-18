@@ -548,6 +548,39 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     );
 }
 
+#[test]
+fn an_aura_leaving_with_its_owner_cannot_exit_before_a_newcomers_enter() {
+    let (mut w, _, owner, ally, aoe) = linked(true);
+    w.place_mut(ally).unwrap().position = Vec3::X;
+    scan_area_of_effect(&mut w, aoe, None, None);
+    assert!(listed(&w, ally, aoe));
+    let ran = with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, owner));
+    assert!(ran.is_empty());
+    assert!(!listed(&w, ally, aoe));
+    assert_eq!(
+        crossings(&mut w),
+        [(aoe, ENTER, ally), (aoe, EXIT, owner), (aoe, EXIT, ally)]
+    );
+}
+
+#[test]
+fn reattachment_refreshes_an_existing_member_without_reentering_a_new_one() {
+    let (mut w, area, owner, newcomer, aoe) = linked(true);
+    let staying = creature_at(&mut w, area, 1.0);
+    w.place_mut(newcomer).unwrap().position = xyz(4.0, 0.0, 0.0);
+    scan_area_of_effect(&mut w, aoe, None, None);
+    drain(&mut w);
+    assert!(listed(&w, staying, aoe) && !listed(&w, newcomer, aoe));
+
+    let ran = with_scripts(&mut w, |f| {
+        crate::world::placement::set_position(f.game.world, f.game.tables, owner, xyz(2.0, 0.0, 0.0), false);
+        crate::game::combat::aoe::carry_attached(&mut f.game, owner);
+    });
+    assert_eq!(ran, printed(EXIT, OBJECT_INVALID, staying, 0, aoe, WhileUnlisted));
+    assert_eq!(crossings(&mut w), [(aoe, ENTER, newcomer), (aoe, ENTER, staying)]);
+    assert!(listed(&w, staying, aoe) && listed(&w, newcomer, aoe));
+}
+
 /// When the owner of an attached area effect is placed, the area effect shall do in this order: run EXIT for each other
 /// listed creature inside, stand at the owner, queue ENTER to each inside. [ReattachAreasOfEffect 0x006B3070;
 /// ReattachToOwner 0x007E5D80: 0x007E5E0D, 0x007E5E16, 0x007E5E24, 0x007E5E3B, 0x007E5E46]
@@ -701,6 +734,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
     enter_regions(&mut w, inside, vec![aoe]);
     drain(&mut w);
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let waiting = creature_at(&mut w, elsewhere, 1.0);
     let ran = with_scripts(&mut w, |f| {
         crate::game::commands::script_commands::set_location(&mut f.game, owner, elsewhere, Vec3::ZERO, None);
     });
@@ -710,6 +744,13 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
         exits.contains(&printed(EXIT, OBJECT_INVALID, inside, 0, aoe, WhileUnlisted)),
         "{ran:?}"
     );
+    assert!(!exits.contains(&printed(EXIT, OBJECT_INVALID, waiting, 0, aoe, WhileUnlisted)));
+    let arrivals: Vec<_> = crossings(&mut w)
+        .into_iter()
+        .filter(|e| e.2 == waiting)
+        .map(|e| e.1)
+        .collect();
+    assert_eq!(arrivals, [ENTER], "the new area receives a single crossing");
 }
 
 /// When a script puts a creature in another area, the creature shall immediately end its barks, clear its movement path
