@@ -100,11 +100,11 @@ pub struct AimedArea {
 /// (`CCArea::RoomAt` 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
 /// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::reach::per_space_of`]).
 ///
-/// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every
+/// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Otherwise every
 /// placeable of the controlled creature's area's object list (`objectIds`, 0x00710C40; the exe tests every object of it
 /// that is no creature, 0x00710C83; only a
 /// placeable can glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for
-/// those); then the creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length
+/// those), and the creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length
 /// and [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle
 /// takes what its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what
 /// [`crate::world::objects::shapes::in_cone_2d`] takes (0x004EB3B0).
@@ -144,38 +144,29 @@ pub fn mark_aimed_area(
             area.size,
         ),
     };
-    // Pass 1 (0x00710C40): the area's objects that are no creature (0x00710C83); of those only a placeable ever glows
-    // (`UpdateGlow` 0x006965E0: slot 0x19C answers false for every other kind).
-    let mut inside: Vec<u32> = w
-        .objects_by_x(home)
-        .into_iter()
-        .filter(|&id| {
-            w.get(id).is_some_and(|o| o.kind == ObjectType::Placeable) && w.place(id).is_some_and(|p| hit(p, 0.0))
-        })
-        .collect();
-    // Pass 2 (0x00710DD7 to 0x00710F55): the room query's creatures.
+    // Glow reads membership only. The room tree visits each creature once, and
+    // the area's static list holds every placeable, so the two sets are disjoint.
     let reach = match area.shape {
         AimShape::Cone => area.length,
         _ => area.size,
     } + AIM_QUERY_MARGIN;
-    let queried = query.map_or_else(Vec::new, |q| {
+    let mut inside = query.map_or_else(Vec::new, |q| {
         crate::world::area::creature_tree::creatures_near(w, home, q, area.centre, reach)
     });
-    for id in queried {
-        let (Some(_), Some(place), Some(model)) = (w.get(id), w.place(id), w.model_state(id)) else {
-            continue;
-        };
-        let interactive = w.standing(id).is_some_and(crate::world::interact::interactive);
-        if id != controlled
-            && interactive
-            && hit(
-                place,
-                crate::game::combat::attack::reach::per_space_of(data, model.appearance),
-            )
-            && !inside.contains(&id)
-        {
-            inside.push(id);
-        }
+    inside.retain(|&id| {
+        id != controlled
+            && w.standing(id).is_some_and(crate::world::interact::interactive)
+            && w.place(id).zip(w.model_state(id)).is_some_and(|(place, model)| {
+                hit(
+                    place,
+                    crate::game::combat::attack::reach::per_space_of(data, model.appearance),
+                )
+            })
+    });
+    if let Some(list) = w.area_lists(home) {
+        inside.extend(list.statics().iter().copied().filter(|&id| {
+            w.get(id).is_some_and(|o| o.kind == ObjectType::Placeable) && w.place(id).is_some_and(|p| hit(p, 0.0))
+        }));
     }
     inside
 }
