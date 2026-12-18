@@ -78,6 +78,7 @@ impl Tree {
             "GUIStore" => {
                 |tree, rest| crate::gui::panels::store::scene_path(tree.store.as_ref(), &tree.backpack_items, rest)
             }
+            "GUICommunityFeatures" => |tree, rest| tree.profile.as_ref()?.get(rest),
             "GUICrafting" => |tree, rest| crate::gui::panels::crafting::get(&tree.crafting, rest),
             "PartyPicker" => |tree, rest| tree.picker.as_ref()?.get(rest),
             "SaveLoad" => Self::save_load_path,

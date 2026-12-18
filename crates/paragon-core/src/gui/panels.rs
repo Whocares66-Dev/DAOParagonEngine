@@ -27,6 +27,7 @@ pub mod openers;
 pub mod options;
 pub mod party;
 pub mod popup;
+pub mod profile;
 pub mod saves;
 pub mod store;
 pub mod tutorials;

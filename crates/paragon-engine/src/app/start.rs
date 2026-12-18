@@ -88,6 +88,7 @@ impl Start {
                     "map",
                     "worldmap",
                     "optionsmenu",
+                    "guicommunityfeatures",
                     "store",
                     "partypicker",
                     "chanters",

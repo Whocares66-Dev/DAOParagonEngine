@@ -292,6 +292,11 @@ impl Tree {
                 _ => None,
             };
             match segments {
+                ["GUICommunityFeatures", "AchievementInfo", ..] => {
+                    if let Some(profile) = &self.profile {
+                        trail = fold_notice(trail, profile.current.notices());
+                    }
+                }
                 ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
                     trail = fold_notice(trail, l.selected_char_notices());
                     if let Some(n) = creature_notice(self.screens_member(), rest) {

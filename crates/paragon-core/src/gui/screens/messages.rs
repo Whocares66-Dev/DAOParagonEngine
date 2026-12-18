@@ -55,6 +55,10 @@ impl Tree {
                 {
                     return None;
                 }
+                if let Some(name) = path.strip_prefix("GUICommunityFeatures.") {
+                    self.profile.as_mut()?.set(name, value);
+                    return None;
+                }
                 if let Some(name) = path.strip_prefix("GUIJournal.") {
                     // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
                     self.journal_scene.set(name, value);

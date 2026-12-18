@@ -106,7 +106,6 @@ impl CreateView<'_> {
             let files = Box::new(move |url: &str| {
                 let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
                 if let Some(name) = rest {
-                    debug!("gui: img://{name}");
                     // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
                     let named;
                     let name = match name.strip_prefix("file/") {
@@ -117,6 +116,12 @@ impl CreateView<'_> {
                         None => name,
                     };
                     let trimmed = name.trim_end_matches('/');
+                    if movie_name_lower == "guicommunityfeatures"
+                        && trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+                    {
+                        return crate::ui::profile_gallery::picture(&trimmed[5..]);
+                    }
+                    debug!("gui: {url}");
                     if let Some(sf) = &files_scaleform
                         && let Some(img) = sf.resolve_image(trimmed)
                     {

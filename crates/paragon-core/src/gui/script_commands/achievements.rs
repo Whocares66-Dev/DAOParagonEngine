@@ -22,7 +22,7 @@ pub(crate) use achievements::FIRST_ACHIEVEMENT_TARGET;
 ///   the target its record was constructed with, as does an id no row has: that target is the constructor's
 ///   (`OnlineFeatures::Achievement::Achievement` 0x00474290, through the resize 0x00485770), taken here as 1;
 /// - the record's texts, icon, points and flags and the sorted list (+0x6F00, `std::_Sort` 0x00481B50) are the
-///   achievements screen's, which Paragon does not have.
+///   achievements screen's (ui/profile_achievements.rs).
 fn offline_achievement_ids(data: &dyn crate::world::game::Data) -> Option<impl Iterator<Item = i32>> {
     achievements::ids(data, MAX_ACHIEVEMENTS)
 }

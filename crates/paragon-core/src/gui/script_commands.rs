@@ -25,7 +25,7 @@ pub(crate) use crate::tables::achievements::ID as ACHIEVEMENTS;
 
 /// The most achievements the initialiser takes from the table, the exe's own limit and no cell of the table (`CMP EDI,
 /// 0x190` at 0x00486BE8; a longer table's count is set to it at 0x00486C8C).
-pub(super) const MAX_ACHIEVEMENTS: i32 = 400;
+pub const MAX_ACHIEVEMENTS: i32 = 400;
 /// The target of a record whose row's `UnlockedAt` is below 0 (the dword stored at 0x0048749B).
 pub(super) const NO_ACHIEVEMENT_TARGET: i32 = -1;
 

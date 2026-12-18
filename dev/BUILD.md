@@ -107,6 +107,9 @@ Paragon follows the classic Mac Dragon Age: Origins user profile paths for confi
 | Screenshots | `~/Documents/BioWare/Dragon Age/Screenshots/User/` |
 | Legacy Cider Wine prefix (`~/Library/Preferences/Dragon Age Origins Preferences/`) | *Not used* — Paragon is a native macOS app. |
 
+Player Profile reads offline achievements and JPEGs in the `User`, `Achievements` and `Story` folders under `Screenshots`.
+Title and comment edits go into a `.paragon.json` file beside each JPEG. Confirming Delete moves the image and its notes into a hidden `.deleted-*` folder in the same directory. To restore them, move both files back and reopen Player Profile. Online uploads are unavailable.
+
 > **Upgrading from an older Paragon macOS build:** On first launch, Paragon automatically copies any existing saves, `Profile.json`, `options.ini`, `paragon.ini`, `KeyBindings.ini`, and `mods/` from `~/Library/Application Support/Paragon/` into `~/Documents/BioWare/Dragon Age/` without overwriting existing files.
 
 ---

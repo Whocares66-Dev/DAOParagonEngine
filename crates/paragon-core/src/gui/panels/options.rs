@@ -67,6 +67,7 @@ const DEFAULTS: &[(i32, &str, &str)] = &[
     (0, "GameOptions.ScreenEdgePanning", "1"),
     (1, "OnlineOptions.EnableOnlineTelemetry", "0"),
     (1, "OnlineOptions.AutoDownloadOldEntitlements", "0"),
+    (1, "OnlineOptions.ScreenshotFilterOption", "0"),
     (1, "OnlineOptions.AutoScreenshots", "0"),
     (1, "OnlineOptions.AutoScreenshotsNotification", "0"),
     (1, "OnlineOptions.AutoUploadScreenshot", "0"),

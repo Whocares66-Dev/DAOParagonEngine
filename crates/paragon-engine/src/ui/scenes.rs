@@ -40,7 +40,7 @@
 //! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle
 //!   host's), CharGen's show and close (0x007354D0, 0x007355D0: ui/stage.rs), CustomLoading's close (0x007281D0, no
 //!   movie in the install), and the online screens' hooks (Screenshots, ContentManager, PurchaseConfirm, the
-//!   scoreboard, AchievementUnlocked, CommunityFeatures, Login): no online side.
+//!   scoreboard, AchievementUnlocked, Login): no online side.
 //!
 //! The shows and closes are the core stack's own record of its `ShowScene` and `CloseScene` calls, in their order
 //! (`FullScreenStack::take_changes`), not a scene's state compared frame to frame: a scene closed and shown again in
@@ -73,6 +73,7 @@ enum Hook {
 /// A scene's `OnShow`, for the screens that have one of their own.
 fn on_show(screen: Screen) -> Option<Hook> {
     match screen {
+        Screen::CommunityFeatures => Some(Hook::Rules(crate::ui::profile::show)),
         Screen::Options => Some(Hook::Rules(crate::ui::options_menu::show)),
         Screen::PartyPicker => Some(Hook::Rules(crate::ui::party::scene::on_show)),
         Screen::CharacterRecord => Some(Hook::Rules(crate::ui::gui::screen_messages::character_record_show)),
@@ -89,6 +90,7 @@ fn on_show(screen: Screen) -> Option<Hook> {
 fn on_close(screen: Screen) -> Option<Hook> {
     match screen {
         Screen::Inventory => Some(Hook::Rules(crate::ui::saves::inventory_close)),
+        Screen::CommunityFeatures => Some(Hook::Tree(crate::ui::profile::close)),
         Screen::SaveLoad => Some(Hook::Tree(crate::ui::saves::save_load_close)),
         Screen::Journal => Some(Hook::Rules(crate::ui::journal::close)),
         Screen::Options => Some(Hook::Rules(crate::ui::options_menu::close)),

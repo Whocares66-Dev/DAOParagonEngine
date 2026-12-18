@@ -103,7 +103,7 @@ pub(super) fn screen_message_parts(
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.lock();
             if !tree.handle_message_push_gui_screen_message(args) {
-                // A screen Paragon has not (e.g. online community features): the start menu, which hid its buttons for
+                // A screen Paragon has not implemented: the start menu, which hid its buttons for
                 // it, has them back as if it had been closed at once.
                 if tree.front_end == 0 {
                     debug!("gui: no screen {args}: the start menu's buttons back");

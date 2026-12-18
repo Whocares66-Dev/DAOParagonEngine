@@ -85,8 +85,8 @@ impl Tree {
             "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
             // Campaign selection pushed over the start menu when Awakening is enabled (`LoadModule` 0x0051B8D0).
             "newgame" => tree.front_end == START_MENU && tree.up(Screen::NewGame),
-            // The start menu pushes the load screen, options, and downloadable content over itself.
-            "saveload" | "optionsmenu" | "prccontentmanager" => {
+            // The start menu pushes the load screen, options, Player Profile and downloadable content over itself.
+            "saveload" | "optionsmenu" | "prccontentmanager" | "guicommunityfeatures" => {
                 matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(Screen::of_movie(name))
             }
             // GameModeDead's scene, up while the mode lasts.

@@ -21,7 +21,7 @@ impl Dates {
 
     /// `ApplyDateTimeFormat` (0x0061FFE0), its tokens in its order. In fr-fr the 1st of a month is "1er" (the `%der`,
     /// 0x00B046F4), and the twelve-hour clock is 12 for hour 0, the hour up to 12, else the hour less 12.
-    pub(super) fn apply_date_time_format(&self, pattern: &str, p: Parts) -> String {
+    pub fn apply_date_time_format(&self, pattern: &str, p: Parts) -> String {
         let mut out = pattern.to_owned();
         let twelve = match p.hour {
             0 => 12,

@@ -60,6 +60,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         .get_resource::<crate::world::level::GameDir>()
         .map(|g| g.0.clone());
     if crate::ui::options_menu::message_with_options(message, cx.tree, Some(cx.world), options_file.as_deref())
+        || crate::ui::profile::message(message, cx)
         || crate::ui::content::message(message, cx.tree, game_dir.as_deref())
         || crate::ui::map::message(message, cx.tree, cx.world, cx.install, cx.cache, cx.talks)
         || crate::ui::popup::message(cx, message)

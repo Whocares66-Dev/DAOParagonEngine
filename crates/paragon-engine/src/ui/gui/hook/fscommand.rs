@@ -215,7 +215,9 @@ impl Hook {
             // rest the value (with no space both the whole argument), set on the attribute (nothing for a path the tree
             // lacks); SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).
             "SetValue" | "SetValueUnicode" => {
-                debug!("gui {}: {name} {args}", self.movie);
+                if !args.starts_with("GUICommunityFeatures.ScreenshotInfo.") {
+                    debug!("gui {}: {name} {args}", self.movie);
+                }
                 let (path, value) = if name == "SetValueUnicode" {
                     paragon_core::gui::system::gui_fs_command_set_value_unicode(args)
                 } else {

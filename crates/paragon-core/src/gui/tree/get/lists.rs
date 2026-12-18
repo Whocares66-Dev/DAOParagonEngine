@@ -21,6 +21,8 @@ impl Tree {
             "MapNoteList.MapNotes" => return self.mapview.notes.len(),
             "Paperdoll.SeededCharacters" => return self.paperdoll.seeded.len(),
             "Client.ModuleInfoList" => return self.module_infos.len(),
+            "GUICommunityFeatures.ScreenshotFilters" => return self.profile.as_ref().map_or(0, |p| p.filters.len()),
+            "GUICommunityFeatures.ScreenshotInfo" => return self.profile.as_ref().map_or(0, |p| p.screenshots.len()),
             "GameModePregame.CreditEntryNames" => return self.credit_entries.len(),
             _ => {}
         }

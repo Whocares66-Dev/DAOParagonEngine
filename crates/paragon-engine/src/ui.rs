@@ -53,6 +53,12 @@ pub mod popup;
 #[cfg(feature = "gui")]
 pub mod portrait;
 #[cfg(feature = "gui")]
+mod profile;
+#[cfg(feature = "gui")]
+mod profile_achievements;
+#[cfg(feature = "gui")]
+mod profile_gallery;
+#[cfg(feature = "gui")]
 pub mod requirements;
 #[cfg(feature = "gui")]
 pub mod saves;
