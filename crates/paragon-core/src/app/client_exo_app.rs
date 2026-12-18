@@ -1,6 +1,7 @@
 //! `CClientExoApp::UnloadModule` and `ReturnToStartMenu`.
 
 use crate::gui::GameMode;
+use crate::input::modes::Slot;
 use crate::world::World;
 
 impl World {
@@ -65,7 +66,17 @@ impl World {
         self.frame_effects_mut().drop_area_lists();
         let records = self.take_resource::<crate::gui::Interface>(&mut made);
         self.take_resource::<crate::world::worldmap::WorldMap>(&mut made);
-        self.take_resource::<crate::input::InputState>(&mut made);
+        // Unloading a module does not change the application’s input mode.
+        // Keep its input group (including no group during loading). Cursor, targeting
+        // and movie contexts belong to the world being replaced.
+        let previous = self.take_resource::<crate::input::InputState>(&mut made);
+        let modes = &mut self.input_mut().modes;
+        if let Some(group) = modes.slot(Slot::GameMode) {
+            modes.deactivate(Slot::GameMode, group);
+        }
+        if let Some(group) = previous.modes.slot(Slot::GameMode) {
+            modes.activate(Slot::GameMode, group);
+        }
         self.take_resource::<crate::world::area_list::ModuleLists>(&mut made);
         self.take_resource::<crate::ai::ai_slice::SliceState>(&mut made);
         self.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut made);
@@ -291,6 +302,11 @@ mod tests {
 
         w.unload_module(World::default());
         assert_eq!(w.game_mode_controller().mode(), GameMode::Pregame);
+        assert_eq!(
+            w.input().modes.slot(Slot::GameMode),
+            Some(crate::input::tables::Group::GameModePregame.into()),
+            "switching campaigns at the title screen keeps the active mode's input group"
+        );
         let pending = w.game_mode_controller().requests();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].mode, GameMode::Movie);

@@ -1,5 +1,5 @@
 //! What leaving and entering each game mode does to the world: the exe's mode objects' own `Leave` and `Enter`, around
-//! the common `GameMode::Enter` (0x00694AE0) every mode's enter runs first.
+//! the common `GameMode::Enter` (0x00694AE0) that each mode runs. Pregame unloads the module first.
 //!
 //! The controller's switch ([`crate::game_modes::game_mode_controller`]) calls, for a change from one mode to the next:
 //! 1. the old mode's leave ([`World::leave_game_mode`]): a conversation's hostiles let go, its conversation deleted by
@@ -7,8 +7,8 @@
 //!    subtitle cleared, its end run by the host and the world's clocks let go (`GameModeCutscene::Leave` 0x00692450); a
 //!    panel's or character creation's unpause where the game was not paused when it was entered (`GameModeGUI::Leave`
 //!    0x007188C0, `GameModeCharGen::Leave` 0x00719690);
-//! 2. the new mode's enter ([`World::enter_game_mode`]): the tutorials and the input layers moved for both modes, then
-//!    `GameMode::Enter`'s band pass, idle cursor and saving flag, then the mode's own: explore's and combat's
+//! 2. the new mode's enter ([`World::enter_game_mode`]): release the old input group, unload for pregame, then run
+//!    the common setup. Each mode then applies its input group and specific changes, including exploration and combat
 //!    (`GameModeExplore::Enter` 0x0070E820), a panel's pause (`GameModeGUI::Enter` 0x007187D0), a conversation's start
 //!    line played by the host and the game unpaused while it lasts (`GameModeDialog::Enter` 0x0068FE40), a cut's hold
 //!    on the world (`GameModeCutscene::Enter` 0x00692980), the front end's box (`GameModePregame::Enter` 0x0064CB50), a
@@ -87,22 +87,24 @@ impl World {
 
     /// The enter of `mode`, `old` the mode just left (`SwitchMode` at 0x00641E8B, after the mode is stored): the
     /// tutorials' switch (`SetEnabled` from explore's enter 0x0070E89C and from the leaves of explore 0x00711480 and
-    /// the GUI mode 0x007188C0) and the input layers of both modes, then for a mode, `GameMode::Enter` and the mode's
-    /// own. No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
+    /// the GUI mode 0x007188C0) and input leave, followed by the new mode's common setup and input group.
+    /// No mode (-1) has no object and enters nothing (0x00641E50, [`GameMode::has_enter`]).
     pub(super) fn enter_game_mode(&mut self, mode: GameMode, old: GameMode, host: &mut dyn FrameHost) {
         let loading_kind = self.interface().loading_kind;
         self.interface_mut().tutorials.mode_changed_by(old, mode, loading_kind);
-        self.switch_input_mode(old, mode);
+        self.leave_input_mode(old, mode);
         if !mode.has_enter() {
             return;
         }
-        self.enter_any_mode(mode, host);
+        if mode == GameMode::Pregame {
+            return self.pregame_mode_enter(old, host);
+        }
+        self.enter_any_mode(mode, old, host);
         match mode {
             GameMode::Explore | GameMode::Combat => self.game_mode_explore_enter(mode),
             GameMode::Gui => self.gui_mode_enter(host),
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
-            GameMode::Pregame => self.pregame_mode_enter(host),
             GameMode::Loading => self.loading_mode_enter(),
             GameMode::CharGen => self.char_gen_mode_enter(),
             // The picker's finished byte (+0x98) is the constructor's; the one standing object is entered again, so
@@ -115,14 +117,15 @@ impl World {
     /// `GameMode::Enter` (0x00694AE0), which every mode's enter runs: the level-of-detail band pass asked at once
     /// (0x00694B99) and the save proxy's saving flag set or cleared where the mode has an opinion (its bytes +0x68 and
     /// +0x69). Finally [`crate::input::cursor::Idle::enter`] stores the current pointer and idle time
-    /// (0x00694BD6 to 0x00694C08) before the derived mode runs.
-    fn enter_any_mode(&mut self, mode: GameMode, host: &dyn FrameHost) {
+    /// (0x00694BD6 to 0x00694C08) before the derived mode activates its input group.
+    fn enter_any_mode(&mut self, mode: GameMode, old: GameMode, host: &dyn FrameHost) {
         self.tell(crate::game::performing::BandPassAsked);
         if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface_mut().saving_flag = on;
         }
         let at = host.cursor_position(self);
         self.input_mut().idle_cursor.enter(at);
+        self.enter_input_mode(old, mode);
     }
 
     /// `GameModeDialog::Enter` (0x0068FE40): the finished byte clear; the host's start line
@@ -258,9 +261,12 @@ impl World {
     /// unload. The start menu, the scene, the theme and the scene's push are the host's (ui/credits.rs, over the tree's
     /// part, `Tree::game_mode_pregame_enter`); the first run's end is the options' part (`Options::end_first_run`), which
     /// the host saves to its file at the switch.
-    fn pregame_mode_enter(&mut self, host: &mut dyn FrameHost) {
+    fn pregame_mode_enter(&mut self, old: GameMode, host: &mut dyn FrameHost) {
         let popup = self.interface_mut().pregame.popup.take();
         host.pregame_unload(self); // CALL 0x005D6A50 at 0x0064CB9F
+        // GameMode::Enter at 0x0064CBA6, then ActivateInputMode(0, "GameModePregame")
+        // at 0x0064CBDA. Both must run on the world that survives the unload.
+        self.enter_any_mode(GameMode::Pregame, old, host);
         if let Some(popup) = popup {
             let data = host.data();
             let label = popup.notice.as_ref().map_or(0, |n| n.label);

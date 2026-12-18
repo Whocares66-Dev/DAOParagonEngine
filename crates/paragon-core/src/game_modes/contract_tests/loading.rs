@@ -160,8 +160,45 @@ impl FrameHost for Unloading {
     }
     fn pregame_unload(&mut self, world: &mut World) {
         self.1 += 1;
+        assert_eq!(world.input().modes.slot(crate::input::modes::Slot::GameMode), None);
         world.unload_module(World::default());
     }
+}
+
+#[test]
+fn returning_from_the_pause_menu_keeps_title_bindings_across_unload() {
+    use crate::input::bindings::{ActionKeys, Event, Mapper};
+    use crate::input::tables::{Action, Trigger};
+
+    let mut w = world();
+    w.ask_and_take(GameMode::Gui, true);
+    w.return_to_start_menu(false);
+    let mut host = Unloading(Default::default(), 0);
+    w.update_game_mode(&mut host);
+    assert_eq!(host.1, 1);
+    assert_eq!(mode(&w), GameMode::Pregame);
+
+    assert!(w.band_pass_asked(), "common mode setup must survive unloading");
+    let keys = ActionKeys::load(Vec::new(), None);
+    let mapper = Mapper::build(&keys);
+    let press = |action| {
+        let event = Event {
+            word: keys.get(action, 0),
+            trigger: Trigger::Press,
+        };
+        mapper.collect_messages(event, &w.input().modes).collect::<Vec<_>>()
+    };
+    assert_eq!(press(Action::ToggleMainMenu), ["PopGUIScreenMessage"]);
+    assert!(press(Action::ToggleInventory).is_empty());
+}
+
+#[test]
+fn loading_a_save_does_not_enable_exploration_input_during_unload() {
+    use crate::input::modes::Slot;
+    let mut w = loading(LoadKind::Save as i32);
+    w.unload_module(World::default());
+    assert_eq!(mode(&w), GameMode::Loading);
+    assert_eq!(w.input().modes.slot(Slot::GameMode), None);
 }
 
 /// When the front end is entered after a failure, it shall first unload the module and then show the failure's box over

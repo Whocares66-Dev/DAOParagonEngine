@@ -81,9 +81,13 @@ impl ExploreInput {
 impl World {
     /// The input's share of a mode switch (`GameModeController::SwitchMode` 0x00641D30): the old mode's Leave, then the
     /// new one's Enter, on the gate and the explore mode's statics.
+    #[cfg(test)]
     pub(crate) fn switch_input_mode(&mut self, left: GameMode, entered: GameMode) {
-        let level_up = self.interface().chargen.level_up;
-        let training = self.interface().training_mode;
+        self.leave_input_mode(left, entered);
+        self.enter_input_mode(left, entered);
+    }
+
+    pub(crate) fn leave_input_mode(&mut self, left: GameMode, entered: GameMode) {
         let input = self.input_mut();
         // The old mode's Leave takes its group if it is still there. CharGen's takes only `GameModeCharGen` (the name
         // at 0x00B12FF0 pushed at 0x007196B7 for the `Deactivate` at 0x007196E6), so a level-up's stays until the next
@@ -95,6 +99,12 @@ impl World {
         if left.is_explore_or_combat() {
             input.explore_leave(entered);
         }
+    }
+
+    pub(crate) fn enter_input_mode(&mut self, left: GameMode, entered: GameMode) {
+        let level_up = self.interface().chargen.level_up;
+        let training = self.interface().training_mode;
+        let input = self.input_mut();
         // The new mode's Enter puts its group (character creation's the level-up's where its byte +0x84 is set, the
         // test at 0x00719575). The conversation's enter puts none: its group goes on as its first line is shown
         // (`BeginConversation` 0x006913E0, the `Activate` at 0x00691716), which may be frames later or never.
