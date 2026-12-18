@@ -313,6 +313,10 @@ impl Options {
             }
             self.values.insert((*option).to_owned(), (*value).to_owned());
         }
+        // CopyTabFrom (0x005E49C0) rebuilds the Video pickers so OK cannot reapply a discarded choice.
+        if group == 4 {
+            self.build_resolution_choices();
+        }
     }
 
     pub fn difficulty(&self) -> i32 {

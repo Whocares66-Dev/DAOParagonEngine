@@ -476,6 +476,13 @@ fn cancel_restores_the_file_value_and_restore_defaults_uses_the_constructor_valu
     o.set("GameOptions.DifficultyLevel", "0");
     o.restore(0);
     assert_eq!(o.difficulty(), 1);
+
+    o.set(SCREEN_RES_INDEX, "1");
+    o.set(ANTIALIAS_INDEX, "2");
+    o.restore(4);
+    o.commit();
+    assert_eq!(o.resolution(), (1920, 1200));
+    assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 0.0);
 }
 
 /// The training modes seen are kept in Paragon's file and read back over the game's.
