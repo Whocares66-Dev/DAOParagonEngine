@@ -72,7 +72,9 @@ pub fn begin(
     }
     // The areas' x lists kept to where their objects stand, as each move would have carried them.
     world.carry_areas_by_x();
-    crate::world::area::creature_tree::rebuild_creature_trees(world, &|w, id| host.rooms_seen(w, id));
+    crate::world::area::creature_tree::rebuild_creature_trees(world, &|w, id| {
+        host.room_masks(w, id).map(|room| room.seen)
+    });
     let perceives = perceives && world.game_mode_controller().mode().perceives();
     crate::ai::ai_slice::begin_frame(world, loading, true).then_some(Frame { frame_ms, perceives })
 }

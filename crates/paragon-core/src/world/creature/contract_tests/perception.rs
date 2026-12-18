@@ -6,6 +6,7 @@ use super::*;
 use crate::gui::GameMode;
 use crate::scripting::commands::names::{IS_PARTY_PERCEIVING_HOSTILES, SET_OBJECT_ACTIVE, TRIGGER_PERCEPTION};
 use crate::scripting::event_types::perception;
+use crate::world::rooms::RoomMask;
 
 /// One frame of 16 ms.
 const FRAME: [f32; 1] = [16.0];
@@ -95,12 +96,12 @@ fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
         let (mut w, area) = world();
         let (me, other) = perceiver_and(&mut w, area, who.group(), at, range);
         template_field(&mut w, other, "creature.concealment.stealth_mode", who.stealth());
-        let only = |v: View| if view == v { vec![(me, other)] } else { Vec::new() };
-        let sight = Sight {
-            blind: only(Blind),
-            unseen_rooms: only(RoomUnseen),
-            ..Sight::default()
-        };
+        let mut sight = Sight::default();
+        match view {
+            Clear => {}
+            Blind => sight.blind.push((me, other)),
+            RoomUnseen => room_unseen(&mut w, &mut sight, me, other),
+        }
         frames(&mut w, &sight, &FRAME);
         assert_eq!(perceives(&mut w, me, other), taken, "{name}");
         assert_eq!(
@@ -246,7 +247,18 @@ fn to_another_area(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     w.put_in_area(b, elsewhere);
 }
 fn room_unseen(_: &mut World, s: &mut Sight, a: u32, b: u32) {
-    s.unseen_rooms.push((a, b));
+    // B sees A, but A cannot see B. Their visible masks overlap, so the
+    // leaf must test B's own bit.
+    let hall = RoomMask::from_index(0);
+    let cellar = RoomMask::from_index(1);
+    s.rooms.push((a, Some(RoomMasks { own: hall, seen: hall })));
+    s.rooms.push((
+        b,
+        Some(RoomMasks {
+            own: cellar,
+            seen: RoomMask::ALL,
+        }),
+    ));
 }
 fn killed(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     set(w, b, HEALTH, CURRENT, 0.0);
@@ -385,7 +397,12 @@ fn leaves_every_area(w: &mut World, _: &mut Sight, me: u32) {
     w.put_in_area(me, OBJECT_INVALID);
 }
 fn leaves_every_room(_: &mut World, s: &mut Sight, me: u32) {
-    s.unseen_rooms.push((me, me));
+    s.rooms.push((me, None));
+}
+fn enters_unindexed_room(_: &mut World, s: &mut Sight, me: u32) {
+    let own = RoomMask::from_index(128);
+    let seen = RoomMask::from_index(0);
+    s.rooms.push((me, Some(RoomMasks { own, seen })));
 }
 
 /// Whenever a creature is dead, in no area or in no room, perception shall at its next update change nothing: its set
@@ -395,10 +412,11 @@ fn leaves_every_room(_: &mut World, s: &mut Sight, me: u32) {
 #[test]
 fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
     // (case, what puts it so, the friend still in its set after: the death empties the set)
-    const CASES: [(&str, Put, Set); 3] = [
+    const CASES: [(&str, Put, Set); 4] = [
         ("dead", dies, Set::Out),
         ("in no area", leaves_every_area, Set::In),
         ("in no room", leaves_every_room, Set::In),
+        ("a room without an own bit", enters_unindexed_room, Set::In),
     ];
     for (name, put, kept) in CASES {
         let (mut w, area) = world();
@@ -705,21 +723,31 @@ fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
 /// 0x0067E420; FindPerceptionNewcomers' query with the perceiver's room's mask 0x006B8674]
 #[test]
 fn a_perceivers_query_passes_by_a_branch_of_rooms_its_room_cannot_see() {
-    use crate::world::rooms::RoomMask;
     let (mut w, area) = world();
     let (me, friend) = perceiver_and(&mut w, area, FRIEND, Vec3::new(9.0, 0.0, 0.0), RANGE);
     let second = creature(&mut w, area, FRIEND, Vec3::new(9.5, 1.0, 0.0));
     let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
-    let apart = Sight {
-        rooms: vec![(me, hall), (friend, cellar), (second, cellar)],
+    let below = Some(RoomMasks {
+        own: cellar,
+        seen: cellar,
+    });
+    let sight = |seen| Sight {
+        rooms: vec![
+            (me, Some(RoomMasks { own: hall, seen })),
+            (friend, below),
+            (second, below),
+        ],
         ..Sight::default()
     };
-    frames(&mut w, &apart, &FRAME);
+    frames(&mut w, &sight(hall), &FRAME);
+    let mut met = Vec::new();
+    crate::world::area::creature_tree::candidates_near_into(&w, area, hall, Vec3::ZERO, RANGE, &mut met);
+    assert!(
+        !met.contains(&friend) && !met.contains(&second),
+        "the branch was skipped"
+    );
     assert!(!perceives(&mut w, me, friend) && !perceives(&mut w, me, second));
-    let both = Sight {
-        rooms: vec![(me, RoomMask(hall.0 | cellar.0)), (friend, cellar), (second, cellar)],
-        ..Sight::default()
-    };
+    let both = sight(RoomMask(hall.0 | cellar.0));
     frames(&mut w, &both, &FRAME);
     assert!(perceives(&mut w, me, friend) && perceives(&mut w, me, second));
 }

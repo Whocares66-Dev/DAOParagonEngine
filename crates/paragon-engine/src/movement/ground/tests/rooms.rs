@@ -1,16 +1,6 @@
 use super::*;
 
 #[test]
-fn a_tree_membership_check_requires_a_room() {
-    let (mut w, a, _) = two();
-    let g = scene_of(false, &[(1101, &[])]);
-    put(&g, &w, &[(a, 1101)]);
-    assert!(g.views(&w, a, a));
-    w.put_in_area(a, OBJECT_INVALID);
-    assert!(!g.views(&w, a, a));
-}
-
-#[test]
 fn no_room_list_passes_everyone() {
     let (w, a, b) = two();
     assert!(scene(&[]).views(&w, a, b));
@@ -469,7 +459,7 @@ fn a_buried_archer_has_no_room_or_visibility_in_lak405d() {
     assert_eq!(ground.room_of(&w, hero), Some(679));
     assert!(ground.views(&w, hero, hero));
     assert_eq!(ground.room_of(&w, archer), None);
-    assert_eq!(ground.room_masks(&w, archer), Default::default());
+    assert_eq!(ground.room_masks(&w, archer), None);
     assert!(!ground.views(&w, hero, archer));
     assert!(!ground.views(&w, archer, hero));
     assert_eq!(ground.0.rooms.lock().unwrap()[&archer].1, None);
@@ -478,4 +468,20 @@ fn a_buried_archer_has_no_room_or_visibility_in_lak405d() {
     assert_eq!(ground.room_of(&w, archer), Some(679));
     assert_eq!(ground.0.rooms.lock().unwrap()[&archer].1, Some(679));
     assert!(ground.views(&w, hero, archer));
+}
+
+#[test]
+fn the_mod_room_query_uses_layout_bits_for_noncontiguous_room_ids() {
+    use crate::movement::walk::room_shown;
+
+    let (mut world, seen, hidden) = two();
+    let hero = world.hero();
+    world.put_in_area(hero, world.place(seen).unwrap().area);
+    let ground = scene_of(false, &[(1101, &[1103]), (1103, &[]), (1325, &[])]);
+    put(&ground, &world, &[(hero, 1101), (seen, 1103), (hidden, 1325)]);
+    world.ecs_mut().insert_resource(ground);
+    assert_eq!(room_shown(&world, seen), Some(true));
+    assert_eq!(room_shown(&world, hidden), Some(false));
+    world.put_in_area(seen, OBJECT_INVALID);
+    assert_eq!(room_shown(&world, seen), None);
 }

@@ -64,6 +64,7 @@ pub(super) use crate::world::contract_tests::{
 };
 use crate::world::properties::definitions::{Row, Rows};
 use crate::world::properties::property::Kind;
+use crate::world::rooms::RoomMasks;
 use crate::world::state::object::ObjectType;
 
 /// properties.gda's ids these tests use: the six attributes, health, mana or stamina, the attack (EngineLink 1), the
@@ -412,28 +413,22 @@ pub(super) fn death_effects(w: &World, c: u32) -> usize {
     })
 }
 
-/// The host's rooms and sight as a test gives them: every room sees every other but the pairs in `unseen_rooms` (a pair
-/// `(c, c)` puts `c` in no room), every segment is clear but the pairs in `blind`, and a creature's room sees the rooms
-/// of its entry in `rooms` (every room where it has none).
+/// The host's room masks and blocked sight lines. A creature without an
+/// override is in a room visible to all. An explicit None puts it in no room.
 #[derive(Default)]
 pub(super) struct Sight {
     pub(super) blind: Vec<(u32, u32)>,
-    pub(super) unseen_rooms: Vec<(u32, u32)>,
-    pub(super) rooms: Vec<(u32, crate::world::rooms::RoomMask)>,
+    pub(super) rooms: Vec<(u32, Option<RoomMasks>)>,
 }
 
 impl CreatureHost for Sight {
-    fn views(&self, _: &World, a: u32, b: u32) -> bool {
-        !self.unseen_rooms.contains(&(a, b))
+    fn room_masks(&self, _: &World, id: u32) -> Option<RoomMasks> {
+        self.rooms
+            .iter()
+            .find(|(c, _)| *c == id)
+            .map_or(Some(RoomMasks::ALL), |(_, masks)| *masks)
     }
-    fn rooms_seen(&self, w: &World, id: u32) -> Option<crate::world::rooms::RoomMask> {
-        self.views(w, id, id).then(|| {
-            self.rooms
-                .iter()
-                .find(|(c, _)| *c == id)
-                .map_or(crate::world::rooms::RoomMask::ALL, |(_, mask)| *mask)
-        })
-    }
+
     fn sees(&self, _: &World, a: u32, b: u32) -> bool {
         !self.blind.contains(&(a, b))
     }

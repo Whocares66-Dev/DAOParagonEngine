@@ -73,15 +73,18 @@ impl Ground {
     /// `CCObject::GetArea` 0x00695CD0: the object its +0x254 names, as an area); one in none gets no room (0x00695D8E,
     /// `SetRoom(0)`).
     pub fn room_of(&self, world: &paragon_core::world::World, id: u32) -> Option<i32> {
-        let o = world.get(id)?;
-        let place = world.place(id)?;
-        // 0x00695D8C `TEST EDI, EDI`: no area, no room.
-        world.get(place.area).filter(|a| a.kind == ObjectType::Area)?;
-        let height = self.0.install.as_deref().map_or(0.0, |install| {
-            let data = InstallData::new(install, None);
-            paragon_core::world::objects::get_height(world, &data, id, has_model(install, o))
-        });
-        self.cached_room(id, place.position, height)
+        let entity = world.ecs().get_entity(world.entity_of(id)?).ok()?;
+        let place = entity.get::<Place>()?;
+        let area_valid = world.get(place.area).is_some_and(|a| a.kind == ObjectType::Area);
+        self.room_of_parts(
+            id,
+            entity.get()?,
+            place,
+            area_valid,
+            entity.get(),
+            entity.get(),
+            entity.get(),
+        )
     }
 
     /// Typed-ECS counterpart to [`Self::room_of`] so systems do not need a whole-`World` barrier.
@@ -174,11 +177,10 @@ impl Ground {
         self.seen_from(from).intersects(self.own_of(to))
     }
 
-    /// CCObject's current room (+0x41C). A creature with no room contributes no bits.
-    pub(crate) fn room_masks(&self, world: &paragon_core::world::World, id: u32) -> RoomMasks {
+    /// Both masks of CCObject's current room (+0x41C), absent when there is no room.
+    pub(crate) fn room_masks(&self, world: &paragon_core::world::World, id: u32) -> Option<RoomMasks> {
         self.room_of(world, id)
             .map(|room| RoomMasks::of(&self.0.room_masks, room))
-            .unwrap_or_default()
     }
 
     /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built
@@ -194,12 +196,9 @@ impl Ground {
         RoomMasks::of(&self.0.room_masks, room).seen
     }
 
-    /// [`Ground::seen_from`] a creature's room as it stands now
-    /// ([`paragon_core::world::area::creature_tree::RoomsSeen`]); no room for a creature in none (`GetNodeMasks`
-    /// 0x0067E499).
+    /// The creature's current visibility mask, empty if it has no room (`GetNodeMasks` 0x0067E499).
     pub fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
-        self.room_of(world, id)
-            .map_or_else(Default::default, |room| self.seen_from(room))
+        self.room_masks(world, id).map_or_default(|m| m.seen)
     }
 
     /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the

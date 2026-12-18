@@ -230,13 +230,9 @@ fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn Creature
     crate::game::combat::decay::decay_corpse_hidden(f, id, seconds);
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block && frame.perceives {
-        let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
-        let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
-        let rooms = |w: &World, id: u32| host.rooms_seen(w, id).unwrap_or_default();
         let senses = crate::game::combat::perception::Senses {
-            view: &view,
-            rooms: &rooms,
-            sight: &sight,
+            room_masks: &|w, id| host.room_masks(w, id),
+            sight: &|w, a, b| host.sees(w, a, b),
         };
         crate::game::combat::perception::perceive_one(f.world, ms, id, f.tables, senses);
     }

@@ -10,6 +10,7 @@ use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::world::World;
 use crate::world::area::creature_tree::candidates_near_into;
 use crate::world::game::Data;
+use crate::world::rooms::RoomMask;
 
 /// How far one already perceived stays perceived, whatever the perception range, with no line of sight asked
 /// (`IsStillPerceived` 0x006A8D60 with its second argument 1: the float 60.0 against the ground distance).
@@ -28,10 +29,20 @@ struct PerceptionScratch {
 /// turn can activate it after the area built its tree. Dead, arealess and roomless perceivers keep their sets
 /// (0x006B89F4 through 0x006B8A11).
 pub fn perceive_one(world: &mut World, frame_ms: f32, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
-    if world.creature_dead(perceiver) || world.area(perceiver).is_none() || !(senses.view)(world, perceiver, perceiver)
-    {
+    if world.creature_dead(perceiver) || world.area(perceiver).is_none() {
         return;
     }
+    // UpdatePerception keeps this room through both scans. The events they
+    // queue run later, so the observer cannot move between these checks.
+    let Some(room) = (senses.room_masks)(world, perceiver) else {
+        return;
+    };
+    if !room.seen.intersects(room.own) {
+        return;
+    }
+    let view = |w: &World, _: u32, other: u32| {
+        (senses.room_masks)(w, other).is_some_and(|target| room.seen.intersects(target.own))
+    };
     // The countdown is lowered by the update's `ObjectTimer` milliseconds (`[+0x2B8]+8`), all the time since the
     // perceiver's last update.
     let ms = world.update_ms(perceiver, frame_ms);
@@ -40,8 +51,17 @@ pub fn perceive_one(world: &mut World, frame_ms: f32, perceiver: u32, data: &dyn
     };
     announce_hostility_changes(world, perceiver);
     let mut scratch = std::mem::take(world.ecs_mut().get_resource_or_init::<PerceptionScratch>().into_inner());
-    let lost_to_stealth = let_go_of_lost(world, perceiver, data, senses.view, &mut scratch.lost);
-    let met_stealth = find_newcomers(world, perceiver, data, senses, due, &mut scratch.met);
+    let lost_to_stealth = let_go_of_lost(world, perceiver, data, &view, &mut scratch.lost);
+    let met_stealth = find_newcomers(
+        world,
+        perceiver,
+        data,
+        room.seen,
+        &view,
+        senses.sight,
+        due,
+        &mut scratch.met,
+    );
     *world.ecs_mut().resource_mut::<PerceptionScratch>() = scratch;
     if !(lost_to_stealth || met_stealth)
         && let Some(p) = world.creature_mut(perceiver)
@@ -113,7 +133,9 @@ fn find_newcomers(
     world: &mut World,
     perceiver: u32,
     data: &dyn Data,
-    senses: Senses<'_>,
+    seen: RoomMask,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    sight: &dyn Fn(&World, u32, u32) -> bool,
     due: bool,
     met: &mut Vec<u32>,
 ) -> bool {
@@ -128,13 +150,13 @@ fn find_newcomers(
     if leader {
         world.tracking_mut().tracked.clear();
     }
-    candidates_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
+    candidates_near_into(world, area, seen, at, query_range, met);
     let mut stealth = false;
     for o in met.drain(..) {
         if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
             continue;
         }
-        let Some((position, target)) = visible_target(world, perceiver, area, o, senses.view) else {
+        let Some((position, target)) = visible_target(world, perceiver, area, o, view) else {
             continue;
         };
         let in_range = !leader || at.distance_squared(position) <= range_sq;
@@ -144,7 +166,7 @@ fn find_newcomers(
         }
         let mut seen = in_range;
         let hostile = hostile_to(world, perceiver, o);
-        if hostile && in_range && !(senses.sight)(world, perceiver, o) {
+        if hostile && in_range && !sight(world, perceiver, o) {
             if !detected {
                 continue;
             }

@@ -250,13 +250,12 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
     refresh_open(&mut world, owner);
     assert_eq!(places_of(&world, owner, body), [30], "dead, still on its place");
     // The owner's next perception drops the dead body.
-    let see = |_: &World, _: u32, _: u32| true;
-    let rooms = |_: &World, _: u32| crate::world::rooms::RoomMask::ALL;
-    crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|w, id| Some(rooms(w, id)));
+    crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _| {
+        Some(crate::world::rooms::RoomMask::ALL)
+    });
     let senses = crate::game::combat::perception::Senses {
-        view: &see,
-        rooms: &rooms,
-        sight: &see,
+        room_masks: &|_, _| Some(crate::world::rooms::RoomMasks::ALL),
+        sight: &|_, _, _| true,
     };
     crate::game::combat::perception::perceive_one(&mut world, 0.0, owner, &crate::game::NoTables, senses);
     assert!(!world.creature_data(owner).perception.perceives(body));

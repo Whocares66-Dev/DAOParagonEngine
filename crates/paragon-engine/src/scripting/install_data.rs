@@ -355,7 +355,9 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         world
             .ecs()
             .get_resource::<crate::movement::ground::Ground>()
-            .map_or(paragon_core::world::rooms::RoomMasks::ALL, |g| g.room_masks(world, id))
+            .map_or(paragon_core::world::rooms::RoomMasks::ALL, |g| {
+                g.room_masks(world, id).unwrap_or_default()
+            })
     }
 
     fn ground_height(&self, at: CoreVec3) -> Option<f32> {

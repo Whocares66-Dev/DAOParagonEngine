@@ -207,10 +207,9 @@ pub fn find_path(
 
 /// Whether `object`'s room is currently visible from the hero's room in the active area's room graph.
 pub fn room_shown(world: &paragon_core::world::World, object: u32) -> Option<bool> {
-    let ground = crate::movement::ground::current()?;
-    let obj_room = ground.room_of(world, object)?;
-    let seen = ground.rooms_seen(world, world.hero());
-    Some(seen.intersects(paragon_core::world::rooms::RoomMask::from_index(obj_room)))
+    let ground = world.ecs().get_resource::<crate::movement::ground::Ground>()?;
+    let room = ground.room_of(world, object)?;
+    Some(ground.rooms_seen(world, world.hero()).intersects(ground.own_of(room)))
 }
 
 /// The walk grid of the area shown in the app's world (the remote control's and a transition's readers).

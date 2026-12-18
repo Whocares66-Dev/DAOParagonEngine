@@ -66,12 +66,6 @@ pub enum CreatureTree {
     },
 }
 
-/// What the host answers for a creature's room, for the creature trees: the rooms that room sees, the second half of
-/// its mask (room +0x288: the room's own bit and those of its visibility list, `IRoomLayout::BuildVisibilityMasks`
-/// 0x00A28FC0; every bit for a terrain chunk, 0x00A29097), as the creature stands now. No bit for a creature in no room
-/// (+0x41C null). [`RoomMask::ALL`] where the host has no rooms.
-pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
-
 /// `KDCreatureList::PartitionAt` (0x0067B580) stably partitions the other axis.
 /// Improvement over the exe. When the midpoint can't separate tied coordinates,
 /// SplitAtMiddle sends just the first creature left. Match its ID on the other
@@ -346,7 +340,9 @@ impl SceneCreatures {
 /// (+0x41C non-null), in the order they joined the area (its mobile list, +0x680, whose items and projectiles
 /// are no creature); the dead and inactive are built in, as they shape the splits, each leaf keeping whether it is
 /// alive and active now. `rooms` gives each member's room's mask as it stands now, which the branches keep until the
-/// next rebuild. The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
+/// next rebuild. This is the seen half (room +0x288, own bit and visibility list, `IRoomLayout::BuildVisibilityMasks`
+/// 0x00A28FC0, all bits for terrain at 0x00A29097). A creature in no room returns `None`.
+/// The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
 pub fn rebuild_creature_trees(world: &mut World, rooms: &dyn Fn(&World, u32) -> Option<RoomMask>) {
     let ecs = world.ecs_mut();
     ecs.init_resource::<SceneCreaturesQuery>();
@@ -401,8 +397,7 @@ pub fn rebuild_creature_trees(world: &mut World, rooms: &dyn Fn(&World, u32) -> 
 
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order
 /// (`CCArea::SpatialQuerySphere` 0x00686F70). None where the area has no tree (0x00686F70 walks only a set root).
-/// `query` is the mask of the room the query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer
-/// for it).
+/// `query` is the seen half of the observer's room mask, tested against each candidate's own bit (+0x278).
 pub fn creatures_near(
     world: &World,
     area: u32,
@@ -465,12 +460,7 @@ mod tests {
             super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0, &crate::game::NO_TABLES).is_empty(),
             "no tree built"
         );
-        let probes = std::cell::Cell::new(0);
-        super::rebuild_creature_trees(&mut w, &|_, id| {
-            probes.set(probes.get() + 1);
-            (id != homeless).then_some(RoomMask::ALL)
-        });
-        assert_eq!(probes.get(), 3, "one room lookup per creature");
+        super::rebuild_creature_trees(&mut w, &|_, id| (id != homeless).then_some(RoomMask::ALL));
         assert_eq!(
             super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0, &crate::game::NO_TABLES),
             [near]

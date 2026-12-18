@@ -52,15 +52,11 @@ pub use scan::perceive_one;
 pub use tracking::{Survival, Tracking, refresh_survival};
 pub use visibility::{EYE_HEIGHT, distance_2d, still_perceived_in_own_range};
 
-/// What a perceiver's update is asked of the host: `view` whether the second creature stands in a room the first's room
-/// sees (the room's visibility list and its own room; a creature in no room sees no one), `rooms` the rooms a
-/// creature's room sees (its newcomers' query is made with them, its room +0x278, 0x006B8674), and `sight`, asked of a
-/// hostile newcomer only, the rest: in another room the rooms connected through open doors (0x00687EC0), and always the
-/// eye-to-eye segment (0x0067C530, z + 1.8, closed doors and collision placeables blocking, creatures not).
+/// The host resolves each creature's current room. Only a hostile newcomer in range
+/// needs the door walk (0x00687EC0) and eye-to-eye segment (0x0067C530).
 #[derive(Clone, Copy)]
 pub struct Senses<'a> {
-    pub view: &'a dyn Fn(&World, u32, u32) -> bool,
-    pub rooms: crate::world::area::creature_tree::RoomsSeen<'a>,
+    pub room_masks: &'a dyn Fn(&World, u32) -> Option<crate::world::rooms::RoomMasks>,
     pub sight: &'a dyn Fn(&World, u32, u32) -> bool,
 }
 

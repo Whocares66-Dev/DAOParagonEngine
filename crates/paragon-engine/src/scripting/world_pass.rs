@@ -27,6 +27,7 @@ use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, DirectUpdateHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 use paragon_core::world::objects::door::door_blocks_sight;
+use paragon_core::world::rooms::RoomMasks;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -153,18 +154,12 @@ impl CreatureHost for Host {
         }
     }
 
-    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear with no scene.
-    fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        self.scene.as_ref().is_none_or(|g| g.views(world, a, b))
-    }
-    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room with no scene.
-    fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> Option<paragon_core::world::rooms::RoomMask> {
+    fn room_masks(&self, world: &paragon_core::world::World, id: u32) -> Option<RoomMasks> {
         self.scene
             .as_ref()
-            .map_or(Some(paragon_core::world::rooms::RoomMask::ALL), |g| {
-                g.room_of(world, id).map(|room| g.seen_from(room))
-            })
+            .map_or(Some(RoomMasks::ALL), |g| g.room_masks(world, id))
     }
+
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
     // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
     // perceived, and the party tried and failed to reach it for ever).

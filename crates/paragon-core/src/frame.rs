@@ -142,15 +142,12 @@ pub trait CreatureHost {
     /// hands back these same parts to its driver.
     fn run_part(&self, _world: &mut World, _part: HostPart) {}
 
-    /// Whether the second creature stands in a room the first's room sees (perception's room part, 0x00685B50).
-    fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
-        true
-    }
-    /// The rooms a creature's room sees ([`crate::world::area::creature_tree::RoomsSeen`]), which the creature trees'
-    /// branches keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with
-    /// (0x006B8674). No room (+0x41C null) excludes the creature from the tree.
-    fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
-        Some(crate::world::rooms::RoomMask::ALL)
+    /// The tree keeps the room's visible bits at rebuild time (`KDCreatureBranch::GetNodeMasks` 0x0067E420).
+    /// Perception queries with the observer's visible bits (0x006B8674) and tests them against the target's
+    /// current room bits (`CCArea::SpatialQueryNode` 0x00685B50).
+    /// No room (+0x41C null) excludes the creature from the tree.
+    fn room_masks(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMasks> {
+        Some(crate::world::rooms::RoomMasks::ALL)
     }
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {

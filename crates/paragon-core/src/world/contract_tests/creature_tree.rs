@@ -256,7 +256,7 @@ struct Rooms {
 }
 
 /// The tree prunes branches by their combined room masks. These are the candidates for
-/// perception's scan.rs, where senses.view performs the separate check against each
+/// perception's scan.rs, where the observer's visible bits are checked against each
 /// creature's current room (SpatialQueryNode 0x00685B50, Intersects 0x0067A3C0).
 /// [`IntersectsRoomMask` 0x0067A400 at 0x00685C10; `KDCreatureBranch::Set`
 /// 0x0067F960: 0x0067F99D..0x0067F9D2; `GetNodeMasks` 0x0067E420: 0x0067E445, 0x0067E499, 0x0067E4AA]
