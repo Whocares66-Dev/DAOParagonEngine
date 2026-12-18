@@ -29,17 +29,20 @@ pub(super) fn placeable_looks(
     objects: Query<(&Object, &PlayingRows)>,
     mut told: MessageReader<Played>,
     mut latest: Local<HashMap<u32, Played>>,
-    mut placeables: Query<(
-        Entity,
-        &Draws,
-        &PlaceableRest,
-        Option<(
-            &mut Shown,
-            &mut ClipSet,
-            &mut AnimationPlayer,
-            &mut AnimationGraphHandle,
-        )>,
-    )>,
+    mut placeables: Query<
+        (
+            Entity,
+            &Draws,
+            &PlaceableRest,
+            Option<(
+                &mut Shown,
+                &mut ClipSet,
+                &mut AnimationPlayer,
+                &mut AnimationGraphHandle,
+            )>,
+        ),
+        Without<crate::conversation::cutscene::Acting>,
+    >,
 ) {
     latest.clear();
     latest.extend(told.read().map(|&p| (p.object, p)));

@@ -266,12 +266,7 @@ pub(super) fn drive_weapons(
     if dialogue.is_changed() {
         *bound_objects = dialogue.bound_objects();
     }
-    // Between line cuts, participants that are still bound keep their weapons sheathed.
-    for &object in &*bound_objects {
-        if !wanted.iter().any(|&(id, _)| id == object) {
-            wanted.push((object, rules::player::action_draw_weapon_reset()));
-        }
-    }
+    rules::player::include_bound_weapons(&mut wanted, &bound_objects);
     // The entity the cut bound the object to (the last actor bound to it), else its drawing.
     let bound = |object: u32| {
         cutscenes

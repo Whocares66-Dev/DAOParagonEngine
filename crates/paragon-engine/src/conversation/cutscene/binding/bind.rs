@@ -2,6 +2,8 @@ use super::on_entity;
 use crate::conversation::cutscene::playing::{quat, stage_pose};
 use crate::conversation::cutscene::stage::apply_henchman_actions;
 use crate::conversation::cutscene::{Acting, Figure, Playing, Released};
+use crate::creature::clipset::ClipSet;
+use crate::creature::pose_gate::DormantAnimation;
 use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::entity::RemoteAllocator;
 use bevy::ecs::world::CommandQueue;
@@ -295,45 +297,60 @@ pub(in super::super) fn record_bind(
     player.bind(record);
 }
 
-/// A bound placeable's own animation trees, kept while a cut acts it: the graph its drawing had and what its player
-/// played.
+/// BindObjectToActor (0x007E30B0) keeps a placeable's gameplay trees while
+/// BindLookAt (0x007F2460) removes them. The cut plays on its own graph.
 #[derive(Component)]
-pub(crate) struct HeldTrees {
-    graph: Handle<AnimationGraph>,
-    player: AnimationPlayer,
+struct HeldTrees {
+    original: Option<(AnimationGraphHandle, AnimationPlayer)>,
+    clips: Option<ClipSet>,
+    dormant: Option<DormantAnimation>,
 }
 
-/// Part of `CutscenePlayer::BindObjectToActor` (0x007E30B0) and `Conversation::BindLookAt` (0x007F2460) for a
-/// placeable: its model's tree names kept in its bind record and its trees taken off its model
-/// (`RemoveAllAnimationTrees` 0x0054D4A0): the drawing's graph kept with what its player plays ([`HeldTrees`]), the cut
-/// given a copy of the graph to add its own clips to, and the player stopped.
 fn hold_trees(e: &mut EntityWorldMut) {
     if e.contains::<HeldTrees>() {
         return;
     }
-    let (Some(graph), Some(player)) = (e.get::<AnimationGraphHandle>(), e.get::<AnimationPlayer>()) else {
-        return;
-    };
-    let (graph, player) = (graph.0.clone(), player.clone());
-    let copy = e.world_scope(|w| {
-        let mut graphs = w.get_resource_mut::<Assets<AnimationGraph>>()?;
-        let copy = graphs.get(&graph)?.clone();
-        Some(graphs.add(copy))
+    let original = e.take::<(AnimationGraphHandle, AnimationPlayer)>();
+    // The distance pause belongs to this player. The pose gate must see it again on release.
+    let dormant = e.take::<DormantAnimation>();
+    // Keep ClipSet installed: removing it would also remove the object's PlayingRows.
+    let clips = e.get_mut::<ClipSet>().map(|mut set| std::mem::take(&mut *set));
+    let graph = e.world_scope(|world| {
+        world
+            .get_resource_or_init::<Assets<AnimationGraph>>()
+            .add(AnimationGraph::new())
     });
-    if let Some(copy) = copy {
-        e.insert(AnimationGraphHandle(copy));
-    }
-    e.insert(HeldTrees { graph, player });
-    if let Some(mut player) = e.get_mut::<AnimationPlayer>() {
-        player.stop_all();
-    }
+    e.insert((
+        HeldTrees {
+            original,
+            clips,
+            dormant,
+        },
+        AnimationGraphHandle(graph),
+        AnimationPlayer::default(),
+    ));
 }
 
-/// The `if (placeable)` block of `CutscenePlayer::~CutscenePlayer` (0x007E10A0): the cut's trees taken off the
-/// placeable's model (`RemoveAllAnimationTrees`) and the kept ones put back ([`HeldTrees`]).
+/// Restore the complete gameplay state at teardown (~CutscenePlayer 0x007E10A0).
 pub(super) fn give_back_trees(e: &mut EntityWorldMut) {
-    if let Some(HeldTrees { graph, player }) = e.take::<HeldTrees>() {
-        e.insert((AnimationGraphHandle(graph), player));
+    if let Some(HeldTrees {
+        original,
+        clips,
+        dormant,
+    }) = e.take::<HeldTrees>()
+    {
+        e.remove::<crate::creature::figure::CutPrepared>();
+        if let Some(original) = original {
+            e.insert(original);
+        } else {
+            e.remove::<(AnimationGraphHandle, AnimationPlayer)>();
+        }
+        if let Some(dormant) = dormant {
+            e.insert(dormant);
+        }
+        if let Some(clips) = clips {
+            e.insert(clips);
+        }
     }
 }
 

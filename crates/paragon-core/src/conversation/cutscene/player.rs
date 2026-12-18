@@ -20,7 +20,7 @@ pub use playback::{
 pub use presentation::{
     EMITTER_LIFT_NO_RECORD, EMITTER_LIFT_OF_HEIGHT, emitter_position, get_camera_view, sample_lod_position,
 };
-pub use weapons::{action_draw_weapon_reset, wanted_weapons};
+pub use weapons::{action_draw_weapon_reset, include_bound_weapons};
 
 #[cfg(test)]
 mod attachments_tests;

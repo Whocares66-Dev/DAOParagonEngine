@@ -309,7 +309,10 @@ pub(super) fn prepare(
     objects: crate::scripting::ObjectDrawings,
     mut actors: Query<(
         Option<&AnimationGraphHandle>,
-        Option<&crate::world::level::ClipRest>,
+        (
+            Option<&crate::world::level::ClipRest>,
+            Option<&crate::world::doors::PlaceableRest>,
+        ),
         Option<&mut AnimationPlayer>,
         Option<&mut ClipSet>,
         Option<&mut crate::world::level::Walker>,
@@ -359,6 +362,10 @@ pub(super) fn prepare(
             commands
                 .entity(entity)
                 .queue(take_drawing(at, playing.cut.actors[i].scale, placeable));
+            if placeable {
+                // The queued bind must swap graphs before the cut adds its clips.
+                continue;
+            }
         }
         if acted.prepared {
             // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the
@@ -383,7 +390,7 @@ pub(super) fn prepare(
             acted.prepared = true;
             continue;
         };
-        let Ok((graph, rest, player, transitions, walker, figure, placed, _, tree, has_vfx_drive)) =
+        let Ok((graph, (rest, placeable), player, transitions, walker, figure, placed, _, tree, has_vfx_drive)) =
             actors.get_mut(entity)
         else {
             continue;
@@ -467,8 +474,13 @@ pub(super) fn prepare(
                 }
             }
         }
-        let (Some(graph), Some(rest), Some(mut player)) = (graph, rest, player) else {
+        let (Some(graph), Some(mut player)) = (graph, player) else {
             continue;
+        };
+        let (translations, scale) = match (rest, placeable) {
+            (Some(rest), _) => (&rest.0, rest.1),
+            (_, Some(rest)) => (&rest.0, Vec3::ONE),
+            _ => continue,
         };
         commands.entity(entity).insert(crate::creature::figure::CutPrepared);
         acted.on_graph = true;
@@ -499,8 +511,8 @@ pub(super) fn prepare(
                             &install.0,
                             &file,
                             &clip,
-                            &rest.0,
-                            rest.1,
+                            translations,
+                            scale,
                             crate::creature::anim::Marks::Left,
                         );
                         // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas
@@ -596,6 +608,7 @@ pub(super) fn prepare(
         drop(node_of);
         acted.rest_baseline = if !additive_bones.is_empty()
             && let Some(layers) = layers
+            && let Some(rest) = rest
             && let Some(baseline) = crate::creature::anim::rest_baseline_clip(additive_bones, &rest.0, &rest.2)
         {
             let handle = clip_assets.assets.add(baseline);

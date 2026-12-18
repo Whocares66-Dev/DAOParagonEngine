@@ -11,22 +11,10 @@ pub fn action_draw_weapon_reset() -> (bool, bool) {
 /// sheathed before one), and those the conversation still has bound between two line cuts (a creature is let go when
 /// the conversation releases it, not when a cut is torn down: 0x007CF3D0 only marks it), whose weapons the last cut's
 /// teardown sheathed ([`action_draw_weapon_reset`]) or no cut drew.
-pub fn wanted_weapons(playing: &[(u32, (bool, bool))], bound: &[u32]) -> Vec<(u32, (bool, bool))> {
-    let Some(first_missing) = bound
-        .iter()
-        .position(|object| !playing.iter().any(|(id, _)| id == object))
-    else {
-        return playing.to_vec();
-    };
-
-    // Reserve for the suffix that can add entries so the per-frame result needs only one allocation.
-    let bound = &bound[first_missing..];
-    let mut out = Vec::with_capacity(playing.len() + bound.len());
-    out.extend_from_slice(playing);
+pub fn include_bound_weapons(playing: &mut Vec<(u32, (bool, bool))>, bound: &[u32]) {
     for &object in bound {
-        if !out.iter().any(|(o, _)| *o == object) {
-            out.push((object, action_draw_weapon_reset()));
+        if !playing.iter().any(|&(id, _)| id == object) {
+            playing.push((object, action_draw_weapon_reset()));
         }
     }
-    out
 }
