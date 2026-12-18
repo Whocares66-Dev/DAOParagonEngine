@@ -426,11 +426,13 @@ impl CreatureHost for Sight {
     fn views(&self, _: &World, a: u32, b: u32) -> bool {
         !self.unseen_rooms.contains(&(a, b))
     }
-    fn rooms_seen(&self, _: &World, id: u32) -> crate::world::rooms::RoomMask {
-        self.rooms
-            .iter()
-            .find(|(c, _)| *c == id)
-            .map_or(crate::world::rooms::RoomMask::ALL, |(_, mask)| *mask)
+    fn rooms_seen(&self, w: &World, id: u32) -> Option<crate::world::rooms::RoomMask> {
+        self.views(w, id, id).then(|| {
+            self.rooms
+                .iter()
+                .find(|(c, _)| *c == id)
+                .map_or(crate::world::rooms::RoomMask::ALL, |(_, mask)| *mask)
+        })
     }
     fn sees(&self, _: &World, a: u32, b: u32) -> bool {
         !self.blind.contains(&(a, b))

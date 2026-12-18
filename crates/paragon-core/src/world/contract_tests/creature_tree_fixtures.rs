@@ -28,9 +28,8 @@ pub(super) fn alive_in(w: &mut World, area: u32, at: Vec3) -> u32 {
 /// gives it (the rooms seen from it) unless `roomless` names it, the hero in no room.
 pub(super) fn trees_built_with(w: &mut World, rooms: &dyn Fn(u32) -> crate::world::rooms::RoomMask, roomless: &[u32]) {
     let hero = w.hero();
-    let out: Vec<u32> = roomless.iter().copied().chain([hero]).collect();
-    crate::world::area::creature_tree::rebuild_creature_trees(w, &move |_, id, _| !out.contains(&id), &|_, id| {
-        rooms(id)
+    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, id| {
+        (id != hero && !roomless.contains(&id)).then(|| rooms(id))
     });
 }
 

@@ -148,9 +148,9 @@ pub trait CreatureHost {
     }
     /// The rooms a creature's room sees ([`crate::world::area::creature_tree::RoomsSeen`]), which the creature trees'
     /// branches keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with
-    /// (0x006B8674).
-    fn rooms_seen(&self, _world: &World, _id: u32) -> crate::world::rooms::RoomMask {
-        crate::world::rooms::RoomMask::ALL
+    /// (0x006B8674). No room (+0x41C null) excludes the creature from the tree.
+    fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
+        Some(crate::world::rooms::RoomMask::ALL)
     }
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {

@@ -252,7 +252,7 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
     // The owner's next perception drops the dead body.
     let see = |_: &World, _: u32, _: u32| true;
     let rooms = |_: &World, _: u32| crate::world::rooms::RoomMask::ALL;
-    crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &see, &rooms);
+    crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|w, id| Some(rooms(w, id)));
     let senses = crate::game::combat::perception::Senses {
         view: &see,
         rooms: &rooms,

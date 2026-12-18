@@ -167,7 +167,7 @@ impl Ground {
         let Some(from) = self.room_of(world, a) else {
             return false;
         };
-        // The creature tree checks every member against itself on each rebuild.
+        // Movement and perception also ask whether a creature has a room.
         let to = if a == b {
             from
         } else if let Some(room) = self.room_of(world, b) {

@@ -30,9 +30,7 @@ fn meets(w: &mut World, walker: u32, other: u32) -> bool {
 
 /// The frame's rebuild of the area's creature trees, every creature in every room.
 fn rebuild(w: &mut World) {
-    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
-        crate::world::rooms::RoomMask::ALL
-    });
+    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _| Some(crate::world::rooms::RoomMask::ALL));
 }
 
 /// `CCCreature::SetVisible` (0x006AA890) at once.

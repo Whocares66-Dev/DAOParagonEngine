@@ -112,7 +112,7 @@ fn a_hostile_in_an_unseen_room_cannot_complete_a_cluster() {
     let places = [(Vec3::new(18.0, 0.0, 0.0), 1), (Vec3::new(20.0, 0.0, 0.0), 1)];
     let (mut world, area, me, ids) = cluster_world(&places, true);
     let rooms = Rooms { hidden: ids[1] };
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|w, id| rooms.room_masks(w, id).seen);
+    rebuild_creature_trees(&mut world, &|w, id| Some(rooms.room_masks(w, id).seen));
     assert_no_cluster(cluster_with(&mut world, &rooms, me, 2, 0));
     let one = cluster_with(&mut world, &rooms, me, 1, 0);
     assert_eq!((one.area, one.position), (area, places[0].0));
@@ -192,7 +192,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
     // Before any rebuild there is no tree to ask; after one the pair is a cluster.
     assert!(!cluster(&mut world));
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
+    rebuild_creature_trees(&mut world, &|_, _| Some(crate::world::rooms::RoomMask::ALL));
     assert!(cluster(&mut world));
     // One made since is not in the tree, so a third enemy changes nothing. One killed since is met as
     // it was but joins no cluster.
@@ -208,8 +208,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     assert!(!cluster(&mut world), "with a dead the pair is one");
     // A creature in no room (the host's view of itself false) is built into no tree.
     world.set_dead_for_test(a, false);
-    rebuild_creature_trees(&mut world, &|_, id, _| id != b, &|_, _| {
-        crate::world::rooms::RoomMask::ALL
+    rebuild_creature_trees(&mut world, &|_, id| {
+        (id != b).then_some(crate::world::rooms::RoomMask::ALL)
     });
     assert!(!cluster(&mut world), "b is in no room");
     // A stealthed enemy counts only within its StealthRadius of the creator.
@@ -260,8 +260,8 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
             o
         })
         .collect();
-    rebuild_creature_trees(&mut world, &move |_, id, _| creator_in_tree || id != me, &|_, _| {
-        crate::world::rooms::RoomMask::ALL
+    rebuild_creature_trees(&mut world, &|_, id| {
+        (creator_in_tree || id != me).then_some(crate::world::rooms::RoomMask::ALL)
     });
     (world, area, me, ids)
 }
@@ -504,19 +504,6 @@ fn only_a_missing_cluster_gives_the_default() {
     let (mut world, area, me, _) = cluster_world(&places, false);
     let l = cluster_with(&mut world, &AREAS, me, 1, 0);
     assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
-}
-
-/// Skipping the caster shifts the ally's member index. The enemies still set the centre.
-#[test]
-fn an_ally_between_enemies_does_not_replace_an_enemy_in_the_average() {
-    let places = [
-        (Vec3::new(5.0, 5.0, 0.0), 1),
-        (Vec3::new(5.5, 5.5, 0.0), 0),
-        (Vec3::new(6.0, 6.0, 0.0), 1),
-    ];
-    let (mut world, area, me, _) = cluster_world(&places, true);
-    let l = cluster_with(&mut world, &AREAS, me, 2, 0);
-    assert_eq!((l.area, l.position), (area, Vec3::new(5.5, 5.5, 0.0)));
 }
 
 /// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail

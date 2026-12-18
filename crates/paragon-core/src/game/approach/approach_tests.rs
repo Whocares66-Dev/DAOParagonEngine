@@ -297,7 +297,7 @@ fn creatures_in_the_way_come_in_the_trees_walk_order() {
         w.activity_mut(c).unwrap().active = true;
     }
     let see = |_: &crate::world::World, _: u32, _: u32| true;
-    crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &see, &|_, _| crate::world::rooms::RoomMask::ALL);
+    crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &|_, _| Some(crate::world::rooms::RoomMask::ALL));
     let f = crate::scripting::delivery::functions(&mut w);
     // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split
     // puts the centre's own leaf, then the east one; the west leaf last. By id it would be west, east.

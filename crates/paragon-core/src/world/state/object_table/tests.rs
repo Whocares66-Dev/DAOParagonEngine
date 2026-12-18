@@ -333,7 +333,7 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
     let c_low = w.add(ObjectType::Creature, "c1", "c1", area, Vec3::new(1.0, 0.0, 0.0));
     let c_high = w.add(ObjectType::Creature, "c2", "c2", area, Vec3::new(5.0, 0.0, 0.0));
     w.put_in_area(saved_hero, area);
-    rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+    rebuild_creature_trees(&mut w, &|_, _| Some(RoomMask::ALL));
     let waiting = w.add_waiting(None, ObjectType::Creature, "wait", "wait", area, Vec3::ZERO);
     w.module_lists_mut().stage_area = Some(area);
 

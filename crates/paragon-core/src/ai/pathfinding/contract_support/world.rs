@@ -64,9 +64,7 @@ pub(crate) fn make_ghost(w: &mut World, c: u32) {
 /// The world's creature trees as the frame's rebuild makes them (`CCArea::RebuildCreatureTree` 0x00686C10), every room
 /// seen.
 pub(crate) fn rebuild_trees(w: &mut World) {
-    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
-        crate::world::rooms::RoomMask::ALL
-    });
+    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _| Some(crate::world::rooms::RoomMask::ALL));
 }
 
 /// The kinds of the commands queued on `c`, front first.

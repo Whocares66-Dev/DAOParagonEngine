@@ -232,7 +232,7 @@ fn statue_block(f: &mut Game<'_>, frame: &Frame, turn: Turn, host: &dyn Creature
     if turn.combatant_block && frame.perceives {
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
-        let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
+        let rooms = |w: &World, id: u32| host.rooms_seen(w, id).unwrap_or_default();
         let senses = crate::game::combat::perception::Senses {
             view: &view,
             rooms: &rooms,

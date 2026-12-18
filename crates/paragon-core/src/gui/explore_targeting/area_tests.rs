@@ -26,9 +26,7 @@ fn the_aim_ring_effect_is_by_the_shape_and_the_reach() {
 
 /// The area's creatures put in its tree, every one in a room.
 fn build_trees(w: &mut World) {
-    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
-        crate::world::rooms::RoomMask::ALL
-    });
+    crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _| Some(crate::world::rooms::RoomMask::ALL));
 }
 
 /// A circle of radius 2 at the origin.
