@@ -38,7 +38,7 @@ pub struct Ambience {
     objects: Vec<Object>,
     /// The area the objects are of.
     area: String,
-    /// The area object the own list's objects were linked under (`Ambience::link`), none before.
+    /// The area object the own list's objects were linked under (`Ambience::link_objects`), none before.
     linked: Option<u32>,
 }
 
@@ -64,23 +64,6 @@ impl Ambience {
         Some((own, regions))
     }
 
-    /// Links the area's own objects to the objects the area's load made of them in the script world (level.rs, in the
-    /// list's order, `KeptArea::sounds`), once the area object `area` of the area shown is made: `objects` must be as
-    /// many as the own list, else nothing is linked (the load has not made them yet). Whether they are linked. A new
-    /// link is the load's end for them: the area's sound objects put in the world
-    /// (`CCArea::SetSoundsAndMusicActive(true)` 0x0067C160, core's `set_area_sounds_in_world`).
-    #[cfg(test)]
-    pub fn link(&mut self, world: &mut paragon_core::world::World, area: u32, tag: &str, objects: &[u32]) -> bool {
-        if self.linked.is_some() {
-            return true;
-        }
-        if !self.link_objects(area, tag, objects) {
-            return false;
-        }
-        world.set_area_sounds_in_world(area, true);
-        true
-    }
-
     fn link_objects(&mut self, area: u32, tag: &str, objects: &[u32]) -> bool {
         if self.linked.is_some() {
             return true;
@@ -98,31 +81,6 @@ impl Ambience {
         }
         self.linked = Some(area);
         true
-    }
-
-    /// The flags of the own list's objects as their objects in the script world hold them (the scripts'
-    /// `ActivateSoundByTag`, `PlaySoundObject` and `StopSoundObject` change them there), before the tick reads them.
-    #[cfg(test)]
-    pub fn follow(&mut self, world: &mut paragon_core::world::World) {
-        let Some(area) = self.linked else { return };
-        for o in &mut self.objects {
-            let Some(w) = o.world_object(world, area) else { continue };
-            o.sound.active = w.active;
-            o.started = w.playing;
-            o.in_world = w.in_world;
-        }
-    }
-
-    /// The flags the tick changed (its start sets the playing flag, `AIUpdate` 0x007C2150 calling `PlaySoundObject`)
-    /// given back to the objects in the script world.
-    #[cfg(test)]
-    pub fn give_back(&self, world: &mut paragon_core::world::World) {
-        let Some(area) = self.linked else { return };
-        for o in &self.objects {
-            if let Some(w) = o.world_object(world, area) {
-                (w.active, w.playing) = (o.sound.active, o.started);
-            }
-        }
     }
 
     /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the object played

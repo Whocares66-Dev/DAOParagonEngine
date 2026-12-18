@@ -352,17 +352,25 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
 /// object of another area or kind under the id.
 #[test]
 fn a_sound_objects_flags_and_its_object_of_the_area() {
+    use crate::world::objects::sound::SoundObjects;
+    use bevy_ecs::system::RunSystemOnce;
+
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
     let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
     let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let sound = world
-        .sound_object_mut(bare, area)
-        .expect("the audio host finds this area's sound");
-    assert_eq!((sound.active, sound.playing), (true, false));
-    assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
-    assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
+    world
+        .ecs_mut()
+        .run_system_once(move |mut sounds: SoundObjects| {
+            let sound = sounds
+                .get_mut(bare, area)
+                .expect("the audio host finds this area's sound");
+            assert_eq!((sound.active, sound.playing), (true, false));
+            assert!(sounds.get_mut(bare, other_area).is_none(), "another area's");
+            assert!(sounds.get_mut(creature, area).is_none(), "no sound object");
+        })
+        .unwrap();
 }
 
 /// CCSoundObject::Play (0x007C20F0) and Stop (0x007C1FF0) do nothing before an instance exists.

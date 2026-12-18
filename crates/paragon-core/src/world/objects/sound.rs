@@ -93,7 +93,8 @@ pub struct SoundObjects<'w, 's> {
 }
 
 impl SoundObjects<'_, '_> {
-    /// The sound object of id `id` where it stands in `area`: none for another area's, or for another kind.
+    /// Only the area's own sound objects (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`).
+    /// A load can reuse an id for another area or another kind of object.
     pub fn get_mut(&mut self, id: u32, area: u32) -> Option<Mut<'_, Sound>> {
         let entity = self.table.as_ref()?.entity(id)?;
         let (_, place, sound) = self.sounds.get_mut(entity).ok()?;

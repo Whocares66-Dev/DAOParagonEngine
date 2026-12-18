@@ -49,61 +49,94 @@ pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
 /// start (`AIUpdate` 0x007C2150 calling `PlaySoundObject`) goes back to the object's playing flag.
 #[test]
 fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
-    let mut world = paragon_core::world::World::default();
+    use super::playback::play_sounds;
+    use crate::scripting::rules::{rules, rules_mut};
+    use crate::world::area::{Area, KeptArea, KeptAreas};
+    use crate::world::level::ShownArea;
+    use paragon_core::world::area::{SoundObject, add_sound};
+
+    let mut app = App::new();
+    let ecs = app.world_mut();
+    let world = paragon_core::world::World::install(ecs);
     let module = world.module();
+    let tag = "tst100ar_audio";
     let area = world.add(
         paragon_core::world::state::object::ObjectType::Area,
-        "tst100ar_audio",
-        "tst100ar_audio",
+        tag,
+        tag,
         module,
         paragon_core::math::Vec3::ZERO,
     );
-    let amb = paragon_core::world::area::add_sound(
-        &mut world,
-        area,
-        paragon_core::world::area::SoundObject {
-            id: None,
-            tag: "amb",
-            at: paragon_core::math::Vec3::ZERO,
-            turn: paragon_core::math::Quat::IDENTITY,
-            active: true,
-        },
-    );
-    let mut ambience = Ambience {
-        objects: vec![object("amb", None), object("amb", Some(3))],
-        area: "tst100ar_audio".into(),
-        linked: None,
+    let mut add = |tag: &str| {
+        add_sound(
+            world,
+            area,
+            SoundObject {
+                id: None,
+                tag,
+                at: paragon_core::math::Vec3::ZERO,
+                turn: paragon_core::math::Quat::IDENTITY,
+                active: true,
+            },
+        )
     };
+    let amb = add("amb");
+    let looping = add("loop");
+    let (mixer, mut ambience, mut listener) = looping_object();
+    ambience.objects.insert(0, object("amb", None));
+    ambience.objects.push(object("amb", Some(3)));
+    ambience.area = tag.into();
+    assert!(!ambience.link_objects(area, "another_area", &[amb, looping]));
     assert!(
-        !ambience.link(&mut world, area, "another_area", &[amb]),
-        "another area's objects"
-    );
-    assert!(
-        !ambience.link(&mut world, area, "TST100AR_AUDIO", &[]),
+        !ambience.link_objects(area, tag, &[]),
         "not before the area's load made them"
     );
-    assert!(ambience.link(&mut world, area, "TST100AR_AUDIO", &[amb]));
-    assert!(
-        world.sound(amb).unwrap().in_world,
-        "the link puts the area's objects in the world"
+
+    let mut kept = KeptAreas::default();
+    kept.0.insert(
+        area,
+        KeptArea {
+            area: Area {
+                tag: "TST100AR_AUDIO".into(),
+                ..default()
+            },
+            outlines: vec![],
+            sounds: vec![amb, looping],
+        },
     );
-    // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
+    // ActivateSoundByTag("amb", FALSE) before the listener is placed.
     world.sound_mut(amb).unwrap().active = false;
-    ambience.follow(&mut world);
+    listener.placed = false;
+    ecs.insert_resource(kept);
+    ecs.insert_resource(ShownArea(Some(area)));
+    ecs.insert_resource(mixer);
+    ecs.insert_resource(ambience);
+    ecs.insert_resource(listener);
+    ecs.init_resource::<Time>();
+    ecs.insert_resource(State::new(paragon_core::gui::GameMode::Explore));
+    ecs.run_system_once(play_sounds).unwrap();
+    let ambience = ecs.resource::<Ambience>();
     let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
     assert!(!own[0].active, "the object a script switched off");
     assert_eq!((regions[0].0, regions[0].1[0].active), (3, true));
     assert!(ambience.saved("another_area").is_none());
-    // No event resolved (CreateEventInstance 0x007C23D0). SetActive stores Active without a start.
-    assert_eq!(world.sound_mut(amb).unwrap().set_active(true), None);
-    ambience.follow(&mut world);
-    assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
-    ambience.give_back(&mut world);
-    let sound = world.sound(amb).cloned().unwrap();
-    assert_eq!((sound.active, sound.playing), (true, false));
-    // Exercise the parallel system's component access against the same core-created objects.
-    let mut app = App::new();
-    crate::scripting::rules::rules_into(app.world_mut(), world);
+    assert!(rules(ecs).sound(amb).unwrap().in_world);
+    assert!(!rules(ecs).sound(looping).unwrap().playing);
+
+    // No event resolved for amb. SetActive stores Active without a start.
+    assert_eq!(rules_mut(ecs).sound_mut(amb).unwrap().set_active(true), None);
+    ecs.resource_mut::<super::Listener>().placed = true;
+    ecs.run_system_once(play_sounds).unwrap();
+    let sound = rules(ecs).sound(amb).unwrap();
+    assert!(sound.active && !sound.playing);
+    assert!(
+        rules(ecs).sound(looping).unwrap().playing,
+        "the tick reports a real start"
+    );
+    let instance = ecs.resource::<Ambience>().objects[1].instance.unwrap();
+    ecs.run_system_once(play_sounds).unwrap();
+    assert_eq!(ecs.resource::<Ambience>().objects[1].instance, Some(instance));
+
     app.world_mut()
         .run_system_once(move |mut sounds: SoundObjects| {
             assert!(sounds.get_mut(amb, module).is_none(), "another area's sound is refused");
@@ -172,16 +205,24 @@ fn looping_object() -> (crate::audio::mixer::Mixer, Ambience, crate::audio::mixe
     (mixer, ambience, listener)
 }
 
-fn tick(ambience: &mut Ambience, mixer: &mut crate::audio::mixer::Mixer, listener: &crate::audio::mixer::Listener) {
+pub(super) fn tick(
+    ambience: &mut Ambience,
+    mixer: &mut crate::audio::mixer::Mixer,
+    listener: &crate::audio::mixer::Listener,
+) {
     let mut random = paragon_core::random::Randoms::default();
-    super::playback::play(
-        &mut random,
-        ambience,
-        mixer,
-        listener,
-        0.016,
-        paragon_core::gui::GameMode::Explore,
-    );
+    let mut region_at_listener = None;
+    for o in &mut ambience.objects {
+        super::playback::play(
+            o,
+            &mut random,
+            mixer,
+            listener,
+            0.016,
+            paragon_core::gui::GameMode::Explore,
+            &mut region_at_listener,
+        );
+    }
 }
 
 /// `CCSoundObject::AIUpdate` (0x007C2150) tests the playing flag `Play` (0x007C20F0) set, never the listener's
