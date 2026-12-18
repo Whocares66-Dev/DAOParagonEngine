@@ -463,13 +463,11 @@ pub(in crate::movement::walk) fn walk(
 
             // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While
             // a clip holds it, the turn is handed to its root motion (used where the clip has no turn of its own).
-            let held_now = root.runs() || updated.clip_began;
+            // RecordView already includes a transition started or cleared during this update.
+            let held_now = root.runs();
             let mut write_facing = false;
             if let Some(turned) = updated.turned {
-                if updated.clip_began {
-                    // A clip begun this frame holds the creature from the next, its root motion begun at the facing
-                    // the update began with.
-                } else if root.is_root_motion_clip_held() {
+                if root.is_root_motion_clip_held() {
                     // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where
                     // the clip has no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as
                     // an angle, the shorter way.
@@ -514,7 +512,7 @@ pub(in crate::movement::walk) fn walk(
             // clip holds the creature (`IsRootMotionClipHeld` 0x00695670: a clip begun this frame or one the record
             // holds; a root motion running with no clip, a lunge's, leaves the controller to place it): a clip's root
             // motion places it then, not the controller (core's `Updated::places`).
-            if !updated.places(updated.clip_began || root.is_root_motion_clip_held()) {
+            if !updated.places(root.is_root_motion_clip_held()) {
                 // Reconcile a detached ground-snapped capsule once walking stops (unless held by
                 // root motion or manual placement) so a creature never freezes floating/sunk.
                 if !held_now
