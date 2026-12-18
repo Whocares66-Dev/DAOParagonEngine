@@ -103,6 +103,7 @@ pub type Animation = (
     AnimationGraphHandle,
     crate::world::level::creature_spawn::ClipRest,
     crate::creature::clipset::ClipSet,
+    crate::scripting::body_overlay::BodyOverlay,
     CutPrepared,
 );
 

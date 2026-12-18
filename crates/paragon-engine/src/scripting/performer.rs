@@ -31,7 +31,6 @@ pub type ClipCache = paragon_core::game::performing::ClipCache<AnimationNodeInde
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
 /// by its row of the animation tables (graph node, seconds); and when what it is doing ends.
 #[derive(Component)]
-#[require(super::body_overlay::BodyOverlay)]
 pub struct Performer {
     pub pause: AnimationNodeIndex,
     pub clips: ClipCache,

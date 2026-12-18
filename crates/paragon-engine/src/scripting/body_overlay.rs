@@ -182,15 +182,19 @@ pub(super) fn step_weight(
 }
 
 #[test]
-fn performer_has_its_overlay_before_deferred_despawn() {
+fn replacing_the_figure_discards_overlay_nodes_but_keeps_the_performer() {
     let mut world = World::new();
     let id = world
-        .spawn(Performer::new(AnimationNodeIndex::new(0), Default::default()))
+        .spawn((
+            Performer::new(AnimationNodeIndex::new(0), Default::default()),
+            ClipSet::default(),
+        ))
         .id();
-    assert!(world.get::<BodyOverlay>(id).is_some());
-    world.commands().entity(id).despawn();
-    world.flush();
-    assert!(world.get_entity(id).is_err());
+    world.get_mut::<BodyOverlay>(id).unwrap().node = Some(AnimationNodeIndex::new(1));
+    crate::creature::figure::take_away(&mut world, id);
+    world.entity_mut(id).insert(ClipSet::default());
+    assert!(world.get::<Performer>(id).is_some());
+    assert!(world.get::<BodyOverlay>(id).unwrap().node.is_none());
 }
 
 #[test]

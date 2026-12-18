@@ -91,6 +91,7 @@ impl Next {
 /// drawing's object ([`ClipSet::bodied`]); taken off, it takes them away ([`ClipSet::unbodied`]).
 #[derive(Component, Default, Clone, Debug)]
 #[component(on_insert = ClipSet::bodied, on_remove = ClipSet::unbodied)]
+#[require(crate::scripting::body_overlay::BodyOverlay)]
 pub struct ClipSet {
     main: Option<AnimationNodeIndex>,
     /// The weight tween of each node played through the set, kept for good (the exe keeps it in the node's entry).
