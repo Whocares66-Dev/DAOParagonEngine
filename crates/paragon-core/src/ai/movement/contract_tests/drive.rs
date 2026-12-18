@@ -6,10 +6,10 @@
 
 use super::*;
 use crate::ai::drive::{
-    DRIVE, FLAG_REFRESHED, FLAG_STARTED, MOVEMENT_MODE, Mover as Driven, Steer, Step, analog_axes, camera_latch, drive,
-    drive_start, movement_mode, queue_turn_command, steer_drive, steering_input, turn_to_angle, turning_camera,
-    turns_to_camera,
+    DRIVE, FLAG_REFRESHED, FLAG_STARTED, MOVEMENT_MODE, Steer, analog_axes, camera_latch, queue_turn_command,
+    steer_drive, steering_input, turn_to_angle, turning_camera, turns_to_camera,
 };
+use crate::game::carry_out::tests::{Bare, step_with_tables};
 use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION, SUCCESSFUL, TURN, WAIT, command_turn};
 
 /// A steering whose facing is its heading, no camera yaw.
@@ -51,21 +51,84 @@ fn controlled_driver(w: &mut World) -> u32 {
     c
 }
 
-/// One run of `c`'s drive with the controller in `mover`'s state.
-fn run(w: &mut World, c: u32, mover: Driven) -> Option<Step> {
-    let at = w.place(c).map_or(Vec3::ZERO, |p| p.position);
-    on_game(w, None, |f| drive(&mut f.game, c, mover, at, &|_, _, _| true))
+/// Step a current drive with a fresh controller so a direction from a previous step
+/// cannot disguise a missed write. Read the applied state back from the actual body.
+fn run(w: &mut World, c: u32, motion: Motion) -> Option<Bare> {
+    let mut body = Bare {
+        here: w.place(c)?.position,
+        ..Default::default()
+    };
+    body.controller.motion = motion;
+    step_with_tables(w, &mut body, c, 0.0, None);
+    w.orders(c)?.current.as_ref()?;
+    Some(body)
+}
+
+/// The command runner owns Drive, including the stop after control leaves the creature.
+#[test]
+fn a_queued_drive_only_advances_on_its_creatures_command_step() {
+    let mut w = World::default();
+    let id = controlled_driver(&mut w);
+    let other = driver(&mut w);
+    join_party(&mut w, other);
+    let mut body = Bare::default();
+    steer_drive(&mut w, id, 0.0, steer(90.0, true));
+    assert!(w.orders(id).unwrap().current.is_none());
+    step_with_tables(&mut w, &mut body, id, 0.0, None);
+    assert!(body.controller.driving().is_some());
+    assert_eq!(body.weapon_modes, [2]);
+    assert!(body.controller.running);
+    crate::game::party::selection::set_selection(&mut w, other, false);
+    body.controller.reset_steering();
+    step_with_tables(&mut w, &mut body, id, 0.05, None);
+    assert_eq!(body.controller.motion, Motion::Stopping);
+    assert!(!w.finished(id));
+    body.controller.set_state(Motion::Idle);
+    step_with_tables(&mut w, &mut body, id, 0.1, None);
+    assert!(w.finished(id));
+    assert_eq!(body.weapon_modes, [2]);
+}
+
+/// Drive fails before touching the body if the owner died or left its area before
+/// the command step (0x007A8C80 and 0x007A8CB8).
+#[test]
+fn a_drive_needs_a_living_creature_in_an_area() {
+    for dead in [false, true] {
+        let mut w = World::default();
+        let id = controlled_driver(&mut w);
+        steer_drive(&mut w, id, 0.0, steer(0.0, true));
+        if dead {
+            // SetHealth would queue the death animation (ExecuteEffect) ahead of Drive.
+            w.set_dead_for_test(id, true);
+        } else {
+            w.put_in_area(id, w.module());
+            assert!(w.area(id).is_none());
+        }
+        let mut body = Bare::default();
+        step_with_tables(&mut w, &mut body, id, 0.0, None);
+        assert_eq!(
+            w.command_ends(id).iter().find(|e| e.kind == DRIVE).map(|e| e.status),
+            Some(crate::game::commands::INVALID_DATA),
+            "dead={dead}"
+        );
+        assert!(body.weapon_modes.is_empty());
+        assert_eq!(body.controller.motion, Motion::Idle);
+    }
 }
 
 /// A drive steered, begun and run once (its first run) with the controller idle.
 fn first_run(w: &mut World, c: u32, s: Steer) {
     steered(w, c, s);
-    assert!(run(w, c, Driven::Idle).unwrap().apply.is_some());
+    assert!(run(w, c, Motion::Idle).unwrap().controller.driving().is_some());
 }
 
 /// The command under way on `c`.
 fn current(w: &World, c: u32) -> CommandData {
     w.orders(c).unwrap().current.clone().expect("a command under way")
+}
+
+fn live(w: &World, id: u32) -> &crate::game::data_arrays::DataArrays {
+    &w.orders(id).unwrap().sub_actions.entries()[0].record.data
 }
 
 /// A Wait command.
@@ -122,7 +185,7 @@ fn a_heading_more_than_ninety_degrees_off_the_facing_flips_the_formation_side() 
     w.party_state_mut().follow.since_flip = 10.0;
     steer_drive(&mut w, a, 0.0, steer(180.0, false));
     assert!(w.party_state().follow.swapped);
-    assert_eq!(current(&w, a).floats[0], 180.0);
+    assert_eq!(live(&w, a).floats()[0], 180.0);
 }
 
 /// When the steering asks a drive while one is under way, the drive shall immediately write the heading, facing and
@@ -131,27 +194,20 @@ fn a_heading_more_than_ninety_degrees_off_the_facing_flips_the_formation_side() 
 #[test]
 fn a_drive_under_way_is_refreshed_in_place() {
     let mut w = World::default();
-    let a = driver(&mut w);
-    steered(&mut w, a, steer(0.0, true));
-    let id = current(&w, a).id;
-    // As `Drive`'s first run leaves it (0x007A8DC2's block): flag 0 set, flag 2 clear.
-    let c = w.orders_mut(a).unwrap().current.as_mut().unwrap();
-    c.set_flag(FLAG_STARTED, true);
-    c.set_flag(FLAG_REFRESHED, false);
+    let a = controlled_driver(&mut w);
+    first_run(&mut w, a, steer(0.0, true));
+    let original = current(&w, a);
     steer_drive(&mut w, a, 30.0, apart(false));
     assert!(w.orders(a).unwrap().commands.is_empty(), "nothing queued");
-    let c = current(&w, a);
-    assert_eq!((c.id, c.kind, c.floats.clone()), (id, DRIVE, vec![30.0, 40.0, 50.0]));
-    assert!(!c.flag(FLAG_RUN), "the run as given, clear too");
-    assert!(
-        c.flag(FLAG_REFRESHED) && c.flag(FLAG_STARTED),
-        "flag 2 set, flag 0 untouched"
-    );
+    assert_eq!(current(&w, a), original);
+    let step = live(&w, a);
+    assert_eq!(step.floats(), [30.0, 40.0, 50.0]);
+    assert!(!step.is_flag_set(FLAG_RUN));
+    assert!(step.is_flag_set(FLAG_REFRESHED) && step.is_flag_set(FLAG_STARTED));
     // Refreshed twice: the last steering wins, nothing stacks.
     steer_drive(&mut w, a, 0.0, steer(40.0, true));
-    let c = current(&w, a);
-    assert_eq!(c.floats[0], 40.0);
-    assert!(c.flag(FLAG_RUN) && w.orders(a).unwrap().commands.is_empty());
+    assert_eq!(live(&w, a).floats()[0], 40.0);
+    assert!(live(&w, a).is_flag_set(FLAG_RUN) && w.orders(a).unwrap().commands.is_empty());
 }
 
 /// When the steering asks a drive and no drive is under way, the drive shall immediately hard-clear the queue and queue
@@ -236,53 +292,22 @@ fn a_finished_drive_takes_no_steering() {
     assert!(w.orders(a).unwrap().commands.is_empty());
 }
 
-/// When a creature's drive starts, the drive shall immediately begin it on the command's own data, its integer 2 the
+/// When a creature's drive starts, the drive shall immediately copy the command's data to the step, its integer 2 the
 /// movement mode: 1 in combat or with weapons drawn, else 2. [Commands::DriveStart 0x00745870: 0x007458C9-0x007458FA;
 /// GetMovementMode 0x00745250; the template's WeaponsDrawn]
 #[test]
 fn a_creatures_drive_begins_on_its_data_with_the_movement_mode() {
-    struct Case {
-        name: &'static str,
-        combat: bool,
-        drawn: bool,
-        mode: i32,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "out of combat, sheathed", combat: false, drawn: false, mode: 2 },
-        Case { name: "out of combat, the template draws", combat: false, drawn: true, mode: 1 },
-        Case { name: "in combat", combat: true, drawn: false, mode: 1 },
-        Case { name: "in combat, drawn", combat: true, drawn: true, mode: 1 },
-    ];
-    for case in cases {
+    for (state, drawn, mode) in [(0, false, 2), (0, true, 1), (1, false, 1), (1, true, 1), (2, false, 2)] {
         let mut w = World::default();
         let a = driver(&mut w);
         let combat = &mut w.creature_data_mut(a).combat;
-        if case.combat {
-            combat.set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        }
-        combat.set_keeps_weapons_drawn(case.drawn);
-        assert_eq!(movement_mode(case.combat, case.drawn), case.mode, "{}", case.name);
+        combat.set_state(crate::game::combat::combat_data::CombatState::from_script(state));
+        combat.set_keeps_weapons_drawn(drawn);
         steer_drive(&mut w, a, 30.0, apart(true));
         let queued = w.orders(a).unwrap().commands[0].clone();
-        let begun = w
-            .start_next(a, &crate::game::NoTables)
-            .cloned()
-            .expect("a creature's drive is under way");
-        assert!(!w.finished(a), "{}", case.name);
-        assert_eq!(
-            (begun.id, begun.kind, begun.floats.clone()),
-            (queued.id, DRIVE, vec![30.0, 40.0, 50.0])
-        );
-        assert_eq!(begun.flags, queued.flags, "{}", case.name);
-        assert_eq!(begun.ints.len(), MOVEMENT_MODE + 1, "{}", case.name);
-        assert_eq!(begun.ints, [0, 0, case.mode], "{}", case.name);
-        let mut c = CommandData {
-            kind: DRIVE,
-            ..CommandData::default()
-        };
-        drive_start(&w, a, &mut c);
-        assert_eq!(c.ints, [0, 0, case.mode], "{}: drive_start itself", case.name);
+        assert_eq!(w.start_next(a, &crate::game::NoTables), Some(&queued));
+        assert!(!w.finished(a));
+        assert_eq!(live(&w, a).ints(), [0, 0, mode], "state={state}, drawn={drawn}");
     }
 }
 
@@ -299,24 +324,6 @@ fn a_drive_of_an_object_that_is_no_creature_runs_nothing() {
     let c = current(&w, p);
     assert_eq!(c.kind, DRIVE);
     assert!(c.ints.is_empty());
-    assert!(run(&mut w, p, Driven::Idle).is_none());
-}
-
-/// Whenever no drive is under way (no command, one queued and not begun, another under way), the drive shall never
-/// step. [CSSubActionHandler::Drive 0x007A8C20, sub-action 16]
-#[test]
-fn the_drive_steps_only_while_a_drive_is_under_way() {
-    let mut w = World::default();
-    let c = driver(&mut w);
-    assert!(run(&mut w, c, Driven::Idle).is_none(), "no command");
-    steer_drive(&mut w, c, 0.0, steer(0.0, false));
-    assert!(run(&mut w, c, Driven::Idle).is_none(), "queued, not under way");
-    let mut w = World::default();
-    let c = driver(&mut w);
-    w.add_command(c, wait());
-    let _ = w.start_next(c, &crate::game::NoTables);
-    assert!(run(&mut w, c, Driven::Moving).is_none(), "a Wait under way");
-    assert_eq!(current(&w, c).kind, WAIT);
 }
 
 /// If the creature's effects disable its movement, then the drive shall immediately fail with -8: nothing given, and no
@@ -331,7 +338,7 @@ fn a_creature_held_from_moving_fails_its_drive_at_once() {
         ..Default::default()
     });
     w.party_state_mut().follow.timer = -1.0;
-    assert!(run(&mut w, c, Driven::Idle).is_none());
+    assert!(run(&mut w, c, Motion::Idle).is_none());
     assert!(
         w.orders(c).unwrap().current.is_none(),
         "the failure ends the drive at once"
@@ -373,28 +380,32 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
         w.creature_data_mut(c).combat.set_state(state(case.start_in_combat));
         w.creature_data_mut(c).combat.set_keeps_weapons_drawn(case.drawn);
         steered(&mut w, c, steer(45.0, false));
-        assert!(!current(&w, c).flag(FLAG_STARTED));
+        assert!(!live(&w, c).is_flag_set(FLAG_STARTED));
         w.creature_data_mut(c).combat.set_state(state(case.run_in_combat));
         w.party_state_mut().follow.timer = -1.0;
-        let first = run(&mut w, c, Driven::Idle).unwrap();
+        let first = run(&mut w, c, Motion::Idle).unwrap();
         assert!(
-            first.apply.is_some() && !first.ended,
+            first.controller.driving().is_some() && !w.finished(c),
             "{}: given, so set moving",
             case.name
         );
-        assert_eq!(first.weapon_mode, Some(case.weapon_mode), "{}", case.name);
-        assert!(current(&w, c).flag(FLAG_STARTED), "{}", case.name);
+        assert_eq!(first.weapon_modes, [case.weapon_mode], "{}", case.name);
+        assert!(live(&w, c).is_flag_set(FLAG_STARTED), "{}", case.name);
         assert_eq!(w.party_state().follow.timer, REPLAN_SECONDS, "{}", case.name);
         w.party_state_mut().follow.timer = -1.0;
-        let later = run(&mut w, c, Driven::Moving).unwrap();
+        let later = run(&mut w, c, Motion::Moving).unwrap();
         assert_eq!(
-            (later.weapon_mode, w.party_state().follow.timer),
+            (later.weapon_modes.first(), w.party_state().follow.timer),
             (None, -1.0),
             "{}",
             case.name
         );
-        let stopping = run(&mut w, c, Driven::Stopping).unwrap();
-        assert!(stopping.apply.is_none(), "{}: no refresh, not moving", case.name);
+        let stopping = run(&mut w, c, Motion::Stopping).unwrap();
+        assert!(
+            stopping.controller.driving().is_none(),
+            "{}: no refresh, not moving",
+            case.name
+        );
     }
 }
 
@@ -402,22 +413,22 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
 /// whatever the controller's state, and clear flag 2. [CSSubActionHandler::Drive 0x007A8C20: 0x007A8D59, 0x007A8D81]
 #[test]
 fn a_refresh_is_given_once_at_the_next_run() {
-    for mover in [Driven::Stopping, Driven::Turning, Driven::Idle] {
+    for mover in [Motion::Stopping, Motion::Turning, Motion::Idle] {
         let mut w = World::default();
         let c = controlled_driver(&mut w);
         first_run(&mut w, c, steer(0.0, false));
         steer_drive(&mut w, c, 0.0, steer(90.0, true));
-        assert!(current(&w, c).flag(FLAG_REFRESHED));
+        assert!(live(&w, c).is_flag_set(FLAG_REFRESHED));
         let step = run(&mut w, c, mover).unwrap();
-        let apply = step.apply.expect("the refresh is given");
+        let apply = step.controller;
         assert_eq!(
-            (apply.direction, apply.run, step.ended),
+            (apply.driving().unwrap(), apply.running, w.finished(c)),
             (Vec3::from_angle(90.0).xy(), true, false),
             "{mover:?}"
         );
-        assert!(!current(&w, c).flag(FLAG_REFRESHED), "{mover:?}");
+        assert!(!live(&w, c).is_flag_set(FLAG_REFRESHED), "{mover:?}");
         assert!(
-            run(&mut w, c, Driven::Stopping).unwrap().apply.is_none(),
+            run(&mut w, c, Motion::Stopping).unwrap().controller.driving().is_none(),
             "{mover:?}: once"
         );
     }
@@ -431,11 +442,11 @@ fn a_moving_controller_is_given_the_direction_each_run() {
     let c = controlled_driver(&mut w);
     first_run(&mut w, c, steer(0.0, false));
     for _ in 0..3 {
-        assert!(run(&mut w, c, Driven::Moving).unwrap().apply.is_some());
+        assert!(run(&mut w, c, Motion::Moving).unwrap().controller.driving().is_some());
     }
-    for mover in [Driven::Stopping, Driven::Turning] {
+    for mover in [Motion::Stopping, Motion::Turning] {
         let step = run(&mut w, c, mover).unwrap();
-        assert!(step.apply.is_none() && !step.ended, "{mover:?}");
+        assert!(step.controller.driving().is_none() && !w.finished(c), "{mover:?}");
     }
 }
 
@@ -453,18 +464,18 @@ fn the_drive_gives_the_heading_the_facing_and_the_run() {
     };
     steer_drive(&mut w, c, 30.0, s);
     let _ = w.start_next(c, &crate::game::NoTables);
-    let apply = run(&mut w, c, Driven::Idle).unwrap().apply.unwrap();
+    let apply = run(&mut w, c, Motion::Idle).unwrap().controller;
     assert_eq!(
-        (apply.direction, apply.facing, apply.run),
+        (apply.driving().unwrap(), apply.desired_facing.xy(), apply.running),
         (Vec3::from_angle(30.0).xy(), Vec3::from_angle(-60.0).xy(), true)
     );
     steer_drive(&mut w, c, 30.0, Steer { run: false, ..s });
-    assert!(!run(&mut w, c, Driven::Moving).unwrap().apply.unwrap().run);
+    assert!(!run(&mut w, c, Motion::Moving).unwrap().controller.running);
     // The first steering's heading 90 is the way (-1, 0).
     let mut w = World::default();
     let c = controlled_driver(&mut w);
     steered(&mut w, c, steer(90.0, true));
-    let d = run(&mut w, c, Driven::Idle).unwrap().apply.unwrap().direction;
+    let d = run(&mut w, c, Motion::Idle).unwrap().controller.driving().unwrap();
     assert!((d.x + 1.0).abs() < 1e-5 && d.y.abs() < 1e-5, "{d:?}");
 }
 
@@ -479,12 +490,12 @@ fn only_the_controlled_creature_is_given_the_direction() {
     steered(&mut w, c, steer(0.0, false));
     crate::game::party::selection::set_selection(&mut w, other, false);
     assert!(
-        run(&mut w, c, Driven::Moving).unwrap().apply.is_none(),
+        run(&mut w, c, Motion::Moving).unwrap().controller.driving().is_none(),
         "first run, not controlled"
     );
     steer_drive(&mut w, c, 0.0, steer(10.0, false));
     assert!(
-        run(&mut w, c, Driven::Moving).unwrap().apply.is_none(),
+        run(&mut w, c, Motion::Moving).unwrap().controller.driving().is_none(),
         "refreshed and moving"
     );
 }
@@ -496,9 +507,18 @@ fn the_drive_names_the_heading_for_the_creatures_in_its_way_each_run() {
     let mut w = World::default();
     let c = controlled_driver(&mut w);
     first_run(&mut w, c, steer(120.0, false));
-    let step = run(&mut w, c, Driven::Stopping).unwrap();
-    assert!(step.apply.is_none());
-    assert_eq!(step.direction, Vec3::from_angle(120.0).xy());
+    let at = w.place(c).unwrap().position;
+    let ahead = member(&mut w, at + Vec3::from_angle(120.0) * 0.3);
+    w.put_in_area(ahead, w.area(c).unwrap());
+    rebuild_trees(&mut w);
+    let mut body = Bare {
+        here: at,
+        ..Default::default()
+    };
+    body.controller.motion = Motion::Stopping;
+    step_with_tables(&mut w, &mut body, c, 0.0, Some(&PushTables::even()));
+    assert!(body.controller.driving().is_none());
+    assert_eq!(queued_kinds(&w, ahead), [MOVE_TO_LOCATION]);
 }
 
 /// When the drive's call meets an idle party member in the driver's way, the in-the-way handler shall immediately push
@@ -512,12 +532,18 @@ fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     let at = Vec3::ZERO;
     let one = member(&mut w, Vec3::new(0.0, 0.3, 0.0));
     let stranger = creature(&mut w, Vec3::new(0.05, 0.3, 0.0));
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    for id in [walker, one, stranger] {
+        w.put_in_area(id, area);
+    }
     rebuild_trees(&mut w);
-    let tables = PushTables::even();
-    steered(&mut w, walker, steer(0.0, false));
-    on_game(&mut w, Some(&tables), |f| {
-        drive(&mut f.game, walker, Driven::Idle, at, &|_, _, _| true).unwrap();
-    });
+    let mut body = Bare {
+        here: at,
+        ..Default::default()
+    };
+    steer_drive(&mut w, walker, 0.0, steer(0.0, false));
+    assert!(queued_kinds(&w, one).is_empty());
+    step_with_tables(&mut w, &mut body, walker, 0.0, Some(&PushTables::even()));
     assert_eq!(queued_kinds(&w, one), [MOVE_TO_LOCATION]);
     assert!(
         queued_kinds(&w, stranger).is_empty(),
@@ -525,26 +551,56 @@ fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     );
 }
 
+/// A drive lifts the standing obstacle on its first run and blocks the route again as soon as the
+/// controller stops, even if it has not changed position since its last moving frame (0x007A8DD8, 0x007A8F74).
+#[test]
+fn drive_lifts_then_restores_the_obstacle_without_another_position_change() {
+    let (mut world, id, area) = super::stamp::alive_in_its_area();
+    control(&mut world, id);
+    let crosses = |world: &World| {
+        world
+            .walk_grid(area)
+            .unwrap()
+            .direct(Vec2::new(2.0, 5.0), Vec2::new(8.0, 5.0), Mover::default())
+    };
+    world.set_active(id, true);
+    assert!(!crosses(&world));
+    first_run(&mut world, id, steer(0.0, false));
+    let lifted = world.walk_grid(area).unwrap().creature_stamp(id).is_none();
+
+    crate::ai::movement::creature_stamps::place_current_obstacle(
+        &mut world,
+        &crate::game::NoTables,
+        id,
+        Some(Motion::Moving),
+    );
+    assert!(crosses(&world));
+    run(&mut world, id, Motion::Idle).unwrap();
+    assert!(world.finished(id));
+    assert_eq!(
+        (lifted, crosses(&world)),
+        (true, false),
+        "lift at drive start, block on stop"
+    );
+}
+
 /// When the controller is idle and nothing was given at this run, the drive shall immediately end with success and ask
-/// the party to replan; a finished drive runs no more. [CSSubActionHandler::Drive 0x007A8C20: 0x007A8F50-0x007A8F89]
+/// the party to replan. [CSSubActionHandler::Drive 0x007A8C20: 0x007A8F50-0x007A8F89]
 #[test]
 fn an_idle_controller_given_nothing_ends_the_drive() {
     let mut w = World::default();
     let c = controlled_driver(&mut w);
     first_run(&mut w, c, steer(0.0, false));
     steer_drive(&mut w, c, 0.0, steer(10.0, false));
-    let given = run(&mut w, c, Driven::Idle).unwrap();
+    let given = run(&mut w, c, Motion::Idle).unwrap();
     assert!(
-        given.apply.is_some() && !given.ended,
+        given.controller.driving().is_some() && !w.finished(c),
         "idle but given: set moving, goes on"
     );
-    assert!(!w.finished(c));
     w.party_state_mut().follow.timer = -1.0;
-    let last = run(&mut w, c, Driven::Idle).unwrap();
-    assert!(last.apply.is_none() && last.ended);
-    assert!(w.finished(c), "a success: finished, ended at the next step");
+    let last = run(&mut w, c, Motion::Idle).unwrap();
+    assert!(last.controller.driving().is_none() && w.finished(c));
     assert_eq!(w.party_state().follow.timer, REPLAN_SECONDS);
-    assert!(run(&mut w, c, Driven::Idle).is_none(), "a finished drive runs no more");
 }
 
 /// When the stick is read, the steering shall immediately take input 0 as x and input 1 as y as given, z 0, and all
@@ -818,4 +874,100 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
             "angle {angle}"
         );
     }
+}
+
+/// GOG DriveStart copies the order to sub-action 16. Only the copy changes on a turn.
+#[test]
+fn saving_a_refreshed_drive_preserves_the_order_and_live_input_separately() {
+    let mut w = World::default();
+    let c = controlled_driver(&mut w);
+    first_run(&mut w, c, steer(90.0, true));
+    let moved = Vec3::new(0.5, 2.0, 0.0);
+    w.place_mut(c).unwrap().position = moved;
+    run(&mut w, c, Motion::Moving).unwrap();
+    steer_drive(&mut w, c, 0.0, steer(30.0, false));
+    let (_, order, steps) = w.saved_commands(c, &|_, _| None);
+    let order = order.unwrap();
+    let steps = steps.unwrap();
+    assert_eq!(order.data.floats(), [90.0, 90.0, 0.0]);
+    assert_eq!(order.data.flags(), [0, 1]);
+    assert_eq!(order.data.vectors(), [Vec3::new(1.0, 2.0, 0.0)]);
+    let step = &steps[0];
+    assert_eq!(step.kind, 16);
+    assert_eq!(step.data.ints(), [0, 0, 2]);
+    assert_eq!(step.data.flags(), [1, 0, 1]);
+    assert_eq!(step.data.floats(), [30.0, 30.0, 0.0]);
+    assert_eq!(step.data.vectors(), [moved]);
+    w.load_commands(c, Some(&order), &[], Some(steps));
+    let body = run(&mut w, c, Motion::Idle).unwrap();
+    assert!(body.weapon_modes.is_empty());
+    assert!(!body.controller.running);
+    assert_eq!(
+        body.controller.driving(),
+        Some(Vec3::from_angle(30.0).xy().normalized())
+    );
+}
+
+/// A native save taken mid-run has flag 0 clear on the command and set on its step.
+/// PlaceParty has stopped the controller. With no refresh Drive finishes without another stride.
+#[test]
+fn loading_a_started_drive_without_input_does_not_restart_movement() {
+    let mut w = World::default();
+    let c = controlled_driver(&mut w);
+    let order = CommandData {
+        kind: DRIVE,
+        player_issued: true,
+        flags: vec![false, true],
+        floats: vec![90.0, 90.0, 0.0],
+        ..Default::default()
+    }
+    .to_saved();
+    let mut step = crate::game::commands::Subaction {
+        kind: 16,
+        data: order.data.clone(),
+        ..Default::default()
+    };
+    step.data.set_int(MOVEMENT_MODE, 2);
+    step.data.set_flag(FLAG_STARTED, 1);
+    w.load_commands(c, Some(&order), &[], Some(vec![step]));
+    let body = run(&mut w, c, Motion::Idle).unwrap();
+    assert!(body.controller.driving().is_none());
+    assert!(body.weapon_modes.is_empty());
+    assert!(w.finished(c));
+}
+
+/// Paragon used to put the running step on the command and leave the step empty.
+#[test]
+fn a_legacy_drive_migrates_the_live_input_before_the_first_step() {
+    let mut w = World::default();
+    let c = controlled_driver(&mut w);
+    let mut order = CommandData {
+        kind: DRIVE,
+        floats: vec![180.0, 180.0, 0.0],
+        ..Default::default()
+    };
+    order.set_int(MOVEMENT_MODE, 2);
+    order.set_flag(FLAG_STARTED, true);
+    let step = crate::game::commands::Subaction {
+        kind: 16,
+        ..Default::default()
+    };
+    w.restore_commands(c, Some(order), vec![], Some(vec![step]));
+    assert_eq!(live(&w, c).floats()[0], 180.0);
+    let body = run(&mut w, c, Motion::Idle).unwrap();
+    assert!(body.controller.driving().is_none());
+    assert!(body.weapon_modes.is_empty());
+    assert!(w.finished(c));
+}
+
+/// GetParty reads the player, regardless of the actor's membership (0x006A2CC0).
+#[test]
+fn an_outsider_with_a_saved_drive_cannot_take_the_players_input() {
+    let mut w = World::default();
+    controlled_driver(&mut w);
+    let c = driver(&mut w);
+    steered(&mut w, c, steer(90.0, true));
+    let body = run(&mut w, c, Motion::Idle).unwrap();
+    assert!(body.controller.driving().is_none());
+    assert!(w.finished(c));
 }

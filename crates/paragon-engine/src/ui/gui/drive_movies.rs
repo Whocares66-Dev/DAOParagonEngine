@@ -245,6 +245,42 @@ fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTarget
         .retain(|name, _| names.0.values().any(|held| held == name));
 }
 
+/// InvokeCallbackMessage (0x0060EDF8) enters the movie while the input is being dispatched.
+/// Both the swap button and ability slots act on the character selected at the keypress.
+pub(in crate::ui) fn quickbar_key(
+    In(key): In<crate::input::KeyMessage>,
+    world: &mut World,
+    mut spare: Local<Option<paragon_core::world::World>>,
+) {
+    let Some(lend) = world.get_non_send::<Lend>().cloned() else {
+        return;
+    };
+    if !Lending::can_lend(world) || world.get_non_send::<Movies>().is_none() {
+        return;
+    }
+    if world.resource::<SharedTree>().lock().front_end != 2 {
+        return;
+    }
+    let mut movies = std::mem::take(&mut *world.non_send_mut::<Movies>());
+    if let Some(gui) = updates::callback_target(&mut movies, "quickbar")
+        && gui.is_ready()
+    {
+        use crate::input::KeyMessage;
+        super::tree_refresh::selection_changed(world);
+        let (method, argument) = match key {
+            KeyMessage::ActivateQuickslot(n) => {
+                super::tree_refresh::pressed_slot(world, n);
+                ("ActivateQuickslot", n.to_string())
+            }
+            KeyMessage::SwitchWeaponSet => ("SwitchWeaponSet", String::new()),
+            _ => unreachable!(),
+        };
+        let _lending = Lending::new(&lend, world, &mut spare);
+        gui.invoke("Quickbar", method, &[ExternalValue::String(argument)]);
+    }
+    *world.non_send_mut::<Movies>() = movies;
+}
+
 /// Movie hooks answer ActionScript synchronously and can run arbitrary NSS scripts. The drive lends them the
 /// app's world during playback, then publishes the frame's input and image changes after the world is returned.
 pub(super) fn drive(
@@ -392,6 +428,7 @@ fn drive_movies(
         .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
     let input::WindowInput {
         pointer_buttons,
+        physical_buttons,
         remote_focus,
         layout,
         mut taken,
@@ -628,9 +665,9 @@ fn drive_movies(
                             if over { "taken" } else { "not taken" }
                         );
                         taken.0 |= over;
-                        if let Some(took) = taken.1.get_mut(usize::from(id)) {
-                            *took |= over;
-                        }
+                        // A press and release in one poll still click the movie but leave no held button.
+                        let button = usize::from(id);
+                        taken.1[physical_buttons[button]] |= over && pointer_buttons[button];
                         button_down(gui, &mut movie.held, &mut movie.double, id, double, x, y);
                     }
                 }

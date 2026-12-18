@@ -24,6 +24,7 @@ pub enum EventOwner {
 pub(super) struct Modulation {
     pub gain: f32,
     pub wet: f32,
+    pub pan: f32,
     pub speed: f32,
     pub lowpass: f32,
     pub highpass: f32,
@@ -34,6 +35,7 @@ impl Default for Modulation {
         Self {
             gain: 1.0,
             wet: 1.0,
+            pan: 1.0,
             speed: 1.0,
             lowpass: 0.0,
             highpass: 0.0,
@@ -193,6 +195,8 @@ fn modulation(part: &Part, parameters: &[Parameter], spatial: bool) -> Modulatio
             // fmod_event.dll 0x10014326..0x10014351: 2^(8y - 4) times the base speed.
             ("", 0x14) => result.speed *= f64::from(value().clamp(0.0, 1.0) * 8.0 - 4.0).exp2() as f32,
             ("", 0x204) => result.wet *= value().clamp(0.0, 1.0),
+            // fmod_event.dll 0x10014822..0x1001486A scales the event's 3D pan before set3DPanLevel (0x10015341).
+            ("", 0x404) if spatial => result.pan *= value(),
             ("FMOD Lowpass Simple" | "FMOD Lowpass", _) if env.unknown1 == 0 => {
                 result.lowpass = filter_hz(env, value(), 10.0);
             }

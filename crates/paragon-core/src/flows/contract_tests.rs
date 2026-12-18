@@ -34,10 +34,8 @@
 //!
 //! A frame of the scene is core's frame walked ([`crate::frame::walk_frame`], the stage's `walk`: the clock advanced to
 //! the frame's end, the switch, the client pass, the drain, each object's update, the area step, the mode's update),
-//! the stage's bodies its host parts (the client pass's clip events and movement, each creature's commands' step); then
-//! the fighters' playheads moved by the frame, as the animation task's after the game's update; then the host's death
-//! clip, begun for a creature that died in the frame (the app's `die`, paragon/src/scripting/death.rs, which plays a
-//! dead creature's death and gives its length to `game::effects::death::play_death`).
+//! the stage's bodies its host parts (the client pass's clip events and movement, each creature's commands' step).
+//! ExecuteEffect reads the death clip length from the scene's install on its first tick.
 //!
 //! # Open list
 //!
@@ -57,8 +55,8 @@
 //!    stand-ins do the least of each (a write of health 0 through SetCreatureProperty 0x00669890; SpawnBodyBag
 //!    0x006A91E0 unforced on DEATH); what the shipped handlers compute (the damage, the bag's decay) is no requirement
 //!    here.
-//! 4. When the host begins a death's clip is no core requirement: a reading on the effects' open list (its item 17).
-//!    The scene plays it as the app does, at the first frame it finds the creature dead.
+//! 4. The scene supplies a fixed death clip length. Production ExecuteEffect reads the animation
+//!    length on its first tick, covered separately by the effects timeline tests.
 //! 5. No core call saves or loads a game whole: the app's capture (paragon/src/save/capture) and `world_from_save` join
 //!    the areas' pieces in their own order (the saves' open items 1, 3 and 5). The save flow joins core's pieces in the
 //!    exe's order, through [`Scene::saved`] and [`Scene::load`]: each creature made again by the scene's set-up, as
@@ -123,8 +121,6 @@ const SWING_CLIP: f32 = 2.0;
 const SWING_IMPACT: f32 = 1.0;
 /// The id of a clip's attack-impact event (`CCCreature::OnAnimationEvent` 0x006C0BF0, its case for id 1).
 const ATTACK_IMPACT_EVENT: u32 = 1;
-/// The length of the death clip the scene's host plays, seconds.
-const DEATH_CLIP: f32 = 1.0;
 /// The copper the foe carries: loot, so an unforced SpawnBodyBag makes its bag (`HasLootableItems` 0x006A90D0).
 const LOOT_COPPER: i32 = 30;
 /// A hit, as the scripts' COMBAT_RESULT_HIT, the result the hero's COMMAND_PENDING sets on its main hand.
@@ -209,13 +205,16 @@ pub(super) struct Scene {
     goal: Option<Vec3>,
     /// The last sequence number a look listed.
     listed_up_to: i32,
-    /// The creatures the host has begun a death clip for.
-    deaths_played: Vec<u32>,
 }
 
-/// A human's personal space for every creature, and the body bag's template.
-const HUMAN_SPACES_AND_BAG: crate::test_support::BodyBagInstall =
-    crate::test_support::BodyBagInstall(crate::world::game::HUMAN_SPACES);
+/// A human's personal space for every creature, a one-second death clip and the body bag's template.
+const FIGHTER_INSTALL: crate::test_support::BodyBagInstall = crate::test_support::BodyBagInstall {
+    tables: crate::test_support::Tables {
+        ints: &[(crate::tables::anim_base::ID, "State", crate::game::performing::DIE, 1)],
+        ..crate::world::game::HUMAN_SPACES
+    },
+    death_clip_ms: 1000,
+};
 
 /// The flows' one set-up: the stage on open ground, the hero at [`START`] made a creature of the stage (alive, active,
 /// its timer stepped as by an update behind it, a bare body), its script the scene's; and for a [`Role::Fighter`] its
@@ -244,7 +243,6 @@ pub(super) fn scene(role: Role) -> Scene {
         foe: None,
         goal: None,
         listed_up_to: 0,
-        deaths_played: Vec::new(),
     };
     match role {
         Role::Walker => {
@@ -252,7 +250,7 @@ pub(super) fn scene(role: Role) -> Scene {
             scene.stage.listen(hero, heard());
         }
         Role::Fighter => {
-            scene.stage.data = Some(&HUMAN_SPACES_AND_BAG);
+            scene.stage.data = Some(&FIGHTER_INSTALL);
             let foe = scene.stage.creature(START + Vec3::X * IN_REACH);
             crate::test_support::set_health(&mut scene.stage.w, foe, HEALTH);
             scene.stage.w.set_money(foe, LOOT_COPPER);
@@ -428,13 +426,6 @@ impl Scene {
     /// [`Scene::frame`], `at` told the game at each host part of the walk, before it runs (false) and after (true).
     pub(super) fn frame_seen(&mut self, at: &mut dyn FnMut(&crate::world::World, crate::frame::HostPart, bool)) {
         self.stage.walk(FRAME_MS, at);
-        let followed: Vec<u32> = [Some(self.hero), self.foe].into_iter().flatten().collect();
-        for c in followed {
-            if self.stage.w.creature_dead(c) && !self.deaths_played.contains(&c) {
-                self.deaths_played.push(c);
-                crate::game::effects::death::play_death(&mut self.stage.w, c, DEATH_CLIP);
-            }
-        }
     }
 
     // ---- Reading the scene ----

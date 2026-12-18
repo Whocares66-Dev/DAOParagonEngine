@@ -131,11 +131,11 @@ pub(crate) enum Notify {
 pub(crate) enum Applying {
     /// The effect is handed to its holder and not yet on its list (`EffectsManager::AddEffect` 0x007A1920).
     HandedOver,
-    /// The effect is on the list and applied again with the holder's other effects: a resume, an object shown or
+    /// The effect at this list index is applied again with the holder's other effects: a resume, an object shown or
     /// made active, a placement after a load (`ApplyAllEffects` 0x007A17D0's walk). What was made once is not made
     /// twice: a death does not make its holder die again. A visual refused for the holder's level of detail is
     /// refused here too, and the walk drops it ([`super::suspend::apply_listed_effect`]).
-    Again,
+    Again(usize),
 }
 
 /// What an apply made of an effect.

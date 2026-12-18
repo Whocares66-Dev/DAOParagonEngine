@@ -1,7 +1,6 @@
 //! Save screenshots (`screen.dds`).
 
 use bevy::prelude::*;
-pub use paragon_data::save::catalog::write_picture_to;
 
 /// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs:
 /// [`crate::ui::picture`]).

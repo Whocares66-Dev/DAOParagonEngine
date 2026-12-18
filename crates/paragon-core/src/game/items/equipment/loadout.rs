@@ -70,9 +70,8 @@ pub(in crate::game::items) fn equipment_on_item_removed(
 /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
 /// item's location otherwise (DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)").
 /// A set of -1 (or any not below the set count) is the active one (`Equipment::AddAt` `0x00797AA0`, which sends the
-/// active set's add to the live slots and any other to that set's storage). A stowed set has the three weapon slots
-/// alone, so an item asked into another slot of it leaves its place and ends in no slot, the move done, with what
-/// the live slot holds left there.
+/// active set's add to the live slots and any other to that set's storage). Only weapons and ammunition have a
+/// stowed slot. Armour and accessories are shared by both sets.
 /// False where the creature or the item is not (the callers' lookups), or the slot does not take the item.
 ///
 /// The order is `CCCreature::Equip`'s (0x006BC7F0), under the global flags 0x52 for the whole call (no inventory
@@ -156,17 +155,19 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
         if !(0..32).contains(&slot) || mask & (1 << slot) == 0 {
             return None;
         }
+        // Improvement over the exe. EquipmentSet (0x0080D390) has only the three weapon slots.
+        // In a stowed set GetItemAt (0x007F5170) finds no armour and SetItemAt (0x007F5200)
+        // silently discards it after detachment.
+        // Earlier Paragon saves recorded the active set even for armour in storage chests.
+        let set = if WEAPON_SLOTS.contains(&slot) {
+            resolve_set(game.world, creature, set)
+        } else {
+            active
+        };
         (slot, set)
     };
-    // `Equipment::AddAt` (0x00797AA0) hands an add whose set is not the active one to that set's own storage
-    // (0x00797B20..0x00797B63), and an `EquipmentSet` has the three weapon slots alone (its constructor 0x0080D390):
-    // for any other slot its lookup answers no item (`SlotItemLocation::GetItemAt` 0x007F5170, the slot not below its
-    // slot count) and its placement writes nothing (`SlotItemLocation::SetItemAt` 0x007F5200, the slot not in its map).
-    // So such a move is never one already there (`Equipment::SameKey` 0x007973A0: the sets differ), puts nothing out of
-    // the live slot, and leaves the item out of its old place and in no slot, the move done.
-    let no_slot = set != active && !WEAPON_SLOTS.contains(&slot);
-    // Already there: the move is done with nothing moved (0x00762A62).
-    if !no_slot && in_slot(game.world, creature, slot, set) == Some(item) {
+    // Equipment::SameKey (0x007973A0) compares the resolved slot and set before moving (0x00762A62).
+    if in_slot(game.world, creature, slot, set) == Some(item) {
         return Some(slot);
     }
     // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
@@ -178,11 +179,8 @@ pub(crate) fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i3
         return None;
     }
     inventory::take_item(game, item); // RemoveItemFromItsLocation, CALL at 0x00762AC5
-    // The item the add ends with: nothing holds it where there is no slot, a stack it merged into, or the item placed.
+    // The item the add ends with is either a stack it merged into or the item placed.
     let added = 'add: {
-        if no_slot {
-            break 'add item;
-        }
         if let Some(occupant) = in_slot(game.world, creature, slot, set) {
             if merged_into_occupant(game, creature, item, occupant) {
                 break 'add occupant;
@@ -289,8 +287,9 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
             quickbar::update_quickbar_usable(game, creature);
             return true;
         }
-        // From wherever it is, worn or not (0x006B776B).
-        let done = inventory::move_into(game, item, creature);
+        // Unequip has no way to put back a partial stack after the slot's removal
+        // callback. As for a purchase, check that the entire stack fits first.
+        let done = inventory::move_whole_into(game, item, creature);
         if done {
             if bitm_base::type_(game.tables, base) == TYPE_AMMO {
                 let set = resolve_set(game.world, creature, set);

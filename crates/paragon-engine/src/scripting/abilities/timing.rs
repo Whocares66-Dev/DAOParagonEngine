@@ -1,43 +1,18 @@
 //! Resolve cast events and animation lengths from the creature’s clips and trees.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::clips::{tree_clip, tree_file};
-use crate::scripting::performer::effects::ability_impacts_of;
+use crate::scripting::performer::clips::tree_clip;
 use paragon_core::game::cast::cast_command_seconds;
-use paragon_core::game::cast::use_ability::OwnCast;
 use paragon_core::world::World;
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
+#[cfg(test)]
 pub fn cast_events(install: &paragon_assets::Index, file: &str) -> [Option<f32>; 3] {
     let _phase = paragon_assets::profile::phase("cast_events");
     let events = crate::scripting::performer::clips::clip_events(install, file).unwrap_or_default();
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
-}
-
-/// Sub-action 37 (0x007A4390) measures the requested row with AnimationStepLength (0x006957A0)
-/// before asking Play (0x0069B3D0) to show it. Only playback may use a Replacement. Read the
-/// events from that played clip in the same ordered trees, including the weapon set (#304).
-/// Each event 7 raises one impact (0x006C0BF0 to 0x006AF430). Assault has four per cast.
-pub(super) fn own_cast_timing(
-    install: &paragon_assets::Index,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    world: &World,
-    object: u32,
-    row: i32,
-    tree: Option<crate::world::level::ClipTree>,
-    trees: Option<&paragon_core::animation::trees::TreeSet>,
-) -> Option<OwnCast> {
-    let tree = tree.or_else(|| crate::scripting::approach::clip_tree_of(world, object))?;
-    let trees = &*trees_or_appearance(install, trees, tree);
-    let file = tree_file(install, trees, row)?;
-    let command = cast_command_seconds_of(install, talks, world, object, row, Some(tree), Some(trees));
-    Some(OwnCast {
-        command,
-        events: cast_events(install, &file),
-        impacts: ability_impacts_of(install, &file),
-    })
 }
 
 /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer
@@ -74,7 +49,7 @@ pub(super) fn cast_command_seconds_of(
 }
 
 /// The creature's trees: those given, else its appearance's set read from the install.
-fn trees_or_appearance<'t>(
+pub(super) fn trees_or_appearance<'t>(
     install: &paragon_assets::Index,
     trees: Option<&'t paragon_core::animation::trees::TreeSet>,
     tree: crate::world::level::ClipTree,

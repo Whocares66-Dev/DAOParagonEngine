@@ -416,14 +416,6 @@ pub fn unix_of(time: std::time::SystemTime) -> u64 {
     time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// A save's picture put at `path`: the old one removed, the new one written where there is one.
-pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
-    let _ = std::fs::remove_file(path);
-    if let Some(dds) = picture {
-        let _ = std::fs::write(path, dds);
-    }
-}
-
 /// The creature being played as `ChooseHero` (0x006CBF10) reads it: its own display name (0x006CC001) and the
 /// running game's actual assigned hero folder (`g_clientExoApp` +0x14C, +0x18, read at 0x006CC032; empty for a new
 /// game that has not yet been saved so it never enumerates another hero with the same display name).

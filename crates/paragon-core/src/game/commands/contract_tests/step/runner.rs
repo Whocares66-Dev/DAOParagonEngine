@@ -1,6 +1,6 @@
 use super::*;
 use crate::game::carry_out::SubActionList;
-use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, Runs, SubAction, run_current_command};
+use crate::game::carry_out::sub_actions::{Answer, Entry, Runs, SubAction, run_current_command};
 use crate::game::cast::use_ability::Casting;
 use crate::game::commands::{JUMP_TO_OBJECT, USE_OBJECT};
 
@@ -75,13 +75,7 @@ fn wait_step(ms: i32, length_ms: i32) -> Entry {
 
 /// A draw or sheathe as a Sheathing's start adds it.
 fn draw_step() -> Entry {
-    Entry::new(
-        SubAction::DrawOrSheathe {
-            begun: false,
-            on: DrawOn::Command,
-        },
-        true,
-    )
+    Entry::draw()
 }
 
 /// A wait of 500 ms, taken, with `spent_ms` of it spent.
@@ -307,12 +301,8 @@ fn a_start_puts_its_types_sub_actions_on_the_list() {
     }
 }
 
-/// When a UseAbility starts, its start shall put its approach, turn and pending step on the list giving way to a soft
-/// clear, and its pending step the conjure and the cast not giving way. [UseAbilityStart 0x00743F50; UseAbilityPending
-/// 0x007A83F0: AddSubAction(7, .., 0, 1, 0), AddSubAction(8, .., 0, 1, 0)]
-#[test]
-fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
-    let casting = Casting {
+fn test_casting() -> Casting {
+    Casting {
         command: 1,
         ability: 3,
         target: 7,
@@ -322,8 +312,6 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         row: crate::game::combat::ability::AbilityRow::default(),
         reach: Some(1.0),
         melee: true,
-        loop_anim: None,
-        flight: None,
         stance: None,
         moves: crate::game::combat::ability::UseMoves {
             approach: true,
@@ -336,10 +324,36 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         aim_fire: false,
         timeout: None,
         phase: crate::game::cast::use_ability::CastPhase::Approach,
-        load: None,
-        shot: None,
-        away: 0.0,
-    };
+    }
+}
+
+/// Conjure (0x007A66A0) finishes when the actor has spent the full duration,
+/// even when adding 50 ms to the frame clock loses a fraction of a millisecond.
+#[test]
+fn a_conjure_ends_on_the_last_granted_millisecond() {
+    let (mut stage, c) = alone();
+    begin(&mut stage.w, c, of(crate::game::commands::USE_ABILITY));
+    let mut casting = test_casting();
+    casting.row.conjure_anim = 40;
+    casting.conjure = 1.2;
+    let [conjure, _] = UseAbility::queued_by_pending(casting);
+    stage.w.orders_mut(c).unwrap().sub_actions = SubActionList::of(vec![conjure]);
+    stage.frame(50.0);
+    for _ in 0..23 {
+        stage.frame(50.0);
+    }
+    let front = &stage.w.orders(c).unwrap().sub_actions.entries()[0];
+    assert_eq!((front.spent_ms, front.length_ms), (1150, 1200));
+    stage.frame(50.0);
+    assert!(stage.w.orders(c).unwrap().sub_actions.is_empty());
+}
+
+/// When a UseAbility starts, its start shall put its approach, turn and pending step on the list giving way to a soft
+/// clear, and its pending step the conjure and the cast not giving way. [UseAbilityStart 0x00743F50; UseAbilityPending
+/// 0x007A83F0: AddSubAction(7, .., 0, 1, 0), AddSubAction(8, .., 0, 1, 0)]
+#[test]
+fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
+    let casting = test_casting();
     let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {
         steps.iter().map(|e| (e.action.number(), e.uninterruptible)).collect()
     };
@@ -379,7 +393,7 @@ fn a_wait_of_zero_costs_no_step_of_what_follows_it() {
     let draw = s.cmd(c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
     s.give(c, &draw);
     s.frame(FRAME_MS);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "the draw begins in the starting step");
+    assert_eq!(s.bodies[&c].drew.len(), 1, "the draw begins in the starting step");
 }
 
 /// When a wait of T ms starts, the wait shall count none of its starting step and answer 1 in the step at which the
@@ -437,7 +451,7 @@ fn what_follows_a_wait_runs_in_the_step_the_wait_runs_out() {
         for step in 1..=begins {
             s.frame(step_ms);
             assert_eq!(
-                s.bodies[&c].sheathed.len(),
+                s.bodies[&c].drew.len(),
                 usize::from(step == begins),
                 "{case}: step {step}"
             );
@@ -455,11 +469,7 @@ fn a_step_of_no_time_calls_no_sub_action() {
     s.give(c, &draw);
     s.frame(0.0);
     assert_eq!(s.current(c), SHEATHING, "started in the step of 0 ms");
-    assert!(s.bodies[&c].sheathed.is_empty(), "no sub-action called in it");
+    assert!(s.bodies[&c].drew.is_empty(), "no sub-action called in it");
     s.frame(FRAME_MS);
-    assert_eq!(
-        s.bodies[&c].sheathed.len(),
-        1,
-        "the wait and the draw run at the next step"
-    );
+    assert_eq!(s.bodies[&c].drew.len(), 1, "the wait and the draw run at the next step");
 }

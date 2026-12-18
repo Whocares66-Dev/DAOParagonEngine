@@ -79,7 +79,9 @@ pub(crate) fn register(app: &mut App) {
             classify_enhanced_world,
             apply,
             far_reach.after(crate::camera::CameraSystems::Apply),
-            sync_enhanced_casters.after(TransformSystems::Propagate),
+            sync_enhanced_casters
+                .after(TransformSystems::Propagate)
+                .after(bevy::camera::CameraUpdateSystems),
             sync_near_grass_casters.after(TransformSystems::Propagate),
         )
             .chain(),
@@ -198,22 +200,59 @@ pub(crate) fn enhanced_cull_distances(_tier: ShadowCullTier, max_reach: f32) -> 
     (max_reach + ENHANCED_ENABLE_MARGIN, max_reach + ENHANCED_DISABLE_MARGIN)
 }
 
-/// Distance in metres from `eye` to the nearest point on a mesh's world-space bounding sphere
-/// (derived from its local [`Aabb`] and [`GlobalTransform`]), or transform origin distance when no
-/// `Aabb` is present.
-pub(crate) fn caster_distance(eye: Vec3, transform: &GlobalTransform, aabb: Option<&Aabb>) -> f32 {
-    let Some(aabb) = aabb else {
-        return transform.translation().distance(eye);
-    };
-    let center = transform.transform_point(Vec3::from(aabb.center));
-    let m = transform.affine().matrix3;
-    let max_scale_sq = m
-        .x_axis
-        .length_squared()
-        .max(m.y_axis.length_squared())
-        .max(m.z_axis.length_squared());
-    let radius = Vec3::from(aabb.half_extents).length() * max_scale_sq.sqrt();
-    (center.distance(eye) - radius).max(0.0)
+#[derive(Clone, Copy)]
+struct CasterView {
+    eye: Vec3,
+    wide: Option<bevy::camera::primitives::Frustum>,
+}
+
+impl CasterView {
+    fn moved(&self, previous: &Self, threshold_sq: f32) -> bool {
+        self.eye.distance_squared(previous.eye) >= threshold_sq
+            || match (&self.wide, &previous.wide) {
+                (Some(a), Some(b)) => a
+                    .half_spaces
+                    .iter()
+                    .zip(&b.half_spaces)
+                    .any(|(a, b)| a.normal() != b.normal()),
+                (None, None) => false,
+                _ => true,
+            }
+    }
+
+    /// Keep the radial budget for nearby and offscreen casters. On ultrawide displays also include
+    /// the visible edges of the slice, using the same hysteresis margins on the frustum planes.
+    fn distance(&self, transform: &GlobalTransform, aabb: Option<&Aabb>, reach: f32) -> f32 {
+        let (center, radius) = aabb.map_or_else(
+            || (transform.translation(), 0.0),
+            |aabb| {
+                let center = transform.transform_point(Vec3::from(aabb.center));
+                let m = transform.affine().matrix3;
+                let max_scale_sq = m
+                    .x_axis
+                    .length_squared()
+                    .max(m.y_axis.length_squared())
+                    .max(m.z_axis.length_squared());
+                (center, Vec3::from(aabb.half_extents).length() * max_scale_sq.sqrt())
+            },
+        );
+        let offset = center - self.eye;
+        let mut distance = offset.length();
+        if distance > reach + radius
+            && let Some(frustum) = &self.wide
+        {
+            // The four sides pass through the eye. Replace the display's far plane with the
+            // cascade's view-depth bound, as in BuildFrustum (0x00451DB0) and dao_shadow.wesl.
+            let [left, right, top, bottom, _, far] = frustum.half_spaces;
+            let offset = offset.into();
+            let depth = -far.normal().dot(offset);
+            let outside = [left, right, top, bottom]
+                .into_iter()
+                .fold(depth - reach, |d, plane| d.max(-plane.normal().dot(offset)));
+            distance = distance.min(reach + outside);
+        }
+        (distance - radius).max(0.0)
+    }
 }
 
 /// A SpeedTree grass mesh that casts shadows into cascade 0 when within near-camera range.
@@ -427,33 +466,67 @@ fn classify_enhanced_world(
     }
 }
 
-/// Active furthest shadow cascade reach (metres), falling back to `CASCADE_BOUNDS`'s outer bound.
-fn active_max_shadow_reach(suns: &Query<&CascadeShadowConfig, With<VanillaSun>>) -> f32 {
-    suns.iter()
-        .next()
-        .and_then(|config| config.bounds.last().copied())
-        .unwrap_or(CASCADE_BOUNDS[CASCADE_BOUNDS.len() - 1])
+/// Follow the actual viewport, including the 16:9 pillarbox in dialogue and cutscenes.
+fn caster_ranges(
+    cameras: &Query<(&GlobalTransform, Option<&Projection>), With<PathCamera>>,
+    suns: &Query<&CascadeShadowConfig, With<VanillaSun>>,
+) -> (Option<CasterView>, f32, f32) {
+    use bevy::camera::CameraProjection;
+    let sun = suns.iter().next();
+    let view = cameras.iter().next().map(|(transform, projection)| CasterView {
+        eye: transform.translation(),
+        wide: match projection {
+            Some(Projection::Perspective(p)) if sun.is_some() && p.aspect_ratio > 16.0 / 9.0 => {
+                Some(p.compute_frustum(transform))
+            }
+            _ => None,
+        },
+    });
+    let bounds = sun.map_or(CASCADE_BOUNDS.as_slice(), |config| config.bounds.as_slice());
+    let outer = bounds.last().copied().unwrap_or(CASCADE_BOUNDS[2]);
+    let mid = bounds
+        .get(1)
+        .or_else(|| bounds.last())
+        .copied()
+        .unwrap_or(CASCADE_BOUNDS[1]);
+    (view, outer, mid)
 }
 
-/// Active mid-cascade shadow reach (metres, cascade 1), falling back to `CASCADE_BOUNDS[1]`.
-fn active_mid_shadow_reach(suns: &Query<&CascadeShadowConfig, With<VanillaSun>>) -> f32 {
-    suns.iter()
-        .next()
-        .and_then(|config| config.bounds.get(1).or_else(|| config.bounds.last()).copied())
-        .unwrap_or(CASCADE_BOUNDS[1])
+/// Both caster groups rescan on a change in coverage. Track the last scan, so a
+/// sequence of small camera steps still reaches the group's movement threshold.
+#[derive(Default)]
+struct CasterScan {
+    active: Option<bool>,
+    camera: Option<CasterView>,
+    reach: f32,
 }
 
-/// Hysteresis distances `(enable_sq, disable_sq)` in squared metres for grass shadow casters,
-/// scaling with the active mid-cascade reach (which expands automatically in tactical view).
-pub(crate) fn grass_cull_distances_sq(mid_reach: f32) -> (f32, f32) {
-    let enable = mid_reach + GRASS_ENABLE_MARGIN;
-    let disable = mid_reach + GRASS_DISABLE_MARGIN;
-    (enable * enable, disable * disable)
+impl CasterScan {
+    fn changed(&mut self, active: bool, camera: Option<CasterView>, reach: f32, threshold_sq: f32) -> bool {
+        let changed = self.active != Some(active)
+            || active
+                && ((self.reach - reach).abs() >= 1.0
+                    || match (self.camera, camera) {
+                        (Some(old), Some(new)) => new.moved(&old, threshold_sq),
+                        (None, None) => false,
+                        _ => true,
+                    });
+        if changed {
+            self.active = Some(active);
+            self.camera = camera;
+            self.reach = reach;
+        }
+        changed
+    }
+}
+
+fn grass_cull_distances(mid_reach: f32) -> (f32, f32) {
+    (mid_reach + GRASS_ENABLE_MARGIN, mid_reach + GRASS_DISABLE_MARGIN)
 }
 
 /// Keeps `NotShadowCaster` synchronized on [`EnhancedShadowCaster`] meshes (trees, bushes, and
 /// outdoor architecture), distance-culling casters beyond their [`ShadowCullTier`]'s shadow reach
-/// with hysteresis. Runs in O(0) on steady frames and re-evaluates on camera movement (`>= 3 m`),
+/// with hysteresis. Visits only added meshes on steady frames and re-evaluates on camera movement (`>= 3 m`),
 /// cascade reach changes, outdoor-sun/shadow-enablement changes, or newly spawned/bounded meshes.
 #[allow(clippy::too_many_arguments)]
 fn sync_enhanced_casters(
@@ -462,7 +535,7 @@ fn sync_enhanced_casters(
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    cameras: Query<(&GlobalTransform, Option<&Projection>), With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
         (
@@ -486,9 +559,7 @@ fn sync_enhanced_casters(
         ),
         (Or<(Added<EnhancedShadowCaster>, Added<Aabb>)>, Without<CastsShadow>),
     >,
-    mut last_active: Local<Option<bool>>,
-    mut last_camera: Local<Option<Vec3>>,
-    mut last_reach: Local<Option<f32>>,
+    mut scan: Local<CasterScan>,
 ) {
     let active = enhanced_shadows_active(
         quality.as_deref(),
@@ -497,25 +568,7 @@ fn sync_enhanced_casters(
         practical_point_shadows_eligible(lights.as_deref()),
         !suns.is_empty(),
     );
-    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
-    let max_reach = active_max_shadow_reach(&suns);
-
-    let active_changed = *last_active != Some(active);
-    *last_active = Some(active);
-
-    let reach_changed = last_reach.is_none_or(|prev| (prev - max_reach).abs() >= 1.0);
-    if reach_changed {
-        *last_reach = Some(max_reach);
-    }
-
-    let camera_moved = match (*last_camera, camera_pos) {
-        (Some(prev), Some(now)) => prev.distance_squared(now) >= ENHANCED_CAMERA_MOVE_THRESHOLD_SQ,
-        (None, Some(_)) => true,
-        _ => false,
-    };
-    if camera_moved || active_changed || reach_changed {
-        *last_camera = camera_pos;
-    }
+    let (camera_pos, max_reach, _) = caster_ranges(&cameras, &suns);
 
     let mut apply_one = |mesh: Entity,
                          caster: &EnhancedShadowCaster,
@@ -529,14 +582,14 @@ fn sync_enhanced_casters(
             }
             return;
         }
-        let Some((eye, transform)) = camera_pos.zip(transform) else {
+        let Some((eye, transform)) = camera_pos.as_ref().zip(transform) else {
             if has_not_caster {
                 commands.entity(mesh).try_remove::<NotShadowCaster>();
             }
             return;
         };
         let (enable_dist, disable_dist) = enhanced_cull_distances(caster.tier, max_reach);
-        let dist = caster_distance(eye, transform, aabb);
+        let dist = eye.distance(transform, aabb, max_reach);
         if has_not_caster && dist <= enable_dist {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         } else if !has_not_caster && dist > disable_dist {
@@ -544,7 +597,7 @@ fn sync_enhanced_casters(
         }
     };
 
-    if active_changed || reach_changed || camera_moved {
+    if scan.changed(active, camera_pos, max_reach, ENHANCED_CAMERA_MOVE_THRESHOLD_SQ) {
         for (mesh, caster, transform, aabb, has_not_caster, fadeout) in &all {
             apply_one(mesh, caster, transform, aabb, has_not_caster, fadeout);
         }
@@ -564,7 +617,7 @@ fn sync_near_grass_casters(
     quality: Option<Res<Quality>>,
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    cameras: Query<(&GlobalTransform, Option<&Projection>), With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     all: Query<
         (
@@ -590,31 +643,11 @@ fn sync_near_grass_casters(
             Without<CastsShadow>,
         ),
     >,
-    mut last_active: Local<Option<bool>>,
-    mut last_camera: Local<Option<Vec3>>,
-    mut last_reach: Local<Option<f32>>,
+    mut scan: Local<CasterScan>,
 ) {
     let active = outdoor_shadows(quality.as_deref(), enhancements.as_deref(), look.as_deref());
-    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
-    let mid_reach = active_mid_shadow_reach(&suns);
-    let (enable_dist_sq, disable_dist_sq) = grass_cull_distances_sq(mid_reach);
-
-    let active_changed = *last_active != Some(active);
-    *last_active = Some(active);
-
-    let reach_changed = last_reach.is_none_or(|prev| (prev - mid_reach).abs() >= 1.0);
-    if reach_changed {
-        *last_reach = Some(mid_reach);
-    }
-
-    let camera_moved = match (*last_camera, camera_pos) {
-        (Some(prev), Some(now)) => prev.distance_squared(now) >= CAMERA_MOVE_THRESHOLD_SQ,
-        (None, Some(_)) => true,
-        _ => false,
-    };
-    if camera_moved || active_changed || reach_changed {
-        *last_camera = camera_pos;
-    }
+    let (camera_pos, _, mid_reach) = caster_ranges(&cameras, &suns);
+    let (enable_dist, disable_dist) = grass_cull_distances(mid_reach);
 
     let mut apply_one =
         |mesh: Entity, transform: &GlobalTransform, aabb: Option<&Aabb>, has_not_caster: bool, fadeout: bool| {
@@ -624,22 +657,21 @@ fn sync_near_grass_casters(
                 }
                 return;
             }
-            let Some(eye) = camera_pos else {
+            let Some(eye) = &camera_pos else {
                 if !has_not_caster {
                     commands.entity(mesh).try_insert(NotShadowCaster);
                 }
                 return;
             };
-            let dist = caster_distance(eye, transform, aabb);
-            let dist_sq = dist * dist;
-            if has_not_caster && dist_sq <= enable_dist_sq {
+            let dist = eye.distance(transform, aabb, mid_reach);
+            if has_not_caster && dist <= enable_dist {
                 commands.entity(mesh).try_remove::<NotShadowCaster>();
-            } else if !has_not_caster && dist_sq > disable_dist_sq {
+            } else if !has_not_caster && dist > disable_dist {
                 commands.entity(mesh).try_insert(NotShadowCaster);
             }
         };
 
-    if active_changed || reach_changed || camera_moved {
+    if scan.changed(active, camera_pos, mid_reach, CAMERA_MOVE_THRESHOLD_SQ) {
         for (mesh, transform, aabb, has_not_caster, fadeout) in &all {
             apply_one(mesh, transform, aabb, has_not_caster, fadeout);
         }
@@ -659,7 +691,7 @@ fn sync_fadeout_casters(
     enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
     look: Option<Res<AreaLook>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    cameras: Query<(&GlobalTransform, Option<&Projection>), With<PathCamera>>,
     suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     added: Query<
         (Entity, Has<NotShadowCaster>),
@@ -700,9 +732,8 @@ fn sync_fadeout_casters(
         practical_point_shadows_eligible(lights.as_deref()),
         !suns.is_empty(),
     );
-    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
-    let max_reach = active_max_shadow_reach(&suns);
-    let (grass_enable_dist_sq, _) = grass_cull_distances_sq(active_mid_shadow_reach(&suns));
+    let (camera_pos, max_reach, mid_reach) = caster_ranges(&cameras, &suns);
+    let (grass_enable_dist, _) = grass_cull_distances(mid_reach);
     for mesh in removed.read() {
         let Ok((vanilla, enhanced, grass, transform, aabb, sorted, fadeout, has_not_caster)) = casters.get(mesh) else {
             continue;
@@ -712,17 +743,16 @@ fn sync_fadeout_casters(
         }
         let enhanced_in_range = enhanced.is_some_and(|caster| {
             enhanced_active
-                && camera_pos.zip(transform).is_none_or(|(eye, t)| {
+                && camera_pos.as_ref().zip(transform).is_none_or(|(eye, t)| {
                     let (enable_dist, _) = enhanced_cull_distances(caster.tier, max_reach);
-                    caster_distance(eye, t, aabb) <= enable_dist
+                    eye.distance(t, aabb, max_reach) <= enable_dist
                 })
         });
         let near_grass = grass
             && outdoor_active
-            && transform.zip(camera_pos).is_some_and(|(t, eye)| {
-                let dist = caster_distance(eye, t, aabb);
-                dist * dist <= grass_enable_dist_sq
-            });
+            && transform
+                .zip(camera_pos.as_ref())
+                .is_some_and(|(t, eye)| eye.distance(t, aabb, mid_reach) <= grass_enable_dist);
         if vanilla || enhanced_in_range || near_grass {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         }

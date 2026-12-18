@@ -468,7 +468,10 @@ fn get_hostile_target_of_creature_0x0070f2f0_reads_the_cached_byte_and_not_the_t
     let enemy = foe(&mut w, area);
     let group = w.standing(hero).unwrap().allegiance.group;
     w.orders_mut(hero).unwrap().commands.push_back(on(ATTACK, enemy));
-    w.set_group_hostility(group, group + 1, 0);
+    // Restore the table without a live refresh to distinguish the cache from the current relation.
+    w.restore_hostility(&[]);
+    assert!(!w.hostile(group, group + 1));
+    assert!(w.creature_data(enemy).hostility.is_hostile);
     assert_eq!(
         hostile_target_of_creature(&w, hero),
         Some(enemy),

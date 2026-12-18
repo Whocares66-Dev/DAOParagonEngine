@@ -103,7 +103,7 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
     if !x.play_gad {
         return;
     }
-    let weight = (ctx.sample(a, n, 0, t) / WEIGHT_SCALE).clamp(0.0, 1.0);
+    let weight = || (ctx.sample(a, n, 0, t) / WEIGHT_SCALE).clamp(0.0, 1.0);
     if x.extend_gad && t - x.start > (x.stop - x.start) - EXTEND_NEAR_END {
         if state.extended_done.insert(n) {
             // `AddExtendedGadAtEnd` (0x007D9450, called at 0x007DB77B's branch): the lists' last keys themselves.
@@ -114,7 +114,7 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
             state.extended.push(Extended {
                 position,
                 orientation: orientation.unwrap_or(Quat::IDENTITY),
-                weight: x.blend_gad.then_some(weight),
+                weight: x.blend_gad.then(weight),
                 future: x.apply_future_gads,
             });
         }
@@ -126,7 +126,7 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
     // not normalised (no call between 0x007D9375 and its uses at 0x007D93DC, 0x007D93FD and 0x007D943C touches it).
     let orientation = orientation.unwrap_or(Quat::IDENTITY);
     if x.blend_gad {
-        state.blend.push((weight, delta, orientation));
+        state.blend.push((weight(), delta, orientation));
         return;
     }
     let q = ctx.stage.1;

@@ -105,7 +105,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
             || {
                 let (mut w, f) = party(1, BEHIND);
                 let mut c = script_move();
-                c.ints = vec![0, 0, 300];
+                c.ints = vec![300];
                 c.floats = vec![0.5];
                 w.add_command(f[0], c);
                 w.start_next(f[0], &crate::game::NoTables);
@@ -155,8 +155,8 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, ACTIVE);
     w.creature_data_mut(hero).perception.insert(member);
-    w.orders_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
-    w.orders_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+    w.add_command(member, script_move());
+    w.start_next(member, &crate::game::NoTables);
     follow_update(&mut functions(&mut w).game);
     let first = current(&w, member).location();
     assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));
@@ -169,6 +169,50 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     follow_update(&mut functions(&mut w).game);
     assert_eq!(current(&w, member).location(), first);
     assert!(current(&w, member).flag(FLAG_REGOAL));
+}
+
+/// Replacing a route every half-second can send a follower back across the same
+/// navigation block boundary forever, as at the wall in Lothering.
+#[test]
+fn an_active_follow_route_survives_an_unchanged_formation_slot() {
+    use crate::game::carry_out::SubAction;
+
+    let (mut w, f) = party(1, BEHIND);
+    let id = f[0];
+    follow_update(&mut commands(&mut w).game);
+    w.start_next(id, &crate::game::NoTables);
+    let original = current(&w, id);
+    let step = w
+        .orders_mut(id)
+        .unwrap()
+        .sub_actions
+        .entries_mut()
+        .iter_mut()
+        .find_map(|entry| match &mut entry.action {
+            SubAction::MoveToLocation(step) => Some(step),
+            _ => None,
+        })
+        .unwrap();
+    step.walk.begun = true;
+    step.walk.moving = true;
+    step.walk.goal = Some(original.location().unwrap().position);
+
+    // The route still goes to the same slot. Speed is updated independently.
+    put(&mut w, id, Vec3::new(0.0, -12.0, 0.0));
+    follow_update(&mut commands(&mut w).game);
+    assert_eq!(w.creature_data(id).catch_up, 4.0);
+    assert!(!current(&w, id).flag(FLAG_REGOAL));
+
+    let hero = w.hero();
+    put(&mut w, hero, Vec3::Y);
+    follow_update(&mut commands(&mut w).game);
+    let changed = current(&w, id);
+    assert_eq!(changed.id, original.id);
+    assert!(changed.flag(FLAG_REGOAL));
+    assert_eq!(
+        changed.location().unwrap().position,
+        original.location().unwrap().position + Vec3::Y
+    );
 }
 
 /// When the plan finds a follower's move done but not yet ended, the party shall immediately leave it alone, neither
@@ -221,7 +265,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     let at = jump.location().unwrap();
     assert_eq!(jump.object(0), area);
     assert!(near(at.position, would_be(&mut w, f[0], hero, 0, true).unwrap()));
-    assert_eq!(w.party_state().catch_up.get(&f[0]), None);
+    assert_eq!(w.creature_data(f[0]).catch_up, 0.0);
     // The spot moved by the walk grid, as an arrival slot is (the leader at (4, 4): the slot (3, 3.5)).
     let leader_at = Vec3::new(4.0, 4.0, 0.0);
     let found = Vec3::new(6.0, 4.0, 0.0);

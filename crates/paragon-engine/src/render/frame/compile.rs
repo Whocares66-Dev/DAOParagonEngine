@@ -63,7 +63,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
         floats,
         vectors,
         runtimes,
-        requires: file.requires.clone(),
+        requires: file.requirements.iter().map(|r| r.effect_id.clone()).collect(),
         targets,
         steps,
     }
@@ -132,15 +132,20 @@ fn compile_steps(
                 }
                 // Bound above, as the file is read.
                 FrameEffectInstruction::TextureFromResource { .. } => {}
-                FrameEffectInstruction::Bind { subject, slot, .. } => match subject {
+                FrameEffectInstruction::Bind {
+                    subject,
+                    resource,
+                    index,
+                    ..
+                } => match subject {
                     // FBParseBind 0x00460CE0: `bind backbuffer` makes FBIBindBackBuffer 0x0045E820, which is given no
                     // slot (0x0046101C) and binds the main target when run (0x0045E9D0), so an `at N` read with it
                     // changes nothing.
                     BindSubject::BackBuffer => bound = Surface::BackBuffer,
                     // Slot 1 is the second target (`bind null at 1`), which Paragon's depth buffer stands in for.
-                    _ if *slot != 0 => {}
-                    BindSubject::Resource(name) => {
-                        if let Some(surface) = surface_named(name) {
+                    _ if *index != 0 => {}
+                    BindSubject::Resource => {
+                        if let Some(surface) = surface_named(resource) {
                             bound = surface;
                         }
                     }

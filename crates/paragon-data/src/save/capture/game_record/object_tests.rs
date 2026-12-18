@@ -46,6 +46,36 @@ fn placed_object_records_keep_position_template_and_protection() {
     }
 }
 
+#[test]
+fn only_event_script_overrides_survive_capture_and_clearing_replaces_the_old_name() {
+    let (mut world, area) = party_area();
+    let door = world.add(ObjectType::Placeable, "door", "plc_x", area, Vec3::ZERO);
+    let state = world.script_state_mut(door).unwrap();
+    state.script = "placeable_core".into();
+    state.restore_event_script("placeable_core");
+    state.restore_event_script("");
+    assert_eq!(state.script, "placeable_core");
+    assert!(state.event_script_override().is_none());
+    let script = |save: &paragon_formats::save::Save| area_in(save, PARTY_AREA).placeables[0].event_script.clone();
+    assert_eq!(script(&captured(&world)).as_deref(), Some(""));
+
+    world
+        .script_state_mut(door)
+        .unwrap()
+        .restore_event_script("door_custom");
+    let previous = captured(&world)
+        .write_original(&paragon_formats::save::blank())
+        .unwrap();
+    let read = |bytes: &[u8]| script(&crate::savegame::parse(bytes).unwrap());
+    assert_eq!(read(&previous.bytes).as_deref(), Some("door_custom"));
+
+    let state = world.script_state_mut(door).unwrap();
+    state.set_event_script("");
+    assert_eq!(state.event_script_override().map(String::as_str), Some(""));
+    let cleared = captured(&world).write_original(&previous.bytes).unwrap();
+    assert_eq!(read(&cleared.bytes).as_deref(), Some(""));
+}
+
 /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
 /// and max price as left, the buy lists appended to the template's, its stock in place of the
 /// template's under the items' ids, an infinite item still so; save, `.das`, load, save.
@@ -65,6 +95,10 @@ fn a_store_round_trips() {
             will_only_buy: Vec::new(),
         },
     );
+    world
+        .script_state_mut(store)
+        .unwrap()
+        .set_event_script("store_override");
     let mut f = functions(&mut world);
     f.game.tables = &crate::save::test_support::AnyItem;
     for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
@@ -127,12 +161,112 @@ fn a_store_round_trips() {
     let second = captured(&again);
     let s2 = &area_in(&second, PARTY_AREA).stores[0];
     assert_eq!(s2.items, s.items, "the stock under the same ids");
+    assert_eq!(s2.event_script.as_deref(), Some("store_override"));
     assert_eq!((s2.markup, s2.markdown, s2.gold), (s.markup, s.markdown, s.gold));
     assert_eq!(
         s2.will_not_buy,
         [5, 5, 7],
         "each load lists the template's rows once more"
     );
+}
+
+/// A mixed sale passes through the same messages as the store movie, including
+/// CloseStoreMessage (0x007EC8B0), which lets sold items merge into existing stock.
+#[test]
+fn mixed_store_sales_keep_both_inventories_and_purses_through_das() {
+    use paragon_core::game::items::{ItemTemplate, inventory::create_items};
+    use paragon_core::game::store::{trade, visit};
+
+    struct Goods;
+    impl paragon_core::world::game::Data for Goods {
+        fn item_template(&self, name: &str) -> Option<ItemTemplate> {
+            Some(ItemTemplate {
+                base_item: if name == "salve" { 30 } else { 2 },
+                tag: name.into(),
+                cost: 10,
+                ..Default::default()
+            })
+        }
+
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 6 && row == 30 && column.eq_ignore_ascii_case("StackSize")).then_some(10)
+        }
+    }
+
+    let (mut world, area) = party_area();
+    let store = add_store(
+        &mut world,
+        area,
+        Vec3::ZERO,
+        StoreFields {
+            money: Some(500),
+            ..Default::default()
+        },
+    );
+    let hero = world.hero();
+    world.set_money(hero, 30);
+    let mut f = functions(&mut world);
+    f.game.tables = &Goods;
+    let stock = create_items(&mut f.game, "salve", store, 7, "", true);
+    let goods: Vec<_> = (0..12)
+        .map(|n| create_items(&mut f.game, &format!("trinket{n}"), hero, 1, "", true))
+        .collect();
+    let rings = create_items(&mut f.game, "ring", hero, 4, "", true);
+    let salve = create_items(&mut f.game, "salve", hero, 9, "", true);
+    assert!(visit::open(f.game.world, store));
+    for &id in &goods {
+        assert_eq!(
+            trade::sell(&mut f.game, store, hero, id, 1),
+            trade::TradeOutcome::completed(1, 10)
+        );
+    }
+    assert_eq!(
+        trade::sell(&mut f.game, store, hero, rings, 3),
+        trade::TradeOutcome::completed(3, 30)
+    );
+    assert_eq!(
+        trade::sell(&mut f.game, store, hero, salve, 4),
+        trade::TradeOutcome::completed(4, 40)
+    );
+    visit::close(&mut f.game);
+
+    let save = through_das(&captured(&world));
+    let (mut loaded, area) = party_area();
+    let merchant = add_store(&mut loaded, area, Vec3::ZERO, StoreFields::default());
+    let party = loaded.party();
+    let mut f = functions(&mut loaded);
+    f.game.tables = &Goods;
+    savegame::world_restore::restore_inventory(&mut f, party, save.party.as_ref().unwrap());
+    assert!(savegame::saved_objects::apply_store(
+        &mut f,
+        merchant,
+        Some(&StoreTemplate::default()),
+        &area_in(&save, PARTY_AREA).stores[0],
+    ));
+
+    assert_eq!(loaded.backpack(merchant), world.backpack(store));
+    assert_eq!(loaded.party_backpack(), world.party_backpack());
+    for (w, shop) in [(&world, store), (&loaded, merchant)] {
+        assert_eq!(w.money(w.party()), 220);
+        assert_eq!(w.store(shop).unwrap().money(), 310);
+        assert_eq!(w.party_backpack().len(), 2);
+        assert_eq!(w.backpack(shop).len(), 17);
+        for &id in &goods {
+            assert_eq!(w.item(id).unwrap().owner, shop);
+        }
+        assert_eq!(w.item(salve).unwrap().stack, 5);
+        assert_eq!(w.item(stock).unwrap().stack, 10);
+        let stacks = |owner, name: &str| {
+            w.backpack(owner)
+                .iter()
+                .filter(|&&id| w.get(id).unwrap().resref == name)
+                .map(|&id| w.item(id).unwrap().stack)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stacks(shop, "salve"), [10, 1]);
+        assert_eq!(stacks(shop, "ring"), [1, 1, 1]);
+        assert_eq!(stacks(w.party(), "ring"), [1]);
+    }
 }
 
 /// Store::SaveToStruct (0x007EB510) writes the two percentages and both buying limits
@@ -373,5 +507,76 @@ fn an_items_effect_record_round_trips() {
             id: 900,
             row: 77
         }]
+    );
+}
+
+#[test]
+fn combatant_type_controls_the_stats_record_even_without_property_edits() {
+    let (mut world, area) = party_area();
+    let id = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    assert!(world.properties(id).unwrap().is_empty());
+    world.creature_mut(id).unwrap().modal.push(200);
+    let save = through_das(&captured(&world));
+    let guard = &area_in(&save, PARTY_AREA).creatures[0];
+    assert!(guard.has_stats);
+    assert_eq!(guard.modal_abilities, [200]);
+
+    world.creature_mut(id).unwrap().profile.combatant = 1;
+    let level = paragon_core::world::properties::property::SavedProperty {
+        index: 15,
+        base: 3.0,
+        ..Default::default()
+    };
+    paragon_core::world::properties::save::load(&mut world, id, &[level], &[], &[]);
+    assert!(!world.properties(id).unwrap().is_empty());
+    let save = through_das(&captured(&world));
+    assert!(!area_in(&save, PARTY_AREA).creatures[0].has_stats);
+
+    // Some shipped NPC templates are noncombatants even though an earlier save
+    // contains a stats record. Keep the record without changing combat behavior.
+    let (mut loaded, area) = party_area();
+    let id = loaded.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    loaded.creature_mut(id).unwrap().profile.combatant = 1;
+    savegame::saved_objects::apply_creature(&mut functions(&mut loaded), id, guard);
+    assert_eq!(loaded.creature(id).unwrap().profile.combatant, 1);
+    let rewritten = through_das(&captured(&loaded));
+    let again = &area_in(&rewritten, PARTY_AREA).creatures[0];
+    assert!(again.has_stats);
+    assert_eq!(again.modal_abilities, [200]);
+}
+
+#[test]
+fn an_undrawn_creature_keeps_its_looping_row_through_a_save_and_world_transfer() {
+    use crate::save::capture::looping::{LoopingNow, loaded_rows};
+
+    let (mut world, area) = party_area();
+    let id = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    let mut source = captured(&world);
+    source.areas.iter_mut().find(|a| a.id == area).unwrap().creatures[0].looping_animation = Some(912);
+    let source = through_das(&source);
+    let stored_area = area_in(&source, PARTY_AREA);
+    let mut kept = loaded_rows(&source, Some(stored_area));
+    savegame::saved_objects::apply_creature(&mut functions(&mut world), id, &stored_area.creatures[0]);
+    let mut ecs = bevy_ecs::world::World::new();
+    World::install(&mut ecs);
+    let world = world.move_into(&mut ecs);
+    assert!(world.playing(id).is_none());
+    let write = |world: &World, kept: &_| {
+        let mut save = captured(world);
+        LoopingNow::of(world.ecs(), kept).apply_save(&mut save);
+        through_das(&save)
+    };
+    let save = write(world, &kept);
+    assert_eq!(area_in(&save, PARTY_AREA).creatures[0].looping_animation, Some(912));
+
+    // As in leave_areas, dropping the actor releases the stored row with it.
+    world.destroy(id);
+    kept.forget(id);
+    let replacement = world.add_as(Some(id), ObjectType::Creature, "new", "new", area, Vec3::ZERO);
+    assert_eq!(id, replacement);
+    let save = write(world, &kept);
+    assert_eq!(
+        area_in(&save, PARTY_AREA).creatures[0].looping_animation,
+        Some(paragon_core::animation::playing::PAUSE as u32)
     );
 }

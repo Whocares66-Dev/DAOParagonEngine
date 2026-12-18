@@ -4,7 +4,6 @@
 
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -43,11 +42,7 @@ pub(crate) fn remote_materials(
     mut images: ResMut<Assets<Image>>,
     mut picture_stats: ResMut<crate::world::level::pictures::PictureStats>,
 ) {
-    let RemoteState {
-        winners,
-        decals,
-        descendants,
-    } = &mut *state;
+    let RemoteState { winners, descendants } = &mut *state;
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
     // material does, as `set` below lays it on each.
     let mut lay = |owner: Entity, effect: Entity| {
@@ -94,14 +89,12 @@ pub(crate) fn remote_materials(
         let (_, visual) = effects.get(effect).ok()?;
         let remote = visual.remote?;
         let asset = visual.asset.as_ref();
-        let file = asset.remote_decal_file();
-        let decal = if let Some(cached) = decals.get(file) {
-            cached.clone()
-        } else {
-            let loaded = match picture_stats.load_image(
+        let decal = asset.remote_decal.get_or_init(|| {
+            let file = paragon_core::rendering::emitter::decal_file(&asset.effect.remote_decal);
+            match picture_stats.load_image(
                 &install.0,
                 &mut images,
-                file,
+                &file,
                 true,
                 crate::render::state::Sampler::LINEAR_WRAP,
             ) {
@@ -110,16 +103,14 @@ pub(crate) fn remote_materials(
                     warn!("remote material decal {file}: {e}");
                     defaults.white.clone()
                 }
-            };
-            decals.insert(file.to_owned(), loaded.clone());
-            loaded
-        };
+            }
+        });
         // The effect's own colour (RM.owner + 0x2D4, VfxObject::SetTint 0x007E9C70), or white where none is set.
         let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), asset.tint);
         Some(RemoteOn {
             effect,
             params: rmp,
-            decal,
+            decal: decal.clone(),
         })
     };
     let mut set = |owner: Entity, rmp: [Vec4; 2], decal: &Handle<Image>| {
@@ -187,7 +178,6 @@ pub(crate) fn remote_materials(
 pub(crate) struct RemoteState {
     /// Scratch for this frame's attachment/removal arbitration only.
     winners: bevy::ecs::entity::EntityHashMap<Entity>,
-    decals: HashMap<String, Handle<Image>>,
     descendants: VecDeque<Entity>,
 }
 
@@ -351,14 +341,14 @@ mod tests {
             character::DaoCharacter,
             static_mesh::{DaoStatic, StaticInstances},
         };
-        use crate::world::level::{Install, pictures::PictureStats};
+        use crate::world::level::Install;
         use std::sync::Arc;
         let mut world = World::new();
         world.init_resource::<Assets<DaoStatic>>();
         world.init_resource::<Assets<DaoCharacter>>();
         world.init_resource::<Assets<Image>>();
         world.init_resource::<StaticInstances>();
-        world.init_resource::<PictureStats>();
+        world.init_resource::<crate::world::level::pictures::PictureStats>();
         let index =
             paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-remote-install"), None, None)
                 .unwrap();
@@ -396,6 +386,40 @@ mod tests {
     }
 
     type CharacterMesh = MeshMaterial3d<crate::render::material::character::DaoCharacter>;
+
+    #[test]
+    fn reloaded_crust_uses_the_new_campaign_decal() {
+        use crate::world::level::Install;
+
+        let mut world = remote_world();
+        let owner = world.spawn(CharacterMesh::default()).id();
+        let sys = world.register_system(remote_choices.pipe(remote_materials));
+
+        for gray in [17, 89] {
+            // Each campaign supplies the same filename with a different one-pixel BGR texture.
+            let mut dds = vec![0u8; 128];
+            dds[..4].copy_from_slice(b"DDS ");
+            dds[12] = 1;
+            dds[16] = 1;
+            dds[88] = 24;
+            dds.extend([gray; 3]);
+            world
+                .resource::<Install>()
+                .0
+                .add_virtual_file("campaign", "rock_body.dds", dds);
+            let mut effect = crust(owner, 1, 0.25);
+            std::sync::Arc::get_mut(&mut effect.asset).unwrap().effect.remote_decal = "rock_body".into();
+            let entity = world.spawn(effect).id();
+            world.run_system(sys).unwrap();
+            let decal = &world.get::<RemoteOn>(owner).unwrap().decal;
+            let image = world.resource::<Assets<Image>>().get(decal).unwrap();
+            assert_eq!(image.data.as_deref().unwrap(), &[gray, gray, gray, 255]);
+
+            world.despawn(entity);
+            world.run_system(sys).unwrap();
+            crate::world::level::clear_install_caches(&mut world);
+        }
+    }
 
     /// RemoveVisualEffect (0x007A0150) chooses again (0x0079F7A0, at 0x007A0185) even where StopEffect destroys the
     /// picture at once: the lower crust's tint is laid again.

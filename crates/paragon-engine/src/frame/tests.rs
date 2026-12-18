@@ -16,8 +16,8 @@ fn the_order_check_includes_standalone_world_resources() {
 /// `time`'s: the fade ([`advance_time_scale`]), then the animation manager's update ([`step_animation_clock`]); answers
 /// its game step.
 fn step_time_scale(scale: &mut TimeScale, animations: AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
-    advance_time_scale(scale, time, real);
-    step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
+    let speed = advance_time_scale(scale, time, real, 1.0);
+    step_animation_clock(&mut Time::default(), real, speed, animations.paused())
 }
 
 /// [`step_time_scale`] with the animation manager unpaused.
@@ -403,6 +403,18 @@ fn the_clip_systems_read_the_animation_step_and_the_world_time_comes_back() {
         .add_systems(
             PostUpdate,
             (
+                // The clip's Done callback queues a command to count complete loops in this animation step.
+                (|mut commands: Commands| {
+                    commands.queue(|world: &mut World| {
+                        assert_eq!(
+                            world.resource::<Time>().delta(),
+                            world.resource::<Time<Animation>>().delta(),
+                            "the deferred clip callback saw the world step"
+                        );
+                    });
+                })
+                .in_set(bevy::app::AnimationSystems)
+                .after(animation_time_in),
                 (|time: Res<Time>, mut s: ResMut<Seen>| s.0.push(time.delta_secs()))
                     .after(animation_time_in)
                     .before(animation_time_out),

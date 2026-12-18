@@ -3,7 +3,7 @@
 use super::*;
 use crate::game::commands::SUBACTION_EXECUTE_EFFECT;
 use crate::game::effects::animation::{
-    PoseClip, effect_start_row, execute_effect_subaction, executing_effect_subactions, pose_end_row,
+    effect_start_row, execute_effect_subaction, executing_effect_subactions, pose_end_row,
 };
 
 /// When the execute-effect sub-action starts a pose, the execute-effect sub-action shall begin a creature already in
@@ -107,53 +107,6 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
 }
 
 /// A pose clip of the tests, begun at 10.0 s.
-fn clip(impacts: &[(f32, &str)], length: f32, repeat: bool) -> PoseClip {
-    PoseClip::new(
-        impacts.iter().map(|&(t, s)| (t, s.to_owned())).collect(),
-        length,
-        repeat,
-        10.0,
-    )
-}
-
-/// While a pose's clip plays, the execute-effect sub-action shall raise each of its ability impacts once as its time
-/// passes, once a cycle for a loop and none past a one-shot's end. [ANIMATION_EVENT_ABILITY_IMPACT (7) of Werewolf
-/// A's Overwhelm enter, 3.567 s, and loop, 1.1 s, as the game's files have them; #262]
-#[test]
-fn a_pose_clip_raises_each_impact_once_as_it_passes() {
-    let enter = [
-        (0.0, ""),
-        (0.6, ""),
-        (1.43, "|PlayHit"),
-        (1.9, "|PlayHit"),
-        (2.53, ""),
-        (3.13, ""),
-    ];
-    let mut c = clip(&enter, 3.567, false);
-    assert_eq!(
-        c.passed(10.0),
-        [""],
-        "the first tick, at its start, gives the one at 0 s"
-    );
-    let mut count = 1;
-    let mut t = 10.0;
-    while t < 15.0 {
-        t += 1.0 / 60.0;
-        count += c.passed(t).len();
-    }
-    assert_eq!(count, 6, "a one-shot's events once, none after its end");
-    let mut l = clip(&[(0.27, "|PlayHit"), (0.77, "|PlayHit")], 1.1, true);
-    let mut count = 0;
-    let mut t = 10.0;
-    while t < 10.0 + 3.3 - 1e-3 {
-        count += l.passed(t).len();
-        t += 1.0 / 30.0;
-    }
-    assert_eq!(count, 6, "three cycles of the loop, two each");
-    let mut l = clip(&[(0.27, ""), (0.77, "")], 1.1, true);
-    assert_eq!(l.passed(10.0 + 2.2).len(), 4, "a long frame passes several at once");
-}
-
 /// When a save writes a creature's execute-effect command, the execute-effect sub-action shall write its sub-action 51
 /// as ints [type, 0, 0, 0, 0, ability], object 3 the creator, flags 1 and 3 set for a raised death, and none with
 /// nothing shown. [SubAction::Write 0x00743C70; CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AB3D4, 0x007AB3F8; a

@@ -208,21 +208,26 @@ fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the
     }
     w.clear_frozen();
     assert_eq!(w.creature_data(c).timers.heartbeat_s, before, "held: no update");
+    let grant = (w.slice().due(c), w.update_ms(c, 0.0));
     crate::conversation::scene_objects::send_ambient_continue(
         &mut crate::scripting::delivery::functions(&mut w).game,
         c,
+    );
+    assert_eq!(w.creature_data(c).timers.heartbeat_s, before + 0.080_000_006);
+    assert_eq!(
+        (w.slice().due(c), w.update_ms(c, 0.0)),
+        grant,
+        "the direct grant ends on return"
     );
     let mut stepped = Vec::new();
     run(&mut w, 16.0, &mut |f, id| {
         stepped.push((id, f.world.update_ms(id, 0.0)));
     });
-    assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
     let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
-    assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
+    assert_eq!(own, [16.0], "then its turn of the pass, counted from the call");
     // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
     let counted = before + 0.080_000_006 + 0.016;
     assert_eq!(w.creature_data(c).timers.heartbeat_s, counted);
-    assert!(take_owed(&mut w).is_empty(), "run once");
 }
 
 /// Fixture: a scripted effect type, one with no native remove handler, so its end raises REMOVE_EFFECT.

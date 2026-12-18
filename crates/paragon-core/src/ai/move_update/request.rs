@@ -2,7 +2,7 @@
 //! placeable lookup (`CCCreature::PathBlocker` 0x006A7E10).
 
 use super::{PathCall, PathContext, mover_of};
-use crate::ai::pathfinding::CreatureStamp;
+use crate::ai::movement::creature_stamps::{lift_obstacle, place_current_obstacle, place_obstacle};
 use crate::ai::pathfinding::area_grids::PathfinderMover;
 use crate::ai::pathfinding::request_path::{Answer, PathSearch};
 use crate::math::{Vec2, Vec3};
@@ -45,6 +45,7 @@ pub fn request_path(
 ) -> Answer {
     let PathCall {
         object,
+        soft,
         follower,
         level,
         from,
@@ -93,20 +94,10 @@ pub fn request_path(
                 .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
     });
     let lift = world.slice().time_part(object, "lift");
-    // At most two stamps (mover and walk target) are lifted; keep them on the stack to avoid per-search heap traffic.
-    let lifted: [Option<(u32, CreatureStamp)>; 2] = {
-        let Some(grid) = world.walk_grid_of_mut(object) else {
-            return Answer::NoPath;
-        };
-        let lifted = [
-            grid.creature_stamp(object).copied().map(|stamp| (object, stamp)),
-            target.and_then(|id| grid.creature_stamp(id).copied().map(|stamp| (id, stamp))),
-        ];
-        for (id, _) in lifted.into_iter().flatten() {
-            grid.lift_creature(id);
-        }
-        lifted
-    };
+    lift_obstacle(world, object);
+    if let Some(id) = target {
+        lift_obstacle(world, id);
+    }
     drop(lift);
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other
     // creatures' controllers: the probe is made only for a call that repairs an end.
@@ -138,27 +129,18 @@ pub fn request_path(
         });
     }
     let lift = world.slice().time_part(object, "lift");
-    if let Some(grid) = world.walk_grid_of_mut(object) {
-        for (id, stamp) in lifted.into_iter().flatten() {
-            // `creature->PlaceObstacle()` (0x006A3BC0, daodecomp `CCObjectPath.cpp:149`) stamps the mover where it
-            // stands then: at the start NearestFree moved it to (`SetPosition`, `CCObjectPath.cpp:101`), not where it
-            // was lifted.
-            let stamp = match request.moved_start {
-                Some(start) if id == object => CreatureStamp {
-                    position: start.xy(),
-                    ..stamp
-                },
-                _ => stamp,
-            };
-            grid.place_creature(id, stamp);
-        }
+    // NearestFree moves the creature (0x0073ED32) before PlaceObstacle reads its position.
+    if let Some(start) = request.moved_start {
+        placement::set_position(world, tables, object, start, false);
+    }
+    // Both PlaceObstacle calls (0x0073EF7B and 0x0073EF98) use the current controller state.
+    // A cancelled walk can still have a soft stamp even though the creature has stopped.
+    place_obstacle(world, object, mover.size, soft);
+    if let Some(id) = target {
+        place_current_obstacle(world, tables, id, None);
     }
     drop(lift);
     let ground = |world: &World, at: Vec2| world.walk_grid_of(object).map_or(0.0, |grid| grid.cell_height(at));
-    // NearestFree's start with its height (0x0073ED20), where SetPosition puts the creature (0x0073ED32).
-    if let Some(start) = request.moved_start {
-        crate::world::placement::set_position(world, tables, object, start, false);
-    }
     if let Answer::Barred(barred) = request.answer {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries. The barred position is the cell's `CellPosition` (0x00A4D708, no trace),

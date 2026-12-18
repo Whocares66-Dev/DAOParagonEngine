@@ -348,6 +348,26 @@ fn the_targeting_groups_cancel_and_bar_the_main_menu() {
     assert_inputs(Group::TargetingModeOverInvalidTarget, &[]);
 }
 
+/// In Paragon the pad is live on desktop. East must cancel without also
+/// attacking the selection, and South must not act on it during an aim.
+#[test]
+fn targeting_blocks_normal_gamepad_actions_on_the_selected_object() {
+    for mode in [Group::GameModeExplore, Group::GameModeCombat] {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, mode);
+        for cursor in [
+            Group::TargetingModeOverValidTarget,
+            Group::TargetingModeOverInvalidTarget,
+            Group::TargetingModeOverGUI,
+        ] {
+            modes.activate(Slot::Cursor, cursor);
+            assert!(modes.allows_text("CancelAbilityTargetingMessage"));
+            assert!(!modes.allows_text("PerformSecondaryActionOnTargetMessage"));
+            assert!(!modes.allows_text("PerformDefaultActionOnTargetMessage"));
+        }
+    }
+}
+
 /// The effects' bars (0x006E0617 to 0x006E1550) beat another group's allowing (AllowsInput 0x0088EDE0).
 #[test]
 fn the_effects_bar_over_what_other_groups_allow() {
@@ -465,6 +485,14 @@ fn text_input_and_popup_bar_other_texts_but_not_inputs() {
         modes.activate(Slot::GameMode, Group::GameModeExplore);
         modes.push(g);
         assert!(!modes.allows_text("SaveGameMessage -1 2"), "{g:?}");
+        assert!(
+            !modes.allows_text("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"),
+            "{g:?}"
+        );
+        assert!(
+            !modes.allows_text("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot 1"),
+            "{g:?}"
+        );
         assert!(modes.allows_text("CursorMovedMessage"), "{g:?}");
         assert!(modes.allows_text("OpenConsoleMessage"), "{g:?}");
         assert!(modes.allows_input(input(0)), "{g:?}");

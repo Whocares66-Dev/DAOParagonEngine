@@ -1468,19 +1468,19 @@ fn partial_fill_fills_the_stack_and_returns_the_rest_to_its_holder() {
         All,
         Deposit,
     }
-    for (take, bag) in [
-        (Take::One, false),
-        (Take::One, true),
-        (Take::All, false),
-        (Take::All, true),
-        (Take::Deposit, false),
+    for (take, coin) in [
+        (Take::One, None),
+        (Take::One, Some(false)),
+        (Take::One, Some(true)),
+        (Take::All, None),
+        (Take::All, Some(false)),
+        (Take::All, Some(true)),
+        (Take::Deposit, None),
     ] {
         let mut s = scene();
         s.join();
-        let (hero, chest) = (s.hero, s.chest);
-        if bag {
-            s.corpse_and_bag();
-        }
+        let hero = s.hero;
+        let chest = coin.map_or(s.chest, |coin| s.emptied_bag(coin).1);
         let party = s.b.w.party();
         let (from, to) = if take == Take::Deposit {
             (party, chest)
@@ -1497,6 +1497,10 @@ fn partial_fill_fills_the_stack_and_returns_the_rest_to_its_holder() {
         });
         assert!(result.failed && result.moved.is_empty());
         assert_eq!(s.b.w.item(pack).unwrap().stack, ARROWS_STACK);
+        // Emptying the coin-model bag queues its destruction. A partial take must
+        // still leave the rest accessible after the queue runs.
+        s.b.w.destroy_due();
+        assert!(s.b.w.get(chest).is_some(), "the bag still holds three arrows");
         assert_eq!(s.b.w.item(loot).unwrap().stack, 3);
         assert_eq!(s.b.owner(loot), from);
         assert!(s.b.w.backpack(from).contains(&loot));

@@ -193,7 +193,7 @@ fn die(game: &mut Game<'_>, o: u32, flag: bool) {
         perception::refresh_survival(game.world, game.tables);
     }
     if !simulates_death(game.world, o) {
-        crate::game::effects::death::on_death(game.world, o);
+        crate::game::effects::death::on_death(game.world, game.tables, o);
     }
 }
 

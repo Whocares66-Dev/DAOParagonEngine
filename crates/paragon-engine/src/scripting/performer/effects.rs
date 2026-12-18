@@ -7,6 +7,7 @@ mod objects;
 mod playback;
 mod sync;
 
+#[cfg(test)]
 pub(in crate::scripting) use clips::ability_impacts_of;
 pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;
@@ -21,7 +22,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::trees::{NO_TREES, TreeSet};
-use paragon_core::game::effects::animation::PoseClip;
 use paragon_core::world::state::object::{Object, model_state::ModelState};
 use paragon_core::world::state::object_table::ObjectId;
 
@@ -41,18 +41,8 @@ type PoseAccess<'w, 's> = ParamSet<
 pub(in crate::scripting) struct Pose {
     /// The effect type shown (the engine's cmd.int[0]): a different top effect starts its own pose.
     kind: i32,
-    /// The animation row playing now.
-    row: i32,
     /// Whether this clip is the way out (a knockdown's getup). Core owns its deadline.
     ending: bool,
-    /// The row's clip as its ability impacts are raised from it (`PoseClip`).
-    clip: PoseClip,
-}
-
-#[derive(Default)]
-pub(in crate::scripting) struct PoseDrawings {
-    creatures: Vec<(Entity, u32)>,
-    impacts: Vec<Option<i32>>,
 }
 
 /// The bodies and clip assets used by the effect pose pass.

@@ -65,18 +65,9 @@ const UNSET_HERALDRY_WORD: u32 = 0xFFFF_FFFF;
 /// The material `ClearInventorySlot` writes (0x007489C0, `SetSlotMaterialType(slot, -1)`).
 pub const CLEARED_MATERIAL: i32 = -1;
 
-/// The cases of `SlotOfInventorySlot`'s switch (the jump at 0x007480D9, 0x007480D0), as (inventory slot, appearance
-/// slot): the main hand 0 to 3, the off hand and the ranged ammunition 1 and 2 to 4, the chest 4 to 0, the head 5 to 5,
-/// the boots 6 to 2, the gloves 7 to 1 and the cloak 8 to 6; any other inventory slot has none.
-const APPEARANCE_SLOT_OF: [(i32, u8); 8] = [(0, 3), (1, 4), (2, 4), (4, 0), (5, 5), (6, 2), (7, 1), (8, 6)];
-
-/// `CAppearance::SlotOfInventorySlot` (0x007480D0): the appearance slot an inventory slot is drawn in, [`NO_SLOT`] for
-/// none.
+/// The byte used by the appearance arrays for [`paragon_formats::character::slot_of`].
 pub fn slot_of_inventory_slot(inventory_slot: i32) -> u8 {
-    APPEARANCE_SLOT_OF
-        .iter()
-        .find(|(inventory, _)| *inventory == inventory_slot)
-        .map_or(NO_SLOT, |(_, appearance)| *appearance)
+    paragon_formats::character::slot_of(inventory_slot).map_or(NO_SLOT, |slot| slot as u8)
 }
 
 /// The slots `Items::MaskToSlot` (0x00A66490) tries: bits 0 to 0x13.

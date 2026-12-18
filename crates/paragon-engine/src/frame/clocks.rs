@@ -22,12 +22,18 @@ pub struct Frame {
     last: std::time::Instant,
     /// The instant the next update reads in place of the machine's clock, taken by it: a test's.
     pub next: Option<std::time::Instant>,
+    /// Whether WorldTimer was frozen before this frame's mode switch.
+    pub(crate) world_stopped_at_start: bool,
 }
 
 impl Frame {
     /// The clock made at `at` (`ITimer::ITimer` 0x004CB130: its stamp the machine's clock then, its step and total 0).
     pub fn made_at(at: std::time::Instant) -> Self {
-        Self { last: at, next: None }
+        Self {
+            last: at,
+            next: None,
+            world_stopped_at_start: false,
+        }
     }
 }
 
@@ -45,6 +51,8 @@ impl Default for Frame {
 /// running, for an object with the real clock's flag 0x2000 (`Object::GetFrameDelta` 0x005502D0).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Animation {
+    /// Set once by FrameUpdate and consumed after FrameStep advances the frame clock.
+    pub(crate) scale: f32,
     /// The pause-independent step, seconds.
     pause_independent: f32,
 }

@@ -1,10 +1,10 @@
 //! Death notifications and their movement and look-at hooks.
 
-use super::{DeathNoticed, DeathRestarted};
+use super::DeathNoticed;
 use crate::scripting::objects::{Drawings, Draws};
 use crate::scripting::performer::{Performer, stops::hard_stop};
 use bevy::prelude::*;
-use paragon_core::game::effects::death::{DeathNotice, DeathRestart};
+use paragon_core::game::effects::death::DeathNotice;
 
 /// A creature's death hook told ([`DeathNotice`], `SEffectsHolder_OnDeath` 0x006B3620): its drawings marked for
 /// [`death_hooks`], which carries out the host's part where the frame took the rules' notices.
@@ -17,28 +17,11 @@ pub(in crate::scripting) fn death_noticed(notice: On<DeathNotice>, objects: Quer
     }
 }
 
-/// A dying creature's ExecuteEffect begun again told ([`DeathRestart`], core's `death_command_started`): its drawings
-/// marked for [`die`](super::die), which plays the step's first tick again.
-pub(in crate::scripting) fn death_restarted(
-    restart: On<DeathRestart>,
-    objects: Query<&Drawings>,
-    mut commands: Commands,
-) {
-    let Ok(drawings) = objects.get(restart.entity) else {
-        return;
-    };
-    for drawing in drawings.iter() {
-        commands.entity(drawing).try_insert(DeathRestarted);
-    }
-}
-
 /// The death hooks the script world asked the host for. A death with no SimulateDeath held (the health handler) or a
 /// SimulateDeath applied to a creature with no death on top (a [`DeathNotice`] told, 0x007A0E30, marked by
 /// [`death_noticed`]) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
-/// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
-/// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life
-/// and position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the
-/// movement side).
+/// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]).
+/// Core's death hook already ran `LiftObstacle` and `RefreshTriggerMembership` before the next creature's turn.
 ///
 /// A creature's DEATH with a decay behaviour other than 2 (`DestroyPhysicsController`, core's `PhysicsReleased` told)
 /// has no observer here: the creature's collision body is its walker's, which the other walkers take as an obstacle and
@@ -76,7 +59,7 @@ mod tests {
     use bevy::prelude::*;
 
     /// `death_hooks` runs before `die` in `Update` so its `hard_stop` (which queues a root-motion reset) executes
-    /// before `start_death` queues the death clip's root motion.
+    /// before a newly drawn corpse restores its clip.
     #[test]
     fn death_hooks_runs_before_die_in_update() {
         let mut app = App::new();

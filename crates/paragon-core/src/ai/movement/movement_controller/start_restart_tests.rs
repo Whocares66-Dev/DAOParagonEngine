@@ -114,7 +114,7 @@ fn a_start_is_chosen_by_the_way_the_frames_step_went() {
         slope: 1.0,
         previous: w.move_dir,
         fresh: true,
-        target_direction: None,
+        target_direction: &|_| None,
     })
     .step
     .expect("a distance left: the follower steps");

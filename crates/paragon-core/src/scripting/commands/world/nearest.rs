@@ -13,7 +13,6 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
 use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
-use crate::world::state::object::Object;
 use crate::world::state::object::place::Place;
 
 impl Functions<'_> {
@@ -111,20 +110,7 @@ impl Functions<'_> {
         if world.get(area).is_none() {
             return Value::array(OBJECTS, Vec::new());
         }
-        let sorted = world.objects_by_x(area);
-        let Some(start) = area_index::find_index_by_x(&sorted, position.x, |id| world.place(id).map(|p| p.position.x))
-        else {
-            return Value::array(OBJECTS, Vec::new());
-        };
-        let found = area_index::walk_nearest(&sorted, start, position, count, Vec::new(), |id| {
-            let entity = world.entity_of(id)?;
-            let object = world.ecs().get::<Object>(entity)?;
-            if object.kind.bit() & kind == 0 {
-                return None;
-            }
-            world.ecs().get::<Place>(entity).map(|p| p.position)
-        });
-        objects_array(found.into_iter().take(count).map(|(_, id)| id))
+        objects_array(area_index::nearest_objects(world, area, position, kind, count))
     }
 }
 
@@ -227,6 +213,39 @@ mod tests {
         }
     }
 
+    /// _AI_GetEnemies asks for the five nearest living, perceived hostiles.
+    /// The fourth on the left ends that side's search. The fourth on the right is closest.
+    #[test]
+    fn pruning_one_side_keeps_the_nearest_enemy_on_the_other() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "", area, Vec3::ZERO);
+        w.standing_mut(me).unwrap().allegiance.group = 0;
+        w.set_group_hostility(0, 4, 1);
+        let enemies = [
+            (-10.0, 0.0),
+            (-7.0, 0.0),
+            (-6.0, 0.0),
+            (-5.0, 0.0),
+            (0.5, 8.0),
+            (1.0, -8.0),
+            (1.5, 5.0),
+            (2.5, 0.0),
+        ]
+        .map(|(x, y)| {
+            let id = w.add(ObjectType::Creature, "enemy", "", area, Vec3::new(x, y, 0.0));
+            w.standing_mut(id).unwrap().allegiance.group = 4;
+            crate::test_support::set_health(&mut w, id, 10.0);
+            id
+        });
+        w.creature_data_mut(me).perception.replace(enemies);
+        let args = [O(me), I(1), I(ObjectType::Creature.bit()), I(5), I(1), I(1), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_HOSTILITY, &args)),
+            [7, 3, 6, 2, 1].map(|i| O(enemies[i]))
+        );
+    }
+
     /// The handler (0x00671510) pops the source, then the command's own argument (436's group), then the type mask and
     /// the count, then living, perceived and include-self.
     #[test]
@@ -313,6 +332,18 @@ mod tests {
         assert_eq!(to_location(5), [O(mid), O(near), O(far), O(me)]);
         assert_eq!(to_location(2), [O(mid), O(near)]);
         assert_eq!(to_location(0), [O(mid)]);
+    }
+
+    /// A cluster centre is a position, with no source actor to leave out.
+    #[test]
+    fn location_search_includes_the_split_point_and_searches_from_beyond_the_last_object() {
+        let (mut w, area, me, [_, mid, far]) = nearest_scene();
+        let command = crate::scripting::commands::names::GET_NEAREST_OBJECT_TO_LOCATION;
+        for (x, expected) in [(2.0, mid), (3.5, far)] {
+            let at = place(area, Vec3::new(x, 0.0, 0.0));
+            let args = [at, I(ObjectType::Creature.bit()), I(1)];
+            assert_eq!(nearest_ids(call(&mut w, me, command, &args)), [O(expected)], "x={x}");
+        }
     }
 
     /// 434 finds the location's area by `GetGameObjectById` (0x0067170E): an id that names no game object searches

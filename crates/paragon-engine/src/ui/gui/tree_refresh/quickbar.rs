@@ -75,11 +75,9 @@ pub(super) fn refresh(
     install: &paragon_assets::Index,
     talks: &Talks,
     selected_id: u32,
-    cache: &mut HashMap<i32, Slot>,
-    item_names: &mut ItemCache,
+    (cache, item_names): (&mut HashMap<i32, Slot>, &mut ItemCache),
+    pressed: Option<usize>,
 ) {
-    let data = InstallData::new(install, Some(talks));
-
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but
     // for the screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the bar
     // (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
@@ -87,21 +85,16 @@ pub(super) fn refresh(
     // item's own icon in place of the ability's).
     let quickbar = w.interface().quickbars.get(&selected_id);
     let creature = w.creature(selected_id);
-    // CooldownManager::Find (0x0071C250) keys the timer by ability and a case-insensitive item tag.
-    let cooling = |ability, tag: &str| {
-        w.abilities(selected_id).map_or(0.0, |abilities| {
-            abilities
-                .cooldowns()
-                .entries()
-                .iter()
-                .find(|entry| entry.ability() == ability && entry.tag().eq_ignore_ascii_case(tag))
-                .map_or(0.0, paragon_core::game::abilities::cooldowns::CooldownEntry::fraction)
-        })
-    };
+    let cooldowns = w
+        .abilities(selected_id)
+        .map(paragon_core::game::abilities::held::Abilities::cooldowns);
+    let cooling = |ability, tag: &str| cooldowns.map_or(0.0, |timers| timers.fraction(ability, tag));
 
     tree.slots
         .resize_with(paragon_core::gui::quickbar::QUICKSLOTS as usize, Slot::default);
-    for (n, slot) in tree.slots.iter_mut().enumerate() {
+    let range = pressed.map_or(0..tree.slots.len(), |i| i..i + 1);
+    for n in range {
+        let Some(slot) = tree.slots.get_mut(n) else { continue };
         let record = quickbar.and_then(|bar| bar.slots.get(&(bar.current, n as i32)));
         let tag = record.map_or("", |record| record.tag.as_str());
         if let Some(record) = record.filter(|record| record.ability != 0) {
@@ -138,6 +131,10 @@ pub(super) fn refresh(
             .map_or(0, |c| c.ability_status(slot.ability));
     }
 
+    if pressed.is_some() {
+        return;
+    }
+    let data = InstallData::new(install, Some(talks));
     // GUIInventory's entries resolve their ability instances by ability and tag (0x007FB9CB, 0x00719A70).
     tree.backpack_instances.resize_with(tree.backpack_items.len(), || None);
     for (entry, instance) in tree.backpack_items.iter().zip(&mut tree.backpack_instances) {
@@ -221,6 +218,72 @@ fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RebuildMovieQuickSlots (0x0062E680) keeps a spent slot's tag and template.
+    /// QuickBarAbilityIcon.OnButtonAction passes SourceItem.ID to PerformAbility.
+    #[test]
+    fn a_spent_quickslot_never_publishes_another_tags_item_to_the_movie() {
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::party::item_abilities::ItemInstance;
+        use paragon_core::gui::quickbar::QuickSlot;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut w = paragon_core::world::World::default();
+        let (hero, party) = (w.hero(), w.party());
+        let other = w.add(ObjectType::Item, "b", "book_b", party, default());
+        let mut item = ItemData::of(&default());
+        item.owner = party;
+        item.ability = 200260;
+        item.stack = 1;
+        w.insert_part(other, item);
+        w.holdings_mut(party).unwrap().inventory.push(other);
+        let mut slot = QuickSlot::ability(200260);
+        slot.tag = "a".into();
+        slot.template = "book_a".into();
+        w.interface_mut()
+            .quickbars
+            .entry(hero)
+            .or_default()
+            .slots
+            .insert((0, 0), slot);
+        w.party_state_mut().item_abilities.insert(
+            hero,
+            [("a", OBJECT_INVALID), ("b", other)]
+                .map(|(tag, item)| ItemInstance {
+                    ability: 200260,
+                    tag: tag.into(),
+                    item,
+                })
+                .to_vec(),
+        );
+
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-quickslot-source"), None, None).unwrap();
+        let talks = Talks::from_tables(default());
+        let mut tree = Tree {
+            front_end: 2,
+            ..default()
+        };
+        tree.members.push(default());
+        tree.members[0].id = hero;
+        let mut cache = HashMap::from([(
+            200260,
+            Slot {
+                ability: 200260,
+                ..default()
+            },
+        )]);
+        let mut items = ItemCache::default();
+        for pressed in [None, Some(0)] {
+            refresh(&mut tree, &w, &install, &talks, hero, (&mut cache, &mut items), pressed);
+            let field = |name: &str| tree.get(&format!("GUI.SelectedChar.Stats.QuickSlots.0.{name}"));
+            assert_eq!(field("SourceItem.ID"), Some(OBJECT_INVALID.to_string()));
+            assert_eq!(field("SourceItemTag").as_deref(), Some("a"));
+            assert_eq!(field("RefTemplate").as_deref(), Some("book_a"));
+            assert_eq!(field("SourceItem.StackSize").as_deref(), Some("0"));
+        }
+    }
 
     #[test]
     fn reused_slot_restores_the_ability_icon_and_clears_the_old_item() {

@@ -966,7 +966,7 @@ fn get_module_list_with_current_0x0062a3b0_adds_the_module_after_a_separator() {
 /// `GetModuleOverrideListWithCurrent` (0x0062A560), each row's doc its reading: (the stored list, the tag) gives
 /// the answer and leaves the stored list as the last column says.
 #[test]
-fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
+fn get_module_override_list_with_current_matches_import_tokens() {
     let cases = [
         // A module with no tag answers the stored list as it is, and stores nothing back (0x0062A82E).
         ("no tag", "ep1", "", "ep1", "ep1"),
@@ -977,8 +977,12 @@ fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
         // is.
         ("no final separator", "ep1", "SP", "ep1;SP;", "ep1;"),
         ("a final separator", "ep1;", "SP", "ep1;SP;", "ep1;"),
-        // The tag is added on every call, a tag already in the list not looked for.
-        ("the tag already there", "SP;", "SP", "SP;SP;", "SP;"),
+        // Existing history is kept intact. Import trims space and tab and compares whole, case-sensitive tags.
+        ("already present", "SP;", "SP", "SP;", "SP;"),
+        ("old duplicates", "SP;SP;ep1", "SP", "SP;SP;ep1", "SP;SP;ep1"),
+        ("trimmed", "x; SP\t;y", " SP", "x; SP\t;y", "x; SP\t;y"),
+        ("substring", "SP2;", "SP", "SP2;SP;", "SP2;"),
+        ("case", "sp;", "SP", "sp;SP;", "sp;"),
     ];
     for (name, stored, tag, answer, after) in cases {
         let mut list = stored.to_owned();
@@ -1042,23 +1046,16 @@ fn slot_prefix_0x00642c70_is_the_kinds_folder_start() {
 }
 
 /// SaveQuickbars 0x0062B1E0 uses GetModuleListWithCurrent 0x0062A3B0 for names
-/// and GetModuleOverrideListWithCurrent 0x0062A560 for overrides. Only tags repeat.
+/// and GetModuleOverrideListWithCurrent 0x0062A560 for overrides. Repeated loads must not grow either list.
 #[test]
-fn save_quickbars_keeps_names_unique_and_appends_the_tag_on_each_write() {
+fn save_quickbars_keeps_module_history_stable_on_reload() {
     for (names, overrides, module, tag, expected_names, expected_overrides) in [
         ("a", "x", "m", "t", "a;m;", "x;t;"),
         ("a;", "x;", "m", "t", "a;m;", "x;t;"),
         ("", "", "m", "", "m;", ""),
         ("m;a", "x", "m", "", "m;a", "x"),
         ("", "", "single player", "SP", "single player;", "SP;"),
-        (
-            "single player;",
-            "SP;",
-            "single player",
-            "SP",
-            "single player;",
-            "SP;SP;",
-        ),
+        ("single player;", "SP;", "single player", "SP", "single player;", "SP;"),
         ("a", "x", "m", "SP", "a;m;", "x;SP;"),
     ] {
         let (names, overrides) = save_quickbars_module_lists(names, overrides, module, tag);
@@ -1066,6 +1063,8 @@ fn save_quickbars_keeps_names_unique_and_appends_the_tag_on_each_write() {
             (names.as_str(), overrides.as_str()),
             (expected_names, expected_overrides)
         );
+        let again = save_quickbars_module_lists(&names, &overrides, module, tag);
+        assert_eq!(again, (names, overrides));
     }
 }
 

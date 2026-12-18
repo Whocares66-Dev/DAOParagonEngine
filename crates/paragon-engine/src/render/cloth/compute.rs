@@ -375,6 +375,14 @@ pub(super) fn install(app: &mut App, setting: Option<&OsStr>) {
     app.init_resource::<ClothComputeFrames>();
 }
 
+#[cfg(test)]
+pub(super) fn can_step(app: &App, mesh: AssetId<Mesh>) -> bool {
+    let render = app.sub_app(RenderApp).world();
+    let step = render.resource::<ClothComputePipelines>().step;
+    render.resource::<PipelineCache>().get_compute_pipeline(step).is_some()
+        && render.resource::<MeshAllocator>().mesh_vertex_slice(&mesh).is_some()
+}
+
 fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
     let layout = compute_layout();
     let shader = assets.load("embedded://paragon_engine/render/shaders/dao_cloth_compute.wgsl");

@@ -138,6 +138,7 @@ fn a_shot_goes_on_only_with_the_command_result_1() {
     }
     assert_eq!(s.ran(a, command_pending::KIND), 1);
     assert_eq!(s.current(a), ATTACK, "the shot goes on");
+    assert_eq!(s.fighters[&a].played.last(), Some(&crate::game::swing::AIM));
 }
 
 /// A shooter in [`KIT`]'s tables holding a bow, 5 m from its target, given an attack of `forced`; its script answers
@@ -155,6 +156,7 @@ fn shooter(forced: i32, answer: Option<i32>) -> (Stage, u32) {
     let mut body = body(Vec3::ZERO);
     body.clips.insert(crate::game::swing::AIM, CLIP);
     body.clips.insert(crate::game::swing::FIRE, CLIP);
+    s.bodies.get_mut(&a).unwrap().clips.clone_from(&body.clips);
     s.fighters.insert(a, body);
     let t = s.creature(Vec3::X * AWAY);
     match answer {

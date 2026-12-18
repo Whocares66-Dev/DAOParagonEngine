@@ -66,7 +66,7 @@ use crate::game::abilities::passives::WeaponStyle;
 use crate::game::abilities::passives::saved_properties;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::use_ability::{CastPhase, Casting, Launched};
+use crate::game::cast::use_ability::{CastPhase, Casting};
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{
     ABILITY_CAST_IMPACT, AbilityRow, ITEM_TYPE, RESULT_SUCCESS, TARGET_FRIENDLY, TARGET_SELF, UseMoves,
@@ -770,12 +770,7 @@ pub(super) fn unequip(w: &mut World, rows: &TableRows, c: u32, i: u32) {
 
 /// The fraction left of `c`'s timer under (ability, tag), as the interface binds it; 0 for none.
 pub(super) fn fraction(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
-    let cooldowns = w.abilities(c).unwrap().cooldowns();
-    let entry = cooldowns
-        .entries()
-        .iter()
-        .find(|e| e.ability() == ability && e.tag().eq_ignore_ascii_case(tag));
-    entry.map_or(0.0, super::cooldowns::CooldownEntry::fraction)
+    w.abilities(c).unwrap().cooldowns().fraction(ability, tag)
 }
 
 /// How many timers `c` keeps, idle, running or orphaned.
@@ -872,16 +867,9 @@ pub(super) fn fatigued(w: &mut World, c: u32, base: f32, modifier: f32) {
 /// reads it).
 pub(super) fn conjuring(w: &mut World, c: u32, ability: i32) {
     use crate::game::cast::use_ability::UseAbility;
-    let mut state = use_state(
-        1,
-        ability,
-        OBJECT_INVALID,
-        CastPhase::Conjure {
-            from: 0.0,
-            until: 1.0,
-            loop_from: None,
-        },
-    );
+    using(w, c, ability, OBJECT_INVALID);
+    let command = w.orders(c).unwrap().current.as_ref().unwrap().id;
+    let mut state = use_state(command, ability, OBJECT_INVALID, CastPhase::Conjure);
     state.reach = None;
     state.conjure = 1.0;
     if let Some(o) = w.orders_mut(c) {
@@ -1267,7 +1255,7 @@ pub(super) fn step_use(
     state: Casting,
     host: &mut Recorded,
     caster: u32,
-) -> (Option<Casting>, Option<Launched>) {
+) -> Option<Casting> {
     rule_on(w, None, scripts, |f| run_use(state, f, host, caster))
 }
 
@@ -1304,8 +1292,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         row: AbilityRow::default(),
         reach: Some(1.0),
         melee: false,
-        loop_anim: None,
-        flight: None,
         stance: None,
         moves: UseMoves {
             approach: false,
@@ -1318,9 +1304,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         aim_fire: false,
         timeout: None,
         phase,
-        load: None,
-        shot: None,
-        away: 0.0,
     }
 }
 
@@ -1343,59 +1326,45 @@ pub(super) fn first_conjure(
 /// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`), past its approach
 /// (the walks' own): the turn, the pending step, the conjure, the use; each done hands on to
 /// the next in the same step. A failure ends the command, as the runner does. The state while the use goes on (its
-/// last step done too: finished, the command waiting for its next step's head), and the projectile launched.
-pub(super) fn run_use(
-    mut state: Casting,
-    f: &mut Functions<'_>,
-    host: &mut Recorded,
-    caster: u32,
-) -> (Option<Casting>, Option<Launched>) {
+/// last step done too: finished, the command waiting for its next step's head).
+pub(super) fn run_use(mut state: Casting, f: &mut Functions<'_>, host: &mut Recorded, caster: u32) -> Option<Casting> {
     let mut length_ms = 0;
-    let mut launched = None;
     let answer = (|| {
-        match state.phase {
-            CastPhase::Approach => {
-                if state.moves.turn {
-                    let answer = state.turn_run(&mut f.game, host, caster);
-                    if answer != Answer::Done {
-                        return answer;
-                    }
-                }
-                if state.row.conjure_unread {
-                    return Answer::Done;
-                }
-                let answer = state.pending_run(&mut f.game, host, caster);
-                if answer != Answer::Done {
-                    return answer;
-                }
-                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
+        if matches!(state.phase, CastPhase::Approach) {
+            if state.moves.turn {
+                let answer = state.turn_run(&mut f.game, host, caster);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
-            CastPhase::Conjure { .. } => {
-                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
-                if answer != Answer::Done {
-                    return answer;
-                }
+            if state.row.conjure_unread {
+                return Answer::Done;
             }
-            _ => {}
+            let answer = state.pending_run(&mut f.game, host, caster);
+            if answer != Answer::Done {
+                return answer;
+            }
+            let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, 0, &mut length_ms);
+            if answer == Answer::GoingOn {
+                assert_eq!(length_ms, (state.conjure * 1000.0).round() as i32);
+            }
+            if answer != Answer::Done {
+                return answer;
+            }
         }
-        let (answer, projectile) = state.cast_run(&mut f.game, host, caster);
-        launched = projectile;
-        answer
+        state.cast_run(&mut f.game, host, caster, 0, &mut length_ms)
     })();
     host.hear_plays(f.game.world, caster);
     match answer {
         Answer::Failed(status) => {
             f.game.world.complete(&crate::game::NoTables, caster, status);
-            (None, launched)
+            None
         }
         Answer::Done if state.row.conjure_unread && matches!(state.phase, CastPhase::Approach) => {
             f.game.world.complete(&crate::game::NoTables, caster, SUCCESSFUL);
-            (None, launched)
+            None
         }
-        _ => (Some(state), launched),
+        _ => Some(state),
     }
 }
 
@@ -1424,7 +1393,7 @@ pub(super) fn first_conjure_answered(
         ..Recorded::default()
     };
     let mut scripts = Scripts::default().with(script(CASTER_SCRIPT, answer(result)));
-    let (left, _) = step_use(&mut world, Some(&mut scripts), state, &mut host, caster);
+    let left = step_use(&mut world, Some(&mut scripts), state, &mut host, caster);
     (left, host, world, caster)
 }
 

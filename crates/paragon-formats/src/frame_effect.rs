@@ -33,12 +33,8 @@ pub enum ResourceKind {
     Runtime = 5,
 }
 
-/// A resource attribute as written in the XML, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Attribute {
-    pub name: String,
-    pub value: String,
-}
+/// A resource attribute's name and value in XML order.
+pub type Attribute = (String, String);
 
 /// An effect's resource. Its attributes after the id are kept as written, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +44,16 @@ pub struct Resource {
     pub attributes: Vec<Attribute>,
     /// A back buffer's own index (its `index` attribute, else 1); unused by the others.
     pub index: i32,
+}
+
+impl Resource {
+    /// The first attribute with this name, matched without case.
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| same(key, name))
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 impl Default for Resource {

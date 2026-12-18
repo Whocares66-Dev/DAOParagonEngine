@@ -31,12 +31,7 @@ pub fn set_vars(over: &mut Locals, vars: &[Var]) {
 pub fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event_script: &str) {
     if let Some(s) = world.script_state_mut(id) {
         set_vars(&mut s.locals, vars);
-        // A script that differs from the one it has is set over it (`CCObject::LoadFromStruct` 0x00698ED0, 0x00699177 and
-        // 0x0069919B).
-        if !event_script.is_empty() && event_script != s.script {
-            event_script.clone_into(&mut s.script);
-            s.script_set = true;
-        }
+        s.restore_event_script(event_script);
     }
 }
 
@@ -68,6 +63,7 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         // Each as the save has it, absent apart from 0 (`CCItem::LoadFromStruct` 0x00758340 tests the fields' presence).
         material: i.material,
         ability: i.ability.unwrap_or(0),
+        has_property_lists: i.has_property_lists,
         value: i.cost.unwrap_or(0),
         base_cost: i.base_cost,
         subitems: i.subitems.clone(),

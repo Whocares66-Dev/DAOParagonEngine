@@ -104,6 +104,7 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
         head_tints: std::mem::take(&mut resolved.tints),
+        hand_bases: resolved.hand_bases,
         weapons: Vec::with_capacity(resolved.weapons.len()),
         ..CharacterParts::default()
     };
@@ -167,6 +168,8 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
                 model: found,
                 sheathed: weapon.sheathed,
                 drawn: weapon.drawn,
+                sheathed_offset: weapon.sheathed_offset,
+                drawn_offset: weapon.drawn_offset,
                 slot: weapon.slot,
                 tint: tint_of(weapon.material, weapon.tint_override),
                 // The slot's heraldry byte: the item's low byte (`SetSlotFromItem` 0x00748DA0).

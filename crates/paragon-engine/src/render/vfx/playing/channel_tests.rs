@@ -464,10 +464,9 @@ fn cutscene_vfx_drive_animates_emitter_mirrors_crust_visibility_and_cleans_up_on
         ..Emitter::default()
     };
     let asset = Arc::new(EffectAsset {
-        emitters: vec![Some(emitter_bp.clone())],
         effect: paragon_assets::Effect {
             items: vec![paragon_assets::EffectItem {
-                emitter: Some(paragon_assets::Emitter::default()),
+                emitter: Some(emitter_bp.clone()),
                 ..Default::default()
             }],
             ..Default::default()

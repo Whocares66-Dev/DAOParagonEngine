@@ -82,6 +82,12 @@ impl Membership {
         &self.non_party
     }
 
+    /// PartyFollow visits active members first, then non-party followers. Add (0x006375AB)
+    /// and AddNonPartyFollower (0x006342E0) keep the lists disjoint.
+    pub fn follow_order(&self) -> impl Iterator<Item = u32> + '_ {
+        self.active.iter().chain(&self.non_party).copied()
+    }
+
     /// A pool member's follower record.
     pub fn record(&self, o: u32) -> Option<&FollowerInfo> {
         self.records.get(&o)
@@ -428,22 +434,15 @@ fn add(game: &mut Game<'_>, o: u32) {
 /// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY to every state but ACTIVE)
 /// so becomes the hero's group, hostile to what the party is hostile to (#68).
 pub(crate) fn join_party_group(world: &mut World, o: u32) {
-    let old = perception::group(world, o);
-    if old == PARTY_GROUP {
-        return;
-    }
-    if let Some(c) = world.standing_mut(o) {
-        c.allegiance.group = PARTY_GROUP;
-    }
-    perception::group_changed(world, o, old);
+    world.set_group_id(o, PARTY_GROUP);
 }
 
-/// A creature's own backpack and money into the party's, as the pool's join moves them
-/// (`CCCreature::JoinPartyInventory` 0x006A8C10): each item merged onto a stack of the party's where one takes it, else
-/// added while the backpack has room (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The
-/// old Inventory is then deleted with its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped
-/// from every list, the creature's own included, and its object is left as it was.
+/// `CCCreature::JoinPartyInventory` (0x006A8C10) merges a recruit's pack and purse without inventory events.
+/// Improvement over the exe: the recruit loses its private pack at 0x006A8CCF, so refusing a transfer
+/// deletes the excess. Allow this transfer to exceed the party limit, leaving the limit itself unchanged.
 fn join_inventory(game: &mut Game<'_>, o: u32) {
+    use crate::game::items::{NO_CAN_ADD, NO_EVENTS};
+
     const INLINE_ITEMS: usize = 32;
 
     let party = game.world.party();
@@ -461,7 +460,7 @@ fn join_inventory(game: &mut Game<'_>, o: u32) {
         overflow = holdings.inventory.clone();
         &overflow[..]
     };
-    inventory::with_flags(game, crate::game::items::NO_EVENTS, |game| {
+    inventory::with_flags(game, NO_EVENTS | NO_CAN_ADD, |game| {
         for &item in items {
             inventory::move_into(game, item, party);
         }
@@ -607,9 +606,9 @@ mod tests {
         set_follower_state(&mut world, follower, AVAILABLE);
 
         let packed = world.backpack(party);
-        assert_eq!(packed.len(), 33);
-        assert_eq!(&packed[..32], &items[..32]);
-        assert_eq!(packed[32], items[33]);
+        assert_eq!(packed, items);
+        assert_eq!(world.backpack_entries(party), 33);
+        assert_eq!(world.max_slots(party), 32);
         assert!(world.holdings(follower).unwrap().inventory.is_empty());
     }
 }

@@ -12,7 +12,7 @@ use crate::input::KeyMessage;
 use crate::scripting::ScriptCache;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::play::RowPlay;
+use paragon_core::animation::play::{RowPlay, StopVoice};
 use paragon_core::conversation::Files;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, SelectReplyError, VoiceNow};
 use paragon_core::game::combat::CreatureData;
@@ -26,9 +26,27 @@ pub(super) fn voice_began(
     mut began: MessageReader<crate::audio::VoiceBegan>,
     mut dialogue: ResMut<Dialogue>,
     time: Res<Time>,
+    voices: Option<Res<crate::audio::SpeakScratch>>,
 ) {
-    for b in began.read().filter(|b| b.slot == VoiceSlot::Conversation) {
-        dialogue.mode.voice_began(time.elapsed_secs(), b.seconds);
+    // A cut owns its slot. An ordinary line follows the model (0x0068DDD0),
+    // including a forced cry that replaced its event during face pre-roll.
+    let mode = &dialogue.mode;
+    let speaker = mode.speaker().filter(|_| !mode.plays_cut());
+    let started = began
+        .read()
+        .filter(|v| speaker.map_or(v.slot == VoiceSlot::Conversation, |who| v.speaker == Some(who)))
+        .last();
+    if !mode.waiting_for_voice() {
+        return;
+    }
+    if let Some(voice) = started {
+        dialogue.mode.voice_began(time.elapsed_secs(), voice.seconds);
+    } else if let (Some(who), Some(voices)) = (speaker, voices)
+        && !voices.waiting(who)
+    {
+        // A cancelled face can never start its voice. Clear only the pending
+        // wait, leaving the authored line timer and any running voice alone.
+        dialogue.mode.voice_began(time.elapsed_secs(), 0.0);
     }
 }
 
@@ -178,6 +196,7 @@ pub(super) struct VoiceScene<'w, 's> {
 struct VoiceOut {
     gesture: Option<RowPlay>,
     speak: Option<Speak>,
+    stop: Option<StopVoice>,
 }
 
 /// The line's voicing the mode is told of (`DialogueMode::line_voiced`).
@@ -215,7 +234,15 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
     commands.run_system_cached_with(write_voice, out);
 }
 
-fn write_voice(In(out): In<VoiceOut>, rows: Option<MessageWriter<RowPlay>>, speak: Option<MessageWriter<Speak>>) {
+fn write_voice(
+    In(out): In<VoiceOut>,
+    rows: Option<MessageWriter<RowPlay>>,
+    speak: Option<MessageWriter<Speak>>,
+    stops: Option<MessageWriter<StopVoice>>,
+) {
+    if let (Some(stop), Some(mut stops)) = (out.stop, stops) {
+        stops.write(stop);
+    }
     if let (Some(row), Some(mut rows)) = (out.gesture, rows) {
         rows.write(row);
     }
@@ -278,6 +305,13 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             speaker: Some(speaker),
             reverb: String::new(),
             keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
+        });
+    } else if speaks && !l.no_vo_in_game {
+        // ShowLine still calls PlayVoice for a missing clip (0x0068E916).
+        // StopVoice (0x00A5DAD0) precedes Resolve, even when it fails.
+        out.stop = Some(StopVoice {
+            object: speaker,
+            cancel_fade: false,
         });
     }
     Some(Voiced {

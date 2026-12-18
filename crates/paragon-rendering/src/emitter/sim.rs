@@ -37,7 +37,7 @@ use crate::emitter::orientation::Eye;
 use paragon_math::math::{Quat, Vec3};
 
 pub use live::Live;
-pub use scene::{FOLLOWED_ACTOR_ATTACHMENT, Lcg, NodeFrame, ParticleScene, Pose, WorldShape, attachment_shapes};
+pub use scene::{FOLLOWED_ACTOR_ATTACHMENT, Lcg, NodeFrame, ParticleScene, Pose, WorldShape};
 
 /// What the host gives an emitter each frame (part 6 of the area's page): where its node and its carrying frame are,
 /// the step, its Object's emit bit, whether it was seen, its opacity, the camera.
@@ -197,9 +197,31 @@ impl EmitterSim {
 
     /// Bound to these shapes (`BindToPhysicsShapes` 0x005420F0): its births are shared among them by volume, each
     /// shape's carry kept while the binding has as many shapes.
-    pub fn bind_shapes(&mut self, shapes: Vec<WorldShape>) {
-        self.shares.resize(shapes.len(), 0.0);
-        self.shapes = shapes;
+    pub fn bind_shapes(&mut self, shapes: impl IntoIterator<Item = WorldShape>) {
+        self.shapes.clear();
+        self.shapes.extend(shapes);
+        self.shares.resize(self.shapes.len(), 0.0);
+    }
+
+    /// Refresh the bound shapes in place. Type 4 uses its crust bone (0x0054B760) or
+    /// the followed actor (0x00548A70). A missing binding leaves the previous one intact.
+    pub fn bind_attachment_shapes(
+        &mut self,
+        emitter: &Emitter,
+        owner: &[WorldShape],
+        crust_bone: Option<impl IntoIterator<Item = WorldShape>>,
+        followed: &[WorldShape],
+    ) {
+        let Some(attachment) = emitter.attachment.filter(|_| emitter.spawn_volume.is_none()) else {
+            return;
+        };
+        if attachment.kind != FOLLOWED_ACTOR_ATTACHMENT {
+            self.bind_shapes(owner.iter().copied());
+        } else if let Some(shapes) = crust_bone {
+            self.bind_shapes(shapes);
+        } else if !followed.is_empty() {
+            self.bind_shapes(followed.iter().copied());
+        }
     }
 
     /// How far its particles lie from where it last was, in metres: the reach its visibility is judged by.

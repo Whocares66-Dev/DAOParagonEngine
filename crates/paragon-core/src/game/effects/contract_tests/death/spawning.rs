@@ -27,10 +27,10 @@ fn a_spawn_placed_dead_dies_by_its_own_death() {
     crate::ai::ai_level::set_ai_level(&mut w, c, 0);
     let mut scripts = recorder();
     for _ in 0..6 {
-        w.clock_mut().now += STEP;
         rule_with(&mut w, None, &mut scripts, |f| {
             crate::frame::update_creatures(&mut f.game, 500.0, false, &crate::frame::OpenHost, &mut |f, object| {
-                crate::game::effects::animation::begin_execute_effect(f.world, object);
+                let ms = f.world.update_ms(object, 500.0);
+                crate::game::carry_out::step_object_commands(f, object, ms);
             });
         });
     }

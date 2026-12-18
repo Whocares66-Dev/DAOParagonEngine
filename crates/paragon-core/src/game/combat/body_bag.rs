@@ -44,13 +44,13 @@ pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
 pub fn has_loot(world: &World, o: &crate::world::state::object::Object) -> bool {
     let pack = world.pack_of(o.id);
     let holdings = world.holdings(pack);
-    let droppable = |&id: &u32| world.item(id).is_some_and(|item| item.droppable);
-    if holdings.is_some_and(|h| h.purse.money > 0 || h.inventory.iter().any(droppable)) {
+    let droppable = |id| world.item(id).is_some_and(|item| item.droppable);
+    if holdings.is_some_and(|h| h.purse.money > 0 || h.inventory.iter().copied().any(droppable)) {
         return true;
     }
 
     let equipment = if pack == o.id { holdings } else { world.holdings(o.id) };
-    equipment.is_some_and(|h| h.equipped.values().chain(h.weapon_sets.values()).any(droppable))
+    equipment.is_some_and(|h| h.equipped_items().any(droppable))
 }
 
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a

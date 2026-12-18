@@ -383,7 +383,7 @@ pub fn read_meta_gender(
 
 /// The classes' table (m2da_base 3), the one `SaveLoadProxy::ReadMetaClass` asks `GdaStore::FindTable` for (`PUSH 0x3`
 /// at 0x006CC3C9).
-pub const CLASSES_TABLE: i32 = 3;
+pub const CLASSES_TABLE: i32 = crate::tables::cla_data::ID;
 
 /// The hash of the name of the classes' `NameStrRef` column, the immediate `SaveLoadProxy::ReadMetaClass` hands the
 /// table's getter (`PUSH 0x3273f70d` at 0x006CC3E3).

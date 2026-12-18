@@ -196,7 +196,6 @@ impl std::fmt::Debug for World {
             .field("property_definitions", self.ecs().resource::<PropertyDefinitions>())
             .field("party_properties", self.ecs().resource::<PartyProperties>())
             .field("released_walkers", self.ecs().resource::<ReleasedWalkers>())
-            .field("owed_updates", self.ecs().resource::<OwedUpdates>())
             .field("bark_clears", self.ecs().resource::<BarkClears>())
             .field("creature_pools", self.ecs().resource::<CreaturePools>())
             .field("area_list_index", self.ecs().resource::<AreaListIndex>())
@@ -306,7 +305,6 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<PropertyDefinitions>(true),
     Concern::new::<PartyProperties>(true),
     Concern::new::<ReleasedWalkers>(true),
-    Concern::new::<OwedUpdates>(true),
     Concern::new::<BarkClears>(true),
     Concern::new::<CreaturePools>(true),
     Concern::new::<AreaListIndex>(true),
@@ -803,11 +801,6 @@ mod tests {
         party.rows_loaded = true;
         party.properties[0].as_mut().unwrap().set_base(marker as f32, 0.0);
         ecs.resource_mut::<ReleasedWalkers>().0.push(marker);
-        ecs.resource_mut::<OwedUpdates>().0.push(crate::frame::Owed {
-            id: marker,
-            ms: 3.0,
-            perceives: true,
-        });
         ecs.resource_mut::<BarkClears>()
             .0
             .push(crate::conversation::ambient::BarkClear::of(marker, true));
@@ -885,14 +878,6 @@ mod tests {
             marker.unwrap_or_default() as f32
         );
         assert_eq!(ecs.resource::<ReleasedWalkers>().0, marks);
-        assert_eq!(
-            ecs.resource::<OwedUpdates>()
-                .0
-                .iter()
-                .map(|owes| owes.id)
-                .collect::<Vec<_>>(),
-            marks
-        );
         assert_eq!(
             ecs.resource::<BarkClears>().0,
             marks

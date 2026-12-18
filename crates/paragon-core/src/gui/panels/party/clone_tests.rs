@@ -12,7 +12,14 @@ const UNSHOWN_ROW: i64 = 3006;
 const PLAIN_APPEARANCE: i32 = 1;
 
 fn clone_of(worn: &[i32], held: Option<&[i64]>, appearance: i32) -> StageClone<i32> {
-    create_stage_clone(worn.to_vec(), |slot| *slot, held, |row| row == SHOWN_ROW, appearance)
+    let effects = held.map(crate::game::effects::paperdoll::shown_effects);
+    create_stage_clone(
+        worn.to_vec(),
+        |slot| *slot,
+        effects.as_ref(),
+        |row| row == SHOWN_ROW,
+        appearance,
+    )
 }
 
 /// `CreateStageClone` (0x007662A0) empties appearance slot 5 of the clone's copy of the appearance (0x007663B4,

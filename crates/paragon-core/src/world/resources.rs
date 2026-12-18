@@ -23,6 +23,11 @@ impl ClipEvents {
         self.raised.len()
     }
 
+    /// Events still awaiting the next client pass, in the order raised.
+    pub fn pending(&self) -> &[ClipEvent] {
+        &self.raised
+    }
+
     /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
     pub(crate) fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
         if !self.raised.iter().any(|e| e.owner == owner) {
@@ -154,13 +159,6 @@ impl Default for PartyProperties {
 #[derive(Debug, Default, Resource)]
 pub struct ReleasedWalkers(pub Vec<u32>);
 
-/// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's
-/// slot 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its
-/// `ObjectTimer` read at the call: the world pass runs them whole before its levels' walk
-/// ([`crate::frame::take_owed`]).
-#[derive(Debug, Default, Resource)]
-pub struct OwedUpdates(pub Vec<crate::frame::Owed>);
-
 /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`,
 /// an object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant.
 /// The barks are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order,
@@ -269,10 +267,6 @@ impl World {
 
     pub(crate) fn released_walkers_mut(&mut self) -> &mut ReleasedWalkers {
         self.ecs_mut().resource_mut::<ReleasedWalkers>().into_inner()
-    }
-
-    pub(crate) fn owed_updates_mut(&mut self) -> &mut OwedUpdates {
-        self.ecs_mut().resource_mut::<OwedUpdates>().into_inner()
     }
 
     pub(crate) fn notes_mut(&mut self) -> &mut WorldNotes {

@@ -210,6 +210,18 @@ fn an_object_placed_again_in_its_own_area_is_listed_twice_in_its_team() {
     assert_eq!(team(&mut w, 7, ObjectType::Creature), [x, y, x]);
 }
 
+/// Entries sharing X cannot be discarded by the X-distance test. The walk
+/// should keep only the requested number, with equal distances in visit order.
+#[test]
+fn the_nearest_walk_keeps_only_the_requested_hits_in_a_line() {
+    let sorted: Vec<_> = (0..128).collect();
+    let hits = crate::world::area_index::walk_nearest(&sorted, 64, Vec3::ZERO, 3, Vec::with_capacity(3), |id| {
+        Some(Vec3::new(0.0, id as f32 - 64.0, 0.0))
+    });
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits, [(1.0, 65), (1.0, 63), (4.0, 62)]);
+}
+
 /// A row of the nearest search: placeables at the points given, the place searched from, the count asked, the found
 /// (indices into the points, in the answer's order).
 struct Near {
@@ -221,10 +233,10 @@ struct Near {
 }
 
 /// When the objects nearest a place are searched for, the area shall answer them nearest first in 3-D, sweeping its x
-/// list outward (1, -1, -2, 2, 3 ...) from the first at or past the place's x, never it.
+/// list outward, including the split point after equal-distance candidates.
 /// [`CCArea::GetNearestObjectsToLocation` 0x00684DD0, the stopper's insert 0x00684CAD, `FindObjectIndexByX` 0x0067CD00]
 #[test]
-fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x() {
+fn the_nearest_objects_come_by_distance_in_three_axes_across_the_whole_area() {
     const LINE: &[(f32, f32, f32)] = &[
         (0.0, 0.0, 0.0),
         (1.0, 0.0, 0.0),
@@ -239,27 +251,27 @@ fn the_nearest_objects_come_by_distance_in_three_axes_and_none_past_the_last_x()
     ];
     #[rustfmt::skip]
     let rows = [
-        Near { name: "one asked: 1, -1, -2 stops the left, 3 the right", points: LINE, from: (4.5, 0.0, 0.0), count: 1, found: &[4, 6, 3, 8] },
+        Near { name: "one asked, existing tie order retained", points: LINE, from: (4.5, 0.0, 0.0), count: 1, found: &[4] },
         Near {
             name: "a circle's points by distance",
             points: &[(-5.0, 0.0, 0.0), (-4.0, 3.0, 0.0), (-3.0, 4.0, 0.0), (0.0, 5.0, 0.0), (3.0, 4.0, 0.0), (4.0, 3.0, 0.0), (5.0, 0.0, 0.0)],
             from: (0.0, 0.0, 0.0),
             count: 100,
-            found: &[4, 2, 1, 5, 6, 0],
+            found: &[4, 2, 1, 5, 6, 0, 3],
         },
-        Near { name: "height counts", points: &[(-2.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 10.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 100, found: &[0, 3, 2] },
-        Near { name: "on past the left end", points: &LINE[..6], from: (0.5, 0.0, 0.0), count: 100, found: &[0, 2, 3, 4, 5] },
-        Near { name: "on past the right end", points: &LINE[..6], from: (4.5, 0.0, 0.0), count: 100, found: &[4, 3, 2, 1, 0] },
-        Near { name: "after a stop only outward", points: &[(-2.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 1, found: &[3, 1, 0] },
-        Near { name: "the start is never visited", points: &LINE[..3], from: (1.0, 0.0, 0.0), count: 100, found: &[2, 0] },
-        Near { name: "every x below: none", points: &LINE[..3], from: (2.5, 0.0, 0.0), count: 5, found: &[] },
+        Near { name: "height counts", points: &[(-2.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 10.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 100, found: &[1, 0, 3, 2] },
+        Near { name: "on past the left end", points: &LINE[..6], from: (0.5, 0.0, 0.0), count: 100, found: &[0, 1, 2, 3, 4, 5] },
+        Near { name: "on past the right end", points: &LINE[..6], from: (4.5, 0.0, 0.0), count: 100, found: &[4, 5, 3, 2, 1, 0] },
+        Near { name: "split point closer than either side", points: &[(-2.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), (3.0, 0.0, 0.0)], from: (0.0, 0.0, 0.0), count: 1, found: &[2] },
+        Near { name: "exact match", points: &LINE[..3], from: (1.0, 0.0, 0.0), count: 100, found: &[1, 2, 0] },
+        Near { name: "every x below", points: &LINE[..3], from: (2.5, 0.0, 0.0), count: 5, found: &[2, 1, 0] },
         Near { name: "no object: none", points: &[], from: (0.0, 0.0, 0.0), count: 5, found: &[] },
         Near {
-            name: "2 m left, 2 m right after it, then 3.16 m; the origin's ends the left side and is put in",
+            name: "exact match followed by 2 m left and 2 m right",
             points: &[(10.0, 0.0, 0.0), (11.0, 0.0, 3.0), (12.0, 0.0, 0.0), (8.0, 0.0, 0.0), (0.0, 0.0, 0.0)],
             from: (10.0, 0.0, 0.0),
             count: 3,
-            found: &[3, 2, 1, 4],
+            found: &[0, 3, 2],
         },
     ];
     for row in rows {
@@ -294,7 +306,7 @@ fn the_nearest_search_passes_over_the_kinds_not_asked_for() {
     let made = [(W, 0.0), (C, 1.0), (P, 2.0), (W, 3.0)];
     #[rustfmt::skip]
     let rows = [
-        Kinds { name: "waypoints", asked: &[W], found: &[3] },
+        Kinds { name: "waypoints", asked: &[W], found: &[0] },
         Kinds { name: "creatures", asked: &[C], found: &[1] },
         Kinds { name: "placeables", asked: &[P], found: &[2] },
         Kinds { name: "a kind none is of", asked: &[ObjectType::Store], found: &[] },

@@ -1,4 +1,4 @@
-//! The creatures' stamps on the walk grid (issue #130), once a frame after the world's pass: the rule, which creature
+//! The creatures' stamps on the walk grid (issue #130), after client root motion: the rule, which creature
 //! has a stamp, where and how, is core's ([`paragon_core::ai::movement::creature_stamps`]); this hands it the creatures
 //! drawn in the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the
 //! remote.
@@ -11,15 +11,12 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::{StampComponents, StampSync, sync_stamps};
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
-use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 #[derive(SystemParam)]
 pub struct StampFrame<'w, 's> {
     install: Option<Res<'w, Install>>,
     area: Option<Res<'w, ShownArea>>,
     grids: Option<ResMut<'w, AreaGrids>>,
-    table: Option<Res<'w, Objects>>,
-    ids: Query<'w, 's, &'static ObjectId>,
     bodies: Query<'w, 's, StampComponents>,
     drawings: Query<'w, 's, (&'static Draws, Option<&'static mut Walker>)>,
     sync: Local<'s, StampSync>,
@@ -48,8 +45,6 @@ pub fn sync(
         install,
         area,
         grids,
-        table,
-        ids,
         bodies,
         mut drawings,
         mut sync,
@@ -59,7 +54,7 @@ pub fn sync(
         mut commands,
     }: StampFrame,
 ) {
-    let (Some(install), Some(mut grids), Some(table)) = (install, grids, table) else {
+    let (Some(install), Some(mut grids)) = (install, grids) else {
         return;
     };
     let area = area
@@ -70,37 +65,21 @@ pub fn sync(
     };
     #[cfg(feature = "remote")]
     let started = std::time::Instant::now();
-    let has_work = !drawings.is_empty() || grid.stamped_creatures().next().is_some();
-    let placed = if has_work {
-        let mut staged: Vec<(u32, Entity, Option<Mut<'_, Walker>>)> = drawings
-            .iter_mut()
-            .filter_map(|(draws, walker)| {
-                let id = ids.get(draws.0).ok()?.0;
-                let body = table.entity(id)?;
-                Some((id, body, walker))
-            })
-            .collect();
-        if !staged.is_empty() || grid.stamped_creatures().next().is_some() {
-            // Creature stamps do not move the grid revision used by the placeables' ground copy.
-            let grid = grids
-                .get_mut(area)
-                .expect("the grid was found before staging its creatures");
-            let data = InstallData::new(&install.0, None);
-            sync_stamps(
-                &mut sync,
-                grid,
-                &data,
-                staged.iter_mut().filter_map(|(id, body, walker)| {
-                    Some((
-                        *id,
-                        bodies.get(*body).ok()?,
-                        walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
-                    ))
-                }),
+    // Draws already points at the rules entity. Stream the query in drawing order.
+    let mut creatures = drawings
+        .iter_mut()
+        .filter_map(|(draws, mut walker)| {
+            bodies.get(draws.0).ok()?.for_sync(
+                area,
+                walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
             )
-        } else {
-            0
-        }
+        })
+        .peekable();
+    let placed = if creatures.peek().is_some() || grid.stamped_creatures().next().is_some() {
+        // Creature stamps do not move the grid revision used by the placeables' ground copy.
+        let grid = grids.get_mut(area).expect("the area grid was just found");
+        let data = InstallData::new(&install.0, None);
+        sync_stamps(&mut sync, grid, &data, creatures)
     } else {
         0
     };

@@ -119,7 +119,7 @@ impl Playing {
                 animation.speed,
                 animation.start_offset,
                 link,
-                sample(x, 0, t),
+                || sample(x, 0, t),
                 t,
             );
             if let Some((weight, clip_time)) = weighed {

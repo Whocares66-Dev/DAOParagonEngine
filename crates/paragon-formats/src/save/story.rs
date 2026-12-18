@@ -24,7 +24,7 @@ pub struct StoryEvent {
     pub play_time: u32,
     /// SavegameStorySoFarUTC (16973): the time of the log, seconds since 1970.
     pub logged_at: u64,
-    /// SavegameStorySoFarScreenshot (16974).
+    /// SavegameStorySoFarScreenshot (16974), empty for script events (0x00666E13).
     pub screenshot: String,
 }
 
@@ -34,11 +34,12 @@ pub struct StoryEvent {
 pub struct StoryItem {
     /// SavegameStorySoFarEquipmentSlotID (16991).
     pub slot: u32,
-    /// SavegameStorySoFarEquipmentResRef (16992).
+    /// SavegameStorySoFarEquipmentResRef (16992) holds the item's tag (+0xB8).
     pub resref: String,
     /// SavegameStorySoFarEquipmentStackSize (16993).
     pub stack: i32,
-    /// SavegameStorySoFarItemData (16996): each property (16994) and its power (16995).
+    /// SavegameStorySoFarItemData (16996): each property (16994) and its power (16995), including runes
+    /// (`CollectProperties` 0x00756950 and `SumPropertyPower` 0x007556D0).
     pub properties: Vec<(u32, u32)>,
 }
 
@@ -61,7 +62,8 @@ pub struct StoryLevelUp {
     pub current_stamina: i32,
     pub total_stamina: i32,
     pub current_xp: i32,
-    /// SavegameStorySoFarSpellList (16984), TalentList (16985) and SkillList (16986): ability ids.
+    /// SavegameStorySoFarSpellList (16984), TalentList (16985) and SkillList (16986) hold ability ids
+    /// of types 2, 1 and 3 respectively (`GetAbilityVector` 0x007199D0).
     pub spells: Vec<u32>,
     pub talents: Vec<u32>,
     pub skills: Vec<u32>,

@@ -39,7 +39,7 @@
 //! One vocabulary, below: a world and its holders ([`holder`], [`drawn`], [`holding`]), the effects they list
 //! ([`held`]); a script command through [`cmd`] (one command) or [`run`] (a script of several), each with the holders'
 //! event scripts at hand; a rule called directly through [`rule`]; an update through [`update`] (one holder's) or
-//! [`frame`] (the frame's pass, every holder the frame reaches and every death's step). The holders' event script is
+//! [`frame`] (the holders reached and their started death commands). The holders' event script is
 //! the one of [`table`]: "keeper" prints its event's type, the event's effect's type, integer 0 and id, and whether its
 //! object has any effect; "rejecter" then marks the effect invalid.
 //!
@@ -64,57 +64,38 @@
 //!    exe keeps it set and shows the room flag again at each update until the model has a physics object (0x006BC46C
 //!    to 0x006BC491). Tests: hand_items::a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once states the
 //!    party creature's, in which both agree.
-//! 5. A death with no clip from the host: Paragon waits `DEATH_DELAY` (2 s); the exe ends the step at the end of
-//!    sub-action 51's clip (`ExecuteEffect` 0x007AAC10, 0x007AB417, `AnimationStepLength` 0x006957A0). The
-//!    requirements state the case where the host plays the clip, in which both agree: death::
-//!    death_runs_once_at_the_update_the_step_runs_out, death::a_waiting_deaths_command_begun_again_restarts_its_step,
-//!    death::a_held_holders_death_runs_at_its_first_update_after.
-//! 6. The frame of the death's first tick: Paragon takes each frame's pass ([`frame`]) as sub-action 51's tick
-//!    (0x007AB313); when command 32 first ticks in the frame it is queued (`StepCommands` 0x0073D320) is to be read or
-//!    measured. Tests: death::a_dying_holders_health_is_brought_to_0_at_each_update,
-//!    death::death_runs_once_at_the_update_the_step_runs_out (the update DEATH runs at),
-//!    death::a_dying_member_stays_selected_until_its_death_runs,
-//!    death::death_releases_the_creatures_physics_body_unless_its_decay_keeps_it.
-//! 7. The saved sub-action 51 writes its object 2 (a sync partner) as none; the handler writes it at 0x007AAF55. No
+//! 5. ExecuteEffect counts the holder's grants, including when it has no model (zero clip
+//!    length). The death timeline tests exercise the final millisecond and interruptions.
+//! 6. The saved sub-action 51 writes its object 2 (a sync partner) as none; the handler writes it at 0x007AAF55. No
 //!    requirement states the partner until that write is read. Tests:
 //!    animation::a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect (its object 2).
-//! 8. The pose's Dead row in place of the effect's for a creature whose effects disable movement or combat and whose
+//! 7. The pose's Dead row in place of the effect's for a creature whose effects disable movement or combat and whose
 //!    next animation is of state 1 (0x007AB07A, 0x007AB09F): the next animation's state is the host's. Tests:
 //!    death::a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen.
-//! 9. A pose's clip and its ability impacts: `PoseClip::passed` raises each animation event 7 once as the clip's time
-//!    passes, and counts a clip as looping only when longer than 0.05 s; neither the raise nor the bound has an exe
-//!    address (the impacts come from the animation events' system, outside this area's readings), and the
-//!    requirements' clips do not reach the bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
-//! 10. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
-//!     (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
-//!     exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken
-//!     row measured in the running game. Tests:
-//!     projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
-//! 11. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
+//! 8. Animation event 7 is delivered by the same client pass for casts and effects (0x006C0C75).
+//!    The engine tests play the Overwhelm enter and loop on the body's animation player.
+//! 9. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
+//!    (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
+//!    exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken
+//!    row measured in the running game. Tests:
+//!    projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
+//! 10. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
 //!     requirement states only that it is not due within 1000 s. Tests:
 //!     projectiles::a_negative_individual_impact_delay_is_due_at_once_within_the_day (the row "at the day's start").
-//! 12. A ballistic row too slow for its point is removed at its launch; the code cites no address inside the launch
+//! 11. A ballistic row too slow for its point is removed at its launch; the code cites no address inside the launch
 //!     (0x007E80E0), so the requirement cites the launch alone. Tests:
 //!     projectiles::a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch.
-//! 13. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
+//! 12. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
 //!     `GetSummonEffectObject` 0x006BCE50) has no caller in core or the app; its requirements ask the rule at its
 //!     boundary until the interface's screens call it. Tests:
 //!     life::a_summons_link_object_is_its_one_links_first_object, life::a_summons_screens_open_on_its_links_object.
-//! 14. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
+//! 13. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
 //!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it.
 //!     Tests: none states it; suspension::a_resume_makes_the_listed_visuals_in_order_with_no_event asserts the resume's
 //!     mark (slot 0x34, 0x007A16C5), not the walk's.
-//! 15. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
+//! 14. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
 //!     reach into an item's property visual are the creature's and the items' areas, not requirements here. Tests:
 //!     none.
-//! 16. When a death's clip begins: the requirements above time the death's step from the host's clip ([`play_death`]),
-//!     and no requirement states when the host begins it. The app begins it at the first frame it finds the creature
-//!     dead (paragon/src/scripting/death.rs `die`); the exe at sub-action 51's first tick (`ExecuteEffect` 0x007AAC10,
-//!     0x007AACD3), which runs at the dying creature's first update with its ExecuteEffect under way. A reading to
-//!     make: the frame of that first tick against the frame the health reaches 0 (with item 6). Tests: none; the game's
-//!     flows play it as the app does (flows/contract_tests.rs, its open item 4).
-//!
-//! [`play_death`]: crate::game::effects::death::play_death
 
 use std::sync::Arc;
 
@@ -566,8 +547,7 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
 }
 
 // An update: one holder's update of its effects, as its object's update runs it (`SEffectsHolder::UpdateEffects`
-// 0x007A1800, `age_effects`), or the frame's pass, every holder's update the frame reaches and then every death's step
-// (`expire_effects`).
+// 0x007A1800, `age_effects`), or a test frame including started death commands (`expire_effects_in`).
 
 /// The holder's update, its `ObjectTimer` read at its head (`ObjectTimer::Update` 0x006FA1D0) where it runs: what the
 /// scripts printed.

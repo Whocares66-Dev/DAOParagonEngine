@@ -320,7 +320,7 @@ fn each_ability_impact_counts_on_from_the_record() {
     assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
     assert_eq!(next_event(&mut w).data.get(HIT), 5);
     reset_cast_record(&mut w, caster);
-    effect_shown(&mut w, caster, ARCANE_BOLT, target);
+    effect_shown(&mut w.creature_data_mut(caster).cast, ARCANE_BOLT, target);
     let counted: Vec<i32> = (0..3)
         .map(|_| {
             assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
@@ -361,7 +361,7 @@ fn an_ability_impact_of_a_record_with_no_ability_raises_nothing() {
 fn an_ability_impact_is_queued_not_run() {
     let (mut w, caster, target) = using();
     reset_cast_record(&mut w, caster);
-    effect_shown(&mut w, caster, ARCANE_BOLT, target);
+    effect_shown(&mut w.creature_data_mut(caster).cast, ARCANE_BOLT, target);
     while w.next_due_to().is_some() {}
     w.set_held(true);
     assert!(animation_impact(&mut w, &crate::game::NoTables, caster, ""));
@@ -398,7 +398,7 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
     ];
     for (case, before, ability, partner, after) in cases {
         w.creature_data_mut(caster).cast = before;
-        effect_shown(&mut w, caster, ability, partner);
+        effect_shown(&mut w.creature_data_mut(caster).cast, ability, partner);
         assert_eq!(w.creature_data(caster).cast, after, "{case}");
     }
     // An effect with one object: the shown top effect's partner is none (GetObject(1) 0x00A5A2D9), written as target.
@@ -414,7 +414,7 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
         ..crate::game::effects::EffectData::default()
     });
     let (_, _, ability, partner, _) = crate::game::effects::animation::top_effect(&w, caster).unwrap();
-    effect_shown(&mut w, caster, ability, partner);
+    effect_shown(&mut w.creature_data_mut(caster).cast, ability, partner);
     let record = w.creature_data(caster).cast;
     assert_eq!((record.ability, record.target), (OVERWHELM, OBJECT_INVALID));
 }
@@ -426,7 +426,7 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
 fn an_effect_clip_raises_numbered_impacts() {
     let (mut w, caster, victim) = using();
     reset_cast_record(&mut w, caster);
-    effect_shown(&mut w, caster, OVERWHELM, victim);
+    effect_shown(&mut w.creature_data_mut(caster).cast, OVERWHELM, victim);
     // The enter clip's six events: 0.00, 0.60 with no string, 1.43 and 1.90 '|PlayHit', 2.53 and 3.13 none.
     for text in ["", "", "|PlayHit", "|PlayHit", "", ""] {
         assert!(animation_impact(&mut w, &crate::game::NoTables, caster, text));

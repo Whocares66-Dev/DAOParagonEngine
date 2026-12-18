@@ -8,6 +8,7 @@ use crate::scripting::performer::Performer;
 use crate::scripting::{ObjectDrawings, ScriptTrace};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::clip_end::{BlendStart, blend_start};
 use paragon_core::animation::clip_events::ClipEvent;
 
 use super::dispatch::Asked;
@@ -30,7 +31,7 @@ pub(super) struct Bodies<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     names: Query<'w, 's, &'static Name>,
     visibility: Query<'w, 's, &'static mut Visibility>,
-    performers: Query<'w, 's, &'static mut Performer>,
+    performers: Query<'w, 's, &'static Performer>,
     sets: Query<'w, 's, &'static mut ClipSet>,
     rows: crate::creature::clipset::Rows<'w, 's>,
     movement: MessageWriter<'w, MovementAnimEvent>,
@@ -59,7 +60,6 @@ impl BodyWrites<'_, '_, '_> {
         match asked {
             Asked::ShowNode { object, node, shown } => self.show_node(object, &node, shown),
             Asked::HeadNode { object, node, hidden } => self.set_head_node(object, &node, hidden),
-            Asked::Evade { attacker, target } => self.evade(attacker, target),
             Asked::Movement(event) => self.movement_animation_hears(event),
             Asked::BlendStart { object, clip } => self.blend_start(object, &clip),
             Asked::Say(line) => self.say(line),
@@ -119,15 +119,6 @@ impl BodyWrites<'_, '_, '_> {
         set_head_node(figure, lods, children, names, visibility, node, hidden);
     }
 
-    /// The attacker's performer is asked for the evade, which scripting's `evade` system carries out this frame with
-    /// the target's own clips and attack.
-    fn evade(&mut self, attacker: u32, target: u32) {
-        let attacker = self.of.drawings.entity(attacker);
-        if let Some(mut performer) = attacker.and_then(|e| self.of.performers.get_mut(e).ok()) {
-            performer.ask_evade_of(target);
-        }
-    }
-
     /// An event the creature's movement animation hears, written as the message the walk's reader takes
     /// (movement/walk/start_stop.rs `hear_anim_events`, which runs after this): `MovementAnimController::OnAnimEvent`
     /// 0x00A6BFA0 picks its own kinds out of it.
@@ -137,8 +128,8 @@ impl BodyWrites<'_, '_, '_> {
         }
     }
 
-    /// The clip is found by its file among the creature's clips; the set ends its main clip there if that is the one
-    /// (`ClipSet::end_at_blend_start`, core's `clip_end::blend_start` of a normal clip: its Done).
+    /// A tracked overlay fades while the main animation keeps playing. A normal clip hands on
+    /// at this mark only if it still owns the main slot.
     fn blend_start(&mut self, object: u32, clip: &str) {
         let Some(entity) = self.of.drawings.entity(object) else {
             return;
@@ -149,14 +140,23 @@ impl BodyWrites<'_, '_, '_> {
         let Some(&(node, _)) = performer.clips.file_clip(clip) else {
             return;
         };
-        if paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
-            == paragon_core::animation::clip_end::BlendStart::Done
-            && let Ok(mut set) = self.of.sets.get_mut(entity)
-            && let Some(rows) = self.of.rows.of(entity)
-            && set.main() == Some(node)
-            && rows.current() != crate::creature::clipset::MOVEMENT_ANIMATION
-        {
-            set.end_at_blend_start(node, rows);
+        let Ok(mut set) = self.of.sets.get_mut(entity) else {
+            return;
+        };
+        match blend_start(performer.kinds.of(node)) {
+            BlendStart::Fade => {
+                if set.overlays().iter().any(|&(n, _)| n == node) {
+                    set.fade_overlay(node);
+                }
+            }
+            BlendStart::Done => {
+                if set.main() == Some(node)
+                    && let Some(rows) = self.of.rows.of(entity)
+                    && rows.current() != crate::creature::clipset::MOVEMENT_ANIMATION
+                {
+                    set.end_at_blend_start(node, rows);
+                }
+            }
         }
     }
 

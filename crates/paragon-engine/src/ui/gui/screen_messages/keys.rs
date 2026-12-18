@@ -9,7 +9,6 @@ pub(in crate::ui::gui) fn screen_keys(
     mut keys: MessageReader<crate::input::KeyMessage>,
     messages: Res<Messages>,
     mut quicksave: ResMut<QuickSaveKey>,
-    quickbar: Option<Res<crate::ui::hud::RealHud>>,
 ) {
     use crate::input::KeyMessage;
     let mut out = messages.0.lock().unwrap();
@@ -33,14 +32,6 @@ pub(in crate::ui::gui) fn screen_keys(
             KeyMessage::ToggleMainInterface => out.push("ToggleMainInterfaceMessage".into()),
             KeyMessage::QuickLoad => out.push("LoadGameMessage -1 2".into()),
             KeyMessage::QuickSave if !quicksave.0 => quicksave.0 = true,
-            // `ActivateQuickslotN`'s `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot N` (0x006E30D0): the
-            // movie decides what the slot does. With no Quickbar movie played, hud.rs uses the slot itself.
-            KeyMessage::ActivateQuickslot(n) if quickbar.is_some() => {
-                out.push(format!("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot {n}"));
-            }
-            KeyMessage::SwitchWeaponSet => {
-                out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into());
-            }
             // The one GUI message a binding may make (0x00611A20); the groups have let its text through.
             KeyMessage::Other(text) if text.starts_with("InvokeCallbackMessage ") => out.push(text.into()),
             KeyMessage::Other(text) if !paragon_core::gui::panels::messages::bindable(text) => {
@@ -184,41 +175,30 @@ mod tests {
     }
 
     #[test]
-    fn the_active_popup_context_controls_save_load_and_swap_keys() {
+    fn the_active_popup_context_controls_save_and_load_keys() {
         let mut app = game();
         let mut modes = InputModes::default();
         modes.activate(Slot::GameMode, Group::GameModeExplore);
-        let keys = [Action::QuickSave, Action::QuickLoad, Action::SwapWeaponSets];
+        let keys = [Action::QuickSave, Action::QuickLoad];
         apply(&mut modes, ContextCommand::Push("GUIPopup".into()));
         assert!(press(&mut app, &modes, &keys).is_empty());
         assert!(!app.world().resource::<QuickSaveKey>().0);
         // The view can still show the box after the movie released its context.
         app.world().resource::<SharedTree>().lock().popup = true;
         apply(&mut modes, ContextCommand::Pop("GUIPopup".into()));
-        assert_eq!(
-            press(&mut app, &modes, &keys),
-            [
-                "LoadGameMessage -1 2",
-                "InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"
-            ]
-        );
+        assert_eq!(press(&mut app, &modes, &keys), ["LoadGameMessage -1 2"]);
         assert!(app.world().resource::<QuickSaveKey>().0);
     }
 
-    /// With the Quickbar movie played, each quickslot key sends the movie its callback, in order, whatever the slot
-    /// holds: the movie decides. [Input::RegisterActions 0x006E30D0: ActivateQuickslotN's InvokeCallbackMessage]
     #[test]
-    fn a_quickslot_key_calls_the_quickbar_movie() {
+    fn quickbar_keys_are_not_posted_again_after_input_dispatch() {
         let mut app = game();
         app.insert_resource(crate::ui::hud::RealHud);
+        app.world_mut().write_message(KeyMessage::SwitchWeaponSet);
         for slot in [1, 10, 1] {
             app.world_mut().write_message(KeyMessage::ActivateQuickslot(slot));
         }
         app.update();
-        let sent = app.world().resource::<Messages>().0.lock().unwrap().clone();
-        assert_eq!(
-            sent,
-            [1, 10, 1].map(|n| format!("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot {n}"))
-        );
+        assert!(app.world().resource::<Messages>().0.lock().unwrap().is_empty());
     }
 }

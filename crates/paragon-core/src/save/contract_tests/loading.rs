@@ -173,6 +173,7 @@ fn a_loaded_items_material_recounts_its_cost_from_base_and_properties() {
             material,
             value: 999,
             base_cost: Some(100),
+            has_property_lists: true,
             props: ItemProps {
                 properties: vec![9],
                 powers: vec![3],

@@ -293,11 +293,18 @@ fn vignette_quads_use_camera_viewport() {
         },
         RenderTarget::Image(target.clone().into()),
     ));
-    for _ in 0..10 {
-        app.update();
-    }
+    crate::render::test_gpu::warm_up(&mut app, |app| {
+        let render = app.sub_app(RenderApp).world();
+        let cache = render.resource::<PipelineCache>();
+        render
+            .resource::<VignettePipeline>()
+            .ids
+            .values()
+            .any(|&id| cache.get_render_pipeline(id).is_some())
+    });
     let (tx, rx) = std::sync::mpsc::channel();
-    app.world_mut()
+    let request = app
+        .world_mut()
         .spawn(Readback::texture(target))
         .observe(move |event: On<ReadbackComplete>| {
             let row = &event.data[540 * 2560 * 4..541 * 2560 * 4];
@@ -305,13 +312,12 @@ fn vignette_quads_use_camera_viewport() {
                 .filter(|&x| (row[4 * x] > 128) != (row[4 * (x - 1)] > 128))
                 .collect::<Vec<_>>();
             tx.send(edges).unwrap();
-        });
-    for _ in 0..60 {
-        app.update();
-        if let Ok(edges) = rx.try_recv() {
-            assert_eq!(edges, [320, 800, 1760, 2240]);
-            return;
-        }
-    }
-    panic!("no vignette readback");
+        })
+        .id();
+    app.update();
+    crate::render::test_gpu::wait_for_gpu(&app);
+    // Extract delivers the completed request on the next update. Do not request a second copy.
+    app.world_mut().entity_mut(request).remove::<Readback>();
+    app.update();
+    assert_eq!(rx.try_recv().expect("no vignette readback"), [320, 800, 1760, 2240]);
 }

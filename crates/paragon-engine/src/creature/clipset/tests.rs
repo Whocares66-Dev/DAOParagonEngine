@@ -563,16 +563,81 @@ fn a_side_clip_let_go_fades_before_it_stops() {
     assert!((w - 0.75).abs() < 1e-5, "{w}");
 }
 
-/// The clips played with the main one are weighed against its share.
+/// At 90 degrees walkf is still playing as the main leaf. Its footfalls and foley
+/// (mh_m.cmov_wf.evt, 14 and 17) must be silent and the side leaf must follow the tree fade.
 #[test]
-fn shares_are_relative_to_the_main_clip() {
-    let (a, b) = nodes();
+fn sideways_strafe_keeps_the_forward_playhead_but_silences_its_marks() {
+    use crate::creature::anim::sampling::marks_raised;
+    use paragon_core::ai::strafe::{strafe, weights};
+    let (forward, left) = nodes();
     let (mut set, mut player) = body();
-    set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-    player.start(b).repeat();
-    set.set_shares(&[(a, 0.5), (b, 0.25)]);
-    set.advance(&mut player, 0.0);
-    assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
+    set.play_movement(&mut player, forward, Duration::from_secs(1)).repeat();
+    player.start(left).repeat();
+    let [f, l, ..] = weights(strafe(90.0, -1.0));
+    set.set_strafe_shares(&[(forward, f), (left, l)], false);
+    for elapsed in [0.25, 0.5] {
+        set.advance(&mut player, 0.25);
+        assert!(!marks_raised(player.animation(forward).unwrap().weight()));
+        assert!((player.animation(left).unwrap().weight() - elapsed).abs() < 1e-5);
+    }
+    let cast = AnimationNodeIndex::new(3);
+    set.play(&mut player, ROW_A, cast, Duration::from_secs(1));
+    set.advance(&mut player, 0.1);
+    assert!(!marks_raised(player.animation(forward).unwrap().weight()));
+}
+
+/// A change to backward movement sets the forward parent to zero but leaves the
+/// forward leaf untouched (UpdateStrafeWeights 0x00A6B9B0).
+#[test]
+fn backward_strafe_keeps_the_forward_leafs_own_mark_gate() {
+    use crate::creature::anim::sampling::marks_raised;
+    let (forward, back) = nodes();
+    let (mut set, mut player) = body();
+    set.play_movement(&mut player, forward, Duration::ZERO).repeat();
+    player.start(back).repeat();
+    for previous in [0.0, 0.5] {
+        set.set_strafe_shares(&[(forward, previous)], false);
+        set.set_strafe_shares(&[(forward, 0.0), (back, 1.0)], true);
+        set.advance(&mut player, 0.0);
+        assert_eq!(
+            marks_raised(player.animation(forward).unwrap().weight()),
+            previous > 0.0
+        );
+        assert_eq!(player.animation(back).unwrap().weight(), 1.0);
+    }
+}
+
+#[test]
+fn walk_run_and_lean_marks_use_leaf_tweens_before_parent_weights() {
+    use crate::creature::anim::sampling::marks_raised;
+    use paragon_core::ai::movement::{MoveShare, MoveWeights};
+    let (walk, run) = nodes();
+    let lean = AnimationNodeIndex::new(3);
+    let (mut set, mut player) = body();
+    set.play_movement(&mut player, walk, Duration::ZERO).repeat();
+    player.start(run).repeat();
+    player.start(lean).repeat();
+    let shares = [
+        (walk, MoveShare::Walk { blended: true }),
+        (run, MoveShare::Run),
+        (lean, MoveShare::LeanLeft),
+    ];
+    for straight in [1.0, 0.0] {
+        set.set_cycle_shares(
+            &shares,
+            MoveWeights {
+                run: 1.0,
+                straight,
+                left: 1.0 - straight,
+                right: 0.0,
+            },
+        );
+        set.advance(&mut player, 0.0);
+        assert_eq!(marks_raised(player.animation(walk).unwrap().weight()), straight > 0.0);
+        assert_eq!(marks_raised(player.animation(run).unwrap().weight()), straight > 0.0);
+        assert_eq!(marks_raised(player.animation(lean).unwrap().weight()), straight == 0.0);
+        assert!(player.animation(walk).unwrap().weight() < 0.001);
+    }
 }
 
 /// The animation table of the hand-on and loop tests: [`ROW_C`] loops, [`ROW_A`] hands to [`ROW_B`], which hands to
@@ -845,17 +910,69 @@ fn an_override_overlay_is_its_weight_of_the_whole() {
     player.start(normal).repeat();
     for (base, weight) in [(1.0, 0.5), (1.0, 0.0), (0.4, 0.25)] {
         set.tweens.get_mut(&a).unwrap().set_immediate(base);
-        set.set_override(o, weight);
-        set.set_override(normal, weight);
         advance_weights(&mut set, &mut player, &kinds, 0.0);
+        apply_override(&mut player, &kinds, o, weight);
+        apply_override(&mut player, &kinds, normal, weight);
         let wo = player.animation(o).unwrap().weight();
         assert!((override_share(wo) - weight).abs() < 1e-3, "{base} {weight}: {wo}");
         assert_eq!(player.animation(normal).unwrap().weight(), weight);
-        set.overrides.clear();
     }
-    set.set_override(o, 1.0);
     advance_weights(&mut set, &mut player, &kinds, 0.0);
+    apply_override(&mut player, &kinds, o, 1.0);
     assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
+}
+
+#[test]
+fn weapon_blend_start_fades_the_live_tween_and_keeps_marks_until_done() {
+    use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
+    use paragon_core::game::performing::WEAPON_BLEND;
+
+    let (main, overlay) = nodes();
+    let mut kinds = ClipKinds::default();
+    kinds.insert(overlay, Sampling::Override);
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, main, Duration::ZERO).repeat();
+    set.play_beside(&mut player, overlay, Duration::from_secs_f32(1.0 / WEAPON_BLEND));
+    advance_weights(&mut set, &mut player, &kinds, 0.2);
+    assert!((set.tweens[&overlay].weight() - 0.6).abs() < 1e-6);
+
+    set.fade_overlay(overlay);
+    advance_weights(&mut set, &mut player, &kinds, 0.1);
+    assert!((override_share(player.animation(overlay).unwrap().weight()) - 0.3).abs() < 1e-6);
+    for _ in 0..2 {
+        advance_weights(&mut set, &mut player, &kinds, 0.2);
+        assert_eq!(set.tweens[&overlay], WeightTween::at(BLEND_START_WEIGHT));
+        assert!(crate::creature::anim::sampling::marks_raised(
+            player.animation(overlay).unwrap().weight()
+        ));
+        assert!(!set.is_releasing(overlay));
+        assert!(set.take_released().is_empty());
+    }
+
+    set.finish_overlay(&mut player, overlay);
+    assert_eq!(set.tweens[&overlay], WeightTween::at(0.0));
+    assert!(player.animation(overlay).is_none());
+    assert_eq!(set.take_released(), [overlay]);
+    assert_eq!((set.main(), set.row()), (Some(main), ROW_A));
+    assert_eq!(player.animation(main).unwrap().weight(), 1.0);
+}
+
+#[test]
+fn finishing_an_overlay_during_a_fade_clears_it_before_replay() {
+    let (_, node) = nodes();
+    let (mut set, mut player) = body();
+    set.play_beside(&mut player, node, Duration::ZERO);
+    set.advance(&mut player, 0.0);
+    set.fade_overlay(node);
+    set.advance(&mut player, 0.1);
+    set.finish_overlay(&mut player, node);
+    assert_eq!(set.tweens[&node], WeightTween::at(0.0));
+    assert_eq!(set.take_released(), [node]);
+
+    set.play_beside(&mut player, node, BLEND_TWO_AND_A_HALF);
+    set.advance(&mut player, 0.1);
+    assert_eq!(set.tweens[&node].weight(), 0.25);
+    assert!(set.take_released().is_empty());
 }
 
 /// A main clip flagged override (a row whose clip is an overlay's, played through the set) is played at its tween's

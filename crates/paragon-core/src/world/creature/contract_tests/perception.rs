@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::gui::GameMode;
-use crate::scripting::commands::names::{IS_PARTY_PERCEIVING_HOSTILES, TRIGGER_PERCEPTION};
+use crate::scripting::commands::names::{IS_PARTY_PERCEIVING_HOSTILES, SET_OBJECT_ACTIVE, TRIGGER_PERCEPTION};
 use crate::scripting::event_types::perception;
 
 /// One frame of 16 ms.
@@ -109,6 +109,77 @@ fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
             "{name}"
         );
     }
+}
+
+/// UpdatePerception (0x006B89B0) tests the perceiver at its turn. Only the
+/// search targets carry the creature tree's active and alive flags from frame start.
+#[test]
+fn a_guard_activated_during_an_earlier_turn_perceives_at_its_first_update() {
+    let (mut w, area) = world();
+    let hero = leader(&mut w, Vec3::ZERO);
+    crate::ai::ai_level::update_ai_level(&mut w, hero);
+    let guard = creature(&mut w, area, HOSTILE, Vec3::new(3.0, 0.0, 0.0));
+    perception_range(&mut w, guard, RANGE);
+    call(&mut w, hero, SET_OBJECT_ACTIVE, &[O(guard), I(0), I(0), I(0)]);
+
+    let mut turns = Vec::new();
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    update_creatures(&mut f.game, FRAME[0], false, &Sight::default(), &mut |game, id| {
+        turns.push(id);
+        if id == hero {
+            call(game.world, hero, SET_OBJECT_ACTIVE, &[O(guard), I(1), I(0), I(0)]);
+        }
+    });
+    assert_eq!(turns, [hero, guard]);
+    assert!(perceives(&mut w, guard, hero));
+    assert_eq!(appears_of(&mut w, guard, hero), [vec![1, 0, 0, 0]]);
+}
+
+/// SendAmbientContinue (0x007F27B3) updates a released creature before the
+/// next tree rebuild. An actor the script just hid must stay out of its sight.
+#[test]
+fn an_ambient_release_does_not_reacquire_a_deactivated_target_from_the_previous_tree() {
+    let (mut w, area) = world();
+    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::X, RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(perceives(&mut w, me, foe));
+    told(&mut w, me);
+
+    call(&mut w, me, SET_OBJECT_ACTIVE, &[O(foe), I(0), I(0), I(0)]);
+    assert!(!w.activity(foe).unwrap().active);
+    crate::conversation::scene_objects::send_ambient_continue(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        me,
+    );
+    let events: Vec<_> = told(&mut w, me)
+        .into_iter()
+        .filter_map(|(kind, id, _)| (id == foe).then_some(kind))
+        .collect();
+    assert_eq!(events, [DISAPPEAR]);
+    assert!(!perceives(&mut w, me, foe));
+}
+
+/// Both IsStillPerceived (0x006A8D60) and KDCreatureNode::SetCreature
+/// (0x0067A2F0) ask IsActive before the deactivation animation has finished.
+#[test]
+fn a_hostile_playing_its_deactivation_is_lost_and_not_reacquired() {
+    let (mut w, area) = world();
+    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(3.0, 0.0, 0.0), RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(perceives(&mut w, me, foe));
+    told(&mut w, me);
+
+    // The spider queen's disappearance in orz530cr_spider_queen.
+    call(&mut w, me, SET_OBJECT_ACTIVE, &[O(foe), I(0), I(649), I(0)]);
+    let state = w.activity(foe).unwrap();
+    assert!(state.active && state.deactivating);
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(!perceives(&mut w, me, foe));
+    let events: Vec<_> = told(&mut w, me)
+        .into_iter()
+        .filter_map(|(kind, id, _)| (id == foe).then_some(kind))
+        .collect();
+    assert_eq!(events, [DISAPPEAR]);
 }
 
 /// When no template has loaded a creature's stats, perception shall never take in a newcomer, even a friend a metre

@@ -27,7 +27,7 @@ pub struct ScriptState {
     /// Whether the script was set over its template's (`CCObject` +0x288, `eventScriptSet`): by SetEventScript (0x00658AA0)
     /// or a save's script that differs (`CCObject::LoadFromStruct` 0x00698ED0); a template's read leaves it clear
     /// (`CCObject::ReadFields` 0x0069AAD0). A save writes the script only where it is set (`SaveToStruct` 0x00697EE0).
-    pub script_set: bool,
+    script_set: bool,
     pub locals: Locals,
     /// The event types its script is not sent (EnablevEvent): `CCObject` +0x28C ([`World::set_event_enabled`]).
     pub disabled_events: HashSet<i32>,
@@ -44,6 +44,24 @@ pub struct ScriptState {
 }
 
 impl ScriptState {
+    /// An explicit SetEventScript (0x00658BC3) sets the override even for an empty name.
+    pub fn set_event_script(&mut self, script: &str) {
+        script.clone_into(&mut self.script);
+        self.script_set = true;
+    }
+
+    /// CCObject::LoadFromStruct (0x00699177..0x006991A9) ignores empty and template-matching names.
+    pub fn restore_event_script(&mut self, script: &str) {
+        if !script.is_empty() && script != self.script {
+            self.set_event_script(script);
+        }
+    }
+
+    /// CCObject::SaveToStruct (0x006980ED) writes field 16221 only for an override.
+    pub fn event_script_override(&self) -> Option<&String> {
+        self.script_set.then_some(&self.script)
+    }
+
     /// The event this object's script is currently handling, if any.
     pub fn current_event_ref(&self) -> Option<&EventData> {
         match self.current_event.as_deref() {

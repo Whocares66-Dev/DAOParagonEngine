@@ -1,4 +1,4 @@
-use super::layers::{FINISHED_WEIGHT, OVERRIDE_RISE, OVERRIDE_WEIGHT};
+use super::layers::FINISHED_WEIGHT;
 use super::lod::BandCountdown;
 use super::movement::{LONG_PATH_LIMIT, is_long_path};
 use super::stance::{
@@ -19,6 +19,7 @@ use crate::game::commands::{
     USE_OBJECT,
 };
 use crate::game::commands::{INTERACT, PLAY_ANIMATION, SUCCESSFUL};
+use crate::game::data_arrays::DataArrays;
 use crate::math::Vec3;
 use crate::rendering::lod_band::band;
 use crate::scripting::delivery::functions;
@@ -148,11 +149,11 @@ fn fade_out_finished_animation_sets_the_finished_row_s_weight_to_zero_and_answer
 fn fade_out_finished_animation_is_immediate_and_ends_a_fade_under_way() {
     // Rising to 1 at the equip overlay's 3.0, a tenth of a second in.
     let mut rising = WeightTween::at(0.0);
-    rising.set_weight(1.0, 3.0);
+    rising.set_weight(1.0, WEAPON_BLEND);
     rising.update(0.1);
     // Falling to the BlendStart's weight at 3.0.
     let mut falling = WeightTween::at(1.0);
-    falling.set_weight(BLEND_START_WEIGHT, 3.0);
+    fade_overlay(&mut falling);
     falling.update(0.1);
     for mut tween in [rising, falling] {
         assert!(tween.weight() > 0.0);
@@ -199,7 +200,7 @@ fn evade_facing_refuses_only_angles_greater_than_the_limit() {
 fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
     let mut f = functions(w);
     f.game.tables = &EVADE_TABLES;
-    play_miss_evade_reaction(&mut f.game, attacker, target, true, random)
+    play_miss_evade_reaction(&mut f.game, attacker, target, true, |_| random())
 }
 
 /// A command of `kind` with nothing else set.
@@ -252,47 +253,49 @@ const ODD: u32 = 7;
 /// The target's attack at `at` with its blow set up as the front step of its list, its two hands' results as given:
 /// the swing itself (sub-action 1) or, with `is_swing` false, the side turn attack (sub-action 13).
 fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i32; 2]) {
-    use crate::game::combat::attack::attack_record::{Hand, Swing};
-    let hand = |result| Hand { result, ..Hand::RESET };
-    let swing = crate::game::swing::SwingState {
-        swing: Swing {
-            hands: [hand(results[0]), hand(results[1])],
-            ..Swing::default()
-        },
-        is_swing,
-        melee: true,
-        until: 1.0,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: 0.0,
-    };
-    blow_at(w, target, at, is_swing, Some(swing));
-}
-
-/// The target's attack at `at` with its blow (a swing, else a side turn attack) the front step of its list, set up
-/// as given.
-fn blow_at(w: &mut World, target: u32, at: u32, is_swing: bool, swing: Option<crate::game::swing::SwingState>) {
     use crate::game::carry_out::{Entry, SubAction, SubActionList};
     use crate::game::swing::carry_out::{Strike, StrikeKind};
+
+    let creature = w.creature_data_mut(target);
+    creature.combat.set_attack_target(Some(at));
+    for (hand, result) in creature.attack.hands.iter_mut().zip(results) {
+        hand.result = result;
+    }
     let kind = if is_swing {
         StrikeKind::Swing
     } else {
         StrikeKind::TurnAttack
     };
-    let attack_order = crate::game::swing::AttackOrder {
-        target: at,
-        ranged: None,
-        spaces: 0.0,
-    };
-    let strike = SubAction::Strike(Box::new(Strike {
-        kind,
-        order: attack_order,
-        swing,
-    }));
+    let mut strike = Entry::new(SubAction::Strike(Strike { kind, target: at }), true);
+    strike.record.data.set_flag(0, 1);
+    strike.length_ms = 1200;
+    strike.spent_ms = 400;
     let o = w.orders_mut(target).unwrap();
     o.current = Some(order(ATTACK));
-    o.sub_actions = SubActionList::of(vec![Entry::new(strike, true)]);
+    o.sub_actions = SubActionList::of(vec![strike]);
+}
+
+/// A click during an uninterruptible swing changes the combat target immediately (0x00712A60).
+/// A miss by the old enemy must leave the player's queued attack alone (0x006AAEFD).
+#[test]
+fn a_miss_by_the_previous_enemy_cannot_erase_a_new_attack_order() {
+    use crate::gui::explore_actions::{KIND_ATTACK, perform_action_on_target};
+    let (mut w, enemy, member) = evade_pair();
+    let area = w.place(member).unwrap().area;
+    let other = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+    crate::game::party::membership::set_follower_state(&mut w, member, 1);
+    crate::game::party::selection::set_selection_list(&mut w, &[member], true);
+    swinging_at(&mut w, member, enemy, true, [3, 0]);
+    let mut f = functions(&mut w);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    perform_action_on_target(&mut f.game, other, KIND_ATTACK, false);
+    assert_eq!(w.creature_data(member).combat.attack_target(), Some(other));
+    assert_eq!(w.orders(member).unwrap().sub_actions.front_type(), Some(1));
+    assert_eq!(w.orders(member).unwrap().commands[0].object(0), other);
+    let reaction = evades(&mut w, enemy, member, || ODD);
+    let order = &w.orders(member).unwrap().commands[0];
+    assert_eq!((order.kind, order.object(0)), (ATTACK, other));
+    assert_eq!(reaction, None);
 }
 
 /// 0x006AAEAC: without Evade v1's clip (`HasAnimation(0xB5)`) the target does not evade.
@@ -302,7 +305,7 @@ fn play_miss_evade_reaction_needs_the_evade_clip() {
     let mut f = functions(&mut w);
     f.game.tables = &EVADE_TABLES;
     assert_eq!(
-        play_miss_evade_reaction(&mut f.game, attacker, target, false, || ODD),
+        play_miss_evade_reaction(&mut f.game, attacker, target, false, |_| ODD),
         None
     );
     assert!(w.orders(target).unwrap().commands.is_empty());
@@ -337,7 +340,7 @@ fn play_miss_evade_reaction_busy_target_only_in_its_swing_at_the_attacker() {
     assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
     let (mut w, attacker, target) = evade_pair();
-    blow_at(&mut w, target, attacker, true, None);
+    w.orders_mut(target).unwrap().current = Some(order(ATTACK));
     assert_eq!(evades(&mut w, attacker, target, || ODD), None);
 
     let (mut w, attacker, target) = evade_pair();
@@ -520,13 +523,15 @@ fn play_miss_evade_reaction_only_for_a_creature_target() {
 #[test]
 fn a_layers_blend_start_fades_it_to_a_millionth_not_to_zero() {
     // An upper layer at full weight when its BlendStart comes at 0.5 s.
-    let at = 0.5;
-    assert_eq!(layer_weight_fading(at, true, Some(at)), OVERRIDE_WEIGHT);
+    let mut tween = WeightTween::default();
+    tween.set_weight(1.0, WEAPON_BLEND);
+    assert_eq!(tween.update(0.5), 1.0);
+    fade_overlay(&mut tween);
     // Halfway down after a sixth of a second.
-    let half = layer_weight_fading(at + 1.0 / 6.0, true, Some(at));
+    let half = tween.update(1.0 / 6.0);
     assert!((half - 0.5).abs() < 1e-4, "{half}");
     // Long after: held at the floor, never 0.
-    let held = layer_weight_fading(at + 10.0, true, Some(at));
+    let held = tween.update(10.0);
     assert_eq!(held, BLEND_START_WEIGHT);
     assert_eq!(held, 1e-6);
     assert!(held > 0.0);
@@ -536,11 +541,12 @@ fn a_layers_blend_start_fades_it_to_a_millionth_not_to_zero() {
 /// its Done (`FadeOutFinishedAnimation` 0x00694E90) takes the weight to 0 (`GetWeightById != 0.0` at 0x00696B8E).
 #[test]
 fn on_anim_event_blend_start_leaves_the_row_weighted_until_its_done() {
-    let faded = layer_weight_fading(5.0, true, Some(0.5));
+    let mut tween = WeightTween::at(1.0);
+    fade_overlay(&mut tween);
+    let faded = tween.update(4.5);
     assert_eq!(faded, BLEND_START_WEIGHT);
     assert!(!play_overlay_animation(Sampling::Override, false, faded != 0.0));
     assert!(play_overlay_animation(Sampling::Override, true, faded != 0.0));
-    let mut tween = WeightTween::at(faded);
     fade_out_finished_animation(&mut tween);
     assert!(play_overlay_animation(Sampling::Override, false, tween.weight() != 0.0));
 }
@@ -586,17 +592,20 @@ fn play_overlay_animation_by_the_clips_flags_the_force_and_the_weight() {
 /// - a row neither playing nor the overlay's has no weight.
 #[test]
 fn is_animation_active_0x00694e20_is_the_rows_weight() {
-    for (playing, drawing, row, now, active) in [
-        (Some(0), None, 0, 1.0, false),
-        (Some(0), Some((0.0, 0, 0)), 0, 1.0, false),
-        (Some(ENTER), None, ENTER, 1.0, true),
-        (None, Some((2.0, OVERLAY_SHEATHE, 0)), OVERLAY_SHEATHE, 2.5, true),
-        (None, Some((2.0, OVERLAY_SHEATHE, 0)), OVERLAY_SHEATHE, 2.0, false),
-        (Some(ENTER), Some((0.0, OVERLAY_DRAW, 0)), OVERLAY_SHEATHE, 1.0, false),
-        (None, None, ENTER, 1.0, false),
+    for (playing, overlay, row, active) in [
+        (Some(0), None, 0, false),
+        (Some(0), Some((0, 1.0)), 0, false),
+        (Some(ENTER), None, ENTER, true),
+        (None, Some((OVERLAY_SHEATHE, 1.0)), OVERLAY_SHEATHE, true),
+        (None, Some((OVERLAY_SHEATHE, BLEND_START_WEIGHT)), OVERLAY_SHEATHE, true),
+        (None, Some((OVERLAY_SHEATHE, 0.0)), OVERLAY_SHEATHE, false),
+        (None, Some((OVERLAY_SHEATHE, -1.0)), OVERLAY_SHEATHE, false),
+        (None, Some((OVERLAY_SHEATHE, f32::NAN)), OVERLAY_SHEATHE, false),
+        (Some(ENTER), Some((OVERLAY_DRAW, 1.0)), OVERLAY_SHEATHE, false),
+        (None, None, ENTER, false),
     ] {
-        let case = format!("{playing:?} {drawing:?}, row {row} at {now}");
-        assert_eq!(is_animation_active(playing, drawing, row, now), active, "{case}");
+        let case = format!("{playing:?} {overlay:?}, row {row}");
+        assert_eq!(is_animation_active(playing, overlay, row), active, "{case}");
     }
 }
 
@@ -893,10 +902,11 @@ fn play_overlay_animation_0x00659300_declines_while_the_playing_row_is_state_1()
 /// The 5.0 blend (0x00AE7308, pushed at 0x0065939F): the weight rises to 1 over 1/5 s and holds.
 #[test]
 fn play_overlay_animation_0x00659300_rises_at_a_blend_of_5() {
-    assert!((OVERRIDE_RISE - 1.0 / 5.0).abs() < 1e-6);
-    assert!((layer_weight(0.1, false) - 0.5).abs() < 1e-6);
-    assert_eq!(layer_weight(0.2, false), OVERRIDE_WEIGHT);
-    assert_eq!(layer_weight(1.0, false), OVERRIDE_WEIGHT);
+    let mut tween = WeightTween::default();
+    tween.set_weight(1.0, OVERLAY_BLEND);
+    assert!((tween.update(0.1) - 0.5).abs() < 1e-6);
+    assert_eq!(tween.update(0.1), 1.0);
+    assert_eq!(tween.update(0.8), 1.0);
 }
 
 /// Rows for `GetAnimTransitionTo` (0x005CA6B0): TransitionTo cells, a row with other columns only, and other
@@ -1257,22 +1267,32 @@ fn a_draws_step_is_its_clip_less_a_fifth() {
 /// lower; a clip with none holds to its end.
 #[test]
 fn a_blend_start_fades_the_layer_out() {
-    assert_eq!(layer_weight_fading(0.8, true, None), 1.0);
-    assert_eq!(layer_weight_fading(0.8, true, Some(0.9)), 1.0);
-    assert!((layer_weight_fading(1.0, true, Some(0.7)) - 0.1).abs() < 1e-5);
-    assert_eq!(layer_weight_fading(1.2, true, Some(0.7)), BLEND_START_WEIGHT);
+    let mut tween = WeightTween::default();
+    tween.set_weight(1.0, WEAPON_BLEND);
+    assert_eq!(tween.update(0.7), 1.0);
+    assert_eq!(tween.update(0.1), 1.0);
+    fade_overlay(&mut tween);
+    assert!((tween.update(0.3) - 0.1).abs() < 1e-5);
+    assert_eq!(tween.update(0.2), BLEND_START_WEIGHT);
     // Fired while still rising: it falls from where it was.
-    let w = layer_weight_fading(0.2, true, Some(0.1));
-    assert_eq!(w, BLEND_START_WEIGHT);
+    let mut early = WeightTween::default();
+    early.set_weight(1.0, WEAPON_BLEND);
+    assert!((early.update(0.1) - 0.3).abs() < 1e-6);
+    fade_overlay(&mut early);
+    assert_eq!(early.update(0.1), BLEND_START_WEIGHT);
 }
 
 /// `DrawOrSheathe` 0x007A26E0: flag 0 and the combat state 1 end it (0x007A273A); a state that is set but not 1
 /// does not.
 #[test]
 fn draw_or_sheathe_skips_on_flag_in_combat() {
-    assert!(stance_skipped(true, CombatState::InCombat));
-    assert!(!stance_skipped(true, CombatState::from_script(2)));
-    assert!(!stance_skipped(false, CombatState::InCombat));
+    let mut request = DataArrays::default();
+    assert!(!stance_skipped(&request, CombatState::InCombat));
+    request.set_flag(0, 1);
+    assert!(stance_skipped(&request, CombatState::InCombat));
+    assert!(!stance_skipped(&request, CombatState::from_script(2)));
+    request.set_flag(0, 2);
+    assert!(!stance_skipped(&request, CombatState::InCombat));
 }
 
 /// `DrawOrSheathe` 0x007A26E0: any combat state but 0 makes the quick rows (0x007A2815), not only 1.
@@ -1298,10 +1318,7 @@ fn draw_or_sheathe_quick_rows_on_a_nonzero_state() {
 /// (0x007A2745..0x007A2773).
 #[test]
 fn draw_or_sheathe_int_0_sheathes_draws_or_toggles() {
-    let with = |mode: i32| CommandData {
-        ints: vec![mode],
-        ..CommandData::default()
-    };
+    let mut request = DataArrays::default();
     for (mode, was, drawn) in [
         (0, true, false),
         (0, false, false),
@@ -1312,7 +1329,8 @@ fn draw_or_sheathe_int_0_sheathes_draws_or_toggles() {
         (-1, false, true),
         (-1, true, false),
     ] {
-        assert_eq!(sheathing_drawn(&with(mode), was), drawn, "int 0 {mode}, drawn {was}");
+        request.set_int(0, mode);
+        assert_eq!(sheathing_drawn(&request, was), drawn, "int 0 {mode}, drawn {was}");
     }
 }
 

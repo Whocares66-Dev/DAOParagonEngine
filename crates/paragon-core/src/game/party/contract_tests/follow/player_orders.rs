@@ -42,7 +42,7 @@ fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
 fn following(w: &mut World, o: u32) -> u64 {
     let mut c = CommandData {
         kind: MOVE_TO_LOCATION,
-        ints: vec![0, 0, 300],
+        ints: vec![300],
         floats: vec![FOLLOW_MOVE_DISTANCE],
         vectors: vec![Vec3::new(1.0, 1.0, 0.0)],
         ..CommandData::default()
@@ -109,7 +109,7 @@ fn a_players_move_retargets_a_move_under_way() {
             c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL),
             "{case}: the player's, flag 3 set"
         );
-        assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
+        assert_eq!(c.flag(FLAG_RUN), run, "{case}");
         assert_eq!((c.floats.first(), c.ints[MOVE_DELAY]), (Some(&0.0), delay), "{case}");
         assert!(queued(&w, f[0]).is_empty(), "{case}: nothing queued");
         assert!(w.next_given().is_none(), "{case}: no event");
@@ -133,7 +133,7 @@ fn a_players_move_retargets_a_move_under_way() {
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            ints: vec![0, 0, 300],
+            ints: vec![300],
             ..CommandData::default()
         },
     );
@@ -358,8 +358,22 @@ fn a_queued_moves_override_clears_the_queue() {
     );
     w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
+    // MoveToLocation queues directly (0x006AE063). Static moves survive the same clear as static waits.
+    for is_static in [true, false] {
+        w.add_command(
+            hero,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                is_static,
+                ..CommandData::default()
+            },
+        );
+    }
     w.remove_part::<LastMoveOrder>(hero);
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true);
-    let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
+    let moves: Vec<_> = queued(&w, hero).iter().map(|c| (c.kind, c.is_static)).collect();
+    assert_eq!(
+        moves,
+        [(WAIT, true), (MOVE_TO_LOCATION, true), (MOVE_TO_LOCATION, false)]
+    );
 }

@@ -85,7 +85,7 @@ impl Gui {
     /// observer scan. Ruffle must run frame one before this call. Collect the subscriptions the
     /// scene just registered so its first draw uses the game's values (including BookBack's ShowBlack).
     pub fn start_scene_from_game(&mut self) {
-        // CharGen's RaceGender page places a fixed 1024x768 fade on each visit (A75).
+        // Improvement over the exe (A75). Hide the fixed 1024x768 fade that leaves a black box on wider displays.
         // It has no visibility token. Keep the setting for each placement, including Previous.
         if matches!(self.get_variable("_root.Filename"), Value::String(name) if name.eq_ignore_ascii_case("chargen")) {
             self.set_variable_typed("_root.Black_mc._visible", Value::Bool(false), SetType::Permanent);

@@ -268,18 +268,19 @@ pub(crate) fn recorder(tail: Vec<Op>) -> Arc<Script> {
 pub(crate) struct Heard {
     /// The nodes hidden (false) and shown (true), by object.
     pub(crate) nodes: Vec<(u32, String, bool)>,
-    /// The evades asked: the attacker, then the target.
-    pub(crate) evades: Vec<(u32, u32)>,
     /// The events the movement's animation was told.
     pub(crate) movement: Vec<ClipEvent>,
     /// The BlendStarts handed to the body: the object and the clip's file.
     pub(crate) blend_starts: Vec<(u32, String)>,
-    /// What was asked, in order: "node", "head", "evade", "movement", "blend start".
+    /// What was asked, in order: "node", "head", "movement", "blend start".
     pub(crate) order: Vec<&'static str>,
     pub(crate) lines: Vec<String>,
 }
 
 impl ClipEventBody for Heard {
+    fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+        true
+    }
     fn show_node(&mut self, object: u32, node: &str, shown: bool) {
         self.order.push("node");
         self.nodes.push((object, node.to_owned(), shown));
@@ -289,10 +290,6 @@ impl ClipEventBody for Heard {
         self.order.push("head");
         self.nodes.push((object, node.to_owned(), !hidden));
         false
-    }
-    fn evade(&mut self, attacker: u32, target: u32) {
-        self.order.push("evade");
-        self.evades.push((attacker, target));
     }
     fn movement_animation_hears(&mut self, event: &ClipEvent) {
         self.order.push("movement");
@@ -487,8 +484,9 @@ fn move_drawn(
                 .on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
         }
         let combat_speed = body.combat_speed;
-        let column = body.controller.speed_column(combat_speed);
-        let pace = crate::ai::movement::get_speed(f.world, f.tables, o, column);
+        let pace = body.controller.speed_column(combat_speed).map_or(0.0, |column| {
+            crate::ai::movement::get_speed(f.world, f.tables, o, column)
+        });
         let (updated, to) = {
             let functions = &*f;
             let target = body.controller.move_target;
@@ -660,7 +658,6 @@ impl Stage {
             o,
             true,
             0.0,
-            0.0,
         );
         crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
@@ -681,10 +678,9 @@ impl Stage {
             o,
             false,
             0.0,
-            0.0,
         );
         for dt in [0.5, 0.0] {
-            crate::world::objects::scene::tick_scene(&mut self.w, dt, 0.0);
+            crate::world::objects::scene::tick_scene(&mut self.w, dt);
         }
         assert!(!self.w.visible_order().contains(&o), "fixture: off the list");
     }
@@ -979,7 +975,7 @@ impl Stage {
         self.give(o, &draw);
         self.frame(FRAME_MS);
         assert_eq!(self.current(o), SHEATHING);
-        assert_eq!(self.bodies[&o].sheathed.len(), 1, "the draw has begun");
+        assert_eq!(self.bodies[&o].drew.len(), 1, "the draw has begun");
     }
 }
 

@@ -1,13 +1,11 @@
 use super::Orders;
-use crate::ai::drive;
 use crate::animation::sync_align;
 use crate::game::carry_out::sub_actions;
 use crate::game::combat::modal;
 use crate::game::commands::{
-    ATTACK, CommandData, DRIVE, EXECUTE_EFFECT, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL,
-    Subaction, USE_ABILITY, has_start_handler,
+    ATTACK, CommandData, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL, Subaction, USE_ABILITY,
+    has_start_handler,
 };
-use crate::game::effects::death;
 use crate::modding::CommandSource;
 use crate::scripting::events;
 use crate::world::World;
@@ -59,7 +57,7 @@ impl World {
         if queue_empty {
             return None;
         }
-        let mut next = self.ecs_mut().get_mut::<Orders>(entity)?.commands.pop_front()?;
+        let next = self.ecs_mut().get_mut::<Orders>(entity)?.commands.pop_front()?;
         // A type with no start handler: popped and dropped, not current, not ended (0x00742DBD).
         if !has_start_handler(next.kind) {
             return None;
@@ -91,17 +89,10 @@ impl World {
         if let Some(a) = self.activity_mut(object) {
             a.deactivating |= pending;
         }
-        let execute_effect = next.kind == EXECUTE_EFFECT;
-        if next.kind == DRIVE {
-            drive::drive_start(self, object, &mut next);
-        }
         let o = self.orders_mut(object)?;
         o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
         o.current = Some(next);
-        if execute_effect {
-            death::death_command_started(self, object);
-        }
-        self.orders(object)?.current.as_ref()
+        o.current.as_ref()
     }
 
     /// The next step outside the frame's pass (a test, a host with no pass of its own): the finished commands ended
@@ -225,7 +216,6 @@ impl World {
         }
         let Some(o) = self.orders_mut(object) else { return false };
         o.current = current;
-        o.cast_impact_texts = Default::default();
         // The list read as the command's steps ([`crate::game::carry_out::sub_actions::loaded`]); a command saved with
         // no sub-action left (its own finished one, or one whose last answered 1 before the save) has an empty list and
         // is ended by the object's first step, as StepCommands' head ends it (0x0073D360).

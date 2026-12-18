@@ -24,6 +24,7 @@ use std::collections::HashSet;
 /// stops of pictures spawned this frame, which wait a frame for their entity.
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
+    new_level: Query<'w, 's, (), Added<LevelRoot>>,
     placed: Query<'w, 's, &'static Draws, Added<Draws>>,
     rebuilt: Query<'w, 's, (Entity, &'static Draws), Changed<crate::creature::figure::HasFigure>>,
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
@@ -386,8 +387,10 @@ pub(crate) fn plan_effects(
     playing: Query<(Entity, &VisualEffect)>,
     mut seen: super::PictureEvents,
 ) -> Option<EffectPlan> {
-    // Pending picture actions belong to the old rules IDs, even if no level is currently drawn.
-    if seen.replaced.is_changed() {
+    // A new level has no pictures, even when loading the same area with the
+    // same object IDs. Old stops and playback phases belonged to its predecessor.
+    if seen.replaced.is_changed() || !seen.new_level.is_empty() {
+        *seen.shown_area = None;
         seen.carried.clear();
         seen.resume_duration.clear();
     }
@@ -641,13 +644,8 @@ pub(crate) fn plan_effects(
         let Some(effects) = holders.effects(object) else {
             continue;
         };
-        for effect in effects
-            .valid()
-            .filter(|effect| effect.duration_type != DURATION_INSTANT)
-        {
-            if let Some(row) = effect.shown_row() {
-                want(&mut starts, have, object, effect.id, Picture::held(row));
-            }
+        for (id, row) in effects.held_pictures() {
+            want(&mut starts, have, object, id, Picture::held(row));
         }
     }
     // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places

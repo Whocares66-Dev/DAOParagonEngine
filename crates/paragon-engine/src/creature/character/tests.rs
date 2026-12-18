@@ -184,6 +184,17 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
         assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
     }
 
+    // The same chest is irrelevant once he has taken it off. Failing to read it
+    // must not masquerade as a shapeshift and discard Alistair's morph.
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), CoreVec3::ZERO);
+    let stripped = world.add(ObjectType::Creature, UTC, UTC, area, CoreVec3::ZERO);
+    world.model_state_mut(stripped).unwrap().appearance = look.appearance;
+    let worn = crate::world::level::creature_spawn::creature_look(&install, &world, stripped).unwrap();
+    assert!(!look.head_morph.is_empty());
+    assert_eq!(worn.head_morph, look.head_morph);
+    assert!(worn.equipment.is_empty());
+
     std::fs::remove_file(&live_chest).unwrap();
     std::fs::create_dir(&live_chest).unwrap();
     let live = vec![LookItem::of_template(4, "live_525_chest")];
@@ -485,6 +496,31 @@ fn lelianas_song_default_player_assembles_leliana_head_morph() {
 
 /// Alistair's template, which starts him in his armour and sword.
 const ALISTAIR: &str = "gen00fl_alistair";
+
+/// An area is drawn from the save before its creature is restored. Its shield
+/// should show the same heraldry that SetItemHeraldry put on it before saving.
+#[test]
+fn a_saved_shield_keeps_its_heraldry_when_the_area_is_drawn() {
+    use paragon_formats::save::{SavedCreature, SavedItem};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut saved = SavedCreature {
+        equipment: Some(vec![SavedItem {
+            template: Some("gen_im_arm_shd_sml_wdn".into()),
+            position: Some([1.0, 0.0, 0.0]),
+            heraldry: Some(2),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(saved_look(&install, ALISTAIR, &saved).unwrap().equipment[0].heraldry, 2);
+    saved.equipment.as_mut().unwrap()[0].heraldry = Some(1);
+    saved.appearance.heraldry = Some(vec![255, 255, 255, 255, 2, 255, 255]);
+    let look = saved_look(&install, ALISTAIR, &saved).unwrap();
+    let parts = assemble_look(&install, &look, None).unwrap();
+    assert_eq!(parts.weapons[0].heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
+}
 
 /// A creature made has its template's items already (`CCCreature::ReadFields` 0x006C06F0, `LoadEquipItemList`
 /// 0x006BCC30), and its appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0). So one that holds

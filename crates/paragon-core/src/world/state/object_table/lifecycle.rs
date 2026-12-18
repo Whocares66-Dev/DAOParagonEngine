@@ -25,8 +25,10 @@ use bevy_ecs::entity::Entity;
 
 optional_parts! {
     RuntimeParts {
+        progress: SubActionProgress,
         pending_death: crate::world::state::death_effect::PendingDeath,
         last_move: crate::game::party::follow::LastMoveOrder,
+        steering: crate::ai::drive::steering::PlayerSteering,
     }
 }
 
@@ -41,7 +43,7 @@ type RequiredParts = (
     ModelState,
     Holdings,
     Standing,
-    (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
+    (Abilities, CreatureProperties, LoadedShots),
 );
 
 impl World {
@@ -97,12 +99,7 @@ impl World {
             ModelState::default(),
             Holdings::made(kind),
             Standing::default(),
-            (
-                Abilities::default(),
-                properties,
-                SubActionProgress::default(),
-                LoadedShots::default(),
-            ),
+            (Abilities::default(), properties, LoadedShots::default()),
         ));
         self.make_kind_part(id, kind);
         if kind.is_object() {

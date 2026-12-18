@@ -170,7 +170,7 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
         .insert(PLACEABLE_COLLISION);
     crate::game::party::selection::set_selection(&mut w, hero, false);
     w.set_moving(hero, true);
-    raise_placeable_collision_event(&mut w, p, hero);
+    raise_placeable_collision_event(&mut w, &DOORS, p, hero);
     assert_eq!(w.queue_len(), 1);
     let queued = w
         .take_last_queued(p, PLACEABLE_COLLISION)
@@ -212,7 +212,7 @@ fn placeable_events_keep_the_script_target_invalid() {
     raise_trap_triggered_event(&mut w, p, user, Vec3::ZERO);
     w.party_state_mut().selection.put(&[user]);
     w.set_moving(user, true);
-    raise_placeable_collision_event(&mut w, p, user);
+    raise_placeable_collision_event(&mut w, &DOORS, p, user);
     let queued: Vec<_> = w
         .take_due_for_test()
         .into_iter()

@@ -92,11 +92,10 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
     // received" alert.
     inventory::with_flags(game, CREATURE_TAKE, |game| {
         for item in items {
-            if inventory::move_into(game, item, receiver) {
+            if inventory::move_items_to(game, item, container, receiver) {
                 loot.moved.push(item);
             } else {
                 loot.failed = true;
-                inventory::move_items_to(game, item, container);
             }
         }
     });
@@ -141,11 +140,10 @@ fn take_one(game: &mut Game<'_>, to: u32, item: u32) -> Loot {
     if !inventory::possessor(game.world, to) {
         return loot;
     }
-    if inventory::move_into(game, item, to) {
+    if inventory::move_items_to(game, item, holder, to) {
         loot.moved.push(item);
     } else {
         loot.failed = true;
-        inventory::move_items_to(game, item, holder);
     }
     loot
 }

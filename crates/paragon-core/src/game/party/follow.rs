@@ -9,7 +9,7 @@
 //!   formation (0x00C0D240), or the one it has retargeted in place;
 //! - the slot is its place in the active party less one, the controlled creature skipped, the
 //!   non-party followers after the party; slot 11 and up doesn't follow;
-//! - the formation is turned by the leader's way while it moves, by its facing when it stands; the
+//! - the formation uses the leader's last movement direction, falling back to its facing before the first step. The
 //!   sides swap with the party's byte +0x450 (a steering turn past 90 degrees, a click behind);
 //! - it sets off past its personal space + the slot's length + 2 m from the leader's path's end
 //!   while it moves, + 2 m more from a standing leader; a spot within 1 m isn't issued;
@@ -81,13 +81,45 @@ pub struct LastOrder {
     pub point: Vec3,
 }
 
-/// How a creature moves, as the host's mover has it: where its path ends (the movement
-/// controller's +0x30), and its way, a unit vector in x and y (+0xAB0). Kept in
-/// `PartyData::motion` only while it walks a path; a creature not in it stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The leader's movement direction (+0xAB0) survives a stop or a turn in place.
+/// Only a moving leader has a destination for ShouldMove (0x00760A06).
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
-    pub destination: Vec3,
+    /// Reference for the formation distance, absent when standing.
+    pub destination: Option<Vec3>,
+    /// MovementPath +0x30, used by MoveToPoint even before the first waypoint is ready.
+    pub path_goal: Vec3,
     pub direction: Vec2,
+}
+
+impl Motion {
+    /// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation`
+    /// 0x00760810): it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves,
+    /// and the start distance is measured from the stored goal (`MovementPath` +0x30) only when the path has more than
+    /// one waypoint and the creature is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33).
+    /// WouldBeLocation reads the heading stored by FollowPath (0x00A64484) or Drive even after SetState(0)
+    /// (0x00A6383F) clears the drive. It uses the leader's facing when no such heading exists.
+    pub fn of<N>(walker: &crate::ai::movement::movement_controller::MovementController<N>, at: Vec3) -> Option<Self> {
+        use crate::ai::movement::Motion as State;
+        let direction = walker.move_dir;
+        let follows_path = !walker.driven && walker.path.len() > 1;
+        let path_goal = match &walker.search {
+            Some(search) => search.goal(),
+            // A complete route supplied directly by the host has no incremental search.
+            None if follows_path => walker.path[walker.path.len() - 1],
+            None => Vec3::ZERO,
+        };
+        let destination = match walker.motion {
+            State::Idle | State::Turning if direction == Vec2::ZERO && path_goal == Vec3::ZERO => return None,
+            State::Idle | State::Turning => None,
+            State::Moving | State::Stopping => Some(if follows_path { path_goal } else { at }),
+        };
+        Some(Self {
+            destination,
+            path_goal,
+            direction,
+        })
+    }
 }
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
@@ -124,6 +156,9 @@ pub(crate) const ARRIVAL: [(f32, f32); 11] = [
 /// How many slots follow.
 pub const SLOTS: usize = 11;
 
+/// The host projects a game position only when SetCatchUp needs it.
+pub type OnScreen<'a> = dyn FnMut(&crate::world::World, Vec3) -> bool + 'a;
+
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every
 /// 0.5 s while the party has another member or a non-party follower.
 ///
@@ -131,7 +166,7 @@ pub const SLOTS: usize = 11;
 /// the statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the
 /// creature's turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and
 /// the heartbeat.
-pub fn party_follow(game: &mut Game<'_>, seconds: f32) {
+pub fn party_follow(game: &mut Game<'_>, seconds: f32, on_screen: &mut OnScreen<'_>) {
     // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
     let leader = controlled(game.world.party_state());
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8,
@@ -151,7 +186,7 @@ pub fn party_follow(game: &mut Game<'_>, seconds: f32) {
     // or a gone creature still plans the follow, which then finds no one to move.
     let membership = &game.world.party_state().membership;
     if membership.active().len() > 1 || !membership.non_party().is_empty() {
-        follow_update(game);
+        follow_update(game, on_screen);
     }
     inventory_full(game);
 }

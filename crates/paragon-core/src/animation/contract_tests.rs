@@ -1115,6 +1115,9 @@ mod gog_events {
     }
 
     impl ClipEventBody for Body {
+        fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+            true
+        }
         fn show_node(&mut self, o: u32, name: &str, shown: bool) {
             self.calls
                 .push((o, if shown { "show" } else { "hide" }, name.to_owned()));
@@ -1122,9 +1125,6 @@ mod gog_events {
         fn set_head_node(&mut self, o: u32, name: &str, _: bool) -> bool {
             self.calls.push((o, "head", name.to_owned()));
             false
-        }
-        fn evade(&mut self, a: u32, _: u32) {
-            self.calls.push((a, "evade", String::new()));
         }
         fn movement_animation_hears(&mut self, e: &ClipEvent) {
             self.calls.push((e.owner, "movement", e.text.to_string()));

@@ -66,3 +66,15 @@ fn the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps() {
         "the party-wide set in another member's mirror"
     );
 }
+
+#[test]
+fn the_party_mirror_keeps_both_bars_when_the_table_lacks_mana() {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "member", "", OBJECT_INVALID, Vec3::ZERO);
+    w.set_property_rows(Rows::from([(HEALTH, row(Kind::Depletable, 0.0, 100.0, 0))]));
+    let bars = crate::world::properties::creature_attributes(&w, c)
+        .unwrap()
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    assert!(bars.contains(&HEALTH) && bars.contains(&MANA));
+}

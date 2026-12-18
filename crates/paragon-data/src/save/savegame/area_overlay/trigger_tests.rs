@@ -1,7 +1,8 @@
 use super::overlay_area;
 use super::placement_tests::file_area;
 use crate::save::area::Area;
-use glam::{Vec2, Vec3};
+use glam::Vec3;
+use paragon_core::math::Vec2;
 use paragon_core::world::area::{REVERB_REGION, SOUNDS_REGION};
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};

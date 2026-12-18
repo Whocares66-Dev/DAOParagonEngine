@@ -3,9 +3,6 @@
 use crate::game::combat;
 use crate::game::party::selection;
 use crate::world::World;
-use crate::world::state::object::place::Place;
-use crate::world::state::object::{Object, ObjectType};
-use crate::world::state::object_table::ObjectId;
 use std::ops::Bound::{Excluded, Unbounded};
 
 /// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
@@ -46,27 +43,20 @@ fn queue_perceived(world: &mut World, creature: u32, matches: impl Fn(&World, u3
     }
 }
 
-/// Two groups' hostility changed (SetGroupHostility 0x0064C060, then `AIMaster::RefreshPerceptionForGroupChange`
-/// 0x0064B750): each creature in the controlled creature's area of one group queues those it perceives of the other
-/// ([`queue_perceived_of_group`]). Creatures in other areas are not told, and none is where the controlled creature's
-/// area id names no area (`GetAreaById` 0x005D5960, the JZ at 0x0064B782). The area's creature list (+0x680) is walked
-/// as the world's creatures of that area: a visit writes only the visited creature's own pending list and cached
-/// IsHostile, which no other visit reads.
+/// `GroupHostility::RefreshPerceptionForGroupChange` (0x0064B750) walks the controlled area's mobile list
+/// (0x0064B785). A waiting creature already has a destination in Place, but has yet to enter this list.
+/// Only perception and hostility change during the walk, so indices stay valid.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
-    let area = world
-        .place(selection::controlled(world.party_state()))
-        .map(|o| o.area)
-        .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
-    let Some(area) = area else { return };
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
-    let mut creatures: Vec<_> = query
-        .iter(ecs)
-        .filter(|(_, object, place)| object.kind == ObjectType::Creature && place.area == area)
-        .map(|(id, _, _)| id.0)
-        .collect();
-    creatures.sort_unstable();
-    for id in creatures {
+    let controlled = selection::controlled(world.party_state());
+    let Some(area) = world.area(controlled) else { return };
+    if world.is_waiting(controlled) {
+        return;
+    }
+    for index in 0..world.mobile_objects(area).len() {
+        let id = world.mobile_objects(area)[index];
+        if world.creature(id).is_none() {
+            continue;
+        }
         let other = match group(world, id) {
             g if g == a => b,
             g if g == b => a,

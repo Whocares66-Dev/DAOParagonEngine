@@ -1,7 +1,11 @@
 //! Animation tree orders and the rows replayed after a tree change.
 
 use super::clips::PAUSE_ROW;
+use crate::game::combat::CreatureData;
 use crate::world::World;
+use crate::world::properties::TreeOrder;
+use crate::world::state::object_table::ObjectId;
+use bevy_ecs::change_detection::Mut;
 use std::collections::HashSet;
 
 /// Whether `SetCombatTrees` plays the current animation again after reordering (0x006A82DA): the name of the tree its
@@ -26,7 +30,7 @@ pub enum Tree {
 /// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2,
 /// the `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A
 /// mode's tree put on or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
-pub fn due_blend_tree_changes(c: &mut crate::game::combat::CreatureData) -> Vec<(String, i32)> {
+pub fn due_blend_tree_changes(c: &mut CreatureData) -> Vec<(String, i32)> {
     if c.blend_tree_changes.is_empty() {
         return Vec::new();
     }
@@ -49,9 +53,7 @@ pub fn lent_tree_replay(playing: Option<i32>, from_lent_tree: bool, loops: impl 
 /// and 1 (the clip then plays with the tree on) and at the back for kind 2 (the tree comes off when the clip is done);
 /// any other kind adds none. The order, and whether it is carried out as the command starts (else when its animation is
 /// done).
-pub fn animation_tree_order(
-    command: &crate::game::commands::CommandData,
-) -> Option<(crate::world::properties::TreeOrder, bool)> {
+pub fn animation_tree_order(command: &crate::game::commands::CommandData) -> Option<(TreeOrder, bool)> {
     if command.kind != crate::game::commands::PLAY_ANIMATION {
         return None;
     }
@@ -61,7 +63,7 @@ pub fn animation_tree_order(
         .contains(&kind)
         .then(|| {
             (
-                crate::world::properties::TreeOrder::Apply {
+                TreeOrder::Apply {
                     kind,
                     name: name.clone(),
                 },
@@ -74,57 +76,47 @@ pub fn animation_tree_order(
 /// 0)` 0x006B5B30 from `AddAbility` 0x0071EAC0 and `RemoveAbility` 0x0071EF00), taken in order for the host to apply.
 /// `ApplyAnimationTree` does nothing for an empty name (0x006B5B3E), so those are dropped here: every guitypes row of
 /// the install has an empty `BlendTree`, which makes an ability's order empty unless an add-in gives one.
-pub fn due_tree_orders(c: &mut crate::game::combat::CreatureData) -> Vec<crate::world::properties::TreeOrder> {
+pub fn due_tree_orders(c: &mut CreatureData) -> Vec<TreeOrder> {
     if c.tree_orders.is_empty() {
         return Vec::new();
     }
     let mut orders = std::mem::take(&mut c.tree_orders);
-    orders.retain(|t| !matches!(t, crate::world::properties::TreeOrder::Apply { name, .. } if name.is_empty()));
+    orders.retain(|t| !matches!(t, TreeOrder::Apply { name, .. } if name.is_empty()));
     orders
 }
 
 /// A creature with no figure has nothing to show and its blend tree changes are dropped: every object not in `drawn`.
 pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(
-        &crate::world::state::object_table::ObjectId,
-        &mut crate::game::combat::CreatureData,
-    )>();
-    // Each cleanup only changes that creature's queues and emits no events.
-    for (id, mut o) in query.iter_mut(ecs) {
+    let mut query = ecs.query::<(&ObjectId, &mut CreatureData)>();
+    trim_undrawn_trees(query.iter_mut(ecs), drawn);
+}
+
+/// A rebuilt figure supplies its own ability and wield trees. Keep the last draw or sheathe order
+/// so the new list has the right arrangement. Read before mutating to preserve Bevy change ticks.
+pub fn trim_undrawn_trees<'a>(
+    creatures: impl IntoIterator<Item = (&'a ObjectId, Mut<'a, CreatureData>)>,
+    drawn: &HashSet<u32>,
+) {
+    for (id, mut creature) in creatures {
         if drawn.contains(&id.0) {
             continue;
         }
-        // Inspect via `Deref` first so creatures with nothing to trim do not trigger `Changed<CreatureData>`.
-        let ro = &*o;
-        let has_blend_changes = !ro.blend_tree_changes.is_empty();
-        let needs_order_trim = !matches!(
-            ro.tree_orders.as_slice(),
-            [] | [crate::world::properties::TreeOrder::WeaponTrees { .. }]
-        );
-        if !has_blend_changes && !needs_order_trim {
+        if !creature.blend_tree_changes.is_empty() {
+            creature.blend_tree_changes.clear();
+        }
+        if matches!(creature.tree_orders.as_slice(), [] | [TreeOrder::WeaponTrees { .. }]) {
             continue;
         }
-        if has_blend_changes {
-            o.blend_tree_changes.clear();
-        }
-        if needs_order_trim {
-            // What a figure made later is built by, its ability trees and wield trees included
-            // ([`crate::animation::trees::built_trees`]), is not kept: but the last move of the trees at a draw or a
-            // sheathe is, as the arrangement the list is left in.
-            let last = o
-                .tree_orders
-                .iter()
-                .rposition(|t| matches!(t, crate::world::properties::TreeOrder::WeaponTrees { .. }));
-            match last {
-                Some(at) => {
-                    if at != 0 {
-                        o.tree_orders.swap(0, at);
-                    }
-                    o.tree_orders.truncate(1);
-                }
-                None => o.tree_orders.clear(),
-            }
+        let last = creature
+            .tree_orders
+            .iter()
+            .rposition(|order| matches!(order, TreeOrder::WeaponTrees { .. }));
+        if let Some(at) = last {
+            creature.tree_orders.swap(0, at);
+            creature.tree_orders.truncate(1);
+        } else {
+            creature.tree_orders.clear();
         }
     }
 }

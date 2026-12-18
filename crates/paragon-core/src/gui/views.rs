@@ -29,7 +29,7 @@ pub use movies::{
 };
 pub use party::{
     COMMANDS_TABLE, CommandDisplayStrings, EffectIcon, FAILED_RACE_NAME, Member, RACES_TABLE, command_strings,
-    effect_icons, race_name, refresh_command_display_strings,
+    race_name, refresh_command_display_strings, refresh_effect_icons,
 };
 pub use saves::{
     BACKGROUND_NAMES_TABLE, CLASS_NAME_HASH, CLASSES_TABLE, GENDER_NAME_HASH, GENDERS_TABLE, HeroEntry, PartyHero,

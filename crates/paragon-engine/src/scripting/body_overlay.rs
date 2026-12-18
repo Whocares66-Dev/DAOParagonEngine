@@ -17,7 +17,7 @@
 //!   column 0x3FC13DE1.
 //! - **The clip**: the node `AnimWeightRequests`' constructor gives the animation, id 99 (0x007F4CE0, called with 0x63
 //!   at 0x00A60CE5), an override clip, so it goes on at its weight as the flinch and the equip overlays do
-//!   (`set_override`). It is made at the first apply, whatever its weight (`Apply` 0x007F4A50).
+//!   (`apply_override`). It is made at the first apply, whatever its weight (`Apply` 0x007F4A50).
 //!
 //! An equip of an item with EquippableSlots bit 0x10 asks slot 0 again at 0.05 whether or not the weights changed
 //! (`ApplyWieldModelTrees` 0x006B78D0, core's `wield_overlay_ask`); the rest of the asks are the per-frame change's.
@@ -28,7 +28,9 @@
 use super::install_data::InstallData;
 use super::objects::Draws;
 use super::performer::{Performer, clips::RowAssets};
-use crate::creature::clipset::ClipSet;
+use crate::creature::anim::ClipKinds;
+use crate::creature::clipset::{ClipSet, apply_override};
+use crate::creature::pose_gate::DormantAnimation;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_overlay::weights;
@@ -156,13 +158,25 @@ pub(super) fn overlay(
 /// weighed at what it comes to.
 pub(super) fn step_weight(
     step: Res<Time<crate::frame::Animation>>,
-    mut creatures: Query<(&mut BodyOverlay, &mut ClipSet)>,
+    plain: Local<ClipKinds>,
+    mut creatures: Query<
+        (
+            &mut BodyOverlay,
+            Option<&Performer>,
+            Option<&mut AnimationPlayer>,
+            Has<DormantAnimation>,
+        ),
+        With<ClipSet>,
+    >,
 ) {
     let dt = step.delta_secs();
-    for (mut overlay, mut set) in &mut creatures {
-        if let Some(node) = overlay.node {
-            let weight = overlay.asks.step(dt);
-            set.set_override(node, weight);
+    for (mut overlay, performer, player, dormant) in &mut creatures {
+        let Some(node) = overlay.node else { continue };
+        // The request keeps its own clock while the player sleeps. Only its current weight
+        // matters when the player wakes, after the clip set has applied its other weights.
+        let weight = overlay.asks.step(dt);
+        if !dormant && let Some(player) = player {
+            apply_override(player, performer.map_or(&*plain, |p| &p.kinds), node, weight);
         }
     }
 }
@@ -177,4 +191,60 @@ fn performer_has_its_overlay_before_deferred_despawn() {
     world.commands().entity(id).despawn();
     world.flush();
     assert!(world.get_entity(id).is_err());
+}
+
+#[test]
+fn waking_a_dormant_body_does_not_replay_stale_overlay_weights() {
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Time<crate::frame::Animation>>()
+        .add_systems(PostUpdate, (crate::creature::clipset::advance, step_weight).chain());
+    let node = AnimationNodeIndex::new(1);
+    let mut overlay = BodyOverlay::default();
+    let Step::Make { blend, .. } = overlay.asks.ask(0.0, 0.2, false, false) else {
+        panic!("the first overlay request must make a clip");
+    };
+    overlay.clip_made(Some(node), blend);
+    assert_eq!(overlay.asks.weight(), 0.2);
+    let mut player = AnimationPlayer::default();
+    player.play(node).repeat().set_weight(0.0);
+    let id = app
+        .world_mut()
+        .spawn((overlay, ClipSet::default(), player, DormantAnimation))
+        .id();
+    let set_tick = app.world().entity(id).get_ref::<ClipSet>().unwrap().last_changed();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    // Combat dropped the request while the player slept. Replaying the stale 0.2 values
+    // would dirty the player even though its current and requested weights are both zero.
+    let before = app
+        .world()
+        .entity(id)
+        .get_ref::<AnimationPlayer>()
+        .unwrap()
+        .last_changed();
+    let mut body = app.world_mut().entity_mut(id);
+    body.get_mut::<BodyOverlay>().unwrap().asks.ask(0.0, 0.0, true, false);
+    body.remove::<DormantAnimation>();
+    app.update();
+
+    let player = app.world().entity(id).get_ref::<AnimationPlayer>().unwrap();
+    assert_eq!(player.animation(node).unwrap().weight(), 0.0);
+    assert_eq!(player.last_changed(), before);
+
+    // A live request still applies without writing to the clip set.
+    app.world_mut()
+        .get_mut::<BodyOverlay>(id)
+        .unwrap()
+        .asks
+        .ask(0.0, 0.2, false, false);
+    app.update();
+    let body = app.world().entity(id);
+    assert_eq!(
+        body.get::<AnimationPlayer>().unwrap().animation(node).unwrap().weight(),
+        0.2
+    );
+    assert_eq!(body.get_ref::<ClipSet>().unwrap().last_changed(), set_tick);
 }

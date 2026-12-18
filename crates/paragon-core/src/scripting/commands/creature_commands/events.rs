@@ -2,8 +2,7 @@
 //! RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
-use crate::game::commands::script_commands;
-use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name};
+use crate::game::commands::script_commands::{self, LISTENABLE_TYPES_END};
 use crate::game::data_arrays::put;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -120,11 +119,12 @@ impl Functions<'_> {
             });
             m.push(v);
         } else {
-            // GetEventResource (0x00659090, the event's `CScriptEvent::GetResource` 0x0069C0F0): a name that is not a
-            // resource's name (1 to 32
-            // characters of letters, digits, `_-() .`, with an extension of up to 3 after
-            // a `.` not first) reads back empty.
-            let name = e.resources.get(i).filter(|r| resource_name(r));
+            // GetEventResource (0x00659090) validates CScriptEvent::GetResource (0x0069C0F0)
+            // with the same resource name check as directory indexing (0x004C55F0).
+            let name = e
+                .resources
+                .get(i)
+                .filter(|r| paragon_formats::resources::is_valid_resource_name(r));
             m.push(Value::Resource(name.map_or("", String::as_str).into()));
         }
         Ok(())
@@ -173,10 +173,8 @@ impl Functions<'_> {
         // 0x00658BEA); the party, a world map or a pin keeps nothing (`ObjectType::has_script_state`).
         let object = m.pop_object()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x00658B16
-        let stem = script.split('.').next().unwrap_or_default().to_owned();
         if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            o.script = stem;
-            o.script_set = true; // 0x00658BC3
+            o.set_event_script(script.split('.').next().unwrap_or_default());
         }
         Ok(())
     }

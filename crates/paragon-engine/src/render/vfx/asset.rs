@@ -6,7 +6,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
-use paragon_core::rendering::emitter::{decal_file, model_for_size, tag};
+use paragon_core::rendering::emitter::{model_for_size, tag};
 use paragon_core::rendering::visual_effect::phases::PLAYED;
 use std::sync::{Arc, OnceLock};
 
@@ -20,8 +20,6 @@ pub struct EffectAsset {
     /// Its row's Tint, on its nodes with UseVariationTint (0x00546700).
     pub(crate) tint: Option<Vec4>,
     pub(crate) effect: Effect,
-    /// By item: an emitter's blueprint as core's simulation reads it, made from the model's once here.
-    pub(crate) emitters: Vec<Option<paragon_core::rendering::emitter::blueprint::Emitter>>,
     pub(crate) phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     pub(crate) materials: Vec<Option<VfxMaterial>>,
@@ -29,18 +27,14 @@ pub struct EffectAsset {
     pub(crate) splat_materials: Vec<Option<Handle<DaoVfx>>>,
     /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
     pub(crate) meshes: Vec<EffectMesh>,
-    pub(crate) remote_decal_file: OnceLock<String>,
+    /// Resolve once per asset so area teardown and campaign reload also release the decal.
+    pub(crate) remote_decal: OnceLock<Handle<Image>>,
 }
 
 impl EffectAsset {
     /// Item `item`'s emitter blueprint, where it is an emitter.
     pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::rendering::emitter::blueprint::Emitter> {
-        self.emitters.get(item).and_then(Option::as_ref)
-    }
-
-    pub(crate) fn remote_decal_file(&self) -> &str {
-        self.remote_decal_file
-            .get_or_init(|| decal_file(&self.effect.remote_decal))
+        self.effect.items.get(item)?.emitter.as_ref()
     }
 }
 
@@ -282,7 +276,7 @@ impl EffectLibrary {
         let mut file = String::new();
         let crust = row.crust;
         let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
-        let effect = paragon_core::rendering::model_node::create_model_node(model, |name| {
+        let mut effect = paragon_core::rendering::model_node::create_model_node(model, |name| {
             // Only a crust row's model is a crust object (`AnimBaseVFX::LoadModel`'s test at 0x00A67884): each attempt
             // asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is that
             // name with the extension added back (`LoadObjectBlueprint` 0x0057A6F0). Any other row's model is read by
@@ -316,34 +310,32 @@ impl EffectLibrary {
             &row.tint,
         )
         .map(Vec4::from_array); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
-        let mut emitters = crate::render::vfx::emitter::blueprints(&effect);
-        // The emitter blueprint's post-load (0x00561E30) prepares each age map (`PrepareAgeMap` 0x00560620).
-        for emitter in emitters.iter_mut().flatten() {
+        // FinishLoading (0x00561E30) prepares the model's age map once, before instancing.
+        for emitter in effect.items.iter_mut().filter_map(|item| item.emitter.as_mut()) {
             paragon_core::rendering::emitter::fill::prepare_age_map(&mut emitter.age_map);
         }
         let materials = effect
             .items
             .iter()
-            .zip(&emitters)
-            .map(|(item, blueprint)| {
+            .map(|item| {
                 let emitter = item.emitter.as_ref()?;
-                let blueprint = blueprint.as_ref()?;
-                let mesh = blueprint.node_kind() == paragon_core::rendering::emitter::blueprint::NodeKind::Mesh;
+                let mesh = emitter.node_kind() == paragon_core::rendering::emitter::blueprint::NodeKind::Mesh;
                 self.material(
                     install,
                     definitions,
                     assets,
                     emitter,
                     mesh,
-                    blueprint.contact_sheet(),
+                    emitter.contact_sheet(),
                     tint,
                 )
             })
             .collect();
-        let splat_materials = emitters
+        let splat_materials = effect
+            .items
             .iter()
-            .map(|blueprint| {
-                let emitter = blueprint.as_ref().filter(|e| e.is_physics_emitter)?;
+            .map(|item| {
+                let emitter = item.emitter.as_ref().filter(|e| e.is_physics_emitter)?;
                 let splat = emitter.made_splat()?;
                 // A contact sheet's from the splat's flipbook, where it has a type; else its material's own.
                 let sheet = splat
@@ -372,13 +364,12 @@ impl EffectLibrary {
         Ok(EffectAsset {
             row,
             tint,
-            emitters,
             effect,
             phases,
             materials,
             splat_materials,
             meshes,
-            remote_decal_file: OnceLock::new(),
+            remote_decal: OnceLock::new(),
         })
     }
 }

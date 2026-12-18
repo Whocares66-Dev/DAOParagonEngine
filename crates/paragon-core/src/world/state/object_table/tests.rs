@@ -252,11 +252,13 @@ fn rekeyed_hero_receives_clip_events_in_client_pass() {
     #[derive(Default)]
     struct SeenBlend(Vec<(u32, String)>);
     impl ClipEventBody for SeenBlend {
+        fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+            true
+        }
         fn show_node(&mut self, _: u32, _: &str, _: bool) {}
         fn set_head_node(&mut self, _: u32, _: &str, _: bool) -> bool {
             false
         }
-        fn evade(&mut self, _: u32, _: u32) {}
         fn movement_animation_hears(&mut self, _: &ClipEvent) {}
         fn blend_start(&mut self, object: u32, clip: &str) {
             self.0.push((object, clip.to_owned()));
@@ -307,7 +309,7 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
         approval: 25,
         description: None,
     });
-    w.party_state_mut().on_screen.insert(old_hero);
+    w.creature_data_mut(old_hero).catch_up = 1.5;
     w.party_state_mut().money_changed.insert(old_hero);
     w.party_state_mut().stored_items.insert(
         999,
@@ -322,7 +324,7 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
     assert!(w.scene_creatures().of(OBJECT_INVALID).contains(&saved_hero));
     assert!(!w.scene_creatures().of(OBJECT_INVALID).contains(&old_hero));
     assert_eq!(w.party_state().approval[0].follower, saved_hero);
-    assert!(w.party_state().on_screen.contains(&saved_hero));
+    assert_eq!(w.creature_data(saved_hero).catch_up, 1.5);
     assert!(w.party_state().money_changed.contains(&saved_hero));
     assert_eq!(w.party_state().stored_items[&999].owner, saved_hero);
 

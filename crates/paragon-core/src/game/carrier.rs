@@ -28,9 +28,6 @@ pub trait CarrierHost {
     fn orientation(&self) -> Vec3;
     /// The length of an animation row's clip, where the creature has one loaded.
     fn clip(&self, row: i32) -> Option<f32>;
-    /// The events of a cast or shot clip's row: its ability impact (7), its projectile's load (9) and launch (10),
-    /// seconds in.
-    fn cast_events(&self, row: i32) -> [Option<f32>; 3];
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
     /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
     /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
@@ -130,8 +127,6 @@ pub(crate) mod recorded {
         pub played: Vec<i32>,
         /// The rows played, with their speeds.
         pub speeds: Vec<(i32, f32)>,
-        /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
-        pub handed_back: Option<Option<(f32, i32)>>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
@@ -162,11 +157,8 @@ pub(crate) mod recorded {
     }
 
     impl crate::game::swing::carry_out::AttackHost for Recorded {
-        fn built_dual_wield(&self) -> bool {
+        fn stamps_soft(&self) -> bool {
             false
-        }
-        fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
-            self.clips.get(&row).copied().unwrap_or(0.0)
         }
     }
 
@@ -176,18 +168,6 @@ pub(crate) mod recorded {
         }
         fn drop_walk(&mut self) {
             self.asked.push("drop_walk");
-        }
-        fn hand_back(&mut self, until: Option<(f32, i32)>) {
-            self.asked.push("hand_back");
-            self.handed_back = Some(until);
-        }
-        fn own_cast_timing(
-            &self,
-            _world: &World,
-            _object: u32,
-            _row: i32,
-        ) -> Option<crate::game::cast::use_ability::OwnCast> {
-            None
         }
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
             crate::game::cast::cast_command_seconds(self.step_ms)
@@ -215,9 +195,6 @@ pub(crate) mod recorded {
         }
         fn clip(&self, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
-        }
-        fn cast_events(&self, _row: i32) -> [Option<f32>; 3] {
-            [None; 3]
         }
         fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {
             // The plays made before it are heard first, so the order asked is the order made.

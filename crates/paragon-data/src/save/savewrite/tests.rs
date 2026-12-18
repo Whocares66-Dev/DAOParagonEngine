@@ -88,6 +88,273 @@ fn over_blank(save: &Save) -> (Vec<u8>, Save) {
     (bytes, back)
 }
 
+/// Fort Drakon strips the hero before the escape. After a reload and a weapon switch,
+/// armour still belongs on the hero and the two matching quivers must stay separate.
+#[test]
+fn fort_drakon_reclaims_armour_and_both_quivers_after_a_reload_and_switch() {
+    use crate::save::savegame::{saved_objects::apply_placeable, world_restore::restore_party_settings};
+    use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, through_das, with_install_data};
+    use paragon_core::game::items::saved::{Holding, SavedItem, restore_item};
+    use paragon_core::game::items::{SLOT_MAIN, SLOT_RANGEDAMMO, switch_weapon_set};
+    use paragon_core::scripting::commands::Functions;
+    use paragon_core::scripting::commands::names::{RESTORE_FOLLOWER_INVENTORY, STORE_FOLLOWER_INVENTORY};
+    use paragon_core::scripting::machine::{Host, Machine};
+    use paragon_core::scripting::value::Value;
+    use paragon_core::world::state::object::ObjectType;
+
+    const BOOTS: i32 = 6;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let scene = || {
+        let (mut world, area) = party_area();
+        let name = "den400ip_player_chest";
+        let chest = world.add(ObjectType::Placeable, name, name, area, Default::default());
+        (world, chest)
+    };
+    let (mut world, chest) = scene();
+    let hero = world.hero();
+    let command = |f: &mut Functions<'_>, id| {
+        let mut m = Machine::default();
+        m.caller = hero;
+        m.push(Value::Object(chest));
+        m.push(Value::Object(hero));
+        f.call(&mut m, id, 2).unwrap();
+    };
+    let (boots, loadouts) = with_install_data(&mut world, &install, |f| {
+        let mut wear = |resref: &str, slot, set, stack| {
+            let item = SavedItem {
+                resref: resref.into(),
+                stack,
+                ..Default::default()
+            };
+            restore_item(&mut f.game, hero, &item, Holding::Slot { slot, set }).unwrap()
+        };
+        let boots = wear("gen_im_arm_bot_lgt_ltr", BOOTS, 0, 1);
+        let loadouts = [(0, 40), (1, 50)].map(|(set, count)| {
+            let bow = wear("gen_im_wep_rng_sbw_sbw", SLOT_MAIN, set, 1);
+            let arrows = wear("gen_im_wep_rng_amm_far", SLOT_RANGEDAMMO, set, count);
+            (bow, arrows, count)
+        });
+        command(f, STORE_FOLLOWER_INVENTORY);
+        (boots, loadouts)
+    });
+    let save = through_das(&captured(&world));
+    let record = &area_in(&save, PARTY_AREA).placeables[0];
+    assert_eq!(record.items.len(), 5);
+    let (mut loaded, id) = scene();
+    assert_eq!((loaded.hero(), id), (hero, chest));
+    restore_party_settings(&mut loaded, save.party.as_ref().unwrap());
+    with_install_data(&mut loaded, &install, |f| {
+        apply_placeable(f, chest, record, None);
+        assert_eq!(f.game.world.backpack(chest).len(), 5);
+        switch_weapon_set(&mut f.game, hero, 1);
+        command(f, RESTORE_FOLLOWER_INVENTORY);
+    });
+    let worn = loaded.holdings(hero).unwrap();
+    let [(bow, arrows, _), (spare, quiver, _)] = loadouts;
+    assert_eq!(worn.equipped[&SLOT_MAIN], bow);
+    assert_eq!(worn.equipped[&SLOT_RANGEDAMMO], arrows);
+    assert_eq!(worn.equipped[&BOOTS], boots);
+    assert_eq!(loaded.item(boots).unwrap().owner, hero);
+    assert_eq!(worn.weapon_sets[&(0, SLOT_MAIN)], spare);
+    assert_eq!(worn.weapon_sets[&(0, SLOT_RANGEDAMMO)], quiver);
+    assert!(loaded.backpack(chest).is_empty());
+    for (_, item, count) in loadouts {
+        assert_eq!(loaded.item(item).unwrap().stack, count);
+    }
+    assert!(loaded.party_state().stored_items.is_empty());
+}
+
+/// The sword and rune are drops from urn210cr_lieutenant_3 and pre440cr_ogre.
+/// Bodahn must pay the same for the enchanted sword after saving and loading.
+#[test]
+fn bodahn_pays_for_the_socketed_rune_after_a_das_round_trip() {
+    use crate::save::savegame::world_restore::restore_inventory;
+    use crate::save::test_support::{captured, party_area, through_das, with_install_data};
+    use paragon_core::game::items::{inventory::create_items, runes};
+    use paragon_core::game::store::{Store, pays, trade};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "store_camp_bodahn";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let stock = crate::templates::store_template(&install, SHOP).unwrap();
+    let scene = || {
+        let (mut w, area) = party_area();
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+        *w.store_mut(shop).unwrap() = Store::from_fields(&stock.fields);
+        (w, shop)
+    };
+    let (mut world, shop) = scene();
+    let hero = world.hero();
+    let (sword, rune_value, quote) = with_install_data(&mut world, &install, |f| {
+        let game = &mut f.game;
+        let sword = create_items(game, "gen_im_wep_mel_lsw_arw", hero, 1, "", true);
+        let rune = create_items(game, "gen_im_upg_run_jny_chr", hero, 1, "", true);
+        let plain = pays(game.world, shop, sword, 1);
+        assert!(runes::attach_rune(game, sword, rune, 0));
+        let quote = pays(game.world, shop, sword, 1);
+        let rune_value = game.world.item(rune).unwrap().value;
+        assert!(quote > plain);
+        assert_eq!(quote - plain, rune_value / 4, "Bodahn pays 25%");
+        assert!(runes::detach_rune(game, sword, 0));
+        assert_eq!(pays(game.world, shop, sword, 1), plain);
+        assert!(runes::attach_rune(game, sword, rune, 0));
+        assert_eq!(pays(game.world, shop, sword, 1), quote);
+        (sword, rune_value, quote)
+    });
+    let save = through_das(&captured(&world));
+    let sell = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
+        let game = &mut f.game;
+        let rune = game.world.item(sword).unwrap().runes[0];
+        assert_eq!(game.world.item(rune).unwrap().value, rune_value);
+        let money = game.world.money(hero);
+        assert_eq!(trade::sell(game, shop, hero, sword, 1).refused, None);
+        game.world.money(hero) - money
+    };
+    let before = with_install_data(&mut world, &install, sell);
+    assert_eq!(before, quote);
+    let (mut loaded, _) = scene();
+    let party = loaded.party();
+    let after = with_install_data(&mut loaded, &install, |f| {
+        restore_inventory(f, party, save.party.as_ref().unwrap());
+        sell(f)
+    });
+    assert_eq!(after, before, "a reload changed the sale proceeds");
+}
+
+/// Exercise the installed merchant's full stock, including infinite supplies and
+/// the merges on CloseStoreMessage (0x007EC8B0), through a published save slot.
+#[test]
+fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
+    use crate::save::savegame::{SavedObject, saved_objects, world_restore};
+    use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, with_install_data};
+    use paragon_core::game::items::inventory::create_items;
+    use paragon_core::game::store::{load, trade, visit};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "store_camp_bodahn";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let template = crate::templates::store_template(&install, SHOP).expect("Bodahn's stock");
+    let (mut world, area) = party_area();
+    world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+    let merchant = world.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+    let hero = world.hero();
+    with_install_data(&mut world, &install, |f| {
+        let game = &mut f.game;
+        assert!(load::load(
+            game,
+            merchant,
+            Some(&template),
+            load::Source::Area(&Default::default())
+        ));
+        assert!(game.world.backpack(merchant).len() > 30);
+        assert!(visit::open(game.world, merchant));
+        let mut sell = |name: &str, count, sold| {
+            let id = create_items(game, name, hero, count, "", true);
+            let sale = trade::sell(game, merchant, hero, id, sold);
+            assert_eq!((sale.count, sale.refused), (sold, None), "{name}");
+        };
+        for n in 6..=19 {
+            sell(&format!("gen_im_acc_amu_am{n}"), 1, 1);
+        }
+        for name in install
+            .names()
+            .filter(|s| s.starts_with("gen_im_cft_reg_") && s.ends_with(".uti"))
+        {
+            sell(name.trim_end_matches(".uti"), 17, 11);
+        }
+        for rank in 1..=4 {
+            sell(&format!("gen_im_qck_health_{rank}01"), 20, 13);
+        }
+        for i in 0..260 {
+            let item = create_items(game, "gen_im_acc_amu_am6", hero, 1, &format!("sale_{i}"), true);
+            let sale = trade::sell(game, merchant, hero, item, 1);
+            assert_eq!((sale.count, sale.refused), (1, None));
+        }
+        visit::close(game);
+    });
+
+    let dir = scratch("bodahn");
+    let mut previous = None;
+    for slot in ["Slot_1", "Slot_2"] {
+        if previous.is_some() {
+            // Change a large stock between saves. The second write must match the
+            // old records by ID even when items move or share a template.
+            with_install_data(&mut world, &install, |f| {
+                let game = &mut f.game;
+                assert!(visit::open(game.world, merchant));
+                let stack = game
+                    .world
+                    .party_backpack()
+                    .into_iter()
+                    .find(|&id| game.world.item(id).is_some_and(|item| item.stack > 2))
+                    .unwrap();
+                assert_eq!(trade::sell(game, merchant, hero, stack, 2).count, 2);
+                visit::close(game);
+            });
+        }
+        let before = captured(&world);
+        assert!(world.party_backpack().len() > 15);
+        let target = Target {
+            characters: Some(&dir),
+            base_bytes: previous.as_deref(),
+            hero_folder: Some("Hero"),
+            ..Target::default()
+        };
+        let made = write_slot(
+            before.clone(),
+            None,
+            Some(slot),
+            "Bulk sale",
+            &|_| false,
+            Meta::default(),
+            &target,
+        )
+        .unwrap();
+        let bytes = std::fs::read(made.das).unwrap();
+        let save = crate::savegame::parse(&bytes).unwrap();
+        previous = Some(bytes);
+        let (mut loaded, area) = party_area();
+        loaded.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+        let party = loaded.party();
+        let shop = loaded.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+        assert_eq!((shop, loaded.hero()), (merchant, hero));
+        let record = SavedObject::Store(Box::new(area_in(&save, PARTY_AREA).stores[0].clone()));
+        with_install_data(&mut loaded, &install, |f| {
+            world_restore::restore_inventory(f, party, save.party.as_ref().unwrap());
+            saved_objects::apply_saved(f, shop, &record, None);
+        });
+        let after = captured(&loaded);
+        let (a, b) = (before.party.as_ref().unwrap(), after.party.as_ref().unwrap());
+        assert_eq!(a.money, b.money);
+        assert_eq!(a.backpack, b.backpack);
+        assert_eq!(a.plot_items, b.plot_items);
+        let (a, b) = (
+            &area_in(&before, PARTY_AREA).stores[0],
+            &area_in(&after, PARTY_AREA).stores[0],
+        );
+        assert_eq!(a.gold, b.gold);
+        assert_eq!(a.items.len(), b.items.len());
+        for (expected, actual) in a.items.iter().zip(&b.items) {
+            assert_eq!(expected, actual, "merchant item {:?}", expected.template);
+        }
+        assert_eq!(
+            b.items
+                .iter()
+                .filter(|i| i.tag.as_deref().is_some_and(|t| t.starts_with("sale_")))
+                .count(),
+            260
+        );
+        world = loaded;
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it
 /// was, a replacing one swaps it, and no staging folder is left either way.
 #[test]

@@ -178,41 +178,54 @@ pub(super) enum PortraitState {
     Creature {
         appearance: i32,
         gender: i32,
-        worn: Vec<(i32, u32)>,
+        worn: Vec<(i32, u32, Option<i32>)>,
     },
 }
 
 impl PortraitState {
-    fn for_creature(model: Option<&ModelState>, creature: Option<&CreatureData>, holdings: Option<&Holdings>) -> Self {
-        let mut worn: Vec<(i32, u32)> = holdings.map_or_default(|h| {
-            h.equipped
-                .iter()
-                .filter(|&(&slot, _)| !is_clone_bare_inventory_slot(slot))
-                .map(|(&slot, &item)| (slot, item))
-                .collect()
-        });
-        worn.sort_unstable();
-        Self::Creature {
-            appearance: model.map_or(0, |m| m.appearance),
-            gender: paragon_core::world::creature::appearance::gender(creature),
-            worn,
+    /// Only allocate a snapshot when the ordered equipment or the sitter changes.
+    fn for_creature(
+        model: Option<&ModelState>,
+        creature: Option<&CreatureData>,
+        holdings: Option<&Holdings>,
+        material: impl Fn(u32) -> Option<i32>,
+        previous: Option<&Self>,
+    ) -> Option<Self> {
+        let appearance = model.map_or(0, |m| m.appearance);
+        let gender = paragon_core::world::creature::appearance::gender(creature);
+        let worn = holdings
+            .into_iter()
+            .flat_map(|h| &h.equipped)
+            .filter(|&(&slot, _)| !is_clone_bare_inventory_slot(slot))
+            .map(|(&slot, &item)| (slot, item, material(item)));
+        if let Some(Self::Creature {
+            appearance: old_appearance,
+            gender: old_gender,
+            worn: old_worn,
+        }) = previous
+            && *old_appearance == appearance
+            && *old_gender == gender
+            && worn.clone().eq(old_worn.iter().copied())
+        {
+            return None;
         }
+        Some(Self::Creature {
+            appearance,
+            gender,
+            worn: worn.collect(),
+        })
     }
-}
-
-/// Whether a subject's portrait-visible state changed enough to re-render its portrait.
-fn should_rerender_portrait(before: &PortraitState, now: &PortraitState) -> bool {
-    before != now
 }
 
 /// The party's members that have no portrait yet are asked for, in the party's order.
 pub(super) fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
     install: Res<Install>,
-    (table, subject_data, model_states): (
+    (table, subject_data, model_states, items): (
         Res<Objects>,
         Query<(&Object, Option<&CreatureData>, Option<&ModelState>, Option<&Holdings>)>,
         Query<&ModelState>,
+        Query<&ItemData>,
     ),
     mut renders: MessageReader<PortraitRender>,
     mut studio: ResMut<Studio>,
@@ -292,11 +305,7 @@ pub(super) fn ask(
         .iter()
         .filter_map(|(e, d)| {
             let (object, creature, model, holdings) = subject_data.get(d.0).ok()?;
-            Some((
-                e,
-                object.id,
-                Some(PortraitState::for_creature(model, creature, holdings)),
-            ))
+            Some((e, object.id, Some((model, creature, holdings))))
         })
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL, None)));
     for (entity, object, creature_state) in subjects {
@@ -320,9 +329,19 @@ pub(super) fn ask(
         if model.is_none() && count == 0 {
             continue;
         }
-        let now = creature_state.unwrap_or(PortraitState::Paperdoll(entity, model, count));
-        if let Some(before) = figures.insert(object, now.clone())
-            && should_rerender_portrait(&before, &now)
+        let previous = figures.get(&object);
+        let now = match creature_state {
+            Some((model, creature, holdings)) => PortraitState::for_creature(
+                model,
+                creature,
+                holdings,
+                |id| Some(items.get(table.entity(id)?).ok()?.material),
+                previous,
+            ),
+            None => Some(PortraitState::Paperdoll(entity, model, count)).filter(|now| previous != Some(now)),
+        };
+        if let Some(now) = now
+            && figures.insert(object, now).is_some()
         {
             studio.asked.remove(&object);
         }
@@ -894,46 +913,37 @@ mod tests {
         holdings.equipped.insert(0, 100); // main hand sword
         holdings.equipped.insert(1, 101); // off hand shield
         holdings.equipped.insert(4, 200); // chest armor
-        let initial = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
+        let state =
+            |model: &ModelState, creature: &CreatureData, holdings: &Holdings, before: Option<&PortraitState>| {
+                PortraitState::for_creature(Some(model), Some(creature), Some(holdings), |_| None, before)
+            };
+        let initial = state(&model, &creature, &holdings, None).unwrap();
+        assert!(state(&model, &creature, &holdings, Some(&initial)).is_none());
 
-        // Weapon swap (bow + arrows replacing sword + shield) and helmet equip keep portrait state identical.
         holdings.equipped.insert(0, 102);
         holdings.equipped.remove(&1);
         holdings.equipped.insert(2, 103); // ammo
         holdings.equipped.insert(5, 104); // helmet
-        let after_weapon_swap = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
-        assert!(!should_rerender_portrait(&initial, &after_weapon_swap));
-
-        // Temporary cutscene `cut_worn` helmet toggle keeps portrait state identical.
+        assert!(state(&model, &creature, &holdings, Some(&initial)).is_none());
         creature.cut_worn = Some(0x37);
-        let in_dialog = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
-        assert!(!should_rerender_portrait(&after_weapon_swap, &in_dialog));
+        assert!(state(&model, &creature, &holdings, Some(&initial)).is_none());
 
-        // Equipping new chest armor or changing appearance (shapeshift) invalidates the portrait.
         holdings.equipped.insert(4, 201);
-        let new_armor = PortraitState::for_creature(Some(&model), Some(&creature), Some(&holdings));
-        assert!(should_rerender_portrait(&in_dialog, &new_armor));
-
+        let new_armor = state(&model, &creature, &holdings, Some(&initial)).unwrap();
         let shifted_model = ModelState {
             appearance: 60,
             ..Default::default()
         };
-        let shifted = PortraitState::for_creature(Some(&shifted_model), Some(&creature), Some(&holdings));
-        assert!(should_rerender_portrait(&new_armor, &shifted));
+        assert!(state(&shifted_model, &creature, &holdings, Some(&new_armor)).is_some());
 
         // Chargen paperdoll still invalidates when its rendered figure meshes rebuild.
         let mut world = World::new();
         let paper = world.spawn_empty().id();
         let m1 = world.spawn_empty().id();
         let m2 = world.spawn_empty().id();
-        assert!(!should_rerender_portrait(
-            &PortraitState::Paperdoll(paper, Some(m1), 0),
-            &PortraitState::Paperdoll(paper, Some(m1), 0),
-        ));
-        assert!(should_rerender_portrait(
-            &PortraitState::Paperdoll(paper, Some(m1), 0),
-            &PortraitState::Paperdoll(paper, Some(m2), 0),
-        ));
+        let first = PortraitState::Paperdoll(paper, Some(m1), 0);
+        assert_eq!(first, PortraitState::Paperdoll(paper, Some(m1), 0));
+        assert_ne!(first, PortraitState::Paperdoll(paper, Some(m2), 0));
     }
 
     fn ask_test_app(tag: &str) -> (App, std::path::PathBuf) {
@@ -1101,6 +1111,45 @@ mod tests {
         world.run_system_once_with(make, None).unwrap();
         assert_eq!(current(world), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ask_redraws_once_when_the_same_chest_armor_changes_material() {
+        use crate::scripting::rules::rules_mut;
+        use paragon_core::game::items::{ItemTemplate, SLOT_CHEST};
+        use paragon_core::world::state::object::ObjectType;
+
+        let (mut app, dir) = ask_test_app("chest_material");
+        let rules = rules_mut(app.world_mut());
+        let hero = rules.hero();
+        let here = rules.place(hero).unwrap().area;
+        let chest = rules.add(ObjectType::Item, "armor", "", here, default());
+        let mut armor = ItemData::of(&ItemTemplate {
+            base_item: 11, // heavy armor
+            variation: 1,
+            material: 1, // iron
+            ..default()
+        });
+        armor.owner = hero;
+        rules.insert_part(chest, armor);
+        rules.holdings_mut(hero).unwrap().equipped.insert(SLOT_CHEST, chest);
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), hero, ());
+        app.world_mut().spawn((ChildOf(drawing), Mesh3d::default()));
+        app.world_mut().resource_mut::<Studio>().request_portrait(hero);
+
+        let frame = |app: &mut App| {
+            app.update();
+            std::mem::take(&mut app.world_mut().resource_mut::<Studio>().queue)
+        };
+        assert_eq!(frame(&mut app), [hero]);
+        assert!(frame(&mut app).is_empty());
+
+        // SetItemMaterialType replaces the tint without changing the equipped object or slot.
+        rules_mut(app.world_mut()).item_mut(chest).unwrap().material = 5; // red steel
+        assert_eq!(frame(&mut app), [hero]);
+        assert!(frame(&mut app).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -32,6 +32,6 @@ pub(crate) mod sampling;
 #[cfg(test)]
 mod tests;
 
-pub use cache::{ClipCache, ClipKey, Marks, figure_clip, figure_clip_in};
+pub use cache::{ClipCache, ClipKey, Marks, figure_clip};
 pub use clip::{REST_BASELINE_WEIGHT, bevy_clip, bevy_clip_scaled, rest_baseline_clip, target_of};
 pub use graph::{ClipKinds, CreatureGraph, Layers, creature_graph};

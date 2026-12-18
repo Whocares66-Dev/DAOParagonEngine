@@ -10,7 +10,7 @@ use super::fields;
 use super::journal::{self, SavedJournalGroup, SavedQuest};
 use super::labels as l;
 use super::variables::{self, Var};
-use super::world_map::{self, SavedWorldMapMap};
+use super::world_map::{self, SavedWorldMap};
 use crate::gff4::Struct;
 
 /// The entry's facing where the struct has none: the module's default (CCModule.cpp:874).
@@ -57,25 +57,8 @@ pub struct SavedCampaign {
     pub plot_actions_enabled: bool,
     /// The plot actions' current set (16842), 0 for none.
     pub plot_actions_set: i32,
-    /// The world map's primary map (16781) and secondary map (16782).
-    pub world_map: String,
-    pub world_map_secondary: String,
-    /// The world map's GUI status (16790: 0 no use, 1 read only, 2 use).
-    pub world_map_gui: i32,
-    /// Each pin's state by map tag and pin tag (1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed,
-    /// 6 destroyed).
-    pub world_map_pins: Vec<(String, String, i32)>,
-    /// The pins whose "activated once" flag (16792, the pin's +0x1B8) is set.
-    pub world_map_activated: Vec<(String, String)>,
-    pub world_map_maps: Vec<SavedWorldMapMap>,
-    /// The pins saved with their flash on (16789 equal to 1).
-    pub world_map_flashing: Vec<(String, String)>,
-    /// The pins saved with a name (16798), including the string reference and any literal text.
-    pub world_map_pin_names: Vec<(String, String, crate::plot::LocalisedString)>,
-    /// The pins saved with a LastState (16793) that is not 0, with the value.
-    pub world_map_pin_last_states: Vec<(String, String, i32)>,
-    /// The last pin clicked (16791).
-    pub world_map_last_pin: u32,
+    /// The module's WRLD record (16780).
+    pub world_map: SavedWorldMap,
     /// The journal's plot destinations (16513): each object tag the map points to and the GUIDs of the plots naming it.
     pub plot_destinations: Vec<(String, Vec<String>)>,
     pub journal_groups: Vec<SavedJournalGroup>,
@@ -137,16 +120,7 @@ impl SavedCampaign {
                 .as_ref()
                 .and_then(|a| fields::word(a, l::PA_CURRENT_SET))
                 .map_or(0, i32::from),
-            world_map: map.primary,
-            world_map_secondary: map.secondary,
-            world_map_gui: map.gui,
-            world_map_pins: map.pins,
-            world_map_activated: map.activated,
-            world_map_maps: map.maps,
-            world_map_flashing: map.flashing,
-            world_map_pin_names: map.names,
-            world_map_pin_last_states: map.last_states,
-            world_map_last_pin: map.last_pin,
+            world_map: map,
             plot_destinations: journal.destinations,
             journal_groups: journal.groups,
             journal_conversations: journal.conversations,

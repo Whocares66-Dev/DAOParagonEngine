@@ -24,17 +24,6 @@ pub(super) fn creature_looks_of(install: &Index, area: &Area) -> Vec<Option<para
         .collect()
 }
 
-/// A creature's appearance where it is not drawn: its looks', else its template's (what the drawing's parts answer).
-fn creature_appearance(install: &Index, template: &str, look: Option<&paragon_assets::Look>) -> Option<i32> {
-    look.map(|l| l.appearance).or_else(|| {
-        install
-            .read(&paragon_core::world::area::creature_file(template))
-            .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
-            .ok()
-            .map(|r| r.appearance)
-    })
-}
-
 /// The area's creatures, skipping saved party members the world already holds.
 pub(super) fn make_creatures(
     world: &mut paragon_core::world::World,
@@ -64,11 +53,6 @@ pub(super) fn make_creatures(
         }
         let drawn_as = drawn_as.flatten();
         debug!("creature {} at {:?}", placed.template, placed.at);
-        // Its appearance as drawn, else as its looks or its template give it.
-        let appearance = match drawn_as {
-            Some((_, built)) => built.appearance,
-            None => creature_appearance(install, &placed.template, look.as_ref()),
-        };
         made.creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
@@ -97,8 +81,16 @@ pub(super) fn make_creatures(
         }
         // Its appearance as drawn (its looks, or what the template gives), sized with its gender; Importance (+0xCF8)
         // and WeaponsDrawn (combat data +0xA, kept for the idle re-check `scripting::idle_twitch`).
-        if let Some(m) = world.model_state_mut(object) {
-            m.appearance = appearance.unwrap_or(0);
+        // An undrawn creature without a saved look already has the row read by
+        // load_creature_template. Resolving all its starting models here could erase it.
+        let appearance = match drawn_as {
+            Some((_, built)) => Some(built.appearance.unwrap_or(0)),
+            None => look.as_ref().map(|look| look.appearance),
+        };
+        if let Some(appearance) = appearance
+            && let Some(m) = world.model_state_mut(object)
+        {
+            m.appearance = appearance;
         }
         if let Some(c) = world.creature_mut(object) {
             if let Some(importance) = placed.importance {

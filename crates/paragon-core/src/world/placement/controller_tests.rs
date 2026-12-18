@@ -301,6 +301,34 @@ fn grown(world: &mut World, host: &Walled, hero: u32) -> Controller {
     controller_of(f.game.world, f.game.tables, hero)
 }
 
+#[test]
+fn unchanged_capsule_extents_leave_creature_data_clean() {
+    use crate::game::combat::CreatureData;
+    use bevy_ecs::prelude::DetectChanges;
+
+    let mut world = World::default();
+    let (hero, _) = hero_in_an_area(&mut world);
+    let entity = world.entity_of(hero).unwrap();
+    let wall = Walled(0.25);
+    size_from_apr_base(&mut world, &wall, hero);
+    world.create_physics_controller(&wall, hero);
+    let update_changed = |world: &mut World| {
+        world.ecs_mut().clear_trackers();
+        update_controller_extents(&mut crate::game::Game::new(world, &wall, None), hero);
+        world
+            .ecs()
+            .entity(entity)
+            .get_ref::<CreatureData>()
+            .unwrap()
+            .is_changed()
+    };
+    let blocked = update_changed(&mut world);
+    world.activity_mut(hero).unwrap().active = false;
+    assert!(update_changed(&mut world), "the old capsule must be cleared");
+    let gone = update_changed(&mut world);
+    assert_eq!((blocked, gone), (false, false));
+}
+
 /// While a size a tenth on toward a creature's own extents overlaps a shape, the creature's controller shall keep
 /// the last size that overlapped nothing, and when the shape overlaps no more, the next update shall grow it on.
 /// [CCCreature::UpdateControllerExtents 0x006B11D0: the tenth 0x006B12FD, the loop's end on an overlap, the own

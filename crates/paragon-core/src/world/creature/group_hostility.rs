@@ -3,7 +3,9 @@
 //! list): a pair is filed in the row of its higher group, the groups compared unsigned, so a negative group, the -1 an
 //! object is made with, is above every other.
 
+use crate::game::combat::perception;
 use crate::world::World;
+use crate::world::state::object::ObjectType;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// script.ldf's GROUP_PC, GROUP_HOSTILE and GROUP_FRIENDLY: the pairs module_core's MODULE_LOAD makes hostile.
@@ -71,10 +73,29 @@ impl World {
         self.group_hostility().hostile(a as u32, b as u32)
     }
 
-    /// `SetGroupHostility` of two groups to `value` (1 hostile, any other not; [`GroupHostility::set`]); true where the
-    /// table was asked to change, for the caller to refresh perception.
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450) and `CCObject::ForScript_SetGroupId` (0x00699FF0).
+    /// Only a creature changing groups refreshes its cached hostility and perception (0x006B8466).
+    pub fn set_group_id(&mut self, id: u32, group: i32) {
+        let Some(object) = self.object(id) else { return };
+        let creature = object.kind == ObjectType::Creature;
+        let Some(standing) = self.standing_mut(id) else { return };
+        let old = standing.allegiance.group;
+        if old == group {
+            return;
+        }
+        standing.allegiance.group = group;
+        if creature {
+            perception::group_changed(self, id, old);
+        }
+    }
+
+    /// Refresh perception on every accepted write (0x0064C0E3), including a raw value other than 0 or 1.
     pub fn set_group_hostility(&mut self, a: i32, b: i32, value: i32) -> bool {
-        self.group_hostility_mut().set(a as u32, b as u32, value)
+        let changed = self.group_hostility_mut().set(a as u32, b as u32, value);
+        if changed {
+            perception::group_hostility_changed(self, a, b);
+        }
+        changed
     }
 
     /// The table as the save keeps it (SavegameGroupList, `GroupHostility::SaveHostility`, its template `Save`

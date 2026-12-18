@@ -311,7 +311,9 @@ impl Entry {
         let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {
             let speakers = live.controls.speakers;
-            let (dry, stereo, d) = spatial_gains(listener, s, speakers, spec.pan);
+            let mut pan = spec.pan;
+            pan.level *= self.modulation.pan;
+            let (dry, stereo, d) = spatial_gains(listener, s, speakers, pan);
             // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
             // the reverb occlusion is always 0 so wet sends remain un-muffled.
             live.controls.set_speakers(dry.map(|g| g * gain * (1.0 - occ)));

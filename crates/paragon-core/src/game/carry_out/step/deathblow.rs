@@ -12,7 +12,7 @@
 //!    chosen, the victim is killed, lent trees are applied and the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with
 //!    nothing to do, which ends with success at the attacker's next step;
-//! 4. else the body makes the cast's clips ready, and the cast's play is put on the command's list
+//! 4. else the body applies the cast's animation trees, and the cast's play is put on the command's list
 //!    ([`PlayingAnimation::added_by_start`], byte 0, so a soft clear ends the blow), which the runner runs in the same
 //!    step (`super::play_animation`): placed against the victim, its movement controller out of the others' way until
 //!    the clip's time is out. The start turns nothing itself (0x00745E10 writes no orientation): the attacker comes to
@@ -34,30 +34,10 @@ use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::sub_actions::{Entry, SubAction};
 use crate::game::combat::deathblow;
-use crate::game::combat::deathblow::DeathblowHost;
+pub use crate::game::combat::deathblow::DeathblowFigures;
 use crate::game::combat::deathblow::DeathblowStarted;
 use crate::game::commands::START_REFUSED_END;
 use crate::game::commands::animation::PlayingAnimation;
-
-/// The piercing type a bare model's main hand is taken to have: a blade's (table 102's PiercingType 1), with the style
-/// its figure was built in ([`DeathblowFigures::built_wield`]).
-const BARE_MODEL_PIERCING: i32 = 1;
-
-/// What a deathblow's start reads of the attacker's and the target's figures: what the body knows and the world may
-/// not hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DeathblowFigures {
-    /// The gore option (`Stub::GetByte_0xC` of the client options +0x88, read at 0x00745FBF).
-    pub gore: bool,
-    /// How the attacker wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed):
-    /// the style of a bare model, a creature with nothing equipped in the world.
-    pub built_wield: i32,
-    /// The apr_base rows of the attacker's and the target's figures, for a creature whose world appearance is 0.
-    pub attacker_look: Option<i32>,
-    pub target_look: Option<i32>,
-    /// The animation the target is playing (`CCObject::GetPlayingAnimation` 0x006956B0).
-    pub target_playing: Option<i32>,
-}
 
 /// A deathblow command's start (`Commands::DeathblowStart` 0x00745E10): the victim killed and the cast begun, or a
 /// command with nothing to do.
@@ -68,53 +48,7 @@ pub(super) fn begin_deathblow<N>(
     script_type: i32,
 ) {
     let (attacker, now) = (cx.object, cx.now);
-    let figures = host.deathblow_figures(cx.game.world, target);
-    let bare_model = cx.game.world.holdings(attacker).is_some_and(|o| o.equipped.is_empty());
-    let standin = bare_model.then_some((BARE_MODEL_PIERCING, figures.built_wield));
-    // The selection's callback runs while core borrows the game. Find out whether it needs a draw
-    // before borrowing the host's generator from that same world.
-    let mut needs_random = false;
-    let look = cx
-        .game
-        .world
-        .model_state(attacker)
-        .map(|o| o.appearance)
-        .filter(|&look| look != 0)
-        .or(figures.attacker_look);
-    if script_type == 0
-        && crate::game::combat::is_creature(cx.game.world, attacker)
-        && crate::game::combat::attack::deathblow_start::combat_humanoid_look(cx.game.tables, look.unwrap_or(0))
-    {
-        crate::game::combat::attack::deathblow_start::deathblow_choice(
-            cx.game,
-            attacker,
-            target,
-            script_type,
-            figures.gore,
-            standin,
-            figures.target_look,
-            figures.target_playing,
-            &mut || {
-                needs_random = true;
-                0
-            },
-        );
-    }
-    let random = if needs_random { host.random(cx.game.world) } else { 0 };
-    let started = deathblow::deathblow_start(
-        cx.game,
-        attacker,
-        target,
-        script_type,
-        DeathblowHost {
-            gore: figures.gore,
-            standin,
-            attacker_look: figures.attacker_look,
-            target_look: figures.target_look,
-            target_playing: figures.target_playing,
-            rand: &mut || random,
-        },
-    );
+    let started = deathblow::deathblow_start(cx.game, attacker, target, script_type, host.deathblow_figures(target));
     let (choice, cast, placed) = match started {
         DeathblowStarted::NotHumanoid => {
             host.info(&format!(
@@ -148,7 +82,7 @@ pub(super) fn begin_deathblow<N>(
         cx.game.world.complete(tables, attacker, START_REFUSED_END);
         return;
     }
-    host.fetch_clips(cx.game.world, cast);
+    host.apply_cast_trees(cx.game.world);
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);

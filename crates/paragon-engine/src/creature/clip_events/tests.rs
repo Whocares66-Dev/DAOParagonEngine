@@ -28,7 +28,6 @@ fn creature_with_a_hood() -> (App, Entity, Entity) {
         id,
         true,
         0.0,
-        0.0,
     );
     assert!(
         world.visible_order().contains(&id),
@@ -57,6 +56,7 @@ fn cross(app: &mut App, entity: Entity, id: u32, text: &str) {
         clip: Arc::from("clip"),
         text: text.into(),
     });
+    app.world_mut().run_schedule(First);
     app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
 }
 
@@ -69,34 +69,42 @@ const MARK_AT: f64 = 0.15;
 /// [`ModelAnimationTree::Entry::FireEvents` 0x00811D10 hands `SweepEvents` 0x00815990 `tween.currentWeight > 0.0f`]
 #[test]
 fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_does() {
-    use crate::creature::anim::sampling::normal_weight;
+    use crate::audio::creature_sound::ClipSound;
+    use crate::creature::anim::sampling::{normal_weight, share_weight};
     use bevy::animation::AnimationPlugin;
     use bevy::time::TimeUpdateStrategy;
     use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
     #[derive(Resource, Default)]
-    struct Heard(Vec<Entity>);
+    struct Heard(Vec<Entity>, Vec<Entity>);
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
             100,
         )))
         .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
         .init_resource::<Heard>()
         .add_systems(
             Last,
-            |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>| {
+            |mut crossed: MessageReader<ClipEventCrossed>,
+             mut sounds: MessageReader<ClipSound>,
+             mut heard: ResMut<Heard>| {
                 heard.0.extend(crossed.read().map(|m| m.entity));
+                heard.1.extend(sounds.read().map(|m| {
+                    assert_eq!((m.clip.as_ref(), m.id, m.text.as_str()), ("mh_m.cmov_wf", 14, "|Left"));
+                    m.entity
+                }));
             },
         );
     let mut clip = AnimationClip::default();
     let mark = paragon_assets::ClipEvent {
         time: MARK_AT,
-        id: SHOW_NODE,
+        id: 14,
         target: 0,
-        text: "hood".into(),
+        text: "|Left".into(),
     };
     clip.set_duration(1.0);
-    add_events("clip", &[mark], &mut clip);
+    add_events("mh_m.cmov_wf.ani", &[mark], &mut clip, |id| id == 14);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
@@ -108,16 +116,20 @@ fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_do
             .id()
     };
     let silent = playing(normal_weight(0.0));
+    let silent_leaf = playing(share_weight(0.0, 0.0, 1.0));
+    let silent_parent = playing(share_weight(1.0, 0.0, 1.0));
     let trace = playing(normal_weight(BLEND_START_WEIGHT));
     for _ in 0..5 {
         app.update();
     }
-    let heard = &app.world().resource::<Heard>().0;
-    assert!(!heard.contains(&silent), "an entry of no weight raised its mark");
-    assert!(
-        heard.contains(&trace),
-        "an entry of a trace of weight did not raise its mark"
-    );
+    let Heard(marks, sounds) = app.world().resource::<Heard>();
+    for raised in [marks, sounds] {
+        assert!(!raised.contains(&silent));
+        assert!(!raised.contains(&silent_leaf));
+        assert!(raised.contains(&silent_parent));
+        assert!(raised.contains(&trace));
+        assert_eq!(raised.len(), 2, "one message per crossing");
+    }
 }
 
 /// A clip played once raises its Done (13) as its playhead runs out, whatever its weight, and not before: the
@@ -148,7 +160,7 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
         );
     let mut clip = AnimationClip::default();
     clip.set_duration(LENGTH);
-    add_events("stop", &[], &mut clip);
+    add_events("stop", &[], &mut clip, |_| false);
     let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
     let (graph, node) = AnimationGraph::from_clip(clip);
     let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
@@ -177,6 +189,73 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
         let dones: Vec<_> = heard.iter().filter(|h| h.0 == entity && h.1 == done).collect();
         assert_eq!(dones.len(), 1, "{entity}: {heard:?}");
     }
+}
+
+/// Dragon Overwhelm's entry ends at 2.667 s. Three more event 7s in the track belong beyond
+/// the sweep of this clip. Registering those marks in Bevy would extend the play to 4.17 s.
+#[test]
+fn dragon_overwhelm_ends_after_four_hits_at_the_animation_length() {
+    use crate::audio::creature_sound::ClipSound;
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+
+    const FILE: &str = "c_dragona.tal_ovlm_en.ani";
+    #[derive(Resource, Default)]
+    struct Heard(Vec<(u32, String)>);
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let source = paragon_data::animation_clips::read_clip(&install, FILE).unwrap();
+    assert!((source.length - 2.66667).abs() < 1e-5);
+    let track = paragon_assets::clip_events(&install.read("c_dragona.tal_ovlm_en.evt").unwrap()).unwrap();
+    let late = track.iter().filter(|m| m.id == 7 && m.time > f64::from(source.length));
+    assert_eq!(late.count(), 3);
+    let mut clip = crate::creature::anim::bevy_clip(&source, &default());
+    assert_eq!(clip.duration(), source.length, "converted keyframe duration");
+    crate::audio::creature_sound::add_events(&install, FILE, &mut clip);
+    assert_eq!(
+        clip.duration(),
+        source.length,
+        "registered marks must preserve the clip's duration"
+    );
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(
+            100,
+        )))
+        .add_message::<ClipEventCrossed>()
+        .add_message::<ClipSound>()
+        .init_resource::<Heard>()
+        .add_systems(
+            Last,
+            |mut crossed: MessageReader<ClipEventCrossed>, mut heard: ResMut<Heard>| {
+                for mark in crossed.read().filter(|m| matches!(m.id, 7 | 13)) {
+                    heard.0.push((mark.id, mark.text.to_string()));
+                }
+            },
+        );
+    let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+    let mut player = AnimationPlayer::default();
+    player.play(node);
+    app.world_mut().spawn((player, AnimationGraphHandle(graph)));
+    app.update(); // Bevy's first step has no elapsed time.
+    for _ in 0..26 {
+        app.update();
+    }
+    let heard = &app.world().resource::<Heard>().0;
+    assert_eq!(heard.len(), 4);
+    for ((id, text), expected) in heard.iter().zip(["|PlayHit", "", "|PlayHit", "|PlayHit"]) {
+        assert_eq!((*id, text.as_str()), (7, expected));
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Heard>().0[4].0, 13);
+    for _ in 0..16 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<Heard>().0.len(), 5, "no hits after Done");
 }
 
 /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does
@@ -294,4 +373,290 @@ fn update_head_part_visibility_0x006a6b90_shows_the_stump_and_hides_the_rest_whe
     assert_eq!(seen(&app, face), Some(Visibility::Inherited));
     assert_eq!(seen(&app, neck), Some(Visibility::Hidden));
     assert_eq!(seen(&app, helmet), Some(Visibility::Inherited));
+}
+
+#[test]
+fn only_the_current_cast_clip_can_raise_an_impact_during_a_blend() {
+    use crate::audio::creature_sound::ClipNames;
+    use crate::creature::clipset::ClipSet;
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::game::combat::CastRecord;
+    use paragon_core::game::commands::{CommandData, USE_ABILITY};
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let mut clips = Assets::<AnimationClip>::default();
+    let clip = clips.add(AnimationClip::default());
+    let mut names = ClipNames::default();
+    names.insert(&clip, "clip.ani", 1.0);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let mut graphs = Assets::<AnimationGraph>::default();
+    let graph = graphs.add(graph);
+    let mut rows = PlayingRows::default();
+    let mut set = ClipSet::new();
+    let mut player = AnimationPlayer::default();
+    set.play(&mut rows, &mut player, 247, node, std::time::Duration::ZERO);
+    app.insert_resource(names).insert_resource(graphs);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert((rows, set, player, AnimationGraphHandle(graph)));
+    app.world_mut().flush();
+    let world = rules::rules_mut(app.world_mut());
+    assert_eq!(world.playing(id), Some(247));
+    world.orders_mut(id).unwrap().current = Some(CommandData {
+        kind: USE_ABILITY,
+        ..Default::default()
+    });
+    world.creature_mut(id).unwrap().cast = CastRecord {
+        ability: 10104,
+        target: id,
+        ..CastRecord::RESET
+    };
+
+    app.world_mut().write_message(ClipEventCrossed {
+        entity,
+        id: 7,
+        clip: Arc::from("old.ani"),
+        text: "Right".into(),
+    });
+    cross(&mut app, entity, 7, "Left");
+    let world = rules::rules_mut(app.world_mut());
+    let hands: Vec<_> = world
+        .pending_events()
+        .into_iter()
+        .filter(|(_, q)| q.event.kind == 31)
+        .map(|(_, q)| q.event.data.ints()[3])
+        .collect();
+    assert_eq!(hands, [0]);
+}
+
+#[test]
+fn a_miss_queues_the_evade_before_the_targets_next_command_step() {
+    check_miss_reaction(true);
+}
+
+#[test]
+fn a_cached_replacement_cannot_interrupt_a_command_on_a_miss() {
+    check_miss_reaction(false);
+}
+
+fn check_miss_reaction(has_evade: bool) {
+    use crate::scripting::install_data::test_table;
+    use crate::scripting::performer::Performer;
+    use crate::scripting::performer::clips::tree_file;
+    use crate::world::level::{ClipTree, Install};
+    use paragon_core::animation::trees::TreeSet;
+    use paragon_core::game::combat::attack::RESULT_MISS;
+    use paragon_core::game::commands::{CommandData, MOVE_TO_LOCATION, PLAY_ANIMATION};
+    use paragon_core::game::performing::{EVADE_V1, EVADE_V2};
+    use paragon_core::math::Vec3;
+    use paragon_formats::gda::Cell::{Int, Text};
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let attacker = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let w = rules::rules_mut(app.world_mut());
+    let area = w.place(attacker).unwrap().area;
+    let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+    w.place_mut(attacker).unwrap().position = Vec3::Y;
+    w.place_mut(target).unwrap().orientation = Vec3::Y;
+    let hand = &mut w.creature_mut(attacker).unwrap().attack.hands[0];
+    hand.result = RESULT_MISS;
+    hand.target = target;
+    w.add_command(
+        target,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..default()
+        },
+    );
+    let mut expected = *w.random();
+    let order = if has_evade {
+        (
+            PLAY_ANIMATION,
+            if expected.crt_rand() & 1 == 0 {
+                EVADE_V2
+            } else {
+                EVADE_V1
+            },
+        )
+    } else {
+        (MOVE_TO_LOCATION, 0)
+    };
+    // Like the wolf's evade_v1, a missing row can still resolve to a playable pause.
+    let install = crate::scripting::performer::tests_support::pose_install();
+    let name = if has_evade { "die" } else { "absent" };
+    install.add_virtual_file(
+        "test",
+        "anim_base.gda",
+        test_table(
+            &["ID", "AnimName", "Replacement"],
+            &[
+                &[Int(EVADE_V1.into()), Text(name.into()), Int(1)],
+                &[Int(1), Text("rise".into()), Int(0)],
+            ],
+        ),
+    );
+    let mut trees = TreeSet::default();
+    trees.add("pose");
+    let file = tree_file(&install, &trees, EVADE_V1).unwrap();
+    assert_eq!(file, if has_evade { "die.ani" } else { "rise.ani" });
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(&trees, |t, row| tree_file(&install, t, row));
+    performer.clips.insert(EVADE_V1, (AnimationNodeIndex::new(1), 1.0));
+    app.insert_resource(Install(std::sync::Arc::new(install)));
+    crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        target,
+        (
+            performer,
+            ClipTree {
+                appearance: 0,
+                gender: 0,
+            },
+        ),
+    );
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Performer::new(AnimationNodeIndex::new(0), default()));
+
+    // With a deferred evade, the target would start its move in the world pass first.
+    cross(&mut app, entity, 2, "");
+    let w = rules::rules_mut(app.world_mut());
+    let pending = &w.orders(target).unwrap().commands;
+    assert_eq!(pending.len(), 1);
+    assert_eq!((pending[0].kind, pending[0].int(0)), order);
+    assert_eq!(*w.random(), expected);
+}
+
+#[test]
+fn a_weapon_mark_reaches_its_hand_even_outside_a_sheathing_command() {
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    for (mark, expected) in [
+        (4, (false, true)),
+        (3, (true, true)),
+        (5, (false, true)),
+        (6, (false, false)),
+    ] {
+        cross(&mut app, entity, mark, "");
+        let c = &rules::rules(app.world()).creature(id).unwrap().combat;
+        assert_eq!((c.main_hand_drawn(), c.off_hand_drawn()), expected, "mark {mark}");
+    }
+}
+
+/// The party picker lifts pause (0x0072B5B0) but runs no client pass (0x00641FA8).
+/// AnimationManager keeps events until the next client dispatch (0x0064A4A1).
+#[test]
+fn a_draw_crossing_the_party_picker_switch_delivers_each_hand_once_on_return() {
+    use crate::frame::{
+        Animation, Frame, FrameOrderPlugin, FrameStepSet, WorldPassSet, frame_step, step_animation_clock,
+    };
+    use crate::scripting::world_pass::ClientPass;
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_core::frame::{FrameRun, HostPart, OpenHost};
+    use paragon_core::game_modes::game_mode_controller::NoHost;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::state::timer::WorldClock;
+    use std::time::{Duration, Instant};
+
+    fn client(world: &mut World) {
+        let time = world.resource::<Time>();
+        let (elapsed, dt) = (time.elapsed_secs_f64(), time.delta_secs());
+        let mut run = FrameRun::begin(rules::rules_mut(world), &mut NoHost, elapsed, dt, dt);
+        let mut game = paragon_core::game::Game::bare(rules::rules_mut(world));
+        let mut done = default();
+        while let Some(part) = run.next(&mut game, &OpenHost, &mut done) {
+            match part {
+                HostPart::Switched => continue,
+                HostPart::Client => game.world.ecs_mut().run_schedule(ClientPass),
+                _ => break,
+            }
+        }
+    }
+
+    fn animate(frame: Res<Time<Frame>>, clock: Res<WorldClock>, mut animation: ResMut<Time<Animation>>) {
+        step_animation_clock(&mut animation, frame.delta_secs(), 1.0, clock.animation_pause.paused());
+    }
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let start = Instant::now();
+    let dt = Duration::from_millis(100);
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        AnimationPlugin,
+        FrameOrderPlugin,
+        crate::creature::clipset::ClipSetPlugin,
+    ))
+    .insert_resource(Time::new_with(Frame::made_at(start)))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(dt))
+    .add_systems(Update, client.in_set(WorldPassSet))
+    .add_systems(Update, animate.after(frame_step).in_set(FrameStepSet));
+
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.2);
+    let marks = [(0.30, 4), (0.63, 3)].map(|(time, id)| paragon_assets::ClipEvent {
+        time,
+        id,
+        target: 1,
+        text: String::new(),
+    });
+    add_events("mh_c.sw_o_ent.ani", &marks, &mut clip, |_| false);
+    let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+    let mut player = AnimationPlayer::default();
+    player.play(node);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert((player, AnimationGraphHandle(graph)));
+
+    let step = |app: &mut App, tick| {
+        app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(start + dt * tick);
+        app.update();
+    };
+    let state = |app: &App| {
+        let c = rules::rules(app.world()).creature(id).unwrap();
+        (
+            c.combat.main_hand_drawn(),
+            c.combat.off_hand_drawn(),
+            c.tree_orders.len(),
+        )
+    };
+    let playhead = |app: &App| {
+        app.world()
+            .get::<AnimationPlayer>(entity)
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .seek_time()
+    };
+    // EquipL crossed in the last Explore PostUpdate. EquipR crosses with the picker open.
+    for tick in 1..=4 {
+        step(&mut app, tick);
+    }
+    assert!((0.30..0.63).contains(&playhead(&app)));
+    let world = rules::rules_mut(app.world_mut());
+    world.set_game_mode(GameMode::PartyPicker, false);
+    paragon_core::gui::panels::party::kept_pause_lifted(world);
+    for tick in 5..=10 {
+        step(&mut app, tick);
+        assert_eq!(
+            rules::rules(app.world()).game_mode_controller().mode(),
+            GameMode::PartyPicker
+        );
+        assert_eq!(state(&app), (false, false, 0));
+    }
+    assert!(playhead(&app) > 0.63);
+    rules::rules_mut(app.world_mut()).finish_party_picker();
+    for tick in 11..=12 {
+        step(&mut app, tick);
+        assert_eq!(
+            rules::rules(app.world()).game_mode_controller().mode(),
+            GameMode::Explore
+        );
+        assert_eq!(state(&app), (true, true, 2));
+    }
 }

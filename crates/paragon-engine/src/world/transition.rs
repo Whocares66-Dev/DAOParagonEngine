@@ -30,7 +30,8 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::area_contents::{self, PreparsedAreaAssets};
 use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, Player, StartAt};
 use bevy::camera_controller::free_camera::FreeCameraState;
-use bevy::ecs::query::QueryFilter;
+use bevy::ecs::entity_disabling::Disabled;
+use bevy::ecs::query::{Allow, QueryFilter};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, Task, block_on};
 use loading::{LoadJob, LoadStep, SCREEN_WAIT_FRAMES, classify_area_transition};
@@ -915,6 +916,10 @@ fn despawn_matching<F: QueryFilter>(world: &mut World) {
 /// Tear down the current level and reset all per-area ECS caches and room state before spawning the next scene.
 pub(crate) fn despawn_level(world: &mut World) {
     world.get_resource_or_init::<WorldSwappedThisFrame>().0 = true;
+    // Both ResetWorldForLoad (0x006C5E40) and CCArea::DestroyContents (0x00684760)
+    // call VfxManager::DestroyAllEffects (0x0079E0B0). An effect on a retained
+    // drawing still owns parts of the outgoing scene. PartOf releases those too.
+    despawn_matching::<(With<crate::render::vfx::playing::VisualEffect>, Allow<Disabled>)>(world);
     despawn_matching::<With<LevelRoot>>(world);
     despawn_matching::<
         Or<(
@@ -926,18 +931,6 @@ pub(crate) fn despawn_level(world: &mut World) {
     >(world);
     #[cfg(feature = "gui")]
     despawn_matching::<With<crate::world::level::Paperdoll>>(world);
-    let orphaned_effects: Vec<Entity> = {
-        let mut query = world.query::<(Entity, &crate::render::vfx::playing::VisualEffect)>();
-        query
-            .iter(world)
-            .filter_map(|(entity, effect)| world.get_entity(effect.root).is_err().then_some(entity))
-            .collect()
-    };
-    for entity in orphaned_effects {
-        if let Ok(entity_mut) = world.get_entity_mut(entity) {
-            entity_mut.despawn();
-        }
-    }
     crate::world::rooms::reset_area_rooms(world);
     crate::scripting::performer::level_of_detail::reset_lod_state(world);
     crate::movement::ground::clear_current();

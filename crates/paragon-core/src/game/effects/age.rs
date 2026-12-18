@@ -27,8 +27,6 @@
 //! 5. an effect that is invalid by now (the one step 3 has just ended) is dropped in this same update, and so is a
 //!    started instant effect, which lives only from its apply to its holder's next update.
 //!
-//! Then, for a creature, its death is taken a step on ([`super::death::advance_death`]).
-//!
 //! A save writes the elapsed time as it is and a load reads it back (`CGameEffect::WriteToSave` 0x00A65490 and
 //! `ReadFromSave` 0x00A656F0, the field "Time"); a copy of an effect keeps it (`CGameEffect_copy` 0x00A65130), and no
 //! apply sets it back to 0.
@@ -46,15 +44,15 @@ use crate::game::Game;
 use crate::game::effects::life::Notify;
 use crate::world::World;
 use crate::world::state::effects_holder::Effects;
+#[cfg(test)]
 use crate::world::state::object::ObjectType;
 use bevy_ecs::change_detection::{DetectChangesMut, Mut};
 
-/// One object's update of its effects, at its turn in the world's pass, and for a creature its death's next step.
+/// One object's update of its effects, at its turn in the world's pass.
 ///
 /// Nothing happens for an object whose update does not run this frame (sliced out, inactive, frozen by a conversation):
 /// its effects keep their place, invalid and instant ones too, and its timer stands as it was, so its next update is
-/// given the whole of the time since its last. A creature's death is advanced by this same update, so a creature that
-/// is not updated gets its DEATH at its first update after.
+/// given the whole of the time since its last.
 ///
 /// Stands for `SEffectsHolder::UpdateEffects` 0x007A1800 as `CCCreature::Update` 0x006BE4B0, `CCPlaceable::Update`
 /// 0x0074DA40, `CCItem::Update` 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call it, and
@@ -65,9 +63,6 @@ pub(crate) fn age_effects(game: &mut Game<'_>, holder: u32) {
         return;
     }
     age_listed(game, holder);
-    if game.world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
-        super::death::advance_death(game, holder);
-    }
 }
 
 /// An area's update of the effects applied at locations in it (`CCArea::UpdateTimerAndEffects` 0x0067A050: the area's
@@ -215,8 +210,8 @@ impl EffectData {
     }
 }
 
-/// Every holder's update in the pass's order, then every death's step: what a test of the effects runs in place of the
-/// whole frame ([`crate::frame`]).
+/// Test frame that ages effects in pass order, then advances started death commands for holders
+/// that received an update. A queued death still needs its first command step.
 #[cfg(test)]
 pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
     for holder in game.world.update_order() {
@@ -228,7 +223,12 @@ pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
     let mut dying = Vec::new();
     game.world.snapshot_pending_deaths(&mut dying);
     for (_, creature) in dying {
-        crate::game::effects::death::advance_death(game, creature);
+        if crate::game::creature_update::object_updates(game.world, creature)
+            && super::death::started_death_step(game.world, creature)
+        {
+            let ms = game.world.activity(creature).unwrap().timer.step_ms();
+            crate::game::carry_out::step_object_commands(game, creature, ms as f32);
+        }
     }
 }
 

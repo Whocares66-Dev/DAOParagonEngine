@@ -4,7 +4,7 @@
 
 use paragon_assets::save::find_save;
 use paragon_data::savegame;
-use paragon_formats::save::{Meta, Save};
+use paragon_formats::save::{Meta, Save, SavedMap, SavedPin, SavedWorldMap};
 
 fn the_save() -> Option<std::path::PathBuf> {
     let names = std::env::var("PARAGON_TEST_SAVE").ok()?;
@@ -22,12 +22,53 @@ fn put_area(save: &mut Save, area: paragon_formats::save::SavedArea) {
     *held = area;
 }
 
+/// An original save can lack a custom face, have a morph without a portrait camera,
+/// or contain both. Check the independent fields against the actual player record.
+fn check_player_appearance(file: &paragon_formats::gff4::File<'_>, hero: &paragon_formats::save::SavedCreature) {
+    use paragon_formats::gff4::{File, Type};
+    use paragon_formats::save::labels as l;
+
+    let raw = file
+        .root()
+        .unwrap()
+        .child(l::PLAYERCHAR)
+        .unwrap()
+        .child(l::PLAYER_CHAR)
+        .unwrap();
+    let morph = raw.list_bytes(l::PLAYER_MORPH, Type::U8).unwrap_or_default();
+    assert!(hero.morph == morph, "player morph differs from the embedded bytes");
+    if !morph.is_empty() {
+        assert_eq!(File::parse(morph).unwrap().file_type(), "MORP");
+    }
+
+    let p = hero.portrait.unwrap_or_default();
+    let fields = [
+        (l::PORTRAIT_PITCH, p.pitch),
+        (l::PORTRAIT_YAW, p.yaw),
+        (l::PORTRAIT_TINT, p.tint),
+        (l::PORTRAIT_EXPRESSION, p.expression),
+        (l::PORTRAIT_DISTANCE, p.distance),
+        (l::PORTRAIT_POSITION_H, p.position_h),
+        (l::PORTRAIT_POSITION_V, p.position_v),
+    ];
+    assert_eq!(
+        hero.portrait.is_some(),
+        fields.iter().any(|&(label, _)| !raw.is_unset(label))
+    );
+    for (label, value) in fields {
+        let bits = (!raw.is_unset(label)).then(|| raw.f32(label).unwrap().to_bits());
+        assert_eq!(value.map(f32::to_bits), bits, "portrait field {label}");
+    }
+}
+
 #[test]
 fn a_save_of_the_original_reads() {
     let Some(path) = the_save() else {
         return;
     };
-    let save = savegame::open(&path).expect("save");
+    let bytes = std::fs::read(&path).expect("read save");
+    let file = paragon_formats::gff4::File::parse(&bytes).expect("save file");
+    let save = Save::parse_file(&file).expect("save");
     assert!(!save.campaign.entry_area.is_empty());
     assert!(
         save.area_tags()
@@ -38,7 +79,7 @@ fn a_save_of_the_original_reads() {
     assert_eq!(hero.tag.as_deref(), Some("player"));
     assert!(!hero.equipment.as_deref().unwrap_or_default().is_empty());
     assert!(!hero.stats.is_empty());
-    assert!(!hero.morph.is_empty());
+    check_player_appearance(&file, hero);
     let party = save.party.as_ref().expect("party");
     assert!(!party.plots.is_empty());
     let area = save.area(&save.campaign.entry_area).expect("area");
@@ -53,13 +94,6 @@ fn a_save_of_the_original_reads() {
         "a depletable's current value"
     );
     assert!(party.pool.iter().all(|m| m.id.unwrap_or(0) != 0));
-    // The hero's portrait camera (SavegamePlayerPortrait*): a distance in the range of creation's slider, 0.5 to 0.72,
-    // and only the hero's.
-    let portrait = hero.portrait.expect("the hero's portrait camera");
-    assert!(
-        portrait.distance.is_some_and(|d| (0.5..=0.72).contains(&d)),
-        "{portrait:?}"
-    );
     assert!(party.pool.iter().all(|m| m.portrait.is_none()));
     assert!(save.last_object_id() > 0);
     assert!(save.next_effect_id_or_default() > 0);
@@ -451,25 +485,14 @@ fn a_pins_activated_flag_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let before = save.campaign.world_map_activated.clone();
-    let Some((map, tag, _)) = save.campaign.world_map_pins.first().cloned() else {
+    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.world_map, save.campaign.world_map);
+    let Some(pin) = save.campaign.world_map.maps.iter_mut().flat_map(|m| &mut m.pins).next() else {
         return;
     };
-    // Unchanged it reads back the same.
-    let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_activated, before);
-    let mut flipped = before;
-    match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
-        Some(at) => _ = flipped.remove(at),
-        None => flipped.push((map, tag)),
-    }
-    save.campaign.world_map_activated = flipped.clone();
+    pin.activated_once = Some(!pin.activated_once.unwrap_or(false));
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    let mut got = again.campaign.world_map_activated;
-    let mut want = flipped;
-    got.sort();
-    want.sort();
-    assert_eq!(got, want);
+    assert_eq!(again.campaign.world_map, save.campaign.world_map);
 }
 
 /// Each map's player pin and route (16785, 16796, 16797) are read, and written back as changed: the first map given a route
@@ -481,24 +504,22 @@ fn a_maps_route_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let before = save.campaign.world_map_maps.clone();
+    let before = save.campaign.world_map.maps.clone();
     let Some(first) = before.first() else {
         return;
     };
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_maps, before);
-    let changed = paragon_formats::save::SavedWorldMapMap {
-        id: first.id,
-        pin_ids: first.pin_ids.clone(),
-        tag: first.tag.clone(),
-        player: "lot100ar_lothering".into(),
+    assert_eq!(same.campaign.world_map.maps, before);
+    let changed = SavedMap {
+        player_area: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
         after: vec![(5.0, 6.0)],
+        ..first.clone()
     };
-    save.campaign.world_map_maps[0] = changed.clone();
+    save.campaign.world_map.maps[0] = changed.clone();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(again.campaign.world_map_maps[0], changed);
-    assert_eq!(again.campaign.world_map_maps[1..], before[1..]);
+    assert_eq!(again.campaign.world_map.maps[0], changed);
+    assert_eq!(again.campaign.world_map.maps[1..], before[1..]);
 }
 
 /// The world map's secondary map (16782, #295) reads from the save, is written back as it was, and a changed one comes back
@@ -512,13 +533,13 @@ fn the_world_maps_secondary_map_round_trips() {
     let mut save = savegame::parse(&original).expect("save");
     eprintln!(
         "world map: primary {:?}, secondary {:?}",
-        save.campaign.world_map, save.campaign.world_map_secondary
+        save.campaign.world_map.primary, save.campaign.world_map.secondary
     );
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_secondary, save.campaign.world_map_secondary);
-    save.campaign.world_map_secondary = "wm_test".into();
+    assert_eq!(same.campaign.world_map.secondary, save.campaign.world_map.secondary);
+    save.campaign.world_map.secondary = "wm_test".into();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(again.campaign.world_map_secondary, "wm_test");
+    assert_eq!(again.campaign.world_map.secondary, "wm_test");
 }
 
 /// A world map pin's activated-once flag (16792) round-trips through `.das` over blank.
@@ -526,13 +547,21 @@ fn the_world_maps_secondary_map_round_trips() {
 fn a_pins_activated_flag_round_trips_in_das() {
     let mut save = Save::from_parts(
         paragon_formats::save::SavedCampaign {
-            world_map: "wm_wow".into(),
-            world_map_maps: vec![paragon_formats::save::SavedWorldMapMap {
-                tag: "wm_wow".into(),
+            world_map: SavedWorldMap {
+                primary: "wm_wow".into(),
+                maps: vec![SavedMap {
+                    tag: "wm_wow".into(),
+                    pins: vec![SavedPin {
+                        tag: "wml_wow_camp".into(),
+                        status: 2,
+                        last_state: Some(0),
+                        activated_once: Some(true),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            world_map_pins: vec![("wm_wow".into(), "wml_wow_camp".into(), 2)],
-            world_map_activated: vec![("wm_wow".into(), "wml_wow_camp".into())],
+            },
             ..Default::default()
         },
         Default::default(),
@@ -544,16 +573,11 @@ fn a_pins_activated_flag_round_trips_in_das() {
     let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_maps[0].id, None);
-    assert_eq!(back.campaign.world_map_maps[0].pin_ids, [None]);
-    assert_eq!(
-        back.campaign.world_map_activated,
-        vec![("wm_wow".into(), "wml_wow_camp".into())]
-    );
-    save.campaign.world_map_activated = Vec::new();
+    assert_eq!(back.campaign.world_map, save.campaign.world_map);
+    save.campaign.world_map.maps[0].pins[0].activated_once = Some(false);
     let cleared = save.write_original(&blank).expect("written");
     let back = savegame::parse(&cleared.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_activated, Vec::<(String, String)>::new());
+    assert_eq!(back.campaign.world_map, save.campaign.world_map);
 }
 
 /// With no original, the metadata is written over core's blank one and every field the load list shows is set.
@@ -609,11 +633,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        // As a save's write writes it (savewrite.rs's `write_slot`): single-pass write with story carried directly.
-        let written = savegame::parse_with_story(&original).and_then(|(mut s, story)| {
-            s.story = Some(savegame::story_for_file(&story));
-            s.write_original(&original)
-        });
+        let written = savegame::parse(&original).and_then(|save| save.write_original(&original));
         match written {
             Ok(w) if w.bytes == original => {}
             Ok(w) => bad.push(format!(
@@ -658,9 +678,9 @@ fn every_saves_story_so_far_round_trips() {
     let mut told = 0;
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let (mut save, story) = savegame::parse_with_story(&original).expect("save with story");
-        told += usize::from(!story.events.is_empty() || !story.level_ups.is_empty());
-        let mut grown = story;
+        let mut save = savegame::parse(&original).expect("save");
+        let grown = save.story.as_mut().expect("story");
+        told += usize::from(!grown.events.is_empty() || !grown.level_ups.is_empty());
         grown.level_ups.push(StoryLevelUp {
             id: 100_099,
             level: 99,
@@ -681,11 +701,10 @@ fn every_saves_story_so_far_round_trips() {
             logged_at: 2,
             screenshot: String::new(),
         });
-        save.story = Some(savegame::story_for_file(&grown));
         let bytes = save.write_original(&original).expect("grown").bytes;
         assert_eq!(
-            savegame::parse_with_story(&bytes).expect("reads").1,
-            grown,
+            savegame::parse(&bytes).expect("reads").story,
+            save.story,
             "{}",
             path.display()
         );
@@ -1146,10 +1165,10 @@ fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
     hero.id = Some(4);
     hero.template = Some("default_player".into());
     hero.tag = Some("player".into());
-    save.campaign.world_map_last_pin = 7;
+    save.campaign.world_map.last_clicked_pin = 7;
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_last_pin, 7);
+    assert_eq!(back.campaign.world_map.last_clicked_pin, 7);
 }
 
 /// `PlotManager::WriteToSave` (0x0075CE00): the file's plot list is the model's, every plot in its order with zero words and

@@ -364,3 +364,30 @@ fn proof_camera_area_aim_excludes_unlisted_placeables() {
     assert!(!w.objects_by_x(area).contains(&id));
     assert!(!marked(&w, true, &circle(), None, 0.5).contains(&id));
 }
+
+#[test]
+fn mark_aimed_area_tracks_moved_placeables_and_changed_control() {
+    let (mut w, area, hero) = aimed_world();
+    w.place_mut(hero).unwrap().position = Vec3::ZERO;
+    let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::X);
+    w.add(ObjectType::Item, "item", "", area, Vec3::ZERO);
+    let companion = w.add(ObjectType::Creature, "companion", "", area, Vec3::ZERO);
+    w.add(ObjectType::Trigger, "trigger", "", area, Vec3::ZERO);
+    let barrel = w.add(ObjectType::Placeable, "barrel", "", area, Vec3::new(-1.0, 0.0, 0.0));
+    build_trees(&mut w);
+
+    let check = |w: &World, expected: &[u32]| {
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        for _ in 0..2 {
+            let mut ids = marked(w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5);
+            ids.sort_unstable();
+            assert_eq!(ids, expected);
+        }
+    };
+    check(&w, &[chest, barrel, companion]);
+    w.place_mut(chest).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
+    check(&w, &[barrel, companion]);
+    w.party_state_mut().selection.put(&[companion]);
+    check(&w, &[barrel, hero]);
+}

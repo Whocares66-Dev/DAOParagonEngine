@@ -162,7 +162,12 @@ fn show_lod(
         let draw_entry = frame.draws.get(of.0).ok();
         // A cut's own figure keeps the level its actor's bind forced (0x007CD160).
         let forced = frame.cut_figures.get(of.0).ok().and_then(|c| c.level);
-        if forced.is_none() && lods.activated && draw_entry.is_some_and(|(_, _, dormant)| dormant) {
+        // Active creatures still publish their logical LOD while their animation is off scene.
+        if forced.is_none()
+            && lods.activated
+            && let Some((draws, _, true)) = draw_entry
+            && !frame.activity.get(draws.0).is_ok_and(|a| a.active)
+        {
             continue;
         }
         let object = draw_entry
@@ -279,6 +284,7 @@ struct LodFrame<'w, 's> {
             Has<crate::creature::pose_gate::DormantAnimation>,
         ),
     >,
+    activity: Query<'w, 's, &'static paragon_core::world::state::activity::Activity>,
     ids: Query<'w, 's, &'static ObjectId>,
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
     models: Query<'w, 's, (Option<&'static ModelState>, Option<&'static CreatureData>)>,
@@ -370,6 +376,24 @@ mod tests {
             let entity = world.resource::<Objects>().entity(self.object).unwrap();
             world.get_mut::<ModelState>(entity).unwrap().unavailable_levels = mask;
         }
+    }
+
+    #[test]
+    fn an_active_off_scene_creature_still_updates_its_logical_level() {
+        let mut f = fixture();
+        f.band(0);
+        let world = f.app.world_mut();
+        let root = world.get::<FigureOf>(f.figure).unwrap().0;
+        let object = world.get::<Draws>(root).unwrap().0;
+        world
+            .get_mut::<paragon_core::world::state::activity::Activity>(object)
+            .unwrap()
+            .active = true;
+        world
+            .entity_mut(root)
+            .insert(crate::creature::pose_gate::DormantAnimation);
+        f.band(2);
+        assert_eq!(f.app.world().get::<ModelLevel>(object).unwrap().0, 2);
     }
 
     /// 0x00A669D8 / 0x00A669E9: a band whose level is another than the one held changes the main and off hand's models

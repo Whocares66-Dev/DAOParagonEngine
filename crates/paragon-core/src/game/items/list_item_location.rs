@@ -1,6 +1,7 @@
 //! `ListItemLocation` and `Inventory` as the world keeps them: what an object holds and wears ([`Holdings`]), whose
 //! backpack an object's is, and its slots.
 
+use crate::game::items::ItemData;
 use crate::game::items::inventory::InventoryList;
 use crate::game::party::membership;
 use crate::world::World;
@@ -37,6 +38,18 @@ pub struct Holdings {
 }
 
 impl Holdings {
+    /// EquipmentItemIteratorImpl (0x00797510, 0x007972B0) yields (item, slot, set).
+    /// Live slots have set -1, followed by the stowed slots in set order.
+    pub(crate) fn equipment(&self) -> impl Iterator<Item = (u32, i32, i32)> + '_ {
+        let live = self.equipped.iter().map(|(&slot, &item)| (item, slot, -1));
+        let stowed = self.weapon_sets.iter().map(|(&(set, slot), &item)| (item, slot, set));
+        live.chain(stowed)
+    }
+
+    pub(crate) fn equipped_items(&self) -> impl Iterator<Item = u32> + '_ {
+        self.equipment().map(|(item, _, _)| item)
+    }
+
     /// What an object of `kind` holds as it is made: nothing, in a purse of the backpack's size, a store's unlimited
     /// ([`Purse::store`]).
     pub fn made(kind: ObjectType) -> Self {
@@ -127,12 +140,17 @@ impl World {
         self.inventory_list(self.party(), InventoryList::PlotItems).collect()
     }
 
-    /// One of the separate lists held together in the shared inventory vector.
+    /// One location in inventory order, with the item data used to identify its location.
+    pub(crate) fn inventory_entries(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = (u32, &ItemData)> {
+        self.backpack(owner).iter().filter_map(move |&id| {
+            let data = self.item(id)?;
+            (InventoryList::of(data) == list).then_some((id, data))
+        })
+    }
+
+    /// The item IDs in one location, in inventory order.
     pub(crate) fn inventory_list(&self, owner: u32, list: InventoryList) -> impl Iterator<Item = u32> + '_ {
-        self.backpack(owner)
-            .iter()
-            .copied()
-            .filter(move |&i| self.item(i).is_some_and(|d| InventoryList::of(d) == list))
+        self.inventory_entries(owner, list).map(|(id, _)| id)
     }
 
     /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems,

@@ -1,6 +1,6 @@
 //! Move items between locations, update holders, and route recipes and money.
 
-use super::{ListItemLocation, ListPlace, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack, take_item};
+use super::{ListItemLocation, NO_ITEM_LIMIT, find_location_for_or_invalid, in_backpack, take_item};
 use crate::game::Game;
 use crate::game::crafting;
 use crate::game::items::loot::COPPER;
@@ -18,20 +18,27 @@ use crate::world::game::Data;
 /// object's area and place.
 pub(crate) fn put_in(game: &mut Game<'_>, to: u32, item: u32) {
     // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
-    if place_in(game.world, to, item) && game.world.pack_of(to) == game.world.party() {
+    if place_in(game.world, to, item, None) && game.world.pack_of(to) == game.world.party() {
         item_abilities::add_item_ability_to_members(game, item);
     }
 }
 
 /// [`put_in`]'s placement alone, the pool given no ability: whether the item is new to the inventory.
-fn place_in(world: &mut World, to: u32, item: u32) -> bool {
+fn place_in(world: &mut World, to: u32, item: u32, index: Option<usize>) -> bool {
     let holder = world.pack_of(to);
     // An `Inventory` keeps its backpack, its plot items and its money in three locations and lists them in that order
     // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
     // in the one list here, and a restore does not leave them first.
-    let at = (world.is_inventory(holder) && in_backpack(world, item)).then(|| {
-        let held = &world.holdings(holder).map_or(&[][..], |o| &o.inventory[..]);
-        held.iter().position(|&i| !in_backpack(world, i)).unwrap_or(held.len())
+    let at = index.or_else(|| {
+        if world.is_inventory(holder) && in_backpack(world, item) {
+            world
+                .holdings(holder)?
+                .inventory
+                .iter()
+                .position(|&i| !in_backpack(world, i))
+        } else {
+            None
+        }
     });
     let Some(o) = world.holdings_mut(holder) else {
         return false;
@@ -119,7 +126,7 @@ pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
 
 /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
 /// 0x0073F600): passed by the global flags 0x100 (the wrapper) and 0x10 (the backpack); else, in an `Inventory`, a
-/// plot item or copper is let through (their locations are apart); a stack that merges fits; else the entries must
+/// plot item, copper or recipe needs no slot; a stack that merges fits; else the entries must
 /// be under the limit, which a store's repository has none of (-1). A placeable's repository exempts nothing.
 /// `ListItemLocation::CanAdd` (0x007CA890) counts the list's array (+0xC..+0x10) against its MaxItems (+0x28): full
 /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
@@ -134,8 +141,20 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
     }
     let max = world.max_slots(to);
     max == NO_ITEM_LIMIT
+        // The raw list includes items that do not count against the limit.
+        || (world.backpack(to).len() as i32) < max
         || (world.is_inventory(to) && !in_backpack(world, item))
         || (world.backpack_entries(to) as i32) < max
+}
+
+/// None when everything fits. A full pack may still have space in matching stacks.
+fn partial_count(game: &Game<'_>, item: u32, to: u32) -> Option<i32> {
+    let world = &*game.world;
+    if has_room(world, to, item) || world.backpack(to).contains(&item) {
+        return None;
+    }
+    let count = ListItemLocation::of(stacking::records(world, game.tables), to, item).merge_count(item);
+    (count < world.item(item)?.stack).then_some(count)
 }
 
 /// A purchase's move ([`move_into`] for `Store::BuyItem` 0x007ECF00), refused before anything moves unless the whole
@@ -143,14 +162,7 @@ fn has_room(world: &World, to: u32, item: u32) -> bool {
 /// (`CCItem::MergeStack` 0x00755D10) can fill the buyer's stack before the rest is refused, and charges nothing for a
 /// failed move (0x007ED0B8), so the units merged were the buyer's for free.
 pub(crate) fn move_whole_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    let world = &*game.world;
-    if !has_room(world, to, item)
-        && !world.backpack(to).contains(&item)
-        && !ListItemLocation::of(stacking::records(world, game.tables), to, item).can_merge_whole(item)
-    {
-        return false;
-    }
-    move_into(game, item, to)
+    partial_count(game, item, to).is_none() && move_into(game, item, to)
 }
 
 /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is
@@ -181,14 +193,28 @@ pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     with_flags(game, ADD_ITEM_TO, |game| move_item_to(game, item, to))
 }
 
-/// `ItemMove::MoveItemsTo` (0x00762FB0) for the move of one item: what the move displaced moved into `holder`
-/// ([`move_into`]). A move of one item displaces only that item, and only where its add refused the rest of a stack
-/// merged in part (`TryAddItem` 0x00762010 pushes it), which leaves it in no place; a move refused before the item left
-/// displaced nothing.
-pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32) {
-    if game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID) {
-        move_into(game, item, holder);
+/// Move as much as fits. On a partial merge, `ItemMove::MoveItemsTo` (0x00762FB0)
+/// returns the displaced remainder to its holder. A refusal before removal leaves it in place.
+pub(crate) fn move_items_to(game: &mut Game<'_>, item: u32, holder: u32, to: u32) -> bool {
+    // Improvement over the exe. Removing the last stack empties the bag immediately
+    // (0x0074FC60), which can queue its destruction before a remainder is returned.
+    // Split off only what fits so the source still holds the rest during its callbacks.
+    let partial = partial_count(game, item, to);
+    let moving = match partial {
+        None => item,
+        Some(0) => return false,
+        Some(count) => {
+            let Some((Some(split), _)) = super::take_count(game, item, count) else {
+                return false;
+            };
+            split
+        }
+    };
+    let done = move_into(game, moving, to);
+    if !done && game.world.item(moving).is_some_and(|i| i.owner == OBJECT_INVALID) {
+        move_into(game, moving, holder);
     }
+    done && partial.is_none()
 }
 
 /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`move_into`] calls it (CALL 0x00762CCA)
@@ -210,7 +236,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
         .and_then(|o| o.inventory.iter().position(|&i| i == item));
     let own_place = held_at.is_some() && {
         let list = ListItemLocation::of(stacking::records(game.world, game.tables), to, item);
-        matches!(list.find_location_for(item), ListPlace::Stack(e) | ListPlace::Before { entry: e, .. } if e == item)
+        list.find_location_for(item).index == held_at
     };
     // A move done with nothing moved (0x00762A64) needs the item's location to be the one it goes to (`CMP [ESI+0x4E8],
     // EDI` at 0x00762A26) and its place there the one asked for (`SameKey`, the location's slot +0x20 at 0x00762A48; a
@@ -316,7 +342,7 @@ pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if merged_in_part && !can_add(game.world, game.tables, to, item) {
         return false;
     }
-    place_in_list(game.world, game.tables, to, item);
+    insert_item(game.world, game.tables, to, item);
     owner_told::tell_owner_added(game, to, item);
     true
 }
@@ -342,40 +368,15 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     true
 }
 
-/// An item put in the list of `to` where the list's `FindLocationFor` places it (`ListItemLocation::InsertItem`
-/// 0x007CAC30: the array's InsertAt at the place's index, then the item's StackingGroupID, +0x600, set to the place's
-/// second word). Returns whether the item was newly inserted into the list.
-fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bool {
+/// `ListItemLocation::InsertItem` (0x007CAC30). Insert at the index returned
+/// by FindLocationFor and copy its group, including zero. The store selects
+/// items by this group.
+fn insert_item(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
     let place = ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item);
-    let held = world.backpack(to).contains(&item);
-    let added = place_in(world, to, item);
-    if !held {
-        let holder = world.pack_of(to);
-        if let Some(o) = world.holdings_mut(holder) {
-            place.insert_item(&mut o.inventory, item);
-        }
-    }
-    let mut group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
-    // If an existing entry in the list had StackingGroupID 0 (e.g., from a legacy save), repair both entries to a
-    // fresh non-zero group so the inventory view can fold them together.
-    if group == 0.0
-        && let ListPlace::Before { entry, .. } = place
-    {
-        let fresh = world
-            .backpack(to)
-            .iter()
-            .filter_map(|&id| world.item(id).map(|i| i.props.stacking_group.trunc()))
-            .fold(0.0_f32, f32::max)
-            + 1.0;
-        if let Some(existing) = world.item_mut(entry) {
-            existing.props.stacking_group = fresh;
-        }
-        group = fresh;
-    }
+    place_in(world, to, item, place.index);
     if let Some(i) = world.item_mut(item) {
-        i.props.stacking_group = group;
+        i.props.stacking_group = place.group;
     }
-    added
 }
 
 /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot

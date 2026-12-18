@@ -1,6 +1,4 @@
-//! The level's walk grid and a placeable's patches, the animation clips, the wind, a clip's root motion and a cutscene
-//! curve's samplers, and the effect types' script names: `paragon_formats`' `walk_grid`, `clip` and `wind`, and DAOLib's
-//! samplers (`gad::PositionAt`, `gad::OrientationAt`, `cutscene::ValueAt`) ported.
+//! Walk grids, placeable patches, animation clips, wind, root motion sampling and effect type names.
 
 use crate::{Result, profile};
 use paragon_formats::{clip, walk_grid, wind};
@@ -300,78 +298,6 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
         .collect())
 }
 
-/// `Curve::ValueAt` (0x007D2440) adds and subtracts the constant at 0x00B10B98 at x87's 24-bit precision.
-const AT_VERTEX: f32 = 1e-4;
-/// How near the curve's time a Bezier's bisection stops (0x00B23124).
-const BEZIER_TOLERANCE: f32 = 1e-5;
-/// The most halvings a Bezier's bisection makes (0x007CCDF0).
-const BEZIER_HALVINGS: usize = 20;
-/// A transition's kinds (`Curve::ValueAt` 0x007D2440, 0x007D25C3 on).
-const BEZIER: u8 = 0;
-const LINEAR: u8 = 1;
-const STEP: u8 = 2;
-
-/// A cubic Bezier's value at `s` (0x007CCEF0).
-fn bezier(p0: f32, p1: f32, p2: f32, p3: f32, s: f32) -> f32 {
-    let r = 1.0 - s;
-    (r * r * r * p0) + (3.0 * r * r * s * p1) + (3.0 * r * s * s * p2) + (s * s * s * p3)
-}
-
-/// A Bezier segment's value at a time: its parameter found by bisection (0x007CCDF0), then the values' curve at it.
-fn bezier_value(from: &CurveVertex, to: &CurveVertex, time: f32) -> f32 {
-    let (mut low, mut high, mut s) = (0.0f32, 1.0f32, 0.0f32);
-    for _ in 0..BEZIER_HALVINGS {
-        s = low + ((high - low) * 0.5);
-        let error = bezier(from.time, from.control1[0], from.control2[0], to.time, s) - time;
-        if error.abs() <= BEZIER_TOLERANCE {
-            break;
-        }
-        if error > 0.0 {
-            high = s;
-        } else {
-            low = s;
-        }
-    }
-    bezier(from.value, from.control1[1], from.control2[1], to.value, s)
-}
-
-/// A cutscene curve's value at a time on the cut's clock, as the engine samples it (core's cutscene::ValueAt, DAOLib
-/// #184; `Curve::ValueAt` 0x007D2440): its base where it has no vertices, the vertices' own transitions between them
-/// (the last one's goes unused).
-pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>, time: f32) -> f32 {
-    let vertices: Vec<CurveVertex> = vertices.into_iter().collect();
-    let (Some(first), Some(last)) = (vertices.first(), vertices.last()) else {
-        return base;
-    };
-    if time <= first.time {
-        return first.value;
-    }
-    if last.time <= time {
-        return last.value;
-    }
-    let mut k = 0;
-    for (next, vertex) in vertices.iter().enumerate().skip(1) {
-        if time - AT_VERTEX < vertex.time && vertex.time < time + AT_VERTEX {
-            return vertex.value;
-        }
-        if time < vertex.time {
-            k = next - 1;
-            break;
-        }
-    }
-    // The last vertex's transition is not one (DAOLib keeps a transition for each segment only).
-    if k + 1 >= vertices.len() {
-        return base;
-    }
-    let (from, to) = (&vertices[k], &vertices[k + 1]);
-    match from.transition {
-        BEZIER => bezier_value(from, to, time),
-        LINEAR => from.value + ((to.value - from.value) * ((time - from.time) / (to.time - from.time))),
-        STEP => from.value,
-        _ => base,
-    }
-}
-
 /// A clip's travel keys of (time, x, y, z), cumulative from its start, sampled at a time into the clip by core's
 /// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key
 /// before the first and the last after the last. None for no keys.
@@ -383,17 +309,6 @@ pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
 /// engine's 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
 pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
     crate::gad::sample_rotation_keys(keys, time, |&[t, x, y, z, w]| (t, [x, y, z, w]))
-}
-
-/// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D
-/// cubic Bezier whose controls are absolute (time, value) points, 1 linear, 2 step.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CurveVertex {
-    pub time: f32,
-    pub value: f32,
-    pub transition: u8,
-    pub control1: [f32; 2],
-    pub control2: [f32; 2],
 }
 
 /// The EFFECT_TYPE_* constants (script.ldf) by value, in order of value: DAOLib's generated ScriptConstants.h

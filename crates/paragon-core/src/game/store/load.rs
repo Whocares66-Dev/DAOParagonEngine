@@ -104,10 +104,9 @@ fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
 /// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then
 /// the stock with its MaxItems.
 fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
-    if let Some(o) = game.world.script_state_mut(store)
-        && !saved.event_script.is_empty()
-    {
-        o.script = saved.event_script.to_owned();
+    // Store::LoadFromStruct calls CCObject::LoadFromStruct first (0x007EC0C8).
+    if let Some(o) = game.world.script_state_mut(store) {
+        o.restore_event_script(saved.event_script);
     }
     if let Some(s) = game.world.store_mut(store) {
         s.read_fields(&saved.fields);

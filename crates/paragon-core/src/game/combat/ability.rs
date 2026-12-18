@@ -7,7 +7,7 @@
 //! plays the cast, and at its impact queues `EVENT_TYPE_ABILITY_CAST_IMPACT` to the caster with the script
 //! `ability_core` ([`cast_impact`]), which runs the spell's own script. An ability with a projectile sends
 //! `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` at the launch ([`projectile_launched`]; `ability_core` sets the cooldown
-//! there) and its impact comes when the projectile arrives ([`Flight::seconds_to`]). The cost and the cooldown are the
+//! there) and its impact comes when the projectile arrives. The cost and the cooldown are the
 //! scripts', never set here. The host walks, turns, plays the clips and times the phases; the rows and events are made
 //! here.
 
@@ -33,8 +33,8 @@ pub use item_use::{
 pub use row::{AbilityRow, MAX_RANGE};
 pub use targeting::{
     TARGET_AREA_OF_EFFECT, TARGET_BODY, TARGET_FOLLOWER_VS_FOLLOWER, TARGET_FRIENDLY, TARGET_GROUND, TARGET_HOSTILE,
-    TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, approach_kind, queue_aim_fire_if_seen, target_valid,
-    turn_kind, use_moves, use_target,
+    TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, queue_aim_fire_if_seen, target_valid, turn_kind,
+    use_moves, use_target,
 };
 
 /// script.ldf's `COMMAND_RESULT_SUCCESS`, what `ability_core` answers COMMAND_PENDING with when the ability may go on.

@@ -10,6 +10,41 @@ use tracing::{info, warn};
 
 pub const SINGLE_PLAYER_MODULE: &str = "single player";
 
+fn single_player(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE)
+        || trimmed.eq_ignore_ascii_case("singleplayer")
+}
+
+/// Normalizes a campaign/module name for `paragon_assets::set_campaign` and `Index::build_for_campaign`
+/// (mapping empty / `"single player"` / `"singleplayer"` to `"Single Player"`, preserving other campaign UIDs).
+pub fn normalize_index_campaign(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if single_player(trimmed) {
+        "Single Player".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Normalizes a campaign/module name for `CCModule::ForScript_GetName` (`GetCurrentModuleName` in `chargen.gfx`),
+/// preserving the exact casing expected by `DAConstants` (`"single player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_GIB"`,
+/// `"DAO_PRC_STR"`).
+pub fn normalize_module_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if single_player(trimmed) {
+        SINGLE_PLAYER_MODULE.to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_EP_1") {
+        "DAO_PRC_EP_1".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_GIB") {
+        "DAO_PRC_GIB".to_owned()
+    } else if trimmed.eq_ignore_ascii_case("DAO_PRC_STR") {
+        "DAO_PRC_STR".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads
 /// `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose
 /// `CCCreature::Load` reads the whole template) for a new game or character creation reset.

@@ -116,11 +116,8 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     let world = &mut *game.world;
     if let Some(script) = EVENT_SCRIPT.read_save(s)
         && let Some(o) = world.script_state_mut(id)
-        && !script.is_empty()
-        && script != o.script
     {
-        o.script = script; // 0x00699177, 0x0069919B
-        o.script_set = true;
+        o.restore_event_script(&script);
     }
     if let Some(name) = NAME.read_save(s) {
         // The class's ForScript_SetLocName with the LocString read.
@@ -163,9 +160,8 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     record::write_save(&standing.protection, s); // Immortal's low byte and Plot
     TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);
-    // The script only where it was set over the template's (+0x288 at 0x006980ED).
-    if let Some(state) = world.script_state(id).filter(|state| state.script_set) {
-        EVENT_SCRIPT.write_save(s, &state.script);
+    if let Some(script) = world.script_state(id).and_then(|state| state.event_script_override()) {
+        EVENT_SCRIPT.write_save(s, script);
     }
     NAME.write_save(s, &o.name);
     // A tag equal to the template's resref is written "" (0x00698152).

@@ -369,6 +369,7 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         }
         if let Some(cd) = game.world.creature_mut(id) {
             cd.profile.importance = c.importance.unwrap_or(-1);
+            cd.has_saved_stats = c.has_stats;
             if let Some(bag) = c
                 .body_bag_id
                 .filter(|&id| id != 0 && id != paragon_core::scripting::value::OBJECT_INVALID)

@@ -72,7 +72,6 @@ impl World {
         match kind {
             ObjectType::Creature => {
                 self.insert_part(id, CreatureData::default());
-                self.insert_part(id, crate::world::creature::minimap::MapIcon::default());
             }
             ObjectType::Store => {
                 self.insert_part(id, Store::default());

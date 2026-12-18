@@ -431,29 +431,6 @@ fn a_dead_owners_wait_fails_with_minus_one_at_its_first_step() {
     assert_eq!(s.completes(c), [(WAIT, FAILED)]);
 }
 
-/// When a Drive starts, its start shall immediately store the movement mode as its int 2: 1 in combat or with the
-/// weapons kept drawn, else 2. [GetMovementMode 0x00745250, from Drive's start (type 0x21) of Initialize 0x00747480]
-#[test]
-fn a_drives_start_stores_the_movement_mode() {
-    // (case, the combat state, the weapons kept drawn, the mode)
-    const CASES: [(&str, i32, bool, i32); 4] = [
-        ("in combat", 1, false, 1),
-        ("weapons kept drawn", 0, true, 1),
-        ("neither", 0, false, 2),
-        ("a combat state other than 1 is not combat", 2, false, 2),
-    ];
-    for (case, combat, drawn, expected) in CASES {
-        let (mut w, _, c) = owner();
-        w.creature_data_mut(c)
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::from_script(combat));
-        w.creature_data_mut(c).combat.set_keeps_weapons_drawn(drawn);
-        let mut command = of(DRIVE);
-        crate::ai::drive::drive_start(&w, c, &mut command);
-        assert_eq!(command.ints[crate::ai::drive::MOVEMENT_MODE], expected, "{case}");
-    }
-}
-
 /// When the command handler reads the deathblow table (102), the command handler shall file a row only with all five of
 /// its columns read. [Initialize 0x00747480: PUSH 0x66 at 0x00747AFB; Load 0x00A3B240, ReadRowColumns 0x00A3AEF0]
 #[test]

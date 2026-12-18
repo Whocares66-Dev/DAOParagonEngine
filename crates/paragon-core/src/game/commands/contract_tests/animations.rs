@@ -797,6 +797,35 @@ fn lasted(s: &mut Stage, c: u32) -> f32 {
     panic!("the interaction never ended");
 }
 
+/// A loaded pose finishes its remaining loops before Exit. Replaying Enter
+/// would also place the actor against the bench a second time.
+#[test]
+fn loading_a_seated_actor_finishes_the_pose_without_sitting_down_again() {
+    let (mut before, c, bench) = bench_stage();
+    sit(&mut before, c, bench, SIT, 1, 4, true);
+    for _ in 0..MOST_FRAMES {
+        before.frame(FRAME_MS);
+        if rows_played(&before, c).last() == Some(&SITTING) {
+            break;
+        }
+    }
+    assert_eq!(rows_played(&before, c), [SIT_DOWN, SITTING]);
+    before.frame(250.0);
+    let (queue, current, steps) = before.w.saved_commands(c, &|_, _| None);
+    let step = &steps.as_ref().unwrap()[0];
+    assert_eq!(step.data.ints(), [SIT, 1, 4, 1]);
+    assert_eq!(step.data.flags(), [1, 1, 1, 0, 1]);
+    assert_eq!((step.elapsed_ms, step.length_ms), (1250, 3000));
+    let (mut after, restored, partner) = bench_stage();
+    assert_eq!(partner, bench);
+    after.w.load_commands(restored, current.as_ref(), &queue, steps);
+    let remaining = lasted(&mut after, restored);
+    assert_eq!(rows_played(&after, restored), [GET_UP]);
+    assert_eq!(after.completes(restored), [(INTERACT, SUCCESSFUL)]);
+    let expected = lasted(&mut before, c);
+    assert!((expected - remaining).abs() < 0.001, "{expected} vs {remaining}");
+}
+
 /// The rows a body was asked to play, in order.
 fn rows_played(s: &Stage, c: u32) -> Vec<i32> {
     s.bodies[&c].played.iter().map(|(row, ..)| *row).collect()

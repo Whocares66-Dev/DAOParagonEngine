@@ -4,13 +4,6 @@ use crate::world::level::LevelRoot;
 #[test]
 fn gpu_cloth_updates_bevy_slab_across_frames() {
     use crate::movement::ground::PhysicsStep;
-    use bevy::render::{
-        RenderApp,
-        mesh::allocator::MeshAllocator,
-        render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
-        renderer::{RenderDevice, RenderQueue},
-    };
-
     #[derive(Resource, Default)]
     struct Steps(u32);
 
@@ -50,39 +43,9 @@ fn gpu_cloth_updates_bevy_slab_across_frames() {
     let packed = original.create_packed_vertex_buffer_data();
     let stride = original.get_vertex_size();
 
-    let read_mesh = |app: &App| {
-        let render = app.sub_app(RenderApp).world();
-        let device = render.resource::<RenderDevice>();
-        let queue = render.resource::<RenderQueue>();
-        let allocator = render.resource::<MeshAllocator>();
-        let slab = allocator.mesh_vertex_slice(&mesh).unwrap();
-        let size = packed.len() as u64;
-        let readback = device.create_buffer(&BufferDescriptor {
-            label: None,
-            size,
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(slab.buffer, u64::from(slab.range.start) * stride, &readback, 0, size);
-        let submission_index = queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        let (send, receive) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |result| send.send(result).unwrap());
-        device
-            .poll(PollType::Wait {
-                submission_index: Some(submission_index),
-                timeout: None,
-            })
-            .unwrap();
-        receive.recv().unwrap().unwrap();
-        slice.get_mapped_range().unwrap().to_vec()
-    };
+    let read_mesh = |app: &App| crate::render::test_gpu::mesh_bytes(app, mesh, stride, packed.len() as u64);
 
-    for _ in 0..30 {
-        app.update();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    crate::render::test_gpu::warm_up(&mut app, |app| compute::can_step(app, mesh));
     let mut expected = Sheet::new(&rest, &cloth.indices, &held);
     app.world_mut().resource_mut::<Steps>().0 = 1;
     let mut translation = Vec3::ZERO;

@@ -29,6 +29,10 @@ The buckets with nothing to decide (the C runtime and its kin, the linker's and 
 compiler's) are counted on one line.
 
     python tools/coverage.py
+    python tools/coverage.py --refresh-citations
+
+The second command updates the engine rows of the checked-in baseline in place. It keeps the recorded IDs, names,
+subsystems, and reconciled flags when the original reading files are unavailable or the address library has moved on.
 
 The reconciled finals are local files, not in the repository: READINGS_DIR (default: the temp folder) holds
 readings/*/final/*-names.tsv, lib-agent-final-*.tsv and lib-agent-2-c2/*-final.tsv, and
@@ -38,6 +42,7 @@ starts with the function's ID, then its name. Any that are absent are skipped (r
 The siblings are found beside this checkout unless DAOLIB_DIR and DAOADDR_DIR say otherwise.
 """
 
+import argparse
 import collections
 import csv
 import glob
@@ -46,6 +51,12 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+if __package__:
+    from . import check_ports
+else:
+    import check_ports
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.environ.get("DAOLIB_DIR", os.path.join(HERE, "..", "DAOLib"))
@@ -65,13 +76,10 @@ def git(*args):
 
 def notes():
     """The addresses DAOLib's notes cite, in lower case."""
-    names = git("ls-tree", "-r", "--name-only", REVISION, "dev") or ""
-    cited = set()
-    for name in names.splitlines():
-        if name.endswith(".md"):
-            text = git("show", f"{REVISION}:{name}") or ""
-            cited.update(a.lower() for a in re.findall(r"0x[0-9A-Fa-f]{8}", text))
-    return cited
+    hits = git("grep", "-hEo", "0x[0-9A-Fa-f]{8}", REVISION, "--", "dev/*.md")
+    if not hits:
+        sys.exit(f"No DAOLib addresses found at {LIB} ({REVISION}).")
+    return set(hits.lower().splitlines())
 
 
 def reconciled():
@@ -94,22 +102,28 @@ def reconciled():
     return ids, files
 
 
-def ported():
-    """The addresses Paragon's code cites, in lower case, each with the first file citing it."""
-    cited = {}
+def ported(root=HERE):
+    """Prefer the unique port, then production citations, then test-only references."""
+    cited, tests = {}, {}
     for top in ("crates", "native"):
-        for root, dirs, files in os.walk(os.path.join(HERE, top)):
+        for directory, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = sorted(d for d in dirs if d not in ("target", "build"))
             for name in sorted(files):
                 if not name.endswith((".rs", ".cpp", ".h", ".inc", ".wesl", ".wgsl")):
                     continue
-                path = os.path.join(root, name)
+                path = os.path.join(directory, name)
                 with open(path, encoding="utf-8", errors="replace") as f:
                     text = f.read()
-                rel = os.path.relpath(path, HERE).replace(os.sep, "/")
-                for a in re.findall(r"0x[0-9A-Fa-f]{8}", text):
-                    cited.setdefault(a.lower(), rel)
-    return cited
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                target = tests if check_ports.is_test_path(rel) else cited
+                for match in re.finditer(r"(_?)0x([0-9A-Fa-f]{8})(?![0-9A-Fa-f])", text):
+                    # Inline Rust tests also put the address in the function name.
+                    dest = tests if match[1] else target
+                    dest.setdefault("0x" + match[2].lower(), rel)
+    for address, claims in check_ports.scan(root).items():
+        if len(claims) == 1:
+            cited[f"0x{address:08x}"] = claims[0][2].rsplit(":", 1)[0]
+    return tests | cited
 
 
 DECISIONS = ("replaced", "not-needed")
@@ -161,41 +175,87 @@ def ledger_notes():
     return out
 
 
+def write_ledger(path, ledger):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        out = csv.writer(f, lineterminator="\n")
+        out.writerow(("subsystem", "gog", "id", "name", "state", "cited_in", "reconciled", "note"))
+        out.writerows(ledger)
+
+
+def evaluate(rows, code, compared, hand, cited):
+    """Score each address once for both the engine ledger and the subsystem totals."""
+    counts = collections.defaultdict(collections.Counter)
+    ledger = []
+    for subsystem, address, number, name, reviewed in rows:
+        read = address in cited or reviewed
+        decision, note = hand.get(address, (None, ""))
+        status = state(address in code, address in compared, decision, read)
+        count = counts[subsystem]
+        count["functions"] += 1
+        count["named"] += bool(name)
+        count["read"] += read
+        count["reconciled"] += reviewed
+        count["cited"] += address in code
+        count["ported"] += status == "ported"
+        if ":" not in subsystem:
+            if status in DECISIONS:
+                count[status] += 1
+            ledger.append((subsystem, address, number, name, status, code.get(address, ""),
+                           "yes" if reviewed else "", note))
+    return ledger, counts
+
+
+def refresh_citations(dev, code, compared, hand, cited):
+    """Re-evaluate the same engine addresses without changing the baseline population."""
+    path = dev / "exe_ledger.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = ((r["subsystem"], r["gog"], r["id"], r["name"], r["reconciled"] == "yes")
+                for r in csv.DictReader(f))
+        ledger, counts = evaluate(rows, code, compared, hand, cited)
+
+    summary = dev / "COVERAGE.md"
+    lines = summary.read_text(encoding="utf-8").splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        fields = line.split(" | ")
+        name = fields[0].removeprefix("| ")
+        if name in counts:
+            c = counts.pop(name)
+            if int(fields[1]) != c["functions"]:
+                sys.exit(f"Coverage and ledger disagree on the size of {name}")
+            fields[4], fields[6], fields[7] = map(str, (c["read"], c["cited"], c["ported"]))
+            lines[i] = " | ".join(fields)
+    if counts:
+        sys.exit(f"Missing coverage rows for {sorted(counts)}")
+    write_ledger(path, ledger)
+    summary.write_text("".join(lines), encoding="utf-8")
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-citations", action="store_true", help="refresh the existing engine baseline")
+    args = parser.parse_args()
+    cited, code, compared, hand = notes(), ported(), audits(), ledger_notes()
+    if args.refresh_citations:
+        if not (code and compared and hand):
+            sys.exit("Missing code citations, port audits or ledger notes")
+        return refresh_citations(Path(HERE) / "dev", code, compared, hand, cited)
     with open(os.path.join(ADDR, "data", "addresses.csv"), encoding="utf-8") as f:
         rows = {r["id"]: r for r in csv.DictReader(f)}
     with open(os.path.join(ADDR, "data", "subsystems.csv"), encoding="utf-8") as f:
         placed = list(csv.DictReader(f))
     with open(os.path.join(HERE, "dev", "coverage.csv"), encoding="utf-8") as f:
         decisions = {r["subsystem"]: r for r in csv.DictReader(f)}
-    cited = notes()
-    code = ported()
-    compared = audits()
-    hand = ledger_notes()
     final, nfiles = reconciled()
-    ledger = []
-
-    count = collections.defaultdict(lambda: collections.Counter())
+    baseline = []
     for p in placed:
-        if p["how"] == "owner":
-            continue
-        row = rows.get(p["id"], {})
-        c = count[p["subsystem"]]
-        c["functions"] += 1
-        c["leads"] += p["how"] in LEADS
-        c["named"] += bool(row.get("name"))
-        address = row.get("gog-1.05", "").lower()
-        done = address in cited or p["id"] in final
-        c["read"] += done
-        c["reconciled"] += p["id"] in final
-        c["cited"] += address in code
-        c["ported"] += address in code and address in compared
-        if ":" not in p["subsystem"]:
-            decided = hand.get(address)
-            s = state(address in code, address in compared, decided[0] if decided else None, done)
-            c[s] += s in DECISIONS
-            ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), s, code.get(address, ""),
-                           "yes" if p["id"] in final else "", decided[1] if decided else ""))
+        if p["how"] != "owner":
+            row = rows.get(p["id"], {})
+            baseline.append((p["subsystem"], row.get("gog-1.05", "").lower(), p["id"],
+                             row.get("name", ""), p["id"] in final))
+    ledger, count = evaluate(baseline, code, compared, hand, cited)
+    for p in placed:
+        if p["how"] in LEADS:
+            count[p["subsystem"]]["leads"] += 1
 
     out = io.StringIO()
     w = out.write
@@ -236,10 +296,7 @@ def main():
     # The ledger: the engine's own functions by subsystem and address, each unread, read (a DAOLib note cites it),
     # cited (Paragon's code cites it, at the file named), ported (cited and compared whole) or a hand decision.
     ledger.sort()
-    with open(os.path.join(HERE, "dev", "exe_ledger.csv"), "w", encoding="utf-8", newline="") as f:
-        out_csv = csv.writer(f, lineterminator="\n")
-        out_csv.writerow(("subsystem", "gog", "id", "name", "state", "cited_in", "reconciled", "note"))
-        out_csv.writerows(ledger)
+    write_ledger(Path(HERE) / "dev" / "exe_ledger.csv", ledger)
     e = [count[n] for n in engine if n != "unknown"]
     print(f"engine: {sum(c['functions'] for c in e)} functions, {sum(c['named'] for c in e)} named, "
           f"{sum(c['read'] for c in e)} read ({sum(c['reconciled'] for c in e)} reconciled, {nfiles} final files), {sum(c['cited'] for c in e)} cited, "

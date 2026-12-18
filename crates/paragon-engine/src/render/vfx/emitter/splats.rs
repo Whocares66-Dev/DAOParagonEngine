@@ -2,6 +2,7 @@
 //! live to an emitter, each a grid of vertices laid on the ground and aged by its own life (`SpawnSplat` 0x005405E0,
 //! `FillSplats` 0x00540090).
 
+use super::{clear_vec2, clear_vec3, clear_vec4};
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
@@ -36,39 +37,6 @@ impl Default for SplatScratch {
             pool_key: None,
         }
     }
-}
-
-fn clear_vec2(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 2]> {
-    if !matches!(values, VertexAttributeValues::Float32x2(_)) {
-        *values = Vec::<[f32; 2]>::new().into();
-    }
-    let VertexAttributeValues::Float32x2(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
-}
-
-fn clear_vec3(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 3]> {
-    if !matches!(values, VertexAttributeValues::Float32x3(_)) {
-        *values = Vec::<[f32; 3]>::new().into();
-    }
-    let VertexAttributeValues::Float32x3(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
-}
-
-fn clear_vec4(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 4]> {
-    if !matches!(values, VertexAttributeValues::Float32x4(_)) {
-        *values = Vec::<[f32; 4]>::new().into();
-    }
-    let VertexAttributeValues::Float32x4(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
 }
 
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool

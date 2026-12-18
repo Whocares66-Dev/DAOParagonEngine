@@ -63,46 +63,46 @@ pub fn creature_look_from_parts(
     holdings: Option<&paragon_core::game::items::list_item_location::Holdings>,
     worn: impl FnOnce() -> Vec<paragon_assets::LookItem>,
 ) -> Option<paragon_assets::Look> {
-    if appearance > 0 {
-        let template = install
-            .read(&paragon_core::world::area::creature_file(&object.resref))
-            .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
-            .ok()
-            .map(|r| r.appearance);
-        if template != Some(appearance) {
-            return Some(paragon_assets::Look {
-                appearance,
-                gender: paragon_core::world::creature::appearance::gender(creature),
-                head_morph: String::new(),
-                player_form: false,
-                hair_color: 0,
-                skin_tint: 0,
-                eyes_color: 0,
-                body_tint: 0,
-                body_tint_mask: 0,
-                tattoo_tint: 0,
-                tattoo: 0,
-                head_rows: [0xFF; 6],
-                equipment: Vec::new(),
-            });
-        }
+    // Compare the template's appearance row before resolving any equipment. An unreadable
+    // piece of starting gear says nothing about whether the creature changed shape.
+    let live = holdings.is_some() || creature.is_some_and(|c| c.cut_worn.is_some());
+    if !live && appearance <= 0 {
+        return None;
     }
-    // Draw a creature that holds things in what it has equipped, nothing too, or as its cut has it: its template's
-    // starting items are for a figure drawn before its creature is made. A creature made has its template's items
-    // already (`CCCreature::ReadFields` 0x006C06F0, `LoadEquipItemList` 0x006BCC30, and CreateObject's the same), so an
-    // empty equipment is one taken off: a script's UnequipItem, the capture's at den410 for Fort Drakon.
-    if holdings.is_some() || creature.is_some_and(|c| c.cut_worn.is_some()) {
-        let mut look = crate::creature::character::template_look(install, &object.resref, Some(worn()))?;
-        crate::creature::character::worn_in_cut(creature, &mut look.equipment);
-        return Some(look);
+    let template = crate::creature::character::template_look(install, &object.resref, Some(Vec::new()));
+    if appearance > 0 && template.as_ref().map(|look| look.appearance) != Some(appearance) {
+        return Some(paragon_assets::Look {
+            appearance,
+            gender: paragon_core::world::creature::appearance::gender(creature),
+            head_morph: String::new(),
+            player_form: false,
+            hair_color: 0,
+            skin_tint: 0,
+            eyes_color: 0,
+            body_tint: 0,
+            body_tint_mask: 0,
+            tattoo_tint: 0,
+            tattoo: 0,
+            head_rows: [0xFF; 6],
+            equipment: Vec::new(),
+        });
     }
-    None
+    // LoadEquipItemList has already run for a live creature. Empty hands are
+    // intentional, for example after capture at Fort Drakon.
+    if !live {
+        return None;
+    }
+    let mut look = template?;
+    look.equipment = worn();
+    crate::creature::character::worn_in_cut(creature, &mut look.equipment);
+    Some(look)
 }
 
 pub(super) struct Appearance {
     pub(super) models: Vec<String>,
     pub(super) appearance: Option<i32>,
     pub(super) gender: i32,
+    pub(super) hand_bases: [Option<i32>; 2],
     pub(super) weapons: Vec<WeaponPart>,
     pub(super) body: usize,
     pub(super) lod_undrawn: LodUndrawn,
@@ -122,6 +122,7 @@ pub(super) fn load_appearance(
     // Whether the head's setup reached its tail (core's `HeadPartsSetup::built`), where the model is scaled.
     let mut head_built = false;
     let mut gender = 1;
+    let mut hand_bases = [None; 2];
     let mut weapons: Vec<WeaponPart> = Vec::new();
     let mut models = None;
     // How many of the models are the body's; the head's parts follow.
@@ -172,6 +173,7 @@ pub(super) fn load_appearance(
                 }
                 appearance = parts.appearance;
                 gender = parts.gender;
+                hand_bases = parts.hand_bases;
                 weapons = parts.weapons;
                 let head_parts = parts.head.as_ref().map_or(0, |head| head.parts.len());
                 let mut parts_models =
@@ -345,6 +347,7 @@ pub(super) fn load_appearance(
         models: models.unwrap_or_else(|| vec![file.to_owned()]),
         appearance,
         gender,
+        hand_bases,
         weapons,
         body,
         lod_undrawn,

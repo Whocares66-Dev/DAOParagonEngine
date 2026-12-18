@@ -118,8 +118,7 @@ pub(crate) fn get_nearest_objects(
     };
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02:
     // none, no result), the source first at distance 0 with include_self when it passes the filter, then the list
-    // walked outward from the source's index. An id already held is skipped, an id the world no longer has is skipped,
-    // and an object that fails the filter is skipped without a stop test.
+    // walked outward from the source's index. Only objects passing the filter can stop the walk.
     let sorted = world.objects_by_x(area);
     let Some(start) = sorted.iter().position(|&id| id == from) else {
         return Vec::new();
@@ -145,12 +144,7 @@ pub(crate) fn get_nearest_objects(
         ecs.get::<crate::world::state::object::place::Place>(entity)
             .map(|p| p.position)
     });
-    // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
-    found
-        .into_iter()
-        .take(wanted)
-        .map(|(_, id)| Value::Object(id))
-        .collect()
+    found.into_iter().map(|(_, id)| Value::Object(id)).collect()
 }
 
 /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record

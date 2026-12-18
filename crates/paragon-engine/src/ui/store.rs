@@ -28,6 +28,7 @@
 
 use crate::ui::gui::dispatch::{Cx, numeric_args};
 use bevy::prelude::*;
+use paragon_core::game::store::trade;
 use paragon_core::gui::full_screen::Screen;
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
@@ -61,16 +62,17 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
             // 0, include/BuyItemMessage.h:10): the handlers (0x007ED340, 0x007EC740) pass it on as it is.
             let count = numbers.next().unwrap_or(0) as i32;
             let (who, item) = (who as u32, item as u32);
+            // A previous callback can move or shrink this stack before the movie refreshes.
+            let buying = name == "Store.BuyItem";
             let done = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-                if name == "Store.BuyItem" {
-                    paragon_core::game::store::trade::buy(&mut f.game, store, who, item, count)
+                if buying {
+                    trade::buy_selected(&mut f.game, store, who, item, count)
                 } else {
-                    paragon_core::game::store::trade::sell(&mut f.game, store, who, item, count)
+                    trade::sell_selected(&mut f.game, store, who, item, count)
                 }
             });
             // The purse as the movie reads it, before the send returns.
-            let party = cx.world.party();
-            cx.tree.lock().money = cx.world.money(party);
+            cx.tree.lock().money = cx.world.money(cx.world.party());
             if let Some(why) = done.refused {
                 if done.count > 0 {
                     info!(
@@ -81,7 +83,7 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                 }
                 // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
-                if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
+                if why == paragon_core::game::store::Refused::NoRoom && buying {
                     cx.tree
                         .lock()
                         .invokes

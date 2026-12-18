@@ -279,15 +279,29 @@ impl<N> MovementController<N> {
     pub fn stop_movement(&mut self, request_stop: bool) {
         self.clear_path();
         self.obstacle_due = true;
-        if !request_stop {
-            return;
+        if request_stop {
+            self.request_stop();
         }
+    }
+
+    /// The transition requested by MovementController::RequestStop (0x00A63AC0), also
+    /// read by the host before it delivers a pending command end to this controller.
+    pub fn stop_transition(&self) -> Option<Motion> {
         match self.motion {
-            Motion::Moving => {
+            Motion::Moving => Some(Motion::Stopping),
+            Motion::Turning => Some(Motion::Idle),
+            Motion::Idle | Motion::Stopping => None,
+        }
+    }
+
+    /// EndShared calls RequestStop directly, retaining the path and any pending obstacle update.
+    pub(crate) fn request_stop(&mut self) {
+        match self.stop_transition() {
+            Some(Motion::Stopping) => {
                 self.stop_at_end();
                 self.stop_pending = self.anim.held().is_none();
             }
-            Motion::Turning => {
+            Some(Motion::Idle) => {
                 self.set_state(Motion::Idle);
                 self.turning = None;
             }
@@ -339,10 +353,10 @@ impl<N> MovementController<N> {
     }
 
     /// The soft flag `CCCreature::PlaceObstacle` (0x006A3BC0) gives the stamp it places: the creature's movement state
-    /// (+0xB20) 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::mover`] reads it.
+    /// (+0xB20) 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::motion`] records it.
     /// Stopping (3), turning (4) and standing (0) place a hard one.
     pub fn stamps_soft(&self) -> bool {
-        self.mover() == crate::ai::drive::Mover::Moving
+        self.motion == Motion::Moving
     }
 
     /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the

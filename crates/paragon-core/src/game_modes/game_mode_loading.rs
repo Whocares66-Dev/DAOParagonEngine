@@ -91,6 +91,11 @@ impl GameModeLoading {
         self.arrival.as_ref()
     }
 
+    /// The worker owns the key-frame timer, including while the host waits for a screenshot.
+    pub fn save_worker_mut(&mut self) -> Option<&mut SaveWorker> {
+        self.save.as_mut()
+    }
+
     /// The explicit outcome of the most recent completed save worker, if any.
     pub fn last_save(&self) -> Option<&SaveOutcome> {
         self.last_save.as_ref()
@@ -112,6 +117,15 @@ pub enum LoadRoutine {
     /// Kind 6, `AreaLoadSteps` (0x006C8EF0): the area's load events, then the load's end
     /// ([`crate::world::area::area_load_steps`]).
     AreaLoadSteps,
+}
+
+impl super::game_mode_controller::GameModeController {
+    /// Whether a save waits for the loading mode to take it.
+    pub fn has_save_request(&self) -> bool {
+        self.requests()
+            .iter()
+            .any(|r| matches!(&r.data, Some(crate::gui::ModeData::Loading(LoadingRequest::Save(_)))))
+    }
 }
 
 impl World {
@@ -175,10 +189,7 @@ impl World {
 
     /// Whether a save waits on the controller's queue for the loading mode to take it.
     pub fn save_asked(&self) -> bool {
-        self.game_mode_controller()
-            .requests()
-            .iter()
-            .any(|r| matches!(&r.data, Some(crate::gui::ModeData::Loading(LoadingRequest::Save(_)))))
+        self.game_mode_controller().has_save_request()
     }
 
     /// `GameModeLoading::AcceptData` (0x006C6D90), asked by the controller's take before the old mode is left: a save
@@ -236,10 +247,10 @@ impl World {
 
     /// The save the loading mode writes, while it is at it.
     pub fn save_worker_mut(&mut self) -> Option<&mut SaveWorker> {
-        self.loading_mode_mut().save.as_mut()
+        self.loading_mode_mut().save_worker_mut()
     }
 
-    /// The save written ([`SaveWorker::finish`]): the game unpaused, whatever the pause was before (step 11's
+    /// The save written ([`World::finish_save_with`]): the game unpaused, whatever the pause was before (step 11's
     /// `SetPaused(0, 0)` of `GameModeLoading::Worker` 0x006C6520, before its `SetLoadKind(1)`), the worker let go and
     /// the game handed back.
     pub fn finish_save(&mut self) {
@@ -258,11 +269,16 @@ impl World {
                 colour: 0x00FF_4444,
             });
         }
-        self.loading_mode_mut().last_save = Some(outcome);
-        if let Some(worker) = self.loading_mode_mut().save.take() {
+        if self.loading_mode_mut().save.take().is_some() {
             self.set_paused(false, false);
-            worker.finish(self);
+            self.save_marks_mut().save_written();
+            // SetLoadKind (0x006C63F0) clears begun for both success and abort.
+            self.set_load_kind(match outcome {
+                SaveOutcome::Saved => 1,
+                SaveOutcome::Failed { .. } => 0,
+            });
         }
+        self.loading_mode_mut().last_save = Some(outcome);
     }
 
     /// Where the area's load steps are ([`crate::world::area::AreaLoadSteps`]).

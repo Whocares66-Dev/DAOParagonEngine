@@ -92,7 +92,8 @@ fn the_time_left_the_effect_bar_shows_is_the_duration_less_the_elapsed_time() {
     w.clock_mut().now = 1.0;
     frame(&mut w, None);
     let effects = list_of(&w, c);
-    let icons = crate::gui::views::effect_icons(effects, |_| false);
+    let mut icons = Vec::new();
+    crate::gui::views::refresh_effect_icons(&mut icons, effects, |_| false);
     assert_eq!(icons[0].remaining_ms, 3000, "4 s less 1 s");
     assert!((icons[0].remaining_percent - 0.75).abs() < 1e-6);
 }

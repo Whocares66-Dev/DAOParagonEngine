@@ -100,7 +100,7 @@ pub fn capture_of_kind(
     // The player's map settings, PLYR's 16295 and 16296.
     save.map_zoom = Some(interface.map_zoom);
     save.map_legend = Some(interface.legend_visible);
-    save.story = Some(crate::savegame::story_for_file(&interface.story_so_far));
+    save.story = Some(interface.story_so_far.clone());
     save.events = events_of(world);
     if let Some(base) = base {
         retained::keep_game_records(&mut save, base);

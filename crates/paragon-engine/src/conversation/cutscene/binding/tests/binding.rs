@@ -665,3 +665,127 @@ fn a_script_cut_updates_a_bound_placeable_and_gives_back_its_trees() {
     );
     assert_eq!(world.get::<AnimationGraphHandle>(entity).unwrap().0, Handle::default());
 }
+
+/// The Human Noble bedroom door is already playing the closed loop when the
+/// cut takes its trees. Removing that player must not signal AnimationDone.
+#[test]
+fn bedroom_door_plays_its_cut_track_then_returns_to_the_same_idle() {
+    use crate::conversation::cutscene::{Cutscenes, loading};
+    use crate::creature::clipset::{ClipSet, advance};
+    use crate::world::doors::{self, PlaceableRest};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::world::objects::placeables::on_model_ready;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let tag = "bhn200ip_door_pc";
+    let mut cut = loading::read_cut(&install, "168740").unwrap();
+    cut.actors.retain(|a| a.mapping_tag == tag);
+    let mut playing = play(cut);
+
+    let mut app = App::new();
+    doors::register(&mut app);
+    let ecs = app.world_mut();
+    let world = paragon_core::world::World::install(ecs);
+    let area = area_of(world, "bhn200ar_castle_after_siege");
+    world.put_in_area(world.hero(), area);
+    let door = world.add(ObjectType::Placeable, tag, tag, area, Vec3::X.core());
+    world.model_state_mut(door).unwrap().appearance = 7;
+    crate::scripting::install_data::with_install_data(world, &install, |f| on_model_ready(&mut f.game, door, false));
+    let object = world.entity_of(door).unwrap();
+    let drawing = crate::scripting::objects::spawn_drawing(ecs, door, (Transform::IDENTITY, PlaceableRest(default())));
+    ecs.insert_resource(crate::world::level::Install(install));
+    ecs.init_resource::<Time>();
+    ecs.init_resource::<Assets<AnimationGraph>>();
+    ecs.init_resource::<Assets<AnimationClip>>();
+    ecs.init_resource::<crate::audio::creature_sound::ClipNames>();
+    ecs.init_resource::<crate::creature::anim::ClipCache>();
+    ecs.init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>();
+    ecs.init_resource::<Messages<crate::world::rooms::AiUpdateNow>>();
+    ecs.run_schedule(Update);
+    let idle = ecs.get::<ClipSet>(drawing).unwrap().main().unwrap();
+    let plays = ecs.get::<PlayingRows>(object).unwrap().plays();
+
+    bind_over(ecs, &mut playing);
+    assert_eq!(playing.actors[0].entity, Some(drawing));
+    ecs.insert_resource(Cutscenes {
+        playing: Some(playing),
+        ..default()
+    });
+    ecs.run_system_once(loading::prepare).unwrap();
+    ecs.run_system_once(advance).unwrap();
+    ecs.insert_resource(crate::world::level::AreaToShow(None));
+    ecs.insert_resource(crate::audio::Voices(std::sync::Arc::new(crate::audio::Silent)));
+    ecs.init_resource::<crate::scripting::ScriptCache>();
+    ecs.init_resource::<crate::ui::video::Movies>();
+    ecs.init_resource::<Messages<crate::audio::Speak>>();
+    ecs.init_resource::<Messages<crate::audio::creature_sound::ClipSound>>();
+    ecs.init_resource::<Messages<crate::conversation::cutscene::CutsceneSound>>();
+    let mut clock = Time::<crate::frame::Frame>::default();
+    clock.advance_by(std::time::Duration::from_millis(220));
+    ecs.insert_resource(clock);
+    // After the clock's two warm-up frames, step into the opening track (0.09 to 0.79 s).
+    for _ in 0..4 {
+        ecs.run_system_once(crate::conversation::cutscene::frame_update::update)
+            .unwrap();
+    }
+    let playing = ecs.resource_mut::<Cutscenes>().playing.take().unwrap();
+    let player = ecs.get::<AnimationPlayer>(drawing).unwrap();
+    assert!((0.09..0.79).contains(&playing.stepped), "cut time {}", playing.stepped);
+    assert!(
+        playing.actors[0].clips.values().any(|clip| {
+            player
+                .animation(clip.node)
+                .is_some_and(|a| a.weight() > 0.0 && a.seek_time() > 0.0 && a.seek_time() < clip.length)
+        }),
+        "the door's opening track was skipped"
+    );
+    assert_eq!(ecs.get::<PlayingRows>(object).unwrap().plays(), plays);
+
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    release(&mut queue, playing, crate::scripting::rules::rules_mut(ecs), None, None);
+    queue.apply(ecs);
+    assert_eq!(ecs.get::<ClipSet>(drawing).unwrap().main(), Some(idle));
+    assert!(ecs.get::<AnimationPlayer>(drawing).unwrap().is_playing_animation(idle));
+}
+
+#[test]
+fn a_placeable_brought_into_view_by_a_cut_resumes_its_gameplay_player() {
+    use paragon_core::world::objects::scene::Scene;
+    use paragon_core::world::state::object::model_state::ModelState;
+
+    let mut app = App::new();
+    crate::creature::pose_gate::register(&mut app);
+    let world = app.world_mut();
+    let object = world.spawn(ModelState::default()).id();
+    world.get_mut::<ModelState>(object).unwrap().scene = Scene::gone();
+    let idle = AnimationNodeIndex::new(1);
+    let mut player = AnimationPlayer::default();
+    player.play(idle).repeat();
+    let drawing = world
+        .spawn((crate::scripting::Draws(object), AnimationGraphHandle::default(), player))
+        .id();
+    let paused = |world: &World| {
+        world
+            .get::<AnimationPlayer>(drawing)
+            .unwrap()
+            .animation(idle)
+            .unwrap()
+            .is_paused()
+    };
+
+    world.run_schedule(PostUpdate);
+    assert!(paused(world));
+    world.get_mut::<ModelState>(object).unwrap().scene = Scene::default();
+    take_drawing(Transform::IDENTITY, 1.0, true)(world.entity_mut(drawing));
+    world.run_schedule(PostUpdate);
+    bind::give_back_trees(&mut world.entity_mut(drawing));
+    world.entity_mut(drawing).remove::<Acting>();
+    world.run_schedule(PostUpdate);
+    assert!(
+        !paused(world),
+        "visible placeable kept its distance pause after release"
+    );
+}

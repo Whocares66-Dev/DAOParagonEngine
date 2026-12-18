@@ -468,7 +468,7 @@ fn finding_byron_keeps_the_pool_burst_across_a_short_impact() {
     use crate::render::vfx::{
         CutsceneVfxDrive,
         asset::EffectAsset,
-        emitter::{EmitterSim, blueprints},
+        emitter::EmitterSim,
         playing::{VisualEffect, advance_effects, life_of},
     };
     use bevy::ecs::world::CommandQueue;
@@ -489,7 +489,6 @@ fn finding_byron_keeps_the_pool_burst_across_a_short_impact() {
     let model = paragon_assets::Effect::parse(&install.read("fxa_bl_pool_s_p.mmh").unwrap()).unwrap();
     let item = model.items.iter().position(|i| i.name == "s_po_deca_f").unwrap();
     let asset = std::sync::Arc::new(EffectAsset {
-        emitters: blueprints(&model),
         effect: model,
         ..default()
     });

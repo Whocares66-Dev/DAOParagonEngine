@@ -92,13 +92,23 @@ impl Cooldowns {
         &self.entries
     }
 
+    // Idle timers read as zero for both values. Orphaned timers still count as active.
+    fn read(&self, ability: i32, tag: &str) -> Option<&CooldownEntry> {
+        if self.active == 0 {
+            return None;
+        }
+        self.find(ability, tag).map(|at| &self.entries[at])
+    }
+
     /// The seconds left on the timer of an ability and a tag, 0 for none
     /// (`ScriptBackend::ForScript_GetRemainingCooldown` 0x0071CE60).
     pub fn remaining(&self, ability: i32, tag: &str) -> f32 {
-        if self.active == 0 {
-            return 0.0;
-        }
-        self.find(ability, tag).map_or(0.0, |at| self.entries[at].left)
+        self.read(ability, tag).map_or(0.0, CooldownEntry::left)
+    }
+
+    /// The quickbar shows a full sweep until the first tick even for a zero-second timer.
+    pub fn fraction(&self, ability: i32, tag: &str) -> f32 {
+        self.read(ability, tag).map_or(0.0, CooldownEntry::fraction)
     }
 
     /// The timer of an ability given (`CooldownManager::FindOrCreate` 0x0071D6D0): an orphaned one is held again with

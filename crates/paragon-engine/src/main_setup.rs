@@ -220,7 +220,6 @@ mod tests {
         let loaded = save::savegame::LoadedGame {
             name: "startup".into(),
             save: file.clone().into(),
-            story: default(),
             raw: None,
         };
         insert_start(&mut app, Some(loaded), false);
@@ -242,7 +241,6 @@ mod tests {
         let loaded = save::savegame::LoadedGame {
             name: "no-sidecar".into(),
             save: default(),
-            story: default(),
             raw: None,
         };
         insert_start(&mut app, Some(loaded), false);
@@ -256,6 +254,24 @@ mod tests {
         assert!(app.world().resource::<ModSaveLifecycle>().restoring);
         assert!(app.world().resource::<ModCoSave>().entries().is_empty());
         assert!(app.world_mut().resource_mut::<ModCoreEvents>().take_game_loaded());
+    }
+
+    #[test]
+    fn direct_load_keeps_the_saved_clock_and_immediate_events_due_through_startup() {
+        use paragon_core::scripting::events::EventData;
+        let mut rules = RulesWorld::default();
+        rules.set_clocks(450_383, 661_687, 17.0);
+        rules.ask_game_load();
+        rules.add_event_now(rules.module(), EventData::new(20));
+        let mut app = App::new();
+        app.add_plugins(creature::update_gate::UpdateGatePlugin);
+        scripting::rules::rules_into(app.world_mut(), rules);
+        app.add_plugins(modes::ModesPlugin);
+        app.add_systems(Startup, take_the_load);
+        app.world_mut().run_schedule(Startup);
+        let rules = RulesWorld::from_ecs_mut(app.world_mut());
+        assert_eq!(rules.world_timer(), (450_383, 661_687));
+        assert_eq!(rules.next_due().unwrap().event.kind, 20);
     }
 
     #[test]

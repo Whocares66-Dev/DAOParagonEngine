@@ -3,8 +3,9 @@
 
 use crate::game::effects::shimmer;
 use crate::game::items::inventory::{self, InventoryList};
+use crate::game::items::list_item_location::Holdings;
 use crate::game::items::script_commands::MAX_INVENTORY;
-use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, active_set};
+use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED};
 use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
@@ -30,14 +31,6 @@ fn carried_items(world: &World, owner: u32) -> &[u32] {
     } else {
         &[]
     }
-}
-
-fn equipped_items(world: &World, owner: u32) -> impl Iterator<Item = u32> + '_ {
-    world
-        .holdings(owner)
-        .into_iter()
-        .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
-        .copied()
 }
 
 /// Walk the backpack, then the plot list, keeping the order within each location.
@@ -116,7 +109,10 @@ impl Functions<'_> {
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
         let items = match world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
-                let equipped = (option > 0).then(|| equipped_items(world, o)).into_iter().flatten();
+                let equipped = (option > 0)
+                    .then(|| inventory::held_iter(world, o, OPTION_EQUIPPED))
+                    .into_iter()
+                    .flatten();
                 let backpack = (option != OPTION_EQUIPPED)
                     .then(|| inventory_items(world, o, ignore_plot))
                     .into_iter()
@@ -270,7 +266,7 @@ impl Functions<'_> {
         let world = &*self.game.world;
         let matches_tag = |&i: &u32| world.get(i).is_some_and(|object| *object.tag == *tag);
         let first = inventory_items(world, o, false)
-            .chain(equipped_items(world, o))
+            .chain(inventory::held_iter(world, o, OPTION_EQUIPPED))
             .find(matches_tag);
         m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
         Ok(())
@@ -353,15 +349,15 @@ impl Functions<'_> {
         if !crate::game::items::inventory::is_placeable(self.game.world, chest) || !self.is_creature(follower) {
             return Ok(());
         }
-        let active = active_set(self.game.world, follower);
-        let worn: Vec<(u32, i32, i32)> = self.game.world.holdings(follower).map_or(Vec::new(), |o| {
-            o.equipped
-                .iter()
-                .map(|(&s, &i)| (i, s, active))
-                .chain(o.weapon_sets.iter().map(|(&(set, s), &i)| (i, s, set)))
-                .collect()
-        });
-        for (item, slot, set) in worn {
+        // Removing a launcher destroys its default ammunition. Its replacement is made on equip.
+        let world = &*self.game.world;
+        let worn: Vec<_> = world
+            .holdings(follower)
+            .into_iter()
+            .flat_map(Holdings::equipment)
+            .filter(|&(item, _, _)| !crate::game::items::equipment::is_made(world, item))
+            .collect();
+        for &(item, slot, set) in &worn {
             self.game.world.party_state_mut().stored_items.insert(
                 item,
                 StoredItem {
@@ -370,10 +366,12 @@ impl Functions<'_> {
                     weapon_set: set as u32,
                 },
             );
-            crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
-                crate::game::items::inventory::move_into(game, item, chest)
-            });
         }
+        inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
+            for (item, _, _) in worn {
+                inventory::move_into(game, item, chest);
+            }
+        });
         shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
         Ok(())
     }
@@ -388,11 +386,14 @@ impl Functions<'_> {
             return Ok(());
         }
         let party = self.game.world.party();
-        for item in crate::game::items::inventory::stored_in(self.game.world, chest, party) {
-            crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
-                crate::game::items::inventory::move_into(game, item, party)
-            });
-        }
+        let items: Vec<_> = inventory::stored_in(self.game.world, chest, party)
+            .map(|(item, _)| item)
+            .collect();
+        inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
+            for item in items {
+                inventory::move_into(game, item, party);
+            }
+        });
         Ok(())
     }
 
@@ -406,22 +407,20 @@ impl Functions<'_> {
         if !crate::game::items::inventory::is_placeable(self.game.world, chest) || !self.is_creature(follower) {
             return Ok(());
         }
-        for item in crate::game::items::inventory::stored_in(self.game.world, chest, follower) {
+        let worn = inventory::stored_equipment(self.game.world, chest, follower);
+        inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
             // `ItemLocation::MoveItemTo(item, follower->equipment, {slot, set})` (0x00762990, the CALL in
             // `CCParty::ForScript_RestoreFollowerInventory` 0x00639290), not `CCCreature::Equip`: the move alone, out
             // of the chest (`CCPlaceable::OnItemRemoved` 0x0074FC60: REMOVED, the party forgets the item as stored,
             // the emptied check) and into the slot (the on-equip and EQUIP, then INVENTORY_ADDED to a follower of the
             // active party), with no ammunition step, no tutorial event and no quickbar step of Equip's. The moves
             // run with the inventory flags' 0x100 held and no other (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked
-            // 0x007611A0 answers true while it is set, 0x0063942C), as 346 and 347 run theirs, so an item the
+            // 0x007611A0 answers true while it is set, 0x0063942C), so an item the
             // follower could no longer equip goes back all the same and its events are raised.
-            if let Some(at) = self.game.world.party_state().stored_items.get(&item).copied() {
-                let (slot, set) = (at.slot as i32, at.weapon_set as i32);
-                crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
-                    crate::game::items::equipment::equip_move(game, follower, item, slot, set);
-                });
+            for (item, slot, set) in worn {
+                crate::game::items::equipment::equip_move(game, follower, item, slot, set);
             }
-        }
+        });
         Ok(())
     }
 
@@ -442,7 +441,8 @@ impl Functions<'_> {
             && crate::game::items::inventory::possessor(self.game.world, to)
         {
             for item in crate::game::items::inventory::location_items(self.game.world, from) {
-                crate::game::items::inventory::move_into(&mut self.game, item, to);
+                // As with Take All, leave the part that did not fit with its owner.
+                crate::game::items::inventory::move_items_to(&mut self.game, item, from, to);
             }
         }
         Ok(())

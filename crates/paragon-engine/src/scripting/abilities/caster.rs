@@ -22,6 +22,7 @@ impl Caster<'_> {
 
     /// Cast, Aim and Fire read marks from the clip selected by the current trees, as
     /// OnAnimationEvent (0x00694EE0) receives them during playback.
+    #[cfg(test)]
     pub(super) fn cast_events(&self, install: &paragon_assets::Index, row: i32) -> [Option<f32>; 3] {
         self.performer
             .as_ref()
@@ -42,7 +43,6 @@ impl Caster<'_> {
         data: &dyn paragon_core::world::game::Data,
         object: u32,
         drawn: bool,
-        now: f32,
     ) -> Option<f32> {
         let combat = &world.creature(object)?.combat;
         if combat.weapons_drawn() == drawn {
@@ -58,7 +58,7 @@ impl Caster<'_> {
             return None;
         }
         if let Some(performer) = self.performer.as_deref_mut() {
-            return play_stance(world, data, performer, object, drawn, now);
+            return play_stance(world, data, performer, object, drawn, self.drawing?);
         }
         if let Some(o) = world.creature_mut(object) {
             o.combat

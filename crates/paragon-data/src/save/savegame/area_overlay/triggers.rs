@@ -3,7 +3,6 @@
 use super::placed::placed_of;
 use crate::save::area::Trigger;
 use crate::save::savegame::{SavedObject, saved_objects::turn_of};
-use glam::Vec2;
 use paragon_assets::AreaSound;
 use paragon_core::world::area as area_rules;
 use paragon_formats::save::{SavedSound, SavedTrigger};
@@ -13,10 +12,9 @@ const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's),
 /// its outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's
 /// preset, sounds and music.
-pub(super) fn saved_trigger(s: &SavedTrigger) -> Trigger {
+pub(in crate::save) fn saved_trigger(s: &SavedTrigger) -> Trigger {
     let (template, tag) = area_rules::names(s.template.as_deref().unwrap_or(""), s.tag.as_deref().unwrap_or(""));
     let pos = s.position.unwrap_or_default();
-    let [x, y, _] = pos;
     let geometry = s.geometry.clone();
     let class = s.trigger_class();
     let kind = area_rules::trigger_kind(Some(class));
@@ -34,7 +32,7 @@ pub(super) fn saved_trigger(s: &SavedTrigger) -> Trigger {
         class,
         // A region's script is its event script, which the save's restore sets (`apply_saved`).
         script: String::new(),
-        outline: geometry.iter().map(|p| Vec2::new(x + p[0], y + p[1])).collect(),
+        outline: Trigger::placed_outline(pos, &geometry),
         geometry,
         reverb: s.reverb.clone().unwrap_or_default(),
         // A sounds region's objects, each put at the region (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620).

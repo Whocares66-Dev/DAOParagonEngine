@@ -110,15 +110,15 @@ pub(super) fn apply_listed_effect(
     notify: Notify,
 ) -> super::manager::Walked {
     use super::manager::Walked;
-    let Some(mut e) = super::manager::place_of(game.world, holder, id, at)
-        .and_then(|p| game.world.effects(holder).map(|o| o.list[p].clone()))
+    let Some((index, mut e)) = super::manager::place_of(game.world, holder, id, at)
+        .and_then(|p| game.world.effects(holder).map(|o| (p, o.list[p].clone())))
     else {
         return Walked::Keep;
     };
     if e.invalid {
         return Walked::Keep;
     }
-    let applied = super::life::apply_effect(game, holder, &mut e, notify, Applying::Again);
+    let applied = super::life::apply_effect(game, holder, &mut e, notify, Applying::Again(index));
     let visual_refused = applied == super::life::Applied::Refused
         && matches!(
             super::life::EngineType::of(e.kind),

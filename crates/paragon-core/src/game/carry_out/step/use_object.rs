@@ -194,7 +194,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
 fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee, walked: Walked) -> Answer {
     match walked {
         Walked::Barred(held) if !is_creature(cx.game.world, step.target) => respot_barred(cx, host, step, held),
-        other => move_to_location::answer(cx, host, &mut step.walk, other),
+        other => move_to_location::answer(cx, other),
     }
 }
 
@@ -209,7 +209,7 @@ fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut Appr
 /// (0x007AA726), and the move update run (0x007AA7BA), whose search's first call switches off the auto-cancel modes
 /// (`CheckModalAbilities(1, 0, 0)` at 0x007AA786) and answers as a walk's ([`step_search`]).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
-    let (object, now) = (cx.object, cx.now);
+    let object = cx.object;
     step.walk.begun = true;
     let Some(there) = cx.approach_position(step.target, false, 0.0) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
@@ -217,7 +217,13 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let here = host.here();
     let creature = is_creature(cx.game.world, step.target);
     let spot = if creature {
-        let Some(place) = melee_ring::melee_place(cx.game.world, cx.game.tables, object, step.target) else {
+        let Some(place) = melee_ring::melee_place(
+            cx.game.world,
+            cx.game.tables,
+            object,
+            step.target,
+            host.parts().1.stamps_soft(),
+        ) else {
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
         if melee_ring::in_melee_reach(cx.game.world, cx.game.tables, object, step.target, place.xy()) {
@@ -237,7 +243,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         }
         spot
     };
-    host.set_weapon_state(cx.game.world, object, step.mode, now);
+    host.set_weapon_state(cx.game.world, object, step.mode);
     cx.start_approach_timer(step.timeout);
     step.seen = if creature { spot.xy() } else { there.xy() };
     step.renew_ms = approach::USE_SPOT_RENEW_MS;
@@ -308,7 +314,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if approach::use_arrived(cx.game.world, target, here, step.spot) {
         step.walk.searching = None;
         step.walk.growing = None;
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
         return Some(arrived(cx, host, &mut step.walk));
     }
     let there = cx.game.world.place(target).map_or(Vec2::ZERO, |t| t.position.xy());
@@ -352,7 +358,13 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// the first run alone (0x007AA749).
 fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Option<Answer> {
     let (object, target) = (cx.object, step.target);
-    let Some(place) = melee_ring::melee_place(cx.game.world, cx.game.tables, object, target) else {
+    let Some(place) = melee_ring::melee_place(
+        cx.game.world,
+        cx.game.tables,
+        object,
+        target,
+        host.parts().1.stamps_soft(),
+    ) else {
         fail_walk(cx, host, "finds no place on its target's melee ring");
         return Some(Answer::Failed(crate::game::swing::NO_SPACE));
     };
@@ -366,7 +378,7 @@ fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: 
     {
         step.walk.searching = None;
         step.walk.growing = None;
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
         return Some(arrived(cx, host, &mut step.walk));
     }
     if !moved {
@@ -447,7 +459,6 @@ fn respot_barred<N>(
         // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
         // the normal 1500 ms re-ask still fires.
         let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
-            step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
         let mut goal = approach_goal(cx, here, spot, (0.0, 0.0));
@@ -468,7 +479,6 @@ fn respot_barred<N>(
         step.walk.searching = Some(Searching::new(Search::Respot, goal, (0.0, 0.0)));
         return Answer::GoingOn;
     }
-    step.walk.let_go(host);
     Answer::Failed(cx.game.world.no_path_status(object))
 }
 

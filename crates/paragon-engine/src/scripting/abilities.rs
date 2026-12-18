@@ -21,4 +21,5 @@ mod step_length_tests;
 pub(super) use carrier::Host;
 pub(super) use caster::Caster;
 pub(super) use projectiles::{ProjectileShapes, abilities_frame, read_projectile_shapes};
+#[cfg(test)]
 pub use timing::cast_events;

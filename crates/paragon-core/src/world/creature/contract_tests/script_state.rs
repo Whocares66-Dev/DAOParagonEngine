@@ -492,7 +492,7 @@ fn a_change_of_visibility_is_stored_for_the_throttle() {
     let (mut w, area) = world();
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     let change = |w: &mut World, shown| {
-        set_visible(&mut crate::scripting::delivery::functions(w).game, c, shown, 0.0, 0.0);
+        set_visible(&mut crate::scripting::delivery::functions(w).game, c, shown, 0.0);
     };
     change(&mut w, true);
     throttle_stored(&mut w, c);

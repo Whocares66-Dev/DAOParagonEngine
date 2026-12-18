@@ -135,7 +135,6 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 } else {
                     paragon_core::game::commands::JUMP_TO_LOCATION
                 },
-                ints: vec![run.into(), 0],
                 // A jump's area is its object 0 (`CommandJumpToLocation` 0x00670010).
                 objects: if kind == "jump" { vec![to.area] } else { Vec::new() },
                 vectors: to.command_vectors(),
@@ -394,9 +393,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let party = world.resource::<PartyData>();
     let controlled = controlled(party);
     let observer = object_component::<CreatureData>(world, controlled);
-    let active = party.membership.active();
-    let outside = party.membership.non_party().iter().filter(|m| !active.contains(m));
-    let members: Vec<Value> = active.iter().chain(outside).copied()
+    let members: Vec<Value> = party.membership.follow_order()
         .filter_map(|m| {
             let o = object_component::<Object>(world, m)?;
             let place = object_component::<Place>(world, m)?;
@@ -430,7 +427,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         "hold": party.hold,
         "run": party.run,
         "swapped": party.follow.swapped,
-        "moving": party.motion.get(&controlled).map(|m| m.destination.to_array()),
+        "moving": crate::movement::follow::live_motion(script, controlled).and_then(|m| m.destination).map(paragon_core::math::Vec3::to_array),
         "members": members,
     }))
 }

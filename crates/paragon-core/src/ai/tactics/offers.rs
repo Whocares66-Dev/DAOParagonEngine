@@ -192,7 +192,7 @@ impl<'a> Offers<'a> {
             .into_iter()
             .flatten()
             .filter_map(|command| {
-                let usage = self.command_row_use(command, bits)?;
+                let (_, usage) = self.command_row(command, bits)?;
                 let cached = match usage {
                     CommandUse::Nothing => return Some(command),
                     CommandUse::Ability => &mut abilities,
@@ -206,16 +206,16 @@ impl<'a> Offers<'a> {
             .collect()
     }
 
-    fn command_row_use(&self, command: i32, bits: i32) -> Option<CommandUse> {
+    fn command_row(&self, command: i32, bits: i32) -> Option<(i32, CommandUse)> {
         if commandtypes::follower_ai(self.data, command) == 0 {
             return None;
         }
-        if commandtypes::valid_for_target(self.data, command) & bits == 0 {
+        let valid_for = commandtypes::valid_for_target(self.data, command) & bits;
+        if valid_for == 0 {
             return None;
         }
-        // A targeted lookup rejects unknown types before reading UseItem.
         let usage = CommandUse::of(commandtypes::use_type(self.data, command)?)?;
-        Some(usage.with_item(commandtypes::use_item(self.data, command)?))
+        Some((valid_for, usage.with_item(commandtypes::use_item(self.data, command)?)))
     }
 
     fn command_available(&self, usage: CommandUse, creature: u32, target: i32, base: i32) -> bool {
@@ -234,23 +234,10 @@ impl<'a> Offers<'a> {
         let mut has_ability = None;
         let mut has_mode = None;
         for command in commandtypes::ids(self.data).into_iter().flatten() {
-            if commandtypes::follower_ai(self.data, command) == 0 {
-                continue;
-            }
-            let valid_for = commandtypes::valid_for_target(self.data, command);
-            if valid_for == 0 {
-                continue;
-            }
-            let Some(use_type) = commandtypes::use_type(self.data, command) else {
+            let Some((valid_for, usage)) = self.command_row(command, !0) else {
                 continue;
             };
-            let Some(use_item) = commandtypes::use_item(self.data, command) else {
-                continue;
-            };
-            let Some(usage) = CommandUse::of(use_type) else {
-                continue;
-            };
-            let available = match usage.with_item(use_item) {
+            let available = match usage {
                 CommandUse::Item => {
                     item_bits |= valid_for;
                     continue;
@@ -296,11 +283,7 @@ impl<'a> Offers<'a> {
             if bits & item_bits == 0 {
                 return false;
             }
-            let slot = match target {
-                TARGET_SELF => 0,
-                TARGET_ENEMY => 2,
-                _ => 1,
-            };
+            let slot = target_bit(target).trailing_zeros() as usize;
             *item_for_bit[slot].get_or_insert_with(|| self.item_ids(target).next().is_some())
         };
         let mut offered = Vec::new();
@@ -452,7 +435,7 @@ impl<'a> Offers<'a> {
         item: Option<u32>,
     ) -> bool {
         if let Some(bits) = self.target_bits(target).filter(|_| commandtypes::present(self.data))
-            && let Some(usage) = self.command_row_use(command, bits)
+            && let Some((_, usage)) = self.command_row(command, bits)
             && commandtypes::ids(self.data)
                 .into_iter()
                 .flatten()

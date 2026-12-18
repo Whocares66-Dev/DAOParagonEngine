@@ -158,13 +158,13 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     assert!(near(moves(&w), RUN * 1.5), "a haste: {}", moves(&w));
     hand(&mut w, None, c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5));
     assert!(near(moves(&w), RUN * 1.5 * 0.5), "a haste and a slow: {}", moves(&w));
-    w.party_state_mut().catch_up.insert(c, CATCH_UP);
+    w.creature_data_mut(c).catch_up = CATCH_UP;
     assert!(
         near(moves(&w), (RUN + CATCH_UP) * 1.5 * 0.5),
         "the catch-up before the product: {}",
         moves(&w)
     );
-    w.party_state_mut().catch_up.remove(&c);
+    w.creature_data_mut(c).catch_up = 0.0;
     removed(&mut w, c, 1);
     assert!(near(moves(&w), RUN * 0.5), "the haste removed: {}", moves(&w));
     removed(&mut w, c, 2);

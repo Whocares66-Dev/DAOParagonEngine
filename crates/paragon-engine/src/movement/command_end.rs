@@ -7,7 +7,7 @@
 //!   0x006A2A20), so the stop after finds the state 0 and asks no stop clip; a turn's end (`Commands::TurnEnd`
 //!   0x00746E10) first zeroes the desired facing and sets the state 0
 //!   (`paragon_core::game::end_shared::end_controller`).
-//! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 through [`Walker::stop`]), its move
+//! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 at 0x00746A1D), its move
 //!   target dropped in the same branch (the inline `ClearMoveTarget` stores, 0x00746A0C-0x00746A4C);
 //!   `SelectPrimaryPath` (0x00A632C0) always, which is nothing here: a walker has one path.
 //!
@@ -17,6 +17,7 @@
 use crate::scripting::Draws;
 use crate::world::level::hero::Walker;
 use bevy::prelude::*;
+use paragon_core::ai::movement::Motion;
 use paragon_core::game::end_shared::{CommandEnd, CommandEnds};
 
 /// One creature's pending command ends applied (`EndShared` 0x00746900): the walker stopped unless driven, its move
@@ -50,13 +51,33 @@ pub(crate) fn apply_command_ends(
 /// `ends`, a creature's, given to its walker: a turn's end or a failed move's dropped walk where any asks it, and the
 /// stop. Nothing where there are none.
 fn end_walker(ends: &[CommandEnd], walker: &mut Walker) {
-    if ends.is_empty() {
-        return;
+    if let Some((drop_walk, turn)) = pending_ends(ends) {
+        paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
     }
-    let (drop_walk, turn) = ends.iter().fold((false, false), |(drop_walk, turn), end| {
-        (drop_walk || end.drop_walk, turn || end.turn_end)
-    });
-    paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
+}
+
+fn pending_ends(ends: &[CommandEnd]) -> Option<(bool, bool)> {
+    (!ends.is_empty()).then(|| {
+        ends.iter().fold((false, false), |(drop_walk, turn), end| {
+            (drop_walk || end.drop_walk, turn || end.turn_end)
+        })
+    })
+}
+
+/// The controller state and whether the path was cleared, as seen by synchronous
+/// rules before the host applies the ends. Both type-specific ends precede EndShared.
+pub(super) fn projected_motion(ends: &[CommandEnd], walker: &Walker) -> (Motion, bool) {
+    let Some((drop_walk, turn)) = pending_ends(ends) else {
+        return (walker.motion, false);
+    };
+    let state = if drop_walk || turn {
+        Motion::Idle
+    } else if walker.driven {
+        walker.motion
+    } else {
+        walker.stop_transition().unwrap_or(walker.motion)
+    };
+    (state, drop_walk)
 }
 
 #[cfg(test)]
@@ -65,6 +86,35 @@ mod tests {
     use paragon_core::ai::movement::movement_controller::MovementController;
     use paragon_core::math::Vec3;
     use paragon_core::world::state::object::ObjectType;
+
+    #[test]
+    fn pending_motion_matches_delivering_the_command_end() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            for driven in [false, true] {
+                for (drop_walk, turn_end) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let mut walker = Walker {
+                        controller: MovementController {
+                            motion,
+                            driven,
+                            path: vec![Vec3::ZERO, Vec3::X],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let ends = [CommandEnd {
+                        object: 1,
+                        turn_end,
+                        drop_walk,
+                        kind: paragon_core::game::commands::WAIT,
+                        status: paragon_core::game::commands::CLEARED,
+                    }];
+                    let projected = projected_motion(&ends, &walker);
+                    end_walker(&ends, &mut walker);
+                    assert_eq!(projected, (walker.motion, walker.path.is_empty()));
+                }
+            }
+        }
+    }
 
     /// When a creature's command ends (`EndShared` 0x00746900's movement half, kept on the creature) and no step of the
     /// creature's gives the end to its walker, the client pass that follows shall stop the walker and drop its move
@@ -102,7 +152,8 @@ mod tests {
         }]));
         app.update();
         let walker = app.world().get::<Walker>(creature).unwrap();
-        assert!(walker.path.is_empty(), "its path dropped by the stop");
+        assert_eq!(walker.path, [Vec3::ZERO], "RequestStop keeps the path");
+        assert!(!walker.obstacle_due, "a wait ending does not place an obstacle");
         assert_eq!(walker.move_target, None, "its move target dropped");
         assert!(app.world().get::<CommandEnds>(object).is_none(), "the end let go");
     }

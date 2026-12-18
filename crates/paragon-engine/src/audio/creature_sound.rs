@@ -60,6 +60,7 @@ pub(super) fn register_inputs(app: &mut App) {
 impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
         register_inputs(app);
+        app.add_observer(emitters::stop_destroyed_creature);
         app.add_systems(
             Update,
             cache_model_centres

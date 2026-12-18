@@ -16,7 +16,8 @@
 //!    not (48 put in front), then the turn and the swing or the shot, or the side turn attack alone: [`prepare_run`];
 //! 3. the turn to face the target (39, `TurnToObject` 0x007A69E0 through `TurnToward` 0x007A51F0): [`turn_run`];
 //! 4. the blow: the swing (1, `CSSubActionHandler::Swing` 0x007A87C0), the shot (2, `ShotPending` 0x007A6490 and the
-//!    aim and fire it queues) or the side turn attack (13, `AttackPendingTurn` 0x007A3440): [`strike_run`].
+//!    aim and fire it queues) or the side turn attack (13, `AttackPendingTurn` 0x007A3440). [`start_strike`] handles
+//!    the first run and [`continue_swing`] handles later runs of a melee swing.
 //!
 //! `Commands::AttackStart` (0x00742FD0) adds the first two with byte 0 ([`super::AttackOrder`]); `AttackPrepare` adds the
 //! swing and the side turn attack with byte 1 and the turn and the shot with byte 0, so a soft clear ends the attack
@@ -30,31 +31,25 @@
 
 mod approach;
 mod prepare;
-mod ranged;
 mod strike;
 #[cfg(test)]
 mod tests;
 
 pub use approach::turn_run;
 pub(crate) use prepare::prepare_run;
-pub(crate) use strike::strike_run;
 pub use strike::{Strike, StrikeKind};
+pub(crate) use strike::{continue_swing, start_strike};
 
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::Answer;
+#[cfg(test)]
 use crate::world::World;
 
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
 /// sub-action handler drives it, its swings' clips, and the scene its arrows are shown and heard in.
 pub trait AttackHost: CarrierHost {
-    /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
-    /// equipped in the world.
-    fn built_dual_wield(&self) -> bool;
-    /// The row's step length in seconds, which the host answers with the one step length it times every step by
-    /// (`CCObject::AnimationStepLength` 0x006957A0: [`crate::animation::animation_step_length`] over the creature's
-    /// own rows, the engine's one builder `stepping::step_length_ms`): the clip and what it runs on into, up to the
-    /// first loop.
-    fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
+    /// Whether the attacker's movement controller is walking or running during the melee ring search.
+    fn stamps_soft(&self) -> bool;
 }
 
 /// A step's failure with `status`: the trace told; the runner ends the command with the answer

@@ -2,7 +2,7 @@
 
 use crate::game::Game;
 use crate::game::commands::queue::Orders;
-use crate::game::commands::{ATTACK, CommandData};
+use crate::game::commands::{ATTACK, CommandData, SUBACTION_SWING};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::place::Place;
@@ -25,14 +25,6 @@ pub fn swing_hand_mask(weapon_style: crate::game::combat::combat_data::WeaponSty
     } else {
         3
     }
-}
-
-/// The next of a small generator (xorshift), for the picks the engine makes with rand().
-pub fn xorshift(state: &mut u32) -> u32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 17;
-    *state ^= *state << 5;
-    *state
 }
 
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at
@@ -110,9 +102,9 @@ pub fn play_miss_evade_reaction(
     attacker: u32,
     target: u32,
     has_evade: bool,
-    random: impl FnOnce() -> u32,
+    random: impl FnOnce(&mut crate::random::Randoms) -> u32,
 ) -> Option<i32> {
-    if !has_evade {
+    if !has_evade || f.world.creature_dead(target) || f.world.update_held(target) {
         return None;
     }
     let world = &*f.world;
@@ -128,16 +120,15 @@ pub fn play_miss_evade_reaction(
         target_place.orientation,
         orders.current.as_ref().map(|c| c.kind),
     );
-    let allowed = match current {
-        None => attacker_ref.get::<Orders>().is_none_or(|o| o.commands.is_empty()),
-        Some(kind) if kind == ATTACK => orders.sub_actions.swinging().is_some_and(|(at_id, swing)| {
-            at_id == attacker
-                && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
-                // CALL 0x006A2AD0 at 0x006AAF07: only checked when actually swinging at this attacker.
-                && !crate::game::items::equipment::has_ranged_weapon(world, f.tables, target)
-        }),
-        Some(_) => false,
-    };
+    // ForScript_IsConjuring asks only the front step's type. The combat target can
+    // change while the old swing remains uninterruptible (0x006AAEE4..0x006AAF4E).
+    let swinging_at_attacker = orders.sub_actions.front_type() == Some(SUBACTION_SWING)
+        && target_ref.get::<crate::game::combat::CreatureData>().is_some_and(|c| {
+            c.combat.attack_target() == Some(attacker)
+                && c.attack.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
+        })
+        && !crate::game::items::equipment::has_ranged_weapon(world, f.tables, target);
+    let allowed = evade_allowed(current, waiting_commands(world, attacker), swinging_at_attacker);
     if !allowed || !evade_faces(at, from, orientation) {
         return None;
     }
@@ -145,7 +136,7 @@ pub fn play_miss_evade_reaction(
     if !crate::game::combat::attack::reach::in_striking_reach(world, f.tables, attacker, target) {
         return None;
     }
-    let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF
+    let row = evade_row(random(f.world.random_mut())); // CALL 0x008E6A8E at 0x006AAFBF
     crate::game::commands::queue::queue_new_command(
         f,
         target,

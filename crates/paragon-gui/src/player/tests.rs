@@ -196,6 +196,8 @@ fn book_back_uses_show_black_before_the_first_draw() {
     }
 }
 
+/// Improvement over the exe (A75). Returning to RaceGender must keep the unscaled box hidden
+/// throughout its fade while the screen-sized background remains in the movie.
 #[test]
 fn chargen_keeps_the_fixed_size_fade_hidden_on_every_race_gender_entry() {
     let Some(mut gui) = load_screen("chargen") else { return };

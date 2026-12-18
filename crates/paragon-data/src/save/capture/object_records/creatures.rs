@@ -1,7 +1,9 @@
 //! Creature records, including equipment, properties, and quickbars.
 
 use super::items::item_of;
-use super::{effects_of, is_active, object_pose, partition_items_of, script_variable_table_write_to_save};
+use super::{
+    effects_of, is_active, object_pose, partition_items_of, saved_event_script, script_variable_table_write_to_save,
+};
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
 use paragon_formats::save::{Quickslot, SavedAppearance, SavedCreature, SavedItem, Stat};
@@ -97,11 +99,7 @@ pub(in crate::save::capture) fn creature_of(
         interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
-        event_script: Some(if state.script_set {
-            state.script.clone()
-        } else {
-            String::new()
-        }),
+        event_script: Some(saved_event_script(Some(state))),
         name_strref: o.name.strref.map(|r| r as u32),
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),
@@ -148,7 +146,10 @@ pub(in crate::save::capture) fn creature_of(
         // keeps it.
         pool_name: Some(c.pool.as_ref().map_or_default(|p| p.name.clone())),
         pool_available: c.pool.as_ref().map(|p| p.available),
-        has_stats: !own_properties.is_empty(),
+        // SaveToStruct (0x006B24E1) tests Combatant (+0xBD4). An untouched property
+        // set still needs the stats struct to carry abilities, modes and quickbars.
+        // Also retain records already present in the file, including noncombatant NPCs.
+        has_stats: c.profile.combatant == 0 || c.has_saved_stats,
         spells,
         talents,
         skills,

@@ -27,7 +27,6 @@ pub use list::SubActionList;
 pub use start::{queue_temporary_trees_removal, started};
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
-use crate::game::carry_out::step::interact::Interacting;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
 use crate::game::carry_out::step::play_animation::PlayAnimationStep;
@@ -38,6 +37,7 @@ use crate::game::commands::{
     SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
+use crate::game::data_arrays::DataArrays;
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::Strike;
 use crate::world::World;
@@ -52,9 +52,9 @@ pub enum SubAction {
     /// `ms` its int 0.
     Wait { ms: i32 },
     /// Sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0: the body draws or sheathes
-    /// (`CommandHost::sheathing`) at its first run (`begun` then set), on the data `on` names, and the step is done
-    /// when its clip's time is out.
-    DrawOrSheathe { begun: bool, on: DrawOn },
+    /// (`CommandHost::sheathing`) on the request copied into the step. While the host times its clip here,
+    /// `begun` comes from that duration on load. Flag 0 belongs to the request.
+    DrawOrSheathe { begun: bool },
     /// Sub-action 14, `CSSubActionHandler::MoveToLocation` 0x007A99B0: a walk to a place.
     MoveToLocation(MoveToLocation),
     /// Sub-action 15, `CSSubActionHandler::ApproachRanged` 0x007AA200: a walk to within a range of an object, following
@@ -74,7 +74,7 @@ pub enum SubAction {
     /// after its first run (`waited`, its flag 0).
     Talk { target: u32, waited: bool },
     /// Sub-action 53, `CSSubActionHandler::InteractWithObject` 0x007A6EA0: an interaction's sync animation.
-    InteractWithObject(Interacting),
+    InteractWithObject,
     /// Sub-action 37, `CSSubActionHandler::PlayAnimation` 0x007A4390: a clip shown for its time (a PlayAnimation's, a
     /// deathblow's cast, a flight's clip).
     PlayAnimation(Box<PlayAnimationStep>),
@@ -94,14 +94,10 @@ pub enum SubAction {
     SwitchWeaponSet { set: i32 },
     /// Sub-action 51, `CSSubActionHandler::ExecuteEffect` 0x007AAC10: an effect's pose, which the effects carry out and
     /// end; `kept` the record a load put back, which a save writes again while the same effect shows.
-    ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
-    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each
-    /// frame and ends (`crate::ai::drive`).
+    ExecuteEffect { kept: Option<Box<Subaction>> },
+    /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the drive queued by player steering.
     Drive,
-    /// A swing (1), a shot (2) or a side turn attack (13) of an attack that a load put back with its set-up done
-    /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`
-    /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
-    /// dev/SAVES.md :98). `kind` is its type.
+    /// A restored shot, turn attack or legacy cast already started. A swing uses its ordinary handler.
     CountedDown { kind: u32 },
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),
@@ -109,8 +105,8 @@ pub enum SubAction {
     AimWait,
     /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
     AttackTurn { order: AttackOrder, turning: bool },
-    /// Sub-action 1, 2 or 13 of an attack, its blow.
-    Strike(Box<Strike>),
+    /// Sub-action 1, 2 or 13. Swing (0x007A87C0) reads the same setup flag before and after a load.
+    Strike(Strike),
     /// A step of a use of an ability after its approach (39 or 40; 50; 7; 8).
     Use(Box<UseAbility>),
     /// A step of a use of an ability a load put back (`CurrentActionQueue::Read` 0x00747100 appends each as saved), of
@@ -119,14 +115,6 @@ pub enum SubAction {
     Resume { kind: u32 },
     /// Saved record without a handler. Retain it in sequence and fail when the dispatcher reaches it.
     Unsupported { kind: u32 },
-}
-
-/// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
-/// fresh data asking a draw (a weapon switch's, int 0 of 1 at 0x00743631).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawOn {
-    Command,
-    Draw,
 }
 
 /// Sub-action 48's type, the draw or sheathe (`PUSH 0x30` at 0x00742A9E).
@@ -163,7 +151,7 @@ impl SubAction {
             Self::Turn(turning) => turning.number(),
             Self::UseObject { .. } => SUBACTION_USE_OBJECT,
             Self::Talk { .. } => SUBACTION_TALK,
-            Self::InteractWithObject(_) => SUBACTION_INTERACT,
+            Self::InteractWithObject => SUBACTION_INTERACT,
             Self::PlayAnimation(_) => SUBACTION_ANIMATION,
             Self::ApplyTree(_) | Self::RemoveTemporaryTrees => SUBACTION_APPLY_TREE,
             Self::Fly => SUBACTION_FLY,
@@ -225,8 +213,17 @@ impl Entry {
         Self::giving_way(SubAction::Wait { ms })
     }
 
-    pub(crate) fn draw_or_sheathe(on: DrawOn) -> Self {
-        Self::new(SubAction::DrawOrSheathe { begun: false, on }, true)
+    pub(crate) fn draw_or_sheathe(data: DataArrays) -> Self {
+        let mut entry = Self::new(SubAction::DrawOrSheathe { begun: false }, true);
+        entry.record.data = data;
+        entry
+    }
+
+    /// A switch or attack requests a draw on fresh data (int 0 of 1 at 0x00743631).
+    pub(crate) fn draw() -> Self {
+        let mut data = DataArrays::default();
+        data.set_int(0, super::step::sheathing::DRAW);
+        Self::draw_or_sheathe(data)
     }
 
     /// What is left of a timed step, milliseconds (`SubAction::RemainingMs` 0x007A1AE0: 0 for a length not above 0).
@@ -279,6 +276,16 @@ pub enum Answer {
 pub(crate) trait Runs {
     fn world(&mut self) -> &mut World;
     fn run(&mut self, entry: &mut Entry) -> Answer;
+
+    /// `CSSubActionHandler::Execute` (0x007A7300) begins progress on the owner
+    /// before dispatching the sub-action, even when a creature has no drawing.
+    /// A non-creature has no progress record. Only conjure stores a bar afterward.
+    fn execute(&mut self, object: u32, entry: &mut Entry) -> Answer {
+        if entry.spent_ms == 0 {
+            crate::game::cast::sub_action_begin(self.world(), object, entry.action.number(), 0);
+        }
+        self.run(entry)
+    }
 }
 
 /// The list of `object`'s command under way run for a step of `step_ms` milliseconds (`CCObject::RunCurrentCommand`
@@ -307,7 +314,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         };
         entry.write_payload = true;
         let counted = entry.count(used, step_ms);
-        let ran = runs.run(&mut entry);
+        let ran = runs.execute(object, &mut entry);
         let released = runs.world().orders_mut(object).is_none_or(|o| o.sub_actions.end_run());
         if current(runs.world()) != Some(command) {
             return Answer::GoingOn;

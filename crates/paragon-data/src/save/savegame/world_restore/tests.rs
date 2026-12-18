@@ -737,9 +737,9 @@ fn saved_pin_names_keep_literals_and_resolve_ids_before_replacing_the_resource()
             strref,
             text: text.into(),
         };
-        save.campaign.world_map_pin_names = vec![("map".into(), "pin".into(), name.clone())];
+        save.campaign.world_map.maps[0].pins[0].name = Some(name.clone());
         let save = through_das(&save);
-        assert_eq!(save.campaign.world_map_pin_names[0].2, name);
+        assert_eq!(save.campaign.world_map.maps[0].pins[0].name.as_ref(), Some(&name));
         super::campaign::read_module_state(&mut world, &Tables, &save);
         let id = world.by_tag("pin", 0).unwrap();
         let pin = world.world_map().pin(id).unwrap();
@@ -749,7 +749,7 @@ fn saved_pin_names_keep_literals_and_resolve_ids_before_replacing_the_resource()
             shown
         );
         let again = through_das(&captured(&world));
-        let written = &again.campaign.world_map_pin_names[0].2;
+        let written = again.campaign.world_map.maps[0].pins[0].name.as_ref().unwrap();
         assert_eq!((written.strref, written.text.as_str()), (expected, text));
         world.world_map_mut().set_pin_name(id, 51);
         assert_eq!(
@@ -772,8 +772,8 @@ fn world_map_ids_survive_the_new_game_placeholders_and_a_second_das_write() {
     save.campaign.id = module;
     save.party.as_mut().unwrap().id = party;
     save.hero.as_mut().unwrap().id = Some(hero);
-    save.campaign.world_map_maps[0].id = Some(map);
-    save.campaign.world_map_maps[0].pin_ids = vec![Some(pin)];
+    save.campaign.world_map.maps[0].id = Some(map);
+    save.campaign.world_map.maps[0].pins[0].id = Some(pin);
     save.id_pools = vec![(0, hero)];
     let save = through_das(&save);
     super::campaign::prepare_module(&mut world, &save, (0.0, None));
@@ -784,5 +784,20 @@ fn world_map_ids_survive_the_new_game_placeholders_and_a_second_das_write() {
     assert_eq!(world.by_tag("pin", 0), Some(pin));
     assert_eq!(world.world_map().pin(pin).unwrap().map(), map);
     let again = through_das(&captured(&world));
-    assert_eq!(again.campaign.world_map_maps, save.campaign.world_map_maps);
+    assert_eq!(again.campaign.world_map.maps, save.campaign.world_map.maps);
+}
+
+#[test]
+fn module_scripts_append_to_the_loaded_story() {
+    let (mut world, _) = party_area();
+    world.for_script_log_story_event(10, "old.dds");
+    let save = through_das(&captured(&world));
+
+    let mut loaded = World::default();
+    super::campaign::prepare_module(&mut loaded, &save, (0.0, None));
+    super::campaign::read_counters(&mut loaded, &save);
+    loaded.for_script_log_story_event(11, "new.dds");
+    let events = &loaded.interface().story_so_far.events;
+    assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [10, 11]);
+    assert_eq!(events[0].screenshot, "old.dds");
 }

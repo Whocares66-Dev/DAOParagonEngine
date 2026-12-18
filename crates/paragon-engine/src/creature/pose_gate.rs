@@ -30,7 +30,6 @@ use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
 use paragon_core::animation::{POSE_GATE_GRACE, pose_gate_step};
 use paragon_core::game::party::PartyData;
-use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::ObjectId;
 use std::collections::VecDeque;
@@ -39,9 +38,8 @@ use std::collections::VecDeque;
 /// off-screen or around-the-corner shadow casters stay animated cleanly.
 const OCCLUDED_POSE_NEAR_DIST_SQ: f32 = 20.0 * 20.0;
 
-/// Marks a creature drawing whose script object is inactive and out of the scene while hidden and
-/// not acting in a cutscene: its [`AnimationPlayer`] is paused and [`ClipSet`] / LOD visual work
-/// skips it until it is activated or bound by a cutscene.
+/// An out-of-scene model has no animation task until it returns. Cutscenes drive
+/// their own actors independently of the gameplay scene.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub(crate) struct DormantAnimation;
 
@@ -88,33 +86,30 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-/// Pauses [`AnimationPlayer`] and marks [`DormantAnimation`] on creatures whose script object is
-/// inactive and out of the scene while hidden and not acting in a cutscene, and immediately resumes
-/// them when activated (`SetObjectActive(c, TRUE)`) or bound by a cutscene (`Acting`).
+/// ResetVisualState removes the animation task once a hide finishes fading
+/// (0x00696F50, 0x00810E27). An active creature can still be out of the scene.
+/// Camera occlusion alone only gates the pose, leaving the event clock running.
 fn sync_dormant_animations(
     mut commands: Commands,
-    scene: Query<(Option<&Activity>, Option<&ModelState>)>,
+    scene: Query<&ModelState>,
+    creatures: Query<&paragon_core::game::combat::CreatureData>,
     mut players: Query<
         (
             Entity,
             &mut AnimationPlayer,
-            Option<&Visibility>,
             Option<&Draws>,
             Has<crate::conversation::cutscene::Acting>,
             Has<crate::scripting::performer::play_rows::Statue>,
             Has<DormantAnimation>,
         ),
-        With<ClipSet>,
+        Or<(With<Draws>, With<DormantAnimation>)>,
     >,
 ) {
-    for (entity, mut player, visibility, draws, acting, statue, dormant) in &mut players {
+    for (entity, mut player, draws, acting, statue, dormant) in &mut players {
         let should_be_dormant = !acting
-            && visibility == Some(&Visibility::Hidden)
             && draws
                 .and_then(|d| scene.get(d.0).ok())
-                .is_some_and(|(activity, model)| {
-                    !activity.is_some_and(|a| a.active) && !model.is_some_and(|m| m.scene.listed())
-                });
+                .is_some_and(|model| !model.scene.in_scene());
         if should_be_dormant {
             if !dormant {
                 commands.entity(entity).insert(DormantAnimation);
@@ -124,7 +119,13 @@ fn sync_dormant_animations(
             }
         } else if dormant {
             commands.entity(entity).remove::<DormantAnimation>();
-            if !statue {
+            // Rejoining the scene releases only the distance pause. ExecuteEffect
+            // keeps a paralyzed creature frozen until its own release (0x0069F590).
+            let paused = !acting
+                && draws
+                    .and_then(|d| creatures.get(d.0).ok())
+                    .is_some_and(|creature| creature.animation_paused);
+            if !statue && !paused {
                 player.resume_all();
             }
         }
@@ -132,7 +133,7 @@ fn sync_dormant_animations(
 }
 
 #[expect(clippy::too_many_arguments, reason = "Bevy system parameters")]
-fn gate_poses(
+pub(crate) fn gate_poses(
     mut commands: Commands,
     mut figures: Query<(
         Entity,
@@ -319,6 +320,7 @@ mod tests {
 
     use bevy::animation::{ActiveAnimation, AnimationClip, AnimationPlugin, AnimationTargetId};
     use bevy::time::TimeUpdateStrategy;
+    use paragon_core::world::state::activity::Activity;
     use std::time::Duration;
 
     /// The frame's dt the tests' app advances by.
@@ -615,7 +617,7 @@ mod tests {
         app.world_mut().resource_mut::<Assets<AnimationClip>>().add(c)
     }
 
-    fn spawn_inactive_script_object(app: &mut App, drawing: Entity, active: bool) -> Entity {
+    fn spawn_script_object(app: &mut App, drawing: Entity, active: bool) -> Entity {
         let activity = Activity {
             active,
             ..Default::default()
@@ -640,6 +642,79 @@ mod tests {
         obj
     }
 
+    /// At the end of a distance fade, ResetVisualState (0x00696F50) removes the model from
+    /// the scene even though its creature stays active. Its clip can reach the mark only on return.
+    #[test]
+    fn active_creature_defers_clip_event_until_back_in_scene() {
+        use paragon_core::world::objects::scene::Scene;
+
+        let mut app = app();
+        let c = clip(&mut app, 0.75);
+        let (creature, nodes, _) = creature(&mut app, &[c], true);
+        let obj = spawn_script_object(&mut app, creature, true);
+        frames(&mut app, 5);
+        let before = seek(&app, creature, nodes[0]);
+        assert!(before > 0.0 && before < 0.75);
+
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::gone();
+        app.world_mut().entity_mut(creature).insert(Visibility::Hidden);
+        frames(&mut app, 6);
+        assert!(
+            app.world().get::<Fired>(creature).is_none(),
+            "mark lost off the client list"
+        );
+        assert_eq!(seek(&app, creature, nodes[0]), before);
+
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::default();
+        app.world_mut().entity_mut(creature).insert(Visibility::Inherited);
+        frames(&mut app, 6);
+        assert_eq!(app.world().get::<Fired>(creature).map(|f| f.0), Some(1));
+    }
+
+    /// ExecuteEffect pauses the clip once at paralysis onset. A distance fade can end
+    /// before or after the effect. Neither pause alone can release the other.
+    #[test]
+    fn a_paralyzed_creature_waits_for_both_release_and_scene_reentry() {
+        use paragon_core::game::combat::CreatureData;
+        use paragon_core::world::objects::scene::Scene;
+
+        for release_hidden in [false, true] {
+            let mut app = app();
+            let c = clip(&mut app, 0.15);
+            let (drawing, nodes, _) = creature(&mut app, &[c], true);
+            let obj = spawn_script_object(&mut app, drawing, true);
+            app.world_mut().entity_mut(obj).insert(CreatureData {
+                animation_paused: true,
+                ..default()
+            });
+            app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap().pause_all();
+            app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::gone();
+            frames(&mut app, 2);
+            assert!(app.world().get::<DormantAnimation>(drawing).is_some());
+
+            for release in [release_hidden, !release_hidden] {
+                if release {
+                    app.world_mut().get_mut::<CreatureData>(obj).unwrap().animation_paused = false;
+                    app.world_mut()
+                        .get_mut::<AnimationPlayer>(drawing)
+                        .unwrap()
+                        .resume_all();
+                } else {
+                    app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::default();
+                }
+                frames(&mut app, 2);
+                if release == release_hidden {
+                    assert!(
+                        app.world().get::<Fired>(drawing).is_none(),
+                        "release hidden: {release_hidden}"
+                    );
+                    assert_eq!(seek(&app, drawing, nodes[0]), 0.0);
+                }
+            }
+            assert_eq!(app.world().get::<Fired>(drawing).map(|f| f.0), Some(1));
+        }
+    }
+
     /// Inactive hidden creatures (`active = false`, out of scene) are paused and pose-gated
     /// immediately on frame 1 so neither `advance_animations` nor `animate_targets` runs on them,
     /// and dynamically activating them (`active: false -> true`) wakes and poses them on that exact frame.
@@ -648,7 +723,7 @@ mod tests {
         let mut app = app();
         let c = animated_clip(&mut app);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        let obj = spawn_inactive_script_object(&mut app, creature, false);
+        let obj = spawn_script_object(&mut app, creature, false);
 
         // Frame 1: immediately marked dormant, AnimationPlayer paused, AnimatedBy stripped on frame 1.
         app.update();
@@ -688,6 +763,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn show_active_reveals_a_posed_creature_on_its_first_frame_back() {
+        use crate::camera::CameraSystems;
+        use paragon_core::math::Vec3 as CoreVec3;
+        use paragon_core::world::objects::scene::Scene;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = app();
+        app.add_plugins(crate::scripting::ScriptPlugin)
+            .init_resource::<crate::world::rooms::RoomVisibility>()
+            .init_resource::<Time<crate::frame::Animation>>()
+            // Use the game camera's ordering without needing a camera or dialogue to drive it.
+            .configure_sets(PostUpdate, CameraSystems::Write.after(AnimationSystems))
+            .add_systems(PostUpdate, (|| {}).in_set(CameraSystems::Write));
+        let clip = animated_clip(&mut app);
+        let (drawing, nodes, bone) = creature(&mut app, &[clip], true);
+        let world = app.world_mut();
+        let rules = crate::scripting::rules::rules_mut(world);
+        let area = rules.add(ObjectType::Area, "a", "a", rules.module(), CoreVec3::ZERO);
+        let id = rules.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        crate::scripting::objects::draw(&mut world.entity_mut(drawing), id);
+        let object = world.get::<Draws>(drawing).unwrap().0;
+        world.entity_mut(drawing).insert(Visibility::Inherited);
+        world.get_mut::<Activity>(object).unwrap().active = false;
+        let mut model = world.get_mut::<ModelState>(object).unwrap();
+        model.shown_in_room = true;
+        model.scene = Scene::gone();
+        world.resource_mut::<Time>().advance_by(Duration::from_secs_f32(DT));
+        world.run_schedule(PostUpdate);
+        assert_eq!(world.get::<Visibility>(drawing), Some(&Visibility::Hidden));
+        assert!(world.get::<AnimatedBy>(bone).is_none());
+
+        // Only the rules state changes. The real show_active system owns the drawing's visibility.
+        world.get_mut::<Activity>(object).unwrap().active = true;
+        world.get_mut::<ModelState>(object).unwrap().scene = Scene::default();
+        world.run_schedule(PostUpdate);
+        assert_eq!(world.get::<Visibility>(drawing), Some(&Visibility::Inherited));
+        assert!((seek(&app, drawing, nodes[0]) - DT).abs() < 1e-4);
+        assert!(
+            !is_held(&app, bone),
+            "a visible creature must have its animation targets back"
+        );
+        assert!(app.world().get::<Transform>(bone).unwrap().translation.x > 0.5);
+    }
+
     /// Binding an inactive hidden creature to a cutscene (`Acting`) wakes it immediately so
     /// cutscene tracks can drive it with zero delay.
     #[test]
@@ -695,7 +815,7 @@ mod tests {
         let mut app = app();
         let c = animated_clip(&mut app);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        spawn_inactive_script_object(&mut app, creature, false);
+        spawn_script_object(&mut app, creature, false);
 
         frames(&mut app, 3);
         assert!(app.world().get::<DormantAnimation>(creature).is_some());
@@ -719,7 +839,7 @@ mod tests {
         let mut app = app();
         let c = clip(&mut app, 9.0);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        let obj = spawn_inactive_script_object(&mut app, creature, false);
+        let obj = spawn_script_object(&mut app, creature, false);
         app.world_mut()
             .entity_mut(creature)
             .insert(crate::scripting::performer::play_rows::Statue);

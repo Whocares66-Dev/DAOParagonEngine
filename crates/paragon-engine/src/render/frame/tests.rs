@@ -667,7 +667,12 @@ fn start_resource_element_0x00469980_queues_a_required_effect() {
         <REQUIRES id="s" EffectId="da_other"/>"#,
     )
     .expect("loads");
-    assert_eq!(file.requires, ["da_copybackbuffer", "da_other"]);
+    assert!(
+        file.requirements
+            .iter()
+            .map(|r| (r.id.as_str(), r.effect_id.as_str()))
+            .eq([("r", "da_copybackbuffer"), ("s", "da_other")])
+    );
     assert!(file.resources.is_empty());
     assert_eq!(compile(&file).requires, ["da_copybackbuffer", "da_other"]);
 }
@@ -902,32 +907,29 @@ fn copy_rejects_missing_and_wrong_kind_resources() {
     assert!(the_copy("copy bAcKbUfFeR to B").3);
 }
 
-/// The binds `line` adds to its filter, as (subject, slot, viewport mode): FBParseBind 0x00460CE0 adds one, or
+/// The binds `line` adds to its filter, as (subject, resource, slot, viewport mode): FBParseBind 0x00460CE0 adds one, or
 /// nothing on a line it refuses.
-fn binds(line: &str) -> Vec<(BindSubject, i32, i32)> {
+fn binds(line: &str) -> Vec<(BindSubject, String, i32, u32)> {
     instructions(line)
         .into_iter()
         .filter_map(|i| match i {
             FrameEffectInstruction::Bind {
                 subject,
-                slot,
+                resource,
+                index,
                 viewport,
-            } => Some((subject, slot, viewport)),
+            } => Some((subject, resource, index, viewport as u32)),
             _ => None,
         })
         .collect()
 }
 
 /// The one bind `line` adds.
-fn the_bind(line: &str) -> (BindSubject, i32, i32) {
+fn the_bind(line: &str) -> (BindSubject, String, i32, u32) {
     match binds(line).as_slice() {
         [one] => one.clone(),
         other => panic!("{line}: one bind, not {other:?}"),
     }
-}
-
-fn resource(name: &str) -> BindSubject {
-    BindSubject::Resource(name.to_owned())
 }
 
 /// The surfaces the draws of a DABloom filter of `copy_file`'s effect holding `lines` go into.
@@ -947,7 +949,7 @@ fn drawn_into(lines: &str) -> Vec<Surface> {
 /// viewport mode 0 (FBIBindTarget 0x0045E190 at 0x00460FAA), and the filter's draws after it go into A.
 #[test]
 fn fb_parse_bind_0x00460ce0_binds_a_target_at_slot_0() {
-    assert_eq!(the_bind("bind A"), (resource("A"), 0, 0));
+    assert_eq!(the_bind("bind A"), (BindSubject::Resource, "A".into(), 0, 0));
     assert_eq!(
         drawn_into("run semantic GenerateAppliedLightMask\nbind A\nrun semantic GenerateAppliedLightMask"),
         vec![Surface::BackBuffer, Surface::Target("A".into())]
@@ -965,7 +967,7 @@ fn fb_parse_bind_0x00460ce0_reads_the_slot_after_at() {
         ("bind A at x", 0),
         ("bind A at 2 at 4", 2),
     ] {
-        assert_eq!(the_bind(line), (resource("A"), slot, 0), "{line}");
+        assert_eq!(the_bind(line), (BindSubject::Resource, "A".into(), slot, 0), "{line}");
     }
 }
 
@@ -974,9 +976,15 @@ fn fb_parse_bind_0x00460ce0_reads_the_slot_after_at() {
 /// leaves the slot as it is, and `viewport stored` sets mode 2.
 #[test]
 fn fb_parse_bind_0x00460ce0_binds_a_back_buffer_resource_at_its_own_index() {
-    assert_eq!(the_bind("bind Depth"), (resource("Depth"), 1, 0));
-    assert_eq!(the_bind("bind Depth at 0"), (resource("Depth"), 1, 0));
-    assert_eq!(the_bind("bind Depth viewport stored"), (resource("Depth"), 1, 2));
+    assert_eq!(the_bind("bind Depth"), (BindSubject::Resource, "Depth".into(), 1, 0));
+    assert_eq!(
+        the_bind("bind Depth at 0"),
+        (BindSubject::Resource, "Depth".into(), 1, 0)
+    );
+    assert_eq!(
+        the_bind("bind Depth viewport stored"),
+        (BindSubject::Resource, "Depth".into(), 1, 2)
+    );
 }
 
 /// At 0x00460CE0 a float ends the bind immediately, and an absent subject produces no bind.
@@ -1001,7 +1009,7 @@ fn bind_requires_a_valid_subject() {
 #[test]
 fn fb_parse_bind_0x00460ce0_binds_the_back_buffer_whatever_the_slot() {
     assert_eq!(the_bind("bind BACKBUFFER").0, BindSubject::BackBuffer);
-    let (subject, _, viewport) = the_bind("bind backbuffer at 0 viewport recalculate");
+    let (subject, _, _, viewport) = the_bind("bind backbuffer at 0 viewport recalculate");
     assert_eq!((subject, viewport), (BindSubject::BackBuffer, 1));
     for rebind in ["bind BACKBUFFER", "bind BACKBUFFER at 0", "bind BACKBUFFER at 1"] {
         assert_eq!(
@@ -1018,16 +1026,22 @@ fn fb_parse_bind_0x00460ce0_binds_the_back_buffer_whatever_the_slot() {
 /// 0x00460FED-0x00460FF4), with viewport mode 0 whatever the line says (PUSH 0x0 at 0x00460FED).
 #[test]
 fn fb_parse_bind_0x00460ce0_unbinds_a_slot_for_null() {
-    assert_eq!(the_bind("bind null"), (BindSubject::Unbind, 0, 0));
-    assert_eq!(the_bind("bind NULL at 1"), (BindSubject::Unbind, 1, 0));
-    assert_eq!(the_bind("bind null at 1 viewport stored"), (BindSubject::Unbind, 1, 0));
+    assert_eq!(the_bind("bind null"), (BindSubject::Unbind, String::new(), 0, 0));
+    assert_eq!(the_bind("bind NULL at 1"), (BindSubject::Unbind, String::new(), 1, 0));
+    assert_eq!(
+        the_bind("bind null at 1 viewport stored"),
+        (BindSubject::Unbind, String::new(), 1, 0)
+    );
 }
 
 /// FBParseBind 0x00460CE0: before the subject, a word that is neither a resource nor a keyword is passed over
 /// (state 0 stays 0, 0x00460E04).
 #[test]
 fn fb_parse_bind_0x00460ce0_passes_over_unknown_words_before_the_subject() {
-    assert_eq!(the_bind("bind Missing A at 1"), (resource("A"), 1, 0));
+    assert_eq!(
+        the_bind("bind Missing A at 1"),
+        (BindSubject::Resource, "A".into(), 1, 0)
+    );
     assert_eq!(the_bind("bind to the backbuffer").0, BindSubject::BackBuffer);
 }
 
@@ -1047,11 +1061,11 @@ fn fb_parse_bind_0x00460ce0_reads_the_viewport_mode() {
         ("bind A viewport stored", 0),
         ("bind A viewport viewport stored", 2),
     ] {
-        assert_eq!(the_bind(line), (resource("A"), 0, mode), "{line}");
+        assert_eq!(the_bind(line), (BindSubject::Resource, "A".into(), 0, mode), "{line}");
     }
     assert_eq!(
         the_bind("bind backbuffer viewport viewport stored"),
-        (BindSubject::BackBuffer, 0, 2)
+        (BindSubject::BackBuffer, String::new(), 0, 2)
     );
 }
 
@@ -1062,7 +1076,7 @@ fn fb_parse_bind_0x00460ce0_names_resources_exactly() {
     assert!(binds("bind a").is_empty());
     assert_eq!(the_bind("bind BackBuffer").0, BindSubject::BackBuffer);
     assert_eq!(the_bind("bind Null").0, BindSubject::Unbind);
-    assert_eq!(the_bind("bind A At 1").1, 1);
+    assert_eq!(the_bind("bind A At 1").2, 1);
 }
 
 /// The dumps `line` adds to its filter, as (target, path): FBParseDump 0x00461190 adds one, or nothing on a line it

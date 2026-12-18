@@ -1,4 +1,4 @@
-use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
+use bevy::animation::graph::AnimationGraph;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::audio::clip_sounds::release_clip_attachments;
@@ -50,11 +50,7 @@ pub(super) fn release_clip_sounds(
                 return;
             };
             for &node in released {
-                let named = graph.get(node).and_then(|n| match &n.node_type {
-                    AnimationNodeType::Clip(clip) => names.of(clip.id()),
-                    _ => None,
-                });
-                if let Some((name, length)) = named {
+                if let Some((name, length)) = names.at_node(graph, node) {
                     for id in release_clip_attachments(&mut voice.attached, name, length) {
                         mixer.fade_out(id, CLIP_RELEASE_FADE);
                     }

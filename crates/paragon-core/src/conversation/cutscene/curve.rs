@@ -1,4 +1,6 @@
-//! `EC::Cutscene::Curve`: a curve's vertices and slope.
+//! `EC::Cutscene::Curve`: a curve's value and slope.
+
+use paragon_formats::cutscene;
 
 /// A vertex of a curve (`EC::Cutscene::Curve`, `GetVertexTime`/`GetVertexValue` 0x007D02C0/0x007D0310): its time and
 /// value, the transition to the next (0 bezier, 1 linear, 2 step) and the bezier's two controls as (time, value).
@@ -18,6 +20,83 @@ pub const SLOPE_MIN_SPAN: f32 = 1e-6;
 pub const SOLVE_PARAMETER_TOLERANCE: f32 = 1e-5;
 /// `Bezier::SolveParameter` (0x007CCDF0) halves its interval at most this many times (`CMP DL, 0x14` at 0x007CCED0).
 pub const SOLVE_PARAMETER_STEPS: u32 = 20;
+
+/// The strict snap interval used by Curve::ValueAt (0x00B10B98).
+const AT_VERTEX: f32 = 1e-4;
+
+fn cubic([p0, p1, p2, p3]: [f32; 4], s: f32) -> f32 {
+    let r = 1.0 - s;
+    (r * r * r * p0) + (3.0 * r * r * s * p1) + (3.0 * r * s * s * p2) + (s * s * s * p3)
+}
+
+/// `Bezier::SolveParameter` (0x007CCDF0) bisects the time curve for both the value and its derivative.
+/// Only a time past the target moves the upper bound (0x007CCEB5).
+fn solve_parameter(times: [f32; 4], time: f32) -> f32 {
+    let (mut lo, mut hi, mut s) = (0.0f32, 1.0f32, 0.5f32);
+    for _ in 0..SOLVE_PARAMETER_STEPS {
+        s = lo + (hi - lo) * 0.5;
+        let error = cubic(times, s) - time;
+        if error.abs() <= SOLVE_PARAMETER_TOLERANCE {
+            break;
+        }
+        if error > 0.0 {
+            hi = s;
+        } else {
+            lo = s;
+        }
+    }
+    s
+}
+
+/// `Bezier::ValueAt` (0x007CCEF0) evaluates the value curve at the parameter found from the time curve.
+fn bezier_value(times: [f32; 4], values: [f32; 4], time: f32) -> f32 {
+    cubic(values, solve_parameter(times, time))
+}
+
+/// `EC::Cutscene::Curve::ValueAt` (0x007D2440) samples the file's vertices directly.
+/// The transition belongs to the start of the segment. Missing controls default to zero.
+pub fn value_at(curve: &cutscene::Curve, time: f32) -> f32 {
+    let vertices = &curve.vertices;
+    let (Some(first), Some(last)) = (vertices.first(), vertices.last()) else {
+        return curve.base;
+    };
+    if time <= first.time {
+        return first.value;
+    }
+    if last.time <= time {
+        return last.value;
+    }
+    let mut k = 0;
+    for (next, vertex) in vertices.iter().enumerate().skip(1) {
+        if time - AT_VERTEX < vertex.time && vertex.time < time + AT_VERTEX {
+            return vertex.value;
+        }
+        if time < vertex.time {
+            k = next - 1;
+            break;
+        }
+    }
+    if k + 1 >= vertices.len() {
+        return curve.base;
+    }
+    let (from, to) = (&vertices[k], &vertices[k + 1]);
+    let transition = curve.transitions.get(k).copied().unwrap_or_default();
+    match transition.kind {
+        cutscene::BEZIER => bezier_value(
+            [from.time, transition.control1.time, transition.control2.time, to.time],
+            [
+                from.value,
+                transition.control1.value,
+                transition.control2.value,
+                to.value,
+            ],
+            time,
+        ),
+        cutscene::LINEAR => from.value + ((to.value - from.value) * ((time - from.time) / (to.time - from.time))),
+        cutscene::STEP => from.value,
+        _ => curve.base,
+    }
+}
 
 /// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time put at the first vertex's
 /// where it is not past it, else at the last's where it is not before it (0x007D2783 to 0x007D27EA); the segment that
@@ -47,29 +126,7 @@ pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
     match a.transition {
         1 => (b.value - a.value) / span,
         0 => {
-            let x = |s: f32| {
-                let u = 1.0 - s;
-                u * u * u * a.time
-                    + 3.0 * u * u * s * a.control1[0]
-                    + 3.0 * u * s * s * a.control2[0]
-                    + s * s * s * b.time
-            };
-            // 0x007CCDF0: bisection on [0, 1] until |x(s) - t| is within the tolerance; the upper end moves only where
-            // x(s) is past the time (0x007CCEB5 to 0x007CCEC4), the lower one otherwise.
-            let (mut lo, mut hi) = (0.0f32, 1.0f32);
-            let mut s = 0.5;
-            for _ in 0..SOLVE_PARAMETER_STEPS {
-                s = (hi - lo) * 0.5 + lo;
-                let off = x(s) - t;
-                if off.abs() <= SOLVE_PARAMETER_TOLERANCE {
-                    break;
-                }
-                if off > 0.0 {
-                    hi = s;
-                } else {
-                    lo = s;
-                }
-            }
+            let s = solve_parameter([a.time, a.control1[0], a.control2[0], b.time], t);
             let dv = a.value * (-3.0 + 6.0 * s - 3.0 * s * s)
                 + a.control1[1] * (3.0 - 12.0 * s + 9.0 * s * s)
                 + a.control2[1] * (6.0 * s - 9.0 * s * s)
@@ -83,6 +140,27 @@ pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A step holds the old pose exactly at the upper bound (0x007D2551).
+    #[test]
+    fn a_step_curve_changes_only_inside_the_snap_window() {
+        let curve = cutscene::Curve {
+            vertices: vec![
+                cutscene::Vertex { time: 0.0, value: 1.0 },
+                cutscene::Vertex {
+                    time: 2.0001,
+                    value: 9.0,
+                },
+            ],
+            transitions: vec![cutscene::Transition {
+                kind: cutscene::STEP,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(value_at(&curve, 2.0), 1.0);
+        assert_eq!(value_at(&curve, 2.0_f32.next_up()), 9.0);
+    }
 
     fn slope_vertex(time: f32, value: f32, transition: u8) -> Vertex {
         Vertex {

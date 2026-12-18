@@ -25,7 +25,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     // (case, the follower's place, the setup given the leader and the follower, its catch-up, none keeping the 7.0 it
     // had)
     #[rustfmt::skip]
-    let cases: [(&str, Vec3, fn(&mut World, u32, u32), Option<f32>); 18] = [
+    let cases: [(&str, Vec3, fn(&mut World, u32, u32), Option<f32>); 16] = [
         ("12 m behind", Vec3::new(0.0, -12.0, 0.0), noop, Some(4.0)),
         ("no combat data: out of combat", Vec3::new(0.0, -7.0, 0.0), noop, Some(2.0)),
         ("5 m in 3-D", Vec3::new(3.0, 0.0, 4.0), noop, Some((5.0 - CATCH_UP_FROM) / CATCH_UP_PER)),
@@ -40,15 +40,6 @@ fn a_follower_sent_off_the_screen_catches_up() {
         ("combat state 2", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::from_script(2)), None),
         ("combat state -1", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::from_script(-1)), None),
         ("in combat", Vec3::new(0.0, -12.0, 0.0), |w, _, f| set_combat(w, f, CombatState::InCombat), None),
-        ("on the screen", Vec3::new(0.0, -12.0, 0.0), |w, _, f| { w.party_state_mut().on_screen.insert(f); }, None),
-        (
-            "only the leader on the screen",
-            Vec3::new(0.0, -12.0, 0.0),
-            |w, l, _| {
-                w.party_state_mut().on_screen.insert(l);
-            },
-            Some(4.0),
-        ),
         (
             "the leader in combat",
             Vec3::new(0.0, -12.0, 0.0),
@@ -60,21 +51,20 @@ fn a_follower_sent_off_the_screen_catches_up() {
     for (case, at, setup, want) in cases {
         let (mut w, f) = party(1, at);
         let hero = w.hero();
-        w.party_state_mut().catch_up.insert(f[0], 7.0);
-        w.party_state_mut().catch_up.insert(hero, 3.0);
+        w.creature_data_mut(f[0]).catch_up = 7.0;
+        w.creature_data_mut(hero).catch_up = 3.0;
         setup(&mut w, hero, f[0]);
-        set_catch_up(&mut w, hero, f[0]);
-        let got = w.party_state().catch_up[&f[0]];
+        set_catch_up(&mut w, hero, f[0], &mut |_, _| false);
+        let got = w.creature_data(f[0]).catch_up;
         assert!((got - want.unwrap_or(7.0)).abs() < 1e-5, "{case}: {got}");
-        assert_eq!(w.party_state().catch_up[&hero], 3.0, "{case}: the leader's untouched");
-        assert_eq!(w.party_state().catch_up.len(), 2, "{case}: no other written");
+        assert_eq!(w.creature_data(hero).catch_up, 3.0, "{case}: the leader's untouched");
     }
     // Through the plan, a follower whose move is done included.
     let (mut w, follower, _) = with_a_finished_move();
     follow_update(&mut commands(&mut w).game);
     assert_eq!(
-        w.party_state().catch_up.get(&follower),
-        Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
+        w.creature_data(follower).catch_up,
+        (20.0 - CATCH_UP_FROM) / CATCH_UP_PER
     );
     let (mut w, area) = world();
     let hero = w.hero();
@@ -89,13 +79,57 @@ fn a_follower_sent_off_the_screen_catches_up() {
         ..CommandData::default()
     });
     follow_update(&mut functions(&mut w).game);
-    let catch_up = w.party_state().catch_up.get(&member).copied();
-    assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
+    let catch_up = w.creature_data(member).catch_up;
+    assert!((catch_up - 3.2).abs() < 1e-4, "{catch_up:?}");
     assert_eq!(
         w.orders(member).unwrap().current.as_ref().map(|c| c.id),
         Some(7),
         "the done move left alone"
     );
+}
+
+/// The camera is consulted only for an eligible follower on the half-second planning tick.
+#[test]
+fn catch_up_projects_only_the_followers_current_position_when_a_plan_is_due() {
+    let at = Vec3::new(0.0, -12.0, 0.0);
+    for visible in [true, false] {
+        let (mut w, f) = party(1, at);
+        let mut projected = Vec::new();
+        let mut on_screen = |_: &World, position| {
+            projected.push(position);
+            visible
+        };
+        let mut game = commands(&mut w);
+        party_follow(&mut game.game, 0.1, &mut on_screen);
+        party_follow(&mut game.game, 0.5, &mut on_screen);
+        assert_eq!(projected, [at]);
+        assert_eq!(w.creature_data(f[0]).catch_up, if visible { 0.0 } else { 4.0 });
+    }
+}
+
+/// The movement controller starts with a zero offset (0x00A632D0).
+/// Reassigning a creature's ID preserves its controller. Reusing the ID does not.
+#[test]
+fn a_rebuilt_creature_does_not_inherit_its_predecessors_catch_up_speed() {
+    use crate::ai::movement::{SpeedColumn, get_speed};
+
+    let (mut w, _) = party(0, Vec3::ZERO);
+    let leader = w.hero();
+    let area = w.place(leader).unwrap().area;
+    let follower = non_party(&mut w, "old", Vec3::new(0.0, -12.0, 0.0));
+    let speed = |w: &World, id| get_speed(w, &crate::game::NoTables, id, SpeedColumn::Run);
+    let normal = speed(&w, follower);
+    follow_update(&mut commands(&mut w).game);
+    assert_eq!(speed(&w, follower), normal + 4.0);
+    let id = follower + 100;
+    w.rekey(follower, id);
+    assert_eq!(speed(&w, id), normal + 4.0);
+    crate::game::party::membership::for_script_remove_non_party_follower(&mut w, id);
+    reset_catch_up(&mut w);
+    assert_eq!(speed(&w, id), normal + 4.0);
+    w.unload(&[id]);
+    assert_eq!(w.add_as(Some(id), ObjectType::Creature, "new", "", area, BEHIND), id);
+    assert_eq!(speed(&w, id), normal);
 }
 
 /// At the start of each plan of a living controlled creature, and at each SetSelection, the party shall immediately
@@ -118,19 +152,18 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
         let hero = w.hero();
         let dog = non_party(&mut w, "dog", Vec3::new(3.0, 0.0, 0.0));
         let gone = non_party(&mut w, "gone", Vec3::new(4.0, 0.0, 0.0));
-        w.destroy(gone);
         let area = w.place(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(5.0, 0.0, 0.0));
         for o in [hero, f[0], f[1], dog, gone, stranger] {
-            w.party_state_mut().catch_up.insert(o, 2.0);
+            w.creature_data_mut(o).catch_up = 2.0;
         }
+        w.destroy(gone);
         act(&mut w, &f);
         for o in [hero, f[0], f[1], dog] {
-            assert!(!w.party_state().catch_up.contains_key(&o), "{case}: {o} zeroed");
+            assert!(w.creature_data(o).catch_up == 0.0, "{case}: {o} zeroed");
         }
-        for o in [gone, stranger] {
-            assert_eq!(w.party_state().catch_up.get(&o), Some(&2.0), "{case}: {o} kept");
-        }
+        assert!(w.creature(gone).is_none());
+        assert_eq!(w.creature_data(stranger).catch_up, 2.0, "{case}: stranger kept");
     }
 }
 

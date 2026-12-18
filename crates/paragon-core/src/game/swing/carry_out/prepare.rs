@@ -3,7 +3,7 @@
 use super::super::AttackOrder;
 use super::{AttackHost, Strike, StrikeKind, fail};
 use crate::game::Game;
-use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, SubAction};
+use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 
 /// `CSSubActionHandler::AttackPrepare` (sub-action 50, 0x007A6150), its one run: -7 for a target gone or with no health
 /// left (`ForScript_IsDead` 0x00695300 at 0x007A61D5, a placeable as a creature); then `SetWeaponState(attacker, 1,
@@ -25,7 +25,7 @@ pub(crate) fn prepare_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u
     } else {
         let now = host.now();
         host.say(format!("{now:.2} s: object {object} draws before its swing"));
-        Some(Entry::draw_or_sheathe(DrawOn::Draw))
+        Some(Entry::draw())
     };
     let kind = if order.ranged.is_some() {
         StrikeKind::Shot
@@ -41,11 +41,7 @@ pub(crate) fn prepare_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u
             o.sub_actions.push(step);
         }
         o.sub_actions.push(Entry::new(
-            SubAction::Strike(Box::new(Strike {
-                kind,
-                order,
-                swing: None,
-            })),
+            SubAction::Strike(Strike { kind, target }),
             kind.uninterruptible(),
         ));
     }

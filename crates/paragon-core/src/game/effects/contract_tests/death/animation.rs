@@ -46,10 +46,10 @@ struct Step {
     appearance: i32,
     flags: i32,
     current: i32,
-    answer: Option<(i32, DeathPlay)>,
+    answer: Option<(i32, DeathPlay, i32)>,
 }
 
-/// When the host asks a death's first tick, the death sub-action shall immediately answer its row and play: Loop for a
+/// On its first tick, the death sub-action shall choose the row and how to play it. It uses Loop for a
 /// looping row, else Held for flag 0, else Sync, else Once (OnceShort for 0x4E29). [ExecuteEffect 0x007AAC10:
 /// 0x007AB18C-0x007AB30B; SkipToStateLoop 0x00696060 at 0x007AACFD; Dead at 0x007AB09F]
 #[test]
@@ -61,14 +61,14 @@ fn a_deaths_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
     const FLAG: bool = true;
     #[rustfmt::skip]
     const CASES: [Step; 8] = [
-        Step { case: "a standing creature plays its row once", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Once)) },
-        Step { case: "the short-blend appearance plays it short", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: SHORT_BLEND_APPEARANCE, flags: 0, current: 1, answer: Some((250, OnceShort)) },
-        Step { case: "a creature already in the row's state goes to its loop", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 3, answer: Some((3, Loop)) },
-        Step { case: "a sync death plays placed", animation: 250, sync: SYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Sync)) },
-        Step { case: "flag 0 plays no row, the state not skipped", animation: 250, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 3, answer: Some((250, Held)) },
-        Step { case: "a looping row comes before flag 0", animation: 20, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 1, answer: Some((20, Loop)) },
-        Step { case: "effects disabling movement over a lying row show Dead", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 10, answer: Some((DEAD, Loop)) },
-        Step { case: "disabling effects over a standing row change nothing", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 1, answer: Some((250, Once)) },
+        Step { case: "a standing creature plays its row once", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Once, 0)) },
+        Step { case: "the short-blend appearance plays it short", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: SHORT_BLEND_APPEARANCE, flags: 0, current: 1, answer: Some((250, OnceShort, 0)) },
+        Step { case: "a creature already in the row's state goes to its loop", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 3, answer: Some((3, Loop, 0)) },
+        Step { case: "a sync death plays placed", animation: 250, sync: SYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Sync, 0)) },
+        Step { case: "flag 0 plays no row, the state not skipped", animation: 250, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 3, answer: Some((250, Held, 0)) },
+        Step { case: "a looping row comes before flag 0", animation: 20, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 1, answer: Some((20, Loop, 0)) },
+        Step { case: "effects disabling movement over a lying row show Dead", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 10, answer: Some((DEAD, Loop, 0)) },
+        Step { case: "disabling effects over a standing row change nothing", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 1, answer: Some((250, Once, 0)) },
     ];
     for Step {
         case,
@@ -121,20 +121,31 @@ fn first_tick_death(animation: i32, sync: bool, flag0: bool, flags: i32) -> Effe
 /// first tick plays its row. [ExecuteEffect 0x007AAC10: 0x007AB24E-0x007AB26C]
 #[test]
 fn a_held_first_tick_clears_the_flag_for_the_next() {
+    use crate::animation::playing::PlayingRows;
+
     let mut w = World::default();
     let c = drawn(&mut w, "");
     w.effects_mut(c).unwrap().push(first_tick_death(250, false, true, 0));
-    assert_eq!(death_step(&mut w, &STEP_ROWS, c, 3), Some((250, DeathPlay::Held)));
+    let body = w.entity_of(c).unwrap();
+    w.ecs_mut().entity_mut(body).insert(PlayingRows::default());
+    assert_eq!(death_step(&mut w, &STEP_ROWS, c, 3), Some((250, DeathPlay::Held, 0)));
+    // The host's queued movement stop can enter idle before checking the death pose.
+    w.part_mut::<PlayingRows>(c).unwrap().play(1, None);
+    assert!(!crate::game::effects::death::needs_death_pose(&w, c));
+    let mut rows = PlayingRows::default();
+    rows.play(1, None);
+    w.ecs_mut().entity_mut(body).insert(rows);
+    assert!(crate::game::effects::death::needs_death_pose(&w, c));
     assert_eq!(
         death_step(&mut w, &STEP_ROWS, c, 1),
-        Some((250, DeathPlay::Once)),
+        Some((250, DeathPlay::Once, 0)),
         "the flag cleared"
     );
 }
 
 /// When a death's first tick plays its row, the death sub-action shall play it through the creature's Play at once,
 /// at the play's blend: Once at 2.5, OnceShort at the code -3.0, a loop at the code -2.0, a sync death placed at 3.0,
-/// Held nothing; and the death shall be due its step's time later. [ExecuteEffect 0x007AAC10: Play(anim, 1.0, 2.5, 0)
+/// Held plays nothing. The first tick returns the clip length. [ExecuteEffect 0x007AAC10: Play(anim, 1.0, 2.5, 0)
 /// and -3.0 for 0x4E29 (Game/CSSubActionHandler.cpp:4038-4042), Play(anim, 1.0, -2.0, 1) (:4074),
 /// PlayEffectOneShotPlaced 0x007A7290 (:4025); durationMs = elapsedMs + AnimationStepLength (:4029-4030)]
 #[test]
@@ -161,12 +172,11 @@ fn clip_sites_a_deaths_first_tick_plays_through_the_creatures_play() {
         w.effects_mut(c)
             .unwrap()
             .push(first_tick_death(animation, sync, flag, 0));
-        w.set_pending_death(c, c, Some(100.0));
-        let (row, _) = death_step(&mut w, &STEP_ROWS, c, current).unwrap();
+        let (row, _, ms) = death_step(&mut w, &STEP_ROWS, c, current).unwrap();
         let told: Vec<_> = w.told_iter::<Played>().map(|p| (p.row, p.blend)).collect();
         assert_eq!(told, blend.map(|b| (row, b)).into_iter().collect::<Vec<_>>(), "{case}");
-        // The rows have no clips here, so the step is 0 ms and the death is due at once.
-        assert_eq!(w.pending_death(c).unwrap().due, Some(w.clock().now), "{case}");
+        // The rows have no clips here, so the step is 0 ms.
+        assert_eq!(ms, 0, "{case}");
     }
 }
 

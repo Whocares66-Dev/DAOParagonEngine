@@ -1,4 +1,6 @@
 use crate::ui::gui::scene_host::quit_asked;
+use crate::ui::gui::{MovieCache, Shared, movies};
+use paragon_gui::player::{Device, Gui};
 
 use super::*;
 
@@ -461,6 +463,224 @@ fn camp_outsider_tactics_count_write_and_messages_share_the_selected_creature() 
     assert_eq!(hook.tree.lock().get(path).as_deref(), Some("1"));
 }
 
+// GuiMovie::Step (0x0051ADA0) collects observers after advancing. Without this step the
+// default icon stays attached to every slot, including empty ones.
+fn tick_movie(gui: &mut Gui, tree: &SharedTree) {
+    gui.tick(16.7);
+    gui.process_observer_batches();
+    gui.pump_tokens(0.0167, || tree.lock(), |t, path| t.walk(path));
+}
+
+fn start_installed_movie(app: &mut App, hook: Hook, device: Device, shared: &Shared) -> Gui {
+    let install = hook.install.clone();
+    let tree = hook.tree.clone();
+    let cache = MovieCache::default();
+    let swf = cache.converted(&install, &format!("{}.gfx", hook.movie)).unwrap();
+    let size = (1280, 720);
+    let init = {
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.resolution = size;
+        movies::gui_movie(&mut t, &hook.movie, paragon_gui::gfx::stage_size(&swf).unwrap())
+    };
+    app.update();
+    tree.lock().file_lists();
+    let mut gui = Gui::on_device(
+        device,
+        &swf,
+        &format!("{}.swf", hook.movie),
+        size,
+        Box::new(move |url| {
+            let file = url.rsplit('/').next()?.replace(".swf", ".gfx");
+            cache.converted(&install, &file).ok().map(|swf| swf.as_ref().clone())
+        }),
+        Some(Box::new(hook)),
+        &init,
+        (shared.0.layers.clone(), 0),
+    )
+    .unwrap();
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+    gui.invoke("_root", "StartSceneFromGame", &[]);
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    for _ in 0..12 {
+        tick_movie(&mut gui, &tree);
+    }
+    gui
+}
+
+/// The quartermaster's flasks have a cost of 100 and a markup of 115. StoreItemEntry.GetCost
+/// and the split dialog both floor the unit price before multiplying by the quantity.
+#[test]
+fn installed_store_quotes_the_quartermasters_flasks() {
+    use paragon_core::game::store::{charges, load};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "pre100sr_quartermaster";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+        return;
+    };
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    hook.install = install.clone();
+    hook.talks.reload(install.clone());
+    app.insert_resource(crate::world::level::Install(install));
+    let (shop, flask) = rules::with_game(app.world_mut(), |f| {
+        let mut template = f.game.tables.store_template(SHOP).unwrap();
+        // Keep the flask in the first visible row regardless of language or sort order.
+        template.items.retain(|entry| entry.resref == "gen_im_cft_reg_flask");
+        let w = &mut f.game.world;
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, w.module(), default());
+        assert!(load::load(
+            &mut f.game,
+            shop,
+            Some(&template),
+            load::Source::Area(&default())
+        ));
+        f.game.world.interface_mut().store = Some(shop);
+        (shop, f.game.world.backpack(shop)[0])
+    })
+    .unwrap();
+
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    let mut gui = start_installed_movie(&mut app, hook, device, &Shared::default());
+    let row = "Store.mcStoreItemList.m_aVisibleEntries.0";
+    assert_eq!(gui.get_variable("Store.m_nMarkUp"), ExternalValue::Number(115.0));
+    assert_eq!(gui.get_variable(&format!("{row}.Cost")), ExternalValue::Number(100.0));
+    let ExternalValue::Number(quote) = gui.invoke(row, "GetCost", &[]) else {
+        panic!("missing flask price");
+    };
+    assert_eq!(quote, 114.0);
+    assert_eq!(
+        f64::from(charges(rules::rules(app.world()), shop, flask, 10)),
+        quote * 10.0
+    );
+}
+
+/// Store.BuyItem is sent even at capacity. Inventory::Add (0x00740950)
+/// learns a recipe immediately, without inserting it in the backpack.
+#[test]
+fn installed_quartermaster_recipe_needs_no_backpack_slot() {
+    use paragon_core::game::items::inventory::create_items;
+    use paragon_core::game::store::{charges, load};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "pre100sr_quartermaster";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, mut hook, hero, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    hook.install = install.clone();
+    app.insert_resource(crate::world::level::Install(install));
+    let (recipe, flask, price) = rules::with_game(app.world_mut(), |f| {
+        let mut template = f.game.tables.store_template(SHOP).unwrap();
+        template.items.retain(|entry| entry.resref == "gen_im_cft_hrb_202");
+        let w = &mut f.game.world;
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, w.module(), default());
+        assert!(load::load(
+            &mut f.game,
+            shop,
+            Some(&template),
+            load::Source::Area(&default())
+        ));
+        let flask = create_items(&mut f.game, "gen_im_cft_reg_flask", hero, 1, "", true);
+        let w = &mut f.game.world;
+        w.set_max_slots(w.party(), 1);
+        w.set_money(w.party(), 20_000);
+        assert_eq!(w.backpack_entries(hero), 1);
+        assert!(!w.party_recipes().contains(&7));
+        w.interface_mut().store = Some(shop);
+        let recipe = w.backpack(shop)[0];
+        (recipe, flask, charges(w, shop, recipe, 1))
+    })
+    .unwrap();
+    assert!(price > 0 && price <= 20_000);
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    app.update();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        hook.send_message(&format!("Store.BuyItem {hero} {recipe} 1"));
+    }
+    let w = rules::rules(app.world());
+    assert!(w.party_recipes().contains(&7), "the full pack blocked the recipe");
+    assert_eq!(w.backpack(hero), &[flask]);
+    assert_eq!(w.money(hero), 20_000 - price);
+}
+
+// Input can deliver two double clicks before the next observer pass. For single items
+// StoreItemEntry.onPressHitArea sends the cached ObjectID immediately, without a split dialog.
+fn repeat_store_trade(buying: bool) {
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::game::store::StoreMark;
+    use paragon_core::world::state::object::ObjectType;
+
+    let (mut app, mut hook, hero, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    let world = rules::rules_mut(app.world_mut());
+    let party = world.party();
+    let store = world.add(ObjectType::Store, "shop", "", world.module(), default());
+    world.set_money(party, 500);
+    world.set_max_slots(party, 10);
+    world.set_max_slots(store, -1);
+    let shop = world.store_mut(store).unwrap();
+    shop.set_money(500);
+    shop.set_markup(150);
+    shop.set_markdown(25);
+    let (source, destination, view, action, mark, delta) = if buying {
+        (store, party, "StoreView", "BuyItem", StoreMark::Bought, -150)
+    } else {
+        (party, store, "PartyBackpackView", "SellItem", StoreMark::Sold, 25)
+    };
+    let money = 500 + delta;
+    let item = world.add(ObjectType::Item, "gem", "", source, default());
+    let mut data = ItemData::of(&ItemTemplate {
+        cost: 100,
+        stack: 1,
+        ..default()
+    });
+    data.owner = source;
+    world.insert_part(item, data);
+    world.holdings_mut(source).unwrap().inventory.push(item);
+    world.interface_mut().store = Some(store);
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    app.update();
+
+    let row = format!("GUIStore.{view}.0.Item.ID");
+    assert_eq!(hook.tree.lock().get(&row), Some(item.to_string()));
+    let message = format!("Store.{action} {hero} {item} 1");
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        hook.send_message(&message);
+        assert_eq!(hook.tree.lock().money, 500 + delta, "first trade");
+        hook.send_message(&message);
+        assert_eq!(hook.tree.lock().money, money, "second request");
+    }
+    assert!(hook.messages.lock().unwrap().is_empty());
+    let world = rules::rules(app.world());
+    assert_eq!(world.money(hero), money);
+    assert_eq!(world.store(store).unwrap().money(), 1000 - money);
+    assert!(world.backpack(source).is_empty());
+    assert_eq!(world.backpack(destination), &[item]);
+    assert_eq!(world.item(item).unwrap().store_mark, mark);
+}
+
+#[test]
+fn a_stale_row_cannot_charge_or_pay_twice() {
+    repeat_store_trade(true);
+    repeat_store_trade(false);
+}
+
 #[test]
 fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
     use paragon_core::gui::tree::ItemView;
@@ -517,35 +737,28 @@ fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
 #[test]
 fn learn_poison_changes_the_next_item_requirements_answer() {
     use paragon_core::game::abilities::giving::{Acquisition, add_ability};
-    use paragon_core::game::items::{ItemData, ItemTemplate};
-    use paragon_core::gui::views::ItemView;
-    use paragon_core::tables::itemprps;
-    use paragon_core::world::game::Data;
-    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::game::items::inventory::create_items;
 
     let Some(install) = crate::test_support::install() else {
         return;
     };
     let (mut app, mut hook, hero, _) = party_movie();
     hook.install = install.clone();
-    let data = crate::scripting::install_data::InstallData::new(&install, None);
-    let property = (0..data.m2da_rows(itemprps::ID, "").unwrap())
-        .filter_map(|i| data.m2da_row_id(itemprps::ID, i, ""))
-        .find(|&id| itemprps::condition_script(&data, id).eq_ignore_ascii_case("ip_restrict_skpoison"))
-        .unwrap();
-    let world = rules::rules_mut(app.world_mut());
-    let item = world.add(ObjectType::Item, "poison", "", world.module(), Default::default());
-    let mut record = ItemData::of(&ItemTemplate::default());
-    record.props.properties.push(property);
-    world.insert_part(item, record);
-    hook.tree.lock().backpack_items.push(ItemView {
-        id: item,
-        properties: vec![property],
-        ..Default::default()
-    });
+    hook.talks = Talks::new(install.clone());
+    let requirement = hook.talks.string(380556).unwrap();
+    assert!(!requirement.is_empty());
     let lend = hook.lend.clone();
     let mut spare = None;
     let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    // QuickBarAbilityIcon.UpdateTooltip passes the coating's SourceItem ID with Inventory closed.
+    let item = lend
+        .with(|lent| {
+            crate::scripting::with_world_functions(&mut lent.world, &install, &lent.cache, None, |f| {
+                create_items(&mut f.game, "gen_im_qck_coating_101", hero, 1, "", true)
+            })
+        })
+        .unwrap();
+    assert!(hook.tree.lock().backpack_items.is_empty());
     let ask = |hook: &mut Hook| {
         let reply = hook
             .fscommand("GetItemRequirements", &format!("{item} {hero}"))
@@ -555,15 +768,14 @@ fn learn_poison_changes_the_next_item_requirements_answer() {
         };
         text
     };
-    let before = ask(&mut hook);
-    assert!(before.starts_with("0;"), "{before:?}");
+    assert_eq!(ask(&mut hook), format!("0;{requirement};"));
     lend.with(|lent| {
         crate::scripting::with_world_functions(&mut lent.world, &install, &lent.cache, None, |f| {
             assert!(add_ability(&mut f.game, hero, 100071, None, Acquisition::Live));
         });
     })
     .unwrap();
-    assert_eq!(ask(&mut hook), before.replacen("0;", "1;", 1));
+    assert_eq!(ask(&mut hook), format!("1;{requirement};"));
 }
 
 /// GuiFSCommand::SetValueUnicode 0x0051F6E0 passes the decoded text to the string
@@ -772,4 +984,242 @@ fn advance_frame_allows_two_a_step() {
     hook.advances.lock().unwrap().clear();
     hook.fscommand("AdvanceFrame", "");
     assert_eq!(hook.advances.lock().unwrap().len(), 1);
+}
+
+/// 0x0060ED40 invokes the movie during input dispatch. Capture the actual ActionScript send as
+/// well as the resulting aim so the no-movie fallback cannot make this test pass.
+#[test]
+fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection() {
+    const TOME: i32 = 200260;
+    use crate::input::KeyMessage;
+    use crate::ui::gui::{Messages, MovieNames};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::game::{
+        combat::HEALTH,
+        party::{membership, selection},
+    };
+    use paragon_core::gui::{
+        GameMode,
+        explore_targeting::{Order, PerformAbility, handle_message_perform_ability_message},
+        quickbar::QuickSlot,
+    };
+    use paragon_core::world::properties::PropertyValue;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+        return;
+    };
+    let (mut app, mut hook, hero, follower) = party_movie();
+    hook.install = install.clone();
+    hook.talks.reload(install.clone());
+    hook.movie = "quickbar".into();
+    let shared = Shared::default();
+    app.insert_resource(crate::world::level::Install(install))
+        .insert_resource(crate::ui::hud::RealHud)
+        .insert_resource(shared.clone())
+        .insert_resource(Messages(hook.messages.clone()))
+        .init_resource::<Assets<Image>>()
+        .init_resource::<crate::input::Inputs>()
+        .init_non_send::<Lend>()
+        .init_non_send::<movies::Movies>()
+        .insert_resource(MovieNames(vec![hook.movie.clone()]))
+        .add_message::<KeyMessage>()
+        .add_systems(PreUpdate, crate::input::clicks::handle);
+    app.world_mut().run_system_once(movies::spawn_nodes).unwrap();
+    hook.lend = app.world().non_send::<Lend>().clone();
+    let w = rules::rules_mut(app.world_mut());
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+    w.interface_mut().target_required = false;
+    membership::set_follower_state(w, follower, membership::ACTIVE);
+    for id in [hero, follower] {
+        let gear = &mut w.creature_mut(id).unwrap().gear;
+        gear.can_change_equipment = true;
+        gear.active_weapon_set = 0;
+        w.store_property(id, HEALTH, PropertyValue::Current, 5.0);
+    }
+    let abilities = rules::with_game(app.world_mut(), |f| {
+        let tables = f.game.tables;
+        paragon_core::tables::abi_base::ordered_ids(tables)
+            .filter(|&id| {
+                matches!(
+                    handle_message_perform_ability_message(&mut f.game, id, hero, u32::MAX, false, None),
+                    PerformAbility::Allowed {
+                        order: Order::Begin,
+                        ..
+                    }
+                )
+            })
+            .take(2)
+            .collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(abilities.len(), 2);
+    for (id, &ability) in [hero, follower].into_iter().zip(&abilities) {
+        let bar = rules::rules_mut(app.world_mut())
+            .interface_mut()
+            .quickbars
+            .entry(id)
+            .or_default();
+        bar.slots.insert((bar.current, 0), QuickSlot::ability(ability));
+        if id == follower {
+            bar.slots.insert((bar.current, 1), QuickSlot::ability(ability));
+        }
+    }
+
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    let scaleform = ModScaleform::default();
+    scaleform.add_fscommand_handler(
+        "quickbar test",
+        0,
+        Arc::new(move |_, command, args| {
+            if command == "SendMessage"
+                && let Some(order) = args.strip_prefix("GameModeController.PerformAbility ")
+            {
+                log.lock().unwrap().push(order.to_owned());
+            }
+            None
+        }),
+    );
+    hook.scaleform = Some(scaleform);
+    let mut gui = start_installed_movie(&mut app, hook, device, &shared);
+    // Check that the slots are ready before testing dispatch. Outside a world loan orders
+    // only reach the queue, so discard the warm-up messages before binding the movie.
+    gui.invoke("Quickbar", "ActivateQuickslot", &[ExternalValue::String("2".into())]);
+    {
+        let orders = sent.lock().unwrap();
+        assert!(orders.is_empty(), "empty hero slot sent {orders:?}");
+    }
+    gui.invoke("Quickbar", "ActivateQuickslot", &[ExternalValue::String("1".into())]);
+    {
+        let orders = sent.lock().unwrap();
+        assert_eq!(orders.len(), 1, "direct movie invocation sent {orders:?}");
+        assert!(
+            orders[0].starts_with(&format!("{} {hero} ", abilities[0])),
+            "{orders:?}"
+        );
+    }
+    app.world().resource::<Messages>().0.lock().unwrap().clear();
+    {
+        let mut movies = app.world_mut().non_send_mut::<movies::Movies>();
+        movies.list[0].gui = Some(gui);
+        movies.list[0].started = true;
+    }
+
+    // GUISystem::Update (0x00523BE6) delivers the movie's observer changes after input.
+    app.add_systems(
+        PostUpdate,
+        |tree: Res<SharedTree>, mut movies: NonSendMut<movies::Movies>| {
+            tree.lock().file_lists();
+            tick_movie(movies.list[0].gui.as_mut().unwrap(), &tree);
+        },
+    );
+
+    let press = KeyMessage::ActivateQuickslot(1);
+    let second = KeyMessage::ActivateQuickslot(2);
+    let select = KeyMessage::SelectPartyMember {
+        index: 1,
+        inclusive: false,
+    };
+    // InputMapper::Dispatch (0x0087D690) sends the collected messages in order.
+    // InvokeCallbackMessage (0x0060ED40) calls Quickbar.SwitchWeaponSet immediately.
+    // The selected creature at that point receives SwitchWeaponSet (0x006AB380).
+    let swap = KeyMessage::SwitchWeaponSet;
+    for (keys, expected) in [([swap, select], [1, 0]), ([select, swap], [1, 1])] {
+        selection::set_selection(rules::rules_mut(app.world_mut()), hero, false);
+        app.update();
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        let w = rules::rules(app.world());
+        assert_eq!(selection::controlled(w.party_state()), follower);
+        let sets = [hero, follower].map(|id| w.creature(id).unwrap().gear.active_weapon_set);
+        assert_eq!(sets, expected, "active weapon sets after {keys:?}");
+    }
+
+    let remove_hero = KeyMessage::SelectPartyMember {
+        index: 0,
+        inclusive: true,
+    };
+    for (keys, caster, ability) in [
+        ([press, select], hero, abilities[0]),
+        ([select, press], follower, abilities[1]),
+        ([select, second], follower, abilities[1]),
+        ([remove_hero, press], follower, abilities[1]),
+    ] {
+        let w = rules::rules_mut(app.world_mut());
+        w.input_mut().aim.end();
+        selection::set_selection(w, hero, false);
+        if keys[0] == remove_hero {
+            // Shift-F1 removes the hero (0x00639EE0). The remaining summon takes control,
+            // even though RebuildBar (0x00635B60) gives it a summon portrait and no F-key.
+            w.creature_mut(hero).unwrap().summon_link.summoned_creature = Some(follower);
+            w.creature_mut(follower).unwrap().summon_link.is_summoned = true;
+            selection::select_all(w);
+            assert_eq!(selection::selection(w), [hero, follower]);
+        }
+        app.update();
+        sent.lock().unwrap().clear();
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        if keys[1] == second {
+            // The hero's empty slot has no button until the movie receives the new slot token.
+            let orders = sent.lock().unwrap();
+            assert!(orders.is_empty(), "same-poll second slot sent {orders:?}");
+            drop(orders);
+            assert!(rules::rules(app.world()).input().aim.aim().is_none());
+            app.world_mut().write_message(second);
+            app.update();
+        }
+        let w = rules::rules(app.world());
+        assert_eq!(selection::controlled(w.party_state()), follower);
+        let orders = sent.lock().unwrap();
+        assert_eq!(orders.len(), 1, "{keys:?} sent {orders:?}");
+        assert!(
+            orders[0].starts_with(&format!("{ability} {caster} ")),
+            "{keys:?} sent {orders:?}"
+        );
+        let aim = w.input().aim.aim().expect("aim during input dispatch");
+        assert_eq!((aim.caster, aim.ability), (caster, ability));
+    }
+
+    // The follower's first button is still enabled when F1 and 1 arrive together. Both
+    // tomes grant the same ability, but the hero's first slot has no source item left.
+    let item = rules::with_game(app.world_mut(), |f| {
+        use paragon_core::game::items::inventory::create_items;
+        use paragon_core::gui::quickbar::{handle_message_set_quickslot_message, quickslot_usable};
+        let game = &mut f.game;
+        game.world.input_mut().aim.end();
+        let spent = "gen_im_qck_book_attribute";
+        let live = "gen_im_qck_book_attribute2";
+        let item = create_items(game, live, hero, 1, "", true);
+        handle_message_set_quickslot_message(game, hero, 0, TOME, spent, spent);
+        handle_message_set_quickslot_message(game, hero, 1, TOME, live, live);
+        assert_eq!(quickslot_usable(game, hero, 0), Err(Some(244342)));
+        assert_eq!(quickslot_usable(game, hero, 1), Ok(()));
+        item
+    })
+    .unwrap();
+    sent.lock().unwrap().clear();
+    app.world_mut().write_message(KeyMessage::SelectPartyMember {
+        index: 0,
+        inclusive: false,
+    });
+    app.world_mut().write_message(press);
+    app.update();
+    let w = rules::rules(app.world());
+    assert_eq!(selection::controlled(w.party_state()), hero);
+    assert!(
+        w.orders(hero).unwrap().commands.is_empty(),
+        "spent slot queued an order after {:?}",
+        sent.lock().unwrap()
+    );
+    app.world_mut().write_message(second);
+    app.update();
+    let order = rules::rules(app.world()).orders(hero).unwrap().commands.back().unwrap();
+    assert_eq!((order.int(0), order.object(1)), (TOME, item));
 }

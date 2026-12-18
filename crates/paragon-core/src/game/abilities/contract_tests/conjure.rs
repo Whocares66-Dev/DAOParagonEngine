@@ -18,11 +18,7 @@ use crate::game::party::membership::set_follower_state;
 /// A spell's conjure under way from 0 to 2 s, its caster's effects' flags `flags`, run again at `now`.
 fn later_conjure(flags_held: i32, now: f32) -> (Answer, Recorded) {
     let mut world = World::default();
-    let phase = CastPhase::Conjure {
-        from: 0.0,
-        until: 2.0,
-        loop_from: None,
-    };
+    let phase = CastPhase::Conjure;
     let (caster, _, mut state) = casting(&mut world, phase);
     state.row.ability_type = 2;
     state.row.conjure_anim = CONJURE_ANIM;
@@ -33,13 +29,20 @@ fn later_conjure(flags_held: i32, now: f32) -> (Answer, Recorded) {
         ..Recorded::default()
     };
     // The following UseAbility step asks for a separate ability row. Stop at Conjure's answer.
-    let answer = state.conjure_run(&mut world, &crate::game::NoTables, &mut host, caster, &mut 0);
+    let answer = state.conjure_run(
+        &mut world,
+        &crate::game::NoTables,
+        &mut host,
+        caster,
+        (now * 1000.0).round() as i32,
+        &mut 2000,
+    );
     (answer, host)
 }
 
 /// Whether the use left is still in its conjure.
 fn conjuring(left: Option<&Casting>) -> bool {
-    left.is_some_and(|s| matches!(s.phase, CastPhase::Conjure { .. }))
+    left.is_some_and(|s| matches!(s.phase, CastPhase::Conjure))
 }
 
 /// When a use asks its aim, the use-ability command shall immediately queue the aim steps exactly when the sight ray is
@@ -175,10 +178,7 @@ fn a_conjure_drops_the_walk_plays_its_clip_then_sets_the_weapons() {
         Some(false),
         "its held effect started"
     );
-    let CastPhase::Conjure { from, until, .. } = left.expect("the conjure goes on").phase else {
-        panic!("the use is not in its conjure");
-    };
-    assert_eq!((from, until), (3.0, 3.5), "until its time is out");
+    assert!(conjuring(left.as_ref()));
 }
 
 /// If a conjure has no ConjureAnim, then the use-ability command shall immediately be done with it, never dropping the
@@ -522,4 +522,49 @@ fn a_use_that_did_not_succeed_takes_its_conjure_off_at_its_end() {
         let kept = w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid);
         assert_eq!(kept, !goes, "{case}");
     }
+}
+
+#[test]
+fn only_clip_done_can_start_the_conjure_loop() {
+    use crate::animation::clip_end::{EndedClip, clip_done};
+    use crate::animation::clip_set::Sampling;
+    use crate::animation::playing::PlayingRows;
+
+    let mut world = World::default();
+    let (caster, _, mut state) = casting(&mut world, CastPhase::Approach);
+    let entity = world.entity_of(caster).unwrap();
+    world.ecs_mut().entity_mut(entity).insert(PlayingRows::default());
+    state.row.conjure_anim = 244;
+    state.conjure = 2.0;
+    let rows = TableRows::default().int(crate::tables::anim_base::ID, "TransitionTo", 244, 264);
+    let mut host = Recorded {
+        clips: [(244, 0.5), (264, 1.0)].into_iter().collect(),
+        ..Recorded::default()
+    };
+    rule_with(&mut world, &rows, |f| {
+        let game = &mut f.game;
+        let mut length = 0;
+        assert_eq!(
+            state.conjure_run(game.world, game.tables, &mut host, caster, 0, &mut length),
+            Answer::GoingOn
+        );
+        assert_eq!(game.world.playing(caster), Some(244));
+        let clip = EndedClip {
+            row: 244,
+            looping: false,
+            sampling: Sampling::Normal,
+        };
+        clip_done(game, caster, clip, 244);
+        assert_eq!(game.world.playing(caster), Some(264));
+
+        // Another animation takes over before the caster's next command step.
+        crate::animation::play::played(game.world, game.tables, caster, 108, 1.0, 3.0, false);
+        host.now = 0.6;
+        assert_eq!(
+            state.conjure_run(game.world, game.tables, &mut host, caster, 600, &mut length),
+            Answer::GoingOn
+        );
+        assert!(host.played.is_empty(), "command replayed {:?}", host.played);
+        assert_eq!(game.world.playing(caster), Some(108));
+    });
 }

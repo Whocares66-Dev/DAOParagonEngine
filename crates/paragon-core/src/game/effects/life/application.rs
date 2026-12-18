@@ -2,10 +2,10 @@
 
 use super::super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY};
 use super::super::death::get_death_animation;
-use super::super::shimmer;
 use super::super::totals::{self, Change};
 use super::super::visuals::{self, VisualApplied};
 use super::super::{DURATION_DEATH, DURATION_TEMPORARY, EffectData, EffectList, TYPE_UPKEEP};
+use super::super::{shimmer, sync_pair};
 use super::{Applied, Applying, CAMERA_FOLLOWS_MARK, EngineType, Notify, is_lone_simulated_death, raise_effect_event};
 use crate::game::Game;
 use crate::tables::effects;
@@ -68,7 +68,7 @@ pub(in crate::game::effects) fn apply_effect(
     let applied = match engine_type {
         Some(_) if !runs_engine_effects(game.world, holder) => return Applied::Waits,
         Some(engine_type) => apply_engine_type(game, engine_type, holder, e, notify, applying),
-        None => apply_scripted_type(game, holder, e, notify),
+        None => apply_scripted_type(game, holder, e, notify, applying),
     };
     if applied == Applied::Refused {
         e.invalid = true;
@@ -139,7 +139,7 @@ fn apply_engine_type(
         }
         EngineType::AreaOfEffect => Applied::Stands,
         EngineType::CameraShake => apply_camera_shake(game.world, holder, e),
-        EngineType::Death => apply_death(game, holder, e, notify, applying),
+        EngineType::Death => apply_death(game, holder, e, notify),
         EngineType::Paralysis => apply_paralysis(game, holder, e),
         EngineType::Total => {
             totals::recompute(game.world, holder, e, Change::Applied);
@@ -170,9 +170,8 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
 /// type, the priority that outranks every animation, the death's animation; an unsynchronised death marked for the
 /// execute-effect command, engine int 3), the holder's script is told and may refuse it; if it stands the holder's
 /// innate visuals are stopped and the death is queued as its animation. The creature's dying itself
-/// ([`apply_death_natively`](crate::game::effects::death::apply_death_natively)) is begun once, not when the holder's
-/// effects are applied again.
-fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
+/// begins once. Resuming an inactive holder can be the first time its handler runs.
+fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) -> Applied {
     e.duration_type = DURATION_DEATH;
     e.priority = DEATH_PRIORITY;
     let row = e.script.get(super::super::death::DEATH_ROW);
@@ -185,7 +184,7 @@ fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Not
     if e.invalid {
         return Applied::Refused; // the test at 0x007A137B
     }
-    if applying == Applying::Again {
+    if e.engine.get(super::super::death::DEATH_RAISED_MARK) == 1 {
         super::super::death::stop_innate_visuals(game.world, holder);
     } else {
         super::super::death::apply_death_natively(game.world, holder, e.creator);
@@ -208,16 +207,27 @@ fn apply_paralysis(game: &mut Game<'_>, holder: u32, e: &mut EffectData) -> Appl
 /// The apply of a type that is the scripts' (the second branch of `ApplyEffect` 0x007A0E30, from 0x007A0F21): the
 /// sync refusal; the script's event with the visual's start; the clip's length; and, for an effect still valid,
 /// the holder's upkeep cost or death state, its animation, and a sync effect's start.
-fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) -> Applied {
-    if super::super::sync_pair::refused(game, holder, e) {
+fn apply_scripted_type(
+    game: &mut Game<'_>,
+    holder: u32,
+    e: &mut EffectData,
+    notify: Notify,
+    applying: Applying,
+) -> Applied {
+    let sync = game.tables.has_install() && sync_pair::is_sync(game.tables, e);
+    if sync && sync_pair::refused(game, holder, e, applying) {
         e.invalid = true;
     } else {
         raise_apply_effect(game, holder, e, notify);
     }
     // The clip's length is taken for an effect refused above as well (0x007A11DC comes before the test at
     // 0x007A1260); an instant effect whose type the holder already lists is refused here.
-    let animated = super::super::animation::animate_effect(game.world, game.tables, holder, e);
-    if e.invalid || !animated {
+    // Showing a sync pair resumes its command. The entry clip was already counted on first apply.
+    let resuming_pair = sync && matches!(applying, Applying::Again(_));
+    if !resuming_pair && !super::super::animation::animate_effect(game.world, game.tables, holder, e) {
+        return Applied::Refused;
+    }
+    if e.invalid {
         return Applied::Refused;
     }
     // Vanilla sums upkeep at 0x007A1114 before checking script and animation refusals at 0x007A1260.
@@ -226,10 +236,10 @@ fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, not
         totals::recompute(game.world, holder, e, Change::Applied);
     }
     if is_lone_simulated_death(game.world, holder, e) {
-        super::super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226
+        super::super::death::on_death(game.world, game.tables, holder); // the holder's slot 0x78, 0x007A1226
     }
     super::super::animation::execute_effect(game, holder, e); // the holder's slot 0x1C, 0x007A129E
-    super::super::sync_pair::start(game.world, game.tables, holder, e, notify);
+    sync_pair::start(game.world, game.tables, holder, e, notify);
     Applied::Stands
 }
 

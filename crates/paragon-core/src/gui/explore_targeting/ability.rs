@@ -134,8 +134,10 @@ pub fn handle_message_perform_ability_message(
     }
     let is_creature = f.world.get(caster).is_some_and(|o| o.kind == ObjectType::Creature);
     if is_creature {
-        let tag = f.world.get(item).map_or_default(|o| o.tag.clone());
-        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, &tag) {
+        // Improvement over the exe. After a selection change the movie can still send a
+        // depleted slot. A missing source must not select another tome with the same ability.
+        let tag = f.world.get(item).map(|o| o.tag.clone());
+        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, tag.as_deref()) {
             return PerformAbility::Refused(refusal);
         }
     }

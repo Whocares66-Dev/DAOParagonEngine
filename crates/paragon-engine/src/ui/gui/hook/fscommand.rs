@@ -122,13 +122,12 @@ impl Hook {
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(can))).into())
             }
-            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
+            // "<item> <creature>" (0x00715440). An item that is not there answers the empty string.
             // Both ids come in turn from one wide stringstream's `operator>>` (`read_unsigned`, 0x00715518 and
             // 0x0071552D), each preset 0xFFFFFFFF (0x00715501), which is no object; after a failed read nothing more is
             // read.
             "GetItemRequirements" => {
                 let (item, creature) = paragon_core::game::items::can_use::get_item_requirements_ids(args);
-                let tree = self.tree.lock();
                 let install = self.current_install();
                 let answer = self.lend.with(|lent| {
                     crate::scripting::with_world_functions(
@@ -136,7 +135,7 @@ impl Hook {
                         &install,
                         &lent.cache,
                         Some(&self.talks),
-                        |f| crate::ui::requirements::answer(&tree, &mut f.game, item, i64::from(creature)),
+                        |f| paragon_core::game::items::can_use::get_item_requirements(&mut f.game, item, creature),
                     )
                 })?;
                 Some(ExternalValue::String(answer).into())

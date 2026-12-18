@@ -21,7 +21,7 @@
 //! them.
 
 pub mod birth;
-pub mod blueprint;
+pub use paragon_types::emitter as blueprint;
 #[cfg(test)]
 mod contract_tests;
 pub mod fade;

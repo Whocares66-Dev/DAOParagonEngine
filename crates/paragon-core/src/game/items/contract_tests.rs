@@ -37,12 +37,8 @@
 //!
 //! Loot and trade:
 //!
-//! L1. The price's precision. The per-unit product is x87 arithmetic with no store to memory (`GetBuyPrice`
-//!     0x007EB740..0x007EB746), so it runs at the game thread's precision control; `store.rs` `price` states 24 bits
-//!     (an `f32` each step), the trade page leaves the control's value open. The pairs differ in about 3 of 1,000
-//!     (MarkUp 115 on a cost of 100: 115 at 24 bits, 114 at 53). The old row "115 percent of 100 at 24 bits" is taken
-//!     out of the price requirements until it is settled: by reading where the game thread sets the control word, or by
-//!     buying an item of cost 100 at a store of MarkUp 115 in the running game.
+//! L1. Prices use the store movie's precision. The installed quartermaster test checks the displayed price
+//!     against the charge for ten flasks. Native x87 arithmetic can differ from the displayed quote.
 //! L2. The store's buy and sell messages reach the rule a frame after the movie sends them (the app's `ui/store.rs`);
 //!     in the exe the handler runs inside the send (`Messages::Send` 0x004D20C0), so the movie's check of the purse
 //!     right after its buy sees the trade done. The trade's requirements are core's and immediate; the app's put-off is
@@ -77,12 +73,6 @@
 //!     departure, 0x007633D0 before 0x007633D8). The area's recorder ("rec") prints the event's numbers and the active
 //!     set, not a count of items held, so "the handler counts the item gone" is not asserted. A recorder extension in
 //!     contract_tests.rs's head (the coordinating worker's) would give it.
-//! N4. `CCItem::SplitOff` 0x00759740: Paragon's `Functions::split_off` puts the copy in the original's holder,
-//!     silently, for the caller to move on (its doc comment). The exe's copy is made by `CopyFrom` with no holder (the
-//!     copy tests assert "held by no one"). The requirement on the split asserts only the copy's stack and the
-//!     original's; where the copy stands between the split and the removal that takes it is not asserted: the exe's own
-//!     place for it, between `SplitOff` and the take, is the reading still to make. The split's test cites this number
-//!     in its doc.
 //! N5. The interactive marker after StorePartyInventory, StoreFollowerInventory and CreateItemOnObject on a placeable
 //!     (`SetObjectInteractive` 0x0069BA70 asking the placeable's slot 0x94): the three old tests were mapped
 //!     `elsewhere` (placeables). The requirements here assert the interactive byte only.
@@ -141,14 +131,8 @@
 //!     `ForScript_AddItemProperty` only for an item with a wearer (0x00665290), and an equip gives the item its wearer
 //!     first. The requirement `which_on_hit_property_is_shown` therefore has nine rows, not ten; the tenth is a branch
 //!     of the exe no input reaches.
-//! I2. The cost of a loaded item. `CCItem::LoadFromStruct` reads the saved cost (0x007586DA) and then sets the saved
-//!     material through the setter (0x00758778), which counts the cost again while the rune list is still empty, so in
-//!     the exe a loaded item's cost is counted from its base cost, multiplier and properties and lacks its runes'
-//!     (items page, part 7); Paragon's `restore_item` keeps the saved cost (DAOLib's note inferred it).
-//!     `a_loaded_item_holds_the_saved_stack_recipe_and_cost` and
-//!     `a_loaded_item_is_put_back_silently_with_its_saved_cost` state Paragon's side (the saved value read back) and
-//!     name this item. To be checked in the running game (a save of an item with a rune, loaded in Eluvian and in
-//!     Paragon, GetItemValue compared) before either side is changed.
+//! I2. LoadFromStruct reads ItemCost (0x007586DA) and sets the material if present (0x00758778).
+//!     Paragon includes restored runes in that recalculation. Without a material it keeps ItemCost.
 //! I3. Requirements lodged here whose rule is another area's module (their docs say so; they move whole at that area's
 //!     rollout): the movie's stat text (`a_movie_asking_an_items_stat_is_answered_as_the_script_command_answers`,
 //!     `GuiFSCommand::GetItemStat` 0x007152F0, the interface's), the restored player character's droppable items

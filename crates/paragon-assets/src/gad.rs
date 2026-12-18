@@ -86,7 +86,7 @@ fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option
 /// `AnimClip::SampleVectorKeys` (0x00A38DE0) over keys read as (time, value) by `key`; between two keys
 /// `InterpolateVectorKeys` (0x00A38C60): each value weighted by the time to the other key, summed, then scaled by the
 /// float reciprocal of the span.
-pub(crate) fn sample_vector_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 3])) -> Option<[f32; 3]> {
+pub fn sample_vector_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 3])) -> Option<[f32; 3]> {
     let (from, to) = keys_around(keys, time, |k| key(k).0)?;
     let (t0, v0) = key(from);
     let Some((t1, v1)) = to.map(&key) else {
@@ -101,7 +101,7 @@ pub(crate) fn sample_vector_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (
 /// `AnimClip::SampleRotationKeys` (0x00A38D20) over keys read as (time, x, y, z, w) by `key`; between two keys
 /// `InterpolateRotationKeys` (0x00A38BF0): the second negated where their four-component dot is below 0, then
 /// `Quaternion::Slerp` (0x004CBC10, [`Quat::slerp`]) at the fraction of the span.
-pub(crate) fn sample_rotation_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 4])) -> Option<[f32; 4]> {
+pub fn sample_rotation_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 4])) -> Option<[f32; 4]> {
     let (from, to) = keys_around(keys, time, |k| key(k).0)?;
     let (t0, q0) = key(from);
     let Some((t1, q1)) = to.map(&key) else {
@@ -187,7 +187,7 @@ mod tests {
                 q.iter().zip(rotation).all(|(a, b)| (a - b).abs() < 1e-6),
                 "{time}: {q:?}"
             );
-            // The flat cutscene tracks must sample identically to the structured clip.
+            // Public flat-key samplers must agree bit for bit with the structured clip.
             assert_eq!(
                 crate::gad_keys_position_at(&positions, time).unwrap().map(f32::to_bits),
                 p.map(f32::to_bits),

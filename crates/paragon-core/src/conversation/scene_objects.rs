@@ -40,14 +40,13 @@ use crate::world::state::object::ObjectType;
 /// between two lines) it returns at its head.
 ///
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
-/// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
 pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == OBJECT_INVALID {
         return;
     }
     let event = ambient_continue::event(creature, creature);
     crate::scripting::delivery::run_event_script(game, creature, event);
-    frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
+    frame::update_out_of_turn(game, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at
@@ -202,8 +201,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         if row != crate::animation::playing::MOVEMENT_TREE
             && game.tables.has_animation(game.world, creature, row) != Some(false)
         {
-            let clip = game.tables.row_root_clip(game.world, creature, row);
-            crate::animation::play::begin_root_motion(game.world, creature, row, clip, 1.0);
+            crate::animation::play::begin_root_motion(game.world, game.tables, creature, row, 1.0);
         }
     }
     // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above, which

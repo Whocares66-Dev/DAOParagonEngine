@@ -69,17 +69,11 @@ pub(crate) fn grid_call(
     from: Vec2,
     to: Vec2,
 ) -> crate::ai::pathfinding::request_path::Answer {
-    let own = grid.creature_stamp(object).copied();
-    grid.lift_creature(object);
     let ask = PathAsk {
         follower: Some(next),
         ..PathAsk::plain(from, to)
     };
-    let answer = ask.on(grid, search, &mut Randoms::default()).answer;
-    if let Some(stamp) = own {
-        grid.place_creature(object, stamp);
-    }
-    answer
+    grid.with_lifted(object, |grid| ask.on(grid, search, &mut Randoms::default()).answer)
 }
 
 /// A move update's context: no physics scene, no camera focus.

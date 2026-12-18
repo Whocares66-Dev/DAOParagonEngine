@@ -1,9 +1,9 @@
 //! The lost and newcomer scans in each creature's perception update.
 
+use super::Senses;
 use super::events::{add_newcomer, announce_hostility_changes, send_perception_appear, send_perception_disappear};
 use super::tracking::tracked;
-use super::visibility::{Lost, own_range, perception_origin, stealthed, still_perceived};
-use super::{PerceptionFrame, Senses};
+use super::visibility::{Lost, own_range, still_perceived, visible_target};
 use crate::game::combat::{hostile_to, melee_ring};
 use crate::game::party::{membership, selection};
 use crate::tables::GLOBAL_VALUE_COLUMN;
@@ -24,27 +24,24 @@ struct PerceptionScratch {
 /// One creature's perception at its turn in the world's update (`CCCreature::UpdatePerception` 0x006B89B0, from
 /// `CCCreature::Update`'s combatant block, 0x006BE786): the steps of the module's head, with events queued in the
 /// exe's order for the next frame's drain. `data` gives the global table the stealth countdown is armed from
-/// ([`arm_stealth_check`]). Nothing for one not a frame's candidate, a dead creature (slot 0x1D0, 0x006B89F4), one in
-/// no area (0x00695180 null) or one in no room (+0x41C null, 0x006B8A11): the last three jump to the end (0x006B8D08),
-/// so its set stays as it is.
-pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
-    if frame.candidates.binary_search(&perceiver).is_err()
-        || world.creature_dead(perceiver)
-        || world.area(perceiver).is_none()
-        || !(senses.view)(world, perceiver, perceiver)
+/// ([`arm_stealth_check`]). The turn has already checked activity. Check the perceiver now, as an earlier
+/// turn can activate it after the area built its tree. Dead, arealess and roomless perceivers keep their sets
+/// (0x006B89F4 through 0x006B8A11).
+pub fn perceive_one(world: &mut World, frame_ms: f32, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
+    if world.creature_dead(perceiver) || world.area(perceiver).is_none() || !(senses.view)(world, perceiver, perceiver)
     {
         return;
     }
     // The countdown is lowered by the update's `ObjectTimer` milliseconds (`[+0x2B8]+8`), all the time since the
     // perceiver's last update.
-    let ms = world.update_ms(perceiver, frame.frame_ms);
+    let ms = world.update_ms(perceiver, frame_ms);
     let Some(due) = world.creature_mut(perceiver).map(|p| p.perception.count_down(ms)) else {
         return;
     };
     announce_hostility_changes(world, perceiver);
     let mut scratch = std::mem::take(world.ecs_mut().get_resource_or_init::<PerceptionScratch>().into_inner());
     let lost_to_stealth = let_go_of_lost(world, perceiver, data, senses.view, &mut scratch.lost);
-    let met_stealth = find_newcomers(world, perceiver, frame, data, senses, due, &mut scratch.met);
+    let met_stealth = find_newcomers(world, perceiver, data, senses, due, &mut scratch.met);
     *world.ecs_mut().resource_mut::<PerceptionScratch>() = scratch;
     if !(lost_to_stealth || met_stealth)
         && let Some(p) = world.creature_mut(perceiver)
@@ -69,15 +66,13 @@ fn let_go_of_lost(
     view: &dyn Fn(&World, u32, u32) -> bool,
     lost: &mut Vec<(u32, Lost)>,
 ) -> bool {
-    let Some(me) = world.creature(perceiver) else {
+    let (Some(me), Some(origin)) = (world.creature(perceiver), world.place(perceiver)) else {
         return false;
     };
-    let origin = perception_origin(world, perceiver, view);
     lost.extend(me.perception.perceived().filter_map(|o| {
-        let result = origin.map_or(Err(Lost::Out), |place| {
-            still_perceived(world, perceiver, place, o, KEEP_RANGE, view)
-        });
-        result.err().map(|why| (o, why))
+        still_perceived(world, perceiver, origin, o, KEEP_RANGE, view)
+            .err()
+            .map(|why| (o, why))
     }));
     let mut stealth = false;
     for (o, why) in lost.drain(..) {
@@ -117,7 +112,6 @@ fn let_go_of_lost(
 fn find_newcomers(
     world: &mut World,
     perceiver: u32,
-    frame: &PerceptionFrame,
     data: &dyn Data,
     senses: Senses<'_>,
     due: bool,
@@ -126,30 +120,25 @@ fn find_newcomers(
     let Some(me) = world.place(perceiver) else { return false };
     let (area, at) = (me.area, me.position);
     let range = own_range(world, perceiver);
-    let party = &frame.tracking;
+    // An earlier turn can change the party's Survival before the leader scans.
+    let party = world.tracking().survival;
     let leader = perceiver == membership::leader(world.party_state()) && party.range > 0.0;
     let query_range = if leader { party.range } else { range };
     let range_sq = range * range;
-    let query_range_sq = query_range * query_range;
     if leader {
         world.tracking_mut().tracked.clear();
     }
     creatures_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
     let mut stealth = false;
     for o in met.drain(..) {
-        if o == perceiver
-            || frame.candidates.binary_search(&o).is_err()
-            || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o))
-        {
+        if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
             continue;
         }
-        let Some(x) = world.place(o) else { continue };
-        let d2 = at.distance_squared(x.position);
-        if x.area != area || d2 > query_range_sq || !(senses.view)(world, perceiver, o) {
+        let Some((position, target)) = visible_target(world, perceiver, area, o, senses.view) else {
             continue;
-        }
-        let in_range = d2 <= range_sq;
-        let detected = leader && tracked(world, party, o);
+        };
+        let in_range = !leader || at.distance_squared(position) <= range_sq;
+        let detected = leader && tracked(target, &party);
         if !in_range && !detected {
             continue;
         }
@@ -161,7 +150,7 @@ fn find_newcomers(
             }
             seen = false;
         }
-        if hostile && stealthed(world, o) {
+        if hostile && target.concealment.stealth_mode != 0 {
             stealth = true;
             if !seen {
                 continue;
@@ -175,7 +164,7 @@ fn find_newcomers(
         }
         if seen {
             add_newcomer(world, perceiver, o);
-        } else if !world.tracking().tracked.contains(&o) {
+        } else {
             world.tracking_mut().tracked.push(o);
         }
     }

@@ -98,7 +98,7 @@ pub fn selectable_count(game: &Game<'_>, item: u32, requested: i32) -> i32 {
     requested
 }
 
-/// A purchase requested by id outside the movie. Only the named store's stock is selectable
+/// A purchase selected by item ID. Only the named store's stock is selectable
 /// (`GUIStore::OnShow` 0x007296B0). The message handler itself trusts the selection.
 pub fn buy_selected(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, requested: i32) -> TradeOutcome {
     if !game.world.backpack(store).contains(&item) {
@@ -108,7 +108,7 @@ pub fn buy_selected(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, requ
     buy(game, store, buyer, item, count)
 }
 
-/// A sale requested by id outside the movie. Recheck the party's backpack view at each
+/// A sale selected by item ID. Recheck the party's backpack view at each
 /// selection (`GUIStore::OnShow` 0x007296B0). An earlier sale can have moved a whole group.
 pub fn sell_selected(game: &mut Game<'_>, store: u32, seller: u32, item: u32, requested: i32) -> TradeOutcome {
     if !game

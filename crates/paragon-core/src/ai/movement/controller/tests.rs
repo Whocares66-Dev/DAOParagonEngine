@@ -37,5 +37,5 @@ fn rebuild(w: &mut World) {
 
 /// `CCCreature::SetVisible` (0x006AA890) at once.
 fn set_visible(w: &mut World, c: u32, shown: bool) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, shown, 0.0, 0.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, shown, 0.0);
 }

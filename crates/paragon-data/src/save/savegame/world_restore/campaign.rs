@@ -35,9 +35,10 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
         save.campaign.id == id
             || save
                 .campaign
-                .world_map_maps
+                .world_map
+                .maps
                 .iter()
-                .any(|m| m.id == Some(id) || m.pin_ids.contains(&Some(id)))
+                .any(|m| m.id == Some(id) || m.pins.iter().any(|p| p.id == Some(id)))
     };
     if claimed(world.party()) || claimed(world.hero()) {
         // Either placeholder can occupy the other's destination.
@@ -55,7 +56,7 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
 
 /// Step 5, the file parsed: the world timer (`WorldTimer::Load` 0x00A36010) with the time played (which the hero's
 /// read, step 0xB, takes from the same save; nothing reads it between), the id pools, the effect counter and the
-/// version struct's cheat flag.
+/// version struct's cheat flag. Restore the story before the module runs scripts.
 pub(super) fn read_counters(world: &mut World, save: &Save) {
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00,
@@ -69,7 +70,11 @@ pub(super) fn read_counters(world: &mut World, save: &Save) {
     }
     // The effect counter (SavegameEffectStartingID 16626), so new effects number on from the restored ones.
     paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id_or_default());
-    restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), save);
+    let interface = world.interface_mut();
+    restore_cheat(interface, save);
+    // ParseData (0x006488A0) supplies the tree that LogStoryEvent (0x00643BF0)
+    // appends to, including events logged by scripts during the load itself.
+    interface.story_so_far = save.story.clone().unwrap_or_default();
 }
 
 /// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
@@ -119,11 +124,7 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         orphans: save.campaign.journal_bare.iter().map(entry).collect(),
         destinations: save.campaign.plot_destinations.clone(),
         conversations: save.campaign.journal_conversations.clone(),
-        story_text: save
-            .campaign
-            .journal_story_text
-            .filter(|&s| s != NO_STRREF)
-            .unwrap_or(u32::MAX),
+        story_text: save.campaign.journal_story_text.unwrap_or(NO_STRREF),
         active_quest: save.campaign.journal_marked.clone(),
     };
     {
@@ -133,17 +134,7 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
-    let mut map = crate::world_maps::saved_world_map(&save.campaign);
-    // MapLocation::LoadFromSave (0x007F7090) tests LocString::GetText (0x004D1EB0)
-    // before replacing the resource name. Preserve the id for future language changes.
-    for pin in map.maps.iter_mut().flat_map(|m| &mut m.pins) {
-        if let Some(name) = &pin.name
-            && name.get_text(|id| data.string(id as i32)).is_empty()
-        {
-            pin.name = None;
-        }
-    }
-    world.read_world_map_from_save(&map);
+    world.read_world_map_from_save(&save.campaign.world_map, data);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), save);
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds

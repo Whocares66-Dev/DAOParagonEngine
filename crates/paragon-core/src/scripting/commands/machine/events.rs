@@ -268,14 +268,10 @@ impl Functions<'_> {
         let script = if args >= 4 { Some(m.pop_string()?) } else { None };
         let Some(event) = event else { return Ok(()) };
         // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object receives
-        // it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the timer's whole
-        // days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0, as
-        // DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one
-        // day's seconds is one day and no milliseconds (both loops take an equal count off).
-        let (days, ms) = (
-            timer::seconds_to_days(seconds),
-            timer::seconds_to_day_milliseconds(seconds),
-        );
+        // it and the event's own target field stays as it was (see SignalEvent).
+        let Some((days, ms)) = timer::event_delay(seconds) else {
+            return Ok(());
+        };
         // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
         // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
         // among them: the object array does not hold it (as IsObjectValid finds).

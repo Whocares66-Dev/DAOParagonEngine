@@ -43,7 +43,6 @@ fn dying_creature_is_not_plain_placed_while_controller_stands() {
     w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
         creature: dying,
         killer: 0,
-        due: Some(5.0),
     });
     assert!(
         !plain_placed(&w, &Decay, dying),

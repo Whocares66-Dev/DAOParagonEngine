@@ -9,9 +9,8 @@
 
 use crate::ai::movement::Motion;
 use crate::ai::movement::STOP_RADIUS;
-use crate::ai::movement::advance_along_path;
+use crate::ai::movement::aim_along_path;
 use crate::ai::movement::movement_controller::MovementController;
-use crate::math::Vec2;
 use crate::math::Vec3;
 use std::cmp::Ordering;
 
@@ -48,23 +47,15 @@ impl<N> MovementController<N> {
         if advance.partial_cmp(&0.0) != Some(Ordering::Greater) {
             return Some(current);
         }
-        let points: Vec<Vec2> = self.path.iter().map(|p| p.xy()).collect();
         // The path's index as the exe keeps it: `AdvanceWaypoint` (0x00A63E10) never moves it past the last waypoint,
         // so a path walked to its end (this controller's index past the path, [`MovementController::finish_path`])
         // still aims at its last one, and a stop clip begun at the end carries the creature the rest of the way to it
         // (#582: a stop begun on the frame the last waypoint was passed dropped that frame's step, and the clip moved
         // nothing).
-        let index = self.next.min(points.len() - 1);
+        let index = self.next.min(self.path.len() - 1);
         let walked_to = self.path.get(index).copied();
-        let advanced = advance_along_path(
-            current.xy(),
-            &points,
-            index,
-            STOP_RADIUS,
-            advance,
-            orientation.xy(),
-            false,
-        );
+        // MoveTo discards the heading, so only the waypoint step is needed.
+        let advanced = aim_along_path(current.xy(), &self.path, index, STOP_RADIUS, advance, orientation.xy());
         if advanced.passed {
             self.pass_waypoint();
         }

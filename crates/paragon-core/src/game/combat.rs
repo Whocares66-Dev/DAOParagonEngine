@@ -124,6 +124,7 @@ impl Default for CastRecord {
 
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+#[require(crate::game::cast::SubActionProgress, crate::world::creature::minimap::MapIcon)]
 pub struct CreatureData {
     /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon
     /// set, the scripts' swing times and the kept impact effects (combat_data.rs).
@@ -258,6 +259,9 @@ pub struct CreatureData {
     /// controller wants (`MovementController::GetSpeed` 0x00A63120, at 0x00A6319D; `crate::ai::movement::get_speed`).
     /// None until an effect writes it: the controller's own 1.0 ([`crate::ai::movement::SPEED_MULTIPLIER_INITIAL`]).
     pub speed_multiplier: Option<f32>,
+    /// Extra m/s for a follower off screen. The movement controller starts at zero
+    /// (+0xDC, 0x00A633C1) and PartyFollow writes it at creature +0xB0C (0x0076050A).
+    pub catch_up: f32,
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0
     /// kind 0, `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
@@ -273,6 +277,9 @@ pub struct CreatureData {
     /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
     /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
     pub items_scaled: bool,
+    /// A loaded stats record (16209) can outlive a change to the template's combatant type.
+    /// Preserve its ability lists and quickbars even if it contains no modified properties.
+    pub has_saved_stats: bool,
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
     pub decay: crate::game::combat::decay::CorpseDecay,
@@ -346,7 +353,7 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     hostile_to_components(world.group_hostility(), a, b)
 }
 
-/// Applies [`hostile_to`]'s rule to objects and standings fetched from ECS queries.
+/// `GroupHostility::IsCreatureHostile` (0x0064B900) for both [`hostile_to`] and direct ECS queries.
 pub fn hostile_to_components(
     hostility: &GroupHostility,
     (x, sx): (&Object, &Standing),
@@ -362,7 +369,7 @@ pub fn hostile_to_components(
     hostility.hostile(x.group as u32, y.group as u32)
 }
 
-/// Whether a creature is hostile to a group, as `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0) answers it: never to
+/// `GroupHostility::IsCreatureHostileToGroup` (0x0064B9E0). A creature is never hostile to
 /// its own group; else the matrix, and then, where the creature has a reaction override (SetReactionOverride), its
 /// value alone (hostile only for 1). Unlike [`hostile_to`], the override beats the matrix whichever the other side. Its
 /// one caller, `CCCreature::QueuePerceivedOfGroup` (0x006B8470's tail), writes the creature's cached IsHostile with it.

@@ -177,14 +177,13 @@ impl QuickSlot {
         !self.tag.is_empty()
     }
 
-    /// The item an item slot is used from: `holder`'s backpack item of the slot's ability and tag
-    /// (`CCCreature::FindAbilityItem` 0x006A6400, as `SetQuickslot` 0x0071F230 and the use 0x00744090 find it);
-    /// `OBJECT_INVALID` for an ability slot or an item gone.
+    /// The movie binds an item by ability and tag (RebuildMovieQuickSlots 0x0062E680,
+    /// FindInList 0x0062A300). A different tag cannot supply a depleted slot's SourceItem.
     pub fn item(&self, world: &crate::world::World, holder: u32) -> u32 {
         if !self.is_item() {
             return OBJECT_INVALID;
         }
-        crate::game::combat::ability::find_ability_item(world, holder, self.ability, &self.tag, false)
+        crate::game::combat::ability::find_ability_item(world, holder, self.ability, &self.tag, true)
             .unwrap_or(OBJECT_INVALID)
     }
 }

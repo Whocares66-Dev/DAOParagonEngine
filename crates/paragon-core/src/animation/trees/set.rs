@@ -16,14 +16,14 @@ pub const LAST: i32 = i32::MAX;
 
 /// The bit of a tree node's flags that makes its clip play once (the `.anb`'s field 4027, the byte at +8 of the node's
 /// 0x1C-byte record that `ModelAnimationTree::IsLooping` 0x00813CA0 reads at 0x00813CD2 and complements at 0x00813CDA).
-pub const NODE_PLAYS_ONCE: u32 = 1;
+pub use paragon_formats::anb::PLAYS_ONCE as NODE_PLAYS_ONCE;
 
 /// `Animation::ModelAnimationTree::IsLooping` (0x00813CA0): given the flags of the node `FindNode` (slot 0x70,
 /// 0x00813720) found for a clip, or none where the tree has no such node (-1, the JZ at 0x00813CBA), whether the clip
 /// loops: its [`NODE_PLAYS_ONCE`] bit clear. `None` for no node: the exe then answers false and leaves its `looping`
 /// out-parameter as its caller set it.
 pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
-    node_flags.map(|flags| flags & NODE_PLAYS_ONCE == 0)
+    node_flags.map(paragon_formats::anb::flags_loop)
 }
 
 /// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in

@@ -55,86 +55,6 @@ fn a_missing_node_counts_minus_a_second() {
     assert_eq!(step(10, &|_| 100, &|_| false, &endless), 500);
 }
 
-/// The impacts fall due in their order, each once, however many frames pass between.
-#[test]
-fn a_casts_impacts_fall_due_once_each() {
-    let mut impacts = Impacts::at([0.6, 1.23, 1.8, 2.43]);
-    assert_eq!(impacts.due(0.5), 0);
-    assert_eq!(impacts.due(0.6), 1);
-    assert_eq!(impacts.due(0.7), 0);
-    assert_eq!(impacts.due(2.0), 2);
-    assert_eq!(impacts.due(9.0), 1);
-    assert_eq!(impacts.due(10.0), 0);
-}
-
-/// An aimed ability goes Aim, its wait, Fire, Withdraw in that order, the impact at Fire's own launch event inside
-/// Fire's clip, and ends after the Withdraw; a creature with no Fire clip has neither Fire nor Withdraw
-/// (`plan_shot`'s steps for a talent, DAOLib dev/ABILITIES.md).
-#[test]
-fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
-    use crate::game::swing::{ShotClips, ShotEvents, plan_shot};
-    let clips = ShotClips {
-        aim: Some(1.0),
-        aim_loop: true,
-        fire: Some(0.8),
-        withdraw: Some(0.4),
-    };
-    let events = ShotEvents {
-        aim_load: Some(0.3),
-        fire_load: None,
-        fire_launch: Some(0.6),
-    };
-    let plan = plan_shot(10.0, 0, 500, &clips, &events);
-    assert_eq!(plan.wait, (11.0, 11.5));
-    assert_eq!(plan.loop_at, Some(11.0));
-    // QueueAimFireIfSeen (0x007A4DD0) queues Fire after the wait. Its launch event
-    // is 600 ms into the 800 ms clip, followed by a 400 ms Withdraw.
-    assert_eq!(plan.fire_at, Some(11.5));
-    assert!(plan.launch_at.is_some_and(|at| (at - 12.1).abs() < 1e-5));
-    assert!((plan.withdraw_at.unwrap() - 12.3).abs() < 1e-5);
-    assert!((plan.until - 12.7).abs() < 1e-5);
-    let no_fire = plan_shot(10.0, 0, 500, &ShotClips { fire: None, ..clips }, &events);
-    assert_eq!((no_fire.fire_at, no_fire.withdraw_at), (None, None));
-    assert!((no_fire.until - 11.5).abs() < 1e-5);
-    // No wait, no loop clip to hold it.
-    assert_eq!(plan_shot(10.0, 0, 0, &clips, &events).loop_at, None);
-}
-
-/// A cast's impacts fall where the clip puts them: each event 7 of a creature's own clip, else the one event of a
-/// projectile's launch; a clip with no event raises none (0x007A7440, `OnAnimationEvent` 0x006C0BF0; #304: Assault's
-/// four blows).
-#[test]
-fn a_casts_impacts_fall_at_the_clips_events() {
-    let now = 20.0;
-    let mut own = cast_impacts(Some(&[0.2, 0.6, 1.0]), false, [Some(0.2), None, None], now);
-    assert_eq!(own.times(), [now + 0.2, now + 0.6, now + 1.0]);
-    assert_eq!(own.due(now + 0.7), 2);
-    // A projectile's launch (event 10) is the one impact, whatever the clip's own events.
-    let flight = cast_impacts(Some(&[0.2, 0.6]), true, [Some(0.2), Some(0.4), Some(0.9)], now);
-    assert_eq!(flight.times(), [now + 0.9]);
-    // Nothing read: no impact.
-    let unread = cast_impacts(None, false, [None; 3], now);
-    assert_eq!(unread.times(), [] as [f32; 0]);
-}
-
-/// An ability whose projectile row is 0 makes no projectile at its load event: `OnAnimEventProjectileLoad`
-/// (0x006B6F60) raises its impact there instead (0x006B731A..0x006B7323, `RaiseAbilityImpact(0)`). With a
-/// projectile the impact is the launch's, and the load only makes it.
-#[test]
-fn an_ability_with_no_projectile_raises_its_impact_at_the_load_event() {
-    let events = [Some(0.2), Some(0.5), Some(0.9)];
-    assert_eq!(impact_event(false, events), Some(0.5));
-    assert_eq!(impact_event(true, events), Some(0.9));
-    // A projectile with no launch event is never launched, and one with no load has none to launch.
-    assert_eq!(impact_event(true, [Some(0.2), Some(0.5), None]), None);
-    assert_eq!(impact_event(true, [Some(0.2), None, Some(0.9)]), None);
-    assert_eq!(impact_event(true, [None, Some(0.9), Some(0.5)]), None);
-    // The load's impact beside the clip's event 7.
-    let now = 20.0;
-    let none = cast_impacts(None, false, events, now);
-    assert_eq!(none.times(), [now + 0.2, now + 0.5]);
-}
-
 /// A progress record of the kind, value and held byte given.
 fn bar(kind: u32, value: f32, held: bool) -> SubActionProgress {
     SubActionProgress { kind, value, held }
@@ -350,21 +270,18 @@ fn a_conjure_fills_the_casters_bar_only() {
     assert_eq!(*w.progress(b).unwrap(), SubActionProgress::default());
 }
 
-/// When an object is made its sub-action progress shall be zeroed; a value it is given shall be found by the
+/// Only a creature owns progress. A value it is given shall be found by the
 /// object's id, on the object's own entity and in a world the object is moved into; once the object is destroyed
 /// its id shall find none.
 #[test]
-fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
+fn only_creatures_have_progress_and_keep_it_when_moved_into_another_world() {
     /// Fixture: the progress an object is given.
     const GIVEN: f32 = 0.5;
     let mut made = World::default();
-    let p = made.add(
-        ObjectType::Placeable,
-        "p",
-        "",
-        crate::scripting::value::OBJECT_INVALID,
-        Vec3::ZERO,
-    );
+    let area = made.add(ObjectType::Area, "a", "", made.module(), Vec3::ZERO);
+    let door = made.add(ObjectType::Placeable, "door", "", area, Vec3::ZERO);
+    assert!(made.progress(door).is_none());
+    let p = made.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     assert!(
         made.progress(p).is_some_and(|x| *x == SubActionProgress::default()),
         "made without it"
@@ -380,6 +297,7 @@ fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
     let mut ecs = bevy_ecs::world::World::new();
     World::install(&mut ecs);
     let w = made.move_into(&mut ecs);
+    assert!(w.progress(door).is_none());
     assert!(
         w.progress(p).is_some_and(|x| x.value == GIVEN),
         "moved in with the object"
@@ -524,47 +442,4 @@ fn a_script_projectile_keeps_the_hook_its_destination_fell_back_to() {
         "{:?}",
         arrived.at
     );
-}
-
-/// The AI review's proof of the same fault as `proof_ability_unmarked_cast_has_no_impact` (its finding 2).
-#[test]
-fn audit_ai_unmarked_cast_clip_has_no_synthetic_impact() {
-    // UseAbility 0x007A7440 queues a nonzero cast row. OnAnimationEvent 0x006C0BF0 dispatches
-    // its event 7. This two-second clip has no impact, load or fire events.
-    let impacts = cast_impacts(Some(&[]), false, [None; 3], 0.0);
-    assert!(
-        impacts.times().is_empty(),
-        "unexpected impacts at {:?}",
-        impacts.times()
-    );
-}
-
-/// UseAbility (0x007A7440) only queues the animation for a nonzero CastAnim. Without a mark, neither
-/// OnAnimationEvent (0x006C0BF0) nor OnAnimEventProjectileLoad (0x006B6F60) raises an impact.
-#[test]
-fn proof_ability_unmarked_cast_has_no_impact() {
-    let impacts = cast_impacts(Some(&[]), false, [None; 3], 0.0);
-    assert_eq!(impacts.times().len(), 0);
-}
-
-/// CCObject::OnAnimationEvent (0x00694EE0) dispatches event 9 to load and event 10 to launch (0x006985A0).
-#[test]
-fn proof_ability_load_alone_never_launches() {
-    assert_eq!(impact_event(true, [None, Some(0.25), None]), None);
-}
-
-/// Event 7 (0x006C0BF0) and a projectile-less load (0x006B6F60) each call RaiseAbilityImpact (0x006AF430).
-#[test]
-fn proof_ability_direct_hit_and_load_both_count() {
-    let marks = [Some(0.25), Some(0.5), None];
-    let impacts = cast_impacts(Some(&[0.25]), false, marks, 0.0);
-    assert_eq!(impacts.times(), &[0.25, 0.5]);
-}
-
-/// Each case 7 (0x006C0BF0) on the current clip with a live record increments the counter (0x006AF430).
-#[test]
-fn proof_ability_ninth_mark_is_delivered() {
-    let times = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
-    let mut impacts = cast_impacts(Some(&times), false, [Some(0.1), None, None], 0.0);
-    assert_eq!(impacts.due(1.0), 9);
 }

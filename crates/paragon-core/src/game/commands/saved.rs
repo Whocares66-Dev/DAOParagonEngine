@@ -3,7 +3,7 @@
 //! 0x00744DF0, the block by `CDataArrays::WriteToSave` 0x00A5AA60 and `CDataArrays::ReadFromSave` 0x00A5BAD0, each
 //! array whole and by index; DAOLib dev/script_commands/commands.md). The script world keeps a command as its
 //! constructors make it ([`CommandData`]), which differs for a few kinds: an animation's ints are the script's
-//! arguments in their order, a move's run is its int 0 too. Its objects and vectors are the block's as they are.
+//! arguments in their order. Its objects and vectors are the block's as they are.
 //!
 //! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's commands
 //! and action queue only on a saved game's load, not when an area comes back from the kept list. The restore
@@ -11,7 +11,7 @@
 //! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
 use super::animation::{BLEND_CODE_INSTANT, PlayingAnimation};
-use super::{ATTACK, CommandData, FLY, JUMP_TO_LOCATION, MOVE_TO_LOCATION, PLAY_ANIMATION, Subaction, USE_ABILITY};
+use super::{ATTACK, CommandData, FLY, JUMP_TO_LOCATION, PLAY_ANIMATION, Subaction, USE_ABILITY};
 use crate::game::combat::modal::TREE_KIND_INT;
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::math::Vec3;
@@ -55,7 +55,6 @@ impl CommandData {
                 }
                 ATTACK => vec![int(2)],
                 USE_ABILITY if d.ints().is_empty() => vec![0],
-                MOVE_TO_LOCATION => vec![i32::from(flag(1))],
                 _ => d.ints().to_vec(),
             },
             floats: match kind {
@@ -80,7 +79,7 @@ impl CommandData {
             PLAY_ANIMATION => read(&PlayingAnimation::new(self).saved_ints(self.int(TREE_KIND_INT))),
             ATTACK => read(&[0, 0, self.int(0)]),
             USE_ABILITY if self.ints.is_empty() => read(&[0]),
-            MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => read(&[]),
+            FLY | JUMP_TO_LOCATION => read(&[]),
             _ => read(&self.ints),
         }
     }

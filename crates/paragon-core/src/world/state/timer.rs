@@ -52,45 +52,33 @@ pub const HOUR_LENGTH: HourLength = set_minutes_per_hour(MINUTES_PER_HOUR);
 pub const DAY_MS: i64 = HOUR_LENGTH.day_ms as i64;
 
 /// A day of the world timer in seconds: the minutes an hour has (5, `SetMinutesPerHour` 0x00A35E50) times 1,440
-/// (`WorldTimer` +0x50, the float the two conversions below divide by).
-pub const DAY_SECONDS: f32 = HOUR_LENGTH.day_seconds as f32;
+/// (`WorldTimer` +0x50, the length subtracted by `event_delay`).
+const DAY_SECONDS: f32 = HOUR_LENGTH.day_seconds as f32;
 
 /// What `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers for a NaN: the integer indefinite, 0x80000000.
 const FTOL_INDEFINITE: i32 = i32::MIN;
 
-/// The milliseconds into a day that `seconds` come to (`EC::WorldTimer::SecondsToDayMilliseconds` 0x00A35CF0): none for
-/// a negative count (0x00A35CFF); otherwise the count less whole days, taken off one at a time as a float while a day
-/// is not above what is left (0x00A35D1A, 0x00A35D3D and the loop to 0x00A35D54), times 1,000 and truncated. A count of
-/// exactly one day is reduced to 0 (the tests let an equal count into the loop). A NaN is not negative and takes no day
-/// off, so it answers the truncation's indefinite (0x00A35D68). An infinite count, or one so large that a day's
-/// subtraction does not change it, never leaves the loop, as in the exe.
-pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
+/// `EC::WorldTimer::SecondsToDayMilliseconds` (0x00A35CF0) and `SecondsToDays` (0x00A35D80).
+/// DelayEvent calls both on the same delay (0x0065803C, 0x00658056). Each subtraction
+/// rounds to f32 (0x00A35D45, 0x00A35DBF), so division can give a different due time.
+/// A delay that cannot decrease would hang both loops in the original. It has no due time.
+pub fn event_delay(mut seconds: f32) -> Option<(i32, i32)> {
     if seconds < 0.0 {
-        return 0;
+        return Some((0, 0));
     }
-    let mut rest = seconds;
-    while DAY_SECONDS <= rest {
-        rest -= DAY_SECONDS;
+    if seconds.is_nan() {
+        return Some((0, FTOL_INDEFINITE));
     }
-    if rest.is_nan() {
-        return FTOL_INDEFINITE;
-    }
-    paragon_math::time::ms_of(rest) as i32
-}
-
-/// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time, the rest
-/// kept as a float, while a day is not above what is left (0x00A35D95, 0x00A35DB4 and the loop to 0x00A35DCE), counted.
-/// An equal count enters the loop, so exactly one day's seconds is one day, as in [`seconds_to_day_milliseconds`]; a
-/// count below a day, a negative one or a NaN is none. An infinite count, or one so large that a day's subtraction does
-/// not change it, never leaves the loop, as in the exe.
-pub fn seconds_to_days(seconds: f32) -> i32 {
     let mut days = 0;
-    let mut rest = seconds;
-    while DAY_SECONDS <= rest {
-        rest -= DAY_SECONDS;
+    while seconds >= DAY_SECONDS {
+        let remaining = seconds - DAY_SECONDS;
+        if remaining == seconds {
+            return None;
+        }
+        seconds = remaining;
         days += 1;
     }
-    days
+    Some((days, paragon_math::time::ms_of(seconds) as i32))
 }
 
 /// The highest year `DayNumber` counts (`CMP EAX,0x7d00 / JA` at 0x00A35C44).
@@ -343,9 +331,6 @@ pub struct WorldClock {
     /// takes, less +0x88, the total a load brings): a load puts the play time to the seconds played the save kept
     /// ([`World::play_time`]).
     pub(crate) play_zero: f64,
-    /// What `now` was at the last perception update, for the stealth countdowns' milliseconds
-    /// ([`crate::game::combat::perception::begin_perception`]).
-    pub(crate) perceive_clock: f64,
 }
 
 impl Default for WorldClock {
@@ -362,7 +347,6 @@ impl Default for WorldClock {
             held_for: 0.0,
             animation_pause: Default::default(),
             play_zero: 0.0,
-            perceive_clock: 0.0,
         }
     }
 }

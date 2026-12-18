@@ -1,15 +1,10 @@
-//! Projectile row data and straight-flight prediction.
+//! Projectile row data and flight integration.
 
 use crate::tables::prj_base;
 use crate::world::game::Data;
 
 /// prj_base's, which the hosts read rows of too.
 pub use prj_base::ID as TABLE_PROJECTILES;
-
-/// The frame the flight PREDICTIONS ([`Flight::seconds_to`]) step at, 60 Hz. The engine steps by its
-/// own frame's `dt` (`CProjectile::UpdateFlying`, 0x007E9170), and Paragon's ability projectiles do too (scripting.rs,
-/// [`Flight::step`] with the frame's dt); a prediction is a frame's quantum off.
-const FLIGHT_STEP: f32 = 1.0 / 60.0;
 
 /// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration`, `MinSpeed` and `TopSpeed` (m/s and m/s²), the
 /// engine's own integration (`CProjectile::UpdateFlying`, 0x007E9170, launch 0x007E80E0; DAOLib dev/EFFECTS.md, "Flight
@@ -81,24 +76,5 @@ impl Flight {
     pub fn step(&self, speed: f32, dt: f32) -> f32 {
         let raw = speed.abs() + self.acceleration * dt;
         raw.max(self.min).min(self.top)
-    }
-
-    /// The seconds the projectile takes to fly `distance` metres, frame by frame: it arrives on the frame whose step
-    /// is more than the remainder (the position snaps to the destination). A straight flight at a fixed destination.
-    pub fn seconds_to(&self, distance: f32) -> f32 {
-        let mut remaining = distance.max(0.0);
-        let mut v = self.initial;
-        let mut frames = 0u32;
-        // An hour at most: a flight that never moves ends there.
-        for _ in 0..216_000 {
-            v = self.step(v, FLIGHT_STEP);
-            frames += 1;
-            let step = v * FLIGHT_STEP;
-            if remaining <= step {
-                break;
-            }
-            remaining -= step;
-        }
-        frames as f32 * FLIGHT_STEP
     }
 }

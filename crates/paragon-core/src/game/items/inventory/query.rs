@@ -1,7 +1,9 @@
 //! Item counts and the ordered queries over a possessor's inventory and equipment.
 
 use super::InventoryList;
-use crate::game::items::{OPTION_BACKPACK, OPTION_EQUIPPED, stacking};
+use crate::game::items::list_item_location::Holdings;
+use crate::game::items::{OPTION_BACKPACK, OPTION_EQUIPPED, WEAPON_SLOTS, active_set, stacking};
+use crate::game::party::stored_items::StoredItem;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -26,13 +28,12 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
     })
 }
 
-fn held_iter(world: &World, o: u32, option: i32) -> impl Iterator<Item = u32> + '_ {
+pub(crate) fn held_iter(world: &World, o: u32, option: i32) -> impl Iterator<Item = u32> + '_ {
     let object = world.holdings(o);
     let equipped = object
         .filter(|_| option != OPTION_BACKPACK)
         .into_iter()
-        .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
-        .copied();
+        .flat_map(Holdings::equipped_items);
     let pack = if option != OPTION_EQUIPPED && object.is_some() {
         world.backpack(o)
     } else {
@@ -112,9 +113,32 @@ pub(crate) fn is_placeable(world: &World, o: u32) -> bool {
 }
 
 /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
-pub(crate) fn stored_in(world: &World, chest: u32, owner: u32) -> Vec<u32> {
+pub(crate) fn stored_in(world: &World, chest: u32, owner: u32) -> impl Iterator<Item = (u32, &StoredItem)> {
     let stored = &world.party_state().stored_items;
-    held_iter(world, chest, OPTION_BACKPACK)
-        .filter(|i| stored.get(i).is_some_and(|s| s.owner == owner))
-        .collect()
+    held_iter(world, chest, OPTION_BACKPACK).filter_map(move |item| {
+        let at = stored.get(&item)?;
+        (at.owner == owner).then_some((item, at))
+    })
+}
+
+/// Snapshot both sets before removing items from the chest erases their storage records.
+pub(crate) fn stored_equipment(world: &World, chest: u32, owner: u32) -> Vec<(u32, i32, i32)> {
+    let mut worn: Vec<_> = stored_in(world, chest, owner)
+        .map(|(item, at)| (item, at.slot as i32, at.weapon_set as i32))
+        .collect();
+    // Improvement over the exe. After a switch while stripped, -1 and the old stowed set can
+    // name the same hand. Keep the live loadout together and the spare weapons on the other set.
+    // Older Paragon records name both sets explicitly and need no remapping.
+    if worn
+        .iter()
+        .any(|&(_, slot, set)| set == -1 && WEAPON_SLOTS.contains(&slot))
+    {
+        let active = active_set(world, owner);
+        for (_, _, set) in &mut worn {
+            if *set == active {
+                *set = 1 - active;
+            }
+        }
+    }
+    worn
 }

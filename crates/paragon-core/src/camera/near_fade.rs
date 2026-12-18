@@ -254,14 +254,8 @@ mod tests {
         pass_world(&mut near, &mut w, 0.1, &[p]);
         assert_eq!(scene_alpha(&w, p), 0.5);
         // The hide's step takes its 100 ms over 500 off the near fade's 0.5.
-        set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            p,
-            false,
-            0.0,
-            0.0,
-        );
-        tick_scene(&mut w, 0.1, 0.1);
+        set_visible(&mut crate::scripting::delivery::functions(&mut w).game, p, false, 0.0);
+        tick_scene(&mut w, 0.1);
         let hidden = scene_alpha(&w, p);
         assert!((hidden - 0.3).abs() < 1e-6, "{hidden}");
         // The near fade's next step is from there.
@@ -300,15 +294,9 @@ mod tests {
         let (mut w, p) = fading_world();
         let mut near = NearFade::<u32>::default();
         near.set_near_fade_target(0.05, Some(p));
-        set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            p,
-            false,
-            0.0,
-            0.0,
-        );
-        tick_scene(&mut w, 1.0, 1.0);
-        tick_scene(&mut w, 0.0, 0.0); // the end branch of the update after the alpha reached 0 (0x00695A90)
+        set_visible(&mut crate::scripting::delivery::functions(&mut w).game, p, false, 0.0);
+        tick_scene(&mut w, 1.0);
+        tick_scene(&mut w, 0.0); // the end branch of the update after the alpha reached 0 (0x00695A90)
         assert!(!in_scene(&w, p));
         pass_world(&mut near, &mut w, 0.1, &[]);
         assert_eq!(scene_alpha(&w, p), 0.0);

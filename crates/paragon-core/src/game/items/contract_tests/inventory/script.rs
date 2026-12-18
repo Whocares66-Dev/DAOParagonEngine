@@ -368,6 +368,23 @@ fn move_all_items_moves_what_fits_backpack_first_and_keeps_the_rest() {
 }
 
 #[test]
+fn move_all_items_keeps_the_unmoved_arrows_in_the_source() {
+    // Lothering's elfroot plants give two units via placeable_core's MoveAllItems.
+    // The fixture's arrows have the same 99-unit stack limit as elfroot.
+    let mut g = Bench::new();
+    let (chest, hero, party) = (g.chest(), g.w.hero(), g.w.party());
+    let bundle = g.create("arrows", chest, 2);
+    let stack = g.create("arrows", hero, ARROWS_STACK - 1);
+    g.w.set_max_slots(party, 1);
+    g.call(chest, MOVE_ALL_ITEMS, &[O(chest), O(hero)]);
+    assert_eq!(held(&g, party), [stack]);
+    assert_eq!(g.stack(stack), ARROWS_STACK);
+    assert_eq!(held(&g, chest), [bundle]);
+    assert_eq!(g.stack(bundle), 1);
+    assert_eq!(g.owner(bundle), chest);
+}
+
+#[test]
 fn inventory_order_keeps_stale_ids_in_the_backpack_and_plot_copper_with_plot_items() {
     use crate::game::items::inventory::{backpack_then_plot, location_items};
     let mut g = Bench::new();

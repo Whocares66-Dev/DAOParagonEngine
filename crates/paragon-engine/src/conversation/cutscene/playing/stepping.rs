@@ -1,5 +1,5 @@
 use super::adapter::{plain_actors, step_times};
-use super::sampling::{GadKeys, sample, stage_pose};
+use super::sampling::{sample, stage_pose, travel_at};
 use crate::conversation::cutscene::stage::{StageView, camera_tag};
 use crate::conversation::cutscene::{Acted, Playing};
 use crate::vector::{ToCore, ToGlam};
@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use paragon_core::conversation::cutscene::step;
 use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
 use paragon_formats::cutscene::{Cutscene, Kind};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashSet;
 
 /// Storage reused across substeps and frames. Binding and clip preparation can change the inputs between steps.
@@ -19,11 +19,10 @@ pub(in super::super) struct StepBuffers {
     mapped: Vec<bool>,
     transition_clip: Vec<Option<f32>>,
     bound_at: Vec<Option<(CoreVec3, CoreQuat)>>,
-    gad: GadKeys,
     positions: step::StepPositions,
 }
 
-/// The host's answers to the step (core's `cutscene::step::Host`): the file's own samplers through the shim, the stage
+/// The host's answers to the step (core's `cutscene::step::Host`): the file's curves and root motion, the stage
 /// file and the physics ground.
 pub(in super::super) struct StepHost<'a> {
     pub(super) name: &'a str,
@@ -39,7 +38,6 @@ pub(in super::super) struct StepHost<'a> {
     pub(super) overlays: &'a [HashSet<usize>],
     /// The world's random streams for the step, whose CRT stream a shake's noise reseeds and draws as it is made
     /// ([`crate::conversation::shake::tables`]); the caller takes them from the world and gives them back after.
-    pub(super) gad: RefCell<GadKeys>,
     pub(super) random: &'a Cell<paragon_core::random::Randoms>,
 }
 
@@ -54,10 +52,7 @@ impl step::Host for StepHost<'_> {
         action: usize,
         time: f32,
     ) -> (Option<paragon_core::math::Vec3>, Option<CoreQuat>) {
-        let (position, orientation) = self
-            .gad
-            .borrow_mut()
-            .sample(&self.cut.actors[actor].actions[action], time);
+        let (position, orientation) = travel_at(&self.cut.actors[actor].actions[action], time);
         (
             position.map(paragon_core::math::Vec3::from_array),
             orientation.map(CoreQuat::from_array),
@@ -248,7 +243,6 @@ impl Playing {
             order: &self.step_order,
             ground: crate::movement::ground::current(),
             overlays: &buffers.overlays,
-            gad: RefCell::new(std::mem::take(&mut buffers.gad)),
             random,
         };
         let ctx = step::Ctx {
@@ -268,9 +262,7 @@ impl Playing {
             bound_at: &buffers.bound_at,
             host: &host,
         };
-        let result = f(&ctx, &host, &mut self.actors, &mut buffers.positions);
-        buffers.gad = host.gad.into_inner();
-        result
+        f(&ctx, &host, &mut self.actors, &mut buffers.positions)
     }
     /// A step to `t` as a normal frame makes it (tests).
     #[cfg(test)]

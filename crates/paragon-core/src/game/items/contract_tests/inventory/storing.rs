@@ -102,7 +102,7 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
     let o = f.g.w.holdings(f.c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
     let live = note(&f.g, f.worn).unwrap();
-    assert_eq!((live.owner, live.slot), (f.c, MAIN as u32));
+    assert_eq!((live.owner, live.slot, live.weapon_set), (f.c, MAIN as u32, u32::MAX));
     let other = note(&f.g, f.stored).unwrap();
     assert_eq!(
         (other.owner, other.slot, other.weapon_set),
@@ -181,6 +181,56 @@ fn restore_party_inventory_given_a_store_restores_nothing() {
     assert!(note(&g, sword).is_some());
 }
 
+/// Unequipping the bow destroys its default ammunition. It cannot become a chest item.
+#[test]
+fn reclaiming_a_bow_replaces_its_default_ammunition() {
+    let mut g = Bench::new();
+    let (c, chest) = (g.stranger(), g.chest());
+    let bow = g.give(c, "bow", 1);
+    assert!(g.equip_item(c, bow, MAIN, -1));
+    let old = g.slot(c, AMMO).unwrap();
+    assert!(g.is_made(old));
+
+    g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert!(g.gone(old));
+    assert_eq!(held(&g, chest), [bow]);
+    assert!(note(&g, old).is_none());
+    g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    let ammo = g.slot(c, AMMO).unwrap();
+    assert_ne!(ammo, old);
+    assert!(g.is_made(ammo) && !g.gone(ammo));
+}
+
+/// The Fort removes both weapon sets to one chest per character.
+#[test]
+fn restore_follower_inventory_keeps_matching_arrows_on_both_bows() {
+    for active in [1, 0] {
+        let mut g = Bench::new();
+        let (c, chest) = (g.stranger(), g.chest());
+        let [first, second] = [(0, 40), (1, 50)].map(|(set, count)| {
+            g.switch_to(c, set);
+            let bow = g.give(c, "bow", 1);
+            assert!(g.equip_item(c, bow, MAIN, -1));
+            let arrows = g.give(c, "arrows", count);
+            assert!(g.equip_item(c, arrows, AMMO, -1));
+            (bow, arrows)
+        });
+        assert_eq!(g.slot(c, AMMO), Some(second.1));
+        assert_eq!(g.stowed(c, 0, AMMO), Some(first.1));
+
+        g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+        assert_eq!((g.stack(first.1), g.stack(second.1)), (40, 50));
+        g.switch_to(c, active);
+        g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+        assert_eq!(g.slot(c, MAIN), Some(second.0));
+        assert_eq!(g.slot(c, AMMO), Some(second.1));
+        assert_eq!(g.stowed(c, 1 - active, MAIN), Some(first.0));
+        assert_eq!(g.stowed(c, 1 - active, AMMO), Some(first.1));
+        assert_eq!((g.stack(first.1), g.stack(second.1)), (40, 50));
+        assert!(g.w.party_state().stored_items.is_empty());
+    }
+}
+
 /// When RestoreFollowerInventory is run with a creature and a placeable, the item script commands shall immediately put
 /// each item noted with that creature back in its slot and set, forgetting the note. [`RestoreFollowerInventory`
 /// 0x00639290 at 0x006393D4, 0x006394C8; `MoveItemTo` 0x00762990]
@@ -246,4 +296,27 @@ fn restore_follower_inventory_given_the_wrong_objects_restores_nothing() {
     assert!(held(&f.g, f.chest).contains(&f.worn));
     assert!(f.g.w.holdings(f.c).unwrap().equipped.is_empty());
     assert!(note(&f.g, f.worn).is_some());
+}
+
+/// The equipment iterator records live slots with set -1 (0x007972B0), so switching weapon sets while
+/// stripped must not send armour to a stowed set, which has no armour slots.
+#[test]
+fn restore_follower_inventory_after_switching_sets_keeps_the_followers_boots() {
+    for older_save in [false, true] {
+        let mut g = Bench::new();
+        let (c, chest) = (g.stranger(), g.chest());
+        let boots = g.loose("boots");
+        assert!(g.equip_item(c, boots, BOOTS, -1));
+        g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+        assert_eq!(note(&g, boots).unwrap().weapon_set, u32::MAX);
+        if older_save {
+            // Earlier Paragon Fort saves recorded the active set even for armour.
+            g.w.party_state_mut().stored_items.get_mut(&boots).unwrap().weapon_set = 0;
+        }
+        g.switch_to(c, STORED_SET);
+        g.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+        assert_eq!(g.slot(c, BOOTS), Some(boots));
+        assert_eq!(g.data(boots).owner, c);
+        assert!(held(&g, chest).is_empty() && note(&g, boots).is_none());
+    }
 }

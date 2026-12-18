@@ -275,6 +275,21 @@ fn a_swing_strikes_only_through_its_clips_impact_event() {
 /// 0x006AB040; PlayMissEvadeReaction 0x006AAE20]
 #[test]
 fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
+    use crate::game::performing::{EVADE_V1, EVADE_V2};
+    struct EvadeBody;
+    impl crate::world::game::Data for EvadeBody {
+        fn has_animation(&self, _: &World, _: u32, row: i32) -> Option<bool> {
+            matches!(row, EVADE_V1 | EVADE_V2).then_some(true)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::anim_base::ID && column == "AnimName" && matches!(row, EVADE_V1 | EVADE_V2))
+                .then(|| "evade".into())
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            crate::world::game::HUMAN_SPACES.m2da_float(table, column, row, file)
+        }
+    }
+
     let (mut w, a, t) = both_hands();
     assert_eq!(on_attack_impact_reaction_event(&w, a, ""), None, "the main hand hit");
     w.creature_data_mut(a).attack.hands[1].result = RESULT_MISS;
@@ -292,6 +307,13 @@ fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
     );
     for (result, evades) in [(RESULT_MISS, 1), (HIT, 0)] {
         let (mut s, a, t) = fight(CLOSE);
+        s.data = Some(&EvadeBody);
+        s.bodies
+            .get_mut(&t)
+            .unwrap()
+            .clips
+            .extend([(EVADE_V1, 0.7), (EVADE_V2, 0.7)]);
+        s.w.place_mut(t).unwrap().orientation = -Vec3::X;
         s.fighters
             .get_mut(&a)
             .unwrap()
@@ -301,11 +323,16 @@ fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
         attack(&mut s, a, t, 0);
         let began = until_swing(&mut s, a);
         until(&mut s, began, REACTION + 2.0 * FRAME_MS / 1000.0);
-        let asked: Vec<(u32, u32)> = s.heard.evades.clone();
-        assert_eq!(asked.len(), evades, "{result}");
-        assert!(asked.iter().all(|&pair| pair == (a, t)));
+        let reactions = |s: &Stage| {
+            s.bodies[&t]
+                .played
+                .iter()
+                .filter(|(row, _, _)| matches!(*row, EVADE_V1 | EVADE_V2))
+                .count()
+        };
+        assert_eq!(reactions(&s), evades, "{result} {:?}", s.heard.lines);
         until_ended(&mut s, a);
-        assert_eq!(s.heard.evades.len(), evades, "once");
+        assert_eq!(reactions(&s), evades, "once");
     }
 }
 

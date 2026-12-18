@@ -2,9 +2,9 @@
 //! stowed set has, the item a slot holds put out into the backpack, and the script commands that equip and unequip.
 
 use super::{
-    ACTIVE, AMMO, ANOTHER_PAIR, BOOTS, Bench, CHEST, CHOOSE, DID_NOT, DOES_NOT_RUN, LAST_SLOT_BASE, LIST_LOCATION_SLOT,
-    MAIN, NO_COLUMN_BASE, OFF_HAND, PAST_SLOT_BASE, RUNS, SET_0, SET_1, THE_WORN_PAIR, THREE_SLOTS, TRAINING_EQUIP,
-    TRAINING_UNEQUIP, TWO_SLOTS, WENT,
+    ACTIVE, AMMO, BOOTS, Bench, CHEST, CHOOSE, DID_NOT, DOES_NOT_RUN, LAST_SLOT_BASE, LIST_LOCATION_SLOT, MAIN,
+    NO_COLUMN_BASE, OFF_HAND, PAST_SLOT_BASE, RUNS, SET_0, SET_1, THREE_SLOTS, TRAINING_EQUIP, TRAINING_UNEQUIP,
+    TWO_SLOTS, WENT,
 };
 use crate::game::items::{BITM_BASE, NO_CAN_ADD, NO_MERGE};
 use crate::scripting::commands::names::{EQUIP_ITEM, UNEQUIP_ITEM};
@@ -85,35 +85,6 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     b.heard();
     b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert!(b.told().is_empty(), "no UNEQUIP either");
-}
-
-/// When armour is equipped into a set that is not active, the equipment shall immediately leave it in no slot, as a
-/// stowed set has the slots 0 to 2 alone, and put out nothing the live slot holds. [`Equipment::AddAt` 0x00797AA0,
-/// `EquipmentSet` 0x0080D390]
-#[test]
-fn an_armour_asked_into_a_stowed_set_ends_in_no_slot() {
-    for (case, same_pair) in [
-        ("another pair is worn", ANOTHER_PAIR),
-        ("the worn pair itself", THE_WORN_PAIR),
-    ] {
-        let mut b = Bench::new();
-        let c = b.stranger();
-        let worn = b.loose("boots");
-        assert!(b.equip(c, worn, BOOTS, ACTIVE));
-        let asked = if same_pair { worn } else { b.loose("boots") };
-        b.heard();
-        assert!(b.equip(c, asked, BOOTS, SET_1), "{case}");
-        let o = b.w.holdings(c).unwrap();
-        assert!(o.weapon_sets.is_empty(), "{case}: no slot of a stowed set takes boots");
-        assert!(!b.in_pack(c, asked), "{case}: not in the backpack");
-        if same_pair {
-            assert!(o.equipped.is_empty(), "{case}: the pair leaves its live slot");
-            assert_eq!(b.told(), [(super::UNEQUIP, BOOTS, worn)], "{case}");
-        } else {
-            assert_eq!(o.equipped.get(&BOOTS), Some(&worn), "{case}: nothing put out");
-            assert!(b.told().is_empty(), "{case}");
-        }
-    }
 }
 
 /// What a slot holds before a search for a slot, and how the item that searches differs. Every occupant but

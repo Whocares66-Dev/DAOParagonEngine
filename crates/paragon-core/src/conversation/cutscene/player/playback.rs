@@ -140,7 +140,7 @@ const CLIP_END_SLACK: f32 = 0.001;
 /// An animation action's weight and clip time at `t` (`AnimatedAction::Update` 0x007DB400), none where it does not
 /// cover it ([`crate::conversation::cutscene::actor::covers`]): the clip is played at its speed (+0x48) times the
 /// action's own time, capped at its length less [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0
-/// (`weight`, its value at `t`) over [`step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C,
+/// (`weight`, sampled only while covered) over [`step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C,
 /// and `distances`, +0xC4/+0xC8) has its time from the distances instead ([`linked_clip_time`]).
 pub fn animation_weight(
     start: f32,
@@ -148,14 +148,14 @@ pub fn animation_weight(
     speed: f32,
     start_offset: f32,
     (link, distances): (f32, &[f32]),
-    weight: f32,
+    weight: impl FnOnce() -> f32,
     t: f32,
 ) -> Option<(f32, f32)> {
     if !crate::conversation::cutscene::actor::covers(start, stop, t) {
         return None;
     }
     let time = animation_time(start, stop, speed, start_offset, (link, distances), t);
-    Some(((weight / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
+    Some(((weight() / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
 }
 
 /// Raw clip time for an animation update, including the final substep at the action's stop.

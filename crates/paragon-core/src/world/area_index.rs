@@ -31,59 +31,61 @@ pub fn find_index_by_x<T: Copy>(ids: &[T], x: f32, x_of: impl Fn(T) -> Option<f3
     }
 }
 
-/// What a nearest-objects query reads of an object.
-#[derive(Clone, Copy, Debug)]
-pub struct Spatial {
-    /// The object's type number (+0x14), 1-based: the mask has bit `type - 1`.
-    pub kind: u8,
-    pub pos: Vec3,
-}
-
-/// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0,
-/// read whole): the X-sorted list walked outward ([`walk_nearest`]) from the index where `at`'s X falls
-/// (`FindObjectIndexByX` 0x0067CD00; none gives nothing), an object already in the result skipped (`VectorContains` on
-/// it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) stepped past.
-pub fn nearest_objects(
-    sorted: &[u32],
+/// `CCArea::GetNearestObjectsToLocation` (0x00684DD0). Only the object type is
+/// filtered here, so inactive objects still count.
+pub(crate) fn nearest_objects(
+    world: &crate::world::World,
+    area: u32,
     at: Vec3,
-    mask: u32,
+    mask: i32,
     count: usize,
-    info: impl Fn(u32) -> Option<Spatial>,
-    x_of: impl Fn(u32) -> Option<f32>,
-) -> Vec<u32> {
-    let Some(start) = find_index_by_x(sorted, at.x, x_of) else {
-        return Vec::new();
+) -> impl Iterator<Item = u32> {
+    use crate::world::state::object::{Object, place::Place};
+
+    let sorted = world.objects_by_x(area);
+    let start = find_index_by_x(&sorted, at.x, |id| world.place(id).map(|p| p.position.x)).unwrap_or(sorted.len());
+    let wanted = |id| {
+        let entity = world.entity_of(id)?;
+        let object = world.ecs().get::<Object>(entity)?;
+        if object.kind.bit() & mask == 0 {
+            return None;
+        }
+        Some(world.ecs().get::<Place>(entity)?.position)
     };
-    let wanted = |id: u32| {
-        info(id)
-            .filter(|s| mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0)
-            .map(|s| s.pos)
-    };
-    walk_nearest(
-        sorted,
+    let mut found = walk_nearest(
+        &sorted,
         start,
         at,
         count,
         Vec::with_capacity(count.min(sorted.len())),
         wanted,
-    )
-    .into_iter()
-    .map(|(_, id)| id)
-    .collect()
+    );
+    // Improvement over the exe. A location has no source object to exclude. Consider
+    // the split point last to preserve the original order of equally near objects.
+    if let Some(&id) = sorted.get(start)
+        && let Some(pos) = wanted(id)
+    {
+        insert_by_distance(&mut found, count, pos.distance_squared(at), id);
+    }
+    found.into_iter().map(|(_, id)| id)
 }
 
-/// The outward walk of `GetNearestObjectsToLocation` (0x00684DD0, 0x006850A0-0x006850CA) and `GetNearestObjects`
-/// (0x006849C0, 0x00684D71-0x00684DA3), one code: from `start` in the X-sorted list (the index itself never visited) by
-/// an offset that goes 1, -1, -2, 2, 3, -3, -4, 4 ... (it flips side while the offset's parity is the side's, else
-/// steps outward; once a side has ended it only steps outward on the other). An offset below the list's start ends the
-/// left side and goes to the same offset to the right (0x00684ED9, 0x00684B8F), one past its end ends the right side
-/// and goes to the same to the left (0x00684F01, 0x00684BB7). An id already in `held` is skipped (0x00684F33), one
-/// `wanted` gives nothing for is stepped past. Of a wanted object, at `wanted`'s position, once `count` are held and
-/// its X offset squared is above the `count`th's squared distance, its side ends (0x00684CAD; the object is still
-/// inserted, so more than `count` can come back), and it is inserted by its squared distance in three axes, after those
-/// at the same distance (0x00684D2F). `held` is what the result begins with (the source itself at distance 0, for
-/// `GetNearestObjects` with include-self); the result is (squared distance, id), nearest first.
-pub fn walk_nearest(
+fn insert_by_distance(out: &mut Vec<(f32, u32)>, count: usize, distance: f32, id: u32) {
+    let place = out.iter().position(|&(d, _)| d > distance).unwrap_or(out.len());
+    if place < count {
+        if out.len() == count {
+            out.pop();
+        }
+        out.insert(place, (distance, id));
+    }
+}
+
+/// Shared by `GetNearestObjectsToLocation` (0x00684DD0) and `GetNearestObjects` (0x006849C0).
+/// Walk outward from the source index in the order +1, -1, -2, +2, +3, -3, ... to break ties
+/// (0x00684D71, 0x006850A0). The caller seeds `out` with the source for include-self.
+/// The area indexes each ID once and neither side includes the source. Keep only
+/// the first `count` entries in distance order (0x00684D2F, 0x00671828).
+pub(crate) fn walk_nearest(
     sorted: &[u32],
     start: usize,
     at: Vec3,
@@ -91,50 +93,32 @@ pub fn walk_nearest(
     mut out: Vec<(f32, u32)>,
     wanted: impl Fn(u32) -> Option<Vec3>,
 ) -> Vec<(f32, u32)> {
-    let (mut left_done, mut right_done) = (false, false);
-    let mut offset: i64 = 1;
-    while !(left_done && right_done) {
-        let index = offset + start as i64;
-        if index < 0 {
-            offset = offset.abs(); // 0x00684ED9
-            left_done = true;
-            continue;
-        }
-        if index >= sorted.len() as i64 {
-            offset = -offset.abs(); // 0x00684F01
-            right_done = true;
-            continue;
-        }
-        let id = sorted[index as usize];
-        let mut next = offset;
-        if !out.iter().any(|&(_, o)| o == id)
-            && let Some(pos) = wanted(id)
-        {
-            let Vec3 { x: ax, y: ay, z: az } = at;
-            let Vec3 { x: px, y: py, z: pz } = pos;
-            let (dx, dy, dz) = (px - ax, py - ay, pz - az);
-            let d = dx * dx + dy * dy + dz * dz;
-            if out.len() >= count && count > 0 && out[count - 1].0 < dx * dx {
-                if offset < 1 {
-                    left_done = true;
-                    next = offset.abs();
-                } else {
-                    right_done = true;
-                    next = -offset.abs();
-                }
+    // Improvement over the exe. Pruning a side at 0x00684CD9 flips the offset, then
+    // 0x00684D7D increments it, skipping the opposite candidate if it hasn't been visited.
+    // Consume the two sides independently, keeping the alternating tie order.
+    // Past the last X, the entire area is on the left.
+    let (mut left, tail) = sorted.split_at(start);
+    let mut right = tail.get(1..).unwrap_or_default();
+    let mut right_first = true;
+    while !left.is_empty() || !right.is_empty() {
+        for to_right in [right_first, !right_first] {
+            let side = if to_right { &mut right } else { &mut left };
+            let next = if to_right {
+                side.split_first()
+            } else {
+                side.split_last()
+            };
+            let Some((&id, rest)) = next else { continue };
+            *side = rest;
+            let Some(pos) = wanted(id) else { continue };
+            let dx = pos.x - at.x;
+            if count > 0 && out.len() == count && out[count - 1].0 < dx * dx {
+                *side = &[];
+                continue;
             }
-            let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
-            out.insert(place, (d, id));
+            insert_by_distance(&mut out, count, pos.distance_squared(at), id);
         }
-        // 0x00685090-0x006850CA: outward on the same side when the offset's parity differs from its side or a side has
-        // ended, else the other side at the same distance.
-        let side_positive = next > 0;
-        let odd = next.abs() & 1 == 1;
-        offset = if odd != side_positive || left_done || right_done {
-            next + next.signum()
-        } else {
-            -next
-        };
+        right_first = !right_first;
     }
     out
 }

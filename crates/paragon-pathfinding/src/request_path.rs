@@ -5,7 +5,7 @@ use crate::path_search::Mover;
 use crate::pathfinder::Driver;
 use crate::pathfinder::Slice;
 use crate::placement::Scene;
-use crate::placement::{Probe, SafeSearch};
+use crate::placement::{GridAlone, Probe, SafeSearch};
 use paragon_math::math::Vec2;
 use paragon_math::math::Vec3;
 use paragon_math::random::Randoms;
@@ -91,23 +91,22 @@ impl WalkGrid {
         }
         let (mut moved_start, mut starts_away) = (None, false);
         if !self.is_free(start.xy(), m.stamp_radius()) {
-            let from_start = start.xy();
-            let line = |p: Vec2| {
-                scene.is_none_or(|g| {
-                    g.segment_clear_except_creatures(
-                        from_start.extend(self.cell_height(from_start)), // CALL 0x0073E1C4
-                        p.extend(self.cell_height(p)),                   // CALL 0x0073E2B1
-                    )
-                })
+            let origin = start.xy().extend(self.cell_height(start.xy())); // CALL 0x0073E022
+            let scene = scene.unwrap_or(&GridAlone);
+            // FanSearch and IsLocationSafe (0x0073DE94) both require a free footprint here.
+            // Checking the larger circle covers both when the host uses a different probe.
+            let radius = m.stamp_radius().max(probe.half());
+            let candidate = |p: Vec2| {
+                if !scene.location_ray_clear(probe, p.extend(origin.z)) {
+                    return None;
+                }
+                let point = p.extend(self.cell_height(p)); // CALL 0x0073E1C4 or 0x0073E2B1
+                scene.segment_clear_except_creatures(origin, point).then_some(point)
             };
-            // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
-            let fan_safe = |p: Vec2| {
-                self.is_location_safe_in(scene, p.extend(self.cell_height(from_start)), probe) // CALL 0x0073E022
-            };
-            if let Some(s) = self.fan_search_with(from_start, dir, START_REACH, m, rng, &fan_safe, &line) {
-                // `path->startsAwayFromMover = true` (the path's byte +8, 0x0073ECFE): the creature is not moved, the
-                // path starts at the spot the fan found, turned about the start in the plane, at the start's height.
-                start = s.extend(start.z);
+            if let Some(point) = self.fan_search_map(start.xy(), dir, START_REACH, radius, rng, candidate) {
+                // FanSearch (0x0073DF70) asks GroundHeight (0x00685430) from the winning cell's height.
+                // Only the path's start changes (startsAwayFromMover, 0x0073ECFE).
+                start = point.xy().extend(scene.ground_height(point));
                 starts_away = true;
             } else if let Some(s) = nearest(start, dir, START_REACH) {
                 start = s;
@@ -217,7 +216,7 @@ impl WalkGrid {
             straight()
         } else {
             stepped = true;
-            match s.driver.step(self, m, follower, far(goal.xy())) {
+            match s.driver.step(self, m, Some((start, goal)), follower, far(goal.xy())) {
                 Slice::Searching => Answer::Searching,
                 Slice::Partial => Answer::Path {
                     points: s.driver.smoother.points.clone(),
@@ -364,13 +363,7 @@ impl PathSearch {
             // The ends' cells as `Pathfinder::Setup` (0x00A4D8E0) takes them: `Grid::RowOfPoint` (0x00A49410) and
             // `ColumnOfPoint` (0x00A49440) of each, the grid's padding off and a point below its base read as its first
             // row or column.
-            driver: Driver::new(
-                grid.point_cell(start.xy()),
-                grid.point_cell(goal.xy()),
-                Some((start.xy(), goal.xy())),
-                m,
-                smooth,
-            ),
+            driver: Driver::new(grid.point_cell(start.xy()), grid.point_cell(goal.xy()), m, smooth),
         }
     }
 
@@ -378,6 +371,22 @@ impl PathSearch {
     /// then kept.
     pub fn under_way(&self) -> bool {
         self.driver.active || !self.driver.supers.is_empty()
+    }
+
+    /// The first-level plan is active (0x00A4DD2F), but RunLeg has yet to commit its first point.
+    /// Planning the super route alone does not release a walker's held waypoint.
+    pub fn awaiting_first_leg(&self) -> bool {
+        self.driver.active && self.driver.smoother.points.is_empty()
+    }
+
+    /// The start stored by MovementPath::SetStart (0x00A62990) after repairing blocked endpoints.
+    pub fn start(&self) -> Vec3 {
+        self.start
+    }
+
+    /// The goal stored by MovementPath::SetGoal (0x00A629C0), including while only a first leg is available.
+    pub fn goal(&self) -> Vec3 {
+        self.goal
     }
 
     /// Whether the search has answered 1: every later call answers 1 and changes nothing.

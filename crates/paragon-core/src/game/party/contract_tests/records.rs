@@ -392,7 +392,7 @@ fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
 /// 0x0071EF66, 0x0071EF73]
 #[test]
 fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
-    // Another of the tag in the pack: it becomes the source of the active members; the available one keeps the old.
+    // Another of the tag in the pack: the whole pool shares its replacement.
     let (mut w, hero, active, idle) = item_party();
     let (a, b) = (item(&mut w, "pot", POULTICE), item(&mut w, "pot", POULTICE));
     on_item_added(&mut w, a);
@@ -400,7 +400,7 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
     remove_item_ability_from_members(&mut w, a, POULTICE, "pot");
     assert_eq!(
         [hero, active, idle].map(|o| source(&w, o, POULTICE, "pot")),
-        [Some(b), Some(b), Some(a)]
+        [Some(b); 3]
     );
     remove_item_ability_from_members(&mut w, a, POULTICE, "pot");
     assert_eq!(source(&w, hero, POULTICE, "pot"), Some(b), "not the source: nothing");
@@ -436,12 +436,9 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
             };
             assert_eq!(told(&w, o, LOST), lost, "{case}");
         }
-        assert_eq!(
-            source(&w, idle, POULTICE, "pot"),
-            Some(pot),
-            "{case}: outside the active party"
-        );
+        assert_eq!(source(&w, idle, POULTICE, "pot"), Some(OBJECT_INVALID), "{case}");
         assert_eq!(uses_queued(&w, idle, POULTICE), 1, "{case}");
+        assert!(told(&w, idle, LOST).is_empty());
     }
 
     // A member that does not hold the ability: its instance and its uses stay, and it is told nothing.

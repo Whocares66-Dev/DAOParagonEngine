@@ -42,8 +42,6 @@ pub(super) struct Creature {
     /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads
     /// (`paragon_core::game_modes::staging::EYE_NODES`), by name in lower case.
     pub(super) bind: bevy::platform::collections::HashMap<String, Vec3>,
-    /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`).
-    pub(super) record: paragon_core::game::combat::combat_data::WeaponSet,
     /// The trees of its animation set as its model is built (`paragon_core::animation::trees::built_trees`), then the
     /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure
     /// are made for each.
@@ -126,6 +124,7 @@ pub(super) fn spawn_creature_with(
         models,
         appearance,
         gender,
+        hand_bases,
         weapons,
         body,
         lod_undrawn,
@@ -226,8 +225,9 @@ pub(super) fn spawn_creature_with(
         });
     }
 
-    let (record, arrangements, weapon_drawn) = draw_weapons(
-        loader, commands, bindposes, body_node, file, look, lighting, &assembly, appearance, gender, weapons, &mut lods,
+    let (arrangements, weapon_drawn) = draw_weapons(
+        loader, commands, bindposes, body_node, file, hand_bases, lighting, &assembly, appearance, gender, weapons,
+        &mut lods,
     );
     drawn += weapon_drawn;
     // Drawn at level 0 until the first choice; the other levels' meshes hidden.
@@ -264,7 +264,6 @@ pub(super) fn spawn_creature_with(
         rest: assembly.translations,
         rest_rotations: assembly.rotations,
         animation_scale,
-        record,
         arrangements,
         look_bones,
         face,

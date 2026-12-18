@@ -102,8 +102,7 @@ pub enum DeathPlay {
     /// As `Once`, at blend -3.0 (the float 0x00AF553C: a twentieth of the step's length, 0x00694FE0) for a creature of
     /// appearance 0x4E29 (the appearance record's word +0x58, as the paperdoll reads it: 0x007AB1F0..0x007AB225).
     OnceShort,
-    /// A sync death (its engine int 3 is 0, 0x007AB1B5): played through 0x007A7290 (the React at 3.0,
-    /// scripting/death.rs).
+    /// A sync death (engine int 3 is 0, 0x007AB1B5). PlayEffectOneShotPlaced (0x007A7290) places the React.
     Sync,
     /// The effect's flag 0 set: no row played, the step the row's AnimationStepLength, the flag cleared
     /// (0x007AB24E..0x007AB26C).
@@ -124,18 +123,17 @@ pub(crate) const DEAD: i32 = 3;
 /// row's `AnimationStepLength` (0x006957A0, [`Data::animation_step_length`]); a sync death (its int 3 clear) is played
 /// placed (`PlayEffectOneShotPlaced` 0x007A7290: [`crate::game::sync::play_clip_timed`] with
 /// [`crate::game::sync::play_effect_one_shot_placed`]'s record); any other is timed by its step and played at 2.5, or
-/// at the code -3.0 for the appearance 0x4E29, its fourth argument 0. The step's time is when the death is due
-/// (`durationMs = elapsedMs + length`, [`super::play_death`]), unless the step was kept from a load
-/// ([`super::resumes_death_step`]) or its command is not under way (no due). None for a creature with no valid death
-/// effect.
-pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay)> {
-    let resumed = super::resumes_death_step(world, creature);
+/// at the code -3.0 for the appearance 0x4E29, its fourth argument 0. The duration is in the actor's milliseconds
+/// (durationMs = elapsedMs + length). Restoring the drawing does not reset the command's timer.
+pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i32) -> Option<(i32, DeathPlay, i32)> {
     let (row, play) = death_step_of(world, data, creature, current)?;
-    let step_ms = animation::play_first_tick(world, data, creature, TYPE_DEATH, row, play);
-    if !resumed && world.pending_death(creature).is_some_and(|d| d.due.is_some()) {
-        super::play_death(world, creature, crate::ai::movement::ms_seconds(step_ms));
+    let ms = animation::play_first_tick(world, data, creature, TYPE_DEATH, row, play);
+    // The movement stop can enter idle after the command. Only a new death
+    // step or a replacement body changes how this drawing took up the death.
+    if let Some(rows) = world.part_mut::<crate::animation::playing::PlayingRows>(creature) {
+        rows.held_for_death = play == DeathPlay::Held;
     }
-    Some((row, play))
+    Some((row, play, ms))
 }
 
 /// Each tick of a death (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its duration type 6 branch,

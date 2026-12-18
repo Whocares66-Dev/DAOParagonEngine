@@ -19,6 +19,8 @@
 use crate::game::Game;
 use crate::game::combat::ability::{ITEM_TYPE, disabled_mask};
 use crate::game::combat::attack::FAILED;
+use crate::game::commands::queue::Orders;
+use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CONJURE, USE_ABILITY};
 use crate::game::effects::queries;
 use crate::game::items;
 use crate::game::items::can_use;
@@ -90,13 +92,28 @@ pub(crate) fn unpaid_cost(
     (cost > mana && !modal.contains(&BLOOD_MAGIC) && !modal.contains(&ability)).then_some((cost, mana))
 }
 
+impl Orders {
+    /// CanUseAbility (0x0071D12F..0x0071D16C) reads the ability from the current command.
+    /// The front step counts even before its first tick or while its handler is running.
+    pub(crate) fn conjuring(&self) -> Option<i32> {
+        let command = self.current.as_ref()?;
+        (command.kind == USE_ABILITY
+            && matches!(
+                self.sub_actions.front_type(),
+                Some(SUBACTION_CONJURE | SUBACTION_ANIMATION)
+            ))
+        .then(|| command.int(0))
+    }
+}
+
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
-/// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
+/// item's tag for an item ability. An empty tag allows any stack. None means the interface lost
+/// the bound item. Ok is the line a pass leaves written (the conditions' stray one, or none).
 pub(crate) fn can_use_ability(
     game: &mut Game<'_>,
     caster: u32,
     ability: i32,
-    tag: &str,
+    tag: Option<&str>,
 ) -> Result<Option<i32>, Refusal> {
     let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
     if ability == 0 {
@@ -111,7 +128,7 @@ pub(crate) fn can_use_ability(
     if ability_type == ITEM_TYPE {
         let has_party_data = quickbar::has_party_data(game.world, caster);
         let item = if has_party_data {
-            item_abilities::instance_of(game.world, caster, ability, tag)
+            tag.and_then(|tag| item_abilities::instance_of(game.world, caster, ability, tag))
                 .map(|i| i.item)
                 .filter(|&item| item != OBJECT_INVALID)
         } else {
@@ -166,17 +183,16 @@ pub(crate) fn can_use_ability(
     }
     // The timer looked under is the function's own tag, which takes the asked tag only for an item ability
     // (0x0071CF08).
-    let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
+    let cooldown_tag = if ability_type == ITEM_TYPE {
+        tag.unwrap_or_default()
+    } else {
+        ""
+    };
     let left = abilities.cooldowns().remaining(ability, cooldown_tag);
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
-    // The creature's current command is a use of this ability in its conjure or its cast's animation
-    // (0x0071D12F..0x0071D162).
-    if world
-        .orders(caster)
-        .is_some_and(|q| q.sub_actions.conjuring() == Some(ability))
-    {
+    if world.orders(caster).and_then(Orders::conjuring) == Some(ability) {
         return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
     Ok(written)

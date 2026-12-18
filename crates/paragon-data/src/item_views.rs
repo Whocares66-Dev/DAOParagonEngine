@@ -1,5 +1,5 @@
-//! An item as the interface's movies read it: its name, icon and texts from its template (`.uti`) and its base item
-//! (bitm_base), with the item's own values from the world, each template and base item read once.
+//! An item as the interface's movies read it, with its live name and values from the world and its icon and
+//! description from the template (`.uti`) and base item (bitm_base), each read once.
 //!
 //! The views are what `CCItem::RegisterDataTree` (0x007546F0) publishes of an item for the inventory, store, crafting
 //! and quickbar movies; the app hands them to the movies' data tree.
@@ -12,6 +12,8 @@ use paragon_formats::template::Template;
 #[derive(Default)]
 struct TemplateTexts {
     name: Option<String>,
+    /// Reuse the cached text for an unchanged talk-table reference, never for a template literal.
+    name_strref: Option<u32>,
     /// The template's Icon cut at its last '.', where the Icon is not empty ([`icon_stem`]).
     icon: Option<String>,
     description: Option<String>,
@@ -36,7 +38,6 @@ struct BaseTexts {
 pub struct ItemCache {
     templates: std::collections::HashMap<String, TemplateTexts>,
     bases: std::collections::HashMap<i32, BaseTexts>,
-    restriction: std::collections::HashMap<i32, bool>,
     /// The icon a base item's variation names, by (base item, variation); empty where it names none.
     variation_icons: std::collections::HashMap<(i32, i32), String>,
 }
@@ -68,8 +69,10 @@ impl ItemCache {
         let bytes = install.read_with_campaign_fallback(&format!("{resref}.uti")).ok();
         let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
         let item = file.as_ref().map(Template::item);
+        let name = item.as_ref().and_then(paragon_formats::template::Item::localized_name);
         let texts = TemplateTexts {
-            name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
+            name_strref: name.as_ref().filter(|n| n.strings.is_empty()).map(|n| n.strref),
+            name: talks.text_of(name),
             icon: item
                 .as_ref()
                 .and_then(paragon_formats::template::Item::icon)
@@ -78,17 +81,6 @@ impl ItemCache {
             description: item.as_ref().and_then(|g| talks.text_of(g.description())),
         };
         self.templates.insert(resref.to_owned(), texts);
-    }
-
-    /// Whether an item property is a restriction (itemprps `IPType`, hash 0x4FE5E973).
-    fn is_restriction(&mut self, install: &paragon_assets::Index, property: i32) -> bool {
-        *self.restriction.entry(property).or_insert_with(|| {
-            install
-                .worksheet_cell_hashed(107, property, 0x4FE5_E973)
-                .ok()
-                .and_then(|c| c.number())
-                .is_some_and(|n| n as i32 == paragon_core::game::items::can_use::RESTRICTION)
-        })
     }
 
     /// The icon a variation of a base item names (`Items::GetVariationNames` 0x00A665C0): none for variation 0 or base
@@ -132,8 +124,7 @@ impl ItemCache {
     }
 }
 
-/// An item as the inventory movie reads it: its name from its template (`.uti`: Name), else its base item's
-/// (bitm_base's NameStrRef); its icon as [`icon_of`] says.
+/// The inventory movie and its name sort read the same live Name as GetName (0x0066BBA0).
 pub fn item_view(
     w: &paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -146,22 +137,25 @@ pub fn item_view(
     cache.ensure_template(install, talks, &o.resref);
     cache.ensure_base(install, talks, data.base_item);
     cache.ensure_variation_icon(install, data.base_item, data.variation);
-    let restrictions = data
-        .props
-        .properties
-        .iter()
-        .copied()
-        .filter(|&p| cache.is_restriction(install, p))
-        .collect();
     let template = &cache.templates[o.resref.as_str()];
     let base = &cache.bases[&data.base_item];
     let variation_icon = cache.variation_icons[&(data.base_item, data.variation)].as_str();
-    let name = template
-        .name
-        .as_deref()
-        .or(base.name.as_deref())
-        .unwrap_or(&o.tag)
-        .to_owned();
+    let name = if o.name.text.is_none() && o.name.strref.is_none() {
+        template
+            .name
+            .as_deref()
+            .or(base.name.as_deref())
+            .unwrap_or(&o.tag)
+            .to_owned()
+    } else {
+        o.name.get_text(|id| {
+            if template.name_strref == Some(id) {
+                template.name.clone()
+            } else {
+                talks.string(id)
+            }
+        })
+    };
     let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
     let description = template.description.clone().unwrap_or_default();
     let slots = base.slots;
@@ -181,7 +175,6 @@ pub fn item_view(
         size,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
-        restrictions,
         indestructible: data.indestructible,
         default_ammo: data.made,
         ability: data.ability,

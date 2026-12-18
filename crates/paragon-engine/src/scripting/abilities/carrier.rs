@@ -2,18 +2,19 @@
 
 use super::{
     Caster,
-    timing::{animation_seconds_of, cast_command_seconds_of, own_cast_timing},
+    timing::{animation_seconds_of, cast_command_seconds_of},
 };
+use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptTrace;
 use crate::scripting::attack::shot_sight;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::game::carrier::CarrierHost;
-use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
+use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
-/// Shared body and scene for attack and ability commands.
+/// Shared attack and ability host, backed by the frame and the creature's own components.
 pub(in crate::scripting) struct Host<'a, 'b> {
     pub(in crate::scripting) ground: Option<&'a crate::movement::ground::Ground>,
     pub(in crate::scripting) now: f32,
@@ -53,10 +54,6 @@ impl CarrierHost for Host<'_, '_> {
         self.body.clip(row).map(|(_, length)| length)
     }
 
-    fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
-        self.body.cast_events(self.install, row)
-    }
-
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
         let (Some(holder), Some(drawing), Some(performer)) = (
             world.entity_of(object),
@@ -70,18 +67,18 @@ impl CarrierHost for Host<'_, '_> {
         let Ok([holder, mut drawing]) = world.ecs_mut().get_entity_mut([holder, drawing]) else {
             return;
         };
-        if let (Some(creature), Some(mut player)) = (
+        if let (Some(creature), Ok((mut player, mut set))) = (
             holder.get::<paragon_core::game::combat::CreatureData>(),
-            drawing.get_mut::<AnimationPlayer>(),
+            drawing.get_components_mut::<(&mut AnimationPlayer, &mut ClipSet)>(),
         ) {
             let mode = if drawn { 1 } else { 2 };
-            crate::scripting::performer::weapons::set_weapon_state(creature, performer, &mut player, mode, self.now);
+            crate::scripting::performer::weapons::set_weapon_state(creature, performer, &mut player, &mut set, mode);
         }
     }
 
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32> {
         let data = crate::scripting::install_data::InstallData::new(self.install, self.talks);
-        self.body.full_stance(world, &data, object, drawn, self.now)
+        self.body.full_stance(world, &data, object, drawn)
     }
 
     fn stop_left(&self, world: &World, object: u32) -> f32 {
@@ -133,23 +130,6 @@ impl UseHost for Host<'_, '_> {
 
     fn drop_walk(&mut self) {
         self.body.walker.drop_walk();
-    }
-
-    fn hand_back(&mut self, _until: Option<(f32, i32)>) {
-        // A successful UseAbilityEnd (0x00746BA0) issues no pause. AnimationDone
-        // follows the body's next row, even if the cast started in this step.
-        let walker = &mut self.body.walker;
-        if walker.driven {
-            walker.path.clear();
-            walker.next = 0;
-        } else {
-            walker.drop_walk();
-        }
-    }
-
-    fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast> {
-        let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
-        own_cast_timing(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {

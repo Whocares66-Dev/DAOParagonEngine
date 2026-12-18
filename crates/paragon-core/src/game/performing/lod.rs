@@ -175,8 +175,9 @@ pub struct PassContext {
     pub explore: bool,
     /// The cutscene's band edges (0x00616FF0).
     pub cutscene: bool,
-    /// The frame's real seconds and game seconds, for the fades `PutInBand` starts.
+    /// The frame's real seconds for the fades `PutInBand` starts.
     pub dt: f32,
+    /// Game seconds between band updates.
     pub game_dt: f32,
 }
 
@@ -374,7 +375,7 @@ impl LodManager {
     /// shown or hidden by the distance, unless it is bound to the dialogue or cutscene running
     /// (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and raises no animation event
     /// ([`crate::world::objects::scene::set_visible`], a shown one's effects applied again inside the call with the
-    /// game's tables). `cx.dt` is the frame's real seconds, `cx.game_dt` its game seconds.
+    /// game's tables). `cx.dt` is the frame's real seconds.
     pub fn put_in_band(
         &mut self,
         game: &mut crate::game::Game<'_>,
@@ -403,7 +404,7 @@ impl LodManager {
         }
         if world.activity(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
             let shown = crate::world::objects::scene::shown_at(world, id, distance);
-            crate::world::objects::scene::set_visible(game, id, shown, cx.dt, cx.game_dt);
+            crate::world::objects::scene::set_visible(game, id, shown, cx.dt);
         }
     }
 

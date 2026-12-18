@@ -1,6 +1,6 @@
 //! Weapon draws and sheathes and their combat tree changes.
 
-use crate::game::commands::CommandData;
+use crate::game::data_arrays::{DataArrays, Flag, Int};
 
 /// The draw and the sheathing of anim_combat: 100 enter, 101 exit, 110, 111 their unarmed ones and 177, 178 their quick
 /// ones, which the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
@@ -40,10 +40,9 @@ pub(super) const UNARMED_DRAW_ANIMATION: i32 = DRAW_ANIMATION + UNARMED_OFFSET;
 /// anim_combat 111 `unarmed_exit`, played for a sheathe the creature has no clip for (`MOV EBX, 0x6F` at 0x007A28FE).
 pub(super) const UNARMED_SHEATHE_ANIMATION: i32 = 111;
 
-/// Sub-action 48's skip (`DrawOrSheathe` 0x007A26E0, at 0x007A273A): flag 0 of its data set and the combat state 1
-/// (`IsInCombat`, 0x006A2580) end it at once.
-pub fn stance_skipped(flag0: bool, combat_state: crate::game::combat::combat_data::CombatState) -> bool {
-    flag0 && combat_state.is_in_combat()
+/// `DrawOrSheathe` checks flag 0 against exactly 1 (0x007A2727) before `IsInCombat` (0x007A2733).
+pub fn stance_skipped(request: &DataArrays, combat_state: crate::game::combat::combat_data::CombatState) -> bool {
+    request.get(Flag::at(0)) == 1 && combat_state.is_in_combat()
 }
 
 /// What sub-action 48 does for a change of stance once it is not done at once.
@@ -132,9 +131,9 @@ pub fn combat_trees_asked_by(row: i32) -> Option<bool> {
     }
 }
 
-/// A Sheathing command's asked state (int 0 of 0 sheathes, 1 draws, any other toggles), `was` the state now.
-pub fn sheathing_drawn(command: &CommandData, was: bool) -> bool {
-    match command.ints.first().copied().unwrap_or(0) {
+/// `DrawOrSheathe` reads the sub-action's int 0 (0x007A2745). Zero sheathes, one draws, any other value toggles.
+pub fn sheathing_drawn(request: &DataArrays, was: bool) -> bool {
+    match request.get(Int::at(0)) {
         0 => false,
         1 => true,
         _ => !was,
@@ -144,14 +143,6 @@ pub fn sheathing_drawn(command: &CommandData, was: bool) -> bool {
 /// The draw or sheathe over the legs (`0x007A4F90` with its overlay set): row 108 or 109 on the upper body.
 pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { EQUIP_ROW } else { UNEQUIP_ROW }
-}
-
-/// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired`
-/// already raised (the events are in time order).
-pub fn events_due(events: &[(f32, i32)], fired: usize, seen: f32) -> &[(f32, i32)] {
-    let rest = events.get(fired..).unwrap_or(&[]);
-    let n = rest.iter().take_while(|(at, _)| *at <= seen).count();
-    &rest[..n]
 }
 
 /// Sub-action 48's skip when the other half of a draw or sheathe is already under way

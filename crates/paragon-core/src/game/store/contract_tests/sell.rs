@@ -311,6 +311,24 @@ fn a_count_of_unstackable_items_is_sold_one_at_a_time_from_the_packs_start() {
     );
 }
 
+/// A zero group loaded before the end of a pack must stay ungrouped. Giving it the
+/// next group number would sell both swords when SellItemMessage (0x007EC740)
+/// walks the pack from its start for two potions.
+#[test]
+fn a_group_sale_leaves_an_earlier_ungrouped_pair_alone() {
+    let mut s = paying_store(500);
+    let (store, hero) = (s.store, s.hero);
+    let first = swords(&mut s, hero, &[0.0])[0];
+    let arrows = s.b.give(hero, "arrows", 10);
+    let second = s.b.give(hero, "sword", 1);
+    let potions = s.b.give(hero, "potion", 2);
+    let sale = s.b.with(|f| trade::sell(&mut f.game, store, hero, potions, 2));
+    assert_eq!(sale, TradeOutcome::completed(2, 200));
+    assert_eq!(s.b.w.backpack(hero), [second, first, arrows]);
+    assert_eq!(s.held(store), [("potion".into(), 1), ("potion".into(), 1)]);
+    assert_eq!((s.purse(), s.gold()), (PURSE + 200, 300));
+}
+
 /// If a sale in a sell message's walk is refused, then the store shall immediately end the walk refused, those sold
 /// before it kept. [HandleMessage_SellItemMessage 0x007EC840]
 #[test]

@@ -3,7 +3,7 @@
 use super::*;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::grid::WalkGrid;
-use crate::game::commands::CommandData;
+use crate::game::data_arrays::DataArrays;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
@@ -18,10 +18,8 @@ pub struct Bare {
     pub(crate) controller: MovementController<()>,
     /// Where it is drawn: the origin by default.
     pub here: Vec3,
-    /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
-    pub(crate) sheathed: Vec<(Vec<i32>, f32)>,
     /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
-    pub(crate) drew: Vec<(CommandData, Option<i32>)>,
+    pub(crate) drew: Vec<(DataArrays, Option<i32>)>,
     /// The use spot it finds for any placeable: none by default.
     pub(crate) spot: Option<Vec2>,
     /// Optional override returned by `use_spot` when `retry` is true (`skip_primary = true`), plus a log of the
@@ -140,26 +138,22 @@ impl CommandHost<()> for Bare {
         true
     }
     fn begin_move(&mut self, _: &mut World) {}
-    fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
+    fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32) {
         self.weapon_modes.push(mode);
     }
     fn let_clip_run_out(&mut self, _: &mut World, row: Option<i32>) {
         self.ran_out.push(row);
     }
-    fn fetch_clips(&mut self, _: &mut World, _: i32) {}
-    fn deathblow_figures(&self, _: &World, _: u32) -> super::DeathblowFigures {
+    fn apply_cast_trees(&mut self, _: &mut World) {}
+    fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
         self.figures
     }
-    fn random(&mut self, _: &mut World) -> u32 {
-        0
-    }
-    fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32> {
-        self.sheathed.push((command.ints.clone(), now));
+    fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32> {
         let set = world
             .get(object)
             .and_then(|_| world.creature(object))
             .map(|c| c.gear.active_weapon_set);
-        self.drew.push((command.clone(), set));
+        self.drew.push((request.clone(), set));
         // The draw's clip runs a second.
         Some(DRAW_SECONDS)
     }

@@ -61,6 +61,42 @@ fn fire_projectile_holds_its_arguments() {
     }
 }
 
+/// FireHomingProjectile writes the target before StartProjectile (0x00679B41) checks for -1.
+/// The first two CRT draws (41, 18467) select slots 1 and 7 of the default hook table.
+#[test]
+fn projectile_start_picks_a_hook_even_for_a_script_shot_at_a_stale_id() {
+    let (mut w, me, them) = firing_world();
+    let mut expected = *w.random();
+    for (target, hook) in [(OBJECT_INVALID, 0), (them, 8), (12345, 15)] {
+        let (_, p) = fired(&mut w, me, fire_homing_ops(1, Vec3::ZERO, target, 0, me));
+        if target != OBJECT_INVALID {
+            expected.crt_rand();
+        }
+        assert_eq!(p.unwrap().hook, hook, "target {target}");
+        assert_eq!(*w.random(), expected, "target {target}");
+    }
+}
+
+/// StartProjectile uses the projectile's own record. An ability ignores a pending attack miss,
+/// while the actual miss has just one possible hook and consumes no draw at load.
+#[test]
+fn projectile_start_rolls_once_for_an_ability_and_never_for_a_miss() {
+    use crate::game::combat::ability::AbilityRow;
+    use crate::game::combat::attack::RESULT_MISS;
+    use crate::game::effects::projectiles::load_projectile;
+
+    let (mut w, target, shooter) = firing_world();
+    w.creature_data_mut(shooter).attack.hands[0].result = RESULT_MISS;
+    let mut expected = *w.random();
+    expected.crt_rand();
+    let ability = AbilityRow::default();
+    for (row, hook) in [(Some(&ability), 8), (None, 5)] {
+        let id = load_projectile(&mut w, &crate::game::NO_TABLES, shooter, target, Vec3::ZERO, 1, row).unwrap();
+        assert_eq!(w.projectile(id).unwrap().hook, hook);
+        assert_eq!(*w.random(), expected);
+    }
+}
+
 /// When a script calls FireHomingProjectile, the effect commands shall immediately push a new projectile holding its
 /// five arguments as popped, the target unchecked, the point (0, 0, 0), and no wide angle. [0x00661C70 case 0x172:
 /// 0x00661D0D, 0x00661CC6..0x00661CD9, 0x00661D38, 0x00661DC1]

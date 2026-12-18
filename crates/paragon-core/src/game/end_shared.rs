@@ -16,7 +16,7 @@ use crate::world::World;
 /// its walk (`Commands::MoveToLocationEnd` 0x00746D60 and its kin, [`MovementController::drop_walk`] where `drop_walk`)
 /// or a turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`),
 /// then the shared end's stop unless the keys drive it (`EndShared` 0x00746A0C-0x00746A4C: `+0xF4`, creature +0xB24;
-/// [`MovementController::stop_movement`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same
+/// [`MovementController::request_stop`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same
 /// branch). `SelectPrimaryPath` (0x00A632C0, `path = primaryPath`), which the exe runs at every end whether driven or
 /// not, has no call here: the two path slots are the walk through places' own ([`crate::ai::multi_move::PathSlots`],
 /// the one sub-action that makes the alternate current, 0x007A9BD0), let go with the sub-action list at the end, and
@@ -29,7 +29,7 @@ use crate::world::World;
 ///
 /// [`MovementController::drop_walk`]: crate::ai::movement::movement_controller::MovementController::drop_walk
 /// [`MovementController::turn_end`]: crate::ai::movement::movement_controller::MovementController::turn_end
-/// [`MovementController::stop_movement`]: crate::ai::movement::movement_controller::MovementController::stop_movement
+/// [`MovementController::request_stop`]: crate::ai::movement::movement_controller::MovementController::request_stop
 pub fn end_controller<N>(
     controller: &mut crate::ai::movement::movement_controller::MovementController<N>,
     drop_walk: bool,
@@ -42,7 +42,7 @@ pub fn end_controller<N>(
         controller.turn_end();
     }
     if !controller.driven {
-        controller.stop_movement(true);
+        controller.request_stop();
         controller.move_target = None;
     }
 }

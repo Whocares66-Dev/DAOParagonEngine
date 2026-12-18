@@ -55,7 +55,7 @@ pub fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
 /// Both SetObjectInteractive and a placeable's FinishLoad check the marker against the final state.
 pub(crate) fn refresh_marker(game: &mut Game<'_>, object: u32) {
     if shows_marker(game.world, game.tables, object) {
-        add_marker(game, object);
+        ensure_marker(game, object);
     } else {
         remove_markers(game, object);
     }
@@ -81,9 +81,14 @@ pub(super) fn shows_marker(world: &World, tables: &dyn Data, object: u32) -> boo
 /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
 /// shimmer ([`apply_marker`]). Asking twice makes one marker.
 pub(crate) fn add_marker(game: &mut Game<'_>, object: u32) {
-    if !shows_marker(game.world, game.tables, object)
-        || markers(game.world, object).any(|e| e.duration_type == DURATION_INNATE)
-    {
+    if shows_marker(game.world, game.tables, object) {
+        ensure_marker(game, object);
+    }
+}
+
+// Both callers already checked the owner's action table and inventory.
+fn ensure_marker(game: &mut Game<'_>, object: u32) {
+    if markers(game.world, object).any(|e| e.duration_type == DURATION_INNATE) {
         return;
     }
     let mut marker = super::record::new_effect(game.world, game.tables, TYPE_INTERACTIVE_MARKER, object);

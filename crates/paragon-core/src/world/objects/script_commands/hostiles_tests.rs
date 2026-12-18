@@ -23,8 +23,7 @@ fn scene() -> (World, u32) {
 /// party's, group 2 not).
 fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    w.standing_mut(c).unwrap().allegiance.group = group;
-    crate::game::combat::perception::cache_hostility(w, c);
+    w.set_group_id(c, group);
     w.set_dead_for_test(c, false);
     c
 }
@@ -149,7 +148,10 @@ fn reactivate_hostiles_0x0068f7a0_leaves_an_object_not_listed_inactive() {
 fn deactivate_hostiles_0x0068f6b0_reads_the_cached_hostility_not_the_matrix() {
     let (mut w, area) = scene();
     let friend = grouped(&mut w, area, 2);
-    w.set_group_hostility(0, 2, 1);
+    // Restoring the matrix alone leaves the previous cache in place until RestoreState.
+    w.restore_hostility(&[(2, vec![0])]);
+    assert!(w.hostile(0, 2));
+    assert!(!w.creature_data(friend).hostility.is_hostile);
     // A second member of the same group caches the new hostility.
     let enemy = grouped(&mut w, area, 2);
     deactivate(&mut w);

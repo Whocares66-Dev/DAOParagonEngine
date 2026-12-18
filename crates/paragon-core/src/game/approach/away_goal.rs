@@ -26,6 +26,7 @@ use crate::math::{Vec2, Vec3};
 pub(crate) fn for_creature(
     game: &mut crate::game::Game<'_>,
     object: u32,
+    soft: bool,
     here: Vec3,
     target: Vec3,
     away: f32,
@@ -33,21 +34,23 @@ pub(crate) fn for_creature(
     let tables = game.tables;
     let space = crate::game::combat::attack::reach::per_space(game.world, tables, object);
     let mover = game.world.pathfinder_mover();
-    game.world.with_walk_grid_and_random(object, |grid, random| {
-        grid?.with_lifted(object, |grid| {
-            choose_away_goal(
-                here.xy(),
-                target.xy(),
-                away,
-                space,
-                &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
-                &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
-                &|p| grid.straight_walk(here, p.extend(target.z), mover.size, mover.class, false, true),
-                // AwayGoalPoint keeps the target's z until GroundHeight at 0x007A595D.
-                &|p| tables.ground_height(p.extend(target.z)).unwrap_or(target.z),
-            )
-        })
-    })
+    let goal = game.world.with_walk_grid_and_random(object, |grid, random| {
+        let grid = grid?;
+        grid.lift_creature(object);
+        choose_away_goal(
+            here.xy(),
+            target.xy(),
+            away,
+            space,
+            &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
+            &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
+            &|p| grid.straight_walk(here, p.extend(target.z), mover.size, mover.class, false, true),
+            // AwayGoalPoint keeps the target's z until GroundHeight at 0x007A595D.
+            &|p| tables.ground_height(p.extend(target.z)).unwrap_or(target.z),
+        )
+    });
+    crate::ai::movement::creature_stamps::place_obstacle(game.world, object, space, soft);
+    goal
 }
 
 /// The step's bounds, in degrees.
@@ -141,6 +144,38 @@ pub(crate) fn choose_away_goal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both exits place the fleeing creature again (0x007A596D, 0x007A59A3), even after failure.
+    #[test]
+    fn a_failed_away_goal_still_places_the_stopped_creature() {
+        use crate::ai::pathfinding::{CreatureStamp, grid::WalkGrid};
+        let (mut world, area) = crate::test_support::world();
+        let mut grid = WalkGrid::test_grid(vec![9; 400], 20);
+        let here = grid.centre(10, 10);
+        let id = crate::test_support::creature(&mut world, area, 0, here);
+        world.set_dead_for_test(id, false);
+        world.activity_mut(id).unwrap().active = true;
+        grid.place_creature(
+            id,
+            CreatureStamp {
+                position: here.xy(),
+                personal_space: 0.6,
+                ghost: false,
+                soft: true,
+            },
+        );
+        crate::test_support::give_walk_grid(&mut world, id, grid);
+        let goal = for_creature(
+            &mut crate::game::Game::bare(&mut world),
+            id,
+            false,
+            here,
+            here - Vec3::X,
+            2.0,
+        );
+        assert!(goal.is_none(), "every cell is blocked");
+        assert!(!world.walk_grid(area).unwrap().creature_stamp(id).unwrap().soft);
+    }
 
     /// 0x007A595D: the goal found takes the ground's height at it as its z; with none found nothing is grounded.
     #[test]

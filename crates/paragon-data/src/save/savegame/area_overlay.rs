@@ -15,7 +15,8 @@ pub use aoe::{aoe_of, restore_aoe};
 use crate::save::area::Area;
 use crate::save::savegame::saved_objects::{apply_effects, apply_script_state};
 use paragon_formats::save::{SavedArea, SavedEffect, Var};
-use triggers::{area_sound, overlay_older_triggers, saved_trigger};
+pub(in crate::save) use triggers::saved_trigger;
+use triggers::{area_sound, overlay_older_triggers};
 
 /// The area the save was made in, read from the install and made the area the save left. With a saved struct the
 /// engine's load takes each list from the save, none from the .are (`CCArea::ReadFromSave` 0x006882C0: waypoints
@@ -45,11 +46,7 @@ pub fn overlay_area(area: &mut Area, saved: &SavedArea, detail: i32) {
     area.min_importance = Some(sel.area_min);
     // The rooms it had seen (SavegameAreaRoomsViewed), given to the area object as it is made (`CCArea::Load`
     // 0x0068B1B0).
-    area.saved_rooms_seen = saved
-        .rooms_viewed
-        .iter()
-        .filter_map(|&r| i32::try_from(r).ok())
-        .collect();
+    area.saved_rooms_seen = rooms_seen(saved);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
     // The areas of effect (`CCArea::ReadAreaEffectList` 0x0067E0D0): the save's, an original's too. With a struct the
     // reader takes its list (0x0067E12C `CMP dword ptr [ECX],EBP; JZ 0x0067e22a` passes, 0x0067E157 `JZ 0x0067e22a`
@@ -81,4 +78,12 @@ pub fn overlay_area(area: &mut Area, saved: &SavedArea, detail: i32) {
 pub fn apply_area_state(world: &mut paragon_core::world::World, area: u32, vars: &[Var], effects: &[SavedEffect]) {
     apply_script_state(world, area, vars, "");
     apply_effects(world, area, effects, true);
+}
+
+pub(in crate::save) fn rooms_seen(saved: &SavedArea) -> Vec<i32> {
+    saved
+        .rooms_viewed
+        .iter()
+        .filter_map(|&r| i32::try_from(r).ok())
+        .collect()
 }

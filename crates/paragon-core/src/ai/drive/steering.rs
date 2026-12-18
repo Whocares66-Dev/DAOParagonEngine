@@ -87,7 +87,7 @@ pub fn read_direction(keys: Vec3, analog: Vec3, trail: &mut crate::camera::Trail
 /// flag is set by a kept direction that differs from this frame's, a backward flag (never set), a length (+0x20, before
 /// the direction was made a unit) that differs, a camera yaw (+0x30, taken in `ApplySteering` unless free look holds
 /// it), a heading (+0x34) or a facing (+0x38) that differs; `Update` (0x00764150) clears it after each frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerSteering {
     /// The direction kept (+0x10 to +0x18), a unit vector or zero.
     pub direction: Vec3,
@@ -98,6 +98,8 @@ pub struct PlayerSteering {
     pub heading: f32,
     pub facing: f32,
     pub changed: bool,
+    /// UpdateDirection's camera-turn latch (+0x3E) belongs to the same creature as the heading.
+    pub turning_camera: bool,
 }
 
 impl PlayerSteering {

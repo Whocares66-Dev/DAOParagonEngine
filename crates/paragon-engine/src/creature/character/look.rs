@@ -1,6 +1,6 @@
 use paragon_assets::{Index, Look, LookItem};
 use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, saved_morph_name};
-use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
+use paragon_formats::character;
 
 use super::morph::HeroMorphs;
 
@@ -56,10 +56,20 @@ pub fn saved_look(install: &Index, utc: &str, saved: &paragon_formats::save::Sav
                 !matches!(pos[0] as i32, 0..=2) || pos[1] as i32 == active_set
             })
             .map(|item| {
-                let pos = item.position.unwrap_or([0.0; 3]);
+                let slot = item.position.unwrap_or_default()[0] as i32;
+                // LoadFromStruct applies the appearance's slot list after the equips.
+                let appearance_slot = paragon_core::animation::character::slot_of_inventory_slot(slot);
+                let heraldry = saved
+                    .appearance
+                    .heraldry
+                    .as_ref()
+                    .and_then(|list| list.get(usize::from(appearance_slot)))
+                    .copied()
+                    .or(item.heraldry);
                 LookItem {
                     material: item.material.unwrap_or(0),
-                    ..LookItem::of_template(pos[0] as i32, item.template.clone().unwrap_or_default())
+                    heraldry: heraldry.map_or(-1, |row| i32::from(row as u8)),
+                    ..LookItem::of_template(slot, item.template.clone().unwrap_or_default())
                 }
             }),
     );
@@ -136,59 +146,42 @@ pub fn hero_look_from_parts(
     })
 }
 
-/// A creature template's looks as core reads them (character::TemplateOf: its `Appearance Data`, the head's
-/// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
-/// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
-/// A creature's looks from its `.utc` template: when `equipment` is `None`, uses the template's own starting
-/// equipment list; when `Some`, uses the creature's live equipped items (which may be empty when unequipped).
+/// A figure without a live inventory starts in its template's active set.
+/// A live or saved empty equipment list means the creature is stripped.
 pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>>) -> Option<Look> {
     let bytes = install.read(&paragon_core::world::area::creature_file(utc)).ok()?;
-    let file = Template::parse(&bytes).ok()?;
-    let creature = file.creature();
-    let look = creature.appearance_data();
-    let mut head_rows = [0xFFu8; 6];
-    if let Some(look) = &look {
-        for part in look.part_list() {
-            if let Some(row) = head_rows.get_mut(part.id() as usize) {
-                *row = part.part_variation().unwrap_or(0);
-            }
-        }
+    let file = paragon_formats::gff3::File::parse(&bytes).ok()?;
+    let template = if equipment.is_some() {
+        character::appearance_of(&file)?
+    } else {
+        character::template_of(&file)?
+    };
+    let mut equipment = equipment.unwrap_or_else(|| {
+        template
+            .equipment
+            .into_iter()
+            .map(|e| LookItem::of_template(e.inventory_slot, e.item))
+            .collect()
+    });
+    // The last accepted entry for each slot wins. Live equipment is already in slot order.
+    if !equipment.windows(2).all(|w| w[0].slot < w[1].slot) {
+        equipment.reverse();
+        equipment.sort_by_key(|item| item.slot);
+        equipment.dedup_by_key(|item| item.slot);
     }
     Some(Look {
         player_form: false,
-        appearance: look
-            .as_ref()
-            .and_then(AppearanceData::appearance_type)
-            .unwrap_or_default(),
-        gender: i32::from(look.as_ref().and_then(AppearanceData::gender).unwrap_or_default()),
-        head_morph: look.as_ref().and_then(AppearanceData::head_morph).unwrap_or_default(),
-        hair_color: look.as_ref().and_then(AppearanceData::hair_color).unwrap_or_default(),
-        skin_tint: look.as_ref().and_then(AppearanceData::skin_tint).unwrap_or_default(),
-        eyes_color: look.as_ref().and_then(AppearanceData::eyes_color).unwrap_or_default(),
-        body_tint: look.as_ref().and_then(AppearanceData::body_tint).unwrap_or_default(),
-        body_tint_mask: look
-            .as_ref()
-            .and_then(AppearanceData::body_tint_mask)
-            .unwrap_or_default(),
-        tattoo_tint: look.as_ref().and_then(AppearanceData::tattoo_tint).unwrap_or_default(),
-        tattoo: i32::from(look.as_ref().and_then(AppearanceData::tattoo).unwrap_or_default()),
-        head_rows,
-        equipment: {
-            // RebuildAppearanceFromEquipment (0x006C1BF0) clears slots and repopulates them
-            // from the equipped items. Only a figure without live equipment reads the starter list.
-            let mut equipment = equipment.unwrap_or_else(|| {
-                creature
-                    .equip_item_list()
-                    .into_iter()
-                    .filter(InventoryEntry::in_starting_set)
-                    .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?)))
-                    .collect()
-            });
-            // The last accepted entry for each slot wins, and the resolver receives slots in ascending order.
-            equipment.reverse();
-            equipment.sort_by_key(|item| item.slot);
-            equipment.dedup_by_key(|item| item.slot);
-            equipment
-        },
+        appearance: template.appearance,
+        gender: i32::from(template.gender),
+        head_morph: template.head_morph,
+        hair_color: template.hair_color,
+        skin_tint: template.skin_tint,
+        eyes_color: template.eyes_color,
+        body_tint: template.body_tint,
+        body_tint_mask: template.body_tint_mask,
+        tattoo_tint: template.tattoo_tint,
+        tattoo: template.tattoo,
+        head_rows: template.head_rows,
+        equipment,
     })
 }

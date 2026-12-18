@@ -148,7 +148,7 @@ pub(crate) fn would_be_location(
         let safe = safe_place(game, leader_area, follower, leader_at, 0.0, PAST_SLOTS_SAFE_REACH);
         return Some(safe.unwrap_or(leader_at));
     }
-    let moving = game.world.party_state().motion.get(&leader).map(|m| m.direction);
+    let moving = game.tables.party_motion(game.world, leader).map(|m| m.direction);
     let way = moving
         .filter(|d| d.x.hypot(d.y) >= UNIT)
         .unwrap_or_else(|| forward(facing));

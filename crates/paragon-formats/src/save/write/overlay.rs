@@ -2,7 +2,7 @@
 //! allocating fresh object ids for newly created objects (`id == Some(0)`), and returning the original bytes verbatim
 //! whenever the overlaid save equals the parsed base.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{DEFAULT_BUILD_NUMBER, DEFAULT_SAVE_VERSION, write_metadata, write_save};
 use crate::save::area::{SavedAoe, SavedArea, SavedMapNote, SavedStore, SavedWaypoint};
@@ -45,84 +45,16 @@ struct IdAlloc {
 }
 
 impl IdAlloc {
-    fn bump(last_id: &mut u32, id: u32) {
-        if id != 0 && id != NO_OBJECT && OBJECT_IDS.contains(&id) {
-            *last_id = (*last_id).max(id);
-        }
-    }
-
-    fn bump_opt(last_id: &mut u32, id: Option<u32>) {
-        if let Some(id) = id {
-            Self::bump(last_id, id);
-        }
-    }
-
-    fn scan_items(last_id: &mut u32, items: &[SavedItem]) {
-        for i in items {
-            Self::bump_opt(last_id, i.id);
-        }
-    }
-
-    fn scan_creature(last_id: &mut u32, c: &SavedCreature) {
-        Self::bump_opt(last_id, c.id);
-        if let Some(eq) = &c.equipment {
-            Self::scan_items(last_id, eq);
-        }
-        if let Some(bp) = &c.backpack {
-            Self::scan_items(last_id, bp);
-        }
-        if let Some(pi) = &c.plot_items {
-            Self::scan_items(last_id, pi);
-        }
-    }
-
     fn new(save: &Save, base: &Save) -> Self {
         let mut last_id = save.last_object_id().max(base.last_object_id());
-        for map in &save.campaign.world_map_maps {
-            Self::bump_opt(&mut last_id, map.id);
-            for &id in &map.pin_ids {
-                Self::bump_opt(&mut last_id, id);
-            }
-        }
-        if let Some(h) = &save.hero {
-            Self::scan_creature(&mut last_id, h);
-        }
-        if let Some(party) = &save.party {
-            for c in &party.pool {
-                Self::scan_creature(&mut last_id, c);
-            }
-            if let Some(bp) = &party.backpack {
-                Self::scan_items(&mut last_id, bp);
-            }
-            if let Some(pi) = &party.plot_items {
-                Self::scan_items(&mut last_id, pi);
-            }
-        }
-        for a in &save.areas {
-            Self::bump(&mut last_id, a.id);
-            for c in &a.creatures {
-                Self::scan_creature(&mut last_id, c);
-            }
-            for p in &a.placeables {
-                Self::bump_opt(&mut last_id, p.id);
-                Self::scan_items(&mut last_id, &p.items);
-            }
-            for t in &a.triggers {
-                Self::bump_opt(&mut last_id, t.id);
-            }
-            for w in &a.waypoints {
-                Self::bump_opt(&mut last_id, w.id);
-            }
-            for s in &a.stores {
-                Self::bump_opt(&mut last_id, s.id);
-                Self::scan_items(&mut last_id, &s.items);
-            }
-            for s in &a.sound_objects {
-                Self::bump(&mut last_id, s.id);
-            }
-            for e in &a.aoe_objects {
-                Self::bump_opt(&mut last_id, e.id);
-            }
+        // The overlay can retain objects from either input, including whole
+        // unloaded areas. A missing pool cursor does not make their IDs free.
+        for source in [save, base] {
+            visit_object_ids(source, |id| {
+                if OBJECT_IDS.contains(&id) {
+                    last_id = last_id.max(id);
+                }
+            });
         }
         Self { last_id, allocated: 0 }
     }
@@ -220,6 +152,7 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         base_cost: overlay_opt(base.map(|b| b.base_cost), i.base_cost, 0),
         stack: overlay_opt(base.map(|b| b.stack), i.stack, 1),
         ability: overlay_opt(base.map(|b| b.ability), i.ability, 0),
+        has_property_lists: base.unwrap_or(i).has_property_lists,
         properties: i.properties.clone(),
         powers: i.powers.clone(),
         property_effects: i.property_effects.clone(),
@@ -242,14 +175,35 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
     }
 }
 
+/// Match live objects to their first record in the previous save, in live order.
+/// Missing IDs and zero (new objects) never inherit fields. Use an index only
+/// for large lists, such as merchant stock or a populated area's placeables.
+fn with_prior<'a, T>(
+    live: &'a [T],
+    base: &'a [T],
+    id: impl Fn(&T) -> Option<u32> + 'a,
+) -> impl Iterator<Item = (&'a T, Option<&'a T>)> {
+    let index = (live.len().min(base.len()) >= 128).then(|| {
+        let mut by_id = HashMap::with_capacity(base.len());
+        for entry in base {
+            if let Some(key) = id(entry) {
+                by_id.entry(key).or_insert(entry);
+            }
+        }
+        by_id
+    });
+    live.iter().map(move |entry| {
+        let prior = id(entry).filter(|&key| key != 0).and_then(|key| match &index {
+            Some(index) => index.get(&key).copied(),
+            None => base.iter().find(|old| id(old) == Some(key)),
+        });
+        (entry, prior)
+    })
+}
+
 fn overlay_items(list: &[SavedItem], base: &[SavedItem], alloc: &mut IdAlloc) -> Vec<SavedItem> {
-    list.iter()
-        .map(|i| {
-            let b =
-                i.id.filter(|&id| id != 0)
-                    .and_then(|id| base.iter().find(|x| x.id == Some(id)));
-            overlay_item(i, b, alloc)
-        })
+    with_prior(list, base, |item| item.id)
+        .map(|(item, old)| overlay_item(item, old, alloc))
         .collect()
 }
 
@@ -441,23 +395,34 @@ fn overlay_quests(list: &[SavedQuest], base: &[SavedQuest]) -> Vec<SavedQuest> {
 }
 
 fn overlay_campaign(c: &SavedCampaign, base: &SavedCampaign) -> SavedCampaign {
-    let mut world_map_pin_names = c.world_map_pin_names.clone();
-    for (m, t, name) in &base.world_map_pin_names {
-        if name.strref == NO_STRREF
-            && c.world_map_pins.iter().any(|(pm, pt, _)| pm == m && pt == t)
-            && !world_map_pin_names.iter().any(|(nm, nt, _)| nm == m && nt == t)
-        {
-            world_map_pin_names.push((m.clone(), t.clone(), name.clone()));
-        }
-    }
-    SavedCampaign {
+    let mut campaign = SavedCampaign {
         journal_active: overlay_quests(&c.journal_active, &base.journal_active),
         journal_completed: overlay_quests(&c.journal_completed, &base.journal_completed),
         journal_bare: overlay_quests(&c.journal_bare, &base.journal_bare),
-        world_map_pin_names,
         journal_story_text: overlay_no_strref(base.journal_story_text, c.journal_story_text),
         ..c.clone()
+    };
+    // An unchanged literal may be absent from a partial overlay. Match its
+    // original row, never a different pin that happens to share its tag.
+    for map in &mut campaign.world_map.maps {
+        let Some(old) = base.world_map.maps.iter().find(|m| m.tag == map.tag) else {
+            continue;
+        };
+        for (index, pin) in map.pins.iter_mut().enumerate() {
+            if pin.name.is_some() {
+                continue;
+            }
+            let prior = old
+                .pins
+                .get(index)
+                .filter(|p| p.tag == pin.tag && p.id == pin.id)
+                .or_else(|| old.pins.iter().find(|p| p.tag == pin.tag && p.id == pin.id));
+            if let Some(name) = prior.and_then(|p| p.name.as_ref()).filter(|n| n.strref == NO_STRREF) {
+                pin.name = Some(name.clone());
+            }
+        }
     }
+    campaign
 }
 
 fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc) -> SavedParty {
@@ -481,15 +446,8 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
     }
     SavedParty {
         id: p.id,
-        pool: p
-            .pool
-            .iter()
-            .map(|c| {
-                let b =
-                    c.id.filter(|&id| id != 0)
-                        .and_then(|id| base_pool.iter().find(|x| x.id == Some(id)));
-                overlay_creature(c, b, alloc, false)
-            })
+        pool: with_prior(&p.pool, base_pool, |c| c.id)
+            .map(|(c, old)| overlay_creature(c, old, alloc, false))
             .collect(),
         backpack: overlay_opt_items(hb, base.and_then(|b| b.backpack.as_ref()), p.backpack.as_ref(), alloc),
         plot_items: overlay_opt_items(
@@ -698,81 +656,43 @@ fn overlay_area(s: &SavedArea, base: Option<&SavedArea>, alloc: &mut IdAlloc) ->
     let aoe_objects = if !s.whole && s.aoe_objects.is_empty() {
         base.map_or_default(|b| b.aoe_objects.clone())
     } else {
-        s.aoe_objects
-            .iter()
-            .map(|e| {
-                let b =
-                    e.id.filter(|&id| id != 0 && id != NO_OBJECT)
-                        .and_then(|id| base_aoes.iter().find(|x| x.id == Some(id)));
-                overlay_aoe(e, b, alloc)
-            })
+        with_prior(&s.aoe_objects, base_aoes, |e| e.id.filter(|&id| id != NO_OBJECT))
+            .map(|(e, old)| overlay_aoe(e, old, alloc))
             .collect()
     };
 
     SavedArea {
         tag: s.tag.clone(),
         id: s.id,
-        placeables: s
-            .placeables
-            .iter()
-            .map(|p| {
-                let b =
-                    p.id.filter(|&id| id != 0)
-                        .and_then(|id| base_placeables.iter().find(|x| x.id == Some(id)));
-                overlay_placeable(p, b, alloc)
-            })
+        placeables: with_prior(&s.placeables, base_placeables, |p| p.id)
+            .map(|(p, old)| overlay_placeable(p, old, alloc))
             .collect(),
-        creatures: s
-            .creatures
-            .iter()
-            .map(|c| {
-                let b =
-                    c.id.filter(|&id| id != 0)
-                        .and_then(|id| base_creatures.iter().find(|x| x.id == Some(id)));
-                overlay_creature(c, b, alloc, false)
-            })
+        creatures: with_prior(&s.creatures, base_creatures, |c| c.id)
+            .map(|(c, old)| overlay_creature(c, old, alloc, false))
             .collect(),
-        triggers: s
-            .triggers
-            .iter()
+        triggers: with_prior(&s.triggers, base_triggers, |t| t.id)
             .enumerate()
-            .map(|(idx, t)| {
-                let b =
-                    t.id.filter(|&id| id != 0)
-                        .and_then(|id| base_triggers.iter().find(|x| x.id == Some(id)))
-                        .or_else(|| base_triggers.get(idx).filter(|x| x.tag == t.tag));
+            .map(|(idx, (t, old))| {
+                let b = old.or_else(|| base_triggers.get(idx).filter(|x| x.tag == t.tag));
                 overlay_trigger(t, b, s.whole, alloc)
             })
             .collect(),
-        waypoints: s
-            .waypoints
-            .iter()
-            .map(|w| {
-                let b =
-                    w.id.filter(|&id| id != 0)
-                        .and_then(|id| base_waypoints.iter().find(|x| x.id == Some(id)));
-                overlay_waypoint(w, b)
-            })
+        waypoints: with_prior(&s.waypoints, base_waypoints, |w| w.id)
+            .map(|(w, old)| overlay_waypoint(w, old))
             .collect(),
         rooms_viewed: s.rooms_viewed.clone(),
         effects: overlay_effects(&s.effects, base.map_or(&[], |b| b.effects.as_slice())),
         vars: s.vars.clone(),
         aoe_objects,
         sound_objects,
-        stores: s
-            .stores
-            .iter()
+        stores: with_prior(&s.stores, base_stores, |st| st.id)
             .enumerate()
-            .map(|(idx, st)| {
-                let b = st
-                    .id
-                    .filter(|&id| id != 0)
-                    .and_then(|id| base_stores.iter().find(|x| x.id == Some(id)))
-                    .or_else(|| {
-                        base_stores
-                            .get(idx)
-                            .filter(|x| x.tag == st.tag && x.template == st.template)
-                    });
+            .map(|(idx, (st, old))| {
+                let b = old.or_else(|| {
+                    base_stores
+                        .get(idx)
+                        .filter(|x| x.tag == st.tag && x.template == st.template)
+                });
                 overlay_store(st, b, alloc)
             })
             .collect(),
@@ -782,65 +702,70 @@ fn overlay_area(s: &SavedArea, base: Option<&SavedArea>, alloc: &mut IdAlloc) ->
     }
 }
 
-fn visit_id(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, id: Option<u32>) {
-    if let Some(id) = id
-        && id != 0
-        && id != NO_OBJECT
-        && !seen.insert(id)
-        && !dups.contains(&id)
-    {
-        dups.push(id);
+/// Walk object definitions only. Leaders, owners, new-item lists and other
+/// references do not claim IDs. Allocation and duplicate detection must agree.
+fn visit_object_ids(save: &Save, mut visit: impl FnMut(u32)) {
+    fn items(list: &[SavedItem], visit: &mut impl FnMut(u32)) {
+        list.iter().filter_map(|i| i.id).for_each(visit);
     }
-}
-
-fn visit_item_ids(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, items: &[SavedItem]) {
-    for i in items {
-        visit_id(seen, dups, i.id);
+    fn creature(c: &SavedCreature, visit: &mut impl FnMut(u32)) {
+        if let Some(id) = c.id {
+            visit(id);
+        }
+        for list in [&c.equipment, &c.backpack, &c.plot_items].into_iter().flatten() {
+            items(list, visit);
+        }
     }
-}
-
-fn visit_creature_ids(seen: &mut HashSet<u32>, dups: &mut Vec<u32>, c: &SavedCreature) {
-    visit_id(seen, dups, c.id);
-    if let Some(eq) = &c.equipment {
-        visit_item_ids(seen, dups, eq);
+    visit(save.campaign.id);
+    for map in &save.campaign.world_map.maps {
+        if let Some(id) = map.id {
+            visit(id);
+        }
+        map.pins.iter().filter_map(|p| p.id).for_each(&mut visit);
     }
-    if let Some(bp) = &c.backpack {
-        visit_item_ids(seen, dups, bp);
+    if let Some(hero) = &save.hero {
+        creature(hero, &mut visit);
     }
-    if let Some(pi) = &c.plot_items {
-        visit_item_ids(seen, dups, pi);
+    if let Some(party) = &save.party {
+        visit(party.id);
+        for c in &party.pool {
+            creature(c, &mut visit);
+        }
+        for list in [&party.backpack, &party.plot_items].into_iter().flatten() {
+            items(list, &mut visit);
+        }
+    }
+    for a in &save.areas {
+        visit(a.id);
+        for c in &a.creatures {
+            creature(c, &mut visit);
+        }
+        for (id, held) in a
+            .placeables
+            .iter()
+            .map(|p| (p.id, &p.items))
+            .chain(a.stores.iter().map(|s| (s.id, &s.items)))
+        {
+            if let Some(id) = id {
+                visit(id);
+            }
+            items(held, &mut visit);
+        }
+        a.triggers.iter().filter_map(|t| t.id).for_each(&mut visit);
+        a.waypoints.iter().filter_map(|w| w.id).for_each(&mut visit);
+        a.sound_objects.iter().map(|s| s.id).for_each(&mut visit);
+        a.aoe_objects.iter().filter_map(|e| e.id).for_each(&mut visit);
     }
 }
 
 fn collect_duplicate_ids(save: &Save) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut dups = Vec::new();
-    if let Some(h) = &save.hero {
-        visit_creature_ids(&mut seen, &mut dups, h);
-    }
-    if let Some(p) = &save.party {
-        for c in &p.pool {
-            visit_creature_ids(&mut seen, &mut dups, c);
+    visit_object_ids(save, |id| {
+        if id != 0 && id != NO_OBJECT && !seen.insert(id) && !dups.contains(&id) {
+            dups.push(id);
         }
-        if let Some(bp) = &p.backpack {
-            visit_item_ids(&mut seen, &mut dups, bp);
-        }
-        if let Some(pi) = &p.plot_items {
-            visit_item_ids(&mut seen, &mut dups, pi);
-        }
-    }
-    for a in &save.areas {
-        for c in &a.creatures {
-            visit_creature_ids(&mut seen, &mut dups, c);
-        }
-        for p in &a.placeables {
-            visit_id(&mut seen, &mut dups, p.id);
-            visit_item_ids(&mut seen, &mut dups, &p.items);
-        }
-        for s in &a.stores {
-            visit_item_ids(&mut seen, &mut dups, &s.items);
-        }
-    }
+    });
     dups
 }
 
@@ -1063,6 +988,127 @@ mod tests {
 
     fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
         Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, 0, 0)
+    }
+
+    #[test]
+    fn item_overlay_keeps_live_order_and_the_first_old_match_at_any_size() {
+        let item = |id, cost| SavedItem {
+            id,
+            cost,
+            ..Default::default()
+        };
+        for count in [5, 300] {
+            let mut base: Vec<_> = (1..=count).map(|id| item(Some(id), Some(id as i32))).collect();
+            base.extend([item(Some(2), Some(-1)), item(Some(0), Some(-2)), item(None, Some(-3))]);
+            let mut live: Vec<_> = (2..=count).rev().map(|id| item(Some(id), None)).collect();
+            live.extend([
+                item(Some(0), None),
+                item(None, None),
+                item(Some(2), None),
+                item(Some(900), None),
+            ]);
+            let mut alloc = IdAlloc {
+                last_id: 900,
+                allocated: 0,
+            };
+            let actual = overlay_items(&live, &base, &mut alloc);
+            let mut expected: Vec<_> = base[1..count as usize].iter().rev().cloned().collect();
+            expected.extend([
+                item(Some(901), None),
+                item(None, None),
+                item(Some(2), Some(2)),
+                item(Some(900), None),
+            ]);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn fresh_items_cannot_take_the_module_or_party_id() {
+        for (module, party) in [(2, 3), (3, 2)] {
+            let mut save = make_save(
+                SavedCreature {
+                    id: Some(1),
+                    ..Default::default()
+                },
+                vec![],
+            );
+            save.campaign.id = module;
+            let group = save.party.as_mut().unwrap();
+            group.id = party;
+            group.backpack = Some(vec![SavedItem {
+                id: Some(0),
+                template: Some("new".into()),
+                ..Default::default()
+            }]);
+            let out = save.write_original(&blank()).unwrap();
+            let parsed = Save::parse(&out.bytes).unwrap();
+            assert_eq!(parsed.party.unwrap().backpack.unwrap()[0].id, Some(4));
+            assert!(out.duplicate_ids.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_new_item_skips_ids_in_an_unloaded_area_retained_from_the_base() {
+        let old = make_save(
+            SavedCreature {
+                id: Some(1),
+                ..Default::default()
+            },
+            vec![SavedArea {
+                tag: "away".into(),
+                id: 2,
+                ..Default::default()
+            }],
+        );
+        let bytes = old.write_original(&blank()).unwrap().bytes;
+        let mut partial = Save::parse(&bytes).unwrap();
+        partial.areas.clear();
+        partial.party.as_mut().unwrap().backpack = Some(vec![SavedItem {
+            id: Some(0),
+            template: Some("new".into()),
+            ..Default::default()
+        }]);
+        let out = partial.write_original(&bytes).unwrap();
+        assert!(out.duplicate_ids.is_empty());
+        let saved = Save::parse(&out.bytes).unwrap();
+        assert_eq!(saved.areas[0].id, 2);
+        assert_eq!(saved.party.unwrap().backpack.unwrap()[0].id, Some(3));
+        assert_eq!(saved.id_pools, [(OBJECT_GROUP, 3)]);
+    }
+
+    #[test]
+    fn report_collisions_with_map_pins_and_area_objects_but_not_references() {
+        let mut save = make_save(
+            SavedCreature {
+                id: Some(41),
+                ..Default::default()
+            },
+            vec![SavedArea {
+                id: 10,
+                tag: "area".into(),
+                triggers: vec![SavedTrigger {
+                    id: Some(10),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        );
+        let party = save.party.as_mut().unwrap();
+        party.id = 9;
+        party.leader = Some(41);
+        party.new_items.push(9);
+        assert_eq!(save.write_original(&blank()).unwrap().duplicate_ids, [10]);
+        save.campaign.world_map.maps.push(crate::save::SavedMap {
+            pins: vec![crate::save::SavedPin {
+                id: Some(41),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut ids = save.write_original(&blank()).unwrap().duplicate_ids;
+        ids.sort();
+        assert_eq!(ids, [10, 41]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::instruction::LineParser;
 use super::xml::XmlAttribute;
-use super::{Attribute, Effect, Filter, Options, Requirement, Resource, ResourceKind, Stage, atoi, event_named, same};
+use super::{Effect, Filter, Options, Requirement, Resource, ResourceKind, Stage, atoi, event_named, same};
 
 /// The builder, `FBEffectBuilderXML2` (0x004698E0): a stack of states and the objects being built.
 /// States: 0 the document, 1 in an Effect, 3 Resources, 4 a resource element, 5 implementation,
@@ -268,10 +268,7 @@ impl Builder {
             if resource.kind == ResourceKind::BackBuffer && same(attr.name, "index") {
                 resource.index = atoi(&value);
             }
-            resource.attributes.push(Attribute {
-                name: attr.name.to_owned(),
-                value,
-            });
+            resource.attributes.push((attr.name.to_owned(), value));
         }
         self.resource = Some(resource);
     }

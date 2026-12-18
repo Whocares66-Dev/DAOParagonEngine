@@ -36,7 +36,7 @@ pub(super) fn cool(w: &mut World, c: u32, ability: i32, tag: &str) {
 
 /// `CanUseAbility` of `ability` under `tag` for `caster`, with `rows`: the line left written, or the refusal.
 fn gate_with(w: &mut World, rows: &TableRows, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
-    rule_with(w, rows, |f| can_use_ability(&mut f.game, caster, ability, tag))
+    rule_with(w, rows, |f| can_use_ability(&mut f.game, caster, ability, Some(tag)))
 }
 
 /// [`gate_with`] with [`USE_ROWS`], the refusal cut to its line.
@@ -453,16 +453,11 @@ fn the_gate_carries_the_line_the_conditions_wrote() {
 #[test]
 fn proof_ability_gate_during_cast_clip() {
     use crate::game::carry_out::sub_actions::{Entry, SubAction};
-    use crate::game::cast::Impacts;
     use crate::game::cast::use_ability::{UseAbility, UseStep};
 
     let (mut w, c) = alone();
     using(&mut w, c, USE_SPELL, OBJECT_INVALID);
-    let phase = CastPhase::Cast {
-        impacts: Impacts::at([0.5]),
-        until: 1.0,
-        then: None,
-    };
+    let phase = CastPhase::Cast;
     let mut state = use_state(
         w.orders(c).unwrap().current.as_ref().unwrap().id,
         USE_SPELL,

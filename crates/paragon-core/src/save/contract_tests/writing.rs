@@ -78,7 +78,10 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
         GameMode::Loading,
         "nothing hands the game back before the finish"
     );
+    assert!(!crate::gui::may_autosave(&w));
     w.finish_save();
+    assert_eq!(w.interface().loading_kind, 1);
+    assert!(crate::gui::may_autosave(&w));
     assert_eq!(
         w.game_mode_controller().mode(),
         GameMode::Loading,
@@ -264,6 +267,8 @@ fn a_failed_save_unpauses_finishes_loading_records_outcome_and_alerts_the_player
         error: "permission denied".into(),
     };
     w.finish_save_with(outcome.clone());
+    assert_eq!(w.interface().loading_kind, 0);
+    assert!(crate::gui::may_autosave(&w));
 
     assert!(!w.paused(), "game unpaused after save failure");
     assert!(!w.save_marks().writing(), "writing mark cleared");

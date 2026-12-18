@@ -1,3 +1,4 @@
+use crate::game::effects::EffectList;
 use crate::math::Vec3;
 
 /// The appearance slot `CreateStageClone` empties in the clone's copy of the source's appearance: the `PUSH 0x5` at
@@ -38,7 +39,7 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
 /// - `worn` is what the source wears, each item's inventory slot given by `inventory_slot`. The item drawn in
 ///   appearance slot [`STAGE_CLONE_BARE_SLOT`] is taken off the copy (0x007663A9 to 0x007663C4), so the clone is
 ///   bare-headed with the hair its helmet hides; every other item stays, the weapons too.
-/// - `held` is the source's visual effects' rows where the source has a model, none where it has not (the tests at
+/// - `held` is the source's effect list where the source has a model, none where it has not (the tests at
 ///   0x007664B7 and 0x007664BB skip `CopyEquipmentToPaperCreature` 0x007B8950 unless both the source and the clone have
 ///   one; the clone's is made by the load above). The clone is given those `shown` marks for the paperdoll
 ///   ([`crate::game::effects::paperdoll::paperdoll_effect_rows`]; `appearance` is the clone's appearance type, the
@@ -59,21 +60,17 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
 /// host's clone is no object of the world and its look-at runs as a live owner's; and `CCObject::AddToScene` 0x00696F00
 /// with the stage's scene (the mode's +0x84, slot +0x104 at 0x0076649E), where the host draws it.
 pub fn create_stage_clone<T>(
-    worn: Vec<T>,
+    mut worn: Vec<T>,
     inventory_slot: impl Fn(&T) -> i32,
-    held: Option<&[i64]>,
+    held: Option<&EffectList>,
     shown: impl Fn(i64) -> bool,
     appearance: i32,
 ) -> StageClone<T> {
     use crate::animation::character::slot_of_inventory_slot;
+    worn.retain(|item| slot_of_inventory_slot(inventory_slot(item)) != STAGE_CLONE_BARE_SLOT);
     StageClone {
-        wears: worn
-            .into_iter()
-            .filter(|item| slot_of_inventory_slot(inventory_slot(item)) != STAGE_CLONE_BARE_SLOT)
-            .collect(),
-        effects: held.map_or_else(Vec::new, |held| {
-            crate::game::effects::paperdoll::paperdoll_effect_rows(held, shown, appearance)
-        }),
+        wears: worn,
+        effects: crate::game::effects::paperdoll::paperdoll_effect_rows(held, shown, appearance),
     }
 }
 

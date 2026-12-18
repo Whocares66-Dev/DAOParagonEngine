@@ -1,5 +1,4 @@
 use super::media::line_text;
-use super::sampling::keyed;
 use crate::conversation::cutscene::{Acted, kind_number};
 use paragon_core::conversation::cutscene::{self as rules, step};
 use paragon_core::math::Quat as CoreQuat;
@@ -17,13 +16,19 @@ fn actor_id(id: Option<u32>) -> i32 {
 
 /// A curve's keyed vertices as the step reads them.
 pub(super) fn plain_curve(curve: &Curve) -> Vec<rules::curve::Vertex> {
-    keyed(curve)
-        .map(|(time, value, transition, control1, control2)| rules::curve::Vertex {
-            time,
-            value,
-            transition,
-            control1,
-            control2,
+    curve
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(k, v)| {
+            let t = curve.transitions.get(k).copied().unwrap_or_default();
+            rules::curve::Vertex {
+                time: v.time,
+                value: v.value,
+                transition: t.kind,
+                control1: [t.control1.time, t.control1.value],
+                control2: [t.control2.time, t.control2.value],
+            }
         })
         .collect()
 }

@@ -10,36 +10,33 @@ use crate::world::game::Data;
 /// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6)
 /// of bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so
 /// an item with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
-pub fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    if !crate::game::combat::attack::deathblow_start::combat_humanoid(world, tables, creature) {
-        return false;
+/// Returns the base item for the range lookup. Strafing already has the mover's appearance.
+pub(crate) fn ranged_weapon(world: &World, tables: &dyn Data, creature: u32, appearance: Option<i32>) -> Option<i32> {
+    let (_, main) = slot_item(world, creature, SLOT_MAIN, -1)?;
+    // Check the type first to avoid fetching the owned CombatModelTree string for melee fighters.
+    if !matches!(bitm_base::type_(tables, main.base_item), 5 | 6) {
+        return None;
     }
-    // No item in the main hand: no ranged weapon (0x006A2AF6).
-    let Some((_, main)) = slot_item(world, creature, SLOT_MAIN, active_set(world, creature)) else {
-        return false;
-    };
-    // `HasRangedWeapon` 0x006A2AD0: 0x006A2B23 `CMP EAX, 0x6`, 0x006A2B2F `CMP EAX, 0x5`.
-    matches!(bitm_base::type_(tables, main.base_item), 5 | 6)
+    let look = appearance.unwrap_or_else(|| world.model_state(creature).map_or(0, |m| m.appearance));
+    crate::game::combat::attack::deathblow_start::combat_humanoid_look(tables, look).then_some(main.base_item)
+}
+
+pub fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
+    ranged_weapon(world, tables, creature, None).is_some()
 }
 
 /// The range of a creature's ranged attack as `Commands::AttackStart` (0x00742FD0) builds its approach: none where it
 /// has no ranged weapon (0x0074304B `HasRangedWeapon`, 0x00743057 the melee branch); else the main hand's bitm_base
-/// `Range` (0x0074307E with an item, `CRules::GetFloat` over the default), [`bitm_base::NO_RANGE`] where it has none or
-/// there is no item (the float at 0x00B07ECC, loaded at 0x0074305D), capped at 60 m (`ClampReach60` 0x0069F330).
+/// `Range` (0x0074307E), defaulting to [`bitm_base::NO_RANGE`] (the float at 0x00B07ECC, loaded at 0x0074305D),
+/// capped at 60 m (`ClampReach60` 0x0069F330).
 pub(crate) fn ranged_attack_range(world: &World, tables: &dyn Data, creature: u32) -> Option<f32> {
-    if !has_ranged_weapon(world, tables, creature) {
-        return None;
-    }
-    // No item: the default the read would have kept (0x0074305D).
-    let Some((_, main)) = slot_item(world, creature, SLOT_MAIN, active_set(world, creature)) else {
-        return Some(bitm_base::NO_RANGE.min(RANGED_CAP));
-    };
-    Some(bitm_base::range(tables, main.base_item).min(RANGED_CAP))
+    let base = ranged_weapon(world, tables, creature, None)?;
+    Some(bitm_base::range(tables, base).min(RANGED_CAP))
 }
 
 /// The bitm_base `Type` of the main hand's weapon of the active set (item +0x6E0): 5 staff, 6 bow or crossbow.
 pub(crate) fn main_hand_type(world: &World, tables: &dyn Data, creature: u32) -> Option<i32> {
-    let (_, main) = slot_item(world, creature, SLOT_MAIN, active_set(world, creature))?;
+    let (_, main) = slot_item(world, creature, SLOT_MAIN, -1)?;
     Some(bitm_base::type_(tables, main.base_item))
 }
 

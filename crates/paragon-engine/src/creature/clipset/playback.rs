@@ -189,6 +189,7 @@ impl ClipSet {
         restart: bool,
     ) -> &'p mut ActiveAnimation {
         if !restart && self.main == Some(node) && player.animation(node).is_some() {
+            self.shares.clear();
             return player.animation_mut(node).expect("checked above");
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
@@ -198,6 +199,7 @@ impl ClipSet {
         {
             self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
         }
+        self.shares.clear();
         self.releasing.retain(|&n| n != node);
         self.tweens
             .entry(node)
@@ -228,6 +230,40 @@ impl ClipSet {
         let active = player.start(node);
         active.set_weight(0.0);
         active
+    }
+
+    pub(crate) fn overlays(&self) -> &[(AnimationNodeIndex, i32)] {
+        &self.overlays
+    }
+
+    pub(crate) fn play_overlay(
+        &mut self,
+        player: &mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        row: i32,
+        blend: f32,
+    ) {
+        self.play_beside(player, node, Duration::from_secs_f32(1.0 / blend))
+            .set_repeat(RepeatAnimation::Never)
+            .set_speed(1.0);
+        self.overlays.retain(|&(n, _)| n != node);
+        self.overlays.push((node, row));
+    }
+
+    /// Done of a clip played beside the main one. Clear its weight immediately and stop its attached sounds.
+    pub fn finish_overlay(&mut self, player: &mut AnimationPlayer, node: AnimationNodeIndex) {
+        self.overlays.retain(|&(n, _)| n != node);
+        if self.main == Some(node) {
+            return;
+        }
+        if let Some(tween) = self.tweens.get_mut(&node) {
+            paragon_core::game::performing::fade_out_finished_animation(tween);
+        }
+        self.releasing.retain(|&n| n != node);
+        if player.animation(node).is_some() {
+            player.stop(node);
+            self.release_attachments(node);
+        }
     }
 
     /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal

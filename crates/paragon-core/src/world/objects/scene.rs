@@ -31,9 +31,6 @@ pub struct Scene {
     target: bool,
     /// The fade's alpha, 1 shown and 0 gone (`CCObject::UpdateFade` 0x00695A90).
     alpha: f32,
-    /// The seconds spent out of the scene in all: an animation's clock does not run there, so what a command waits on
-    /// the animation for is put back by this much (see [`Scene::away`]).
-    away: f64,
     /// Whether the object is on `ClientAIMaster`'s list (app+0xC4, +0x431 "registered", 0x0069A991): `SetVisible(true)`
     /// puts it there (`AddObject` 0x00649BE0, the one caller 0x0069A9A6), and the end of a hide's fade takes it off
     /// (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject`, also `SetVisible`'s immediate hide); nothing else
@@ -67,7 +64,6 @@ impl Default for Scene {
             shown: true,
             target: true,
             alpha: 1.0,
-            away: 0.0,
             listed: true,
             settled: Some(true),
             controller_drawn: true,
@@ -84,7 +80,6 @@ impl Scene {
             shown: false,
             target: false,
             alpha: 0.0,
-            away: 0.0,
             listed: false,
             settled: Some(false),
             controller_drawn: false,
@@ -136,15 +131,6 @@ impl Scene {
         self.target = shown;
         true
     }
-
-    /// The seconds this creature has spent out of the scene. An animation does not advance while its model is out of it
-    /// (its task is not in the scene manager's group), so the events of a clip begun before the creature left come that
-    /// much later, when it is back: the arrow of a shot half played is let go late, not lost (DAOLib dev/COMBAT.md; the
-    /// clip that follows a command's end replaces the old one, so a command that ends out of the scene never sees
-    /// them).
-    pub fn away(&self) -> f64 {
-        self.away
-    }
 }
 
 /// Whether an object's model is drawn: active (or hidden by a deactivation and still fading out) and in the scene.
@@ -166,9 +152,4 @@ pub fn in_scene(world: &World, o: u32) -> bool {
 /// client update (slot 0x160): the movement controller, tilt, look-at, cooldowns.
 pub fn client_listed(world: &World, o: u32) -> bool {
     world.model_state(o).is_some_and(|c| c.scene.listed())
-}
-
-/// The seconds an object has spent out of the scene (see [`Scene::away`]); 0 for none.
-pub fn away(world: &World, o: u32) -> f64 {
-    world.model_state(o).map_or(0.0, |c| c.scene.away())
 }

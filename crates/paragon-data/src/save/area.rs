@@ -6,8 +6,9 @@
 //! appearance and model are read here.
 
 use bevy_ecs::resource::Resource;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec3};
 use paragon_assets::Index;
+use paragon_core::math::Vec2;
 use paragon_formats::template::Template;
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
@@ -164,6 +165,11 @@ pub struct Trigger {
 }
 
 impl Trigger {
+    /// Area files and saves store corners relative to the trigger's position.
+    pub(super) fn placed_outline([x, y, _]: [f32; 3], geometry: &[[f32; 3]]) -> Vec<Vec2> {
+        geometry.iter().map(|p| Vec2::new(x + p[0], y + p[1])).collect()
+    }
+
     /// A music region's trigger as its load makes it: a save's states and delays (seconds, a field the save lacks 0:
     /// `CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0), else the file's (`ReadFields` 0x00799AD0, the delays in
     /// milliseconds).
@@ -340,11 +346,7 @@ impl Area {
                     sounds: t.sounds.clone(),
                     music: t.music,
                     saved_music: None,
-                    outline: t
-                        .outline
-                        .iter()
-                        .map(|p| Vec2::new(t.object.at[0] + p[0], t.object.at[1] + p[1]))
-                        .collect(),
+                    outline: Trigger::placed_outline(t.object.at, &t.outline),
                     geometry: t.outline.clone(),
                 })
                 .collect(),
@@ -562,7 +564,9 @@ mod tests {
         let door = area
             .placeables
             .iter()
-            .find(|p| p.template == "genip_door_tev_lrg_r" && p.at.truncate().distance(Vec2::new(-19.88, 6.2)) < 0.1)
+            .find(|p| {
+                p.template == "genip_door_tev_lrg_r" && p.at.truncate().distance(glam::Vec2::new(-19.88, 6.2)) < 0.1
+            })
             .expect("the Metal Door");
         let mut world = paragon_core::world::World::default();
         let p = world.add(

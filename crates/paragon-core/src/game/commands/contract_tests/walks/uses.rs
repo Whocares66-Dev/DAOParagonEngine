@@ -350,10 +350,7 @@ fn an_untimed_use_ignores_an_expired_countdown_from_an_earlier_approach() {
 /// The use's walk whose later run has movement disabled.
 fn movement_disabled_later() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = use_walking();
-    w.effects_mut(c).unwrap().push(EffectData {
-        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-        ..EffectData::default()
-    });
+    disable_movement(&mut w, c);
     step_on(&mut w, &mut host, c, now, &mut grid);
     assert!(use_walk(&w, c).is_none());
     ended(&mut w, c)
@@ -485,8 +482,7 @@ fn a_melee_approachs_later_run_in_reach_of_a_placeable_arrives_before_asking_its
 }
 
 /// When the melee approach's walk sets off, the body shall immediately be told the weapon state of the start's int 2 (1
-/// in combat, else 2), once. [ApproachMelee 0x007AA75D..0x007AA76E, 0x007AA7A5 (the band the spot's alone), 0x007AA684
-/// (movement disabled not asked at the first run); GetMovementMode 0x00745250 stored at 0x00745A1B]
+/// in combat, else 2), once. [ApproachMelee 0x007AA75D..0x007AA76E, GetMovementMode 0x00745250 stored at 0x00745A1B]
 #[test]
 fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
     for (case, combat, mode) in [("out of combat", false, 2), ("in combat", true, 1)] {
@@ -512,16 +508,31 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
             "{case}"
         );
     }
-    // The first run with movement disabled goes on to its walk.
-    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-    w.effects_mut(c).unwrap().push(EffectData {
-        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-        ..EffectData::default()
-    });
-    let mut host = spot_body();
-    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    assert!(w.orders(c).unwrap().current.is_some(), "the command goes on");
-    assert!(searching(&w, c).is_some() || use_walk(&w, c).is_some(), "its walk");
+}
+
+/// ApproachMelee returns success in reach (0x007AA74F). Otherwise its first MoveUpdate
+/// (0x007AA7CC) filters a continuing walk through FilterMoveResult (0x007A9894),
+/// where MoveBlockedByHoldPosition (0x007A2AE0) checks effect bit 1.
+#[test]
+fn a_rooted_user_can_use_an_object_in_reach_but_fails_a_walk_on_the_first_tick() {
+    for distance in [0.5, 3.0] {
+        let at = Vec3::X * distance;
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| use_of(t, 0.0));
+        disable_movement(&mut w, c);
+        let mut host = Bare {
+            spot: Some(at.xy()),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        if distance == 0.5 {
+            assert!(host.weapon_modes.is_empty());
+            assert!(events(&mut w).iter().any(|e| e.1 == EVENT_TYPE_USE));
+            assert!(w.finished(c));
+        } else {
+            assert_eq!(host.weapon_modes, [2]);
+            assert_eq!(completes(&mut w, c), [(USE_OBJECT, -8)]);
+        }
+    }
 }
 
 /// While the melee approach walks, it shall ask its spot again only once 1500 ms of updates have run out or its target
@@ -631,6 +642,40 @@ fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
     assert_eq!(ended(&mut w, c), [(USE_OBJECT, crate::game::swing::NO_SPACE)]);
 }
 
+/// MoveUpdate cancels the temporary waypoints before the first leg of the new search (0x007A92B2).
+/// A door barring that leg leaves no waypoint for ApproachMelee's retry to hold.
+#[test]
+fn a_barred_first_leg_does_not_restore_the_previous_use_spot() {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+
+    let mut grid = walled(Some((7, 0)));
+    let start = centre(&grid, 2, 5).extend(0.0);
+    let near = centre(&grid, 2, 6);
+    let far = centre(&grid, 2, 11);
+    let at = centre(&grid, 2, 8).extend(0.0);
+    let (mut w, c, door) = use_fixture(ObjectType::Creature, at, |t| use_of(t, 0.0));
+    w.placeable_mut(door).unwrap().base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        spot: Some(near),
+        retry_spot: Some(Some(near)),
+        ..Bare::default()
+    };
+    step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = Some(far);
+    step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&COVERING));
+    assert_eq!(host.controller.path, [near.extend(0.0); 2]);
+    assert_eq!(host.controller.next, 1);
+
+    step_with(&mut w, &mut host, c, 0.1, Some(&mut grid), Some(&COVERING));
+    assert_eq!(w.path_blocker(c), Some(door));
+    assert_eq!(host.spot_retries.borrow().last(), Some(&true));
+    assert!(host.controller.path.is_empty(), "{:?}", host.controller.path);
+    assert_eq!(host.controller.next, 0);
+}
+
 /// Sloth-door facing-plane crossing livelock (#603): when `ApproachMelee`'s barred retry (`skip_primary = true`)
 /// returns the exact same barred spot (`!use_spot_moved`), fall back to `skip_primary = false` (near side) so the
 /// hero recovers the reachable spot and opens the door.
@@ -643,13 +688,7 @@ fn a_barred_retry_repeating_the_same_spot_falls_back_to_near_side_and_opens_the_
     let (mut w, c, door) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
     w.placeable_mut(door).unwrap().base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
     // Undrawn creature so `step_undrawn` advances it along the recovered SW path into `UseObject`.
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.0,
-        0.0,
-    );
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0);
     crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
 
     let barred_ne = Vec2::new(2.0, 0.25);
@@ -1058,12 +1097,42 @@ fn audit_ai_melee_cast_checks_roots_after_departure() {
         let mut grid = open_ground();
         step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&NO_GROUND));
         assert!(completes(&mut w, c).is_empty(), "{kind}: walks");
-        w.effects_mut(c).unwrap().push(EffectData {
-            flags: 1,
-            ..Default::default()
-        });
+        disable_movement(&mut w, c);
         step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&NO_GROUND));
         assert_eq!(completes(&mut w, c), [(kind, TURN_DISABLED)], "{kind}");
+    }
+}
+
+/// ApproachRanged returns -7 directly (0x007AA28F). AttackEnd and UseAbilityEnd reach EndShared's
+/// RequestStop (0x00746A1D) with the route intact. MoveToObjectEnd drops it first (0x00746DED).
+#[test]
+fn losing_a_ranged_target_leaves_the_stop_to_the_command_end() {
+    for kind in [USE_ABILITY, ATTACK, MOVE_TO_OBJECT] {
+        let (mut w, area, c) = live();
+        let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_health(&mut w, foe, 10.0);
+        approaching(&mut w, c, kind, foe, shot_walk(foe, 2.0));
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+        assert_eq!(host.controller.motion, Motion::Moving);
+        let path = host.controller.path.clone();
+        assert!(!path.is_empty());
+
+        set_health(&mut w, foe, 0.0);
+        step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&COVERING));
+        assert_eq!(completes(&mut w, c), [(kind, TARGET_DESTROYED)]);
+        // Bare leaves the command end for the host to deliver.
+        for end in w.take_command_ends(c) {
+            crate::game::end_shared::end_controller(&mut host.controller, end.drop_walk, end.turn_end);
+        }
+        if kind == MOVE_TO_OBJECT {
+            assert_eq!(host.controller.motion, Motion::Idle);
+            assert!(host.controller.path.is_empty());
+        } else {
+            assert_eq!(host.controller.motion, Motion::Stopping);
+            assert_eq!(host.controller.path, path);
+        }
     }
 }
 

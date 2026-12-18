@@ -3,7 +3,7 @@
 use super::super::blueprint::{Attachment, Emitter, NodeKind, ShapeKind};
 use super::super::tag;
 use super::super::test_frames::state_before;
-use super::{Lcg, Live, WorldShape, attachment_shapes};
+use super::{EmitterSim, Lcg, Live, WorldShape};
 use paragon_math::math::Vec3;
 
 /// A sphere at `x` of volume 1.
@@ -27,10 +27,6 @@ fn attached(kind: u32) -> Emitter {
         }),
         ..Default::default()
     }
-}
-
-fn places(shapes: Option<Vec<WorldShape>>) -> Option<Vec<f32>> {
-    shapes.map(|s| s.iter().map(|w| w.a.x).collect())
 }
 
 /// CreateStandardEmitter (0x005609E0) checks the mesh before the link. CreatePhysicsEmitter
@@ -94,16 +90,32 @@ fn attachment_selects_the_shape_source() {
     let owner = [world_sphere(1.0)];
     let followed = [world_sphere(2.0), world_sphere(3.0)];
     for (kind, crust, actor, expected) in [
-        (4, None, &followed[..], Some(vec![2.0, 3.0])),
-        (1, None, &followed[..1], Some(vec![1.0])),
-        (4, Some(vec![world_sphere(5.0)]), &[], Some(vec![5.0])),
-        (4, Some(vec![world_sphere(5.0)]), &followed[..], Some(vec![5.0])),
-        (4, None, &[], None),
+        (4, None, &followed[..], vec![2.0, 3.0]),
+        (1, None, &followed[..1], vec![1.0]),
+        (4, Some(vec![world_sphere(5.0)]), &[], vec![5.0]),
+        (4, Some(vec![world_sphere(5.0)]), &followed[..], vec![5.0]),
+        (4, Some(vec![]), &followed[..], vec![]),
+        (4, None, &[], vec![7.0]),
     ] {
-        assert_eq!(
-            places(attachment_shapes(&attached(kind), &owner, || crust, actor)),
-            expected
-        );
+        let emitter = attached(kind);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.bind_shapes([world_sphere(7.0)]);
+        sim.bind_attachment_shapes(&emitter, &owner, crust, actor);
+        assert_eq!(sim.shapes.iter().map(|s| s.a.x).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn moving_an_attachment_preserves_birth_carry() {
+    let emitter = attached(4);
+    let mut sim = EmitterSim::bare(&emitter);
+    sim.bind_shapes([world_sphere(1.0), world_sphere(2.0)]);
+    sim.shares[0] = 0.5;
+    for offset in 0..16 {
+        let bone = (0..2).map(|i| world_sphere((i + offset) as f32));
+        sim.bind_attachment_shapes(&emitter, &[], Some(bone), &[]);
+        assert_eq!(sim.shapes[1].a.x, (offset + 1) as f32);
+        assert_eq!(sim.shares, [0.5, 0.0]);
     }
 }
 

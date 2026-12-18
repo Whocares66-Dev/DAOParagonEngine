@@ -12,8 +12,7 @@ use crate::world::game::Data;
 /// Trackable, a darkspawn (race 7, 0x006B8805) with Sense Darkspawn (flag 0x20, 0x006B880F). The level is that of every
 /// creature, not a party member's alone: `AIUpdate` (0x006BD4D0) refreshes the interface's copy of every combatant
 /// creature it updates ([`crate::game::creature_update::client_update`]), and one it never updated shows 0.
-pub(super) fn tracked(world: &World, s: &Survival, o: u32) -> bool {
-    let Some(x) = world.creature(o) else { return false };
+pub(super) fn tracked(x: &crate::game::combat::CreatureData, s: &Survival) -> bool {
     let trackable = x.concealment.trackable != 0;
     let level = x.shown_level as i32;
     trackable && (level <= s.detect || (s.darkspawn && x.identity.race == RACE_DARKSPAWN))

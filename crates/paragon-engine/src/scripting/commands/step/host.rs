@@ -1,26 +1,22 @@
 //! Answer the command rules with the creature’s body and the level scene.
 
 mod carrier;
-use super::StepClips;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::animation::graph::AnimationNodeIndex;
-use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost};
-use paragon_core::game::commands::CommandData;
+use paragon_core::game::data_arrays::DataArrays;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as RulesWorld;
 
-/// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
-/// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the
-/// drawing, and asks the level's searches and rays.
+/// The creature's command step reads its body, the install's files and the level's physics scene through this host.
 pub(super) struct CommandBody<'a> {
     pub(super) holder: Entity,
     pub(super) carrying: Carrying,
@@ -38,8 +34,6 @@ pub(super) struct CommandBody<'a> {
     pub(super) lines: &'a mut Vec<String>,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     pub(super) log: bool,
-    pub(super) clips: &'a mut SystemState<StepClips<'static, 'static>>,
-    pub(super) figure: Option<(&'a AnimationGraphHandle, &'a crate::world::level::ClipRest)>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     pub(super) blow_target: Option<TargetFigure>,
 }
@@ -198,8 +192,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32, now: f32) {
-        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode, now);
+    fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32) {
+        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode);
     }
 
     fn let_clip_run_out(&mut self, world: &mut RulesWorld, row: Option<i32>) {
@@ -220,82 +214,26 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn fetch_clips(&mut self, world: &mut RulesWorld, row: i32) {
-        /// The most rows of a chain made ready: a clip and what it hands on to, as far as the effects' `load_chain`
-        /// walks.
-        const CHAIN_ROWS: usize = 6;
-        let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {
-            return;
-        };
-        let Ok(StepClips {
-            mut graphs,
-            clips,
-            mut performers,
-        }) = self.clips.get_mut(world.ecs_mut())
-        else {
-            return;
-        };
-        let Ok(mut performer) = performers.get_mut(self.entity) else {
-            return;
-        };
-        let crate::audio::creature_sound::NamedClips {
-            mut assets,
-            mut names,
-            mut cache,
-        } = clips;
-        let mut make = |file: &str, clip: &paragon_assets::Clip| {
-            crate::creature::anim::figure_clip_in(
-                &mut assets,
-                &mut names,
-                &mut cache,
-                self.install,
-                file,
-                clip,
-                &rest.0,
-                rest.1,
-                crate::creature::anim::Marks::Raised,
-            )
-        };
-        let data = InstallData::new(self.install, None);
-        let mut at = row;
-        for _ in 0..CHAIN_ROWS {
-            crate::scripting::performer::clips::load_row_with(
-                self.install,
-                &mut graphs,
-                &mut make,
-                graph,
-                *tree,
-                &mut performer,
-                at,
-            );
-            at = paragon_core::game::performing::row_transition(&data, at);
-            if at <= 0 {
-                break;
-            }
-        }
+    fn apply_cast_trees(&mut self, world: &mut RulesWorld) {
+        world
+            .ecs_mut()
+            .run_system_cached_with(crate::scripting::performer::mode_trees::apply_cast_trees, self.entity)
+            .expect("the command's drawing can apply its animation trees");
     }
 
-    fn deathblow_figures(&self, world: &RulesWorld, target: u32) -> carry_out::DeathblowFigures {
+    fn deathblow_figures(&self, target: u32) -> carry_out::DeathblowFigures {
         let seen = self.blow_target.filter(|figure| figure.object == target);
         carry_out::DeathblowFigures {
             // The gore option taken as on (the game's default; its byte, 0x00838210, is not identified).
             gore: true,
-            built_wield: self.performer(world).map_or(0, |performer| performer.wield),
             attacker_look: self.clip_tree.map(|tree| tree.appearance),
             target_look: seen.and_then(|figure| figure.look),
             target_playing: seen.map(|figure| figure.playing),
         }
     }
 
-    fn random(&mut self, world: &mut RulesWorld) -> u32 {
-        world
-            .ecs_mut()
-            .get_mut::<Performer>(self.entity)
-            .map_or(0, |mut performer| performer.random())
-    }
-
-    fn sheathing(&mut self, world: &mut RulesWorld, object: u32, command: &CommandData, now: f32) -> Option<f32> {
-        self.sheathe(world, object, command, now)
+    fn sheathing(&mut self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
+        self.sheathe(world, object, request)
     }
 
     fn end_commands(&mut self, world: &mut RulesWorld, object: u32) {
@@ -356,7 +294,6 @@ mod tests {
         install: &'a paragon_assets::Index,
         performer: Performer,
         lines: &'a mut Vec<String>,
-        clips: &'a mut SystemState<StepClips<'static, 'static>>,
     ) -> CommandBody<'a> {
         CommandBody {
             holder: world.entity_of(world.hero()).unwrap(),
@@ -365,7 +302,6 @@ mod tests {
             at: default(),
             clip_tree: None,
             install,
-            clips,
             lines,
             carrying: default(),
             carrying_changed: false,
@@ -373,7 +309,6 @@ mod tests {
             talks: None,
             ground: None,
             log: false,
-            figure: None,
             blow_target: None,
         }
     }
@@ -389,9 +324,8 @@ mod tests {
         trees.add("c_highdraga_exp");
         performer.clips.follow(&trees, |_, _| None);
         assert!(!performer.clips.contains_key(&288));
-        let mut clips = SystemState::new(world.ecs_mut());
         let mut lines = Vec::new();
-        let host = body(&mut world, &install, performer, &mut lines, &mut clips);
+        let host = body(&mut world, &install, performer, &mut lines);
         let flight = carry_out::fly(
             0.5,
             90.0,
@@ -426,9 +360,8 @@ mod tests {
         world.model_state_mut(object).unwrap().appearance = -1;
         let node = AnimationNodeIndex::new(1);
         let performer = Performer::new(AnimationNodeIndex::new(0), [(74, (node, 2.267))].into_iter().collect());
-        let mut clips = SystemState::new(world.ecs_mut());
         let mut lines = Vec::new();
-        let mut host = body(&mut world, &install, performer, &mut lines, &mut clips);
+        let mut host = body(&mut world, &install, performer, &mut lines);
         host.walker.speed = 3.0;
         host.walker.anim.on_anim_event(
             paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,

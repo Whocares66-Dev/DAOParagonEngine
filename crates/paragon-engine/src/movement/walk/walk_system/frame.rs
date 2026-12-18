@@ -148,13 +148,6 @@ impl WalkEntry {
     }
 }
 
-#[derive(Clone, Copy)]
-enum AimTarget {
-    None,
-    Fixed(CoreVec3),
-    Rings,
-}
-
 /// Pre-step snapshot read from the rules world before mutating a walker's components.
 struct WalkSnapshot {
     at: Transform,
@@ -165,7 +158,6 @@ struct WalkSnapshot {
     pace: f32,
     ground_normal: Option<[f32; 3]>,
     root: RecordView,
-    aim_target: AimTarget,
     prev_move_dir: Option<CoreVec2>,
 }
 
@@ -198,7 +190,6 @@ pub(in crate::movement::walk) fn walk(
     mut writers: WalkWriters,
     mut commands: Commands,
     mut entries: Local<Vec<WalkEntry>>,
-    mut aim_rings: Local<Vec<(CoreVec3, f32)>>,
     mut obstacles: Local<Vec<(CoreVec3, placement::Controller)>>,
 ) {
     let (Some(objects), Some(clock), Some(time)) = (
@@ -321,42 +312,27 @@ pub(in crate::movement::walk) fn walk(
                 .creature
                 .and_then(|e| writers.creatures.get(e).ok())
                 .unwrap_or((None, None));
-            // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the
-            // follow's catch-up and the movement rate effects. A walker with no script object has neither: its
-            // appearance's table speed.
-            let column = walker_ro.speed_column(in_combat);
-            let pace = match entry.object {
-                Some(o) => {
-                    let offset = party.and_then(|p| p.catch_up.get(&o).copied()).unwrap_or(0.0);
-                    speed_of(tables, column, model, creature, offset)
-                }
-                None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
-                    column.table_speed(tables, p.appearance_row)
-                }),
-            };
-            // A standing turn can begin after this snapshot. Leave an unsampled normal
-            // absent so placement probes the surface if the controller does step.
-            let ground_normal = if walker_ro.is_walking() || walker_ro.motion == Motion::Moving {
-                ground
+            // Only StepPosition and FollowPath ask for speed (0x00A64545, 0x00A64558).
+            // A standing turn can begin later. Placement probes the surface then if needed.
+            let (pace, ground_normal) = if let Some(column) = walker_ro.speed_column(in_combat) {
+                let pace = match entry.object {
+                    Some(_) => speed_of(tables, column, model, creature),
+                    None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
+                        column.table_speed(tables, p.appearance_row)
+                    }),
+                };
+                let normal = ground
                     .and_then(|g| g.ground_height(at.translation.to_array()))
-                    .map(|hit| hit.normal)
+                    .map(|hit| hit.normal);
+                (pace, normal)
             } else {
-                None
+                (0.0, None)
             };
             // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
             // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
             let root = creature.map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
             let has_facing_asked = creature.is_some_and(|c| c.facing_asked.is_some());
             let prev_move_dir = move_dir.map(|d| d.0);
-            let aim_target = resolve_aim_target(
-                objects,
-                &readers.parts,
-                &writers.places,
-                &writers.creatures,
-                walker_ro.move_target,
-                at.translation.core(),
-                &mut aim_rings,
-            );
             WalkSnapshot {
                 at,
                 began_facing,
@@ -366,7 +342,6 @@ pub(in crate::movement::walk) fn walk(
                 pace,
                 ground_normal,
                 root,
-                aim_target,
                 prev_move_dir,
             }
         };
@@ -402,6 +377,27 @@ pub(in crate::movement::walk) fn walk(
                 .and_then(|e| writers.creatures.get(e).ok())
                 .and_then(|(c, _)| c)
                 .map(|c| &c.root_motion);
+            // The controller can ask for a strike point after moving. Borrow the target's
+            // components until the step ends so core can choose the ring from that position.
+            let move_target = walker.move_target;
+            let target = move_target.and_then(|id| {
+                let entity = objects.entity(id)?;
+                let (object, model, ..) = readers.parts.get(entity).ok()?;
+                let place = writers.places.get(entity).ok();
+                let creature = writers.creatures.get(entity).ok().and_then(|(c, _)| c);
+                Some((object, place, model, creature))
+            });
+            let aim = |from| {
+                move_target?;
+                let point = match target {
+                    Some((object, Some(place), model, creature)) => {
+                        paragon_core::game::combat::melee_ring::strike_point_of(object, place, model, creature, from)
+                    }
+                    Some(_) => from,
+                    None => paragon_core::ai::strafe::MOVE_TARGET_POINT,
+                };
+                Some(paragon_core::ai::strafe::direction_to_target(from, point))
+            };
             let (updated, next) = run_controller_update(
                 &mut commands,
                 motions,
@@ -411,7 +407,7 @@ pub(in crate::movement::walk) fn walk(
                     performer,
                     tree,
                     snapshot: &snapshot,
-                    aim_rings: &aim_rings,
+                    aim: &aim,
                     record,
                 },
                 WalkerBody {
@@ -706,49 +702,13 @@ impl<'a> WalkControllerView<'a, '_, '_> {
     }
 }
 
-/// Snapshot a move target's strike-point geometry so the controller can query `aim(from)` at any position while
-/// mutating walker and animation queries.
-fn resolve_aim_target(
-    objects: &Objects,
-    parts: &Query<WalkParts>,
-    places: &Query<&mut Place>,
-    creatures: &Query<CreatureMut>,
-    move_target: Option<u32>,
-    from: CoreVec3,
-    rings: &mut Vec<(CoreVec3, f32)>,
-) -> AimTarget {
-    rings.clear();
-    let Some(target) = move_target else {
-        return AimTarget::None;
-    };
-    let Some(entity) = objects.entity(target) else {
-        return AimTarget::Fixed(paragon_core::ai::strafe::MOVE_TARGET_POINT);
-    };
-    let Ok((object, model, ..)) = parts.get(entity) else {
-        return AimTarget::Fixed(paragon_core::ai::strafe::MOVE_TARGET_POINT);
-    };
-    let creature = creatures.get(entity).ok().and_then(|(c, _)| c);
-    if object.kind == ObjectType::Creature
-        && let Some(melee) = creature.map(|c| &c.melee_rings).filter(|r| r.built())
-    {
-        rings.extend(melee.usable_centres());
-        if rings.len() > 1 {
-            return AimTarget::Rings;
-        }
-    }
-    let point = places.get(entity).ok().map_or(from, |place| {
-        paragon_core::game::combat::melee_ring::strike_point_of(object, place, model, creature, from)
-    });
-    AimTarget::Fixed(point)
-}
-
 struct ControllerContext<'a> {
     install: Option<&'a Install>,
     entity: Entity,
     performer: Option<&'a crate::scripting::performer::Performer>,
     tree: Option<&'a ClipTree>,
     snapshot: &'a WalkSnapshot,
-    aim_rings: &'a [(CoreVec3, f32)],
+    aim: &'a dyn Fn(CoreVec3) -> Option<CoreVec3>,
     record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
 }
 
@@ -773,7 +733,7 @@ fn run_controller_update(
         performer,
         tree,
         snapshot,
-        aim_rings,
+        aim,
         record,
     } = ctx;
     let WalkerBody {
@@ -821,18 +781,6 @@ fn run_controller_update(
         in_combat,
         run: controller.running && run.is_some(),
     };
-    let aim = |from: CoreVec3| match snapshot.aim_target {
-        AimTarget::None => None,
-        AimTarget::Fixed(point) => Some(paragon_core::ai::strafe::direction_to_target(from, point)),
-        AimTarget::Rings => {
-            let point = aim_rings
-                .iter()
-                .map(|&(centre, radius)| (from.distance(centre) - radius, centre))
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, centre)| centre)?;
-            Some(paragon_core::ai::strafe::direction_to_target(from, point))
-        }
-    };
     let mut step = Frame {
         ms,
         position: snapshot.at.translation.core(),
@@ -841,7 +789,7 @@ fn run_controller_update(
         pace: snapshot.pace,
         in_combat,
         drawn: snapshot.drawn,
-        aim: &aim,
+        aim,
     };
     let updated = controller.update(&mut step, Some(&mut animation));
     (updated, step.position.xy().glam())

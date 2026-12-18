@@ -280,16 +280,10 @@ pub fn reset_cast_record(world: &mut World, creature: u32) {
     }
 }
 
-/// An effect shown by ExecuteEffect's sub-action 51 (0x007AAC10, its call at 0x007AB171, when a new top effect with an
-/// animation begins to show on a creature): `CCCreature::FillCastRecordFromEffect` 0x006A3B90 writes the record's
-/// ability (+0) from the effect's ability (+0x44) and its target (+4) from the effect's object 1, the partner; an
-/// effect with no ability writes nothing. The counter is left as it is.
-pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32) {
-    if ability == 0 {
-        return;
-    }
-    if let Some(o) = world.creature_mut(creature) {
-        let record = &mut o.cast;
+/// `CCCreature::FillCastRecordFromEffect` (0x006A3B90). ExecuteEffect calls this at 0x007AB171
+/// when the top effect starts playing. Only the ability and partner change. The hit counter continues.
+pub fn effect_shown(record: &mut CastRecord, ability: i32, partner: u32) {
+    if ability != 0 {
         record.ability = ability;
         record.target = partner;
     }
@@ -323,7 +317,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     if item_ability {
         can_use::release_for_use(world, creature, record.item);
     }
-    let not_left = (!event_text.is_empty()).then(|| i32::from(!event_text.starts_with("Left")));
+    let not_left = crate::scripting::event_types::ability_cast_impact::not_left(event_text);
     let item = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::animation(
         cast_event_payload(creature, &record, item),

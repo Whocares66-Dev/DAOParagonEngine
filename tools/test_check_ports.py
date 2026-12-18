@@ -22,6 +22,14 @@ class Claims(unittest.TestCase):
                 src = f"/// {doc}\npub fn {rust}() {{}}\n"
                 self.assertEqual(cp.claims_in(src, "a.rs"), [(address, exe, rust, "a.rs:2")])
 
+    def test_one_shared_implementation_owns_both_opening_claims(self):
+        src = ("/// `SecondsToDays` (0x00A35D80) and `SecondsToDayMilliseconds` (0x00A35CF0). "
+               "Called by `DelayEvent` (0x00657F30).\nfn event_delay() {}")
+        self.assertEqual(cp.claims_in(src, "a.rs"), [
+            (0x00A35D80, "SecondsToDays", "event_delay", "a.rs:2"),
+            (0x00A35CF0, "SecondsToDayMilliseconds", "event_delay", "a.rs:2"),
+        ])
+
     def test_parts_citations_and_tests_are_not_ports(self):
         for src in [
             "/// Part of `CCObject::Play` (0x0069B3D0): the body's half.\nfn half() {}",

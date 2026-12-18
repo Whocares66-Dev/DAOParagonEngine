@@ -75,7 +75,6 @@ fn test_host<'a>(cut: &'a Cutscene, random: &'a std::cell::Cell<paragon_core::ra
         heights: &[],
         order: &[],
         ground: None,
-        gad: Default::default(),
         overlays: &[],
         random,
     }

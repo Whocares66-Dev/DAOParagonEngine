@@ -150,6 +150,53 @@ fn a_moves_walk_whose_owner_is_in_its_band_arrives_without_a_walk() {
     }
 }
 
+/// FilterMoveResult (0x007A3190) changes a continuing move to -8, leaving arrivals alone.
+#[test]
+fn rooted_moves_only_fail_if_the_creature_needs_to_walk() {
+    for x in [0.0, 3.0] {
+        let (w, c, _) = following(Vec3::X * (x + 1.0));
+        for (kind, (mut w, c)) in [
+            (MOVE_TO_OBJECT, (w, c)),
+            (MOVE_TO_LOCATION, mover(move_order(Vec3::X * x, &[]))),
+            (MOVE_TO_POINTS, mover(through_xs(&[x]))),
+        ] {
+            disable_movement(&mut w, c);
+            step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+            if x == 0.0 {
+                assert_eq!(ends_by_next(&mut w, c), [(kind, SUCCESSFUL)]);
+            } else {
+                assert_eq!(completes(&mut w, c), [(kind, -8)]);
+            }
+        }
+    }
+}
+
+/// A move whose first path request needs another update to route around the wall.
+fn move_around_wall() -> (World, u32, Bare, WalkGrid, Vec3) {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+    let grid = walled(Some((8, 20)));
+    let start = centre(&grid, 2, 1).extend(0.0);
+    let goal = centre(&grid, 2, 23).extend(0.0);
+    let (mut w, c) = mover(move_order(goal, &[0.5]));
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    w.move_place(c, Some(start), None);
+    let host = Bare {
+        here: start,
+        ..Default::default()
+    };
+    (w, c, host, grid, goal)
+}
+
+/// RequestPath result 4 goes straight to the same filter (0x007A947B to 0x007A988F).
+#[test]
+fn a_rooted_move_fails_while_the_route_around_a_wall_is_still_pending() {
+    let (mut w, c, mut host, mut grid, _) = move_around_wall();
+    disable_movement(&mut w, c);
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(host.controller.search.is_some());
+    assert_eq!(completes(&mut w, c), [(MOVE_TO_LOCATION, -8)]);
+}
+
 /// If a move's walk first runs with its owner outside its band and no walk grid, then the walk shall end its command
 /// with a result other than success. [MoveToLocation 0x007A9B66, WithinBand 0x007A3090, MoveUpdate 0x007A9130]
 #[test]
@@ -228,7 +275,7 @@ fn a_moves_walk_goes_to_its_place_on_the_ground_brought_float_1_toward_its_owner
         }
     }
     let walk = front_walk(&w, c).expect("the walk");
-    assert_eq!(walk.asked, Some(Vec3::new(4.0, 0.0, 2.0)), "the place on the ground");
+    assert_eq!(walk.goal, Some(Vec3::new(3.5, 0.0, 2.0)), "the approach on the ground");
     let band = walk.band.expect("the walk's band");
     assert_eq!(band.goal, Vec2::new(3.5, 0.0), "brought float 1 toward the owner");
     assert!((band.float2 - 1.5).abs() < 1e-6, "float 0 - float 1: {}", band.float2);
@@ -375,6 +422,24 @@ fn a_walker_not_drawn_is_carried_to_its_place_by_its_moves_own_runs() {
     assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
 }
 
+/// An undrawn creature's MoveUpdate owns its controller when it sets the new position.
+#[test]
+fn an_undrawn_walk_uses_the_live_motion_for_each_new_footprint() {
+    let (mut s, c) = walker(false);
+    send(&mut s, c, GOAL);
+    for _ in 0..MOST_FRAMES {
+        s.frame(FRAME_MS);
+        let at = s.w.place(c).unwrap().position;
+        if away(&s, c, START) > 1.0 {
+            let stamp = s.w.walk_grid_of(c).unwrap().creature_stamp(c).unwrap();
+            assert_eq!(stamp.position, at.xy());
+            assert!(stamp.soft, "the walker is still in motion");
+            return;
+        }
+    }
+    panic!("walker never moved");
+}
+
 /// Whenever a walker is drawn, its move's runs shall never move it: its controller's update in the client pass does,
 /// which a body with no movement clips has none of. [MoveUpdate 0x007A94EC (the controller's drawn byte)]
 #[test]
@@ -460,6 +525,32 @@ fn a_walk_that_arrives_ends_with_success_at_the_next_step() {
         s.frame(FRAME_MS);
         assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_LOCATION), "{case}");
         assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)], "{case}");
+    }
+}
+
+/// MoveUpdate calls StopMovement (0x007A9776) before the next creature's command step.
+#[test]
+fn arriving_blocks_the_next_walk_before_frame_sync() {
+    for drawn in [true, false] {
+        let (mut s, c) = walker(drawn);
+        let from = GOAL.xy() - Vec2::Y * 2.0;
+        let to = GOAL.xy() + Vec2::Y * 2.0;
+        let crosses = |grid: &WalkGrid| grid.direct(from, to, crate::ai::pathfinding::Mover::default());
+        assert!(crosses(s.w.walk_grid_of(c).unwrap()));
+        send(&mut s, c, GOAL);
+        until_finished(&mut s, c);
+        let grid = s.w.walk_grid_of(c).unwrap();
+        assert!(
+            !crosses(grid),
+            "a later path crosses the stopped creature, drawn={drawn}"
+        );
+        let stamp = grid.creature_stamp(c).unwrap();
+        assert_eq!(stamp.position, s.w.place(c).unwrap().position.xy());
+        assert!(!stamp.soft);
+        assert!(
+            !s.bodies[&c].controller.obstacle_due,
+            "no second placement at frame sync"
+        );
     }
 }
 
@@ -1049,7 +1140,6 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
             c,
             false,
             0.0,
-            0.0,
         );
         crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
         assert!(
@@ -1080,6 +1170,42 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
             host.controller.target_speed
         );
     }
+}
+
+/// RequestPath moves a blocked goal toward the walker before IsLongPath reads it
+/// (0x0073ED5C, 0x007A93B7, 0x00A62E50). The arrival band still uses the requested point.
+#[test]
+fn a_retarget_uses_the_repaired_goal_for_gait() {
+    let mut grid = open_ground();
+    let start = Vec3::new(0.45, 0.25, 0.0);
+    let first = grid.centre(10, 13);
+    let blocked = Vec3::new(2.55, 0.25, 0.0);
+    grid.set_kind(10, 15, 8);
+    let (mut w, c) = mover(move_order(first, &[]));
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        ..Bare::default()
+    };
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    crate::game::party::follow::issue_move(
+        &mut crate::game::Game::bare(&mut w),
+        c,
+        place(blocked, 0.0),
+        true,
+        true,
+        0,
+    );
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    let goal = host.controller.search.as_ref().unwrap().goal();
+    assert_eq!(front_walk(&w, c).unwrap().band.unwrap().goal, blocked.xy());
+    assert_eq!(host.controller.path.as_slice(), &[start, first, goal]);
+    assert!(
+        start.distance(blocked) > 2.0 && start.distance(goal) <= 2.0,
+        "{start:?} -> {goal:?}"
+    );
+    assert_eq!(host.controller.motion, Motion::Moving);
+    assert!(!host.controller.running, "the repaired path is short enough to walk");
 }
 
 #[test]
@@ -1168,6 +1294,44 @@ fn through_xs(places: &[f32]) -> CommandData {
     command
 }
 
+/// A save clears flag 0, so the first run after loading searches again about the adjusted places in sub-action 52.
+/// The command keeps the original places. [SubAction::Write 0x00743D2E, MoveToMultiLocations 0x007A9CF3-0x007A9D32]
+#[test]
+fn a_loaded_multi_move_replans_from_its_saved_waypoints() {
+    use crate::ai::multi_move::PLACES_FIRST_VECTOR;
+
+    let (mut before, c) = mover(through_xs(&[3.0, 3.5]));
+    // Both places snap to the same free spot between them.
+    let adjusted = Vec3::new(3.25, 0.25, 0.0);
+    let mut host = Bare {
+        landing: Some(adjusted),
+        ..Bare::default()
+    };
+    step_on(&mut before, &mut host, c, 0.0, &mut open_ground());
+    let (queue, current, steps) = before.saved_commands(c, &|_, _| None);
+    let original = &current.as_ref().unwrap().data.vectors()[PLACES_FIRST_VECTOR..];
+    let saved = &steps.as_ref().unwrap()[0];
+    assert_eq!(saved.kind, SUBACTION_MOVE_POINTS);
+    assert_eq!(&saved.data.vectors()[PLACES_FIRST_VECTOR..], &[adjusted; 2]);
+    assert_ne!(original, &[adjusted; 2]);
+    assert_eq!(&saved.data.ints()[5..=6], &[0, 1]);
+
+    let (mut after, _, d) = live();
+    after.load_commands(d, current.as_ref(), &queue, steps);
+    let walk = &points_walk(&after, d).unwrap().points.walk;
+    assert!(!walk.begun);
+    assert_eq!(walk.places, [adjusted; 2]);
+    assert_eq!((walk.current, walk.ahead), (0, 1));
+
+    // With no further adjustment, the saved goals must survive the first step and a second save.
+    let mut resumed = Bare::default();
+    step_on(&mut after, &mut resumed, d, 0.0, &mut open_ground());
+    assert_eq!(resumed.jump_asked.take().unwrap().0, adjusted);
+    let (_, command, steps) = after.saved_commands(d, &|_, _| None);
+    assert_eq!(&command.unwrap().data.vectors()[PLACES_FIRST_VECTOR..], original);
+    assert_eq!(&steps.unwrap()[0].data.vectors()[PLACES_FIRST_VECTOR..], &[adjusted; 2]);
+}
+
 /// When a walk through places runs its move update (the walks' one, with 7), the move update shall answer 0 with
 /// nothing searched while its walker waits out a creature in its way, answer -4 with no path (flag 4 still set: the
 /// walk's failure) and 1 within the last place's band in the update that searched (the walk done). [MoveUpdate
@@ -1238,13 +1402,7 @@ fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
     set_health(&mut w, foe, 10.0);
     into_combat(&mut w, c);
     w.activity_mut(c).unwrap().ai_level.level = 2;
-    scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        false,
-        0.0,
-        0.0,
-    );
+    scene::set_visible(&mut crate::scripting::delivery::functions(&mut w).game, c, false, 0.0);
     scene::set_visibility_immediate(&mut w, c, false);
     assert!(!scene::controller_drawn(&w, c));
     queue(
@@ -1316,10 +1474,7 @@ fn intermediate_waypoint_failure_does_not_drop_the_walk() {
         step_on(&mut w, &mut host, c, 0.0, &mut grid);
         host.controller.set_state(Motion::Moving);
         if held {
-            w.effects_mut(c).unwrap().push(EffectData {
-                flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-                ..EffectData::default()
-            });
+            disable_movement(&mut w, c);
         }
         for i in 1..=12 {
             step_elapsed(&mut w, &mut host, c, i as f32 * 0.2, Some(&mut grid), None, 200.0);
@@ -1365,4 +1520,127 @@ fn a_melee_attack_walk_stays_out_of_a_conversation() {
     assert!(matches!(steps(&w, c)[..], [SubAction::ApproachMelee(_), ..]));
     assert_eq!(host.carrying.blocked, Blocked::Waiting(i32::MAX));
     assert!(w.conversation_state().keep_out.kept.contains(&c));
+}
+
+#[test]
+fn a_restored_follow_runs_to_the_redirected_destination() {
+    // PartyFollow writes the step without changing the order (0x00761042).
+    // A save between that write and the next MoveUpdate has two different destinations.
+    let (mut w, _, c) = live();
+    let goal = Vec3::new(0.0, 3.0, 0.0);
+    let mut order = move_order(Vec3::new(3.5, 0.0, 0.0), &[]);
+    order.set_flag(FLAG_RUN, false);
+    let mut step = crate::game::commands::Subaction {
+        kind: crate::game::commands::SUBACTION_APPROACH_POINT,
+        ..Default::default()
+    };
+    step.data.set_vector(0, goal);
+    step.data.set_vector(1, goal);
+    step.data.set_flag(FLAG_RUN, 1);
+    step.data.set_flag(crate::game::commands::FLAG_REGOAL, 1);
+    w.restore_commands(c, Some(order), vec![], Some(vec![step]));
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let (_, order, steps) = w.saved_commands(c, &|_, _| None);
+    assert!(!order.unwrap().data.is_flag_set(crate::game::commands::FLAG_REGOAL));
+    assert!(!steps.unwrap()[0].data.is_flag_set(crate::game::commands::FLAG_REGOAL));
+    assert_eq!(host.controller.path.last(), Some(&goal));
+    assert!(host.controller.running);
+}
+
+#[test]
+fn a_redirect_while_searching_consumes_the_order_once_and_keeps_the_new_band() {
+    use crate::ai::pathfinding::contract_support::centre;
+    use crate::game::commands::FLAG_REGOAL;
+    let (mut w, c, mut host, mut grid, goal) = move_around_wall();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(front_walk(&w, c).unwrap().searching.is_some());
+    let to = centre(&grid, 2, 5).extend(0.0);
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 0);
+    host.carrying.blocked = Blocked::Waiting(300);
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert!(w.under_way(c).unwrap().flag(FLAG_REGOAL));
+    assert_eq!(front_walk(&w, c).unwrap().goal, Some(goal));
+    host.carrying.blocked = Blocked::Repath;
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(!w.under_way(c).unwrap().flag(FLAG_REGOAL));
+    let walk = front_walk(&w, c).unwrap();
+    assert_eq!(walk.goal, Some(to));
+    assert_eq!(walk.band.unwrap().goal, to.xy());
+    assert_eq!(walk.band.unwrap().float2, 0.5);
+    assert_eq!(host.controller.path.last(), Some(&to));
+}
+
+#[test]
+fn a_second_click_during_the_party_delay_keeps_the_wait_but_replaces_the_goal() {
+    let mut command = move_order(Vec3::X, &[]);
+    command.set_int(crate::game::party::follow::MOVE_DELAY, 300);
+    let (mut w, c) = mover(command);
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    let to = Vec3::Y * 3.0;
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 900);
+    step_on(&mut w, &mut host, c, 0.1, &mut grid);
+    assert!(waiting_to_set_off(&w, c));
+    for i in 3..=8 {
+        step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+    }
+    assert_eq!(host.controller.path.last(), Some(&to));
+    assert!(host.controller.running);
+}
+
+#[test]
+fn a_new_walk_observes_a_blocker_wait_inherited_from_the_last_order() {
+    let to = Vec3::Y * 3.0;
+    let (mut w, c) = mover(move_order(to, &[]));
+    let mut host = Bare::default();
+    host.carrying.blocked = Blocked::Waiting(300);
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert_eq!(host.weapon_modes, [2]);
+    assert_eq!(host.carrying.blocked, Blocked::Waiting(300));
+    assert!(host.controller.path.is_empty());
+    assert!(!w.finished(c));
+    host.carrying.blocked = Blocked::Repath;
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert_eq!(host.controller.path.last(), Some(&to));
+}
+
+#[test]
+fn a_redirect_into_the_arrival_band_stops_in_the_same_update() {
+    let (mut w, c) = mover(move_order(Vec3::X * 3.0, &[]));
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(walking(&w, c));
+    // MoveUpdate continues through the band test after a direct path (0x007A964C).
+    let to = Vec3::Y * 0.03;
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 0);
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert!(w.finished(c));
+    assert_eq!(ended(&mut w, c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+}
+
+#[test]
+fn a_click_after_the_walk_step_is_not_lost_in_the_previous_move() {
+    for facing in [Vec3::ZERO, Vec3::X] {
+        let (mut w, c) = mover(move_here(facing, 0, &[]));
+        let mut host = Bare::default();
+        host.controller.orientation = Vec3::Y;
+        let mut grid = open_ground();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        assert_eq!(w.finished(c), facing == Vec3::ZERO);
+        assert!(front_walk(&w, c).is_none());
+        let to = Vec3::Y * 3.0;
+        let mut game = crate::game::Game::bare(&mut w);
+        game.tables = &crate::game::commands::queue::CommandsGda;
+        crate::game::party::follow::issue_move(&mut game, c, place(to, 0.0), true, true, 0);
+        let previous = ended(&mut w, c);
+        step_on(&mut w, &mut host, c, 0.05, &mut grid);
+        assert_eq!(host.controller.path.last(), Some(&to), "old facing {facing:?}");
+        if facing == Vec3::ZERO {
+            assert_eq!(previous, [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+        }
+    }
 }

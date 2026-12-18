@@ -1,4 +1,5 @@
 use crate::ai::ai_level;
+use crate::ai::movement::creature_stamps;
 use crate::animation::sync_align;
 use crate::game::Game;
 use crate::game::effects::{suspend, sync_pair};
@@ -25,10 +26,6 @@ use crate::world::state::object::ObjectType;
 /// places through the tables.
 ///
 /// Left:
-/// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
-///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
-///   from the active byte ([`crate::ai::pathfinding::CreatureStamp::place_obstacle`]). An activation of a
-///   creature already active, which the exe stamps again, places none until its next move or stop.
 /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
 ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
 /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
@@ -110,12 +107,15 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     // `IsInTrigger` and `IsInAOE` read it before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are
     // refreshed in the call").
     if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        // SetActive places or lifts even when the byte did not change (0x006B5E27, 0x006B5E30).
+        if active {
+            creature_stamps::place_current_obstacle(game.world, game.tables, o, None);
+        } else {
+            creature_stamps::lift_obstacle(game.world, o);
+        }
         crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
     }
     if !active {
-        // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
-        // the creature active again queues (`crate::game::effects::death::death_command_ended`).
-        crate::game::effects::death::death_command_ended(game.world, o);
         // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes
         // available again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's
         // +0x5D, the Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the

@@ -88,12 +88,7 @@ fn a_drive_sets_the_controller_walking_or_running_by_its_flag() {
         assert_eq!(l.state, case.state, "{}", case.name);
         assert_eq!((l.move_target, l.speed), (Some(MOVE_TARGET), WALKING), "{}", case.name);
         assert!(l.driven, "{}", case.name);
-        assert_eq!(
-            c.mover(),
-            crate::ai::drive::Mover::Moving,
-            "{}: the drive reads it moving",
-            case.name
-        );
+        assert_eq!(c.motion, Motion::Moving, "{}: the drive reads it moving", case.name);
         assert!(c.stamps_soft(), "{}: a walk and a run both stamp soft", case.name);
     }
 }
@@ -216,19 +211,18 @@ fn leaving_idle_makes_the_anim_controller_active_until_it_fades() {
 /// turning. [CCCreature +0xB20, MovementController +0xF0; Drive 0x007A8C20]
 #[test]
 fn the_drive_reads_the_controllers_state() {
-    use crate::ai::drive::Mover;
     for (state, mover) in [
-        (0, Mover::Idle),
-        (1, Mover::Moving),
-        (2, Mover::Moving),
-        (3, Mover::Stopping),
-        (4, Mover::Turning),
+        (0, Motion::Idle),
+        (1, Motion::Moving),
+        (2, Motion::Moving),
+        (3, Motion::Stopping),
+        (4, Motion::Turning),
     ] {
         let mut c = walker_in(state);
         c.path.clear();
         c.next = 0;
         c.driven = false;
-        assert_eq!(c.mover(), mover, "state {state}");
+        assert_eq!(c.motion, mover, "state {state}");
     }
 }
 
@@ -277,8 +271,8 @@ fn a_drive_given_is_held_made_unit() {
         );
         assert_eq!(l.desired_facing, Vec3::Y, "{}", case.name);
         assert_eq!(
-            c.mover(),
-            crate::ai::drive::Mover::Moving,
+            c.motion,
+            Motion::Moving,
             "{}: given and not yet stepped is moving",
             case.name
         );

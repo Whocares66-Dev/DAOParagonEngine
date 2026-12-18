@@ -1,7 +1,7 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
 //! script commands sent, a placeable used.
 
-use crate::remote::inspection::{object_component, object_component_mut};
+use crate::remote::inspection::object_component;
 use crate::remote::{
     bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
@@ -9,16 +9,14 @@ use crate::remote::{
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::game::combat::CreatureData;
-use paragon_core::game::party::{PartyData, membership::PARTY_GROUP, selection::controlled};
+use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
     ActiveHero, ActiveModule, World as RulesWorld,
-    creature::group_hostility::GroupHostility,
     module::TagIndex,
-    state::{object::place::Place, standing::Standing, timer::WorldClock},
+    state::{object::place::Place, timer::WorldClock},
 };
 use serde_json::{Value, json};
 
@@ -190,17 +188,11 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
             f.game.world.set_group_hostility(n(0), n(1), i32::from(on));
         }
+        if let Some(group) = group {
+            f.game.world.set_group_id(id, group as i32);
+        }
         id
     })?;
-    if let Some(g) = group
-        && let Some(mut standing) = object_component_mut::<Standing>(world, id)
-    {
-        standing.allegiance.group = g as i32;
-        let hostile = world.resource::<GroupHostility>().hostile(PARTY_GROUP as u32, g as u32);
-        if let Some(mut creature) = object_component_mut::<CreatureData>(world, id) {
-            creature.hostility.is_hostile = hostile;
-        }
-    }
     Ok(json!({ "object": id }))
 }
 
@@ -378,19 +370,9 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // when this answers, in a paused game and in a mode that does not run the world too.
         RulesWorld::from_ecs_mut(world).deliver_now(object, e, None);
     } else {
-        use paragon_core::world::state::timer::{DAY_SECONDS, seconds_to_day_milliseconds, seconds_to_days};
-        // DelayEvent (0x00657F30) removes whole days before converting the remainder. Refuse
-        // out-of-range remote values that would never leave the timer's subtraction loop.
-        if delay - DAY_SECONDS == delay {
-            return Err(bad("event delay is too large"));
-        }
-        RulesWorld::from_ecs_mut(world).add_event_delta_time(
-            object,
-            seconds_to_days(delay),
-            seconds_to_day_milliseconds(delay),
-            e,
-            None,
-        );
+        let (days, ms) =
+            paragon_core::world::state::timer::event_delay(delay).ok_or_else(|| bad("event delay is too large"))?;
+        RulesWorld::from_ecs_mut(world).add_event_delta_time(object, days, ms, e, None);
     }
     Ok(json!({ "object": object }))
 }

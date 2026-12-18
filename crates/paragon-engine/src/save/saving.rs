@@ -12,8 +12,8 @@
 //!    screenshot with the hide-the-interface flag, `RequestScreenshot` 0x00527F90 at 0x006C6BC0): the world is paused
 //!    from then, so the frame is the one the engine's step 10 takes;
 //! 3. the Saving scene shown from the next frame, and the wait counted against core's `KEY_FRAME_WAIT`;
-//! 4. the save written whole in one frame (the worker's steps 2 to 10: [`write_and_finish`]), the profile with it (step 0xB);
-//! 5. unpaused, the mode finished (`SaveWorker::finish`), and the scene's hide plays its Outro.
+//! 4. [`start_write`] captures the save for publication and [`finish_write`] writes the profile on success;
+//! 5. unpaused, the mode finished (`World::finish_save_with`), and the scene's hide plays its Outro.
 //!
 //! The Saving scene (`savescreen.gfx`, the loading mode's screen 0x24, shown by the mode's enter 0x006C5950 and hidden
 //! by its leave 0x006C5A00): a half-alpha black and the "Saving" text fade in over frames 2 to 10, frame 12 sends
@@ -25,11 +25,11 @@ use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task, block_on};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::game_modes::game_mode_loading::LoadingRequest;
-use paragon_core::gui::{Interface, ModeData};
+use paragon_core::game_modes::game_mode_loading::GameModeLoading;
+use paragon_core::gui::Interface;
 use paragon_core::save::ask::{SaveAsked, SaveKind, ask_for_save};
 use paragon_core::save::marks::SaveMarks;
-use paragon_core::save::worker::{KEY_FRAME_WAIT, SaveOutcome};
+use paragon_core::save::worker::SaveOutcome;
 #[cfg(any(feature = "gui", feature = "remote"))]
 use paragon_core::world::{ActiveHero, state::object::Object, state::object_table::Objects};
 #[cfg(feature = "gui")]
@@ -118,7 +118,6 @@ struct Run {
     picture_waited: f32,
     /// The first frame, the picture's: the scene is shown from the next.
     first: bool,
-    waited: f32,
     /// Background I/O task serializing `.das` and publishing the slot atomically while `savescreen.gfx` animates.
     writing: Option<Task<Result<crate::save::savewrite::Made, String>>>,
     /// True once the main-thread prepare command has been queued for this run.
@@ -199,10 +198,7 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let asked = what.asked.clone();
     saving.asked = Some(what);
     raise_module_presave(world);
-    crate::save::savegame::loading::ask_loading(
-        world.resource_mut::<GameModeController>(),
-        LoadingRequest::Save(asked),
-    ); // SetGameMode(9, 1, data), 0x005D7FC0
+    rules::rules_mut(world).ask_save(asked); // SetGameMode(9, 1, data), 0x005D7FC0
     true
 }
 
@@ -224,12 +220,13 @@ struct SaveTakeParams<'w> {
     picture: Option<Res<'w, crate::ui::picture::Picture>>,
 }
 
-/// Advance the save in Last. Taking the save and counting its wait need only the loading mode's mark.
+/// Advance the save worker in Last.
 /// The full-world write is deferred to the command flush.
 fn advance_save(
     mut saving: ResMut<Saving>,
     controller: Res<GameModeController>,
     marks: Res<SaveMarks>,
+    mut loading: ResMut<GameModeLoading>,
     time: Res<Time<Real>>,
     mut take_params: SaveTakeParams,
     exits: Option<MessageReader<AppExit>>,
@@ -238,7 +235,9 @@ fn advance_save(
     let exiting = exits.is_some_and(|mut r| r.read().next().is_some());
     if saving.run.is_none() {
         take(&mut saving, &controller, &marks, &mut take_params);
-        return;
+        if !exiting || saving.run.is_none() {
+            return;
+        }
     }
     // Always poll/finalize an already-spawned background save task before checking `marks.writing()`,
     // and drain synchronously on `AppExit` so an in-flight save is never silently cancelled on quit or
@@ -267,6 +266,12 @@ fn advance_save(
         saving.screen.outro = false;
         return;
     }
+    if exiting {
+        // No next frame for the movie, GPU readback or I/O poll. Publish the accepted save now.
+        saving.screen.movie = false;
+        commands.queue(start_write);
+        return;
+    }
     if Saving::show_screen(&mut saving) {
         return;
     }
@@ -277,12 +282,11 @@ fn advance_save(
     if saving.run.as_ref().is_some_and(|run| run.write_queued) {
         return;
     }
-    let run = saving.run.as_ref().expect("save run is active");
-    let waited = if key_frame { 0.0 } else { run.waited } + time.delta_secs();
-    if run.waited != waited {
-        saving.run.as_mut().expect("save run is active").waited = waited;
-    }
-    if waited > KEY_FRAME_WAIT {
+    let worker = loading
+        .save_worker_mut()
+        .expect("AcceptData installs the worker when it marks a save");
+    worker.update(time.delta_secs(), key_frame);
+    if worker.ready_to_write() {
         #[cfg(feature = "gui")]
         {
             let run = saving.run.as_mut().expect("save run is active");
@@ -318,11 +322,9 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         return;
     }
     if !marks.writing() {
-        let queued = controller
-            .requests()
-            .iter()
-            .any(|r| matches!(&r.data, Some(ModeData::Loading(LoadingRequest::Save(_)))));
-        if !queued && let Some(what) = saving.asked.take() {
+        if !controller.has_save_request()
+            && let Some(what) = saving.asked.take()
+        {
             warn!("save: {} refused by the loading mode", what.file);
         }
         return;
@@ -351,7 +353,6 @@ fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &Sa
         #[cfg(feature = "gui")]
         picture_waited: 0.0,
         first: true,
-        waited: 0.0,
         writing: None,
         write_queued: false,
     });
@@ -511,6 +512,7 @@ fn quicksave_file(hero: Res<ActiveHero>, table: Res<Objects>, objects: Query<&Ob
 mod tests {
     use super::*;
     use paragon_core::gui::GameMode;
+    use paragon_core::save::worker::KEY_FRAME_WAIT;
     use paragon_core::world::state::timer::WorldClock;
 
     /// An app in explore with a save's resources and no install (the module's presave runs no script without one).
@@ -693,6 +695,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn exiting_during_the_saving_movie_publishes_the_accepted_save() {
+        let dir = std::env::temp_dir().join(format!("paragon-exit-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut world = app_world();
+        world.insert_resource(crate::settings::Settings {
+            saves_dir: Some(dir.clone()),
+            ..Default::default()
+        });
+        world.insert_resource(crate::save::savewrite::HeroFolder(Some("TestHero".into())));
+        world.init_resource::<Messages<AppExit>>();
+        world.resource_mut::<Saving>().screen.movie = true;
+        assert!(ask(
+            &mut world,
+            0,
+            1,
+            1,
+            paragon_core::gui::panels::saves::stem,
+            "Test".into()
+        ));
+        rules::rules_mut(&mut world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        let mut last = Schedule::new(Last);
+        last.add_systems(advance_save);
+        last.run(&mut world);
+        last.run(&mut world);
+        assert!(world.resource::<Saving>().screen.up);
+        world.write_message(AppExit::Success);
+        last.run(&mut world);
+        assert_eq!(world.resource::<Saving>().last_outcome(), Some(&SaveOutcome::Saved));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("last_played")).unwrap().trim(),
+            "own:TestHero/Slot_1"
+        );
+        assert!(!world.resource::<SaveMarks>().writing());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Forces an ordinary manual save to fail on disk (blocked `Characters` path) and verifies that:
     /// - `Profile.json` is not written;
     /// - `Saving::screen.outro` / `up` are cleared (no normal success outro);
@@ -817,6 +856,8 @@ mod tests {
             run.picture_waited
         );
 
+        // The timer passed its threshold before readback. A late movie key frame must not restart it.
+        world.resource_mut::<Saving>().screen.key_frame = true;
         // Once the GPU readback completes, the next frame queues the write immediately with the picture intact.
         world
             .resource::<crate::ui::picture::Picture>()

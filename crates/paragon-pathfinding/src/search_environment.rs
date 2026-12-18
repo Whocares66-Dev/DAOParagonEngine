@@ -1,7 +1,7 @@
 //! `Pathfinding::SearchEnvironment`'s three variants: successors, cost and the door test of each graph.
 
-use crate::grid::KIND_DOOR;
 use crate::grid::WalkGrid;
+use crate::grid::{KIND_DOOR, KIND_WALL};
 use crate::path_search::Mover;
 use crate::path_search::get_cell_size;
 use std::collections::HashMap;
@@ -19,19 +19,31 @@ impl WalkGrid {
         self.kind(row, column) == KIND_DOOR
     }
 
-    /// The fine search's step rule: [`Self::can_step`] (0x00A455C0); a wide mover will not step onto a crowded cell
-    /// (0x00A461A0); a diagonal is taken only if both its orthogonal neighbours were accepted (by this same test) and
-    /// neither is of kind 7 (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
-    pub(super) fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
-        let (dr, dc) = (to.0 - from.0, to.1 - from.1);
-        self.can_step(from, to)
-            && !(wide && m.is_wide(get_cell_size(Some(self))) && self.crowd_counter(to.0, to.1) != 0)
-            && !(dr != 0
-                && dc != 0
-                && (self.kind(from.0 + dr, from.1) == 7
-                    || self.kind(from.0, from.1 + dc) == 7
-                    || !self.step_ok(from, (from.0 + dr, from.1), m, wide)
-                    || !self.step_ok(from, (from.0, from.1 + dc), m, wide)))
+    /// GetSuccessors (0x00A461A0) visits east, west, south, north, then the four diagonals.
+    /// Paragon budgets eight looks per expansion including refused steps (Fort Drakon,
+    /// [`crate::stopwatch::SECONDS_PER_LOOK`]). A diagonal
+    /// needs both adjacent steps to pass [`Self::can_step`] (0x00A455C0) and the crowd filter,
+    /// with neither a door.
+    pub(super) fn fine_steps(
+        &self,
+        from: (i32, i32),
+        m: Mover,
+        penalties: bool,
+    ) -> impl Iterator<Item = ((i32, i32), bool)> {
+        let wide = penalties && m.is_wide(get_cell_size(Some(self)));
+        let step = |dr, dc, clear: bool| {
+            let to = (from.0 + dr, from.1 + dc);
+            let allowed = clear && self.can_step(from, to) && !(wide && self.crowd_counter(to.0, to.1) != 0);
+            (to, allowed)
+        };
+        let straight = [(0, 1), (0, -1), (1, 0), (-1, 0)].map(|(dr, dc)| step(dr, dc, true));
+        let [east, west, south, north] = straight.map(|((r, c), allowed)| allowed && !self.is_door_cell(r, c));
+        straight.into_iter().chain([
+            step(-1, -1, north && west),
+            step(-1, 1, north && east),
+            step(1, -1, south && west),
+            step(1, 1, south && east),
+        ])
     }
 
     /// The fine search's cost of a step onto a cell (0x00A45AA0; DAOLib's dev/PATHFINDING.md section 11, "the
@@ -40,7 +52,7 @@ impl WalkGrid {
     /// != 0`) +7 for kind 5 and no crowding term; for the other class +7 for kind 6 and +3 for a cell of the crowding
     /// ring; +8 for kind 7; +1 for each of the four diagonal neighbours of kind 8 and up and +1 once if any of those
     /// four is kind 7; +2 for a placeable counter. The byte is set by a leg after a failed one (`penalties` false),
-    /// together with the wide filter off ([`WalkGrid::step_ok`]), until a leg succeeds.
+    /// together with the wide filter off ([`WalkGrid::fine_steps`]), until a leg succeeds.
     pub fn step_cost(
         &self,
         to: (i32, i32),
@@ -66,13 +78,15 @@ impl WalkGrid {
         if kind == 7 {
             cost += 8.0;
         }
-        let diagonals = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
-        for (dr, dc) in diagonals {
-            if self.kind(r + dr, c + dc) >= 8 {
+        let mut beside_door = false;
+        for (dr, dc) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            let neighbour = self.kind(r + dr, c + dc);
+            beside_door |= neighbour == KIND_DOOR;
+            if neighbour >= KIND_WALL {
                 cost += 1.0;
             }
         }
-        if diagonals.iter().any(|&(dr, dc)| self.kind(r + dr, c + dc) == 7) {
+        if beside_door {
             cost += 1.0;
         }
         if self.placeable_count(r, c) != 0 {

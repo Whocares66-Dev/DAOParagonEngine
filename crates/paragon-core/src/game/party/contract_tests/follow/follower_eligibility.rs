@@ -323,6 +323,7 @@ fn each_plan_serves_the_party_then_the_non_party_followers() {
     let (mut w, f) = party(2, BEHIND);
     let hero = w.hero();
     let mouse = non_party(&mut w, "mouse", BEHIND);
+    assert!(w.party_state().membership.follow_order().eq([hero, f[0], f[1], mouse]));
     for_script_set_follow_party_leader(&mut w, mouse, false);
     w.activity_mut(f[1]).unwrap().active = false;
     follow_update(&mut commands(&mut w).game);
@@ -361,15 +362,11 @@ fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
     ];
     for (case, setup, kept) in cases {
         let (mut w, f) = party(1, BEHIND);
-        w.party_state_mut().catch_up.insert(f[0], 2.0);
+        w.creature_data_mut(f[0]).catch_up = 2.0;
         setup(&mut w);
         follow_update(&mut commands(&mut w).game);
         assert_eq!(goal(&w, f[0]), None, "{case}");
-        assert_eq!(
-            w.party_state().catch_up.contains_key(&f[0]),
-            kept,
-            "{case}: the catch-up"
-        );
+        assert_eq!(w.creature_data(f[0]).catch_up != 0.0, kept, "{case}: the catch-up");
     }
 }
 

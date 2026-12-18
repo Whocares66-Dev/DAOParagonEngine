@@ -63,6 +63,9 @@ pub fn reverb_preset_at_point<'a, 'o>(
             .into_iter()
             .filter(|(kind, ..)| matches!(*kind, TRIGGER_AUDIO_REVERB | TRIGGER_AUDIO_VOLUME))
             .map(|(_, outline, reverb)| {
+                if !paragon_math::polygon::contains_point(point, outline) {
+                    return (reverb, false, 0.0, 0.0);
+                }
                 let bounds = |of: fn(&Vec2) -> f32| {
                     outline
                         .iter()
@@ -70,12 +73,7 @@ pub fn reverb_preset_at_point<'a, 'o>(
                         .fold((f32::MAX, f32::MIN), |(least, most), v| (least.min(v), most.max(v)))
                 };
                 let ((left, right), (bottom, top)) = (bounds(|p| p.x), bounds(|p| p.y));
-                (
-                    reverb,
-                    paragon_math::polygon::contains_point(point, outline),
-                    right - left,
-                    top - bottom,
-                )
+                (reverb, true, right - left, top - bottom)
             }),
     )
 }

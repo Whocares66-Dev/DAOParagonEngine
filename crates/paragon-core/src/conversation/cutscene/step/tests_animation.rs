@@ -558,12 +558,12 @@ fn apply_gad_step_0x007d92e0_uses_the_sampled_key_unnormalised() {
     assert_eq!(blended.blend[0].2, key);
 }
 
-/// A host whose clip travel at a time is that time along x and that angle about z; curve 0 reads 100.
+/// A host whose clip travel at a time is that time along x and that angle about z. Direct travel needs no blend curve.
 struct Clock;
 
 impl FakeHost for Clock {
     fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
-        100.0
+        panic!("direct travel sampled an unused blend weight")
     }
     fn travel_at(&self, _: usize, _: usize, time: f32) -> (Option<Vec3>, Option<Quat>) {
         (Some(Vec3::new(time, 0.0, 0.0)), Some(Quat::from_rotation_z(time)))

@@ -48,7 +48,6 @@ fn a_creature_with_no_physics_controller_is_no_obstacle() {
     w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
         creature: other,
         killer: walker,
-        due: None,
     });
     assert!(meets(&mut w, walker, other));
     // Its DEATH raised (the entry gone): a corpse, with no controller.

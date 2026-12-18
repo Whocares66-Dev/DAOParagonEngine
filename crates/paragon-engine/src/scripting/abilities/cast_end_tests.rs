@@ -1,12 +1,17 @@
-use super::{Caster, Host, timing::own_cast_timing};
+use super::timing::{cast_command_seconds_of, trees_or_appearance};
+use super::{Caster, Host};
 use crate::scripting::ScriptTrace;
+use crate::scripting::performer::Performer;
+use crate::scripting::performer::clips::{clip_events, tree_file};
+use crate::scripting::performer::effects::ability_impacts_of;
 use crate::vector::ToCore;
 use bevy::prelude::*;
+use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, ClipEvents, hand_out_clip_events};
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
 use paragon_core::game::carry_out::Answer;
-use paragon_core::game::cast::Impacts;
 use paragon_core::game::cast::use_ability::{CastPhase, Casting};
 use paragon_core::game::commands::CLEARED;
 use paragon_core::game::commands::COMMAND_COMPLETE;
@@ -16,12 +21,37 @@ use paragon_core::game::commands::SUCCESSFUL;
 use paragon_core::game::commands::USE_ABILITY;
 use paragon_core::world::state::object::ObjectType;
 
+struct OwnCast {
+    command: f32,
+    impacts: Vec<(f32, String)>,
+}
+
+/// Sub-action 37 measures the requested row before Play resolves its replacement. Read the marks
+/// from the selected file in the same ordered trees, including the weapon set (#304).
+fn own_cast_timing(
+    install: &paragon_assets::Index,
+    talks: Option<&crate::conversation::dialogue::talks::Talks>,
+    world: &World,
+    object: u32,
+    row: i32,
+    tree: Option<crate::world::level::ClipTree>,
+    trees: Option<&paragon_core::animation::trees::TreeSet>,
+) -> Option<OwnCast> {
+    let tree = tree.or_else(|| crate::scripting::approach::clip_tree_of(world, object))?;
+    let trees = &*trees_or_appearance(install, trees, tree);
+    let file = tree_file(install, trees, row)?;
+    let command = cast_command_seconds_of(install, talks, world, object, row, Some(tree), Some(trees));
+    Some(OwnCast {
+        command,
+        impacts: ability_impacts_of(install, &file),
+    })
+}
+
 fn install() -> Option<std::sync::Arc<paragon_assets::Index>> {
     crate::test_support::install()
 }
 
-/// A caster with Overwhelm (90129, CastAnim 0) under way at a target, its use at the cast.
-fn casting(world: &mut World) -> (u32, u32, Casting) {
+fn use_command(world: &mut World, ability: i32) -> (u32, u32) {
     let area = world.add(
         ObjectType::Area,
         "a",
@@ -37,20 +67,34 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         area,
         Vec3::new(1.0, 0.0, 0.0).core(),
     );
+    start_use(world, caster, target, ability);
+    (caster, target)
+}
+
+fn start_use(world: &mut World, caster: u32, target: u32, ability: i32) -> u64 {
     world.add_command(
         caster,
         CommandData {
             kind: USE_ABILITY,
-            ints: vec![90129],
+            ints: vec![ability],
             objects: vec![target],
             ..CommandData::default()
         },
     );
-    world.start_next(caster, &paragon_core::game::NoTables);
+    world.start_next(caster, &paragon_core::game::NoTables).unwrap().id
+}
+
+/// A caster with Overwhelm (90129, CastAnim 0) under way at a target, its use at the cast.
+fn casting(world: &mut World) -> (u32, u32, Casting) {
+    casting_for(world, 90129)
+}
+
+fn casting_for(world: &mut World, ability: i32) -> (u32, u32, Casting) {
+    let (caster, target) = use_command(world, ability);
     let command = world.orders(caster).unwrap().current.as_ref().unwrap().id;
     let state = Casting {
         command,
-        ability: 90129,
+        ability,
         target,
         point: CoreVec3::ZERO,
         vector: CoreVec3::ZERO,
@@ -58,8 +102,6 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         row: paragon_core::game::combat::ability::AbilityRow::default(),
         reach: Some(1.0),
         melee: true,
-        loop_anim: None,
-        flight: None,
         stance: None,
         moves: paragon_core::game::combat::ability::UseMoves {
             approach: true,
@@ -71,15 +113,8 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         turning: false,
         aim_fire: false,
         timeout: None,
-        load: None,
-        shot: None,
-        away: 0.0,
-        // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
-        phase: CastPhase::Cast {
-            impacts: Impacts::at([0.0]),
-            until: 0.0,
-            then: None,
-        },
+        // The first run delivers CAST_START, then a direct impact for CastAnim 0 (0x007A7440).
+        phase: CastPhase::Approach,
     };
     (caster, target, state)
 }
@@ -91,6 +126,15 @@ fn hosted<T>(
     install: &paragon_assets::Index,
     run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_>) -> T,
 ) -> T {
+    hosted_on(world, install, None, run)
+}
+
+fn hosted_on<T>(
+    world: &mut World,
+    install: &paragon_assets::Index,
+    performer: Option<&mut Performer>,
+    run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_>) -> T,
+) -> T {
     let (cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
     let at = Transform::default();
     let mut walker = crate::world::level::Walker::default();
@@ -98,7 +142,7 @@ fn hosted<T>(
         at: &at,
         tree: None,
         walker: &mut walker,
-        performer: None,
+        performer,
         drawing: None,
     };
     let mut host = Host {
@@ -119,10 +163,12 @@ fn hosted<T>(
 /// or the command is no longer the use's (its list let go: nothing runs).
 fn frame(world: &mut World, install: &paragon_assets::Index, object: u32, mut state: Casting) -> Option<Casting> {
     let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
-    if current != Some(state.command) || world.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
+    if current != Some(state.command) || world.finished(object) && matches!(state.phase, CastPhase::Done) {
         return (current == Some(state.command)).then_some(state);
     }
-    let (answer, _) = hosted(world, install, |f, host| state.cast_run(&mut f.game, host, object));
+    let answer = hosted(world, install, |f, host| {
+        state.cast_run(&mut f.game, host, object, 0, &mut 0)
+    });
     if let Answer::Failed(status) = answer {
         world.complete(&paragon_core::game::NoTables, object, status);
         return None;
@@ -201,6 +247,20 @@ fn due(world: &mut World) -> Vec<(i32, Vec<i32>)> {
         .collect()
 }
 
+/// Finishing a cast with no animation does not call StopMovement. The following command end
+/// requests a stop but leaves the route and the walk grid alone (0x00746D41, 0x00746A1D).
+#[test]
+fn finishing_an_instant_cast_does_not_request_an_obstacle() {
+    let Some(install) = install() else { return };
+    let mut world = World::default();
+    let (caster, _, mut state) = casting(&mut world);
+    hosted(&mut world, &install, |f, host| {
+        state.cast_run(&mut f.game, host, caster, 0, &mut 0);
+        assert!(matches!(state.phase, CastPhase::Done));
+        assert!(!host.body.walker.obstacle_due);
+    });
+}
+
 #[test]
 fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
     let Some(install) = install() else { return };
@@ -208,7 +268,7 @@ fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
     let (caster, _, state) = casting(&mut world);
     // The frame of the cast: the impact queued, the use still current, no COMMAND_COMPLETE yet.
     let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
-    assert!(matches!(state.phase, CastPhase::Done { keep: None }));
+    assert!(matches!(state.phase, CastPhase::Done));
     assert_eq!(
         world.orders(caster).unwrap().current.as_ref().map(|c| c.kind),
         Some(USE_ABILITY)
@@ -234,27 +294,80 @@ fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
     assert_eq!(completes[0].1[..2], [USE_ABILITY, CLEARED]);
 }
 
+/// A spell mark needs no scene nodes. The real client pass still owns dispatch and the shot queue.
+struct CastBody;
+
+impl ClipEventBody for CastBody {
+    fn current_ability_clip(&self, _: &paragon_core::world::World, _: u32, _: &str) -> bool {
+        true
+    }
+    fn show_node(&mut self, _: u32, _: &str, _: bool) {}
+    fn set_head_node(&mut self, _: u32, _: &str, _: bool) -> bool {
+        false
+    }
+    fn movement_animation_hears(&mut self, _: &ClipEvent) {}
+    fn blend_start(&mut self, _: u32, _: &str) {}
+    fn say(&mut self, _: String) {}
+}
+
+fn raise_mark(game: &mut paragon_core::game::Game<'_>, caster: u32, file: &str, mark: &paragon_assets::ClipEvent) {
+    paragon_core::world::objects::scene::set_visible(game, caster, true, 0.0);
+    assert!(game.world.visible_order().contains(&caster));
+    game.world.ecs_mut().resource_mut::<ClipEvents>().raise(ClipEvent {
+        owner: caster,
+        kind: ClipEventKind::of(mark.id),
+        clip: file.into(),
+        text: mark.text.as_str().into(),
+    });
+}
+
+fn hand_out_mark(game: &mut paragon_core::game::Game<'_>, caster: u32, file: &str, mark: &paragon_assets::ClipEvent) {
+    raise_mark(game, caster, file, mark);
+    hand_out_clip_events(game, &mut CastBody);
+    assert_eq!(game.world.ecs().resource::<ClipEvents>().waiting(), 0);
+}
+
 /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60 at 0x006B729A): the projectile's making, the clip's event 9,
 /// hands the caster's cast record on (its resistance is what the impact the launch makes carries), before the
 /// launch's own step.
 #[test]
 fn a_projectile_load_hands_the_cast_record_on() {
-    /// Fixture: the resistance the cast record holds when the load runs.
-    const RESISTANCE: i32 = 3;
+    use paragon_core::game::combat::CastRecord;
+    use paragon_core::game::effects::projectiles::Phase;
+
+    const ARCANE_BOLT: i32 = 200254;
+    const CLIP: &str = "mh_c.stf_spl_d_cst.ani";
     let Some(install) = install() else { return };
     let mut world = World::default();
-    let (caster, _, mut state) = casting(&mut world);
-    world.creature_mut(caster).unwrap().cast.resistance = RESISTANCE;
-    state.row.projectile = 1;
-    state.load = Some(0.0);
-    let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
-    let held = world.loaded_shots(caster).unwrap().queue.first().copied();
-    let handed = held.and_then(|id| world.projectile(id)).and_then(|p| p.ability);
-    assert_eq!((state.load, handed.map(|r| r.resistance)), (None, Some(RESISTANCE)));
-    assert!(
-        world.loaded_shots(caster).unwrap().look_loaded,
-        "the look-at's loaded set"
-    );
+    let (caster, target) = use_command(&mut world, ARCANE_BOLT);
+    let record = CastRecord {
+        ability: ARCANE_BOLT,
+        target,
+        resistance: 3,
+        ..CastRecord::RESET
+    };
+    world.creature_mut(caster).unwrap().cast = record;
+    let track = clip_events(&install, CLIP).unwrap();
+    let mut marks = track.iter().filter(|m| matches!(m.id, 9 | 10));
+    let load = marks.next().unwrap();
+    let fire = marks.next().unwrap();
+    assert_eq!((load.id, fire.id), (9, 10));
+    assert!(load.time < fire.time);
+    hosted(&mut world, &install, |f, _| {
+        assert!(f.game.world.loaded_shots(caster).unwrap().queue.is_empty());
+        hand_out_mark(&mut f.game, caster, CLIP, load);
+        let loaded = f.game.world.loaded_shots(caster).unwrap();
+        assert_eq!(loaded.queue.len(), 1);
+        assert!(loaded.look_loaded, "the look-at's loaded set");
+        let id = loaded.queue[0];
+        let shot = f.game.world.projectile(id).unwrap();
+        assert_eq!((shot.phase, shot.ability), (Phase::Held, Some(record)));
+        assert_eq!(f.game.world.creature(caster).unwrap().cast, CastRecord::RESET);
+
+        hand_out_mark(&mut f.game, caster, CLIP, fire);
+        assert!(f.game.world.loaded_shots(caster).unwrap().queue.is_empty());
+        assert_eq!(f.game.world.projectile(id).unwrap().phase, Phase::Flying);
+    });
 }
 
 /// Sub-action 8 fails a `Range` 0 use with -1, before CAST_START, where its creature target is out of striking
@@ -267,7 +380,9 @@ fn a_melee_use_out_of_striking_reach_fails_before_its_cast_start() {
     keep_event_ints(&mut world, caster);
     world.place_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
     let mut state = state;
-    let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(&mut f.game, host, caster));
+    let answer = hosted(&mut world, &install, |f, host| {
+        state.cast(&mut f.game, host, caster, &mut 0)
+    });
     assert_eq!(answer, Answer::Failed(-1));
     // The runner ends the command with the step's answer (`StepCommands` 0x0073D436).
     world.complete(&paragon_core::game::NoTables, caster, -1);
@@ -298,7 +413,7 @@ fn cast_impacts_come_only_from_the_current_trees() {
     };
     let rage = 2023;
     let original = own_cast_timing(&install, None, &world, 1, rage, Some(bear), None).unwrap();
-    assert!((original.events[0].unwrap() - 1.25).abs() < 0.1);
+    assert!((original.impacts[0].0 - 1.25).abs() < 0.1);
     let empty = paragon_core::animation::trees::TreeSet::default();
     assert!(own_cast_timing(&install, None, &world, 1, rage, Some(bear), Some(&empty)).is_none());
 }
@@ -338,6 +453,254 @@ fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
     assert!(
         own_cast_timing(&install, None, &world, 1, 147, Some(hurlock), Some(&bare)).is_none_or(|own| own.command < 0.0)
     );
+}
+
+/// First PlayAnimation tick after CAST_START. The carrier uses a snapshot while
+/// InstallData resolves root clips through the creature's live drawing.
+fn cast_motion(
+    install: &paragon_assets::Index,
+    ability: i32,
+    previous: Option<i32>,
+) -> paragon_core::ai::movement::root_motion::Record {
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    let mut world = World::default();
+    let (caster, _, mut state) = casting_for(&mut world, ability);
+    state.phase = CastPhase::Stance;
+    state.row = paragon_core::game::combat::ability::AbilityRow::read(&data, ability).unwrap();
+    let row = state.row.cast_anim;
+    let body = crate::world::level::ClipTree {
+        appearance: 16,
+        gender: 1,
+    };
+    let mut trees = crate::creature::trees::appearance_set(install, body.appearance, body.gender);
+    trees.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
+    let file = tree_file(install, &trees, row).unwrap();
+    let seconds = paragon_data::animation_clips::read_clip(install, &file).unwrap().length;
+    let performer = || {
+        let mut p = Performer::new(AnimationNodeIndex::new(0), default());
+        p.clips.follow(&trees, |_, _| None);
+        p.clips.insert(row, (AnimationNodeIndex::new(1), seconds));
+        p
+    };
+    world.insert_part(caster, PlayingRows::default());
+    let holder = world.entity_of(caster).unwrap();
+    world
+        .ecs_mut()
+        .spawn((crate::scripting::Draws(holder), body, performer()));
+    if let Some(old) = previous {
+        paragon_core::animation::play::begin_root_motion(&mut world, &data, caster, old, 1.0);
+        assert_eq!(world.creature(caster).unwrap().root_motion.clip_row(), Some(old));
+    }
+    hosted_on(&mut world, install, Some(&mut performer()), |f, host| {
+        host.body.tree = Some(body);
+        let answer = state.cast_run(&mut f.game, host, caster, 0, &mut 0);
+        assert_eq!(answer, Answer::GoingOn);
+        assert_eq!(f.game.world.playing(caster), Some(row));
+    });
+    std::mem::take(&mut world.creature_mut(caster).unwrap().root_motion)
+}
+
+/// UseAbility queues PlayAnimation (0x007A7440). Its Play at 0x007A45AA starts
+/// mh_c.sw_tal_sbash.gad, which moves the actor 0.68 m in its first second.
+#[test]
+fn cast_motion_shield_bash_advances_the_creature() {
+    let Some(install) = install() else { return };
+    let mut motion = cast_motion(&install, 617, None);
+    assert_eq!(motion.clip_row(), Some(147));
+    let place = motion.update(1000).unwrap().place.unwrap();
+    assert!((place.length() - 0.68).abs() < 0.01, "{place:?}");
+}
+
+/// Assault's clip has no gob track. RootMotion::Start (0x00A65BD0) drops the
+/// previous clip even if its motion has time left.
+#[test]
+fn cast_motion_assault_releases_an_unfinished_bash() {
+    let Some(install) = install() else { return };
+    let motion = cast_motion(&install, 38, Some(147));
+    assert!(!motion.is_root_motion_clip_held());
+}
+
+/// One client pass can receive several hits. Assault's four marks must stay in order and fire once each.
+#[test]
+fn a_delayed_hand_out_delivers_all_four_assault_hits() {
+    use paragon_core::game::combat::ability::{ABILITY_CAST_IMPACT, AbilityRow};
+    const ASSAULT: i32 = 38;
+    let Some(install) = install() else { return };
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    let row = AbilityRow::read(&data, ASSAULT).unwrap();
+    assert_eq!(row.cast_anim, 2001);
+    let mut trees = crate::creature::trees::appearance_set(&install, 16, 1);
+    trees.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
+    let file = tree_file(&install, &trees, row.cast_anim).unwrap();
+    let track = clip_events(&install, &file).unwrap();
+    let mut world = World::default();
+    let (caster, target) = use_command(&mut world, ASSAULT);
+    let record = &mut world.creature_mut(caster).unwrap().cast;
+    record.ability = ASSAULT;
+    record.target = target;
+    hosted(&mut world, &install, |f, _| {
+        for mark in track.iter().filter(|m| m.id == 7) {
+            raise_mark(&mut f.game, caster, &file, mark);
+        }
+        assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 4);
+        assert!(due(f.game.world).is_empty());
+        hand_out_clip_events(&mut f.game, &mut CastBody);
+        assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
+        let hits: Vec<_> = due(f.game.world)
+            .into_iter()
+            .filter(|(kind, _)| *kind == ABILITY_CAST_IMPACT)
+            .map(|(_, ints)| (ints[0], ints[2], ints[3]))
+            .collect();
+        assert_eq!(hits, [1, 2, 3, 4].map(|hit| (ASSAULT, hit, 1)));
+    });
+}
+
+/// A cleared use plays pause (0x00746D07). When the replacement casts in the same
+/// frame, showing that pause later must not overwrite the new main clip.
+#[test]
+fn cancelling_then_casting_in_one_frame_shows_the_replacement_clip() {
+    use crate::creature::clipset::ClipSet;
+    use crate::scripting::performer::clips::RowAssets;
+    use crate::scripting::performer::play_rows::{Shown, show_played};
+    use crate::world::level::{ClipRest, ClipTree, Install};
+    use bevy::ecs::system::{RunSystemOnce, SystemState};
+    use paragon_core::game::combat::ability::AbilityRow;
+
+    let Some(install) = install() else { return };
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    let mut world = World::default();
+    let (caster, target, mut state) = casting_for(&mut world, 617); // Shield Bash
+    let ecs = world.ecs_mut();
+    ecs.insert_resource(Install(install.clone()));
+    ecs.init_resource::<Shown>();
+    ecs.init_resource::<Assets<AnimationGraph>>();
+    ecs.init_resource::<Assets<AnimationClip>>();
+    ecs.init_resource::<crate::audio::creature_sound::ClipNames>();
+    ecs.init_resource::<crate::creature::anim::ClipCache>();
+    let idle = ecs
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(AnimationClip::default());
+    let (graph, pause) = AnimationGraph::from_clip(idle);
+    let graph = AnimationGraphHandle(ecs.resource_mut::<Assets<AnimationGraph>>().add(graph));
+    let tree = ClipTree {
+        appearance: 1,
+        gender: 1,
+    };
+    let rest = ClipRest(default(), Vec3::ONE, default());
+    let mut rows = PlayingRows::default();
+    rows.trees_mut().add("combat_humanoid");
+    let mut performer = Performer::new(pause, default());
+    performer.clips.follow(rows.trees(), |_, _| None);
+    let berserk = AbilityRow::read(&data, 700).unwrap();
+    let (cast, _) = SystemState::<RowAssets>::new(ecs)
+        .get_mut(ecs)
+        .unwrap()
+        .load_row(&install, &graph, &rest, tree, &mut performer, berserk.cast_anim)
+        .unwrap();
+    let mut snapshot = Performer::new(pause, default());
+    snapshot.clips.clone_from(&performer.clips);
+    let drawing = crate::scripting::objects::spawn_drawing(
+        ecs,
+        caster,
+        (
+            performer,
+            rows,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            graph,
+            rest,
+            tree,
+        ),
+    );
+
+    world.complete(&data, caster, CLEARED);
+    assert_eq!(world.playing(caster), Some(paragon_core::animation::playing::PAUSE));
+    state.ability = 700;
+    state.command = start_use(&mut world, caster, target, state.ability);
+    state.row = berserk;
+    state.phase = CastPhase::Stance;
+    hosted_on(&mut world, &install, Some(&mut snapshot), |f, host| {
+        host.body.tree = Some(tree);
+        host.body.drawing = Some(drawing);
+        assert_eq!(state.cast_run(&mut f.game, host, caster, 0, &mut 0), Answer::GoingOn);
+    });
+
+    world.ecs_mut().run_system_once(show_played).unwrap();
+    assert_eq!(world.ecs().get::<ClipSet>(drawing).unwrap().main(), Some(cast));
+    assert!(
+        world
+            .ecs()
+            .get::<AnimationPlayer>(drawing)
+            .unwrap()
+            .is_playing_animation(cast)
+    );
+}
+
+/// A zero-time mark still has to cross the playhead and reach the next client hand-out.
+/// Clearing the command after the crossing resets the cast record before the queued mark is read.
+#[test]
+fn berserk_zero_mark_waits_for_hand_out_and_an_interruption_cancels_it() {
+    use paragon_core::game::combat::ability::{ABILITY_CAST_IMPACT, AbilityRow};
+
+    const BERSERK: i32 = 700;
+    let Some(install) = install() else { return };
+    let data = crate::scripting::install_data::InstallData::new(&install, None);
+    let row = AbilityRow::read(&data, BERSERK).unwrap();
+    assert_eq!(row.cast_anim, 144);
+    let mut trees = paragon_core::animation::trees::TreeSet::default();
+    trees.add("combat_humanoid");
+    let file = tree_file(&install, &trees, row.cast_anim).unwrap();
+    let seconds = paragon_data::animation_clips::read_clip(&install, &file)
+        .unwrap()
+        .length;
+    let track = clip_events(&install, &file).unwrap();
+    let first = track.iter().find(|m| m.id == 7).unwrap();
+    assert_eq!(first.time, 0.0);
+    for interrupted in [false, true] {
+        let mut world = World::default();
+        let (caster, target, mut state) = casting_for(&mut world, BERSERK);
+        state.row = row;
+        // Start at the cast clip with CAST_START's result already in the record.
+        state.phase = CastPhase::Stance;
+        let record = &mut world.creature_mut(caster).unwrap().cast;
+        record.ability = BERSERK;
+        record.target = target;
+        let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+        performer.clips.follow(&trees, |_, _| None);
+        performer
+            .clips
+            .insert(row.cast_anim, (AnimationNodeIndex::new(1), seconds));
+        world.insert_part(caster, PlayingRows::default());
+        hosted_on(&mut world, &install, Some(&mut performer), |f, host| {
+            host.body.tree = Some(crate::world::level::ClipTree {
+                appearance: 1,
+                gender: 1,
+            });
+            let mut duration = 0;
+            let answer = state.cast_run(&mut f.game, host, caster, 0, &mut duration);
+            assert_eq!(answer, Answer::GoingOn);
+            assert_eq!(f.game.world.playing(caster), Some(row.cast_anim));
+            assert!(due(f.game.world).is_empty(), "no impact at cast setup");
+            raise_mark(&mut f.game, caster, &file, first);
+            assert!(due(f.game.world).is_empty(), "no impact before hand-out");
+            if interrupted {
+                f.game.world.complete(f.game.tables, caster, CLEARED);
+                assert_eq!(f.game.world.creature(caster).unwrap().cast.ability, 0);
+            }
+            hand_out_clip_events(&mut f.game, &mut CastBody);
+            assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
+            let hits: Vec<_> = due(f.game.world)
+                .into_iter()
+                .filter(|(kind, _)| *kind == ABILITY_CAST_IMPACT)
+                .map(|(_, ints)| (ints[0], ints[2]))
+                .collect();
+            if interrupted {
+                assert!(hits.is_empty());
+            } else {
+                assert_eq!(hits, [(BERSERK, 1)]);
+            }
+        });
+    }
 }
 
 #[test]
@@ -399,7 +762,7 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         install.add_virtual_file("test", &format!("{stem}.evt"), track.save());
         let mut world = World::default();
         let (caster, target, mut state) = casting(&mut world);
-        state.phase = CastPhase::Stance { until: 0.0 };
+        state.phase = CastPhase::Stance;
         state.row.cast_anim = row;
         let record = &mut world.creature_mut(caster).unwrap().cast;
         record.ability = state.ability;
@@ -408,7 +771,12 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         assert_eq!(timing.impacts.len(), marks.iter().filter(|m| m.0 == 7).count());
         hosted(&mut world, &install, |f, host| {
             host.body.tree = Some(tree);
-            state.cast_run(&mut f.game, host, caster);
+            state.cast_run(&mut f.game, host, caster, 0, &mut 0);
+            let track = clip_events(&install, &file).unwrap();
+            assert!(due(f.game.world).is_empty(), "cast setup did not raise a timed hit");
+            for mark in track.iter().filter(|m| matches!(m.id, 7 | 9 | 10)) {
+                hand_out_mark(&mut f.game, caster, &file, mark);
+            }
         });
         let hits: Vec<_> = due(&mut world)
             .into_iter()

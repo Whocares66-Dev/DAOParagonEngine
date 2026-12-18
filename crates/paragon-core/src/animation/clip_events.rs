@@ -50,6 +50,8 @@ use std::sync::Arc;
 
 pub use crate::world::resources::ClipEvents;
 
+mod projectiles;
+
 /// What a mark on a clip is for: its row of events.gda, the number a clip's `.evt` file holds for it. The number is
 /// turned into a kind as the event is raised ([`ClipEventKind::of`]) and back only for the body's own readers
 /// ([`ClipEventKind::id`]).
@@ -59,21 +61,15 @@ pub enum ClipEventKind {
     AttackImpact,
     /// 2: the moment a swing's target may evade a miss.
     AttackImpactReaction,
-    /// 3 to 6: a weapon moves between its hand and its back as it is drawn or sheathed (`OnEquipAnimationEvent`
-    /// 0x006AAC00). Not handed out here: the body's pass over a draw or a sheathing under way raises them at the
-    /// marks' times to `world/creature/drawn_weapons.rs` `equip_animation_event`; they join the hand-out with the
-    /// weapons' own half of the reshape.
+    /// 3 to 6: EquipR, EquipL, UnequipR and UnequipL (OnEquipAnimationEvent 0x006AAC00).
     WeaponMoves(u32),
-    /// 7: an ability's impact (`RaiseAbilityImpact` 0x006AF430). Not handed out here: the use of an ability raises its
-    /// impact itself, at the mark's time read from the clip's file (`game/cast/use_ability.rs`), because it also
-    /// strikes from a cast row the creature has no clip loaded for.
+    /// 7: the current animation's ability impact (RaiseAbilityImpact 0x006AF430).
     AbilityImpact,
     /// 8: a number kept on the creature (its +0xCF4, 0x006C0C6B). Not handed out here: no code of ours reads the
     /// number.
     StoredNumber,
     /// 9 and 10: a projectile is made in the hand, and leaves it (`OnAnimEventProjectileLoad` 0x006B6F60,
-    /// `RaiseProjectileLaunched` 0x006AFA40). Not handed out here: a shot and a use plan both from the marks' times
-    /// (`game/swing.rs` `plan_shot`), with the projectile's flight.
+    /// `RaiseProjectileLaunched` 0x006AFA40).
     ProjectileLoad,
     ProjectileLaunch,
     /// 11: a clip begins to blend out, a mark of its `.evt` (the draw and sheathe overlays carry one, and the
@@ -194,19 +190,17 @@ pub struct ClipEvent {
     pub text: Arc<str>,
 }
 
-/// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
-/// state (a target's evade, the movement's animation).
+/// The body supplies clip and node information and applies visual changes. Core resolves combat.
 pub trait ClipEventBody {
+    /// RaiseAbilityImpact compares the event's animation to the current one at dispatch
+    /// (0x006AF47B). A previous clip can still cross marks while fading out.
+    fn current_ability_clip(&self, world: &crate::world::World, object: u32, file: &str) -> bool;
     /// A node of the object's model, by its name in any letter case, is hidden or shown
     /// (`CCCreature::OnHideShowNodeEvent` 0x006A05C0); a name the model lacks does nothing.
     fn show_node(&mut self, object: u32, node: &str, shown: bool);
     /// A head part's node is hidden or shown as a decapitation leaves it (the node lookup of
     /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90); whether the model has the node.
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool;
-    /// `attacker`'s swing reached its reaction mark with a miss at `target`, who may evade
-    /// (`CCCreature::PlayMissEvadeReaction` 0x006AAE20, `game/performing.rs` `play_miss_evade_reaction`, which asks
-    /// the target's own clips and attack).
-    fn evade(&mut self, attacker: u32, target: u32);
     /// An event for the creature's movement animation, which picks its own kinds out of every event
     /// (`MovementAnimController::OnAnimEvent` 0x00A6BFA0); only a creature drawn is told.
     fn movement_animation_hears(&mut self, event: &ClipEvent);
@@ -299,7 +293,14 @@ fn creature_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cli
         body.movement_animation_hears(event);
     }
     if !taken {
-        object_reader(game, body, event);
+        // CCObject::OnAnimationEvent (0x00694EE0) calls the creature's virtual handlers after movement.
+        match event.kind {
+            ClipEventKind::ProjectileLoad => projectiles::load(game, event.owner),
+            ClipEventKind::ProjectileLaunch => projectiles::launch(game, event.owner),
+            _ => {
+                object_reader(game, body, event);
+            }
+        }
     }
 }
 
@@ -308,6 +309,19 @@ fn creature_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cli
 fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
     let (creature, text) = (event.owner, &*event.text);
     match event.kind {
+        ClipEventKind::WeaponMoves(id) => {
+            // HandleEquipAnimationEvent (0x006A64B0) takes the mark even from a fading clip or an empty hand.
+            if let Some(owner) = game.world.creature_mut(creature) {
+                crate::world::creature::drawn_weapons::equip_animation_event(owner, id as i32);
+            }
+        }
+        ClipEventKind::AbilityImpact => {
+            // RaiseAbilityImpact (0x006AF47B) checks the playing row and the armed cast.
+            // Both UseAbility and ExecuteEffect hear the mark before the world advances.
+            if body.current_ability_clip(game.world, creature, &event.clip) {
+                crate::game::combat::ability::animation_impact(game.world, game.tables, creature, text);
+            }
+        }
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = swing::on_anim_event_attack_impact(game, creature, text) {
                 let now = game.world.clock().now;
@@ -315,8 +329,18 @@ fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cl
             }
         }
         ClipEventKind::AttackImpactReaction => {
-            if let Some(target) = on_attack_impact_reaction_event(game.world, creature, text) {
-                body.evade(creature, target);
+            use crate::game::performing::{EVADE_V1, play_miss_evade_reaction};
+            if let Some(target) = on_attack_impact_reaction_event(game.world, creature, text)
+                && let Some(row) = play_miss_evade_reaction(
+                    game,
+                    creature,
+                    target,
+                    game.tables.has_animation(game.world, target, EVADE_V1) == Some(true),
+                    crate::random::Randoms::crt_rand,
+                )
+            {
+                let now = game.world.clock().now;
+                body.say(format!("{now:.2} s: object {target} evades {creature} (row {row})"));
             }
         }
         ClipEventKind::Decapitate => {
@@ -418,6 +442,129 @@ mod tests {
         let c = s.creature(Vec3::ZERO);
         s.show(c);
         c
+    }
+
+    /// A sword and shield draw moves the shield first. Both hands respond even without a weapon or command.
+    #[test]
+    fn weapon_marks_move_only_the_named_hand_in_clip_order() {
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        let hands = |s: &Stage| {
+            let combat = &s.w.creature(owner).unwrap().combat;
+            (combat.main_hand_drawn(), combat.off_hand_drawn())
+        };
+        for (mark, expected) in [
+            (4, (false, true)),
+            (3, (true, true)),
+            (5, (false, true)),
+            (6, (false, false)),
+        ] {
+            s.raise(owner, mark, "");
+            s.frame(FRAME_MS);
+            assert_eq!(hands(&s), expected, "event {mark}");
+        }
+        for mark in [3, 4, 5] {
+            s.raise(owner, mark, "");
+        }
+        s.frame(FRAME_MS);
+        assert_eq!(hands(&s), (false, true));
+    }
+
+    /// Heal's area cast (10104, row 247) reaches event 7 before the event drain,
+    /// even when the caster has no command step left to run this frame.
+    #[test]
+    fn heal_mark_queues_impact_before_the_command_step() {
+        use crate::game::combat::{CastRecord, ability};
+        use crate::game::commands::{CommandData, USE_ABILITY};
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        let target = shown_creature(&mut s);
+        s.w.orders_mut(owner).unwrap().current = Some(CommandData {
+            kind: USE_ABILITY,
+            ints: vec![10104],
+            objects: vec![target],
+            ..Default::default()
+        });
+        s.w.creature_data_mut(owner).cast = CastRecord {
+            ability: 10104,
+            target,
+            ..CastRecord::RESET
+        };
+        s.raise(owner, 7, "");
+        let hand_out = |s: &mut Stage| {
+            super::hand_out_clip_events(
+                &mut crate::game::Game::new(&mut s.w, &crate::game::NoTables, None),
+                &mut s.heard,
+            );
+        };
+        hand_out(&mut s);
+        let impacts: Vec<_> = s
+            .queued()
+            .into_iter()
+            .filter(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT)
+            .map(|(to, e)| (to, e.data.ints()[0], e.target))
+            .collect();
+        assert_eq!(impacts, [(owner, 10104, target)]);
+        // EndShared cleared the cast while a second mark was pending.
+        s.raise(owner, 7, "");
+        ability::reset_cast_record(&mut s.w, owner);
+        hand_out(&mut s);
+        assert!(!s.queued().iter().any(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT));
+    }
+
+    #[test]
+    fn cast_marks_are_delivered_in_order_once_without_a_hit_limit() {
+        use crate::game::combat::{CastRecord, ability};
+        use crate::game::commands::{CommandData, EXECUTE_EFFECT, USE_ABILITY};
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        s.w.orders_mut(owner).unwrap().current = Some(CommandData {
+            kind: USE_ABILITY,
+            ..Default::default()
+        });
+        s.w.creature_data_mut(owner).cast = CastRecord {
+            ability: 700,
+            target: owner,
+            ..CastRecord::RESET
+        };
+        let drain = |s: &mut Stage| {
+            super::hand_out_clip_events(
+                &mut crate::game::Game::new(&mut s.w, &crate::game::NoTables, None),
+                &mut s.heard,
+            );
+            s.queued()
+                .into_iter()
+                .filter(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT)
+                .map(|(_, e)| (e.data.ints()[2], e.data.ints().get(3).copied()))
+                .collect::<Vec<_>>()
+        };
+        assert!(drain(&mut s).is_empty());
+        for _ in 0..3 {
+            for text in ["Left", "|PlayHit", ""] {
+                s.raise(owner, 7, text);
+            }
+        }
+        assert_eq!(
+            drain(&mut s),
+            [
+                (1, Some(0)),
+                (2, Some(1)),
+                (3, None),
+                (4, Some(0)),
+                (5, Some(1)),
+                (6, None),
+                (7, Some(0)),
+                (8, Some(1)),
+                (9, None)
+            ]
+        );
+        assert!(drain(&mut s).is_empty());
+        s.w.orders_mut(owner).unwrap().current.as_mut().unwrap().kind = EXECUTE_EFFECT;
+        s.raise(owner, 7, "Left");
+        assert_eq!(drain(&mut s), [(10, Some(0))]);
+        s.w.creature_data_mut(owner).cast = CastRecord::RESET;
+        s.raise(owner, 7, "Left");
+        assert!(drain(&mut s).is_empty(), "a released cast cannot hit again");
     }
 
     /// The nodes hidden and shown so far, by name.

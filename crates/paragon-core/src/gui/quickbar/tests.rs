@@ -247,6 +247,7 @@ const SKILL: i32 = 505;
 /// abi_base's rows (table 1): the types of the abilities above, every other cell 0.
 const ROWS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[
+        (1, "AbilityType", TOME, 4),
         (1, "AbilityType", POTION, 4),
         (1, "AbilityType", SKILL, 3),
         (1, "UseType", PASSIVE, 3),
@@ -1978,6 +1979,76 @@ fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = &POTION_ROW;
     set_quickslot(&mut f.game, o, slot, ability, tag, "");
+}
+
+/// Both tome templates grant 200260. The shipped merchant inventories include both tags.
+const TOME: i32 = 200260;
+const FIRST_TOME: &str = "gen_im_qck_book_attribute";
+const SECOND_TOME: &str = "gen_im_qck_book_attribute2";
+
+fn pack_tome(r: &mut Rig, tag: &str) -> u32 {
+    let item = r.pack_item(TOME, tag, tag);
+    crate::game::party::item_abilities::on_item_added(&mut r.w, item);
+    item
+}
+
+fn spent_tome_slot() -> (Rig, u32) {
+    let mut r = Rig::new();
+    crate::test_support::install_item_ability_types(&mut r.w);
+    let first = pack_tome(&mut r, FIRST_TOME);
+    let second = pack_tome(&mut r, SECOND_TOME);
+    r.handle(r.hero, 7, TOME, FIRST_TOME, FIRST_TOME);
+    assert_eq!(r.slot(7).unwrap().item(&r.w, r.hero), first);
+    {
+        let mut f = crate::scripting::delivery::functions(&mut r.w);
+        f.game.tables = &ROWS;
+        assert_eq!(crate::game::items::inventory::remove_item(&mut f.game, first, 1), 1);
+        assert_eq!(quickslot_usable(&mut f.game, r.hero, 7), Err(Some(REASON_NO_ITEM)));
+    }
+    assert_eq!(r.slot(7).unwrap().tag, FIRST_TOME);
+    assert_eq!(r.slot(7).unwrap().template, FIRST_TOME);
+    (r, second)
+}
+
+/// The movie uses the instance for the slot's own tag (0x0062E680). UseAbilityStart
+/// (0x007440B4) can still resolve a command with no explicit item by ability alone.
+#[test]
+fn a_depleted_slot_has_no_source_even_when_a_command_can_use_the_other_tome() {
+    use crate::game::combat::ability::{find_instance, item_for_use};
+
+    let (r, second) = spent_tome_slot();
+    assert_eq!(
+        find_instance(&r.w, &ROWS, r.hero, TOME, FIRST_TOME),
+        Some(OBJECT_INVALID)
+    );
+    assert_eq!(find_instance(&r.w, &ROWS, r.hero, TOME, SECOND_TOME), Some(second));
+    assert_eq!(
+        item_for_use(&r.w, r.hero, TOME, FIRST_TOME, OBJECT_INVALID),
+        Some(second)
+    );
+    assert_eq!(r.slot(7).unwrap().item(&r.w, r.hero), OBJECT_INVALID);
+}
+
+/// SaveQuickbars (0x0062B1E0) writes the entry's own tag and template even after its source is gone.
+/// The load reads slots before the pack, then the movie rebuilds them (0x0062C3D0, 0x0062E680).
+#[test]
+fn saving_after_using_the_last_tome_does_not_rebind_its_slot_to_a_different_tag() {
+    let (before, _) = spent_tome_slot();
+    let saved = save_quickbars(&before.w, before.hero);
+    let mut after = Rig::new();
+    crate::test_support::install_item_ability_types(&mut after.w);
+    load_quickbars(&mut after.w, after.hero, &saved, 0, false, 0);
+    pack_tome(&mut after, SECOND_TOME);
+    after.rebuild();
+    let slot = after.slot(7).unwrap();
+    assert_eq!((slot.tag.as_str(), slot.template.as_str()), (FIRST_TOME, FIRST_TOME));
+    {
+        let mut f = crate::scripting::delivery::functions(&mut after.w);
+        f.game.tables = &ROWS;
+        assert_eq!(quickslot_usable(&mut f.game, after.hero, 7), Err(Some(REASON_NO_ITEM)));
+    }
+    let replacement = pack_tome(&mut after, FIRST_TOME);
+    assert_eq!(after.slot(7).unwrap().item(&after.w, after.hero), replacement);
 }
 
 /// An item slot names its item by tag and template alone (`QuickslotEntry` +0x4, +0x20; DAOLib dev/GUI.md, "The

@@ -56,7 +56,7 @@ use super::animation::{animation_priority, top_animation_effect};
 use super::{EffectData, TYPE_DEATH};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
-use crate::game::effects::life::Notify;
+use crate::game::effects::life::{Applying, Notify};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{apr_base, syncabilityanimations};
 use crate::world::World;
@@ -124,16 +124,17 @@ impl Refusal {
     }
 }
 
-/// Why the sync effect being applied cannot play on its holder, none for one that can and for an effect that is not
-/// sync. The rank is asked first, and the distance only of an effect the rank let through (the test of the invalid
+/// Why the sync effect being applied cannot play on its holder. The rank is asked first, and the distance only of an effect the rank let through (the test of the invalid
 /// word at 0x007A0FE2); an ability with no `Distance` (the column's hash 0x909085DA), or a pair of which one is no
 /// object of the world, is never too far.
-fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<Refusal> {
-    if !is_sync(data, e) {
-        return None;
-    }
-    let top = world.effects(holder).and_then(top_animation_effect);
-    if top.is_some_and(|top| animation_priority(top) >= animation_priority(e)) {
+fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData, applying: Applying) -> Option<Refusal> {
+    // Improvement over the exe (0x007A0F67). Showing the model reapplies the top effect
+    // in place. It cannot outrank itself. Copies can share an ID, so compare the list slot.
+    let listed = world.effects(holder)?;
+    if let Some(top) = super::animation::top_animation_index(listed)
+        && applying != Applying::Again(top)
+        && animation_priority(&listed.list[top]) >= animation_priority(e)
+    {
         return Some(Refusal::Outranked);
     }
     let reach = syncabilityanimations::distance(data, e.ability)?;
@@ -141,18 +142,13 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
     (a.position.distance(b.position) > reach + DISTANCE_SLACK).then_some(Refusal::PartnerTooFar)
 }
 
-/// Whether the effect being applied is a sync effect that cannot play on its holder, with what that ends: step 2 of
+/// Whether this sync effect cannot play on its holder, with what that ends: step 2 of
 /// the module's head (`ApplyEffect` 0x007A0E30, from 0x007A0F21 to 0x007A10FA). The caller marks the effect invalid.
 /// The other half goes by the removal any script's is (`RemoveMatchingEffects` 0x007A0C90 with the matchers
 /// `AbilityIs` and `CreatorIs`, at 0x007A0FCC and 0x007A10E4): each valid effect of the ability by the effect's
 /// creator on the other creature is ended, its holder's script told, and an equipped, innate or death one spared.
-/// Without the tables nothing is sync, and nothing is refused.
-pub(super) fn refused(game: &mut Game<'_>, holder: u32, e: &EffectData) -> bool {
-    let data = game.tables;
-    if !data.has_install() {
-        return false;
-    }
-    let Some(why) = refusal(game.world, data, holder, e) else {
+pub(super) fn refused(game: &mut Game<'_>, holder: u32, e: &EffectData, applying: Applying) -> bool {
+    let Some(why) = refusal(game.world, game.tables, holder, e, applying) else {
         return false;
     };
     game.note(format!(
@@ -192,6 +188,11 @@ impl Taken {
 }
 
 impl EffectData {
+    /// EFFECT_INTEGER_DISABLE_PHYSICS, read on apply and when ExecuteEffect changes pose.
+    pub(super) fn disables_physics(&self) -> bool {
+        self.engine.get(UNCOLLIDE_INT) == UNCOLLIDE
+    }
+
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
     /// release asks it: 0x006B9373, 0x006B93E9, 0x006B941A).
     pub fn took(&self, what: Taken) -> bool {
@@ -281,7 +282,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
     e.take(Taken::Clip);
-    if e.engine.get(UNCOLLIDE_INT) == UNCOLLIDE {
+    if e.disables_physics() {
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
         if let Some(o) = world.place_mut(holder) {

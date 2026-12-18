@@ -57,7 +57,7 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 
 /// `ItemLocation::Remove` (0x007619E0) as [`remove_item`] asks it, without the destroy: 0 < n < the item's stack
 /// (0x7FFFFFFF for an infinite one, 0x00761A88) splits `n` off as a copy (0x00761AAE) and takes the copy, any other n
-/// the whole item; each is taken off its holder ([`take_item`]). Answers the item taken (none where the split made
+/// the whole item ([`take_item`]). Answers the item taken (none where the split made
 /// nothing) and the count removed; None for no item. `Remove` takes made ammunition as any item: RemoveItem's handler
 /// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
@@ -66,11 +66,15 @@ pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Opti
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
         let set = equipment::set_of(game.world, owner, item);
         let copy = stacking::split_off(game, item, n);
-        if let Some(copy) = copy {
+        if let Some(copy) = copy
+            && owner != OBJECT_INVALID
+        {
             // The location's remove callback with the copy and the record's split byte (+0x30, 0x00761AB6; CALL EDX
             // at 0x00761AE4): the equipment's runs no on-unequip, the stack staying worn, only its ammunition step.
             equipment::equipment_on_item_removed(game, owner, copy, None, set);
-            take_item(game, copy);
+            // Remove notifies the original location's possessor (0x00761AE6..0x00761B04).
+            // A split arrow never passes through the party backpack.
+            owner_told::tell_owner_removed(game, owner, copy);
         }
         return Some((copy, n));
     }

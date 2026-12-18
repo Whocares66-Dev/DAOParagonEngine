@@ -130,7 +130,7 @@ fn cccreature_reused_after_its_corpse_ended_has_full_alpha() {
     assert!(corpse_fade(&w, c).is_some());
     let show = |w: &mut World, visible: bool| {
         let mut f = crate::scripting::delivery::functions(w);
-        crate::world::objects::scene::set_visible(&mut f.game, c, visible, 0.0, 0.0);
+        crate::world::objects::scene::set_visible(&mut f.game, c, visible, 0.0);
     };
     show(&mut w, false);
     assert!(corpse_fade(&w, c).is_some(), "hiding writes no alpha of the corpse's");

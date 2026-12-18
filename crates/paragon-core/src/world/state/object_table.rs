@@ -10,7 +10,7 @@
 //! holds and wears ([`Holdings`](crate::game::items::list_item_location::Holdings)), its
 //! [`Standing`](super::standing::Standing), and what the exe keeps on several of its classes: its
 //! [`Abilities`](crate::game::abilities::held::Abilities), its properties
-//! ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), its sub-action progress
+//! ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), a creature's sub-action progress
 //! ([`SubActionProgress`](crate::game::cast::SubActionProgress)) and its
 //! loaded shots ([`LoadedShots`](crate::game::end_shared::LoadedShots)); and its kind's own part where its kind has one
 //! ([`kind_parts`](crate::world::state::object::kind_parts)). The id is the exe's (the pools of

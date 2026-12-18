@@ -72,8 +72,7 @@ fn play_on_anim_base(world: &mut World, data: &dyn Data, object: u32, row: i32, 
         .and_then(|e| world.ecs_mut().get_mut::<crate::animation::playing::PlayingRows>(e))
         .is_none_or(|mut rows| rows.play(row, Some(data)));
     if restart {
-        let clip = data.row_root_clip(world, object, row);
-        begin_root_motion(world, object, row, clip, speed);
+        begin_root_motion(world, data, object, row, speed);
     } else if let Some(&crate::world::state::object::place::Place {
         position, orientation, ..
     }) = world.place(object)
@@ -92,28 +91,17 @@ fn play_on_anim_base(world: &mut World, data: &dyn Data, object: u32, row: i32, 
     played
 }
 
-/// Part of `CCObject::PlayOnAnimBase` (0x006958F0) and of `AnimBase::PlayAnimationById` (0x00A5E670): the root motion
-/// begun anew on a creature's record as the animation base's play of `row` begins it (`PlayCurrentAnimation`
-/// 0x00A5F9C0 and `PlayAnimationById` with their root motion byte set run `RootMotion::Start` 0x00A65BD0,
-/// [`crate::ai::movement::root_motion::RootMotion::play`]; `PlayOnAnimBase` then runs `RootMotion::Init` 0x00A65C80,
-/// which writes the place and the turn the start just wrote): `clip` is the row's clip where it has a gob track
-/// (`AnimClip::HasGobAnim` 0x00A38F20), else none, so a clip held before the play (a knockback's, a walk's stop, a
-/// turn) is let go; the time is 0, the place and facing the creature's as the call is made, the rate `rate`, both
-/// scales 1; the placement's targets, its end time and the flags +0x68..+0x6A stay as they were. A clip with a gob
-/// track is named by its row, as the record's clip is (+0xC).
-pub fn begin_root_motion(
-    world: &mut World,
-    object: u32,
-    row: i32,
-    clip: Option<crate::ai::movement::root_motion::Clip>,
-    rate: f32,
-) {
+/// Start a played row's root motion at the creature's current place and facing.
+/// PlayCurrentAnimation (0x00A5FAB7) and PlayAnimationById (0x00A5E670) both call
+/// RootMotion::Start (0x00A65BD0). A row without a gob track releases the prior clip.
+pub fn begin_root_motion(world: &mut World, data: &dyn Data, object: u32, row: i32, rate: f32) {
     let Some(&crate::world::state::object::place::Place {
         position, orientation, ..
     }) = world.place(object)
     else {
         return;
     };
+    let clip = data.row_root_clip(world, object, row);
     let held = clip.is_some();
     if let Some(c) = world.creature_mut(object) {
         c.root_motion.play(clip, position, orientation, rate);

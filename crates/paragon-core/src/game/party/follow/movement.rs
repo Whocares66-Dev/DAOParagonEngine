@@ -1,18 +1,19 @@
 //! Creation and retargeting of the party's move commands.
 
 use crate::game::Game;
+use crate::game::carry_out::SubAction;
 use crate::game::commands::queue;
 use crate::game::commands::{CommandData, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION};
+use crate::game::data_arrays::put;
 use crate::math::Vec3;
 
-/// The int a move keeps its start's delay in, milliseconds (the click's move's int 0, 0x006ADF70;
-/// here after CommandMoveToLocation's run and bDeactivateAtEnd): the host starts the walk then.
-pub const MOVE_DELAY: usize = 2;
+/// `QueueMoveToLocation` stores the start delay in milliseconds in int 0 (0x0069EFC8).
+pub const MOVE_DELAY: usize = 0;
 
 /// Gives a creature a move to `spot`, as the follow (0x0069EF30) and a click (0x006ADF70) do: a
 /// move under way retargeted in place (no COMMAND_COMPLETE), else a new one queued after a hard clear
-/// (commands.gda row 20), its start put off `delay_ms`; before it the click's drops the queue's moves and
-/// the follow's the command numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
+/// (commands.gda row 20), its start put off `delay_ms`. Only the follow first removes the command
+/// numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
 pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's
     // 1e-6.
@@ -21,44 +22,46 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
-        // The new goal in vector 0 alone, the command's vector 1 kept: the click's writes the command's (0x006ADF70, its
-        // last `SetVector(0, ..)`), the follow's its sub-action's, which the walk here reads off the command.
-        crate::game::data_arrays::put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
-        if c.ints.is_empty() {
-            c.ints.push(0);
-        }
-        c.ints[0] = run.into();
-        // The click's retarget also gives the move sub-action its new start delay, SetInteger(0, delay) (0x006AE030),
-        // where the host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new
-        // delay. The follow's writes the sub-action's two vectors and flags 3, 1 and 6, and no int
-        // (0x00761042-0x0076109C), so the delay is kept.
-        if player {
-            if c.ints.len() <= MOVE_DELAY {
-                c.ints.resize(MOVE_DELAY + 1, 0);
+        for entry in obj.sub_actions.entries_mut() {
+            let SubAction::MoveToLocation(walk) = &mut entry.action else {
+                continue;
+            };
+            // Vanilla reissues even an unchanged slot (0x00761081). At a navigation block
+            // boundary this can alternate between two routes forever. Keep walking the
+            // current detour. Blocked::Repath still handles obstacles in MoveUpdate.
+            if !player
+                && c.flag(crate::ai::in_way::FLAG_FOLLOW)
+                && walk.walk.moving
+                && c.vectors.first() == Some(&spot.position)
+            {
+                return;
             }
-            c.ints[MOVE_DELAY] = delay_ms;
-        }
-        c.set_flag(FLAG_RUN, run);
-        c.set_flag(FLAG_PLAYER, player);
-        if player {
-            // The click's retarget makes the command the player's (+0x10 = 1, 0x006ADF95); the follow's leaves it.
-            c.player_issued = true;
-            // And its distance, SetFloat(0, distance) (0x006ADFFF): a follow's move the click takes over drops the
-            // follow's 1e-6. (The follow's retarget writes no float, 0x00761042-0x0076109C.)
-            if c.floats.is_empty() {
-                c.floats.push(distance);
+            // A redirect during the delay changes the walk but keeps the running wait.
+            put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
+            c.set_flag(FLAG_RUN, run);
+            c.set_flag(FLAG_PLAYER, player);
+            c.set_flag(FLAG_REGOAL, true);
+            if player {
+                c.player_issued = true;
+                c.set_int(MOVE_DELAY, delay_ms);
+                put(&mut c.floats, 0, 0.0, distance);
+                walk.range.0 = distance;
             }
-            c.floats[0] = distance;
+            walk.place = None;
+            walk.walk.run = None;
+            entry.write_payload = true;
+            return;
         }
-        // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.
-        c.set_flag(FLAG_REGOAL, true);
-        return;
+        // Vanilla writes the old command even after its walk is gone (0x006AE040).
+        // A final turn or an empty list cannot act on the click. Give it a new order.
+        if !player {
+            return;
+        }
+        if obj.sub_actions.is_empty() {
+            crate::scripting::events::end_finished_command(game.world, game.tables, o);
+        }
     }
-    if player {
-        // The click's, as it stood: the queue's moves dropped (`MoveToLocation` 0x006ADF70 itself goes straight to
-        // `QueueMoveToLocation`, 0x006AE063; its port's to rule).
-        obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
-    } else {
+    if !player {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
         let tables = game.tables;
         game.world.for_script_remove_command(tables, o, FOLLOW_REMOVED_COMMAND);
@@ -107,7 +110,7 @@ const FOLLOW_MOVE_DISTANCE: f32 = 1e-6;
 /// it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QueuedMove {
-    /// The data's flag 1 (`0069ef81 PUSH 0x1`), here int 0 too ([`crate::game::performing::run_flag`]).
+    /// The data's flag 1 (`0069ef81 PUSH 0x1`).
     pub run: bool,
     /// The data's float 0 (`0069ef9a PUSH 0x0`).
     pub distance: f32,
@@ -144,7 +147,7 @@ pub fn queue_move_to_location(game: &mut Game<'_>, o: u32, spot: Location, m: Qu
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            ints: vec![m.run.into(), 0, m.delay_ms],
+            ints: vec![m.delay_ms],
             floats: vec![m.distance],
             vectors: vec![spot.position],
             flags,

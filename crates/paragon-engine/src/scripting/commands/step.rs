@@ -2,7 +2,7 @@
 
 mod host;
 
-use crate::audio::creature_sound::{ClipNames, NamedClips};
+use crate::audio::creature_sound::ClipNames;
 use crate::creature::anim::ClipCache;
 use crate::creature::clipset::{ClipSet, rows_in};
 use crate::scripting::objects::Draws;
@@ -11,10 +11,8 @@ use crate::scripting::performer::Performer;
 use crate::scripting::{ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::vector::ToGlam;
 use crate::world::level::creature_spawn::DrawnAs;
-use crate::world::level::{ClipRest, ClipTree, Install, Player, Walker};
+use crate::world::level::{ClipTree, Install, Player, Walker};
 use bevy::ecs::query::QueryData;
-use bevy::ecs::system::{SystemParam, SystemState};
-use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use host::{CommandBody, TargetFigure};
 use paragon_core::ai::ai_slice::SliceState;
@@ -30,9 +28,8 @@ use paragon_core::world::state::object_table::ObjectId;
 /// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it.
 pub(crate) fn carry_out(
     world: &mut World,
-    bodies: &mut QueryState<StepBody>,
-    clips: &mut SystemState<StepClips<'static, 'static>>,
-    mut output: Local<super::StepOutput>,
+    bodies: &mut QueryState<StepBody, (With<AnimationPlayer>, With<ClipSet>)>,
+    mut lines: Local<Vec<String>>,
 ) {
     if !rules::has_rules(world) || !world.contains_resource::<Install>() {
         return;
@@ -48,7 +45,6 @@ pub(crate) fn carry_out(
     let now = creature_clock(rules::rules(world));
     let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
-    let StepOutput { lines, queue } = &mut *output;
     lines.clear();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
     // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
@@ -59,7 +55,6 @@ pub(crate) fn carry_out(
         .filter(|o| o.current.is_none())
         .and_then(|o| o.commands.front())
         .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW);
-    let fetch_clips = blow.is_some();
     let blow_target = blow.and_then(|c| c.objects.first().copied()).and_then(|object| {
         let drawing = drawing_in(world, object)?;
         let body = bodies.get(world, drawing).ok()?;
@@ -84,41 +79,32 @@ pub(crate) fn carry_out(
         && world.contains_resource::<ClipCache>()
         && world.contains_resource::<ScriptTrace>()
     {
-        let StepBodyReadOnlyItem {
+        let StepBodyItem {
             entity,
             at,
             tree,
-            graph,
-            rest,
             performer,
             walker,
             ..
         } = body;
         let rules = rules::rules(world);
+        let mut move_after_redraw = false;
         let stepping = rules.activity(object).is_some_and(|activity| activity.active)
             && (performer.pose.is_none() || paragon_core::game::effects::animation::executing_effect(rules, object))
             && rules.orders(object).is_some_and(|orders| {
                 if orders.current.is_some() {
                     !orders.sub_actions.is_empty()
                 } else if let Some(next) = orders.commands.front() {
-                    // BuildModel (0x006BDC70) changes the controller's appearance before the next move.
-                    // Our redraw_changed replaces the drawing after this pass. Starting the walk here
-                    // would leave its sub-action begun but despawn the Walker holding its path.
-                    if matches!(next.kind, MOVE_TO_LOCATION | MOVE_TO_OBJECT)
+                    // BuildModel (0x006BDC70) changes appearance before the next move. A path
+                    // started here would be lost when redraw_changed replaces this Walker.
+                    move_after_redraw = matches!(next.kind, MOVE_TO_LOCATION | MOVE_TO_OBJECT)
                         && world.get::<Player>(entity).is_none()
-                        && let Some(drawn) = world.get::<DrawnAs>(entity)
-                        && rules
-                            .model_state(object)
-                            .is_some_and(|m| drawn.needs_redraw(m.appearance))
-                    {
-                        queue.push(move |world: &mut World| {
-                            world
-                                .entity_mut(entity)
-                                .insert(crate::world::level::redraw::MoveAfterRedraw);
+                        && world.get::<DrawnAs>(entity).is_some_and(|drawn| {
+                            rules
+                                .model_state(object)
+                                .is_some_and(|m| drawn.needs_redraw(m.appearance))
                         });
-                        return false;
-                    }
-                    true
+                    !move_after_redraw
                 } else {
                     !rules.command_ends(object).is_empty()
                 }
@@ -129,11 +115,11 @@ pub(crate) fn carry_out(
             (carrying, clips)
         });
         let (mut at, clip_tree) = (*at, tree.copied());
-        let (graph, rest) = if fetch_clips {
-            (graph.cloned(), rest.cloned())
-        } else {
-            (None, None)
-        };
+        if move_after_redraw {
+            world
+                .entity_mut(entity)
+                .insert(crate::world::level::redraw::MoveAfterRedraw);
+        }
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
         let area = crate::scripting::route::Area::new(world);
@@ -191,10 +177,8 @@ pub(crate) fn carry_out(
                 install,
                 talks,
                 ground: scene.0,
-                lines,
+                lines: &mut lines,
                 log,
-                clips,
-                figure: graph.as_ref().zip(rest.as_ref()),
                 blow_target,
             };
             with_world_functions(rules, install, cache, talks, |f| {
@@ -232,46 +216,36 @@ pub(crate) fn carry_out(
                 performer.carrying = host.carrying;
             }
         });
-        write_trace(world, lines);
-    } else if paragon_core::game::effects::animation::executing_effect(rules::rules(world), pass_id) {
-        // The creature lost its drawing. A running effect still gets the owner's step.
+        write_trace(world, &mut lines);
+    } else if rules::rules(world).orders(pass_id).is_some_and(|orders| {
+        use paragon_core::game::commands::{EXECUTE_EFFECT, WAIT};
+        // Wait and a pending death can start without a drawing. Never skip a
+        // body-dependent command in front of them.
+        paragon_core::game::effects::animation::effect_command_running(orders)
+            || orders
+                .current
+                .as_ref()
+                .or_else(|| orders.commands.front())
+                .is_some_and(|c| {
+                    c.kind == WAIT || (c.kind == EXECUTE_EFFECT && rules::rules(world).pending_death(pass_id).is_some())
+                })
+    }) {
         let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
-        rules::with_tables(world, |game| {
-            paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);
+        rules::with_game(world, |f| {
+            paragon_core::game::carry_out::step_object_commands(&mut f.game, pass_id, update_ms);
         });
     }
-    queue.apply(world);
 }
 
-#[derive(Default)]
-pub(crate) struct StepOutput {
-    lines: Vec<String>,
-    /// Commands recorded during the turn and applied after core releases the world.
-    queue: CommandQueue,
-}
-
-/// What the command step needs of the drawing before the turn.
+/// The drawing at the start of a creature's command step.
 #[derive(QueryData)]
-#[query_data(mutable)]
 pub(crate) struct StepBody {
     entity: Entity,
     draws: &'static Draws,
-    performer: &'static mut Performer,
-    player: &'static mut AnimationPlayer,
-    transitions: &'static mut ClipSet,
+    performer: &'static Performer,
     at: &'static Transform,
     walker: &'static Walker,
     tree: Option<&'static ClipTree>,
-    graph: Option<&'static AnimationGraphHandle>,
-    rest: Option<&'static ClipRest>,
-}
-
-/// Animation data borrowed together when a deathblow asks for additional rows.
-#[derive(SystemParam)]
-pub(crate) struct StepClips<'w, 's> {
-    graphs: ResMut<'w, Assets<AnimationGraph>>,
-    clips: NamedClips<'w>,
-    performers: Query<'w, 's, &'static mut Performer>,
 }
 
 /// Reconciles `Place::orientation` and the movement controller's orientation after `step_commands`:

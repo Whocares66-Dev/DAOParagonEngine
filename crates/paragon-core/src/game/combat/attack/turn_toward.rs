@@ -106,7 +106,7 @@ pub fn turn_goal(game: &mut Game<'_>, owner: u32, target: u32) -> Option<Vec3> {
     }
     let here = place.position;
     let there = game.world.place(target)?.position;
-    if crate::game::items::equipment::ranged_attack_range(game.world, game.tables, owner).is_some() {
+    if crate::game::items::equipment::has_ranged_weapon(game.world, game.tables, owner) {
         Some(there)
     } else {
         Some(melee_ring::striking_point(game.world, target, here))

@@ -18,18 +18,6 @@ use crate::world::state::movement_controller::{MovementPathSetUp, PathCleared};
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
-/// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
-/// DAOLib dev/script_commands/events.md): 1 to 32 characters, each a letter, a digit or one of
-/// `_ - ( ) .` and space, with a `.` at index 1 or later and at most 3 characters after the last.
-pub(crate) fn resource_name(name: &str) -> bool {
-    let n = name.chars().count();
-    (1..=32).contains(&n)
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '(' | ')' | ' ' | '.'))
-        && name.rfind('.').is_some_and(|dot| dot >= 1 && name.len() - dot - 1 <= 3)
-}
-
 /// The first event type RegisterEventListener ignores (`CMP EAX, 0x69; JGE` at 0x00658E05, a signed compare): the
 /// engine's own types end below it, so the scripts' own events (1000 up) cannot be listened to.
 pub(crate) const LISTENABLE_TYPES_END: i32 = 0x69;

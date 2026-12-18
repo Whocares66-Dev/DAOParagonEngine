@@ -28,7 +28,7 @@ mod contexts;
 mod rules;
 
 use self::rules::{Decision, Rules};
-use crate::tables::{GROUP_RULES, Group, NumberedInput};
+use crate::tables::{GROUP_RULES, Group, NumberedInput, Rule};
 use std::collections::{HashMap, HashSet};
 
 /// The three slots of the groups on (+0xB0, +0xB4, +0xB8).
@@ -75,6 +75,17 @@ impl Default for InputModes {
         }
         for &(group, rule) in GROUP_RULES {
             modes.rules_mut(group).register(rule);
+        }
+        // Improvement over the exe. Paragon polls gamepads on desktop. While aiming,
+        // East cancels and must not also issue a secondary action on the selection.
+        for cursor in [
+            Group::TargetingModeOverValidTarget,
+            Group::TargetingModeOverInvalidTarget,
+            Group::TargetingModeOverGUI,
+        ] {
+            let rules = modes.rules_mut(cursor);
+            rules.register(Rule::BarText("PerformSecondaryActionOnTargetMessage"));
+            rules.register(Rule::BarText("PerformDefaultActionOnTargetMessage"));
         }
         modes
     }

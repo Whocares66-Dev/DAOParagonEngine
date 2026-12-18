@@ -226,7 +226,7 @@ fn place<N>(cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &Playin
         return;
     };
     let seconds = host.step_seconds(cx.game.world, cx.object, row);
-    let ms = (crate::ai::ai_slice::ms_of(seconds) / playing.speed()) as i32;
+    let ms = playing.scaled_ms(seconds);
     crate::game::sync::apply_animation_placement(cx.game.world, cx.object, ms, &placement);
 }
 

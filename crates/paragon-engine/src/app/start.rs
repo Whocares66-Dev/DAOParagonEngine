@@ -258,6 +258,9 @@ pub(super) fn script_world(
         world
     } else {
         let mut world = scripting::world_of_campaign_with_profile(game, index, &profile);
+        // Initialize the menu/new-game timer here. A direct save load already restored its
+        // clock (WorldTimer::Load, 0x00A36010) before queuing the module and party events.
+        paragon_core::world::state::timer::world_timer(world.clock_mut(), microseconds());
         // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
         // it and the start menu does not hold the module back: the controller takes it before the area is built
         // ([`super::take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
@@ -273,4 +276,26 @@ pub(super) fn script_world(
     // the controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
     world.interface_mut().movie.disabled = options.disable_movies();
     Ok(world)
+}
+
+/// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
+/// times 1,000,000 over `QueryPerformanceFrequency`, 0 where either call fails. The counter runs from Windows' start.
+fn microseconds() -> i64 {
+    use paragon_core::ai::ai_slice::get_microseconds;
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn QueryPerformanceCounter(count: *mut i64) -> i32;
+            fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
+        }
+        let (mut count, mut frequency) = (0i64, 0i64);
+        // SAFETY: each call writes one i64 through a pointer to a local that outlives it.
+        let ok = unsafe { QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
+        get_microseconds(ok.then_some((count, frequency)))
+    }
+    #[cfg(not(windows))]
+    {
+        get_microseconds(None)
+    }
 }

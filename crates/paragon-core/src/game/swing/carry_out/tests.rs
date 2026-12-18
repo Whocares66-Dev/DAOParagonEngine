@@ -1,4 +1,6 @@
-use super::super::{ATTACK_SWING, AttackOrder, Shot, SwingState};
+mod aim;
+
+use super::super::{AIM, ATTACK_SWING, AttackOrder, FIRE};
 use super::strike::melee_swing;
 use super::*;
 use crate::game::carrier::recorded::Recorded;
@@ -11,6 +13,8 @@ use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::turn_toward::{PENDING_TURN_LEFT, PENDING_TURN_RIGHT};
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
+use crate::game::commands::contract_tests::Stage;
+use crate::game::items::SLOT_RANGEDAMMO;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery::functions;
@@ -31,18 +35,30 @@ impl Runs for Attacker<'_, '_> {
     }
 
     fn run(&mut self, entry: &mut Entry) -> Answer {
+        if let Some(answer) = continue_swing(&self.f.game, self.object, entry) {
+            return answer;
+        }
         let Entry {
             action,
             spent_ms,
             length_ms,
+            record,
             ..
         } = entry;
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, order.target, turning),
-            SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
-            SubAction::DrawOrSheathe { begun, .. } if !*begun => {
+            SubAction::Strike(strike) => start_strike(
+                &mut f.game,
+                host,
+                object,
+                *strike,
+                &mut record.data,
+                *spent_ms,
+                length_ms,
+            ),
+            SubAction::DrawOrSheathe { begun } if !*begun => {
                 *begun = true;
                 host.asked.push("draw");
                 match host.stance {
@@ -137,30 +153,23 @@ fn approached(world: &mut World, attacker: u32, order: AttackOrder) {
 }
 
 /// The attack's list at its blow of `kind`, set up as `swing` gives it (none: not yet run).
-fn at_blow(world: &mut World, attacker: u32, order: AttackOrder, kind: StrikeKind, swing: Option<SwingState>) {
-    list(
-        world,
-        attacker,
-        vec![Entry::new(
-            SubAction::Strike(Box::new(Strike { kind, order, swing })),
-            kind.uninterruptible(),
-        )],
+fn at_blow(world: &mut World, attacker: u32, order: AttackOrder, kind: StrikeKind, swing: Option<Swing>) {
+    let underway = kind == StrikeKind::Swing && swing.is_some();
+    let mut entry = Entry::new(
+        SubAction::Strike(Strike {
+            kind,
+            target: order.target,
+        }),
+        kind.uninterruptible(),
     );
-}
-
-/// The blow on the attacker's list, set up.
-fn blow(world: &World, attacker: u32) -> &SwingState {
-    world
-        .orders(attacker)
-        .unwrap()
-        .sub_actions
-        .entries()
-        .iter()
-        .find_map(|e| match &e.action {
-            SubAction::Strike(strike) => strike.swing.as_ref(),
-            _ => None,
-        })
-        .expect("a blow set up")
+    if let Some(swing) = swing {
+        world.creature_data_mut(attacker).attack.hands = swing.hands;
+    }
+    if underway {
+        entry.record.data.set_flag(0, 1);
+        entry.length_ms = 2000;
+    }
+    list(world, attacker, vec![entry]);
 }
 
 /// The types of the steps on the attacker's list.
@@ -176,20 +185,11 @@ fn steps(world: &World, attacker: u32) -> Vec<u32> {
 }
 
 /// A melee swing under way for two seconds, the main hand's record `result` at `target`.
-fn swinging(target: u32, result: i32) -> SwingState {
+fn swinging(target: u32, result: i32) -> Swing {
     let mut swing = Swing::default();
     swing.hands[0].result = result;
     swing.hands[0].target = target;
-    SwingState {
-        swing,
-        is_swing: true,
-        melee: true,
-        until: 2.0,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: 0.0,
-    }
+    swing
 }
 
 /// The attacker disabled: an effect whose flags hold the swing's bit (`FLAG_SWING_DISABLED`).
@@ -307,13 +307,17 @@ fn an_attack_in_reach_waits_for_its_draw_then_turns_then_swings() {
     );
     assert_eq!(host.asked, ["turn_toward", "turn_done", "play_at"]);
     assert_eq!(host.played, [ATTACK_SWING]);
-    let swing = blow(f.game.world, attacker);
-    assert!(swing.is_swing && swing.melee);
-    assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
+    let steps = &f.game.world.orders(attacker).unwrap().sub_actions;
+    assert!(steps.entries()[0].record.data.is_flag_set(0));
+    assert_eq!(steps.entries()[0].length_ms, 1600);
 }
 
 /// apr_base (2): row 47 has `HasTurnAttacks` set (the ogre's), every other row clear.
 const OGRE: crate::test_support::Tables = crate::test_support::Tables {
+    strings: &[
+        (crate::tables::anim_base::ID, "AnimName", PENDING_TURN_RIGHT, "right"),
+        (crate::tables::anim_base::ID, "AnimName", PENDING_TURN_LEFT, "left"),
+    ],
     ints: &[
         (crate::TABLE_APPEARANCE, "HasTurnAttacks", 47, 1),
         (crate::TABLE_APPEARANCE, "HasTurnAttacks", crate::test_support::ANY, 0),
@@ -344,10 +348,16 @@ fn reach_host(world: &mut World, attacker: u32, stance: Option<f32>) -> Recorded
     host
 }
 
-fn side_turned(host: &Recorded) -> bool {
-    host.played
+fn side_turn(world: &World, attacker: u32) -> Option<i32> {
+    world
+        .orders(attacker)?
+        .sub_actions
+        .entries()
         .iter()
-        .any(|&r| r == PENDING_TURN_RIGHT || r == PENDING_TURN_LEFT)
+        .find_map(|e| match &e.action {
+            SubAction::PlayAnimation(play) => Some(play.playing.animation),
+            _ => None,
+        })
 }
 
 /// `AttackPrepare` (0x007A6150) fails -7 (0x007A646F) for a target that is dead (`ForScript_IsDead`, health at or
@@ -424,8 +434,11 @@ fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
         "{:?}",
         host.lines
     );
-    assert!(side_turned(&host));
-    assert_eq!(steps(f.game.world, attacker), [13]);
+    assert!(side_turn(f.game.world, attacker).is_some());
+    assert_eq!(
+        steps(f.game.world, attacker),
+        [crate::game::commands::SUBACTION_ANIMATION]
+    );
 }
 
 /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for
@@ -451,7 +464,7 @@ fn attack_prepare_0x007a6150_a_ranged_attack_never_strikes_to_the_side() {
         "the turn goes on"
     );
     assert!(host.asked.contains(&"turn_toward"));
-    assert!(!side_turned(&host));
+    assert!(side_turn(f.game.world, attacker).is_none());
     assert_eq!(steps(f.game.world, attacker), [39, 2]);
 }
 
@@ -471,11 +484,53 @@ fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() 
         host.lines
     );
     assert!(!host.asked.contains(&"turn_toward"));
-    assert_eq!(host.played, [PENDING_TURN_RIGHT]);
-    let creature = f.game.world.creature(attacker).unwrap();
-    assert_eq!(creature.facing_asked, Some(crate::math::Vec3::ZERO));
-    let ms = (host.clips[&PENDING_TURN_RIGHT] * 1000.0).round() as i32;
-    assert_eq!(creature.root_motion.end_ms(), crate::game::sync::end_ms(0.25, ms));
+    assert_eq!(side_turn(f.game.world, attacker), Some(PENDING_TURN_RIGHT));
+}
+
+/// AttackPendingTurn (0x007A3440) queues a placed PlayAnimation. Its 1200 ms
+/// finish on the 24th 50 ms update, even when the frame clock rounds down.
+#[test]
+fn side_attack_uses_the_timed_animation_step() {
+    let mut s = crate::game::commands::contract_tests::Stage::new();
+    s.data = Some(&OGRE);
+    let attacker = s.creature(HERE);
+    let target = s.creature(HERE + Vec3::X);
+    s.w.add_command(
+        attacker,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        },
+    );
+    s.w.start_next(attacker, &OGRE);
+    s.w.orders_mut(attacker).unwrap().command_result = 1;
+    let order = AttackOrder {
+        target,
+        ranged: None,
+        spaces: 0.0,
+    };
+    at_blow(&mut s.w, attacker, order, StrikeKind::TurnAttack, None);
+    s.bodies
+        .get_mut(&attacker)
+        .unwrap()
+        .clips
+        .insert(PENDING_TURN_RIGHT, 1.2);
+    s.frame(50.0);
+    assert_eq!(s.fighters[&attacker].played, [PENDING_TURN_RIGHT]);
+    let creature = s.w.creature(attacker).unwrap();
+    assert_eq!(creature.facing_asked, Some(Vec3::ZERO));
+    assert_eq!(creature.root_motion.end_ms(), crate::game::sync::end_ms(0.25, 1200));
+    for _ in 0..23 {
+        s.frame(50.0);
+    }
+    let turn = &s.w.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!(turn.action.number(), crate::game::commands::SUBACTION_ANIMATION);
+    assert_eq!((turn.spent_ms, turn.length_ms), (1150, 1200));
+    assert!(turn.uninterruptible);
+    s.frame(50.0);
+    assert!(steps(&s.w, attacker).is_empty());
+    assert_eq!(s.fighters[&attacker].played, [PENDING_TURN_RIGHT]);
 }
 
 /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39)
@@ -496,7 +551,7 @@ fn attack_prepare_0x007a6150_otherwise_turns_to_face_then_swings() {
             step(&mut f, &mut host, attacker, now);
         }
         assert_eq!(steps(f.game.world, attacker), [1], "{appearance}: {:?}", host.lines);
-        assert!(!side_turned(&host), "{appearance}");
+        assert!(side_turn(f.game.world, attacker).is_none(), "{appearance}");
         assert!(host.played.contains(&ATTACK_SWING), "{appearance}");
         if appearance == 1 {
             assert!(host.asked.contains(&"turn_toward"), "a side target is turned to");
@@ -527,7 +582,12 @@ fn attack_prepare_0x007a6150_chooses_once_before_the_draw() {
         f.game.tables = &OGRE;
         step(&mut f, &mut host, attacker, 1.0);
         step(&mut f, &mut host, attacker, 1.0);
-        assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
+        assert_eq!(
+            side_turn(f.game.world, attacker).is_some(),
+            side,
+            "{start:?} then {moved:?}: {:?}",
+            host.lines
+        );
     }
 }
 
@@ -555,7 +615,7 @@ fn one_hit_row(row: i32) -> crate::test_support::TableRows {
 
 /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and
 /// the swings' table `data`; answers the swing's end.
-fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32 {
+fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> i32 {
     let mut world = World::default();
     let (attacker, _, order) = attacking(&mut world, 1);
     approached(&mut world, attacker, order);
@@ -566,7 +626,7 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
     for now in [0.0, 1.0, 1.0, 1.0] {
         step(&mut f, host, attacker, now);
     }
-    blow(f.game.world, attacker).until
+    f.game.world.orders(attacker).unwrap().sub_actions.entries()[0].length_ms
 }
 
 /// PlayAttackAnimationRow (0x006A41A0) falls back to Attack v1 only for a missing node.
@@ -574,16 +634,36 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
 #[test]
 fn the_swing_is_timed_by_the_clip_that_actually_plays() {
     let row = ATTACK_SWING + 1;
-    for (available, played, end) in [(false, ATTACK_SWING, 2.6), (true, row, 1.8)] {
+    for (available, played, ms) in [(false, ATTACK_SWING, 1600), (true, row, 800)] {
         let mut host = host();
         host.clips.insert(ATTACK_SWING, 2.0);
         if available {
             host.clips.insert(row, 1.0);
         }
-        let until = swing_played(&mut host, &one_hit_row(row));
+        let length_ms = swing_played(&mut host, &one_hit_row(row));
         assert_eq!(host.played, [played]);
-        assert!((until - end).abs() < 1e-6, "row {played} ended at {until}");
+        assert_eq!(length_ms, ms, "row {played}");
     }
+}
+
+/// Swing returns RemainingMs <= 0 (0x007A8BB0). At 10.001 s the 800 ms swing's f32 deadline
+/// rounds past 10.801 s, even though the creature has had all fifty 16 ms updates.
+#[test]
+fn swing_finishes_on_the_last_millisecond_granted_to_the_attacker() {
+    let mut world = World::default();
+    let (attacker, _, order) = attacking(&mut world, 1);
+    at_blow(&mut world, attacker, order, StrikeKind::Swing, None);
+    crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
+    let mut host = host();
+    host.clips.insert(ATTACK_SWING, 1.0);
+    let mut f = functions(&mut world);
+    assert_eq!(step(&mut f, &mut host, attacker, 10.001), Answer::GoingOn);
+    for ms in (10_017..10_801).step_by(16) {
+        assert_eq!(step(&mut f, &mut host, attacker, ms as f32 / 1000.0), Answer::GoingOn);
+    }
+    let entry = &f.game.world.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!((entry.length_ms, entry.spent_ms), (800, 784));
+    assert_eq!(step(&mut f, &mut host, attacker, 10.801), Answer::Done);
 }
 
 /// A swing under way (`CSSubActionHandler::Swing` 0x007A87C0, its later runs): the command strikes nothing itself,
@@ -594,9 +674,8 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     let mut world = World::default();
     let (attacker, target, order) = attacking(&mut world, 0);
     let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
-    world.creature_data_mut(attacker).attack.hands = swing.swing.hands;
     at_blow(&mut world, attacker, order, StrikeKind::Swing, Some(swing));
-    let mut host = Recorded { now: 1.0, ..host() };
+    let mut host = host();
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
     assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
@@ -626,6 +705,39 @@ fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
     assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
     assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-8));
     assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
+}
+
+/// Swing checks the attacker's effects (0x007A8830) before flag 0 sends the swing to its wait (0x007A8867).
+#[test]
+fn swing_checks_the_attacker_on_its_final_tick_without_a_carrier() {
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    at_blow(
+        &mut world,
+        attacker,
+        order,
+        StrikeKind::Swing,
+        Some(swinging(target, 1)),
+    );
+    let mut host = Bare {
+        stepped_at: Some(0.0),
+        ..Bare::default()
+    };
+    // Bare::attacking always stamps the carrier with the current time on entry.
+    host.carrier.now = -1.0;
+    step_with_tables(&mut world, &mut host, attacker, 1.0, None);
+    assert_eq!(host.carrier.now, -1.0);
+    let entry = &world.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert!(entry.record.data.is_flag_set(0));
+    assert_eq!((entry.spent_ms, entry.remaining_ms()), (1000, 1000));
+
+    disable(&mut world, attacker);
+    step_with_tables(&mut world, &mut host, attacker, 2.0, None);
+    assert_eq!(host.carrier.now, -1.0);
+    assert_eq!(world.command_ends(attacker).last().map(|e| e.status), Some(DISABLED));
+    assert_eq!(current_kind(&world, attacker), None);
 }
 
 /// A later run of the swing (its flag 0 set, 0x007A8867 `JNZ 0x007a8bb0`) only waits its time out (`RemainingMs`
@@ -669,156 +781,152 @@ fn swing_0x007a87c0_a_result_of_zero_plays_nothing_and_ends_at_once() {
     assert!(!f.game.world.creature_data(attacker).root_motion.is_lunging());
 }
 
-/// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2
-/// s, its step over at 2.5 s.
-fn shooting(target: u32, result: i32) -> SwingState {
-    let mut shot = swinging(target, result);
-    shot.is_swing = false;
-    shot.melee = false;
-    shot.until = 2.5;
-    shot.shot = Some(Shot {
-        row: 7,
-        load_at: Some(1.0),
-        launch_at: Some(2.0),
-        projectile: None,
+const BOW: i32 = 19;
+const ARROWS: i32 = 27;
+const OFFSET: f32 = 0.25;
+const BOWS: crate::test_support::Tables = crate::test_support::Tables {
+    strings: &[
+        (crate::tables::anim_base::ID, "AnimName", AIM, "aim"),
+        (crate::tables::anim_base::ID, "AnimName", FIRE, "fire"),
+    ],
+    ints: &[(crate::game::items::BITM_BASE, "Projectile", ARROWS, 7)],
+    floats: &[(crate::game::items::BITM_BASE, "ProjectileOffset", BOW, OFFSET)],
+};
+
+fn equip(world: &mut World, attacker: u32, base_item: i32, slot: i32) -> u32 {
+    let id = world.add(
+        ObjectType::Item,
+        "i",
+        "i",
+        crate::scripting::value::OBJECT_INVALID,
+        Vec3::ZERO,
+    );
+    let mut item = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+        base_item,
+        stack: 2,
+        ..Default::default()
     });
-    shot
+    item.owner = attacker;
+    world.insert_part(id, item);
+    world.holdings_mut(attacker).unwrap().equipped.insert(slot, id);
+    id
 }
 
-/// The attacker's list at a shot under way ([`shooting`]).
-fn at_shot(world: &mut World, attacker: u32, order: AttackOrder, shot: SwingState) {
+/// Begin ShotPending with a forced hit. The first update starts Aim. Each test supplies the
+/// ammunition and marks that the shooter's actual clip events will find.
+fn shooting() -> (Stage, u32, u32) {
+    let mut s = Stage::new();
+    s.data = Some(&BOWS);
+    let attacker = s.creature(HERE);
+    let target = s.creature(HERE + Vec3::Y);
+    s.show(attacker);
+    s.w.add_command(
+        attacker,
+        CommandData {
+            kind: ATTACK,
+            ints: vec![1],
+            objects: vec![target],
+            ..Default::default()
+        },
+    );
+    s.w.start_next(attacker, &BOWS);
     let order = AttackOrder {
+        target,
         ranged: Some(20.0),
-        ..order
+        spaces: 0.0,
     };
-    at_blow(world, attacker, order, StrikeKind::Shot, Some(shot));
+    at_blow(&mut s.w, attacker, order, StrikeKind::Shot, None);
+    s.w.creature_data_mut(attacker).combat.set_aim_loop_duration(1.0);
+    let body = s.bodies.get_mut(&attacker).unwrap();
+    body.clips.extend([(AIM, 1.0), (FIRE, 0.5)]);
+    s.fighters.entry(attacker).or_default().clips.clone_from(&body.clips);
+    s.frame(50.0);
+    assert_eq!(steps(&s.w, attacker), [37, 6, 37]);
+    assert_eq!(s.fighters[&attacker].played, [AIM]);
+    (s, attacker, target)
 }
 
 #[test]
-fn saving_a_bow_attack_during_aim_wait_keeps_the_wait_and_fire() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    let mut shot = shooting(target, 1);
-    shot.aim_wait = Some((1.0, 2.0));
-    at_shot(&mut world, attacker, order, shot);
-    let orders = world.orders_mut(attacker).unwrap();
-    let entry = &mut orders.sub_actions.entries_mut()[0];
-    entry.length_ms = 2500;
-    entry.spent_ms = 1400;
-    let saved = orders.sub_actions.saved(orders.current.as_ref().unwrap());
-    assert_eq!(saved.len(), 2);
-    assert_eq!((saved[0].kind, saved[0].elapsed_ms, saved[0].length_ms), (6, 400, 1000));
-    assert_eq!(saved[0].data.objects(), [target]);
-    assert_eq!(saved[0].data.vectors(), [Vec3::ZERO]);
-    assert_eq!(saved[1].kind, 37);
-    assert_eq!(saved[1].data.ints(), [crate::game::swing::FIRE]);
-    assert!(saved.iter().all(|record| record.flag));
+fn a_bow_attack_waits_before_firing() {
+    let (mut s, attacker, _) = shooting();
+    // Spend Aim's 1000 ms, start the wait on the next update, then spend 400 ms of it.
+    for _ in 0..(20 + 1 + 8) {
+        s.frame(50.0);
+    }
+    assert_eq!(steps(&s.w, attacker), [6, 37]);
+    let wait = &s.w.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!((wait.spent_ms, wait.length_ms), (400, 1000));
+    assert_eq!(s.fighters[&attacker].played, [AIM]);
 }
 
-/// The arrow the shot under way has made, as the world holds it.
-fn arrow(world: &World, attacker: u32) -> Option<crate::game::effects::projectiles::Projectile> {
-    let id = blow(world, attacker).shot.as_ref()?.projectile?;
-    world.projectile(id).cloned()
-}
-
-/// A shot's arrow is made at its load event and held at the hand until it leaves (0x006B6F60, 0x007E6F70); at its
-/// launch it flies as its own object, and the step is done at its own time with the arrow still flying
-/// (0x007A4DD0's steps; DAOLib dev/COMBAT.md, "An arrow's flight").
+/// The arrow is made at Aim's load mark, held until Fire's launch mark, and survives
+/// the end of the command (0x006B6F60, 0x006AFA40, 0x007A4DD0).
 #[test]
 fn a_shots_arrow_is_held_from_its_load_and_flies_as_its_own_object_from_its_launch() {
     use crate::game::effects::projectiles::Phase;
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    at_shot(&mut world, attacker, order, shooting(target, 1));
-    let mut host = host();
-    let mut f = functions(&mut world);
-    assert_eq!(step(&mut f, &mut host, attacker, 0.5), Answer::GoingOn);
-    assert!(arrow(f.game.world, attacker).is_none(), "not made before its load");
-    step(&mut f, &mut host, attacker, 1.2);
-    step(&mut f, &mut host, attacker, 1.4);
-    let held = arrow(f.game.world, attacker).expect("made at the load");
+    let (mut s, attacker, target) = shooting();
+    let arrows = equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    let marks = &mut s.fighters.get_mut(&attacker).unwrap().marks;
+    marks.insert(AIM, vec![(0.125, 9, "")]);
+    marks.insert(FIRE, vec![(0.125, 10, "")]);
+    for _ in 0..3 {
+        s.frame(50.0);
+    }
+    // Crossing a mark queues it for the next client pass.
+    assert!(s.w.loaded_shots(attacker).unwrap().queue.is_empty());
+    s.frame(50.0);
+    let id = s.w.loaded_shots(attacker).unwrap().queue[0];
+    let held = s.w.projectile(id).expect("made at the load");
     assert_eq!(
         (held.phase, held.owner, held.target, held.kind),
         (Phase::Held, attacker, target, 7)
     );
-    // No main hand item and no ammunition: the offset +0x4F0 is the 0.0 the load starts with (0x006B6F99), so the
-    // arrow hangs at the hold node's origin, and a crust +0x4AC of 0 places nothing (the JZ at 0x007E706C).
     assert_eq!((held.offset, held.crust), (0.0, 0));
-    let id = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
-    assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn, "Fire plays on");
-    assert!(blow(f.game.world, attacker).shot.is_none());
-    let flying = f.game.world.projectile(id).cloned().unwrap();
-    assert_eq!(flying.phase, Phase::Flying, "loosed at the fire");
-    // CProjectile::UpdateFlying (0x007E9170) launches it on the next update, from its own position.
+    // Finish Aim, spend the wait and start Fire. The arrow is still held.
+    for _ in 0..(16 + 1 + 20 + 1) {
+        s.frame(50.0);
+    }
+    assert_eq!(s.fighters[&attacker].played, [AIM, FIRE]);
+    assert_eq!(s.w.loaded_shots(attacker).unwrap().queue, [id]);
+    assert_eq!(s.w.item(arrows).unwrap().stack, 2);
+    for _ in 0..4 {
+        s.frame(50.0);
+    }
+    assert_eq!(steps(&s.w, attacker), [37], "Fire plays on");
+    assert!(s.w.loaded_shots(attacker).unwrap().queue.is_empty());
+    assert_eq!(s.w.item(arrows).unwrap().stack, 1);
+    let flying = s.w.projectile(id).unwrap();
+    assert_eq!(flying.phase, Phase::Flying);
+    // CProjectile::UpdateFlying (0x007E9170) launches it on its next update.
     assert!(!flying.flying.launched());
     assert_eq!(
         flying.flying.at,
         HERE + Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT
     );
     assert_eq!(flying.target, target);
-    assert_eq!(step(&mut f, &mut host, attacker, 2.5), Answer::Done);
-    assert!(f.game.world.get(id).is_some(), "the arrow flies on after the command");
+    for _ in 0..6 {
+        s.frame(50.0);
+    }
+    assert!(s.w.finished(attacker));
+    assert!(s.w.projectile(id).is_some(), "the arrow flies on after the command");
 }
 
-/// `CProjectile::AttachToHoldNode` (0x007E6F70) with what the load wrote (`OnAnimEventProjectileLoad` 0x006B6F60):
-/// the arrow hangs on the hold node at the unit z scaled by its offset +0x4F0 (0x007E7006..0x007E701B), the main
-/// hand's bitm_base `ProjectileOffset` (column 0xFA66B18D, the store at 0x006B70DD), and its crust +0x4AC, the
-/// ammunition's `ITEM_CRUST` (0x006B7101), is the effect placed on it (0x007E7062); its base item +0x4B0 is the
-/// ammunition's. All are read once, at the load.
+/// AttachToHoldNode (0x007E6F70) uses ProjectileOffset and ITEM_CRUST as they stood at load.
 #[test]
 fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
-    /// Fixture: the bow's base item and its ProjectileOffset.
-    const BOW: i32 = 19;
-    const OFFSET: f32 = 0.25;
-    /// Fixture: the arrows' base item and their crust effect.
-    const ARROWS: i32 = 27;
     const CRUST: i32 = 12;
-    const BOWS: crate::test_support::Tables = crate::test_support::Tables {
-        floats: &[(crate::game::items::BITM_BASE, "ProjectileOffset", BOW, OFFSET)],
-        ..crate::test_support::Tables::NONE
-    };
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    let mut item = |base: i32, slot: i32| {
-        let id = world.add(
-            ObjectType::Item,
-            "i",
-            "i",
-            crate::scripting::value::OBJECT_INVALID,
-            Vec3::ZERO,
-        );
-        world.insert_part(
-            id,
-            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
-                base_item: base,
-                stack: 1,
-                ..Default::default()
-            }),
-        );
-        world.holdings_mut(attacker).unwrap().equipped.insert(slot, id);
-        id
-    };
-    item(BOW, crate::game::items::SLOT_MAIN);
-    let arrows = item(ARROWS, crate::game::items::SLOT_RANGEDAMMO);
-    world
-        .script_state_mut(arrows)
+    let (mut s, attacker, _) = shooting();
+    equip(&mut s.w, attacker, BOW, crate::game::items::SLOT_MAIN);
+    let arrows = equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    s.w.script_state_mut(arrows)
         .unwrap()
         .locals
         .ints
         .insert("ITEM_CRUST".into(), CRUST);
-    at_shot(&mut world, attacker, order, shooting(target, 1));
-    let data = BOWS;
-    let mut host = Recorded { now: 1.1, ..host() };
-    {
-        let mut f = functions(&mut world);
-        f.game.tables = &data;
-        assert_eq!(
-            step(&mut f, &mut host, attacker, 1.2),
-            Answer::GoingOn,
-            "the aim goes on"
-        );
-    }
-    let held = arrow(&world, attacker).expect("made at the load");
+    s.raise(attacker, 9, "");
+    s.frame(50.0);
+    let id = s.w.loaded_shots(attacker).unwrap().queue[0];
+    let held = s.w.projectile(id).unwrap();
     assert_eq!(
         crate::game::effects::projectiles::attach_to_hold_node(held.offset),
         Vec3::new(0.0, 0.0, OFFSET)
@@ -827,18 +935,13 @@ fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
         (held.crust, held.base_item, held.from_ammunition),
         (CRUST, ARROWS, true)
     );
-    // The projectile keeps the crust its load stored at +0x4AC (0x006B7101), whatever the ammunition's local
-    // becomes.
-    world
-        .script_state_mut(arrows)
+    s.w.script_state_mut(arrows)
         .unwrap()
         .locals
         .ints
         .insert("ITEM_CRUST".into(), 0);
-    let mut f = functions(&mut world);
-    f.game.tables = &data;
-    assert_eq!(step(&mut f, &mut host, attacker, 1.4), Answer::GoingOn);
-    assert_eq!(arrow(f.game.world, attacker).unwrap().crust, CRUST);
+    s.frame(50.0);
+    assert_eq!(s.w.projectile(id).unwrap().crust, CRUST);
 }
 
 /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the
@@ -858,88 +961,72 @@ fn records(target: u32) -> [Hand; 2] {
     ]
 }
 
-/// `OnAnimEventProjectileLoad` (0x006B6F60) for an attack: the main hand's record is copied into the projectile
-/// (0x006B7212..0x006B7237) and the caster's reset to {0, -1, -1} (0x006B723A..0x006B724E); the off hand's is left.
+/// OnAnimEventProjectileLoad (0x006B6F60) transfers the main hand's record to the arrow.
 #[test]
 fn a_shots_load_hands_the_main_hands_record_to_the_arrow_and_resets_the_shooters() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    world.creature_data_mut(attacker).attack.hands = records(target);
-    at_shot(&mut world, attacker, order, shooting(target, 1));
-    let mut host = host();
-    let mut f = functions(&mut world);
-    step(&mut f, &mut host, attacker, 0.5);
+    let (mut s, attacker, target) = shooting();
+    equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    s.w.creature_data_mut(attacker).attack.hands = records(target);
+    s.frame(50.0);
     assert_eq!(
-        f.game.world.creature_data(attacker).attack.hands,
+        s.w.creature_data(attacker).attack.hands,
         records(target),
-        "nothing before the load"
+        "before the load"
     );
-    step(&mut f, &mut host, attacker, 1.2);
-    let hands = f.game.world.creature_data(attacker).attack.hands;
+    s.raise(attacker, 9, "");
+    s.frame(50.0);
+    let hands = s.w.creature_data(attacker).attack.hands;
     assert_eq!(hands[0], Hand::RESET);
     assert_eq!(
         (hands[0].result, hands[0].target, hands[0].effect),
         (0, crate::scripting::value::OBJECT_INVALID, -1)
     );
     assert_eq!(hands[1], records(target)[1], "the off hand's record is not touched");
-    // The projectile keeps the record as it was.
-    assert_eq!(arrow(f.game.world, attacker).unwrap().record, records(target)[0]);
+    let id = s.w.loaded_shots(attacker).unwrap().queue[0];
+    assert_eq!(s.w.projectile(id).unwrap().record, records(target)[0]);
 }
 
-/// The load pushes the made projectile on the back of the creature's queue and sets the look-at's loaded parts
-/// (0x006B72B5..0x006B72EE), once for the shot, however many frames it is held.
+/// The load appends one projectile and sets the look-at's loaded parts (0x006B72B5..0x006B72EE).
 #[test]
 fn a_shots_load_queues_its_arrow_and_sets_the_look_at_once() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    world.loaded_shots_mut(attacker).unwrap().queue.push(3);
-    at_shot(&mut world, attacker, order, shooting(target, 1));
-    let mut host = Recorded { now: 1.1, ..host() };
-    let mut f = functions(&mut world);
-    step(&mut f, &mut host, attacker, 1.2);
-    step(&mut f, &mut host, attacker, 1.4);
-    let made = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
-    let loaded = f.game.world.loaded_shots(attacker).unwrap();
+    let (mut s, attacker, _) = shooting();
+    equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    s.w.loaded_shots_mut(attacker).unwrap().queue.push(3);
+    s.raise(attacker, 9, "");
+    s.frame(50.0);
+    s.frame(50.0);
+    let loaded = s.w.loaded_shots(attacker).unwrap();
+    let made = loaded.queue[1];
+    assert!(s.w.projectile(made).is_some());
     assert_eq!(loaded.queue, [3, made], "pushed on the back, once");
     assert_eq!(loaded.look_parts, crate::game::end_shared::LOADED_LOOK_PARTS);
     assert!(loaded.look_loaded);
 }
 
-/// An attack whose weapon gives no projectile (row 0, 0x006B709F) makes none: the shooter's record is not reset,
-/// nothing is queued and the look-at is left.
+/// Without a projectile row (0x006B709F), the marks leave the attack record and look-at alone.
 #[test]
 fn a_shot_with_no_projectile_loads_nothing_and_keeps_the_record() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    world.creature_data_mut(attacker).attack.hands = records(target);
-    let mut shot = shooting(target, 1);
-    shot.shot = None;
-    at_shot(&mut world, attacker, order, shot);
-    let mut host = Recorded { now: 1.1, ..host() };
-    let mut f = functions(&mut world);
-    assert_eq!(
-        step(&mut f, &mut host, attacker, 1.2),
-        Answer::GoingOn,
-        "the shot goes on"
-    );
-    assert_eq!(f.game.world.creature_data(attacker).attack.hands, records(target));
-    let loaded = f.game.world.loaded_shots(attacker).unwrap();
+    let (mut s, attacker, target) = shooting();
+    s.w.creature_data_mut(attacker).attack.hands = records(target);
+    s.raise(attacker, 9, "");
+    s.frame(50.0);
+    assert_eq!(steps(&s.w, attacker), [37, 6, 37]);
+    assert_eq!(s.w.creature_data(attacker).attack.hands, records(target));
+    let loaded = s.w.loaded_shots(attacker).unwrap();
     assert!(loaded.queue.is_empty());
     assert!(!loaded.look_loaded);
 }
 
-/// With the attack no longer the current command, its list is let go and the load event makes nothing (0x006B6F7B):
-/// no arrow held, none queued, the look-at not loaded.
+/// A queued load mark arriving after its attack was cleared makes no arrow (0x006B6F7B).
 #[test]
 fn a_shot_whose_command_is_gone_loads_nothing() {
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    at_shot(&mut world, attacker, order, shooting(target, 1));
-    world.clear_all_commands(&crate::game::NoTables, attacker);
-    let mut host = Recorded { now: 1.1, ..host() };
-    let mut f = functions(&mut world);
-    step(&mut f, &mut host, attacker, 1.2);
-    let loaded = f.game.world.loaded_shots(attacker).unwrap();
+    let (mut s, attacker, _) = shooting();
+    equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    s.raise(attacker, 9, "");
+    s.w.clear_all_commands(&BOWS, attacker);
+    assert_eq!(current_kind(&s.w, attacker), None);
+    s.frame(50.0);
+    let loaded = s.w.loaded_shots(attacker).unwrap();
     assert!(loaded.queue.is_empty() && !loaded.look_loaded);
 }
 
@@ -974,16 +1061,15 @@ fn a_target_not_seen_is_not_shot_at_and_the_command_ends_in_success() {
 
 #[test]
 fn audit_ai_fire_without_load_does_not_create_an_arrow() {
-    // CCCreature::RaiseProjectileLaunched 0x006AFA40 and CCObject::RaiseProjectileLaunched
-    // 0x006985A0 inspect and pop the queue. Creation belongs to ProjectileLoad 0x006B6F60.
-    let mut world = World::default();
-    let (attacker, target, order) = attacking(&mut world, 0);
-    let mut shot = shooting(target, 1);
-    shot.shot.as_mut().unwrap().load_at = None;
-    at_shot(&mut world, attacker, order, shot);
-    let mut host = host();
-    let mut f = functions(&mut world);
-    assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn);
-    let w = &f.game.world;
-    assert_eq!(w.ids().into_iter().filter(|&id| w.projectile(id).is_some()).count(), 0);
+    // RaiseProjectileLaunched (0x006AFA40, 0x006985A0) pops a loaded projectile. Only event 9 creates it.
+    let (mut s, attacker, _) = shooting();
+    equip(&mut s.w, attacker, ARROWS, SLOT_RANGEDAMMO);
+    for _ in 0..(20 + 1 + 20 + 1) {
+        s.frame(50.0);
+    }
+    assert_eq!(s.fighters[&attacker].played, [AIM, FIRE]);
+    s.raise(attacker, 10, "");
+    s.frame(50.0);
+    assert_eq!(steps(&s.w, attacker), [37]);
+    assert!(s.w.ids().into_iter().all(|id| s.w.projectile(id).is_none()));
 }

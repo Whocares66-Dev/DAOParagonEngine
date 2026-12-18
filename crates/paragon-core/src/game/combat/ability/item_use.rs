@@ -3,6 +3,7 @@
 use super::{AbilityRow, target_valid};
 use crate::game::abilities::gate;
 use crate::game::combat::attack::FAILED;
+use crate::game::items::inventory::InventoryList;
 use crate::game::party::item_abilities;
 use crate::game::{Game, combat};
 use crate::gui::explore_actions::{AbilityOrder, use_ability};
@@ -42,13 +43,11 @@ pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: 
 /// `SetQuickslot`).
 pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, exact_only: bool) -> Option<u32> {
     let mut fallback = None;
-    for item in world.inventory_list(holder, crate::game::items::inventory::InventoryList::Backpack) {
-        let Some(o) = world
-            .get(item)
-            .filter(|_| world.item(item).is_some_and(|i| i.ability == ability))
-        else {
+    for (item, data) in world.inventory_entries(holder, InventoryList::Backpack) {
+        if data.ability != ability {
             continue;
-        };
+        }
+        let Some(o) = world.get(item) else { continue };
         if tag.is_empty() || o.tag.eq_ignore_ascii_case(tag) {
             return Some(item);
         }
@@ -60,7 +59,7 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
 /// kept and no tag ([`gate::can_use_ability`]). Err is the −1 of a refusal.
 pub fn usable(game: &mut Game<'_>, caster: u32, ability: i32) -> Result<(), i32> {
-    gate::can_use_ability(game, caster, ability, "")
+    gate::can_use_ability(game, caster, ability, Some(""))
         .map(|_| ())
         .map_err(|r| r.status)
 }
@@ -111,7 +110,7 @@ pub fn check_use_why(
     } else {
         (OBJECT_INVALID, Cow::Borrowed(""))
     };
-    gate::can_use_ability(game, caster, ability, &item_tag).map_err(|r| (r.status, r.why))?;
+    gate::can_use_ability(game, caster, ability, Some(&item_tag)).map_err(|r| (r.status, r.why))?;
     Ok((row, item))
 }
 

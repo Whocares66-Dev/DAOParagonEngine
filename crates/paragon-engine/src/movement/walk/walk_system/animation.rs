@@ -565,7 +565,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             player.stop(pause);
         }
         if let Some(set) = transitions {
-            set.set_shares(&shares[..share_count]);
+            set.set_strafe_shares(&shares[..share_count], flags.backward);
             set.set_movement_leaves(&active_leaves[..leaf_count]);
         }
     }
@@ -608,13 +608,7 @@ pub fn step_move_weights(
         if !walker.anim.shares().is_empty()
             && let Some(mut set) = set
         {
-            set.add_shares(
-                walker
-                    .anim
-                    .shares()
-                    .iter()
-                    .map(|&(node, share)| (node, share.of(weights))),
-            );
+            set.set_cycle_shares(walker.anim.shares(), weights);
         }
     }
 }
@@ -655,7 +649,7 @@ mod tree_weight_tests {
         let walker = world.spawn((fading_to_a_run(), ClipSet::default())).id();
         world.run_system_once(step_move_weights).unwrap();
         let run = world.get::<Walker>(walker).unwrap().anim.weights().unwrap().run;
-        let shares = world.get::<ClipSet>(walker).unwrap().shares().to_vec();
+        let shares = world.get::<ClipSet>(walker).unwrap().shares();
         (run, shares)
     }
 

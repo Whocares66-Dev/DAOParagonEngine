@@ -243,7 +243,7 @@ pub fn advance_along_path<P: PathPoint + Copy>(
 
 /// What a frame of `MovementController::FollowPath` (0x00A64350) is given: the controller's values, and its anim
 /// controller's, as they stand where the function reads them.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct FollowPathInput<'a, P = Vec2> {
     /// `DistanceToEnd` (0x00A63E80), which the function keeps at +0xE8 (0x00A64373).
     pub remaining: f32,
@@ -270,8 +270,8 @@ pub struct FollowPathInput<'a, P = Vec2> {
     pub previous: Vec2,
     /// The path is new to the follower ([`advance_along_path`]).
     pub fresh: bool,
-    /// `DirectionToTarget` (0x00A63770) where the controller has a move target (+0xF8).
-    pub target_direction: Option<Vec3>,
+    /// `DirectionToTarget` (0x00A63770) from the advanced position, including the new height at a waypoint.
+    pub target_direction: &'a dyn Fn(&Advance) -> Option<Vec3>,
 }
 
 /// The step a frame of `MovementController::FollowPath` (0x00A64350) took.
@@ -344,7 +344,8 @@ pub fn follow_path<P: PathPoint + Copy>(input: FollowPathInput<'_, P>) -> Follow
     );
     let Vec2 { x: dx, y: dy } = advance.direction;
     let Vec3 { x: fx, y: fy, z: _ } =
-        desired_facing_along(input.target_direction.unwrap_or(Vec3::new(dx, dy, 0.0))).unwrap_or(Vec3::ZERO);
+        desired_facing_along((input.target_direction)(&advance).unwrap_or(Vec3::new(dx, dy, 0.0)))
+            .unwrap_or(Vec3::ZERO);
     FollowPath {
         stop: banded || advance.done,
         step: Some(Followed {

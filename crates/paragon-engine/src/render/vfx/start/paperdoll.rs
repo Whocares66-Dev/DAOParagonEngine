@@ -1,7 +1,7 @@
 //! Duplicate attached effects onto character creation and party picker figures.
 use super::OwnerParts;
 use super::hooks::{bind_effect_root, collect_owner_hooks, hook_bones};
-use super::spawn::spawn_effect;
+use super::spawn::{EmitterFilter, spawn_effect};
 use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
@@ -21,7 +21,7 @@ pub(crate) struct PaperEffectsStarted;
 
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
 /// them to the figure as they play on the hero). The copies' burst emitters (emit type 1) are hidden (the second loop
-/// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host drops them.
+/// of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`): they are not drawn, so the host skips them.
 /// The other emitters are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF):
 /// [`paragon_core::game::effects::paperdoll::paper_emitter`].
 pub(crate) fn start_paperdoll_effects(
@@ -79,23 +79,11 @@ pub(crate) fn start_paperdoll_effects(
                 owner,
                 &owner_hooks,
                 level_root,
-                None,
+                Some(EmitterFilter::Paperdoll),
                 scale,
                 assets.settings.as_deref(),
             );
             bind_effect_root(&mut commands, &effect, &children, &physics.names, level_root);
-            let items = &effect.asset.effect.items;
-            effect.emitters.retain(|sim| {
-                let hide = items[sim.item()]
-                    .emitter
-                    .as_ref()
-                    .map(|e| paragon_core::game::effects::paperdoll::paper_emitter(e.kind))
-                    == Some(paragon_core::game::effects::paperdoll::PaperEmitter::Hidden);
-                if hide {
-                    commands.entity(sim.mesh_entity).despawn();
-                }
-                !hide
-            });
             effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
             effect.life = kept_life_of(&effect.asset);
             // The copy's model is given flags 0x3020 (slot 0x9C at 0x007B8BD2): PauseAnimate among them, so it plays on

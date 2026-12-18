@@ -77,7 +77,7 @@ pub use placeable::SavedPlaceable;
 pub use story::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 pub use trigger::{SavedMusic, SavedTrigger};
 pub use variables::{Var, VarValue};
-pub use world_map::SavedWorldMapMap;
+pub use world_map::{SavedMap, SavedPin, SavedWorldMap};
 pub use write::{Written, blank};
 
 use crate::bytes::ReadError;

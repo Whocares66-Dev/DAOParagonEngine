@@ -13,6 +13,11 @@ pub(super) fn pieces<'a>(list: &'a str, separators: &'a [char]) -> impl Iterator
     list.split(separators).filter(|p| !p.is_empty())
 }
 
+/// SaveLoadProxy::RefreshHeroes compares complete, trimmed tokens with case.
+fn required_tags(overrides: &str) -> impl Iterator<Item = &str> {
+    pieces(overrides, &[MODULE_LIST_SEPARATOR]).map(trim)
+}
+
 /// Whether the hero import's list leaves a hero out, `SaveLoadProxy::RefreshHeroes(1)` (0x006CFB60) on the hero's
 /// newest save's metadata. `modules` and `overrides` are that metadata's ModuleList (0x41A9, "single player;") and
 /// ModuleOverrides (0x41AA, "SP;"); `current` the module being played (`CCModule::ForScript_GetName`), none before one
@@ -45,7 +50,7 @@ pub fn import_leaves_out(
         }
     }
     if found {
-        return pieces(overrides, &[';']).map(trim).any(|o| !allowed.contains(&o));
+        return required_tags(overrides).any(|o| !allowed.contains(&o));
     }
     current.is_some() && modules.contains(name)
 }
@@ -81,11 +86,11 @@ fn append_to_list(stored: &mut String, item: &str) -> String {
 
 /// `CreatureAbilities::GetModuleOverrideListWithCurrent` (0x0062A560): the list a metadata's ModuleOverrides (0x41AA)
 /// holds. `stored` is the hero's list (+0x120) and `tag` the module's ([`module_override_tag`]). A module with no tag
-/// answers the stored list as it is (0x0062A733). Otherwise the tag and a separator are added on every call, with no
-/// test for a tag already there, after a separator where the stored list is not empty and does not end in one (appended
-/// to the hero's list itself, 0x0062A78F); an empty list gives the tag and a separator alone.
+/// answers the stored list as it is (0x0062A733). Vanilla appends even an existing tag after each reload.
+/// Import checks only membership, so keep existing history intact and append only a new requirement.
 pub(super) fn get_module_override_list_with_current(stored: &mut String, tag: &str) -> String {
-    if tag.is_empty() {
+    let current = trim(tag);
+    if tag.is_empty() || required_tags(stored).any(|existing| existing == current) {
         return stored.clone();
     }
     append_to_list(stored, tag)

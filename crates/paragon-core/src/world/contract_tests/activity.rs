@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::ai::ai_level::ai_level;
-use crate::game::commands::{PLAY_ANIMATION, WAIT};
+use crate::game::commands::{EXECUTE_EFFECT, PLAY_ANIMATION, WAIT};
 use crate::gui::GameMode;
 
 /// The visual effect row a script hands SetObjectActive.
@@ -60,11 +60,7 @@ fn set_object_active_without_an_animation_changes_the_activity_at_once() {
         assert!(!activity(&w, c).1, "{}: nothing pending", row.name);
         let resumed = row.asked && !row.active_before && row.outranked;
         let queued: Vec<i32> = commands(&w, c).iter().map(|(kind, _)| *kind).collect();
-        let expected: &[i32] = if resumed {
-            &[crate::game::commands::EXECUTE_EFFECT]
-        } else {
-            &[]
-        };
+        let expected: &[i32] = if resumed { &[EXECUTE_EFFECT] } else { &[] };
         assert_eq!(queued, expected, "{}", row.name);
         assert_eq!(effects_of(&w, c).len(), held, "{}: no effect added", row.name);
         assert!(activation_clips(&mut w).is_empty(), "{}: no clip", row.name);
@@ -326,7 +322,7 @@ fn a_deactivation_ends_a_death_under_way() {
     dying(&mut w, other, ghost);
     set_object_active(&mut w, ghost, false, 0, 0);
     assert!(!activity(&w, ghost).0);
-    let waiting = [(ghost, other, None), (other, ghost, Some(0.0))];
+    let waiting = [(ghost, other, None), (other, ghost, Some(EXECUTE_EFFECT))];
     assert_eq!(deaths_under_way(&w), waiting);
     joins_party(&mut w, other);
     set_object_active(&mut w, other, false, 0, 0);
@@ -440,10 +436,10 @@ fn a_deactivated_object_is_drawn_until_its_fade_ends() {
     let p = object(&mut w, here, ObjectType::Placeable, "p", Vec3::ZERO);
     assert!(drawn(&w, p));
     engine_set_active(&mut w, p, false, None);
-    fade_frame_of(&mut w, 0.3, 0.3);
+    fade_frame_of(&mut w, 0.3);
     assert!(drawn(&w, p), "still fading out");
-    fade_frame_of(&mut w, 0.3, 0.3);
-    fade_frame_of(&mut w, 0.0, 0.0); // 0x00695A90 unregisters on the next update at zero alpha.
+    fade_frame_of(&mut w, 0.3);
+    fade_frame_of(&mut w, 0.0); // 0x00695A90 unregisters on the next update at zero alpha.
     assert!(!drawn(&w, p));
     engine_set_active(&mut w, p, true, None);
     assert!(

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::game::{abilities::held::Abilities, effects::EffectData};
+use crate::game::effects::EffectData;
 
 use super::ItemView;
 
@@ -62,8 +62,6 @@ pub struct Member {
     /// The slot to item map of what it wears in its active weapon set, and which set that is.
     pub equipment: HashMap<i32, ItemView>,
     pub weapon_set: i32,
-    /// The abilities it has (`HasAbility`), in the script world's order (its per-type lists: `Abilities::of_type`).
-    pub abilities: Abilities,
     /// Its quick bar's lock (LockQuickslotBar).
     pub quickbar_locked: bool,
     /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,
@@ -95,11 +93,12 @@ pub struct EffectIcon {
 /// duration type of INSTANT (1), a type of 4 (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a
 /// duration type of 5 (innate) or 6 (death) and an invalid effect. An icon's hostility is the effects table's
 /// `BConsiderHostile` at the effect's type (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
-pub fn effect_icons<'a>(
+pub fn refresh_effect_icons<'a>(
+    icons: &mut Vec<EffectIcon>,
     effects: impl IntoIterator<Item = &'a EffectData>,
-    hostile_type: impl Fn(i32) -> bool,
-) -> Vec<EffectIcon> {
-    let mut icons: Vec<EffectIcon> = Vec::new();
+    mut hostile_type: impl FnMut(i32) -> bool,
+) {
+    icons.clear();
     for e in effects {
         let shown = e.ability != 0
             && !matches!(e.duration_type, 1 | 5 | 6)
@@ -121,7 +120,6 @@ pub fn effect_icons<'a>(
             });
         }
     }
-    icons
 }
 
 /// What `CCCreature::RefreshCommandDisplayStrings` (0x006AE550) gives a command: its name and icon by

@@ -18,6 +18,30 @@ use crate::world::World;
 use crate::world::creature::effect_queries;
 use crate::world::game::Data;
 
+/// Improvement over the exe. rules_core can roll a deathblow with bare hands. Queuing it
+/// clears the swing, then DeathblowStart refuses the empty hand (0x00745F21). Keep the
+/// script's impact effect on the original attack so it lands at the normal animation mark.
+pub(crate) fn keep_unarmed_hit(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
+    if !game
+        .world
+        .orders(attacker)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == crate::game::commands::ATTACK && c.object(0) == target)
+        || crate::game::items::equipment::main_hand_piercing(game.world, game.tables, attacker).is_some()
+    {
+        return false;
+    }
+    let Some(c) = game.world.creature_mut(attacker) else {
+        return false;
+    };
+    let hand = &mut c.attack.hands[0];
+    if hand.result != RESULT_DEATHBLOW || hand.target != target || hand.effect == -1 {
+        return false;
+    }
+    hand.result = RESULT_HIT;
+    true
+}
+
 /// The text `CCCreature::SwingIsMainHand` looks for in an impact event's string (the wide string at 0x00B0F2EC).
 pub const LEFT_SWING: &str = "|Left";
 
@@ -177,10 +201,6 @@ pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Opt
     (queries::effects_flags(world, tables, attacker) & FLAG_SWING_DISABLED != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
-
-/// `PlayAnimation`'s answer for a row with no animation name (−3): `CSSubActionHandler::PlayAnimation` 0x007A4390,
-/// `return 0xfffffffd` after `GdaTables::HasAnimName`.
-pub const PLAY_REFUSED: i32 = -3;
 
 /// `ShotPending`'s answer for an attacker gone or dead (−3): `CSSubActionHandler::ShotPending` 0x007A6490, at
 /// 0x007A6677 `MOV EAX, 0xfffffffd`.
@@ -393,8 +413,8 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
 /// DAOParagonEngine #213.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwingTiming {
-    /// The swing's time, seconds: what the command waits.
-    pub seconds: f32,
+    /// PlayAttackAnimationRow returns the sub-action's duration in whole milliseconds.
+    pub length_ms: i32,
     /// The clip's speed.
     pub speed: f32,
     /// The clip's fade in, seconds; none where the creature has no clip to play.
@@ -414,19 +434,19 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>) -> SwingTiming
     let secs = crate::ai::movement::ms_seconds;
     let asked = (attack_duration_ms > 0).then_some(attack_duration_ms);
     let clip = length.map(|seconds| ai_slice::ms_of(seconds) as i32);
-    let (seconds, speed, fade) = match (asked, clip) {
+    let (length_ms, speed, fade) = match (asked, clip) {
         (Some(d), Some(l)) => {
             let blend = performing::blend_length(d, performing::BLEND_CODE_FIFTH);
-            (secs(d), (l - blend) as f32 / d as f32, Some(secs(blend)))
+            (d, (l - blend) as f32 / d as f32, Some(secs(blend)))
         }
         (None, Some(l)) => {
             let blend = performing::blend_length(l, performing::BLEND_CODE_FIFTH);
-            (secs(l - blend), 1.0, Some(secs(blend)))
+            (l - blend, 1.0, Some(secs(blend)))
         }
-        (Some(d), None) => (secs(d), 1.0, None),
-        (None, None) => (0.0, 1.0, None),
+        (Some(d), None) => (d, 1.0, None),
+        (None, None) => (0, 1.0, None),
     };
-    SwingTiming { seconds, speed, fade }
+    SwingTiming { length_ms, speed, fade }
 }
 
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for each hand that attacks,

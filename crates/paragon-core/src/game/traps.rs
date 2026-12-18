@@ -33,6 +33,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::ai::movement::Motion;
 use crate::math::Vec3;
 use crate::scripting::event_types::{placeable_collision, trap_triggered};
 use crate::world::World;
@@ -63,12 +64,11 @@ pub const PLACEABLE_MASK: u32 = 0x04;
 /// `capsuleDesc.height = height * 0.8f`; `setRadius` and `setHeight` keep the share).
 pub const REPORT_CAPSULE_SCALE: f32 = 0.8;
 
-/// Which shape of a placeable a creature's report capsule overlaps, the box numbered among the placeable's boxes: the
-/// box itself (the controller the trigger shape, the report's first branch) or its trigger twin (the twin the trigger
-/// shape, the second branch). The two are shapes of their own to PhysX, reported apart.
+/// Original shapes are numbered among all shapes. Only boxes have trigger twins,
+/// numbered separately among the boxes. PhysX reports the two contacts independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PlaceableShape {
-    /// A box of the placeable's own (group 8), which the controller's capsule, a trigger shape, overlaps.
+    /// A shape of the placeable's own (group 8), which the controller's capsule, a trigger shape, overlaps.
     Own(u32),
     /// The box's trigger twin (group 3, `CreateTriggerShapes` 0x00820120), which overlaps the controller's capsule.
     Twin(u32),
@@ -92,8 +92,8 @@ pub struct TriggerReports {
 /// The scene's trigger report (`CPhysicsTriggerReport`, `setUserTriggerReport` in `PhysicsScene`'s constructor
 /// 0x0082DA80, delivered at the step's `FetchResults` 0x00822E20): the edges of every pair of a creature's controller
 /// capsule and a placeable's shape. The host measures
-/// the overlaps, each creature's report capsule ([`REPORT_CAPSULE_SCALE`]) against each placeable's boxes and their
-/// twins; this keeps the edges, a pair entered at the first step that finds it, stayed in at each step after while it
+/// the overlaps, each creature's report capsule ([`REPORT_CAPSULE_SCALE`]) against placeable shapes and their
+/// box twins; this keeps the edges, a pair entered at the first step that finds it, stayed in at each step after while it
 /// lasts, and entered again once left, and [`on_trigger`] acts on them. One report for both branches, so the two share
 /// the capsule and the step.
 ///
@@ -103,58 +103,75 @@ pub struct TriggerReports {
 /// nothing and one moved by `moveGlobalPosition`, as the controller's is, does).
 #[derive(Debug, Default)]
 pub struct TriggerReport {
-    /// The pairs overlapping at the last step.
     inside: HashSet<ShapePair>,
+    overlapping: HashSet<ShapePair>,
+    swept: HashSet<ShapePair>,
+    velocities: HashMap<ShapePair, Vec3>,
 }
 
 impl TriggerReport {
-    /// One substep of the scene ([`crate::physics::physics_scene::SceneClock`]): `overlapping` is every pair whose
-    /// shapes overlap now. A frame on which the scene takes no substep (a pause among them) samples nothing and keeps
-    /// what was inside: the host asks only on a substep.
+    /// Forget contacts when the collision scene or controlled area changes.
+    pub fn reset(&mut self) {
+        self.inside.clear();
+        self.overlapping.clear();
+        self.swept.clear();
+        self.velocities.clear();
+    }
+
+    /// Observe one contact. A swept crossing ends outside the shape and cannot become a stay.
+    pub fn contact(&mut self, pair: ShapePair, velocity: Vec3, at_end: bool) {
+        if at_end {
+            self.overlapping.insert(pair);
+        } else {
+            self.swept.insert(pair);
+        }
+        if velocity != Vec3::ZERO && matches!(pair.2, PlaceableShape::Own(_)) {
+            self.velocities.insert(pair, velocity);
+        }
+    }
+
+    /// One substep with endpoint overlaps alone.
     pub fn step(&mut self, overlapping: &HashSet<ShapePair>) -> TriggerReports {
-        if overlapping.is_empty() {
-            self.inside.clear();
-            return TriggerReports::default();
-        }
-        if self.inside.is_empty() {
-            let mut entered: Vec<ShapePair> = overlapping.iter().copied().collect();
-            if entered.len() > 1 {
-                entered.sort_unstable();
-            }
-            self.inside.clone_from(overlapping);
-            return TriggerReports {
-                entered,
-                staying: Vec::new(),
-                entered_velocities: HashMap::new(),
-            };
-        }
+        self.overlapping.extend(overlapping.iter().copied());
+        self.finish_step()
+    }
+
+    /// Report each new pair once, including crossings missed by the endpoint sample.
+    /// Only pairs present at the endpoint persist into the next physics substep.
+    pub fn finish_step(&mut self) -> TriggerReports {
         let mut reports = TriggerReports::default();
-        for &pair in overlapping {
+        for &pair in &self.overlapping {
             if self.inside.contains(&pair) {
                 reports.staying.push(pair);
             } else {
                 reports.entered.push(pair);
             }
         }
-        if reports.entered.len() > 1 {
-            reports.entered.sort_unstable();
+        for &pair in &self.swept {
+            if !self.inside.contains(&pair) && !self.overlapping.contains(&pair) {
+                reports.entered.push(pair);
+            }
         }
-        if reports.staying.len() > 1 {
-            reports.staying.sort_unstable();
+        if !self.velocities.is_empty() {
+            for &pair in &reports.entered {
+                if let Some(&velocity) = self.velocities.get(&pair) {
+                    reports.entered_velocities.insert(pair, velocity);
+                }
+            }
+            self.velocities.clear();
         }
-        if self.inside.len() != reports.staying.len() {
-            self.inside.retain(|pair| overlapping.contains(pair));
-        }
-        if !reports.entered.is_empty() {
-            self.inside.extend(reports.entered.iter().copied());
-        }
+        reports.entered.sort_unstable();
+        reports.staying.sort_unstable();
+        std::mem::swap(&mut self.inside, &mut self.overlapping);
+        self.overlapping.clear();
+        self.swept.clear();
         reports
     }
 }
 
 /// `CPhysicsTriggerReport::OnTrigger` (0x007E96B0) for one step's reports, the entered before the stayed:
-/// - a box entered (the controller the trigger, 0x007E96B4, 0x007E96C3): its placeable's trap ([`controller_entered`]);
-/// - a box stayed in: a still door's put-back of the creature ([`controller_stays`]);
+/// - an original shape entered (the controller the trigger, 0x007E96B4, 0x007E96C3): its placeable's trap ([`controller_entered`]);
+/// - an original shape stayed in: a still door's put-back of the creature ([`controller_stays`]);
 /// - a twin entered (0x007E97CC to 0x007E97DA): the placeable's collision event, as `RaisePlaceableCollisionEvent`
 ///   (0x0074DAA0) lets it through ([`raise_placeable_collision_event`]);
 /// - a twin stayed in, and any leave: nothing.
@@ -169,7 +186,7 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
                     .unwrap_or(Vec3::ZERO);
                 _ = controller_entered(world, creature, placeable, velocity);
             }
-            PlaceableShape::Twin(_) => raise_placeable_collision_event(world, placeable, creature),
+            PlaceableShape::Twin(_) => raise_placeable_collision_event(world, tables, placeable, creature),
         }
     }
     for &(creature, placeable, shape) in &reports.staying {
@@ -264,9 +281,16 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
 /// updates though the controlled creature enters several of its twins. The event is queued as
 /// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0) does, to wait for the next drain: type 77 to the
 /// placeable, its creator, the creature object 0, no ints and no vector.
-pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
+pub fn raise_placeable_collision_event(world: &mut World, tables: &dyn Data, placeable: u32, creature: u32) {
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    if creature != controlled || !world.moving(creature) {
+    if creature != controlled {
+        return;
+    }
+    // 0x0074DAFD compares +0xB20 directly. IsMoving can still be true while the walk clip fades.
+    let moving = tables
+        .controller_motion(world, creature)
+        .map_or_else(|| world.moving(creature), |state| state != Motion::Idle);
+    if !moving {
         return;
     }
     let Some(p) = world.placeable_mut(placeable).filter(|p| !p.collision_event_raised) else {
@@ -323,6 +347,48 @@ mod tests {
         let r5 = report.step(&HashSet::from([b]));
         assert_eq!(r5.entered, vec![b]);
         assert!(r5.staying.is_empty());
+    }
+
+    #[test]
+    fn swept_contacts_enter_once_and_only_endpoint_overlaps_persist() {
+        let mut report = TriggerReport::default();
+        let crossing = (1, 2, PlaceableShape::Own(0));
+        let ending_inside = (1, 2, PlaceableShape::Own(1));
+        report.contact(crossing, Vec3::X, false);
+        report.contact(ending_inside, Vec3::Y, false);
+        report.contact(ending_inside, Vec3::Y, true);
+        let first = report.finish_step();
+        assert_eq!(first.entered, [crossing, ending_inside]);
+        assert_eq!(first.entered_velocities[&crossing], Vec3::X);
+        report.contact(ending_inside, Vec3::X, true);
+        let second = report.finish_step();
+        assert_eq!(second.staying, [ending_inside]);
+        assert!(second.entered.is_empty() && second.entered_velocities.is_empty());
+        report.contact(ending_inside, Vec3::X, false);
+        report.contact(crossing, Vec3::ZERO, false);
+        let last = report.finish_step();
+        assert_eq!(last.entered, [crossing]);
+        assert!(last.staying.is_empty() && last.entered_velocities.is_empty());
+    }
+
+    #[test]
+    fn collision_uses_the_controller_state_even_when_animation_motion_disagrees() {
+        struct Host(Motion);
+        impl Data for Host {
+            fn controller_motion(&self, _: &World, _: u32) -> Option<Motion> {
+                Some(self.0)
+            }
+        }
+        let mut world = World::default();
+        let hero = world.hero();
+        crate::game::party::selection::set_selection(&mut world, hero, false);
+        let door = world.add(ObjectType::Placeable, "door", "", 0, Vec3::ZERO);
+        world.set_moving(hero, true);
+        raise_placeable_collision_event(&mut world, &Host(Motion::Idle), door, hero);
+        assert!(world.take_last_queued(door, PLACEABLE_COLLISION).is_none());
+        world.set_moving(hero, false);
+        raise_placeable_collision_event(&mut world, &Host(Motion::Turning), door, hero);
+        assert!(world.take_last_queued(door, PLACEABLE_COLLISION).is_some());
     }
 
     /// RaisePlaceableCollisionEvent (0x0074DAA0) suppresses repeats for every

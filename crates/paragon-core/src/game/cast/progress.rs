@@ -10,10 +10,8 @@ const PROGRESS_KINDS: [u32; 1] = [crate::game::commands::SUBACTION_CONJURE];
 /// value in [0, 1] and the byte at +0x14 that says a different one holds it; `CCCreature::GetOrCreateSubActionProgress`
 /// 0x006AB440).
 ///
-/// The record `CCCreature` keeps at +0xB64, a component of the object's entity beside its
-/// [`Object`](crate::world::state::object::Object). Every object is made with a zeroed one, the same as none
-/// ([`World::add_as`]). The rules reach it by the object's id ([`World::progress`], [`World::progress_mut`]); a host
-/// through `Query<&SubActionProgress>` on the object's entity, which a drawing's `Draws` names.
+/// Required by [`CreatureData`](crate::game::combat::CreatureData). CCObject returns null, so
+/// non-creatures run the same command step without contributing to an action bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct SubActionProgress {
     pub kind: u32,
@@ -66,18 +64,14 @@ impl SubActionProgress {
 }
 
 impl World {
-    /// The sub-action progress of the object of id `id`, whatever its kind; none for an id naming no object.
+    /// The progress record of a creature, absent for other objects.
     pub fn progress(&self, id: u32) -> Option<&SubActionProgress> {
-        let entity = self.entity_of(id)?;
-        self.ecs().get::<SubActionProgress>(entity)
+        self.part(id)
     }
 
     /// [`World::progress`], to change it.
     pub(crate) fn progress_mut(&mut self, id: u32) -> Option<&mut SubActionProgress> {
-        let entity = self.entity_of(id)?;
-        self.ecs_mut()
-            .get_mut::<SubActionProgress>(entity)
-            .map(bevy_ecs::change_detection::Mut::into_inner)
+        self.part_mut(id)
     }
 }
 

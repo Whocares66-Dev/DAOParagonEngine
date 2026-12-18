@@ -1,7 +1,7 @@
 //! Player drive input and the controller state read by steering.
 
 use super::MovementController;
-use crate::ai::drive::{Apply, Mover};
+use crate::ai::drive::Apply;
 use crate::ai::movement::Motion;
 use crate::math::{Vec2, Vec3};
 
@@ -13,8 +13,8 @@ impl<N> MovementController<N> {
     }
 
     /// `PlayerSteering::Reset` (0x00763830, from `CCParty::SetSelection` 0x00636A61 for the creature the selection
-    /// leaves): a creature the keys drive is stopped ([`Self::stop_moving`]), as the keys let go. The camera-turn latch
-    /// it also clears (+0x3C) is the steering's own.
+    /// leaves): a creature the keys drive is stopped ([`Self::stop_moving`]), as the keys let go. Reset clears
+    /// byte +0x3C, leaving the camera-turn latch (+0x3E) and last direction on this creature.
     pub fn reset_steering(&mut self) {
         if self.driven {
             self.stop_moving();
@@ -26,13 +26,13 @@ impl<N> MovementController<N> {
     /// [`Self::set_state`]), a standing turn as a walk or a run; idle or already stopping, nothing changes. Unlike
     /// [`Self::stop_movement`] it calls nothing else: no `MovementPath::Clear` (the search's record stays), no stamp
     /// (`PlaceObstacle`), and the drive's flag (+0xF4) and the desired facing are left, the flag going with the state 0
-    /// the stop ends in. The state is read as [`Self::mover`] reads +0xB20: a drive given and not yet stepped is the
+    /// the stop ends in. The state is read as [`Self::motion`] reads +0xB20: a drive given and not yet stepped is the
     /// exe's state 1 or 2 (`SetMoving` sets it at once) and goes to 3 as they do, so the stop's end clears its drive
     /// flag; left idle, the flag would outlive the drive. Paragon's bookkeeping of state 3, as [`Self::stop_movement`]
     /// keeps it: the drive's direction and the waypoints are dropped, the speed is 0 as that update makes it,
     /// and the stop clip is asked of the walk system (`stop_pending`) where no clip is held.
     pub fn stop_moving(&mut self) {
-        if !matches!(self.mover(), Mover::Moving | Mover::Turning) {
+        if !matches!(self.motion, Motion::Moving | Motion::Turning) {
             return; // JZ at 0x00763820 (state 0) and at 0x00763825 (state 3)
         }
         self.path.clear();
@@ -62,16 +62,6 @@ impl<N> MovementController<N> {
         self.move_dir = direction;
         self.desired_facing = apply.facing.extend(0.0);
         self.driven = true;
-    }
-
-    /// The controller's state as the drive reads it (the creature's +0xB20).
-    pub fn mover(&self) -> Mover {
-        match self.motion {
-            Motion::Idle => Mover::Idle,
-            Motion::Moving => Mover::Moving,
-            Motion::Stopping => Mover::Stopping,
-            Motion::Turning => Mover::Turning,
-        }
     }
 
     /// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B950, call at

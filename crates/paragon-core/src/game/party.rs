@@ -13,7 +13,7 @@
 //! - picker_entry.rs, picker_stage.rs: the picker's rows and stage (the party's other half, its screens).
 
 use crate::scripting::value::OBJECT_INVALID;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod approval;
 #[cfg(test)]
@@ -79,15 +79,6 @@ pub struct PartyData {
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
     pub follow: follow::FollowState,
-    /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
-    pub motion: HashMap<u32, follow::Motion>,
-    /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a
-    /// follower runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp`
-    /// 0x00760460) and cleared at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run
-    /// speed (`GetSpeed` 0x00A63120).
-    pub catch_up: HashMap<u32, f32>,
-    /// The creatures drawn in the camera's view (`IsObjectOnScreen` 0x007C4D20), the host's to give each frame.
-    pub on_screen: HashSet<u32>,
     /// The hero's names and the dog's (names.rs).
     pub names: names::PartyNames,
     /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
@@ -127,9 +118,6 @@ impl Default for PartyData {
             inventory_full: false,
             run: true,
             follow: Default::default(),
-            motion: Default::default(),
-            catch_up: Default::default(),
-            on_screen: Default::default(),
             names: Default::default(),
             money_changed: Default::default(),
             stored_items: Default::default(),
@@ -156,15 +144,6 @@ impl PartyData {
         }
         if let Some(abilities) = self.item_abilities.remove(&old) {
             self.item_abilities.insert(new, abilities);
-        }
-        if let Some(motion) = self.motion.remove(&old) {
-            self.motion.insert(new, motion);
-        }
-        if let Some(catch_up) = self.catch_up.remove(&old) {
-            self.catch_up.insert(new, catch_up);
-        }
-        if self.on_screen.remove(&old) {
-            self.on_screen.insert(new);
         }
         if self.money_changed.remove(&old) {
             self.money_changed.insert(new);

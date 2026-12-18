@@ -101,7 +101,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::CLEAR_CREATURE_PROPERTIES as usize] = Some(|f, m, _, args| f.clear_creature_properties(m, args));
     t[n::GET_AOE_FLAGS as usize] = Some(|f, m, _, args| f.get_aoe_flags(m, args));
     t[n::SET_AOE_FLAGS as usize] = Some(|f, m, _, args| f.set_aoe_flags(m, args));
-    t[n::IS_IN_AOE as usize] = Some(|f, m, _, _| f.is_in_aoe(m));
+    t[n::IS_IN_AOE as usize] = Some(|f, m, _, _| f.is_in_trigger_or_aoe(m));
     t[n::GET_CREATURES_IN_AOE as usize] = Some(|f, m, _, _| f.get_creatures_in_aoe(m));
     t[n::DEBUG_SEND_RAW_INPUT_EVENT as usize] = Some(full_handler!(take_screenshot));
     t[n::DEBUG_SET_CURSOR_POSITION as usize] = Some(full_handler!(take_screenshot));

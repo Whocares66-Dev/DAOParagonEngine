@@ -254,7 +254,7 @@ fn read(place: &Place) -> std::io::Result<Vec<u8>> {
 
 /// Compares the names `chosen` keeps of DAOLib's index: for each that the core or the campaign has, the bytes this
 /// crate's index and reader give against the bytes DAOLib reads.
-fn compare(chosen: impl Fn(usize, &str) -> bool) {
+fn compare(sample: &str, chosen: impl Fn(usize, &str) -> bool) {
     let Some(game) = game() else { return };
     if paragon_assets::campaign() != "Single Player" {
         return;
@@ -281,7 +281,7 @@ fn compare(chosen: impl Fn(usize, &str) -> bool) {
     );
     // A profile whose AddIns.xml and offers.xml list nothing, so neither side mounts an add-in or offer (with no
     // profile at all the index would read the install's userdocs lists, Paragon's improvement over the exe).
-    let documents = std::env::temp_dir().join(format!("paragon-resources-profile-{}", std::process::id()));
+    let documents = std::env::temp_dir().join(format!("paragon-resources-profile-{sample}-{}", std::process::id()));
     std::fs::create_dir_all(documents.join("Settings")).unwrap();
     std::fs::write(documents.join("Settings/AddIns.xml"), b"<AddInsList/>").unwrap();
     std::fs::write(documents.join("Settings/offers.xml"), b"<OfferList/>").unwrap();
@@ -325,12 +325,14 @@ fn compare(chosen: impl Fn(usize, &str) -> bool) {
 /// index and archive reader to the bytes DAOLib reads for it.
 #[test]
 fn a_sample_of_the_installs_names_resolves_to_the_bytes_daolib_reads() {
-    compare(|at, name| at % 61 == 0 || name.ends_with(".gda") || name.ends_with(".plo"));
+    compare("sample", |at, name| {
+        at % 61 == 0 || name.ends_with(".gda") || name.ends_with(".plo")
+    });
 }
 
 /// Every name of the install shall resolve to the bytes DAOLib reads for it. Reads the whole install twice.
 #[test]
 #[ignore = "reads every resource of the install through both readers: minutes"]
 fn every_name_of_the_install_resolves_to_the_bytes_daolib_reads() {
-    compare(|_, _| true);
+    compare("all", |_, _| true);
 }

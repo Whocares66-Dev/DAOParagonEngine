@@ -3,8 +3,7 @@ use crate::world::World;
 use crate::world::state::activity::Activity;
 use crate::world::state::object::{Object, ObjectType};
 
-/// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
-/// and not held by a conversation or a cut (`World::update_held`).
+/// An active creature in the AI level walk, or a direct slot 0x15C call that passed the participant check.
 pub(crate) fn updates(world: &World, id: u32) -> bool {
     updating_kind(world, id) == Some(ObjectType::Creature)
 }
@@ -24,7 +23,9 @@ fn updating_kind(world: &World, id: u32) -> Option<ObjectType> {
     let entity = world.ecs().get_entity(world.entity_of(id)?).ok()?;
     let kind = entity.get::<Object>()?.kind;
     let activity = entity.get::<Activity>()?;
-    (activity.active && (kind != ObjectType::Creature || activity.ai_level.level >= 0)).then_some(kind)
+    (activity.active
+        && (kind != ObjectType::Creature || activity.ai_level.level >= 0 || world.slice().direct_update(id)))
+    .then_some(kind)
 }
 
 /// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its

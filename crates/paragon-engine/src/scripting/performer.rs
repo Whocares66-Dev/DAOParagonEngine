@@ -1,5 +1,5 @@
 //! A creature's acting: its `Performer` (the clips loaded for it and the one playing), the animation a command asks for
-//! fetched and stepped, the weapon drawn and sheathed, the overlays and evades, the deathblow, the idle twitches, the
+//! fetched and stepped, the weapon drawn and sheathed, the overlays, the deathblow, the idle twitches, the
 //! stance's pause and move, the level of detail bands, and the model's places given back to the script world.
 
 use crate::creature::clipset::ClipSet;
@@ -60,39 +60,18 @@ pub struct Performer {
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
     /// The stance the engine's last call of 0x006A7F30 asked for (its combat trees, the movement controller's +0xF9 and
-    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`),
+    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `finish_overlays`),
     /// applied by `stance` to the clip cache's combat trees (`ClipCache::set_combat_trees`, `in_combat()`).
     pub(super) stance_wanted: bool,
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
     pub(super) stance_known: bool,
-    /// The state of its small generator (`random`).
-    rng: u32,
-    /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
-    /// 6 UnequipL), by animation row, each its time in seconds and id (`weapon_events`).
-    pub events: HashMap<i32, Vec<(f32, i32)>>,
-    /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
-    /// events have fired (`move_weapons`).
-    pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Whether it fights with two weapons (each hand's swing has its own rows).
-    pub dual_wield: bool,
-    /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
-    /// began and its length (`additive_animations`).
-    flinch: Option<(AnimationNodeIndex, f32, f32)>,
     /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or
     /// override by their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the
     /// additive layer, an override clip at its share of the pose on the override layer, and any other as a ratio of the
     /// normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
-    /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
-    pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
-    /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
-    /// (`evade`).
-    pub(super) evade_for: Option<u32>,
-    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the wield
-    /// taken for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
-    pub wield: i32,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
     /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given
@@ -146,12 +125,6 @@ impl Stance {
 }
 
 impl Performer {
-    /// Its swing reached its reaction event with a miss at `target` (the clip events' hand-out,
-    /// creature/clip_events.rs): the `evade` system asks the target's evade this frame.
-    pub(crate) fn ask_evade_of(&mut self, target: u32) {
-        self.evade_for = Some(target);
-    }
-
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
         Self {
             pause,
@@ -167,23 +140,15 @@ impl Performer {
             fighting: None,
             stance_wanted: false,
             stance_known: false,
-            rng: 0x9E37_79B9,
-            events: HashMap::default(),
-            dual_wield: false,
-            flinch: None,
             layers: None,
             kinds: Default::default(),
-            upper: None,
-            drawing: None,
-            evade_for: None,
-            wield: 1,
             pose: None,
             trees_built: true,
         }
     }
 
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances
-    /// and their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
+    /// taken, keeping command state and pose, which
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back
     /// to the pause) are dropped with it. The new figure's appearance row is the controller's as
     /// `MovementController::SetAppearanceType` (0x00A63D10, from `CCCreature::BuildModel` 0x006BDC70) keeps it: answers
@@ -214,13 +179,8 @@ impl Performer {
         self.run = figure.run;
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
-        self.events = figure.events;
-        self.dual_wield = figure.dual_wield;
-        self.wield = figure.wield;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
-        self.flinch = None;
-        self.upper = None;
         // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
         self.borrowed_clips.clear();
         // BuildModel replays the effect after the new graph takes over.
@@ -230,27 +190,10 @@ impl Performer {
         changed
     }
 
-    /// How it wields by the weapon set its model was built with: [`Self::dual_wield`] for two weapons, and
-    /// [`Self::wield`] (2 two weapons, 3 two-handed, else 1).
-    pub fn set_weapon_set(&mut self, record: paragon_core::game::combat::combat_data::WeaponSet) {
-        use paragon_core::game::combat::combat_data::WeaponSet;
-        self.dual_wield = record == WeaponSet::DualWield;
-        self.wield = match record {
-            WeaponSet::DualWield => 2,
-            WeaponSet::TwoHanded => 3,
-            _ => 1,
-        };
-    }
-
     /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree),
     /// else its own.
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
-    }
-
-    /// The next of a small generator (xorshift), for the picks the engine makes with rand().
-    pub(super) fn random(&mut self) -> u32 {
-        paragon_core::game::performing::xorshift(&mut self.rng)
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill

@@ -49,7 +49,7 @@ use crate::world::level::{Install, creature_spawn::DrawnAs};
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::{SystemChangeTick, SystemParam};
 use bevy::prelude::*;
-use paragon_core::ai::ai_slice::{SliceState, get_microseconds, secs_of_ms};
+use paragon_core::ai::ai_slice::{SliceState, secs_of_ms};
 use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::PartyData;
 use paragon_core::world::World as RulesWorld;
@@ -66,7 +66,6 @@ impl Plugin for UpdateGatePlugin {
         // `CCArea::Update` 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
         app.init_resource::<ClientAiMaster>()
             .init_resource::<crate::render::occlusion::CreatureOcclusion>()
-            .add_systems(Startup, start_world_timer)
             .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
     }
 }
@@ -88,35 +87,8 @@ pub struct ClientAiMaster {
     /// object and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the
     /// movement sounds, audio/creature_sound.rs) walk it in that order.
     pub(crate) turns: Vec<(Entity, u32, f32)>,
-}
-
-/// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
-/// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are
-/// vanilla's.
-fn start_world_timer(clock: Option<ResMut<WorldClock>>) {
-    let Some(mut clock) = clock else { return };
-    paragon_core::world::state::timer::world_timer(&mut clock, microseconds()); // 0x00A35F30
-}
-
-/// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
-/// times 1,000,000 over `QueryPerformanceFrequency`, 0 where either call fails. The counter runs from Windows' start.
-fn microseconds() -> i64 {
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn QueryPerformanceCounter(count: *mut i64) -> i32;
-            fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
-        }
-        let (mut count, mut frequency) = (0i64, 0i64);
-        // SAFETY: each call writes one i64 through a pointer to a local that outlives it.
-        let ok = unsafe { QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
-        get_microseconds(ok.then_some((count, frequency)))
-    }
-    #[cfg(not(windows))]
-    {
-        get_microseconds(None)
-    }
+    /// Sorted IDs unregistered by this pass's UpdateFade, still due a turn before FlushDeferredRemovals.
+    pub(crate) removals: Vec<u32>,
 }
 
 /// A creature's `+0xD00` and this frame's answer.
@@ -162,7 +134,6 @@ pub(crate) struct GateScratch {
 pub(crate) fn gate(
     mut commands: Commands,
     frame: Option<GateFrame>,
-    stores: Stores,
     ticks: SystemChangeTick,
     mut previous: Local<Option<Tick>>,
     mut scratch: Local<GateScratch>,
@@ -182,13 +153,7 @@ pub(crate) fn gate(
     scratch.flags.clear();
     scratch.pass.clear();
     for (entity, draws, gate, figure, drawn, ring) in &mut f.creatures {
-        let Ok(&ObjectId(object)) = f.ids.get(draws.0) else {
-            continue;
-        };
-        let Some(obj_entity) = f.objects.entity(object) else {
-            continue;
-        };
-        let Ok((obj, model)) = f.object_state.get(obj_entity) else {
+        let Ok((&ObjectId(object), obj, model, store)) = f.object_state.get(draws.0) else {
             continue;
         };
         if obj.kind != ObjectType::Creature {
@@ -214,7 +179,7 @@ pub(crate) fn gate(
         if flagged {
             scratch.flags.push(object);
         }
-        let store = stores.get(draws.0).ok().and_then(|(_, store)| {
+        let store = store.and_then(|store| {
             store
                 .last_changed()
                 .is_newer_than(last_run, ticks.this_run())
@@ -229,7 +194,8 @@ pub(crate) fn gate(
         next.dt = next.throttle.frame_dt(
             dt,
             held,
-            listed,
+            // UpdateFade (0x0064A44C) can unregister the object, but its slot 0x160 (0x0064A463) still runs.
+            listed || f.client.removals.binary_search(&object).is_ok(),
             was_listed,
             flagged,
             party.contains(&object),
@@ -252,6 +218,9 @@ pub(crate) fn gate(
             _ => None,
         });
         f.client.turns.extend(turns);
+    }
+    if !f.client.removals.is_empty() {
+        paragon_core::world::objects::scene::apply_visible_changes(&mut f.listed, &mut f.client.removals);
     }
     f.slice.set_flagged(scratch.flags.drain(..));
     f.slice
@@ -290,10 +259,6 @@ fn run_client_updates(world: &mut World) {
     }
 }
 
-/// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose
-/// entity holds it: the gate's own reading, whose changes are those since its last pass.
-pub(crate) type Stores<'w, 's> = Query<'w, 's, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
-
 /// What the gate reads and writes of the app: its own timer, core's world resources, and each creature's gate, drawing
 /// and object components.
 #[derive(SystemParam)]
@@ -301,8 +266,9 @@ pub(crate) struct GateFrame<'w, 's> {
     client: ResMut<'w, ClientAiMaster>,
     clock: Res<'w, WorldClock>,
     party: Res<'w, PartyData>,
-    objects: Res<'w, Objects>,
-    listed: Res<'w, paragon_core::world::resources::VisibleOrder>,
+    // The queued client updates need the rules world installed, including the object table.
+    _objects: Res<'w, Objects>,
+    listed: ResMut<'w, paragon_core::world::resources::VisibleOrder>,
     slice: ResMut<'w, SliceState>,
     creatures: Query<
         'w,
@@ -316,8 +282,16 @@ pub(crate) struct GateFrame<'w, 's> {
             Option<&'static crate::render::vfx::rings::Ring>,
         ),
     >,
-    ids: Query<'w, 's, &'static ObjectId>,
-    object_state: Query<'w, 's, (&'static Object, Option<&'static ModelState>)>,
+    object_state: Query<
+        'w,
+        's,
+        (
+            &'static ObjectId,
+            &'static Object,
+            Option<&'static ModelState>,
+            Option<Ref<'static, ThrottleStore>>,
+        ),
+    >,
     figures: Query<'w, 's, &'static ModelLods>,
     views: Query<'w, 's, &'static ViewVisibility>,
     children: Query<'w, 's, &'static Children>,
@@ -391,14 +365,6 @@ mod tests {
         assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_none());
     }
 
-    /// `start_world_timer` is a no-op when no `WorldClock` resource is present.
-    #[test]
-    fn start_world_timer_without_a_clock_does_nothing() {
-        let mut without_clock = App::new();
-        without_clock.add_systems(Startup, start_world_timer);
-        without_clock.update();
-    }
-
     fn spawn_cpu_visible_creature(
         app: &mut App,
         area: u32,
@@ -462,6 +428,27 @@ mod tests {
         assert!(RulesWorld::from_ecs(app.world()).visible_order().contains(&id));
         app.update();
         assert_eq!(app.world().resource::<ClientAiMaster>().turns.len(), 1);
+    }
+
+    #[test]
+    fn client_turns_follow_a_drawings_rekeyed_object_until_it_is_destroyed() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let (old, drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "saved", 0, false);
+        let saved = old + 100;
+        RulesWorld::from_ecs_mut(app.world_mut()).rekey(old, saved);
+        app.update();
+        let turns = &app.world().resource::<ClientAiMaster>().turns;
+        assert_eq!(turns.len(), 1);
+        assert_eq!((turns[0].0, turns[0].1), (drawing, saved));
+
+        RulesWorld::from_ecs_mut(app.world_mut()).destroy(saved).unwrap();
+        app.update();
+        assert!(app.world().get_entity(drawing).is_ok());
+        assert!(app.world().resource::<ClientAiMaster>().turns.is_empty());
     }
 
     /// ClientAIMaster::Update (0x0064A2D0) follows AddObject (0x00649BE0) order,

@@ -42,11 +42,12 @@ mod rows;
 mod tests;
 mod weights;
 
+pub(crate) use advance::event_row;
 pub use advance::{Advancing, advance};
 pub use playback::stop_animation;
 pub use rows::{Rows, RowsMut, rows_holder, rows_in};
 pub(crate) use rows::{put_rows, take_rows};
-pub(crate) use weights::expire;
+pub(crate) use weights::{apply_override, expire};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -102,15 +103,14 @@ pub struct ClipSet {
     table: Option<AnimTable>,
     /// The clips Done is asked to hand to, in turn, when the main clip is done (0x00696C50).
     next: Vec<Next>,
-    /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
-    /// weighed relative to the main clip's share. Set every frame by the movement.
-    shares: Vec<(AnimationNodeIndex, f32)>,
+    /// The movement tree's leaves, kept across frames in which the controller is throttled.
+    shares: Vec<weights::MovementShare>,
     /// The locomotion loop leaves currently driven by the movement controller (walk, run, run leans, and combat strafe
     /// leaves), so a non-movement play (`DIE`, `PAUSE`, attacks, casts) or `HardStop` (`StopLeafClips` 0x00A69AA0) can
     /// fade or stop every active companion leaf together.
     movement_leaves: Vec<AnimationNodeIndex>,
-    /// The override rows' clips (the flinch, the equip overlays, the body overlay) and their weights this frame.
-    overrides: Vec<(AnimationNodeIndex, f32)>,
+    /// The active one-shot overlays. A draw can still be playing when a sheathe starts.
+    overlays: Vec<(AnimationNodeIndex, i32)>,
     /// The main clip's end has raised its Done (0x00696C50), once a play: a clip's AnimationDone event comes once, at
     /// its end.
     done_raised: bool,

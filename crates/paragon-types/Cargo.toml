@@ -1,14 +1,18 @@
 [package]
 name = "paragon-types"
-description = "Shared Bevy ECS / state vocabulary across Paragon's engine crates (GameMode, ExploreOrCombat, shared lighting & effect constants)"
+description = "Shared game state, effect blueprints and lighting types"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["ecs"]
+ecs = ["dep:bevy_ecs", "dep:bevy_state"]
+
 [dependencies]
-bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
-bevy_state = { version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_ecs = { optional = true, version = "=0.20.0", default-features = false, features = ["std"] }
+bevy_state = { optional = true, version = "=0.20.0", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

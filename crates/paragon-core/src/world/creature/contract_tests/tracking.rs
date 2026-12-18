@@ -520,6 +520,48 @@ fn the_tracked_set_is_emptied_when_no_rank_remains() {
     }
 }
 
+/// FindPerceptionNewcomers reads the party's current Survival (0x006B8540).
+/// A casualty in an earlier turn can remove the last rank before the leader scans.
+#[test]
+fn losing_the_last_tracker_before_the_leaders_turn_removes_distant_map_targets() {
+    use crate::gui::panels::map::map_creatures;
+
+    let (mut w, area, hero) = tracking_leader(10.0, &[]);
+    let scout = party_member(&mut w, area, 10.0, &[S3]);
+    let controlled = party_member(&mut w, area, 10.0, &[]);
+    let foe = creature(&mut w, area, 1, Vec3::new(40.0, 0.0, 0.0));
+    control(&mut w, controlled);
+    crate::ai::ai_level::update_ai_level(&mut w, controlled);
+    crate::ai::ai_level::update_ai_level(&mut w, hero);
+    let on_map = |w: &World| map_creatures(w, &[hero, scout, controlled], controlled).contains(&foe);
+    frames(&mut w, &Sight::default(), &[16.0]);
+    assert!(tracked(&w, foe) && on_map(&w));
+
+    let mut turns = Vec::new();
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    update_creatures(&mut f.game, 16.0, false, &Sight::default(), &mut |game, id| {
+        if id == controlled {
+            call_with_tables(
+                game.world,
+                id,
+                SET_CREATURE_PROPERTY,
+                &[O(scout), I(HEALTH), F(0.0), I(CURRENT)],
+            );
+            assert_eq!(survival(game.world).rank, 0);
+            assert!(!on_map(game.world));
+        }
+        if id == controlled || id == hero {
+            turns.push(id);
+        }
+    });
+    assert_eq!(turns, [controlled, hero]);
+    frames(&mut w, &Sight::default(), &[16.0]);
+    assert!(
+        !on_map(&w),
+        "the leader restored a map target with no Survival rank left"
+    );
+}
+
 /// While the party has Survival 4, perception shall queue the leader APPEAR (int 1 = 1, int 3 = 1) for a stealthed
 /// hostile in sight and range at every update, its countdown aside. [FindPerceptionNewcomers 0x006B8540: the flag 0x10
 /// at 0x006B891A, SendPerceptionAppear's a4 0x006B8952]

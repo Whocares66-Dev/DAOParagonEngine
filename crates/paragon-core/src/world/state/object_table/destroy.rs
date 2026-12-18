@@ -31,7 +31,6 @@ impl World {
             self.destroy(id);
         }
         self.forget_path_blockers(&gone);
-        self.party_state_mut().motion.retain(|o, _| !gone.contains(o));
         self.party_state_mut().membership.forget_unloaded(&gone);
     }
 

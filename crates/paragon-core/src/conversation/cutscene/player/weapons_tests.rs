@@ -5,30 +5,27 @@ use super::weapons::*;
 /// drew, while the cut playing keeps its own asks.
 #[test]
 fn action_draw_weapon_reset_0x007d1260_leaves_a_bound_creature_sheathed_between_cuts() {
-    // No cut playing (the last torn down): the bound creature sheathed.
-    assert_eq!(wanted_weapons(&[], &[7]), [(7, (false, false))]);
-    // A cut playing: its own asks stand; a bound creature not in it is sheathed.
-    let playing = [(5, (true, true))];
-    assert_eq!(
-        wanted_weapons(&playing, &[5, 7]),
-        [(5, (true, true)), (7, (false, false))]
-    );
-    // Nothing bound, nothing playing: nothing held, so the creatures are let go.
-    assert!(wanted_weapons(&[], &[]).is_empty());
+    let mut wants = Vec::new();
+    include_bound_weapons(&mut wants, &[7]);
+    assert_eq!(wants, [(7, (false, false))]);
+
+    wants.clear();
+    wants.push((5, (true, true)));
+    include_bound_weapons(&mut wants, &[5, 7]);
+    assert_eq!(wants, [(5, (true, true)), (7, (false, false))]);
+
+    wants.clear();
+    include_bound_weapons(&mut wants, &[]);
+    assert!(wants.is_empty());
 }
 
 #[test]
 fn weapon_requests_keep_playing_order_and_append_each_new_bound_object_once() {
     let playing = [(5, (true, false)), (5, (false, true)), (3, (true, true))];
-    assert_eq!(wanted_weapons(&playing, &[3, 5]), playing);
-    assert_eq!(
-        wanted_weapons(&playing, &[3, 5, 7, 5, 2, 7, 2]),
-        [
-            (5, (true, false)),
-            (5, (false, true)),
-            (3, (true, true)),
-            (7, (false, false)),
-            (2, (false, false)),
-        ]
-    );
+    let mut wants = playing.to_vec();
+    include_bound_weapons(&mut wants, &[3, 5]);
+    assert_eq!(wants, playing);
+    include_bound_weapons(&mut wants, &[3, 5, 7, 5, 2, 7, 2]);
+    assert_eq!(&wants[..3], &playing);
+    assert_eq!(wants[3..], [(7, (false, false)), (2, (false, false))]);
 }

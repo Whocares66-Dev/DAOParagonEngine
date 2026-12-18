@@ -6,6 +6,7 @@ use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::Flying;
+use crate::game::combat::projectile_manager::start_hook;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -105,6 +106,10 @@ pub(crate) fn add_projectile(
             ..Projectile::default()
         };
         set(&mut projectile);
+        // StartProjectile (0x00679B41) uses the target and record supplied by any maker, including scripts.
+        projectile.hook = start_hook(projectile.target, projectile.record.result, || {
+            world.random_mut().crt_rand()
+        });
         if removed {
             projectile.phase = Phase::Removed;
         }
@@ -144,7 +149,7 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 /// to by its attack record's result (`StartProjectile` 0x00679B10,
 /// [`crate::game::combat::projectile_manager::start_hook`]). Its place until the launch is its hold node's, the host's:
 /// the object stands at the shooter's hand height meanwhile. None where the shooter is gone, or for row 0: no
-/// projectile is made and no record moves (the use's load then raises its impact, `cast_impacts`).
+/// projectile is made and no record moves (the use's load then raises its impact).
 pub(crate) fn load_projectile(
     world: &mut World,
     tables: &dyn Data,
@@ -186,9 +191,6 @@ pub(crate) fn load_projectile(
         };
         (record, on_hit, None)
     };
-    let world = &mut *world;
-    let hook =
-        crate::game::combat::projectile_manager::start_hook(target, record.result, || world.random_mut().crt_rand());
     let id = add_projectile(world, tables, row, area, source, |p| {
         p.owner = shooter;
         p.caster_hook = caster_hook;
@@ -200,7 +202,6 @@ pub(crate) fn load_projectile(
         p.from_ammunition = ammunition;
         p.record = record;
         p.on_hit = on_hit;
-        p.hook = hook;
         p.ability = cast;
     });
     if let Some(o) = world.loaded_shots_mut(shooter) {

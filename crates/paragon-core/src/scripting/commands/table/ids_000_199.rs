@@ -39,7 +39,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::SQRT as usize] = Some(|f, m, command, _| f.fabs(m, command));
     t[n::GET_DISTANCE_BETWEEN as usize] = Some(|f, m, _, _| f.get_distance_between(m));
     t[n::GET_DISTANCE_BETWEEN_LOCATIONS as usize] = Some(|f, m, _, _| f.get_distance_between_locations(m));
-    t[n::IS_IN_TRIGGER as usize] = Some(|f, m, _, _| f.is_in_trigger(m));
+    t[n::IS_IN_TRIGGER as usize] = Some(|f, m, _, _| f.is_in_trigger_or_aoe(m));
     t[n::IS_VECTOR_EMPTY as usize] = Some(|f, m, _, _| f.is_vector_empty(m));
     t[n::VECTOR as usize] = Some(|f, m, _, _| f.vector(m));
     t[n::GET_VECTOR_MAGNITUDE as usize] = Some(|f, m, _, _| f.get_vector_magnitude(m));

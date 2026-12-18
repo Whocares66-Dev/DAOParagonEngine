@@ -6,7 +6,7 @@
 
 use crate::movement::transition::{ClipMotions, MovementAnimEvent};
 use crate::movement::walk::grid_overlay::{
-    Route, click_route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
+    Route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
 };
 use crate::movement::walk::start_stop::hear_anim_events;
 use crate::movement::walk::walk_system::{route_to_walker, step_move_weights, walk};
@@ -50,14 +50,6 @@ impl Plugin for WalkPlugin {
                     (toggle_overlay, overlay_cells.pipe(refresh_overlay))
                         .chain()
                         .after(crate::frame::WorldPassSet),
-                    // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 ->
-                    // `GameModeExplore::MoveTo` 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in
-                    // `DispatchInput` (0x00412EB0: `Messages::Send` 0x004D20C0 calls the handler at once, the input
-                    // mapper's own call), before `FrameUpdate`, so the command it queues is stepped in this same
-                    // frame's world pass and the movement controller moves the creature in the next. The steering
-                    // (`UpdatePlayerSteering`, `drive_leader`) gives its orders in the mode's update, after the world
-                    // pass.
-                    click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
                     crate::movement::ground::placeable_shapes
                         .in_set(crate::frame::WorldLiveSet)
@@ -94,18 +86,10 @@ impl Plugin for WalkPlugin {
                 ),
             )
             // The player's steering gives its orders in the mode's update (`GameModeExplore::Update` 0x00712F90).
-            .init_resource::<crate::movement::steer::SteeringLocals>()
             .add_observer(crate::movement::steer::stop_on_unpause)
             .add_systems(
                 Update,
                 crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
-            )
-            // `CSSubActionHandler::Drive` (0x007A8C20) for any creature not currently steered by `drive_leader`
-            // (a companion control left mid-drive, or one loaded from a save with a live `DRIVE` command): without
-            // stepping its sub-action here, `SubAction::Drive` stays `GoingOn` indefinitely and blocks party follow.
-            .add_systems(
-                crate::scripting::world_pass::CreatureStep,
-                crate::movement::steer::step_uncontrolled_drive.after(crate::scripting::commands::carry_out),
             )
             // After the placeables' clips have posed their nodes and the transforms are propagated.
             .add_systems(
@@ -237,33 +221,6 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
 #[cfg(test)]
 mod order_tests {
     use super::*;
-    use bevy::ecs::schedule::Schedules;
-
-    /// The click's move order is sent in `DispatchInput` (0x00412EB0, `Messages::Send` 0x004D20C0 calling
-    /// `HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 at once), before the world pass: the command it queues
-    /// is stepped in the same frame's world pass and the controller moves the creature in the next, one frame, as the
-    /// exe's. The order is in the input dispatch set, before the world pass's.
-    #[test]
-    fn the_click_route_is_sent_in_the_input_dispatch_before_the_world_pass() {
-        let mut app = App::new();
-        app.add_plugins(crate::frame::FrameOrderPlugin).add_plugins(WalkPlugin);
-        let world = app.world_mut();
-        let mut schedules = world.remove_resource::<Schedules>().unwrap();
-        let update = schedules.get_mut(Update).unwrap();
-        update.initialize(world).unwrap();
-        let keys = update
-            .graph()
-            .systems_in_set(crate::frame::InputDispatchSet.intern())
-            .unwrap();
-        // The walk plugin's one system of the set is the click's; the schedule hides names without Bevy's debug
-        // feature.
-        assert_eq!(
-            keys.len(),
-            1,
-            "click_route is the walk plugin's system in the input dispatch set"
-        );
-    }
-
     /// The one system of `system`'s own set in the built `pass`.
     fn only_system<M>(pass: &Schedule, system: impl IntoSystemSet<M>) -> bevy::ecs::schedule::SystemKey {
         let mut keys = pass
@@ -321,6 +278,39 @@ mod order_tests {
         }
     }
 
+    /// The next world pass must see the final feet from the client pass, including root motion.
+    #[test]
+    fn the_client_pass_moves_obstacles_before_the_next_command() {
+        use crate::scripting::world_pass::ClientPass;
+        use paragon_core::math::Vec3 as Position;
+        use paragon_core::world::{World as Rules, state::object::ObjectType};
+        let mut app = App::new();
+        app.add_plugins(crate::scripting::ScriptPlugin);
+        let grid = crate::movement::walkgrid::tests::test_grid(vec![1; 64 * 64], 64);
+        let (start, end) = (grid.centre(32, 15), grid.centre(32, 33));
+        let rules = Rules::from_ecs_mut(app.world_mut());
+        let area = rules.add(ObjectType::Area, "area", "", rules.module(), Position::ZERO);
+        let id = rules.add(ObjectType::Creature, "walker", "", area, start);
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(rules).game,
+            id,
+            5,
+        );
+        rules.set_walk_grid(area, grid, std::sync::Arc::new(NoPlaceableTypes));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        app.insert_resource(crate::world::level::Install(index.into()))
+            .insert_resource(ShownArea(Some(area)));
+        crate::scripting::objects::spawn_drawing(app.world_mut(), id, crate::world::level::hero::Walker::default());
+        let move_feet = move |world: &mut World| Rules::from_ecs_mut(world).place_mut(id).unwrap().position = end;
+        app.add_systems(
+            ClientPass,
+            move_feet.in_set(crate::creature::root_motion::RootMotionSet),
+        );
+        app.world_mut().run_schedule(ClientPass);
+        let grid = shown_grid_in(app.world()).unwrap();
+        assert_eq!(grid.creature_stamp(id).map(|s| s.position), Some(end.xy()));
+    }
+
     /// Live creature stamps mutate `WalkGrid` cells without bumping `AreaGrids::revision()`. Borrowing `&WalkGrid`
     /// directly from `AreaGrids` (with no process-wide snapshot copy) ensures stamps and un-stamps are immediately
     /// visible to grid queries (`straight_walk` / `is_location_safe` / `shown_grid_in`) without stale ghosts.
@@ -345,11 +335,10 @@ mod order_tests {
 
         let grid = shown_grid_in(&app_world).expect("world 1 grid visible");
         assert!(grid.straight_walk(from, to, 0.25, 0, false, true));
-        assert!(crate::movement::walk::safe_location::is_location_safe(
-            grid,
-            mid.to_array(),
-            &paragon_core::world::placement::SafeProbe::default(),
-        ));
+        let ground = crate::movement::ground::Ground::empty();
+        let scene = crate::movement::walkgrid::SceneOf(Some(&ground));
+        let probe = paragon_core::world::placement::SafeProbe::default();
+        assert!(grid.is_location_safe_in(Some(&scene), mid, &probe));
 
         // Stamp a creature (kind 6 = KIND_STANDING) directly onto the grid WITHOUT bumping revision.
         {
@@ -403,11 +392,7 @@ mod order_tests {
         let grid2 = shown_grid_in(&app_world).expect("world 2 grid visible");
         assert_eq!(grid2.bytes[0], 8);
         assert!(
-            !crate::movement::walk::safe_location::is_location_safe(
-                grid2,
-                mid.to_array(),
-                &paragon_core::world::placement::SafeProbe::default(),
-            ),
+            !grid2.is_location_safe_in(Some(&scene), mid, &probe),
             "world 2 blocked grid must be immediately visible to location_safe"
         );
 

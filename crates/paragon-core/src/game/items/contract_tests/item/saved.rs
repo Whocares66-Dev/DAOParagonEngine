@@ -629,6 +629,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
             property_effects: vec![5, 6, 7],
             ..ItemProps::default()
         },
+        has_property_lists: true,
         property_vfx: vec![50, 60, 70],
         current_vfx: Some(11),
         current_vfx_power: Some(2),
@@ -645,7 +646,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
     assert_eq!(
         b.data(bare).props.properties,
         [1002],
-        "lists a save has empty leave the template's"
+        "missing list fields leave the template properties intact"
     );
     let lacking = ItemData::of(&b.data.items["ring"]);
     assert_eq!(
@@ -704,12 +705,45 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
     assert_eq!(b.w.get(runes[1]).unwrap().resref, "gem");
 }
 
-/// When a save that holds an item's material puts the item back, the item shall count its cost again from its base
-/// cost, its material and its properties in place of the saved cost, before its saved runes are made, so that an item
-/// saved with runes is put back without their worth. [`CCItem::LoadFromStruct` 0x00758340: `SetMaterialType` 0x00756540
-/// at 0x00758778, which ends in `RecalculateCost` 0x00755430 (0x007566DC); the runes made after it at 0x007588E8]
 #[test]
-fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_made() {
+fn empty_saved_lists_clear_template_properties_before_repricing() {
+    let mut b = bench();
+    b.data
+        .ints
+        .insert((crate::tables::itemprps::ID, "basecost".into(), 6113), 6000);
+    b.data.items.insert(
+        "rune".into(),
+        ItemTemplate {
+            cost: 7500,
+            on_hit: (6113, 2),
+            ..b.data.items["bare"].clone()
+        },
+    );
+    let c = b.stranger();
+    let item = SavedItem {
+        material: Some(0),
+        has_property_lists: true,
+        ..saved("rune")
+    };
+    let id = restored(&mut b, c, &item);
+    let rune = b.data(id);
+    assert!(rune.props.properties.is_empty() && rune.props.powers.is_empty());
+    assert!(rune.props.property_effects.is_empty() && rune.property_vfx.effects.is_empty());
+    assert_eq!(rune.value, 7500);
+
+    let old = SavedItem {
+        has_property_lists: false,
+        ..item
+    };
+    let id = restored(&mut b, c, &old);
+    assert_eq!(b.data(id).props.properties, [6113]);
+    assert_eq!(b.data(id).value, 19500);
+}
+
+/// Improvement over the exe. A load reprices the item with all its runes exactly once.
+/// Without a saved material, the recorded cost already covers the whole item.
+#[test]
+fn a_loaded_item_includes_its_runes_when_recalculating_cost() {
     const SAVED_COST: i32 = 999;
     const GEM_COST: i32 = 10;
     let mut b = bench();
@@ -735,11 +769,12 @@ fn a_loaded_items_cost_is_counted_again_with_its_material_before_its_runes_are_m
         (GEM_COST as f32 * PLAIN_MULTIPLIER) as i32,
         "the rune has a worth of its own"
     );
-    assert_eq!(
-        b.data(id).value,
-        PLAIN_VALUE,
-        "neither the saved cost nor the rune's worth"
-    );
+    let rune_value = b.data(rune).value;
+    assert_eq!(b.data(id).value, PLAIN_VALUE + rune_value);
+
+    let old = SavedItem { material: None, ..item };
+    let id = restored(&mut b, c, &old);
+    assert_eq!(b.data(id).value, SAVED_COST);
 }
 
 /// When a save puts an item back, the item shall hold the save's material, the material 0 like any other, and the

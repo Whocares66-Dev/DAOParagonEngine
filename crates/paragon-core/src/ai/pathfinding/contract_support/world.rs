@@ -156,9 +156,9 @@ pub(crate) fn judged(f: &mut Functions<'_>, walker: u32, at: Vec3, probe: Vec3, 
 
 /// `c` hidden, its fade-out run to its end.
 pub(crate) fn hide(w: &mut World, c: u32) {
-    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, false, 0.0, 0.0);
-    crate::world::objects::scene::tick_scene(w, 1.0, 1.0);
-    crate::world::objects::scene::tick_scene(w, 1.0, 1.0);
+    crate::world::objects::scene::set_visible(&mut crate::scripting::delivery::functions(w).game, c, false, 0.0);
+    crate::world::objects::scene::tick_scene(w, 1.0);
+    crate::world::objects::scene::tick_scene(w, 1.0);
 }
 
 /// The hero put into an area of its own, active (a creature with a controller).

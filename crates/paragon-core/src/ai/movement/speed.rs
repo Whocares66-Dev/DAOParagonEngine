@@ -146,25 +146,15 @@ pub fn speed_of(
     column: SpeedColumn,
     model: Option<&crate::world::state::object::model_state::ModelState>,
     creature: Option<&crate::game::combat::CreatureData>,
-    catch_up_offset: f32,
 ) -> f32 {
     // A creature of the world has its appearance row; an id of none has no row, and `GetFloat` leaves the preset.
     let table = model.map_or(GET_SPEED_PRESET, |o| column.table_speed(tables, o.appearance));
-    let multiplier = creature
-        .and_then(|o| o.speed_multiplier)
-        .unwrap_or(SPEED_MULTIPLIER_INITIAL);
-    (table + catch_up_offset) * multiplier
+    let Some(creature) = creature else { return table };
+    (table + creature.catch_up) * creature.speed_multiplier.unwrap_or(SPEED_MULTIPLIER_INITIAL)
 }
 
 pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedColumn) -> f32 {
-    let offset = world.party_state().catch_up.get(&creature).copied().unwrap_or(0.0);
-    speed_of(
-        tables,
-        column,
-        world.model_state(creature),
-        world.creature(creature),
-        offset,
-    )
+    speed_of(tables, column, world.model_state(creature), world.creature(creature))
 }
 
 /// The movement controller's speed multiplier (+0xD4) before any movement rate effect writes it (movement-sheets: the

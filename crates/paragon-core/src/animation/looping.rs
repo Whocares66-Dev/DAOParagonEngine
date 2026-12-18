@@ -1,6 +1,6 @@
 //! Loop flags and bounded walks along a row's TransitionTo chain.
 
-use super::{rows, trees};
+use super::trees;
 use crate::world::game::Data;
 
 /// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with
@@ -16,7 +16,7 @@ pub type ClipNodeLoops = Option<Option<bool>>;
 
 /// `AnimBase::IsAnimationLooping` (0x00A5E940): whether the clip of an animation row loops. With no model, the
 /// Animations table's `Type` has [`ANIM_TYPE_LOOPS`] (`AnimTypeHasFlag` 0x005CA610, 0x00A5E9C6: false for row 0). With
-/// one, a row with no AnimName filed ([`rows::get_anim_name`]'s found flag, 0x00A5E966: an empty name is filed) does
+/// one, a row with no AnimName filed ([`super::rows::get_anim_name`]'s found flag, 0x00A5E966: an empty name is filed) does
 /// not loop; else the clip node's own flag in the first tree that has the clip decides (0x00A5E998), and where no tree
 /// has it the table's bit again (0x00A5E9AA).
 pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> bool {
@@ -24,7 +24,7 @@ pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> 
     let Some(node) = model else {
         return type_loops();
     };
-    rows::get_anim_name(data, row).is_some() && node.unwrap_or_else(type_loops)
+    crate::tables::anim_base::anim_name(data, row).is_some() && node.unwrap_or_else(type_loops)
 }
 
 /// Part of `AnimBase::IsAnimationLooping` (0x00A5E940): a body's [`is_animation_looping`] over what its current trees
@@ -78,7 +78,7 @@ pub fn first_looping_row(rows: &StateRows, row: i32) -> i32 {
 /// none loops. Else `effect` itself.
 pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
     let state = (rows.state)(current);
-    if state != (rows.state)(effect) || state == 0 || (rows.loops)(effect) {
+    if state != (rows.state)(effect) || state == 0 {
         return effect;
     }
     first_looping_row(rows, effect)

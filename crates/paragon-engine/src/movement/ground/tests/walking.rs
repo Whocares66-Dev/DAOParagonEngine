@@ -1,5 +1,50 @@
 use super::*;
 
+/// FanSearch (0x0073DF70) puts the first waypoint on the scene's ground after both
+/// placement rays pass. The blocked creature stays where it was.
+#[test]
+fn a_fan_repaired_start_lands_on_the_collision_slope() {
+    use crate::movement::walkgrid::{SceneOf, tests::test_grid};
+    use paragon_core::ai::pathfinding::{Mover, placement::Scene};
+    use paragon_core::world::placement::SafeProbe;
+
+    let ground = Ground::test_slope(0.15);
+    let scene = SceneOf(Some(&ground));
+    let mut grid = test_grid(vec![1; 100], 10);
+    grid.base = Vec2::new(-2.25, -2.25).core();
+    grid.height_unit = 0.0625;
+    grid.heights = Arc::new(vec![8; 100]);
+    grid.set_kind(4, 4, 8);
+    let start = CoreVec3::new(0.0, 0.0, 0.75);
+    let goal = grid.centre(4, 8);
+    let mover = Mover::default();
+    let probe = SafeProbe {
+        half: mover.stamp_radius(),
+        ..Default::default()
+    };
+    let mut search = None;
+    let request = grid.request(
+        &mut search,
+        start,
+        goal,
+        mover,
+        Some(0),
+        &|_| false,
+        Some(&scene),
+        Some(&probe),
+        &mut paragon_core::random::Randoms::default(),
+    );
+    let path = search.expect("a path request");
+    assert!(path.starts_away_from_mover());
+    assert_eq!(request.moved_start, None);
+    let candidate = path.start().xy().extend(grid.cell_height(path.start().xy()));
+    assert!(scene.location_ray_clear(&probe, candidate));
+    assert!(scene.segment_clear_except_creatures(grid.centre(4, 4), candidate));
+    let floor = ground.ground_height(candidate.to_array()).expect("a walkable slope");
+    assert!((floor.point[2] - candidate.z).abs() > 0.1);
+    assert!(near(Some(path.start().z), floor.point[2]));
+}
+
 #[test]
 fn buried_spawn_needs_a_walkable_floor_and_no_lower_support() {
     let floor = WALKABLE | 0x20;

@@ -4,7 +4,7 @@
 mod groups_mask;
 mod shapes;
 
-pub use groups_mask::physics_object_get_groups_mask;
+pub use groups_mask::{groups_mask_of, physics_object_get_groups_mask};
 pub use shapes::{PhysicsShape, ShapeKind, physics_shapes};
 
 #[cfg(test)]

@@ -206,6 +206,13 @@ fn enqueue(
     }
     if command.player_issued {
         player_command_added(game, object, command.kind);
+    } else if front
+        && fallback == CommandSource::Script
+        && command.kind == crate::game::commands::DEATHBLOW
+        && command.int(0) == 0
+        && crate::game::combat::attack::swing::keep_unarmed_hit(game, object, command.object(0))
+    {
+        return true;
     }
     apply_add_behaviour(game, object, &command, behaviour);
     let Some(o) = game.world.get(object) else {

@@ -69,7 +69,7 @@ pub fn creature_kind(
 
 #[test]
 fn secondary_release_uses_the_pick_its_frame_began_with() {
-    use super::{GroundClick, MouseButtons, Pick, UnderCursor};
+    use super::{MouseButtons, Pick, UnderCursor};
     use crate::input::{KeyMessage, clicks, target_cycle};
     use crate::scripting::rules;
     use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
@@ -99,7 +99,6 @@ fn secondary_release_uses_the_pick_its_frame_began_with() {
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
             .init_resource::<crate::ui::hud::GuiTaken>()
             .init_resource::<crate::ui::hud::PointerOverGui>()
-            .init_resource::<GroundClick>()
             .insert_resource(MouseButtons {
                 act: MouseButton::Right,
                 select: MouseButton::Left,

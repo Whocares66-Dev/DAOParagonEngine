@@ -35,7 +35,7 @@ impl GobClip for MovingClip {
 }
 
 /// A drawn creature playing the fixture clip.
-fn moving_creature() -> (World, Entity, u32) {
+pub(super) fn moving_creature() -> (World, Entity, u32) {
     let mut core = paragon_core::world::World::default();
     let id = core.add(
         paragon_core::world::state::object::ObjectType::Creature,
@@ -62,7 +62,7 @@ fn records_step_by_the_frame_time_without_an_exclusive_world() {
     let (mut world, _, _) = moving_creature();
     world.run_system_once(step_records).unwrap();
     let records = world.resource::<SteppedRecords>();
-    let (_, pose, _) = records.creatures[0].1.unwrap();
+    let pose = records.creatures[0].1;
     assert!((pose.place.unwrap().x - 0.1).abs() < 1e-6);
 }
 
@@ -76,6 +76,59 @@ fn the_placement_system_writes_the_pose_to_the_rules_object() {
     schedule.run(&mut world);
     let place = world.get::<Place>(object).unwrap();
     assert!((place.position.x - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn a_later_root_motion_sweeps_against_the_leaders_new_place() {
+    use crate::movement::ground::Ground;
+    use crate::world::level::hero::Walker;
+    use paragon_core::world::state::object::ObjectType;
+
+    let follow = |leader_moves| {
+        let mut rules = paragon_core::world::World::default();
+        let area = rules.add(ObjectType::Area, "area", "", rules.module(), CoreVec3::ZERO);
+        let lead = rules.add(ObjectType::Creature, "lead", "", area, CoreVec3::ZERO);
+        let rear = rules.add(ObjectType::Creature, "rear", "", area, CoreVec3::ZERO);
+        let radius = paragon_core::world::placement::controller_of(&rules, &paragon_core::game::NoTables, lead).radius;
+        let gap = 2.0 * radius + 0.2;
+        for (id, start) in [(lead, CoreVec3::X * gap), (rear, CoreVec3::ZERO)] {
+            rules.place_mut(id).unwrap().position = start;
+            rules.activity_mut(id).unwrap().active = true;
+            let c = rules.creature_mut(id).unwrap();
+            c.controller.included = Some(true);
+            if id == rear || leader_moves {
+                c.root_motion = Record::start(Clip(Arc::new(MovingClip)), start, CoreVec3::Y, 1.0, 1.0, 1.0);
+            }
+        }
+        let mut world = World::new();
+        rules::rules_into(&mut world, rules);
+        // Reverse drawing order. The leader has the lower object id and moves first.
+        for id in [rear, lead] {
+            crate::scripting::objects::spawn_drawing(&mut world, id, (Walker::default(), Transform::IDENTITY));
+        }
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(500));
+        world.insert_resource(time);
+        world.insert_resource(Ground::test_slope(0.0));
+        world.init_resource::<SteppedRecords>();
+        world.init_resource::<CapsuleBodies>();
+        world.init_resource::<SyncRootMotionOut>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((step_records, read_capsules, apply).chain());
+        schedule.run(&mut world);
+        let rules = rules::rules(&world);
+        (
+            rules.place(lead).unwrap().position.x - gap,
+            rules.place(rear).unwrap().position.x,
+        )
+    };
+    let (still, blocked) = follow(false);
+    let (advanced, free) = follow(true);
+    assert_eq!(still, 0.0);
+    assert!(
+        advanced > 0.0 && free > blocked,
+        "leader {advanced}, follower {free}, blocked {blocked}"
+    );
 }
 
 #[test]
@@ -100,7 +153,7 @@ fn a_throttled_record_hears_its_request_without_stepping() {
         .push(SyncRequest::ClearRootMotionFlags(id));
     world.run_system_once(step_records).unwrap();
     assert!(!world.get::<CreatureData>(object).unwrap().root_motion.is_lunging());
-    assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
+    assert!(world.resource::<SteppedRecords>().creatures.is_empty());
     assert!(world.resource::<SyncRequests>().0.is_empty());
 }
 
@@ -158,6 +211,7 @@ fn idle_record_does_not_dirty_creature_data() {
     app.update();
     app.update();
     assert_eq!(app.world().resource::<Seen>().0, 0);
+    assert!(app.world().resource::<SteppedRecords>().creatures.is_empty());
 }
 
 /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
@@ -254,7 +308,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         paragon_core::world::properties::PropertyValue::Current,
         0.0,
     );
-    core.set_pending_death(id, 0, Some(5.0));
+    core.set_pending_death(id, 0);
     // `.gad` root motion translating +1.0 m along +X over 1.0 s (right through the wall at x = 0.5).
     core.creature_mut(id).unwrap().root_motion =
         Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
@@ -292,7 +346,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         pos_after_0x23.x > 0.9,
         "after event 0x23 sets manual placement, root motion places plainly at goal, got {pos_after_0x23:?}"
     );
-    assert_eq!(world.get::<PendingDeath>(object).unwrap().due, Some(5.0));
+    assert_eq!(world.get::<PendingDeath>(object).unwrap().killer, 0);
 }
 
 /// Regression for ogre deathblow vibration: when `apply_sync` read `own.posed.root_node` from `places_to_world`

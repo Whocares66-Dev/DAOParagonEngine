@@ -17,7 +17,7 @@ pub use sound::{AreaSound, MusicRegion};
 mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod gad;
-pub use gad::Gad;
+pub use gad::{Gad, sample_rotation_keys, sample_vector_keys};
 pub use player_profile::{Profile, ProfileAchievement};
 mod frame_effect;
 pub use frame_effect::{
@@ -31,7 +31,7 @@ pub use effect::{
     SpawnVolume, Splat, clip_events,
 };
 mod physics;
-pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};
+pub use physics::{PhysicsShape, ShapeKind, groups_mask_of, physics_object_get_groups_mask, physics_shapes};
 
 mod game_types;
 mod install;

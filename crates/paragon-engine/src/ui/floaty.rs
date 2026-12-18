@@ -668,7 +668,7 @@ mod tests {
         );
         for id in [hero, enemy] {
             let mut f = paragon_core::scripting::delivery::functions(&mut w);
-            paragon_core::world::objects::scene::set_visible(&mut f.game, id, true, 0.0, 0.0);
+            paragon_core::world::objects::scene::set_visible(&mut f.game, id, true, 0.0);
             w.store_property(
                 id,
                 paragon_core::game::combat::HEALTH,

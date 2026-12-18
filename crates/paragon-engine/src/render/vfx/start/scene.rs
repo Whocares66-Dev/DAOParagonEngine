@@ -2,7 +2,7 @@
 use super::OwnerParts;
 use super::bindings::bind_emitter_attachments;
 use super::hooks::{bind_effect_root, collect_owner_hooks};
-use super::spawn::spawn_effect;
+use super::spawn::{EmitterFilter, spawn_effect};
 use super::{EffectPlan, PictureStart};
 use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::asset::EffectLibrary;
@@ -181,7 +181,8 @@ fn apply_effect_plan(
         }
         // A crust row is made only on an owner with crust hooks (0x00579EB0): a weapon model without one keeps its
         // remote material and no particles.
-        if asset.row.crust && owner_hooks.is_empty() && !weapon_model {
+        let no_hooks = asset.row.crust && owner_hooks.is_empty();
+        if no_hooks && !weapon_model {
             continue;
         }
         let crust = asset.row.crust;
@@ -193,21 +194,18 @@ fn apply_effect_plan(
             owner,
             owner_hooks,
             level_root,
-            id.map(|id| (object, id)),
+            no_hooks.then_some(EmitterFilter::HooklessWeapon),
             scale,
             assets.settings.as_deref(),
         );
+        effect.key = id.map(|id| (object, id));
         let model = if at_location { None } else { wearer.or(Some(object)) };
         effect.objects = EffectObjects::create(object, crust, model);
         effect.follows = (!at_location && !crust_attached).then_some(effect.asset.row.fixed_orientation);
         if crust_attached {
             bind_effect_root(commands, &effect, children, &physics.names, level_root);
         }
-        if crust && owner_hooks.is_empty() {
-            for sim in effect.emitters.drain(..) {
-                commands.entity(sim.mesh_entity).despawn();
-            }
-        } else {
+        if !no_hooks {
             bind_emitter_attachments(
                 &mut effect,
                 install,

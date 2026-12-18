@@ -48,6 +48,8 @@ pub struct SavedItem {
     /// The template's Cost as saved (`BaseCost`, field 0x3FD): none where the save has not the field.
     pub base_cost: Option<i32>,
     pub locals: Locals,
+    /// An older schema missing either list leaves the template properties intact.
+    pub has_property_lists: bool,
     pub props: ItemProps,
     /// The runes' templates in their slots, empty for an empty slot (`ItemSubitemsResRefs`, 1019).
     pub subitems: Vec<String>,
@@ -157,16 +159,15 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     if let Some(cost) = saved.base_cost {
         data.base_cost = cost;
     }
-    // The loader (`CCItem::LoadFromStruct` 0x00758340) reads the four property lists only when the property and power
-    // lists are there (an item with none writes them empty, which read as absent): it then clears the item's lists and
-    // adds each entry through `AddProperty` (0x00756800), which refuses an id the item has; with them absent the
-    // template's stand.
+    // GetStructFieldRef (0x00A5A8E0) returns a reference to the list slot even for a null offset.
+    // LoadFromStruct (0x007584DA) checks both references, clears the template properties, then adds
+    // the saved entries through AddProperty (0x00756800), which refuses a repeated id.
     let (stacking_group, crafting_recipe, infinite) = (
         list_group_of(saved.props.stacking_group),
         saved.props.crafting_recipe,
         saved.props.infinite,
     );
-    if !saved.props.properties.is_empty() && !saved.props.powers.is_empty() {
+    if saved.has_property_lists {
         data.props.properties.clear();
         data.props.powers.clear();
         data.props.property_effects.clear();
@@ -217,16 +218,14 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     let effects = game.world.effects_mut(id)?;
     *effects = saved.effects.clone().into();
     visuals::make_loaded(effects);
-    // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
+    // Improvement over the exe. LoadFromStruct (0x00758340) calls SetMaterialType, which
+    // recalculates cost (0x00755430 at 0x007566DC) before loading the runes (0x007588E8).
+    // Price the item once with its runes in place so a reload preserves their sale value.
     runes::fit_runes(game, id);
-    // `SetMaterialType` ends by counting the Cost again (`RecalculateCost` 0x00755430, called at 0x007566DC), after the
-    // loader has read the saved ItemCost and before it makes the runes (`CreateItemFromTemplate` at 0x007588E8): the
-    // saved cost is counted over from the base cost, the material and the properties, with no rune yet in a slot, so an
-    // item saved with runes is put back without their worth. A save without the material field keeps the saved cost.
+    runes::restore_runes(game, id, &saved.subitems);
     if saved.material.is_some() {
         worth::recalculate_cost(game.world, game.tables, id);
     }
-    runes::restore_runes(game, id, &saved.subitems);
     match holding {
         // The load's flag 0x40 allows stacking. On a complete merge, `ItemLocation::Add` calls
         // `ForScript_DestroyObject(0)` at 0x00762354 or 0x007624B0, just as it does for an ordinary transfer.

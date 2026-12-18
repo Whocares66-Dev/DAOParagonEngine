@@ -32,8 +32,9 @@ impl<N> MovementController<N> {
             return None;
         }
         let was = game.world.place(object)?.position;
-        let column = self.speed_column(combat_speed);
-        let pace = movement::get_speed(game.world, game.tables, object, column);
+        let pace = self.speed_column(combat_speed).map_or(0.0, |column| {
+            movement::get_speed(game.world, game.tables, object, column)
+        });
         let (moved, moving, facing) = {
             let world = &*game.world;
             let target = self.move_target;
@@ -64,7 +65,7 @@ impl<N> MovementController<N> {
             if stepped.length_squared() > MOVED_SQUARED {
                 world.insert_move_direction(object, stepped);
             }
-            placement::set_undrawn_position(game.world, game.tables, object, to, &mut self.capsule);
+            placement::set_undrawn_position(game.world, game.tables, object, to, self.motion, &mut self.capsule);
         }
         if let Some(o) = game.world.place_mut(object) {
             o.orientation = facing;

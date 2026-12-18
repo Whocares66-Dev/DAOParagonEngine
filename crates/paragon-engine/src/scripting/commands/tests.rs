@@ -14,8 +14,6 @@ use paragon_core::world::state::object::ObjectType;
 #[derive(Resource, Default)]
 struct AddedSeen(Vec<usize>);
 
-/// Fixture: a wield the creature's figure was built with, which no default body has.
-const WIELD: i32 = 3;
 /// Fixture: the node of a run cycle its walker holds, which no default walker has.
 const RUN: usize = 7;
 
@@ -42,8 +40,8 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         .init_resource::<crate::creature::anim::ClipCache>()
         .init_resource::<AddedSeen>()
         .add_message::<crate::audio::creature_sound::ProjectileSound>();
-    let mut performer = Performer::new(AnimationNodeIndex::new(0), Default::default());
-    performer.wield = WIELD;
+    let pause = AnimationNodeIndex::new(3);
+    let performer = Performer::new(pause, Default::default());
     let walker = crate::world::level::Walker {
         run: Some(AnimationNodeIndex::new(RUN)),
         ..Default::default()
@@ -84,7 +82,7 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         "added at the spawn, not by the step"
     );
     let body = app.world().entity(creature);
-    assert_eq!(body.get::<Performer>().map(|p| p.wield), Some(WIELD));
+    assert_eq!(body.get::<Performer>().unwrap().pause, pause);
     assert_eq!(
         body.get::<crate::world::level::Walker>().and_then(|w| w.run),
         Some(AnimationNodeIndex::new(RUN))
@@ -288,24 +286,222 @@ fn check_move_after_redraw(kind: i32, late_drawing: bool) {
     assert!(walker.is_walking(), "the replacement walker has the path");
 }
 
-#[test]
-fn carry_out_moves_controller_without_spurious_walker_change_detection() {
-    #[derive(Resource, Default)]
-    struct WalkerChangedCount(Vec<usize>);
-
+fn waiting_creature(seconds: f32) -> (App, u32, CoreVec3) {
     let mut made = paragon_core::world::World::default();
     let area = made.add(ObjectType::Area, "a", "a", made.module(), CoreVec3::ZERO);
     let id = made.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
     let north = CoreVec3::new(0.0, 1.0, 0.0);
     made.move_place(id, None, Some(north));
-    let mut wait = paragon_core::game::commands::CommandData {
-        kind: paragon_core::game::commands::WAIT,
-        ..Default::default()
-    };
-    wait.ints.push(5000);
-    made.add_command(id, wait);
+    made.add_command(id, paragon_core::game::commands::command_wait(seconds));
 
-    let mut app = command_app(made);
+    (command_app(made), id, north)
+}
+
+#[test]
+fn ogre_deathblow_times_the_attackers_override_clip() {
+    use crate::scripting::performer::mode_trees::apply_mode_trees;
+    use crate::scripting::performer::play_rows::{Shown, play_rows, show_played};
+    use crate::scripting::rules::{rules, rules_mut};
+    use crate::world::level::{ClipRest, ClipTree, Install, Walker};
+    use paragon_core::animation::play::{Played, RowPlay};
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::game::combat::combat_data::WeaponSet;
+    use paragon_core::game::commands::{CommandData, DEATHBLOW};
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, attacker, _) = waiting_creature(0.0);
+    let world = rules_mut(app.world_mut());
+    let ogre = world.add(
+        ObjectType::Creature,
+        "ogre",
+        "",
+        world.area_of(attacker),
+        CoreVec3::ZERO,
+    );
+    world.model_state_mut(attacker).unwrap().appearance = 1;
+    world.model_state_mut(ogre).unwrap().appearance = 47;
+    world
+        .creature_mut(attacker)
+        .unwrap()
+        .combat
+        .set_weapon_set(WeaponSet::OneWeapon);
+    world.orders_mut(attacker).unwrap().commands.clear();
+    // Fix syncdeathanimations row 5 to isolate the timing from the random row selection.
+    world.add_command(
+        attacker,
+        CommandData {
+            kind: DEATHBLOW,
+            ints: vec![5],
+            objects: vec![ogre],
+            ..default()
+        },
+    );
+    let mut rows = PlayingRows::default();
+    rows.trees_mut().add("ws");
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(rows.trees(), |_, _| None);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let entity = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        attacker,
+        (
+            performer,
+            rows,
+            AnimationPlayer::default(),
+            ClipSet::new(),
+            Transform::IDENTITY,
+            Walker::default(),
+            AnimationGraphHandle(graph),
+            ClipRest(default(), Vec3::ONE, default()),
+            ClipTree {
+                appearance: 1,
+                gender: 0,
+            },
+        ),
+    );
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    app.insert_resource(Install(install))
+        .insert_resource(PassCreature {
+            id: attacker,
+            entity: Some(entity),
+            ..default()
+        })
+        .init_resource::<Shown>()
+        .add_message::<RowPlay>()
+        .add_message::<Played>()
+        .add_systems(Update, (carry_out, apply_mode_trees, play_rows, show_played).chain());
+    app.update();
+
+    // Both trees have row 341. The ogre lends mh_c.cr_dblw_ogre_atk.ani (12.5 s)
+    // instead of the sword-and-shield tree's mh_c.sw_dblow_v3_1.ani (4.133 s).
+    let (node, length) = app.world().get::<Performer>(entity).unwrap().clip(341).unwrap();
+    assert_eq!(app.world().get::<ClipSet>(entity).unwrap().main(), Some(node));
+    assert_eq!(length, 12.5);
+    let orders = rules(app.world()).orders(attacker).unwrap();
+    assert_eq!(orders.sub_actions.entries()[0].length_ms, 12_500);
+    // Keep stepping past the ordinary sword clip until the actual cast finishes.
+    for frame in 1..=800 {
+        app.update();
+        if rules(app.world()).orders(attacker).unwrap().sub_actions.is_empty() {
+            assert!((12_500..=12_532).contains(&(frame * 16)));
+            return;
+        }
+    }
+    panic!("the ogre cast did not finish");
+}
+
+#[test]
+fn a_creatures_wait_runs_on_its_timer_without_a_drawing() {
+    use crate::scripting::rules::{rules, rules_mut};
+    use paragon_core::game::commands::{SUBACTION_WAIT, WAIT, command_turn};
+
+    let (mut app, id, _) = waiting_creature(0.016);
+    let world = rules_mut(app.world_mut());
+    let turn = command_turn(0.5);
+    let turn_kind = turn.kind;
+    world.add_command(id, turn);
+    app.insert_resource(PassCreature {
+        id,
+        entity: None,
+        ..default()
+    })
+    .add_systems(Update, carry_out);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+
+    app.update();
+    let world = rules(app.world());
+    let orders = world.orders(id).unwrap();
+    assert_eq!(orders.current.as_ref().map(|c| c.kind), Some(WAIT));
+    let entry = &orders.sub_actions.entries()[0];
+    assert_eq!((entry.spent_ms, entry.length_ms), (0, 16));
+    assert_eq!(world.progress(id).unwrap().kind, SUBACTION_WAIT);
+
+    app.update();
+    let world = rules_mut(app.world_mut());
+    assert!(world.orders(id).unwrap().sub_actions.is_empty());
+    paragon_core::scripting::events::end_finished_command(world, &paragon_core::game::NoTables, id);
+    app.update();
+    let orders = rules(app.world()).orders(id).unwrap();
+    assert_eq!(orders.previous.as_ref().map(|c| c.kind), Some(WAIT));
+    assert!(orders.current.is_none(), "turn needs a movement controller");
+    assert_eq!(orders.commands.front().unwrap().kind, turn_kind);
+}
+
+#[test]
+fn a_queued_death_runs_its_script_without_a_drawing() {
+    use crate::scripting::{ScriptCache, rules};
+    use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
+    use paragon_core::game::effects::{DURATION_DEATH, EffectData};
+    use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+
+    let (mut app, id, _) = waiting_creature(1.0);
+    let world = rules::rules_mut(app.world_mut());
+    world.orders_mut(id).unwrap().commands.clear();
+    world.store_property(
+        id,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        0.0,
+    );
+    world.effects_mut(id).unwrap().with_invalid_mut().push(EffectData {
+        kind: 7,
+        duration_type: DURATION_DEATH,
+        creator: id,
+        ..default()
+    });
+    world.set_pending_death(id, id);
+    world.add_command(
+        id,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    let state = world.script_state_mut(id).unwrap();
+    state.script = "death_probe".into();
+    state.locals.ints.declare("event".into(), 0);
+    let action = |command, args| Op::Action { command, args };
+    app.insert_resource(ScriptCache::holding(Script::assemble(
+        "death_probe",
+        vec![
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            Op::Const(Value::String("event".into())),
+            Op::SelfObject,
+            action(SET_LOCAL_INT, 3),
+            Op::Retn,
+        ],
+    )))
+    .insert_resource(PassCreature { id, ..default() })
+    .add_systems(Update, carry_out);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+
+    // No model gives the death a zero-length step, so the script runs on this first turn.
+    app.update();
+    let world = rules::rules(app.world());
+    assert!(world.pending_death(id).is_none());
+    assert_eq!(world.script_state(id).unwrap().locals.ints.get("event"), Some(&4));
+}
+
+#[test]
+fn carry_out_moves_controller_without_spurious_walker_change_detection() {
+    #[derive(Resource, Default)]
+    struct WalkerChangedCount(Vec<usize>);
+
+    let (mut app, id, north) = waiting_creature(5.0);
     let saved_path = vec![CoreVec3::new(1.0, 2.0, 0.0), CoreVec3::new(3.0, 4.0, 0.0)];
     let walker = crate::world::level::Walker {
         controller: MovementController {

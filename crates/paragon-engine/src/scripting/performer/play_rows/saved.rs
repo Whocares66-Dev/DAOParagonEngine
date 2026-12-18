@@ -60,13 +60,7 @@ impl LoopingRows {
     /// `CCPlayer::LoadFromSavegame` 0x0069DBB0, a pool member's from `CCParty::Load` 0x00637D50, each through
     /// `CCCreature::Load` 0x006ABDC0), and they are drawn after the load's area.
     pub fn of_party(save: &paragon_formats::save::Save) -> Self {
-        let mut kept = paragon_core::animation::playing::KeptRows::default();
-        for c in save.hero.iter().chain(save.party.iter().flat_map(|p| p.pool.iter())) {
-            if let (Some(id), Some(row)) = (c.id, c.looping_animation) {
-                kept.keep(id, row as i32);
-            }
-        }
-        Self(kept)
+        Self(paragon_data::save::capture::looping::loaded_rows(save, None))
     }
 }
 

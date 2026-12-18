@@ -2,7 +2,8 @@ use super::text::{TalkStrings, replace_text};
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::portrait::PortraitNames;
 use bevy::prelude::*;
-use paragon_core::gui::tree::{Member, Tree, effect_icons};
+use paragon_core::game::abilities::gate::{CURRENT_CLASS, uses_mana as class_uses_mana};
+use paragon_core::gui::tree::{Member, Tree, refresh_effect_icons};
 use paragon_data::item_views::{ItemCache, item_view};
 use paragon_data::tables::{Cell, Tables};
 use std::collections::HashMap;
@@ -74,36 +75,21 @@ pub(super) fn refresh(
     let bar = paragon_core::game::party::party_bar::party_bar(w); // 0x0063623B, 0x006373B5
     let ids = &bar.members;
     let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-    let defined_properties = paragon_core::world::properties::property_ids(w);
-    let heroic_properties = paragon_core::world::properties::heroic_property_ids(w);
-    let party_properties = paragon_core::world::properties::party_property_ids(w);
     let mut view = |id: u32, member: &mut Member, names: &mut TalkStrings| -> Option<()> {
         let o = w.get(id)?;
         // A member is a creature: its own fields.
         let c = w.creature(id)?;
-        // Every property the creature has (own, heroic, party-wide) and the two bars (7 health, 8 mana or stamina).
-        let written_properties = w.properties(id)?.written_ids();
-        let properties = defined_properties
-            .iter()
-            .copied()
-            .chain(heroic_properties.iter().copied())
-            .chain(party_properties.iter().copied())
-            .chain([7, 8])
-            .chain(written_properties);
+        let attributes = paragon_core::world::properties::creature_attributes(w, id)?;
         let holdings = if screen_up { Some(w.holdings(id)?) } else { None };
         let orders = w.orders(id)?;
-        let abilities = w.abilities(id)?;
         let effects = w.effects(id)?;
         // Each property's mirror as the engine's producer fills it (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
         // creature's Attributes.<id>.<field> tokens").
         member.attributes.clear();
         member.bases.clear();
-        for p in properties {
-            if let std::collections::hash_map::Entry::Vacant(entry) = member.attributes.entry(p) {
-                let a = paragon_core::world::properties::refresh_creature_attribute(w, id, p);
-                entry.insert((a.current, a.total));
-                member.bases.insert(p, (a.base, a.modifier));
-            }
+        for (p, a) in attributes {
+            member.attributes.insert(p, (a.current, a.total));
+            member.bases.insert(p, (a.base, a.modifier));
         }
         member.equipment.clear();
         if let Some(holdings) = holdings {
@@ -157,17 +143,15 @@ pub(super) fn refresh(
         member.can_level_up = can_level_up;
         member.portrait_level_up = w.interface().can_level_up.contains(&id);
         member.weapon_set = c.gear.active_weapon_set;
-        member.abilities.clone_from(abilities);
         let tactics = paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id);
         if member.tactics.as_ref() != tactics {
             member.tactics = tactics.cloned();
         }
-        for effect in effects.valid() {
-            effect_hostile
-                .entry(effect.kind)
-                .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, effect.kind));
-        }
-        member.effects = effect_icons(effects.valid(), |kind| effect_hostile[&kind]);
+        refresh_effect_icons(&mut member.effects, effects.with_invalid(), |kind| {
+            *effect_hostile
+                .entry(kind)
+                .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, kind))
+        });
         member.quickbar_locked = w.interface().quickbars.get(&id).is_some_and(|b| b.locked);
         member.id = id;
         replace_text(&mut member.name, names.resolve(&o.name));
@@ -184,21 +168,14 @@ pub(super) fn refresh(
             tint
         });
         // CCCreatureStats::SetClassHasMana (0x0071A070) uses the base class; the displayed class name uses the total.
-        let base_class = w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32;
+        let base_class = w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Base) as i32;
         member.class_has_mana = *uses_mana
             .entry(base_class)
-            .or_insert_with(|| paragon_core::game::abilities::gate::uses_mana(&data, base_class));
+            .or_insert_with(|| class_uses_mana(&data, base_class));
         member.class_name.clone_from(
             class_names
-                .entry(w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32)
-                .or_insert_with_key(|class| {
-                    install
-                        .worksheet_cell(3, *class, "NameStrRef")
-                        .ok()
-                        .and_then(|c| c.number())
-                        .and_then(|n| talks.string(n as u32))
-                        .unwrap_or_default()
-                }),
+                .entry(w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Total) as i32)
+                .or_insert_with_key(|class| paragon_core::tables::cla_data::display_name(&data, *class)),
         );
         Some(())
     };

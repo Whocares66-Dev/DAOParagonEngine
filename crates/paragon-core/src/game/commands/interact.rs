@@ -225,62 +225,40 @@ pub enum Step {
     End(i32),
 }
 
-/// Sub-action 53's state between steps: its ints 0 and 1 (the interaction and pose it plays), int 3 (the phase) and
-/// flag 0 (begun).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Interaction {
+/// Advance the playing interaction in sub-action 53 (0x007A6EA0). A script may
+/// change the request on the command while this phase is still playing.
+pub(crate) fn step(
+    data: &mut crate::game::data_arrays::DataArrays,
     id: i32,
     pose: i32,
-    phase: u8,
-    begun: bool,
-}
-
-impl Interaction {
-    /// The phase playing.
-    pub fn phase(&self) -> u8 {
-        self.phase
-    }
-
-    /// One step (0x007A6EA0): `id`, `pose`, `loops` and `play_exit` as the creature holds them now (a later
-    /// InteractWithObject changes them under way), `finished` whether the playing phase's time is up.
-    ///
-    /// Not ported: the null owner or sub-action data (-3, 0x007A6EC4), which sub-action 53's one queuer
-    /// (`InteractStart` 0x00743690, [`begin`]) never gives; the creature's own copy of the asks (+0xC74..+0xC80,
-    /// 0x007A6F5C) and its write-back to int 2 and flag 4, which are the command's ints and flags the host reads each
-    /// step ([`asks`]); and the controller off and manual placement set again on each restart (0x007A7130), which
-    /// [`controller_off`] did when the play began.
-    pub fn step(&mut self, id: i32, pose: i32, loops: i32, play_exit: bool, finished: bool) -> Step {
-        let id_changed = self.begun && id != self.id;
-        // A changed row starts at Enter; a changed pose in the pose phase plays the phase again.
-        if !self.begun || id_changed || (self.phase == POSE && pose != self.pose) {
-            if !self.begun || id_changed {
-                self.phase = ENTER;
-            }
-            (self.id, self.pose, self.begun) = (id, pose, true);
-            return Step::Play(self.phase);
+    loops: i32,
+    play_exit: bool,
+    finished: bool,
+) -> Step {
+    use crate::game::data_arrays::Int;
+    data.set_int(2, loops);
+    data.set_flag(FLAG_PLAY_EXIT, i32::from(play_exit));
+    let phase = data.get(Int::at(3)) as u8;
+    let next = if !data.is_flag_set(0) || data.get(Int::at(0)) != id {
+        ENTER
+    } else if phase == POSE && data.get(Int::at(1)) != pose {
+        POSE
+    } else if !finished {
+        return Step::Wait;
+    } else {
+        match phase {
+            ENTER if loops != 0 && pose > 0 => POSE,
+            ENTER | POSE if loops < 0 => return Step::End(super::LOOPING),
+            ENTER | POSE if play_exit => EXIT,
+            ENTER | POSE | EXIT => return Step::End(super::SUCCESSFUL),
+            _ => return Step::End(super::INVALID_DATA),
         }
-        if !finished {
-            return Step::Wait;
-        }
-        let ended = match self.phase {
-            // Enter done: no pose with no loops or no pose to play; it is handled as a pose phase that ended.
-            ENTER if loops != 0 && pose > 0 => {
-                self.phase = POSE;
-                return Step::Play(POSE);
-            }
-            ENTER => POSE,
-            other => other,
-        };
-        match ended {
-            POSE if loops < 0 => Step::End(super::LOOPING),
-            POSE if play_exit => {
-                self.phase = EXIT;
-                Step::Play(EXIT)
-            }
-            POSE | EXIT => Step::End(super::SUCCESSFUL),
-            _ => Step::End(super::INVALID_DATA),
-        }
-    }
+    };
+    data.set_flag(0, 1);
+    data.set_int(0, id);
+    data.set_int(1, pose);
+    data.set_int(3, next.into());
+    Step::Play(next)
 }
 
 /// The clips an interact command may play on its creature, for a host that loads them before the command runs: the rows
@@ -342,30 +320,6 @@ fn plan_start(choice: Reposition, partner: Vec3) -> Option<(Vec3, Turn)> {
         Reposition::Nothing => None,
         Reposition::Spot { spot, facing } => Some((spot, Turn::Facing(Vec3::new(facing.x, facing.y, 0.0)))),
         Reposition::Approach => Some((partner, Turn::Partner)),
-    }
-}
-
-/// An interaction's sync animation under way on a creature (sub-action 53's data): its partner (object 0), whether its
-/// first run has taken the controller out of the way, the phases' sequence and when the phase playing is over.
-#[derive(Clone, Debug)]
-pub struct Interacting {
-    pub partner: u32,
-    /// Its first run made: the controller off and the creature placed by hand ([`controller_off`]).
-    pub playing: bool,
-    pub sequence: Interaction,
-    /// When the phase playing is over.
-    pub ends: f32,
-}
-
-impl Interacting {
-    /// The sync animation with `partner`, its first run not yet made.
-    pub fn new(partner: u32) -> Self {
-        Self {
-            partner,
-            playing: false,
-            sequence: Interaction::default(),
-            ends: 0.0,
-        }
     }
 }
 

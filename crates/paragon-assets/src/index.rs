@@ -330,22 +330,7 @@ impl Index {
         campaign_name: &str,
     ) -> Result<Self> {
         let _phase = profile::phase("core Index::build_for_campaign");
-        let options = install::Options {
-            campaign: campaign_name.to_owned(),
-            language: language(),
-            voice: voice(),
-            textures: texture_folder().to_owned(),
-            plugins: None,
-            cache: cache.map(Path::to_path_buf),
-            archive_copies: copies.map(Path::to_path_buf),
-        };
-        let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
-        Ok(Self(
-            inner,
-            Kept::default(),
-            RwLock::new(ModOverlays::default()),
-            AtomicU64::new(0),
-        ))
+        Self::build_index(game, documents, cache, copies, campaign_name.to_owned())
     }
 
     /// [`Index::build`] with a local folder of plain copies of encrypted/compressed archives.
@@ -356,8 +341,18 @@ impl Index {
         copies: Option<&Path>,
     ) -> Result<Self> {
         let _phase = profile::phase("core Index::build");
+        Self::build_index(game, documents, cache, copies, campaign())
+    }
+
+    fn build_index(
+        game: &Path,
+        documents: Option<&Path>,
+        cache: Option<&Path>,
+        copies: Option<&Path>,
+        campaign: String,
+    ) -> Result<Self> {
         let options = install::Options {
-            campaign: campaign(),
+            campaign,
             language: language(),
             voice: voice(),
             textures: texture_folder().to_owned(),

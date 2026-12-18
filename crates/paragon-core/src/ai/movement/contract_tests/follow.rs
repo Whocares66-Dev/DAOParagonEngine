@@ -162,7 +162,7 @@ fn follow(remaining: f32) -> FollowPathInput<'static> {
         slope: 1.0,
         previous: v(0.0, 1.0),
         fresh: false,
-        target_direction: None,
+        target_direction: &|_| None,
     }
 }
 
@@ -271,7 +271,7 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
     // Two blend intervals from east toward north (0x00A63F40).
     assert_eq!(own.move_dir, v(0.973_574_6, 0.228_369_43));
     let aimed = follow_path(FollowPathInput {
-        target_direction: Some(Vec3::new(-1.0, 0.0, 0.0)),
+        target_direction: &|_| Some(Vec3::new(-1.0, 0.0, 0.0)),
         ..east
     })
     .step
@@ -288,7 +288,7 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
     ];
     for case in facings {
         let step = follow_path(FollowPathInput {
-            target_direction: case.target,
+            target_direction: &|_| case.target,
             ..follow(10.0)
         })
         .step

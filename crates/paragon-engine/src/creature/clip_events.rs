@@ -2,13 +2,13 @@
 //!
 //! What the game does with a playing clip's events, and in what order, is core's
 //! (`paragon_core::animation::clip_events`). What needs Bevy is here, in the order it happens:
-//! 1. As a creature's clips are built, every mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]),
+//! 1. As a creature's clips are built, each in-range mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]),
 //!    so Bevy's player writes a [`ClipEventCrossed`] when a playhead crosses it: in `PostUpdate`, after the frame's
 //!    update, as the exe's animation task runs after its own.
 //! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its
-//!    commands, [`hand_out`] raises each crossed mark of a creature of the script world on core's list and runs core's
+//!    commands, [`hand_out`] takes the marks collected on core's list in `First` and runs core's
 //!    hand-out, answering what it asks of the body (`EventBody`): a node of the model hidden or shown, a head part's
-//!    node, a target's evade asked of the attacker's performer, and the movement animation's events passed on to the
+//!    node, a caster's current clip, and the movement animation's events passed on to the
 //!    walk's readers (movement/walk/start_stop.rs).
 //! 3. A creature drawn already decapitated has its head parts hidden as its figure is built
 //!    (`hide_heads_of_the_decapitated`).
@@ -68,36 +68,92 @@ impl Plugin for ClipEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ClipEventCrossed>()
             .add_message::<MovementAnimEvent>()
+            .add_systems(First, dispatch::collect_marks)
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (the head of each creature's client
             // update, before its `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before
             // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here)
             // are handed out before the movement controller and the world's pass.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
-                (hand_out, head::hide_heads_of_the_decapitated).in_set(crate::frame::ClipEventSet),
+                (
+                    (hand_out, crate::scripting::performer::combat_moves::finish_overlays)
+                        .chain()
+                        .run_if(dispatch::dispatching),
+                    head::hide_heads_of_the_decapitated,
+                )
+                    .in_set(crate::frame::ClipEventSet),
             );
     }
 }
 
-/// Every mark of a clip's `.evt` file put into the Bevy clip, each writing a [`ClipEventCrossed`] with the clip's
+/// Resolve the actual clip on the main node, including borrowed animation trees.
+fn main_clip(world: &World, entity: Entity, file: &str) -> Option<bevy::animation::graph::AnimationNodeIndex> {
+    let node = world.get::<crate::creature::clipset::ClipSet>(entity)?.main()?;
+    let handle = world.get::<AnimationGraphHandle>(entity)?;
+    let graph = world.get_resource::<Assets<AnimationGraph>>()?.get(&handle.0)?;
+    let (name, _) = world
+        .get_resource::<crate::audio::creature_sound::ClipNames>()?
+        .at_node(graph, node)?;
+    name.eq_ignore_ascii_case(file.strip_suffix(".ani").unwrap_or(file))
+        .then_some(node)
+}
+
+/// Bevy delivers the tail and head at a wrap. SweepEvents (0x00815990) also
+/// delivers each complete cycle between them. The difference between the
+/// player's step and its change in seek position is a whole number of wraps.
+fn intermediate_cycles(world: &World, entity: Entity, clip: &str, length: f32) -> u32 {
+    let Some(active) =
+        main_clip(world, entity, clip).and_then(|node| world.get::<AnimationPlayer>(entity)?.animation(node))
+    else {
+        return 0;
+    };
+    let Some(last) = active.last_seek_time() else { return 0 };
+    if active.is_finished() || length <= 0.0 {
+        return 0;
+    }
+    let step = world.resource::<Time>().delta_secs() * active.speed();
+    let wraps = ((last + step - active.seek_time()) / length).round() as u32;
+    wraps.saturating_sub(1)
+}
+
+/// Each in-range mark of a clip's `.evt` file writes a [`ClipEventCrossed`] with the clip's
 /// file as its playhead crosses it, while the clip has weight: a clip of no weight raises no mark (core's
 /// [`marks_raised`](crate::creature::anim::sampling::marks_raised), by the weight the clip set plays it at, which
 /// Bevy hands the mark). A mark at the time a clip starts from is raised with the first step in the exe
 /// (`FindEventIndex` 0x00815EE0 counts only the marks before the start, so the first sweep begins at it) and here
 /// (Bevy's window starts at the last seek time, inclusive).
 ///
-/// Left: a clip played by its share of the movement tree is weighed by its place in that tree, not by its own node's
-/// tween, so its marks are raised whatever its share.
+/// The same crossing writes the sound message for a sound mark. Movement weights preserve the
+/// leaf's event gate even when a parent has no weight (0x00811D10).
 ///
-/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length (its curves'
-/// and marks' last time), whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
+/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length,
+/// whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
 /// test, for an entry not looping. Bevy's clip cannot tell how it is played, so a looping play raises it at each
-/// loop; its one reader, the movement's animation, takes only the Done of the transition clip it holds, never a loop.
-pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut AnimationClip) {
+/// loop. Movement accepts Done for its current transition, and core's `clip_done` ignores loops.
+pub(crate) fn add_events(
+    file: &str,
+    events: &[paragon_assets::ClipEvent],
+    clip: &mut AnimationClip,
+    is_sound: fn(u32) -> bool,
+) {
     let raising: Arc<str> = Arc::from(file);
+    let name = paragon_core::audio::clip_sounds::clip_name(file);
+    let impact = paragon_core::animation::clip_events::ClipEventKind::AbilityImpact.id();
+    // SweepEvents (0x00815990) ends at the animation length. Bevy extends
+    // the clip for later events, adding three extra impacts to dragon Overwhelm.
+    let length = clip.duration();
+    let mut impacts = Vec::new();
     for e in events {
+        let time = e.time as f32;
+        if time > length {
+            continue;
+        }
+        let sound = is_sound(e.id).then(|| name.clone());
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
-        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+        if id == impact {
+            impacts.push((e.time, text.clone()));
+        }
+        clip.add_event_fn(time, move |commands, entity, _time, weight| {
             if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
             }
@@ -107,10 +163,40 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
                 clip: raising.clone(),
                 text: text.clone(),
             });
+            if let Some(name) = &sound {
+                commands.write_message(crate::audio::creature_sound::ClipSound {
+                    entity,
+                    clip: name.clone(),
+                    id,
+                    text: text.to_string(),
+                    weight,
+                });
+            }
         });
     }
     let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
-    clip.add_event_fn(clip.duration(), move |commands, entity, _time, _weight| {
+    impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let impacts = (!impacts.is_empty()).then(|| Arc::new(impacts));
+    clip.add_event_fn(length, move |commands, entity, _time, weight| {
+        if let Some(marks) = &impacts
+            && crate::creature::anim::sampling::marks_raised(weight)
+        {
+            let marks = marks.clone();
+            let clip = raising.clone();
+            commands.queue(move |world: &mut World| {
+                for _ in 0..intermediate_cycles(world, entity, &clip, length) {
+                    for (_, text) in marks.iter() {
+                        world.write_message(ClipEventCrossed {
+                            entity,
+                            id: impact,
+                            clip: clip.clone(),
+                            text: text.clone(),
+                        });
+                    }
+                }
+            });
+        }
+
         commands.write_message(ClipEventCrossed {
             entity,
             id: done,

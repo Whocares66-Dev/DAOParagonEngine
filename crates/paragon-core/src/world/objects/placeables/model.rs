@@ -17,8 +17,8 @@ use crate::world::objects::script_commands;
 /// (placeable_types, hash 0xFD8403D5). Where no model is loading (none asked for, an empty name), what its model's
 /// readiness would do is done at once ([`on_model_ready`]'s first acts): the state applied at once
 /// (`ForScript_SetPlaceableState(state, 1)`) and the activity set to what `IsActive` answers (`SetActive`).
-/// The last marker check runs either way. Loading items may have added a marker before the saved
-/// interactive flag was restored.
+/// The last marker check (0x00752ABB..0x00752AD2) runs either way. Loading items can add a marker before
+/// the saved interactive flag is restored.
 ///
 /// INFERRED (#169): a model named is loaded (`LoadModel` failing, which also takes the at-once branch, is not
 /// modelled). Done elsewhere: the occlusion factor (placeable_types `OcclusionFactor`) and the name copied to the
@@ -239,6 +239,25 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
         (Some(t), _) if t != 0.0 => t,
         (_, Some(zs)) => zs[1..].iter().fold(zs[0], |top, &c| if top < c { c } else { top }) - z,
         _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod finish_load_tests {
+    use super::finish_load;
+    use crate::world::objects::placeable::contract_support::{Offers, functions, held_item, made_of, markers};
+
+    #[test]
+    fn finish_load_adds_a_missing_loot_marker_and_preserves_its_id() {
+        let (mut world, chest) = made_of(300);
+        held_item(&mut world, chest, 1);
+        let game = &mut functions(&mut world, &Offers, None).game;
+        finish_load(game, chest);
+        assert_eq!(markers(game.world, chest), 1);
+        let id = game.world.effects(chest).unwrap().valid().next().unwrap().id;
+        finish_load(game, chest);
+        assert_eq!(markers(game.world, chest), 1);
+        assert_eq!(game.world.effects(chest).unwrap().valid().next().unwrap().id, id);
     }
 }
 

@@ -182,7 +182,10 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
     w.start_next(victim, &crate::game::NoTables);
     w.add_command(victim, command(WAIT));
     apply_by(&mut w, Some(&rows), killer, victim, TYPE_DEATH, DURATION_PERMANENT, 0.0);
-    frame(&mut w, None);
+    assert!(!w.is_dead(victim));
+    rule(&mut w, Some(&rows), |f| {
+        crate::game::carry_out::step_object_commands(&mut f.game, victim, 16.0);
+    });
     assert!(w.is_dead(victim));
     let current = current_of(&w, victim).map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "a death: the 32 under way shows it");

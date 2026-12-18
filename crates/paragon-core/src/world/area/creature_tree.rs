@@ -10,8 +10,7 @@
 //! 1. Once a frame, before the creatures' updates, the controlled creature's area builds its tree again from the
 //!    creatures in a room, taken in the order they joined the area ([`rebuild_creature_trees`]); every other area keeps
 //!    the tree it was last built with.
-//! 2. A creature that leaves its area is taken out of its leaf, the leaf found by descending on where it stands then
-//!    ([`World::remove_from_creature_tree`]).
+//! 2. A creature leaving the area is removed from its leaf by ID.
 //! 3. A query walks the tree from the asker's side of each split ([`creatures_near`]); a leaf answers its creature
 //!    where it stands now, if it was alive and active at the build and is within the radius.
 //!
@@ -67,15 +66,20 @@ pub enum CreatureTree {
 /// (+0x41C null). [`RoomMask::ALL`] where the host has no rooms.
 pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
 
-/// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer
-/// than `limit` have gone left: a member above the split goes right, any other left; what is left unwalked goes right
-/// as it stands.
-fn partition_at(list: &mut [Member], axis: usize, split: f32, limit: usize, scratch: &mut Vec<Member>) -> usize {
+/// `KDCreatureList::PartitionAt` (0x0067B580) stably partitions the other axis.
+/// Improvement over the exe. When the midpoint can't separate tied coordinates,
+/// SplitAtMiddle sends just the first creature left. Match its ID on the other
+/// axis too, or one creature can occupy two leaves and another none.
+fn partition_at(list: &mut [Member], axis: usize, split: f32, lower: &[Member], scratch: &mut Vec<Member>) -> usize {
     scratch.clear();
     let (mut left, mut at) = (0, 0);
-    while at < list.len() && left < limit {
+    while at < list.len() && left < lower.len() {
         let member = list[at];
-        if member.1.to_array()[axis] > split {
+        let goes_right = match lower {
+            [first] => member.0 != first.0,
+            _ => member.1.to_array()[axis] > split,
+        };
+        if goes_right {
             scratch.push(member);
         } else {
             list[left] = member;
@@ -176,7 +180,7 @@ impl CreatureTree {
     }
 
     /// Split the active axis at the middle of its extent (0x0067B6F0), and partition the other
-    /// axis stably at the left tail's coordinate (0x00685D95), keeping the original split ties.
+    /// axis stably at the left tail's coordinate (0x00685D95).
     fn build_node(
         &mut self,
         ylist: &mut [Member],
@@ -207,7 +211,7 @@ impl CreatureTree {
         let middle = (last - first) * 0.5 + first;
         let n = 1 + work[1..].iter().take_while(|m| coordinate(m) < middle).count();
         let split = coordinate(&work[n - 1]);
-        let other_n = partition_at(other, axis, split, n, scratch);
+        let other_n = partition_at(other, axis, split, &work[..n], scratch);
 
         if !matches!(self, Self::Branch { .. }) {
             *self = Self::Branch {
@@ -293,41 +297,17 @@ impl CreatureTree {
         }
     }
 
-    /// `KDCreatureTree::RemoveCreature` (0x0067B4F0): down from the root on the side `at` (the creature's place as it
-    /// leaves) falls on, right where the split is below it (0x0067B53C), to a leaf, which is cleared only if it holds
-    /// the creature. A creature that crossed a split since the build is not found, and its leaf keeps it.
-    fn remove(&mut self, creature: u32, at: Vec3) {
+    /// `KDCreatureTree::RemoveCreature` (0x0067B4F0) descends by
+    /// current position, which can miss a creature on a split or one that
+    /// has crossed it since the build. Improvement over the exe. Removal and rekey both use the ID.
+    pub(crate) fn replace_id(&mut self, old: u32, new: Option<u32>) -> bool {
         match self {
-            Self::Leaf { creature: held, .. } => {
-                if *held == Some(creature) {
-                    *held = None;
-                }
+            Self::Leaf { creature, .. } if *creature == Some(old) => {
+                *creature = new;
+                true
             }
-            Self::Branch {
-                axis,
-                split,
-                left,
-                right,
-                ..
-            } => {
-                let side = if *split < at.to_array()[*axis] { right } else { left };
-                side.remove(creature, at);
-            }
-        }
-    }
-
-    /// Replaces `old` with `new` in any leaf that holds it (`World::rekey`).
-    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
-        match self {
-            Self::Leaf { creature, .. } => {
-                if *creature == Some(old) {
-                    *creature = Some(new);
-                }
-            }
-            Self::Branch { left, right, .. } => {
-                left.rekey(old, new);
-                right.rekey(old, new);
-            }
+            Self::Leaf { .. } => false,
+            Self::Branch { left, right, .. } => left.replace_id(old, new) || right.replace_id(old, new),
         }
     }
 }
@@ -411,7 +391,8 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
             }
             let place = ecs.get::<Place>(entity)?;
             let activity = ecs.get::<crate::world::state::activity::Activity>(entity)?;
-            let live = activity.active && crate::world::properties::health_from_properties(ecs.get(entity)) > 0;
+            // KDCreatureNode::SetCreature (0x0067A2F0) tests IsActive, which excludes pending deactivation.
+            let live = activity.is_active() && crate::world::properties::health_from_properties(ecs.get(entity)) > 0;
             Some((id, place.position, live))
         }));
     }
@@ -439,19 +420,6 @@ pub fn creatures_near_into(world: &World, area: u32, query: RoomMask, centre: Ve
         let objects = ecs.resource::<Objects>();
         let place = |id: u32| ecs.get::<Place>(objects.entity(id)?).map(|o| o.position);
         tree.walk(&place, query, centre, radius * radius, met);
-    }
-}
-
-impl World {
-    /// A creature taken out of its area's tree as it leaves (`CCCreature::RemoveFromArea` 0x006B6E60 ->
-    /// `KDCreatureTree::RemoveCreature` 0x0067B4F0), measured where it stands as it goes.
-    pub(crate) fn remove_from_creature_tree(&mut self, creature: u32, area: u32) {
-        let Some(at) = self.place(creature).map(|o| o.position) else {
-            return;
-        };
-        if let Some(tree) = self.area_objects_mut().0.get_mut(&area).and_then(|a| a.tree.as_mut()) {
-            tree.remove(creature, at);
-        }
     }
 }
 

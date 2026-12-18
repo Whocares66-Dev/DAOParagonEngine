@@ -17,17 +17,16 @@ use chargen::new_game;
 use commands::{
     active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
 };
-use death::{corpse_fades, death_hooks, death_noticed, death_restarted, die, die_needed, fade_corpses};
+use death::{corpse_fades, death_hooks, death_noticed, die, die_needed, fade_corpses};
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
-    clips::fetch_clips, combat_moves::additive_animations, combat_moves::evade, level_of_detail::lod_bands,
-    level_of_detail::scene_fades, mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places,
-    places::mark_named_nodes, places::places_to_world, places::teleport_drawings, play_rows::animation_requests,
-    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
-    play_rows::saved_animations, play_rows::show_played, play_rows::start_rows, play_rows::statues,
-    stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    clips::fetch_clips, combat_moves::additive_animations, level_of_detail::lod_bands, level_of_detail::scene_fades,
+    mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places, places::mark_named_nodes,
+    places::places_to_world, places::teleport_drawings, play_rows::animation_requests, play_rows::freeze_statues,
+    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
+    play_rows::show_played, play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -37,11 +36,7 @@ pub(crate) struct ShowActiveSet;
 
 /// Flush corpse restoration and cache invalidation before the scene applies its alpha.
 pub(super) fn model_fades() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    (
-        corpse_fades.pipe(fade_corpses),
-        scene_model::scene_states.pipe(scene_model::scene_model),
-    )
-        .chain()
+    (corpse_fades.pipe(fade_corpses), scene_model::scene_model).chain()
 }
 
 pub struct ScriptPlugin;
@@ -63,7 +58,6 @@ impl Plugin for ScriptPlugin {
         }
         app.add_observer(objects::mark_gone)
             .add_observer(death_noticed)
-            .add_observer(death_restarted)
             .init_resource::<ScriptCache>()
             .init_resource::<HostOrders>()
             .init_resource::<crate::creature::character::HeroMorphs>()
@@ -106,7 +100,6 @@ impl Plugin for ScriptPlugin {
                     // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
                     world_pass::world_frame,
                     log_notes,
-                    evade,
                     effect_poses,
                     play_rows,
                     show_played,
@@ -116,7 +109,6 @@ impl Plugin for ScriptPlugin {
                     teleport_drawings,
                     draw_places,
                     places_to_world,
-                    crate::movement::creature_stamps::sync,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
                     chargen::auto_level_party
@@ -142,8 +134,7 @@ impl Plugin for ScriptPlugin {
                     statues.after(world_pass::world_frame).before(play_rows),
                     freeze_statues.after(show_played),
                     // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and
-                    // the physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death
-                    // clip's root motion queued by `start_death`.
+                    // the physics let go. Stop locomotion before restoring a loaded corpse's clip.
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
                     death_hooks.after(world_pass::world_frame).before(die),
                     (clear_paths, hard_stops, setup_movement_paths)
@@ -163,18 +154,24 @@ impl Plugin for ScriptPlugin {
             // begins in the frame the state turns would otherwise start under the exploring trees, with a start clip
             // that sets the speed at once (a hurlock's approach, #375).
             // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade`
-            // before its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; and last the projectiles'
+            // before its slot 0x160 (0x0064A44C), removals deferred until the gate takes its turns, then the projectiles'
             // flight (`CProjectileManager::Update` 0x00679D20). The blocked tick, the head of slot 0x160's
             // `UpdateMovement` (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
             .add_systems(
                 world_pass::ClientPass,
-                scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                (
+                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                    // Final feet are available after root motion. The event drain and every
+                    // command step that follows the client pass must see them on the grid.
+                    crate::movement::creature_stamps::sync.after(crate::creature::root_motion::RootMotionSet),
+                ),
             )
             .init_resource::<abilities::ProjectileShapes>()
             .add_systems(
                 world_pass::ClientProjectiles,
                 (abilities::read_projectile_shapes, abilities_frame).chain(),
             )
+            .insert_resource(world_pass::direct_host())
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
             .add_schedule(world_pass::schedule(world_pass::CreatureStep))
@@ -200,13 +197,6 @@ impl Plugin for ScriptPlugin {
                     test_move
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
-                    // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
-                    // A draw's or a sheathing's clip events are handed out at the head of the client pass
-                    // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before
-                    // any creature's update of the frame.
-                    move_weapons
-                        .in_set(crate::frame::WorldPassSet)
-                        .before(world_pass::world_frame),
                     // The requests the pass queued are run in its frame (`CCObject::UpdateMovement` 0x00697C90).
                     animation_requests
                         .after(crate::frame::WorldPassSet)
@@ -250,20 +240,24 @@ impl Plugin for ScriptPlugin {
                     .in_set(crate::frame::FrameStepSet)
                     .after(crate::frame::frame_step),
             )
-            // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip
-            // set weighs its clips. Object visibility (`show_active`) runs after `CameraSystems::Write` so the
-            // cutscene's `CutHidden` (written in `Update`) takes effect on Frame 0 before visibility propagation.
+            // Done can deactivate an actor. Apply that and Update's CutHidden before the pose gate
+            // reads visibility so a newly visible actor gets its bones back on the first frame.
             .configure_sets(
                 PostUpdate,
                 ShowActiveSet
-                    .after(crate::camera::CameraSystems::Write)
+                    .after(crate::creature::clipset::advance)
+                    .before(crate::creature::pose_gate::gate_poses)
                     .before(TransformSystems::Propagate)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )
             .add_systems(
                 PostUpdate,
                 (
-                    body_overlay::step_weight.before(crate::creature::clipset::advance),
+                    // Apply the body overlay after the clip set's weights and before Bevy samples the pose.
+                    body_overlay::step_weight
+                        .after(crate::creature::clipset::advance)
+                        .before(bevy::animation::advance_animations)
+                        .in_set(bevy::app::AnimationSystems),
                     active_wanted.pipe(show_active).in_set(ShowActiveSet),
                 ),
             );

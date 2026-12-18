@@ -147,55 +147,27 @@ pub(super) fn animate_hero(
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
     // and its death (scripting/death.rs), in the trees of its animation set (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
-    let mut other_clips: Vec<(i32, u64, (AnimationNodeIndex, f32))> = Vec::new();
-    let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-        crate::scripting::performer::clips::tree_file(install, set, id)
-    };
     let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
         crate::scripting::performer::clips::tree_clip(install, set, id)
     };
     let stamps = built.arrangements.each_ref().map(TreeSet::stamp);
     let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
-    if built.appearance.is_some() {
-        let swings = crate::scripting::attack::swings(install);
-        for id in swings
-            .iter()
-            .copied()
-            .chain(paragon_core::game::performing::CASTS)
-            .chain(paragon_core::game::performing::DEATHS)
-            .chain(paragon_core::game::performing::TWITCHES)
-            .chain(paragon_core::game::performing::OVERLAYS)
-        {
-            // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
-            let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file.as_deref());
-            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30,
-            // `UpdateWeaponTrees` 0x006A56B0), kept for each arrangement it differs in.
-            for (set, &stamp) in built.arrangements[1..].iter().zip(&stamps[1..]) {
-                let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file.as_deref());
-                if other != file
-                    && let Some(made) = other.as_deref().and_then(|off| maker.read(off))
-                {
-                    other_clips.push((id, stamp, made));
-                }
-            }
-            if let Some(made) = file.as_deref().and_then(|f| maker.read(f)) {
-                own_clips.insert(id, made);
-            }
-        }
-    }
-    // Its draw and its sheathing from the tree of its weapon style, with their events; and the upper body's equip
-    // and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
-    let mut draw_events = HashMap::default();
+    let action_clips = if built.appearance.is_some() {
+        crate::creature::trees::action_clips(install, &built.arrangements, pause_file.as_deref(), |file| {
+            maker.read(file)
+        })
+    } else {
+        Vec::new()
+    };
+    // Draw and sheathe, including upper-body equip and unequip (108, 109) on the move.
     for row in paragon_core::game::performing::DRAWS
         .into_iter()
         .chain(paragon_core::game::performing::UPPER)
     {
-        let Some(file) = tree_in(base, row) else {
-            continue;
-        };
-        if let Some(made) = maker.read(&file) {
+        if let Some(file) = tree_in(base, row)
+            && let Some(made) = maker.read(&file)
+        {
             own_clips.insert(row, made);
-            draw_events.insert(row, crate::scripting::performer::weapons::weapon_events(install, &file));
         }
     }
     // The movement tree's transition clips (the run's stops and starts, the standing turns).
@@ -295,11 +267,9 @@ pub(super) fn animate_hero(
         performer.appearance_row = appearance;
         performer.layers = Some(layers);
         performer.kinds = kinds;
-        for (row, stamp, clip) in other_clips {
+        for (row, stamp, clip) in action_clips {
             performer.clips.insert_for(stamp, row, clip);
         }
-        performer.events = draw_events;
-        performer.set_weapon_set(built.record);
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).
         let walk_rate = state.walk_speed / state.clip_speed.max(0.01);

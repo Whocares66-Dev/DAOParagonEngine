@@ -15,8 +15,8 @@ use crate::save::placeable::SavedPlaceable;
 use crate::save::story::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 use crate::save::trigger::SavedTrigger;
 use crate::save::variables::{Var, VarValue};
-use crate::save::world_map::SavedWorldMapMap;
 use crate::save::{NO_OBJECT, Save};
+use crate::save::{SavedMap, SavedPin, SavedWorldMap};
 
 use crate::save::area::SavedMapNote;
 use crate::save::meta::Version;
@@ -132,6 +132,7 @@ fn full_save_round_trips() {
         base_cost: Some(1000),
         stack: Some(1),
         ability: Some(0),
+        has_property_lists: true,
         properties: vec![1001],
         powers: vec![5],
         property_effects: vec![12],
@@ -348,30 +349,31 @@ fn full_save_round_trips() {
             plot_actions: vec![[10, 2, 1, 0]],
             plot_actions_enabled: true,
             plot_actions_set: 1,
-            world_map: "ferelden".to_owned(),
-            world_map_secondary: String::new(),
-            world_map_gui: 2,
-            world_map_pins: vec![("ferelden".to_owned(), "denerim".to_owned(), 2)],
-            world_map_activated: vec![("ferelden".to_owned(), "denerim".to_owned())],
-            world_map_maps: vec![SavedWorldMapMap {
-                id: Some(0x8000_0234),
-                pin_ids: vec![Some(0x4000_0007)],
-                tag: "ferelden".to_owned(),
-                player: "denerim".to_owned(),
-                before: vec![(1.0, 2.0)],
-                after: vec![(3.0, 4.0)],
-            }],
-            world_map_flashing: vec![("ferelden".to_owned(), "denerim".to_owned())],
-            world_map_pin_names: vec![(
-                "ferelden".to_owned(),
-                "denerim".to_owned(),
-                crate::plot::LocalisedString {
-                    strref: 5555,
-                    text: String::new(),
-                },
-            )],
-            world_map_pin_last_states: vec![("ferelden".to_owned(), "denerim".to_owned(), 1)],
-            world_map_last_pin: 7,
+            world_map: SavedWorldMap {
+                primary: "ferelden".into(),
+                secondary: String::new(),
+                gui_status: 2,
+                last_clicked_pin: 7,
+                maps: vec![SavedMap {
+                    id: Some(0x8000_0234),
+                    tag: "ferelden".into(),
+                    player_area: "denerim".into(),
+                    before: vec![(1.0, 2.0)],
+                    after: vec![(3.0, 4.0)],
+                    pins: vec![SavedPin {
+                        id: Some(0x4000_0007),
+                        tag: "denerim".into(),
+                        status: 2,
+                        last_state: Some(1),
+                        recently_activated: true,
+                        activated_once: Some(true),
+                        name: Some(crate::plot::LocalisedString {
+                            strref: 5555,
+                            text: String::new(),
+                        }),
+                    }],
+                }],
+            },
             plot_destinations: vec![("dest_tag".to_owned(), vec!["0123456789abcdef".to_owned()])],
             journal_groups: vec![SavedJournalGroup {
                 resref: "main".to_owned(),

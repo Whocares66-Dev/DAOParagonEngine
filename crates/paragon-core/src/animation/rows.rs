@@ -50,7 +50,12 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
 /// null rules (0x005CB741): the cell is read through [`Data`] each time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
     let name = anim_base::anim_name(data, row)?;
-    Some(name.trim_matches(ANIM_NAME_TRIM).to_owned())
+    let trimmed = name.trim_matches(ANIM_NAME_TRIM);
+    Some(if trimmed.len() == name.len() {
+        name
+    } else {
+        trimmed.to_owned()
+    })
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both

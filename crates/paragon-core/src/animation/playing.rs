@@ -52,6 +52,8 @@ pub struct PlayingRows {
     /// How many plays have been recorded: Paragon's own count, by which a reader tells a new play of the same row
     /// (the body tilt marks a play by it).
     plays: u32,
+    /// ExecuteEffect deliberately kept this body's current pose instead of playing a death row.
+    pub(crate) held_for_death: bool,
     /// The base's trees, in their order (`AnimBase` +0x64): what the body's clips are found in, and what
     /// `IsAnimationLooping` (0x00A5E940) asks of a row before the table.
     trees: TreeSet,
@@ -67,6 +69,7 @@ impl Default for PlayingRows {
             previous: MOVEMENT_TREE,
             next: PAUSE,
             plays: 0,
+            held_for_death: false,
             trees: TreeSet::default(),
             root: 0,
         }

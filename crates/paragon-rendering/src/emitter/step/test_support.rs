@@ -220,14 +220,11 @@ pub(super) fn on_shapes(volumes: &[f32], model: &str) -> (Emitter, EmitterSim) {
     };
     let mut sim = EmitterSim::bare(&emitter);
     let centre = Vec3::new(5.0, 5.0, 5.0);
-    let shapes = volumes
-        .iter()
-        .map(|&volume| WorldShape {
-            a: centre,
-            b: centre,
-            ..point_shape(0.0, volume)
-        })
-        .collect();
+    let shapes = volumes.iter().map(|&volume| WorldShape {
+        a: centre,
+        b: centre,
+        ..point_shape(0.0, volume)
+    });
     sim.bind_shapes(shapes);
     (emitter, sim)
 }

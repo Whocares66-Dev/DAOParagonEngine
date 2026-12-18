@@ -1,22 +1,21 @@
-//! The world pass, its perception frame, and its ordered object updates.
+//! The world pass, its creature trees, and its ordered object updates.
 
-use super::{CreatureHost, Frame, HostPart, Owed, UpdateRun, object_update, take_owed, update_step};
+use super::{CreatureHost, Frame, HostPart, UpdateRun, object_update, update_step};
 use crate::game::Game;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
 /// The objects' update of a frame past its drain (`World_Update` 0x0064B010 from 0x0064B05F) as it is walked: the
-/// frame's head ([`begin`]), the updates owed since the last pass, then each object the time slice takes, a creature's
+/// frame's head ([`begin`]), then each object the time slice takes, a creature's
 /// update run to each of its host parts.
 #[derive(Debug)]
 pub struct Pass {
     frame: Frame,
-    owed: std::collections::VecDeque<Owed>,
     update: Option<UpdateRun>,
 }
 
 impl Pass {
-    /// The pass begun ([`begin`]) with the updates owed since the last ([`take_owed`]); none where World_Update returns
+    /// The pass begun ([`begin`]); none where World_Update returns
     /// at its head (`runs` false).
     pub fn begin(
         f: &mut Game<'_>,
@@ -27,11 +26,7 @@ impl Pass {
         runs: bool,
     ) -> Option<Self> {
         let frame = begin(f.world, ms, loading, perceives, runs, host)?;
-        Some(Self {
-            frame,
-            owed: take_owed(f.world).into(),
-            update: None,
-        })
+        Some(Self { frame, update: None })
     }
 
     /// Core's parts of the pass up to the host's next part of a creature's update, which it answers; none once the
@@ -43,11 +38,6 @@ impl Pass {
                     return Some(part);
                 }
                 self.update = None;
-            }
-            // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
-            if let Some(owed) = self.owed.pop_front() {
-                self.update = Some(UpdateRun::owed(owed));
-                continue;
             }
             let id = crate::ai::ai_slice::next_creature(f.world)?;
             if f.world
@@ -64,8 +54,7 @@ impl Pass {
 }
 
 /// The frame's head after the drain (`World_Update` 0x0064B010, from 0x0064B05F): perception's creature trees rebuilt,
-/// in every mode (perception's own frame is made only where `perceives` asks: not in a conversation, whose mode does
-/// not perceive), then the time slice's pass opened ([`crate::ai::ai_slice::begin_frame`]). The host then takes the
+/// in every mode, then the time slice's pass opened ([`crate::ai::ai_slice::begin_frame`]). The host takes the
 /// creatures with [`crate::ai::ai_slice::next_creature`] and runs each one's update. None where the world does not
 /// update this frame (`runs`, the head's gate asked before the drain): no creature is taken.
 pub fn begin(
@@ -85,13 +74,9 @@ pub fn begin(
     world.carry_areas_by_x();
     let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
     let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
-    let perception = if perceives {
-        crate::game::combat::perception::begin_perception(world, &view, &rooms)
-    } else {
-        crate::world::area::creature_tree::rebuild_creature_trees(world, &view, &rooms);
-        None
-    };
-    crate::ai::ai_slice::begin_frame(world, loading, true).then_some(Frame { frame_ms, perception })
+    crate::world::area::creature_tree::rebuild_creature_trees(world, &view, &rooms);
+    let perceives = perceives && world.game_mode_controller().mode().perceives();
+    crate::ai::ai_slice::begin_frame(world, loading, true).then_some(Frame { frame_ms, perceives })
 }
 
 /// The objects' update of a frame alone (steps 7 to 10 of the module's head) for a host with no parts of its own (a

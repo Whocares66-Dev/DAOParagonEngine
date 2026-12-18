@@ -2,6 +2,8 @@
 
 use super::picking::cursor_pick;
 use super::{Creatures, PickScene, Pointer};
+use crate::movement::ground::Ground;
+use crate::movement::walkgrid::SceneOf;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
@@ -168,12 +170,10 @@ pub fn update_cursor(
         let grid = crate::movement::walk::shown_grid_in(world);
         let (picked, can_move) =
             paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
-                if !byte || !mover {
-                    return false;
-                }
-                let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
-                let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
-                can_move_to(byte, mover, at, &probe, grid)
+                can_move_to(byte, mover, at, grid, f.scene.scene(), || {
+                    let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
+                    paragon_core::world::placement::safe_probe(w, &tables, controlled, false)
+                })
             });
         let found = match picked {
             Picked::Object(target) => UnderCursor::Object(target),
@@ -209,19 +209,26 @@ pub fn update_cursor(
 /// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its
 /// walkable byte (+0x18) set, the party and a controlled creature with its area and movement exist, and
 /// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) passes for the controlled creature's movement: the grid's
-/// IsFree at the point ([`crate::movement::walk::is_location_safe`], the mover's radius half its movement parameters'
+/// IsFree at the point ([`paragon_core::ai::pathfinding::grid::WalkGrid::is_location_safe_in`], the mover's radius half its movement parameters'
 /// +4) and the ray across its footprint over the level's shapes and the other creatures' controllers. A level with no
 /// walk grid has no IsFree to fail.
 fn can_move_to(
     walkable_byte: bool,
     mover_exists: bool,
     at: [f32; 3],
-    probe: &paragon_core::world::placement::SafeProbe,
     grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
+    ground: Option<&Ground>,
+    probe: impl FnOnce() -> paragon_core::world::placement::SafeProbe,
 ) -> bool {
     walkable_byte
         && mover_exists
-        && grid.is_none_or(|g| crate::movement::walk::safe_location::is_location_safe(g, at, probe))
+        && grid.is_none_or(|g| {
+            g.is_location_safe_in(
+                Some(&SceneOf(ground)),
+                paragon_core::math::Vec3::from_array(at),
+                &probe(),
+            )
+        })
 }
 #[cfg(test)]
 mod tests {
@@ -252,6 +259,7 @@ mod tests {
     #[test]
     fn can_move_to_0x0070c840_takes_a_safe_spot_with_its_byte_and_a_mover() {
         let (grid, free, blocked, probe) = can_move_to_fixture();
+        let ground = Ground::empty();
         let rows = [
             // 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the
             // spot is free.
@@ -267,7 +275,7 @@ mod tests {
         ];
         for (byte, mover, at, expected) in rows {
             assert_eq!(
-                can_move_to(byte, mover, at, &probe, Some(&grid)),
+                can_move_to(byte, mover, at, Some(&grid), Some(&ground), || probe.clone()),
                 expected,
                 "{byte} {mover} {at:?}"
             );
@@ -294,7 +302,9 @@ mod tests {
                 .discs
                 .is_empty()
         );
-        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
+        let ground = Ground::empty();
+        assert!(!can_move_to(true, true, free, Some(&grid), None, || probe.clone()));
+        assert!(can_move_to(true, true, free, Some(&grid), Some(&ground), || probe.clone()));
         let with_disc = paragon_core::world::placement::SafeProbe {
             discs: vec![paragon_core::world::placement::Disc {
                 id: other,
@@ -303,6 +313,6 @@ mod tests {
             }],
             ..probe
         };
-        assert!(!can_move_to(true, true, free, &with_disc, Some(&grid)));
+        assert!(!can_move_to(true, true, free, Some(&grid), Some(&ground), || with_disc));
     }
 }

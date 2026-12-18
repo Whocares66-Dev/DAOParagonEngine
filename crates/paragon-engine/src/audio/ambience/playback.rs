@@ -109,7 +109,7 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
                 .collect();
             let region = Arc::new(Region {
-                outline: t.outline.iter().map(|p| p.core()).collect(),
+                outline: t.outline.clone(),
                 radius: audio_volume_radius(at, &corners),
                 corners,
                 at,
@@ -154,45 +154,42 @@ pub(super) fn play_sounds(
     mut sounds: SoundObjects,
 ) {
     let _phase = paragon_assets::profile::phase("sys ambience::play_sounds");
-    if ambience.linked.is_none()
+    let linking = ambience.linked.is_none();
+    if linking
         && let Some((area, kept)) = frame.shown_area.as_ref().and_then(|s| s.0).zip(frame.kept.as_ref())
         && let Some(kept) = kept.0.get(&area)
         && ambience.link_objects(area, &kept.area.tag, &kept.sounds)
     {
         sounds.set_in_world(area, true);
-        for o in &ambience.objects {
-            if let Some(mut sound) = o.object.and_then(|id| sounds.get_mut(id, area)) {
-                sound.has_instance = o.event.is_some();
+    }
+    let linked = ambience.linked;
+    let mut region_at_listener = None;
+    for o in &mut ambience.objects {
+        let mut sound = o.object.zip(linked).and_then(|(id, area)| sounds.get_mut(id, area));
+        if let Some(w) = &mut sound {
+            if linking {
+                w.has_instance = o.event.is_some();
             }
+            o.sound.active = w.active;
+            o.started = w.playing;
+            o.in_world = w.in_world;
         }
-    }
-    if let Some(area) = ambience.linked {
-        for o in &mut ambience.objects {
-            if let Some(w) = o.object.and_then(|id| sounds.get_mut(id, area)) {
-                o.sound.active = w.active;
-                o.started = w.playing;
-                o.in_world = w.in_world;
-            }
+        if !frame.listener.placed {
+            continue;
         }
-    }
-    if !frame.listener.placed {
-        return;
-    }
-    play(
-        &mut random,
-        &mut ambience,
-        &mut mixer,
-        &frame.listener,
-        frame.time.delta_secs(),
-        *mode.get(),
-    );
-    if let Some(area) = ambience.linked {
-        for o in &ambience.objects {
-            if let Some(mut sound) = o.object.and_then(|id| sounds.get_mut(id, area))
-                && sound.playing != o.started
-            {
-                sound.playing = o.started;
-            }
+        play(
+            o,
+            &mut random,
+            &mut mixer,
+            &frame.listener,
+            frame.time.delta_secs(),
+            *mode.get(),
+            &mut region_at_listener,
+        );
+        if let Some(mut sound) = sound
+            && sound.playing != o.started
+        {
+            sound.playing = o.started;
         }
     }
 }
@@ -206,56 +203,48 @@ pub(super) struct SoundsFrame<'w> {
     kept: Option<Res<'w, crate::world::area::KeptAreas>>,
 }
 
-/// The area's own objects followed from the rules' world, ticked and played by the mixer, and their flags given back.
 /// Each object's tick is `CCSoundObject::AIUpdate` (0x007C2150, core's `SoundObjectState::ai_update_plays`): an active
 /// object in the world whose playing flag is clear is played, once; the listener's distance is FMOD's, which hears the
 /// event at the gain its distance gives it and keeps it running out of earshot, so walking out of range and back
 /// neither stops nor restarts it.
 pub(super) fn play(
+    o: &mut Object,
     random: &mut paragon_core::random::Randoms,
-    ambience: &mut Ambience,
     mixer: &mut Mixer,
     listener: &Listener,
     seconds: f32,
     mode: GameMode,
+    region_at_listener: &mut Option<(usize, bool)>,
 ) {
-    if !listener.placed {
+    // An object taken out of the world (a script's SetObjectActive, `CCSoundObject::SetActive(unsigned char)`
+    // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
+    // (INFERRED, #169), and nothing of it sounds until it is put back.
+    if !o.in_world {
+        if let Some(v) = o.instance.take() {
+            mixer.stop_event(v, true);
+        }
         return;
     }
-    let listener_at = listener.at.core();
-    let listener_xy = listener.at.truncate().core();
-    let mut region_at_listener = None;
-    for o in &mut ambience.objects {
-        // An object taken out of the world (a script's SetObjectActive, `CCSoundObject::SetActive(unsigned char)`
-        // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
-        // (INFERRED, #169), and nothing of it sounds until it is put back.
-        if !o.in_world {
-            if let Some(v) = o.instance.take() {
-                mixer.stop_event(v, true);
-            }
-            continue;
-        }
-        let Some(event) = &o.event else { continue };
-        // Sounds sharing a region are contiguous and use the same point-in-polygon result.
-        if let Some((trigger, region)) = o.trigger.zip(o.region.as_deref()) {
-            let inside = match region_at_listener {
-                Some((last, inside)) if last == trigger => inside,
-                _ => contains_point(listener_xy, &region.outline),
-            };
-            region_at_listener = Some((trigger, inside));
-            // Each object's timer draws its own random value.
-            o.pannable_ai_update(
-                seconds,
-                mixer,
-                listener_at,
-                event.properties.max_distance,
-                inside,
-                || random.crt_rand(),
-            );
-        }
-        if o.state().ai_update_plays(mode) {
-            play_object(o, mixer, listener);
-        }
+    let Some(event) = &o.event else { return };
+    // Sounds sharing a region are contiguous and use the same point-in-polygon result.
+    if let Some((trigger, region)) = o.trigger.zip(o.region.as_deref()) {
+        let inside = match *region_at_listener {
+            Some((last, inside)) if last == trigger => inside,
+            _ => contains_point(listener.at.truncate().core(), &region.outline),
+        };
+        *region_at_listener = Some((trigger, inside));
+        // Each object's timer draws its own random value.
+        o.pannable_ai_update(
+            seconds,
+            mixer,
+            listener.at.core(),
+            event.properties.max_distance,
+            inside,
+            || random.crt_rand(),
+        );
+    }
+    if o.state().ai_update_plays(mode) {
+        play_object(o, mixer, listener);
     }
 }
 
@@ -342,14 +331,7 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
         obj.event = Some(ObjectEvent::new(event, &obj.sound, false));
         ambience.objects.push(obj);
     }
-    play(
-        &mut Default::default(),
-        &mut ambience,
-        &mut mixer,
-        &listener,
-        0.016,
-        GameMode::Explore,
-    );
+    super::tests::tick(&mut ambience, &mut mixer, &listener);
     // AIUpdate (0x007C2150) starts both, whatever the listener's distance, which is FMOD's: the custom rolloff's is
     // silent past its reach, the logarithmic one's is not.
     assert!(ambience.objects.iter().all(|o| o.instance.is_some()));

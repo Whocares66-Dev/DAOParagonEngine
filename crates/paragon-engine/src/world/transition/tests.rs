@@ -42,7 +42,7 @@ fn dalish_camp_arrival_keeps_the_uphill_follower_on_the_ground() {
 }
 
 #[test]
-fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_scene() {
+fn level_teardown_removes_hero_drawings_paperdolls_and_all_vfx_before_next_scene() {
     let mut world = World::new();
     let root = world.spawn(LevelRoot).id();
     let attached_hero = world.spawn((Player, ChildOf(root))).id();
@@ -67,6 +67,12 @@ fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_
         ))
         .id();
     let retained = world.spawn_empty().id();
+    let disabled_vfx = world
+        .spawn((
+            crate::render::vfx::playing::VisualEffect::bare(default(), retained),
+            bevy::ecs::entity_disabling::Disabled,
+        ))
+        .id();
     let live_vfx = world
         .spawn(crate::render::vfx::playing::VisualEffect::bare(
             [None, None, None, None],
@@ -83,7 +89,8 @@ fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_
     assert!(world.get_entity(paperdoll).is_err());
     assert!(world.get_entity(overlay).is_err());
     assert!(world.get_entity(orphaned_vfx).is_err());
-    assert!(world.get_entity(live_vfx).is_ok());
+    assert!(world.get_entity(live_vfx).is_err());
+    assert!(world.get_entity(disabled_vfx).is_err());
     assert!(world.get_entity(retained).is_ok());
 }
 
@@ -163,7 +170,6 @@ fn opened_save_precedes_a_pending_slot_and_reuses_the_active_campaign() {
     world.insert_resource(PendingLoad(Some(LoadedGame {
         name: "opened".into(),
         save: Save::from_parts(campaign, default(), default(), vec![], 0, 0).into(),
-        story: default(),
         raw: None,
     })));
     world.insert_resource(PendingSaveName(Some("later".into())));
@@ -228,7 +234,6 @@ fn missing_hero_aborts_the_swap_and_reports_character_load_failure() {
     let loaded = LoadedGame {
         name: "broken".into(),
         save: Save::from_parts(default(), hero, default(), vec![], 0, 0).into(),
-        story: default(),
         raw: None,
     };
     let id = world
@@ -830,7 +835,6 @@ fn loading_a_save_in_play_sends_module_load_once_before_hero_entry() {
     let loaded = LoadedGame {
         name: "restored".into(),
         save: Save::from_parts(default(), hero, default(), vec![], 0, 9001).into(),
-        story: default(),
         raw: None,
     };
     teardown_and_level_from_save(world, loaded, area, None, None).unwrap();

@@ -110,12 +110,15 @@ impl Data for InstallData<'_> {
     ) -> paragon_core::animation::ClipNodeLoops {
         let mut names = trees.names().peekable();
         names.peek()?;
-        let node = names.find_map(|tree| {
-            self.install
-                .anim_clip_flags_in_tree(&format!("{tree}.anb"), row)
-                .flatten()
+        // Every tree in this set is searched for the same animation, without Replacement.
+        let name = paragon_core::animation::rows::get_anim_name(self, row);
+        let flags = name.and_then(|name| {
+            names.find_map(|tree| {
+                let tree = self.install.animation_tree(&format!("{tree}.anb"))?;
+                Some(tree.find(&name)?.flags)
+            })
         });
-        Some(paragon_core::animation::trees::is_looping(node))
+        Some(paragon_core::animation::trees::is_looping(flags))
     }
 
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE`

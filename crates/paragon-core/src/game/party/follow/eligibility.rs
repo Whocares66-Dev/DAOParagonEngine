@@ -2,7 +2,6 @@
 
 use super::slot_length;
 use crate::game::combat::attack::reach;
-use crate::game::combat::is_creature;
 use crate::game::combat::perception::distance_2d;
 use crate::game::commands::{CommandData, DEATHBLOW, FLAG_PLAYER, MOVE_TO_LOCATION, PLAY_ANIMATION};
 use crate::world::World;
@@ -39,10 +38,10 @@ pub(crate) fn leader_perceives(world: &World, leader: u32, follower: u32) -> boo
 /// animation or on a move not the player's, out of a fight; or else out of the leader's
 /// perception with neither in combat (then jumped).
 ///
-/// The start distance is measured on the ground from the leader's path's end while it walks a path of more than one
+/// The start distance is measured on the ground from the leader's stored goal while it walks a path of more than one
 /// point, undriven, its state neither idle nor turning (0x00760A06-0x00760A2F: the host's `Motion`), else from where it
 /// stands; it is the follower's personal space, the slot's length and 2 m, and 2 m more while the leader's state is
-/// idle or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance
+/// idle or turning (0x00760A8A-0x00760AA7, no moving destination). Exactly at the distance
 /// moves (0x00760ABD `TEST AH, 0x41`).
 pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32, slot: usize) -> bool {
     if world.get(follower).is_none() || world.get(leader).is_none() {
@@ -55,9 +54,9 @@ pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leade
     let (Some(oc), Some(lc)) = (world.creature(follower), world.creature(leader)) else {
         return false;
     };
-    let motion = world.party_state().motion.get(&leader);
-    let reference = motion.map_or(l_place.position, |m| m.destination);
-    let standing = motion.is_none();
+    let destination = tables.party_motion(world, leader).and_then(|m| m.destination);
+    let reference = destination.unwrap_or(l_place.position);
+    let standing = destination.is_none();
     let start =
         reach::per_space(world, tables, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
     // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each
@@ -113,24 +112,21 @@ pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leade
 /// non-party followers' list (+0x260) is made 0 (0x00760D5F-0x00760D61); an id that is no creature (`GetCreatureById`
 /// 0x005D58C0 null, 0x00760D5D) is passed over, and a creature in neither list keeps its catch-up.
 pub fn reset_catch_up(world: &mut World) {
-    if world.party_state().catch_up.is_empty() {
-        return;
-    }
-    let mut catch_up = std::mem::take(&mut world.party_state_mut().catch_up);
-    let membership = &world.party_state().membership;
-    for &id in membership.active().iter().chain(membership.non_party()) {
-        if catch_up.contains_key(&id) && is_creature(world, id) {
-            catch_up.remove(&id);
+    for index in 0.. {
+        let Some(id) = world.party_state().membership.follow_order().nth(index) else {
+            break;
+        };
+        if world.creature(id).is_some_and(|c| c.catch_up != 0.0) {
+            world.creature_mut(id).unwrap().catch_up = 0.0;
         }
     }
-    world.party_state_mut().catch_up = catch_up;
 }
 
 /// `PartyFollow::SetCatchUp` (0x00760460): a follower out of combat (its combat state 0) more than 2 m from the leader,
 /// in 3-D, and not on the screen (`IsObjectOnScreen` 0x007C4D20) runs (distance - 2) / 2.5 m/s faster than its run
 /// speed until the next plan (0x00AE1998, 0x00AE7108, 0x0076050B).
-pub(crate) fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
-    let (Some(l), Some(_), Some(o_place)) = (world.place(leader), world.get(follower), world.place(follower)) else {
+pub(crate) fn set_catch_up(world: &mut World, leader: u32, follower: u32, on_screen: &mut super::OnScreen<'_>) {
+    let (Some(l), Some(o_place)) = (world.place(leader), world.place(follower)) else {
         return;
     };
     // The follower is a creature (`PartyFollow::SetCatchUp` 0x00760460 reads its combat data, +0xC60).
@@ -138,10 +134,7 @@ pub(crate) fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
         return;
     }
     let d = l.position.distance(o_place.position); // 0x00760491..0x007604C2
-    if d > CATCH_UP_FROM && !world.party_state().on_screen.contains(&follower) {
-        world
-            .party_state_mut()
-            .catch_up
-            .insert(follower, (d - CATCH_UP_FROM) / CATCH_UP_PER);
+    if d > CATCH_UP_FROM && !on_screen(world, o_place.position) {
+        world.creature_mut(follower).unwrap().catch_up = (d - CATCH_UP_FROM) / CATCH_UP_PER;
     }
 }

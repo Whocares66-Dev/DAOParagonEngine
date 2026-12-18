@@ -56,9 +56,8 @@ pub(super) struct Object {
     /// list.
     pub(super) trigger: Option<usize>,
     /// An object of the area's own list: its object in the script world (the area's load made it, level.rs), once
-    /// linked (`Ambience::link`). Its Active and playing flags are that object's (core's `Sound`), which the
-    /// scripts' sound commands change: `Ambience::follow` takes them each tick and `Ambience::give_back` returns
-    /// the tick's changes.
+    /// linked (`Ambience::link_objects`). Its Active and playing flags are that object's (core's `Sound`), which the
+    /// scripts' sound commands change and the audio tick updates.
     pub(super) object: Option<u32>,
     /// The sound object's in-world flag (+0x4A2; core's `Sound::in_world`): the area shown puts its objects in, and an
     /// object of the own list follows its object in the script world, which a script's SetObjectActive takes out
@@ -89,17 +88,6 @@ impl Object {
         self.sound.active = state.active;
         self.started = state.playing;
         self.in_world = state.in_world;
-    }
-
-    /// Its object in the script world, while it is a sound object of the area it was linked in (core's
-    /// `World::sound_object_mut`).
-    #[cfg(test)]
-    pub(super) fn world_object<'w>(
-        &self,
-        world: &'w mut paragon_core::world::World,
-        area: u32,
-    ) -> Option<&'w mut paragon_core::world::objects::sound::Sound> {
-        world.sound_object_mut(self.object?, area)
     }
 
     /// A sounds region's object's tick (`CCSoundObjectPannable::AIUpdate` 0x007C2EE0, core's `Pannable::ai_update`):
