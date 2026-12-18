@@ -308,7 +308,7 @@ pub(super) fn prepare(
     figures: Query<&crate::world::level::ClipTree>,
     objects: crate::scripting::ObjectDrawings,
     mut actors: Query<(
-        Option<&AnimationGraphHandle>,
+        Option<&mut AnimationGraphHandle>,
         (
             Option<&crate::world::level::ClipRest>,
             Option<&crate::world::doors::PlaceableRest>,
@@ -476,7 +476,7 @@ pub(super) fn prepare(
                 }
             }
         }
-        let (Some(graph), Some(mut player)) = (graph, player) else {
+        let (Some(mut handle), Some(mut player)) = (graph, player) else {
             continue;
         };
         let (translations, scale) = match (rest, placeable) {
@@ -486,13 +486,13 @@ pub(super) fn prepare(
         };
         commands.entity(entity).insert(crate::creature::figure::CutPrepared);
         acted.on_graph = true;
-        let Some(mut graph) = graphs.get_mut(&graph.0) else {
+        let Some(graph) = graphs.get_mut_untracked(handle.id()) else {
             continue;
         };
         let mut made: HashMap<String, Option<Clip>> = HashMap::default();
         let mut layers: Option<Layers> = None;
         let mut additive_bones: Vec<String> = Vec::new();
-        let mut node_of = |file: String, graph: &mut AnimationGraph| {
+        let mut node_of = |file: String| {
             *made.entry(file.clone()).or_insert_with(|| {
                 let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
                 match clip {
@@ -552,7 +552,7 @@ pub(super) fn prepare(
                 continue;
             }
             if let Some(file) = install.0.tree_node_clip(tree_name, &animation.animation) {
-                let clip = node_of(file.clone(), &mut graph);
+                let clip = node_of(file.clone());
                 if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
                     acted.clips.insert(n, node);
                     acted.stop_names.insert(node.node, animation.animation.clone());
@@ -565,7 +565,7 @@ pub(super) fn prepare(
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
             let idle = applied.idle.as_str();
             if let Some(file) = tree.and_then(|t| idle_clip(&install.0, *t, idle)) {
-                let clip = node_of(file.clone(), &mut graph);
+                let clip = node_of(file.clone());
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
                 if let Some(pose) = acted.pose {
                     acted.stop_names.insert(pose.node, idle.to_owned());
@@ -576,7 +576,7 @@ pub(super) fn prepare(
         } else if let Some(pose) = actor.pose {
             let name = format!("pose_{pose}");
             if let Some(file) = install.0.tree_node_clip(tree_name, &name) {
-                let clip = node_of(file.clone(), &mut graph);
+                let clip = node_of(file.clone());
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
                 if let Some(pose) = acted.pose {
                     acted.stop_names.insert(pose.node, name);
@@ -596,7 +596,7 @@ pub(super) fn prepare(
                 debug!("cutscene {}: {tree_name} has no {name}", playing.name);
                 continue;
             };
-            let clip = node_of(file.clone(), &mut graph);
+            let clip = node_of(file.clone());
             let clip = with_sounds(acted, &install.0, clip, &file);
             if let Some(c) = clip {
                 acted.stop_names.insert(c.node, name);
@@ -618,6 +618,11 @@ pub(super) fn prepare(
         } else {
             None
         };
+        if layers.is_some() {
+            // Let prime_new_animation_graphs thread these nodes before the first pose.
+            // Normal asset notifications arrive after this frame's animation pass.
+            handle.set_changed();
+        }
         player.stop_all();
         if let Some(mut transitions) = transitions {
             acted.row_before = bodies
