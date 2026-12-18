@@ -379,7 +379,7 @@ fn consecutive_plays_record_each_row_in_call_order() {
 /// A lent tree supplies both clips, but only the row actually shown needs a graph node.
 #[test]
 fn a_world_plays_the_successor_from_the_lent_tree_only_when_done() {
-    use crate::creature::clipset::{ClipSet, advance};
+    use crate::creature::clipset::{ClipSet, finish_world_clips};
     use crate::scripting::commands::carry_out;
     use crate::scripting::performer::{Performer, clips::fetch_clips};
     use crate::scripting::world_pass::PassCreature;
@@ -397,8 +397,10 @@ fn a_world_plays_the_successor_from_the_lent_tree_only_when_done() {
     .add_message::<Played>()
     .init_resource::<Shown>()
     .init_resource::<Time>()
-    .add_systems(Update, (fetch_clips, carry_out, show_played).chain())
-    .add_systems(PostUpdate, advance);
+    .add_systems(
+        Update,
+        (finish_world_clips, fetch_clips, carry_out, show_played).chain(),
+    );
     app.world_mut()
         .resource_mut::<Time>()
         .advance_by(std::time::Duration::from_millis(16));
@@ -423,9 +425,8 @@ fn a_world_plays_the_successor_from_the_lent_tree_only_when_done() {
     );
 
     app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap().stop(rise);
-    app.update(); // PostUpdate raises Done and core plays the successor.
+    app.update(); // Done plays the successor before this frame shows the plays.
     assert_eq!(rules::rules(app.world()).playing(object), Some(364));
-    app.update(); // Update shows the row core played.
     let die = app.world().get::<Performer>(drawing).unwrap().borrowed_clips[&364].0;
     assert_eq!(app.world().get::<ClipSet>(drawing).unwrap().main(), Some(die));
 }

@@ -671,7 +671,7 @@ fn a_script_cut_updates_a_bound_placeable_and_gives_back_its_trees() {
 #[test]
 fn bedroom_door_plays_its_cut_track_then_returns_to_the_same_idle() {
     use crate::conversation::cutscene::{Cutscenes, loading};
-    use crate::creature::clipset::{ClipSet, advance};
+    use crate::creature::clipset::{ClipSet, finish_world_clips};
     use crate::world::doors::{self, PlaceableRest};
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::animation::playing::PlayingRows;
@@ -715,7 +715,7 @@ fn bedroom_door_plays_its_cut_track_then_returns_to_the_same_idle() {
         ..default()
     });
     ecs.run_system_once(loading::prepare).unwrap();
-    ecs.run_system_once(advance).unwrap();
+    ecs.run_system_once(finish_world_clips).unwrap();
     ecs.insert_resource(crate::world::level::AreaToShow(None));
     ecs.insert_resource(crate::audio::Voices(std::sync::Arc::new(crate::audio::Silent)));
     ecs.init_resource::<crate::scripting::ScriptCache>();

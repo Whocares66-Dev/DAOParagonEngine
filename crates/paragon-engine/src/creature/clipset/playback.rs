@@ -45,7 +45,7 @@ impl ClipSet {
             self.release_movement_leaves(player, node, blend);
         }
         self.next.clear();
-        self.play_node_leaving(player, node, blend, blend, restart)
+        self.play_node_leaving(player, row, node, blend, blend, restart)
     }
 
     /// The row a creature restored from a save was saved looping, `node` its clip, played as the main clip over `blend`
@@ -105,7 +105,7 @@ impl ClipSet {
         // locomotion leaves together via `StopClipGroup` (`StopLeafClips` 0x00A69AA0).
         let restart = rows.play(idle.row, self.table_ref());
         self.next.clear();
-        let active = self.play_node_leaving(player, pause, blend, blend, restart);
+        let active = self.play_node_leaving(player, idle.row, pause, blend, blend, restart);
         rows.set_next(idle.next);
         Some(active)
     }
@@ -167,7 +167,7 @@ impl ClipSet {
         };
         self.release_movement_leaves(player, node, left);
         self.next.clear();
-        self.play_node_leaving(player, node, blend, left, true)
+        self.play_node_leaving(player, MOVEMENT_ANIMATION, node, blend, left, true)
     }
 
     /// A clip's weight as the animation base answers it (`AnimBase::GetWeight` 0x00A5EFA0): its tween's, 0 for a clip
@@ -183,6 +183,7 @@ impl ClipSet {
     fn play_node_leaving<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
+        row: i32,
         node: AnimationNodeIndex,
         blend: Duration,
         left: Duration,
@@ -205,7 +206,8 @@ impl ClipSet {
             .entry(node)
             .or_insert_with(|| WeightTween::at(WeightTween::START))
             .set_linear(1.0, blend);
-        self.done_raised = false;
+        // Movement plays tree 0, which never matches a clip's own row (0x00696CB2).
+        self.pending_done = (row != MOVEMENT_ANIMATION).then_some(row);
         self.ended_early = false;
         // A node played again keeps no repeat mode nor speed of its last play.
         let active = player.start(node);
@@ -362,7 +364,7 @@ impl ClipSet {
         if next.row != MOVEMENT_ANIMATION {
             self.release_movement_leaves(player, next.node, DONE_BLEND);
         }
-        let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND, play.restart);
+        let active = self.play_node_leaving(player, next.row, next.node, DONE_BLEND, DONE_BLEND, play.restart);
         active.set_speed(play.speed);
         if next.repeat {
             active.repeat();

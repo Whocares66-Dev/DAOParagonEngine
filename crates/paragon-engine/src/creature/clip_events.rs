@@ -76,7 +76,11 @@ impl Plugin for ClipEventsPlugin {
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
                 (
-                    (hand_out, crate::scripting::performer::combat_moves::finish_overlays)
+                    (
+                        hand_out,
+                        crate::creature::clipset::finish_world_clips,
+                        crate::scripting::performer::combat_moves::finish_overlays,
+                    )
                         .chain()
                         .run_if(dispatch::dispatching),
                     head::hide_heads_of_the_decapitated,

@@ -14,7 +14,8 @@
 //! Done: the rule is core's (`paragon_core::animation::clip_end::clip_done`), raised once a play when the main clip
 //! ends (in Bevy "the main clip is not repeating and `is_finished()`", clip time, so it follows the play rate), or
 //! earlier at the main clip's BlendStart mark ([`ClipSet::end_at_blend_start`], `CCObject::OnAnimEventBlendStart`
-//! 0x00696BD0 on a normal clip). [`advance`] then applies the hand on to what a caller asked of [`ClipSet::then`], at
+//! 0x00696BD0 on a normal clip). The client pass dispatches Done after the other marks from the sweep.
+//! For standalone models [`advance`] follows the clips requested with [`ClipSet::then`] at
 //! the blend 3.0 ([`DONE_BLEND`]). A clip's play clears what was asked for the clip before it. A death's clip is handed
 //! on by Done as any one-shot is: the state `CCObject::OnAnimEventAnimationDone` (0x00696C50) tests is
 //! `AnimBase::GetAnimationState` (0x00A5E8A0), 1 for an additive tree node and 2 for an override one, not the
@@ -42,8 +43,8 @@ mod rows;
 mod tests;
 mod weights;
 
-pub(crate) use advance::event_row;
 pub use advance::{Advancing, advance};
+pub(crate) use advance::{event_row, finish_world_clips};
 pub use playback::stop_animation;
 pub use rows::{Rows, RowsMut, rows_holder, rows_in};
 pub(crate) use rows::{put_rows, take_rows};
@@ -111,9 +112,9 @@ pub struct ClipSet {
     movement_leaves: Vec<AnimationNodeIndex>,
     /// The active one-shot overlays. A draw can still be playing when a sheathe starts.
     overlays: Vec<(AnimationNodeIndex, i32)>,
-    /// The main clip's end has raised its Done (0x00696C50), once a play: a clip's AnimationDone event comes once, at
-    /// its end.
-    done_raised: bool,
+    /// The row of the main clip that can still raise Done. A mark in the same sweep
+    /// can change the object's current row before this clip's end is dispatched.
+    pending_done: Option<i32>,
     /// The main clip reached its BlendStart mark as the row playing: its Done comes now, before its end.
     ended_early: bool,
 }

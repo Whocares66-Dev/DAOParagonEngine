@@ -119,21 +119,13 @@ mod tests {
     use paragon_core::world::state::object::ObjectType;
     use std::sync::Arc;
 
-    /// When a placeable's transition that does not loop has played out and its new state has no idle to follow it, the
-    /// transition shall end all the same: the placeable is usable again. [CCPlaceable::ForScript_SetPlaceableState
-    /// 0x0074F9D0: +0x6CC set for a transition that does not loop, `SetNextAnimation` only for a state animation;
-    /// CCPlaceable::OnAnimEventAnimationDone 0x0074D200: +0x6CC cleared]
-    #[test]
-    fn a_transition_with_no_idle_after_it_ends() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let mut app = App::new();
+    fn opening_door(app: &mut App, install: &paragon_assets::Index) -> (u32, Entity) {
         let rules = paragon_core::world::World::install(app.world_mut());
-        let door = rules.add(ObjectType::Placeable, "gate", "", rules.module(), default());
+        let area = rules.add(ObjectType::Area, "hall", "", rules.module(), default());
+        let door = rules.add(ObjectType::Placeable, "gate", "", area, default());
         // A door of appearance 7 (StateCnt_Door: row 0 closed, row 2 open), closed.
         rules.model_state_mut(door).unwrap().appearance = 7;
-        crate::scripting::install_data::with_install_data(rules, &install, |f| {
+        crate::scripting::install_data::with_install_data(rules, install, |f| {
             on_model_ready(&mut f.game, door, false);
             let open = [
                 Op::Const(Value::Int(2)),
@@ -153,13 +145,101 @@ mod tests {
             placeable.transition_playing(),
             "the transition is under way: {placeable:?}"
         );
-        let object = rules.entity_of(door).unwrap();
         let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), door, PlaceableRest(default()));
+        (door, drawing)
+    }
+
+    /// CCPlaceable::AIUpdate (0x0074D8C0) dispatches Done before the world and cursor update.
+    /// An opening door becomes usable on that first pass after the crossing (0x0074D200).
+    #[test]
+    fn a_door_is_usable_on_the_first_world_pass_after_its_clip_ends() {
+        use crate::creature::{clip_events::ClipEventsPlugin, clipset::ClipSetPlugin};
+        use crate::scripting::world_pass::{ClientProjectiles, FrameSwitched, world_frame};
+        use bevy::animation::AnimationPlugin;
+        use bevy::time::TimeUpdateStrategy;
+        use paragon_core::world::objects::placeable::is_usable_now;
+
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        let (door, drawing) = opening_door(&mut app, &install);
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            AnimationPlugin,
+            ClipSetPlugin,
+            ClipEventsPlugin,
+        ))
+        .insert_resource(crate::world::level::Install(install))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+        .init_resource::<Time<crate::frame::Frame>>()
+        .init_resource::<crate::scripting::ScriptCache>()
+        .add_message::<crate::audio::creature_sound::ClipSound>()
+        .init_schedule(FrameSwitched)
+        .init_schedule(ClientProjectiles)
+        .init_schedule(crate::scripting::world_pass::CreatureStatue)
+        .init_schedule(crate::scripting::world_pass::CreatureTwitch)
+        .init_schedule(crate::scripting::world_pass::CreatureStep)
+        .add_systems(Update, (world_frame, placeable_looks).chain());
+
+        app.update(); // The first frame starts the clip at zero.
+        let node = app.world().get::<ClipSet>(drawing).unwrap().main().unwrap();
+        let finished = |app: &App| {
+            app.world()
+                .get::<AnimationPlayer>(drawing)
+                .unwrap()
+                .animation(node)
+                .unwrap()
+                .is_finished()
+        };
+        for _ in 0..6 {
+            app.update();
+        }
+        assert!(!finished(&app));
+        app.update(); // ip_door.closetoopen.ani crosses 0.70 s in PostUpdate.
+        assert!(finished(&app));
+        // Client holds leave the completed transition pending until the first live pass.
+        crate::scripting::rules::rules_mut(app.world_mut()).set_paused(true, false);
+        app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
+        assert!(
+            crate::scripting::rules::rules(app.world())
+                .placeable(door)
+                .unwrap()
+                .transition_playing()
+        );
+        crate::scripting::rules::rules_mut(app.world_mut()).set_paused(false, false);
+        app.world_mut().run_schedule(First);
+        app.world_mut().run_schedule(Update);
+        let rules = crate::scripting::rules::rules(app.world());
+        let standing = rules.standing(door).unwrap();
+        assert!(paragon_core::world::interact::interactive(standing));
+        assert!(
+            is_usable_now(rules.placeable(door), standing),
+            "the finished door still blocks the pick"
+        );
+    }
+
+    /// When a placeable's transition that does not loop has played out and its new state has no idle to follow it, the
+    /// transition shall end all the same: the placeable is usable again. [CCPlaceable::ForScript_SetPlaceableState
+    /// 0x0074F9D0: +0x6CC set for a transition that does not loop, `SetNextAnimation` only for a state animation;
+    /// CCPlaceable::OnAnimEventAnimationDone 0x0074D200: +0x6CC cleared]
+    #[test]
+    fn a_transition_with_no_idle_after_it_ends() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        let (door, drawing) = opening_door(&mut app, &install);
+        let object = crate::scripting::rules::rules(app.world()).entity_of(door).unwrap();
         app.insert_resource(crate::world::level::Install(install))
             .init_resource::<Time>()
             .init_resource::<Assets<AnimationClip>>()
             .init_resource::<Assets<AnimationGraph>>()
-            .add_systems(Update, (placeable_looks, crate::creature::clipset::advance).chain());
+            .add_systems(
+                Update,
+                (crate::creature::clipset::finish_world_clips, placeable_looks).chain(),
+            );
         app.update();
         assert!(app.world().get::<Placeable>(object).unwrap().transition_playing());
         let rows = app.world().get::<PlayingRows>(object).unwrap();

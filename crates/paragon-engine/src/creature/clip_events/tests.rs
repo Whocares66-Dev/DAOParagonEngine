@@ -191,6 +191,105 @@ fn a_clip_played_once_raises_its_done_as_it_runs_out_whatever_its_weight() {
     }
 }
 
+/// The attacker's deathblow merge against the High Dragon (31, 0x006AABB0) starts its second clip before
+/// the old clip's Done (13, 0x00696C50) is dispatched in the same sweep.
+#[test]
+fn a_deathblow_merge_survives_done_from_its_entry_clip() {
+    use crate::creature::clipset::{ClipSet, ClipSetPlugin};
+    use crate::scripting::performer::{
+        Performer,
+        play_rows::{Shown, show_played},
+    };
+    use crate::scripting::world_pass::ClientPass;
+    use crate::world::level::{ClipRest, ClipTree, Install};
+    use bevy::animation::AnimationPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use paragon_core::animation::{play::played, playing::PlayingRows};
+    use paragon_core::game::combat::combat_data::WeaponSet;
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let (mut app, drawing, _) = creature_with_a_hood();
+    let attacker = crate::scripting::objects::drawn_id(app.world(), drawing).unwrap();
+    let world = rules::rules_mut(app.world_mut());
+    world.model_state_mut(attacker).unwrap().appearance = 15;
+    world
+        .creature_mut(attacker)
+        .unwrap()
+        .combat
+        .set_weapon_set(WeaponSet::OneWeapon);
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(33)))
+        .insert_resource(Install(install.clone()))
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .init_resource::<Shown>()
+        .add_message::<crate::audio::creature_sound::ClipSound>()
+        .add_systems(Update, show_played);
+
+    let mut rows = PlayingRows::default();
+    rows.trees_mut().add("c_highdraga_humovr");
+    rows.trees_mut().add("combat_humanoid");
+    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+    performer.clips.follow(rows.trees(), |_, _| None);
+    let graph = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    app.world_mut().entity_mut(drawing).insert((
+        performer,
+        rows,
+        ClipSet::of_install(&install),
+        AnimationPlayer::default(),
+        AnimationGraphHandle(graph),
+        ClipRest(default(), Vec3::ONE, default()),
+        ClipTree {
+            appearance: 15,
+            gender: 0,
+        },
+    ));
+    app.world_mut().flush();
+    rules::with_tables(app.world_mut(), |game| {
+        assert_eq!(
+            played(game.world, game.tables, attacker, 346, 1.0, -1.0, false)
+                .unwrap()
+                .row,
+            346
+        );
+    });
+    app.update();
+    // The entry's merge mark at 2.67 s and end at 2.70 s cross in one 33 ms update.
+    let &(node, length) = app.world().get::<Performer>(drawing).unwrap().clips.get(&346).unwrap();
+    app.world_mut()
+        .get_mut::<AnimationPlayer>(drawing)
+        .unwrap()
+        .animation_mut(node)
+        .unwrap()
+        .set_seek_time(length - 0.032);
+    app.update();
+    assert!(
+        app.world()
+            .get::<AnimationPlayer>(drawing)
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .is_finished()
+    );
+    app.world_mut().run_schedule(First);
+    app.world_mut().run_schedule(ClientPass);
+    let rows = rules::rules(app.world()).playing_rows(attacker).unwrap();
+    assert_eq!(
+        (rows.previous(), rows.current()),
+        (346, 336),
+        "Done skipped the deathblow's second clip"
+    );
+    app.world_mut().run_schedule(Update);
+    let &(attack, length) = app.world().get::<Performer>(drawing).unwrap().clips.get(&336).unwrap();
+    assert_eq!(app.world().get::<ClipSet>(drawing).unwrap().main(), Some(attack));
+    assert!((length - 7.967).abs() < 0.001);
+}
+
 /// Dragon Overwhelm's entry ends at 2.667 s. Three more event 7s in the track belong beyond
 /// the sweep of this clip. Registering those marks in Bevy would extend the play to 4.17 s.
 #[test]

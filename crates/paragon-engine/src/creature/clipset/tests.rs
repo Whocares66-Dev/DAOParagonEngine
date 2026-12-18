@@ -1087,19 +1087,17 @@ struct DoneFrames {
     heard: Option<u32>,
 }
 
-/// While the world's pass runs in `Update` and the clips in `PostUpdate`, a one-shot's Done shall be applied to the
-/// world in the `PostUpdate` of the frame after the one in which Bevy's player finished its clip (the set reads
-/// `is_finished` before the players advance), and the world's pass shall first hear it in the frame after that.
-/// Today's route, pinned for the decision on Done's: core's `clip_end` has the exe raise Done with the clip's marks
-/// (#532), a frame earlier.
+/// A finishing one-shot must deactivate its owner before the next world's pass.
 #[test]
-fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
+fn a_one_shots_done_reaches_the_next_world_pass() {
+    use crate::scripting::world_pass::ClientPass;
     use bevy::animation::AnimationPlugin;
     use bevy::time::TimeUpdateStrategy;
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
-        .init_resource::<DoneFrames>();
+        .init_resource::<DoneFrames>()
+        .add_plugins(crate::creature::clip_events::ClipEventsPlugin);
     // A creature whose deactivation waits on its clip's end (`OnAnimEventAnimationDone` 0x00696C50 carries it out).
     let mut script = paragon_core::world::World::default();
     let module = script.module();
@@ -1127,6 +1125,7 @@ fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
     let done = move |world: &paragon_core::world::World| world.activity(object).is_some_and(|o| !o.deactivating);
     app.add_systems(First, |mut frames: ResMut<DoneFrames>| frames.now += 1)
         .add_systems(Update, move |world: &mut World| {
+            world.run_schedule(ClientPass);
             let heard = done(rules::rules(world));
             let mut frames = world.resource_mut::<DoneFrames>();
             if frames.heard.is_none() && heard {
@@ -1151,12 +1150,8 @@ fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
     }
     let frames = app.world().resource::<DoneFrames>();
     let ended = frames.ended.expect("the one-shot ended");
-    assert_eq!(frames.applied, Some(ended + 1), "applied in the next frame's animation");
-    assert_eq!(
-        frames.heard,
-        Some(ended + 2),
-        "heard by the world's pass a frame after that"
-    );
+    assert_eq!(frames.applied, Some(ended + 1));
+    assert_eq!(frames.heard, Some(ended + 1));
 }
 
 #[test]
@@ -1290,7 +1285,7 @@ fn replacing_a_paused_main_clip_releases_and_expires_it() {
 fn clip_sites_done_to_pause_runs_the_creature_play() {
     use paragon_core::world::state::object::ObjectType;
     let mut app = App::new();
-    app.init_resource::<Time>().add_systems(Update, advance);
+    app.init_resource::<Time>().add_systems(Update, finish_world_clips);
     let mut script = paragon_core::world::World::default();
     let owner = script.add(ObjectType::Creature, "a", "", script.module(), CoreVec3::ZERO);
     let partner = script.add(ObjectType::Creature, "b", "", script.module(), CoreVec3::Y);
