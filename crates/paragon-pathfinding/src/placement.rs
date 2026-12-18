@@ -201,7 +201,7 @@ impl WalkGrid {
     /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene, see [`GridAlone`].
     pub fn is_location_safe_in<P: Probe>(&self, scene: Option<&dyn Scene<P>>, at: Vec3, probe: &P) -> bool {
         // IsFree at the half radius, then the one ray.
-        let free = self.is_free_with(at.xy(), probe.half() * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
+        let free = self.is_free(at.xy(), probe.half()); // 0x0073DE94 -> 0x00A62A90
         free && scene.unwrap_or(&GridAlone).location_ray_clear(probe, at)
     }
 
@@ -306,6 +306,22 @@ impl WalkGrid {
         safe: &dyn Fn(Vec2) -> bool,
         line: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
+        self.fan_search_map(start, dir, reach, m.stamp_radius(), rng, |p| {
+            (safe(p) && line(p)).then_some(p)
+        })
+    }
+
+    /// Visit free candidates in fan order, keeping the first accepted result and any height
+    /// determined while testing its segment.
+    pub(super) fn fan_search_map<T>(
+        &self,
+        start: Vec2,
+        dir: Vec2,
+        reach: f32,
+        radius: f32,
+        rng: &mut Randoms,
+        accept: impl Fn(Vec2) -> Option<T>,
+    ) -> Option<T> {
         // The direction's x and y made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073DFF0): (1, 0) for one of
         // squared length 1e-6 or less.
         let dir = dir.normalized();
@@ -330,8 +346,10 @@ impl WalkGrid {
                     }
                     let radians = degrees_to_radians(degrees as f32);
                     let p = start + dir.extend(0.0).rotate_about_axis(Vec3::Z, radians).xy() * d;
-                    if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
-                        return Some(p);
+                    if self.is_free(p, radius)
+                        && let Some(found) = accept(p)
+                    {
+                        return Some(found);
                     }
                 }
                 a += inc;

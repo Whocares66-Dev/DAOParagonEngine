@@ -225,6 +225,49 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
     assert_eq!(walled.cell_of(route.points.last().unwrap().xy()), (1, 1));
 }
 
+/// FanSearch (0x0073DF70) certifies a candidate at grid height, then asks GroundHeight
+/// (0x00685430) for the new first waypoint. It does not teleport the creature.
+#[test]
+fn a_fan_repair_starts_the_path_on_the_candidates_ground() {
+    let g = grid();
+    let (blocked, goal) = (centre(&g, 2, 2), centre(&g, 8, 1));
+    let ground = Ground::flat(0.125);
+    let mut search = None;
+    let request = request_once(&g, &mut search, blocked, goal, Some(&ground));
+    let path = search.expect("a path request");
+    assert!(path.starts_away_from_mover());
+    assert_eq!(request.moved_start, None);
+    assert_eq!(path.start().z, ground.ground);
+    let Answer::Path { points, .. } = request.answer else {
+        panic!("the fan found a walkable start");
+    };
+    assert_eq!(points[0], path.start());
+}
+
+/// A host with a larger clearance probe must still have its footprint checked after
+/// the fan has found a candidate free for the mover.
+#[test]
+fn a_fan_repair_respects_a_larger_probe() {
+    let g = grid();
+    let (blocked, goal) = (centre(&g, 2, 2), centre(&g, 8, 1));
+    let ground = Ground::flat(0.0);
+    let larger = 1.25;
+    let repair = |probe| {
+        let mut search = None;
+        PathAsk {
+            scene: Some(&ground),
+            probe,
+            ..PathAsk::plain(blocked, goal)
+        }
+        .on(&g, &mut search, &mut Randoms::default());
+        let path = search.unwrap();
+        assert!(path.starts_away_from_mover());
+        path.start().xy()
+    };
+    assert!(!g.is_free(repair(None), larger));
+    assert!(g.is_free(repair(Some(&larger)), larger));
+}
+
 /// If a request's start is not free, then the path request shall start the path at a fan-search spot within 5 m, else
 /// move the creature to the nearest free spot within 5 m, else keep the start. [RequestPath 0x0073EA80: 0x0073ECF5,
 /// 0x0073ED20, SetPosition 0x0073ED32; FanSearch 0x0073DF70; NearestFree 0x0073E7F0]
@@ -576,6 +619,45 @@ fn request_path_keeps_endpoint_heights_for_direct() {
     };
     assert!(!asks_pathfinder(a.z));
     assert!(asks_pathfinder(a.z + 3.0 * g.cell));
+}
+
+/// StepPath (0x00A467A0) changes the mover radius but passes the same 3D ends to Step
+/// (0x00A4E1B0). The climb reaches a counter one cell beyond the goal even for the narrower
+/// retry. RunLeg (0x00A4D1F0) keeps the start slightly above the grid and the exact goal.
+#[test]
+fn a_climb_still_reaches_the_counter_when_the_pathfinder_retries_at_stamp_radius() {
+    let mut g = open();
+    g.height_unit = 0.0625;
+    set_height(&mut g, (4, 3), 8);
+    set_height(&mut g, (4, 4), 16);
+    g.add_counter(4, 5);
+    let start = centre(&g, 4, 2).extend(0.0625);
+    let goal = g.centre(4, 4);
+    for size in [0.5, 0.6] {
+        let m = Mover {
+            size,
+            ..Mover::default()
+        };
+        assert!(g.direct(start.xy(), goal.xy(), m));
+        assert!(!g.straight_walk(start, goal, m.stamp_radius(), m.class, false, false));
+        let request = g.request::<f32>(
+            &mut None,
+            start,
+            goal,
+            m,
+            Some(0),
+            &|_| false,
+            None,
+            None,
+            &mut Randoms::default(),
+        );
+        let Answer::Path { points, done } = request.answer else {
+            panic!("the climb has a fine path");
+        };
+        assert!(!done, "size {size} should start a fine leg");
+        assert_eq!(points.first(), Some(&start));
+        assert_eq!(points.last(), Some(&goal));
+    }
 }
 
 /// CCArea::RequestPath 0x0073EA80 appends the goal written by NearestFree 0x0073E7F0, including ground z.

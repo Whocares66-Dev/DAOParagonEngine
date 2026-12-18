@@ -2,7 +2,7 @@ use super::planning::SUPER_MIDPOINT_OVER;
 use crate::grid::WalkGrid;
 use crate::path_search::Mover;
 use crate::path_search::corner_is_obtuse;
-use paragon_math::math::Vec2;
+use paragon_math::math::{Vec2, Vec3};
 
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
 /// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has more than `SUPER_MIDPOINT_OVER`
@@ -38,8 +38,6 @@ pub(crate) enum Slice {
 pub(crate) struct Driver {
     start: (i32, i32),
     goal: (i32, i32),
-    /// The exact ends, which the path starts and (reached) ends with.
-    ends: Option<(Vec2, Vec2)>,
     /// P+0x24: the calls so far, counted first thing on each (0x00A4E1C9).
     calls: usize,
     /// P+0: the setup's active byte, set by the first level's plan (0x00A4DD2F) or by one region for both ends (7,
@@ -70,11 +68,10 @@ impl Driver {
         self.start
     }
 
-    pub(crate) fn new(start: (i32, i32), goal: (i32, i32), ends: Option<(Vec2, Vec2)>, m: Mover, smooth: bool) -> Self {
+    pub(crate) fn new(start: (i32, i32), goal: (i32, i32), m: Mover, smooth: bool) -> Self {
         Self {
             start,
             goal,
-            ends,
             calls: 0,
             active: false,
             supers: Vec::new(),
@@ -100,10 +97,10 @@ impl Driver {
     /// - While the active byte is clear the ends' straight walk comes first (0x00A4E21A, flags 0 and 0,
     ///   [`WalkGrid::straight_walk`] with the size `Pathfinding::World::StepPath` 0x00A467A0 leaves, the mover's stamp
     ///   radius): passing, the path is cleared and made the two ends and the call answers 1 ([`Slice::Straight`]).
-    ///   RequestPath has asked the same ends before the driver with the mover's personal space ([`WalkGrid::direct`]);
-    ///   this one judges wideness by the stamp radius, so a mover wide to the first and narrow to the second walks
-    ///   straight from here. The second test of the active byte (0x00A4E27E) repeats the first, nothing
-    ///   between them writing the byte.
+    ///   RequestPath supplies its exact 3D `ends` after a straight walk at personal space failed. The size
+    ///   affects only the wide test (0x00A4BC2D), so repeat the walk only if the radius changes that result.
+    ///   Cell-only searches have no exact ends and go straight to setup. The second check of the active
+    ///   byte (0x00A4E27E) repeats the first because the straight walk leaves it unchanged.
     /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so
     ///   does a call of a done path with no pass to make.
@@ -128,7 +125,14 @@ impl Driver {
     /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the
     /// call first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows,
     /// whose done path ends by [`crate::walksmooth::Smoother::is_settled_unfollowed`].
-    pub(crate) fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
+    pub(crate) fn step(
+        &mut self,
+        grid: &WalkGrid,
+        m: Mover,
+        ends: Option<(Vec3, Vec3)>,
+        follower: Option<usize>,
+        far: bool,
+    ) -> Slice {
         self.calls += 1;
         if let Some(next) = follower {
             self.smoother.follow(next);
@@ -145,15 +149,10 @@ impl Driver {
             }
         }
         if !self.active {
-            if let Some((start, goal)) = self.ends
-                && grid.straight_walk(
-                    start.extend(0.0),
-                    goal.extend(0.0),
-                    m.stamp_radius(),
-                    m.class,
-                    false,
-                    false,
-                )
+            let radius = m.stamp_radius();
+            if let Some((start, goal)) = ends
+                && (m.size > grid.cell) != (radius > grid.cell)
+                && grid.straight_walk(start, goal, radius, m.class, false, false)
             {
                 return Slice::Straight;
             }
@@ -203,7 +202,7 @@ impl Driver {
         if !self.smoother.step(grid, self.calls, self.done.is_some(), far) {
             return Slice::Partial;
         }
-        self.leg(grid, m, far)
+        self.leg(grid, m, ends, far)
     }
 
     /// What `Pathfinding::Pathfinder::Setup` (0x00A4D8E0) leaves for the legs once it has a route (the 4 at 0x00A4DD22)
@@ -212,10 +211,9 @@ impl Driver {
     /// 0), and the active byte set. A re-setup with its super route kept (the call after a 6) so starts the legs over.
     ///
     /// Setup writes no +0x28: `at` is set here because the leg reads its start from it, where RunLeg reads the walk's
-    /// start at index 0. The exact ends Setup stores (+0x50, +0x60, at 0x00A4DA77 and 0x00A4DD35) are the driver's own
-    /// from [`Driver::new`], and the wide byte it copies into the first level's environment (0x00A4D950) is
-    /// [`WalkGrid::first_setup`]'s `wide`. A grid with no map abstraction answers 5 in the exe (0x00A4D933); here it is
-    /// Paragon's fixture for one fine search over the whole grid ([`Driver::step`]).
+    /// start at index 0. The exact ends Setup stores (+0x50, +0x60, at 0x00A4DA77 and 0x00A4DD35) stay in
+    /// [`crate::request_path::PathSearch`]. The wide byte copied into the first level's environment (0x00A4D950)
+    /// is [`WalkGrid::first_setup`]'s `wide`. A grid with no map abstraction answers 5 (0x00A4D933).
     fn setup(&mut self, nodes: Vec<(u32, u8)>) {
         self.nodes = nodes;
         self.index = 0;
@@ -224,8 +222,7 @@ impl Driver {
     }
 
     /// A leg (0x00A4D1F0): see [`Driver::step`].
-    fn leg(&mut self, grid: &WalkGrid, m: Mover, far: bool) -> Slice {
-        let on_ground = |p: Vec2| p.extend(grid.cell_height(p));
+    fn leg(&mut self, grid: &WalkGrid, m: Mover, ends: Option<(Vec3, Vec3)>, far: bool) -> Slice {
         // The leg's end: the next node whose entrance cell is walkable, else the goal.
         let n = self.nodes.len();
         self.index += 1;
@@ -307,12 +304,10 @@ impl Driver {
         // The exact start leads the first leg's points (0x00A4D764, the path empty), the exact goal follows the last
         // leg once smoothed (0x00A4D86C, only where the leg reached it). An ending short of the goal adds no point: the
         // path ends with the last cell AppendCellPath appended, the end cell (V[0]) never among them.
-        let first_point = was_first.then(|| {
-            self.ends
-                .map_or_else(|| grid.centre(self.start.0, self.start.1), |e| on_ground(e.0))
-        });
-        let (goal_point, trailing_cell_goal) = match self.ends {
-            Some(e) if ending == Some(true) => (Some(on_ground(e.1)), None),
+        let first_point =
+            was_first.then(|| ends.map_or_else(|| grid.centre(self.start.0, self.start.1), |(start, _)| start));
+        let (goal_point, trailing_cell_goal) = match ends {
+            Some((_, goal)) if ending == Some(true) => (Some(goal), None),
             // A search with no exact ends (the tests' cell searches): the goal cell's middle, smoothed with the leg.
             None if ending == Some(true) => (None, Some(grid.centre(end.0, end.1))),
             _ => (None, None),
@@ -332,9 +327,9 @@ impl WalkGrid {
     #[cfg(test)]
     pub(crate) fn planned_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Vec<(u32, u8)> {
         let m = Mover::default();
-        let mut driver = Driver::new(start, goal, None, m, true);
+        let mut driver = Driver::new(start, goal, m, true);
         for _ in 0..2 {
-            assert_eq!(driver.step(self, m, None, false), Slice::Searching);
+            assert_eq!(driver.step(self, m, None, None, false), Slice::Searching);
             if driver.active {
                 return driver.nodes;
             }
@@ -347,10 +342,10 @@ impl WalkGrid {
     /// section 2).
     #[cfg(test)]
     pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
-        let mut driver = Driver::new(start, goal, None, m, true);
+        let mut driver = Driver::new(start, goal, m, true);
         let mut first_leg = 0;
         loop {
-            let slice = driver.step(self, m, None, false);
+            let slice = driver.step(self, m, None, None, false);
             if first_leg == 0 && slice != Slice::Searching {
                 first_leg = driver.calls;
             }
@@ -358,7 +353,7 @@ impl WalkGrid {
                 Slice::NoPath => return None,
                 Slice::Barred(cell) => (driver.cells, false, Some(cell)),
                 Slice::Done { complete } => (driver.cells, complete, None),
-                // A cell search has no exact ends to walk straight between ([`Driver::new`] with none).
+                // A cell search has no exact ends to walk straight between ([`Driver::step`] with none).
                 Slice::Straight => (vec![start, goal], true, None),
                 Slice::Searching | Slice::Partial => continue,
             };

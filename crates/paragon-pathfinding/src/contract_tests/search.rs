@@ -309,6 +309,7 @@ fn geometry_proof_no_abstraction_cannot_start_a_fine_detour() {
     let mover = Mover::default();
     let ends = (centre(&g, 4, 2), centre(&g, 4, 7));
     assert!(!g.direct(ends.0, ends.1, mover));
-    let mut driver = Driver::new((4, 2), (4, 7), Some(ends), mover, true);
-    assert_eq!(driver.step(&g, mover, Some(0), false), Slice::NoPath);
+    let mut driver = Driver::new((4, 2), (4, 7), mover, true);
+    let ends = (ends.0.extend(0.0), ends.1.extend(0.0));
+    assert_eq!(driver.step(&g, mover, Some(ends), Some(0), false), Slice::NoPath);
 }
