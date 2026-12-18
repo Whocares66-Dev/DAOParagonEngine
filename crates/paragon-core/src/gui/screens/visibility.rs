@@ -32,14 +32,12 @@ pub fn is_hud_movie(movie: &str) -> bool {
     movie_of_any(&scenes::HUD, movie)
 }
 
-/// Whether a movie's scene is hidden and kept rather than closed when it goes down (`HideScene` 0x006066F0, the scene's
-/// hide-keep 0x00A55990): the HUD's seven (`HideHud` 0x00606D50; `CloseHud` 0x00606CF0 closes them instead,
-/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which are up
-/// the whole run (shown by `CClientExoApp::Initialize` 0x005DB7F0 at 0x005DC150, closed only by `ShutdownGame`
-/// 0x005D7180). Not the conversation's: its show closes the old movie first (`GUIConversation::OnShow` 0x00733840 calls
-/// `GUISystem::CloseScreen("conversation")`), so each show is a fresh movie.
+/// `HideHud` (0x00606D50) keeps the HUD movies unless the mode calls `CloseHud`
+/// ([`crate::gui::views::hud_closed_on_mode`]). Tooltips stay up until shutdown.
+/// `GameModeDialog::Leave` (0x006911C4) closes both Slideshow and Conversation.
+/// Slideshow's FinishScene removes its input listeners and pops ConversationContext.
 pub fn hidden_not_closed(movie: &str) -> bool {
-    is_hud_movie(movie) || movie_of_any(&[scenes::SLIDESHOW, scenes::TOOLTIPS], movie)
+    is_hud_movie(movie) || movie_of_any(&[scenes::TOOLTIPS], movie)
 }
 
 /// Whether the movie is one of these scenes'.
