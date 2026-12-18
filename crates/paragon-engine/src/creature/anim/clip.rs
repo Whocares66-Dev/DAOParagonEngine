@@ -8,15 +8,42 @@ use paragon_assets::Clip;
 /// `Vec3::ZERO`/`Quat::IDENTITY`), while negligible (< 0.001%) wherever a normal clip is active.
 pub const REST_BASELINE_WEIGHT: f32 = 1e-5;
 
-/// Looks up a bone's rest translation by node name (case-insensitively, as `rest` is keyed in lower case).
+/// The skeleton's canonical bone name and rest translation.
+fn rest_entry<'a>(rest: &'a HashMap<String, Vec3>, node: &str) -> Option<(&'a str, Vec3)> {
+    let (name, &v) = if node.bytes().any(|b| b.is_ascii_uppercase()) {
+        rest.get_key_value(&node.to_ascii_lowercase())?
+    } else {
+        rest.get_key_value(node)?
+    };
+    Some((name, v))
+}
+
 pub(super) fn rest_for(rest: &HashMap<String, Vec3>, node: &str) -> Vec3 {
-    if let Some(&v) = rest.get(node) {
-        return v;
-    }
-    if node.bytes().any(|b| b.is_ascii_uppercase()) {
-        return rest.get(&node.to_ascii_lowercase()).copied().unwrap_or(Vec3::ZERO);
-    }
-    Vec3::ZERO
+    rest_entry(rest, node).map_or(Vec3::ZERO, |(_, v)| v)
+}
+
+/// BlendTreeVector3 (0x00544140) gives a normal clip's missing translation its zero delta.
+/// Bevy normalizes each property separately, so even a nearly faded clip would otherwise
+/// supply the entire translation. Only fill bones this clip turns on the figure's skeleton.
+pub(super) fn default_translations<'a>(
+    clip: &'a Clip,
+    rest: &'a HashMap<String, Vec3>,
+) -> impl Iterator<Item = (&'a str, Vec3)> {
+    let channels = if clip.additive || clip.is_override || rest.is_empty() {
+        &[][..]
+    } else {
+        clip.channels.as_slice()
+    };
+    let translated: HashSet<_> = channels
+        .iter()
+        .filter(|c| !c.keys.is_empty() && c.what == "translation")
+        .filter_map(|c| rest_entry(rest, &c.node).map(|(name, _)| name))
+        .collect();
+    channels
+        .iter()
+        .filter(|c| c.is_rotation && !c.keys.is_empty())
+        .filter_map(move |c| rest_entry(rest, &c.node))
+        .filter(move |(name, _)| !translated.contains(*name))
 }
 
 /// A clip's node's target, the same for the clip's channel and the model's node of that name.
@@ -40,7 +67,7 @@ pub fn target_of(node: &str) -> AnimationTargetId {
 /// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case), on
 /// an object with no animation scale: a placeable's, a room's.
 pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
-    bevy_clip_scaled(clip, rest, Vec3::ONE)
+    authored_clip(clip, rest, Vec3::ONE)
 }
 
 /// A game clip as a Bevy one for a figure whose nodes rest at `rest` and whose animation scale is `scale` (apr_base's
@@ -50,6 +77,20 @@ pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
 /// vector `CollectActiveClips` 0x008149D0 gave the clip). The exe scales each sample as it is blended; a key scaled and
 /// then blended straight between its neighbours is the same value. Rotations are not scaled.
 pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> AnimationClip {
+    let mut out = authored_clip(clip, rest, scale);
+    for (node, value) in default_translations(clip, rest) {
+        out.add_curve_to_target(
+            target_of(node),
+            AnimatableCurve::new(
+                animated_field!(Transform::translation),
+                ConstantCurve::new(Interval::EVERYWHERE, value),
+            ),
+        );
+    }
+    out
+}
+
+fn authored_clip(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> AnimationClip {
     let scale = Vec3::from_array(paragon_core::animation::character::clip_translation_scale(
         scale.to_array(),
         clip.ignore_scale,
