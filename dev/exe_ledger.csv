@@ -1955,8 +1955,8 @@ Conversation,0x006ff8e0,15900,CAmbientDialogManager::Clear,ported,crates/paragon
 Conversation,0x006ff9e0,15901,CAmbientDialogManager::StartAmbient,ported,crates/paragon-core/src/conversation/ambient.rs,yes,
 Conversation,0x006ffaa0,15902,CAmbientDialogManager::RequestLine,ported,crates/paragon-core/src/conversation/ambient.rs,yes,
 Conversation,0x007ccd70,20624,EC::Cutscene::Actor::ClipRecord::ClipRecord,not-needed,,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
-Conversation,0x007ccdf0,20625,Bezier::SolveParameter,ported,crates/paragon-assets/src/game_types/assets.rs,yes,
-Conversation,0x007ccef0,20626,Bezier::ValueAt,ported,crates/paragon-assets/src/game_types/assets.rs,yes,
+Conversation,0x007ccdf0,20625,Bezier::SolveParameter,ported,crates/paragon-core/src/conversation/cutscene/curve.rs,yes,
+Conversation,0x007ccef0,20626,Bezier::ValueAt,ported,crates/paragon-core/src/conversation/cutscene/curve.rs,yes,
 Conversation,0x007ccf90,20627,Bezier::DerivativeAt,ported,crates/paragon-core/src/conversation/cutscene/curve.rs,yes,
 Conversation,0x007cd010,20628,CutscenePlayer::SetBlockingLoad,ported,crates/paragon-engine/src/conversation/cutscene/binding/bind.rs,yes,CutscenePlayer::SetBlockingLoad: sets bit 0 of the player's flags; nothing in Paragon keeps that bit. Core's port had no caller outside its tests and went in the deletion pass (#350).
 Conversation,0x007cd030,20629,CutscenePlayer::SetStageAtCurrentLocation,cited,crates/paragon-engine/src/conversation/cutscene/stage.rs,yes,
@@ -2063,7 +2063,7 @@ Conversation,0x007d1e10,20792,Stage::GetPlaceDefaultCamera,ported,crates/paragon
 Conversation,0x007d1ea0,20793,Stage::GetCameraPose,replaced,crates/paragon-core/src/conversation/cutscene/actions/camera.rs,yes,"reads a stage camera by tag (position, orientation, fov default 0, look type, tags): DAOLib's Stage reader"
 Conversation,0x007d2170,20794,Stage::GetBounds,ported,crates/paragon-core/src/conversation/cutscene/actor_list.rs,yes,
 Conversation,0x007d2350,20795,EC::Cutscene::Curve::Curve,not-needed,crates/paragon-formats/src/cutscene.rs,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
-Conversation,0x007d2440,20796,EC::Cutscene::Curve::ValueAt,ported,crates/paragon-engine/src/conversation/cutscene/playing/sampling.rs,yes,
+Conversation,0x007d2440,20796,EC::Cutscene::Curve::ValueAt,ported,crates/paragon-core/src/conversation/cutscene/curve.rs,yes,
 Conversation,0x007d2760,20797,EC::Cutscene::Curve::SlopeAt,ported,crates/paragon-core/src/conversation/cutscene/curve.rs,yes,
 Conversation,0x007d2aa0,20798,CutscenePlayer::SetStageByTag,ported,crates/paragon-core/src/game_modes/staging.rs,yes,
 Conversation,0x007d2ca0,20799,CutscenePlayer::GetStageBounds,ported,crates/paragon-core/src/conversation/keep_out.rs,yes,

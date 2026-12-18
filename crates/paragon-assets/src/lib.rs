@@ -17,7 +17,7 @@ pub use sound::{AreaSound, MusicRegion};
 mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod gad;
-pub use gad::Gad;
+pub use gad::{Gad, sample_rotation_keys, sample_vector_keys};
 pub use player_profile::{Profile, ProfileAchievement};
 mod frame_effect;
 pub use frame_effect::{

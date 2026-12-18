@@ -321,10 +321,22 @@ fn is_finished_0x007cd290_waits_on_the_voice_only_for_a_play_until_vo_cut() {
 #[test]
 fn an_animation_is_weighed_by_its_curve_and_capped_before_its_length() {
     let none = (0.0, &[][..]);
-    assert_eq!(animation_weight(1.0, 3.0, 2.0, 0.5, none, 50.0, 2.0), Some((0.5, 2.5)));
-    assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 250.0, 1.0), Some((1.0, 0.0)));
-    assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 50.0, 3.0), None);
-    assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, none, 50.0, 0.5), None);
+    assert_eq!(
+        animation_weight(1.0, 3.0, 2.0, 0.5, none, || 50.0, 2.0),
+        Some((0.5, 2.5))
+    );
+    assert_eq!(
+        animation_weight(1.0, 3.0, 1.0, 0.0, none, || 250.0, 1.0),
+        Some((1.0, 0.0))
+    );
+    assert_eq!(
+        animation_weight(1.0, 3.0, 1.0, 0.0, none, || panic!("sampled at stop"), 3.0),
+        None
+    );
+    assert_eq!(
+        animation_weight(1.0, 3.0, 1.0, 0.0, none, || panic!("sampled before start"), 0.5),
+        None
+    );
 }
 
 /// `ActionPlayAnimation::Update` (0x007DB400, 0x007DB5AD-0x007DB642): an action linked to movement takes its clip
@@ -345,7 +357,7 @@ fn a_clip_linked_to_movement_0x007db400_takes_its_time_from_the_distance_keys() 
     let time = linked_clip_time(past, link, &KEYS, offset).unwrap();
     assert!((time - want).abs() < 1e-4, "{time} {want}");
     // Through the weight rule, the clock's time (speed times the capped time) gives way to it.
-    let (_, through) = animation_weight(1.0, 3.0, 9.0, offset, (link, &KEYS), 100.0, 1.0 + past).unwrap();
+    let (_, through) = animation_weight(1.0, 3.0, 9.0, offset, (link, &KEYS), || 100.0, 1.0 + past).unwrap();
     assert!((through - want).abs() < 1e-4, "{through}");
 }
 
@@ -377,7 +389,7 @@ fn a_clip_without_a_link_keeps_the_clocks_time_and_a_short_list_holds_its_last_k
     }
     assert_eq!(linked_clip_time(0.5, 1.0, &[], 0.0), None);
     assert_eq!(
-        animation_weight(1.0, 3.0, 2.0, 0.5, (0.0, &KEYS), 50.0, 2.0),
+        animation_weight(1.0, 3.0, 2.0, 0.5, (0.0, &KEYS), || 50.0, 2.0),
         Some((0.5, 2.5))
     );
     let late = linked_clip_time(1.0, 1.0, &KEYS, 0.0).unwrap();

@@ -18,11 +18,9 @@
 //!   from step to step (`Playing::step_to`, `step_times`, core's `cutscene::step::advance`): at each of those times its
 //!   live actions run by category, in file order within it (0x007DA1E0), so what a stopped action last set stays, and
 //!   one that adds to the place (AutoAdjustHeight) adds at each update.
-//! - A curve is sampled at the cut's own time (0x007D2440) by DAOLib's cutscene::ValueAt through the shim
-//!   (`paragon_assets::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first
-//!   and after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear, 2 step, 0 a
-//!   2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0). Paragon's own sampler gave the
-//!   same values over 2,605 curves of 40 cutscenes (323,733 samples, no difference) and was removed (#252).
+//! - Core's `cutscene::curve::value_at` (0x007D2440) samples the original vertices at the cut's time. An empty
+//!   curve returns its base. Values clamp to the endpoints and snap to vertices within 1e-4 seconds.
+//!   Segments use linear, step or cubic Bezier interpolation. Bezier values and slopes share the time solver.
 //! - A position track (17) puts its actor at S.p + R(S.q)(O.p + R(O.q) c), an orientation track
 //!   (18) turns it S.q O.q Rz(c0) Rx(c1) Ry(c2), in degrees; S the stage, O the actor's origin. A
 //!   script's cutscene has no stage (identity: the world's frame); a line's is the area's StageList

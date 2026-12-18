@@ -140,7 +140,7 @@ const CLIP_END_SLACK: f32 = 0.001;
 /// An animation action's weight and clip time at `t` (`AnimatedAction::Update` 0x007DB400), none where it does not
 /// cover it ([`crate::conversation::cutscene::actor::covers`]): the clip is played at its speed (+0x48) times the
 /// action's own time, capped at its length less [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0
-/// (`weight`, its value at `t`) over [`step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C,
+/// (`weight`, sampled only while covered) over [`step::WEIGHT_SCALE`]. An action linked to movement (`link`, its +0x6C,
 /// and `distances`, +0xC4/+0xC8) has its time from the distances instead ([`linked_clip_time`]).
 ///
 /// Not ported: the update's sweep of the clip's own `.evt` events for an actor whose model is its own (+0x154,
@@ -152,7 +152,7 @@ pub fn animation_weight(
     speed: f32,
     start_offset: f32,
     (link, distances): (f32, &[f32]),
-    weight: f32,
+    weight: impl FnOnce() -> f32,
     t: f32,
 ) -> Option<(f32, f32)> {
     if !crate::conversation::cutscene::actor::covers(start, stop, t) {
@@ -160,7 +160,7 @@ pub fn animation_weight(
     }
     let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
     let time = linked_clip_time(t - start, link, distances, start_offset).unwrap_or(speed * local + start_offset);
-    Some(((weight / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
+    Some(((weight() / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
 }
 
 /// Weight and clip time for a recorded non-overlay clip held on the actor's animation tree after
