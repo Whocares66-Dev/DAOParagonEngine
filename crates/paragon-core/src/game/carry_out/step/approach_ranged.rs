@@ -22,10 +22,12 @@ use crate::ai::in_way::Blocked;
 use crate::game::approach;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{SIGHT_FLAG, answer, approach_update, arrived, fail_walk};
+use crate::game::carry_out::step::move_to_location::{
+    SIGHT_FLAG, answer, approach_update, arrived, begin_walk, fail_walk,
+};
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walking, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walking};
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::melee_ring;
 use crate::game::commands::CommandData;
@@ -177,7 +179,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
 /// clamped (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature in
 /// range (`WithinBand` of the target's place, floats 0 and 1) and, with flag 7, seeing it (`Combat::LineOfSight`
 /// 0x0067C750) is done; one not yet asks its search for a goal float 1 from the target
-/// ([`crate::ai::move_update::plain_goal`], the move update from this run, [`step_search`]), its first call switching
+/// ([`crate::ai::move_update::plain_goal`], the move update from this run, [`begin_walk`]), its first call switching
 /// off the auto-cancel modes (`CheckModalAbilities(1, 0, 0)` at 0x007AA4AB); a walk away (float 4 set) searches for a route to the point
 /// [`crate::game::approach::away_goal::choose_away_goal`] finds (0x007A5450: a point float 4 from the target, else no
 /// path). A walk that sets off (not the in-range return at 0x007AA47B) first sets the weapon state of its int 2
@@ -203,8 +205,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     }
     host.set_weapon_state(cx.game.world, object, step.mode);
     step.seen = Some(there);
-    step.walk.searching = Some(Searching::new(Search::First, position, step.range));
-    let walked = step_search(cx, host, &mut step.walk, walking);
+    let walked = begin_walk(cx, host, &mut step.walk, walking, position, step.range);
     answer(cx, walked)
 }
 

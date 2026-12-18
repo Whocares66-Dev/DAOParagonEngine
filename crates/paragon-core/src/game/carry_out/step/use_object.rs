@@ -26,9 +26,9 @@ use crate::game::approach;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{self, approach_update, arrived, fail_walk};
+use crate::game::carry_out::step::move_to_location::{self, approach_update, arrived, begin_walk, fail_walk};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, approach_goal, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, approach_goal};
 use crate::game::combat::attack::line_of_sight;
 use crate::game::combat::attack::reach;
 use crate::game::combat::attack::swing;
@@ -207,7 +207,7 @@ fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut Appr
 /// weapon state set over the legs from int 2 (`SetWeaponState(creature, int 2, 1)`, 0x007AA75D..0x007AA76E), the
 /// countdown armed where float 5 is above 0 (0x007AA6A8), vector 3 the target's place (0x007AA6E6) and int 3 1500
 /// (0x007AA726), and the move update run (0x007AA7BA), whose search's first call switches off the auto-cancel modes
-/// (`CheckModalAbilities(1, 0, 0)` at 0x007AA786) and answers as a walk's ([`step_search`]).
+/// (`CheckModalAbilities(1, 0, 0)` at 0x007AA786) and answers as a walk's ([`begin_walk`]).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
     let object = cx.object;
     step.walk.begun = true;
@@ -247,8 +247,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     cx.start_approach_timer(step.timeout);
     step.seen = if creature { spot.xy() } else { there.xy() };
     step.renew_ms = approach::USE_SPOT_RENEW_MS;
-    step.walk.searching = Some(Searching::new(Search::First, spot, (0.0, 0.0)));
-    let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
+    let walked = begin_walk(cx, host, &mut step.walk, Walking::ToGoal, spot, (0.0, 0.0));
     step.spot = step.walk.goal.unwrap_or(spot);
     answer(cx, host, step, walked)
 }

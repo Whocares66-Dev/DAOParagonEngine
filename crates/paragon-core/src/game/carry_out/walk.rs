@@ -33,7 +33,6 @@ use crate::ai::pathfinding::request_path::Answer;
 use crate::ai::pathfinding::request_path::PathSearch;
 use crate::game::approach::{Band, fighting};
 use crate::game::combat::melee_ring::Stall;
-use crate::game::combat::modal;
 use crate::game::commands::{CommandData, FLAG_REGOAL, MOVE_TO_LOCATION};
 use crate::game::performing::{run_flag, runs};
 use crate::math::Vec3;
@@ -306,19 +305,6 @@ pub(super) fn step_search<N>(
     // A new search replaces the walk's path, and the growth of the last.
     walk.growing = None;
     let first = search.calls == 1;
-    // The first run of MoveToLocation (0x007A99B0 at 0x007A9B96), ApproachRanged (0x007AA200 at 0x007AA4AB) and
-    // ApproachMelee (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their
-    // `SetWeaponState`; a later run's search (a retarget, a re-goal, a re-path, a use spot asked again) switches off
-    // none.
-    if first && search.kind == Search::First {
-        modal::cancel_auto_modals(cx.game, object);
-        // First runs enter the search directly. MoveUpdate checks state 4 before
-        // even the first request (0x007A9190), leaving setup pending.
-        if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
-            walk.begun = false;
-            return Walked::GoingOn;
-        }
-    }
     let here = host.here();
     // SetApproachGoal (0x007A6CA0) selects vector 1 before the same path request for either kind of goal.
     // A retarget or a re-path already has its goal, and an in-progress search keeps the point it chose.
@@ -413,9 +399,6 @@ pub(super) fn step_search<N>(
         || (search.kind == Search::Retarget && walk.band.is_none());
     if starts {
         walk.band = Some(Band::ranged(goal.xy(), most, least));
-        if points.len() < 2 && walk.growing.is_none() && walk.ends_in_band(cx, host, here) {
-            return Walked::Arrived;
-        }
     }
     walk.moving = true;
     // A search can stop short or still be growing with only the start point. Keep it active
