@@ -2,7 +2,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::look_at::{
-    AttackSlot, ModelPose, attack_slot_from_target, eyes_from_model, get_model_placement,
+    AttackSlot, EYE_HOOKS, ModelPose, attack_slot_from_target, eyes_from_model, get_model_placement,
     model_level_at_most_2_or_null, object_eye_placement,
 };
 use paragon_core::animation::looking::{Heard, Look, LookAtWrites, Track, hear_look_at, update_look_at_frame};
@@ -27,10 +27,6 @@ use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::{Naming, named_in};
 use crate::vector::ToCore;
-
-/// Where a cut's head tracking looks on an actor that is no creature of the script world (no model's eyes to find):
-/// above its place.
-const NO_MODEL_EYES: f32 = 1.6;
 
 /// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
 pub(crate) fn update_look_at(
@@ -65,17 +61,23 @@ pub(crate) fn update_look_at(
                 let object = f.creatures.get(t).ok().and_then(|(n, _, _)| named_in(&f.ids, n));
                 let entity = object.and_then(|id| objects.table.entity(id));
                 let position = at.translation.core();
-                let Some((owner, model)) = entity
-                    .filter(|&e| objects.objects.contains(e))
-                    .and_then(|e| objects.models.get(e).ok().map(|m| (e, m)))
-                else {
-                    return Some(position + paragon_core::math::Vec3::Z * NO_MODEL_EYES);
-                };
-                // Only the position from GetModelPlacement is read for the target.
-                if !objects.creatures.contains(owner) {
-                    return Some(position);
+                if let Some(model) = entity.and_then(|e| objects.models.get(e).ok()) {
+                    return Some(eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None));
                 }
-                Some(eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None))
+                // GetModelPlacement (0x007D07A0) also targets cut-only props. Their hooks have
+                // no script ModelState. A marker without a hook gives its own position.
+                let hook = EYE_HOOKS.into_iter().find_map(|id| {
+                    f.children.iter_descendants(t).find_map(|node| {
+                        let (hook, global) = f.hooks.get(node).ok()?;
+                        (i32::from(hook.0) == id).then_some(global.translation())
+                    })
+                });
+                Some(hook.map_or(position, |point| {
+                    f.level
+                        .single()
+                        .map_or(point, |root| root.affine().inverse().transform_point3(point))
+                        .core()
+                }))
             });
             (
                 entity,
@@ -297,4 +299,14 @@ pub(crate) struct LookFrame<'w, 's> {
     rows: crate::creature::clipset::Rows<'w, 's>,
     controlled: Query<'w, 's, Option<&'static Draws>, With<crate::movement::follow::Controlled>>,
     places: Query<'w, 's, &'static Transform, Without<LookAt>>,
+    children: Query<'w, 's, &'static Children>,
+    hooks: Query<
+        'w,
+        's,
+        (
+            &'static crate::creature::model_parts::CrustHook,
+            &'static GlobalTransform,
+        ),
+    >,
+    level: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
 }
