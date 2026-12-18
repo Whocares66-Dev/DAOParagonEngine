@@ -245,6 +245,8 @@ const MINIMAP_INSIDE: i32 = 0x10;
 ///
 /// `camera` is the explore camera's pivot and the way it looks (`GameModeExplore::s_cameraPivotPosition`,
 /// `s_cameraOrientationY`).
+/// `shown` starts empty each frame. Only the listed creatures copy their icon positions from the world, once across
+/// both scenes.
 pub fn update_shared_map_creatures(
     w: &World,
     map: &AreaMap,
@@ -279,7 +281,9 @@ pub fn update_shared_map_creatures(
             continue;
         }
         let at = update_map_icon_position(
-            shown.entry(id).or_default(),
+            shown
+                .entry(id)
+                .or_insert_with(|| w.map_icon(id).and_then(|icon| icon.0)),
             (here.position.x, here.position.y),
             dt,
             w.paused(),

@@ -160,14 +160,6 @@ impl TagIndex {
         Some(list[index])
     }
 
-    /// Every object registered under exactly `tag`, latest first.
-    fn all(&self, tag: &str) -> Vec<u32> {
-        let key = TagKey::from_str(tag);
-        self.by_tag
-            .get(key.as_slice())
-            .map_or_else(Vec::new, |list| list.iter().rev().copied().collect())
-    }
-
     /// An object given another id (a load's rekey): its entry follows.
     pub(crate) fn rekey(&mut self, old: u32, new: u32) {
         if old == new {
@@ -220,7 +212,19 @@ impl World {
 
     /// Every object [`World::by_tag`] finds with a tag, in its order.
     pub fn tagged(&self, tag: &str) -> Vec<u32> {
-        self.tag_index().all(tag)
+        self.tagged_iter(tag).collect()
+    }
+
+    /// Borrow the matching tag bucket in GetObjectByTag order.
+    pub(crate) fn tagged_iter(&self, tag: &str) -> impl Iterator<Item = u32> + '_ {
+        let key = TagKey::from_str(tag);
+        self.tag_index()
+            .by_tag
+            .get(key.as_slice())
+            .into_iter()
+            .flatten()
+            .rev()
+            .copied()
     }
 
     /// `CCModule::GetObjectIdByTag` (0x005FF580): the `skip`th object (from 0) of type `kind` found by its tag without

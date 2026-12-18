@@ -82,11 +82,14 @@ impl Session {
             self.tree.responses_shown();
         }
         let pivot = w.place(w.hero()).map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
-        let mut icons = w.map_icons();
+        let mut icons = std::collections::HashMap::new();
         if let Some(built) = self.batches.update(FRAME, true, |step| {
             update_shared_map_creatures(w, &map(), (pivot, 0.0), step, 1.0, true, &mut icons)
         }) {
             self.tree.mapview.minimap_batch = built;
+            for (id, at) in icons {
+                w.map_icon_mut(id).unwrap().0 = at;
+            }
         }
         self.tree.file_lists();
     }
@@ -136,7 +139,8 @@ impl Session {
 #[test]
 fn a_load_after_a_load_shows_what_a_fresh_sessions_load_shows() {
     let mut played = Session::default();
-    let mut a = played.load(save("a", (120.0, 80.0)));
+    // Within the 10 m snap distance, a leaked icon from A would still be moving toward B after two frames.
+    let mut a = played.load(save("a", (296.0, 250.0)));
     let hero = a.hero();
     a.tell(ItemsReceived);
     a.tell(QuestBanner {
@@ -164,6 +168,7 @@ fn a_load_after_a_load_shows_what_a_fresh_sessions_load_shows() {
     played.tree.conversation = None;
     let b_at = (300.0, 250.0);
     let mut b = played.load(save("b", b_at));
+    assert_eq!(b.map_icon(b.hero()).unwrap().0, Some(b_at));
     assert_eq!(b.party(), a.party(), "B's party has the id of A's");
 
     let mut fresh = Session::default();

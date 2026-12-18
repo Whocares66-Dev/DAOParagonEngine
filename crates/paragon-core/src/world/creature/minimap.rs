@@ -18,15 +18,6 @@ impl crate::world::World {
     pub fn map_icon_mut(&mut self, id: u32) -> Option<&mut MapIcon> {
         self.part_mut(id)
     }
-
-    /// Every creature's map icon by its id, as the map's batch reads and moves them
-    /// ([`crate::gui::panels::map::update_shared_map_creatures`]).
-    pub fn map_icons(&self) -> std::collections::HashMap<u32, Option<(f32, f32)>> {
-        self.ids_holding::<MapIcon>()
-            .into_iter()
-            .filter_map(|id| self.map_icon(id).map(|icon| (id, icon.0)))
-            .collect()
-    }
 }
 
 /// `CCCreature::GetMinimapFlags` (0x006A4270), the word the map movies draw a creature's dot by: 1 the hostile byte

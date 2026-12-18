@@ -52,9 +52,12 @@ impl Functions<'_> {
             // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370
             // at 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0
             // answer against the area at 0x006019E0).
-            let mut ids = self.game.world.tagged(tag); // `FindTagIndex`, CALL 0x006018CE
-            ids.retain(|&id| self.game.world.place(id).is_some_and(|o| o.area == area));
-            objects_array(ids)
+            let world = &*self.game.world;
+            objects_array(
+                world
+                    .tagged_iter(tag)
+                    .filter(|&id| world.place(id).is_some_and(|o| o.area == area)),
+            )
         };
         m.push(objects);
         Ok(())

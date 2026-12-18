@@ -2,9 +2,13 @@ use super::{DestinationView, MapObject, NoteView};
 use crate::gui::panels::fog::Grid;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::objects::waypoint::MapNote;
+use crate::world::objects::waypoint::{MapNote, Waypoint};
+use crate::world::state::activity::Activity;
 use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::Objects;
+use crate::world::state::standing::Standing;
+use bevy_ecs::world::EntityRef;
 use std::collections::HashMap;
 
 /// `CCWayPoint::UpdateMapNoteList` (0x007C4370): whether a waypoint stands in the map note list
@@ -16,12 +20,16 @@ use std::collections::HashMap;
 /// waypoints, read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
     let area = crate::game::party::player::controlled_area(world);
-    map_note_in_area(world, waypoint, area).is_some()
+    world
+        .entity_of(waypoint)
+        .and_then(|id| world.ecs().get_entity(id).ok())
+        .and_then(|entity| map_note_in_area(entity, area))
+        .is_some()
 }
 
-fn map_note_in_area(w: &World, id: u32, area: u32) -> Option<(&MapNote, &Place)> {
-    let note = &w.waypoint(id)?.map_note;
-    let place = w.place(id)?;
+fn map_note_in_area(entity: EntityRef<'_>, area: u32) -> Option<(&MapNote, &Place)> {
+    let note = &entity.get::<Waypoint>()?.map_note;
+    let place = entity.get::<Place>()?;
     (note.has && note.enabled && place.area != OBJECT_INVALID && place.area == area).then_some((note, place))
 }
 
@@ -59,9 +67,7 @@ pub fn destination_tip(
 /// the player is the whole gate here).
 pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     // The hero is the player's creature: no such creature is no player.
-    world
-        .get(world.hero())
-        .filter(|h| h.kind == crate::world::state::object::ObjectType::Creature)?;
+    world.get(world.hero()).filter(|h| h.kind == ObjectType::Creature)?;
     Some(crate::game::party::player::controlled_area(world))
 }
 
@@ -89,11 +95,8 @@ pub fn rebuild_plot_destinations(
     for (tag, guids) in &w.plots().journal.destinations {
         let root = |guid: &str| w.plots().manager.root_plot(guid);
         let (tooltip, active) = destination_tip(guids, &w.plots().journal.active_quest, &root, text);
-        for id in w.tagged(tag) {
-            if w.place(id).is_some_and(|place| place.area == area)
-                && w.activity(id)
-                    .is_some_and(crate::world::state::activity::Activity::is_active)
-            {
+        for id in w.tagged_iter(tag) {
+            if w.place(id).is_some_and(|place| place.area == area) && w.activity(id).is_some_and(Activity::is_active) {
                 pins.push((id, tooltip.clone(), active));
             }
         }
@@ -129,66 +132,59 @@ pub fn pins(
     area: Option<u32>,
     (plot_assist, plot_assist_level): (bool, i32),
     shown: Option<&Grid>,
-    name: &mut dyn FnMut(&crate::world::state::object::Object) -> String,
+    name: &mut dyn FnMut(&Object) -> String,
     icon: &dyn Fn(i32) -> String,
     text: &dyn Fn(u32) -> String,
 ) -> (
     (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>),
     Option<HashMap<u32, bool>>,
 ) {
-    use crate::world::state::object::ObjectType;
     if area.is_none() {
         return ((Vec::new(), Vec::new(), Vec::new()), None);
     }
-    let (mut givers, mut destinations, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-    // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
-    let plot_area = plot_pin_area(w);
-    // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
-    let mut object = |id: u32| {
-        let (o, place) = (w.get(id)?, w.place(id)?);
-        Some((
-            id,
-            MapObject {
-                name: name(o),
-                x: place.position.x,
-                y: place.position.y,
-                visible: true,
-            },
-        ))
+    let (mut givers, mut destinations, mut waypoints) = (Vec::new(), Vec::new(), Vec::new());
+    let plot_area = plot_pin_area(w).filter(|_| plot_assist);
+    let controlled_area = crate::game::party::player::controlled_area(w);
+    let mut object = |o: &Object, place: &Place| MapObject {
+        name: name(o),
+        x: place.position.x,
+        y: place.position.y,
+        visible: true,
     };
-    let ids = || w.ecs().resource::<Objects>().iter().map(|(id, _)| id);
-    if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
-        for id in ids() {
-            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
-                continue;
-            };
-            if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
-                && place.area == plot_area
-                && w.activity(id)
-                    .is_some_and(crate::world::state::activity::Activity::is_active)
-                && w.standing(id).is_some_and(|s| s.map_marker.plot_giver)
-            {
-                givers.extend(object(id));
-            }
+    // Walk both lists in id order. Defer note icons and text until after the plot callbacks.
+    let ecs = w.ecs();
+    for (id, entity) in ecs.resource::<Objects>().iter() {
+        let Ok(entity) = ecs.get_entity(entity) else {
+            continue;
+        };
+        if let Some(area) = plot_area
+            && entity.get::<Standing>().is_some_and(|s| s.map_marker.plot_giver)
+            && let Some(o) = entity.get::<Object>()
+            && matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
+            && let Some(place) = entity.get::<Place>()
+            && place.area == area
+            && entity.get::<Activity>().is_some_and(Activity::is_active)
+        {
+            givers.push((id, object(o, place)));
+        }
+        if let Some((note, place)) = map_note_in_area(entity, controlled_area) {
+            waypoints.push((id, note, place));
         }
     }
     for (id, tooltip, active) in rebuild_plot_destinations(w, plot_assist, text) {
-        if let Some((id, object)) = object(id) {
+        if let (Some(o), Some(place)) = (w.get(id), w.place(id)) {
             destinations.push((
                 id,
                 DestinationView {
-                    object,
+                    object: object(o, place),
                     tooltip,
                     active,
                 },
             ));
         }
     }
-    let controlled_area = crate::game::party::player::controlled_area(w);
-    for id in ids() {
-        let Some((note, place)) = map_note_in_area(w, id, controlled_area) else {
-            continue;
-        };
+    let mut notes = Vec::with_capacity(waypoints.len());
+    for (id, note, place) in waypoints {
         let icon = icon(note.kind);
         let text = note.text.map_or_else(String::new, |t| text(t as u32));
         notes.push((

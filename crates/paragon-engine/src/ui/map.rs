@@ -408,11 +408,9 @@ pub fn map_view(
         if !minimap && !shown_now {
             continue;
         }
-        // The icons' places are the creatures' (`MapIcon`, +0xD10), the build's from the last build of the frame or
-        // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
-        let icons = &mut told.icons;
+        // Both scenes share this frame's icon positions until world_map_view writes them back.
         let Some(built) = batch.batches.update(dt, minimap, |step| {
-            let icons = icons.get_or_insert_with(|| world.map_icons());
+            let icons = told.icons.get_or_insert_default();
             update_shared_map_creatures(world, map, (pivot, look), step, scale, minimap, icons)
         }) else {
             continue;
@@ -811,6 +809,39 @@ mod tests {
         w.place_mut(hero).unwrap().position = CoreVec3::new(x, y, 0.0);
         paragon_core::game::party::selection::restore_selected(&mut w, hero, hero);
         w
+    }
+
+    #[test]
+    fn minimap_writeback_only_visits_listed_creatures_and_keeps_their_progress() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut w = world_with_hero_at("current", 4.0, 0.0);
+        let hero = w.hero();
+        w.map_icon_mut(hero).unwrap().0 = Some((0.0, 0.0));
+        let other = w.add(ObjectType::Area, "other", "other", w.module(), CoreVec3::ZERO);
+        let unseen = w.add(ObjectType::Creature, "npc", "npc", other, CoreVec3::ZERO);
+        w.map_icon_mut(unseen).unwrap().0 = Some((8.0, 9.0));
+
+        let mut world = World::new();
+        rules::rules_into(&mut world, w);
+        let tree = SharedTree::default();
+        tree.lock().front_end = 2;
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).unwrap();
+        world.insert_resource(Install(std::sync::Arc::new(install)));
+        world.insert_resource(tree.clone());
+        world.insert_resource(LevelName("current".into()));
+        world.init_resource::<Talks>();
+        world.init_resource::<crate::ui::portrait::Registered>();
+        let mut time = Time::<Real>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        world.insert_resource(time);
+
+        let icons = world.run_system_once(map_view).unwrap().icons.unwrap();
+        assert_eq!(tree.lock().mapview.minimap_batch.ids, [0, hero as i32]);
+        let (x, _) = icons[&hero].unwrap();
+        assert!(x > 0.0 && x < 4.0, "hero icon jumped to {x}");
+        assert!(!icons.contains_key(&unseen), "writeback: {icons:?}");
     }
 
     /// Reloading an earlier save in the same area and layout replaces the rules world (`RulesReplaced`);
