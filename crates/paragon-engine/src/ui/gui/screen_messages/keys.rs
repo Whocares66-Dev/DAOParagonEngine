@@ -1,5 +1,5 @@
+use crate::ui::gui::Messages;
 use crate::ui::gui::scene_host::QuickSaveKey;
-use crate::ui::gui::{Messages, SharedTree};
 use bevy::prelude::*;
 
 /// Dispatch the bindings in the order InputMapper::Dispatch (0x0087D690) delivered them.
@@ -7,33 +7,20 @@ use bevy::prelude::*;
 /// any key was handled. Escape can therefore mean a menu toggle, a pop, or neither.
 pub(in crate::ui::gui) fn screen_keys(
     mut keys: MessageReader<crate::input::KeyMessage>,
-    tree: Res<SharedTree>,
     messages: Res<Messages>,
     mut quicksave: ResMut<QuickSaveKey>,
     quickbar: Option<Res<crate::ui::hud::RealHud>>,
 ) {
     use crate::input::KeyMessage;
-    let tree = tree.lock();
-    // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's
-    // handler (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
-    if tree.front_end == 1 {
-        let mut out = messages.0.lock().unwrap();
-        for m in keys.read() {
-            if let KeyMessage::Other(text) = m
-                && text.split(' ').next() == Some("CharGenGoBackMessage")
-            {
-                out.push("GameModeCharGen.CharGenGoBack".into());
-            }
-        }
-        return;
-    }
-    if tree.front_end != 2 {
-        return;
-    }
     let mut out = messages.0.lock().unwrap();
     for m in keys.read() {
         match *m {
+            // Input::RegisterInputMessages allows this in GameModePregame too. The
+            // stack's PopGUIScreenMessage (0x0060F270) handles an empty stack.
             KeyMessage::PopGUIScreen => out.push("PopGUIScreenMessage".into()),
+            KeyMessage::Other(text) if text.split(' ').next() == Some("CharGenGoBackMessage") => {
+                out.push("GameModeCharGen.CharGenGoBack".into());
+            }
             KeyMessage::ToggleScreen(scene) => out.push(format!("ToggleFullScreenGUIMessage {scene}")),
             KeyMessage::CycleScreen(right) => out.push(
                 if right {
@@ -68,6 +55,7 @@ pub(in crate::ui::gui) fn screen_keys(
 mod tests {
     use super::*;
     use crate::input::KeyMessage;
+    use crate::ui::gui::SharedTree;
     use paragon_core::gui::full_screen::Screen;
     use paragon_core::input::bindings::{ActionKeys, Event as InputEvent, Mapper};
     use paragon_core::input::contexts::{ContextCommand, apply};
@@ -99,6 +87,33 @@ mod tests {
         }
         app.update();
         std::mem::take(&mut *app.world().resource::<Messages>().0.lock().unwrap())
+    }
+
+    #[test]
+    fn pregame_escape_pops_a_menu_unless_a_modal_owns_input() {
+        let mut app = game();
+        app.world().resource::<SharedTree>().lock().front_end = 0;
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModePregame);
+        let keys = [
+            Action::ToggleMainMenu,
+            Action::ToggleInventory,
+            Action::QuickLoad,
+            Action::QuickSave,
+            Action::SwapWeaponSets,
+        ];
+        for screen in [Screen::Options, Screen::PrcContentManager, Screen::SaveLoad] {
+            app.world()
+                .resource::<SharedTree>()
+                .lock()
+                .full_screens
+                .show_only(screen);
+            apply(&mut modes, ContextCommand::Push("GUIPopup".into()));
+            assert!(press(&mut app, &modes, &keys).is_empty());
+            apply(&mut modes, ContextCommand::Pop("GUIPopup".into()));
+            assert_eq!(press(&mut app, &modes, &keys), ["PopGUIScreenMessage"]);
+            assert!(!app.world().resource::<QuickSaveKey>().0);
+        }
     }
 
     #[test]
