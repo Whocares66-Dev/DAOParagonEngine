@@ -146,11 +146,9 @@ impl AreaLook {
 
     /// The fog in force scaled by `AtmoFogTacticalMultiplier` for the camera's tactical blend (`0` close to `1` tactical).
     pub fn fog_for_blend(&self, over: &FogOverride, split_blend: f32) -> Option<(Vec3, f32, f32)> {
-        if let Some(f) = over.0 {
-            return Some((f.colour, f.intensity, f.cap));
-        }
-        let (colour, intensity, cap) = self.fog?;
-        let scale = self.tactical_fog_scale(split_blend);
+        let (colour, intensity, cap) = self.fog_now(over)?;
+        // UpdateSky (0x5390A9) recomputes overrides at zero camera blend, the tactical end of SplitBlend.
+        let scale = self.tactical_fog_scale(if over.0.is_some() { 1.0 } else { split_blend });
         Some((colour, intensity * scale, cap))
     }
 
@@ -866,7 +864,7 @@ mod tests {
         assert_eq!(app.world().resource::<Changes>().0, 4);
         assert_eq!(
             level_row(&app),
-            SceneFogRow::of(Some((Vec3::Y, RECORD_INTENSITY, RECORD_CAP)))
+            SceneFogRow::of(Some((Vec3::Y, RECORD_INTENSITY * 0.5, RECORD_CAP)))
         );
         ask(&mut app, None);
         assert_eq!(app.world().resource::<Changes>().0, 5);
