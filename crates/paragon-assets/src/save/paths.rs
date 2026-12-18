@@ -105,7 +105,7 @@ fn app_data_dir_for(platform: Platform, lookup: impl Fn(&str) -> Option<OsString
 /// Migrates pre-alignment macOS data from `~/Library/Application Support/Paragon` into the classic Mac DAO
 /// profile folder (`~/Documents/BioWare/Dragon Age`):
 /// - `saves/Characters` -> `<profile>/Characters` (only if `<profile>/Characters` does not yet exist)
-/// - `saves/last_played` -> `<profile>/last_played` (only if not yet present)
+/// - `saves/last_played` -> `<profile>/last_played` with the initial character import, if absent
 /// - `options.ini`, `paragon.ini`, `KeyBindings.ini`, `Profile.json`, `mods/` -> `<profile>/Settings/` (missing files only)
 ///
 /// Copying is non-destructive and runs at most once per process so deleted saves are never resurrected.
@@ -118,15 +118,12 @@ pub fn migrate_macos_app_support(legacy_app_support: &Path, profile_root: &Path)
     let legacy_chars = legacy_app_support.join("saves").join("Characters");
     if !target_chars.exists() && legacy_chars.is_dir() && copy_missing_tree(&legacy_chars, &target_chars).is_ok() {
         migrated = true;
-    }
-    let target_last = profile_root.join("last_played");
-    let legacy_last = legacy_app_support.join("saves").join("last_played");
-    if !target_last.exists()
-        && legacy_last.is_file()
-        && std::fs::create_dir_all(profile_root).is_ok()
-        && std::fs::copy(&legacy_last, &target_last).is_ok()
-    {
-        migrated = true;
+        // Deleting the remembered slot clears this file. A later launch must leave it cleared.
+        let target_last = profile_root.join("last_played");
+        let legacy_last = legacy_app_support.join("saves/last_played");
+        if !target_last.exists() && legacy_last.is_file() {
+            let _ = std::fs::copy(legacy_last, target_last);
+        }
     }
     let target_settings = profile_root.join("Settings");
     for file in ["options.ini", "paragon.ini", "KeyBindings.ini", "Profile.json"] {
@@ -430,7 +427,17 @@ mod slot_folder_tests {
             r#"{"names":["ACH_1"]}"#
         );
 
-        // Second call is a no-op and does not resurrect deleted characters.
+        // A restart after deleting the remembered save must not resurrect the save
+        // or the legacy Resume target, even if that target is still a readable slot.
+        let last = profile.join("last_played");
+        let newer = profile.join("Characters/Lyna/Saves/Slot_2");
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(&last, "own:Lyna/Slot_2").unwrap();
+        std::fs::remove_dir_all(newer).unwrap();
+        std::fs::remove_file(&last).unwrap();
+        assert!(!migrate_macos_app_support(&legacy, &profile));
+        assert!(!last.exists());
+
         std::fs::remove_dir_all(profile.join("Characters/Lyna")).unwrap();
         assert!(!migrate_macos_app_support(&legacy, &profile));
         assert!(!profile.join("Characters/Lyna").exists());
