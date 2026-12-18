@@ -1,12 +1,12 @@
-use super::ActionHost;
 use crate::game::combat::is_creature;
 use crate::game::commands::{ATTACK, CommandData, USE_ABILITY};
 use crate::game::party::membership::in_party;
 use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::interact::interactive;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::{Object, ObjectType};
 
 /// The kinds `GetPrimaryActionKind` and `GetSecondaryActionKind` answer, and `PerformActionOnTarget` switches on.
 pub const KIND_NONE: i32 = 0;
@@ -25,11 +25,6 @@ pub const KIND_USE: i32 = 8;
 /// Nothing, as 0, but the cursor shows it as invalid (0x0070CDA0): a party member where the click does not talk.
 pub const KIND_INVALID: i32 = -1;
 
-/// A creature's body bag with something to take (`CCCreature::HasLootableBodyBag` 0x006AB100), for the primary kind.
-fn lootable_bag(world: &World, host: &dyn ActionHost, creature: u32) -> Option<u32> {
-    crate::game::items::loot::lootable_body_bag(world, host.data(), creature)
-}
-
 /// Which of the two kinds is asked for: they differ for a party member, a corpse and a placeable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Which {
@@ -43,8 +38,8 @@ enum Which {
 /// combat word is 0, else -1. Another not stealthed (+0x7F0 clear; a stealthed one 0): a corpse 8 where it has a
 /// lootable bag, else 0; a hostile 4; one with a conversation 3 (not in combat); else 0. An item 7. A placeable 8 when
 /// it is active and either action it offers is not 0.
-pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
-    kind(world, host, object, Which::Primary)
+pub fn get_primary_action_kind(world: &World, data: &dyn Data, object: u32) -> i32 {
+    kind(world, data, object, Which::Primary)
 }
 
 /// `GetSecondaryActionKind` (0x0070CC50, ID 16226): the kind Shift's click carries out.
@@ -53,20 +48,19 @@ pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32
 /// where the primary tests +0x7F0 first), so a stealthed one is read as any other; a corpse 8 where its body bag link
 /// (+0x790) is not -1 (lootable or not, there still or not), else 0; then as the primary. A placeable: active and with
 /// an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
-pub(crate) fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
-    kind(world, host, object, Which::Secondary)
+pub(crate) fn get_secondary_action_kind(world: &World, data: &dyn Data, object: u32) -> i32 {
+    kind(world, data, object, Which::Secondary)
 }
 
-/// `placeable_interactions`, the table (100) `GameModeExplore::GetObjectCursorName` reads a placeable's cursor from
-fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 {
+fn kind(world: &World, data: &dyn Data, object: u32, which: Which) -> i32 {
     let Some(o) = world.get(object) else {
         return KIND_NONE;
     };
     match o.kind {
-        ObjectType::Creature => creature_kind(world, host, object, which),
+        ObjectType::Creature => creature_kind(world, data, o, which),
         ObjectType::Item => KIND_ITEM,
         ObjectType::Placeable if world.standing(object).is_some_and(interactive) => {
-            let action = |n| crate::world::objects::placeable::placeable_action(world, host.data(), object, n);
+            let action = |n| crate::world::objects::placeable::placeable_action(world, data, object, n);
             match which {
                 Which::Primary if action(0) != 0 || action(1) != 0 => KIND_USE,
                 Which::Secondary => match action(1) {
@@ -82,7 +76,8 @@ fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 
     }
 }
 
-fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Which) -> i32 {
+fn creature_kind(world: &World, data: &dyn Data, target: &Object, which: Which) -> i32 {
+    let creature = target.id;
     let controlled = crate::game::party::selection::controlled(world.party_state());
     if creature == controlled {
         return KIND_NONE;
@@ -110,7 +105,8 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     }
     if world.creature_dead(creature) {
         let bag = match which {
-            Which::Primary => lootable_bag(world, host, creature).is_some(),
+            // `CCCreature::HasLootableBodyBag` (0x006AB100) checks that the bag has something to take.
+            Which::Primary => crate::game::items::loot::lootable_body_bag(world, data, creature).is_some(),
             // `0070ccf5 MOV EAX,[ESI+0x790] / SUB EAX,-0x1 / NEG / SBB / AND EAX,0x8`: the link as it stands, not -1,
             // whether or not that bag is still there.
             Which::Secondary => crate::game::combat::body_bag::get_creature_body_bag(world, creature) != OBJECT_INVALID,
@@ -120,7 +116,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     // `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 / TEST AL,AL / JZ 0x0070cbc3`: the cached IsHostile byte.
     if is_hostile(world, creature) {
         KIND_ATTACK
-    } else if host.has_conversation(creature) && world.game_mode_controller().mode() != GameMode::Combat {
+    } else if target.dialog.is_set() && world.game_mode_controller().mode() != GameMode::Combat {
         KIND_TALK
     } else {
         KIND_NONE

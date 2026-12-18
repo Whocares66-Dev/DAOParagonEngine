@@ -1,6 +1,4 @@
-use super::{
-    ActionHost, KIND_ATTACK, KIND_INVALID, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind,
-};
+use super::{KIND_ATTACK, KIND_INVALID, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::placeable_interactions;
 use crate::world::World;
@@ -31,7 +29,7 @@ const CURSOR_PRESSED_SUFFIX: &str = "_pressed";
 ///
 /// The name starts as "standard" (0x0070CDD2). A creature (type byte 6): [`creature_cursor_name`] of the kind its click
 /// carries out, the secondary's (0x0070CC50) with `secondary`, else the primary's (0x0070CAD0). A placeable (type
-/// byte 10) whose interactive byte (+0x42C) is set: the cell of `placeable_interactions` at its action (`GetAction`,
+/// byte 10) whose interactive byte (+0x42C) is set: the cell of `placeable_interactions` (100) at its action (`GetAction`,
 /// slot 0x100) and a column. With `secondary` that is Action1's `CursorID` and the controlled creature is not asked
 /// (0x0070CF7D); else Action0's, `CursorID` where the controlled creature's `CanPerformPlaceableAction` (0x006A8860,
 /// which rewrites the placeable's labels: `world` is changed) answers true and `Disabledcursorid` where not. An empty
@@ -47,7 +45,7 @@ const CURSOR_PRESSED_SUFFIX: &str = "_pressed";
 /// have one. An object not in the world has no pointer to be asked with: "standard" here.
 pub fn get_object_cursor_name(
     world: &mut World,
-    host: &dyn ActionHost,
+    data: &dyn Data,
     object: u32,
     secondary: bool,
     act_down: bool,
@@ -58,16 +56,15 @@ pub fn get_object_cursor_name(
     {
         Some((ObjectType::Creature, _)) => {
             let kind = if secondary {
-                get_secondary_action_kind(world, host, object)
+                get_secondary_action_kind(world, data, object)
             } else {
-                get_primary_action_kind(world, host, object)
+                get_primary_action_kind(world, data, object)
             };
-            Cow::Borrowed(super::creature_cursor_name(world, host.data(), object, kind))
+            Cow::Borrowed(super::creature_cursor_name(world, data, object, kind))
         }
         Some((ObjectType::Placeable, true)) => {
             use crate::world::objects::placeable::placeable_action;
             use crate::world::objects::placeables::can_perform_placeable_action;
-            let data = host.data();
             let action = placeable_action(world, data, object, usize::from(secondary));
             let enabled = secondary || {
                 let controlled = crate::game::party::selection::controlled(world.party_state());

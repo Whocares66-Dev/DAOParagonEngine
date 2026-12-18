@@ -25,7 +25,6 @@ mod mouse;
 mod picking;
 
 pub(crate) use actions::act_on;
-pub use actions::{ClickHost, creature_kind};
 pub use creatures::{CreatureShapes, Creatures, HeldShapes};
 pub(crate) use creatures::{body_hit, body_size, selection_capsule};
 pub use cursor::*;

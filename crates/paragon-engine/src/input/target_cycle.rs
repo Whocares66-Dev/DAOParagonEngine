@@ -19,7 +19,7 @@
 //! `HighlightObjects`), so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's
 //! messages, a pad's binding).
 //!
-//! The primary action kind (0x0070CAD0) of an object is the core's, through [`creature_kind`]; the slot 0x6C of its
+//! [`get_primary_action_kind`] (0x0070CAD0) determines an object's primary action. Slot 0x6C of its
 //! +0x70 holder is `CCObject::IsActive` (0x00699FA0, `Activity::is_active`); +0x23C is its shown-in-room flag
 //! (`ModelState::shown_in_room`), a placeable's made by its update from its rooms (`CCPlaceable::AIUpdate` 0x0074D8C0,
 //! `paragon_core::world::objects::placeables::placeable_ai_update`). INFERRED (#169): the object's position taken as
@@ -33,10 +33,10 @@
 //! handlers'.
 
 use crate::input::KeyMessage;
-use crate::input::controls::creature_kind;
 use crate::render::render_path::PathCamera;
 use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
+use paragon_core::gui::explore_actions::get_primary_action_kind;
 use paragon_core::gui::target_cycle::{Candidate, TargetRule, select_target, step_sorted_target};
 use paragon_core::input::InputState;
 use paragon_core::world::state::object::Object;
@@ -144,6 +144,7 @@ pub fn cycle(
     by_id.clear();
     by_id.extend(in_area.iter().map(|&id| (id, None)));
     let size = camera.logical_viewport_size();
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     for (drawn, at) in &objects {
         let Some(o) = world.get::<paragon_core::world::state::object::Object>(drawn.0) else {
             continue;
@@ -158,8 +159,7 @@ pub fn cycle(
         let is_creature = o.kind == paragon_core::world::state::object::ObjectType::Creature;
         // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for any
         // type, a placeable's 8 only where it is interactive and offers an action.
-        let dialog = is_creature && paragon_core::conversation::asking::conversation_resref(w, id).is_some();
-        let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
+        let has_primary_action = get_primary_action_kind(w, &data, id) != 0;
         let position = at.translation();
         // `IsObjectOnScreen` (0x007C4D20) of the place, no offset or margins (0x0070BFF0, 0x0070EF77, 0x0070EFFD).
         let on_screen =

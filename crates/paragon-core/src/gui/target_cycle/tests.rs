@@ -515,7 +515,7 @@ fn hostile_rule_takes_an_item_by_its_kind() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    let kind = get_primary_action_kind(&w, &NoData, item);
+    let kind = get_primary_action_kind(&w, &crate::game::NO_TABLES, item);
     assert_eq!(kind, KIND_ITEM);
     let mut c = usable_at(item, 0);
     c.has_primary_action = kind != 0;
@@ -543,16 +543,6 @@ fn hostile_rule_asks_is_active_of_the_object() {
     assert!(!candidate(&w).accepts(TargetRule::Hostile));
 }
 
-struct NoData;
-impl crate::gui::explore_actions::ActionHost for NoData {
-    fn data(&self) -> &dyn crate::world::game::Data {
-        &crate::game::NO_TABLES
-    }
-    fn has_conversation(&self, _: u32) -> bool {
-        false
-    }
-}
-
 /// The hostile rule's head is `GetPrimaryActionKind` (0x0070CAD0): a placeable offering no action (no state row, so
 /// Action0 and Action1 are 0) has kind 0, so it is no candidate even though it is active.
 #[test]
@@ -560,7 +550,7 @@ fn a_placeable_with_no_action_has_no_primary_kind() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let kind = crate::gui::explore_actions::get_primary_action_kind(&w, &NoData, chest);
+    let kind = crate::gui::explore_actions::get_primary_action_kind(&w, &crate::game::NO_TABLES, chest);
     assert_eq!(kind, 0);
     let mut c = usable_at(chest, 0);
     c.has_primary_action = kind != 0;

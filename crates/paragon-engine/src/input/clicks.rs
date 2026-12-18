@@ -150,9 +150,8 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
         KeyMessage::SelectHostileUnderCursor => {
             if let Some(target) = object {
                 rules::with_scripts(world, |rules, install, cache, talks| {
-                    let host = crate::input::controls::ClickHost::new(install, Vec::new());
                     crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                        paragon_core::gui::explore_actions::select_hostile_under_cursor(&mut f.game, &host, target);
+                        paragon_core::gui::explore_actions::select_hostile_under_cursor(&mut f.game, target);
                     });
                 });
             }
@@ -437,6 +436,40 @@ pub(crate) mod tests {
     #[test]
     fn f2_then_ground_release_does_not_test_the_previous_members_health() {
         assert_eq!(ground_move_recipients(false), [false, true]);
+    }
+
+    #[test]
+    fn primary_and_secondary_clicks_use_only_the_picked_creatures_dialogue() {
+        use paragon_core::game::commands::START_CONVERSATION;
+        use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
+
+        for message in [
+            KeyMessage::PerformPrimaryActionUnderCursor,
+            KeyMessage::PerformSecondaryActionUnderCursor,
+        ] {
+            let (mut app, hero, _) = click_app();
+            let world = rules::rules_mut(app.world_mut());
+            let area = world.place(hero).unwrap().area;
+            let [silent, talker] = ["silent", "talker"].map(|tag| {
+                let id = world.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+                world.store_property(id, paragon_core::game::combat::HEALTH, PropertyValue::Current, 5.0);
+                id
+            });
+            world.get_mut(talker).unwrap().dialog.conversation = "greeting".into();
+
+            for (target, expected) in [(silent, None), (talker, Some(talker))] {
+                app.insert_resource(UnderCursor::Object(target));
+                app.world_mut().write_message(message);
+                app.update();
+                let orders = rules::rules(app.world()).orders(hero).unwrap();
+                let talk = orders
+                    .commands
+                    .iter()
+                    .chain(&orders.current)
+                    .find(|c| c.kind == START_CONVERSATION);
+                assert_eq!(talk.map(|c| c.objects[0]), expected);
+            }
+        }
     }
 
     /// A click on a portrait is the mode's, on the portrait's creature (`UpdateCursor` 0x0070F270 makes the targeted

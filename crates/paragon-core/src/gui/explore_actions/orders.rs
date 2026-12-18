@@ -1,6 +1,6 @@
 use super::{
-    ActionHost, KIND_ATTACK, KIND_DESELECT, KIND_SELECT, KIND_TALK, KIND_USE, get_primary_action_kind,
-    get_secondary_action_kind, hostile_target_of_creature,
+    KIND_ATTACK, KIND_DESELECT, KIND_SELECT, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind,
+    hostile_target_of_creature,
 };
 use crate::game::Game;
 use crate::game::combat::{hostile_to, is_creature};
@@ -83,15 +83,15 @@ pub fn perform_action_on_target(f: &mut Game<'_>, target: u32, kind: i32, second
 }
 
 /// `PerformPrimaryActionOnTargetUnderCursor` (0x007132B0): the primary kind of the cursor's object, carried out.
-pub fn perform_primary_action(game: &mut Game<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = get_primary_action_kind(game.world, host, target);
+pub fn perform_primary_action(game: &mut Game<'_>, target: u32) {
+    let kind = get_primary_action_kind(game.world, game.tables, target);
     perform_action_on_target(game, target, kind, false);
 }
 
 /// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the
 /// secondary kind of the object, carried out with the secondary action of a placeable.
-pub fn perform_secondary_action(game: &mut Game<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = get_secondary_action_kind(game.world, host, target);
+pub fn perform_secondary_action(game: &mut Game<'_>, target: u32) {
+    let kind = get_secondary_action_kind(game.world, game.tables, target);
     perform_action_on_target(game, target, kind, true);
 }
 
@@ -163,11 +163,11 @@ fn talk_order(f: &mut Game<'_>, speaker: u32, target: u32) {
 /// exe asks for its id each time) is going for a hostile one ([`hostile_target_of_creature`], 0x00710B60), the primary
 /// action under the cursor is performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every
 /// selected member attacks); then the member's attack target is the cursor's object.
-pub fn select_hostile_under_cursor(f: &mut Game<'_>, host: &dyn ActionHost, cursor_object: u32) {
+pub fn select_hostile_under_cursor(f: &mut Game<'_>, cursor_object: u32) {
     for member in crate::game::party::selection::selection_filtered(f.world, f.tables, BARS_ORDERS) {
         let controlled = crate::game::party::selection::controlled(f.world.party_state());
         if hostile_target_of_creature(f.world, controlled).is_some() {
-            perform_primary_action(f, host, cursor_object);
+            perform_primary_action(f, cursor_object);
         }
         if let Some(m) = f.world.creature_mut(member) {
             m.combat.set_attack_target(Some(cursor_object));

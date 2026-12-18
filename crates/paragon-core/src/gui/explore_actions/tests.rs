@@ -5,20 +5,8 @@ use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
-
-struct Host {
-    talkers: Vec<u32>,
-}
-
-impl ActionHost for Host {
-    fn data(&self) -> &dyn Data {
-        &crate::game::commands::queue::CommandsGda
-    }
-    fn has_conversation(&self, creature: u32) -> bool {
-        self.talkers.contains(&creature)
-    }
-}
 
 /// The orders through the script functions, commands.gda's add behaviours the install's.
 fn act(w: &mut World, target: u32, kind: i32) {
@@ -30,7 +18,7 @@ fn act(w: &mut World, target: u32, kind: i32) {
 fn select_hostile(w: &mut World, target: u32) {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = &crate::game::commands::queue::CommandsGda;
-    select_hostile_under_cursor(&mut f.game, &host(), target);
+    select_hostile_under_cursor(&mut f.game, target);
 }
 
 /// Each creature's cached IsHostile (+0x4E8) as its load writes it (`CCCreature::OnGroupChanged` 0x006B8250, from
@@ -41,10 +29,6 @@ fn recache(w: &mut World) {
             crate::game::combat::perception::cache_hostility(w, id);
         }
     }
-}
-
-fn host() -> Host {
-    Host { talkers: Vec::new() }
 }
 
 /// A world with a hero in the party, selected and controlled.
@@ -74,18 +58,18 @@ fn the_primary_click_reads_the_cached_hostile_byte_as_stored() {
     let foe = creature(&mut w, "foe", hero_group + 1);
     w.set_group_hostility(hero_group, hero_group + 1, 1);
     recache(&mut w);
-    let host = host();
+    let data = &crate::game::commands::queue::CommandsGda;
     w.set_group_hostility(hero_group, hero_group + 1, 0);
     for _ in 0..2 {
         assert_eq!(
-            get_primary_action_kind(&w, &host, foe),
+            get_primary_action_kind(&w, data, foe),
             KIND_ATTACK,
             "the byte still says hostile"
         );
     }
     assert!(is_hostile(&w, foe));
     recache(&mut w);
-    assert_ne!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
+    assert_ne!(get_primary_action_kind(&w, data, foe), KIND_ATTACK);
     assert!(!is_hostile(&w, foe));
 }
 

@@ -49,21 +49,6 @@ enum CursorRequest {
     Aim(paragon_core::input::aim::Aim),
 }
 
-struct CursorActionHost<'a> {
-    data: crate::scripting::install_data::InstallData<'a>,
-    talker: Option<u32>,
-}
-
-impl paragon_core::gui::explore_actions::ActionHost for CursorActionHost<'_> {
-    fn data(&self) -> &dyn paragon_core::world::game::Data {
-        &self.data
-    }
-
-    fn has_conversation(&self, creature: u32) -> bool {
-        self.talker == Some(creature)
-    }
-}
-
 /// The frame's cursor (0x0070F600), set on the window whenever the requested image changes (0x00415490).
 pub(super) fn choose(frame: Option<ChooseFrame>) {
     use paragon_core::input::tables::NumberedInput;
@@ -117,13 +102,10 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
             f.window.commands.queue(move |world: &mut World| {
                 // The action rule also refreshes placeable labels (0x006A8860).
                 let rules = paragon_core::world::World::from_ecs_mut(world);
-                let host = CursorActionHost {
-                    data: crate::scripting::install_data::InstallData::new(&install, None),
-                    talker: paragon_core::conversation::asking::conversation_resref(rules, id).map(|_| id),
-                };
+                let data = crate::scripting::install_data::InstallData::new(&install, None);
                 let name = paragon_core::gui::explore_actions::get_object_cursor_name(
                     rules,
-                    &host,
+                    &data,
                     id,
                     inputs.secondary,
                     inputs.act_down,

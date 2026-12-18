@@ -12,8 +12,8 @@
 //! - **A use by message** (`PerformUseObjectMessage` 0x0070BC60): `Orders::UseObject(user, object, action)` as sent, no
 //!   kind, no checks ([`perform_use_object`]).
 //!
-//! The host answers what the world cannot: whether a creature has a conversation (its +0x860, the app's dialogue marks)
-//! and the game data a placeable's action is read through.
+//! The creature's dialogue flag (+0x860) comes from its own conversation. The game tables supply placeable actions
+//! and loot rules.
 //!
 //! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's
 //! +0x42C is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`](crate::world::interact::interactive)); the combat word
@@ -55,14 +55,3 @@ pub use orders::{
     order_received, perform_action_on_target, perform_primary_action, perform_secondary_action, perform_use_object,
     select_hostile_under_cursor,
 };
-
-use crate::world::game::Data;
-
-/// What the host knows of a creature that the world does not.
-pub trait ActionHost {
-    /// The game data, for the effects' base flags and a placeable's action.
-    fn data(&self) -> &dyn Data;
-
-    /// Whether the creature has a conversation to start (`+0x860`, the byte the click's talk tests).
-    fn has_conversation(&self, creature: u32) -> bool;
-}

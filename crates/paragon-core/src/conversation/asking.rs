@@ -42,17 +42,6 @@ pub fn conversation_resref(world: &World, id: u32) -> Option<&str> {
     dialog.is_set().then_some(dialog.conversation.as_str())
 }
 
-/// Every object with a conversation of its own ([`conversation_resref`]), in id order.
-pub fn with_conversation(world: &World) -> Vec<u32> {
-    let mut ids: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| conversation_resref(world, id).is_some())
-        .collect();
-    ids.sort_unstable();
-    ids
-}
-
 /// What `CCObject::BeginConversation` (0x006976B0) opens: the name given, else the object's own (0x00697709 `cmp
 /// [edi+0x14], 0; jnz`, 0x0069771C `lea ecx, [esi+0x3d8]`).
 pub fn conversation_to_open(world: &World, target: u32, named: &str) -> String {

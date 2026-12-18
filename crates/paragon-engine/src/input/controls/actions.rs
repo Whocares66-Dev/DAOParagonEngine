@@ -2,32 +2,6 @@
 
 use bevy::prelude::*;
 
-/// What the core's action rules ask of the app (`paragon_core::gui::explore_actions::ActionHost`): the install's game
-/// data, and which creatures have a conversation (the dialogue marks).
-pub struct ClickHost<'a> {
-    data: crate::scripting::install_data::InstallData<'a>,
-    talkers: std::borrow::Cow<'a, [u32]>,
-}
-
-impl<'a> ClickHost<'a> {
-    pub fn new(install: &'a paragon_assets::Index, talkers: Vec<u32>) -> Self {
-        Self {
-            data: crate::scripting::install_data::InstallData::new(install, None),
-            talkers: talkers.into(),
-        }
-    }
-}
-
-impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
-    fn data(&self) -> &dyn paragon_core::world::game::Data {
-        &self.data
-    }
-
-    fn has_conversation(&self, creature: u32) -> bool {
-        self.talkers.contains(&creature)
-    }
-}
-
 /// Dispatch the same core action for a click and a controller selection. Resolve the action kind only
 /// when the command runs, since an earlier action can run scripts or remove the target.
 pub(crate) fn act_on(world: &mut World, target: u32, secondary: bool) {
@@ -40,31 +14,14 @@ pub(crate) fn act_on(world: &mut World, target: u32, secondary: bool) {
             if secondary { "secondary" } else { "primary" },
             object.tag
         );
-        let host = ClickHost::new(install, paragon_core::conversation::asking::with_conversation(rules));
         crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
             if secondary {
-                perform_secondary_action(&mut f.game, &host, target);
+                perform_secondary_action(&mut f.game, target);
             } else {
-                perform_primary_action(&mut f.game, &host, target);
+                perform_primary_action(&mut f.game, target);
             }
         });
     });
-}
-
-/// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with
-/// `has_dialog` the target's conversation.
-pub fn creature_kind(
-    w: &paragon_core::world::World,
-    install: &paragon_assets::Index,
-    target: u32,
-    has_dialog: bool,
-) -> i32 {
-    let talker = [target];
-    let host = ClickHost {
-        data: crate::scripting::install_data::InstallData::new(install, None),
-        talkers: std::borrow::Cow::Borrowed(if has_dialog { &talker } else { &[] }),
-    };
-    paragon_core::gui::explore_actions::get_primary_action_kind(w, &host, target)
 }
 
 #[test]

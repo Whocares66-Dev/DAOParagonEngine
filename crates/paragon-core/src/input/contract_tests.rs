@@ -468,30 +468,20 @@ fn outside_explore_the_cursors_slot_keeps_what_explore_left() {
 
 // Property 10: what a click orders.
 
-/// The host's answer to "has this creature a conversation".
-struct Talkers(Vec<u32>);
-
-impl crate::gui::explore_actions::ActionHost for Talkers {
-    fn data(&self) -> &dyn crate::world::game::Data {
-        &crate::game::NO_TABLES
-    }
-    fn has_conversation(&self, creature: u32) -> bool {
-        self.0.contains(&creature)
-    }
-}
-
 /// Property 10 (`GetPrimaryActionKind` 0x0070CAD0): a hostile creature is attacked, a creature with a conversation
 /// talked to, a party member talked to outside combat, the controlled creature and anything else left alone.
 #[test]
 fn the_primary_action_attacks_a_hostile_and_talks_to_a_conversation() {
     use crate::gui::explore_actions::{KIND_ATTACK, KIND_NONE, KIND_TALK, get_primary_action_kind};
-    let (w, hero, member, friend, foe) = cast();
-    let host = Talkers(vec![friend]);
-    assert_eq!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
-    assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_TALK);
-    assert_eq!(get_primary_action_kind(&w, &host, member), KIND_TALK);
-    assert_eq!(get_primary_action_kind(&w, &host, hero), KIND_NONE);
-    assert_eq!(get_primary_action_kind(&w, &Talkers(Vec::new()), friend), KIND_NONE);
+    let (mut w, hero, member, friend, foe) = cast();
+    let data = &crate::game::NO_TABLES;
+    w.get_mut(friend).unwrap().dialog.conversation = "greeting".into();
+    assert_eq!(get_primary_action_kind(&w, data, foe), KIND_ATTACK);
+    assert_eq!(get_primary_action_kind(&w, data, friend), KIND_TALK);
+    assert_eq!(get_primary_action_kind(&w, data, member), KIND_TALK);
+    assert_eq!(get_primary_action_kind(&w, data, hero), KIND_NONE);
+    w.get_mut(friend).unwrap().dialog.conversation.clear();
+    assert_eq!(get_primary_action_kind(&w, data, friend), KIND_NONE);
 }
 
 /// Property 10 (`MoveCharacterToLocationMessage` 0x0070C9A0, `PreMoveCharacterToLocationMessage` 0x0070AAF0,
