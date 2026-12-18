@@ -15,6 +15,14 @@ pub(super) fn deliver(
     map_batch: &mut (u64, u64),
     suppress_pause_indicator: bool,
 ) {
+    // Other Campaigns and the credits picker are both ModuleList in startmenu2.gfx.
+    // Let Escape use their Back button. Calling Back on MainMenu would restart the title animation.
+    if name == "startmenu2"
+        && std::mem::take(&mut tree.lock().start_menu_back)
+        && matches!(gui.get_variable("SceneManager.sm_sCurrentSceneName"), ExternalValue::String(page) if page == "ModuleList")
+    {
+        gui.invoke("StartMenu", "Back", &[]);
+    }
     // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's
     // call from the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come,
     // 5 s after.

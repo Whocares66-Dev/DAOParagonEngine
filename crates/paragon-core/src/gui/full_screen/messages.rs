@@ -99,6 +99,10 @@ impl Tree {
     /// `HandleMessage_PopGUIScreenMessage` (0x0060F270): the top popped; the stack left empty finishes the mode
     /// (`FinishFullScreenGUIForMode` 0x0060B200).
     pub fn handle_message_pop_gui_screen_message(&mut self, world: &mut World) {
+        if self.full_screens.is_empty() && self.screen_open("startmenu2") {
+            self.start_menu_back = true;
+            return;
+        }
         self.full_screens.pop();
         if self.full_screens.is_empty() {
             finish_full_screen_gui_for_mode(world, true);

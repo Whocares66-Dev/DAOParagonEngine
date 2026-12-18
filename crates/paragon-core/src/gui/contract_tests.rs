@@ -529,3 +529,27 @@ fn pending_values_arrive_in_order_in_rounds_of_what_the_callbacks_queue() {
     assert_eq!(delivered, 12);
     assert!(pending.is_empty(), "what is left after the last round is dropped");
 }
+
+#[test]
+fn title_escape_only_asks_the_movie_to_go_back_if_the_stack_was_already_empty() {
+    let mut world = world_in(GameMode::Pregame);
+    let mut tree = Tree {
+        front_end: super::screens::START_MENU,
+        ..Default::default()
+    };
+    for screen in [
+        Screen::NewGame,
+        Screen::SaveLoad,
+        Screen::Options,
+        Screen::PrcContentManager,
+        Screen::Credits,
+    ] {
+        tree.full_screens.show_and_push(screen);
+        tree.handle_message_pop_gui_screen_message(&mut world);
+        assert!(tree.full_screens.is_empty());
+        assert!(!tree.start_menu_back);
+    }
+    tree.handle_message_pop_gui_screen_message(&mut world);
+    assert!(tree.start_menu_back);
+    assert!(!world.mode_finished());
+}

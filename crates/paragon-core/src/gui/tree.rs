@@ -233,6 +233,8 @@ pub struct Tree {
     pub add_ins_dirty: bool,
     /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
     pub to_start_menu: bool,
+    /// An empty-stack pop at the title menu. Only startmenu2 knows which internal page is up.
+    pub start_menu_back: bool,
     /// The scene ShowStartMenu's pregame data has the pregame mode push (the credits, or none for -1), kept over the
     /// start over (gui_credits.rs).
     pub pregame_scene: super::full_screen::Screen,
