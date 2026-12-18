@@ -60,9 +60,8 @@ impl Tree {
                 "Party.PoolMembers" => Some(self.pool_members.len()),
                 "GUIInventory.PartyBackpackView" => Some(self.backpack_items.len()),
                 "GUIInventory.PartyPlotItemsView" => Some(self.plot_items.len()),
-                "Container.Inventory" | "GUIInventory.ContainerView" => {
-                    Some(self.container.as_ref().map_or(0, |c| c.items.len()))
-                }
+                "Container.Inventory" => Some(self.container.as_ref().map_or(0, |c| c.inventory_count)),
+                "GUIInventory.ContainerView" => Some(self.container.as_ref().map_or(0, |c| c.items.len())),
                 _ => None,
             })
             .or_else(|| {

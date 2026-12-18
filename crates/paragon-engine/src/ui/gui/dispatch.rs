@@ -182,6 +182,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, id)
         });
+        tree.lock().refresh_inventory_counts(world, None);
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
         .strip_prefix("GUI.SelectedChar.AcquireItem ")
@@ -195,7 +196,11 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_item(&mut f.game, to, id)
         });
-        tree.lock().gui_sounds.extend(loot.sound_row);
+        {
+            let mut t = tree.lock();
+            t.refresh_inventory_counts(world, None);
+            t.gui_sounds.extend(loot.sound_row);
+        }
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
         .strip_prefix("Container.AcquireItem ")
@@ -205,6 +210,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::game::items::loot::container_acquire_item(&mut f.game, container, id)
             });
+            tree.lock().refresh_inventory_counts(world, None);
         }
     } else if message == "Container.InventoryClosedMessage" {
         // The inventory movie's Container.Close sends this to the placeable (0x0074E8D0)

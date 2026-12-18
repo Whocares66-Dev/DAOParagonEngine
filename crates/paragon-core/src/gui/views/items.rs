@@ -72,6 +72,8 @@ pub struct ContainerView {
     pub id: u32,
     pub tag: String,
     pub name: String,
+    /// The repository's item count (CCPlaceable +0x678), before filtering and grouping for the panel.
+    pub inventory_count: usize,
     pub items: Vec<ItemView>,
     /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut
     /// to it).
