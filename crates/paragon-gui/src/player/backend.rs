@@ -60,6 +60,12 @@ impl Default for Shared {
     }
 }
 
+thread_local! {
+    // GFxLoaderImpl (0x00915840) shares an in-memory clipboard across its movies.
+    // Paragon's movies all run on the UI thread.
+    static CLIPBOARD: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
 /// Ruffle UI backend that captures cursor type changes (`Arrow`/`Hand`/`IBeam`) so [`super::Gui`] can notify
 /// Scaleform's `Mouse.setCursorType` callback just like GFx does.
 pub(super) struct Ui {
@@ -100,11 +106,11 @@ impl UiBackend for Ui {
     }
 
     fn clipboard_content(&mut self) -> String {
-        self.inner.clipboard_content()
+        CLIPBOARD.with_borrow(Clone::clone)
     }
 
     fn set_clipboard_content(&mut self, content: String) {
-        self.inner.set_clipboard_content(content);
+        CLIPBOARD.set(content);
     }
 
     fn set_fullscreen(&mut self, is_full: bool) -> Result<(), FullscreenError> {

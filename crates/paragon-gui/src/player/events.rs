@@ -6,8 +6,32 @@ use crate::bridge;
 use crate::ime;
 use crate::input::EventKind;
 use ruffle_core::PlayerEvent;
-use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton};
+use ruffle_core::events::{ImeEvent, KeyDescriptor, MouseButton, TextControlCode as Control};
 use ruffle_core::external::Value;
+
+fn text_control(player: &mut ruffle_core::Player, code: Control) {
+    // GFx (0x0099A2D0) takes Home/End from the caret even with a selection.
+    // Ruffle would only collapse the selection, so do that first at its active end.
+    if matches!(
+        code,
+        Control::MoveLeftLine | Control::MoveRightLine | Control::MoveLeftDocument | Control::MoveRightDocument
+    ) {
+        player.mutate_with_update_context(|context| {
+            if let Some(field) = context.focus_tracker.get_as_edit_text()
+                && let Some(range) = field.selection()
+                && !range.is_caret()
+            {
+                let side = if range.to() < range.from() {
+                    Control::MoveLeft
+                } else {
+                    Control::MoveRight
+                };
+                field.text_control_input(side, context);
+            }
+        });
+    }
+    player.handle_event(PlayerEvent::TextControl { code });
+}
 
 impl Gui {
     pub fn mouse_move(&mut self, x: f64, y: f64) {
@@ -159,7 +183,7 @@ impl Gui {
             if event.down {
                 player.handle_event(PlayerEvent::KeyDown { key });
                 if let Some(code) = text {
-                    player.handle_event(PlayerEvent::TextControl { code });
+                    text_control(&mut player, code);
                 }
             } else {
                 player.handle_event(PlayerEvent::KeyUp { key });

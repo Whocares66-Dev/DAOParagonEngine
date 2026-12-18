@@ -235,6 +235,63 @@ fn load_screen(name: &str) -> Option<Gui> {
     Some(gui)
 }
 
+/// The save dialog gives its field focus. Edit the proposed name through the same keys
+/// as the player, without touching the host clipboard or accepting the dialog.
+#[test]
+fn popup_name_selection_and_clipboard() {
+    use crate::keys::{CTRL, KeyEvent, SHIFT};
+    use ruffle_core::events::KeyCode;
+
+    let Some(mut gui) = load_screen("popuplayer") else { return };
+    gui.invoke(
+        "PopupLayer",
+        "ShowDialogBox",
+        &[
+            "DiagPop2_m".into(),
+            "Save".into(),
+            Value::Bool(true),
+            "Castle".into(),
+            Value::Bool(false),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            Value::Number(0.0),
+            Value::Number(0.0),
+            "Save".into(),
+            "SaveGame".into(),
+            "Cancel".into(),
+            "Cancel".into(),
+        ],
+    );
+    gui.tick(16.7);
+    let name = |gui: &mut Gui| gui.get_variable("PopupLayer.ms_mcPopup.TextInput_mc.TextField.text");
+    let press = |gui: &mut Gui, key: KeyCode, modifiers| {
+        for down in [true, false] {
+            gui.key(KeyEvent {
+                code: key.value(),
+                modifiers,
+                down,
+            });
+        }
+    };
+    assert_eq!(name(&mut gui), "Castle".into());
+    for c in "ABC".chars() {
+        gui.text_input(c);
+    }
+    press(&mut gui, KeyCode::LEFT, SHIFT);
+    press(&mut gui, KeyCode::C, CTRL);
+    press(&mut gui, KeyCode::HOME, 0);
+    press(&mut gui, KeyCode::V, CTRL);
+    assert_eq!(name(&mut gui), "CABC".into());
+    press(&mut gui, KeyCode::END, SHIFT);
+    press(&mut gui, KeyCode::X, CTRL);
+    assert_eq!(name(&mut gui), "C".into());
+    press(&mut gui, KeyCode::A, CTRL);
+    press(&mut gui, KeyCode::INSERT, SHIFT);
+    assert_eq!(name(&mut gui), "ABC".into());
+}
+
 #[test]
 fn item_upgrade_binds_the_description_before_the_first_item_update() {
     let Some(mut gui) = load_screen("itemupgrade") else {

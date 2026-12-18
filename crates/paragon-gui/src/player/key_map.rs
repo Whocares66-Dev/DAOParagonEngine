@@ -2,6 +2,35 @@
 
 use ruffle_core::events::{KeyCode, KeyLocation, LogicalKey, NamedKey, PhysicalKey, TextControlCode};
 
+/// GFxTextKeyMap::InitWindowsKeyMap (0x00926B20). Shift extends the selection. Ctrl changes
+/// Home/End to document boundaries, but leaves the arrows and Backspace at one character.
+fn text_control(key: KeyCode, modifiers: u8) -> Option<TextControlCode> {
+    use crate::keys::{ALT, CTRL, SHIFT};
+    use TextControlCode::*;
+
+    let ctrl = modifiers & (CTRL | ALT) == CTRL; // Leave AltGr to typed text.
+    let shift = modifiers & SHIFT != 0;
+    let motion = |plain, extend| if shift { extend } else { plain };
+    Some(match key {
+        KeyCode::LEFT => motion(MoveLeft, SelectLeft),
+        KeyCode::RIGHT => motion(MoveRight, SelectRight),
+        KeyCode::HOME if ctrl => motion(MoveLeftDocument, SelectLeftDocument),
+        KeyCode::END if ctrl => motion(MoveRightDocument, SelectRightDocument),
+        KeyCode::HOME => motion(MoveLeftLine, SelectLeftLine),
+        KeyCode::END => motion(MoveRightLine, SelectRightLine),
+        KeyCode::A if ctrl => SelectAll,
+        KeyCode::INSERT if shift => Paste,
+        KeyCode::C | KeyCode::INSERT if ctrl => Copy,
+        KeyCode::X if ctrl => Cut,
+        KeyCode::V if ctrl => Paste,
+        KeyCode::DELETE if shift => Cut,
+        KeyCode::DELETE => Delete,
+        KeyCode::BACKSPACE => Backspace,
+        KeyCode::ENTER => Enter,
+        _ => return None,
+    })
+}
+
 /// The player's key for a GFx key code (what `MapKeyCode` 0x00510930 gives; GFx's codes are Flash's numbers for the
 /// keys, which Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes
 /// in a text field. Letters (A to Z, 0x0051093A) and digits are their characters. None for a code Ruffle has no key
@@ -80,20 +109,11 @@ pub(super) fn key_of(
         (P::F14, NamedKey::F14),
         (P::F15, NamedKey::F15),
     ];
-    let named = |p, n| Some((p, LogicalKey::Named(n), KeyLocation::Standard, None));
-    let character = |p: PhysicalKey, c: char| {
-        // GFxTextKeyMap (0x00926E6F) binds Ctrl+A to SelectAll. Ruffle takes it separately from KeyDown.
-        let select_all = p == P::KeyA && modifiers & (crate::keys::CTRL | crate::keys::ALT) == crate::keys::CTRL;
-        Some((
-            p,
-            LogicalKey::Character(c),
-            KeyLocation::Standard,
-            select_all.then_some(TextControlCode::SelectAll),
-        ))
-    };
-    let numpad = |p: PhysicalKey, c: char| Some((p, LogicalKey::Character(c), KeyLocation::Numpad, None));
-    let editing = |p, n, t| Some((p, LogicalKey::Named(n), KeyLocation::Standard, Some(t)));
     let key = KeyCode::from_code(code);
+    let text = text_control(key, modifiers);
+    let named = |p, n| Some((p, LogicalKey::Named(n), KeyLocation::Standard, text));
+    let character = |p, c| Some((p, LogicalKey::Character(c), KeyLocation::Standard, text));
+    let numpad = |p, c| Some((p, LogicalKey::Character(c), KeyLocation::Numpad, text));
     let within = |first: KeyCode, last: KeyCode| (first.value()..=last.value()).contains(&code);
     if within(KeyCode::A, KeyCode::Z) {
         let at = (code - KeyCode::A.value()) as usize;
@@ -112,9 +132,9 @@ pub(super) fn key_of(
         return named(p, n);
     }
     match key {
-        KeyCode::BACKSPACE => editing(P::Backspace, NamedKey::Backspace, TextControlCode::Backspace),
+        KeyCode::BACKSPACE => named(P::Backspace, NamedKey::Backspace),
         KeyCode::TAB => named(P::Tab, NamedKey::Tab),
-        KeyCode::ENTER => editing(P::Enter, NamedKey::Enter, TextControlCode::Enter),
+        KeyCode::ENTER => named(P::Enter, NamedKey::Enter),
         KeyCode::SHIFT => named(P::ShiftLeft, NamedKey::Shift),
         KeyCode::CONTROL => named(P::ControlLeft, NamedKey::Control),
         KeyCode::ALT => named(P::AltLeft, NamedKey::Alt),
@@ -125,12 +145,12 @@ pub(super) fn key_of(
         KeyCode::PAGE_DOWN => named(P::PageDown, NamedKey::PageDown),
         KeyCode::END => named(P::End, NamedKey::End),
         KeyCode::HOME => named(P::Home, NamedKey::Home),
-        KeyCode::LEFT => editing(P::ArrowLeft, NamedKey::ArrowLeft, TextControlCode::MoveLeft),
+        KeyCode::LEFT => named(P::ArrowLeft, NamedKey::ArrowLeft),
         KeyCode::UP => named(P::ArrowUp, NamedKey::ArrowUp),
-        KeyCode::RIGHT => editing(P::ArrowRight, NamedKey::ArrowRight, TextControlCode::MoveRight),
+        KeyCode::RIGHT => named(P::ArrowRight, NamedKey::ArrowRight),
         KeyCode::DOWN => named(P::ArrowDown, NamedKey::ArrowDown),
         KeyCode::INSERT => named(P::Insert, NamedKey::Insert),
-        KeyCode::DELETE => editing(P::Delete, NamedKey::Delete, TextControlCode::Delete),
+        KeyCode::DELETE => named(P::Delete, NamedKey::Delete),
         KeyCode::NUMPAD_MULTIPLY => numpad(P::NumpadMultiply, '*'),
         KeyCode::NUMPAD_ADD => numpad(P::NumpadAdd, '+'),
         KeyCode::NUMPAD_SUBTRACT => numpad(P::NumpadSubtract, '-'),
