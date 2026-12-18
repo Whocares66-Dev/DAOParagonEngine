@@ -104,6 +104,11 @@ pub struct NoteView {
 /// observers when its members' names or visibility change, which the movie rebuilds its pins on (lists.rs), the
 /// positions followed by their own observers.
 impl Tree {
+    /// MiniMap.ShowMinimap and HideMinimap write 1 and 0 through SetValue. The GUI starts with the map open.
+    pub fn minimap_open(&self) -> bool {
+        self.written.get("GUI.MinimapOpen").is_none_or(|value| value != "0")
+    }
+
     /// A path below one of the maps' roots, none for another root.
     pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<String> {
         use openers::{flag, index};

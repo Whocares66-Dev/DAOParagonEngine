@@ -288,7 +288,8 @@ pub fn map_view(
     let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
     let area = hero.map(|h| h.area);
     // Skip fog marking while a level transition is still loading so transient coordinates never mark the map.
-    if world.game_mode_controller().mode() != paragon_core::gui::GameMode::Loading {
+    let mode = world.game_mode_controller().mode();
+    if mode != paragon_core::gui::GameMode::Loading {
         // The save tree's record of an area is what it kept before this session.
         let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
         fog_reset |= fog.update_area(world, &tag, layout, map, saved, &mut told);
@@ -398,14 +399,22 @@ pub fn map_view(
                 .map(|(_, focus)| ((focus.x, focus.y), camera_orientation(c.yaw())))
         })
         .unwrap_or(((hx, hy), 0.0));
-    // `UpdateSharedMapCreatures` (0x00610D50) is called for the minimap each frame (`CCParty::UpdateHostileIndicators`
-    // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one
-    // accumulator.
+    // Only Explore and Combat call UpdateHostileIndicators (0x00633E10), which checks the minimap toggle
+    // and controlled area. GUIMap::OnShow (0x0072F410) uses the same timer independently with a step of -1 s.
     let shown_now = std::mem::take(&mut batch.map_shown) && map_up;
-    let scale = tree.lock().minimap_scale;
+    let (minimap_open, scale) = {
+        let t = tree.lock();
+        (t.minimap_open(), t.minimap_scale)
+    };
+    let update_minimap = mode.is_explore_or_combat()
+        && minimap_open
+        && paragon_core::game::party::selection::get_controlled_creature_area(world).is_some();
     let (mut minimap_batch, mut map_batch): (Option<Built>, Option<Built>) = (None, None);
-    for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
-        if !minimap && !shown_now {
+    for (minimap, due, dt) in [
+        (true, update_minimap, time.delta_secs()),
+        (false, shown_now, MAP_ON_SHOW_DT),
+    ] {
+        if !due {
             continue;
         }
         // Both scenes share this frame's icon positions until world_map_view writes them back.
@@ -837,6 +846,16 @@ mod tests {
         time.advance_by(std::time::Duration::from_millis(100));
         world.insert_resource(time);
 
+        tree.lock().set_value("GUI.MinimapOpen 0");
+        assert!(world.run_system_once(map_view).unwrap().icons.is_none());
+        tree.lock().set_value("GUI.MinimapOpen 1");
+        rules::rules_mut(&mut world)
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Dialog);
+        assert!(world.run_system_once(map_view).unwrap().icons.is_none());
+        rules::rules_mut(&mut world)
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Combat);
         let icons = world.run_system_once(map_view).unwrap().icons.unwrap();
         assert_eq!(tree.lock().mapview.minimap_batch.ids, [0, hero as i32]);
         let (x, _) = icons[&hero].unwrap();
