@@ -129,8 +129,16 @@ fn engine_mouse_code(button: MouseButton, swapped: bool) -> Option<u16> {
     mouse_code(button).map(|code| swapped_mouse_code(code, swapped))
 }
 
-// RegisterActions (0x006E30D0) uses the two shoulders for DisableMovement while targeting.
-const SHOULDERS: [(u16, GamepadButton); 2] = [(8, GamepadButton::LeftTrigger), (9, GamepadButton::RightTrigger)];
+// RegisterActions (0x006E30D0). Use the same codes for held state and button events.
+const PAD_BUTTONS: [(u16, GamepadButton); 7] = [
+    (0, GamepadButton::DPadUp),
+    (1, GamepadButton::DPadDown),
+    (8, GamepadButton::LeftTrigger),
+    (9, GamepadButton::RightTrigger),
+    (10, GamepadButton::South),
+    (11, GamepadButton::East),
+    (12, GamepadButton::West),
+];
 
 /// Bevy's keys and buttons as the state query's devices.
 struct Held<'a> {
@@ -151,7 +159,7 @@ impl Pressed for Held<'_> {
             34 => GamepadAxis::RightStickX,
             35 => GamepadAxis::RightStickY,
             _ => {
-                let (_, button) = SHOULDERS.iter().find(|(id, _)| *id == code)?;
+                let (_, button) = PAD_BUTTONS.iter().find(|(id, _)| *id == code)?;
                 return Some(Answer::Bool(pad.pressed(*button)));
             }
         };
@@ -336,19 +344,19 @@ pub fn read(
     let moved = (motion.delta.x != 0.0, motion.delta.y != 0.0);
     let raw = &mut registered.raw;
     let mut events = raw.poll(&records, swapped, moved, time.elapsed().as_millis() as u32);
-    // The Win32 poll has no gamepad. Supply the registered stick axes and their targeting modifiers
+    // The Win32 poll has no gamepad. Supply stick axes and gameplay buttons
     // from one Bevy device, with Bevy's dead zones applied, only while the game owns focus.
     let pad = if pointer.focused() {
         pads.iter().find(|pad| {
             pad.left_stick() != Vec2::ZERO
                 || pad.right_stick() != Vec2::ZERO
-                || SHOULDERS.iter().any(|&(_, b)| pad.pressed(b) || pad.just_released(b))
+                || PAD_BUTTONS.iter().any(|&(_, b)| pad.pressed(b) || pad.just_released(b))
         })
     } else {
         None
     };
     if let Some(pad) = pad {
-        for (code, button) in SHOULDERS {
+        for (code, button) in PAD_BUTTONS {
             let word = InputWord::gamepad(code);
             if pad.just_pressed(button) {
                 events.push(InputEvent {
@@ -450,6 +458,77 @@ mod tests {
     use super::*;
     use paragon_core::input::bindings::{Answer, NO_CURSOR_POINT};
     use paragon_core::input::word::{InputWord, Modifiers, mouse};
+
+    /// RegisterActions (0x006E30D0) binds Gamepad::LeftAction on release. The same button
+    /// confirms a valid target, skips a cutscene or skips a movie according to the active groups.
+    #[test]
+    fn stationary_gamepad_release_follows_the_active_input_groups() {
+        use GamepadButton::{DPadDown, DPadUp, East, South, West};
+        use bevy::window::PrimaryWindow;
+        use paragon_core::input::{InputState, modes::Slot, tables::Group};
+
+        let release = |button, focused, mode, cursor: Option<Group>| {
+            let mut app = App::new();
+            test_bindings(&mut app);
+            let world = app.world_mut();
+            world.spawn((Window { focused, ..default() }, PrimaryWindow));
+            let mut input = world.resource_mut::<InputState>();
+            input.modes.activate(Slot::GameMode, mode);
+            if let Some(group) = cursor {
+                input.modes.activate(Slot::Cursor, group);
+            }
+            let mut pad = Gamepad::default();
+            pad.digital_mut().press(button);
+            let id = world.spawn(pad).id();
+            world.run_schedule(PreUpdate);
+            assert!(world.resource::<Messages<KeyMessage>>().is_empty());
+
+            let mut pad = world.get_mut::<Gamepad>(id).unwrap();
+            pad.digital_mut().clear();
+            pad.digital_mut().release(button);
+            world.run_schedule(PreUpdate);
+            world
+                .resource::<Messages<KeyMessage>>()
+                .iter_current_update_messages()
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let explore = Group::GameModeExplore;
+        assert_eq!(
+            release(DPadUp, true, explore, None),
+            [KeyMessage::SelectAdjacentCharacter(true)]
+        );
+        assert_eq!(
+            release(DPadDown, true, explore, None),
+            [KeyMessage::SelectAdjacentCharacter(false)]
+        );
+        assert_eq!(
+            release(South, true, explore, None),
+            [KeyMessage::Other("PerformDefaultActionOnTargetMessage")]
+        );
+        assert_eq!(
+            release(East, true, explore, None),
+            [KeyMessage::Other("PerformSecondaryActionOnTargetMessage")]
+        );
+        let valid = Some(Group::TargetingModeOverValidTarget);
+        assert_eq!(
+            release(East, true, explore, valid),
+            [KeyMessage::CancelAbilityTargeting]
+        );
+        assert!(release(South, true, explore, valid).is_empty());
+        let invalid = Some(Group::TargetingModeOverInvalidTarget);
+        assert_eq!(
+            release(West, true, explore, valid),
+            [KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")]
+        );
+        assert!(release(West, false, explore, valid).is_empty());
+        assert!(release(West, true, explore, invalid).is_empty());
+        assert_eq!(
+            release(West, true, Group::GameModeCutscene, None),
+            [KeyMessage::SkipCutscene]
+        );
+        assert_eq!(release(West, true, Group::GameModeMovie, None), [KeyMessage::SkipMovie]);
+    }
 
     /// `QueryMouseState` 0x0087E0E0 #2 over Bevy's buttons: `SwapMouseButtons` swaps the codes 0x0C and 0x0D.
     #[test]
