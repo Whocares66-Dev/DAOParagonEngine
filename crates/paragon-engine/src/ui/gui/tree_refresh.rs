@@ -193,7 +193,16 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
-    tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
+    tree.conversation = dialogue
+        .shown(&talks, held.0, cut_runs_on, time.elapsed_secs())
+        .or_else(|| {
+            // Keep the letterbox while the last shot waits for GameModeDialog::Leave.
+            cutscenes
+                .playing
+                .as_ref()
+                .filter(|p| p.is_line_cut())
+                .map(|_| default())
+        });
     // Each run of the dialogue's `ShowResponses` (0x00690B70) tells the movie's observers of the replies and of the
     // ready flag, whatever the two now hold.
     for _ in responses_shown.read() {

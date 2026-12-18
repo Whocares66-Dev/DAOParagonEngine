@@ -143,9 +143,8 @@ pub(super) fn show_subtitle(
     real: Option<Res<crate::conversation::dialogue::RealConversation>>,
 ) {
     let Some(subtitle) = subtitle else { return };
-    let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
     // The conversation movie draws the bars and the subtitle itself (it reads `Cutscene.SubtitleText`).
-    let barred = if real.is_none() && (script.is_some() || dialogue.is_playing()) {
+    let barred = if real.is_none() && (cutscenes.playing.is_some() || dialogue.is_playing()) {
         Visibility::Inherited
     } else {
         Visibility::Hidden

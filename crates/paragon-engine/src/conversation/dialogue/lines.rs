@@ -123,7 +123,7 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let mut dialogue = world.resource_mut::<Dialogue>();
             dialogue.follow_source(&install);
-            if !dialogue.is_playing() {
+            if !dialogue.mode.holds_conversation() {
                 debug!(tag=%dialogue.owner_tag, "dialogue ended");
                 // Its line's cut goes with it, in this call (`GameModeDialog::AbortConversation` 0x0068F470).
                 crate::conversation::cutscene::loading::let_go_line_with_conversation(world);

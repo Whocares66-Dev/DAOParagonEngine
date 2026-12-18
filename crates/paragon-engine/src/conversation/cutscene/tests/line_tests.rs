@@ -450,6 +450,10 @@ fn skip_detaches_mapped_actor_before_despawning_cut_figure() {
     assert!(s.app.world().get::<Acting>(s.owner).is_some());
     s.press(KeyMessage::SkipDialog);
     assert!(!s.mode().is_playing());
+    assert_eq!(s.parent(), target);
+    // This stage has no world pass. Run the controller switch that leaves dialogue.
+    crate::conversation::mode_host::begin_frame(s.app.world_mut(), 1.4, 0.1, 0.1);
+    assert!(!s.mode().holds_conversation());
     assert!(s.app.world().get_entity(target).is_err());
     assert!(s.app.world().get_entity(s.owner).is_ok(), "persistent drawing lost");
     assert_eq!(s.parent(), s.root);

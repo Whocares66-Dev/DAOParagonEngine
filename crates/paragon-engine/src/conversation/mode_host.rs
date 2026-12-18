@@ -148,9 +148,9 @@ impl FrameHost for ModeHost<'_> {
     }
 
     fn delete_conversation(&mut self, world: &mut World) {
+        let_go_line_into(world.ecs_mut(), self.queue);
         self.dialogue(world, None, |host, world| host.delete_conversation(world));
         crate::save::capture::save_slots::autosave(world.ecs_mut());
-        let_go_line_into(world.ecs_mut(), self.queue);
     }
 
     // Core takes the failure popup before this call. Preserve the menu's scene and credits
